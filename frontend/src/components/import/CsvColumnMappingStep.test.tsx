@@ -1013,6 +1013,7 @@ describe('CsvColumnMappingStep', () => {
           <CsvColumnMappingStep
             headers={investmentHeaders}
             sampleRows={investmentRows}
+            columnDateFormats={investmentHeaders.map(() => null)}
             columnMapping={mapping}
             onColumnMappingChange={(next) => { seen.push(next); setMapping(next); }}
             onInvestmentModeChange={vi.fn()}
