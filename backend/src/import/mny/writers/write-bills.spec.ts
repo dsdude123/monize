@@ -96,6 +96,29 @@ describe("writeBills", () => {
     );
   });
 
+  it("stores the custom recurrence a source supplies, and null otherwise", async () => {
+    const scheduled = repoDouble();
+    const rule = { unit: "MONTH" as const, interval: 2 };
+
+    await writeBills(
+      managerFor(scheduled, repoDouble()),
+      "user-1",
+      input({
+        bills: [
+          bill({ customRecurrence: rule }),
+          bill({ handle: 8, seriesKey: 8, name: "Other" }),
+        ],
+      }),
+    );
+
+    expect(scheduled.insert).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "Hydro One", customRecurrence: rule }),
+    );
+    expect(scheduled.insert).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "Other", customRecurrence: null }),
+    );
+  });
+
   it("creates an active, non-auto-posting schedule from a plain bill", async () => {
     const scheduled = repoDouble();
     const splits = repoDouble();
@@ -106,7 +129,8 @@ describe("writeBills", () => {
       input(),
     );
 
-    expect(written).toEqual({ created: 1, reused: 0 });
+    expect(written).toMatchObject({ created: 1, reused: 0 });
+    expect([...written.idByHandle.keys()]).toHaveLength(1);
     expect(scheduled.insert).toHaveBeenCalledTimes(1);
     expect(scheduled.insert).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -131,6 +155,23 @@ describe("writeBills", () => {
     expect(splits.insert).not.toHaveBeenCalled();
   });
 
+  it("writes a bill's amounts at its currency's own places when the source names them", async () => {
+    const scheduled = repoDouble();
+    const splits = repoDouble();
+
+    await writeBills(
+      managerFor(scheduled, splits),
+      "user-1",
+      input({
+        moneyPlaces: new Map([["BTC", 8]]),
+        bills: [bill({ amount: -0.123456789, currencyCode: "BTC" })],
+      }),
+    );
+    expect(scheduled.insert).toHaveBeenCalledWith(
+      expect.objectContaining({ amount: -0.12345679 }),
+    );
+  });
+
   it("writes nothing for a bill the wizard left unticked", async () => {
     // The selection happens upstream: an unchecked bill never reaches the
     // writer, so it is absent from the database rather than inactive.
@@ -143,7 +184,8 @@ describe("writeBills", () => {
       input({ bills: [] }),
     );
 
-    expect(written).toEqual({ created: 0, reused: 0 });
+    expect(written).toMatchObject({ created: 0, reused: 0 });
+    expect(written.idByHandle.size).toBe(0);
     expect(scheduled.insert).not.toHaveBeenCalled();
   });
 
@@ -406,7 +448,8 @@ describe("writeBills", () => {
       input({ bills: [bill({ accountKey: "acct-missing" })] }),
     );
 
-    expect(written).toEqual({ created: 0, reused: 0 });
+    expect(written).toMatchObject({ created: 0, reused: 0 });
+    expect(written.idByHandle.size).toBe(0);
     expect(scheduled.insert).not.toHaveBeenCalled();
   });
 
@@ -428,7 +471,8 @@ describe("writeBills", () => {
       input(),
     );
 
-    expect(written).toEqual({ created: 0, reused: 1 });
+    expect(written).toMatchObject({ created: 0, reused: 1 });
+    expect([...written.idByHandle.values()]).toEqual(["existing"]);
     expect(scheduled.insert).not.toHaveBeenCalled();
   });
 
@@ -442,6 +486,9 @@ describe("writeBills", () => {
       input({ bills: [bill(), bill({ handle: 8, seriesKey: 8 })] }),
     );
 
-    expect(written).toEqual({ created: 1, reused: 1 });
+    expect(written).toMatchObject({ created: 1, reused: 1 });
+    // Both handles name the one schedule the import created.
+    expect(new Set(written.idByHandle.values()).size).toBe(1);
+    expect(written.idByHandle.size).toBe(2);
   });
 });

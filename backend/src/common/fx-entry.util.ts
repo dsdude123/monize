@@ -1,5 +1,5 @@
 import { BadRequestException } from "@nestjs/common";
-import { roundMoney, roundToDecimals } from "./round.util";
+import { FIAT_MONEY_DECIMALS, roundMoney, roundToDecimals } from "./round.util";
 import { tr } from "../i18n/translate";
 
 /**
@@ -36,17 +36,16 @@ export interface FxEntry {
  * - Both fields null when no foreign entry is present.
  * - Both stripped to null when the entered currency equals the account
  *   currency (tolerant: an ordinary entry, not an error).
- * - Otherwise both retained, after checking the pair is complete, the rate is
- *   positive, and the original amount matches the sign of the (account
- *   currency) amount.
+ * - Otherwise retain the complete pair after checking the signs and rate.
+ *   Only a scheduled posting with a pinned total and zero foreign units
+ *   can supply an explicit null rate.
  *
  * The account-currency `amount` and `currencyCode` are never modified here.
- * Shared by transactions and scheduled transactions so the two surfaces accept
- * exactly the same payloads and reject the same ones.
  */
 export function normalizeFxEntry(
   input: FxEntryInput,
   accountCurrencyCode: string,
+  options?: { fromScheduledPosting?: boolean },
 ): FxEntry {
   const hasAmount =
     input.originalAmount !== undefined && input.originalAmount !== null;
@@ -77,6 +76,15 @@ export function normalizeFxEntry(
   }
 
   const rate = input.exchangeRate;
+  // A pinned posting has a known account total but no implied rate when
+  // the divisor is zero. Only the posting service supplies an explicit null.
+  if (
+    options?.fromScheduledPosting &&
+    input.originalAmount === 0 &&
+    rate === null
+  ) {
+    return { originalAmount: 0, originalCurrencyCode: code };
+  }
   if (rate === undefined || rate === null || Number(rate) <= 0) {
     throw new BadRequestException(
       tr(
@@ -110,6 +118,19 @@ export interface FxConversion {
   amount: number;
 }
 
+/** Options for `applyFxConversion`. */
+export interface FxConversionOptions {
+  /**
+   * The money precision of the currency converted INTO (the account's):
+   * `moneyDecimalsFor(currency.decimalPlaces)`. Defaults to
+   * `FIAT_MONEY_DECIMALS`, so a fiat conversion rounds exactly as before;
+   * converting into a coin passes the coin's eight places, so 1,700 CAD at
+   * 0.0000073529 is 0.01249993 BTC rather than 0.0125
+   * (`docs/specs/money-precision.md` decision 5).
+   */
+  toDecimals?: number;
+}
+
 /**
  * Convert a foreign amount into the account currency at `rate`, folding in the
  * account's foreign-transaction fee the same way the transaction form does:
@@ -117,6 +138,9 @@ export interface FxConversion {
  *   base   = round(originalAmount x rate)
  *   fee    = -round(|base| x feePercent / 100)
  *   amount = base + fee
+ *
+ * All three are in the account currency, so all three round at
+ * `options.toDecimals`; the source amount is used as given, never rounded.
  *
  * No split is created for the fee -- it is part of what the account is charged,
  * and the Foreign Currency Fees report derives it back out of
@@ -127,13 +151,15 @@ export function applyFxConversion(
   originalAmount: number,
   rate: number,
   fxFeePercent?: number | null,
+  options: FxConversionOptions = {},
 ): FxConversion {
-  const base = roundMoney(originalAmount * rate);
+  const decimals = options.toDecimals ?? FIAT_MONEY_DECIMALS;
+  const base = roundMoney(originalAmount * rate, decimals);
   const fee =
     fxFeePercent && fxFeePercent > 0
-      ? -roundMoney((Math.abs(base) * fxFeePercent) / 100)
+      ? -roundMoney((Math.abs(base) * fxFeePercent) / 100, decimals)
       : 0;
-  return { base, fee, amount: roundMoney(base + fee) };
+  return { base, fee, amount: roundMoney(base + fee, decimals) };
 }
 
 /**

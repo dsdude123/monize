@@ -1,7 +1,11 @@
 import { describe, it, expect, vi } from 'vitest';
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import { act, render, screen } from '@/test/render';
 import { SwipeShell } from './SwipeShell';
+import { PUBLIC_PATHS } from '@/lib/public-paths';
 import { sharedExpensesApi } from '@/lib/shared-expenses';
+import { useHelpStore } from '@/store/helpStore';
 
 vi.mock('@/lib/shared-expenses', () => ({ sharedExpensesApi: { review: vi.fn() } }));
 
@@ -104,10 +108,54 @@ describe('SwipeShell', () => {
     expect(screen.queryByTestId('app-header')).not.toBeInTheDocument();
   });
 
+  it.each([...PUBLIC_PATHS])('draws no app frame on the public route %s', (path) => {
+    // A public route has no session: the header's requests would 401 and send
+    // the visitor to /login before the page could show its form.
+    mockPathname = path;
+    render(<SwipeShell><div>Public page</div></SwipeShell>);
+    expect(screen.getByText('Public page')).toBeInTheDocument();
+    expect(screen.queryByTestId('app-header')).not.toBeInTheDocument();
+  });
+
+  it.each(['/setup-2fa', '/change-password'])('draws no app frame on the signed-in step %s', (path) => {
+    mockPathname = path;
+    render(<SwipeShell><div>Step</div></SwipeShell>);
+    expect(screen.queryByTestId('app-header')).not.toBeInTheDocument();
+  });
+
   it('treats /forgot-password as an auth route', () => {
     mockPathname = '/forgot-password';
     render(<SwipeShell><p>Forgot password</p></SwipeShell>);
     expect(screen.queryByTestId('app-header')).not.toBeInTheDocument();
+  });
+
+  it('makes room beside the page for the docked help panel on a wide screen, as wide as the variable says', () => {
+    mockPathname = '/budgets';
+    useHelpStore.setState(useHelpStore.getInitialState(), true);
+    const { container, unmount } = render(<SwipeShell><p>Content</p></SwipeShell>);
+    const wrapper = container.firstChild as HTMLElement;
+    expect(wrapper.className).not.toContain('xl:pr-');
+
+    act(() => useHelpStore.getState().openAt({ page: 'budgets' }));
+    // The class is a literal so Tailwind can see it; the width it reads is the
+    // panel's own variable (HelpPanel.test.tsx covers what writes it), and the
+    // shell measures and sets nothing itself.
+    expect(wrapper.className).toContain('xl:pr-(--help-panel-width)');
+    expect(wrapper.getAttribute('style')).toBeNull();
+
+    act(() => useHelpStore.getState().setExpanded(true));
+    expect(wrapper.className).not.toContain('xl:pr-');
+    unmount();
+    act(() => useHelpStore.getState().close());
+  });
+
+  it('drops an open help panel on the sign-in screens', () => {
+    mockPathname = '/login';
+    useHelpStore.setState(useHelpStore.getInitialState(), true);
+    useHelpStore.getState().openAt({ page: 'budgets' });
+    useHelpStore.getState().setPinned(true);
+    render(<SwipeShell><p>Login form</p></SwipeShell>);
+    expect(useHelpStore.getState().open).toBe(false);
   });
 
   it('wraps content in overflow-x-clip container on app pages', () => {
@@ -118,6 +166,25 @@ describe('SwipeShell', () => {
     // position:sticky and IntersectionObserver viewport behavior
     expect(wrapper.className).toContain('overflow-x-clip');
     expect(wrapper.className).not.toContain('overflow-x-hidden');
+  });
+
+  it('spells overflow-x-clip as a token Tailwind can find in the source', () => {
+    // Tailwind generates a utility only for a class it finds as a whole token
+    // in the source. Glued to a template expression (`overflow-x-clip${...}`)
+    // it is never generated: the element carries the class name, the test
+    // above still passes, and the header's overflow scrolls the page sideways.
+    const source = readFileSync(join(__dirname, 'SwipeShell.tsx'), 'utf-8');
+    expect(source).toMatch(/overflow-x-clip(?=['"`\s])/);
+    expect(source).not.toMatch(/overflow-x-clip\$\{/);
+  });
+
+  it('spells the help panel push as a whole token Tailwind can find in the source', () => {
+    // The className assertion above cannot tell a class Tailwind generated from
+    // one it never saw; the E2E resize step reads the computed padding. This is
+    // the cheap half: the token is whole, and no template expression touches it.
+    const source = readFileSync(join(__dirname, 'SwipeShell.tsx'), 'utf-8');
+    expect(source).toMatch(/'xl:pr-\(--help-panel-width\)'/);
+    expect(source).not.toMatch(/xl:pr-\(--help-panel-width\)\$\{/);
   });
 
   it('renders BackendDownBanner on app pages', () => {

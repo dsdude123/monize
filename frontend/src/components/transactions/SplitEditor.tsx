@@ -1,43 +1,63 @@
 'use client';
 
+import { signByCategoryType } from '@/lib/category-type';
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useTranslations } from 'next-intl';
 import { Input } from '@/components/ui/Input';
-import { CurrencyInput } from '@/components/ui/CurrencyInput';
 import { Button } from '@/components/ui/Button';
 import { Select } from '@/components/ui/Select';
 import { Combobox } from '@/components/ui/Combobox';
 import { MultiSelect } from '@/components/ui/MultiSelect';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { InfoTooltip } from '@/components/ui/InfoTooltip';
 import { Category } from '@/types/category';
 import { Account } from '@/types/account';
 import { Tag, TagUsageMap } from '@/types/tag';
-import { CreateSplitData, InvestmentSplitDetails } from '@/types/transaction';
-import { buildCategoryTree } from '@/lib/categoryUtils';
+import { InvestmentSplitDetails } from '@/types/transaction';
+import type { ChargeLineDraft } from '@/lib/investment-charges';
+import type { SplitRow } from './split-rows';
+import { buildCategoryPickerOptions } from '@/lib/categoryUtils';
+import { categoryFitsHolder, type CategoryHolder } from '@/lib/category-type';
 import { FALLBACK_DEFAULT_CURRENCY } from '@/lib/default-currency';
-import { roundMoney, roundToCents, roundToDecimals, getCurrencySymbol, getDecimalPlacesForCurrency } from '@/lib/format';
+import {
+  roundMoney,
+  roundToDecimals,
+  roundToEntryPlaces,
+  getCurrencySymbol,
+  getDecimalPlacesForCurrency,
+  moneyDecimalsForCurrency,
+} from '@/lib/format';
+import { allocateEvenly } from '@/lib/split-distribution';
 import { useLocalizedAmount } from '@/hooks/useLocalizedAmount';
 import { buildAccountDropdownOptions } from '@/lib/account-utils';
 import { useAccountOptionLabel } from '@/hooks/useMainAccountName';
 import { InvestmentSplitFields } from './InvestmentSplitFields';
-import { RemoveSplitLineButton } from './SplitLineButtons';
+import {
+  AddLineFooterButton,
+  AddRemainingToLineButton,
+  RemoveSplitLineButton,
+} from './SplitLineButtons';
+import {
+  useSplitTransferFxAutofill,
+  currentTransferTargetAmount,
+  SplitFxPatch,
+} from './useSplitTransferFxAutofill';
+import { splitTransferPair } from './split-transfer-currency';
+import {
+  distributeRemainderProportionally,
+  splitRemainder,
+  remainderLine,
+  splitLinePlaces,
+} from './split-remainder';
+import { SplitAmountFields } from './SplitAmountFields';
 import { TRANSACTION_NOTE_MAX_LENGTH } from '@/lib/transaction-note';
-import { isUuid, randomUuid } from '@/lib/uuid';
 import { buildTagOptions } from '@/lib/tag-options';
 import { Th } from '@/components/ui/Table';
+import { categoryPickerIcon } from '@/components/categories/CategoryPickerIcon';
+import { AccountSelect } from '@/components/accounts/shared/AccountSelect';
 
-export type SplitType = 'category' | 'transfer' | 'investment';
-
-export interface SplitRow extends CreateSplitData {
-  id: string; // Temporary ID for React keys
-  splitType: SplitType;
-  // Real user intent (issue #1167 R9-F2): true once the user edits this line's FX
-  // rate input, so a re-entered rate on a *continuing* investment line is honoured
-  // for the current pair even when its value equals the stale stored one. Reset
-  // when the security (and thus the pair) changes. UI-only -- the serializer turns
-  // it into `rateExplicit`; it never reaches an ordinary transaction DTO.
-  exchangeRateEdited?: boolean;
-}
+export type { SplitType, SplitRow } from './split-rows';
+export { createEmptySplits, toSplitRows, toCreateSplitData } from './split-rows';
 
 interface SplitEditorProps {
   splits: SplitRow[];
@@ -78,12 +98,35 @@ interface SplitEditorProps {
    * non-split transaction form's category field; when omitted, typed text that
    * matches nothing is discarded, which is what every split line used to do.
    */
-  onCreateCategory?: (name: string) => Promise<Category | null | undefined>;
+  /**
+   * Create a category from typed text: a Transfer category when typed on a
+   * transfer line (`holder` "transfer"), otherwise an Income or Expense one.
+   */
+  onCreateCategory?: (
+    name: string,
+    holder?: CategoryHolder,
+  ) => Promise<Category | null | undefined>;
   /**
    * The parent transaction's date (`YYYY-MM-DD`). An investment line prefills its
    * FX rate from the rate for this day (INV-FX-001), never the latest.
    */
   transactionDate?: string;
+  /**
+   * Offer an "Amount Received" on a transfer line whose target account is in
+   * another currency, prefilled from the rate for `transactionDate` and
+   * editable. The transaction form sets it, and the Post and override dialogs
+   * for one occurrence: the field is saved as the line's
+   * `transferTargetAmount`, which a schedule's template does not store.
+   */
+  crossCurrencyTransfers?: boolean;
+  /**
+   * An investment line edits its fees and taxes as charge lines and a
+   * distribution its income category (`docs/specs/investment-charges.md`
+   * sections 2.4 and 7.4), saved with `toCreateSplitData`'s
+   * `investmentCharges`. The transaction and schedule forms set it; the Post
+   * and override dialogs, which do not edit an occurrence's lines, do not.
+   */
+  investmentCharges?: boolean;
 }
 
 // A stable default, so an absent prop does not rebuild the tag options every render.
@@ -107,6 +150,8 @@ export function SplitEditor({
   displayRate,
   onCreateCategory,
   transactionDate,
+  crossCurrencyTransfers = false,
+  investmentCharges = false,
 }: SplitEditorProps) {
   const t = useTranslations('transactions');
   // Read-only amounts, grouped in the user's number locale (en-US unchanged).
@@ -114,7 +159,18 @@ export function SplitEditor({
   const accountOptionLabel = useAccountOptionLabel({ withCurrency: false });
   const investmentSplitsEnabled = parentAccountSubType === 'INVESTMENT_CASH';
   const currencySymbol = getCurrencySymbol(currencyCode);
-  const decimals = getDecimalPlacesForCurrency(currencyCode);
+  // A coin the registry does not hold yet is entered at the column scale
+  // (`awaitsRegisteredPlaces`), not `Intl`'s guess of two, so a line typed
+  // before `GET /currencies` answers is not rounded to cents.
+  const decimals = splitLinePlaces(currencyCode);
+  // The account currency's money precision: four for fiat, a coin's eight.
+  // Every line, total and remainder sums and compares at it.
+  const money = moneyDecimalsForCurrency(currencyCode);
+  // A share the editor computes itself (Distribute Evenly / Proportionally) is
+  // allocated in whole units of the places the line is shown in (`decimals`:
+  // cents for EUR, whole yen, a coin's own places) by `allocateByWeight`,
+  // never at the money precision: 99.99 / 2 at four places is 49.995 twice,
+  // which sums exactly yet shows as 50.00 + 50.00 (#3118).
   const [localSplits, setLocalSplits] = useState<SplitRow[]>(splits);
 
   // Foreign-currency editing toggle. Available only when a display currency and
@@ -139,9 +195,12 @@ export function SplitEditor({
   const toDisplayAmount = (accountAmount: number) =>
     foreignActive ? roundToDecimals(accountAmount / rate, activeDecimals) : accountAmount;
   // Convert an amount typed in the currently shown currency back to the stored
-  // account currency (always rounded to cents, matching the rest of the editor).
+  // account currency, rounded to cents as the rest of the editor does, or to a
+  // coin's own places from the currency registry (a -0.0051 BTC line was
+  // stored as -0.01).
+  const toStoredPlaces = (amount: number) => roundToEntryPlaces(amount, currencyCode);
   const fromDisplayAmount = (displayAmount: number) =>
-    foreignActive ? roundToCents(displayAmount * rate) : roundToCents(displayAmount);
+    toStoredPlaces(foreignActive ? displayAmount * rate : displayAmount);
   // Index of the split pending removal that would convert the transaction back
   // to a regular one (only set while the confirmation dialog is open).
   const [convertPendingIndex, setConvertPendingIndex] = useState<number | null>(null);
@@ -149,16 +208,22 @@ export function SplitEditor({
   // Always show Type column since a transaction will always have an account
   const supportsTransfers = true;
 
-  // Memoize category options to avoid rebuilding on every render
-  const categoryOptions = useMemo(() => buildCategoryTree(categories).map(({ category }) => {
-    const parentCategory = category.parentId
-      ? categories.find(c => c.id === category.parentId)
-      : null;
-    return {
-      value: category.id,
-      label: parentCategory ? `${parentCategory.name}: ${category.name}` : category.name,
-    };
-  }), [categories]);
+  // The pickers by what holds the category (INV-CATEGORY-001): a category
+  // line offers Income and Expense only; a transfer line every type, Transfer
+  // categories first.
+  const toPickerOption = (category: Category, label: string) => ({
+    value: category.id,
+    label,
+    icon: categoryPickerIcon(category),
+  });
+  const categoryOptions = useMemo(
+    () => buildCategoryPickerOptions(categories, 'category', toPickerOption),
+    [categories],
+  );
+  const transferCategoryOptions = useMemo(
+    () => buildCategoryPickerOptions(categories, 'transfer', toPickerOption),
+    [categories],
+  );
 
   // Memoize tag options for multiselect
   const tagOptions = useMemo(() => buildTagOptions(tags, tagUsage), [tags, tagUsage]);
@@ -190,7 +255,7 @@ export function SplitEditor({
   // A category created from a split line is applied before the parent's own
   // state update has re-rendered this component, so the new row is not in
   // `categories` yet. Remember what was created here so the income/expense sign
-  // rules below can still read its `isIncome` flag on the very first apply.
+  // rules below can still read its type on the very first apply.
   const createdCategoriesRef = useRef<Category[]>([]);
   const findCategory = useCallback(
     (id: string): Category | undefined =>
@@ -199,11 +264,62 @@ export function SplitEditor({
     [categories],
   );
 
-  const splitsTotal = localSplits.reduce((sum, s) => sum + (Number(s.amount) || 0), 0);
-  const remaining = Number(transactionAmount) - splitsTotal;
+  // The splits as last committed, for a rate that arrives between renders.
+  const splitsRef = useRef(localSplits);
+  useEffect(() => {
+    splitsRef.current = localSplits;
+  });
+
+  const defaultSign: 1 | -1 = Number(transactionAmount) > 0 ? 1 : -1;
+  const transferPairOf = (split: SplitRow) =>
+    crossCurrencyTransfers
+      ? splitTransferPair(split, accounts, currencyCode, sourceAccountId, defaultSign)
+      : null;
+  const applyFxPatches = (patches: Record<string, SplitFxPatch>) => {
+    const next = splitsRef.current.map((split) =>
+      patches[split.id] ? { ...split, ...patches[split.id] } : split,
+    );
+    splitsRef.current = next;
+    setLocalSplits(next);
+    onChange(next);
+  };
+  const transferFx = useSplitTransferFxAutofill<SplitRow>({
+    fromCurrency: currencyCode,
+    date: transactionDate,
+    lines: localSplits,
+    pairOf: transferPairOf,
+    defaultSign,
+    onPatch: applyFxPatches,
+  });
+
+  // Every change to the lines lands here. A moved amount re-derives the
+  // received amount of a cross-currency transfer line still holding a derived
+  // one; a typed received amount skips that, since it is the user's figure.
+  const commitSplits = (next: SplitRow[], options: { reconcile?: boolean } = {}) => {
+    const committed =
+      options.reconcile === false ? next : transferFx.reconcile(localSplits, next);
+    splitsRef.current = committed;
+    setLocalSplits(committed);
+    onChange(committed);
+  };
+
+  const handleTargetAmountChange = (index: number, value: number | undefined) => {
+    const line = localSplits[index];
+    const newSplits = [...localSplits];
+    newSplits[index] = { ...line, ...transferFx.editTarget(line, value) };
+    commitSplits(newSplits, { reconcile: false });
+  };
+
+  // Summed and compared at the account currency's money precision (four for
+  // fiat, a coin's eight), the rule the server's `validateSplitAmountSum`
+  // applies (`sumMoney` of the lines against `roundMoney` of the total). A
+  // one-cent tolerance read a 0.0049 BTC remainder as balanced, disabled "Add
+  // remaining", and the save was refused. A fiat amount is entered at two
+  // places, so its lines already sum exactly.
+  const { splitsTotal, remaining } = splitRemainder(localSplits, Number(transactionAmount), money);
   // Balance is always judged in the account currency so distribution and the
   // balanced/remaining indicators stay exact regardless of the display currency.
-  const isBalanced = Math.abs(remaining) < 0.01;
+  const isBalanced = remaining === 0;
   // Footer figures rendered in whichever currency the amounts are shown in.
   const displaySplitsTotal = toDisplayAmount(splitsTotal);
   const displayRemaining = toDisplayAmount(remaining);
@@ -215,17 +331,25 @@ export function SplitEditor({
     // If changing split type, clear the other-kind fields
     if (field === 'splitType') {
       if (value === 'category') {
+        // A category line takes no Transfer category: one the transfer line
+        // held is cleared, an Income or Expense one stays.
+        const held = newSplits[index].categoryId
+          ? findCategory(newSplits[index].categoryId!)
+          : undefined;
         newSplits[index] = {
           ...newSplits[index],
           splitType: 'category',
+          ...(held && !categoryFitsHolder(held, 'category') ? { categoryId: undefined } : {}),
           transferAccountId: undefined,
+          transferTargetAmount: undefined,
           investment: undefined,
         };
       } else if (value === 'transfer') {
+        // A transfer line takes a category of any type, so the line keeps it.
         newSplits[index] = {
           ...newSplits[index],
           splitType: 'transfer',
-          categoryId: undefined,
+          transferTargetAmount: undefined,
           investment: undefined,
         };
       } else {
@@ -234,11 +358,11 @@ export function SplitEditor({
           splitType: 'investment',
           categoryId: undefined,
           transferAccountId: undefined,
+          transferTargetAmount: undefined,
           investment: newSplits[index].investment ?? { action: 'BUY' },
         };
       }
-      setLocalSplits(newSplits);
-      onChange(newSplits);
+      commitSplits(newSplits);
       return;
     }
 
@@ -252,7 +376,11 @@ export function SplitEditor({
       const { investment, amount, meta } = value as {
         investment: InvestmentSplitDetails;
         amount: number;
-        meta?: { rateEdited?: boolean; securityChanged?: boolean };
+        meta?: {
+          rateEdited?: boolean;
+          securityChanged?: boolean;
+          chargeLines?: ChargeLineDraft[];
+        };
       };
       const prevEdited = newSplits[index].exchangeRateEdited ?? false;
       const exchangeRateEdited = meta?.securityChanged
@@ -263,21 +391,35 @@ export function SplitEditor({
         investment,
         amount,
         exchangeRateEdited,
+        ...(meta?.chargeLines ? { chargeLines: meta.chargeLines } : {}),
       };
-      setLocalSplits(newSplits);
-      onChange(newSplits);
+      commitSplits(newSplits);
+      return;
+    }
+
+    // A received amount belongs to the account it arrived in: another target
+    // starts empty and is filled from that pair's rate, as on a transfer.
+    if (field === 'transferAccountId') {
+      newSplits[index] = {
+        ...newSplits[index],
+        transferAccountId: value,
+        transferTargetAmount: undefined,
+        transferTargetFromCurrency: undefined,
+      };
+      commitSplits(newSplits);
       return;
     }
 
     // If changing category, adjust the amount sign based on income/expense
-    if (field === 'categoryId' && value) {
+    // A transfer line's sign is its direction: its category, of any type,
+    // never re-signs it, as a transfer's category never re-signs the transfer.
+    if (field === 'categoryId' && value && newSplits[index].splitType !== 'transfer') {
       const category = findCategory(value);
       // A category with automatic sign turned off keeps whatever sign was typed.
       if (category && category.effectiveAutoSign !== false) {
         const currentAmount = Number(newSplits[index].amount) || 0;
         if (currentAmount !== 0) {
-          const absAmount = Math.abs(currentAmount);
-          const newAmount = category.isIncome ? absAmount : -absAmount;
+          const newAmount = signByCategoryType(category, currentAmount);
           if (newAmount !== currentAmount) {
             newSplits[index] = { ...newSplits[index], amount: newAmount };
           }
@@ -286,13 +428,14 @@ export function SplitEditor({
         // When the first split's category is set, adjust the transaction total sign
         // to match (analogous to how normal transactions infer sign from category)
         if (index === 0 && onTransactionAmountChange && transactionAmount !== 0) {
-          const absTotal = Math.abs(transactionAmount);
-          const newTotal = category.isIncome ? absTotal : -absTotal;
+          const newTotal = signByCategoryType(category, transactionAmount);
           if (newTotal !== transactionAmount) {
             onTransactionAmountChange(newTotal);
-            // Flip uncategorized splits to keep them consistent with the new sign
+            // Flip uncategorized splits to keep them consistent with the new
+            // sign, and every transfer line: its category, of any type, says
+            // what the transfer is for, never which way it runs.
             for (let i = 0; i < newSplits.length; i++) {
-              if (i !== index && !newSplits[i].categoryId) {
+              if (i !== index && (newSplits[i].splitType === 'transfer' || !newSplits[i].categoryId)) {
                 const amt = Number(newSplits[i].amount) || 0;
                 if (amt !== 0) {
                   newSplits[i] = { ...newSplits[i], amount: -amt };
@@ -305,8 +448,9 @@ export function SplitEditor({
     }
 
     // If changing amount, adjust sign based on selected category
-    // But respect explicit sign changes (same pattern as handleAmountChange)
-    if (field === 'amount') {
+    // But respect explicit sign changes (same pattern as handleAmountChange).
+    // A transfer line's sign is its direction, whatever its category's type.
+    if (field === 'amount' && newSplits[index].splitType !== 'transfer') {
       const categoryId = newSplits[index].categoryId;
       if (categoryId) {
         const category = findCategory(categoryId);
@@ -318,8 +462,7 @@ export function SplitEditor({
             const isJustSignChange = Math.abs(currentAmount) === Math.abs(newAmount) && Math.abs(currentAmount) !== 0;
 
             if (!isJustSignChange && category.effectiveAutoSign !== false) {
-              const absAmount = Math.abs(newAmount);
-              value = category.isIncome ? absAmount : -absAmount;
+              value = signByCategoryType(category, newAmount);
             }
           }
         }
@@ -327,8 +470,7 @@ export function SplitEditor({
     }
 
     newSplits[index] = { ...newSplits[index], [field]: value };
-    setLocalSplits(newSplits);
-    onChange(newSplits);
+    commitSplits(newSplits);
   };
 
   // The apply step of an asynchronous create has to run against the splits as
@@ -343,9 +485,13 @@ export function SplitEditor({
   // Create a category from the text typed into a split line and assign it to
   // the row that asked. The row is addressed by its id rather than its index
   // for the same reason.
-  const handleCategoryCreate = async (splitId: string, name: string) => {
+  const handleCategoryCreate = async (
+    splitId: string,
+    name: string,
+    holder: CategoryHolder = 'category',
+  ) => {
     if (!onCreateCategory) return;
-    const category = await onCreateCategory(name);
+    const category = await onCreateCategory(name, holder);
     if (!category) return;
     createdCategoriesRef.current = [...createdCategoriesRef.current, category];
     const { localSplits: current, handleSplitChange: applyChange } = latestRef.current;
@@ -356,18 +502,44 @@ export function SplitEditor({
     applyChange(index, 'categoryId', category.id);
   };
 
+  // An investment line's fees, taxes and income category, where the host
+  // edits them; nothing, so the line keeps its one commission, elsewhere.
+  const investmentChargeProps = (split: SplitRow) =>
+    investmentCharges
+      ? {
+          chargeLines: split.chargeLines ?? [],
+          categories,
+          onCreateCategory,
+          loadedInvestment: split.loadedInvestment,
+        }
+      : {};
+
+  // A transfer line's optional category, of any type, which the row it links
+  // in the other account holds too (INV-CATEGORY-002).
+  const renderTransferCategory = (
+    split: SplitRow,
+    index: number,
+    currentCategory: Category | null | undefined,
+  ) => (
+    <Combobox
+      aria-label={t('splitEditor.transferCategoryForSplit', { number: index + 1 })}
+      placeholder={t('splitEditor.transferCategoryPlaceholder')}
+      options={transferCategoryOptions}
+      value={split.categoryId || ''}
+      initialDisplayValue={currentCategory?.name || ''}
+      onChange={(categoryId) => handleSplitChange(index, 'categoryId', categoryId || undefined)}
+      onCreateNew={
+        onCreateCategory ? (name) => handleCategoryCreate(split.id, name, 'transfer') : undefined
+      }
+      allowCustomValue={!!onCreateCategory}
+      valueIsId
+      disabled={disabled}
+    />
+  );
+
+  // A new line is pre-filled with the remaining amount, at the currency's money precision.
   const addSplit = () => {
-    const newSplit: SplitRow = {
-      id: `temp-${randomUuid()}`,
-      splitType: 'category',
-      categoryId: undefined,
-      transferAccountId: undefined,
-      amount: roundMoney(remaining), // Pre-fill with remaining amount, rounded to the stored 4 decimals
-      memo: '',
-    };
-    const newSplits = [...localSplits, newSplit];
-    setLocalSplits(newSplits);
-    onChange(newSplits);
+    commitSplits([...localSplits, remainderLine(remaining, money)]);
   };
 
   // Whether removing the row at `index` is allowed. Above two splits removal is
@@ -386,8 +558,7 @@ export function SplitEditor({
   const removeSplit = (index: number) => {
     if (localSplits.length > 2) {
       const newSplits = localSplits.filter((_, i) => i !== index);
-      setLocalSplits(newSplits);
-      onChange(newSplits);
+      commitSplits(newSplits);
       return;
     }
     // At two splits, deleting one converts back to a regular transaction.
@@ -406,92 +577,59 @@ export function SplitEditor({
   const distributeEvenly = () => {
     if (localSplits.length === 0) return;
 
-    const totalAmount = roundMoney(Number(transactionAmount));
-    // Round each split to 2 decimal places (cents)
-    const amountPerSplit = roundMoney(totalAmount / localSplits.length);
-
-    // Distribute evenly, putting the remainder on the last row for an exact sum.
-    const newSplits = localSplits.map((split, index) => {
-      if (index === localSplits.length - 1) {
-        const otherSplitsTotal = roundMoney(amountPerSplit * (localSplits.length - 1));
-        const lastAmount = roundMoney(totalAmount - otherSplitsTotal);
-        return { ...split, amount: lastAmount };
-      }
-      return { ...split, amount: amountPerSplit };
-    });
-
-    setLocalSplits(newSplits);
-    onChange(newSplits);
+    const totalAmount = roundMoney(Number(transactionAmount), money);
+    // Whole units each, the lines within one unit of each other.
+    const shares = allocateEvenly(totalAmount, localSplits.length, decimals, money);
+    commitSplits(localSplits.map((split, index) => ({ ...split, amount: shares[index] })));
   };
 
   // Add unassigned amount to a specific split
   const addRemainingToSplit = (index: number) => {
-    if (Math.abs(remaining) < 0.01) return; // No remaining amount
+    if (isBalanced) return; // No remaining amount
 
     const newSplits = [...localSplits];
     const currentAmount = Number(newSplits[index].amount) || 0;
-    newSplits[index] = { ...newSplits[index], amount: roundMoney(currentAmount + remaining) };
-    setLocalSplits(newSplits);
-    onChange(newSplits);
+    newSplits[index] = { ...newSplits[index], amount: roundMoney(currentAmount + remaining, money) };
+    commitSplits(newSplits);
   };
 
   // Distribute the remaining amount proportionally across the splits based on
-  // their current amounts.
+  // their current amounts (evenly when every line is zero), each portion in
+  // whole units by the largest-remainder method (`allocateByWeight`).
   const distributeProportionally = () => {
-    if (localSplits.length === 0 || Math.abs(remaining) < 0.01) return;
-
-    const absTotal = localSplits.reduce((sum, s) => sum + Math.abs(Number(s.amount) || 0), 0);
-    const lastSplit = localSplits[localSplits.length - 1];
-
-    // If all splits are zero, fall back to equal distribution.
-    if (absTotal < 0.01) {
-      const perSplit = roundMoney(remaining / localSplits.length);
-      const newSplits = localSplits.map((split, index) => {
-        const currentAmount = Number(split.amount) || 0;
-        if (index === localSplits.length - 1) {
-          const distributed = roundMoney(perSplit * (localSplits.length - 1));
-          const lastPortion = roundMoney(remaining - distributed);
-          return { ...split, amount: roundMoney(currentAmount + lastPortion) };
-        }
-        return { ...split, amount: roundMoney(currentAmount + perSplit) };
-      });
-      setLocalSplits(newSplits);
-      onChange(newSplits);
-      return;
-    }
-
-    let distributedSoFar = 0;
-    const newSplits = localSplits.map((split) => {
-      const currentAmount = Number(split.amount) || 0;
-      const proportion = Math.abs(currentAmount) / absTotal;
-
-      if (split === lastSplit) {
-        // Last split absorbs the rounding remainder
-        const lastPortion = roundMoney(remaining - distributedSoFar);
-        return { ...split, amount: roundMoney(currentAmount + lastPortion) };
-      }
-
-      const portion = roundMoney(remaining * proportion);
-      distributedSoFar += portion;
-      return { ...split, amount: roundMoney(currentAmount + portion) };
-    });
-
-    setLocalSplits(newSplits);
-    onChange(newSplits);
+    if (localSplits.length === 0 || isBalanced) return;
+    commitSplits(distributeRemainderProportionally(localSplits, remaining, decimals, money));
   };
 
   // Set the transaction total to the sum of splits
   const setTotalToSplitsSum = () => {
     if (onTransactionAmountChange && splitsTotal !== 0) {
-      onTransactionAmountChange(roundMoney(splitsTotal));
+      onTransactionAmountChange(roundMoney(splitsTotal, money));
     }
   };
+
+  const renderAmountFields = (split: SplitRow, index: number) => (
+    <SplitAmountFields
+      pair={transferPairOf(split)}
+      amountCurrencyCode={foreignActive ? (displayCurrencyCode as string) : currencyCode}
+      amountSymbol={activeSymbol}
+      amountDecimals={activeDecimals}
+      amountValue={toDisplayAmount(split.amount)}
+      onAmountChange={(value) => handleSplitChange(index, 'amount', fromDisplayAmount(value ?? 0))}
+      receivedValue={currentTransferTargetAmount(split, currencyCode)}
+      onReceivedChange={(value) => handleTargetAmountChange(index, value)}
+      disabled={disabled}
+    />
+  );
 
   return (
     <div className="space-y-4">
       <div className="flex justify-between items-center gap-2 flex-wrap">
         <div className="flex items-center gap-2">
-          <h4 className="text-sm font-medium text-gray-700 dark:text-gray-300">{t('splitEditor.header')}</h4>
+          <h4 className="text-sm font-medium text-gray-700 dark:text-gray-300 flex items-center">
+            {t('splitEditor.header')}
+            <InfoTooltip text={t('splitEditor.headerTooltip')} learnMore="transactionSplits" />
+          </h4>
           {canToggleCurrency && (
             <div
               className="inline-flex overflow-hidden rounded-md border border-gray-300 dark:border-gray-600 text-xs"
@@ -533,7 +671,7 @@ export function SplitEditor({
             variant="outline"
             size="sm"
             onClick={distributeProportionally}
-            disabled={disabled || localSplits.length === 0 || Math.abs(remaining) < 0.01}
+            disabled={disabled || localSplits.length === 0 || isBalanced}
             title={t('splitEditor.distributeProportionallyTitle')}
           >
             {t('splitEditor.distributeProportionally')}
@@ -565,17 +703,11 @@ export function SplitEditor({
                     {t('splitEditor.splitLabel', { number: index + 1 })}
                   </span>
                   <div className="flex space-x-1">
-                    <button
-                      type="button"
+                    <AddRemainingToLineButton
                       onClick={() => addRemainingToSplit(index)}
-                      disabled={disabled || Math.abs(remaining) < 0.01}
-                      className="text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 disabled:opacity-50 disabled:cursor-not-allowed"
-                      title={Math.abs(remaining) < 0.01 ? t('splitEditor.noUnassigned') : t('splitEditor.addRemaining')}
-                    >
-                      <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
-                      </svg>
-                    </button>
+                      disabled={disabled || isBalanced}
+                      title={isBalanced ? t('splitEditor.noUnassigned') : t('splitEditor.addRemaining')}
+                    />
                     <RemoveSplitLineButton
                       onClick={() => removeSplit(index)}
                       disabled={disabled || !canRemoveRow(index)}
@@ -608,6 +740,7 @@ export function SplitEditor({
                     currencyCode={currencyCode}
                     transactionDate={transactionDate}
                     rateEdited={split.exchangeRateEdited}
+                    {...investmentChargeProps(split)}
                   />
                 ) : split.splitType === 'category' || !supportsTransfers ? (
                   // Same picker as the non-split form's Category field: an id-backed
@@ -633,28 +766,25 @@ export function SplitEditor({
                     disabled={disabled}
                   />
                 ) : (
-                  <Select
-                    options={[
-                      { value: '', label: t('splitEditor.selectAccount') },
-                      ...accountOptions,
-                    ]}
-                    value={split.transferAccountId || ''}
-                    onChange={(e) =>
-                      handleSplitChange(index, 'transferAccountId', e.target.value || undefined)
-                    }
-                    disabled={disabled}
-                    className="w-full"
-                  />
+                  <>
+                    <AccountSelect
+                      aria-label={t('splitEditor.accountForSplit', { number: index + 1 })}
+                      options={[
+                        { value: '', label: t('splitEditor.selectAccount') },
+                        ...accountOptions,
+                      ]}
+                      value={split.transferAccountId || ''}
+                      onChange={(e) =>
+                        handleSplitChange(index, 'transferAccountId', e.target.value || undefined)
+                      }
+                      disabled={disabled}
+                      className="w-full"
+                    />
+                    {renderTransferCategory(split, index, currentCategory)}
+                  </>
                 )}
                 <div className="grid grid-cols-2 gap-2">
-                  <CurrencyInput
-                    prefix={activeSymbol}
-                    value={toDisplayAmount(split.amount)}
-                    onChange={(value) => handleSplitChange(index, 'amount', fromDisplayAmount(value ?? 0))}
-                    allowSignToggle
-                    disabled={disabled}
-                    className="w-full"
-                  />
+                  {renderAmountFields(split, index)}
                   <Input
                     type="text"
                     value={split.memo || ''}
@@ -680,17 +810,7 @@ export function SplitEditor({
         </div>
         {/* Add Split + Total */}
         <div className="bg-gray-50 dark:bg-gray-800 border-t border-gray-200 dark:border-gray-700">
-          <button
-            type="button"
-            onClick={addSplit}
-            disabled={disabled}
-            className="w-full px-3 py-2 text-sm text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center space-x-1"
-          >
-            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
-            </svg>
-            <span>{t('splitEditor.addSplit')}</span>
-          </button>
+          <AddLineFooterButton onClick={addSplit} disabled={disabled} label={t('splitEditor.addSplit')} />
           <div className="px-3 py-2 border-t border-gray-200 dark:border-gray-700">
             <div className="flex items-center justify-between flex-wrap gap-1">
               <div className="flex items-center gap-2">
@@ -785,6 +905,7 @@ export function SplitEditor({
                       currencyCode={currencyCode}
                       transactionDate={transactionDate}
                       rateEdited={split.exchangeRateEdited}
+                      {...investmentChargeProps(split)}
                     />
                   ) : split.splitType === 'category' || !supportsTransfers ? (
                     // Same picker as the non-split form's Category field: an id-backed
@@ -810,29 +931,26 @@ export function SplitEditor({
                       disabled={disabled}
                     />
                   ) : (
-                    <Select
-                      options={[
-                        { value: '', label: t('splitEditor.selectAccount') },
-                        ...accountOptions,
-                      ]}
-                      value={split.transferAccountId || ''}
-                      onChange={(e) =>
-                        handleSplitChange(index, 'transferAccountId', e.target.value || undefined)
-                      }
-                      disabled={disabled}
-                      className="w-full"
-                    />
+                    <div className="space-y-1">
+                      <AccountSelect
+                        aria-label={t('splitEditor.accountForSplit', { number: index + 1 })}
+                        options={[
+                          { value: '', label: t('splitEditor.selectAccount') },
+                          ...accountOptions,
+                        ]}
+                        value={split.transferAccountId || ''}
+                        onChange={(e) =>
+                          handleSplitChange(index, 'transferAccountId', e.target.value || undefined)
+                        }
+                        disabled={disabled}
+                        className="w-full"
+                      />
+                      {renderTransferCategory(split, index, currentCategory)}
+                    </div>
                   )}
                 </td>
                 <td className="px-1 py-2">
-                  <CurrencyInput
-                    prefix={activeSymbol}
-                    value={toDisplayAmount(split.amount)}
-                    onChange={(value) => handleSplitChange(index, 'amount', fromDisplayAmount(value ?? 0))}
-                    allowSignToggle
-                    disabled={disabled}
-                    className="w-full"
-                  />
+                  {renderAmountFields(split, index)}
                 </td>
                 <td className="px-1 py-2">
                   <Input
@@ -858,22 +976,11 @@ export function SplitEditor({
                 )}
                 <td className="px-1 py-2">
                   <div className="flex space-x-1 justify-end">
-                    <button
-                      type="button"
+                    <AddRemainingToLineButton
                       onClick={() => addRemainingToSplit(index)}
-                      disabled={disabled || Math.abs(remaining) < 0.01}
-                      className="text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 disabled:opacity-50 disabled:cursor-not-allowed"
-                      title={Math.abs(remaining) < 0.01 ? t('splitEditor.noUnassigned') : t('splitEditor.addRemaining')}
-                    >
-                      <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          strokeWidth={2}
-                          d="M12 6v6m0 0v6m0-6h6m-6 0H6"
-                        />
-                      </svg>
-                    </button>
+                      disabled={disabled || isBalanced}
+                      title={isBalanced ? t('splitEditor.noUnassigned') : t('splitEditor.addRemaining')}
+                    />
                     <RemoveSplitLineButton
                       onClick={() => removeSplit(index)}
                       disabled={disabled || !canRemoveRow(index)}
@@ -889,17 +996,7 @@ export function SplitEditor({
             {/* Add Split Button Row */}
             <tr className="border-t border-gray-200 dark:border-gray-700">
               <td colSpan={(supportsTransfers ? 5 : 4) + (tagOptions.length > 0 ? 1 : 0)} className="p-0">
-                <button
-                  type="button"
-                  onClick={addSplit}
-                  disabled={disabled}
-                  className="w-full px-3 py-2 text-sm text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center space-x-1"
-                >
-                  <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
-                  </svg>
-                  <span>{t('splitEditor.addSplit')}</span>
-                </button>
+                <AddLineFooterButton onClick={addSplit} disabled={disabled} label={t('splitEditor.addSplit')} />
               </td>
             </tr>
             {/* Total Row */}
@@ -952,201 +1049,4 @@ export function SplitEditor({
       />
     </div>
   );
-}
-
-// Helper function to generate temporary IDs for new splits
-export function createEmptySplits(transactionAmount: number): SplitRow[] {
-  const halfAmount = roundMoney(Number(transactionAmount) / 2);
-  const otherHalf = roundMoney(Number(transactionAmount) - halfAmount);
-
-  return [
-    {
-      id: `temp-${Date.now()}-1`,
-      splitType: 'category',
-      categoryId: undefined,
-      transferAccountId: undefined,
-      amount: halfAmount,
-      memo: '',
-    },
-    {
-      id: `temp-${Date.now()}-2`,
-      splitType: 'category',
-      categoryId: undefined,
-      transferAccountId: undefined,
-      amount: otherHalf,
-      memo: '',
-    },
-  ];
-}
-
-// Convert API splits to SplitRow format. Accepts both transaction splits (with
-// `investmentTransaction` relation) and scheduled-transaction splits (with the
-// investment payload denormalized as `investment*` columns on the row itself).
-// A real server-issued split id is a UUID. A synthetic React key (a
-// pre-migration override's `override-N`, or a `temp-...` row the user just
-// added) is not, and must never be treated as source identity (issue #1167
-// R8-F1) -- it would be rejected by the DTO's `@IsUUID` and could masquerade as
-// a persistent id, so it is checked with `isUuid`.
-export function toSplitRows(splits: {
-  id?: string;
-  kind?: 'category' | 'transfer' | 'investment';
-  categoryId?: string | null;
-  transferAccountId?: string | null;
-  amount: number;
-  memo?: string | null;
-  tags?: { id: string }[];
-  investmentTransaction?: {
-    action: string;
-    securityId: string | null;
-    quantity: number | null;
-    price: number | null;
-    commission: number;
-    exchangeRate: number;
-  } | null;
-  // Scheduled-transaction-split shape
-  investmentAction?: string | null;
-  investmentSecurityId?: string | null;
-  investmentQuantity?: number | null;
-  investmentPrice?: number | null;
-  investmentCommission?: number | null;
-  investmentExchangeRate?: number | null;
-  investmentExchangeRateFromCurrency?: string | null;
-  investmentExchangeRateToCurrency?: string | null;
-  // Override JSON shape
-  splitKind?: 'category' | 'transfer' | 'investment';
-  investment?: {
-    action: string;
-    securityId?: string;
-    quantity?: number;
-    price?: number;
-    commission?: number;
-    exchangeRate?: number;
-    exchangeRateFromCurrency?: string;
-    exchangeRateToCurrency?: string;
-  };
-}[]): SplitRow[] {
-  return splits.map((split, index) => {
-    const kind: SplitType =
-      split.kind === 'investment' ||
-      split.splitKind === 'investment' ||
-      split.investmentTransaction ||
-      split.investmentAction ||
-      split.investment
-        ? 'investment'
-        : split.transferAccountId
-          ? 'transfer'
-          : 'category';
-    let investment: InvestmentSplitDetails | undefined;
-    if (split.investmentTransaction) {
-      investment = {
-        action: split.investmentTransaction.action as InvestmentSplitDetails['action'],
-        securityId: split.investmentTransaction.securityId ?? undefined,
-        quantity: Number(split.investmentTransaction.quantity ?? 0),
-        price: Number(split.investmentTransaction.price ?? 0),
-        commission: Number(split.investmentTransaction.commission ?? 0),
-        // A persisted rate of null is unknown FX, not 1 (issue #1167 R10-F1):
-        // coercing it to 1 lets the server bless a synthetic 1 as the current
-        // pair. Preserve undefined so the split carries no rate.
-        exchangeRate:
-          split.investmentTransaction.exchangeRate != null
-            ? Number(split.investmentTransaction.exchangeRate)
-            : undefined,
-      };
-    } else if (split.investmentAction) {
-      investment = {
-        action: split.investmentAction as InvestmentSplitDetails['action'],
-        securityId: split.investmentSecurityId ?? undefined,
-        quantity: Number(split.investmentQuantity ?? 0),
-        price: Number(split.investmentPrice ?? 0),
-        commission: Number(split.investmentCommission ?? 0),
-        // A persisted scheduled rate of null is unknown FX, not 1 (issue #1167
-        // R10-F1): coercing it to 1 lets a cosmetic edit bless a synthetic 1 as
-        // the current cross-currency pair. Preserve undefined -- the cross-currency
-        // field then resolves the real rate, and a matched null-rate source is not
-        // stamped unless the user actually enters one.
-        exchangeRate:
-          split.investmentExchangeRate != null
-            ? Number(split.investmentExchangeRate)
-            : undefined,
-        // Carry the server-recorded currency pair (issue #1167 F5-1) so a Post
-        // that resends this line unchanged lets the server tell a still-valid
-        // rate from a since-stale one, rather than trusting the scalar blindly.
-        exchangeRateFromCurrency:
-          split.investmentExchangeRateFromCurrency ?? undefined,
-        exchangeRateToCurrency:
-          split.investmentExchangeRateToCurrency ?? undefined,
-      };
-    } else if (split.investment) {
-      investment = {
-        action: split.investment.action as InvestmentSplitDetails['action'],
-        securityId: split.investment.securityId,
-        quantity: split.investment.quantity,
-        price: split.investment.price,
-        commission: split.investment.commission,
-        exchangeRate: split.investment.exchangeRate,
-        exchangeRateFromCurrency: split.investment.exchangeRateFromCurrency,
-        exchangeRateToCurrency: split.investment.exchangeRateToCurrency,
-      };
-    }
-    return {
-      id: split.id || `temp-${Date.now()}-${index}`,
-      // The source split's real id (undefined for a row the user just added), so
-      // an edit/post can name it as `sourceSplitId` and the server decides FX
-      // provenance by identity (issue #1167 F4). Only a real server id (a UUID)
-      // may become source identity: a synthetic React key (a pre-migration
-      // override's `override-N`, or a `temp-` row) is UI-only and would be
-      // rejected by the DTO's `@IsUUID` and, worse, could masquerade as a
-      // persistent id (issue #1167 R8-F1). Anything else stays undefined, which
-      // the server reads as "new/unidentified line".
-      sourceSplitId: isUuid(split.id) ? split.id : undefined,
-      splitType: kind,
-      categoryId: split.categoryId || undefined,
-      transferAccountId: split.transferAccountId || undefined,
-      investment,
-      amount: Number(split.amount),
-      memo: split.memo || '',
-      tagIds: split.tags?.map(t => t.id) || [],
-    };
-  });
-}
-
-// Convert SplitRow to API format (removes temporary id and splitType)
-// Convert SplitRow to API format (removes temporary id and splitType).
-//
-// `includeSourceIdentity` is opt-in and OFF by default: `sourceSplitId` is a
-// scheduled-transaction correlation field (issue #1167 F4) that the ordinary
-// transaction DTO does not accept, so emitting it there fails validation under
-// `forbidNonWhitelisted` (R7-F1). Only the scheduled create/update surface passes
-// it true.
-export function toCreateSplitData(
-  splits: SplitRow[],
-  options: { includeSourceIdentity?: boolean } = {},
-): CreateSplitData[] {
-  return splits.map((split) => ({
-    splitKind: split.splitType,
-    categoryId: split.splitType === 'category' ? split.categoryId : undefined,
-    transferAccountId: split.splitType === 'transfer' ? split.transferAccountId : undefined,
-    investment: split.splitType === 'investment' ? split.investment : undefined,
-    amount: split.amount,
-    memo: split.memo || undefined,
-    tagIds: split.tagIds && split.tagIds.length > 0 ? split.tagIds : undefined,
-    // Carry the source split id only for scheduled surfaces that decide FX
-    // provenance by identity; undefined for a row the user added.
-    sourceSplitId: options.includeSourceIdentity
-      ? split.sourceSplitId
-      : undefined,
-    // The line's FX rate is a deliberate value for the current settlement pair,
-    // so the server stamps that pair rather than treating the line as an
-    // unidentified legacy row (issue #1167 R8-F2/R9-F2). True for a genuinely new
-    // investment line (no source identity), or a continuing one whose rate the
-    // user actually edited (`exchangeRateEdited`) -- the latter closes the
-    // same-value re-entry edge where the re-typed value equals the stale stored
-    // one. Scheduled surfaces only, alongside the source-identity opt-in.
-    rateExplicit:
-      options.includeSourceIdentity &&
-      split.splitType === 'investment' &&
-      (!split.sourceSplitId || split.exchangeRateEdited === true)
-        ? true
-        : undefined,
-  }));
 }

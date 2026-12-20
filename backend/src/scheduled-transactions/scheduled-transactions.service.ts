@@ -1,6 +1,7 @@
 import {
   Injectable,
   ConflictException,
+  ForbiddenException,
   NotFoundException,
   BadRequestException,
   Inject,
@@ -22,6 +23,43 @@ import {
 import { CreateScheduledTransactionDto } from "./dto/create-scheduled-transaction.dto";
 import { UpdateScheduledTransactionDto } from "./dto/update-scheduled-transaction.dto";
 import { CreateScheduledTransactionSplitDto } from "./dto/create-scheduled-transaction-split.dto";
+import {
+  categoryFits,
+  fitCategories,
+  fitCategory,
+} from "../categories/category-fit";
+import { clearTransferCategoriesFromOverrides } from "./scheduled-category-fit";
+import {
+  chargesToPost,
+  clearScheduledInvestmentCharges,
+  loadScheduledChargeLines,
+  namesInvestmentCategory,
+  resolveScheduledInvestmentCharges,
+  ScheduledChargeResolution,
+  writeScheduledInvestmentCharges,
+  attachScheduledInvestmentCharges,
+  writeScheduledSplitCharges,
+} from "./scheduled-investment-charges";
+import {
+  attachScheduledSplitCharges,
+  loadScheduledSplitTemplates,
+  matchSplitTemplates,
+  OccurrenceSplitLine,
+  occurrenceSplitCharges,
+  rekeyOverrideSplits,
+  resolveScheduledSplitCharges,
+  ScheduledSplitTemplate,
+  splitsNameInvestmentCategory,
+  templateChargesToPost,
+  templatesOfSplits,
+  withPostedCharges,
+} from "./scheduled-split-investment-charges";
+import {
+  applicableReceivedAmount,
+  loadReceivedAmountCurrencies,
+} from "./scheduled-split-received-amount";
+import { actionTakesIncomeCategory } from "../securities/investment-charges.util";
+import { chargeRefusalFormatFor } from "../securities/investment-charge-lines";
 import {
   CreateScheduledTransactionOverrideDto,
   UpdateScheduledTransactionOverrideDto,
@@ -45,10 +83,15 @@ import {
 } from "../accounts/mortgage-type.util";
 import {
   SECURITY_REQUIRED_ACTIONS,
+  UNSCHEDULABLE_ACTIONS,
   QUANTITY_PRICE_ACTIONS,
   QUANTITY_ONLY_ACTIONS,
   AMOUNT_ONLY_ACTIONS,
 } from "./scheduled-investment-actions";
+import {
+  delegateOccurrenceAmount,
+  delegateReadsWholeSchedule,
+} from "./delegate-schedule-view.util";
 import {
   ScheduledEffectiveAmountService,
   overrideEffectiveKey,
@@ -56,6 +99,7 @@ import {
 import {
   ResolvedScheduledOccurrence,
   ScheduledOccurrenceService,
+  nonTransferAmount,
 } from "./scheduled-occurrence.service";
 import { ScheduledTransactionOverrideService } from "./scheduled-transaction-override.service";
 import {
@@ -67,13 +111,23 @@ import {
   assertScheduleHasOccurrence,
   OccurrencePin,
 } from "./occurrence-pin";
-import { advanceScheduleCursor, claimedSlotsFrom } from "./schedule-cursor";
-import { addDaysYMD, todayInTimezone, todayYMD } from "../common/date-utils";
 import {
-  calculateNextDueDate as calcNextDueDate,
-  ensureYMD,
-  FREQUENCY_CYCLE_DAYS,
-} from "../common/recurrence";
+  advanceScheduleCursor,
+  claimedSlotsFrom,
+  ScheduleCursorChange,
+} from "./schedule-cursor";
+import { readSchedulePostingContent } from "./schedule-posting-content";
+import {
+  SCHEDULED_POSTING_ACTION,
+  SCHEDULED_POSTING_ENTITY_TYPE,
+  ScheduledPostingMoney,
+  ScheduledPostingSnapshot,
+  cursorBaseline,
+  cursorChangeOf,
+  snapshotRemovedSchedule,
+} from "./scheduled-posting-history";
+import { addDaysYMD, todayInTimezone, todayYMD } from "../common/date-utils";
+import { ensureYMD, FREQUENCY_CYCLE_DAYS } from "../common/recurrence";
 import { ActionHistoryService } from "../action-history/action-history.service";
 import { getUsersByEffectiveTimezone } from "../common/users-by-timezone.util";
 import { withSystemContext, withUserContext } from "../common/db/with-context";
@@ -83,14 +137,26 @@ import {
   NotificationType,
 } from "../notification-center/entities/notification.entity";
 import {
+  lockCategoryOwnerShared,
   acquireAdvisoryLocks,
   LockScope,
   lockAccountsForBalanceWrite,
 } from "../common/db/locks";
 import { withScopedDb } from "../common/db/scoped-db";
+import {
+  assertPayeeOwned,
+  assertSecurityOwned,
+} from "../common/owned-references.util";
 import { returnedRows } from "../common/db/query-result";
 import { validateSplitAmountSum } from "../common/split-amount.util";
 import { roundMoney, sumMoney } from "../common/round.util";
+import {
+  loadCurrencyPlaces,
+  loadCurrencyPlacesForRead,
+  moneyDecimalsForCode,
+  precisionCurrencyFor,
+} from "../common/currency-places.util";
+import { assertAmountPrecision } from "../common/amount-precision.util";
 import { PayrollDeductionRule } from "../payroll-deductions/entities/payroll-deduction-rule.entity";
 import {
   applyPayrollDeductionCaps,
@@ -108,16 +174,45 @@ import {
 } from "../common/fx-entry.util";
 import { ExchangeRateService } from "../currencies/exchange-rate.service";
 import {
+  ScheduleAmountEstimate,
+  ScheduleAmountEstimateReadModel,
+  ScheduleAmountEstimateStatus,
+  ScheduleEstimateBasis,
+  ScheduledAmountEstimateService,
+  estimateBasisOf,
+  estimateReadModel,
+  estimatedAmountFor,
+  estimatedOccurrenceFor,
+  occurrenceFollowsEstimate,
+} from "./scheduled-amount-estimate.service";
+import {
   convertingTotal,
   memoizedRateResolver,
 } from "../common/converting-total";
 import { resolveUserDefaultCurrency } from "../common/default-currency.util";
+import {
+  CustomRecurrence,
+  customMinGapDays,
+} from "../common/custom-recurrence";
+import { describeCustomRecurrenceForModel } from "../common/custom-recurrence-describe";
+import {
+  assertCustomFrequencyAllowed,
+  orphanedOverrides,
+  resolveCustomRecurrence,
+  resolvePatternUpdate,
+  snapToCustomPattern,
+} from "./custom-recurrence-write";
 import { tr } from "../i18n/translate";
+import {
+  OCCURRENCE_AUTO_POSTS_SQL,
+  occurrenceAutoPosts,
+} from "./occurrence-auto-post";
 import {
   programOfSecurity,
   seriesRoleOf,
   infersSeriesFromDate,
 } from "../bonds/bond-series-resolver";
+import { normalizeWebsite } from "../common/normalize-website";
 
 /**
  * What one scheduled occurrence is, for a model reading the list.
@@ -148,15 +243,38 @@ export interface LlmScheduledItem {
   /** `amount !== null`. False means the current amount could not be determined. */
   amountComplete: boolean;
   /**
+   * `amount` is the schedule's estimate from its payment history (issue
+   * #2096), not a figure the user entered; an answer calls it an estimate.
+   */
+  amountEstimated: boolean;
+  /**
+   * Why an estimated amount is what it is, or unknown: `no-history` (no
+   * payments yet), `missing-rate` (a payment's currency has no current rate),
+   * `no-basis` (no payee or category); `null` when not estimated.
+   */
+  estimateStatus: ScheduleAmountEstimateStatus | null;
+  /**
    * The currency `amount` is in. For an investment schedule this is the
    * *settlement* currency the cash lands in, not the brokerage account's.
    */
   currency: string;
   frequency: FrequencyType;
+  /**
+   * A `CUSTOM` schedule's rule in plain English ("every week on Mon, Wed");
+   * absent for every other frequency, whose word already says it.
+   */
+  customSchedule?: string;
   nextDueDate: string;
   daysUntilDue: number;
   isActive: boolean;
+  /** The schedule's own auto-post setting. */
   autoPost: boolean;
+  /**
+   * Whether the auto-post cron will post THIS occurrence (`occurrenceAutoPosts`):
+   * differs from `autoPost` when the occurrence opted in or out on its own, or
+   * the schedule is inactive or estimated.
+   */
+  occurrenceAutoPosts: boolean;
   kind: LlmScheduledKind;
   description: string | null;
 }
@@ -234,6 +352,14 @@ export type ScheduledTransactionOverrideReadModel =
 export type ScheduledTransactionReadModel = ScheduledTransaction & {
   overrideCount?: number;
   nextOverride?: ScheduledTransactionOverrideReadModel | null;
+  /**
+   * The auto-post cron posts the next occurrence once it is due, by the
+   * schedule's setting or that occurrence's own override
+   * (`occurrenceAutoPosts`, INV-OCCURRENCE-004). Differs from `autoPost` when
+   * the next occurrence opted in or out, or the schedule is inactive or
+   * estimated.
+   */
+  nextOccurrenceAutoPosts: boolean;
   futureOverrides?: ScheduledTransactionOverrideReadModel[];
   investmentForecastExchangeRate: number | null;
   investmentForecastAmount: number | null;
@@ -259,6 +385,13 @@ export type ScheduledTransactionReadModel = ScheduledTransaction & {
    * occurrence by occurrence. Empty for a bill without a rule.
    */
   payrollDeductions: ScheduledPayrollDeduction[];
+  /**
+   * The history estimate of an `amountIsEstimated` schedule, one amount per
+   * month over the horizon a client projects (issue #2096); `null` for every
+   * other schedule. `effectiveAmount` is then the next occurrence's month, and
+   * an override that states no amount carries its own month's estimate.
+   */
+  amountEstimate: ScheduleAmountEstimateReadModel | null;
 };
 
 /**
@@ -292,6 +425,10 @@ export interface ScheduledOccurrenceReadModel {
   overrideId: string | null;
   /** True when an override moved this occurrence off its recurrence slot. */
   moved: boolean;
+  /** `amount` is the schedule's history estimate for this month (issue #2096). */
+  estimated: boolean;
+  /** The auto-post cron posts this occurrence once due (`occurrenceAutoPosts`). */
+  autoPosts: boolean;
   accountId: string;
   transferAccountId: string | null;
   isTransfer: boolean;
@@ -310,6 +447,33 @@ const INVESTMENT_RELATIONS = [
   "splits.tags",
   "splits.investmentSecurity",
 ];
+
+/** The kind a scheduled split line is written as, from what the request names. */
+function scheduledSplitKind(
+  split: CreateScheduledTransactionSplitDto,
+): SplitKind {
+  if (split.splitKind) return split.splitKind;
+  if (split.investment) return SplitKind.INVESTMENT;
+  return split.transferAccountId ? SplitKind.TRANSFER : SplitKind.CATEGORY;
+}
+
+/**
+ * A transfer moves money between two accounts: refused when they are one.
+ * `create`, `update` (on the merged pair) and `previewAmountEstimate` call it.
+ */
+function assertDistinctTransferAccounts(
+  accountId: string,
+  transferAccountId: string,
+): void {
+  if (accountId === transferAccountId) {
+    throw new BadRequestException(
+      tr(
+        "errors.scheduled.sameSourceAndDestination",
+        "Source and destination accounts must be different",
+      ),
+    );
+  }
+}
 
 /**
  * On an update, an omitted key means "leave the stored value"; an explicit null
@@ -353,6 +517,11 @@ function sameScheduleMutationBasis(
     a.isInvestment === b.isInvestment &&
     a.isTransfer === b.isTransfer &&
     a.isSplit === b.isSplit &&
+    // An estimated schedule posts the estimate prepared before the lock, from
+    // its payee's history: a concurrent switch to or from estimating, or to
+    // another payee, changes what the post means.
+    (a.amountIsEstimated ?? false) === (b.amountIsEstimated ?? false) &&
+    (!a.amountIsEstimated || a.payeeId === b.payeeId) &&
     a.accountId === b.accountId &&
     a.transferAccountId === b.transferAccountId &&
     a.categoryId === b.categoryId &&
@@ -497,12 +666,53 @@ export const TRADE_SCHEDULE_WINDOW_DAYS = 7;
  * take for the one that trade paid). A daily schedule matches its own day only;
  * a one-time one has no next occurrence and keeps the full window.
  */
-export function tradeScheduleWindowDays(frequency: FrequencyType): number {
+export function tradeScheduleWindowDays(
+  frequency: FrequencyType,
+  customRecurrence?: CustomRecurrence | null,
+): number {
+  // A Custom rule has no fixed cycle; its shortest gap is what the next
+  // occurrence can be as close as, so a Monday-and-Tuesday schedule matches
+  // its own day only (docs/specs/custom-recurrence.md section 4). Without a
+  // rule nothing is known about the spacing: the narrowest window.
+  if (frequency === "CUSTOM") {
+    const gap = customMinGapDays(customRecurrence);
+    if (!gap) return 0;
+    return Math.max(
+      0,
+      Math.min(TRADE_SCHEDULE_WINDOW_DAYS, Math.floor((gap - 1) / 2)),
+    );
+  }
   const cycle = FREQUENCY_CYCLE_DAYS[frequency];
   if (!cycle) return TRADE_SCHEDULE_WINDOW_DAYS;
   return Math.max(
     0,
     Math.min(TRADE_SCHEDULE_WINDOW_DAYS, Math.floor((cycle - 1) / 2)),
+  );
+}
+
+/**
+ * Every split line's category is the person's and fits the line: a category
+ * line takes only Income or Expense, a transfer line any type, which its
+ * posting writes to the row it links (INV-CATEGORY-001). An investment line
+ * holds none. A refusal writes nothing.
+ */
+async function fitScheduledSplitCategories(
+  m: EntityManager,
+  userId: string,
+  splits: readonly CreateScheduledTransactionSplitDto[],
+): Promise<void> {
+  await fitCategories(
+    m,
+    userId,
+    splits
+      .filter((split) => scheduledSplitKind(split) !== SplitKind.INVESTMENT)
+      .map((split) => ({
+        categoryId: split.categoryId,
+        holder:
+          scheduledSplitKind(split) === SplitKind.TRANSFER
+            ? ("transfer" as const)
+            : ("category" as const),
+      })),
   );
 }
 
@@ -547,6 +757,10 @@ export class ScheduledTransactionsService {
     // imports this module back -- the edge sits on a require cycle.
     @Inject(forwardRef(() => SystemAlertService))
     private systemAlerts: SystemAlertService,
+    // The history estimate of an estimated schedule (issue #2096): the list
+    // read model, the save-time snapshot, the form's preview and the posting
+    // default all read it from here.
+    private amountEstimates: ScheduledAmountEstimateService,
   ) {}
 
   @Cron("5 * * * *")
@@ -590,6 +804,9 @@ export class ScheduledTransactionsService {
                   userId: In(userIds),
                   isActive: true,
                   autoPost: true,
+                  // An estimated schedule is never auto-posted (issue #2096):
+                  // the estimate is a forecast, and a person confirms it.
+                  amountIsEstimated: false,
                   nextDueDate: LessThanOrEqual(today) as any,
                 },
                 relations: INVESTMENT_RELATIONS,
@@ -600,8 +817,19 @@ export class ScheduledTransactionsService {
               candidates.map((t) => t.id),
               today,
             );
-            const dueByDate = candidates.filter((t) => !postponedIds.has(t.id));
+            // An auto-posting schedule whose current occurrence was set to
+            // be posted by a person (its override's auto_post = false) waits.
+            const optedOutIds = await this.findAutoPostOptOutIds(
+              candidates.map((t) => t.id),
+            );
+            const dueByDate = candidates.filter(
+              (t) => !postponedIds.has(t.id) && !optedOutIds.has(t.id),
+            );
 
+            // Every schedule whose current occurrence has an override that
+            // makes it due today and auto-posting by the occurrence's own rule
+            // (occurrenceAutoPosts): a date moved earlier, or one occurrence
+            // of a manual or estimated schedule opted in.
             const overrideDueIds = await m
               .getRepository(ScheduledTransactionOverride)
               .createQueryBuilder("o")
@@ -609,8 +837,7 @@ export class ScheduledTransactionsService {
               .where("st.userId IN (:...userIds)", { userIds })
               .andWhere("o.overrideDate <= :today", { today })
               .andWhere("o.originalDate = st.nextDueDate")
-              .andWhere("st.isActive = :active", { active: true })
-              .andWhere("st.autoPost = :autoPost", { autoPost: true })
+              .andWhere(OCCURRENCE_AUTO_POSTS_SQL)
               .select("st.id", "id")
               .distinct(true)
               .getRawMany();
@@ -800,13 +1027,30 @@ export class ScheduledTransactionsService {
       const rows = await withScopedDb(this.dataSource, (m) =>
         m.getRepository(ScheduledTransaction).find({
           where: { isActive: true },
-          relations: ["account"],
+          select: {
+            id: true,
+            userId: true,
+            name: true,
+            originalAmount: true,
+            originalCurrencyCode: true,
+            currencyCode: true,
+          },
         }),
       );
       const foreign = rows.filter(
         (r) => r.originalCurrencyCode && r.originalAmount !== null,
       );
       if (foreign.length === 0) return;
+
+      // The money precision of each account currency the estimates are in,
+      // read once for the sweep: a coin-denominated schedule is converted at
+      // its coin's places, a fiat one at four.
+      const places = await withScopedDb(this.dataSource, (m) =>
+        loadCurrencyPlacesForRead(
+          m,
+          foreign.map((r) => r.currencyCode),
+        ),
+      );
 
       // One lookup per currency pair, not per schedule -- a user with a dozen
       // USD subscriptions on the same card needs exactly one.
@@ -827,29 +1071,57 @@ export class ScheduledTransactionsService {
         const rate = rateCache.get(pair);
         if (rate === null || rate === undefined || !(rate > 0)) continue;
 
-        const converted = applyFxConversion(
-          Number(row.originalAmount),
-          rate,
-          row.account?.fxFeePercent ?? null,
-        );
-        const nextRate = roundFxRate(rate);
-        if (
-          converted.amount === roundMoney(Number(row.amount)) &&
-          nextRate === roundFxRate(Number(row.exchangeRate))
-        ) {
-          continue;
-        }
-
         try {
-          await withUserContext(row.userId, () =>
-            withScopedDb(this.dataSource, (m) =>
-              m.update(ScheduledTransaction, row.id, {
+          // Discovery and rate lookup only identify candidates. Read the
+          // amount and fee again under the schedule lock, and use the cached
+          // quote only if it still describes the same currency pair.
+          const changed = await withUserContext(row.userId, () =>
+            withScopedDb(this.dataSource, async (m) => {
+              const current = await m
+                .getRepository(ScheduledTransaction)
+                .findOne({
+                  where: { id: row.id, userId: row.userId },
+                  lock: { mode: "pessimistic_write" },
+                });
+              if (
+                !current ||
+                !current.isActive ||
+                current.originalAmount === null ||
+                current.originalCurrencyCode !== row.originalCurrencyCode ||
+                current.currencyCode !== row.currencyCode
+              )
+                return false;
+              // Read the fee for the locked schedule's current account.
+              const account = await m.getRepository(Account).findOne({
+                where: { id: current.accountId },
+                select: { fxFeePercent: true },
+              });
+              if (!account) return false;
+              const decimals = moneyDecimalsForCode(
+                places,
+                current.currencyCode,
+              );
+              const converted = applyFxConversion(
+                Number(current.originalAmount),
+                rate,
+                account.fxFeePercent ?? null,
+                { toDecimals: decimals },
+              );
+              const nextRate = roundFxRate(rate);
+              if (
+                converted.amount ===
+                  roundMoney(Number(current.amount), decimals) &&
+                nextRate === roundFxRate(Number(current.exchangeRate))
+              )
+                return false;
+              await m.update(ScheduledTransaction, current.id, {
                 amount: converted.amount,
                 exchangeRate: nextRate,
-              }),
-            ),
+              });
+              return true;
+            }),
           );
-          updated++;
+          if (changed) updated++;
         } catch (error) {
           this.logger.error(
             `Failed to refresh the ${pair} estimate for "${row.name}" (ID: ${row.id}): ${error.message}`,
@@ -892,11 +1164,39 @@ export class ScheduledTransactionsService {
     return new Set(rows.map((r) => r.id as string));
   }
 
+  /**
+   * The schedules among `candidateIds` whose current occurrence's override
+   * turns auto-posting off for that one occurrence (`auto_post = false`).
+   */
+  private async findAutoPostOptOutIds(
+    candidateIds: string[],
+  ): Promise<Set<string>> {
+    if (candidateIds.length === 0) {
+      return new Set();
+    }
+
+    const rows = await withScopedDb(this.dataSource, (m) =>
+      m
+        .getRepository(ScheduledTransactionOverride)
+        .createQueryBuilder("o")
+        .innerJoin("o.scheduledTransaction", "st")
+        .where("o.scheduledTransactionId IN (:...ids)", { ids: candidateIds })
+        .andWhere("o.originalDate = st.nextDueDate")
+        .andWhere("o.autoPost = :off", { off: false })
+        .select("o.scheduledTransactionId", "id")
+        .distinct(true)
+        .getRawMany(),
+    );
+
+    return new Set(rows.map((r) => r.id as string));
+  }
+
   async create(
     userId: string,
     createDto: CreateScheduledTransactionDto,
+    options: { actorIsDelegate?: boolean } = {},
   ): Promise<ScheduledTransaction> {
-    const result = await this.createWithoutHistory(userId, createDto);
+    const result = await this.createWithoutHistory(userId, createDto, options);
     this.recordCreated(userId, result);
     return result;
   }
@@ -922,6 +1222,12 @@ export class ScheduledTransactionsService {
   async createWithoutHistory(
     userId: string,
     createDto: CreateScheduledTransactionDto,
+    /**
+     * An acting delegate writes the schedule: recorded on the row, so its
+     * automatic posting skips the owner's structural rules (INV-RULE-001).
+     * From the verified identity only.
+     */
+    options: { actorIsDelegate?: boolean } = {},
   ): Promise<ScheduledTransaction> {
     if (createDto.isInvestment && createDto.isTransfer) {
       throw new BadRequestException(
@@ -939,14 +1245,10 @@ export class ScheduledTransactionsService {
 
     if (createDto.isTransfer && createDto.transferAccountId) {
       await this.accountsService.findOne(userId, createDto.transferAccountId);
-      if (createDto.transferAccountId === createDto.accountId) {
-        throw new BadRequestException(
-          tr(
-            "errors.scheduled.sameSourceAndDestination",
-            "Source and destination accounts must be different",
-          ),
-        );
-      }
+      assertDistinctTransferAccounts(
+        createDto.accountId,
+        createDto.transferAccountId,
+      );
     }
 
     if (createDto.isInvestment) {
@@ -980,13 +1282,29 @@ export class ScheduledTransactionsService {
       isTransfer,
       transferAccountId,
       isInvestment,
+      // Written by `writeScheduledInvestmentCharges` and resolved below, never
+      // spread onto the row.
+      investmentCharges: _investmentCharges,
+      investmentIncomeCategoryId: _investmentIncomeCategoryId,
       ...transactionData
     } = createDto;
     const hasSplits = !isInvestment && splits && splits.length > 0;
 
-    if (hasSplits && !isTransfer) {
-      this.validateSplits(splits, createDto.amount);
-    }
+    // A Custom schedule stores its rule in canonical form and starts on the
+    // pattern; any other frequency stores none (docs/specs/custom-recurrence.md
+    // section 5). Decided before the estimate below reads the due date.
+    const customRecurrence = resolveCustomRecurrence(
+      createDto.frequency,
+      createDto.customRecurrence,
+    );
+    const startDate = transactionData.startDate || transactionData.nextDueDate;
+    const nextDueDate = customRecurrence
+      ? snapToCustomPattern(
+          transactionData.nextDueDate,
+          startDate,
+          customRecurrence,
+        )
+      : transactionData.nextDueDate;
 
     // The schedule's own currency is its account's; a foreign entry is the
     // `originalCurrencyCode` trio below. Refused before any write, as a
@@ -1001,6 +1319,49 @@ export class ScheduledTransactionsService {
       isTransfer: !!isTransfer,
       isInvestment: !!isInvestment,
     });
+
+    // An estimated schedule (issue #2096) is refused in any shape the estimate
+    // cannot price, before anything is written; its stored amount is the next
+    // occurrence's estimate when there is one.
+    if (createDto.amountIsEstimated) {
+      this.assertEstimatable({
+        isSplit: !!(hasSplits && !isTransfer),
+        isTransfer: !!isTransfer,
+        isInvestment: !!isInvestment,
+        autoPost: !!createDto.autoPost,
+        payeeId: createDto.payeeId ?? null,
+        categoryId: createDto.categoryId ?? null,
+        transferAccountId: isTransfer ? (transferAccountId ?? null) : null,
+      });
+    }
+    const snapshot = createDto.amountIsEstimated
+      ? await this.estimatedSnapshot(
+          userId,
+          estimateBasisOf({
+            payeeId: createDto.payeeId ?? null,
+            categoryId: createDto.categoryId ?? null,
+            currencyCode: account.currencyCode,
+            accountId: createDto.accountId,
+            isTransfer: !!isTransfer,
+            transferAccountId: transferAccountId ?? null,
+            frequency: createDto.frequency,
+            nextDueDate,
+            originalCurrencyCode: fx.originalCurrencyCode,
+          }),
+          nextDueDate,
+        )
+      : null;
+    const scheduleAmount = snapshot?.amount ?? createDto.amount;
+    // A foreign-currency bill's snapshot is its biller-currency estimate too
+    // (issue #2458), at the rate it was converted at; unknown, the entry sent.
+    const scheduleFx =
+      snapshot && snapshot.originalAmount !== null && fx.originalCurrencyCode
+        ? {
+            ...fx,
+            originalAmount: snapshot.originalAmount,
+            exchangeRate: snapshot.exchangeRate ?? fx.exchangeRate,
+          }
+        : fx;
 
     // Record the currency pair a stored investment rate belongs to (issue
     // #1167). Only resolved when a rate is actually supplied, so a rateless
@@ -1022,21 +1383,98 @@ export class ScheduledTransactionsService {
       : { from: null, to: null };
 
     const saved = await withScopedDb(this.dataSource, async (m) => {
+      // Categories are fitted below under the shared category-owner lock,
+      // taken first, before any row lock (`common/db/locks.ts`).
+      if (
+        transactionData.categoryId ||
+        (hasSplits && splits.some((split) => split.categoryId)) ||
+        (hasSplits && splitsNameInvestmentCategory(splits)) ||
+        (isInvestment && namesInvestmentCategory(createDto))
+      ) {
+        await lockCategoryOwnerShared(m, userId);
+      }
+      const moneyDecimals = await this.assertScheduleAmountsPrecision(
+        m,
+        account.currencyCode,
+        {
+          amount: scheduleAmount,
+          originalAmount: scheduleFx.originalAmount,
+          originalCurrencyCode: scheduleFx.originalCurrencyCode,
+          splits: hasSplits && !isTransfer ? splits : undefined,
+        },
+      );
+      // The lines sum to the parent at the account currency's precision,
+      // judged with the same currency read as the places above.
+      if (hasSplits && !isTransfer) {
+        this.validateSplits(splits, createDto.amount, moneyDecimals);
+      }
+      if (customRecurrence) {
+        await assertCustomFrequencyAllowed(m, userId, {
+          id: null,
+          splitTransferAccountIds:
+            hasSplits && !isTransfer
+              ? splits.map((split) => split.transferAccountId)
+              : [],
+        });
+      }
+      // The schedule's category is the person's and fits what the schedule
+      // posts (INV-CATEGORY-001): a scheduled transfer takes any type, a
+      // scheduled ordinary transaction only Income or Expense. Its split lines
+      // fit theirs, before the schedule is saved.
+      if (hasSplits) await fitScheduledSplitCategories(m, userId, splits);
+      if (!(hasSplits || isInvestment)) {
+        await fitCategory(
+          m,
+          userId,
+          transactionData.categoryId,
+          isTransfer ? "transfer" : "category",
+        );
+      }
+      // The trade's template lines, the commission they come to and its income
+      // category, or the refusal a manual entry of the same request would get
+      // (docs/specs/investment-charges.md 2.4 and 7.2).
+      const investmentCharges: ScheduledChargeResolution | null =
+        isInvestment && transactionData.investmentAction
+          ? await resolveScheduledInvestmentCharges(m, userId, {
+              action: transactionData.investmentAction as InvestmentAction,
+              scheduledTransactionId: null,
+              storedCommission: 0,
+              storedIncomeCategoryId: null,
+              charges: createDto.investmentCharges,
+              commission: createDto.investmentCommission,
+              incomeCategoryId: createDto.investmentIncomeCategoryId,
+            })
+          : null;
+      // A payee or security id the FK would accept from another user.
+      await assertPayeeOwned(m, userId, transactionData.payeeId);
+      await assertSecurityOwned(
+        m,
+        userId,
+        isInvestment ? transactionData.investmentSecurityId : null,
+      );
       const repo = m.getRepository(ScheduledTransaction);
       const scheduledTransaction = repo.create({
         ...transactionData,
+        amount: scheduleAmount,
+        amountIsEstimated: createDto.amountIsEstimated === true,
+        writtenByDelegate: options.actorIsDelegate === true,
+        // The DTO accepts "example.com"; the post dialog links to it, and a
+        // schemeless href resolves relative to the current page.
+        paymentWebsite: normalizeWebsite(createDto.paymentWebsite) ?? null,
         userId,
-        startDate: transactionData.startDate || transactionData.nextDueDate,
+        customRecurrence,
+        nextDueDate,
+        startDate,
         totalOccurrences: transactionData.occurrencesRemaining,
-        // A transfer may carry an optional spending category (see #743): it is
-        // stored on the schedule and applied to both legs when posted, surfacing
-        // the transfer in the monthly category breakdown. Only splits (category
-        // lives on each split) and investments null it out here.
+        // A transfer may carry an optional category of any type (see #743):
+        // it is stored on the schedule and applied to both legs when posted
+        // (INV-CATEGORY-002). Only splits (category lives on each split) and
+        // investments null it out here.
         categoryId:
           hasSplits || isInvestment ? null : transactionData.categoryId,
-        originalAmount: fx.originalAmount,
-        originalCurrencyCode: fx.originalCurrencyCode,
-        exchangeRate: fx.exchangeRate,
+        originalAmount: scheduleFx.originalAmount,
+        originalCurrencyCode: scheduleFx.originalCurrencyCode,
+        exchangeRate: scheduleFx.exchangeRate,
         isSplit: hasSplits && !isTransfer,
         isTransfer: isTransfer || false,
         transferAccountId: isTransfer ? transferAccountId : null,
@@ -1064,10 +1502,10 @@ export class ScheduledTransactionsService {
           isInvestment && transactionData.investmentPrice !== undefined
             ? transactionData.investmentPrice
             : null,
-        investmentCommission:
-          isInvestment && transactionData.investmentCommission !== undefined
-            ? transactionData.investmentCommission
-            : null,
+        investmentCommission: investmentCharges
+          ? investmentCharges.plan.commission
+          : null,
+        investmentIncomeCategoryId: investmentCharges?.incomeCategoryId ?? null,
         investmentTotalAmount:
           isInvestment && transactionData.investmentTotalAmount !== undefined
             ? transactionData.investmentTotalAmount
@@ -1081,6 +1519,15 @@ export class ScheduledTransactionsService {
       });
 
       const savedRow = await repo.save(scheduledTransaction);
+
+      if (investmentCharges) {
+        await writeScheduledInvestmentCharges(
+          m,
+          userId,
+          savedRow.id,
+          investmentCharges.plan,
+        );
+      }
 
       if (hasSplits && !isTransfer) {
         // Create: the split rates are freshly supplied, so stamp their pair.
@@ -1098,6 +1545,90 @@ export class ScheduledTransactionsService {
     });
 
     return this.findOne(userId, saved.id);
+  }
+
+  /**
+   * Refuse a schedule an estimate cannot price (issue #2096,
+   * docs/specs/scheduled-amount-estimate.md 2): only a plain, single-category
+   * schedule with a payee, in the account's currency or another (issue #2458,
+   * section 11), or a transfer to another account (issue #2164, section 10),
+   * is estimated, and never auto-posted, because the estimate is a forecast a
+   * person confirms when posting.
+   */
+  private assertEstimatable(
+    shape: {
+      isSplit: boolean;
+      isTransfer: boolean;
+      isInvestment: boolean;
+      autoPost: boolean;
+      payeeId: string | null;
+      categoryId: string | null;
+      transferAccountId: string | null;
+    },
+    { requireBasis = true }: { requireBasis?: boolean } = {},
+  ): void {
+    if (shape.isSplit || shape.isInvestment) {
+      throw new BadRequestException(
+        tr(
+          "errors.scheduled.estimateRequiresPlain",
+          "An estimated amount is only available for a single-category transaction or a transfer, not a split or an investment",
+        ),
+      );
+    }
+    if (shape.autoPost) {
+      throw new BadRequestException(
+        tr(
+          "errors.scheduled.estimateNoAutoPost",
+          "A scheduled transaction with an estimated amount cannot be posted automatically",
+        ),
+      );
+    }
+    if (!requireBasis) return;
+    if (shape.isTransfer) {
+      if (!shape.transferAccountId) {
+        throw new BadRequestException(
+          tr(
+            "errors.scheduled.estimateRequiresTransferAccount",
+            "An estimated transfer needs the account it transfers to, to match the transfer history on",
+          ),
+        );
+      }
+      return;
+    }
+    if (!shape.payeeId || !shape.categoryId) {
+      throw new BadRequestException(
+        tr(
+          "errors.scheduled.estimateRequiresPayeeAndCategory",
+          "An estimated amount needs a payee and a category to match the payment history on",
+        ),
+      );
+    }
+  }
+
+  /**
+   * The estimate for the occurrence due on `dueDate`, the snapshot an estimated
+   * schedule stores in `amount`; `null` when the estimate is unknown, in which
+   * case the caller keeps the amount it has. A foreign-currency bill's
+   * (issue #2458) carries the biller-currency figure stored in
+   * `original_amount` and the rate it was converted at; null otherwise.
+   */
+  private async estimatedSnapshot(
+    userId: string,
+    basis: ScheduleEstimateBasis,
+    dueDate: string,
+  ): Promise<{
+    amount: number;
+    originalAmount: number | null;
+    exchangeRate: number | null;
+  } | null> {
+    const estimate = await this.amountEstimates.estimateFor(userId, basis);
+    const occurrence = estimatedOccurrenceFor(estimate, ensureYMD(dueDate));
+    if (!occurrence) return null;
+    return {
+      amount: occurrence.amount,
+      originalAmount: occurrence.originalAmount ?? null,
+      exchangeRate: estimate.entry ? roundFxRate(estimate.entry.rate) : null,
+    };
   }
 
   /**
@@ -1211,6 +1742,15 @@ export class ScheduledTransactionsService {
         ),
       );
     }
+    if (UNSCHEDULABLE_ACTIONS.has(action)) {
+      throw new BadRequestException(
+        tr(
+          "errors.scheduled.actionNotSchedulable",
+          `Action ${action} cannot be scheduled`,
+          { action },
+        ),
+      );
+    }
     if (SECURITY_REQUIRED_ACTIONS.has(action) && !dto.investmentSecurityId) {
       throw new BadRequestException(
         tr(
@@ -1296,11 +1836,62 @@ export class ScheduledTransactionsService {
     }
   }
 
+  /**
+   * Refuse a scheduled amount with more places than its currency carries
+   * (INV-MONEY-001): `amount` and every split line against the account's
+   * currency, `originalAmount` against its own. Called inside the write's
+   * transaction, before the first write; the currency rows are read once, and
+   * the account currency's money precision comes back for the split check.
+   */
+  private async assertScheduleAmountsPrecision(
+    m: EntityManager,
+    accountCurrencyCode: string,
+    amounts: {
+      amount?: number | null;
+      originalAmount?: number | null;
+      originalCurrencyCode?: string | null;
+      splits?: readonly { amount: number }[] | null;
+    },
+  ): Promise<number> {
+    const places = await loadCurrencyPlaces(m, [
+      accountCurrencyCode,
+      amounts.originalCurrencyCode,
+    ]);
+    if (amounts.amount !== undefined && amounts.amount !== null) {
+      assertAmountPrecision(
+        amounts.amount,
+        precisionCurrencyFor(places, accountCurrencyCode),
+        "amount",
+      );
+    }
+    for (const [index, split] of (amounts.splits ?? []).entries()) {
+      assertAmountPrecision(
+        split.amount,
+        precisionCurrencyFor(places, accountCurrencyCode),
+        `splits[${index}].amount`,
+      );
+    }
+    if (
+      amounts.originalAmount !== undefined &&
+      amounts.originalAmount !== null &&
+      amounts.originalCurrencyCode
+    ) {
+      assertAmountPrecision(
+        amounts.originalAmount,
+        precisionCurrencyFor(places, amounts.originalCurrencyCode),
+        "originalAmount",
+      );
+    }
+    return moneyDecimalsForCode(places, accountCurrencyCode);
+  }
+
   private validateSplits(
     splits: CreateScheduledTransactionSplitDto[],
     transactionAmount: number,
+    decimals: number,
   ): void {
     validateSplitAmountSum(splits, transactionAmount, {
+      decimals,
       allowSinglePassthrough: true,
       isPassthrough: (s) => {
         const split = s as CreateScheduledTransactionSplitDto;
@@ -1534,8 +2125,58 @@ export class ScheduledTransactionsService {
           >;
           byKey: Map<string, { from: string; to: string }>;
         },
+    // The investment lines' templates the split lines being replaced held
+    // (docs/specs/investment-charges.md 2.4); none for a new schedule.
+    templates: readonly ScheduledSplitTemplate[] = [],
   ): Promise<ScheduledTransactionSplit[]> {
     const savedSplits: ScheduledTransactionSplit[] = [];
+
+    // The callers fit the lines before their first write; again here, for
+    // the lines this writes (re-entrant, and what the category-fit guard reads).
+    await fitScheduledSplitCategories(manager, userId, splits);
+
+    // Each investment line's template lines, commission and income category,
+    // or the refusal a manual entry of the line would get, before the first
+    // split row is written. A line that states neither keeps the template of
+    // the split it continues.
+    const investmentLine = (split: CreateScheduledTransactionSplitDto) =>
+      scheduledSplitKind(split) === SplitKind.INVESTMENT && split.investment
+        ? split.investment
+        : null;
+    const matched = matchSplitTemplates(
+      templates,
+      splits.map((split) => {
+        const investment = investmentLine(split);
+        return investment
+          ? {
+              sourceId: split.sourceSplitId,
+              action: investment.action,
+              securityId: investment.securityId || null,
+            }
+          : null;
+      }),
+    );
+    const chargeResolutions: (Awaited<
+      ReturnType<typeof resolveScheduledSplitCharges>
+    > | null)[] = [];
+    for (const [index, split] of splits.entries()) {
+      const investment = investmentLine(split);
+      chargeResolutions.push(
+        investment
+          ? await resolveScheduledSplitCharges(
+              manager,
+              userId,
+              {
+                action: investment.action,
+                charges: investment.charges,
+                commission: investment.commission,
+                incomeCategoryId: investment.incomeCategoryId,
+              },
+              matched[index],
+            )
+          : null,
+      );
+    }
 
     // Batch-fetch every tag referenced across all splits so the per-split
     // tag assignment doesn't trigger one `findBy(Tag, ...)` query per row
@@ -1553,14 +2194,9 @@ export class ScheduledTransactionsService {
           )
         : new Map<string, Tag>();
 
-    for (const split of splits) {
-      const inferredKind: SplitKind = split.splitKind
-        ? split.splitKind
-        : split.investment
-          ? SplitKind.INVESTMENT
-          : split.transferAccountId
-            ? SplitKind.TRANSFER
-            : SplitKind.CATEGORY;
+    for (const [splitIndex, split] of splits.entries()) {
+      const inferredKind = scheduledSplitKind(split);
+      const charges = chargeResolutions[splitIndex];
 
       const isInvestmentSplit =
         inferredKind === SplitKind.INVESTMENT && !!split.investment;
@@ -1601,11 +2237,25 @@ export class ScheduledTransactionsService {
         }
       }
 
+      // A security id the FK would accept from another user; the one writer of
+      // a schedule's split rows, on create and on update.
+      if (inferredKind === SplitKind.INVESTMENT) {
+        await assertSecurityOwned(
+          manager,
+          userId,
+          split.investment?.securityId,
+        );
+      }
+
       const entity = manager.create(ScheduledTransactionSplit, {
         scheduledTransactionId,
         kind: inferredKind,
+        // A category line's category, and a transfer line's (of any type);
+        // an investment line holds none.
         categoryId:
-          inferredKind === SplitKind.CATEGORY ? split.categoryId || null : null,
+          inferredKind === SplitKind.INVESTMENT
+            ? null
+            : split.categoryId || null,
         transferAccountId:
           inferredKind === SplitKind.TRANSFER
             ? split.transferAccountId || null
@@ -1628,10 +2278,8 @@ export class ScheduledTransactionsService {
           inferredKind === SplitKind.INVESTMENT && split.investment
             ? (split.investment.price ?? null)
             : null,
-        investmentCommission:
-          inferredKind === SplitKind.INVESTMENT && split.investment
-            ? (split.investment.commission ?? null)
-            : null,
+        investmentCommission: charges ? charges.plan.commission : null,
+        investmentIncomeCategoryId: charges?.incomeCategoryId ?? null,
         investmentExchangeRate:
           inferredKind === SplitKind.INVESTMENT && split.investment
             ? (split.investment.exchangeRate ?? null)
@@ -1641,6 +2289,15 @@ export class ScheduledTransactionsService {
       });
 
       const saved = await manager.save(entity);
+      if (charges) {
+        await writeScheduledSplitCharges(
+          manager,
+          userId,
+          scheduledTransactionId,
+          saved.id,
+          charges.lines,
+        );
+      }
 
       if (split.tagIds && split.tagIds.length > 0) {
         saved.tags = split.tagIds
@@ -1684,6 +2341,12 @@ export class ScheduledTransactionsService {
       if (transactions.length === 0) {
         return [];
       }
+      await attachScheduledInvestmentCharges(m, userId, transactions);
+      await attachScheduledSplitCharges(
+        m,
+        userId,
+        transactions.flatMap((row) => row.splits ?? []),
+      );
 
       const txDueDates = new Map<string, string>();
       const txIds = transactions.map((t) => {
@@ -1771,9 +2434,14 @@ export class ScheduledTransactionsService {
     // read one server-authoritative answer rather than each deriving its own
     // (issue #1247).
     const effective = await this.effectiveAmounts.resolveMany(userId, rows);
+    // The history estimate of each estimated schedule (issue #2096), read
+    // after the list transaction like the resolver; it reads stored rates
+    // only, so it never waits on a provider.
+    const estimates = await this.estimatesFor(userId, rows);
 
     return rows.map((row) => {
       const resolved = effective.get(row.id)!;
+      const estimate = estimates.get(row.id) ?? null;
       // Each override that carries an investment gets its own effective total
       // too (#1167 F5-2): a per-occurrence override is FX-sensitive the same way
       // the base schedule is, and its stored `amount` is a stale snapshot once a
@@ -1783,6 +2451,22 @@ export class ScheduledTransactionsService {
       // what other readers of the same transaction hold.
       const augmentOverride = (override: ScheduledTransactionOverride) => {
         const own = resolved.overrides.get(overrideEffectiveKey(override));
+        // An override that states no amount of its own follows the estimate
+        // for the month it falls in, exactly as the occurrence expansion
+        // prices it.
+        if (estimate && occurrenceFollowsEstimate(row, override)) {
+          const amount = estimatedAmountFor(
+            estimate,
+            ensureYMD(override.overrideDate),
+          );
+          return {
+            ...override,
+            investmentForecastAmount: null,
+            effectiveAmount: amount,
+            effectiveAmountComplete: amount !== null,
+            effectiveDirectionAmount: amount,
+          };
+        }
         return {
           ...override,
           investmentForecastAmount: own?.investmentForecastAmount ?? null,
@@ -1791,34 +2475,142 @@ export class ScheduledTransactionsService {
           effectiveDirectionAmount: own?.effective.directionAmount ?? null,
         };
       };
+      // An estimated schedule's base is its estimate for the next occurrence's
+      // slot: the figure every "what is coming up" surface shows.
+      const base = estimate
+        ? (() => {
+            const amount = estimatedAmountFor(
+              estimate,
+              ensureYMD(row.nextDueDate),
+            );
+            return {
+              amount,
+              complete: amount !== null,
+              currencyCode: estimate.currencyCode,
+              directionAmount: amount,
+            };
+          })()
+        : resolved.base;
       return {
         ...row,
         nextOverride: row.nextOverride
           ? augmentOverride(row.nextOverride)
           : null,
         futureOverrides: row.futureOverrides?.map(augmentOverride),
+        nextOccurrenceAutoPosts: occurrenceAutoPosts(row, row.nextOverride),
         investmentForecastExchangeRate: resolved.investmentForecastExchangeRate,
         investmentForecastAmount: resolved.investmentForecastAmount,
-        effectiveAmount: resolved.base.amount,
-        effectiveAmountComplete: resolved.base.complete,
-        effectiveCurrencyCode: resolved.base.currencyCode,
+        effectiveAmount: base.amount,
+        effectiveAmountComplete: base.complete,
+        effectiveCurrencyCode: base.currencyCode,
         // The account that effective amount belongs to, so no client has to
         // re-derive "which account settles this" (issue #1247).
         settlementAccountId: resolved.settlementAccountId,
         // Whether the direction is derivable at all, so a client never has to
         // reach for the snapshot's sign (issue #1247 re-audit).
-        effectiveDirectionAmount: resolved.base.directionAmount,
+        effectiveDirectionAmount: base.directionAmount,
+        // From the earliest date an occurrence falls on: the cursor, or an
+        // override that moved one earlier.
+        amountEstimate: estimate
+          ? estimateReadModel(
+              estimate,
+              todayYMD(),
+              (row.futureOverrides ?? []).reduce((earliest, o) => {
+                const date = ensureYMD(o.overrideDate);
+                return date < earliest ? date : earliest;
+              }, ensureYMD(row.nextDueDate)),
+            )
+          : null,
       };
     });
   }
 
-  async findOne(userId: string, id: string): Promise<ScheduledTransaction> {
-    const scheduled = await withScopedDb(this.dataSource, (m) =>
-      m.getRepository(ScheduledTransaction).findOne({
-        where: { id, userId },
-        relations: INVESTMENT_RELATIONS,
+  /**
+   * The history estimate of every estimated row, keyed by schedule id; a
+   * row's `nextOverride` says where its next occurrence falls.
+   */
+  private async estimatesFor(
+    userId: string,
+    rows: (ScheduledTransaction & {
+      nextOverride?: { overrideDate: string } | null;
+    })[],
+  ): Promise<Map<string, ScheduleAmountEstimate>> {
+    const bases = new Map<string, ScheduleEstimateBasis>();
+    for (const row of rows) {
+      if (!row.amountIsEstimated) continue;
+      bases.set(
+        row.id,
+        estimateBasisOf(
+          row,
+          row.nextOverride ? ensureYMD(row.nextOverride.overrideDate) : null,
+        ),
+      );
+    }
+    if (bases.size === 0) return new Map();
+    return this.amountEstimates.estimateMany(userId, bases);
+  }
+
+  /**
+   * The estimate a schedule on `accountId` paying `payeeId` in `categoryId`,
+   * or transferring to `transferAccountId`, would carry: the schedule form's
+   * preview (issues #2096, #2164). The same service, basis and rounding as
+   * the saved schedule's read, so the preview is what the save will show.
+   */
+  async previewAmountEstimate(
+    userId: string,
+    query: {
+      accountId: string;
+      payeeId: string | null;
+      categoryId: string | null;
+      /** A transfer's destination; matched on instead of payee and category. */
+      transferAccountId?: string | null;
+      /** A transfer's frequency: a card's statement cycle is monthly. */
+      frequency?: FrequencyType;
+      /** The form's next due date, so an overdue one has its month. */
+      nextDueDate?: string;
+      /** A bill's foreign entry currency (issue #2458). */
+      originalCurrencyCode?: string | null;
+    },
+  ): Promise<ScheduleAmountEstimateReadModel> {
+    const account = await this.accountsService.findOne(userId, query.accountId);
+    if (query.transferAccountId) {
+      // The pair the save refuses is refused here too: the preview answers
+      // only a shape the commit would accept.
+      assertDistinctTransferAccounts(query.accountId, query.transferAccountId);
+      await this.accountsService.findOne(userId, query.transferAccountId);
+    }
+    const estimate = await this.amountEstimates.estimateFor(
+      userId,
+      estimateBasisOf({
+        payeeId: query.payeeId,
+        categoryId: query.categoryId,
+        currencyCode: account.currencyCode,
+        accountId: query.accountId,
+        isTransfer: !!query.transferAccountId,
+        transferAccountId: query.transferAccountId ?? null,
+        frequency: query.frequency ?? "MONTHLY",
+        nextDueDate: query.nextDueDate ?? todayYMD(),
+        originalCurrencyCode: query.transferAccountId
+          ? null
+          : (query.originalCurrencyCode ?? null),
       }),
     );
+    return estimateReadModel(estimate, todayYMD(), query.nextDueDate);
+  }
+
+  async findOne(userId: string, id: string): Promise<ScheduledTransaction> {
+    const scheduled = await withScopedDb(this.dataSource, async (m) => {
+      const row = await m.getRepository(ScheduledTransaction).findOne({
+        where: { id, userId },
+        relations: INVESTMENT_RELATIONS,
+      });
+      // The trade's template lines and income category travel with it.
+      if (row) {
+        await attachScheduledInvestmentCharges(m, userId, [row]);
+        await attachScheduledSplitCharges(m, userId, row.splits ?? []);
+      }
+      return row;
+    });
 
     if (!scheduled) {
       throw new NotFoundException(
@@ -1831,6 +2623,36 @@ export class ScheduledTransactionsService {
     }
 
     return scheduled;
+  }
+
+  /**
+   * `findOne` for the client, plus whether anything about this schedule will
+   * post itself: the schedule's own `auto_post`, or an upcoming occurrence
+   * whose override opts in (`auto_post = true` on a slot at or after
+   * `next_due_date`). A loan bill with a payment-matching rule warns on it,
+   * since the bill and the matched bank debit would both pay that
+   * installment.
+   */
+  async findOneForClient(
+    userId: string,
+    id: string,
+  ): Promise<ScheduledTransaction & { anyOccurrenceAutoPosts: boolean }> {
+    const scheduled = await this.findOne(userId, id);
+    const optedIn = await withScopedDb(this.dataSource, (m) =>
+      m
+        .getRepository(ScheduledTransactionOverride)
+        .createQueryBuilder("o")
+        .where("o.scheduledTransactionId = :id", { id })
+        .andWhere("o.originalDate >= :next", {
+          next: ensureYMD(scheduled.nextDueDate),
+        })
+        .andWhere("o.autoPost = :on", { on: true })
+        .getCount(),
+    );
+    return {
+      ...scheduled,
+      anyOccurrenceAutoPosts: scheduled.autoPost || optedIn > 0,
+    };
   }
 
   /**
@@ -1991,14 +2813,20 @@ export class ScheduledTransactionsService {
     // returned a complete-looking `totalUpcomingBills` with
     // `amountsComplete: true`, which is what the tool descriptions promise never
     // happens (issue #1247 re-audit).
-    const rollupBase = occurrences
-      .map((occurrence) => toLlmScheduledItem(occurrence, today))
-      .filter((item) =>
-        matchesScheduledFilter(item, { ...filter, kind: undefined }),
+    const rollupPairs = occurrences
+      .map((occurrence) => ({
+        item: toLlmScheduledItem(occurrence, today),
+        accounts: occurrenceAccountIds(occurrence),
+      }))
+      .filter(({ item, accounts }) =>
+        matchesScheduledFilter(item, { ...filter, kind: undefined }, accounts),
       );
-    const items = rollupBase.filter((item) =>
-      matchesScheduledFilter(item, filter),
-    );
+    const rollupBase = rollupPairs.map((p) => p.item);
+    const items = rollupPairs
+      .filter(({ item, accounts }) =>
+        matchesScheduledFilter(item, filter, accounts),
+      )
+      .map((p) => p.item);
 
     // From the ROLLUP BASE, not from the kind-filtered list.
     //
@@ -2041,16 +2869,29 @@ export class ScheduledTransactionsService {
       totalsCurrency,
       today,
     );
+    // Nothing to total reads no places: an empty bucket is zero at any of them.
+    const totalsDecimals =
+      rollupBase.length === 0
+        ? undefined
+        : moneyDecimalsForCode(
+            await withScopedDb(this.dataSource, (m) =>
+              loadCurrencyPlacesForRead(m, [totalsCurrency]),
+            ),
+            totalsCurrency,
+          );
     const billsTotal = await convertingTotal(
       [...bills, ...unclassified],
       totalsCurrency,
       rateFor,
       (a) => Math.abs(a),
+      totalsDecimals,
     );
     const depositsTotal = await convertingTotal(
       [...deposits, ...unclassified],
       totalsCurrency,
       rateFor,
+      undefined,
+      totalsDecimals,
     );
     const missingRatePairs = [
       ...new Set([...billsTotal.missingPairs, ...depositsTotal.missingPairs]),
@@ -2109,13 +2950,49 @@ export class ScheduledTransactionsService {
    */
   async findEffectiveOccurrences(
     userId: string,
-    options: { through: string; maxPerSchedule?: number },
+    options: {
+      through: string;
+      maxPerSchedule?: number;
+      /**
+       * The accounts an acting delegate may READ: an occurrence on another
+       * account is left out, or narrowed to its transfer lines that pay a
+       * readable one. Absent for the owner.
+       */
+      delegateReadable?: ReadonlySet<string>;
+    },
   ): Promise<ScheduledOccurrenceReadModel[]> {
     const occurrences = await this.occurrences.findOccurrences(userId, {
       through: options.through,
       maxOccurrences: options.maxPerSchedule ?? 100,
     });
-    return occurrences.map((occurrence) => ({
+    const readable = options.delegateReadable;
+    return occurrences.flatMap((occurrence) => {
+      const model = this.occurrenceReadModel(occurrence);
+      if (
+        !readable ||
+        delegateReadsWholeSchedule(occurrence.schedule, readable)
+      ) {
+        return [model];
+      }
+      const amount = delegateOccurrenceAmount(occurrence, readable);
+      if (amount === undefined) return [];
+      return [
+        {
+          ...model,
+          amount,
+          amountComplete: amount !== null,
+          directionAmount: amount,
+          currencyCode: occurrence.schedule.currencyCode,
+          estimated: false,
+        },
+      ];
+    });
+  }
+
+  private occurrenceReadModel(
+    occurrence: ResolvedScheduledOccurrence,
+  ): ScheduledOccurrenceReadModel {
+    return {
       scheduledTransactionId: occurrence.scheduledTransactionId,
       originalDate: occurrence.originalDate,
       dueDate: occurrence.dueDate,
@@ -2125,16 +3002,26 @@ export class ScheduledTransactionsService {
       currencyCode: occurrence.currencyCode,
       overrideId: occurrence.overrideId,
       moved: occurrence.moved,
+      estimated: occurrence.estimated,
+      autoPosts: occurrence.autoPosts,
       accountId: occurrence.schedule.accountId,
       transferAccountId: occurrence.schedule.transferAccountId ?? null,
       isTransfer: !!occurrence.schedule.isTransfer,
-    }));
+    };
   }
 
   async update(
     userId: string,
     id: string,
     updateDto: UpdateScheduledTransactionDto,
+    options: {
+      /**
+       * The editor is a delegate acting for the owner: an estimated
+       * schedule's payee and category, which decide whose history it reads,
+       * are the owner's to change (issue #2096).
+       */
+      actorIsDelegate?: boolean;
+    } = {},
   ): Promise<ScheduledTransaction> {
     const scheduled = await this.findOne(userId, id);
     const beforeData = { ...scheduled };
@@ -2166,16 +3053,33 @@ export class ScheduledTransactionsService {
       )
     ).currencyCode;
 
-    if (updateDto.isTransfer && updateDto.transferAccountId) {
-      await this.accountsService.findOne(userId, updateDto.transferAccountId);
-      const accountId = updateDto.accountId || scheduled.accountId;
-      if (updateDto.transferAccountId === accountId) {
-        throw new BadRequestException(
-          tr(
-            "errors.scheduled.sameSourceAndDestination",
-            "Source and destination accounts must be different",
-          ),
-        );
+    // The pair the row will hold, not the pair the request names: a PATCH of
+    // only the account, or only the destination, completes the other half from
+    // the stored row. Judged only when this request moves the pair by value, so
+    // a row already stored as one account to itself stays editable (paused,
+    // renamed) until the pair is touched; a destination stored while the row was
+    // no transfer is owner-checked when it goes live, and one the request names
+    // is owner-checked even when unchanged.
+    if (effectiveIsTransfer) {
+      const pairAccountId = updateDto.accountId || scheduled.accountId;
+      const mergedTransferAccountId =
+        updateDto.transferAccountId !== undefined
+          ? updateDto.transferAccountId || null
+          : (scheduled.transferAccountId ?? null);
+      const pairMoved =
+        pairAccountId !== scheduled.accountId ||
+        mergedTransferAccountId !== (scheduled.transferAccountId ?? null) ||
+        !!effectiveIsTransfer !== !!scheduled.isTransfer;
+      // Owner-checked whenever the request names a destination (a form's
+      // unchanged resend too) or moves the pair.
+      if (
+        mergedTransferAccountId &&
+        (pairMoved || updateDto.transferAccountId)
+      ) {
+        await this.accountsService.findOne(userId, mergedTransferAccountId);
+      }
+      if (pairMoved && mergedTransferAccountId) {
+        assertDistinctTransferAccounts(pairAccountId, mergedTransferAccountId);
       }
     }
 
@@ -2246,13 +3150,6 @@ export class ScheduledTransactionsService {
       ...updateData
     } = updateDto;
 
-    // Validate splits before opening the transaction so user errors fail fast
-    // without holding a connection.
-    if (splits !== undefined && Array.isArray(splits) && splits.length > 0) {
-      const amount = updateData.amount ?? scheduled.amount;
-      this.validateSplits(splits, amount);
-    }
-
     const fieldsToUpdate: Record<string, any> = {};
     // Set when switching to transfer/investment mode, which clears any splits.
     let clearSplitsForModeSwitch = false;
@@ -2264,6 +3161,7 @@ export class ScheduledTransactionsService {
       fieldsToUpdate.payeeId = updateData.payeeId || null;
     if (updateData.payeeName !== undefined)
       fieldsToUpdate.payeeName = updateData.payeeName || null;
+    // Fitted to the kind the schedule will have, under the lock below.
     if (updateData.categoryId !== undefined)
       fieldsToUpdate.categoryId = updateData.categoryId || null;
     if (updateData.amount !== undefined)
@@ -2322,10 +3220,15 @@ export class ScheduledTransactionsService {
             updateData.originalCurrencyCode !== undefined
               ? updateData.originalCurrencyCode
               : scheduled.originalCurrencyCode,
+          // A plain schedule carries the column's default 1, not a rate: a
+          // foreign entry added to it names its own or is refused, as a
+          // transaction's update does (issue #2358).
           exchangeRate:
             updateData.exchangeRate !== undefined
               ? updateData.exchangeRate
-              : scheduled.exchangeRate,
+              : scheduled.originalCurrencyCode != null
+                ? scheduled.exchangeRate
+                : undefined,
         },
         accountCurrencyCode,
         fxKind,
@@ -2336,6 +3239,11 @@ export class ScheduledTransactionsService {
     }
     if (updateData.description !== undefined)
       fieldsToUpdate.description = updateData.description || null;
+    if (updateData.referenceNumber !== undefined)
+      fieldsToUpdate.referenceNumber = updateData.referenceNumber || null;
+    if (updateData.paymentWebsite !== undefined)
+      fieldsToUpdate.paymentWebsite =
+        normalizeWebsite(updateData.paymentWebsite) ?? null;
     if (updateData.frequency !== undefined)
       fieldsToUpdate.frequency = updateData.frequency;
     if (updateData.nextDueDate !== undefined)
@@ -2356,6 +3264,167 @@ export class ScheduledTransactionsService {
     if (updateData.tagIds !== undefined)
       fieldsToUpdate.tagIds = updateData.tagIds;
 
+    // Custom recurrence (docs/specs/custom-recurrence.md section 5), decided
+    // here against the row read before the lock so a refused rule refuses
+    // early and the estimate below reads the snapped due date, then decided
+    // again against the locked row before anything is written.
+    Object.assign(
+      fieldsToUpdate,
+      resolvePatternUpdate(updateData, scheduled).fields,
+    );
+    const preLockNextDueDate = ensureYMD(
+      (fieldsToUpdate.nextDueDate as string | undefined) ??
+        scheduled.nextDueDate,
+    );
+
+    // The estimate flag (issue #2096). Asked for explicitly, an unpriceable
+    // shape is refused; carried over from the stored row, a switch to a split
+    // or an investment drops it -- as that switch drops the foreign-currency
+    // trio -- while a foreign-currency amount is estimated in the biller's
+    // currency (issue #2458); turning auto-post on, this request
+    // clearing the payee or category, or a switch between a transfer and a
+    // transaction without the new kind's basis, is refused. A payee or
+    // category that went away on its own (a deleted category is SET NULL)
+    // leaves the schedule editable, estimated with status no-basis. A
+    // transfer's basis is its two accounts (issue #2164).
+    const effectiveAccountId = updateData.accountId || scheduled.accountId;
+    const effectiveTransferAccountId = effectiveIsTransfer
+      ? transferAccountId !== undefined
+        ? transferAccountId || null
+        : (scheduled.transferAccountId ?? null)
+      : null;
+    const kindChanged = !!effectiveIsTransfer !== !!scheduled.isTransfer;
+    const estimateShape = {
+      isSplit: effectiveIsSplit,
+      isTransfer: !!effectiveIsTransfer,
+      isInvestment: !!effectiveIsInvestment,
+      autoPost: updateData.autoPost ?? scheduled.autoPost,
+      payeeId:
+        fieldsToUpdate.payeeId !== undefined
+          ? (fieldsToUpdate.payeeId as string | null)
+          : scheduled.payeeId,
+      categoryId: effectiveIsInvestment
+        ? null
+        : fieldsToUpdate.categoryId !== undefined
+          ? (fieldsToUpdate.categoryId as string | null)
+          : scheduled.categoryId,
+      transferAccountId: effectiveTransferAccountId,
+    };
+    let effectiveEstimated =
+      updateData.amountIsEstimated ?? scheduled.amountIsEstimated ?? false;
+    if (updateData.amountIsEstimated === true) {
+      this.assertEstimatable(estimateShape);
+    } else if (effectiveEstimated) {
+      if (estimateShape.isSplit || estimateShape.isInvestment) {
+        effectiveEstimated = false;
+      } else {
+        // Only this request's own clearing of the basis is refused.
+        const clearsBasis =
+          kindChanged ||
+          (fieldsToUpdate.payeeId !== undefined && !estimateShape.payeeId) ||
+          (fieldsToUpdate.categoryId !== undefined &&
+            !estimateShape.categoryId) ||
+          (estimateShape.isTransfer &&
+            transferAccountId !== undefined &&
+            !effectiveTransferAccountId);
+        this.assertEstimatable(estimateShape, { requireBasis: clearsBasis });
+      }
+    }
+    if (effectiveEstimated !== (scheduled.amountIsEstimated ?? false)) {
+      fieldsToUpdate.amountIsEstimated = effectiveEstimated;
+    }
+    // A foreign-currency bill's estimate is in its entry currency (issue
+    // #2458) and its conversion applies the paying account's FX fee, so a
+    // change of either moves the snapshot. Neither is what the history is
+    // matched on, so a delegate may make it.
+    const effectiveOriginalCurrencyCode =
+      fieldsToUpdate.originalCurrencyCode !== undefined
+        ? (fieldsToUpdate.originalCurrencyCode as string | null)
+        : (scheduled.originalCurrencyCode ?? null);
+    const entryConversionChanged =
+      effectiveOriginalCurrencyCode !==
+        (scheduled.originalCurrencyCode ?? null) ||
+      (effectiveOriginalCurrencyCode !== null &&
+        effectiveAccountId !== scheduled.accountId);
+    const basisChanged =
+      kindChanged ||
+      accountCurrencyCode !== scheduled.currencyCode ||
+      (estimateShape.isTransfer
+        ? effectiveAccountId !== scheduled.accountId ||
+          effectiveTransferAccountId !== (scheduled.transferAccountId ?? null)
+        : estimateShape.payeeId !== scheduled.payeeId ||
+          estimateShape.categoryId !== scheduled.categoryId);
+    if (effectiveEstimated && options.actorIsDelegate && basisChanged) {
+      throw new ForbiddenException(
+        tr(
+          "errors.scheduled.estimateBasisOwnerOnly",
+          "Only the owner can change what an estimated bill is matched on: its payee and category, or a transfer's accounts",
+        ),
+      );
+    }
+    // The history is read only when the snapshot can move: the estimate was
+    // just turned on, or its basis or next due date changed. A rename or a
+    // pause leaves it as it is.
+    // A transfer's frequency decides whether a card's statement cycle raises
+    // it (issue #2164), so a change of it moves the snapshot as well.
+    const snapshotMayMove =
+      fieldsToUpdate.amountIsEstimated === true ||
+      basisChanged ||
+      entryConversionChanged ||
+      (estimateShape.isTransfer &&
+        fieldsToUpdate.frequency !== undefined &&
+        fieldsToUpdate.frequency !== scheduled.frequency) ||
+      (fieldsToUpdate.nextDueDate !== undefined &&
+        ensureYMD(fieldsToUpdate.nextDueDate as string) !==
+          ensureYMD(scheduled.nextDueDate));
+    if (effectiveEstimated && !snapshotMayMove) {
+      // A form resends the amount it loaded: not a change. A foreign-currency
+      // bill's biller-currency figure and rate are the same snapshot.
+      delete fieldsToUpdate.amount;
+      if (effectiveOriginalCurrencyCode !== null) {
+        delete fieldsToUpdate.originalAmount;
+        delete fieldsToUpdate.exchangeRate;
+      }
+    }
+    if (effectiveEstimated && snapshotMayMove) {
+      const snapshotDueDate =
+        (fieldsToUpdate.nextDueDate as string | undefined) ??
+        ensureYMD(scheduled.nextDueDate);
+      const snapshot = await this.estimatedSnapshot(
+        userId,
+        estimateBasisOf({
+          payeeId: estimateShape.payeeId,
+          categoryId: estimateShape.categoryId,
+          currencyCode: accountCurrencyCode,
+          accountId: effectiveAccountId,
+          isTransfer: estimateShape.isTransfer,
+          transferAccountId: effectiveTransferAccountId,
+          frequency:
+            (fieldsToUpdate.frequency as FrequencyType | undefined) ??
+            scheduled.frequency,
+          nextDueDate: snapshotDueDate,
+          originalCurrencyCode: effectiveOriginalCurrencyCode,
+        }),
+        snapshotDueDate,
+      );
+      // A form resends the amount it loaded; only a different estimate is a
+      // change worth writing.
+      if (
+        snapshot !== null &&
+        !sameNullableNumber(snapshot.amount, Number(scheduled.amount))
+      ) {
+        fieldsToUpdate.amount = snapshot.amount;
+      } else if (snapshot !== null) {
+        delete fieldsToUpdate.amount;
+      }
+      // A foreign-currency bill stores its biller-currency estimate and the
+      // rate it was converted at beside it (issue #2458).
+      if (snapshot !== null && snapshot.originalAmount !== null) {
+        fieldsToUpdate.originalAmount = snapshot.originalAmount;
+        fieldsToUpdate.exchangeRate = snapshot.exchangeRate ?? undefined;
+      }
+    }
+
     if (isTransfer !== undefined) {
       fieldsToUpdate.isTransfer = isTransfer;
       if (isTransfer) {
@@ -2369,6 +3438,7 @@ export class ScheduledTransactionsService {
         fieldsToUpdate.investmentQuantity = null;
         fieldsToUpdate.investmentPrice = null;
         fieldsToUpdate.investmentCommission = null;
+        fieldsToUpdate.investmentIncomeCategoryId = null;
         fieldsToUpdate.investmentTotalAmount = null;
         fieldsToUpdate.investmentExchangeRate = null;
         // The rate's currency pair travels with the rate (issue #1167).
@@ -2396,6 +3466,7 @@ export class ScheduledTransactionsService {
         fieldsToUpdate.investmentQuantity = null;
         fieldsToUpdate.investmentPrice = null;
         fieldsToUpdate.investmentCommission = null;
+        fieldsToUpdate.investmentIncomeCategoryId = null;
         fieldsToUpdate.investmentTotalAmount = null;
         fieldsToUpdate.investmentExchangeRate = null;
         // The rate's currency pair travels with the rate (issue #1167).
@@ -2417,9 +3488,9 @@ export class ScheduledTransactionsService {
           updateData.investmentQuantity ?? null;
       if (updateData.investmentPrice !== undefined)
         fieldsToUpdate.investmentPrice = updateData.investmentPrice ?? null;
-      if (updateData.investmentCommission !== undefined)
-        fieldsToUpdate.investmentCommission =
-          updateData.investmentCommission ?? null;
+      // `investmentCommission` is the sum of the template lines and is written
+      // with them (`writeScheduledInvestmentCharges`), inside the transaction
+      // below.
       if (updateData.investmentTotalAmount !== undefined)
         fieldsToUpdate.investmentTotalAmount =
           updateData.investmentTotalAmount ?? null;
@@ -2462,10 +3533,10 @@ export class ScheduledTransactionsService {
         !!effectiveInvestmentAction &&
         AMOUNT_ONLY_ACTIONS.has(effectiveInvestmentAction);
       if (!usesQuantity) fieldsToUpdate.investmentQuantity = null;
-      if (!usesPrice) {
-        fieldsToUpdate.investmentPrice = null;
-        fieldsToUpdate.investmentCommission = null;
-      }
+      // The commission is not cleared with the price: a distribution's charges
+      // are its template lines too, and an action that takes none refuses to
+      // keep them (spec 7.3) where the lines are resolved below.
+      if (!usesPrice) fieldsToUpdate.investmentPrice = null;
       if (!usesTotalAmount) fieldsToUpdate.investmentTotalAmount = null;
 
       const actionChanged =
@@ -2583,6 +3654,18 @@ export class ScheduledTransactionsService {
     // row update atomically so a partial failure cannot leave the row and its
     // splits in an inconsistent state.
     await withScopedDb(this.dataSource, async (m) => {
+      // A category this write fits, or clears on a switch to an ordinary
+      // schedule, is read under the shared category-owner lock, taken before
+      // any row lock (`common/db/locks.ts`).
+      if (
+        updateData.categoryId ||
+        isTransfer === false ||
+        (Array.isArray(splits) && splits.some((split) => split.categoryId)) ||
+        splitsNameInvestmentCategory(splits) ||
+        (effectiveIsInvestment && namesInvestmentCategory(updateData))
+      ) {
+        await lockCategoryOwnerShared(m, userId);
+      }
       // The effective action, validation and the action-dependent clears above
       // were derived from `scheduled`, read before this transaction. Re-read the
       // row under the lock and refuse if the mutation basis changed in between:
@@ -2610,6 +3693,208 @@ export class ScheduledTransactionsService {
           ),
         );
       }
+      // What the schedule posts, read under the row lock before this write
+      // touches anything: whose write its automatic posting is follows a
+      // change to it, never a pause, a date move or a resent form
+      // (INV-RULE-001; schedule-posting-content.ts).
+      // Skipped when the marker already names this editor's kind.
+      const postingContentBefore =
+        options.actorIsDelegate !== undefined &&
+        current.writtenByDelegate !== options.actorIsDelegate
+          ? await readSchedulePostingContent(m, id)
+          : null;
+      // Ownership of a payee or security this write stores; a value the row
+      // already holds is not re-judged (forms resend it unchanged).
+      const writtenPayeeId = fieldsToUpdate.payeeId as
+        string | null | undefined;
+      if (writtenPayeeId && writtenPayeeId !== current.payeeId) {
+        await assertPayeeOwned(m, userId, writtenPayeeId);
+      }
+      const writtenSecurityId = fieldsToUpdate.investmentSecurityId as
+        string | null | undefined;
+      if (
+        writtenSecurityId &&
+        writtenSecurityId !== current.investmentSecurityId
+      ) {
+        await assertSecurityOwned(m, userId, writtenSecurityId);
+      }
+
+      // The pattern columns, decided again from the locked row: the read
+      // before the lock may predate a concurrent switch to or from Custom, and
+      // a pairing derived from it could write CUSTOM without a rule or a rule
+      // beside another frequency. The request's own due date is the base the
+      // snap starts from, never the pre-lock snap.
+      const pattern = resolvePatternUpdate(updateData, current);
+      delete fieldsToUpdate.customRecurrence;
+      delete fieldsToUpdate.nextDueDate;
+      if (updateData.nextDueDate !== undefined) {
+        fieldsToUpdate.nextDueDate = updateData.nextDueDate;
+      }
+      Object.assign(fieldsToUpdate, pattern.fields);
+      // An estimate priced for the pre-lock due date no longer describes the
+      // write when the due date moved under it.
+      if (
+        effectiveEstimated &&
+        snapshotMayMove &&
+        ensureYMD(
+          (fieldsToUpdate.nextDueDate as string | undefined) ??
+            current.nextDueDate,
+        ) !== preLockNextDueDate
+      ) {
+        throw new ConflictException(
+          tr(
+            "errors.scheduled.changedConcurrently",
+            "The scheduled transaction changed during the operation. Reload it and retry.",
+          ),
+        );
+      }
+
+      // A loan payment or payroll bill keeps a fixed cadence: refused here,
+      // under the row lock and before the first write. The split lines are the
+      // ones the schedule will hold: the request's, none when a mode switch
+      // clears them, else the stored ones.
+      if (pattern.rule) {
+        const lines = Array.isArray(splits)
+          ? splits
+          : clearSplitsForModeSwitch || !current.isSplit
+            ? []
+            : await m.find(ScheduledTransactionSplit, {
+                where: { scheduledTransactionId: id },
+              });
+        await assertCustomFrequencyAllowed(m, userId, {
+          id,
+          splitTransferAccountIds: lines.map((line) => line.transferAccountId),
+        });
+      }
+
+      // The amounts the schedule will hold, not the fields the request sent:
+      // a schedule moved to an account in another currency carries its stored
+      // amount, its stored split lines (when none are resent and none are
+      // cleared) and its stored original amount there, so a -0.12345678 BTC
+      // schedule moved into a USD account is refused like a typed amount.
+      const movesAccount =
+        updateData.accountId !== undefined &&
+        updateData.accountId !== current.accountId;
+      const storedLines =
+        movesAccount &&
+        current.isSplit &&
+        splits === undefined &&
+        !clearSplitsForModeSwitch
+          ? await m.find(ScheduledTransactionSplit, {
+              where: { scheduledTransactionId: id },
+              order: { id: "ASC" },
+            })
+          : undefined;
+      const moneyDecimals = await this.assertScheduleAmountsPrecision(
+        m,
+        accountCurrencyCode,
+        {
+          // The amount being written: the request's, or an estimated
+          // schedule's snapshot (issue #2096), else the stored one.
+          amount:
+            fieldsToUpdate.amount !== undefined
+              ? Number(fieldsToUpdate.amount)
+              : Number(current.amount),
+          originalAmount:
+            fieldsToUpdate.originalAmount !== undefined
+              ? fieldsToUpdate.originalAmount
+              : updateData.originalAmount !== undefined
+                ? updateData.originalAmount
+                : current.originalAmount,
+          originalCurrencyCode:
+            fieldsToUpdate.originalCurrencyCode !== undefined
+              ? fieldsToUpdate.originalCurrencyCode
+              : (updateData.originalCurrencyCode ??
+                current.originalCurrencyCode),
+          splits: Array.isArray(splits)
+            ? splits
+            : storedLines?.map((line) => ({ amount: Number(line.amount) })),
+        },
+      );
+      // The lines sum to the parent at the account currency's precision. A
+      // pure check, refused here before the first write; it moved inside the
+      // transaction to share the currency read above.
+      if (splits !== undefined && Array.isArray(splits) && splits.length > 0) {
+        this.validateSplits(
+          splits,
+          updateData.amount ?? scheduled.amount,
+          moneyDecimals,
+        );
+      }
+
+      // The category the schedule will hold fits what it will post
+      // (INV-CATEGORY-001), decided on the locked row before the first write:
+      // one the request names is the person's and fits; a Transfer category
+      // the schedule kept while switching from a transfer to an ordinary
+      // transaction is cleared in this same write, on the schedule and on
+      // each override that can still post.
+      const switchesToOrdinary =
+        current.isTransfer === true && fieldsToUpdate.isTransfer === false;
+      const willBeTransfer =
+        (fieldsToUpdate.isTransfer as boolean | undefined) ??
+        current.isTransfer === true;
+      if (fieldsToUpdate.categoryId) {
+        await fitCategory(
+          m,
+          userId,
+          fieldsToUpdate.categoryId as string,
+          willBeTransfer ? "transfer" : "category",
+        );
+      } else if (
+        switchesToOrdinary &&
+        fieldsToUpdate.categoryId === undefined &&
+        current.categoryId
+      ) {
+        const held = await fitCategory(
+          m,
+          userId,
+          current.categoryId,
+          "transfer",
+        );
+        if (held && !categoryFits(held, "category")) {
+          fieldsToUpdate.categoryId = null;
+        }
+      }
+      // The new split lines fit theirs, before the first write below.
+      if (Array.isArray(splits) && splits.length > 0) {
+        await fitScheduledSplitCategories(m, userId, splits);
+      }
+      // The trade's template lines and income category, resolved against the
+      // locked row and the action it will have, before the first write: a
+      // request a manual entry would refuse is refused here too
+      // (docs/specs/investment-charges.md 2.4, 7.2 and 7.3).
+      const willBeInvestment =
+        (fieldsToUpdate.isInvestment as boolean | undefined) ??
+        current.isInvestment === true;
+      const willHoldAction = willBeInvestment
+        ? ((fieldsToUpdate.investmentAction as InvestmentAction | undefined) ??
+          (current.investmentAction as InvestmentAction | null))
+        : null;
+      const heldTrade = current.isInvestment === true;
+      const investmentCharges = willHoldAction
+        ? await resolveScheduledInvestmentCharges(m, userId, {
+            action: willHoldAction,
+            scheduledTransactionId: heldTrade ? id : null,
+            storedCommission: heldTrade ? current.investmentCommission : 0,
+            storedIncomeCategoryId: heldTrade
+              ? current.investmentIncomeCategoryId
+              : null,
+            charges: updateData.investmentCharges,
+            commission: updateData.investmentCommission,
+            incomeCategoryId: updateData.investmentIncomeCategoryId,
+          })
+        : null;
+      if (
+        investmentCharges &&
+        investmentCharges.incomeCategoryId !==
+          (current.investmentIncomeCategoryId ?? null)
+      ) {
+        fieldsToUpdate.investmentIncomeCategoryId =
+          investmentCharges.incomeCategoryId;
+      }
+      if (switchesToOrdinary) {
+        await clearTransferCategoriesFromOverrides(m, userId, id);
+      }
 
       if (splits !== undefined) {
         if (Array.isArray(splits) && splits.length > 0) {
@@ -2624,16 +3909,41 @@ export class ScheduledTransactionsService {
           });
           const oldProvenanceBySecurityId =
             this.buildSplitProvenanceSource(oldSplits);
+          // The investment lines' templates go with their rows (the cascade),
+          // so they are read first, for the lines that continue them.
+          const oldTemplates = await loadScheduledSplitTemplates(
+            m,
+            userId,
+            oldSplits,
+          );
           await m.delete(ScheduledTransactionSplit, {
             scheduledTransactionId: id,
           });
-          await this.createSplits(
+          const newSplits = await this.createSplits(
             id,
             splits,
             m,
             userId,
             updateData.accountId ?? current.accountId,
             oldProvenanceBySecurityId,
+            oldTemplates,
+          );
+          // The overrides that name the rewritten rows follow them, so an
+          // occurrence keeps posting its line's template.
+          const oldIds = new Set(oldSplits.map((split) => split.id));
+          const renames = new Map<string, string>();
+          for (const [index, split] of splits.entries()) {
+            if (split.sourceSplitId && oldIds.has(split.sourceSplitId)) {
+              renames.set(split.sourceSplitId, newSplits[index].id);
+            }
+          }
+          await rekeyOverrideSplits(
+            m,
+            userId,
+            id,
+            renames,
+            oldTemplates,
+            await loadScheduledSplitTemplates(m, userId, newSplits),
           );
           await m.update(ScheduledTransaction, id, {
             isSplit: true,
@@ -2655,8 +3965,50 @@ export class ScheduledTransactionsService {
         });
       }
 
+      if (investmentCharges) {
+        await writeScheduledInvestmentCharges(
+          m,
+          userId,
+          id,
+          investmentCharges.plan,
+        );
+      } else if (heldTrade && !willBeInvestment) {
+        // No longer a trade: its template lines go with the investment fields.
+        await clearScheduledInvestmentCharges(m, userId, id);
+      }
+
       if (Object.keys(fieldsToUpdate).length > 0) {
         await m.update(ScheduledTransaction, id, fieldsToUpdate);
+      }
+
+      // An override is keyed on its slot (`uq_sched_txn_overrides_occurrence`),
+      // so one whose slot the new pattern no longer holds is reachable from no
+      // surface: delete it with the change that orphaned it (section 5).
+      if (pattern.patternChanged) {
+        const held = await m.find(ScheduledTransactionOverride, {
+          where: { scheduledTransactionId: id },
+        });
+        const orphans = orphanedOverrides(
+          {
+            frequency: pattern.frequency,
+            nextDueDate: ensureYMD(
+              (fieldsToUpdate.nextDueDate as string | undefined) ??
+                current.nextDueDate,
+            ),
+            startDate: ensureYMD(
+              (fieldsToUpdate.startDate as string | undefined) ??
+                current.startDate,
+            ),
+            customRecurrence: pattern.rule,
+            previousNextDueDate: ensureYMD(current.nextDueDate),
+          },
+          held,
+        );
+        if (orphans.length > 0) {
+          await m.delete(ScheduledTransactionOverride, {
+            id: In(orphans.map((o) => o.id)),
+          });
+        }
       }
 
       // A user edit of a loan payment schedule is a reconfiguration, so it has
@@ -2708,6 +4060,20 @@ export class ScheduledTransactionsService {
           }
         }
       }
+
+      // Whose write the schedule's automatic posting is (INV-RULE-001): this
+      // editor's, only when this write changed what it posts. An acting
+      // delegate's change marks it, the owner's own change clears it, and a
+      // pause, a date move or an unchanged resend leaves it as it was.
+      if (
+        postingContentBefore !== null &&
+        options.actorIsDelegate !== undefined &&
+        (await readSchedulePostingContent(m, id)) !== postingContentBefore
+      ) {
+        await m.update(ScheduledTransaction, id, {
+          writtenByDelegate: options.actorIsDelegate,
+        });
+      }
     });
 
     const result = await this.findOne(userId, id);
@@ -2727,13 +4093,61 @@ export class ScheduledTransactionsService {
   }
 
   async remove(userId: string, id: string): Promise<void> {
+    void this.recordRemoved(
+      userId,
+      await this.removeWithoutHistory(userId, id),
+    );
+  }
+
+  /**
+   * Remove a schedule and return what it was, recording nothing. A caller that
+   * removes one inside its own transaction calls this there (the nested
+   * `withScopedDb` joins it) and `recordRemoved` after that transaction
+   * commits, as `createWithoutHistory` / `recordCreated` do for a create.
+   */
+  async removeWithoutHistory(
+    userId: string,
+    id: string,
+  ): Promise<ScheduledTransaction> {
     const scheduled = await this.findOne(userId, id);
     const beforeData = { ...scheduled };
-    await withScopedDb(this.dataSource, (m) =>
-      m.getRepository(ScheduledTransaction).remove(scheduled),
-    );
+    // Lock, unlink and delete in one transaction.
+    await withScopedDb(this.dataSource, async (m) => {
+      const repo = m.getRepository(ScheduledTransaction);
+      const locked = await repo.findOne({
+        where: { id, userId },
+        lock: { mode: "pessimistic_write" },
+      });
+      if (!locked) {
+        throw new NotFoundException(
+          tr(
+            "errors.scheduled.notFound",
+            `Scheduled transaction with ID ${id} not found`,
+            { id },
+          ),
+        );
+      }
+      // A loan's payment schedule: unlink it explicitly, not by ON DELETE SET NULL.
+      await m.query(
+        "UPDATE accounts SET scheduled_transaction_id = NULL WHERE user_id = $1 AND scheduled_transaction_id = $2",
+        [userId, id],
+      );
+      await repo.remove(scheduled);
+    });
+    return beforeData;
+  }
 
-    this.actionHistoryService.record(userId, {
+  /**
+   * Record the "delete" history entry of a schedule `removeWithoutHistory`
+   * removed. The returned promise settles once the entry is written (a failure
+   * is logged, never thrown), so a caller recording a later entry can await it
+   * to keep the undo order.
+   */
+  recordRemoved(
+    userId: string,
+    beforeData: ScheduledTransaction,
+  ): Promise<unknown> {
+    return this.actionHistoryService.record(userId, {
       entityType: "scheduled_transaction",
       entityId: beforeData.id,
       action: "delete",
@@ -2780,7 +4194,7 @@ export class ScheduledTransactionsService {
       }
       assertScheduleHasOccurrence(current);
 
-      if (calcNextDueDate(nextDueDateStr, current.frequency) > nextDueDateStr) {
+      if (current.frequency !== "ONCE") {
         // Step past this slot and every slot a settlement rule claimed at or
         // after it. A skip posts nothing, so `last_posted_date` stays.
         await advanceScheduleCursor(
@@ -2795,28 +4209,15 @@ export class ScheduledTransactionsService {
         return;
       }
 
-      // A cadence that does not step (ONCE): the cursor stays, as before.
-      const updateFields: Record<string, any> = {
-        nextDueDate: nextDueDateStr,
-      };
-      if (
-        current.occurrencesRemaining !== null &&
-        current.occurrencesRemaining > 0
-      ) {
-        const newRemaining = current.occurrencesRemaining - 1;
-        updateFields.occurrencesRemaining = newRemaining;
-        if (newRemaining === 0) {
-          updateFields.isActive = false;
-        }
-      }
-      if (current.endDate && nextDueDateStr > ensureYMD(current.endDate)) {
-        updateFields.isActive = false;
-      }
+      // ONCE has no successor. Exhaust it so even a manual post or skip
+      // with the same date is refused by assertScheduleHasOccurrence.
       await m.getRepository(ScheduledTransactionOverride).delete({
         scheduledTransactionId: id,
         originalDate: nextDueDateStr,
       });
-      await m.getRepository(ScheduledTransaction).update(id, updateFields);
+      await m
+        .getRepository(ScheduledTransaction)
+        .update(id, { isActive: false, occurrencesRemaining: 0 });
     });
     return this.findOne(userId, id);
   }
@@ -2833,21 +4234,33 @@ export class ScheduledTransactionsService {
    *      also what every reader of `override.amount` already assumes: the bills
    *      list, the forecast, the budget and dashboard widgets. The fee is
    *      backed out and the rate derived from the base so the posted row still
-   *      round-trips (originalAmount x exchangeRate ~ base).
+   *      round-trips (originalAmount x exchangeRate ~ base). Zero foreign
+   *      units leave the rate unknown, even when the total is also zero.
    *   2. `postDto.exchangeRate` -- an explicit rate for this posting.
    *   3. The stored rate for the posting date (`getRateForDate`, which
    *      carry-forwards over weekends and backfills from the quote provider).
    *
-   * The foreign amount comes from `postDto.originalAmount`, else the schedule's
+   * The foreign amount comes from `postDto.originalAmount`, else an estimated
+   * occurrence's biller-currency estimate (issue #2458), else the schedule's
    * own `originalAmount`.
    */
   private async resolveFxForPosting(
     scheduled: ScheduledTransaction,
     postDto: PostScheduledTransactionDto | undefined,
-    context: { postDate: string; overrideAmount: number | null },
+    context: {
+      postDate: string;
+      overrideAmount: number | null;
+      /** The money precision of the schedule's (account) currency. */
+      moneyDecimals: number;
+      /**
+       * An estimated occurrence's biller-currency estimate (issue #2458), the
+       * foreign amount when the post sends none.
+       */
+      estimatedOriginalAmount?: number | null;
+    },
   ): Promise<{
     originalAmount: number;
-    exchangeRate: number;
+    exchangeRate: number | null;
     amount: number;
   } | null> {
     if (!scheduled.originalCurrencyCode || scheduled.originalAmount === null) {
@@ -2857,7 +4270,10 @@ export class ScheduledTransactionsService {
     const originalAmount =
       postDto?.originalAmount !== undefined && postDto?.originalAmount !== null
         ? Number(postDto.originalAmount)
-        : Number(scheduled.originalAmount);
+        : context.estimatedOriginalAmount !== null &&
+            context.estimatedOriginalAmount !== undefined
+          ? context.estimatedOriginalAmount
+          : Number(scheduled.originalAmount);
 
     const fxFeePercent = scheduled.account?.fxFeePercent ?? null;
 
@@ -2875,13 +4291,14 @@ export class ScheduledTransactionsService {
         const p = fxFeePercent / 100;
         base = roundMoney(
           pinnedTotal >= 0 ? pinnedTotal / (1 - p) : pinnedTotal / (1 + p),
+          context.moneyDecimals,
         );
       }
       return {
         originalAmount,
         exchangeRate:
-          originalAmount === 0 ? 1 : roundFxRate(base / originalAmount),
-        amount: roundMoney(pinnedTotal),
+          originalAmount === 0 ? null : roundFxRate(base / originalAmount),
+        amount: roundMoney(pinnedTotal, context.moneyDecimals),
       };
     }
 
@@ -2909,11 +4326,110 @@ export class ScheduledTransactionsService {
       );
     }
 
-    const converted = applyFxConversion(originalAmount, rate, fxFeePercent);
+    const converted = applyFxConversion(originalAmount, rate, fxFeePercent, {
+      toDecimals: context.moneyDecimals,
+    });
     return {
       originalAmount,
       exchangeRate: roundFxRate(rate),
       amount: converted.amount,
+    };
+  }
+
+  /**
+   * Refuse a posting's inline amounts with more places than their currency
+   * carries: `amount` and each split line in the schedule's currency,
+   * `originalAmount` in the schedule's entry currency. `places` is the posting's
+   * one read of the currencies involved.
+   */
+  private assertPostAmountsPrecision(
+    postDto: PostScheduledTransactionDto | undefined,
+    scheduled: ScheduledTransaction,
+    places: ReadonlyMap<string, number>,
+  ): void {
+    if (!postDto) return;
+    if (postDto.amount !== undefined && postDto.amount !== null) {
+      assertAmountPrecision(
+        postDto.amount,
+        precisionCurrencyFor(places, scheduled.currencyCode),
+        "amount",
+      );
+    }
+    for (const [index, split] of (postDto.splits ?? []).entries()) {
+      if (split.amount === undefined || split.amount === null) continue;
+      assertAmountPrecision(
+        split.amount,
+        precisionCurrencyFor(places, scheduled.currencyCode),
+        `splits[${index}].amount`,
+      );
+    }
+    if (
+      postDto.originalAmount !== undefined &&
+      postDto.originalAmount !== null &&
+      scheduled.originalCurrencyCode
+    ) {
+      assertAmountPrecision(
+        postDto.originalAmount,
+        precisionCurrencyFor(places, scheduled.originalCurrencyCode),
+        "originalAmount",
+      );
+    }
+  }
+
+  /**
+   * The received amounts an override's transfer lines state for THIS posting
+   * (INV-SCHEDSPLITFX-001, -002): `of` answers for an override line, and
+   * `continuing` for an inline line that states nothing and continues one (the
+   * same id, target and amount). A figure applies only while the schedule's
+   * account and the line's target still have the pair it was stated for; the
+   * currencies are read only when some line states one.
+   */
+  private async overrideReceivedAmounts(
+    scheduledTransactionId: string,
+    lines: readonly OverrideSplit[] | null | undefined,
+  ): Promise<{
+    of: (line: OverrideSplit) => number | null;
+    continuing: (line: {
+      sourceSplitId?: string;
+      transferAccountId?: string | null;
+      amount: number;
+    }) => number | null;
+  }> {
+    const stated = (lines ?? []).filter(
+      (line) =>
+        !!line.transferAccountId &&
+        line.transferTargetAmount !== undefined &&
+        line.transferTargetAmount !== null,
+    );
+    if (stated.length === 0) {
+      return { of: () => null, continuing: () => null };
+    }
+    const currencies = await withScopedDb(this.dataSource, (m) =>
+      loadReceivedAmountCurrencies(m, scheduledTransactionId, [
+        ...new Set(stated.map((line) => line.transferAccountId!.toLowerCase())),
+      ]),
+    );
+    const of = (line: OverrideSplit): number | null =>
+      applicableReceivedAmount(
+        line,
+        currencies.source,
+        line.transferAccountId
+          ? currencies.targets.get(line.transferAccountId.toLowerCase())
+          : null,
+      );
+    return {
+      of,
+      continuing: (inline) => {
+        const source = inline.sourceSplitId
+          ? stated.find((line) => line.id === inline.sourceSplitId)
+          : undefined;
+        return source &&
+          source.transferAccountId?.toLowerCase() ===
+            inline.transferAccountId?.toLowerCase() &&
+          Number(source.amount) === Number(inline.amount)
+          ? of(source)
+          : null;
+      },
     };
   }
 
@@ -2968,7 +4484,7 @@ export class ScheduledTransactionsService {
     const due = rows.filter(
       (row) =>
         Math.abs(daysBetweenYMD(trade.date, ensureYMD(row.nextDueDate))) <=
-        tradeScheduleWindowDays(row.frequency),
+        tradeScheduleWindowDays(row.frequency, row.customRecurrence),
     );
     if (due.length !== 1) return null;
     const [row] = due;
@@ -3098,19 +4614,95 @@ export class ScheduledTransactionsService {
     // the rate for the posting date. That is what makes a back-dated or
     // future-dated posting use that day's rate rather than the estimate the
     // bills list was showing.
+    // The currencies' places, read once for the whole posting: every amount
+    // derived below (a conversion, a re-summed parent, a compared echo) is
+    // rounded at the schedule's currency precision, four for fiat and a coin's
+    // own places otherwise (INV-MONEY-001).
+    const currencyPlaces = await withScopedDb(this.dataSource, (m) =>
+      loadCurrencyPlaces(m, [
+        scheduled.currencyCode,
+        scheduled.originalCurrencyCode,
+      ]),
+    );
+    const moneyDecimals = moneyDecimalsForCode(
+      currencyPlaces,
+      scheduled.currencyCode,
+    );
+
+    // An estimated occurrence with no amount of its own posts the estimate for
+    // the month it falls in -- the figure the bills list and the forecast
+    // showed for it (issue #2096) -- never the stored snapshot. An unknown
+    // estimate is refused: the person enters the amount instead. A
+    // foreign-currency bill's estimate is the biller-currency amount, which
+    // is converted at the posting date's rate below (issue #2458).
+    const overrideStatesAmount =
+      storedOverride?.amount !== null && storedOverride?.amount !== undefined;
+    // Lines sent with the post, or an override's own split, carry the amount
+    // themselves: the estimate is for a plain occurrence nobody priced.
+    const postStatesLines =
+      (hasInlineIsSplit && postDto?.isSplit === true) || !!hasInlineSplits;
+    const isForeignSchedule =
+      !!scheduled.originalCurrencyCode && scheduled.originalAmount !== null;
+    const postStatesOriginalAmount =
+      postDto?.originalAmount !== undefined && postDto?.originalAmount !== null;
+    let estimatedAmount: number | null = null;
+    let estimatedOriginalAmount: number | null = null;
+    // A foreign bill's inline account-currency amount still needs a foreign
+    // figure to derive its rate from: the month's estimate, not the snapshot.
+    if (
+      (!hasInlineAmount || isForeignSchedule) &&
+      !postStatesLines &&
+      !(isForeignSchedule && postStatesOriginalAmount) &&
+      occurrenceFollowsEstimate(scheduled, storedOverride)
+    ) {
+      const estimated = await this.estimatedSnapshot(
+        userId,
+        estimateBasisOf(
+          scheduled,
+          storedOverride?.overrideDate
+            ? ensureYMD(storedOverride.overrideDate)
+            : null,
+        ),
+        storedOverride?.overrideDate
+          ? ensureYMD(storedOverride.overrideDate)
+          : nextDueDateStr,
+      );
+      if (isForeignSchedule) {
+        estimatedOriginalAmount = estimated?.originalAmount ?? null;
+      } else {
+        estimatedAmount = estimated?.amount ?? null;
+      }
+      if (
+        !hasInlineAmount &&
+        (isForeignSchedule
+          ? estimatedOriginalAmount === null
+          : estimatedAmount === null)
+      ) {
+        throw new BadRequestException(
+          tr(
+            "errors.scheduled.estimateUnknown",
+            "The estimated amount of this occurrence is unknown. Enter the amount to post it.",
+          ),
+        );
+      }
+    }
+
     const fx = await this.resolveFxForPosting(scheduled, postDto, {
       postDate,
       overrideAmount: storedOverride?.amount ?? null,
+      moneyDecimals,
+      estimatedOriginalAmount,
     });
 
     const finalAmount = fx
       ? fx.amount
       : hasInlineAmount
         ? Number(postDto.amount)
-        : storedOverride?.amount !== null &&
-            storedOverride?.amount !== undefined
+        : overrideStatesAmount
           ? Number(storedOverride.amount)
-          : Number(scheduled.amount);
+          : estimatedAmount !== null
+            ? estimatedAmount
+            : Number(scheduled.amount);
 
     const finalDescription = hasInlineDescription
       ? postDto.description
@@ -3118,6 +4710,14 @@ export class ScheduledTransactionsService {
           storedOverride?.description !== undefined
         ? storedOverride.description
         : scheduled.description || undefined;
+
+    // The schedule's stored reference is the default; a post that sends the
+    // key (even empty) decides for itself, so a reference cleared in the post
+    // dialog is not refilled from the schedule.
+    const finalReferenceNumber =
+      postDto?.referenceNumber !== undefined
+        ? postDto.referenceNumber || undefined
+        : scheduled.referenceNumber || undefined;
 
     const transactionPayload: any = {
       accountId: scheduled.accountId,
@@ -3127,7 +4727,7 @@ export class ScheduledTransactionsService {
       amount: finalAmount,
       currencyCode: scheduled.currencyCode,
       description: finalDescription,
-      referenceNumber: postDto?.referenceNumber || undefined,
+      referenceNumber: finalReferenceNumber,
       isCleared: false,
       tagIds:
         scheduled.tagIds && scheduled.tagIds.length > 0
@@ -3150,6 +4750,24 @@ export class ScheduledTransactionsService {
         : scheduled.isSplit;
 
     if (useSplits) {
+      // Each investment line posts its template's charge lines and income
+      // category (docs/specs/investment-charges.md 2.4). A line the Post
+      // dialog or an override carries states a commission alone, judged
+      // against the template of the split it continues (spec 7.2), here,
+      // before anything is written.
+      const splitTemplates = templatesOfSplits(scheduled.splits ?? []);
+      const chargeFormat =
+        splitTemplates.length > 0
+          ? await withScopedDb(this.dataSource, (m) =>
+              chargeRefusalFormatFor(m, userId),
+            )
+          : null;
+      const occurrenceCharges = (lines: readonly OccurrenceSplitLine[]) =>
+        occurrenceSplitCharges(splitTemplates, lines, chargeFormat);
+      const overrideReceived = await this.overrideReceivedAmounts(
+        scheduled.id,
+        storedOverride?.splits,
+      );
       if (hasInlineSplits && postDto?.splits) {
         // Inline splits come from the client (the manual Post dialog resends the
         // scheduled/override splits verbatim). An investment line's stored FX
@@ -3186,9 +4804,16 @@ export class ScheduledTransactionsService {
             postSourceRate.set(s.id, Number(s.investment.exchangeRate));
           }
         }
+        const inlineCharges = occurrenceCharges(
+          postDto.splits.map((split) => ({
+            sourceId: split.sourceSplitId,
+            investment: split.investment,
+          })),
+        );
         transactionPayload.splits = await Promise.all(
-          postDto.splits.map(async (split) => {
+          postDto.splits.map(async (split, splitIndex) => {
             if (split.investment) {
+              const posted = inlineCharges[splitIndex];
               let fromCur = split.investment.exchangeRateFromCurrency;
               let toCur = split.investment.exchangeRateToCurrency;
               const incomingRate =
@@ -3233,7 +4858,7 @@ export class ScheduledTransactionsService {
                 split.investment.action,
                 Number(split.investment.quantity ?? 0),
                 Number(split.investment.price ?? 0),
-                Number(split.investment.commission ?? 0),
+                posted?.commission ?? Number(split.investment.commission ?? 0),
                 split.investment.exchangeRate,
                 fromCur,
                 toCur,
@@ -3243,7 +4868,10 @@ export class ScheduledTransactionsService {
                 splitKind: split.splitKind,
                 categoryId: split.categoryId || undefined,
                 transferAccountId: split.transferAccountId || undefined,
-                investment: { ...split.investment, exchangeRate: eff.rate },
+                investment: withPostedCharges(
+                  { ...split.investment, exchangeRate: eff.rate },
+                  posted,
+                ),
                 amount: eff.amount,
                 memo: split.memo || undefined,
               };
@@ -3254,14 +4882,37 @@ export class ScheduledTransactionsService {
               transferAccountId: split.transferAccountId || undefined,
               investment: split.investment,
               amount: Number(split.amount),
+              // What the dialog says arrived. A line that omits the field and
+              // continues an override line keeps that line's figure; `null`
+              // is the dialog's emptied field, which asks for the market
+              // conversion (INV-SCHEDSPLITFX-001).
+              transferTargetAmount:
+                split.transferTargetAmount === null
+                  ? undefined
+                  : (split.transferTargetAmount ??
+                    overrideReceived.continuing(split) ??
+                    undefined),
               memo: split.memo || undefined,
             };
           }),
         );
       } else if (storedOverride?.splits && storedOverride.splits.length > 0) {
+        const overrideCharges = occurrenceCharges(
+          storedOverride.splits.map((split) => ({
+            sourceId: split.id,
+            investment: split.investment as
+              | {
+                  action: InvestmentAction;
+                  securityId?: string | null;
+                  commission?: number | null;
+                }
+              | undefined,
+          })),
+        );
         transactionPayload.splits = await Promise.all(
-          storedOverride.splits.map(async (split: any) => {
+          storedOverride.splits.map(async (split: any, splitIndex: number) => {
             if (split.investment) {
+              const posted = overrideCharges[splitIndex];
               // Recompute the override split's effective rate AND cash amount so
               // a re-resolved rate never disagrees with a stale stored amount
               // (issue #1167).
@@ -3272,7 +4923,7 @@ export class ScheduledTransactionsService {
                 split.investment.action,
                 Number(split.investment.quantity ?? 0),
                 Number(split.investment.price ?? 0),
-                Number(split.investment.commission ?? 0),
+                posted?.commission ?? Number(split.investment.commission ?? 0),
                 split.investment.exchangeRate,
                 split.investment.exchangeRateFromCurrency,
                 split.investment.exchangeRateToCurrency,
@@ -3282,7 +4933,10 @@ export class ScheduledTransactionsService {
                 splitKind: split.splitKind,
                 categoryId: split.categoryId || undefined,
                 transferAccountId: split.transferAccountId || undefined,
-                investment: { ...split.investment, exchangeRate: eff.rate },
+                investment: withPostedCharges(
+                  { ...split.investment, exchangeRate: eff.rate },
+                  posted,
+                ),
                 amount: eff.amount,
                 memo: split.memo || undefined,
               };
@@ -3293,6 +4947,7 @@ export class ScheduledTransactionsService {
               transferAccountId: split.transferAccountId || undefined,
               investment: split.investment,
               amount: Number(split.amount),
+              transferTargetAmount: overrideReceived.of(split) ?? undefined,
               memo: split.memo || undefined,
             };
           }),
@@ -3311,11 +4966,19 @@ export class ScheduledTransactionsService {
                 split.investmentPrice !== undefined
                   ? Number(split.investmentPrice)
                   : 0;
+              // The template's lines, and the commission they come to.
+              const template = splitTemplates.find(
+                (candidate) => candidate.id === split.id,
+              );
+              const posted = template
+                ? templateChargesToPost(template)
+                : undefined;
               const commission =
-                split.investmentCommission !== null &&
+                posted?.commission ??
+                (split.investmentCommission !== null &&
                 split.investmentCommission !== undefined
                   ? Number(split.investmentCommission)
-                  : 0;
+                  : 0);
               // Recompute the split's rate AND cash amount from the effective
               // (stored-if-valid, else re-resolved) rate so the two agree at
               // posting (issue #1167). Otherwise a re-resolved rate beside a
@@ -3337,14 +5000,17 @@ export class ScheduledTransactionsService {
                 splitKind: split.kind,
                 categoryId: split.categoryId || undefined,
                 transferAccountId: split.transferAccountId || undefined,
-                investment: {
-                  action: split.investmentAction,
-                  securityId: split.investmentSecurityId || undefined,
-                  quantity,
-                  price,
-                  commission,
-                  exchangeRate: eff.rate,
-                },
+                investment: withPostedCharges(
+                  {
+                    action: split.investmentAction,
+                    securityId: split.investmentSecurityId || undefined,
+                    quantity,
+                    price,
+                    commission,
+                    exchangeRate: eff.rate,
+                  },
+                  posted,
+                ),
                 amount: eff.amount,
                 memo: split.memo || undefined,
                 tagIds:
@@ -3381,6 +5047,7 @@ export class ScheduledTransactionsService {
       if (hasInvestmentSplits) {
         transactionPayload.amount = sumMoney(
           transactionPayload.splits.map((s: any) => Number(s.amount)),
+          moneyDecimals,
         );
       }
     } else {
@@ -3428,7 +5095,7 @@ export class ScheduledTransactionsService {
             // that has since gone stale would now fail the posting instead,
             // which is no better.
             description: finalDescription || undefined,
-            referenceNumber: postDto?.referenceNumber || undefined,
+            referenceNumber: finalReferenceNumber,
             payeeId: scheduled.payeeId || undefined,
             payeeName: scheduled.payeeName || undefined,
             // Carry the schedule's category onto the posted transfer (both
@@ -3464,12 +5131,23 @@ export class ScheduledTransactionsService {
     // a correctness bug -- rollback still unwinds cleanly -- and is tracked as a
     // follow-up rather than reshaped here.
     let writtenTransfer: { savedFromId: string; savedToId: string } | undefined;
+    // What the posting wrote, recorded after the commit as its one history
+    // entry, whose undo also rewinds the schedule (issue #2165). Unset when the
+    // posting wrote no money of its own, and for a transfer with a leg in
+    // another owner's account, which keeps the transfer's per-owner entries.
+    let posting:
+      { name: string; snapshot: ScheduledPostingSnapshot } | undefined;
     // A managed loan bill whose debt is already retired posts NO money. The
     // occurrence is still claimed and the schedule still advances, so nothing
     // retries it; the post-commit recalculation then deactivates the schedule
     // (a revolving line of credit stays active, since it can be drawn again).
     let skipFinancialWrite = false;
     const removedAfterOnce = await withScopedDb(this.dataSource, async (m) => {
+      // First lock: the posted row's category (and its lines') is fitted under
+      // the shared category-owner lock, which comes before the schedule's and
+      // the override's row locks below (`common/db/locks.ts`); the create's
+      // own fit takes it again, re-entrant.
+      await lockCategoryOwnerShared(m, userId);
       // Lock the schedule and confirm this occurrence is still the due one. A
       // poster that lost the race finds next_due_date already advanced.
       const current = await m.findOne(ScheduledTransaction, {
@@ -3498,22 +5176,6 @@ export class ScheduledTransactionsService {
       // a manual post of the consumed slot would be an extra payment.
       assertScheduleHasOccurrence(current);
 
-      // Cron selected this row when it was active and auto-posting; if the user
-      // turned either off after selection but before the lock, the automatic
-      // post must not fire (issue #1154 re-review). Manual posts do not pass this
-      // option, so an explicit user post of an inactive schedule still works.
-      if (
-        options.requireActiveAutoPost &&
-        (!current.isActive || !current.autoPost)
-      ) {
-        throw new ConflictException(
-          tr(
-            "errors.scheduled.changedConcurrently",
-            "The scheduled transaction changed during the operation. Reload it and retry.",
-          ),
-        );
-      }
-
       // The transfer/plain payloads (preparedTransfer, transactionPayload) and
       // the FX amount were prepared from the pre-lock `scheduled` snapshot. If a
       // concurrent edit changed what the schedule *is* -- kind, accounts, amount,
@@ -3532,6 +5194,11 @@ export class ScheduledTransactionsService {
         );
       }
 
+      // An amount the poster typed for this occurrence is refused, before
+      // anything is written, when it carries more places than its currency
+      // does (INV-MONEY-001); stored amounts were held to it when written.
+      this.assertPostAmountsPrecision(postDto, scheduled, currencyPlaces);
+
       // The occurrence override is a mutable row of its own, read before this
       // lock. Re-read it under the lock and refuse if it changed, so a
       // concurrently-edited override is neither posted stale nor deleted
@@ -3549,6 +5216,35 @@ export class ScheduledTransactionsService {
           options.occurrencePin,
         );
       }
+      // Cron selected this occurrence when it auto-posted; if the user turned
+      // the schedule inactive, or auto-posting off for the schedule or this
+      // occurrence, after selection but before the lock, the automatic post
+      // must not fire (issue #1154 re-review). Judged on the locked rows by the
+      // cron's own rule. Manual posts do not pass this option, so an explicit
+      // user post of an inactive schedule still works.
+      if (
+        options.requireActiveAutoPost &&
+        !occurrenceAutoPosts(current, lockedOverride)
+      ) {
+        throw new ConflictException(
+          tr(
+            "errors.scheduled.changedConcurrently",
+            "The scheduled transaction changed during the operation. Reload it and retry.",
+          ),
+        );
+      }
+      // Whose write the posted row is (INV-RULE-001). A person's post is the
+      // poster's: a delegate acting as the owner says so. The cron's
+      // automatic post has no actor of its own, so it is the write of
+      // whoever last wrote what it posts, read under the locks above: the
+      // schedule, and this occurrence's override. Either written by an acting
+      // delegate skips the owner's structural rules, as the delegate's own
+      // post would.
+      const actorIsNotOwner =
+        options.actorIsNotOwner === true ||
+        (options.requireActiveAutoPost === true &&
+          (current.writtenByDelegate === true ||
+            lockedOverride?.writtenByDelegate === true));
       if (
         !sameOverrideMutationBasis(storedOverride, lockedOverride) ||
         (storedOverride?.updatedAt?.getTime() ?? null) !==
@@ -3662,6 +5358,7 @@ export class ScheduledTransactionsService {
             // validator's exact-4dp equality refuses the whole post.
             transactionPayload.amount = sumMoney(
               transactionPayload.splits.map((s: any) => Number(s.amount)),
+              moneyDecimals,
             );
           } else if (
             !transactionPayload.splits.some((s: any) => s.investment)
@@ -3707,7 +5404,7 @@ export class ScheduledTransactionsService {
         const storedById = new Map(
           lockedSplits.map((split) => [
             split.id,
-            roundMoney(Number(split.amount)),
+            roundMoney(Number(split.amount), moneyDecimals),
           ]),
         );
         const rows = transactionPayload.splits as any[];
@@ -3722,7 +5419,8 @@ export class ScheduledTransactionsService {
           lineAmounts: Map<string, number>,
         ): boolean =>
           (!hasInlineAmount ||
-            roundMoney(Number(postDto?.amount)) === roundMoney(parentAmount)) &&
+            roundMoney(Number(postDto?.amount), moneyDecimals) ===
+              roundMoney(parentAmount, moneyDecimals)) &&
           Array.isArray(rows) &&
           rows.length === lockedSplits.length &&
           rows.every((row, index) => {
@@ -3730,7 +5428,8 @@ export class ScheduledTransactionsService {
             return (
               !!sourceId &&
               lineAmounts.has(sourceId) &&
-              lineAmounts.get(sourceId) === roundMoney(Number(row.amount))
+              lineAmounts.get(sourceId) ===
+                roundMoney(Number(row.amount), moneyDecimals)
             );
           });
         // Every line must echo a stored line at its stored amount; one typed
@@ -3781,6 +5480,7 @@ export class ScheduledTransactionsService {
             });
             transactionPayload.amount = sumMoney(
               transactionPayload.splits.map((s: any) => Number(s.amount)),
+              moneyDecimals,
             );
           }
         }
@@ -3802,9 +5502,11 @@ export class ScheduledTransactionsService {
         Array.isArray(transactionPayload.splits) &&
         !transactionPayload.splits.some((s: any) => s.investment)
       ) {
-        const rules = await m
-          .getRepository(PayrollDeductionRule)
-          .find({ where: { scheduledTransactionId: id, userId } });
+        const rules = await m.getRepository(PayrollDeductionRule).find({
+          where: { scheduledTransactionId: id, userId },
+          // The figures of the posting date's own period (spec section 11).
+          relations: ["periods"],
+        });
         // Two bills on one category draw down one maximum: queue behind
         // the other poster before the paid figure is read. The schedule row
         // is already locked; every payroll poster takes the two in that
@@ -3835,6 +5537,7 @@ export class ScheduledTransactionsService {
           transactionPayload.splits = capped.splits;
           transactionPayload.amount = sumMoney(
             capped.splits.map((s: any) => Number(s.amount)),
+            moneyDecimals,
           );
         }
       }
@@ -3866,6 +5569,7 @@ export class ScheduledTransactionsService {
         );
       }
       const claimId = claimed[0].id;
+      let postedMoney: ScheduledPostingMoney | null = null;
 
       if (options.recordOnly) {
         // The payment is already in the ledger: claim and advance only.
@@ -3885,6 +5589,11 @@ export class ScheduledTransactionsService {
           options.investmentFigures,
         );
         await options.afterInvestmentWrite?.(m, investmentTransactionId);
+        postedMoney = {
+          kind: "investment",
+          investmentTransactionId,
+          securityId: current.investmentSecurityId ?? null,
+        };
       } else if (preparedTransfer) {
         // Already validated and authorized above; only the writes join this
         // transaction, so the legs and their balance updates commit with the
@@ -3898,6 +5607,15 @@ export class ScheduledTransactionsService {
           claimId,
           writtenTransfer.savedFromId,
         );
+        if (!preparedTransfer.hasForeignLeg) {
+          postedMoney = {
+            kind: "transfer",
+            fromTransactionId: writtenTransfer.savedFromId,
+            toTransactionId: writtenTransfer.savedToId,
+            fromAccountId: preparedTransfer.dto.fromAccountId,
+            toAccountId: preparedTransfer.dto.toAccountId,
+          };
+        }
       } else if (!skipFinancialWrite) {
         const created = await this.transactionsService.create(
           userId,
@@ -3906,12 +5624,13 @@ export class ScheduledTransactionsService {
             // Server-set: the row pays the occurrence claimed above, so the
             // owner's settlement rules refuse it (row_from_scheduled_posting).
             fromScheduledPosting: true,
-            ...(options.actorIsNotOwner === true
-              ? { actorIsNotOwner: true }
-              : {}),
+            // The posting's own entry, after the commit, undoes the row.
+            recordHistory: false,
+            ...(actorIsNotOwner ? { actorIsNotOwner: true } : {}),
           },
         );
         await this.recordClaimTransaction(m, claimId, created.id);
+        postedMoney = { kind: "transaction", transactionId: created.id };
       } else {
         this.logger.log(
           `Scheduled loan payment ${id} posted no money: the loan owes nothing ` +
@@ -3920,16 +5639,62 @@ export class ScheduledTransactionsService {
         );
       }
 
+      // Read before the occurrence's override is removed, so the undo puts
+      // it back with the rest.
+      const isOnce = current.frequency === "ONCE";
+      const removedSchedule =
+        postedMoney && isOnce
+          ? await snapshotRemovedSchedule(m, id)
+          : undefined;
+      const baseline =
+        postedMoney && !isOnce ? await cursorBaseline(m, current) : undefined;
+      const recordPosting = (
+        cursor?: ScheduleCursorChange,
+        laterClaimedSlots?: string[],
+      ): void => {
+        if (!postedMoney) return;
+        posting = {
+          name: current.name,
+          snapshot: {
+            scheduledTransactionId: id,
+            claimId,
+            dueDate: nextDueDateStr,
+            money: postedMoney,
+            ...(cursor ? { cursor } : {}),
+            ...(laterClaimedSlots && laterClaimedSlots.length > 0
+              ? { laterClaimedSlots }
+              : {}),
+            ...(cursor && current.amountIsEstimated
+              ? { estimatedAmount: Number(current.amount) }
+              : {}),
+            ...(cursor &&
+            current.amountIsEstimated &&
+            current.originalCurrencyCode &&
+            current.originalAmount !== null
+              ? {
+                  estimatedEntry: {
+                    originalAmount: Number(current.originalAmount),
+                    originalCurrencyCode: current.originalCurrencyCode,
+                    exchangeRate: Number(current.exchangeRate),
+                  },
+                }
+              : {}),
+            ...(removedSchedule ? { removedSchedule } : {}),
+          },
+        };
+      };
+
       if (lockedOverride) {
         await m.remove(lockedOverride);
       }
 
-      if (current.frequency === "ONCE") {
+      if (isOnce) {
         // One-time bill or deposit: remove the scheduled transaction entirely
         // after posting so it disappears from the Bills & Deposits page.
         // Splits, overrides and the posting claim are cleaned up via
         // ON DELETE CASCADE.
         await m.delete(ScheduledTransaction, id);
+        recordPosting();
         return true;
       }
 
@@ -3942,13 +5707,14 @@ export class ScheduledTransactionsService {
       // consumed slots are the occurrence claimed above and every claim at or
       // after it: a settlement rule may hold a later slot (INV-LOAN-008), and a
       // cursor left on it would refuse every later post (A26-S08-03).
-      await advanceScheduleCursor(
-        m,
-        current,
-        new Set([
-          nextDueDateStr,
-          ...(await claimedSlotsFrom(m, id, nextDueDateStr)),
-        ]),
+      const consumedSlots = new Set([
+        nextDueDateStr,
+        ...(await claimedSlotsFrom(m, id, nextDueDateStr)),
+      ]);
+      const advance = await advanceScheduleCursor(m, current, consumedSlots);
+      recordPosting(
+        baseline ? cursorChangeOf(baseline, advance) : undefined,
+        [...consumedSlots].filter((slot) => slot !== nextDueDateStr),
       );
       return false;
     });
@@ -3965,8 +5731,13 @@ export class ScheduledTransactionsService {
           prepared,
           written.savedFromId,
           written.savedToId,
+          { recordHistory: posting === undefined },
         ),
       );
+    }
+
+    if (posting) {
+      this.recordPosted(userId, posting);
     }
 
     if (removedAfterOnce) {
@@ -3983,7 +5754,88 @@ export class ScheduledTransactionsService {
       );
     }
 
+    // The posting moved the cursor and, usually, added a payment to the
+    // history: the snapshot follows the new next occurrence (issue #2096).
+    if (scheduled.amountIsEstimated) {
+      await this.afterPostCommit(id, "refreshEstimateSnapshot", () =>
+        this.refreshEstimateSnapshot(userId, id),
+      );
+    }
+
     return this.findOne(userId, id);
+  }
+
+  /**
+   * Record the one history entry of a posted occurrence, after the posting
+   * committed (issue #2165): its undo removes what the posting wrote, releases
+   * the claim and rewinds the schedule (`action-history/scheduled-posting-undo.ts`).
+   */
+  private recordPosted(
+    userId: string,
+    posting: { name: string; snapshot: ScheduledPostingSnapshot },
+  ): void {
+    void this.actionHistoryService.record(userId, {
+      entityType: SCHEDULED_POSTING_ENTITY_TYPE,
+      entityId: posting.snapshot.scheduledTransactionId,
+      action: SCHEDULED_POSTING_ACTION,
+      afterData: { ...posting.snapshot },
+      description: `Posted scheduled transaction "${posting.name}"`,
+      descriptionKey: "postedScheduledTransaction",
+      descriptionParams: { name: posting.name },
+    });
+  }
+
+  /**
+   * Rewrite an estimated schedule's stored `amount` to its next occurrence's
+   * estimate, when that is known and differs. Only the snapshot column, and
+   * only while the row is still estimated (CONC-008): no surface reads the
+   * snapshot as a figure, but the Bill Payment History direction and the raw
+   * `/due` rows do.
+   */
+  private async refreshEstimateSnapshot(
+    userId: string,
+    id: string,
+  ): Promise<void> {
+    const row = await this.findOne(userId, id);
+    if (!row.amountIsEstimated) return;
+    const snapshot = await this.estimatedSnapshot(
+      userId,
+      estimateBasisOf(row),
+      ensureYMD(row.nextDueDate),
+    );
+    if (snapshot === null) return;
+    // A foreign-currency bill's snapshot is its biller-currency figure as
+    // well, under the same entry currency (issue #2458).
+    const foreign =
+      snapshot.originalAmount !== null && row.originalCurrencyCode !== null;
+    if (
+      sameNullableNumber(snapshot.amount, Number(row.amount)) &&
+      (!foreign ||
+        sameNullableNumber(snapshot.originalAmount, row.originalAmount))
+    ) {
+      return;
+    }
+    await withScopedDb(this.dataSource, (m) =>
+      m.getRepository(ScheduledTransaction).update(
+        foreign
+          ? {
+              id,
+              userId,
+              amountIsEstimated: true,
+              originalCurrencyCode: row.originalCurrencyCode!,
+            }
+          : { id, userId, amountIsEstimated: true },
+        foreign
+          ? {
+              amount: snapshot.amount,
+              originalAmount: snapshot.originalAmount,
+              ...(snapshot.exchangeRate !== null
+                ? { exchangeRate: snapshot.exchangeRate }
+                : {}),
+            }
+          : { amount: snapshot.amount },
+      ),
+    );
   }
 
   /**
@@ -4122,10 +5974,22 @@ export class ScheduledTransactionsService {
       scheduled.investmentTotalAmount,
     );
 
-    const commission =
-      scheduled.investmentCommission !== null &&
-      scheduled.investmentCommission !== undefined
-        ? Number(scheduled.investmentCommission)
+    // The template's charge lines, read under the schedule's row lock the
+    // posting holds, posted through the same `create` a manual entry goes
+    // through (docs/specs/investment-charges.md 2.4): what the projection
+    // reads as `investmentCommission` is their sum. An occurrence's dialogs
+    // and overrides do not edit them (spec 7.4).
+    const templateLines = await withScopedDb(this.dataSource, (m) =>
+      loadScheduledChargeLines(m, userId, scheduled.id),
+    );
+    const charges = chargesToPost(
+      action,
+      templateLines,
+      scheduled.investmentCommission,
+    );
+    const incomeCategoryId =
+      actionTakesIncomeCategory(action) && scheduled.investmentIncomeCategoryId
+        ? scheduled.investmentIncomeCategoryId
         : undefined;
 
     let exchangeRate =
@@ -4200,11 +6064,12 @@ export class ScheduledTransactionsService {
         : undefined,
       description,
     };
+    if (charges !== undefined) dto.charges = charges;
+    if (incomeCategoryId !== undefined) dto.incomeCategoryId = incomeCategoryId;
 
     if (QUANTITY_PRICE_ACTIONS.has(action)) {
       dto.quantity = quantity;
       dto.price = price;
-      if (commission !== undefined) dto.commission = commission;
       if (figures) dto.totalAmount = figures.totalAmount;
     } else if (QUANTITY_ONLY_ACTIONS.has(action)) {
       dto.quantity = quantity;
@@ -4220,8 +6085,13 @@ export class ScheduledTransactionsService {
         dto.quantity = quantity;
         dto.price = price;
       } else if (totalAmount !== undefined) {
+        // The schedule's total is the deposit (spec 2.4): stated as the
+        // executed total, so a distribution with charges posts that deposit
+        // and its price becomes the gross, the total plus the charges
+        // (`resolveInvestmentAmounts`). With no charges the two are the same.
         dto.quantity = 1;
         dto.price = totalAmount;
+        dto.totalAmount = totalAmount;
       }
     }
 
@@ -4240,20 +6110,13 @@ export class ScheduledTransactionsService {
       dto.exchangeRate = exchangeRate;
     }
 
+    // The posting's own entry, after the commit, undoes the row.
     const created = await this.investmentTransactionsService.create(
       userId,
       dto,
+      { recordHistory: false },
     );
     return created.id;
-  }
-
-  private calculateNextDueDate(
-    currentDate: Date | string,
-    frequency: FrequencyType,
-  ): Date {
-    const ymd = ensureYMD(currentDate);
-    const next = calcNextDueDate(ymd, frequency);
-    return new Date(`${next}T00:00:00.000Z`);
   }
 
   // Delegated override methods
@@ -4326,6 +6189,8 @@ export class ScheduledTransactionsService {
     userId: string,
     scheduledTransactionId: string,
     createDto: CreateScheduledTransactionOverrideDto,
+    /** An acting delegate writes it (INV-RULE-001); verified identity only. */
+    options: { actorIsDelegate?: boolean } = {},
   ): Promise<ScheduledTransactionOverride> {
     const scheduled = await this.findOne(userId, scheduledTransactionId);
     // A new override inherits the base scheduled splits (their id, rate and
@@ -4343,6 +6208,8 @@ export class ScheduledTransactionsService {
       scheduledTransactionId,
       createDto,
       investmentProvenance,
+      scheduled.currencyCode,
+      { writtenByDelegate: options.actorIsDelegate },
     );
   }
 
@@ -4383,6 +6250,11 @@ export class ScheduledTransactionsService {
     scheduledTransactionId: string,
     overrideId: string,
     updateDto: UpdateScheduledTransactionOverrideDto,
+    /**
+     * Who edits it: an acting delegate marks it, the owner clears it,
+     * undefined (an internal write) leaves it (INV-RULE-001).
+     */
+    options: { actorIsDelegate?: boolean } = {},
   ): Promise<ScheduledTransactionOverride> {
     const scheduled = await this.findOne(userId, scheduledTransactionId);
     // Provenance belongs to the rate+pair tuple (issue #1167 re-review). A resent
@@ -4408,6 +6280,8 @@ export class ScheduledTransactionsService {
       overrideId,
       updateDto,
       investmentProvenance,
+      scheduled.currencyCode,
+      { writtenByDelegate: options.actorIsDelegate },
     );
   }
 
@@ -4487,6 +6361,14 @@ function classifyScheduledKind(
   const row = occurrence.schedule;
   if (row.isTransfer) return "transfer";
   if (row.isInvestment) return "investment";
+  // A split made only of transfer lines moves money between the user's own
+  // accounts: a transfer, never a bill of 0.
+  if (
+    occurrence.transferLines.length > 0 &&
+    nonTransferAmount(occurrence) === 0
+  ) {
+    return "transfer";
+  }
   if (occurrence.directionAmount === null) return "unknown";
   return occurrence.directionAmount < 0 ? "bill" : "deposit";
 }
@@ -4519,20 +6401,47 @@ function toLlmScheduledItem(
     categoryName: row.category?.name ?? null,
     amount: occurrence.amount,
     amountComplete: occurrence.complete,
+    amountEstimated: occurrence.estimated,
+    estimateStatus: occurrence.estimateStatus,
     currency: occurrence.currencyCode,
     frequency: row.frequency,
+    ...(row.frequency === "CUSTOM"
+      ? {
+          customSchedule: describeCustomRecurrenceForModel(
+            row.customRecurrence,
+          ),
+        }
+      : {}),
     nextDueDate: occurrence.dueDate,
     daysUntilDue: daysBetweenYMD(todayYMDStr, occurrence.dueDate),
     isActive: row.isActive,
     autoPost: row.autoPost,
+    occurrenceAutoPosts: occurrence.autoPosts,
     kind: classifyScheduledKind(occurrence),
     description: row.description ?? null,
   };
 }
 
+/**
+ * Every account an occurrence touches: its source and the destination of a
+ * transfer (the row's own, or a split line's). A transfer is two legs, so an
+ * account filter must match either (INV-TRANSFER-001).
+ */
+function occurrenceAccountIds(
+  occurrence: ResolvedScheduledOccurrence,
+): string[] {
+  const row = occurrence.schedule;
+  return [
+    row.accountId,
+    ...(row.isTransfer && row.transferAccountId ? [row.transferAccountId] : []),
+    ...occurrence.transferLines.map((l) => l.transferAccountId),
+  ];
+}
+
 function matchesScheduledFilter(
   item: LlmScheduledItem,
   filter: LlmScheduledFilter,
+  accountIds: readonly string[] = [item.accountId],
 ): boolean {
   if (filter.kind && filter.kind !== "all" && item.kind !== filter.kind) {
     return false;
@@ -4543,7 +6452,12 @@ function matchesScheduledFilter(
   if (
     filter.accountIds &&
     filter.accountIds.length > 0 &&
-    !filter.accountIds.includes(item.accountId)
+    // Only a pure transfer is also the destination's row: a mixed split is a
+    // bill of its source account, whose total a destination match would
+    // overstate (its transfer line is not the destination's spending).
+    !filter.accountIds.some((id) =>
+      (item.kind === "transfer" ? accountIds : [item.accountId]).includes(id),
+    )
   ) {
     return false;
   }

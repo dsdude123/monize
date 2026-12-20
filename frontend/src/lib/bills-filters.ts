@@ -1,6 +1,10 @@
 import { ScheduledTransaction } from '@/types/scheduled-transaction';
+import { type CategoryTypeSource, isIncomeCategory } from '@/lib/category-type';
 import { Payee } from '@/types/payee';
 import { Account } from '@/types/account';
+
+/** Which kind of schedule the list shows: every one, bills only, or deposits only. */
+export type BillsTypeFilter = 'all' | 'bills' | 'deposits';
 
 export interface BillsFilterState {
   nameSearch: string;
@@ -69,9 +73,12 @@ function scheduledTransactionMatchesCategories(
     if (topMatch || splitMatch) return true;
   }
   if (wantTypes.length > 0) {
-    const isIncome = (c: { isIncome: boolean } | null | undefined) =>
-      c ? wantTypes.includes(c.isIncome) : false;
-    if (isIncome(t.category) || (t.splits || []).some((sp) => isIncome(sp.category))) {
+    const hasWantedType = (c: CategoryTypeSource | null | undefined) =>
+      c ? wantTypes.includes(isIncomeCategory(c)) : false;
+    if (
+      hasWantedType(t.category) ||
+      (t.splits || []).some((sp) => hasWantedType(sp.category))
+    ) {
       return true;
     }
   }

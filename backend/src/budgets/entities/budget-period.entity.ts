@@ -10,6 +10,7 @@ import {
 } from "typeorm";
 import { Budget } from "./budget.entity";
 import { BudgetPeriodCategory } from "./budget-period-category.entity";
+import { BudgetPeriodBucket } from "./budget-period-bucket.entity";
 
 export enum PeriodStatus {
   OPEN = "OPEN",
@@ -57,17 +58,40 @@ export class BudgetPeriod {
 
   @Column({
     type: "decimal",
-    precision: 20,
-    scale: 4,
+    precision: 24,
+    scale: 8,
     name: "actual_income",
     default: 0,
   })
   actualIncome: number;
 
+  /**
+   * The Transfer Funding part of `actualIncome` (Total Budget Funding),
+   * frozen at the close: transfer income lines, income lines on a Transfer
+   * category and the `transfersInAsIncome` figure. `null` on a period closed
+   * before it was recorded, whose split is unknown
+   * (docs/specs/transfer-categories.md sections 6.6 and 10).
+   */
   @Column({
     type: "decimal",
-    precision: 20,
-    scale: 4,
+    precision: 24,
+    scale: 8,
+    name: "transfer_funding",
+    nullable: true,
+  })
+  transferFunding?: number | null;
+
+  /**
+   * Not a column: Actual Income, `actualIncome` less `transferFunding`, set
+   * by every read of a period (`periodCategoryIncome`). `null` whenever
+   * `transferFunding` is.
+   */
+  categoryIncome?: number | null;
+
+  @Column({
+    type: "decimal",
+    precision: 24,
+    scale: 8,
     name: "actual_expenses",
     default: 0,
   })
@@ -75,8 +99,8 @@ export class BudgetPeriod {
 
   @Column({
     type: "decimal",
-    precision: 20,
-    scale: 4,
+    precision: 24,
+    scale: 8,
     name: "total_budgeted",
     default: 0,
   })
@@ -91,6 +115,9 @@ export class BudgetPeriod {
 
   @OneToMany(() => BudgetPeriodCategory, (bpc) => bpc.budgetPeriod)
   periodCategories: BudgetPeriodCategory[];
+
+  @OneToMany(() => BudgetPeriodBucket, (bpb) => bpb.budgetPeriod)
+  periodBuckets?: BudgetPeriodBucket[];
 
   @CreateDateColumn({ name: "created_at" })
   createdAt: Date;

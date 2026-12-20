@@ -31,8 +31,10 @@ has no bank transaction to enrich; it IS the missing transaction):
 [`email-receipt-trades.md`](../specs/email-receipt-trades.md).
 
 Out of scope for this branch: receipt photos and OCR (a vision pass over an
-image attachment), more than one mailbox per user, POP3, and attaching the
-email's PDF parts to the transaction. Section 11 records them.
+image attachment), more than one mailbox per user and POP3. Section 11 records
+them. Attaching the email's PDF parts to the transaction after approval is a
+follow-up of its own, [`email-receipt-attachments.md`](../specs/email-receipt-attachments.md)
+(section 10a).
 
 ## 2. What exists, and what this composes
 
@@ -134,8 +136,8 @@ section 10.5).
    approves it in the parser settings, which marks the request `applied`.
 7. **Auto-apply** (off by default) applies a proposal without asking only when
    all of: an approved parser read the email completely, the match is by order
-   number or by exact amount plus payee with a single candidate, and the
-   proposal balances to the cent. It applies through the same signed card and
+   number or by exact amount plus payee with a single candidate, the proposal
+   balances to the cent, and the AI chose none of its categories (5.6). It applies through the same signed card and
    the same `/ai/actions/confirm` path a person's approval uses, so what is
    applied is what the card would have shown. Everything else waits for a
    person.
@@ -155,6 +157,11 @@ section 10.5).
    email's schema.org order (decision 13). It is never searched, never sent to a
    model, and never put in the page's DOM, and the list never returns it. The
    text a prompt or an agent reads is still `body_text`.
+   The profile editor shows the same HTML with what each pattern reads marked in
+   it, in a frame that is `sandbox="allow-same-origin"` with no other token so
+   the editor can scroll it to a mark; the reasons and the guard are in
+   `docs/specs/email-receipt-live-preview.md` section 3.7 and
+   `docs/frontend/ui-conventions.md`.
 10. **Two ways to log in**: a password (an app password for most providers) or
     OAuth2 (XOAUTH2) for Google and Microsoft 365, section 3a.
 11. **Owner only.** A delegate sees neither the settings nor the receipts page,
@@ -324,6 +331,13 @@ email_receipts
   candidate_transaction_ids uuid[] (<= 10)
   match_kind varchar(20) null  'order_id'|'amount_payee'|'amount_only'|'manual'
   ai_review_request_id uuid null (no FK: the request table references this one)
+  pdf_parts jsonb null                          -- the PDF manifest, never the bytes
+    -- [{ index, filename, byteSize, sha256 }] (<= 5); null = not recorded
+    -- (archive import, attach_pdfs off, stored before it shipped): never
+    -- attached; [] = no PDF part (docs/specs/email-receipt-attachments.md section 4)
+  attachments_status varchar(12) null           -- pending|attached|partial|unavailable|failed
+  attachments_reason varchar(40) null           -- why partial/unavailable/failed
+  attachments_attempts int default 0
   created_at, updated_at
   UNIQUE (mailbox_id, uid_validity, uid)        -- ingestion idempotency
 
@@ -758,10 +772,11 @@ unit test holds that). With it, in the order below:
    per transaction, so it replaces the description-only proposal that would otherwise be
    stored (a deliberate deviation from "a proposal is never replaced by a question": a
    description-only proposal would have hidden the fact that categories were asked for).
-4. The poll's automatic step never takes this path (INV-RECEIPT-003 holds either way,
-   because the result is a proposal), and a poll asks at most 10 such questions, a bulk
-   call at most 25; the rest are queued. The AI call sits between two transactions of the
-   pipeline, never inside a database transaction (`docs/external-side-effects.md`).
+4. The poll's processing of stored emails may ask, and an AI-chosen category never
+   auto-applies (`autoApplyAllowed` refuses `aiCategorized`), so INV-RECEIPT-003 holds.
+   A poll asks at most 10 such questions, a bulk call at most 25; the rest are queued.
+   The AI call sits between two transactions of the pipeline, never inside a database
+   transaction (`docs/external-side-effects.md`).
 
 ## 6. Pipeline and receipt states
 
@@ -779,6 +794,9 @@ poll -> store (status pending); a forwarded email is stored as the shop's
      -> propose: an open request exists -> review_conflict
                | proposal stored (status review)
      -> auto-apply (opt-in, section 3.7)
+     -> attach PDFs: an applied receipt with a non-empty pdf_parts is read
+        again by UID (read-only) and each PDF is written to the transaction
+        through AttachmentsService.create (docs/specs/email-receipt-attachments.md)
 user -> link to a transaction (any state but ignored) -> propose
      -> ignore -> ignored
      -> reprocess -> back to the top (a closed request is not reopened)
@@ -795,6 +813,23 @@ user -> draft parser with AI (1 to 25 emails, 5 per sender, any AI mode)
         -> the user approves the parser -> applied (same transaction)
            the user deletes the parser -> dismissed
 ```
+
+**Attaching the PDFs after approval** runs in the poll, inside its per-mailbox
+lease, after ingestion and processing ("Poll now" runs it too), for at most five
+due receipts per poll. A receipt is due when its own request, or a joined
+settlement's, is `applied` on a transaction, its manifest lists a PDF and
+`attachments_status` is null or `pending`. The message is fetched again by
+`ImapMailboxClient.fetchByUids` (EXAMINE, `BODY.PEEK[]`, UIDVALIDITY compared
+first); each part is checked against its manifest hash and written with
+`AttachmentsService.create` under a deterministic `operationId` and a
+precondition that re-reads, under the transaction's row lock, that the request
+is still applied there. The outcome is `attached`, `partial`
+(`attachment_cap`, `part_rejected`), `unavailable` (`message_gone`) or, after
+five unreachable attempts, `failed` (`mailbox_unreachable`); "Attach again"
+(`POST /email-receipts/:id/attach-pdfs`) sets the last three back to
+`pending`. The mailbox switch `attach_pdfs` (default on) decides whether a
+manifest is recorded at ingestion at all. Full design and test matrix:
+[`email-receipt-attachments.md`](../specs/email-receipt-attachments.md).
 
 **The schema.org reading** is computed at process time from `body_html` (nothing
 is stored at ingestion): `orderFromStructuredData` over the JSON-LD scripts and
@@ -1145,11 +1180,13 @@ section 3a.
 
 Done: visible effective `match`, `fees`, `joinWrapped` fallback, `balanceTolerance`, categories by name, category history, status counts and per-state sender domains, a card-dependent main action (Approve through the review inbox's `approve-batch` route), the profile creation guide, and "profile" wording in the UI (spec section 3b).
 
-Not done: after approval, attach the PDFs of the email to the transaction and link the source email. Emails keep no attachment bytes (neither the IMAP client nor `email_receipts` stores them), and the link needs a new column (for example `source_email_receipt_id` on the transaction), so it needs a migration, a fetch of the PDFs from IMAP through `shardedSegments`, and a change in `ai/actions`. It is a separate proposal.
+Done since (issue #2858): after approval, the PDFs of the email are attached to the transaction and the attachment links back to the source email, as [`email-receipt-attachments.md`](../specs/email-receipt-attachments.md) specifies. Emails keep no attachment bytes; a manifest (names, sizes, hashes) is recorded at ingestion, and the message is re-read by UID after approval, each PDF written through `AttachmentsService.create` (the attachment storage provider, not `shardedSegments` directly). Nothing in `ai/actions` changed, and the link needs no column on `transactions`: the attachment list answers `sourceEmail` for a PDF whose hash an applied email's manifest records.
 
 ## 11. Deliberately left for later
 
-- Receipt photos and PDF attachments (vision or OCR, then the same parser).
+- Receipt photos and reading PDF attachments (vision or OCR, then the same
+  parser). Attaching an approved email's PDFs to its transaction is done
+  (section 10a); reading what they say is not.
 - Several mailboxes per user; a per-parser currency; tolerance for an amount
   that differs by an FX conversion.
 - Backing up mailboxes (credentials) and receipts.

@@ -37,7 +37,8 @@
       "withoutCategory": "Sans catégorie"
     },
     "applyDefaultCategories": "Appliquer les catégories par défaut",
-    "lookupSettings": "Paramètres de recherche de bénéficiaires"
+    "lookupSettings": "Paramètres de recherche de bénéficiaires",
+    "eyebrow": "Index des bénéficiaires"
   },
   "list": {
     "columns": {
@@ -78,10 +79,18 @@
     "toasts": {
       "deleted": "Bénéficiaire supprimé avec succès",
       "deleteFailed": "Échec de la suppression du bénéficiaire"
+    },
+    "inUse": {
+      "mergeHint": "Pour conserver ces éléments, fusionnez ce bénéficiaire avec un autre. La fusion déplace tous les éléments vers le bénéficiaire que vous choisissez.",
+      "mergeInstead": "Fusionner à la place"
     }
   },
   "form": {
     "nameLabel": "Nom du bénéficiaire",
+    "abbreviationsLabel": "Abréviations (facultatif)",
+    "abbreviationsPlaceholder": "hd, depot",
+    "abbreviationsTaken": "L’une de ces abréviations est déjà utilisée par un autre bénéficiaire ou une autre catégorie",
+    "abbreviationsHelp": "Codes courts qui affichent ce bénéficiaire lorsqu’ils sont saisis dans une opération ou dans l’ajout rapide. Séparez-les par des virgules ; chacun doit être unique parmi vos bénéficiaires et vos catégories.",
     "categoryLabel": "Catégorie par défaut",
     "notesLabel": "Notes (facultatif)",
     "websiteLabel": "Site web",
@@ -115,6 +124,8 @@
     "addAsAliasLabel": "Ajouter « {name} » comme alias sur le bénéficiaire cible",
     "willLabel": "Cette action va :",
     "willMoveTransactions": "Déplacer toutes les transactions de « {source} » vers « {target} »",
+    "willRepointRules": "{count, plural, one {Remplacer « {source} » par « {target} » dans # règle} other {Remplacer « {source} » par « {target} » dans # règles}}",
+    "willRepointReports": "{count, plural, one {Remplacer « {source} » par « {target} » dans # rapport personnalisé} other {Remplacer « {source} » par « {target} » dans # rapports personnalisés}}",
     "willAddAlias": "Ajouter « {source} » comme alias pour que les importations futures correspondent automatiquement",
     "willDelete": "Supprimer le bénéficiaire « {source} »",
     "merging": "Fusion en cours...",
@@ -125,7 +136,8 @@
       "aliasAdded": "alias ajouté",
       "sourceDeleted": "« {name} » supprimé",
       "failed": "Échec de la fusion des bénéficiaires"
-    }
+    },
+    "targetPlaceholder": "Sélectionner le bénéficiaire cible..."
   },
   "categoryAutoAssign": {
     "title": "Attribuer automatiquement les catégories par défaut",
@@ -163,7 +175,8 @@
       "backfilled": "{count, plural, one {# transaction catégorisée} other {# transactions catégorisées}}",
       "loadFailed": "Échec du chargement des suggestions",
       "applyFailed": "Échec de l'application des catégories"
-    }
+    },
+    "transactionCount": "{count, plural, one {# transaction} other {# transactions}}"
   },
   "autoMerge": {
     "title": "Fusionner automatiquement les bénéficiaires",
@@ -256,7 +269,10 @@
       "deactivated": "{count, plural, one {# bénéficiaire désactivé} other {# bénéficiaires désactivés}}",
       "loadFailed": "Échec du chargement de l'aperçu",
       "deactivateFailed": "Échec de la désactivation des bénéficiaires"
-    }
+    },
+    "rangeMin": "6 mois",
+    "rangeMid": "5 ans",
+    "rangeMax": "10 ans"
   },
   "reactivate": {
     "title": "Réactiver le bénéficiaire",
@@ -289,7 +305,9 @@
     "nameRequired": "Le nom du bénéficiaire est requis",
     "emailInvalid": "Saisissez une adresse e-mail valide",
     "phoneInvalid": "Saisissez un numéro de téléphone valide",
-    "phoneNeedsCountryCode": "Ajoutez l'indicatif du pays, par exemple +1 206 448 8762"
+    "phoneNeedsCountryCode": "Ajoutez l'indicatif du pays, par exemple +1 206 448 8762",
+    "abbreviationsTooMany": "Un bénéficiaire peut avoir au plus 10 abréviations",
+    "abbreviationTooLong": "Chaque abréviation peut comporter au plus 20 caractères"
   },
   "defaultCategoryBackfill": {
     "allConfirmTitle": "Appliquer les catégories par défaut ?",

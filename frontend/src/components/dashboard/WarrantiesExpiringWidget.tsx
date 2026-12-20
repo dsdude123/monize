@@ -55,13 +55,13 @@ export function WarrantiesExpiringWidget({ isLoading: parentLoading }: Warrantie
       {t('warrantiesExpiring.title')}
     </WidgetHeading>
   );
-  const cardClass = `${CARD_CLASS} p-3 sm:p-6 lg:min-h-[390px]`;
+  const cardClass = `${CARD_CLASS} p-3 sm:p-6`;
 
   if (parentLoading || (warranties === null && !hasError)) {
     return (
       <div className={cardClass}>
         {heading}
-        <div className="animate-pulse space-y-3">
+        <div className="animate-pulse skeleton-shimmer space-y-3">
           {[1, 2, 3].map((i) => (
             <div key={i} className="h-12 bg-gray-200 dark:bg-gray-700 rounded" />
           ))}

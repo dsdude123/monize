@@ -1,6 +1,10 @@
 import { Injectable, Logger } from "@nestjs/common";
 import * as https from "https";
-import { isGbxCurrency, convertGbxToGbp } from "../common/gbx-currency.util";
+import {
+  isMinorUnitCurrency,
+  convertMinorUnitToMajor,
+  majorQuoteCurrency,
+} from "../common/quote-minor-unit.util";
 import {
   QuoteProvider,
   QuoteProviderName,
@@ -16,7 +20,17 @@ import {
   EtfSectorWeighting,
 } from "./providers/quote-provider.interface";
 import { getTradingDateFromQuote } from "./providers/trading-date.util";
+import {
+  cryptoLookupFields,
+  isCryptoExchange,
+} from "./providers/crypto-pair.util";
 import { barDate } from "./providers/market-session.util";
+import {
+  EXCHANGE_BY_YAHOO_SUFFIX,
+  YAHOO_LISTING_CURRENCY_BY_EXCHANGE,
+  YAHOO_MATCHERS_BY_EXCHANGE,
+  YAHOO_SUFFIX_BY_EXCHANGE,
+} from "./exchange-maps";
 import { describeFetchFailure } from "../common/http/fetch-failure.util";
 import { ProviderHealthService } from "../provider-health/provider-health.service";
 import { TrackedProviderId } from "../provider-health/providers";
@@ -125,6 +139,9 @@ const SYMBOL_ABSENT_ERROR_CODES: ReadonlySet<string> = new Set([
  * subsequent portfolio summary re-issued the same 76 doomed calls, forever.
  */
 const ABSENT_WINDOW_DESCRIPTION = /^data doesn['\u2019]?t exist/i;
+
+/** A quote outcome meaning the chart endpoint answered that the symbol does not exist. */
+const SYMBOL_ABSENT = Symbol("symbol-absent");
 
 const YAHOO_SECTOR_NAMES: Record<string, string> = {
   realestate: "Real Estate",
@@ -543,7 +560,7 @@ export class YahooFinanceService implements QuoteProvider {
     if (quote) return quote;
 
     if (primary === symbol) {
-      for (const altSymbol of this.getAlternateSymbols(symbol)) {
+      for (const altSymbol of this.getAlternateSymbols(symbol, exchange)) {
         const alt = await this.fetchQuoteRaw(altSymbol);
         if (alt) return alt;
       }
@@ -551,9 +568,36 @@ export class YahooFinanceService implements QuoteProvider {
     return null;
   }
 
+  /**
+   * One symbol's latest quote, keeping "Yahoo says there is no such symbol"
+   * apart from "Yahoo did not answer": `{ quote }` with the quote, `{ quote:
+   * null }` when the chart endpoint answered that the symbol does not exist (a
+   * 404 or 422, or a 200 whose `chart.error` is `SYMBOL_ABSENT_ERROR_CODES`),
+   * `null` for anything else -- a throttle, a fault, an open breaker, a body
+   * this client cannot read. The symbol is asked as given, with no exchange
+   * suffix and no alternate listing, through the same throttle and breaker as
+   * every other Yahoo call. For a caller that may remember an absence (the
+   * crypto exchange rate provider, INV-FX-005); `fetchQuote` folds both into
+   * `null` as before.
+   */
+  async fetchQuoteAnswer(
+    yahooSymbol: string,
+  ): Promise<{ quote: QuoteResult | null } | null> {
+    const outcome = await this.fetchQuoteOutcome(yahooSymbol);
+    if (outcome === SYMBOL_ABSENT) return { quote: null };
+    return outcome === null ? null : { quote: outcome };
+  }
+
   private async fetchQuoteRaw(
     yahooSymbol: string,
   ): Promise<QuoteResult | null> {
+    const outcome = await this.fetchQuoteOutcome(yahooSymbol);
+    return outcome === SYMBOL_ABSENT ? null : outcome;
+  }
+
+  private async fetchQuoteOutcome(
+    yahooSymbol: string,
+  ): Promise<QuoteResult | typeof SYMBOL_ABSENT | null> {
     try {
       const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?interval=1d&range=1d`;
 
@@ -568,7 +612,9 @@ export class YahooFinanceService implements QuoteProvider {
         this.logger.warn(
           `Yahoo Finance API returned ${response.status} for ${yahooSymbol}`,
         );
-        return null;
+        return SYMBOL_ABSENT_STATUSES.has(response.status)
+          ? SYMBOL_ABSENT
+          : null;
       }
 
       const data = await this.readBody<any>(response);
@@ -576,10 +622,10 @@ export class YahooFinanceService implements QuoteProvider {
       if (data.chart?.result?.[0]?.meta) {
         const result = data.chart.result[0];
         const meta = result.meta;
-        const gbx = isGbxCurrency(meta.currency);
+        const minorUnit = isMinorUnitCurrency(meta.currency);
         // null (JSON) must stay "no value": null / 100 is 0, a bogus price.
         const convert = (v: number | null | undefined) =>
-          v == null ? undefined : gbx ? convertGbxToGbp(v) : v;
+          v == null ? undefined : minorUnit ? convertMinorUnitToMajor(v) : v;
 
         // The chart-endpoint meta omits regularMarketOpen, so fall back to
         // the first non-null open in the indicators series (today's open
@@ -609,16 +655,23 @@ export class YahooFinanceService implements QuoteProvider {
                   end: meta.currentTradingPeriod.regular.end,
                 }
               : null,
-          // Authoritative currency from the instrument itself. GBX/GBp (pence,
-          // the LSE quote unit) maps to GBP since prices above are converted to
-          // pounds; otherwise pass the reported currency (e.g. USD for a
-          // USD-denominated LSE ETF, where guessing from the exchange is wrong).
-          currencyCode: meta.currency ? (gbx ? "GBP" : meta.currency) : null,
+          // Authoritative currency from the instrument itself. A minor quote
+          // unit (GBp pence on the LSE, ZAc cents on the JSE) maps to its major
+          // currency since prices above are divided by 100; otherwise pass the
+          // reported currency (e.g. USD for a USD-denominated LSE ETF, where
+          // guessing from the exchange is wrong).
+          currencyCode: meta.currency
+            ? majorQuoteCurrency(meta.currency)
+            : null,
           provider: "yahoo",
         };
       }
 
-      return null;
+      return SYMBOL_ABSENT_ERROR_CODES.has(
+        String(data.chart?.error?.code ?? ""),
+      )
+        ? SYMBOL_ABSENT
+        : null;
     } catch (error) {
       this.health.logFailure(
         this.logger,
@@ -737,7 +790,7 @@ export class YahooFinanceService implements QuoteProvider {
     // fallback for every windowed fetch (a `.TO` listing asked for a window
     // before it listed on the primary exchange, say).
     if (primary === symbol) {
-      for (const altSymbol of this.getAlternateSymbols(symbol)) {
+      for (const altSymbol of this.getAlternateSymbols(symbol, exchange)) {
         const alt = await this.fetchHistoricalRaw(altSymbol, query);
         if (alt?.prices.length) return alt;
       }
@@ -832,16 +885,15 @@ export class YahooFinanceService implements QuoteProvider {
       // "answered with nothing" and "no usable answer" indistinguishable, and
       // the market-index chunking read every refused window as "the index did
       // not exist yet" -- storing one year as if it were the whole history.
-      const gbx = isGbxCurrency(result.meta?.currency);
+      const minorUnit = isMinorUnitCurrency(result.meta?.currency);
       // The currency this whole answer is in, carried on the bundle: the bars
-      // below are already in it (pence divided into pounds where the listing
-      // is quoted in GBX), and the acceptance point needs to know which
-      // listing produced them before it stores the numbers against a security.
+      // below are already in it (pence or cents divided into pounds or rand
+      // where the listing is quoted in a minor unit), and the acceptance
+      // point needs to know which listing produced them before it stores the
+      // numbers against a security.
       const seriesMeta = {
         currencyCode: result.meta?.currency
-          ? gbx
-            ? "GBP"
-            : String(result.meta.currency)
+          ? majorQuoteCurrency(String(result.meta.currency))
           : null,
         symbol: (result.meta?.symbol as string | undefined) ?? yahooSymbol,
         exchange: (result.meta?.fullExchangeName ??
@@ -855,7 +907,7 @@ export class YahooFinanceService implements QuoteProvider {
 
       const convertPrice = (v: number | null | undefined): number | null => {
         if (v == null) return null;
-        return gbx ? convertGbxToGbp(v) : v;
+        return minorUnit ? convertMinorUnitToMajor(v) : v;
       };
 
       const timestamps: number[] = result.timestamp;
@@ -883,8 +935,8 @@ export class YahooFinanceService implements QuoteProvider {
         const adjClose =
           adjRaw == null || isNaN(adjRaw)
             ? null
-            : gbx
-              ? convertGbxToGbp(adjRaw)
+            : minorUnit
+              ? convertMinorUnitToMajor(adjRaw)
               : adjRaw;
 
         prices.push({
@@ -892,7 +944,7 @@ export class YahooFinanceService implements QuoteProvider {
           open: convertPrice(quote.open?.[i]) ?? null,
           high: convertPrice(quote.high?.[i]) ?? null,
           low: convertPrice(quote.low?.[i]) ?? null,
-          close: gbx ? convertGbxToGbp(close) : close,
+          close: minorUnit ? convertMinorUnitToMajor(close) : close,
           adjClose,
           volume: quote.volume?.[i] ?? null,
         });
@@ -920,7 +972,7 @@ export class YahooFinanceService implements QuoteProvider {
     if (points) return points;
 
     if (primary === symbol) {
-      for (const altSymbol of this.getAlternateSymbols(symbol)) {
+      for (const altSymbol of this.getAlternateSymbols(symbol, exchange)) {
         const alt = await this.fetchIntradayRaw(altSymbol, opts);
         if (alt) return alt;
       }
@@ -975,7 +1027,7 @@ export class YahooFinanceService implements QuoteProvider {
         return null;
       }
 
-      const gbx = isGbxCurrency(result.meta?.currency);
+      const minorUnit = isMinorUnitCurrency(result.meta?.currency);
       const timestamps: number[] = result.timestamp;
       const closes: (number | null | undefined)[] =
         result.indicators.quote[0].close ?? [];
@@ -988,14 +1040,14 @@ export class YahooFinanceService implements QuoteProvider {
       for (let i = 0; i < timestamps.length; i++) {
         const rawClose = closes[i];
         if (rawClose != null && !isNaN(rawClose)) {
-          lastClose = gbx ? convertGbxToGbp(rawClose) : rawClose;
+          lastClose = minorUnit ? convertMinorUnitToMajor(rawClose) : rawClose;
         }
         if (lastClose === null) continue;
         const rawOpen = opens[i];
         const open =
           rawOpen != null && !isNaN(rawOpen)
-            ? gbx
-              ? convertGbxToGbp(rawOpen)
+            ? minorUnit
+              ? convertMinorUnitToMajor(rawOpen)
               : rawOpen
             : null;
         points.push({
@@ -1119,21 +1171,7 @@ export class YahooFinanceService implements QuoteProvider {
         sortedQuotes.unshift(exact);
       }
 
-      return sortedQuotes.map((q) => {
-        const baseSymbol = this.extractBaseSymbol(q.symbol);
-        const exchange =
-          this.extractExchangeFromSymbol(q.symbol) || q.exchDisp || null;
-        const securityType = this.mapYahooTypeToSecurityType(q.typeDisp);
-        const currencyCode = this.getCurrencyFromExchange(exchange, q.symbol);
-        return {
-          symbol: baseSymbol,
-          name: q.longname || q.shortname || baseSymbol,
-          exchange,
-          securityType,
-          currencyCode,
-          provider: "yahoo" as const,
-        };
-      });
+      return sortedQuotes.map((q) => this.toLookupResult(q));
     } catch (error) {
       this.health.logFailure(
         this.logger,
@@ -1145,40 +1183,47 @@ export class YahooFinanceService implements QuoteProvider {
     }
   }
 
+  /**
+   * One search result as a lookup candidate. A coin (`BTC-EUR`) is not a
+   * listing: it keeps its whole symbol, and its exchange and currency are what
+   * `cryptoLookupFields` says for every provider (the canonical `CRYPTO`, not
+   * Yahoo's `CCC`, and the fiat leg of the symbol, never the exchange guess,
+   * which reads every dotless symbol as USD; issue #379).
+   */
+  private toLookupResult(q: YahooSearchResult): SecurityLookupResult {
+    const securityType =
+      this.mapYahooTypeToSecurityType(q.typeDisp) ??
+      (q.quoteType?.toUpperCase() === "CRYPTOCURRENCY" ? "CRYPTO" : null);
+    if (securityType === "CRYPTO") {
+      return {
+        symbol: q.symbol,
+        name: q.longname || q.shortname || q.symbol,
+        securityType,
+        ...cryptoLookupFields(q.symbol),
+        provider: "yahoo",
+      };
+    }
+    const baseSymbol = this.extractBaseSymbol(q.symbol);
+    const exchange =
+      this.extractExchangeFromSymbol(q.symbol) || q.exchDisp || null;
+    return {
+      symbol: baseSymbol,
+      name: q.longname || q.shortname || baseSymbol,
+      exchange,
+      securityType,
+      currencyCode: this.getCurrencyFromExchange(exchange, q.symbol),
+      provider: "yahoo",
+    };
+  }
+
   getYahooSymbol(symbol: string, exchange: string | null): string {
     if (symbol.includes(".")) {
       return symbol;
     }
 
-    const exchangeSuffixMap: Record<string, string> = {
-      TSX: ".TO",
-      TSE: ".TO",
-      TORONTO: ".TO",
-      "TORONTO STOCK EXCHANGE": ".TO",
-      "TSX-V": ".V",
-      "TSX VENTURE": ".V",
-      TSXV: ".V",
-      CSE: ".CN",
-      "CANADIAN SECURITIES EXCHANGE": ".CN",
-      NEO: ".NE",
-      NYSE: "",
-      NASDAQ: "",
-      AMEX: "",
-      ARCA: "",
-      LSE: ".L",
-      LONDON: ".L",
-      ASX: ".AX",
-      FRANKFURT: ".F",
-      XETRA: ".DE",
-      PARIS: ".PA",
-      TOKYO: ".T",
-      "HONG KONG": ".HK",
-      HKEX: ".HK",
-    };
-
     if (exchange) {
       const normalizedExchange = exchange.toUpperCase().trim();
-      const suffix = exchangeSuffixMap[normalizedExchange];
+      const suffix = YAHOO_SUFFIX_BY_EXCHANGE[normalizedExchange];
       if (suffix !== undefined) {
         return `${symbol}${suffix}`;
       }
@@ -1187,8 +1232,21 @@ export class YahooFinanceService implements QuoteProvider {
     return symbol;
   }
 
-  getAlternateSymbols(symbol: string): string[] {
+  /**
+   * The Canadian listings to try when the primary symbol misses. `exchange` is
+   * the security's own: a coin (`CRYPTO`, or Yahoo's `CCC` on a security created
+   * before the lookup named `CRYPTO`) trades on no exchange, so `BTC-EUR.TO` is
+   * three guaranteed misses on every refresh of a pair Yahoo did not answer.
+   * Keyed on the exchange, never on the symbol's shape: `BTC-USDT` has no ISO
+   * last leg, and a hyphenated listing can have one.
+   */
+  getAlternateSymbols(
+    symbol: string,
+    exchange: string | null = null,
+  ): string[] {
     const alternates: string[] = [];
+
+    if (isCryptoExchange(exchange)) return alternates;
 
     // A caret ticker is an index (^GSPC, ^FTSE), not a listing. Yahoo's exchange
     // suffixes are meaningless on one, so trying `^GSPC.TO` costs three extra
@@ -1233,21 +1291,8 @@ export class YahooFinanceService implements QuoteProvider {
     }
 
     const suffix = symbol.substring(dotIndex).toUpperCase();
-    const suffixToExchange: Record<string, string> = {
-      ".TO": "TSX",
-      ".V": "TSX-V",
-      ".CN": "CSE",
-      ".NE": "NEO",
-      ".L": "LSE",
-      ".AX": "ASX",
-      ".F": "Frankfurt",
-      ".DE": "XETRA",
-      ".PA": "Paris",
-      ".T": "Tokyo",
-      ".HK": "HKEX",
-    };
 
-    return suffixToExchange[suffix] || null;
+    return EXCHANGE_BY_YAHOO_SUFFIX[suffix] || null;
   }
 
   getExchangePriority(
@@ -1304,36 +1349,7 @@ export class YahooFinanceService implements QuoteProvider {
   ): boolean {
     const pref = preferredExchange.toUpperCase().trim();
 
-    const exchangeMatchers: Record<
-      string,
-      { suffixes: string[]; displays: string[] }
-    > = {
-      TSX: { suffixes: [".TO"], displays: ["TORONTO", "TSX"] },
-      TSE: { suffixes: [".TO"], displays: ["TORONTO", "TSX"] },
-      TORONTO: { suffixes: [".TO"], displays: ["TORONTO", "TSX"] },
-      "TSX-V": { suffixes: [".V"], displays: ["TSX VENTURE", "TSXV"] },
-      TSXV: { suffixes: [".V"], displays: ["TSX VENTURE", "TSXV"] },
-      CSE: { suffixes: [".CN"], displays: ["CSE", "CANADIAN"] },
-      NEO: { suffixes: [".NE"], displays: ["NEO"] },
-      NYSE: { suffixes: [""], displays: ["NYSE", "NYQ"] },
-      NASDAQ: { suffixes: [""], displays: ["NASDAQ", "NMS", "NGM"] },
-      AMEX: { suffixes: [""], displays: ["AMEX"] },
-      ARCA: { suffixes: [""], displays: ["ARCA", "PCX"] },
-      LSE: { suffixes: [".L"], displays: ["LSE", "LONDON"] },
-      LONDON: { suffixes: [".L"], displays: ["LSE", "LONDON"] },
-      ASX: {
-        suffixes: [".AX"],
-        displays: ["ASX", "SYDNEY", "AUSTRALIAN"],
-      },
-      FRANKFURT: { suffixes: [".F"], displays: ["FRANKFURT", "FRA"] },
-      XETRA: { suffixes: [".DE"], displays: ["XETRA", "GER"] },
-      PARIS: { suffixes: [".PA"], displays: ["PARIS", "PAR", "EURONEXT"] },
-      TOKYO: { suffixes: [".T"], displays: ["TOKYO", "JPX", "TSE"] },
-      HKEX: { suffixes: [".HK"], displays: ["HKEX", "HONG KONG"] },
-      "HONG KONG": { suffixes: [".HK"], displays: ["HKEX", "HONG KONG"] },
-    };
-
-    const matcher = exchangeMatchers[pref];
+    const matcher = YAHOO_MATCHERS_BY_EXCHANGE[pref];
     if (!matcher) {
       return exchDisp.includes(pref);
     }
@@ -1370,21 +1386,7 @@ export class YahooFinanceService implements QuoteProvider {
       return "USD";
     }
 
-    const exchangeToCurrency: Record<string, string> = {
-      TSX: "CAD",
-      "TSX-V": "CAD",
-      CSE: "CAD",
-      NEO: "CAD",
-      LSE: "GBP",
-      ASX: "AUD",
-      Frankfurt: "EUR",
-      XETRA: "EUR",
-      Paris: "EUR",
-      Tokyo: "JPY",
-      HKEX: "HKD",
-    };
-
-    return exchangeToCurrency[exchange] || null;
+    return YAHOO_LISTING_CURRENCY_BY_EXCHANGE[exchange] || null;
   }
 
   async fetchStockSectorInfo(

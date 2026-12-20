@@ -9,6 +9,7 @@ import { TransactionStatus } from '@/types/transaction';
 export type BackfillRange = '1y' | '2y' | '5y' | '10y' | 'ytd' | 'max';
 import {
   PortfolioSummary,
+  PortfolioValuation,
   AssetAllocation,
   DailyMovementsResponse,
   DailyMovementDetailResponse,
@@ -36,6 +37,7 @@ import {
   SecurityDetail,
   InvestmentRegisterFilterOptions,
   PortfolioTagSummary,
+  QuoteTablePreview,
 } from '@/types/investment';
 import { IntradayBreakdown } from '@/types/net-worth';
 import type {
@@ -43,6 +45,7 @@ import type {
   BondProgramSummary,
   BondRedemptionSplit,
   BondSeriesHoldings,
+  BondAuctions,
   BondExpectedSeries,
   BondSeriesOnSale,
   FetchBondSeriesResult,
@@ -61,8 +64,9 @@ import {
   invalidateCache,
   invalidateScheduledFxReadModel,
 } from './apiCache';
-import { API_MAX_PAGE_LIMIT } from './api-page-limits';
+import { API_MAX_PAGE_LIMIT, REFRESH_SELECTED_MAX_IDS } from './api-page-limits';
 import { PORTFOLIO_VALUATION_TIMEOUT_MS } from './constants';
+import type { InvestmentTransactionSortField } from './investment-transaction-sort';
 
 /**
  * Two legs of one share transfer that the ledger never paired.
@@ -80,6 +84,36 @@ export interface UnlinkedTransferPair {
   quantity: number;
   out: { transactionId: string; accountId: string; accountName: string };
   in: { transactionId: string; accountId: string; accountName: string };
+}
+
+/** What `POST /securities/prices/refresh/selected` answers. */
+export interface SelectedPriceRefreshResult {
+  totalSecurities: number;
+  updated: number;
+  failed: number;
+  skipped: number;
+  results: Array<{
+    symbol: string;
+    success: boolean;
+    price?: number;
+    error?: string;
+  }>;
+  lastUpdated: string;
+}
+
+/** Two batches' answers as one: counts added, results in order, the later stamp. */
+function addPriceRefreshResults(
+  first: SelectedPriceRefreshResult,
+  next: SelectedPriceRefreshResult,
+): SelectedPriceRefreshResult {
+  return {
+    totalSecurities: first.totalSecurities + next.totalSecurities,
+    updated: first.updated + next.updated,
+    failed: first.failed + next.failed,
+    skipped: first.skipped + next.skipped,
+    results: [...first.results, ...next.results],
+    lastUpdated: next.lastUpdated || first.lastUpdated,
+  };
 }
 
 export const investmentsApi = {
@@ -120,6 +154,19 @@ export const investmentsApi = {
     const cacheKey = `investments:summary:${accountIds?.join(',') || 'all'}`;
     return dedupe(cacheKey, async () => {
       const response = await apiClient.get<PortfolioSummary>('/portfolio/summary', {
+        params: accountIds && accountIds.length > 0 ? { accountIds: accountIds.join(',') } : undefined,
+        timeout: PORTFOLIO_VALUATION_TIMEOUT_MS,
+      });
+      return response.data;
+    }, 60_000);
+  },
+
+  // The portfolio's value and holdings now, without the since-inception
+  // returns: for a surface that shows no return and should not wait for them.
+  getPortfolioValuation: async (accountIds?: string[]): Promise<PortfolioValuation> => {
+    const cacheKey = `investments:valuation:${accountIds?.join(',') || 'all'}`;
+    return dedupe(cacheKey, async () => {
+      const response = await apiClient.get<PortfolioValuation>('/portfolio/valuation', {
         params: accountIds && accountIds.length > 0 ? { accountIds: accountIds.join(',') } : undefined,
         timeout: PORTFOLIO_VALUATION_TIMEOUT_MS,
       });
@@ -323,7 +370,9 @@ export const investmentsApi = {
       holdingsUpdated: number;
       holdingsDeleted: number;
     }>('/holdings/rebuild');
-    invalidateCache('investments:');
+    // Rebuilt holdings revalue every brokerage account the Accounts page and
+    // the dashboard total read, not only the investment reads.
+    invalidateBalanceCaches();
     return response.data;
   },
 
@@ -352,10 +401,33 @@ export const investmentsApi = {
     limit?: number;
     symbol?: string;
     action?: string;
+    /** One security's rows, where a symbol can name two. */
+    securityId?: string;
+    /** The rows of any of these securities (the Symbol picker). */
+    securityIds?: string[];
+    /**
+     * The register's search box, in the Transactions search grammar over a
+     * trade's own fields (advanced-search spec section 15).
+     */
+    search?: string;
+    /**
+     * Only the rows whose fees and taxes the charge lines migration left for
+     * review (`docs/specs/investment-charges.md` section 11.3).
+     */
+    needsChargeReview?: boolean;
+    /** The column the register is sorted by; absent is the date, newest first. */
+    sortBy?: InvestmentTransactionSortField;
+    sortDirection?: 'asc' | 'desc';
   }): Promise<PaginatedInvestmentTransactions> => {
+    const { securityIds, ...rest } = params ?? {};
     const response = await apiClient.get<PaginatedInvestmentTransactions>(
       '/investment-transactions',
-      { params },
+      {
+        params: {
+          ...rest,
+          ...(securityIds?.length ? { securityIds: securityIds.join(',') } : {}),
+        },
+      },
     );
     return response.data;
   },
@@ -364,9 +436,10 @@ export const investmentsApi = {
    * Every investment transaction matching the filter, walked a page at a time.
    *
    * The counterpart to `transactionsApi.getAllPages`, and it exists for the
-   * same reason: `GET /investment-transactions` rejects a `limit` above
-   * {@link API_MAX_PAGE_LIMIT} with a 400 rather than clamping it, so a caller
-   * that wants more than one page walks the pages. Reaching for a bigger
+   * same reason: the app pages at {@link API_MAX_PAGE_LIMIT}, and
+   * `GET /investment-transactions` rejects a `limit` above the server's ceiling
+   * with a 400 rather than clamping it, so a caller that wants more than one
+   * page walks the pages. Reaching for a bigger
    * `limit` produces a request the server refuses, which every caller here
    * degrades into an empty list -- a figure that reads as a confident zero.
    *
@@ -529,8 +602,10 @@ export const investmentsApi = {
   updateTransaction: async (
     id: string,
     // destinationAccountId is only used when editing a security-transfer leg,
-    // to reroute the paired leg's account.
-    data: Partial<CreateInvestmentTransactionData> & {
+    // to reroute the paired leg's account. securityId null clears the row's
+    // security; omitted, it is left as it is.
+    data: Omit<Partial<CreateInvestmentTransactionData>, 'securityId'> & {
+      securityId?: string | null;
       destinationAccountId?: string;
     },
   ): Promise<InvestmentTransaction> => {
@@ -646,6 +721,9 @@ export const investmentsApi = {
       '/securities/asset-options',
       { params: { name } },
     );
+    // The class leaves every security's weightings, which the asset-class
+    // breakdown and allocation views are computed from.
+    invalidateBalanceCaches();
     return response.data;
   },
 
@@ -681,18 +759,25 @@ export const investmentsApi = {
   // Deactivate security
   deactivateSecurity: async (id: string): Promise<Security> => {
     const response = await apiClient.post<Security>(`/securities/${id}/deactivate`);
+    // The portfolio values only active securities: an inactive holding is unpriced.
+    invalidateBalanceCaches();
     return response.data;
   },
 
   // Activate security
   activateSecurity: async (id: string): Promise<Security> => {
     const response = await apiClient.post<Security>(`/securities/${id}/activate`);
+    // The portfolio values only active securities: an inactive holding is unpriced.
+    invalidateBalanceCaches();
     return response.data;
   },
 
   // Delete security (only if no holdings or transactions reference it)
   deleteSecurity: async (id: string): Promise<void> => {
     await apiClient.delete(`/securities/${id}`);
+    // Its zero-quantity holdings go with it, and the favourites list and the
+    // other investment views may still name it.
+    invalidateBalanceCaches();
   },
 
   // Get security IDs that have investment transactions
@@ -705,6 +790,14 @@ export const investmentsApi = {
   searchSecurities: async (query: string): Promise<Security[]> => {
     const response = await apiClient.get<Security[]>('/securities/search', {
       params: { q: query },
+    });
+    return response.data;
+  },
+
+  /** Read a web page's price table the way the html_table provider will; stores nothing. */
+  previewQuoteTable: async (url: string): Promise<QuoteTablePreview> => {
+    const response = await apiClient.post<QuoteTablePreview>('/quote-tables/preview', {
+      url,
     });
     return response.data;
   },
@@ -784,35 +877,41 @@ export const investmentsApi = {
     const response = await apiClient.post('/securities/prices/refresh', undefined, {
       timeout: 120_000,
     });
-    invalidateCache('investments:');
+    // A stored close values every holding, so it moves every portfolio total
+    // and every investment account's market value, not only `investments:`.
+    invalidateBalanceCaches();
     return response.data;
   },
 
-  // Refresh prices for specific securities only
-  refreshSelectedPrices: async (securityIds: string[]): Promise<{
-    totalSecurities: number;
-    updated: number;
-    failed: number;
-    skipped: number;
-    results: Array<{
-      symbol: string;
-      success: boolean;
-      price?: number;
-      error?: string;
-    }>;
-    lastUpdated: string;
-  }> => {
-    const response = await apiClient.post(
-      '/securities/prices/refresh/selected',
-      { securityIds },
-      { timeout: 120_000 },
-    );
-    // Only when a price was actually written. A refresh that updated nothing
-    // (market closed, every quote refused, nothing eligible) leaves every
-    // cached investments answer true, and dropping them makes the page pay for
-    // a valuation it already had.
-    if (response.data?.updated > 0) invalidateCache('investments:');
-    return response.data;
+  // Refresh prices for specific securities only. The route takes at most
+  // REFRESH_SELECTED_MAX_IDS ids and refuses a longer list, so a longer one is
+  // sent in consecutive batches (one after another, not at once: each batch
+  // asks a quote provider once per security) and the answers are added up.
+  refreshSelectedPrices: async (securityIds: string[]): Promise<SelectedPriceRefreshResult> => {
+    const batches: string[][] = [];
+    for (let start = 0; start < securityIds.length; start += REFRESH_SELECTED_MAX_IDS) {
+      batches.push(securityIds.slice(start, start + REFRESH_SELECTED_MAX_IDS));
+    }
+    let combined: SelectedPriceRefreshResult | null = null;
+    try {
+      for (const batch of batches.length > 0 ? batches : [securityIds]) {
+        const response = await apiClient.post<SelectedPriceRefreshResult>(
+          '/securities/prices/refresh/selected',
+          { securityIds: batch },
+          { timeout: 120_000 },
+        );
+        combined = combined ? addPriceRefreshResults(combined, response.data) : response.data;
+      }
+    } finally {
+      // Only when a price was actually written. A refresh that updated nothing
+      // (market closed, every quote refused, nothing eligible) leaves every
+      // cached investments answer true, and dropping them makes the page pay
+      // for a valuation it already had. One that did moves every account's
+      // market value as well as the portfolio, which is what the balance
+      // caches hold -- also when a later batch then failed.
+      if (combined !== null && combined.updated > 0) invalidateBalanceCaches();
+    }
+    return combined as SelectedPriceRefreshResult;
   },
 
   // Force-refresh historical prices for a single security across the full
@@ -1062,6 +1161,17 @@ export const investmentsApi = {
     return response.data ?? null;
   },
 
+  // The auctions of the security's program the issuer lists around `date`. Read
+  // from the issuer's site and charged against the fetch allowance: asked only
+  // when the person asks, never on opening a form. Nothing is stored.
+  getBondAuctions: async (securityId: string, date: string): Promise<BondAuctions> => {
+    const response = await apiClient.get<BondAuctions>(
+      `/bonds/securities/${securityId}/auctions`,
+      { params: { date } },
+    );
+    return response.data;
+  },
+
   // The series code a purchase on `date` would carry, by the grammar of the
   // security's program's country; nothing is fetched or stored.
   getExpectedBondSeries: async (
@@ -1158,8 +1268,9 @@ export const investmentsApi = {
     const response = await apiClient.post<BondPriceRecompute>(
       `/bonds/securities/${securityId}/recompute`,
     );
+    // Stored closes value every holding, as a manual price does.
     if (response.data?.written > 0 || response.data?.deleted > 0) {
-      invalidateCache('investments:');
+      invalidateBalanceCaches();
     }
     return response.data;
   },

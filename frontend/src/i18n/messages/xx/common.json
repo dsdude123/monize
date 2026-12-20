@@ -10,6 +10,8 @@
     "versionLabel": "[XX-Version {version}-XX]",
     "expandAll": "[XX-Expand all-XX]",
     "collapseAll": "[XX-Collapse all-XX]",
+    "changeCount": "[XX-{count, plural, one {# change} other {# changes}}-XX]",
+    "otherSections": "[XX-Fixes and details-XX]",
     "viewFullNotes": "[XX-View full release notes-XX]",
     "dontShowAgain": "[XX-Don't show this again-XX]",
     "showNextLogin": "[XX-Show at next login-XX]",
@@ -18,6 +20,7 @@
     "englishOnly": "[XX-The release notes below are in English only. Monize itself, including the guided tours, follows your language setting.-XX]"
   },
   "transferPayee": "[XX-{direction, select, to {Transfer to {name}} other {Transfer from {name}}}-XX]",
+  "transferBadge": "[XX-Transfer-XX]",
   "save": "[XX-Save-XX]",
   "cancel": "[XX-Cancel-XX]",
   "delete": "[XX-Delete-XX]",
@@ -77,7 +80,13 @@
   "dateRange": {
     "custom": "[XX-Custom-XX]",
     "startDate": "[XX-Start Date-XX]",
-    "endDate": "[XX-End Date-XX]"
+    "endDate": "[XX-End Date-XX]",
+    "previousPeriod": "[XX-Previous period-XX]",
+    "nextPeriod": "[XX-Next period-XX]",
+    "choosePeriod": "[XX-Period: {period}. Choose another-XX]",
+    "periods": "[XX-Periods-XX]",
+    "startYear": "[XX-Start Year-XX]",
+    "endYear": "[XX-End Year-XX]"
   },
   "colorPicker": {
     "custom": "[XX-Custom:-XX]",
@@ -130,7 +139,13 @@
     "clear": "[XX-Clear-XX]",
     "clearSearch": "[XX-Clear Search-XX]",
     "noOptions": "[XX-No options found-XX]",
-    "selectedCount": "[XX-{count} selected-XX]"
+    "selectedCount": "[XX-{count} selected-XX]",
+    "all": "[XX-All-XX]",
+    "allExcept": "[XX-All except {count}-XX]",
+    "allExcluded": "[XX-None-XX]",
+    "tooMany": "[XX-Too many selected. Choose {max} or fewer.-XX]",
+    "tooManyUseSelectAll": "[XX-Too many selected. Use Select All, then untick the ones you don't want.-XX]",
+    "tooManyClearSearch": "[XX-Too many selected. Clear the search, use Select All, then untick the ones you don't want.-XX]"
   },
   "categoryFilter": {
     "uncategorized": "[XX-Uncategorized-XX]",
@@ -140,7 +155,24 @@
   },
   "combobox": {
     "createOption": "[XX-Create \"{value}\"-XX]",
-    "deleteOption": "[XX-Delete \"{value}\"-XX]"
+    "deleteOption": "[XX-Delete \"{value}\"-XX]",
+    "selectOrType": "[XX-Select or type...-XX]",
+    "aliasMatch": "[XX-alias: {keyword}-XX]"
+  },
+  "iconSelect": {
+    "filter": "[XX-Search...-XX]",
+    "noMatches": "[XX-No matches-XX]"
+  },
+  "iconPicker": {
+    "searchLabel": "[XX-Search icons-XX]",
+    "searchPlaceholder": "[XX-Search icons, e.g. food or car-XX]",
+    "suggested": "[XX-Suggested-XX]",
+    "common": "[XX-Common-XX]",
+    "loading": "[XX-Loading icons...-XX]",
+    "searchHint": "[XX-Type to search all {count, number} icons.-XX]",
+    "results": "[XX-{count, plural, one {# icon} other {# icons}}-XX]",
+    "resultsTruncated": "[XX-Showing {shown, number} of {count, number} icons. Keep typing to narrow the list.-XX]",
+    "noResults": "[XX-No icons match “{query}”.-XX]"
   },
   "passwordInput": {
     "show": "[XX-Show input-XX]",
@@ -150,7 +182,13 @@
     "openCalculator": "[XX-Open calculator-XX]",
     "calculator": "[XX-Calculator-XX]",
     "toggleSign": "[XX-Change sign-XX]",
-    "apply": "[XX-Apply-XX]"
+    "apply": "[XX-Apply-XX]",
+    "operators": {
+      "plus": "[XX-Add plus operator-XX]",
+      "minus": "[XX-Add minus operator-XX]",
+      "multiply": "[XX-Add multiply operator-XX]",
+      "divide": "[XX-Add divide operator-XX]"
+    }
   },
   "dateInput": {
     "shortcutsTitle": "[XX-Keyboard shortcuts-XX]",
@@ -176,6 +214,7 @@
     "CASH": "[XX-Cash-XX]",
     "LINE_OF_CREDIT": "[XX-Line of Credit-XX]",
     "ASSET": "[XX-Asset-XX]",
+    "CRYPTO": "[XX-Crypto Wallet-XX]",
     "OTHER": "[XX-Other-XX]"
   },
   "accountFilter": {
@@ -255,6 +294,10 @@
     "explanation": "[XX-Partial total: {count, plural, one {# amount} other {# amounts}} could not be included, so the figure shown excludes them. No rate to {displayCurrency} is available for {currencies}.-XX]",
     "explanationExcluded": "[XX-Partial total: {count, plural, one {# amount} other {# amounts}} could not be worked out, so the figure shown excludes them.-XX]"
   },
+  "provisionalTotal": {
+    "srSuffix": "[XX-(includes estimated amounts)-XX]",
+    "explanation": "[XX-Includes estimated amounts: {count, plural, one {# amount in this figure is an estimate} other {# amounts in this figure are estimates}} Monize made at the historical exchange rate for the other side of a cross-currency transfer. Each stays an estimate until that account's own file is imported or the amount is confirmed. Search transactions for is:provisional to list them.-XX]"
+  },
   "unknownAmount": {
     "marker": "[XX-—-XX]",
     "srLabel": "[XX-Amount not available-XX]",
@@ -274,5 +317,49 @@
   },
   "scheduledOverdue": {
     "included": "[XX-Includes {count, plural, one {# overdue scheduled transaction} other {# overdue scheduled transactions}}-XX]"
+  },
+  "recordInUse": {
+    "intro": "[XX-It cannot be deleted while these items use it. Open one to see it:-XX]",
+    "kinds": {
+      "transactions": "[XX-{count, plural, one {# transaction} other {# transactions}}-XX]",
+      "scheduledTransactions": "[XX-{count, plural, one {# scheduled transaction} other {# scheduled transactions}}-XX]",
+      "warranties": "[XX-{count, plural, one {# warranty} other {# warranties}}-XX]",
+      "emailReceiptParsers": "[XX-{count, plural, one {# email receipt profile} other {# email receipt profiles}}-XX]",
+      "aiReviewProposals": "[XX-{count, plural, one {# pending AI review proposal} other {# pending AI review proposals}}-XX]",
+      "loanOverpaymentPayee": "[XX-{count, plural, one {# loan account (overpayment payee)} other {# loan accounts (overpayment payee)}}-XX]",
+      "sharedPeople": "[XX-{count, plural, one {# shared-expense person} other {# shared-expense people}}-XX]",
+      "sharedPostings": "[XX-{count, plural, one {# shared-expense posting} other {# shared-expense postings}}-XX]",
+      "categoryTaxLines": "[XX-{count, plural, one {# category tax form line (counting or leaving out this payee)} other {# category tax form lines (counting or leaving out this payee)}}-XX]",
+      "rules": "[XX-{count, plural, one {# rule} other {# rules}}-XX]",
+      "subcategories": "[XX-{count, plural, one {# subcategory} other {# subcategories}}-XX]",
+      "budgetLines": "[XX-{count, plural, one {# budget line} other {# budget lines}}-XX]",
+      "budgetPeriods": "[XX-{count, plural, one {# budget period} other {# budget periods}}-XX]",
+      "payrollDeductionRules": "[XX-{count, plural, one {# payroll deduction rule} other {# payroll deduction rules}}-XX]",
+      "loanFees": "[XX-{count, plural, one {# loan fee} other {# loan fees}}-XX]",
+      "loanAccounts": "[XX-{count, plural, one {# loan account} other {# loan accounts}}-XX]",
+      "customReports": "[XX-{count, plural, one {# custom report} other {# custom reports}}-XX]",
+      "monteCarloScenarios": "[XX-{count, plural, one {# Monte Carlo scenario} other {# Monte Carlo scenarios}}-XX]",
+      "investmentReports": "[XX-{count, plural, one {# investment report} other {# investment reports}}-XX]",
+      "holdings": "[XX-{count, plural, one {# holding} other {# holdings}}-XX]",
+      "investmentTransactions": "[XX-{count, plural, one {# investment transaction} other {# investment transactions}}-XX]",
+      "gemStrategies": "[XX-{count, plural, one {# GEM strategy} other {# GEM strategies}}-XX]",
+      "securityDocuments": "[XX-{count, plural, one {# security document} other {# security documents}}-XX]",
+      "bankSyncLinks": "[XX-{count, plural, one {# bank sync link} other {# bank sync links}}-XX]",
+      "sharedIntegrations": "[XX-{count, plural, one {# shared integration} other {# shared integrations}}-XX]",
+      "linkedAccounts": "[XX-{count, plural, one {# linked account} other {# linked accounts}}-XX]",
+      "securities": "[XX-{count, plural, one {# security} other {# securities}}-XX]"
+    },
+    "title": "[XX-Cannot delete \"{name}\"-XX]",
+    "close": "[XX-Close-XX]"
+  },
+  "notFoundPage": {
+    "title": "[XX-Page not found-XX]",
+    "description": "[XX-The page you're looking for doesn't exist or has been moved.-XX]",
+    "goToDashboard": "[XX-Go to Dashboard-XX]",
+    "signIn": "[XX-Sign In-XX]"
+  },
+  "tradingCharges": {
+    "categoryNote": "[XX-Of this, {amount} is investment trading fees and taxes, which are also inside your investment cost basis and realized gains.-XX]",
+    "gainNote": "[XX-Gains and cost basis are after investment fees and taxes. A fee or tax you give a category also appears in your category reports.-XX]"
   }
 }

@@ -116,6 +116,8 @@
     "exchangeLabel": "Bursa",
     "currencyLabel": "Mata Uang",
     "currencyNotConfigured": "{code} — tidak ada di mata uang Anda",
+    "currencyPlaceholder": "Pilih mata uang...",
+    "currencyNotReported": "Penyedia tidak melaporkan mata uang koin ini. Pilih mata uang fiat tempat koin ini dikutip.",
     "quoteProviderLabel": "Penyedia Kutipan",
     "skipPriceUpdatesLabel": "Nonaktifkan pembaruan harga otomatis",
     "skipPriceUpdatesHelp": "Monize tidak akan mengambil harga untuk sekuritas ini. Gunakan ini untuk sekuritas yang tidak dapat diberi harga oleh penyedia mana pun; harga yang Anda masukkan sendiri tetap dihitung. Memilih penyedia kuotasi atau ID Instrumen MSN yang berbeda akan mengaktifkan kembali pembaruan.",
@@ -145,7 +147,8 @@
       "msn": "MSN",
       "lse": "LSE",
       "deutsche_boerse": "Deutsche Börse",
-      "bond_engine": "Mesin obligasi"
+      "bond_engine": "Mesin obligasi",
+      "html_table": "Tabel di halaman web"
     },
     "types": {
       "select": "Pilih jenis...",
@@ -211,7 +214,26 @@
     "bondAutoFetchHelp": "Jika aktif, Monize membaca setiap seri baru jenis obligasi ini dari sumber resmi setiap hari, sehingga Anda dapat mencatat pembelian tanpa mengambil seri terlebih dahulu.",
     "bondCountryLabel": "Negara",
     "bondCountryOther": "Lainnya",
-    "bondCountryOtherInfo": "Dukungan untuk obligasi negara lain dapat diminta di <link>GitHub proyek</link>."
+    "bondCountryOtherInfo": "Dukungan untuk obligasi negara lain dapat diminta di <link>GitHub proyek</link>.",
+    "quoteTable": {
+      "urlLabel": "Halaman web tabel harga",
+      "urlHelp": "Halaman harus memiliki tabel yang judulnya berisi kolom tanggal dan kolom harga penutupan.",
+      "test": "Uji",
+      "previewFailed": "Halaman tidak dapat dibaca.",
+      "summary": "{count, plural, other {# hari}} dari {first} sampai {last}",
+      "columns": "Kolom yang dipakai: {columns}",
+      "currency": "Mata uang di halaman: {currency}",
+      "noCurrency": "Halaman tidak mencantumkan mata uang; harga disimpan dalam mata uang efek.",
+      "skipped": "{count, plural, other {# baris tak terbaca dilewati}}",
+      "headers": {
+        "date": "Tanggal",
+        "open": "Buka",
+        "high": "Tertinggi",
+        "low": "Terendah",
+        "close": "Tutup",
+        "volume": "Volume"
+      }
+    }
   },
   "priceForm": {
     "dateLabel": "Tanggal",
@@ -276,6 +298,7 @@
     "allAccounts": "Semua akun ({shares})",
     "accountClosed": "{name} (ditutup)",
     "addTransaction": "+ Tambah transaksi",
+    "inactiveLocked": "{symbol} dinonaktifkan, sehingga transaksinya tidak dapat ditambahkan, diubah, atau dihapus. Aktifkan terlebih dahulu di halaman Sekuritas.",
     "loading": "Memuat transaksi...",
     "emptyAll": "Tidak ada transaksi untuk sekuritas ini.",
     "emptyAccount": "Tidak ada transaksi untuk sekuritas ini di akun yang dipilih.",
@@ -308,7 +331,17 @@
       "CAPITAL_GAIN_SHORT": "Keuntungan Modal Jangka Pendek",
       "CAPITAL_GAIN_LONG": "Keuntungan Modal Jangka Panjang",
       "REDEEM": "Pencairan CD/Obligasi",
-      "RETURN_OF_CAPITAL": "Pengembalian Modal"
+      "RETURN_OF_CAPITAL": "Pengembalian Modal",
+      "SHORT_SELL": "Jual Kosong",
+      "BUY_TO_COVER": "Beli untuk Menutup",
+      "CAPITAL_GAIN_MEDIUM": "Keuntungan Modal Jangka Menengah",
+      "REINVEST_CAPITAL_GAIN_MEDIUM": "Reinvestasi Keuntungan Modal Jangka Menengah",
+      "MISC_INCOME": "Pendapatan Lainnya",
+      "MISC_EXPENSE": "Pengeluaran Lainnya",
+      "OPTION_GRANT": "Pemberian Opsi",
+      "OPTION_VEST": "Vesting Opsi",
+      "OPTION_EXERCISE": "Pelaksanaan Opsi",
+      "OPTION_EXPIRE": "Kedaluwarsa Opsi"
     },
     "toasts": {
       "loadHistoryFailed": "Gagal memuat riwayat",
@@ -358,7 +391,9 @@
     "nameMax": "Nama harus 255 karakter atau kurang",
     "currencyRequired": "Mata uang wajib diisi",
     "bondProgramRequired": "Jenis obligasi wajib diisi",
-    "descriptionMax": "Keterangan tidak boleh lebih dari 5000 karakter"
+    "descriptionMax": "Keterangan tidak boleh lebih dari 5000 karakter",
+    "quoteUrlRequired": "Masukkan halaman yang berisi tabel harga.",
+    "quoteUrlInvalid": "Masukkan alamat lengkap yang diawali http:// atau https://."
   },
   "priceValidation": {
     "dateRequired": "Tanggal wajib diisi",

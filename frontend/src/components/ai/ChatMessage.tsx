@@ -2,6 +2,7 @@
 
 import { memo, useState } from 'react';
 import { useTranslations } from 'next-intl';
+import { aiToolLabel } from './tool-labels';
 import { AssistantMarkdown } from './AssistantMarkdown';
 import { ResultChart } from './ResultChart';
 import { TransactionConfirmationCard } from './TransactionConfirmationCard';
@@ -48,25 +49,10 @@ interface ChatMessageProps {
   error?: string;
 }
 
-const TOOL_LABELS: Record<string, string> = {
-  list_transactions: 'Transactions',
-  list_accounts: 'Accounts',
-  list_investment_transactions: 'Investment Transactions',
-  compare_periods: 'Period Comparison',
-  get_budget_status: 'Budget Status',
-  calculate: 'Calculation',
-  render_chart: 'Chart',
-  manage_transactions: 'Manage Transactions',
-  categorize_transaction: 'Categorize Transaction',
-  manage_payees: 'Manage Payees',
-  manage_securities: 'Manage Securities',
-  lookup_securities: 'Look Up Securities',
-};
-
 function ToolDetails({ tool }: { tool: ToolInfo }) {
   const t = useTranslations('ai');
   const [expanded, setExpanded] = useState(false);
-  const label = TOOL_LABELS[tool.name] || tool.name;
+  const label = aiToolLabel(t, tool.name);
   const hasInput = tool.input && Object.keys(tool.input).length > 0;
   const hasSummary = !!tool.summary;
   const hasDetails = hasInput || hasSummary;
@@ -179,8 +165,8 @@ export const ChatMessage = memo(function ChatMessage({
 
   if (role === 'user') {
     return (
-      <div className="flex justify-end mb-4">
-        <div className="max-w-[80%] px-4 py-3 rounded-2xl rounded-br-sm bg-blue-600 text-white">
+      <div className="ui-chat-row ui-chat-row-user flex justify-end mb-4">
+        <div className="ui-chat-bubble ui-chat-user max-w-[80%] px-4 py-3 rounded-2xl rounded-br-sm bg-blue-600 text-white">
           <p className="text-sm whitespace-pre-wrap">{content}</p>
           {attachments && attachments.length > 0 && (
             <MessageAttachmentChips attachments={attachments} />
@@ -191,7 +177,7 @@ export const ChatMessage = memo(function ChatMessage({
   }
 
   return (
-    <div className="flex justify-start mb-4">
+    <div className="ui-chat-row ui-chat-row-assistant flex justify-start mb-4">
       <div className="max-w-[85%]">
         {/* Tool calls — click to expand and see input/result */}
         {toolsUsed && toolsUsed.length > 0 && (
@@ -209,7 +195,7 @@ export const ChatMessage = memo(function ChatMessage({
             lost/blank answer. Only render once there is text or an error; the
             streaming cursor then shows alongside the text. */}
         {(error || content.length > 0) && (
-          <div className="px-4 py-3 rounded-2xl rounded-bl-sm bg-gray-100 dark:bg-gray-700/60 text-gray-900 dark:text-gray-100">
+          <div className="ui-chat-bubble ui-chat-assistant px-4 py-3 rounded-2xl rounded-bl-sm bg-gray-100 dark:bg-gray-700/60 text-gray-900 dark:text-gray-100">
             {error ? (
               <p className="text-sm text-red-600 dark:text-red-400">{error}</p>
             ) : (

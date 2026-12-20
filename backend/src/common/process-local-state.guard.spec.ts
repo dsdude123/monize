@@ -267,6 +267,21 @@ const ALLOWED = new Map<string, string>([
     "short-TTL Deutsche Börse ISIN currency; a miss costs one lookup",
   ],
   [
+    "securities/html-table-finance.service.ts#cache",
+    "short-TTL parsed quote page, so one refresh's quote and series share a " +
+      "download; a miss costs one page fetch",
+  ],
+  [
+    "securities/html-table-finance.service.ts#pending",
+    "loads in progress for one address, dropped when they settle; a replica " +
+      "downloads the page once itself",
+  ],
+  [
+    "securities/html-table-finance.service.ts#failedPages",
+    "short back-off for a page address a refresh could not reach; a replica " +
+      "that has not seen the failure asks the page once itself",
+  ],
+  [
     "securities/portfolio-summary-memo.ts#entries",
     "a request-coalescing memo keyed by user, scope, currency and the acting " +
       "identity, held for seconds; its invalidation is announced on the " +
@@ -279,6 +294,24 @@ const ALLOWED = new Map<string, string>([
       "scope, currency and the acting identity; the summary memo's announced " +
       "invalidation drops them on every replica, so N replicas cost N " +
       "concurrent valuations of the same series, never a finished one served",
+  ],
+  [
+    "help/help.service.ts#pages",
+    "an immutable, per-replica copy of the user guide's page list, read from " +
+      "the text bundled in the image and never written after the first load; " +
+      "every replica ships the same bundle, so replicas cannot disagree",
+  ],
+  [
+    "help/help.service.ts#loaded",
+    "every page of the bundled guide, read once with the page list so a " +
+      "request never reaches the filesystem; the bundle is immutable, so an " +
+      "entry never goes stale. See `#pages`",
+  ],
+  [
+    "help/help.service.ts#images",
+    "the bundled guide's screenshots by name (path, type and size), listed " +
+      "once with the pages and never written after that; the pictures ship in " +
+      "the image, so every replica lists the same ones. See `#pages`",
   ],
   [
     "budgets/budgets.service.ts#categoryActualsCache",

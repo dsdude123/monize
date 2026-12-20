@@ -16,11 +16,13 @@ export const KNOWN_DESCRIPTION_KEYS = new Set<string>([
   'lookedUpPayeeContact',
   'createdReport', 'updatedReport', 'deletedReport',
   'createdScheduledTransaction', 'updatedScheduledTransaction', 'deletedScheduledTransaction',
+  'postedScheduledTransaction',
   'createdSecurity', 'updatedSecurity', 'deletedSecurity',
   'createdTag', 'updatedTag', 'deletedTag',
   'createdTransaction', 'updatedTransaction', 'deletedTransaction',
-  'createdTransfer',
+  'createdTransfer', 'editedTransfer', 'changedTransferStatus', 'deletedTransfer',
   'convertedToTransfer', 'convertedToTransaction',
+  'confirmedTransactionAmount',
   'createdInvestmentTransaction', 'updatedInvestmentTransaction', 'deletedInvestmentTransaction',
   'transferredSecurity', 'updatedSecurityTransfer',
   'ranTransactionRule',
@@ -43,7 +45,10 @@ const KNOWN_INVESTMENT_ACTIONS = new Set<string>([
   'TRANSFER_IN', 'TRANSFER_OUT', 'REINVEST', 'ADD_SHARES', 'REMOVE_SHARES',
   'REINVEST_INTEREST', 'REINVEST_CAPITAL_GAIN_SHORT',
   'REINVEST_CAPITAL_GAIN_LONG', 'CAPITAL_GAIN_SHORT', 'CAPITAL_GAIN_LONG',
-  'REDEEM', 'RETURN_OF_CAPITAL',
+  'REDEEM', 'RETURN_OF_CAPITAL', 'SHORT_SELL', 'BUY_TO_COVER',
+  'CAPITAL_GAIN_MEDIUM', 'REINVEST_CAPITAL_GAIN_MEDIUM', 'MISC_INCOME',
+  'MISC_EXPENSE', 'OPTION_GRANT', 'OPTION_VEST', 'OPTION_EXERCISE',
+  'OPTION_EXPIRE',
 ]);
 
 type LayoutTranslator = ReturnType<typeof useTranslations<'layout'>>;

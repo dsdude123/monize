@@ -4,12 +4,13 @@ import { useMemo } from 'react';
 import { useTranslations } from 'next-intl';
 import { useRouter } from 'next/navigation';
 import { InfoTooltip } from '@/components/ui/InfoTooltip';
+import { ReportError } from '@/components/reports/ReportError';
 import { UnknownAmount } from '@/components/ui/UnknownAmount';
 import { useDateFormat } from '@/hooks/useDateFormat';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import type { NextScheduledItem } from '@/lib/scheduled-utils';
-import type { DisplayCurrencyStrategy } from '@/components/transactions/widget-shared';
 import type { RecurringChargeInfo } from '@/types/transaction';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 /** Cadences the recurring detector can report that mean an actual rhythm. */
 const CADENCE_KEYS = new Set(['weekly', 'biweekly', 'monthly', 'quarterly', 'yearly']);
@@ -17,7 +18,12 @@ const CADENCE_KEYS = new Set(['weekly', 'biweekly', 'monthly', 'quarterly', 'yea
 interface PayeeRecurringPanelProps {
   charges: RecurringChargeInfo[];
   nextBill: NextScheduledItem | null;
-  currencyStrategy: DisplayCurrencyStrategy;
+  /** The schedules request failed; `nextBill` is then unknown, not absent. */
+  nextBillFailed?: boolean;
+  /** The schedules request has not answered; no next bill is known yet. */
+  nextBillLoading?: boolean;
+  /** Re-runs the failed schedules request. */
+  onRetryNextBill?: () => void;
   isLoading: boolean;
 }
 
@@ -37,13 +43,16 @@ function usualDayOfMonth(dates: string[]): number | null {
 /**
  * What this payee charges on a rhythm: each detected cadence with its latest
  * amount, a price-change note when the amount moved, and the next scheduled
- * bill. The detector reports one row per category, so a payee with a phone
- * plan and a hardware charge shows both.
+ * bill. The detector reports one row per category and currency, so a payee
+ * with a phone plan and a hardware charge shows both; each amount is shown in
+ * the currency it was billed in.
  */
 export function PayeeRecurringPanel({
   charges,
   nextBill,
-  currencyStrategy,
+  nextBillFailed = false,
+  nextBillLoading = false,
+  onRetryNextBill,
   isLoading,
 }: PayeeRecurringPanelProps) {
   const t = useTranslations('payeeDetail');
@@ -67,8 +76,20 @@ export function PayeeRecurringPanel({
         </h2>
         <InfoTooltip text={t('recurringPanel.detectedTooltip')} usePortal />
       </div>
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
-        {nextBill && (
+      <div className={`${CARD_CLASS} p-4`}>
+        {nextBillFailed && (
+          <div role="alert" className="mb-4">
+            <ReportError
+              inline
+              message={t('recurringPanel.nextBillLoadFailed')}
+              onRetry={onRetryNextBill}
+            />
+          </div>
+        )}
+        {nextBillLoading && (
+          <div className="mb-4 h-12 rounded bg-gray-100 dark:bg-gray-700 animate-pulse skeleton-shimmer" />
+        )}
+        {!nextBillFailed && nextBill && (
           <button
             type="button"
             onClick={() => router.push('/bills')}
@@ -104,7 +125,7 @@ export function PayeeRecurringPanel({
         )}
 
         {isLoading ? (
-          <div className="h-24 rounded bg-gray-100 dark:bg-gray-700 animate-pulse" />
+          <div className="h-24 rounded bg-gray-100 dark:bg-gray-700 animate-pulse skeleton-shimmer" />
         ) : rows.length === 0 ? (
           <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-4">
             {t('recurringPanel.empty')}
@@ -125,7 +146,8 @@ export function PayeeRecurringPanel({
                         cadence: t(`cadence.${charge.frequency}`),
                         amount: formatCurrency(
                           charge.currentAmount,
-                          currencyStrategy.displayCurrency,
+                          // Billed in the charge's own currency, not converted.
+                          charge.currencyCode,
                         ),
                       })}
                     </p>
@@ -150,7 +172,8 @@ export function PayeeRecurringPanel({
                       {t('recurringPanel.wasAmount', {
                         amount: formatCurrency(
                           charge.previousAmount,
-                          currencyStrategy.displayCurrency,
+                          // Billed in the charge's own currency, not converted.
+                          charge.currencyCode,
                         ),
                       })}
                     </span>

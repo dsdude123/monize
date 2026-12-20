@@ -1,3 +1,6 @@
+import { InvestmentTransactionCharge } from "../securities/entities/investment-transaction-charge.entity";
+import { Currency } from "../currencies/entities/currency.entity";
+import { UserPreference } from "../users/entities/user-preference.entity";
 import { Test, TestingModule } from "@nestjs/testing";
 import { BadRequestException, NotFoundException } from "@nestjs/common";
 import { DataSource, QueryFailedError } from "typeorm";
@@ -7,7 +10,9 @@ import { EXTERNAL_ID_INDEX } from "../transactions/transaction-external-id";
 jest.mock("../common/db/scoped-db", () =>
   jest.requireActual("../test-helpers/scoped-db-testing").scopedDbMockModule(),
 );
+import * as deliveryCarryOver from "../deliveries/delivery-carry-over";
 import { ImportService } from "./import.service";
+import * as qifCategoryTax from "./qif-category-tax";
 import {
   Transaction,
   TransactionStatus,
@@ -19,6 +24,7 @@ import {
   AccountSubType,
 } from "../accounts/entities/account.entity";
 import { Category } from "../categories/entities/category.entity";
+import { categoryFitRepoMock } from "../test-helpers/category-fit-testing";
 import { Payee } from "../payees/entities/payee.entity";
 import { Security } from "../securities/entities/security.entity";
 import {
@@ -30,9 +36,15 @@ import { NetWorthService } from "../net-worth/net-worth.service";
 import { SecurityPriceService } from "../securities/security-price.service";
 import { SecuritiesService } from "../securities/securities.service";
 import { ExchangeRateService } from "../currencies/exchange-rate.service";
+import { RateHistoryCatchUpService } from "../currencies/rate-history-catch-up.service";
 import { HoldingsService } from "../securities/holdings.service";
 import { ImportEntityCreatorService } from "./import-entity-creator.service";
+import { CurrenciesService } from "../currencies/currencies.service";
 import { ImportPostProcessingService } from "./import-post-processing.service";
+import {
+  ALL_RECENT_EVENTS,
+  DeliveryRematchScheduler,
+} from "../deliveries/delivery-rematch-scheduler";
 import { ImportInvestmentProcessorService } from "./import-investment-processor.service";
 import { ImportRegularProcessorService } from "./import-regular-processor.service";
 import { TransactionRulesApplierService } from "../transaction-rules/transaction-rules-applier.service";
@@ -74,6 +86,11 @@ import {
 import { ImportColumnMapping } from "./entities/import-column-mapping.entity";
 import { Tag } from "../tags/entities/tag.entity";
 import { ConflictException } from "@nestjs/common";
+import { TransactionsService } from "../transactions/transactions.service";
+import {
+  ImportDuplicateDecisionRefusedException,
+  ImportDuplicatesChangedException,
+} from "./import-duplicates";
 
 const mockedParseQif = parseQif as jest.MockedFunction<typeof parseQif>;
 const mockedParseQifFull = parseQifFull as jest.MockedFunction<
@@ -113,6 +130,11 @@ describe("ImportService", () => {
   let mockSecurityPriceService: Record<string, jest.Mock>;
   let mockExchangeRateService: Record<string, jest.Mock>;
   let mockHoldingsService: Record<string, jest.Mock>;
+  let mockTransactionsService: {
+    remove: jest.Mock;
+    dispatchDeferredRecompute: jest.Mock;
+  };
+  let mockDeliveryRematch: { schedule: jest.Mock };
   let mockRulesApplier: Record<string, jest.Mock>;
   /** How many categories the import created via the guarded insert. */
   let importedCategoryCount: number;
@@ -281,14 +303,38 @@ describe("ImportService", () => {
     // exposes, so every assertion below still watches the same calls.
     const scoped = createScopedDbMocks([
       [Account, accountsRepository],
+      // The `currencies` table as INV-CRYPTO-001 reads it: BTC is a coin.
+      [
+        Currency,
+        {
+          findOne: jest.fn(async (opts: { where: { code: string } }) => ({
+            code: opts.where.code,
+            kind: opts.where.code === "BTC" ? "CRYPTO" : "FIAT",
+          })),
+          // `loadCurrencyPlaces`: the places the import's money precision
+          // reads (`FOR KEY SHARE`).
+          query: jest.fn(async () => [
+            { code: "CAD", decimal_places: 2 },
+            { code: "USD", decimal_places: 2 },
+            { code: "BTC", decimal_places: 8 },
+          ]),
+        },
+      ],
       [Category, categoriesRepository],
       [Payee, payeesRepository],
       [Transaction, transactionsRepository],
       [TransactionSplit, splitsRepository],
       [Security, securitiesRepository],
       [InvestmentTransaction, investmentTransactionsRepository],
+      // A row's commission is written as one FEE line (INV-CHARGE-001).
+      [
+        InvestmentTransactionCharge,
+        { insert: jest.fn().mockResolvedValue({}) },
+      ],
       [Holding, holdingsRepository],
       [ImportColumnMapping, columnMappingRepository],
+      // The description-as-cash-payee read: no row means the preference is off.
+      [UserPreference, { findOne: jest.fn().mockResolvedValue(null) }],
     ]);
     Object.assign(scoped.manager, mockQueryRunner.manager, {
       query: mockQueryRunner.query,
@@ -314,6 +360,11 @@ describe("ImportService", () => {
     // The import writes the ledger and then re-derives the imported accounts'
     // holdings from it in the same transaction, instead of blending each row
     // into an average cost in file order.
+    mockTransactionsService = {
+      remove: jest.fn().mockResolvedValue(undefined),
+      dispatchDeferredRecompute: jest.fn().mockResolvedValue(undefined),
+    };
+    mockDeliveryRematch = { schedule: jest.fn() };
     mockHoldingsService = {
       rebuildAccountsFromTransactions: jest.fn().mockResolvedValue(undefined),
     };
@@ -339,7 +390,16 @@ describe("ImportService", () => {
           },
         },
         { provide: ExchangeRateService, useValue: mockExchangeRateService },
+        { provide: RateHistoryCatchUpService, useValue: { start: jest.fn() } },
+        {
+          provide: CurrenciesService,
+          useValue: {
+            ensureCurrencyForUser: jest.fn().mockResolvedValue(undefined),
+          },
+        },
         { provide: HoldingsService, useValue: mockHoldingsService },
+        { provide: TransactionsService, useValue: mockTransactionsService },
+        { provide: DeliveryRematchScheduler, useValue: mockDeliveryRematch },
         ImportPostProcessingService,
         ImportEntityCreatorService,
         ImportInvestmentProcessorService,
@@ -597,6 +657,10 @@ describe("ImportService", () => {
           if (entity === Account && options?.where?.id === "acct-1") {
             return Promise.resolve({ ...mockChequingAccount });
           }
+          // A mapped category is the person's (`categoryIdForCategoryRow`).
+          if (entity === Category) {
+            return categoryFitRepoMock().findOne(options);
+          }
           return Promise.resolve(null);
         },
       );
@@ -612,6 +676,51 @@ describe("ImportService", () => {
           });
         },
       );
+    });
+
+    it("schedules one delivery rematch over every recent event after the import commits, never per row", async () => {
+      mockedParseQif.mockReturnValue({
+        accountType: "CHEQUING",
+        accountName: "",
+        transactions: [
+          makeQifTransaction(),
+          makeQifTransaction({ number: "1002" }),
+        ],
+        categories: ["Food"],
+        transferAccounts: [],
+        securities: [],
+        detectedDateFormat: "MM/DD/YYYY",
+        sampleDates: ["01/15/2025"],
+        openingBalance: null,
+        openingBalanceDate: null,
+      });
+      const inTransaction: boolean[] = [];
+      const base = mockDataSource.transaction.getMockImplementation() as (
+        ...args: unknown[]
+      ) => Promise<unknown>;
+      let open = 0;
+      mockDataSource.transaction.mockImplementation(
+        async (...args: unknown[]) => {
+          open++;
+          try {
+            return await base(...args);
+          } finally {
+            open--;
+          }
+        },
+      );
+      mockDeliveryRematch.schedule.mockImplementation(() => {
+        inTransaction.push(open > 0);
+      });
+
+      await service.importQifFile(userId, makeBaseDto());
+
+      expect(mockDeliveryRematch.schedule).toHaveBeenCalledTimes(1);
+      expect(mockDeliveryRematch.schedule).toHaveBeenCalledWith(
+        userId,
+        ALL_RECENT_EVENTS,
+      );
+      expect(inTransaction).toEqual([false]);
     });
 
     describe("validation", () => {
@@ -729,6 +838,320 @@ describe("ImportService", () => {
         await expect(service.importQifFile(userId, dto)).rejects.toThrow(
           "invalid security",
         );
+      });
+    });
+
+    describe("possible duplicates (docs/specs/import-duplicate-review.md section 5)", () => {
+      const EXISTING = {
+        id: "a0a0a0a0-0000-4000-8000-000000000001",
+        transaction_date: "2025-01-14",
+        amount: "-50.00000000",
+        payee_name: "Grocery Store",
+        category_name: "Food",
+        description: null,
+        reference_number: null,
+        status: "UNRECONCILED",
+        is_transfer: false,
+        is_split: false,
+        transfer_account_name: null,
+        external_id: null,
+      };
+
+      /** The account holds `existing`; everything else as the default mock answers. */
+      function accountHolding(existing: object[] = [EXISTING]) {
+        mockQueryRunner.query.mockImplementation(async (sql: string) => {
+          const text = String(sql);
+          if (text.includes("FROM transactions t")) return existing;
+          if (text.includes("INSERT INTO categories")) {
+            return [{ id: `cat-${++importedCategoryCount}` }];
+          }
+          return [];
+        });
+      }
+
+      const processed = () =>
+        jest
+          .spyOn(ImportRegularProcessorService.prototype, "processTransaction")
+          .mockResolvedValue(undefined);
+      const merges = () =>
+        mockQueryRunner.query.mock.calls.filter((call) =>
+          String(call[0]).includes("UPDATE transactions"),
+        );
+      const decide = (action: string, transactionId = EXISTING.id) =>
+        makeBaseDto({
+          duplicateDecisions: [{ row: 0, transactionId, action }],
+        });
+
+      afterEach(() => jest.restoreAllMocks());
+
+      it("keeps a pair nobody decided about: the row is skipped as a possible duplicate", async () => {
+        accountHolding();
+        const spy = processed();
+        const result = await service.importQifFile(userId, makeBaseDto());
+        expect(spy).not.toHaveBeenCalled();
+        expect(result.skipped).toBe(1);
+        expect(result.skippedRows[0]).toMatchObject({
+          date: "2025-01-15",
+          amount: -50,
+          reason: "possibleDuplicate",
+        });
+      });
+
+      it("keeps the existing transaction when the person said so", async () => {
+        accountHolding();
+        const spy = processed();
+        const result = await service.importQifFile(userId, decide("keep"));
+        expect(spy).not.toHaveBeenCalled();
+        expect(result.skippedRows[0].reason).toBe("keptExisting");
+        expect(merges()).toHaveLength(0);
+      });
+
+      it("imports the row beside the existing transaction for import", async () => {
+        accountHolding();
+        const spy = processed();
+        await service.importQifFile(userId, decide("import"));
+        expect(spy).toHaveBeenCalledTimes(1);
+        expect(mockTransactionsService.remove).not.toHaveBeenCalled();
+      });
+
+      it("merges: the existing transaction takes the row's date, number and Cleared", async () => {
+        accountHolding();
+        const spy = processed();
+        const result = await service.importQifFile(userId, decide("merge"));
+        expect(spy).not.toHaveBeenCalled();
+        expect(result.duplicatesMerged).toBe(1);
+        expect(merges()).toHaveLength(1);
+        expect(merges()[0][1]).toEqual([
+          EXISTING.id,
+          userId,
+          true,
+          "2025-01-15",
+          "1001",
+          "CLEARED",
+          null,
+        ]);
+      });
+
+      it("locks the account before the decided transactions", async () => {
+        accountHolding();
+        processed();
+        await service.importQifFile(userId, decide("keep"));
+        const locks = mockQueryRunner.query.mock.calls
+          .map((call) => String(call[0]))
+          .filter((sql) => sql.includes("FOR UPDATE"));
+        const accountLock = locks.findIndex((sql) =>
+          sql.includes("FROM accounts"),
+        );
+        const rowLock = locks.findIndex((sql) =>
+          sql.includes("FROM transactions"),
+        );
+        expect(accountLock).toBeGreaterThanOrEqual(0);
+        expect(rowLock).toBeGreaterThan(accountLock);
+      });
+
+      it("gives a replaced row's bank id back to the map when the row's savepoint rolls back", async () => {
+        accountHolding([{ ...EXISTING, external_id: "ofx:A" }]);
+        mockedParseQif.mockReturnValue({
+          accountType: "CHEQUING",
+          accountName: "",
+          categories: ["Food"],
+          transferAccounts: [],
+          securities: [],
+          detectedDateFormat: "MM/DD/YYYY",
+          sampleDates: ["01/15/2025"],
+          openingBalance: null,
+          openingBalanceDate: null,
+          transactions: [
+            makeQifTransaction(),
+            makeQifTransaction({ date: "2025-01-20", amount: -7, fitId: "A" }),
+          ],
+        });
+        mockQueryRunner.manager.find.mockImplementation(
+          async (entity: unknown) =>
+            entity === Transaction
+              ? [
+                  {
+                    externalId: "ofx:A",
+                    transactionDate: "2025-01-14",
+                    amount: -50,
+                  },
+                ]
+              : [],
+        );
+        const heldAtSecondRow: boolean[] = [];
+        jest
+          .spyOn(ImportRegularProcessorService.prototype, "processTransaction")
+          .mockImplementationOnce(async () => {
+            throw new Error("row failed");
+          })
+          .mockImplementationOnce(async (ctx) => {
+            heldAtSecondRow.push(ctx.heldExternalIds.has("ofx:A"));
+          });
+        const result = await service.importQifFile(userId, decide("replace"));
+        expect(result.errors).toBe(1);
+        // The delete was rolled back with the row, so the id is held again.
+        expect(heldAtSecondRow).toEqual([true]);
+      });
+
+      it("replaces: deletes the existing transaction through the delete path, then imports the row", async () => {
+        accountHolding();
+        const spy = processed();
+        const result = await service.importQifFile(userId, decide("replace"));
+        expect(mockTransactionsService.remove).toHaveBeenCalledWith(
+          userId,
+          EXISTING.id,
+          {
+            recordHistory: false,
+            deferDerivedRecompute: {
+              accountIds: expect.any(Set),
+              securityIds: expect.any(Set),
+            },
+            beforeWrite: expect.any(Function),
+          },
+        );
+        expect(spy).toHaveBeenCalledTimes(1);
+        expect(result.duplicatesReplaced).toBe(1);
+      });
+
+      it("replaces: reads the deleted row's deliveries under its delete's lock and hands them to the processor for the row replacing it", async () => {
+        accountHolding();
+        const held = { deliveries: [] };
+        const hold = jest
+          .spyOn(deliveryCarryOver, "holdDeliveriesOf")
+          .mockResolvedValue(held);
+        const lockedManager = { marker: "delete's manager" };
+        mockTransactionsService.remove.mockImplementationOnce(
+          async (
+            _user: string,
+            _id: string,
+            options: { beforeWrite: (m: unknown) => Promise<void> },
+          ) => {
+            await options.beforeWrite(lockedManager);
+            return [];
+          },
+        );
+        const seen: unknown[] = [];
+        jest
+          .spyOn(ImportRegularProcessorService.prototype, "processTransaction")
+          .mockImplementationOnce(async (ctx) => {
+            seen.push([ctx.supersedes, ctx.supersededDeliveries]);
+          });
+        try {
+          await service.importQifFile(userId, decide("replace"));
+          expect(hold).toHaveBeenCalledWith(lockedManager, userId, EXISTING.id);
+          expect(seen).toEqual([[EXISTING.id, held]]);
+        } finally {
+          hold.mockRestore();
+        }
+      });
+
+      it("refuses with 409, before writing, a decision about a pair that is not the one checked", async () => {
+        accountHolding([
+          { ...EXISTING, id: "a0a0a0a0-0000-4000-8000-000000000002" },
+        ]);
+        const spy = processed();
+        await expect(
+          service.importQifFile(userId, decide("merge")),
+        ).rejects.toBeInstanceOf(ImportDuplicatesChangedException);
+        expect(spy).not.toHaveBeenCalled();
+        expect(merges()).toHaveLength(0);
+      });
+
+      it("refuses with 409 a decision about a row that pairs with nothing", async () => {
+        accountHolding([]);
+        await expect(
+          service.importQifFile(userId, decide("keep")),
+        ).rejects.toBeInstanceOf(ImportDuplicatesChangedException);
+      });
+
+      it("refuses a merge of a Reconciled transaction and a repeated decision with 400", async () => {
+        accountHolding([{ ...EXISTING, status: "RECONCILED" }]);
+        await expect(
+          service.importQifFile(userId, decide("merge")),
+        ).rejects.toBeInstanceOf(ImportDuplicateDecisionRefusedException);
+
+        accountHolding();
+        await expect(
+          service.importQifFile(
+            userId,
+            makeBaseDto({
+              duplicateDecisions: [
+                { row: 0, transactionId: EXISTING.id, action: "keep" },
+                { row: 0, transactionId: EXISTING.id, action: "import" },
+              ],
+            }),
+          ),
+        ).rejects.toBeInstanceOf(ImportDuplicateDecisionRefusedException);
+        expect(mockTransactionsService.remove).not.toHaveBeenCalled();
+      });
+
+      it("does not compare a transfer row", async () => {
+        mockedParseQif.mockReturnValue({
+          accountType: "CHEQUING",
+          accountName: "",
+          categories: ["Food"],
+          transferAccounts: [],
+          securities: [],
+          detectedDateFormat: "MM/DD/YYYY",
+          sampleDates: ["01/15/2025"],
+          openingBalance: null,
+          openingBalanceDate: null,
+          transactions: [
+            makeQifTransaction({
+              isTransfer: true,
+              transferAccount: "Savings",
+            }),
+          ],
+        });
+        accountHolding();
+        await service.importQifFile(userId, makeBaseDto());
+        expect(
+          mockQueryRunner.query.mock.calls.some((call) =>
+            String(call[0]).includes("FROM transactions t"),
+          ),
+        ).toBe(false);
+      });
+
+      it("lists the pairs without writing anything", async () => {
+        accountHolding();
+        const answer = await service.findQifDuplicates(userId, makeBaseDto());
+        expect(answer.accountId).toBe("acct-1");
+        expect(answer.rows).toEqual([
+          expect.objectContaining({
+            row: 0,
+            transactionDate: "2025-01-15",
+            amount: -50,
+            payee: "Grocery Store",
+            memo: "Weekly groceries",
+            referenceNumber: "1001",
+            existingTransaction: expect.objectContaining({
+              id: EXISTING.id,
+              transactionDate: "2025-01-14",
+              payeeName: "Grocery Store",
+            }),
+            duplicateActions: ["import", "merge", "keep", "replace"],
+          }),
+        ]);
+        expect(mockQueryRunner.manager.save).not.toHaveBeenCalled();
+        expect(merges()).toHaveLength(0);
+      });
+
+      it("lists none for an investment file", async () => {
+        mockedParseQif.mockReturnValue({
+          accountType: "INVESTMENT",
+          accountName: "",
+          categories: ["Food"],
+          transferAccounts: [],
+          securities: [],
+          detectedDateFormat: "MM/DD/YYYY",
+          sampleDates: ["01/15/2025"],
+          openingBalance: null,
+          openingBalanceDate: null,
+          transactions: [makeQifTransaction()],
+        });
+        accountHolding();
+        const answer = await service.findQifDuplicates(userId, makeBaseDto());
+        expect(answer.rows).toEqual([]);
       });
     });
 
@@ -889,7 +1312,7 @@ describe("ImportService", () => {
         // by -50; no absolute balance is ever computed in JavaScript.
         const balanceWrites = (
           mockQueryRunner.query.mock.calls as unknown[][]
-        ).filter(([sql]) => String(sql).includes("current_balance = ROUND"));
+        ).filter(([sql]) => String(sql).includes("SET current_balance = CAST"));
         expect(balanceWrites.length).toBeGreaterThan(0);
         expect(balanceWrites[0][1]).toEqual([-50, "acct-1"]);
         expect(
@@ -1921,8 +2344,8 @@ describe("ImportService", () => {
           mockQueryRunner.manager.query.getMockImplementation();
         mockQueryRunner.manager.query.mockImplementation(
           async (sql: string, params?: unknown[]) =>
-            typeof sql === "string" && sql.includes("SELECT opening_balance")
-              ? [{ opening_balance: "0" }]
+            typeof sql === "string" && sql.includes("SELECT a.opening_balance")
+              ? [{ opening_balance: "0", decimal_places: 2 }]
               : defaultQuery
                 ? defaultQuery(sql, params)
                 : [],
@@ -2017,11 +2440,25 @@ describe("ImportService", () => {
       // the advisory lock: it row-locks `accounts` where the old
       // read-modify-write did.
       const balanceWrite = calls.findIndex(([sql]) =>
-        String(sql).includes("current_balance = ROUND"),
+        String(sql).includes("SET current_balance = CAST"),
       );
       expect(balanceWrite).toBeGreaterThanOrEqual(0);
       expect(
         mockQueryRunner.query.mock.invocationCallOrder[advisory],
+      ).toBeLessThan(
+        mockQueryRunner.query.mock.invocationCallOrder[balanceWrite],
+      );
+
+      // The category owner's lock, shared, after the holdings lock and before
+      // any row lock: a distribution's income category is read once and must
+      // not change type before the row is written (INV-CHARGE-004).
+      const categoryLock = calls.findIndex(([sql]) =>
+        String(sql).includes("pg_advisory_xact_lock_shared"),
+      );
+      expect(categoryLock).toBeGreaterThan(advisory);
+      expect((calls[categoryLock][1] as unknown[])[1]).toBe(userId);
+      expect(
+        mockQueryRunner.query.mock.invocationCallOrder[categoryLock],
       ).toBeLessThan(
         mockQueryRunner.query.mock.invocationCallOrder[balanceWrite],
       );
@@ -2758,9 +3195,12 @@ describe("ImportService", () => {
 
         await service.importQifFile(userId, makeInvestmentDto());
 
+        // Only the file's own security (#2931), not every one the user owns.
         expect(
           mockSecurityPriceService.backfillHistoricalPrices,
-        ).toHaveBeenCalled();
+        ).toHaveBeenCalledWith(undefined, {
+          securityIds: new Set(["sec-aapl"]),
+        });
       });
 
       it("backfills transaction-derived prices after investment import", async () => {
@@ -3153,6 +3593,8 @@ describe("ImportService", () => {
 
       const result = await service.importOfxFile(userId, dto);
 
+      // The statement is read at the storage scale; the processor refuses any
+      // amount past the destination account's places.
       expect(mockedParseOfx).toHaveBeenCalledWith(dto.content);
       expect(result).toBeDefined();
       expect(result.imported).toBeDefined();
@@ -3266,6 +3708,7 @@ describe("ImportService", () => {
         sampleRows: [["2025-01-01", "-50", "Store"]],
         rowCount: 1,
         columnValues: [["2025-01-01"], ["-50"], ["Store"]],
+        columnDateFormats: ["YYYY-MM-DD", null, null],
       });
 
       const result = await service.parseCsvHeaders(userId, csvContent);
@@ -3285,6 +3728,7 @@ describe("ImportService", () => {
         sampleRows: [["2025-01-01", "-50", "Store"]],
         rowCount: 1,
         columnValues: [["2025-01-01"], ["-50"], ["Store"]],
+        columnDateFormats: ["YYYY-MM-DD", null, null],
       });
 
       await service.parseCsvHeaders(userId, csvContent, ";");
@@ -3457,6 +3901,77 @@ describe("ImportService", () => {
       expect(result.accountType).toBe("INVESTMENT");
       expect(result.securities).toEqual(["AAPL"]);
     });
+
+    it("counts the rows with an unreadable date and names the first 50 by line", async () => {
+      mockedValidateCsvContent.mockReturnValue({ valid: true });
+      const unreadableDateRows = Array.from({ length: 60 }, (_, i) => ({
+        rowNumber: i + 2,
+        rawDate: `13/0${(i % 9) + 1}/2026`,
+        amount: -10,
+        payee: "Store",
+      }));
+      mockedParseCsv.mockReturnValue({
+        accountType: "CHEQUING",
+        accountName: "",
+        transactions: [],
+        categories: [],
+        transferAccounts: [],
+        securities: [],
+        detectedDateFormat: "MM/DD/YYYY",
+        sampleDates: [],
+        openingBalance: null,
+        openingBalanceDate: null,
+        unreadableDateRows,
+      });
+
+      const result = await service.parseCsvFile(
+        userId,
+        "content",
+        columnMapping,
+      );
+
+      expect(result.unreadableDates?.count).toBe(60);
+      expect(result.unreadableDates?.rows).toHaveLength(50);
+      expect(result.unreadableDates?.rows[0]).toEqual({
+        rowNumber: 2,
+        rawDate: "13/01/2026",
+      });
+    });
+    it("counts the rows with an unreadable amount and names them by line and text", async () => {
+      mockedValidateCsvContent.mockReturnValue({ valid: true });
+      mockedParseCsv.mockReturnValue({
+        accountType: "CHEQUING",
+        accountName: "",
+        transactions: [],
+        categories: [],
+        transferAccounts: [],
+        securities: [],
+        detectedDateFormat: "MM/DD/YYYY",
+        sampleDates: [],
+        openingBalance: null,
+        openingBalanceDate: null,
+        unreadableAmountRows: [
+          {
+            rowNumber: 4,
+            field: "amount",
+            rawAmount: "12.34 pending",
+            date: "2026-01-16",
+            payee: "Cafe",
+          },
+        ],
+      });
+
+      const result = await service.parseCsvFile(
+        userId,
+        "content",
+        columnMapping,
+      );
+
+      expect(result.unreadableAmounts).toEqual({
+        count: 1,
+        rows: [{ rowNumber: 4, rawAmount: "12.34 pending", field: "amount" }],
+      });
+    });
   });
 
   describe("importCsvFile", () => {
@@ -3543,6 +4058,166 @@ describe("ImportService", () => {
       expect(result.imported).toBeDefined();
     });
 
+    it("records each row whose date the parse could not read as skipped", async () => {
+      mockedValidateCsvContent.mockReturnValue({ valid: true });
+      mockedParseCsv.mockReturnValue({
+        accountType: "CHEQUING",
+        accountName: "",
+        transactions: [],
+        categories: [],
+        transferAccounts: [],
+        securities: [],
+        detectedDateFormat: "MM/DD/YYYY",
+        sampleDates: [],
+        openingBalance: null,
+        openingBalanceDate: null,
+        unreadableDateRows: [
+          { rowNumber: 3, rawDate: "13/03/2026", amount: -42.5, payee: "Cafe" },
+          { rowNumber: 5, rawDate: "", amount: 100, payee: "" },
+        ],
+      });
+      accountsRepository.findOne.mockResolvedValue(mockChequingAccount);
+
+      const result = await service.importCsvFile(userId, {
+        content: "Date,Amount,Payee\n",
+        accountId: "acct-1",
+        columnMapping: {
+          date: 0,
+          amount: 1,
+          payee: 2,
+          dateFormat: "MM/DD/YYYY",
+          hasHeader: true,
+          delimiter: ",",
+        },
+        categoryMappings: [],
+        accountMappings: [],
+      } as any);
+
+      expect(result.imported).toBe(0);
+      expect(result.skipped).toBe(2);
+      expect(result.skippedRows).toEqual([
+        {
+          date: "",
+          amount: -42.5,
+          currencyCode: "CAD",
+          payee: "Cafe",
+          reason: "unreadableDate",
+          rowNumber: 3,
+          rawDate: "13/03/2026",
+        },
+        {
+          date: "",
+          amount: 100,
+          currencyCode: "CAD",
+          payee: "",
+          reason: "unreadableDate",
+          rowNumber: 5,
+          rawDate: "",
+        },
+      ]);
+    });
+
+    it("records a transfer row whose date the parse could not read with the transfer reason", async () => {
+      mockedValidateCsvContent.mockReturnValue({ valid: true });
+      mockedParseCsv.mockReturnValue({
+        accountType: "CHEQUING",
+        accountName: "",
+        transactions: [],
+        categories: [],
+        transferAccounts: [],
+        securities: [],
+        detectedDateFormat: "MM/DD/YYYY",
+        sampleDates: [],
+        openingBalance: null,
+        openingBalanceDate: null,
+        unreadableDateRows: [
+          {
+            rowNumber: 3,
+            rawDate: "x",
+            amount: -5,
+            payee: "Move",
+            isTransfer: true,
+          },
+        ],
+      });
+      accountsRepository.findOne.mockResolvedValue(mockChequingAccount);
+
+      const result = await service.importCsvFile(userId, {
+        content: "Date,Amount,Payee\n",
+        accountId: "acct-1",
+        columnMapping: {
+          date: 0,
+          amount: 1,
+          payee: 2,
+          dateFormat: "MM/DD/YYYY",
+          hasHeader: true,
+          delimiter: ",",
+        },
+        categoryMappings: [],
+        accountMappings: [],
+      } as any);
+
+      expect(result.skippedRows?.[0].reason).toBe("unreadableDateTransfer");
+    });
+
+    it("records each row whose amount the parse could not read as skipped, in file order", async () => {
+      mockedValidateCsvContent.mockReturnValue({ valid: true });
+      mockedParseCsv.mockReturnValue({
+        accountType: "CHEQUING",
+        accountName: "",
+        transactions: [],
+        categories: [],
+        transferAccounts: [],
+        securities: [],
+        detectedDateFormat: "MM/DD/YYYY",
+        sampleDates: [],
+        openingBalance: null,
+        openingBalanceDate: null,
+        unreadableDateRows: [
+          { rowNumber: 5, rawDate: "13/03/2026", amount: -1, payee: "" },
+        ],
+        unreadableAmountRows: [
+          {
+            rowNumber: 3,
+            field: "amount",
+            rawAmount: "N/A",
+            date: "2026-03-02",
+            payee: "Cafe",
+          },
+        ],
+      });
+      accountsRepository.findOne.mockResolvedValue(mockChequingAccount);
+
+      const result = await service.importCsvFile(userId, {
+        content: "Date,Amount,Payee\n",
+        accountId: "acct-1",
+        columnMapping: {
+          date: 0,
+          amount: 1,
+          payee: 2,
+          dateFormat: "MM/DD/YYYY",
+          hasHeader: true,
+          delimiter: ",",
+        },
+        categoryMappings: [],
+        accountMappings: [],
+      } as any);
+
+      expect(result.imported).toBe(0);
+      expect(result.skipped).toBe(2);
+      expect(result.skippedRows.map((r) => r.rowNumber)).toEqual([3, 5]);
+      expect(result.skippedRows[0]).toEqual({
+        date: "2026-03-02",
+        amount: 0,
+        currencyCode: "CAD",
+        payee: "Cafe",
+        reason: "unreadableAmount",
+        rowNumber: 3,
+        rawAmount: "N/A",
+        field: "amount",
+      });
+    });
+
     const emptyParseResult = (accountType: string) => ({
       accountType,
       accountName: "",
@@ -3572,6 +4247,7 @@ describe("ImportService", () => {
           quantityColumn: 3,
           priceColumn: 4,
           commissionColumn: 6,
+          taxColumn: 7,
           actionKeywords: { buy: ["acquisto"] },
         },
         categoryMappings: [],
@@ -3597,6 +4273,7 @@ describe("ImportService", () => {
         dto.accountMappings,
         dto.securityMappings,
         undefined,
+        undefined,
       );
       importSpy.mockRestore();
     });
@@ -3619,6 +4296,7 @@ describe("ImportService", () => {
           quantityColumn: 3,
           priceColumn: 4,
           commissionColumn: 6,
+          taxColumn: 7,
           actionKeywords: { buy: ["acquisto"] },
         }),
         undefined,
@@ -3634,6 +4312,97 @@ describe("ImportService", () => {
       await expect(
         service.importCsvFile(userId, investmentCsvDto()),
       ).rejects.toThrow(BadRequestException);
+    });
+
+    it("records each investment row the parse rejected as skipped, with its reason", async () => {
+      mockedValidateCsvContent.mockReturnValue({ valid: true });
+      mockedParseCsv.mockReturnValue({
+        ...emptyParseResult("INVESTMENT"),
+        unreadableDateRows: [],
+        rejectedInvestmentRows: [
+          {
+            rowNumber: 4,
+            date: "2026-03-02",
+            amount: 0,
+            payee: "",
+            reason: "missingProceeds",
+          },
+          {
+            rowNumber: 7,
+            date: "2026-03-05",
+            amount: -120,
+            payee: "Broker",
+            reason: "missingSecurity",
+          },
+        ],
+      });
+      accountsRepository.findOne.mockResolvedValue(mockBrokerageAccount);
+
+      const result = await service.importCsvFile(userId, {
+        ...investmentCsvDto(),
+        securityMappings: [],
+      });
+
+      expect(result.imported).toBe(0);
+      expect(result.skipped).toBe(2);
+      expect(result.skippedRows).toEqual([
+        {
+          date: "2026-03-02",
+          amount: 0,
+          currencyCode: "CAD",
+          payee: "",
+          reason: "missingProceeds",
+          rowNumber: 4,
+        },
+        {
+          date: "2026-03-05",
+          amount: -120,
+          currencyCode: "CAD",
+          payee: "Broker",
+          reason: "missingSecurity",
+          rowNumber: 7,
+        },
+      ]);
+    });
+
+    it("lists the rows the parse left out in file order, whichever list they came from", async () => {
+      mockedValidateCsvContent.mockReturnValue({ valid: true });
+      // 55 unreadable dates after the file's one rejected row: with the lists
+      // recorded one after the other, the rejected row fell past the 50 named.
+      mockedParseCsv.mockReturnValue({
+        ...emptyParseResult("INVESTMENT"),
+        unreadableDateRows: Array.from({ length: 55 }, (_, i) => ({
+          rowNumber: i + 3,
+          rawDate: "31/31/2026",
+          amount: -1,
+          payee: "",
+        })),
+        rejectedInvestmentRows: [
+          {
+            rowNumber: 2,
+            date: "2026-03-02",
+            amount: 0,
+            payee: "",
+            reason: "missingProceeds",
+          },
+        ],
+      });
+      accountsRepository.findOne.mockResolvedValue(mockBrokerageAccount);
+
+      const result = await service.importCsvFile(userId, {
+        ...investmentCsvDto(),
+        securityMappings: [],
+      });
+
+      expect(result.skipped).toBe(56);
+      expect(result.skippedRows).toHaveLength(50);
+      expect(result.skippedRows[0]).toMatchObject({
+        reason: "missingProceeds",
+        rowNumber: 2,
+      });
+      expect(result.skippedRows.map((r) => r.rowNumber)).toEqual(
+        Array.from({ length: 50 }, (_, i) => i + 2),
+      );
     });
 
     it("still rejects a regular CSV targeting a brokerage account", async () => {
@@ -3864,6 +4633,84 @@ describe("ImportService", () => {
   describe("parseQifMultiAccountFile", () => {
     const validContent =
       "!Type:Cat\nNFood\nE\n^\n!Account\nNChecking\nTBank\n^\n!Type:Bank\nD01/15/2025\nT-50.00\nPGrocery\n^";
+
+    it("counts the records with an unreadable date of every block", async () => {
+      mockedValidateQifContent.mockReturnValue({ valid: true });
+      const block = (name: string, rowNumber: number, rawDate: string) => ({
+        accountName: name,
+        accountType: "CHEQUING",
+        description: "",
+        creditLimit: null,
+        transactions: [],
+        categories: [],
+        transferAccounts: [],
+        securities: [],
+        openingBalance: null,
+        openingBalanceDate: null,
+        unreadableDateRows: [{ rowNumber, rawDate, amount: -5, payee: "Shop" }],
+      });
+      mockedParseQifFull.mockReturnValue({
+        categoryDefs: [],
+        tagDefs: [],
+        accountBlocks: [block("A", 9, "13/45/2025"), block("B", 4, "")],
+        detectedDateFormat: "MM/DD/YYYY" as any,
+        sampleDates: [],
+        isMultiAccount: true,
+      });
+
+      const result = await service.parseQifMultiAccountFile(
+        userId,
+        validContent,
+      );
+
+      expect(result.unreadableDates).toEqual({
+        count: 2,
+        rows: [
+          { rowNumber: 4, rawDate: "" },
+          { rowNumber: 9, rawDate: "13/45/2025" },
+        ],
+      });
+    });
+
+    it("counts the unreadable records of every block and names them by line", async () => {
+      mockedValidateQifContent.mockReturnValue({ valid: true });
+      const block = (name: string, rowNumber: number, rawAmount: string) => ({
+        accountName: name,
+        accountType: "CHEQUING",
+        description: "",
+        creditLimit: null,
+        transactions: [],
+        categories: [],
+        transferAccounts: [],
+        securities: [],
+        openingBalance: null,
+        openingBalanceDate: null,
+        unreadableAmountRows: [
+          { rowNumber, rawAmount, date: "2025-01-15", payee: "Shop" },
+        ],
+      });
+      mockedParseQifFull.mockReturnValue({
+        categoryDefs: [],
+        tagDefs: [],
+        accountBlocks: [block("A", 9, "abc"), block("B", 4, "1,2,3.4.5")],
+        detectedDateFormat: "MM/DD/YYYY" as any,
+        sampleDates: [],
+        isMultiAccount: true,
+      });
+
+      const result = await service.parseQifMultiAccountFile(
+        userId,
+        validContent,
+      );
+
+      expect(result.unreadableAmounts).toEqual({
+        count: 2,
+        rows: [
+          { rowNumber: 4, rawAmount: "1,2,3.4.5" },
+          { rowNumber: 9, rawAmount: "abc" },
+        ],
+      });
+    });
 
     it("parses a multi-account QIF file and returns summary", async () => {
       mockedValidateQifContent.mockReturnValue({ valid: true });
@@ -4247,6 +5094,332 @@ describe("ImportService", () => {
       }
     });
 
+    it("lists an unreadable record among the skipped rows with the account's currency", async () => {
+      mockedValidateQifContent.mockReturnValue({ valid: true });
+      const base = makeFullParseResult();
+      mockedParseQifFull.mockReturnValue(
+        makeFullParseResult({
+          categoryDefs: [],
+          accountBlocks: [
+            {
+              ...base.accountBlocks[0],
+              transactions: [],
+              unreadableAmountRows: [
+                {
+                  rowNumber: 9,
+                  rawAmount: "1,2,3.4.5",
+                  date: "2025-01-16",
+                  payee: "Shop",
+                },
+              ],
+            },
+          ],
+        }),
+      );
+      mockQueryRunner.manager.findOne.mockImplementation((entity, options) =>
+        Promise.resolve(
+          entity === Account && options?.where?.id
+            ? {
+                id: options.where.id,
+                userId,
+                accountType: AccountType.CHEQUING,
+                currencyCode: "CAD",
+              }
+            : null,
+        ),
+      );
+      let saveIdx = 0;
+      mockQueryRunner.manager.save.mockImplementation((entity) => {
+        saveIdx++;
+        return Promise.resolve({ ...entity, id: `saved-${saveIdx}` });
+      });
+
+      const result = await service.importQifMultiAccountFile(userId, baseDto);
+
+      expect(result.imported).toBe(0);
+      expect(result.skipped).toBe(1);
+      expect(result.skippedRows).toEqual([
+        {
+          date: "2025-01-16",
+          amount: 0,
+          currencyCode: "CAD",
+          payee: "Shop",
+          reason: "unreadableAmount",
+          rowNumber: 9,
+          rawAmount: "1,2,3.4.5",
+        },
+      ]);
+    });
+
+    it("lists a record with an unreadable date among the skipped rows, undated", async () => {
+      mockedValidateQifContent.mockReturnValue({ valid: true });
+      const base = makeFullParseResult();
+      mockedParseQifFull.mockReturnValue(
+        makeFullParseResult({
+          categoryDefs: [],
+          accountBlocks: [
+            {
+              ...base.accountBlocks[0],
+              transactions: [],
+              unreadableDateRows: [
+                {
+                  rowNumber: 9,
+                  rawDate: "13/45/2025",
+                  amount: 0,
+                  rawAmount: "abc",
+                  payee: "Shop",
+                },
+              ],
+            },
+          ],
+        }),
+      );
+      mockQueryRunner.manager.findOne.mockImplementation((entity, options) =>
+        Promise.resolve(
+          entity === Account && options?.where?.id
+            ? {
+                id: options.where.id,
+                userId,
+                accountType: AccountType.CHEQUING,
+                currencyCode: "CAD",
+              }
+            : null,
+        ),
+      );
+      let saveIdx = 0;
+      mockQueryRunner.manager.save.mockImplementation((entity) => {
+        saveIdx++;
+        return Promise.resolve({ ...entity, id: `saved-${saveIdx}` });
+      });
+
+      const result = await service.importQifMultiAccountFile(userId, baseDto);
+
+      expect(result.imported).toBe(0);
+      expect(result.skipped).toBe(1);
+      expect(result.skippedRows).toEqual([
+        {
+          date: "",
+          amount: 0,
+          currencyCode: "CAD",
+          payee: "Shop",
+          reason: "unreadableDate",
+          rowNumber: 9,
+          rawDate: "13/45/2025",
+          rawAmount: "abc",
+        },
+      ]);
+    });
+
+    it("lists a block's unreadable dates and amounts together in file order", async () => {
+      mockedValidateQifContent.mockReturnValue({ valid: true });
+      const base = makeFullParseResult();
+      mockedParseQifFull.mockReturnValue(
+        makeFullParseResult({
+          categoryDefs: [],
+          accountBlocks: [
+            {
+              ...base.accountBlocks[0],
+              transactions: [],
+              unreadableAmountRows: [
+                {
+                  rowNumber: 4,
+                  rawAmount: "abc",
+                  date: "2025-01-16",
+                  payee: "A",
+                },
+              ],
+              unreadableDateRows: [
+                { rowNumber: 2, rawDate: "x", amount: 1, payee: "D" },
+              ],
+            },
+          ],
+        }),
+      );
+      mockQueryRunner.manager.findOne.mockImplementation((entity, options) =>
+        Promise.resolve(
+          entity === Account && options?.where?.id
+            ? {
+                id: options.where.id,
+                userId,
+                accountType: AccountType.CHEQUING,
+                currencyCode: "CAD",
+              }
+            : null,
+        ),
+      );
+      mockQueryRunner.manager.save.mockImplementation((entity) =>
+        Promise.resolve({ ...entity, id: "saved" }),
+      );
+
+      const result = await service.importQifMultiAccountFile(userId, baseDto);
+
+      expect(result.skippedRows.map((r) => r.rowNumber)).toEqual([2, 4]);
+    });
+
+    it("reports a transfer record with an unreadable date with its own reason", async () => {
+      mockedValidateQifContent.mockReturnValue({ valid: true });
+      const base = makeFullParseResult();
+      mockedParseQifFull.mockReturnValue(
+        makeFullParseResult({
+          categoryDefs: [],
+          accountBlocks: [
+            {
+              ...base.accountBlocks[0],
+              transactions: [],
+              unreadableDateRows: [
+                {
+                  rowNumber: 9,
+                  rawDate: "13/45/2025",
+                  amount: 0,
+                  rawAmount: "abc",
+                  payee: "Shop",
+                  isTransfer: true,
+                },
+              ],
+            },
+          ],
+        }),
+      );
+      mockQueryRunner.manager.findOne.mockImplementation((entity, options) =>
+        Promise.resolve(
+          entity === Account && options?.where?.id
+            ? {
+                id: options.where.id,
+                userId,
+                accountType: AccountType.CHEQUING,
+                currencyCode: "CAD",
+              }
+            : null,
+        ),
+      );
+      let saveIdx = 0;
+      mockQueryRunner.manager.save.mockImplementation((entity) => {
+        saveIdx++;
+        return Promise.resolve({ ...entity, id: `saved-${saveIdx}` });
+      });
+
+      const result = await service.importQifMultiAccountFile(userId, baseDto);
+
+      expect(result.imported).toBe(0);
+      expect(result.skipped).toBe(1);
+      expect(result.skippedRows).toEqual([
+        {
+          date: "",
+          amount: 0,
+          currencyCode: "CAD",
+          payee: "Shop",
+          reason: "unreadableDateTransfer",
+          rowNumber: 9,
+          rawDate: "13/45/2025",
+          rawAmount: "abc",
+        },
+      ]);
+    });
+
+    it("lists a block's unreadable dates and amounts together in file order", async () => {
+      mockedValidateQifContent.mockReturnValue({ valid: true });
+      const base = makeFullParseResult();
+      mockedParseQifFull.mockReturnValue(
+        makeFullParseResult({
+          categoryDefs: [],
+          accountBlocks: [
+            {
+              ...base.accountBlocks[0],
+              transactions: [],
+              unreadableAmountRows: [
+                {
+                  rowNumber: 4,
+                  rawAmount: "abc",
+                  date: "2025-01-16",
+                  payee: "A",
+                },
+              ],
+              unreadableDateRows: [
+                { rowNumber: 2, rawDate: "x", amount: 1, payee: "D" },
+              ],
+            },
+          ],
+        }),
+      );
+      mockQueryRunner.manager.findOne.mockImplementation((entity, options) =>
+        Promise.resolve(
+          entity === Account && options?.where?.id
+            ? {
+                id: options.where.id,
+                userId,
+                accountType: AccountType.CHEQUING,
+                currencyCode: "CAD",
+              }
+            : null,
+        ),
+      );
+      mockQueryRunner.manager.save.mockImplementation((entity) =>
+        Promise.resolve({ ...entity, id: "saved" }),
+      );
+
+      const result = await service.importQifMultiAccountFile(userId, baseDto);
+
+      expect(result.skippedRows.map((r) => r.rowNumber)).toEqual([2, 4]);
+    });
+
+    it("reports an unreadable transfer record with its own reason", async () => {
+      mockedValidateQifContent.mockReturnValue({ valid: true });
+      const base = makeFullParseResult();
+      mockedParseQifFull.mockReturnValue(
+        makeFullParseResult({
+          categoryDefs: [],
+          accountBlocks: [
+            {
+              ...base.accountBlocks[0],
+              transactions: [],
+              unreadableAmountRows: [
+                {
+                  rowNumber: 9,
+                  rawAmount: "1,2,3.4.5",
+                  date: "2025-01-16",
+                  payee: "Shop",
+                  isTransfer: true,
+                },
+              ],
+            },
+          ],
+        }),
+      );
+      mockQueryRunner.manager.findOne.mockImplementation((entity, options) =>
+        Promise.resolve(
+          entity === Account && options?.where?.id
+            ? {
+                id: options.where.id,
+                userId,
+                accountType: AccountType.CHEQUING,
+                currencyCode: "CAD",
+              }
+            : null,
+        ),
+      );
+      let saveIdx = 0;
+      mockQueryRunner.manager.save.mockImplementation((entity) => {
+        saveIdx++;
+        return Promise.resolve({ ...entity, id: `saved-${saveIdx}` });
+      });
+
+      const result = await service.importQifMultiAccountFile(userId, baseDto);
+
+      expect(result.imported).toBe(0);
+      expect(result.skipped).toBe(1);
+      expect(result.skippedRows).toEqual([
+        {
+          date: "2025-01-16",
+          amount: 0,
+          currencyCode: "CAD",
+          payee: "Shop",
+          reason: "unreadableAmountTransfer",
+          rowNumber: 9,
+          rawAmount: "1,2,3.4.5",
+        },
+      ]);
+    });
+
     it("processes each block's rows oldest first, keeping the file's order within a date (INV-RULE-005)", async () => {
       const first = makeFullParseResult().accountBlocks[0].transactions[0];
       mockedValidateQifContent.mockReturnValue({ valid: true });
@@ -4345,6 +5518,119 @@ describe("ImportService", () => {
       expect(result.categoriesCreated).toBe(3);
     });
 
+    it("hands each definition's T and R to the category tax writer and reports neutral lines", async () => {
+      mockedValidateQifContent.mockReturnValue({ valid: true });
+      mockedParseQifFull.mockReturnValue(
+        makeFullParseResult({
+          categoryDefs: [
+            {
+              name: "Donations",
+              description: "",
+              isIncome: false,
+              taxRelated: true,
+              taxSchedule: "270",
+            },
+            {
+              name: "Odd",
+              description: "",
+              isIncome: false,
+              taxRelated: false,
+              taxSchedule: "9999",
+            },
+          ],
+        }),
+      );
+      mockQueryRunner.manager.findOne.mockImplementation((entity) =>
+        Promise.resolve(
+          entity === Account
+            ? {
+                id: "acct-1",
+                userId,
+                name: "Checking",
+                accountType: AccountType.CHEQUING,
+                currencyCode: "CAD",
+              }
+            : null,
+        ),
+      );
+      const writer = jest
+        .spyOn(qifCategoryTax, "writeQifCategoryTax")
+        .mockResolvedValue({
+          linesFromCatalogue: 1,
+          neutralLines: 1,
+          includeSet: 1,
+          kept: 0,
+        });
+      try {
+        const result = await service.importQifMultiAccountFile(userId, baseDto);
+
+        const targets = writer.mock.calls[0][2];
+        expect(targets.map((t) => [t.taxRelated, t.taxSchedule])).toEqual([
+          [true, "270"],
+          [false, "9999"],
+        ]);
+        expect(result.neutralTaxLines).toBe(1);
+      } finally {
+        writer.mockRestore();
+      }
+    });
+
+    it("names a neutral tax form in the user's stored language, as the Money import does", async () => {
+      mockedValidateQifContent.mockReturnValue({ valid: true });
+      mockedParseQifFull.mockReturnValue(
+        makeFullParseResult({
+          categoryDefs: [
+            {
+              name: "Odd",
+              description: "",
+              isIncome: false,
+              taxRelated: false,
+              taxSchedule: "9999",
+            },
+          ],
+        }),
+      );
+      mockQueryRunner.manager.findOne.mockImplementation((entity) =>
+        Promise.resolve(
+          entity === Account
+            ? {
+                id: "acct-1",
+                userId,
+                name: "Checking",
+                accountType: AccountType.CHEQUING,
+                currencyCode: "CAD",
+              }
+            : null,
+        ),
+      );
+      const translate = jest.fn(
+        (_key: string, options: { lang: string; defaultValue: string }) =>
+          `${options.lang}:${options.defaultValue}`,
+      );
+      Object.assign(service, { i18n: { translate } });
+      jest
+        .spyOn(mockQueryRunner.manager.getRepository(UserPreference), "findOne")
+        .mockResolvedValue({ language: "fr" } as never);
+      const writer = jest
+        .spyOn(qifCategoryTax, "writeQifCategoryTax")
+        .mockResolvedValue({
+          linesFromCatalogue: 0,
+          neutralLines: 1,
+          includeSet: 0,
+          kept: 0,
+        });
+      try {
+        await service.importQifMultiAccountFile(userId, baseDto);
+
+        const named = writer.mock.calls[0][3];
+        expect(
+          named?.("categories.moneyTaxLines.neutralForm", "Money lines"),
+        ).toBe("fr:Money lines");
+      } finally {
+        writer.mockRestore();
+      }
+    });
+
     it("creates every level of a multi-level category, from definitions and from transactions", async () => {
       // Quicken budgets three and four levels deep. Splitting at the first
       // colon only filed "Housing:Mortgage:Interest" as a child named
@@ -4428,7 +5714,7 @@ describe("ImportService", () => {
       parsed.accountBlocks[0].categories = ["Interest", "Mortgage:Extra"];
       parsed.accountBlocks[0].transactions[0].category = "Interest";
       mockedParseQifFull.mockReturnValue(parsed);
-      mockQueryRunner.manager.findOne.mockImplementation((entity) => {
+      mockQueryRunner.manager.findOne.mockImplementation((entity, options) => {
         if (entity === Account) {
           return Promise.resolve({
             id: "acct-1",
@@ -4437,6 +5723,10 @@ describe("ImportService", () => {
             accountType: AccountType.CHEQUING,
             currencyCode: "CAD",
           });
+        }
+        // A created category is the person's (`categoryIdForCategoryRow`).
+        if (entity === Category) {
+          return categoryFitRepoMock().findOne(options);
         }
         return Promise.resolve(null);
       });
@@ -4633,6 +5923,59 @@ describe("ImportService", () => {
       expect(brokerageCreate[1].accountSubType).toBe(
         AccountSubType.INVESTMENT_BROKERAGE,
       );
+    });
+
+    // #2931: the price backfill after an investment file is that file's own
+    // securities, not every security the user owns.
+    it("backfills the price history of the file's mapped securities only", async () => {
+      mockedValidateQifContent.mockReturnValue({ valid: true });
+      mockedParseQifFull.mockReturnValue(
+        makeFullParseResult({
+          categoryDefs: [],
+          accountBlocks: [
+            {
+              accountName: "RRSP",
+              accountType: "INVESTMENT",
+              description: "",
+              creditLimit: null,
+              transactions: [],
+              categories: [],
+              transferAccounts: [],
+              securities: ["XYZ"],
+              openingBalance: null,
+              openingBalanceDate: null,
+            },
+          ],
+        }),
+      );
+      mockQueryRunner.manager.findOne.mockImplementation((entity, options) =>
+        Promise.resolve(
+          entity === Account && options?.where?.id
+            ? {
+                id: options.where.id,
+                userId,
+                accountType: AccountType.INVESTMENT,
+                currencyCode: "CAD",
+              }
+            : null,
+        ),
+      );
+      let saveIdx = 0;
+      mockQueryRunner.manager.save.mockImplementation((entity) => {
+        saveIdx++;
+        return Promise.resolve({ ...entity, id: `inv-${saveIdx}` });
+      });
+
+      await service.importQifMultiAccountFile(userId, {
+        ...baseDto,
+        securityMappings: [{ originalName: "XYZ", securityId: "sec-xyz" }],
+      });
+
+      expect(
+        mockSecurityPriceService.backfillHistoricalPrices,
+      ).toHaveBeenCalledWith(undefined, {
+        securityIds: new Set(["sec-xyz"]),
+      });
     });
 
     it("reuses existing accounts by name", async () => {

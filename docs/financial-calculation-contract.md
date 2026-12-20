@@ -10,8 +10,9 @@ This contract applies to both surfaces that expose a calculation (REST API and
 AI/MCP tools) and to every layer in between. `docs/time-series-contract.md`
 covers the time-dimension rules (historical prices, backtests, period returns);
 this document covers point-in-time calculation semantics. Rounding and
-precision rules live in `AGENTS.md` (Financial Math) and are not
-repeated here.
+precision rules live in `AGENTS.md` (Financial Math), with the per-currency
+rule (`moneyDecimalsFor`, INV-MONEY-001) in `docs/financial-semantics.md`
+section 4, and are not repeated here.
 
 ## 1. Missing values propagate; they do not disappear
 
@@ -134,6 +135,33 @@ server reason renders its own named cause (a table over the reason union, so
 a new reason fails it until it has copy); a spec that the read path calls the
 fetch once per missing unit and re-reads before it discloses; and a spec that
 a rejected request renders as a failure, not as an empty result.
+
+### 1.4 A part folds into a total as its aggregate, never as its reading
+
+A reporting-only figure is rounded once, from its own components, at the
+precision it is presented at. A cell, a category, a month or a node enters the
+figure above it through `FxAggregate.merge` / `mergeNegated`, never as its
+rounded `knownSubtotal`, a `roundMoney(...)` result or a four-place row value:
+two 100.01 EUR receipts at 1.2474 totalled 249.5049 USD grouped by category and
+249.5050 grouped by payee, because the payee grouping read two cells at four
+places before adding them, and the Cash Flow Sankey answered a 500 when a parent
+and its children were each read on their own (issue #2384). A direction decision
+(`isNetSpending`, a positive net) reads `FxAggregate.sign`, never the rounded
+value, so a net of 0.00003 keeps its row; a presentation whose parts must add up
+apportions them from the parent's single rounding (`FxAggregate.apportionUnits`).
+A posted amount is not a reporting figure: it is the fact, rounded by the write.
+A report figure leaves the server rounded once at its currency's own places
+(`FxAggregate.knownSubtotalAt(places)`, `reportFigure`), so the screen, the CSV,
+the PDF and the assistant read one figure. A converted component enters the
+aggregate as its `FxConversion` (`backend/src/common/fx-conversion.ts`, the
+client's `frontend/src/lib/fx-conversion.ts`): the amount and the rate it is
+made of, multiplied exactly in a `BigInt` and divided once at 10^-20, never
+their double product, which a sum on a midpoint read a unit off
+(`fx-conversion.guard.spec.ts`). A figure a page sums leaves the server
+unrounded (`unroundedFigure`), never at money precision.
+`docs/specs/report-rounding-and-aggregation.md` has the three precisions, the
+rules, the numerical examples and the decision on wire precision (section 6).
+INV-REPORT-005.
 
 ## 2. Cost basis and tax
 

@@ -10,6 +10,8 @@
   "all": "Todas",
   "emptyGroups": "A sua primeira despesa partilhada começa aqui",
   "emptyGroupsHelp": "Crie um grupo e adicione nomes. Convide as pessoas quando quiserem participar.",
+  "noMatchingGroups": "Nenhum grupo corresponde",
+  "noMatchingGroupsHelp": "Limpe a pesquisa ou alterne entre grupos ativos e arquivados.",
   "groupName": "Nome do grupo",
   "myName": "O seu nome",
   "currency": "Moeda",
@@ -53,6 +55,8 @@
   "searchEntries": "Pesquisar descrições e notas",
   "emptyEntries": "Ainda não há despesas",
   "emptyEntriesHelp": "Adicione a primeira conta. A parte e o saldo de cada pessoa serão calculados.",
+  "noMatchingEntries": "Nenhuma despesa corresponde",
+  "noMatchingEntriesHelp": "Limpe a pesquisa ou os filtros para ver todas as despesas.",
   "entryTitle": "Descrição",
   "amount": "Montante",
   "date": "Data",
@@ -153,6 +157,8 @@
   "payee": "O meu beneficiário (opcional)",
   "choose": "Escolher…",
   "none": "Nenhum",
+  "linkedPayee": "Beneficiário associado",
+  "actions": "Ações",
   "bookPreview": "Pré-visualizar alterações",
   "acceptBooking": "Guardar nas minhas finanças",
   "unlink": "Remover das minhas finanças",
@@ -373,9 +379,10 @@
   "releaseShare": "Limpar parte fixa de {name}",
   "splitAmountNeeded": "Introduza uma despesa positiva para ver o custo de cada pessoa. A despesa será novamente verificada antes de guardar.",
   "otherRepayment": "Registar outro reembolso",
+  "statusCount": "{status} ({count, number})",
   "groupCount": "{count, plural, one {# grupo} other {# grupos}}",
   "entryCount": "{count, plural, one {# registo} other {# registos}}",
   "saveChanges": "Guardar alterações",
   "searchGroups": "Pesquisar grupos",
-  "statusCount": "{status} ({count, number})"
+  "eyebrow": "Contas de grupo"
 }

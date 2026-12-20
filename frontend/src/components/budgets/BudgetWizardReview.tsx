@@ -2,14 +2,21 @@
 
 import { useState } from 'react';
 import { useTranslations } from 'next-intl';
-import { gainLossColor, roundMoney, sumMoney } from '@/lib/format';
+import { gainLossColor } from '@/lib/format';
+import { transferCategoryIds, wizardPlannedTotals } from './utils/wizard-totals';
 import toast from 'react-hot-toast';
 import { Button } from '@/components/ui/Button';
 import { budgetsApi } from '@/lib/budgets';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { getErrorMessage } from '@/lib/errors';
-import { STRATEGY_LABELS, BUDGET_TYPE_LABELS } from './utils/budget-labels';
+import { strategyLabel, budgetTypeLabel } from './utils/budget-labels';
+import { monthlyToPeriodAmount, wizardLineForBudgetType } from './utils/wizard-period-amount';
 import type { WizardState } from './BudgetWizard';
+import type { ApplyBudgetBucketData, ApplyBudgetCategoryData } from '@/types/budget';
+import { BudgetWizardBucketReview, liveBucketKey, withBucketKey } from './BudgetWizardBuckets';
+import { CARD_CLASS } from '@/components/ui/Card';
+import { wizardCategoryRows } from './utils/wizard-rollups';
+import { Badge } from '@/components/ui/Badge';
 
 interface BudgetWizardReviewProps {
   state: WizardState;
@@ -35,19 +42,39 @@ export function BudgetWizardReview({
   ).filter((c) => !c.isIncome);
 
   const transferEntries = Array.from(state.selectedTransfers.values());
+  const incomeTransferEntries = Array.from(
+    state.selectedIncomeTransfers?.values() ?? [],
+  );
 
-  const totalIncome = sumMoney(incomeCategories.map((c) => c.amount));
-  const totalExpenses = sumMoney(expenseCategories.map((c) => c.amount));
-  const totalTransfers = sumMoney(transferEntries.map((t) => t.amount));
-  const net = roundMoney(totalIncome - totalExpenses - totalTransfers);
+  // A Transfer category's outgoing line counts with the transfers, and an
+  // income line's funding is split as the budget splits its actuals
+  // (docs/specs/transfer-categories.md sections 6.1 and 6.2).
+  // The rows the categories step listed: a folded parent is named by its roll-up.
+  const categoryRows = wizardCategoryRows(state.analysisResult, state.foldedCategoryIds);
+  const transferTypeIds = transferCategoryIds(categoryRows);
+  const isTransferType = (c: ApplyBudgetCategoryData) =>
+    c.categoryId !== undefined && transferTypeIds.has(c.categoryId);
+  const {
+    categoryIncome,
+    transferFunding,
+    totalIncome,
+    totalExpenses,
+    totalTransfers,
+    net,
+  } = wizardPlannedTotals({
+    selectedCategories: state.selectedCategories,
+    selectedTransfers: state.selectedTransfers,
+    selectedIncomeTransfers: state.selectedIncomeTransfers,
+    transferCategoryIds: transferTypeIds,
+    floatAmount: state.float?.amount,
+  });
+  const expenseLineCount = expenseCategories.filter((c) => !isTransferType(c)).length;
 
   const unknownLabel = 'Unknown';
 
   const getCategoryName = (categoryId?: string): string => {
     if (!categoryId) return unknownLabel;
-    const cat = state.analysisResult?.categories.find(
-      (c) => c.categoryId === categoryId,
-    );
+    const cat = categoryRows.find((c) => c.categoryId === categoryId);
     return cat?.categoryName ?? unknownLabel;
   };
 
@@ -59,17 +86,58 @@ export function BudgetWizardReview({
     return transfer?.accountName ?? t('wizardReview.categoryTypes.transfer');
   };
 
+  const getIncomeTransferName = (accountId?: string): string => {
+    const transfer = state.analysisResult?.incomeTransfers?.find(
+      (tr) => tr.accountId === accountId,
+    );
+    return transfer
+      ? t('lineNames.transfersFrom', { name: transfer.accountName })
+      : t('wizardReview.categoryTypes.transferIn');
+  };
+  const isBucket = state.strategy === 'BUCKET';
+  const buckets = state.buckets ?? [];
+
+  // Only a Bucket budget sends buckets; a line names its bucket only while that
+  // bucket still exists, and an income line never does (the server refuses it).
+  const requestLine = (line: ApplyBudgetCategoryData): ApplyBudgetCategoryData =>
+    line.bucketKey === undefined
+      ? line
+      : withBucketKey(line, isBucket ? liveBucketKey(line, buckets) : null);
+
+  const requestBuckets = (): ApplyBudgetBucketData[] =>
+    buckets.map((row, index) => ({
+      key: row.key,
+      name: row.name,
+      targetType: row.targetType,
+      // An amount target is per budget period, as a line's amount is.
+      targetValue:
+        row.targetType === 'AMOUNT'
+          ? monthlyToPeriodAmount(row.targetValue, state.budgetType, state.currencyCode)
+          : row.targetValue,
+      carryOver: row.carryOver,
+      ...(row.carryCap !== null ? { carryCap: row.carryCap } : {}),
+      sortOrder: index,
+    }));
+
   const handleCreate = async () => {
     setIsSubmitting(true);
     try {
       const allCategories = [
         ...Array.from(state.selectedCategories.values()),
+        ...incomeTransferEntries,
         ...transferEntries,
-      ];
+      ]
+        .map(requestLine)
+        .map((line) =>
+          wizardLineForBudgetType(line, state.budgetType, state.incomeLinked, state.currencyCode),
+        );
 
       const config: Record<string, unknown> = {};
       if (state.excludedAccountIds.length > 0) {
         config.excludedAccountIds = state.excludedAccountIds;
+      }
+      if (state.transfersInAsIncome) {
+        config.transfersInAsIncome = true;
       }
 
       await budgetsApi.applyGenerated({
@@ -82,6 +150,21 @@ export function BudgetWizardReview({
         incomeLinked: state.incomeLinked,
         config: Object.keys(config).length > 0 ? config : undefined,
         categories: allCategories,
+        ...(isBucket ? { buckets: requestBuckets() } : {}),
+        ...(state.float
+          ? {
+              // The wizard's thresholds apply to the float as to every line.
+              float: {
+                // A percentage of income on an income-linked budget.
+                amount: state.incomeLinked
+                  ? state.float.amount
+                  : monthlyToPeriodAmount(state.float.amount, state.budgetType, state.currencyCode),
+                rolloverType: state.float.rolloverType,
+                alertWarnPercent: state.alertWarnPercent,
+                alertCriticalPercent: state.alertCriticalPercent,
+              },
+            }
+          : {}),
       });
       toast.success(t('wizardReview.toasts.created'));
       onComplete();
@@ -99,7 +182,7 @@ export function BudgetWizardReview({
       </h3>
 
       {/* Budget details */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
+      <div className={`${CARD_CLASS} p-6`}>
         <dl className="grid grid-cols-2 sm:grid-cols-3 gap-4">
           <div>
             <dt className="text-sm text-gray-500 dark:text-gray-400">{t('wizardReview.fields.name')}</dt>
@@ -110,7 +193,7 @@ export function BudgetWizardReview({
           <div>
             <dt className="text-sm text-gray-500 dark:text-gray-400">{t('wizardReview.fields.type')}</dt>
             <dd className="text-sm font-medium text-gray-900 dark:text-gray-100">
-              {BUDGET_TYPE_LABELS[state.budgetType] ?? state.budgetType}
+              {budgetTypeLabel(t, state.budgetType)}
             </dd>
           </div>
           <div>
@@ -118,7 +201,7 @@ export function BudgetWizardReview({
               {t('wizardReview.fields.strategy')}
             </dt>
             <dd className="text-sm font-medium text-gray-900 dark:text-gray-100">
-              {state.strategy ? (STRATEGY_LABELS[state.strategy] ?? state.strategy) : t('wizardReview.strategyNotSelected')}
+              {state.strategy ? strategyLabel(t, state.strategy) : t('wizardReview.strategyNotSelected')}
             </dd>
           </div>
           <div>
@@ -151,7 +234,7 @@ export function BudgetWizardReview({
                 {t('wizardReview.fields.incomeLinked')}
               </dt>
               <dd className="text-sm font-medium text-gray-900 dark:text-gray-100">
-                {formatCurrency(state.baseIncome, state.currencyCode)}/mo
+                {t('wizardReview.perMonth', { amount: formatCurrency(state.baseIncome, state.currencyCode) })}
               </dd>
             </div>
           )}
@@ -165,20 +248,36 @@ export function BudgetWizardReview({
               </dd>
             </div>
           )}
+          {state.transfersInAsIncome && (
+            <div>
+              <dt className="text-sm text-gray-500 dark:text-gray-400">
+                {t('wizardReview.fields.transfersInAsIncome')}
+              </dt>
+              <dd className="text-sm font-medium text-gray-900 dark:text-gray-100">
+                {t('wizardReview.transfersInAsIncomeOn')}
+              </dd>
+            </div>
+          )}
         </dl>
       </div>
 
       {/* Summary cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-4 text-center">
+        <div className={`${CARD_CLASS} p-4 text-center`}>
           <div className="text-sm text-gray-500 dark:text-gray-400">
             {t('wizardReview.summaryCards.estIncome')}
           </div>
           <div className="text-lg sm:text-xl font-bold text-green-600 dark:text-green-400">
             {formatCurrency(totalIncome, state.currencyCode)}
           </div>
+          <div className="text-xs text-gray-400 dark:text-gray-500">
+            {t('funding.parts', {
+              income: formatCurrency(categoryIncome, state.currencyCode),
+              transfers: formatCurrency(transferFunding, state.currencyCode),
+            })}
+          </div>
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-4 text-center">
+        <div className={`${CARD_CLASS} p-4 text-center`}>
           <div className="text-sm text-gray-500 dark:text-gray-400">
             {t('wizardReview.summaryCards.totalExpenses')}
           </div>
@@ -186,10 +285,10 @@ export function BudgetWizardReview({
             {formatCurrency(totalExpenses, state.currencyCode)}
           </div>
           <div className="text-xs text-gray-400 dark:text-gray-500">
-            {t('wizardReview.categoryCount', { count: expenseCategories.length })}
+            {t('wizardReview.categoryCount', { count: expenseLineCount })}
           </div>
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-4 text-center">
+        <div className={`${CARD_CLASS} p-4 text-center`}>
           <div className="text-sm text-gray-500 dark:text-gray-400">
             {t('wizardReview.summaryCards.transfers')}
           </div>
@@ -200,7 +299,7 @@ export function BudgetWizardReview({
             {t('wizardReview.accountsCount', { count: transferEntries.length })}
           </div>
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-4 text-center">
+        <div className={`${CARD_CLASS} p-4 text-center`}>
           <div className="text-sm text-gray-500 dark:text-gray-400">
             {t('wizardReview.summaryCards.remaining')}
           </div>
@@ -214,8 +313,10 @@ export function BudgetWizardReview({
         </div>
       </div>
 
+      {isBucket && <BudgetWizardBucketReview state={state} />}
+
       {/* Category list */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow overflow-hidden">
+      <div className={`${CARD_CLASS} overflow-hidden`}>
         <table className="w-full">
           <thead>
             <tr className="bg-gray-100 dark:bg-gray-700/50 border-b border-gray-200 dark:border-gray-700">
@@ -238,12 +339,31 @@ export function BudgetWizardReview({
               >
                 <td className="py-2 px-2 sm:px-4 text-sm text-gray-900 dark:text-gray-100">
                   {getCategoryName(cat.categoryId)}
+                  {cat.includeSubcategories && (
+                    <Badge variant="gray" className="ml-2">{t('categoryRow.includesSubcategories')}</Badge>
+                  )}
                 </td>
                 <td className="py-2 px-2 sm:px-4 text-sm text-right text-green-600 dark:text-green-400">
                   {formatCurrency(cat.amount, state.currencyCode)}
                 </td>
                 <td className="hidden sm:table-cell py-2 px-4 text-sm text-right text-gray-500 dark:text-gray-400">
                   {t('wizardReview.categoryTypes.income')}
+                </td>
+              </tr>
+            ))}
+            {incomeTransferEntries.map((entry) => (
+              <tr
+                key={`in-${entry.transferAccountId}`}
+                className="border-b border-gray-100 dark:border-gray-700 last:border-0"
+              >
+                <td className="py-2 px-2 sm:px-4 text-sm text-gray-900 dark:text-gray-100">
+                  {getIncomeTransferName(entry.transferAccountId)}
+                </td>
+                <td className="py-2 px-2 sm:px-4 text-sm text-right text-green-600 dark:text-green-400">
+                  {formatCurrency(entry.amount, state.currencyCode)}
+                </td>
+                <td className="hidden sm:table-cell py-2 px-4 text-sm text-right text-gray-500 dark:text-gray-400">
+                  {t('wizardReview.categoryTypes.transferIn')}
                 </td>
               </tr>
             ))}
@@ -256,15 +376,33 @@ export function BudgetWizardReview({
                 >
                   <td className="py-2 px-2 sm:px-4 text-sm text-gray-900 dark:text-gray-100">
                     {getCategoryName(cat.categoryId)}
+                    {cat.includeSubcategories && (
+                      <Badge variant="gray" className="ml-2">{t('categoryRow.includesSubcategories')}</Badge>
+                    )}
                   </td>
-                  <td className="py-2 px-2 sm:px-4 text-sm text-right text-gray-900 dark:text-gray-100">
+                  <td className={`py-2 px-2 sm:px-4 text-sm text-right ${isTransferType(cat) ? 'text-blue-600 dark:text-blue-400' : 'text-gray-900 dark:text-gray-100'}`}>
                     {formatCurrency(cat.amount, state.currencyCode)}
                   </td>
-                  <td className="hidden sm:table-cell py-2 px-4 text-sm text-right text-gray-500 dark:text-gray-400">
-                    {t('wizardReview.categoryTypes.expense')}
+                  <td className={`hidden sm:table-cell py-2 px-4 text-sm text-right ${isTransferType(cat) ? 'text-blue-500 dark:text-blue-400' : 'text-gray-500 dark:text-gray-400'}`}>
+                    {isTransferType(cat)
+                      ? t('wizardReview.categoryTypes.transfer')
+                      : t('wizardReview.categoryTypes.expense')}
                   </td>
                 </tr>
               ))}
+            {state.float && (
+              <tr className="border-b border-gray-100 dark:border-gray-700 last:border-0">
+                <td className="py-2 px-2 sm:px-4 text-sm text-gray-900 dark:text-gray-100">
+                  {t('lineNames.float')}
+                </td>
+                <td className="py-2 px-2 sm:px-4 text-sm text-right text-gray-900 dark:text-gray-100">
+                  {formatCurrency(state.float.amount, state.currencyCode)}
+                </td>
+                <td className="hidden sm:table-cell py-2 px-4 text-sm text-right text-gray-500 dark:text-gray-400">
+                  {t('wizardReview.categoryTypes.expense')}
+                </td>
+              </tr>
+            )}
             {transferEntries
               .sort((a, b) => b.amount - a.amount)
               .map((entry) => (

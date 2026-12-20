@@ -18,8 +18,10 @@
       "line": "Taxas de {providers}",
       "separator": ", depois ",
       "names": {
-        "frankfurter": "Frankfurter (taxas de referência do BCE)",
-        "yahoo": "Yahoo Finance"
+        "euro_fixed": "Taxas de conversão do euro (fixas)",
+        "frankfurter_v2": "Frankfurter (taxas de bancos centrais)",
+        "yahoo": "Yahoo Finance",
+        "crypto": "Pares de cripto (Yahoo)"
       }
     },
     "toasts": {
@@ -54,6 +56,8 @@
       "actions": "Ações"
     },
     "defaultBadge": "Padrão",
+    "cryptoBadge": "Cripto",
+    "noPriceSymbol": "Sem símbolo de preço",
     "statusBadge": {
       "active": "Ativa",
       "activeShort": "Ativ",
@@ -63,7 +67,8 @@
     "actions": {
       "edit": "Editar",
       "deactivate": "Desativar",
-      "activate": "Ativar"
+      "activate": "Ativar",
+      "details": "Detalhes"
     },
     "contextMenu": {
       "editCurrency": "Editar moeda",
@@ -74,6 +79,7 @@
     "usageAccounts": "{count, plural, one {# conta} other {# contas}}",
     "usageSecurities": "{count, plural, one {# título} other {# títulos}}",
     "rateHelp": "Quanto vale uma unidade de cada moeda em {currency}.",
+    "rateMissing": "Nenhuma taxa de câmbio armazenada para {from} a {to}.",
     "empty": {
       "title": "Sem moedas",
       "subtitle": "Comece adicionando uma moeda."
@@ -98,6 +104,20 @@
     "symbolLabel": "Símbolo",
     "symbolPlaceholder": "ex.: $, €, £, ¥",
     "decimalPlacesLabel": "Casas decimais",
+    "kindLabel": "Tipo",
+    "kindOptions": {
+      "fiat": "Moeda fiduciária",
+      "crypto": "Criptomoeda"
+    },
+    "kindLocked": "{code} está em uso, por isso o seu tipo não pode ser alterado.",
+    "quoteSymbolLabel": "Símbolo de preço (opcional)",
+    "quoteSymbolPlaceholder": "ex.: BTC-EUR",
+    "quoteSymbolHelp": "O símbolo do Yahoo Finance a partir do qual o preço da moeda é obtido: o ticker dela, um hífen e a moeda em que é cotada, como BTC-EUR. As taxas de câmbio da moeda são obtidas por meio dele.",
+    "verifyButton": "Verificar",
+    "quoteSymbolPricedIn": "Cotada em {currency}",
+    "quoteSymbolMissing": "Sem um símbolo de preço, a moeda não tem taxa de câmbio.",
+    "quoteSymbolNotCrypto": "{symbol} não é uma criptomoeda. Informe o par de uma moeda, como BTC-EUR.",
+    "quoteSymbolNotFound": "Nenhuma criptomoeda encontrada para {symbol}",
     "lookupButton": "Pesquisar",
     "lookingUp": "Pesquisando...",
     "clearButton": "Limpar",
@@ -109,9 +129,14 @@
       "found": "Encontrado: {details}",
       "notFound": "Nenhuma moeda encontrada para \"{query}\"",
       "lookupFailed": "Pesquisa falhou - tente novamente",
-      "reactivateFailed": "Falha ao reativar a moeda"
+      "reactivateFailed": "Falha ao reativar a moeda",
+      "verifyEmpty": "Informe um símbolo de preço, como BTC-EUR, para verificar",
+      "verifyFailed": "Falha ao verificar o símbolo de preço"
     },
     "inactiveNotice": "{code} já está na sua lista, mas está inativa.",
+    "nonIsoNotice": "{code} não é um código de moeda padrão. Se for uma criptomoeda, defina o tipo dela como Criptomoeda. <guide>Leia sobre criptomoedas no guia do usuário</guide>.",
+    "switchToCrypto": "Usar criptomoeda",
+    "cryptoPrecisionNotice": "Os valores em uma criptomoeda são mantidos com até oito casas decimais, a precisão com que são armazenados, então não é possível inserir uma taxa menor que {smallest}. <guide>Veja como registrar as taxas da carteira</guide>.",
     "reactivateButton": "Reativar {code}",
     "reactivating": "Reativando..."
   },
@@ -120,7 +145,10 @@
     "nameRequired": "O nome é obrigatório",
     "nameMax": "O nome deve ter no máximo 100 caracteres",
     "symbolRequired": "O símbolo é obrigatório",
-    "symbolMax": "O símbolo deve ter no máximo 10 caracteres"
+    "symbolMax": "O símbolo deve ter no máximo 10 caracteres",
+    "quoteSymbolMax": "O símbolo de preço deve ter no máximo 20 caracteres",
+    "quoteSymbolRequiresCrypto": "Somente uma criptomoeda tem símbolo de preço",
+    "quoteSymbolNotAPair": "Informe um par como BTC-EUR: a moeda, um hífen e um código de moeda de três letras"
   },
   "rateHistory": {
     "title": "Histórico de taxas",
@@ -132,27 +160,6 @@
     "filling": "Buscando as taxas que faltam...",
     "fillGapsTitle": "Busca as taxas diárias que faltam nos seus relatórios, da primeira data em que seus dados usam {code} até hoje.",
     "hint": "Relatórios com data anterior à primeira taxa armazenada não conseguem converter {pair}.",
-    "list": {
-      "heading": "Taxas armazenadas",
-      "direction": "Exibido como {to} por 1 {from}.",
-      "loading": "Carregando as taxas armazenadas...",
-      "loadFailed": "Não foi possível ler as taxas armazenadas",
-      "empty": "Nenhuma taxa armazenada para listar",
-      "truncated": "Mostrando as {count} taxas armazenadas mais recentes; as mais antigas não são listadas.",
-      "inverted": "invertida",
-      "unknownRate": "Desconhecida",
-      "columns": {
-        "date": "Data",
-        "rate": "Taxa",
-        "source": "Origem"
-      },
-      "sources": {
-        "yahooFinance": "Yahoo Finance",
-        "frankfurter": "Frankfurter (BCE)",
-        "mnyImport": "Importação do Money",
-        "unknown": "Desconhecida"
-      }
-    },
     "toasts": {
       "filled": "Foram adicionadas {count} taxas; o histórico agora começa em {start}",
       "partial": "{count} taxas armazenadas; o histórico agora começa em {start}. Faltam {windows} lacunas para buscar, pressione novamente para continuar.",

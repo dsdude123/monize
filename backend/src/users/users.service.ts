@@ -1,4 +1,5 @@
 import {
+  assertSharedOwnershipTransferred,
   detachSharedLedgerForErasure,
   eraseSharedUser,
 } from "../shared-expenses/shared-erasure";
@@ -19,6 +20,8 @@ import {
 } from "typeorm";
 import { ConfigService } from "@nestjs/config";
 import { withScopedDb } from "../common/db/scoped-db";
+import { skipDeleteAudit } from "../common/db/delete-audit";
+import { withSystemContext } from "../common/db/with-context";
 import * as bcrypt from "bcryptjs";
 import { tr } from "../i18n/translate";
 import { User } from "./entities/user.entity";
@@ -44,6 +47,7 @@ import { ModuleRef } from "@nestjs/core";
 import { ExchangeRateService } from "../currencies/exchange-rate.service";
 import { CurrenciesService } from "../currencies/currencies.service";
 import { BackupEncryptionService } from "../backup/backup-encryption.service";
+import { AutoBackupService } from "../backup/auto-backup.service";
 import { DemoModeService } from "../common/demo-mode.service";
 import {
   OidcReauthService,
@@ -56,6 +60,7 @@ import {
 import { toUserProfile } from "./user-profile";
 import { isTwoFactorActive } from "../auth/two-factor-state";
 import { UserMaintenanceService } from "../common/jobs/user-maintenance.service";
+import { assertReportingCurrencyIsFiatIn } from "../currencies/reporting-currency-kind.util";
 import {
   EmailChangeService,
   type StagedEmailChange,
@@ -65,6 +70,12 @@ import {
   isUniqueViolation,
   normalizeEmail,
 } from "./email-change.util";
+import { JointAccountsService } from "../delegation/joint-accounts.service";
+import {
+  dropInvisibleAccountIds,
+  mergeWidgetConfig,
+  stripAccountIdsFromWidgetConfig,
+} from "./widget-config-merge";
 
 @Injectable()
 export class UsersService {
@@ -267,6 +278,9 @@ export class UsersService {
     if (dto.colorTheme !== undefined) {
       patch.colorTheme = dto.colorTheme;
     }
+    if (dto.uiStyle !== undefined) {
+      patch.uiStyle = dto.uiStyle;
+    }
     if (dto.timezone !== undefined) {
       patch.timezone = dto.timezone;
     }
@@ -279,17 +293,30 @@ export class UsersService {
     if (dto.aiBubbleEnabled !== undefined) {
       patch.aiBubbleEnabled = dto.aiBubbleEnabled;
     }
+    if (dto.aiTriviaEnabled !== undefined) {
+      patch.aiTriviaEnabled = dto.aiTriviaEnabled;
+    }
     if (dto.showWhatsNew !== undefined) {
       patch.showWhatsNew = dto.showWhatsNew;
     }
     if (dto.lockReconciledTransactions !== undefined) {
       patch.lockReconciledTransactions = dto.lockReconciledTransactions;
     }
+    if (dto.investmentDescriptionAsCashPayee !== undefined) {
+      patch.investmentDescriptionAsCashPayee =
+        dto.investmentDescriptionAsCashPayee;
+    }
     if (dto.payeeContactLookupEnabled !== undefined) {
       patch.payeeContactLookupEnabled = dto.payeeContactLookupEnabled;
     }
     if (dto.weekStartsOn !== undefined) {
       patch.weekStartsOn = dto.weekStartsOn;
+    }
+    if (dto.taxYearStartMonth !== undefined) {
+      patch.taxYearStartMonth = dto.taxYearStartMonth;
+    }
+    if (dto.taxYearStartDay !== undefined) {
+      patch.taxYearStartDay = dto.taxYearStartDay;
     }
     if (dto.budgetDigestEnabled !== undefined) {
       patch.budgetDigestEnabled = dto.budgetDigestEnabled;
@@ -302,13 +329,6 @@ export class UsersService {
     }
     if (dto.dashboardWidgets !== undefined) {
       patch.dashboardWidgets = dto.dashboardWidgets;
-    }
-    if (dto.dashboardWidgetConfig !== undefined) {
-      // A free-form JSONB map: `QueryDeepPartialEntity` treats a bare
-      // `Record<string, unknown>` as a possible nested-entity patch, so say
-      // plainly that this value is the column's whole contents.
-      patch.dashboardWidgetConfig =
-        dto.dashboardWidgetConfig as UserPreference["dashboardWidgetConfig"];
     }
     if (dto.showCreatedAt !== undefined) {
       patch.showCreatedAt = dto.showCreatedAt;
@@ -353,22 +373,49 @@ export class UsersService {
         // both land.
         const merges =
           dto.viewDefaults !== undefined ||
-          dto.hiddenTableColumns !== undefined;
+          dto.hiddenTableColumns !== undefined ||
+          dto.dashboardWidgetConfig !== undefined;
         const before = await repo.findOne({
           where: { userId },
           ...(merges && {
             lock: { mode: "pessimistic_write" as const },
           }),
         });
+        if (dto.dashboardWidgetConfig !== undefined) {
+          // Merged by widget id: each slice sent replaces that widget's whole
+          // slice, a null slice removes it, and a slice not sent is kept. A
+          // widget's settings save then cannot drop the sizes the dashboard's
+          // edit mode stored in other slices, nor the reverse. Within a slice
+          // the value replaces, so leaving a key out still clears it.
+          // An account id that is not the user's (own or joint) is dropped
+          // first: each client save path re-sends the arrays it last read.
+          const sent = await dropInvisibleAccountIds(
+            manager,
+            userId,
+            dto.dashboardWidgetConfig,
+            async () =>
+              (
+                await this.moduleRef
+                  .get(JointAccountsService, { strict: false })
+                  .jointGrantsFor(userId)
+              ).keys(),
+          );
+          patch.dashboardWidgetConfig = mergeWidgetConfig(
+            before?.dashboardWidgetConfig,
+            sent,
+          );
+        }
         if (dto.viewDefaults !== undefined) {
-          // A JSONB map, cast for the same reason as dashboardWidgetConfig above.
+          // A JSONB map: `QueryDeepPartialEntity` treats a bare
+          // `Record<string, unknown>` as a possible nested-entity patch, so say
+          // plainly that this value is the column's whole contents.
           patch.viewDefaults = {
             ...(before?.viewDefaults ?? {}),
             ...dto.viewDefaults,
           } as UserPreference["viewDefaults"];
         }
         if (dto.hiddenTableColumns !== undefined) {
-          // A JSONB map, cast for the same reason as dashboardWidgetConfig above.
+          // A JSONB map, cast for the same reason as viewDefaults above.
           patch.hiddenTableColumns = {
             ...(before?.hiddenTableColumns ?? {}),
             ...dto.hiddenTableColumns,
@@ -386,6 +433,10 @@ export class UsersService {
           dto.defaultCurrency != null &&
           dto.defaultCurrency !== previousDefaultCurrency
         ) {
+          // Decision 11 of the crypto spec: a coin is never the reporting
+          // currency. Refused here, before the currency is ensured or the
+          // preference written, in the same transaction.
+          await assertReportingCurrencyIsFiatIn(manager, dto.defaultCurrency);
           const currenciesService = this.moduleRef.get(CurrenciesService, {
             strict: false,
           });
@@ -628,6 +679,21 @@ export class UsersService {
       }
     }
 
+    // Pre-flight only, like the last-admin check: a group others joined must be
+    // transferred first, and refusing here does not revoke the caller's sessions.
+    // `eraseSharedUser` in the delete transaction is the authoritative check.
+    // System context, as in AdminService.deleteUser: under RLS the shared
+    // tables hide other members' rows from the departing user's own identity.
+    // `userId` is the JWT subject, never a request value.
+    await withSystemContext(() =>
+      withScopedDb(this.dataSource, (manager) =>
+        assertSharedOwnershipTransferred(manager, userId),
+      ),
+    );
+
+    // Looked up before the revocations, so a wiring failure logs nobody out.
+    const autoBackup = this.moduleRef.get(AutoBackupService, { strict: false });
+
     // Revoke all refresh tokens and PATs (forces re-login either way).
     await this.scoped(RefreshToken, (repo) =>
       repo.update({ userId, isRevoked: false }, { isRevoked: true }),
@@ -642,8 +708,16 @@ export class UsersService {
     // they can keep acting as a delegate.
     if (await this.isActingDelegate(userId)) {
       await this.purgeForDowngrade(userId);
+      // The user row survives, so a surviving grant could still act as this
+      // user: a failed revoke is rethrown (fail closed), even though the purge
+      // has committed. A retry is safe: the purge and the revoke are idempotent.
+      await revokeOAuthGrantsAfterCommit(this.moduleRef, userId, this.logger);
       return { downgraded: true };
     }
+
+    // The backup location is read from a settings row that cascades with the
+    // user, so it is resolved before the delete and erased after the commit.
+    const backupLocation = await autoBackup.resolveLocationForErasure(userId);
 
     // Clear the rows that point at the user before removing it. Databases
     // predating migration 108 can carry TypeORM-generated foreign keys with no
@@ -651,41 +725,70 @@ export class UsersService {
     // and preferences are worthless once the account is gone either way.
     // Delegate sessions acting *as* this user go too -- the owner they point
     // at is about to disappear.
-    await withScopedDb(this.dataSource, async (manager) => {
-      // The authoritative last-admin check, in the transaction that removes the
-      // row and while the lock over the admin set is still held.
-      if (
-        user.role === "admin" &&
-        wouldRemoveLastAdmin(await lockAdminsForUpdate(manager), userId)
-      ) {
-        throw new ForbiddenException(
-          tr(
-            "errors.users.deleteLastAdmin",
-            "Cannot delete the last admin account. Promote another user first.",
-          ),
-        );
-      }
+    // System context for the same reason as the pre-flight above.
+    await withSystemContext(() =>
+      withScopedDb(this.dataSource, async (manager) => {
+        // The authoritative last-admin check, in the transaction that removes the
+        // row and while the lock over the admin set is still held.
+        if (
+          user.role === "admin" &&
+          wouldRemoveLastAdmin(await lockAdminsForUpdate(manager), userId)
+        ) {
+          throw new ForbiddenException(
+            tr(
+              "errors.users.deleteLastAdmin",
+              "Cannot delete the last admin account. Promote another user first.",
+            ),
+          );
+        }
 
-      const refreshTokens = manager.getRepository(RefreshToken);
-      await refreshTokens.delete({ userId });
-      await refreshTokens.delete({ actingAsUserId: userId });
-      await manager.getRepository(PersonalAccessToken).delete({ userId });
-      await manager.getRepository(UserPreference).delete({ userId });
-      // The user's custom currencies lose their creator when the row goes
-      // (ON DELETE SET NULL, and a trigger deactivates them): lock them first,
-      // then drop the ones nothing references, so none lingers as a system
-      // currency nobody can edit or delete.
-      const currencies = this.moduleRef.get(CurrenciesService, {
-        strict: false,
-      });
-      const createdCodes = await currencies.lockCurrenciesCreatedBy(
-        manager,
-        userId,
-      );
-      await manager.getRepository(User).remove(user);
-      await currencies.removeUnreferencedCurrencies(manager, createdCodes);
-    });
+        // The users cascade removes the audit records with the account.
+        await skipDeleteAudit(manager);
+        // shared_groups.owner_user_id and shared_memberships.user_id are ON DELETE
+        // RESTRICT; the admin path erases them the same way.
+        await eraseSharedUser(manager, userId);
+
+        const refreshTokens = manager.getRepository(RefreshToken);
+        await refreshTokens.delete({ userId });
+        await refreshTokens.delete({ actingAsUserId: userId });
+        await manager.getRepository(PersonalAccessToken).delete({ userId });
+        await manager.getRepository(UserPreference).delete({ userId });
+        // The user's custom currencies lose their creator when the row goes
+        // (ON DELETE SET NULL, and a trigger deactivates them): lock them first,
+        // then drop the ones nothing references, so none lingers as a system
+        // currency nobody can edit or delete.
+        const currencies = this.moduleRef.get(CurrenciesService, {
+          strict: false,
+        });
+        const createdCodes = await currencies.lockCurrenciesCreatedBy(
+          manager,
+          userId,
+        );
+        await manager.getRepository(User).remove(user);
+        await currencies.removeUnreferencedCurrencies(manager, createdCodes);
+      }),
+    );
+    // SECURITY: the account is gone; end the OAuth grants an MCP client holds.
+    // A failure is logged, not rethrown: the user row no longer exists, so
+    // findAccount and validateAccessToken both reject any remaining token
+    // ("not_found"), and a 500 would misreport a done delete.
+    await this.revokeOAuthAfterDelete(userId);
+    // After the revoke: erasing can take many store calls.
+    if (backupLocation) {
+      await autoBackup.eraseStoredBackups(userId, backupLocation);
+    }
     return { downgraded: false };
+  }
+
+  /** OAuth revoke after a committed self-delete; a failure is logged only. */
+  private async revokeOAuthAfterDelete(userId: string): Promise<void> {
+    try {
+      await revokeOAuthGrantsAfterCommit(this.moduleRef, userId, this.logger);
+    } catch {
+      this.logger.error(
+        `Account ${userId} was deleted by its owner, but revoking its OAuth grants failed; revoke them by hand`,
+      );
+    }
   }
 
   /**
@@ -757,6 +860,8 @@ export class UsersService {
     },
     manager: EntityManager,
   ): Promise<Record<string, number>> {
+    // A wipe the user asked for: keeping a copy of the rows would contradict it.
+    await skipDeleteAudit(manager);
     await detachSharedLedgerForErasure(manager, userId);
     const deleted: Record<string, number> = {};
 
@@ -840,6 +945,15 @@ export class UsersService {
     deleted.pushDevices = result[1] ?? 0;
 
     result = await manager.query(
+      `DELETE FROM budget_period_buckets WHERE budget_period_id IN
+         (SELECT bp.id FROM budget_periods bp
+          JOIN budgets b ON bp.budget_id = b.id
+          WHERE b.user_id = $1)`,
+      [userId],
+    );
+    deleted.budgetPeriodBuckets = result[1] ?? 0;
+
+    result = await manager.query(
       `DELETE FROM budget_period_categories WHERE budget_period_id IN
          (SELECT bp.id FROM budget_periods bp
           JOIN budgets b ON bp.budget_id = b.id
@@ -856,11 +970,27 @@ export class UsersService {
     deleted.budgetPeriods = result[1] ?? 0;
 
     result = await manager.query(
+      `DELETE FROM budget_category_months WHERE budget_category_id IN
+         (SELECT bc.id FROM budget_categories bc
+          JOIN budgets b ON bc.budget_id = b.id
+          WHERE b.user_id = $1)`,
+      [userId],
+    );
+    deleted.budgetCategoryMonths = result[1] ?? 0;
+
+    result = await manager.query(
       `DELETE FROM budget_categories WHERE budget_id IN
          (SELECT id FROM budgets WHERE user_id = $1)`,
       [userId],
     );
     deleted.budgetCategories = result[1] ?? 0;
+
+    result = await manager.query(
+      `DELETE FROM budget_buckets WHERE budget_id IN
+         (SELECT id FROM budgets WHERE user_id = $1)`,
+      [userId],
+    );
+    deleted.budgetBuckets = result[1] ?? 0;
 
     result = await manager.query("DELETE FROM budgets WHERE user_id = $1", [
       userId,
@@ -906,6 +1036,13 @@ export class UsersService {
     ]);
     deleted.warranties = result[1] ?? 0;
 
+    // The deleted-transactions audit: the user asked for the data to be gone.
+    // Cleared before the transactions delete, so a record that delete wrote
+    // would survive.
+    await manager.query("DELETE FROM deleted_transactions WHERE user_id = $1", [
+      userId,
+    ]);
+
     // Transactions
     result = await manager.query(
       "DELETE FROM transactions WHERE user_id = $1",
@@ -940,15 +1077,54 @@ export class UsersService {
     );
     deleted.importMappings = result[1] ?? 0;
 
+    // KMyMoney sync keys, the keyless marker included (docs/specs/kmymoney-sync.md
+    // 6.5): the rows they describe are gone, so the next KMyMoney import starts
+    // a new sync history and is not gated. Children first; they would cascade
+    // from the files anyway, but not from a mapped account this flow keeps.
+    await manager.query(
+      "DELETE FROM kmy_sync_transaction_rows WHERE user_id = $1",
+      [userId],
+    );
+    await manager.query(
+      "DELETE FROM kmy_sync_transactions WHERE user_id = $1",
+      [userId],
+    );
+    await manager.query("DELETE FROM kmy_sync_entities WHERE user_id = $1", [
+      userId,
+    ]);
+    await manager.query("DELETE FROM kmy_sync_files WHERE user_id = $1", [
+      userId,
+    ]);
+
     // AI data
     result = await manager.query("DELETE FROM ai_insights WHERE user_id = $1", [
       userId,
     ]);
     deleted.aiInsights = result[1] ?? 0;
 
+    await manager.query("DELETE FROM dashboard_trivia WHERE user_id = $1", [
+      userId,
+    ]);
+
     await manager.query("DELETE FROM ai_usage_logs WHERE user_id = $1", [
       userId,
     ]);
+
+    // Transaction rules (the application trace cascades from the rule)
+    result = await manager.query(
+      "DELETE FROM transaction_rules WHERE user_id = $1",
+      [userId],
+    );
+    deleted.transactionRules = result[1] ?? 0;
+
+    // Financial institutions. accounts.institution_id is ON DELETE SET NULL,
+    // so this is safe whether or not opts.deleteAccounts also removes the
+    // accounts that referenced them.
+    result = await manager.query(
+      "DELETE FROM institutions WHERE user_id = $1",
+      [userId],
+    );
+    deleted.institutions = result[1] ?? 0;
 
     // Optional: delete payees (before accounts, since payee default_category_id
     // references categories, and accounts may reference payee-related data)
@@ -964,6 +1140,27 @@ export class UsersService {
 
     // Optional: delete accounts (must come after transactions)
     if (opts.deleteAccounts) {
+      // These keep account ids with no foreign key (JSONB, UUID[]); they would
+      // name deleted accounts. One naming no account (empty = all accounts, or
+      // a typed-in starting value) stays valid and is kept. A scenario's cash
+      // flows cascade from it.
+      await manager.query(
+        "DELETE FROM investment_reports WHERE user_id = $1 AND jsonb_array_length(COALESCE(config->'accountIds', '[]'::jsonb)) > 0",
+        [userId],
+      );
+      await manager.query(
+        "DELETE FROM monte_carlo_scenarios WHERE user_id = $1 AND cardinality(account_ids) > 0",
+        [userId],
+      );
+      const accountRows: { id: string }[] = await manager.query(
+        "SELECT id FROM accounts WHERE user_id = $1",
+        [userId],
+      );
+      await stripAccountIdsFromWidgetConfig(
+        manager,
+        userId,
+        accountRows.map((r) => r.id),
+      );
       result = await manager.query("DELETE FROM accounts WHERE user_id = $1", [
         userId,
       ]);
@@ -974,6 +1171,15 @@ export class UsersService {
         "UPDATE accounts SET current_balance = opening_balance WHERE user_id = $1",
         [userId],
       );
+      // The statements recorded reconciliations of the transactions just
+      // deleted, so they go too (account documents D11); their files cascade
+      // and the tombstone trigger schedules the bytes. The account's own
+      // documents stay with the account. Deleted accounts take both by cascade.
+      result = await manager.query(
+        "DELETE FROM account_statements WHERE user_id = $1",
+        [userId],
+      );
+      deleted.accountStatements = result[1] ?? 0;
     }
 
     // Optional: delete categories (must come after transactions and budgets)
@@ -995,6 +1201,19 @@ export class UsersService {
         [userId],
       );
       deleted.categories = result[1] ?? 0;
+      // The groups are the categories' reference data and go with them
+      // (docs/specs/category-tax-groups.md section 5).
+      result = await manager.query(
+        "DELETE FROM category_groups WHERE user_id = $1",
+        [userId],
+      );
+      deleted.categoryGroups = result[1] ?? 0;
+      // Tax forms are reference data too; their lines cascade. Categories
+      // are gone, so no reference is left to clear.
+      result = await manager.query("DELETE FROM tax_forms WHERE user_id = $1", [
+        userId,
+      ]);
+      deleted.taxForms = result[1] ?? 0;
     }
 
     // Optional: delete exchange rates
@@ -1036,26 +1255,31 @@ export class UsersService {
    * admin User Management and no "self" context is offered.
    */
   async purgeForDowngrade(userId: string): Promise<void> {
-    await withScopedDb(this.dataSource, async (manager) => {
-      await eraseSharedUser(manager, userId);
-      await this.runOwnedDataDeletes(
-        userId,
-        {
-          deletePayees: true,
-          deleteAccounts: true,
-          deleteCategories: true,
-          deleteExchangeRates: true,
-        },
-        manager,
-      );
-      await manager.query(
-        "DELETE FROM account_delegates WHERE owner_user_id = $1",
-        [userId],
-      );
-      await manager.query(
-        "UPDATE users SET is_delegate_only = true WHERE id = $1",
-        [userId],
-      );
-    });
+    // System context: eraseSharedUser touches other members' shared rows, which
+    // RLS hides from the user's own identity (nesting inside AdminService's
+    // system context just re-enters the same context).
+    await withSystemContext(() =>
+      withScopedDb(this.dataSource, async (manager) => {
+        await eraseSharedUser(manager, userId);
+        await this.runOwnedDataDeletes(
+          userId,
+          {
+            deletePayees: true,
+            deleteAccounts: true,
+            deleteCategories: true,
+            deleteExchangeRates: true,
+          },
+          manager,
+        );
+        await manager.query(
+          "DELETE FROM account_delegates WHERE owner_user_id = $1",
+          [userId],
+        );
+        await manager.query(
+          "UPDATE users SET is_delegate_only = true WHERE id = $1",
+          [userId],
+        );
+      }),
+    );
   }
 }

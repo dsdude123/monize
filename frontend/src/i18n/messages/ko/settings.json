@@ -134,10 +134,13 @@
       "investments": "투자",
       "transactions": "거래",
       "application": "애플리케이션",
-      "defaultViews": "기본 보기"
+      "defaultViews": "기본 보기",
+      "mobileNavigation": "모바일 탐색"
     },
     "themeLabel": "테마",
     "defaultCurrencyLabel": "기본 통화",
+    "defaultCurrencyHelp": "계정, 순자산, 보고서를 합산하는 데 사용되며, 통화 페이지의 환율 열이 변환하는 기준 통화입니다.",
+    "defaultCurrencyNoCrypto": "여기에서는 암호화폐를 선택할 수 없습니다. 합계와 보고서는 항상 법정 통화로 표시됩니다.",
     "preferredExchangesLabel": "선호 거래소 (유가증권 조회용)",
     "preferredExchangesHelp": "우선순위 순서로 최대 3개의 거래소를 선택하세요. 유가증권 조회 시 이 거래소가 우선적으로 사용됩니다.",
     "exchangePriorityPlaceholder": "우선순위 {n}",
@@ -150,12 +153,18 @@
     "timezoneLabel": "시간대",
     "timezonePlaceholder": "시간대 검색...",
     "weekStartsOnLabel": "주 시작일",
+    "taxYearStartLabel": "세금 연도 시작일",
+    "taxYearStartMonthLabel": "세금 연도 시작 월",
+    "taxYearStartDayLabel": "세금 연도 시작 일",
+    "taxYearStartHelp": "세금 요약 보고서는 이 날짜부터 시작하는 한 세금 연도를 대상으로 합니다. 역년 기준 세금 연도라면 1월 1일로 두세요. 영국의 세금 연도는 4월 6일에 시작합니다.",
     "showCreatedAtLabel": "거래 양식에 생성 날짜 표시",
     "showCreatedAtTooltip": "거래 양식에 거래가 최초 생성된 날짜와 시간을 표시합니다. 거래 날짜와는 별개이며 항목이 Monize에 실제로 추가된 시점을 확인하는 데 도움이 됩니다.",
     "showWhatsNewLabel": "업그레이드 후 새로운 기능 표시",
     "showWhatsNewTooltip": "Monize가 새 버전으로 업데이트된 후 처음 로그인할 때 릴리스 노트 요약을 표시합니다. 이 페이지 하단이나 로그인 화면의 버전 번호를 클릭하여 언제든지 다시 열 수 있습니다.",
     "lockReconciledLabel": "조정된 거래 잠금",
     "lockReconciledTooltip": "꺼져 있는 동안에는 조정된 거래의 날짜나 금액이 바뀌는 편집 전에 Monize가 경고한 뒤 진행을 허용합니다. 켜져 있는 동안에는 조정된 거래를 편집, 삭제, 조정 해제할 수 없습니다. 수정하려면 다시 꺼 주세요.",
+    "investmentDescriptionAsCashPayeeLabel": "투자 설명을 현금 내역의 수취인으로 표시",
+    "investmentDescriptionAsCashPayeeTooltip": "켜면 투자 거래에 연결된 현금 내역이 거래 설명(예: 종목명)을 수취인으로 표시하고, \"Dividend: ABC 10.00\" 같은 자동 생성 텍스트는 현금 내역의 설명으로 옮겨집니다. 설명이 없는 거래는 자동 생성된 수취인을 유지합니다. 켠 이후에 저장하는 거래에 적용되며, 기존 현금 내역은 변경되지 않습니다.",
     "timeFormatLabel": "시간 형식",
     "timeFormatOptions": {
       "h24": "24시간 (14:30)",
@@ -177,7 +186,8 @@
       "saved": "환경설정이 저장되었습니다",
       "saveFailed": "환경설정 저장에 실패했습니다",
       "themeSaveFailed": "테마 저장에 실패했습니다",
-      "colorThemeSaveFailed": "색상 테마 저장에 실패했습니다"
+      "colorThemeSaveFailed": "색상 테마 저장에 실패했습니다",
+      "uiStyleSaveFailed": "UI 스타일을 저장하지 못했습니다"
     },
     "browserLocale": "브라우저 로케일 사용 (자동 감지)",
     "numberFormatOptions": {
@@ -201,8 +211,25 @@
       "light": "밝은",
       "dark": "어두운"
     },
+    "uiStyleLabel": "UI 스타일",
+    "uiStyleHint": "타이포그래피, 모양, 표 스타일을 변경합니다. 모든 색상 테마와 함께 사용할 수 있습니다.",
+    "uiStyleOptions": {
+      "standard": {
+        "name": "표준",
+        "description": "익숙한 Monize 모양입니다."
+      },
+      "folio": {
+        "name": "폴리오",
+        "description": "장부에서 영감을 받은 스타일: 세리프 제목, 줄이 있는 표, 각진 모서리."
+      },
+      "pebble": {
+        "name": "페블",
+        "description": "굵은 글꼴, 둥근 색상 블록, 알약 모양 컨트롤."
+      }
+    },
     "colorThemeLabel": "색상 테마",
     "colorThemeHint": "미리 보기는 현재 라이트 또는 다크 모드를 사용합니다.",
+    "colorThemeStyleHint": "{style} 스타일용으로 만든 색상 테마를 표시하고 있습니다.",
     "colorThemeOptions": {
       "default": "기본",
       "latte": "Latte",
@@ -216,6 +243,8 @@
       "dracula": "Dracula",
       "tokyonight": "Tokyo Night",
       "rosepine": "Rosé Pine",
+      "ledger": "장부",
+      "studio": "스튜디오",
       "midnight": "Midnight",
       "highcontrast": "고대비",
       "colorblind": "색맹 안전"
@@ -238,11 +267,23 @@
       "columnTables": {
         "transactions": "거래",
         "investmentHoldings": "투자 보유 종목",
-        "investmentRegister": "투자 거래"
+        "investmentRegister": "투자 거래",
+        "categories": "카테고리"
       },
       "applyHere": "이 브라우저에서 이 기본값 사용",
       "applyHereHelp": "이 브라우저에 저장된 보기 설정을 지워 위의 기본값이 여기에서도 적용되도록 합니다.",
       "appliedHere": "이제 이 브라우저에서 기본 보기를 사용합니다"
+    },
+    "mobileTabs": {
+      "intro": "휴대폰이나 태블릿 하단 바에 표시할 탭을 최대 3개까지 선택하세요. 추가 버튼과 더보기는 항상 표시됩니다.",
+      "slotLabel": "탭 {number}",
+      "none": "없음",
+      "addOpensLabel": "+ 버튼으로 열기",
+      "addOpensOptions": {
+        "quickAdd": "빠른 추가",
+        "fullForm": "새 거래 양식"
+      },
+      "addOpensHelp": "+ 버튼이 새 거래를 시작하는 곳에 적용됩니다. 거래 페이지와 자체적으로 추가할 항목이 없는 페이지입니다. 나머지는 빠른 추가의 전체 양식 버튼으로 입력할 수 있습니다."
     }
   },
   "notifications": {
@@ -322,8 +363,13 @@
       "unsupported": {
         "unsupported": "이 브라우저는 푸시 알림을 받을 수 없습니다.",
         "denied": "이 브라우저에서 Monize 알림이 차단되어 있습니다. 브라우저의 사이트 설정에서 허용한 뒤 이 페이지를 새로고침하세요.",
-        "ios-browser": "iPhone과 iPad에서는 Monize를 홈 화면에 설치해야 푸시 알림이 작동합니다. 공유 메뉴에서 홈 화면에 추가를 선택한 뒤 거기서 Monize를 여세요."
+        "ios-browser": "iPhone과 iPad에서는 Monize를 홈 화면에 설치해야 푸시 알림이 작동합니다. 공유 메뉴에서 홈 화면에 추가를 선택한 뒤 거기서 Monize를 여세요.",
+        "shell": {
+          "electron": "Monize 데스크톱 창에서는 알림을 사용할 수 없습니다. 트레이 메뉴의 \"Open in browser\"로 Monize를 브라우저에서 열면 푸시 알림을 계속 사용할 수 있습니다.",
+          "capacitor": "Monize Android 앱에서는 아직 푸시 알림을 사용할 수 없습니다. 알림을 받으려면 브라우저에서 Monize를 여세요."
+        }
       },
+      "native": "Monize 데스크톱 앱은 실행 중일 때 창을 트레이로 닫아 두어도 이 PC에 알림을 표시하므로 여기에서 활성화할 것은 없습니다. 알림이 표시되는 방식은 Windows 알림 설정에서 정합니다.",
       "disabledReason": {
         "GONE": "더 이상 연결할 수 없습니다. 해당 브라우저에서 푸시를 다시 켜세요.",
         "KEY_ROTATED": "이 인스턴스가 푸시 키 쌍을 교체할 때 해제되었습니다. 해당 브라우저에서 푸시를 다시 켜세요.",
@@ -393,6 +439,7 @@
         "BONDS": "채권",
         "AI_REVIEW": "AI 검토 제안",
         "WARRANTIES": "보증 알림",
+        "SECURITY": "보안",
         "SHARED_EXPENSES": "공동 지출"
       },
       "channelNotApplicable": "이 알림 유형에는 해당되지 않습니다",
@@ -437,7 +484,8 @@
     },
     "docs": {
       "label": "문서",
-      "description": "사용자 가이드를 탐색하세요."
+      "description": "사용자 가이드를 탐색하세요.",
+      "openOnline": "monize.net에서 열기"
     },
     "supportBackup": {
       "label": "지원용 백업 만들기",
@@ -538,10 +586,14 @@
         "budgets": "모든 예산 및 예산 알림",
         "monthlySummaries": "월별 계정 잔액 요약",
         "customReports": "사용자 지정 보고서, 태그 및 가져오기 매핑",
-        "actionHistory": "작업 기록(실행 취소/다시 실행)"
+        "actionHistory": "작업 기록(실행 취소/다시 실행)",
+        "rules": "모든 거래 규칙",
+        "institutions": "금융 기관",
+        "deletedTransactions": "삭제된 거래의 기록"
       },
       "optionalHeading": "선택적으로 삭제 가능:",
       "accountsOption": "계정",
+      "accountsOptionDetail": "계좌를 지정한 투자 보고서와 몬테카를로 시나리오도 함께 삭제됩니다.",
       "categoriesOption": "카테고리",
       "payeesOption": "수취인",
       "currencyPreferencesOption": "통화 설정",
@@ -585,7 +637,8 @@
   },
   "apiAccess": {
     "heading": "API 접근",
-    "description": "MCP를 통해 Claude Desktop과 같은 외부 AI 도구를 연결하기 위한 개인 접근 토큰을 만드세요.",
+    "description": "MCP를 통해 Claude Desktop과 같은 외부 AI 도구를 연결하거나 /api/v1의 REST API를 호출하기 위한 개인 접근 토큰을 만드세요.",
+    "restrictedNote": "읽기 토큰은 읽기만 할 수 있습니다. 로그인, 보안, 관리자, 공유, 백업 엔드포인트는 토큰으로 사용할 수 없습니다.",
     "createTokenButton": "토큰 생성",
     "mcpServerUrlLabel": "MCP 서버 URL",
     "mcpServerUrlHelp": "Claude Code 또는 Claude Desktop과 같은 MCP 클라이언트를 구성할 때 이 URL을 사용하세요.",
@@ -599,7 +652,7 @@
     "revokeButton": "취소",
     "revokeModal": {
       "title": "토큰 취소",
-      "message": "이 토큰은 즉시 작동을 중단합니다. 이 토큰을 사용하는 MCP 연결이 모두 끊어집니다.",
+      "message": "이 토큰은 즉시 작동을 중단합니다. 이 토큰을 사용하는 MCP 연결 및 API 클라이언트가 모두 끊어집니다.",
       "confirmLabel": "취소"
     },
     "createModal": {
@@ -653,6 +706,39 @@
     },
     "relative": {
       "never": "없음"
+    }
+  },
+  "connectedApps": {
+    "heading": "연결된 앱",
+    "description": "동의 화면에서 Monize 계정에 대한 접근을 허용한 앱입니다. MCP로 연결된 AI 어시스턴트 등이 해당합니다. 앱 이름은 앱이 스스로 정한 것이므로, 각 줄은 앱의 권한 부여 정보가 전송되는 곳으로 시작합니다. 알아볼 수 없는 앱은 취소하세요.",
+    "emptyTitle": "연결된 앱 없음",
+    "emptyDescription": "Monize 동의 화면에서 앱을 허용하면 여기에 표시됩니다.",
+    "loadError": "연결된 앱을 불러오지 못했으므로 이 목록이 완전하지 않을 수 있습니다.",
+    "retryButton": "다시 시도",
+    "callsItself": "스스로를 “{name}”(이)라고 부름",
+    "destinationUnknown": "대상 알 수 없음",
+    "registrationExpired": "등록이 만료되었습니다. 앱은 다시 연결될 때 다시 등록합니다",
+    "scopes": {
+      "read": "읽기",
+      "write": "쓰기"
+    },
+    "connectedOn": "{date}에 연결됨",
+    "lastUsed": "마지막 사용 {time}",
+    "notUsedYet": "아직 사용하지 않음",
+    "expiresOn": "접근 종료일 {date}",
+    "separator": " · ",
+    "revokeButton": "취소",
+    "revokeAriaLabel": "{name} 취소",
+    "revokeModal": {
+      "title": "이 앱을 취소하시겠습니까?",
+      "message": "“{name}”은(는) Monize 계정에 대한 접근 권한을 즉시 잃습니다. 다시 사용하려면 앱에서 다시 연결하세요.",
+      "confirmLabel": "취소",
+      "revoking": "취소하는 중..."
+    },
+    "toasts": {
+      "loadFailed": "연결된 앱을 불러오지 못했습니다",
+      "revoked": "앱을 취소했습니다",
+      "revokeFailed": "앱을 취소하지 못했습니다"
     }
   },
   "autoBackup": {
@@ -804,14 +890,24 @@
       "oidcRestoreButton": "재인증 후 복원",
       "restoringButton": "복원 중...",
       "confirmRestoreButton": "복원 확인",
+      "running": {
+        "title": "복원 진행 중",
+        "description": "서버가 데이터를 백업 내용으로 교체하고 있습니다. 완료되면 결과가 여기에 표시됩니다. 이 페이지를 떠나도 복원은 계속 진행되며, 돌아오면 이 페이지에 다시 표시됩니다."
+      },
       "toasts": {
         "pleaseSelectFile": "백업 파일을 선택해 주세요",
         "pleaseEnterPassword": "확인을 위해 비밀번호를 입력해 주세요",
         "encryptedNeedsPassword": "이 백업은 암호화되어 있습니다. \"백업 비밀번호\" 필드에 생성 시 사용한 비밀번호를 입력한 후 다시 시도하세요.",
         "failed": "백업 복원에 실패했습니다",
-        "interrupted": "서버가 응답하기 전에 복원이 중단되었습니다. 복원은 전부 적용되거나 전혀 적용되지 않으므로 데이터는 완전히 복원되었거나 변경되지 않은 상태입니다. 다시 시도하기 전에 페이지를 새로 고쳐 확인하세요.",
+        "checkingStatus": "연결이 끊겼습니다. 상태를 확인하는 중...",
+        "notStarted": "서버가 복원을 시작하기 전에 연결이 끊겼습니다. 데이터는 교체되지 않았으며 다시 시도할 수 있습니다.",
+        "statusUnreachable": "서버와의 연결이 끊겼고 그 이후로 응답이 없습니다. 복원이 서버에서 아직 진행 중일 수 있으니 다른 복원을 시작하지 마세요. 몇 분 후에 페이지를 새로 고쳐 상태를 확인하세요.",
+        "statusLost": "서버에 이 복원의 상태가 더 이상 없습니다. 페이지를 새로 고쳐 현재 데이터를 확인하세요.",
+        "stalled": "복원이 완료되기 전에 중지되었습니다. 서버가 다시 시작되었기 때문일 가능성이 높습니다. 복원은 롤백되었고 데이터는 교체되지 않았습니다. 다시 시작할 수 있습니다.",
         "reauthRedirect": "본인 확인을 위해 ID 공급자로 이동합니다. 돌아온 뒤 백업 파일을 다시 선택하세요."
       },
+      "keepOriginalUuids": "원래 UUID 유지",
+      "keepOriginalUuidsHelp": "복원하는 레코드의 UUID를 유지합니다. 기존 데이터와 충돌하면 복원이 중단됩니다.",
       "selectedFile": "선택됨: {filename}"
     },
     "restoreResult": {
@@ -837,6 +933,12 @@
       "doneButton": "완료",
       "unlinkedBondSecuritiesList": "영향받은 종목: {symbols}.",
       "unlinkedBondSecuritiesMore": "외 {count}개",
+      "currencyKindMismatchAccounts": "{count, plural, other {계좌 #개가 계좌 유형과 맞지 않는 종류의 통화로 복원되었습니다}}. 암호화폐 계좌에는 암호화폐가, 그 밖의 계좌에는 법정 통화가 필요하지만 이 서버에서는 해당 통화가 반대 종류입니다. 계좌의 통화를 변경하거나 통화 페이지에서 통화의 종류를 변경하세요.",
+      "currencyKindMismatchAccountsList": "영향받은 계좌: {names}.",
+      "currencyKindMismatchSecurities": "{count, plural, other {종목 #개}}가 이 서버에서 암호화폐로 가격이 매겨져 있지만, 종목에는 법정 통화가 필요합니다. 종목의 통화를 변경하거나 통화 페이지에서 통화의 종류를 변경하세요.",
+      "currencyKindMismatchSecuritiesList": "영향받은 종목: {symbols}.",
+      "currencyKindMismatchMore": "외 {count}개",
+      "currencyKindMismatchDefaultCurrency": "기본 통화인 {code}은(는) 이 서버에서 암호화폐이지만, 합계와 보고서는 항상 법정 통화로 표시됩니다. 설정 → 환경설정에서 법정 통화를 기본 통화로 선택하세요.",
       "counts": {
         "sharedGroups": "공동 지출 그룹",
         "sharedParticipants": "그룹 참가자",
@@ -847,7 +949,34 @@
         "sharedPersonLinks": "연결된 연락처",
         "sharedIntegrations": "개인 재정 연결",
         "sharedPostings": "공동 지출의 개인 기록",
-        "sharedLedgerLinks": "연결된 개인 거래"
+        "sharedLedgerLinks": "연결된 개인 거래",
+        "retirementPlans": "은퇴 플랜",
+        "retirementPlanAccounts": "은퇴 플랜 계좌",
+        "retirementPlanLimits": "은퇴 플랜 한도",
+        "retirementPlanKinds": "은퇴 플랜 납입 유형",
+        "retirementPlanYears": "은퇴 플랜 연도",
+        "retirementPlanLimitYears": "은퇴 플랜 한도 금액",
+        "budgetBuckets": "예산 버킷",
+        "budgetPeriodBuckets": "예산 기간 버킷",
+        "budgetCategoryMonths": "예산 월별 금액",
+        "investmentTransactionCharges": "투자 수수료 및 세금",
+        "scheduledInvestmentCharges": "예약된 투자 수수료 및 세금",
+        "deletedTransactions": "삭제된 거래",
+        "kmySyncFiles": "동기화된 KMyMoney 파일",
+        "kmySyncEntities": "KMyMoney 동기화 연결",
+        "kmySyncTransactions": "동기화된 KMyMoney 거래",
+        "kmySyncTransactionRows": "동기화된 KMyMoney 행",
+        "deliveries": "택배 배송",
+        "deliveryEvents": "배송 상태 업데이트"
+      },
+      "delegationRowsLost": "복원하지 못한 공유 액세스 항목: {count}개. 다른 사용자가 내 계좌에 설정한 권한, 즐겨찾기 또는 순자산 제외입니다. 계좌가 백업에 없거나 공유가 삭제되었습니다. 해당 사용자와 계좌를 다시 공유하세요.",
+      "delegationRowsKept": "유지된 공유 액세스 항목: {count}개. 계좌를 공유한 사람은 복원된 계좌에 대한 액세스, 즐겨찾기, 순자산 제외를 그대로 유지합니다.",
+      "severedReferences": "일부 행이 백업에 없는 데이터를 가리켰습니다. 해당 연결 없이 복원되었습니다:",
+      "severedReferenceKind": {
+        "transactions_linked_transaction_id": "짝이 되는 거래를 잃은 다른 사용자와의 이체: {count}건. 상대 사용자 쪽은 백업에 없습니다.",
+        "accounts_institution_id": "금융기관을 잃은 계좌: {count}개. 백업에 포함되어 있지 않습니다. 계좌에서 금융기관을 다시 선택하세요.",
+        "budget_categories_bucket_id": "버킷을 잃은 예산 카테고리: {count}개. 미할당으로 계산됩니다.",
+        "other": "연결을 잃은 행 ({name}): {count}개."
       }
     },
     "storedBackups": {
@@ -1062,6 +1191,7 @@
     "sharedAccess": "공유 접근",
     "emergencyAccess": "긴급 접근",
     "apiAccess": "API 접근",
+    "connectedApps": "연결된 앱",
     "aiSettings": "AI 설정",
     "emailReceipts": "이메일 영수증",
     "backupRestore": "백업 및 복원",
@@ -1069,6 +1199,7 @@
     "dangerZone": "위험 구역",
     "about": "정보",
     "payeeLookup": "거래처 조회",
+    "documents": "문서",
     "bankSync": "은행 동기화"
   },
   "page": {
@@ -1101,6 +1232,10 @@
       "title": "은행 동기화",
       "description": "오픈 뱅킹으로 은행에 연결하고 정산된 거래를 내 계정으로 가져옵니다."
     },
+    "documentsCard": {
+      "title": "문서",
+      "description": "업로드한 모든 영수증, 설명서, 스캔 파일, 명세서를 저장 위치와 첨부된 항목과 함께 보여 줍니다."
+    },
     "delegateSecurityError": "보안 설정을 로드할 수 없습니다.",
     "toasts": {
       "securityLoadFailed": "보안 설정 로드에 실패했습니다",
@@ -1118,6 +1253,14 @@
       "enabled": "플로팅 채팅 버블을 사용합니다",
       "disabled": "플로팅 채팅 버블을 사용 안 함",
       "saveFailed": "채팅 버블 설정을 업데이트하지 못했습니다"
+    },
+    "trivia": {
+      "title": "AI 트리비아",
+      "subtitle": "대시보드의 트리비아 위젯에 순자산과 투자에 관한 정보를 채웁니다. 매일 아침 새로 생성되며, 제공자를 설정한 경우 AI가 문장을 작성합니다. 위젯은 대시보드의 사용자 지정에서 추가하세요. 끄면 위젯에 정보가 표시되지 않으며 제공자에게 요청하지도 않습니다.",
+      "toggleLabel": "대시보드의 트리비아 위젯에 AI 트리비아 채우기",
+      "enabled": "AI 트리비아를 사용합니다",
+      "disabled": "AI 트리비아를 사용 안 함",
+      "saveFailed": "AI 트리비아 설정을 업데이트하지 못했습니다"
     },
     "demoRestricted": {
       "heading": "데모 모드에서 제한됨",
@@ -1167,8 +1310,8 @@
     },
     "alreadyGranted": {
       "heading": "긴급 접근이 이미 부여됨",
-      "description": "지정된 연락처가 계정을 인수할 매직 링크를 받았습니다. 의도하지 않은 경우 아래의 부여된 상태를 지워 미결 링크를 무효화하세요.",
-      "clearButton": "부여된 상태 지우기"
+      "clearButton": "부여된 상태 지우기",
+      "descriptionWithDate": "{date}에 지정된 연락처가 계정을 인수할 매직 링크를 받았습니다. 의도하지 않은 경우 아래의 부여된 상태를 지워 미결 링크를 무효화하세요."
     },
     "loadError": "긴급 접근 설정을 로드할 수 없습니다.",
     "settings": {
@@ -1703,7 +1846,8 @@
       "createdLinked": "계정을 만들고 연결했습니다",
       "createdLinkFailed": "계정은 만들었지만 연결하지 못했습니다",
       "preview": "미리보기",
-      "firstSyncPreview": "첫 번째 가져오기는 거래 미리보기로 확인합니다."
+      "firstSyncPreview": "첫 번째 가져오기는 거래 미리보기로 확인합니다.",
+      "heldDuplicates": "{count, plural, other {중복 가능 거래 #건이 미리보기에서 결정을 기다리고 있습니다.}}"
     },
     "link": {
       "title": "{account}에 연결",
@@ -1741,7 +1885,9 @@
         "missing_identity": "은행 거래 ID 누락: {count, number}"
       },
       "needsPreview": "{accounts}의 미리보기를 열어 첫 번째 가져오기를 확인하세요",
-      "withNeedsPreview": "{message}. {needsPreview}"
+      "withNeedsPreview": "{message}. {needsPreview}",
+      "heldDuplicates": "{count, plural, other {중복 가능 거래 #건이 미리보기에서 결정을 기다리고 있습니다}}",
+      "withHeldDuplicates": "{message}. {held}"
     },
     "callback": {
       "title": "은행에 연결하는 중",
@@ -1795,7 +1941,8 @@
         "pending": "대기 중",
         "before_cutoff": "시작일 이전",
         "withCount": "{label} ({count})",
-        "excluded": "예외"
+        "excluded": "예외",
+        "possible_duplicate": "중복 가능 거래"
       },
       "outcome": {
         "new": "신규",
@@ -1803,7 +1950,8 @@
         "refused": "거부됨",
         "pending": "대기 중",
         "before_cutoff": "시작일 이전",
-        "excluded": "예외"
+        "excluded": "예외",
+        "possible_duplicate": "중복 가능 거래"
       },
       "refusal": {
         "missing_date": "날짜 없음",
@@ -1850,8 +1998,18 @@
           "tag": "은행의 작업 유형에서 만든 태그: {tag}"
         }
       },
+      "download": {
+        "fresh": "{time}에 SimpleFIN에서 다운로드했습니다.",
+        "reused": "{time}에 SimpleFIN에서 다운로드한 내용을 표시합니다. 다시 다운로드하지 않았습니다. 그 이후 은행이 기록한 거래는 표시되지 않습니다. 다시 다운로드하면 SimpleFIN의 일일 요청 중 하나를 사용합니다.",
+        "again": "다시 다운로드"
+      },
       "historyBatch": "거래 내역 묶음: {from}~{to}.",
-      "historyBatchRemaining": "거래 내역 묶음: {from}~{to}. 남은 내역이 있습니다. 이 묶음을 가져온 후 다음 묶음의 미리보기를 여세요."
+      "historyBatchRemaining": "거래 내역 묶음: {from}~{to}. 남은 내역이 있습니다. 이 묶음을 가져온 후 다음 묶음의 미리보기를 여세요.",
+      "applyDecisions": "결정 적용",
+      "duplicates": {
+        "intro": "이 거래들은 계정에 이미 있는 거래와 같아 보입니다. 각 거래의 처리 방법을 결정하기 전에는 아무것도 기록되지 않습니다.",
+        "summary": "중복 가능 거래: 나중에 결정 {later}, 병합 {merge}, 유지 {keep}, 대체 {replace}, 가져옴 {import}, 예외에 추가 {except}"
+      }
     },
     "simplefin": {
       "provider": "데이터 제공자",
@@ -1890,6 +2048,108 @@
       },
       "resume": "동기화 재개",
       "lastKnownConnected": "마지막으로 확인에 성공했을 때 SimpleFIN이 연결되어 있었습니다."
+    }
+  },
+  "documents": {
+    "backLink": "설정으로 돌아가기",
+    "title": "문서",
+    "subtitle": "첨부된 위치와 관계없이 업로드한 모든 파일입니다.",
+    "loadFailed": "문서를 불러오지 못했습니다. 손실된 항목은 없습니다. 다시 시도하세요.",
+    "summaryFailed": "합계를 불러오지 못했습니다. 손실된 항목은 없습니다. 다시 시도하세요.",
+    "retry": "다시 시도",
+    "sortLabel": "정렬 기준",
+    "empty": {
+      "title": "아직 문서가 없습니다",
+      "description": "거래, 보증, 계정, 명세서, 공동 지출에 첨부한 파일이 여기에 표시됩니다."
+    },
+    "emptyFiltered": {
+      "title": "일치하는 문서가 없습니다",
+      "description": "더 보려면 필터나 검색을 변경하세요."
+    },
+    "summary": {
+      "heading": "요약",
+      "totalItems": "전체 항목",
+      "totalSize": "전체 크기",
+      "totalSizeHint": "스캔과 함께 보관되는 원본 사진을 포함합니다.",
+      "scanOriginals": "스캔 원본",
+      "scanOriginalsValue": "{count, plural, other {#개 파일}}, {size}",
+      "largest": "가장 큰 파일",
+      "largestNone": "없음",
+      "largestValue": "{filename} ({size})",
+      "activeProvider": "새 업로드 저장 위치",
+      "byType": "유형별",
+      "byKind": "첨부 대상별",
+      "byLocation": "저장 위치별",
+      "byLocationHint": "스캔 원본을 포함하여 저장된 모든 파일을 집계합니다.",
+      "countAndSize": "{count, plural, other {#개 파일}}, {size}",
+      "none": "저장된 항목 없음"
+    },
+    "typeGroups": {
+      "images": "이미지",
+      "pdf": "PDF",
+      "other": "기타"
+    },
+    "providers": {
+      "database": "데이터베이스",
+      "local": "로컬 폴더",
+      "s3": "S3 오브젝트 스토리지"
+    },
+    "kinds": {
+      "transaction": "거래",
+      "warranty": "보증",
+      "account": "계정",
+      "account-statement": "계정 명세서",
+      "shared-group": "공유 그룹",
+      "shared-entry": "공동 지출"
+    },
+    "toolbar": {
+      "kindLabel": "첨부 대상",
+      "kindAll": "전체",
+      "searchLabel": "파일 이름으로 검색",
+      "searchPlaceholder": "파일 이름으로 검색"
+    },
+    "columns": {
+      "filename": "파일 이름",
+      "path": "경로",
+      "attachedTo": "첨부 대상",
+      "size": "크기",
+      "uploaded": "업로드됨",
+      "actions": "작업"
+    },
+    "location": {
+      "database": "데이터베이스에 저장됨",
+      "noPath": "이 파일에 사용할 수 있는 경로가 없습니다",
+      "withheld": "파일이 서버의 어디에 저장되어 있는지는 관리자만 볼 수 있습니다.",
+      "host": "호스트 경로",
+      "container": "컨테이너 경로",
+      "object": "오브젝트 스토어 주소"
+    },
+    "attached": {
+      "unknown": "알 수 없음",
+      "unavailable": "사용할 수 없음: 이 파일이 첨부된 항목을 읽을 수 없습니다",
+      "transaction": "{payee}",
+      "transactionDetail": "{date} · {amount} · {account}",
+      "statement": "{account}",
+      "statementDetail": "{date} 날짜 명세서",
+      "sharedEntry": "{title}",
+      "sharedEntryDetail": "{group} 내"
+    },
+    "size": {
+      "original": "원본 사진: {size}"
+    },
+    "actions": {
+      "preview": "미리보기",
+      "editTransaction": "거래 편집",
+      "viewInTransactions": "거래에서 보기",
+      "openWarranty": "보증 열기",
+      "openAccount": "계정 열기",
+      "openSharedGroup": "공유 그룹 열기",
+      "delete": "삭제"
+    },
+    "transactionLoadFailed": "거래를 불러오지 못했습니다. 다시 시도하세요.",
+    "pagination": {
+      "itemName": "문서",
+      "total": "{count, plural, other {#개 문서}}"
     }
   }
 }

@@ -14,6 +14,7 @@
   },
   "page": {
     "title": "Comptes",
+    "eyebrow": "Relevé des comptes",
     "subtitle": "Gérez vos comptes bancaires, cartes de crédit et investissements",
     "newAccount": "+ Nouveau compte",
     "newAccountModal": "Nouveau compte",
@@ -23,7 +24,10 @@
       "totalActiveAccounts": "Total des comptes actifs",
       "netWorth": "Valeur nette",
       "totalAssets": "Total des actifs",
-      "totalLiabilities": "Total des passifs"
+      "totalLiabilities": "Total des passifs",
+      "title": "Synthèse",
+      "show": "Afficher la synthèse",
+      "hide": "Masquer la synthèse"
     }
   },
   "list": {
@@ -40,12 +44,23 @@
       "searchPlaceholder": "Rechercher des comptes...",
       "searchAriaLabel": "Rechercher des comptes par nom",
       "searchClear": "Effacer la recherche",
+      "chipSearch": "« {term} »",
+      "chipAll": "Tous",
+      "chipClosed": "Clôturés",
+      "removeChip": "Supprimer le filtre : {label}",
       "activeCount": "Actifs ({count})",
       "closedCount": "Clôturés ({count})",
       "statusLabel": "Statut"
     },
     "accountCount": "{filtered} sur {total} comptes",
     "groupCount": "{count, plural, one {# compte} other {# comptes}}",
+    "groupBy": {
+      "label": "Regrouper les comptes par",
+      "type": "Par type",
+      "institution": "Par établissement",
+      "noInstitution": "Aucun établissement",
+      "unnamedInstitution": "Établissement sans nom"
+    },
     "columns": {
       "accountName": "Nom du compte",
       "type": "Type",
@@ -87,9 +102,9 @@
       "reopenAccount": "Rouvrir le compte",
       "deleteAccount": "Supprimer le compte",
       "deleteTitle": "Supprimer définitivement le compte (sans transactions)",
-      "closeTitleDisabled": "Le solde du compte doit être nul pour le clôturer",
+      "closeTitleDisabled": "Vendez ou transférez les titres de ce compte avant de le clôturer",
       "closeTitleEnabled": "Clôturer le compte",
-      "closeTitleUnknownValue": "Le total de ce compte ne peut pas être calculé, il est donc impossible de confirmer qu'il est vide",
+      "closeTitleUnknownValue": "La valeur des titres de ce compte ne peut pas être calculée, il est donc impossible de confirmer qu'il n'en détient plus",
       "details": "Détails"
     },
     "jointBadge": "Joint",
@@ -109,7 +124,9 @@
   },
   "confirmDialog": {
     "closeTitle": "Clôturer le compte",
-    "closeMessage": "Êtes-vous sûr de vouloir clôturer « {name} » ? Le solde du compte doit être nul pour être clôturé.",
+    "closeMessage": "Êtes-vous sûr de vouloir clôturer « {name} » ? Un compte clôturé ne peut plus être modifié tant que vous ne l'avez pas rouvert.",
+    "closeMessageWithBalance": "Êtes-vous sûr de vouloir clôturer « {name} » ? Son solde de {balance} reste sur le compte et compte toujours dans votre valeur nette. Un compte clôturé ne peut plus être modifié tant que vous ne l'avez pas rouvert : pour l'exclure de la valeur nette, modifiez le compte et excluez-le avant de le clôturer.",
+    "closeMessageWithBalanceExcluded": "Êtes-vous sûr de vouloir clôturer « {name} » ? Son solde de {balance} reste sur le compte. Le compte est exclu de la valeur nette, le solde n'y est donc pas compté. Un compte clôturé ne peut plus être modifié tant que vous ne l'avez pas rouvert.",
     "closeConfirm": "Clôturer le compte",
     "closeConfirmLoading": "Clôture…",
     "deleteTitle": "Supprimer le compte",
@@ -134,8 +151,13 @@
   "form": {
     "accountName": "Nom du compte",
     "accountType": "Type de compte",
+    "icon": "Icône",
+    "iconNone": "Aucune icône",
     "currency": "Devise",
     "currencyLocked": "La devise est verrouillée car ce compte contient déjà des transactions. La modifier re-libeller silencieusement les soldes existants.",
+    "accountTypeKindLocked": "La devise est verrouillée par les transactions de ce compte : il ne peut donc pas passer de Portefeuille crypto à un type de compte en monnaie fiduciaire, ni l'inverse.",
+    "currencyPlaceholder": "Sélectionnez une devise...",
+    "noCryptoCurrencies": "Un portefeuille crypto contient une cryptomonnaie, et aucune n'est encore configurée. Ajoutez-en une sur la <currencies>page Devises</currencies>, puis choisissez-la ici. <guide>Comment ajouter une cryptomonnaie</guide>",
     "openingBalance": "Solde d'ouverture",
     "loanAmount": "Montant du prêt",
     "mortgageAmount": "Montant du prêt hypothécaire",
@@ -152,6 +174,8 @@
     "interestRateRequired": "Taux d'intérêt %",
     "description": "Description (facultatif)",
     "excludeFromNetWorth": "Exclure du valeur nette",
+    "taxAdvantaged": "Avantage fiscal (REER, IRA, HSA...)",
+    "taxAdvantagedHint": "Le Résumé fiscal ne compte un virement déductible que lorsqu'il fait entrer de l'argent dans un compte à avantage fiscal, jamais lorsqu'il en sort.",
     "favourite": "Favori",
     "addToFavourites": "Ajouter aux favoris",
     "removeFromFavourites": "Retirer des favoris",
@@ -179,6 +203,7 @@
       "mortgage": "Prêt hypothécaire",
       "asset": "Actif",
       "cash": "Espèces",
+      "crypto": "Portefeuille crypto",
       "other": "Autre"
     },
     "statementDueDayPlaceholder": "ex. 15",
@@ -282,7 +307,8 @@
       "yearly": "Annuel"
     },
     "toasts": {
-      "setupComplete": "Paiements récurrents configurés pour {account}"
+      "setupComplete": "Paiements récurrents configurés pour {account}",
+      "setupFailed": "Impossible de configurer les paiements"
     },
     "firstInstallment": "Première échéance",
     "firstInstallmentHelp": "Ce prêt hypothécaire n'a pas de paiement fixe : chaque échéance est calculée à partir du solde, du taux et de la durée d'amortissement. Voici celle due le {date}, capital supplémentaire compris.",
@@ -292,6 +318,11 @@
     "paymentMatching": {
       "autoPostDisabled": "Désactivé automatiquement : le rapprochement des paiements règle cette facture à partir du prélèvement de la banque lui-même, elle ne doit donc pas aussi s'enregistrer elle-même.",
       "payeePatternRequired": "Saisissez un modèle de bénéficiaire comportant un caractère générique *"
+    },
+    "confidenceLevels": {
+      "high": "Élevée",
+      "medium": "Moyenne",
+      "low": "Faible"
     }
   },
   "mortgageFields": {
@@ -457,6 +488,7 @@
   "validation": {
     "nameRequired": "Le nom du compte est obligatoire",
     "currencyCodeLength": "Le code de devise doit comporter 3 caractères",
+    "currencyRequired": "Sélectionnez une devise",
     "institutionRequired": "Veuillez sélectionner ou créer un établissement",
     "interestRateRequired": "Le taux d'intérêt est obligatoire",
     "paymentAmountRequired": "Le montant du paiement est obligatoire",
@@ -680,7 +712,8 @@
       "retry": "Réessayer",
       "autoPost": {
         "title": "Le paiement programmé s'enregistre encore lui-même",
-        "body": "L'enregistrement automatique est activé sur la facture de ce prêt : une échéance que la règle impute à partir du prélèvement de la banque serait donc aussi enregistrée par la facture. Désactivez l'enregistrement automatique de la facture dans Factures et dépôts."
+        "body": "L'enregistrement automatique est activé sur la facture de ce prêt : une échéance que la règle impute à partir du prélèvement de la banque serait donc aussi enregistrée par la facture. Désactivez l'enregistrement automatique de la facture dans Factures et dépôts.",
+        "bodyOccurrence": "Une échéance à venir de la facture de ce prêt est réglée pour s'enregistrer seule : la facture et le prélèvement de la banque que la règle impute pourraient donc tous deux la payer. Désactivez l'enregistrement automatique de cette échéance dans Modifier l'occurrence, dans Factures et dépôts."
       },
       "preconditions": {
         "openingBalance": "Le solde d'ouverture du prêt doit correspondre à la dette au début de l'historique traité ; les intérêts de chaque échéance sont calculés sur ce montant.",
@@ -738,7 +771,9 @@
       "peakBalance": "Solde le plus élevé",
       "utilization": "Utilisation",
       "balanceHistory": "Historique du solde",
-      "noHistory": "Aucun historique de solde disponible."
+      "noHistory": "Aucun historique de solde disponible.",
+      "historyLoadFailed": "Impossible de charger l'historique du solde.",
+      "peakUnknownDay": "Impossible de calculer le solde le plus élevé : le solde d'au moins un jour de l'historique est inconnu."
     },
     "rateHistory": {
       "scheduledUpdateTitle": "Mettre à jour le paiement planifié ?",
@@ -817,6 +852,47 @@
       "title": "Ce prêt ne se rembourse pas, la date de remboursement estimée et les intérêts restants sont donc inconnus.",
       "paymentBelowInterest": "L'échéance ({payment}) est inférieure aux intérêts mensuels (environ {interest}) à {rate}%, donc le solde ne baisse jamais. Enregistrez l'échéance réelle (l'entrée de l'historique des taux ou le montant de paiement du compte) pour qu'elle couvre les intérêts.",
       "beyondHorizon": "L'échéance couvre les intérêts, mais la durée dépasse l'horizon de projection, donc la date de remboursement et les intérêts restants ne sont pas affichés."
+    }
+  },
+  "loanFees": {
+    "title": "Frais du prêt hypothécaire",
+    "help": "Assurances, taxes ou autres frais prélevés avec chaque paiement du prêt hypothécaire. Chaque ligne de frais devient une ligne distincte du paiement programmé, imputée à la catégorie de votre choix. Des frais peuvent être un montant fixe, un pourcentage du solde actuel (recalculé à chaque paiement) ou un pourcentage du solde initial, facturés par paiement ou par an.",
+    "panelDescription": "Frais prélevés avec chaque paiement programmé du prêt hypothécaire. L'enregistrement met à jour les lignes du prochain paiement.",
+    "none": "Aucuns frais ne sont prélevés avec le paiement de ce prêt hypothécaire.",
+    "name": "Nom des frais",
+    "category": "Catégorie",
+    "calculation": "Mode de calcul",
+    "basis": "La valeur s'applique",
+    "amount": "Montant",
+    "rate": "Taux",
+    "add": "Ajouter des frais",
+    "remove": "Supprimer ces frais",
+    "edit": "Modifier les frais",
+    "editTitle": "Frais du prêt hypothécaire",
+    "save": "Enregistrer les frais",
+    "cancel": "Annuler",
+    "saved": "Les frais du prêt hypothécaire ont été enregistrés.",
+    "saveFailed": "Les frais du prêt hypothécaire n'ont pas pu être enregistrés.",
+    "loading": "Chargement des frais…",
+    "loadFailed": "Les frais du prêt hypothécaire n'ont pas pu être chargés.",
+    "retry": "Réessayer",
+    "unknownCategory": "Catégorie inconnue",
+    "unknownValue": "inconnu",
+    "summaryPerPayment": "{value} par paiement, {calculation}",
+    "summaryAnnual": "{value} par an, {calculation}",
+    "calculations": {
+      "fixed": "Montant fixe",
+      "percentCurrentBalance": "Pourcentage du solde actuel",
+      "percentOriginalBalance": "Pourcentage du solde initial"
+    },
+    "bases": {
+      "perPayment": "Par paiement",
+      "annual": "Par an"
+    },
+    "errors": {
+      "required": "Obligatoire",
+      "duplicate": "Chaque ligne de frais doit avoir sa propre catégorie, autre que la catégorie d'intérêts",
+      "range": "Saisissez un taux de 100 % au maximum"
     }
   }
 }

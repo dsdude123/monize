@@ -4,6 +4,7 @@ import { render } from '@/test/render';
 import { TransactionRow, type TransactionRowProps } from './TransactionRow';
 import { TransactionStatus, type Transaction } from '@/types/transaction';
 import { REGISTER_PAYEE_PRIORITY_SHARE } from './register-columns';
+import { clearCurrencyDecimals, registerCurrencyDecimals } from '@/lib/currency-decimals';
 
 function makeTx(overrides: Partial<Transaction> = {}): Transaction {
   return {
@@ -319,6 +320,27 @@ describe('TransactionRow', () => {
     expect(onCycleStatus).toHaveBeenCalled();
   });
 
+  it('tints a scheduled row\'s sticky Actions cell like the row, opaquely', () => {
+    const scheduled = {
+      id: 'sched-1',
+      occurrence: { overdue: false, originalDate: '2025-06-15', occurrenceDate: '2025-06-15', name: 'Rent' },
+      schedule: null,
+    } as any;
+    renderRow({ scheduled });
+    const cell = screen.getByRole('button', { name: 'Edit' }).closest('td')!;
+    expect(cell.className).toContain('sticky');
+    expect(cell.className).toContain('var(--color-purple-50)_60%');
+    expect(cell.className).toContain('var(--color-purple-900)_10%');
+    expect(cell.className).not.toMatch(/(^|\s)bg-white(\s|$)/);
+  });
+
+  it('keeps a posted row\'s sticky Actions cell on the plain row colour', () => {
+    renderRow({ onEdit: vi.fn() });
+    const cell = screen.getByRole('button', { name: 'Edit' }).closest('td')!;
+    expect(cell.className).toMatch(/(^|\s)bg-white(\s|$)/);
+    expect(cell.className).not.toContain('purple');
+  });
+
   it('renders Edit button when onEdit provided and calls it', () => {
     const onEdit = vi.fn();
     renderRow({ onEdit });
@@ -445,6 +467,49 @@ describe('TransactionRow', () => {
     renderRow({
       budgetStatusMap: {
         c1: { budgeted: 100, spent: 85, remaining: 15, percentUsed: 85 } as any,
+      },
+    });
+    expect(document.querySelector('[title^="Approaching limit"]')).not.toBeNull();
+  });
+
+  it('names the parent line a subcategory is counted in (issue #2910)', () => {
+    renderRow({
+      budgetStatusMap: {
+        c1: {
+          budgeted: 300,
+          spent: 360,
+          remaining: -60,
+          percentUsed: 120,
+          lineCategoryId: 'c-gifts',
+          lineCategoryName: 'Gifts and Donations',
+        } as any,
+      },
+    });
+    expect(document.querySelector('[title^="Gifts and Donations is over budget"]')).not.toBeNull();
+  });
+
+  it('names the float when no line claims the category (budget float)', () => {
+    renderRow({
+      budgetStatusMap: {
+        c1: {
+          budgeted: 1000,
+          spent: 1050,
+          remaining: -50,
+          percentUsed: 105,
+          lineCategoryId: null,
+          lineCategoryName: 'Float (server English)',
+          isFloat: true,
+        },
+      },
+    });
+    expect(document.querySelector('[title^="Float is over budget"]')).not.toBeNull();
+    expect(document.querySelector('[title*="server English"]')).toBeNull();
+  });
+
+  it('keeps the plain title for the category\'s own line', () => {
+    renderRow({
+      budgetStatusMap: {
+        c1: { budgeted: 100, spent: 85, remaining: 15, percentUsed: 85, lineCategoryId: 'c1', lineCategoryName: 'Food' } as any,
       },
     });
     expect(document.querySelector('[title^="Approaching limit"]')).not.toBeNull();
@@ -788,6 +853,33 @@ describe('TransactionRow', () => {
     expect(span).not.toBeNull();
   });
 
+  describe('category name per UI style', () => {
+    const labels = new Map([['c1', 'Food: Groceries']]);
+    const child = { category: { id: 'c1', name: 'Groceries', color: '#ff0000' } as any };
+
+    it('names the whole "Parent: Child" path in the Folio ledger, with room to show it', () => {
+      renderRow({ uiStyle: 'folio', categoryLabelMap: labels }, child);
+      const pill = screen.getByTitle('Food: Groceries');
+      expect(pill).toHaveTextContent('Food: Groceries');
+      expect(pill.className).toContain('max-w-[24rem]');
+    });
+
+    it('filters by the full path in the Folio button title', () => {
+      renderRow({ uiStyle: 'folio', categoryLabelMap: labels, onCategoryClick: vi.fn() }, child);
+      expect(screen.getByRole('button', { name: /Food: Groceries/ })).toBeInTheDocument();
+    });
+
+    it('falls back to the category own name when the map has no entry', () => {
+      renderRow({ uiStyle: 'folio', categoryLabelMap: new Map() }, child);
+      expect(screen.getByTitle('Groceries')).toHaveTextContent('Groceries');
+    });
+
+    it('names the full Parent: Child in the standard style capsule too', () => {
+      renderRow({ uiStyle: 'standard', categoryLabelMap: labels }, child);
+      expect(screen.getByTitle('Food: Groceries')).toHaveTextContent('Food: Groceries');
+    });
+  });
+
   it('renders showRunningBalance=false hides balance column', () => {
     renderRow({ showRunningBalance: false, isSingleAccountView: false });
     expect(screen.queryByText('100.00')).not.toBeInTheDocument();
@@ -914,6 +1006,46 @@ describe('TransactionRow', () => {
     expect(screen.getByText(/Gas/)).toBeInTheDocument();
   });
 
+  it('renders each split line amount with the currency symbol the Amount column shows', () => {
+    renderRow(
+      { density: 'normal' },
+      {
+        isSplit: true,
+        currencyCode: 'USD',
+        splits: [
+          { id: 's1', amount: -650, category: { id: 'c1', name: 'Rent' }, transferAccount: null } as any,
+          { id: 's2', amount: -20, category: null, transferAccount: { id: 'acc3', name: 'Wallet' } } as any,
+        ],
+      },
+    );
+    expect(screen.getByText(/Rent: \$650\.00/)).toBeInTheDocument();
+    expect(screen.getByText(/Wallet.*: \$20\.00/)).toBeInTheDocument();
+  });
+
+  it('renders a coin wallet split summary at the coin places with its registered symbol', () => {
+    registerCurrencyDecimals([{ code: 'BTC', decimalPlaces: 4, symbol: '\u20BF' }]);
+    let unmount = () => {};
+    try {
+      ({ unmount } = renderRow(
+        { density: 'normal' },
+        {
+          isSplit: true,
+          currencyCode: 'BTC',
+          splits: [
+            { id: 's1', amount: -0.005, category: null, transferAccount: { id: 'acc3', name: 'Primary Chequing' } } as any,
+            { id: 's2', amount: -0.0001, category: { id: 'c2', name: 'Network fee' }, transferAccount: null } as any,
+          ],
+        },
+      ));
+      expect(screen.getByText(/Primary Chequing.*: \u20BF0\.0050/)).toBeInTheDocument();
+      expect(screen.getByText(/Network fee: \u20BF0\.0001/)).toBeInTheDocument();
+    } finally {
+      // Unmount first: clearing a registry a mounted row subscribes to redraws it outside act().
+      unmount();
+      clearCurrencyDecimals();
+    }
+  });
+
   it('renders positive-amount split transfer arrows', () => {
     renderRow(
       { density: 'normal' },
@@ -1001,6 +1133,36 @@ describe('TransactionRow', () => {
     );
     expect(screen.getByText(/Return of Capital: XYZ:/)).toBeInTheDocument();
     expect(screen.queryByText(/RETURN_OF_CAPITAL/)).not.toBeInTheDocument();
+  });
+
+  it('names every investment action by its translated label, a Money-only one included', () => {
+    renderRow(
+      { density: 'normal' },
+      {
+        isSplit: true,
+        splits: [
+          {
+            id: 's2',
+            amount: -12,
+            kind: 'investment',
+            category: null,
+            transferAccount: null,
+            investmentTransaction: {
+              id: 'inv1',
+              action: 'MISC_EXPENSE',
+              securityId: 'sec1',
+              security: { id: 'sec1', symbol: 'XYZ', name: 'XYZ Fund' },
+              quantity: null,
+              price: null,
+              commission: 12,
+              exchangeRate: 1,
+            },
+          } as any,
+        ],
+      },
+    );
+    expect(screen.getByText(/Other Expense: XYZ:/)).toBeInTheDocument();
+    expect(screen.queryByText(/MISC_EXPENSE/)).not.toBeInTheDocument();
   });
 
   it('falls back to raw action when investment split lacks a security', () => {
@@ -1155,11 +1317,25 @@ describe('TransactionRow long payee names', () => {
     expect(name.className).toContain('truncate');
     expect(name.className).not.toContain('wrap-anywhere');
     expect(name.parentElement!.className).toContain('auto-cols-[minmax(0,max-content)]');
-    // ...except from the tier where Description appears, where the payee
+    // ...except from the width where Description may appear, where the payee
     // holds its width before Description takes the rest.
     expect(name.className).toContain(REGISTER_PAYEE_PRIORITY_SHARE);
-    expect(name.parentElement!.className).toContain('@min-[1536px]:flex');
+    expect(name.parentElement!.className).toContain('@min-[900px]:flex');
   });
+
+  it.each(['compact', 'dense'] as const)(
+    'keeps the plain cap at %s density when the row draws no Description',
+    (density) => {
+      // Hidden by the reader, by Folio or for want of room: there is nothing
+      // for the payee to outrank, and the claim would cut it to 20cqw.
+      renderRow({ density, hidden: new Set(['description']) });
+      const name = screen.getByText('Coffee Co');
+      expect(name.className).toContain('truncate');
+      expect(name.className).not.toContain(REGISTER_PAYEE_PRIORITY_SHARE);
+      expect(name.parentElement!.className).not.toContain('@min-[900px]:flex');
+      expect(name.parentElement!.className).toContain('auto-cols-[minmax(0,max-content)]');
+    },
+  );
 });
 
 describe('TransactionRow compact dates (the day/month view)', () => {
@@ -1383,5 +1559,199 @@ describe('TransactionRow warranties', () => {
   it('keeps the single Duplicate button on a row with warranties', () => {
     renderRow({ onDuplicate: vi.fn() }, { warrantyCount: 2 });
     expect(screen.getByTitle('Duplicate transaction')).toBeInTheDocument();
+  });
+});
+
+describe('TransactionRow: a provisional amount (issue #2397)', () => {
+  const provisional = { amountIsProvisional: true, isTransfer: true } as Partial<Transaction>;
+
+  it('labels a provisional amount in the desktop row, with what the estimate is', () => {
+    renderRow({}, provisional);
+    const badge = screen.getByTestId('provisional-amount-badge');
+    expect(badge).toHaveTextContent('Estimated amount');
+    // The tooltip says how the estimate stops being one.
+    expect(screen.getByLabelText(/stays an estimate until this account's own file is imported/)).toBeInTheDocument();
+  });
+
+  it('labels a provisional amount in the phone card', () => {
+    renderRow({ wrapped: true }, provisional);
+    expect(screen.getByTestId('provisional-amount-badge')).toHaveTextContent('Estimated amount');
+  });
+
+  it('labels a provisional amount in the Folio payment column', () => {
+    renderRow({ uiStyle: 'folio' }, provisional);
+    expect(screen.getAllByTestId('provisional-amount-badge')).toHaveLength(1);
+  });
+
+  it('shows neither the label nor the action on a confirmed row, or one without the field', () => {
+    const onConfirmAmount = vi.fn();
+    renderRow({ onConfirmAmount }, { amountIsProvisional: false });
+    expect(screen.queryByTestId('provisional-amount-badge')).not.toBeInTheDocument();
+    expect(screen.queryByText('Confirm amount')).not.toBeInTheDocument();
+  });
+
+  it('reads an absent flag as confirmed', () => {
+    renderRow({ onConfirmAmount: vi.fn(), wrapped: true });
+    expect(screen.queryByTestId('provisional-amount-badge')).not.toBeInTheDocument();
+  });
+
+  it('offers Confirm amount beside the inline buttons, without opening the row', () => {
+    const onConfirmAmount = vi.fn();
+    const onRowClick = vi.fn();
+    renderRow({ onConfirmAmount, onRowClick }, provisional);
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm amount' }));
+    expect(onConfirmAmount).toHaveBeenCalledWith(expect.objectContaining({ id: 't1' }));
+    expect(onRowClick).not.toHaveBeenCalled();
+  });
+
+  it('draws the dense action as an icon with its name', () => {
+    const onConfirmAmount = vi.fn();
+    renderRow({ onConfirmAmount, density: 'dense' }, provisional);
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm amount' }));
+    expect(onConfirmAmount).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the label but offers no action when the list passes no handler', () => {
+    renderRow({}, provisional);
+    expect(screen.getByTestId('provisional-amount-badge')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Confirm amount' })).not.toBeInTheDocument();
+  });
+});
+
+describe('TransactionRow deliveries', () => {
+  it('renders no delivery pill on a row without deliveries', () => {
+    renderRow({}, { deliveryCount: 0, deliveryStatus: null });
+    expect(screen.queryByTestId('delivery-status-badge')).not.toBeInTheDocument();
+  });
+
+  it('shows the status pill beside the payee on the table row and on the phone card', () => {
+    renderRow({}, { deliveryCount: 1, deliveryDeliveredCount: 0, deliveryStatus: 'in_transit' });
+    const pills = screen.getAllByTestId('delivery-status-badge');
+    expect(pills.length).toBeGreaterThan(0);
+    pills.forEach((pill) => expect(pill).toHaveTextContent('In transit'));
+  });
+
+  it('hides the pill on phones in the tier row, which a phone draws at Compact and Dense', () => {
+    renderRow({ density: 'compact' }, { deliveryCount: 1, deliveryDeliveredCount: 0, deliveryStatus: 'in_transit' });
+    const [pill] = screen.getAllByTestId('delivery-status-badge');
+    expect(pill).toHaveClass('max-sm:hidden');
+  });
+
+  it('keeps the pill on the phone card at Normal density, where the payee has its own line', () => {
+    renderRow({ wrapped: true }, { deliveryCount: 1, deliveryDeliveredCount: 0, deliveryStatus: 'in_transit' });
+    const [pill] = screen.getAllByTestId('delivery-status-badge');
+    expect(pill).toHaveTextContent('In transit');
+    expect(pill).not.toHaveClass('max-sm:hidden');
+  });
+
+  it('reads how many of several packages are delivered', () => {
+    renderRow({}, { deliveryCount: 2, deliveryDeliveredCount: 1, deliveryStatus: 'in_transit' });
+    expect(screen.getAllByText('1 of 2 delivered').length).toBeGreaterThan(0);
+  });
+});
+
+describe('TransactionRow split lines tooltip (Compact and Dense)', () => {
+  const splitTx: Partial<Transaction> = {
+    isSplit: true,
+    currencyCode: 'USD',
+    amount: -700,
+    categoryId: null,
+    category: null,
+    splits: [
+      { id: 's1', amount: -650, memo: 'May rent', category: { id: 'c9', name: 'Rent' }, transferAccount: null } as any,
+      { id: 's2', amount: -20, memo: null, category: null, transferAccount: { id: 'acc3', name: 'Wallet' } } as any,
+      { id: 's3', amount: -30, memo: null, category: null, transferAccount: null } as any,
+    ],
+  };
+
+  function hoverSplitPill() {
+    const trigger = screen.getByRole('button', { name: /3 split lines/ });
+    fireEvent.pointerEnter(trigger, { pointerType: 'mouse' });
+    return { trigger, tooltip: screen.getByRole('tooltip') };
+  }
+
+  it.each(['compact', 'dense'] as const)(
+    'lists every line with its category or account, formatted amount and memo at %s',
+    (density) => {
+      renderRow(
+        { density, categoryLabelMap: new Map([['c9', 'Housing: Rent']]) },
+        splitTx,
+      );
+      // The pill is still what the row shows; the lines are not inline.
+      expect(screen.getByText('Split (3)')).toBeInTheDocument();
+      expect(screen.queryByText(/Housing: Rent/)).not.toBeInTheDocument();
+
+      const { trigger, tooltip } = hoverSplitPill();
+      expect(trigger).toContainElement(screen.getByText('Split (3)'));
+      expect(tooltip.className).toContain('whitespace-pre-line');
+      expect(tooltip.textContent).toBe(
+        [
+          '3 split lines',
+          'Housing: Rent: -$650.00 (May rent)',
+          '→ Wallet: -$20.00',
+          'Uncategorized: -$30.00',
+        ].join('\n'),
+      );
+    },
+  );
+
+  it('names an incoming transfer line from its account', () => {
+    renderRow(
+      { density: 'compact' },
+      {
+        ...splitTx,
+        amount: 50,
+        splits: [
+          { id: 's1', amount: 30, memo: null, category: null, transferAccount: { id: 'acc3', name: 'Savings' } } as any,
+          { id: 's2', amount: 20, memo: null, category: { id: 'c2', name: 'Refunds' }, transferAccount: null } as any,
+        ],
+      },
+    );
+    fireEvent.pointerEnter(screen.getByRole('button', { name: /2 split lines/ }), { pointerType: 'mouse' });
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Savings →: $30.00');
+  });
+
+  it('renders a line whose amount is missing as unknown, never as zero', () => {
+    renderRow(
+      { density: 'dense' },
+      {
+        ...splitTx,
+        splits: [
+          { id: 's1', amount: null, memo: null, category: { id: 'c9', name: 'Rent' }, transferAccount: null } as any,
+        ],
+      },
+    );
+    fireEvent.pointerEnter(screen.getByRole('button', { name: /1 split line/ }), { pointerType: 'mouse' });
+    const tooltip = screen.getByRole('tooltip');
+    expect(tooltip).toHaveTextContent('Rent: amount unknown');
+    expect(tooltip.textContent).not.toMatch(/0\.00/);
+  });
+
+  it('opens on the pill without opening the row, and the rest of the row still opens it', () => {
+    const onRowClick = vi.fn();
+    renderRow({ density: 'compact', onRowClick }, splitTx);
+    fireEvent.click(screen.getByRole('button', { name: /3 split lines/ }));
+    expect(onRowClick).not.toHaveBeenCalled();
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Rent: -$650.00');
+
+    fireEvent.click(screen.getByText('Coffee Co').closest('tr')!);
+    expect(onRowClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps Normal density as it was: the lines inline, no tooltip', () => {
+    renderRow({ density: 'normal' }, splitTx);
+    expect(screen.queryByRole('button', { name: /split lines/ })).not.toBeInTheDocument();
+    expect(screen.getByText(/Rent: \$650\.00/)).toBeInTheDocument();
+  });
+
+  it('gives a row that is not a split no split tooltip', () => {
+    renderRow({ density: 'compact' });
+    expect(screen.queryByRole('button', { name: /split line/ })).not.toBeInTheDocument();
+  });
+
+  it('gives a split whose lines were not loaded the plain pill', () => {
+    renderRow({ density: 'compact' }, { isSplit: true, splits: undefined as any });
+    expect(screen.getByText('Split')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /split line/ })).not.toBeInTheDocument();
   });
 });

@@ -16,7 +16,7 @@ import {
   MAX_JSONB_SIZE_BYTES,
 } from "../action-history/action-history.service";
 import { RULE_RUN_ENTITY_TYPE } from "../action-history/rule-run-undo";
-import { lockAccountsForBalanceWrite } from "../common/db/locks";
+import { lockCategoryOwnerShared } from "../common/db/locks";
 import { withScopedDb } from "../common/db/scoped-db";
 import { PriorSettlement } from "../loan-installments/loan-settlement.types";
 import { repriceSettledLoanTemplates } from "../loan-installments/reprice-template";
@@ -32,6 +32,8 @@ import { withActionDefaults } from "./rule-references";
 import { PayeeResolution, PlannableRule } from "./rule-effects";
 import { loadAttachmentPresence } from "./rule-facts";
 import {
+  type CandidateSet,
+  type CandidateUnit,
   effectiveRunLimit,
   loadCandidateUnits,
   unitRowInput,
@@ -40,7 +42,11 @@ import { loadRuleApplications } from "./rule-run-applications";
 import { planFingerprint } from "./rule-run-fingerprint";
 import { PlannedUnit, buildRunSnapshots } from "./rule-run-snapshot";
 import { structureTargetAccountIds } from "./rule-structure";
-import { loadRuleTargetAccounts } from "./rule-target-accounts";
+import {
+  loadRuleTargetAccounts,
+  lockRuleTargetsFindUnavailable,
+} from "./rule-target-accounts";
+import { loadRuleSplitPlaces, seedPlacesCache } from "./rule-split-places";
 import { newLoanFactsSource } from "./rule-loan-facts";
 import {
   RuleApplicationRow,
@@ -55,7 +61,10 @@ import {
 import { RuleDefinition } from "./rule-validation";
 import { TransactionRule } from "./transaction-rule.entity";
 import { toRuleResponses } from "./transaction-rule-view";
-import { TransactionRulesApplierService } from "./transaction-rules-applier.service";
+import {
+  CurrencyPlacesCache,
+  TransactionRulesApplierService,
+} from "./transaction-rules-applier.service";
 import { TransactionRulesService } from "./transaction-rules.service";
 import {
   DEFAULT_RULE_APPLICATIONS_LIMIT,
@@ -71,6 +80,11 @@ interface Plan {
   /** Units whose rule asked for an AI review, changed or not (queued on commit only). */
   readonly asking: readonly PlannedUnit[];
   readonly tagsByRow: ReadonlyMap<string, readonly string[]>;
+  /**
+   * The row currencies' places the plan's splits were made at; read under the
+   * lock when the plan is the commit's, and then handed to the split writes.
+   */
+  readonly currencyPlaces: ReadonlyMap<string, number> | undefined;
 }
 
 /**
@@ -93,9 +107,24 @@ function narrowToActiveWindow(
   return { ...filters, startDate, endDate };
 }
 
+/**
+ * The category the other side of a unit's transfer holds, for the plan
+ * (`RulePlanContext.otherSideCategoryId`): a same-owner pair's other leg, or
+ * the split's transfer line that links the row. None across two owners.
+ */
+function otherSide(
+  unit: CandidateUnit,
+  lineOfRow: CandidateSet["lineOfRow"],
+): { otherSideCategoryId?: string | null } {
+  const otherLeg = unit.legs.find((leg) => leg !== unit.primary);
+  if (otherLeg) return { otherSideCategoryId: otherLeg.categoryId ?? null };
+  const line = lineOfRow?.get(unit.primary.id);
+  return line ? { otherSideCategoryId: line.categoryId } : {};
+}
+
 /** The planner's refusals that a person can act on, in the words of the preview. */
 const REFUSAL_REASONS: Readonly<Record<string, RuleRunSkipReason>> = {
-  row_is_transfer_leg: "transfer_leg_category",
+  category_does_not_fit: "transfer_category_on_category_row",
   row_has_splits: "split_category",
   cross_owner_transfer_leg: "cross_owner_transfer_payee",
   empty_render: "empty_render",
@@ -117,6 +146,7 @@ const STRUCTURAL_REFUSAL_REASONS: ReadonlySet<string> = new Set<
   "transfer_account_unavailable",
   "transfer_currency_mismatch",
   "split_amount_unparseable",
+  "split_amount_precision",
   "split_sum_mismatch",
   "split_too_few_parts",
   "row_from_scheduled_posting",
@@ -141,6 +171,11 @@ export function runSkipReason(refused: {
   type: string;
   reason: string;
 }): RuleRunSkipReason | undefined {
+  // A Transfer category where a category row or line holds it: a
+  // `set_category`, or a `split` part (INV-CATEGORY-001).
+  if (refused.reason === "category_does_not_fit") {
+    return "transfer_category_on_category_row";
+  }
   if (isStructuralActionType(refused.type)) {
     return refused.reason === "row_is_transfer_leg" ||
       refused.reason === "row_has_splits" ||
@@ -275,6 +310,11 @@ export class TransactionRulesRunService {
   ): Promise<RuleRunResult> {
     this.assertRange(dto);
     const done = await withScopedDb(this.dataSource, async (m) => {
+      // First lock of the transaction: a category the run writes onto a
+      // category row is fitted under the shared category-owner lock, which
+      // comes before every row lock (`common/db/locks.ts`); re-entrant, so
+      // the write's fit takes it again.
+      await lockCategoryOwnerShared(m, userId);
       const rule = await this.usableRule(m, userId, ruleId, true);
       const plan = await this.plan(m, userId, rule, dto, true);
       if (plan.preview.fingerprint !== dto.fingerprint) {
@@ -316,15 +356,38 @@ export class TransactionRulesRunService {
       // before the first write. Without it each row's write locked its own
       // target as it went, so two runs (or a run and a create) converting in
       // opposite directions could take two accounts in opposite orders.
-      await lockAccountsForBalanceWrite(
+      //
+      // The plan read those accounts without a lock, so one closed (or
+      // deleted) since is seen only here: a close holds the row lock until it
+      // commits, and the read after the lock sees what it committed. The run
+      // commits only the plan that was previewed (INV-RULE-003), so it is not
+      // re-planned into a skip: it refuses, before any write, with the
+      // fingerprint a preview now returns (INV-RULE-001).
+      const unavailable = await lockRuleTargetsFindUnavailable(
         m,
+        userId,
         plan.writable.flatMap(({ effects }) =>
           effects.changes.structure
             ? structureTargetAccountIds(effects.changes.structure)
             : [],
         ),
-        userId,
       );
+      if (unavailable.length > 0) {
+        // The new fingerprint is a preview's: read without locks, so nothing
+        // is locked after the accounts out of the run's order.
+        const now = await this.plan(m, userId, rule, dto, false);
+        throw new ConflictException({
+          message: tr(
+            "errors.transactionRules.targetAccountChanged",
+            "An account this rule moves money into was closed or removed since the preview. Review the new preview and run again",
+          ),
+          errorCode: "PREVIEW_CHANGED",
+          // What changed, so a client can say it (the new preview names the
+          // rows, skipped as transfer_account_unavailable).
+          reason: "target_account_unavailable",
+          fingerprint: now.preview.fingerprint,
+        });
+      }
       // A payee the rule creates is created once per row (both legs of a
       // transfer share it), inside this transaction, before the row is
       // written; the snapshots then hold its id.
@@ -334,6 +397,14 @@ export class TransactionRulesRunService {
       // commit, never in here (INV-CACHE-001).
       const affectedAccountIds = new Set<string>();
       const settledScheduleIds = new Set<string>();
+      // Each currency's places are read once for the run, not once per row:
+      // the plan read them under the lock, and the writes check against those.
+      const placesCache: CurrencyPlacesCache = new Map();
+      seedPlacesCache(
+        placesCache,
+        plan.currencyPlaces,
+        plan.writable.map(({ unit }) => unit.primary.currencyCode),
+      );
       for (const { unit, effects } of plan.writable) {
         const resolved = await this.applier.resolveCreatedPayee(
           m,
@@ -353,6 +424,7 @@ export class TransactionRulesRunService {
             "manual",
             affectedAccountIds,
             settledScheduleIds,
+            placesCache,
           );
           if (leg === unit.primary) writtenEffects = result;
         }
@@ -524,9 +596,9 @@ export class TransactionRulesRunService {
     const settles = rule.actions.some(
       (action) => action.type === SETTLE_LOAN_INSTALLMENT,
     );
-    const { units, truncated } =
+    const { units, truncated, lineOfRow } =
       scan === null
-        ? { units: [], truncated: false }
+        ? { units: [], truncated: false, lineOfRow: undefined }
         : await loadCandidateUnits(
             m,
             userId,
@@ -552,6 +624,14 @@ export class TransactionRulesRunService {
     );
 
     const accounts = await loadRuleTargetAccounts(m, userId, [rule]);
+    // The commit reads the places its split writes hold the parts to under
+    // their lock (INV-MONEY-001), so the plan refuses what the write would.
+    const currencyPlaces = await loadRuleSplitPlaces(
+      m,
+      [rule],
+      units.map((unit) => unit.primary.currencyCode),
+      { lock },
+    );
     const skipped: RuleRunSkippedRow[] = [];
     // Payee names looked up for this preview or commit; nothing is created here.
     const payeeLookups = new Map<string, PayeeResolution | null>();
@@ -589,8 +669,12 @@ export class TransactionRulesRunService {
         {
           crossOwnerTransferLeg: unit.crossOwnerTransferLeg,
           accounts,
+          currencyPlaces,
           transactionId: primary.id,
           priorSettlements: prior,
+          // The other side the category write sets (INV-CATEGORY-002): a
+          // same-owner pair's other leg, or the line that links this row.
+          ...otherSide(unit, lineOfRow),
         },
         payeeLookups,
         loans,
@@ -608,9 +692,15 @@ export class TransactionRulesRunService {
         }
       }
       if (entry && Object.keys(entry.changes).length > 0) {
-        const reconciled = unit.legs.some(
-          (leg) => leg.status === TransactionStatus.RECONCILED,
-        );
+        // A category written onto a split's linked row is written onto its
+        // line too (INV-CATEGORY-002): a reconciled parent keeps it.
+        const reconciled =
+          unit.legs.some(
+            (leg) => leg.status === TransactionStatus.RECONCILED,
+          ) ||
+          (entry.changes.categoryId !== undefined &&
+            lineOfRow?.get(primary.id)?.parentStatus ===
+              TransactionStatus.RECONCILED);
         if (reconciled && (await strictLock())) {
           skipped.push({
             transactionId: primary.id,
@@ -689,6 +779,7 @@ export class TransactionRulesRunService {
       writable,
       asking,
       tagsByRow,
+      currencyPlaces,
     };
   }
 }

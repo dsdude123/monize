@@ -78,6 +78,7 @@
     "wasAmount": "auparavant {amount}",
     "usualDay": "Généralement vers le {day} du mois",
     "nextBill": "Prochaine facture",
+    "nextBillLoadFailed": "Impossible de charger la prochaine facture.",
     "viewBills": "Voir dans Factures & Dépôts"
   },
   "keyInfo": {
@@ -92,6 +93,7 @@
     "aliases": "Alias",
     "largestTransaction": "Transaction la plus élevée",
     "largestValue": "{amount} le {date}",
+    "largestUnknownRates": "Inconnu : aucun taux de change de {currencies} vers {reportingCurrency}. Ajoutez ou actualisez les taux sur la page Devises.",
     "overpaymentFor": "Bénéficiaire de remboursement anticipé pour",
     "website": "Site web",
     "address": "Adresse",

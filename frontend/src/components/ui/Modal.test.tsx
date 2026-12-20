@@ -25,6 +25,15 @@ afterEach(() => {
 });
 
 describe('Modal', () => {
+  it('sits near the top of the screen when anchored, and centred otherwise', () => {
+    const { rerender } = render(<Modal isOpen onClose={vi.fn()} title="T">body</Modal>);
+    const backdrop = () => screen.getByRole('dialog').parentElement as HTMLElement;
+    expect(backdrop().className).toContain('items-center');
+    rerender(<Modal isOpen onClose={vi.fn()} title="T" anchorTop>body</Modal>);
+    expect(backdrop().className).toContain('items-start');
+    expect(backdrop().className).not.toContain('items-center');
+  });
+
   it('renders nothing when not open', () => {
     const { container } = render(<Modal isOpen={false}>Content</Modal>);
     expect(container.firstChild).toBeNull();
@@ -343,6 +352,49 @@ describe('Modal', () => {
           <Modal isOpen={false} pushHistory onClose={childClose}>Child</Modal>
         </>
       );
+    });
+
+    it('lets the next modal close on Back after one closed itself with no other open', () => {
+      const first = render(<Modal isOpen pushHistory onClose={vi.fn()}>First</Modal>);
+      first.rerender(<Modal isOpen={false} pushHistory onClose={vi.fn()}>First</Modal>);
+      expect(backSpy).toHaveBeenCalledTimes(1);
+      // The popstate that back() causes, arriving with no modal open to see it.
+      act(() => {
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+      first.unmount();
+
+      const onClose = vi.fn();
+      render(<Modal isOpen pushHistory onClose={onClose}>Second</Modal>);
+      act(() => {
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the parent open when a child closed by itself pops its entry', () => {
+      const parentClose = vi.fn();
+      const { rerender } = render(
+        <>
+          <Modal isOpen pushHistory onClose={parentClose}>Parent</Modal>
+          <Modal isOpen pushHistory onClose={vi.fn()}>Child</Modal>
+        </>,
+      );
+      rerender(
+        <>
+          <Modal isOpen pushHistory onClose={parentClose}>Parent</Modal>
+          <Modal isOpen={false} pushHistory onClose={vi.fn()}>Child</Modal>
+        </>,
+      );
+      act(() => {
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+      expect(parentClose).not.toHaveBeenCalled();
+      // The next Back is the reader's, and closes the parent.
+      act(() => {
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+      expect(parentClose).toHaveBeenCalledTimes(1);
     });
 
     it('cleans up modal stack on unmount', () => {
@@ -773,6 +825,23 @@ describe('Modal header, footer and body', () => {
     expect(wrapper.className).toContain('p-4');
   });
 
+  describe('height cap', () => {
+    it('lets a default panel grow to the viewport less the backdrop inset before it scrolls', () => {
+      render(<Modal isOpen={true}>Content</Modal>);
+      const dialog = screen.getByRole('dialog');
+      const backdrop = dialog.parentElement!;
+      // 2rem is the backdrop's p-4 on both edges; the two move together.
+      expect(backdrop.className).toMatch(/(^|\s)p-4(\s|$)/);
+      expect(dialog.className).toContain('max-h-[calc(100dvh-2rem)]');
+      expect(dialog.className).toContain('overflow-y-auto');
+      // A fraction of the viewport scrolled a long form while the window
+      // still had room for it.
+      expect(dialog.className).not.toMatch(/max-h-\[\d+d?vh\]/);
+      // Content-sized: the cap is a ceiling, never a height.
+      expect(dialog.className).not.toMatch(/(^|\s)h-\[/);
+    });
+  });
+
   describe('fixedHeight', () => {
     const open = (props: Partial<React.ComponentProps<typeof Modal>> = {}) =>
       render(
@@ -787,7 +856,7 @@ describe('Modal header, footer and body', () => {
       for (const cls of ['h-[min(90vh,56rem)]', 'flex', 'flex-col', 'overflow-hidden']) {
         expect(dialog.className).toContain(cls);
       }
-      expect(dialog.className).not.toContain('max-h-[90vh]');
+      expect(dialog.className).not.toContain('max-h-[calc(100dvh-2rem)]');
       expect(dialog.className).not.toContain('overflow-y-auto');
     });
 
@@ -823,7 +892,7 @@ describe('Modal header, footer and body', () => {
     it('changes nothing by default', () => {
       open({ padding: 'md' });
       const dialog = screen.getByRole('dialog');
-      expect(dialog.className).toContain('max-h-[90vh]');
+      expect(dialog.className).toContain('max-h-[calc(100dvh-2rem)]');
       expect(dialog.className).toContain('overflow-y-auto');
       expect(dialog.className).not.toContain('h-[min(90vh,56rem)]');
       expect(dialog.className).not.toContain('flex-col');
@@ -833,6 +902,26 @@ describe('Modal header, footer and body', () => {
       expect(footer.className).not.toContain('shrink-0');
       const body = screen.getByText('Body text').parentElement!;
       expect(body.className).toBe('p-4 sm:p-6');
+    });
+
+    it('fills the viewport less the backdrop inset when asked for the viewport', () => {
+      open({ fixedHeight: 'viewport' });
+      const dialog = screen.getByRole('dialog');
+      for (const cls of ['h-[calc(100dvh-2rem)]', 'flex', 'flex-col', 'overflow-hidden']) {
+        expect(dialog.className).toContain(cls);
+      }
+      expect(dialog.className).not.toContain('h-[min(90vh,56rem)]');
+      expect(dialog.className).not.toContain('max-h-[calc(100dvh-2rem)]');
+      const body = screen.getByText('Body text').parentElement!;
+      expect(body.className).toContain('min-h-0');
+    });
+
+    it('ends inside the viewport at the viewport height when anchored to the top', () => {
+      // The anchored backdrop starts the panel 4dvh down, not 1rem.
+      open({ fixedHeight: 'viewport', anchorTop: true });
+      const dialog = screen.getByRole('dialog');
+      expect(dialog.className).toContain('h-[calc(96dvh-1rem)]');
+      expect(dialog.className).not.toContain('h-[calc(100dvh-2rem)]');
     });
 
     it('is ignored by the drawer variant', () => {
@@ -863,8 +952,8 @@ describe('Modal header, footer and body', () => {
       ]) {
         expect(dialog.className).toContain(cls);
       }
-      expect(dialog.className).toContain('max-h-[90vh]');
-      expect(dialog.className).toContain('rounded-lg');
+      expect(dialog.className).toContain('max-h-[calc(100dvh-2rem)]');
+      expect(dialog.className).toContain('rounded-(--ui-radius-dialog)');
       // Never the bare utility: it would sort before `rounded-lg` and lose.
       expect(dialog.className).not.toMatch(/(^|\s)h-dvh(\s|$)/);
     });

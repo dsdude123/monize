@@ -1,9 +1,11 @@
 import { Injectable, Logger } from "@nestjs/common";
+import { categoryTypeFromIncomeFlag } from "../categories/category-type.util";
 import { DataSource } from "typeorm";
 import { withScopedDb } from "../common/db/scoped-db";
 import * as bcrypt from "bcryptjs";
 import { withSystemContext } from "../common/db/with-context";
 import { DEMO_USER_EMAIL, DEMO_USER_PASSWORD } from "./demo-credentials";
+import { upsertDemoCryptoCurrency } from "./demo-seed-data/crypto-rates";
 
 @Injectable()
 export class SeedService {
@@ -63,6 +65,7 @@ export class SeedService {
       { code: "CZK", name: "Czech Koruna", symbol: "Kč", decimals: 2 },
       { code: "ILS", name: "Israeli Shekel", symbol: "₪", decimals: 2 },
       { code: "CLP", name: "Chilean Peso", symbol: "CL$", decimals: 0 },
+      { code: "MYR", name: "Malaysian Ringgit", symbol: "RM", decimals: 2 },
       { code: "PHP", name: "Philippine Peso", symbol: "₱", decimals: 2 },
     ];
 
@@ -80,7 +83,18 @@ export class SeedService {
       );
     }
 
-    this.logger.log(`Seeded ${currencies.length} currencies`);
+    // The demo's coin: a CRYPTO currency priced from its Yahoo pair. An
+    // existing FIAT row of the code is left as it is (INV-CRYPTO-001).
+    const coinSeeded = await withScopedDb(this.dataSource, (manager) =>
+      upsertDemoCryptoCurrency(manager),
+    );
+    if (!coinSeeded) {
+      this.logger.warn(
+        "BTC exists as a FIAT currency and was not re-typed to CRYPTO for the demo",
+      );
+    }
+
+    this.logger.log(`Seeded ${currencies.length + 1} currencies`);
   }
 
   private async seedDemoUser(): Promise<string> {
@@ -116,22 +130,32 @@ export class SeedService {
 
     // Income categories
     const incomeCategories = [
-      { name: "Salary", icon: "💰", color: "#2ECC71", isIncome: true },
-      { name: "Freelance", icon: "💼", color: "#1ABC9C", isIncome: true },
+      { name: "Salary", icon: "wallet", color: "#2ECC71", isIncome: true },
+      {
+        name: "Freelance",
+        icon: "briefcase",
+        color: "#1ABC9C",
+        isIncome: true,
+      },
       {
         name: "Investment Income",
-        icon: "📈",
+        icon: "trending-up",
         color: "#3498DB",
         isIncome: true,
       },
-      { name: "Other Income", icon: "💵", color: "#16A085", isIncome: true },
+      {
+        name: "Other Income",
+        icon: "banknote",
+        color: "#16A085",
+        isIncome: true,
+      },
     ];
 
     // Expense categories with subcategories
     const expenseCategories = [
       {
         name: "Housing",
-        icon: "🏠",
+        icon: "house",
         color: "#E74C3C",
         subcategories: [
           "Rent/Mortgage",
@@ -142,7 +166,7 @@ export class SeedService {
       },
       {
         name: "Transportation",
-        icon: "🚗",
+        icon: "car",
         color: "#3498DB",
         subcategories: [
           "Fuel",
@@ -153,43 +177,43 @@ export class SeedService {
       },
       {
         name: "Food",
-        icon: "🍽️",
+        icon: "utensils",
         color: "#E67E22",
         subcategories: ["Groceries", "Restaurants", "Coffee Shops"],
       },
       {
         name: "Shopping",
-        icon: "🛍️",
+        icon: "shopping-bag",
         color: "#9B59B6",
         subcategories: ["Clothing", "Electronics", "Home Goods"],
       },
       {
         name: "Entertainment",
-        icon: "🎬",
+        icon: "clapperboard",
         color: "#F39C12",
         subcategories: ["Movies", "Concerts", "Streaming Services", "Games"],
       },
       {
         name: "Health",
-        icon: "⚕️",
+        icon: "stethoscope",
         color: "#27AE60",
         subcategories: ["Insurance", "Doctor Visits", "Pharmacy", "Gym"],
       },
       {
         name: "Education",
-        icon: "📚",
+        icon: "book-open",
         color: "#2980B9",
         subcategories: ["Tuition", "Books", "Courses"],
       },
       {
         name: "Personal Care",
-        icon: "💇",
+        icon: "scissors",
         color: "#8E44AD",
         subcategories: ["Haircut", "Cosmetics", "Spa"],
       },
       {
         name: "Bills & Utilities",
-        icon: "📄",
+        icon: "file-text",
         color: "#C0392B",
         subcategories: [
           "Phone",
@@ -201,14 +225,14 @@ export class SeedService {
       },
       {
         name: "Gifts & Donations",
-        icon: "🎁",
+        icon: "gift",
         color: "#E91E63",
         subcategories: [],
       },
-      { name: "Travel", icon: "✈️", color: "#00BCD4", subcategories: [] },
+      { name: "Travel", icon: "plane", color: "#00BCD4", subcategories: [] },
       {
         name: "Miscellaneous",
-        icon: "📌",
+        icon: "pin",
         color: "#95A5A6",
         subcategories: [],
       },
@@ -220,9 +244,16 @@ export class SeedService {
     for (const cat of incomeCategories) {
       await withScopedDb(this.dataSource, (manager) =>
         manager.query(
-          `INSERT INTO categories (user_id, name, icon, color, is_income)
+          `INSERT INTO categories (user_id, name, icon, color, category_type)
          VALUES ($1, $2, $3, $4, $5)`,
-          [userId, cat.name, cat.icon, cat.color, cat.isIncome],
+          [
+            userId,
+            cat.name,
+            cat.icon,
+            cat.color,
+            // income-flag-ok: the seed list's own flag
+            categoryTypeFromIncomeFlag(cat.isIncome),
+          ],
         ),
       );
       categoryCount++;
@@ -232,10 +263,10 @@ export class SeedService {
     for (const cat of expenseCategories) {
       const parentResult = await withScopedDb(this.dataSource, (manager) =>
         manager.query(
-          `INSERT INTO categories (user_id, name, icon, color, is_income)
+          `INSERT INTO categories (user_id, name, icon, color, category_type)
          VALUES ($1, $2, $3, $4, $5)
          RETURNING id`,
-          [userId, cat.name, cat.icon, cat.color, false],
+          [userId, cat.name, cat.icon, cat.color, "expense"],
         ),
       );
       categoryCount++;
@@ -246,9 +277,9 @@ export class SeedService {
       for (const subName of cat.subcategories) {
         await withScopedDb(this.dataSource, (manager) =>
           manager.query(
-            `INSERT INTO categories (user_id, parent_id, name, is_income)
+            `INSERT INTO categories (user_id, parent_id, name, category_type)
            VALUES ($1, $2, $3, $4)`,
-            [userId, parentId, subName, false],
+            [userId, parentId, subName, "expense"],
           ),
         );
         categoryCount++;

@@ -22,8 +22,8 @@ vi.mock('@/hooks/useExchangeRates', () => ({
 }));
 
 const STABLE_RANGE = { start: '2025-01-01', end: '2026-01-01' };
-vi.mock('@/hooks/useDateRange', () => ({
-  useDateRange: () => ({
+vi.mock('@/hooks/useReportPeriod', () => ({
+  useReportPeriod: () => ({
     dateRange: '1y',
     setDateRange: vi.fn(),
     startDate: '',
@@ -178,6 +178,8 @@ describe('InvestmentTransactionHistoryReport', () => {
     expect(screen.getByText('Total Volume')).toBeInTheDocument();
     expect(screen.getByText('Action Types')).toBeInTheDocument();
     expect(screen.getByText('Securities Traded')).toBeInTheDocument();
+    // INV-CHARGE-006: the Fees/Taxes column is the gain side.
+    expect(screen.getByTestId('investment-gain-note')).toHaveTextContent(/after investment fees and taxes/);
   });
 
   it('renders activity summary with action badges', async () => {
@@ -366,6 +368,32 @@ describe('InvestmentTransactionHistoryReport', () => {
     expect(screen.getByText('2')).toBeInTheDocument();
   });
 
+  it('names a brokerage by its main account name, without the " - Brokerage" suffix', async () => {
+    mockGetTransactions.mockResolvedValue({
+      data: [
+        {
+          id: 'tx1',
+          accountId: 'acc-1',
+          security: { symbol: 'AAPL', name: 'Apple Inc.' },
+          transactionDate: '2024-01-15',
+          quantity: 10,
+          price: 150,
+          totalAmount: 1500,
+          action: 'BUY',
+        },
+      ],
+      pagination: { hasMore: false },
+    });
+    mockGetInvestmentAccounts.mockResolvedValue([
+      { id: 'acc-1', name: 'TFSA - Brokerage', accountSubType: 'INVESTMENT_BROKERAGE', currencyCode: 'CAD' },
+    ]);
+    await act(async () => {
+      render(<InvestmentTransactionHistoryReport />);
+    });
+    await waitFor(() => expect(screen.getAllByText('TFSA').length).toBeGreaterThan(0));
+    expect(screen.queryByText('TFSA - Brokerage')).not.toBeInTheDocument();
+  });
+
   it('exercises every sortable column on the transaction table', async () => {
     mockGetTransactions.mockResolvedValue({
       data: [
@@ -417,7 +445,7 @@ describe('InvestmentTransactionHistoryReport', () => {
     const columnHeaderRow = container.querySelector('table thead tr.hidden');
     if (!columnHeaderRow) throw new Error('column header row (hidden sm:table-row) not found');
     const headerCount = columnHeaderRow.querySelectorAll('th').length;
-    expect(headerCount).toBe(7);
+    expect(headerCount).toBe(8);
     for (let pass = 0; pass < 2; pass += 1) {
       for (let i = 0; i < headerCount; i += 1) {
         const ths = columnHeaderRow.querySelectorAll('th');

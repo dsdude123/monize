@@ -4,7 +4,8 @@
     "subtitle": "Isi tag, kategori, dan penerima secara otomatis saat transaksi dibuat atau diimpor",
     "createButton": "Buat aturan",
     "loading": "Memuat aturan...",
-    "totalCount": "{count, plural, other {# aturan}}"
+    "totalCount": "{count, plural, other {# aturan}}",
+    "eyebrow": "Otomatisasi"
   },
   "empty": {
     "title": "Belum ada aturan",
@@ -232,10 +233,16 @@
       "directionFrom": "Pemasukan: uang datang dari akun lain",
       "clearCategory": "Hapus kategori",
       "clearCategoryHelp": "Transfer tidak memiliki kategori. Matikan untuk mempertahankan kategori yang sudah dimiliki transaksi.",
+      "convertCategory": "Kategori untuk transfer (opsional)",
       "splitPayee": "Penerima transaksi (opsional)",
-      "splitHint": "Setiap bagian mengambil jumlahnya dari tangkapan pada pola di atas, atau mengambil sisanya. Bagian-bagian harus berjumlah sama dengan jumlah transaksi, jika tidak aturan tidak akan mengubahnya.",
-      "splitNoCaptures": "Belum ada tangkapan yang didefinisikan. Tulis nama dalam kurung kurawal pada pola di atas, misalnya PRINCIPAL: {example}, untuk memakainya di sini sebagai jumlah.",
+      "splitHint": "Setiap bagian mengambil jumlah tetap, persentase dari transaksi, jumlah dari tangkapan pada pola di atas, atau sisanya. Jumlah bagian-bagian harus sama dengan jumlah transaksi; jika tidak, aturan membiarkannya.",
+      "splitNoCaptures": "Untuk mengambil jumlah dari teks transaksi, tulis sebuah nama dalam kurung kurawal pada pola di atas, misalnya PRINCIPAL: {example}, lalu pilih sebagai jumlah di sini.",
       "partAmountPlaceholder": "Pilih jumlah...",
+      "partFixed": "Jumlah tetap",
+      "partPercent": "Persentase dari transaksi",
+      "partFixedValue": "Jumlah tetap",
+      "partPercentValue": "Persentase",
+      "partPercentSuffix": "%",
       "partRest": "Sisanya",
       "partAccount": "Akun",
       "partPayee": "Penerima sisi lainnya (opsional)",
@@ -248,6 +255,8 @@
       "splitGuidePart1": "Bagian 1: {first} sebagai transfer ke akun pinjaman",
       "splitGuidePart2": "Bagian 2: {second} sebagai kategori “Pinjaman: Bunga”",
       "splitGuideResult": "Hasil untuk -1500,75: -1200,50 ditransfer ke akun pinjaman dan -300,25 beban bunga.",
+      "splitGuideFixedTitle": "Tanpa jumlah dalam teks",
+      "splitGuideFixed": "Pilih “Jumlah tetap” atau “Persentase dari transaksi” untuk sebuah bagian dan ketik angkanya, dan “Sisanya” untuk bagian yang mengambil sisa. Jika semua bagian berupa persentase, totalnya harus tepat 100%; jika tidak, totalnya harus kurang dari 100% dan satu bagian harus mengambil sisanya. Misalnya, untuk -150.00: 100.00 sebagai Asuransi, 30.00 sebagai Biaya, dan sisanya, -20.00, sebagai Lainnya.",
       "splitGuideTip": "Tips: atur tanggal mulai di “Aktif antara” agar transaksi lama yang sudah direkonsiliasi tidak berubah, dan gunakan panel Uji sebelum menyimpan.",
       "convertGuide": "Pengeluaran menjadi transfer ke akun yang dipilih, dan pemasukan menjadi transfer dari akun itu. Hanya saldo akun lainnya yang berubah. Tips: gunakan “Aktif antara” agar transaksi lama tidak berubah.",
       "splitGuideName1": "pokok",
@@ -277,7 +286,8 @@
         "interestCategory": "Kategori bunga (opsional)",
         "interestCategoryPlaceholder": "Kategori bunga milik pinjaman itu sendiri",
         "autoPostTitle": "Pembayaran terjadwal pinjaman memposting dirinya sendiri",
-        "autoPostBody": "Posting otomatis aktif untuk pembayaran terjadwal pinjaman ini, sehingga keduanya, pembayaran itu dan debit bank yang dilunasi aturan ini, akan membayar angsuran yang sama. Matikan posting otomatis pada pembayaran terjadwal."
+        "autoPostBody": "Posting otomatis aktif untuk pembayaran terjadwal pinjaman ini, sehingga keduanya, pembayaran itu dan debit bank yang dilunasi aturan ini, akan membayar angsuran yang sama. Matikan posting otomatis pada pembayaran terjadwal.",
+        "autoPostBodyOccurrence": "Angsuran mendatang dari pembayaran terjadwal pinjaman ini diatur untuk diposting sendiri, sehingga angsuran itu dan debit bank yang dilunasi aturan ini bisa sama-sama membayarnya. Matikan posting otomatis angsuran itu di Edit Kemunculan."
       }
     },
     "actionTypes": {
@@ -347,6 +357,7 @@
         "UNKNOWN_CAPTURE": "Ini memakai tangkapan yang tidak didefinisikan oleh kondisi mana pun dalam aturan ini.",
         "LOOKS_LIKE_REGEX": "Ekspresi reguler tidak didukung: | \\ dan kelas kurung pendek seperti [xy] dicocokkan sebagai karakter biasa, jadi pola yang ditulis sebagai regex tidak pernah cocok dengan yang dimaksud. Untuk mencocokkan salah satu dari beberapa teks, tambahkan grup “Salah satu dari ini” dan isi dengan satu kondisi untuk tiap teks.",
         "PATTERN_WITHOUT_WILDCARD": "Tanpa * pola ini harus sama dengan seluruh teks. Gunakan operator “adalah” untuk seluruh teks, “mengandung” untuk sebagiannya, atau beri * di sekitar teks, misalnya *kopi*.",
+        "SPLIT_PERCENT_TOTAL": "Jika semua bagian berupa persentase, totalnya harus tepat 100%. Jika tidak, totalnya harus kurang dari 100% dan satu bagian harus mengambil sisanya.",
         "REFERENCE_NOT_FOUND": "Item yang dipilih di sini sudah tidak ada. Pilih yang lain.",
         "NAME_REQUIRED": "Masukkan nama untuk aturan.",
         "UNKNOWN": "Bagian ini tidak valid."
@@ -456,7 +467,7 @@
     },
     "skipReasons": {
       "reconciled_locked": "sudah direkonsiliasi dan terkunci",
-      "transfer_leg_category": "merupakan transfer, yang tidak memiliki kategori",
+      "transfer_category_on_category_row": "ini bukan transfer, dan kategori transfer hanya dapat digunakan pada transfer",
       "split_category": "dipecah, sehingga kategori milik pecahannya",
       "cross_owner_transfer_payee": "merupakan transfer ke pemilik lain, yang penerimanya tidak boleh diubah aturan ini",
       "empty_render": "teks sebuah tindakan menjadi kosong untuknya",
@@ -471,6 +482,7 @@
       "transfer_account_unavailable": "akun transfer tidak tersedia (sudah dihapus atau bukan milik Anda)",
       "transfer_currency_mismatch": "akun transfer memakai mata uang lain",
       "split_amount_unparseable": "jumlah dalam teksnya tidak dapat dibaca sebagai angka",
+      "split_amount_precision": "sebuah jumlah memiliki lebih banyak angka desimal daripada yang dimiliki mata uangnya",
       "split_sum_mismatch": "bagian-bagiannya tidak berjumlah sama dengan jumlahnya",
       "split_too_few_parts": "kurang dari dua bagian tersisa setelah jumlah nol dibuang",
       "row_from_scheduled_posting": "itu diposting dari pembayaran terjadwal pinjaman, yang sudah membayar angsuran itu",
@@ -516,6 +528,7 @@
     },
     "errors": {
       "PREVIEW_CHANGED": "Transaksi atau aturan berubah sejak pratinjau. Tinjau pratinjau baru lalu jalankan lagi.",
+      "PREVIEW_CHANGED_TARGET_ACCOUNT": "Akun tujuan uang dari aturan ini telah ditutup atau dihapus sejak pratinjau. Tinjau pratinjau baru lalu jalankan lagi.",
       "RUN_TOO_LARGE": "Proses ini mengubah terlalu banyak transaksi untuk dibatalkan dalam satu langkah. Persempit akun atau tanggal lalu coba lagi.",
       "INVALID_RULE": "Aturan ini tidak valid, sehingga tidak dapat dijalankan. Buka dan perbaiki terlebih dahulu.",
       "DATE_RANGE_INVALID": "Tanggal mulai tidak boleh setelah tanggal akhir.",

@@ -4,7 +4,6 @@ import { useState } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { TOUR_ANCHORS, tourAnchor } from "@/lib/tours/anchors";
-import { docsUrl } from "@/lib/docs-links";
 import {
   ArrowPathIcon,
   UsersIcon,
@@ -30,6 +29,7 @@ import {
   SharedError,
   SharedTabs,
 } from "@/components/shared-expenses/SharedPrimitives";
+import { useMobileAddAction } from "@/store/mobileAddActionStore";
 const SharedGroupForm = dynamic(
   () =>
     import("@/components/shared-expenses/SharedGroupForm").then(
@@ -74,12 +74,17 @@ function GroupsContent() {
   );
   const totalPages = Math.max(1, Math.ceil((visible?.length ?? 0) / 25));
   const currentPage = Math.min(page, totalPages);
+  // The People tab names its own (a new contact); retained finance has none.
+  useMobileAddAction(tab === "groups" ? t("newGroup") : null, () =>
+    setForm(true),
+  );
   return (
     <PageLayout>
       <main className="px-4 sm:px-6 lg:px-12 pt-6 pb-8 space-y-5">
         <PageHeader
           title={t("title")}
-          helpUrl={docsUrl("sharedExpenses")}
+          eyebrow={t("eyebrow")}
+          help="sharedExpenses"
           subtitle={t("subtitle")}
           actions={
             <div className="flex flex-wrap items-stretch gap-2">
@@ -190,8 +195,16 @@ function GroupsContent() {
               <Card>
                 <EmptyState
                   icon={<UsersIcon />}
-                  title={t("emptyGroups")}
-                  description={t("emptyGroupsHelp")}
+                  {...(groups.data.groups.length === 0
+                    ? {
+                        title: t("emptyGroups"),
+                        description: t("emptyGroupsHelp"),
+                        help: "sharedExpenseGroups" as const,
+                      }
+                    : {
+                        title: t("noMatchingGroups"),
+                        description: t("noMatchingGroupsHelp"),
+                      })}
                   action={
                     <Button onClick={() => setForm(true)}>
                       {t("newGroup")}

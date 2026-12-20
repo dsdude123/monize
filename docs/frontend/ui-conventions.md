@@ -40,7 +40,7 @@ Both are resolved server-side in one walk up the ancestry: read `category.effect
 
 `components/ui/Badge.tsx` is the small status pill (previously hand-rolled ~50 times). Pass `variant` and `size`; pass `as="button"` where the pill is also a control, rather than nesting a button in a span. It deliberately does not absorb pills whose colour *means* something -- `CategoryPill`, `AccountTypePill` and `SCHEDULED_KIND_CHIP_CLASSES` are each already one source of truth, exempted by name.
 
-A warranty's status pill is `WarrantyStatusBadge` (`components/warranties/WarrantyStatusBadge.tsx`), fed by the server's `status` and `daysLeft`; no component compares a warranty's dates itself (WTY-002).
+A warranty's status pill is `WarrantyStatusBadge` (`components/warranties/WarrantyStatusBadge.tsx`), fed by the server's `status` and `daysLeft`; no surface compares a warranty's expiry with today, or reads today itself, to decide a status (WTY-002, `components/warranties/warranty-status.guard.test.ts`).
 
 `components/ui/Table.tsx` is constants (`TABLE_CLASS`, `TH_CLASS`, `TD_CLASS`) plus thin `Th`/`Td` cells, not a `<Table>` wrapper -- these tables are hand-laid with colspans and sticky cells. `SortableHeader` deliberately stays off `TH_CLASS` (about twenty-five report tables draw a lighter header, and folding it in would restyle every report).
 
@@ -49,6 +49,24 @@ A warranty's status pill is `WarrantyStatusBadge` (`components/warranties/Warran
 ## The card shadow is `--shadow-card`; the bare `shadow` reads no token
 
 Tailwind v4 trap: the bare `shadow` utility is a legacy alias with the stock value compiled in, so redefining `--shadow-sm` in `@theme` touches `shadow-sm` (worn by form fields) and leaves cards flat. `ui-conventions.test.ts` fails on a `--shadow-sm` redefinition. Card elevation goes through `--shadow-card`, worn by `CARD_CLASS`.
+
+**In dark mode a card is lit from above, not haloed.** `CARD_CLASS` wears `dark:shadow-card-dark`: a 1px white top-edge highlight at 5% over a plain dark drop, so the card reads as raised on every palette. It replaced `dark:shadow-gray-700/50`, a light glow that ringed every panel. A floating surface over a card (a chart tooltip) takes `dark:shadow-popover-dark`, the same highlight over a deeper drop. `Card.test.tsx` pins the card's.
+
+## A loading placeholder sweeps; a live indicator pulses
+
+A placeholder wears `animate-pulse skeleton-shimmer` (`Skeleton` does already). The shimmer, defined in `src/app/globals.css`, is a `::after` highlight that travels across the element and replaces the pulse while it runs. Under reduced motion it is never drawn and the pulse remains, which is also why the pulse class stays: tests find a loading state by `.animate-pulse`. A pulse that signals something live (a status dot, a typing cursor, an indeterminate progress bar) stays bare and is listed with its reason in `src/test/skeleton-shimmer.guard.test.ts`, which fails on any other bare pulse.
+
+## A menu eases in through `MENU_ENTER_CLASS`
+
+A dropdown or popover panel arrives through `MENU_ENTER_CLASS` (`components/ui/menu-motion.ts`): it fades in and grows from 95% over 150ms through the `starting:` (`@starting-style`) variant, the same mechanism as `Modal`'s panel, so it needs no open or closing state. Pair it with `MENU_ORIGIN_LEFT` or `MENU_ORIGIN_RIGHT` for the edge it hangs from, or it grows out of its own centre. A panel a guided tour measures on open (the notification list) keeps no entrance, so the spotlight never measures a half-scaled panel.
+
+**The app header is glass where the browser can blur.** Behind `supports-[backdrop-filter]:` it is the card colour at 70-75% over `backdrop-blur-md`, edged by a hairline rather than a shadow; without backdrop filters it stays solid. Its inline transform already makes it the containing block for its fixed children, so the blur moves no panel. An ambient glow from the accent ramp (`--ambient-glow`, `.page-ambient-glow` in `globals.css`) sits in the `PageLayout` background, because that wrapper is opaque and would cover one on `body`, and has faded out 9rem down so it stops with the page header; a route's `loading.tsx` wrapper carries the same class; `midnight` and `highcontrast` set it to transparent.
+
+**A pressed `Button` sinks by 2%** (`not-disabled:active:scale-[0.98]`, still under reduced motion). `not-disabled` rather than `enabled`, so a `ButtonLink` presses too.
+
+## An input's padding needs the important modifier
+
+The form-element rules in `src/app/globals.css` are unlayered, so they outrank every Tailwind utility. An icon inside a text or search input clears it with `pl-10!`, not `pl-10`: the plain class is on the element and has no effect.
 
 ## A focus ring is `focus-visible:`, and a hover animates
 
@@ -68,9 +86,13 @@ What the header looks like is `screens-and-dialogs.md`: the reference is the New
 
 `components/auth/AuthShell.tsx` is the single shell for login, register, forgot/reset/change-password, verify-email, confirm-email-change and setup-2fa: transparent brand mark, title/subtitle, notices slot, shared `Card` around the body (`plain` for a bare status line). Language picker and version line are opt-in props. Use `/icons/monize-logo-transparent.svg` everywhere in the UI -- the boxed `monize-logo.svg` bakes in a white background and renders as a white square in dark mode. Guarded in `ui-conventions.test.ts`.
 
+The shell splits the screen from `lg` up with `AuthBrandPanel`: a gradient from the accent ramp, one feature's line and its picture. A cookie, not localStorage (whose pre-login footprint is pinned), remembers the last slide so each visit steps to the next. The pictures in `public/brand/` come from the documentation screenshots through `frontend/scripts/build-brand-screenshots.mjs`; rerun it after retaking a screen a slide shows. A new slide needs its strings in every locale and both pictures, which `AuthBrandPanel.test.tsx` checks on disk.
+
 ## Navigation links and their icons live in `lib/nav-links.ts`
 
 The header's link arrays and the per-route Heroicon map are declared side by side so `nav-links.test.ts` can hold "every nav route has an icon". The mobile drawer and header dropdowns render `NAV_ICONS[href]`; the desktop top-bar pills stay text-only on purpose (six leading icons overflow 1280-1440px laptops). A new route means one entry in the array and one in the map, in the same file.
+
+**Below `xl` the navigation is `MobileTabBar`.** Up to three tabs read through `useMobileTabs` (the `mobileTabs` view default), the add button, and More, which is never a choice because it is the way to everything else. A tab's id is its link's `labelKey`, and `view-defaults.test.ts` holds the list equal to the links. The bar is fixed outside `AppHeader`, whose transform would capture it; a page that sets its own height subtracts `--tab-bar-space`, which is non-zero only while the bar is drawn. The pinned header pads itself for the status bar of an installed app, so anything stuck below it adds `env(safe-area-inset-top)` to its `top`. The header stays pinned at those widths so `useCollapsingHeaderTitle` can hand it the page title (`PageHeader`) or the dashboard's headline figure (`HeroHeadline`).
 
 ## Account-type colour and icon come from `lib/account-type-meta.tsx`
 
@@ -88,11 +110,15 @@ A step gated by `requires` is the omit effect's to remove: the engine neither na
 
 ## A step inside a dropdown asks the engine to hold it open
 
-A menu or panel in the header closes on a click outside itself, and the tour card is outside it -- so a `click` advance on the trigger opens the dropdown and the reader's very next press closes it under the step describing its contents. The step declares the intent instead (`openToolsMenu` for the header's Tools menu, `openNotificationBell` for the notification panel) and the component ORs that flag over its own state, so the flag also wins over the click-outside close. Two consequences: the step pointing at the closed trigger must NOT carry the flag (the open panel covers the button it names), and every step anchored inside the panel must, or the panel vanishes mid-tour. `NotificationBell.test.tsx` holds all three cases -- opens without a click, survives a click on `document.body`, closes again once the tour steps past.
+A menu or panel in the header closes on a click outside itself, and the tour card is outside it -- so a `click` advance on the trigger opens the dropdown and the reader's very next press closes it under the step describing its contents. The step declares the intent instead (`openToolsMenu` for the header's Tools menu, `openNotificationBell` for the notification panel, `openActionHistory` for the Action History panel) and the component ORs that flag over its own state, so the flag also wins over the click-outside close. Two consequences: the step pointing at the closed trigger must NOT carry the flag (the open panel covers the button it names), and every step anchored inside the panel must, or the panel vanishes mid-tour. `NotificationBell.test.tsx` and `ActionHistoryPanel.test.tsx` hold all three cases -- opens without a click, survives a click on `document.body`, closes again once the tour steps past.
 
 ## A coach mark parks in the corner the step is not about
 
 An `unobtrusive` anchorless step parks its card in the bottom-**right** corner, which is exactly where every list puts its row actions (`RowActions` is `justify-end`, in a sticky-right cell). A step that asks the user to click one therefore had its own card intercepting that click -- CI caught the account-detail step's card over the **Details** button at a 720px-tall viewport, and the shipped 1.13 foreign-currency tour had the same collision. Such a step sets `placement: 'left'` (the only meaning `placement` has for a corner-parked card). The card is also draggable, but a tour whose first move is "get my card out of the way" is not one to ship: park it clear. `tours.spec.ts` clicks the real row action, so the collision fails the E2E rather than the user.
+
+## The tour card is marked in the accent, never in the panel surface
+
+The tour card (`components/tours/TourTooltip.tsx`) once wore the same white or `gray-800` surface, grey border and radius as every panel, separated only by a drop shadow that barely registers on a dark page; on an undimmed step it sat on cards identical to it and readers lost it. It is now told apart by things no panel has: a `blue-600` header band carrying the step counter and a progress bar, a `blue-600` border with a halo matching the spotlight ring, and, while the card sits where its placement put it, a pointer on the edge facing the anchor (`computeArrowPosition` in `lib/tours/positioning.ts`, which draws none when clamping pushed the card over its anchor or the card is dragged). Each step it rises into place and pulses its halo once (`animate-tour-arrive`, `animate-tour-pulse` in `globals.css`), skipped under reduced motion. The phone sheet keeps the band, a 2px accent edge and the motion, but no pointer. The accent is `blue-600` in both modes, not the button's dark `blue-500`, because the band's white text is small and white on `blue-500` is under 4:1 in seven palettes. Keep the card's colours on the blue/gray ramp so palettes re-colour it; a new marker goes in the band, not on the surface.
 
 ## A register's category chip is `CategoryPill`
 
@@ -100,19 +126,42 @@ An `unobtrusive` anchorless step parks its card in the bottom-**right** corner, 
 
 ## A dashboard widget header carries its icon from `widget-meta.tsx`
 
-`WIDGET_ICONS` gives every registered widget a distinct Heroicon (`widget-meta.test.tsx` enforces coverage), rendered as the tinted `WidgetIconPuck` -- blue ramp only, so themes re-tint it. Widgets on `WidgetCard` get it from their `widgetId`; a widget drawing its own header uses `WidgetHeading`.
+`WIDGET_ICONS` gives every registered widget a distinct Heroicon (`widget-meta.test.tsx` enforces coverage), rendered as the tinted `WidgetIconPuck`. `WIDGET_DOMAINS` files each widget under accounts, investments, bills or insights, and the puck takes that domain's colour from a chart token (`--chart-primary`, `--chart-5`, `--chart-3`, `--chart-7`) so every palette re-tints it; `widgetTintClass` gives the Add widget dialog's rows and edit mode's placeholder tiles the same colour (`WidgetTint` in `components/dashboard/widget-glyphs.tsx`). The categorical slots, not `--chart-warning`: a bill is not a warning. Widgets on `WidgetCard` get it from their `widgetId`; a widget drawing its own header uses `WidgetHeading`.
 
 A widget's title is a link to the fuller view of the same figures, named as a route: `titleHref` on `WidgetCard`, `href` on `WidgetHeading`. Both render it through `WidgetTitle`, the one place that decides what a title looks like and how it behaves; a widget with no fuller view passes neither and gets a plain heading.
 
 A switcher in that header is `components/dashboard/WidgetSegmentedControl.tsx`, which wears the widget header's own chrome rather than the toolbar pill in `components/ui/segmented-control.ts` -- the two never appear together. An option may carry an `icon` instead of a word, which is what lets a widget keep two switches on the header's one line beside the heading (the Upcoming Bills widget's scope and List/Calendar view); the label then survives as the segment's accessible name and its tooltip, so the control is still named for a screen reader and for anyone who hovers it. A row holding two of them does not wrap: a switch that drops to its own line is the layout the icons were chosen to avoid. The row itself does take the header's own line on a phone (`w-full sm:w-auto`, the toolbar convention above) and holds its two ends apart there (`justify-between sm:justify-start`), so the scope pair stays against the card's left edge and the icon switch sits against its right rather than trailing the words. Not `sm:ml-auto` on the trailing switch: these two groups are one row, not a toolbar's leading and trailing groups, and the scope pair must stay left whichever line the row lands on.
 
+## The dashboard hero is not a widget, and holds the page header
+
+`DashboardHero` sits above the widget grid and spans it, so it is not in `dashboardWidgets`. Its settings are `DashboardHeroConfig`, stored under `dashboardWidgetConfig['dashboard-hero']`, read through `resolveDashboardHeroConfig` (which keeps only the values the hero offers, so a stale key or a value no longer offered falls back to the default) and edited in `DashboardHeroSettingsModal`, opened from edit mode's Hero Settings; no chart in it carries a window control. Keeping it out of the list is what keeps it on by default for a reader who customized the grid before it existed: an id missing from a stored `dashboardWidgets` list reads as "hidden". Switched off, it fetches nothing.
+
+It shows one of two sets, drawn from the same parts (`hero-parts.tsx`: the layout, the loading state, the area chart with the forecast chart's dismissable high/low bubbles, the figure pill), and neither works out a figure of its own:
+
+- **`NetWorthHero`** reads the monthly net worth series (`dashboard-hero-figures.ts`: the newest month is the current one, a change against a subtotal month is unknown), and its invested figure is the securities without their cash.
+- **`PortfolioHero`** reads the Investments page's figures for the chosen accounts: the value, holdings, cash and the simple return are the portfolio valuation's, and TWR, MWR and CAGR are the portfolio summary's, since inception; the pill is the period result's `valueChange` over the chosen window (`PORTFOLIO_CHART_RANGES`), the whole scope's change with deposits in it, so it is captioned as a change and never as a return; the chart is the securities alone, through `loadPortfolioValueSeries` (`components/investments/portfolio-value-series.ts`), which `InvestmentValueChart` shares its daily-range list and completeness rule with. The caption names the accounts with `buildAccountFilterLabel`, as the page's Portfolio Summary header does.
+- **`PortfolioValueBackdrop`** (`components/investments/PortfolioValueBackdrop.tsx`) is the faint value history behind the Investments page's Total Portfolio Value in Folio and Pebble: the `all` series through the same `loadPortfolioValueSeries`, valued in a single foreign account's currency, keyed on the selection so a change of accounts never shows the previous shape, and reloaded on the page's `writeRefreshKey`. It reaches the card as the `valueBackdrop` slot, which only the Folio and Pebble `PortfolioHeadline` variants mount, so Standard never makes the request; it is `aria-hidden` and carries no figure, because the value chart below is where values are read.
+- **`NetWorthBackdrop`** (`components/accounts/NetWorthBackdrop.tsx`) is the same drawing behind the Accounts page's Net Worth: the whole `netWorthApi.getMonthly` series, a month with `fxComplete === false` a gap, asked again on the page's reload after a write. It reaches the summary as the `netWorthBackdrop` slot, which only the Folio and Pebble `AccountsSummary` variants mount. Both backdrops draw through one `ValueBackdrop` (`components/ui/ValueBackdrop.tsx`, path in `lib/value-backdrop-path.ts`); a third one uses it, never a copy of its SVG. In Pebble the block carries `ui-backdrop-host` and its words `ui-backdrop-legible` (`ui-styles-kit.css`), a halo of the block's surface, and a translucent pill over the line sits on `bg-(--ui-backdrop-surface)`, so the line never cuts through a word.
+
+Both sets are typeset by the active UI style from one prepared view (`NetWorthHeroViewProps`, `PortfolioHeroViewProps`), so the portfolio takes the same headline size, typeface and figure layout as net worth in Folio and Pebble; the shared pieces are in `components/dashboard/variants/hero-statement-parts.tsx`.
+
+Neither set waits for its slowest request. The hero is drawn once its headline figures are known, and a figure that costs more -- `NetWorthHero`'s invested figure, `PortfolioHero`'s chart, change and since-inception return -- keeps a placeholder in its own place (`HeroFigureSkeleton`, `HeroChartSkeleton`). Holding the whole hero for "invested" made it arrive seconds after the widgets. The dashboard reads `getPortfolioValuation`, and only a TWR, MWR or CAGR chosen in the hero's settings asks for the summary.
+
+The page header -- the greeting for the part of the day (`greetingPeriod`, `lib/greeting.ts`, in the timezone preference), today's date, and the Customize gear beside the title -- is the page's in every case. It is passed to the hero as `header` and drawn at the top of its figures column so the chart rises beside it; whenever the hero shows nothing of its own (off, no data, a failed load) it renders the header alone, and a delegate, who is shown no net worth, gets the header without the hero.
+
 ## A dashboard widget card stretches to its row, and never sets `h-full`
 
-The dashboard is a two-column grid of auto-sized rows (`app/dashboard/page.tsx`), and `align-items: stretch` is what already makes the two cards in a row the same height. `h-full` on top of that asks for a percentage of a track the card is itself supposed to size. Chromium and Gecko break the cycle by measuring the card's content first, so the row grows to fit; WebKit -- which is every browser on an iPad, Firefox included -- does not, and sizes the row without the card's own content in it, leaving the card at the height its neighbour set. With one widget per row there is no neighbour and the two agree, which is why the defect showed only on a landscape tablet: the Expense by Category card kept its neighbour's height while its opened Other list spilled out of the box, under the row below it.
+The dashboard is a twelve-column grid of auto-sized rows (`components/dashboard/DashboardGrid.tsx`), and `align-items: stretch` is what already makes the cards in a row the same height. `h-full` on top of that asks for a percentage of a track the card is itself supposed to size. Chromium and Gecko break the cycle by measuring the card's content first, so the row grows to fit; WebKit -- which is every browser on an iPad, Firefox included -- does not, and sizes the row without the card's own content in it, leaving the card at the height its neighbour set. With one widget per row there is no neighbour and the two agree, which is why the defect showed only on a landscape tablet: the Expense by Category card kept its neighbour's height while its opened Other list spilled out of the box, under the row below it.
 
-So a widget's outermost element carries its min-height (`minHeightClass` on `WidgetCard`, `lg:min-h-[500px]` on the two shells that draw their own card) and nothing else about height. `ui-conventions.test.ts` scans `components/dashboard/` for `h-full` on a line that also names the card surface, the min-height or `minHeightClass`; an `h-full` *inside* a widget is not a grid item and is not the subject.
+So nothing about a card's height is the card's. Each widget sits in a `DashboardGridItem`, which carries the floor: a `lg:min-h-` from the layout's height preset (`HEIGHT_CLASSES` in `components/dashboard/dashboard-layout.ts`, the widget's `defaultHeight` unless the reader chose another), never a height. The item is itself a one-cell grid with every child placed in that cell, so the card fills the item by the same stretch, with no percentage in between. A floor a widget needs below `lg`, where the item has none, goes on its content area (the Trivia card's body), not its card. `ui-conventions.test.ts` holds both ends: it fails `h-full` on a line or `<Card>` tag in `components/dashboard/` that names the card surface or a min-height, a card's own `lg:min-h-`, and any height, max-height or `h-full` on the item; an `h-full` *inside* a widget is not a grid item and is not the subject.
 
 The inner content area stays `flex-1 min-h-0`: it is what lets a chart fill the card and an inner list scroll. It is also what lets content leave the card when the card's height is wrong, so a card that must grow with its content -- a disclosure, an expanding list -- depends on the row growing, and the row grows only while nothing pins the card's height.
+
+## The dashboard is arranged in edit mode
+
+The Customize gear puts the dashboard into edit mode; there is no layout dialog. `hooks/useDashboardLayoutDraft.ts` holds the draft (`layoutReducer` from `components/dashboard/dashboard-layout.ts`) and owns the only layout write in the app: Done sends one `userSettingsApi.updatePreferences({ dashboardWidgets, dashboardWidgetConfig })` built by `serializeDashboardLayout`, which sends only the slices whose sizes changed, built over the settings map read from `usePreferencesStore.getState()` at that moment. The server merges `dashboardWidgetConfig` by key (a slice sent replaces that slice, `null` removes it, one not sent is kept), so every writer of the map sends only the slices it owns: Done its resized ones and a removed copy's `null`, `useWidgetConfig` its widget's, the hero dialog the hero's. A widget marked `repeatable` may be on the dashboard more than once; each copy is keyed by its instance key (the bare id, then `<id>--<n>`), and a repeatable widget reads and writes its settings under the `widgetId` the registry's `render` hands it, never its own `WIDGET_ID` constant (`widget-registry.test.tsx` checks every one is handed it); `docs/specs/dashboard-edit-mode.md` section 9. Cancel, Escape and Back store nothing; entering pushes a history entry, as `Modal`'s `pushHistory` does, so Back on a phone leaves edit mode rather than the page, and a changed draft asks through `UnsavedChangesDialog` first. A second call site that writes `dashboardWidgets` is a defect.
+
+The hero is not in the layout, so it keeps its own dialog, `DashboardHeroSettingsModal`, which sends `dashboardWidgetConfig` alone, holding only the hero's slice. While editing, each `DashboardGridItem` takes `WidgetEditOverlay` as a second child of its one cell and makes the card inert, and a widget with nothing to show is drawn as `WidgetPlaceholder` so it can still be moved or removed. `DashboardEditBar`, the overlay, the placeholder, `AddWidgetDialog` and the hero dialog are `next/dynamic` imports in the Dashboard page behind `editing`, which is why `DashboardGrid` takes them as an `editing` prop instead of importing them: the dashboard's first load does not carry edit mode. A delegate gets neither the gear nor any of it.
 
 ## A month of scheduled occurrences is drawn once
 
@@ -144,7 +193,7 @@ What a calendar may do with what it draws is `frontend/src/components/calendar/c
 
 `store/viewModeStore.ts` holds `{ view, layers }` per surface (`transactions`, `investments`, `bills`; Bills & Deposits calls its table "the list" and offers no layer switch) under one localStorage key, the density store's pattern, and `components/ui/ViewModeToggle.tsx` is the segmented control that moves it. It wears `InvestmentViewToggle`'s chrome deliberately, because the two sit side by side in the Investments toolbar, and both take it from `components/ui/segmented-control.ts` (`SEGMENTED_GROUP_CLASS`, `segmentClass`) rather than each spelling the classes out -- which is how the two last drifted apart by a `motion-reduce:transition-none`. A guard in `frontend/src/test/ui-conventions.test.ts` holds the chrome in one place. Which view a screen is on is a fact about the screen, so a laptop and a desktop signed into the same account need not agree; it is not a `user_preferences` column and not a URL parameter, which would impose the sender's reading habit on whoever opens a shared link. `useViewMode(surface)` binds the actions to one surface so a caller cannot write to the other, and `LayerOf<S>` narrows `toggleLayer` and `isLayerOn` to that surface's own layers, so asking the investments calendar for a `balances` layer is a type error rather than a toggle that silently does nothing. At least one layer is always on: a calendar with every layer off is a month of empty boxes, which reads as a page that failed rather than as a choice.
 
-The switch is drawn as two icons, not two words, and the words survive as each button's `aria-label` and `title`. It sits in one corner of the screen in both views: the right-hand end of `CalendarToolbar`'s row, grouped with the legend behind one `sm:ml-auto` (two `ml-auto` siblings would SPLIT the free space between them rather than both moving right), and in table mode `ListTopToolbar`'s `infoAfter`, immediately right of the "Showing 1-25 of 90" line, so what the reader is looking at and the control that changes its shape read as one statement while the right-hand end stays with the controls that act on the list as drawn (export, density) and, after them, the pager. A bar drawn without paging props -- the empty register -- has no count line, so there the switch stays last of the buttons. Neither component renders it; each takes it as a `viewToggle` node, because which surface it switches is the page's business. On the Investments page `InvestmentTransactionList` keeps `viewToggle` for the brokerage/cash switch beside its heading and takes the Table/Calendar one as `viewModeToggle`, which only reaches the strip when that list owns its paging.
+The switch is drawn as two icons, not two words, and the words survive as each button's `aria-label` and `title`. It sits in one corner of the screen in both views: the right-hand end of `CalendarToolbar`'s row, grouped with the legend behind one `sm:ml-auto` (two `ml-auto` siblings would SPLIT the free space between them rather than both moving right), and in table mode `ListTopToolbar`'s `infoAfter`, immediately right of the "Showing 1-25 of 90" line, so what the reader is looking at and the control that changes its shape read as one statement while the right-hand end stays with the controls that act on the list as drawn (export, density) and, after them, the pager. A bar drawn without paging props -- the empty register -- has no count line, so there the switch stays last of the buttons; a list drawn whole (Bills & Deposits) passes its own count line as `summary`, which takes the pager's place on the left with the switch beside it. Neither component renders it; each takes it as a `viewToggle` node, because which surface it switches is the page's business. On the Investments page `InvestmentTransactionList` keeps `viewToggle` for the brokerage/cash switch beside its heading and takes the Table/Calendar one as `viewModeToggle`, which only reaches the strip when that list owns its paging.
 
 ## The device can override a stored preference, and the predicate is never the viewport
 
@@ -185,7 +234,7 @@ When a staged uploader sits beside an existing shared-document list, its
 `pendingHint` describes the upload step even with no pending files; an empty
 selection does not mean the group has no saved attachments. The shared-expense
 file journey checks that distinction after saving and reloading a document.
-Four rules the viewer holds, each with a test:
+The rules the viewer holds, each with a test:
 
 - **Bytes come through `attachmentsApi.fetchBytes`**, never a bare `<img src>`
   or `fetch`: the axios client's 401-refresh interceptor is the only thing that
@@ -231,6 +280,22 @@ Four rules the viewer holds, each with a test:
   staged list already did. Which controls the toolbar offers likewise comes
   from the metadata, not from the bytes in flight, or they appear late and
   shift the picture underneath.
+- **Fit to screen and Actual size apply to an image and a PDF alike, and mean
+  the same thing for both.** For a PDF they are two scales passed to
+  `PdfPages` (`fit`), never two layouts. Fit puts the whole page inside the
+  body, as `object-contain` does an image: no wider than the body and no taller
+  than its content box less the page-count line, so one page reads without
+  scrolling. Fit-to-width under that label drew a desktop page larger than
+  Actual size and taller than the screen. Actual size is the printed size
+  (`PDF_CSS_UNITS`, 96/72 CSS px per point, through `PdfPageScale` in
+  `pdf-engine.ts`); wider than the body, it scrolls sideways (`max-w-none`)
+  rather than shrinking back to Fit. A page drawn at the other scale is resized
+  to its new box and redrawn when on screen, and the scroll offset moves so the
+  reader stays the same distance into the same page.
+- **The panel is as tall as the viewport allows** (`Modal`'s
+  `fixedHeight="viewport"`, the viewport less the backdrop inset), not the
+  56rem ceiling a form dialog's `fixedHeight` keeps: a page to read is what a
+  tall monitor's height is for.
 - **A phone gets the whole viewport through `Modal`'s `fullScreenOnPhone`**,
   spelled with `max-sm:` variants so the base classes every other dialog
   relies on are untouched. The layout is a CSS question, so it is not
@@ -252,6 +317,21 @@ when they widened it. The media query lives in that one helper -- `DateInput`
 held the only other copy -- and `ui-conventions.test.ts` fails a `capture` in a
 file that imports `useIsMobile`, and a second hand-rolled `pointer: coarse`.
 
+## A drag that moves an element ends on `touchcancel` too
+
+A touch gesture that writes an inline `transform` (`useSwipeNavigation`,
+`useSwipeToPaginate`) listens for `touchcancel` as well as `touchend`, and
+slides back to rest on either a cancel or a second finger. Android's edge Back
+gesture, the notification shade and an incoming call take the touch away
+mid-drag with no `touchend`; before issue #2273 that left the page sitting about
+a quarter of the way across the screen, and because `SwipeShell`'s content
+element outlives the route, the offset rode along onto every page the Back
+gesture reached until a reload. For the same reason a route change that no
+swipe animated in clears the element's inline styles, and an effect cleanup
+that drops the listeners mid-drag clears them too. The cases are in
+`useSwipeNavigation.test.ts` and `useSwipeToPaginate.test.ts` under the
+interrupted-gesture tests.
+
 ## Contextual help is `InfoTooltip`, and a touch reader can open it
 
 If a figure or a setting carries an explanation on a desktop, the same explanation opens on a phone. `InfoTooltip` (`components/ui/InfoTooltip.tsx`) is the one help popover: a mouse hovers it, a keyboard focuses it, and a click, a tap or Enter pins it open until the reader presses outside it, taps it again, moves focus to another control, or presses Escape. It takes one `text`, which is the popover body and the trigger's `aria-label` at once, so desktop, phone and screen reader read one translated string and there is no second copy to drift.
@@ -265,15 +345,57 @@ The trigger used to be `hidden md:inline-flex`, because its popover opened only 
 - **A tap opens the portal.** A tap-opened popover goes through the fixed, viewport-clamped portal whatever the call site chose: the inline `absolute w-64` box is placed for a desktop column and runs off a phone's edge. `placePopover` (tested pure) clamps both axes and flips to the side that fits, and the popover re-measures on scroll and resize rather than closing, the rule for a portalled menu above.
 - **A pinned popover takes its own tap.** It drops `pointer-events-none` so a tap on it closes it instead of landing on the row beneath, and the trigger stops `click`, `mousedown`, `touchstart` and `contextmenu`, the events `useLongPress` listens to, so a tap on the icon neither opens its row nor arms the long press.
 
+A mark already on screen that needs saying what it is (a dot on a Pebble day chip) is `InfoTooltip`'s `trigger`, not a second popover: the same hover, focus and tap, through `usePortal` where the mark sits in a scrolling strip.
+
+Help that is a short list, one item per line, is still one `text`: the lines joined with `\n` and `multiline` set, which keeps the breaks (`whitespace-pre-line`) without a second, structured body that could drift from the label. The register's split pill at Compact and Dense density (`TransactionRow`) is the worked example: a heading with the line count, then each split line from the catalog's `splitTooltipLine` / `splitTooltipLineMemo`.
+
+A tooltip whose text needs a figure the page does not hold asks for it in `onOpen`, which runs on hover, keyboard focus and a tap, keeps the answer with the key it was asked for, and says while it is loading or after it failed rather than showing a stored stand-in. The Bills list's Split badge (`ScheduledSplitTooltip`) is the worked example: the lines of the next occurrence from `nextOccurrenceSplit` (`frontend/src/lib/scheduled-split-lines.ts`), and a loan bill's principal and interest from the loan projection, fetched on the first opening.
+
 `ui-conventions.test.ts` fails a `role="tooltip"` outside `InfoTooltip` (two hover-only exceptions, listed with their reasons); `InfoTooltip.touch.test.tsx` holds the tap, the outside press, the keyboard path and the one-text rule.
 
-## A random value is `randomUuid()`, never `Math.random()`
+### A tooltip, an empty screen or an inline mention that can say more
 
-Every client-side use so far has been an id -- a list key, a removal handle, a temporary split row -- and those want uniqueness, which a random v4 UUID gives (`lib/ai-attachments.ts` is the pattern). `Math.random()` is not a security primitive, and Bearer flags it as CWE-330; `SplitEditor` carried that as a dated exception rather than a fix until issue #1323.
+A tooltip that can point somewhere deeper takes `learnMore`, a `DocsLink` key: `<InfoTooltip text={...} learnMore="currencyHomeRate" />` ends the popover with a "Learn more" link that opens the help panel at that target and closes the popover. The link is never a child of the trigger `<button>` -- an `<a>` nested in a `<button>` is invalid content, so the popover is a sibling of the trigger under a shared wrapper (`group/tip` for CSS hover and `group-focus-within/tip`, not `group-focus-visible/tip`, since focus can land on either sibling) and a short delayed-close (mouse only) keeps the portal variant open long enough for the pointer to cross the gap to the link. An empty first-run screen takes `EmptyState`'s `help`, the same key, rendered as a quiet "How this works" link under the description; `action` renders too when both are given. Anywhere else that needs an inline "Learn more" -- an error banner, a wizard step, a setting's description -- renders `HelpLink` (`components/help/HelpLink.tsx`) directly: an `<a>` to the same page on monize.net that a plain click intercepts to open the panel, the same interception `PageHeader`'s icon uses. Copy for "Learn more" and "How this works" lives once, in the `help` i18n namespace.
 
-The UUID comes from `randomUuid()` in `lib/uuid.ts`, never a bare `crypto.randomUUID()`. Browsers expose `randomUUID` only in a secure context (HTTPS or `localhost`), and a self-hosted instance served over plain HTTP on a LAN is not one: the call threw "crypto.randomUUID is not a function" and the rules page would not open. `randomUuid()` uses `randomUUID` where it exists and otherwise builds the same v4 UUID from `crypto.getRandomValues`, which every context has. `src/proxy.ts` runs on the server and may call `crypto.randomUUID()` directly; the service worker (`public/sw.js`) only ever runs in a secure context.
+`ui-conventions.test.ts`'s "a documentation URL is built in one place" scan fails a `docsUrl(...)` call or a `DOCS_BASE_URL` read outside `HelpLink`, `PageHeader`, `HelpSection` and `HelpMarkdown` (the guide's own Markdown renderer, a different job from inviting a click to open it).
 
-`ui-conventions.test.ts` fails on `Math.random` in any production source, and on `crypto.randomUUID(` anywhere but `lib/uuid.ts` and `src/proxy.ts`.
+## Help for a screen is `PageHeader` `help`, and it opens the help panel
+
+A screen's `?` icon is `<PageHeader help="budgets" />`: a key of `DOCS_LINKS` (`lib/docs-links.ts`), never a URL, and the retired `helpUrl` prop does not exist. The icon stays a link to the same page on monize.net, so a middle or modified click and "copy link" reach the website; a plain click calls `onHelpLinkClick(event, key)` (`lib/help-open.ts`), which decides synchronously from `helpStore.guideAvailable` (filled by `useHelpPrefetch`, which a `PageHeader` with `help` runs on mount): known-bundled opens `HelpPanel` at `helpTarget(key)`, anything else leaves the anchor to open the website natively. Never await before opening a window, because an `await` ends the click's user activation and a popup blocker then swallows it; the panel owns its own loading and error states. The panel is mounted once in `SwipeShell` through `HelpPanelLoader`, a dynamic import, so the panel and its Markdown renderer load only when help is opened; state is `store/helpStore.ts` (open, target, history, pin, expanded; nothing persisted). Every move to a different page or section pushes a history entry, a table-of-contents click included, so Back returns to the section the reader came from; an earlier rule that replaced the entry for a same-page move left Back and Forward disabled through a whole visit, which read as dead buttons.
+
+The panel docks at the right edge, the assistant's edge: opening one closes the other (`AiChatBubble` watches the help store and its launcher closes help), and on `xl` the shell makes room beside a docked panel. The docked panel's width is the reader's: a `role="separator"` handle on its left edge (`HelpResizeHandle`: pointer events with capture, Left/Right arrows, Home/End, a visible focus ring, `aria-valuetext` and `aria-controls`) between 320 px and the smallest of 960 px, 70% of the window and, on `xl` where the page is pushed aside, the window minus 640 px so the page keeps room for its own `xl:` layouts. The width is kept in this browser by `store/helpWidthStore.ts` (key `monize-help-width`, listed in `persisted-storage.guard.test.ts`; a pixel count, no personal data, and importing it writes nothing because the shell that imports it also renders the sign-in screens), and it is written when a drag ends or a key steps it, never on each pointer move: a drag writes only the root's `--help-panel-width` once a frame, and the panel (`width: var(...)`), the shell's literal `xl:pr-(--help-panel-width)` and the assistant launcher's `right: calc(var(--help-panel-width, 420px) + 16px)` all read that variable, so no component re-renders and nothing is stored until release (a dynamic width cannot be a Tailwind class, and a class is never glued to a `${}`). `useHelpPanelWidth()` (`components/help/`), called only by the panel, which exists only while help is open, clamps the stored value again on every read and never writes it back, so a shrunken window never stores a smaller choice. Where the browser draws overlay scrollbars (`scrollbarsOverlay()`, asked each time the panel mounts because the system can switch), the panel's scroller stops 16 px short of the window edge so its scrollbar is not under the page's, which floats at that same edge; classic scrollbars take layout width and the panel already ends where the page's begins.
+
+## A new `PageHeader` needs a `help` key, or a recorded reason why not
+
+`src/app/page-help.guard.test.ts` scans every source file -- not only `src/app/**/page.tsx`, since a screen sometimes renders `PageHeader` from a shared component one hop away (`RuleEditorScreen`, shared by `rules/new` and `rules/[id]`) rather than in the page file itself -- for a `<PageHeader` call missing `help`. A screen the guide does not cover yet is a documentation gap, named in `EXEMPTIONS` with its reason and tracked under Follow-ups in `docs/specs/in-app-help.md`, never silently widened; the list is shrink-only (`AGENTS.md`). `PageHeaderSkeleton`, drawn by a route's `loading.tsx`, is a different component and out of scope.
+
+## A global keyboard shortcut checks `isEditableTarget` before a plain character fires
+
+`Ctrl/Cmd+K` opens the command palette (`components/command-palette/CommandPaletteShortcut.tsx`) and a bare `?` opens help search (`components/help/HelpSearchShortcut.tsx`), each one `keydown` listener mounted once in `SwipeShell`, beside `HelpPanelLoader` and `AiChatBubble`: `Ctrl/Cmd+K` fires from anywhere, including a field, because no input binds that combination; `?` fires only when `isEditableTarget(event.target)` (`lib/helpers/is-editable-target.ts`) is false, so a payee named with a question mark still gets one. Any later global single-character shortcut goes through the same helper rather than a local `tagName` check -- it already covers `contenteditable`, which a hand-rolled check tends to miss. Over another dialog `Ctrl/Cmd+K` opens help search rather than the palette: every palette result navigates, and a `pushHistory` Modal's unmount pops its history entry, undoing that navigation. `HelpSearchShortcut` is the one place that owns the `?` listener; it loads `HelpSearchDialog` as a dynamic import, like the panel, so neither ships with a page that never opens search. `useHelpSearchStore` (`store/helpSearchStore.ts`) holds only whether the dialog is open -- separate from `helpStore`, the panel's own state -- so the panel's own **Search** button and (later) the header Help menu can open the same dialog by calling `openSearch()` rather than threading a prop through either.
+
+The command palette (`components/command-palette/CommandPalette.tsx`, results from `useCommandItems`) is one box over accounts, payees, categories, bills, securities, reports, pages, transactions, the guide and actions. A source is read only when its route is reachable for the session (`useVisibleNavLinks`, the same answer the header gives a delegate), and a refused or failed source leaves its group empty without taking the others with it. Accounts through pages filter client-side on every keystroke; transactions and the guide debounce to the server. The active row is held by id, so a late server answer cannot move it. The palette's "New transaction" reaches the Transactions page through `commandPaletteStore.newTransactionRequest`, a one-shot request rather than a URL, so it works on a mounted page and does not reopen the form from history.
+
+With an empty query the dialog shows the current screen's table of contents under "Help for this screen"; typing debounces (150 ms) into `GET /help/search`, boosted toward `helpStore.contextPage` -- the slug `PageHeader` registers in an effect while its `help` prop is set, cleared on unmount only if nothing newer has replaced it. A response is kept with the query that produced it (`docs/frontend/api-and-cache.md`'s rule), so a slow answer for an abandoned query never draws under a newer one, and a failed request is a distinct error state, never "no results". Arrow keys and Enter drive a `role="listbox"` the same way `RuleExpressionSuggestions` does; Enter (or a click) calls `helpStore.openAt(...)` and closes the search dialog, handing off to the panel rather than duplicating its rendering.
+
+## A tour and the guide point at each other through `lib/help-tours.ts`
+
+`TourDefinition.docs?: DocsLink` names the guide page a tour walks through. `TourHost` offers "Read the full guide" alongside Done on the tour's last step only (`TourTooltip`'s `onReadGuide`), opening the help panel at `helpTarget(tour.docs)` and finishing the tour. The reverse direction is `lib/help-tours.ts`'s `HELP_TOURS` (`Partial<Record<DocsLink, string>>`, a guide destination to a tour id) and its derived `tourIdForHelpPage(slug)`: `HelpPanel` looks up the page on screen, and when it maps to a tour -- gated through `useTourRequirements` / `isTourOfferable`, the same check `TourOfferList` uses, so a tour this user cannot complete is never offered here either -- shows a "Show me" row that closes the panel and starts it. `help-tours.test.ts` fails when a mapped tour id is not in `ALL_TOURS`, or a `docs` key is not in `DOCS_LINKS`.
+
+## A guide link in rendered Markdown opens the panel through `isGuideUrl`
+
+`ReleaseNotesMarkdown` and `AssistantMarkdown` override their link renderer with `onGuideLinkClick(event, href)` (`lib/help-open.ts`): `isGuideUrl(href)` (`lib/docs-links.ts`) recognises a link into `https://www.monize.net/docs/...` -- the shape `docsUrl(...)` already produces, or one the assistant composed in the same shape -- by parsing it against the guide's base URL and resolving its path and hash to a `HelpTarget`, never by a prefix check that a lookalike host (`www.monize.net.evil.com`) would pass. A plain click on a recognised link opens the help panel there, the same gating as `onHelpLinkClick`'s (bundled guide known, unmodified click); anything else -- a different site, a lookalike host, an unrecognised path -- is left to the anchor. Both renderers call `useHelpPrefetch()` on mount so the bundled-guide check has already resolved by the time a reader clicks.
+
+## The panel footer names the bundled guide's version
+
+`HelpPanel`'s footer reads "Guide for Monize {version}" from the manifest (`useHelpManifest()`, `GET /help`, dedupe-cached like every other help read) plus a constant pointer to monize.net -- the website can describe newer features than this instance's bundled guide, and the footer says so rather than letting a stale guide read as current.
+
+## The header's `?` menu and the mobile drawer share one entry list
+
+`useHelpMenuEntries()` (`hooks/useHelpMenuEntries.ts`) builds the Help menu's entries once -- "Help for this page" (hidden when `helpStore.contextPage` is `null`), Search help, Keyboard shortcuts, Take the tour, What's new, and the GitHub Report an issue / Discussions links `HelpSection` already has -- so `HelpMenu` (the header's `?`, the existing dropdown pattern, `HOVER_ROW_ON_CARD` / `HOVER_TOOLBAR_BUTTON` for its hover) and `MobileNavDrawer`'s own Help section render the same list rather than two that can drift apart. "Take the tour" resolves the current page's mapped tour (`lib/help-tours.ts`, gated through `isTourOfferable` the same way the panel's "Show me" is) or falls back to the evergreen `INTRO_TOUR`. The menu is `hidden sm:block`: a phone reaches the same entries through the drawer instead of a dropdown it has no room for. `KeyboardShortcutsDialog` (opened only from here, so it has no shortcut of its own, unlike `HelpSearchShortcut`'s dialog) lists the shortcuts that work from anywhere -- search, undo/redo (`useUndoRedo`), Escape.
+
+## A random id is `newClientId()`, never `Math.random()` or a bare `crypto.randomUUID()`
+
+Every client-side use so far has been an id -- a list key, a removal handle, a temporary split row, the operation id a write carries -- and those want uniqueness. `newClientId()` (`lib/client-id.ts`) returns `crypto.randomUUID()` where the browser offers it and builds the same version 4 UUID from `crypto.getRandomValues` where it does not: `randomUUID` exists only in a secure context, and Monize is routinely served over plain HTTP on a LAN address, where a bare call throws (the split editor's "Add Split" did nothing there, issue #2077). `Math.random()` is not a security primitive, and Bearer flags it as CWE-330; `SplitEditor` carried that as a dated exception rather than a fix until issue #1323. `ui-conventions.test.ts` fails on `Math.random` in any production source and on a `randomUUID(` call outside `lib/client-id.ts` and `proxy.ts` (the server, where it always exists).
 
 ## The demo login is `lib/demo-credentials.ts`, and it matches the server's
 
@@ -289,13 +411,19 @@ The login page pre-fills `DEMO_USER_EMAIL` / `DEMO_USER_PASSWORD` from that modu
 
 ## A detail page returns to its list above the title, and switches with the caret beside it
 
-Every detail page carries the same two controls: a chevron and "Back to <List>" on the line *above* the title, and `EntitySwitcher`'s caret immediately after the title. The way back is not an action on the thing being viewed, so it does not belong among the buttons on the right. For reports the pair is `BackToReportsLink` and `ReportDetailHeader` (`components/reports/`), and a settings sub-page uses `BackToSettingsLink` (`components/settings/`); `ReportSwitcher` builds the route itself so no call site spells it out. `ui-conventions.test.ts` scans for a hand-rolled back-chevron-to-`/reports`.
+Every detail page carries the same two controls: a chevron and "Back to <List>" on the line *above* the title, and `EntitySwitcher`'s caret immediately after the title. The way back is not an action on the thing being viewed, so it does not belong among the buttons on the right. For reports the pair is `BackToReportsLink` and `ReportDetailHeader` (`components/reports/`), and a settings sub-page uses `BackToSettingsLink` (`components/settings/`); `useReportSwitcher` builds the route itself so no call site spells it out, and returns the caret's props so the app header's collapsed title carries the same menu. The payee, category, security and currency detail headers do the same through `usePayeeSwitcher`, `useCategorySwitcher`, `useSecuritySwitcher` and `useCurrencySwitcher`: the collapsed header reads "<List> - <name>" with that caret. The tax tool pages (Payroll Deductions, Tax forms & lines, Retirement Accounts) pass `useTaxToolSwitcher` (`components/taxes/TaxToolSwitcher.tsx`), built from `TAX_TOOLS` (`components/taxes/tax-tools.ts`, which the Taxes page's cards read too), to `PageHeader` as `titleAdornment` and `collapsedSwitcher`; it lists the tool on screen, highlighted, as the report switcher does, and their collapsed header shows the tool's name alone rather than "<List> - <name>". **An entity switcher offers only active entities** (an inactive payee, security or currency is one the user has put away), whatever list the page loaded; the switcher tests hold it. `ui-conventions.test.ts` scans for a hand-rolled back-chevron-to-`/reports`.
+
+**A picker row carries the entity's mark.** An `EntitySwitcherItem` and a `Combobox` option take an `icon`, drawn before the name and hidden from assistive technology: an account is `AccountPickerIcon` (its institution's logo from `useInstitutionLogos`, else its type icon), a payee is `payeeOptionIcon` / `withPayeeIcons`, a category is `categoryPickerIcon` / `withCategoryIcons` (a `CategoryPickerIcon` square, or no `icon` at all for a category with no icon or colour, so its row has no blank slot). An account switcher passes `tall`, which lets the menu take the viewport's room instead of stopping at `MENU_MAX_HEIGHT`, so a desktop reader sees every account without scrolling. A `Combobox` shows the picked option's icon inside the field while the field still shows that option's label.
+
+**An account dropdown is `AccountSelect`** (`components/accounts/shared/AccountSelect.tsx`), never a `Select` or raw `<select>` over accounts: a native option cannot draw the institution logo. It takes `Select`'s props over options from `buildAccountDropdownOptions` or `accountSelectOption` (which carry `accountType` and `institutionId`), and draws each row's mark, and the picked one's in the closed field. Underneath is `IconSelect` (`components/ui/IconSelect.tsx`), a `combobox` button named by the label with a portalled `listbox` (a filter box past eight rows, the favourites rule from `SEPARATOR_VALUE`, Escape that does not reach a surrounding `Modal`). The form value stays in a hidden native `<select>`: `register()` attaches to it and a pick fires a real `change` event, so react-hook-form and `onChange={(e) => ...e.target.value}` callers are unchanged -- but a register-only field also passes `value` (the watched one), because the visible field cannot observe a `reset()` or `setValue()` on the hidden select. The rules editor uses `IconSelect` directly over options that already carry an `icon`. Account filters are `MultiSelect`s whose options carry an `icon` from `useAccountPickerIcon`. Unit tests read and change the hidden select through `src/test/icon-select.ts` (`getSelectByLabel`, `nativeSelectOf`, `selectOptionLabels`); E2E specs pick through `e2e/helpers/select.ts` (`chooseIconSelectOption`), since `selectOption` cannot reach it. The import wizard's category pickers are `IconSelect`s over `withCategoryIcons` options. `ui-conventions.test.ts` fails on a `Select` or `<select>` built from account, payee or category options, on a `register()`-wired `IconSelect` / `AccountSelect` without `value`, and on one with no `label`, `aria-label` or `id` (a `combobox` button takes no name from its text). Blur is reported to the caller whenever focus leaves both the field and its list, so react-hook-form marks the field touched as it does a native select. The separator value is `SEPARATOR_VALUE` in `lib/account-utils.ts`.
+
+**A picker shows a currency code only for another currency.** An account or security option reads "Chequing" for a CAD reader and "US Savings (USD)" beside it: `labelWithForeignCurrency` (`lib/default-currency.ts`) brackets the code only when it is not the reader's `preferredCurrency`. Account pickers reach it through `useAccountOptionLabel`, which `buildAccountDropdownOptions` requires as its label function; a picker that keeps the stored name, or labels a security, uses `useForeignCurrencyLabel` (`hooks/useMainAccountName.ts`). A code on every row said nothing and buried the one account in another currency. `ui-conventions.test.ts` fails on a label that brackets `currencyCode` after a `name` or `symbol` unconditionally.
 
 **Two switchers on one line means at least one says its name.** `EntitySwitcher` takes `triggerText` (the GEM report's scenario picker reads "Scenario ⌄"); the bare caret stays the default when it is the only one.
 
 **A detail page's actions sit on the title row, not in a row above the body.** `AccountDetailShell` takes `headerActions` for type-specific actions beside the standard set; a signal they need to send the body travels down as a prop (`refreshKey`) rather than keeping the button in the body. A `size="sm"` button in a report toolbar takes `size="md"` in that header.
 
-A switcher list too long to scan takes `group` on its items (`ReportSwitcher` groups in `REPORT_CATEGORIES` order); sections follow the order their first item appears in, so ordering happens in the caller. An item with no `group` renders ungrouped, so a menu whose sections would be a lone heading over everything is better emitted with none at all -- and whether that heading has anything under it is decided by the items the switcher will actually OFFER, since it drops the entity already on screen (the Transactions account widget sections only when a starred account other than the current one exists).
+A switcher list too long to scan takes `group` on its items (`useReportSwitcher` groups in `REPORT_CATEGORIES` order); sections follow the order their first item appears in, so ordering happens in the caller. An item with no `group` renders ungrouped, so a menu whose sections would be a lone heading over everything is better emitted with none at all -- and whether that heading has anything under it is decided by the items the switcher will actually OFFER, since it drops the entity already on screen (the Transactions account widget sections only when a starred account other than the current one exists).
 
 **Which accounts a picker offers, and in what order, is `orderAccountsForPicker`** (`lib/account-utils.ts`): the starred accounts by `favouriteSortOrder` -- the order the user dragged them into -- then everything else by name. It hands back the two halves rather than one list, because each caller needs the boundary as well as the order (`buildAccountDropdownOptions` rules a separator across it; the two account switchers put a section heading above each side), and a flat list would have each of them re-deriving where favourites stop.
 
@@ -309,7 +437,7 @@ However a surface selects a category, the option list is one shape: built from `
 
 **A picker the user types into creates through `createCategoryFromInput` (`lib/category-create.ts`), never inline.** It owns title casing and the `Parent: Child` shorthand (create or reuse the parent, then the child), and returns every row it created so the caller can append all of them. The guard in `src/test/ui-conventions.test.ts` fails on a second `categoriesApi.create` call site outside the helper and the Categories page's own full create form.
 
-Whether a picker *offers* to create is a property of the surface, not the field: a form that can create passes the creator to **every** category picker it renders, split lines included (`SplitEditor`'s lines silently discarded unmatched text while the Category field offered "+ Create" -- issue #1187). An asynchronous create addresses the row it came from **by id** (rows can move while the request is in flight), and the new category's `isIncome` comes from what the creator returned.
+Whether a picker *offers* to create is a property of the surface, not the field: a form that can create passes the creator to **every** category picker it renders, split lines included (`SplitEditor`'s lines silently discarded unmatched text while the Category field offered "+ Create" -- issue #1187). An asynchronous create addresses the row it came from **by id** (rows can move while the request is in flight), and the new category's `categoryType` comes from what the creator returned.
 
 **A filter list's group boundary is a flag on the option, never a divider the caller draws.** `MultiSelectOption.separatorAfter` rules the row *below* the boundary, so a `MultiSelect` marked this way cannot leave a stray line behind when a search stops rendering the rows on one side of it. `buildCategoryFilterOptions` sets it on the last of `SPECIAL_CATEGORY_FILTER_IDS`, which is what separates the four filters for what a record *is* (no category, a transfer, a whole type) from the categories underneath; every panel built from that list gets the same boundary. The rule is dropped while a search is flattening the hierarchy, and when the marked option is the last row left.
 
@@ -371,9 +499,40 @@ human reading the app on a phone rather than by a test:
   app. Below the cap the control is still as wide as its longest option; above
   it the trigger shrinks and the selected label truncates.
 
+**A report setting held in component state is `useReportState`, not
+`useState`.** A drill-down into Transactions offers a "Back to report" button
+(`BackToReportButton`, issue #3061) only when the report navigated with
+`useReportRouter`, whose `push` of a filtered `/transactions` URL marks the
+drill-down and snapshots every mounted `useReportState` value; a report that
+drills in with a bare `useRouter` gets no button. The mount the button or the
+browser's Back causes reads each value back once (`store/reportReturnStore.ts`).
+A `useState` setting comes back at its default.
+The key is unique within the page (a component drawn more than once adds its
+own id); a setting already in localStorage needs no second copy. Never read
+`window.location` during a render to tell which report is mounting: mid
+navigation it still holds the page being left.
+
+**A report's toolbar is `ReportToolbar`, one order on every report** (issue
+#3098, `components/reports/ReportToolbar.tsx`). The first row holds the scope
+picker (`account`: the account picker, or where a report has none the one
+picker choosing what it is about -- a budget, a loan, a security) at the left,
+the date selector (`dateRange`: a `DateRangeSelector`, a month stepper, a year
+or as-of field) immediately right of it, then the chart / table switch (`view`,
+also calendar / list) and `ReportToolbarActions` (`actions`) at the right. Every
+other control -- a grouping, a "By group" switch, a series or metric switch, a
+toggle, a link -- is a child, and takes a second row of its own at the left;
+with no date selector there is no second row and the children follow the scope
+picker. A slot the report does not have is left out, never drawn empty. On a
+phone the trailing group moves below the second row (`order-last`), so refresh
+and export stay the last line of the card. `align="baseline"` keeps a custom
+range's fields from moving the row (Portfolio Value); `align="end"` lines up
+labelled fields. `ui-conventions.test.ts` fails a report rendering
+`ReportToolbarActions` outside it; its short exception list names the layouts
+that are not report toolbars.
+
 **The refresh and export buttons are `ReportToolbarActions`, never laid out by
-the report.** Render it as the LAST child of the toolbar's wrapping row and give
-it the handlers; it is a full-width row below every selector on a phone (two
+the report.** Pass it as the `actions` of `ReportToolbar` and give it
+the handlers; it is a full-width row below every selector on a phone (two
 equal halves when the report also refreshes prices) and the toolbar's trailing
 group from `sm` up. Every report wrote that layout for itself once, and a dozen
 wrote it wrong. `ui-conventions.test.ts` fails a report that renders
@@ -403,6 +562,16 @@ What the shared row encodes, for the two places that still compose by hand:
   next time either control's type scale changes. A `DateRangeSelector` in such
   a row takes `fillRowHeight`, which makes its presets flex items of the row so
   they stretch with everything else (the Cash Flow Sankey toolbar).
+
+**A report's date range is `useReportPeriod` handing `periodNav` to
+`DateRangeSelector`**, never `useDateRange`: a report's presets are calendar
+periods the chevrons step back and forward, captioned between them, and the
+rolling windows `useDateRange` resolves belong to the dashboard widgets
+(`docs/specs/report-period-navigation.md`). The preset lists are the
+`REPORT_RANGES_*` constants in `lib/report-period.ts`. A report whose period
+reaches a portfolio figure asks for it through `useReportPeriodPortfolioWindow`.
+`components/reports/report-period.guard.test.ts` fails a report on the rolling
+hook or a selector without a stepper.
 
 `ChartLegend` is the same trade-off answered per caller: it is one column on a
 phone by default, and `phoneColumns={2}` halves the scroll for a legend of short
@@ -564,6 +733,8 @@ meta (`default-src 'none'`, inline styles and `data:` images only, so remote ima
 frames are not loaded) and `<base target="_blank">`; the dialog says "Remote
 images are not loaded." `dangerouslySetInnerHTML` stays out of this tree. A
 stored `body_text` that is really HTML is drawn the same way (`looksLikeHtml`). The dialog's third view, "Lines" (`EmailLinesView`), shows the numbered lines a parser matches against, per source, as plain text: the server derives them from the HTML (`lines` on the detail), and the page never parses the HTML itself.
+
+**The one exception is the profile editor's preview, `EmailPreviewFrame`.** It shows the same HTML with what each pattern reads marked in it (`ParserLivePreview`), and its frame is `sandbox="allow-same-origin"` and nothing more, so the editor can scroll the frame to the focused field's mark and swap the focus rules without reloading the email. With no `allow-scripts` the email cannot use the shared origin; the same CSP meta still refuses every remote load. The marks are drawn by `markEmailHtml` (`lib/email-html-marks.ts`), which parses the HTML with `DOMParser` (an inert document), finds each parser line in its folded text, wraps what a mark covers in `<mark data-mz-*>` elements and serializes the document for `srcDoc`; it never writes markup into this page. It also drops every `<template>` of the email first (its contents are out of reach of a query, and the frame's parser turns a `shadowrootmode` template into a live shadow root), then every `<meta http-equiv>`, every `target` on its links, areas and forms, and its own `<base>`: in a same-origin frame a `refresh`, or a click on a `target="_self"` link, to one of the app's own addresses would load it with the reader's cookies, which the opaque-origin frame never sends. Without a target, the frame's `<base target="_blank">` applies and the sandbox opens no popup. An SVG or MathML link ignores that base and opens in its own frame, and a `<set>` or `<animate>` can write an address back without any script, so no non-HTML `<a>` is left (its contents stay, unwrapped), animations aimed at an `href` are removed, and every non-HTML element loses its `href` and `xlink:href`. HTML does not survive parse and serialize unchanged (markup one parse sees as text can be an element in the next), so the cleaning repeats on its own serialization until a re-parse finds nothing to remove, the marked result is re-parsed and checked once more, and an email that does not hold still is shown as its lines in plain text. `EmailHtmlFrame.test.tsx` holds that `EmailHtmlFrame` keeps `sandbox=""`, that `EmailPreviewFrame` is the only other frame and carries exactly `allow-same-origin`, and that no file of the tree or the marker grants `allow-scripts`, forms, popups or navigation. Adding a token to either frame is a new security decision, not a fix.
 
 ## Nothing interactive goes inside a `<button>` or an `<a>`
 

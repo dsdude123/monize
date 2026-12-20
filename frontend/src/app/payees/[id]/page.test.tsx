@@ -1,9 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, act, fireEvent, waitFor, within } from '@/test/render';
+import { usePreferencesStore } from '@/store/preferencesStore';
+import { render, screen, act, fireEvent, waitFor, within, cleanup } from '@/test/render';
 import toast from 'react-hot-toast';
 import PayeeDetailPage from './page';
+import { notifyUndoRedo } from '@/lib/undoRedoSignal';
+import { scheduledTransactionsApi } from '@/lib/scheduled-transactions';
 import type { PayeeDetail } from '@/types/payee';
 import type { TransactionSummary } from '@/types/transaction';
+import { rememberPayeeListQuery } from '@/lib/payeeListUrl';
 
 const mockPush = vi.fn();
 /**
@@ -164,6 +168,7 @@ function detailFixture(overrides: Partial<PayeeDetail> = {}): PayeeDetail {
       accountName: 'Chequing',
       description: null,
     },
+    largestTransactionMissingRates: null,
     overpaymentForAccounts: [],
     ...overrides,
   };
@@ -209,6 +214,26 @@ describe('PayeeDetailPage', () => {
     });
   });
 
+  it.each([
+    ['Pacific/Auckland', '2026-03-31T20:00:00Z', '2026-04-01', '2025-04-01'],
+    ['America/Los_Angeles', '2026-04-01T03:00:00Z', '2026-03-31', '2025-03-31'],
+    ['UTC', '2026-03-31T20:00:00Z', '2026-03-31', '2025-03-31'],
+  ])('%s takes the trailing year from the user today', async (timezone, instant, endDate, startDate) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(instant));
+    usePreferencesStore.setState({ preferences: { timezone } as never });
+    try {
+      await renderPage();
+      expect(mockGetGroupedTotals).toHaveBeenCalledWith(
+        expect.objectContaining({ groupBy: 'category', startDate, endDate }),
+      );
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+      usePreferencesStore.setState({ preferences: null });
+    }
+  });
+
   it('renders the header, cards and overview panels', async () => {
     await renderPage();
 
@@ -219,6 +244,39 @@ describe('PayeeDetailPage', () => {
     expect(screen.getByText('Paid From Accounts')).toBeInTheDocument();
     expect(screen.getByText('Bills & Recurring')).toBeInTheDocument();
     expect(screen.getByTestId('chart')).toBeInTheDocument();
+  });
+
+  it('says the next bill failed to load instead of leaving it out, and keeps the rest', async () => {
+    vi.mocked(scheduledTransactionsApi.getAll).mockRejectedValueOnce(
+      new Error('500'),
+    );
+    await renderPage();
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      /Couldn't load the next bill/,
+    );
+    expect(screen.getByText('Bills & Recurring')).toBeInTheDocument();
+    expect(screen.getByText('Top Categories')).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Try Again' }));
+    });
+    await waitFor(() =>
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument(),
+    );
+  });
+
+  it('re-reads the schedules after an undo or an AI action', async () => {
+    await renderPage();
+    const calls = vi.mocked(scheduledTransactionsApi.getAll).mock.calls.length;
+
+    await act(async () => {
+      notifyUndoRedo();
+    });
+
+    expect(vi.mocked(scheduledTransactionsApi.getAll).mock.calls.length).toBe(
+      calls + 1,
+    );
   });
 
   it('shows the error panel with retry when the detail fails to load', async () => {
@@ -259,6 +317,21 @@ describe('PayeeDetailPage', () => {
     expect(screen.getByRole('tab', { name: 'Aliases', selected: true })).toBeInTheDocument();
   });
 
+  it('returns to the page of the Payees list it came from', async () => {
+    rememberPayeeListQuery('status=all&page=3');
+    await renderPage();
+
+    fireEvent.click(screen.getByRole('button', { name: /Back to Payees/i }));
+    expect(mockPush).toHaveBeenCalledWith('/payees?status=all&page=3');
+  });
+
+  it('goes back to plain /payees when the list was not seen on this tab', async () => {
+    await renderPage();
+
+    fireEvent.click(screen.getByRole('button', { name: /Back to Payees/i }));
+    expect(mockPush).toHaveBeenCalledWith('/payees');
+  });
+
   it('navigates to the register from View Transactions', async () => {
     await renderPage();
 
@@ -278,6 +351,24 @@ describe('PayeeDetailPage', () => {
     expect(mockPush).toHaveBeenCalledWith(
       '/transactions?payeeId=payee-1&accountStatus=all&accountId=acct-1',
     );
+  });
+
+  it('marks an account row that includes an estimated amount', async () => {
+    const base = detailFixture();
+    mockGetDetail.mockResolvedValue(
+      detailFixture({ accounts: [{ ...base.accounts[0], provisionalCount: 1 }] }),
+    );
+    await renderPage();
+
+    const row = screen.getByText('Chequing').closest('li') as HTMLElement;
+    expect(within(row).getByTestId('provisional-mark')).toBeInTheDocument();
+  });
+
+  it('marks no account row without a provisional count', async () => {
+    await renderPage();
+
+    const row = screen.getByText('Chequing').closest('li') as HTMLElement;
+    expect(within(row).queryByTestId('provisional-mark')).not.toBeInTheDocument();
   });
 
   it('carries accountStatus=all on a category row too', async () => {
@@ -424,6 +515,26 @@ describe('PayeeDetailPage', () => {
       applyCategoryToTransactions: 'uncategorized',
     });
     expect(toast.success).toHaveBeenCalledWith('5 transactions categorized');
+  });
+
+  it('sends null notes when they are cleared on edit (issue #2712 M-2)', async () => {
+    const fixture = detailFixture();
+    mockGetDetail.mockResolvedValue({ ...fixture, payee: { ...fixture.payee, notes: 'Old note' } });
+    mockUpdatePayee.mockResolvedValue(fixture.payee);
+
+    await renderPage();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /^Edit/ }));
+    });
+    const notes = await screen.findByLabelText(/Notes/);
+    fireEvent.change(notes, { target: { value: '' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Update|Save/ }));
+    });
+
+    await waitFor(() => expect(mockUpdatePayee).toHaveBeenCalled());
+    expect(mockUpdatePayee.mock.calls[0][1]).toHaveProperty('notes', null);
   });
 
   it('deactivates the payee after confirmation', async () => {

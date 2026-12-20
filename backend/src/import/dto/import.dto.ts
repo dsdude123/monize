@@ -21,6 +21,12 @@ import { Type } from "class-transformer";
 import { AccountType } from "../../accounts/entities/account.entity";
 import { SanitizeHtml } from "../../common/decorators/sanitize-html.decorator";
 import type { CsvInvestmentSummary } from "../csv-parser";
+import {
+  DUPLICATE_ACTIONS,
+  type DuplicateAction,
+  type DuplicateExistingView,
+} from "../../import-preview/possible-duplicates";
+import { TransactionStatus } from "../../transactions/entities/transaction.entity";
 
 export class ParseQifDto {
   @ApiProperty({ description: "QIF file content as string" })
@@ -142,6 +148,7 @@ export class AccountMappingDto {
     "LINE_OF_CREDIT",
     "ASSET",
     "OTHER",
+    "CRYPTO",
   ])
   accountType?: string;
 
@@ -215,7 +222,49 @@ export class SecurityMappingDto {
   currencyCode?: string;
 }
 
-export class ImportQifDto {
+/** The most decisions about possible duplicates one import carries. */
+export const MAX_DUPLICATE_DECISIONS = 20_000;
+
+/**
+ * What the person decided about one possible duplicate
+ * (docs/specs/import-duplicate-review.md section 5): the row's position in the
+ * parsed file, the existing transaction it pairs with, and the action.
+ */
+export class ImportDuplicateDecisionDto {
+  @ApiProperty({
+    description: "The row's position in the parsed file, 0-based",
+  })
+  @IsInt()
+  @Min(0)
+  @Max(1_000_000)
+  row: number;
+
+  @ApiProperty({ description: "The existing transaction the row pairs with" })
+  @IsUUID()
+  transactionId: string;
+
+  @ApiProperty({ enum: DUPLICATE_ACTIONS })
+  @IsIn(DUPLICATE_ACTIONS)
+  action: DuplicateAction;
+}
+
+/** The decisions field every single-account file import shares. */
+class DuplicateDecisionsField {
+  @ApiPropertyOptional({
+    description:
+      "Decisions about the possible duplicates the check listed. A pair without one is kept: the row is skipped as possibleDuplicate.",
+    type: [ImportDuplicateDecisionDto],
+    maxItems: MAX_DUPLICATE_DECISIONS,
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_DUPLICATE_DECISIONS)
+  @ValidateNested({ each: true })
+  @Type(() => ImportDuplicateDecisionDto)
+  duplicateDecisions?: ImportDuplicateDecisionDto[];
+}
+
+export class ImportQifDto extends DuplicateDecisionsField {
   @ApiProperty({ description: "QIF file content as string" })
   @IsString()
   @IsNotEmpty()
@@ -268,6 +317,62 @@ export class ImportQifDto {
   dateFormat?: string;
 }
 
+export class CsvUnreadableDateRowDto {
+  @ApiProperty({
+    description:
+      "The line of the file the row starts on, 1-based with the header",
+  })
+  rowNumber: number;
+
+  @ApiProperty({
+    description: "The date field as the file gave it, empty when it has none",
+  })
+  rawDate: string;
+}
+
+export class CsvUnreadableDatesDto {
+  @ApiProperty({ description: "How many rows have a date that cannot be read" })
+  count: number;
+
+  @ApiProperty({
+    type: [CsvUnreadableDateRowDto],
+    description: "The first of them in file order (at most SKIPPED_ROWS_LIMIT)",
+  })
+  rows: CsvUnreadableDateRowDto[];
+}
+
+export class CsvUnreadableAmountRowDto {
+  @ApiProperty({
+    description:
+      "The line of the file the row starts on, 1-based with the header",
+  })
+  rowNumber: number;
+
+  @ApiProperty({
+    description: "The cell named by `field`, as the file gave it",
+  })
+  rawAmount: string;
+
+  @ApiPropertyOptional({
+    enum: ["amount", "quantity", "price", "commission", "tax"],
+    description: "The CSV column the text is in; absent for QIF and OFX",
+  })
+  field?: "amount" | "quantity" | "price" | "commission" | "tax";
+}
+
+export class CsvUnreadableAmountsDto {
+  @ApiProperty({
+    description: "How many rows have an amount that cannot be read",
+  })
+  count: number;
+
+  @ApiProperty({
+    type: [CsvUnreadableAmountRowDto],
+    description: "The first of them in file order (at most SKIPPED_ROWS_LIMIT)",
+  })
+  rows: CsvUnreadableAmountRowDto[];
+}
+
 export class ParsedQifResponseDto {
   @ApiProperty()
   accountType: string;
@@ -301,6 +406,12 @@ export class ParsedQifResponseDto {
   @ApiProperty({ description: "Detected date format" })
   detectedDateFormat: string;
 
+  @ApiPropertyOptional({
+    description:
+      "QIF only: true when the file's dates prove the detected format (a part above 12 or an ISO shape), false when it is the month-first default",
+  })
+  dateFormatConclusive?: boolean;
+
   @ApiProperty({ type: [String], description: "Sample dates from the file" })
   sampleDates: string[];
 
@@ -317,22 +428,64 @@ export class ParsedQifResponseDto {
       "Investment-mode CSV parse summary: per-action counts, cash fallbacks, and rejected rows",
   })
   investmentSummary?: CsvInvestmentSummary;
+
+  @ApiPropertyOptional({
+    type: () => CsvUnreadableDatesDto,
+    description:
+      "The rows (CSV; `rowNumber` is the line), QIF records (the line the record starts on) and OFX transactions (their 1-based position) the import will leave out because their date cannot be read",
+  })
+  unreadableDates?: CsvUnreadableDatesDto;
+
+  @ApiPropertyOptional({
+    type: () => CsvUnreadableAmountsDto,
+    description:
+      "The rows (CSV), records (QIF) or transactions (OFX) the import will leave out because their amount cannot be read; `rowNumber` is the line of a CSV row or QIF record, the position of an OFX transaction",
+  })
+  unreadableAmounts?: CsvUnreadableAmountsDto;
 }
 
 /**
  * Why an import left a row of the file out: `alreadyImported` when the account
  * already holds the row's bank id (OFX `FITID`), `duplicateTransfer` when the
- * transfer is already recorded between the same two accounts.
+ * transfer is already recorded between the same two accounts,
+ * `unreadableDate` when a CSV row's date cannot be read under the mapping's
+ * date format (or the row has none), `unreadableAmount` when a CSV row's amount
+ * (or debit or credit) field, a QIF record's amount, price, commission or
+ * quantity, or an OFX transaction's amount holds text that cannot be read,
+ * `unreadableAmountTransfer` when that record is a transfer, whose other leg
+ * may already have been created from the other account's record,
+ * `unreadableDateTransfer` the same for a QIF or OFX transfer whose date cannot
+ * be read. The
+ * rest are an investment-mode CSV row
+ * whose action needs data it does not carry (`InvestmentRejectReason`):
+ * `missingSecurity`, `missingQuantity`, `missingAmount`, `missingProceeds`
+ * (a sell with neither price nor amount), `missingSplitRatio`.
  */
 export const IMPORT_SKIP_REASONS = [
   "alreadyImported",
   "duplicateTransfer",
+  // A possible duplicate (docs/specs/import-duplicate-review.md section 5):
+  // the person chose to keep the existing transaction, or did not decide.
+  "keptExisting",
+  "possibleDuplicate",
+  "unreadableDate",
+  "unreadableAmount",
+  "unreadableAmountTransfer",
+  "unreadableDateTransfer",
+  "missingSecurity",
+  "missingQuantity",
+  "missingAmount",
+  "missingProceeds",
+  "missingSplitRatio",
 ] as const;
 
 export type ImportSkipReason = (typeof IMPORT_SKIP_REASONS)[number];
 
 export class ImportSkippedRowDto {
-  @ApiProperty({ description: "The row's date, YYYY-MM-DD" })
+  @ApiProperty({
+    description:
+      "The row's date, YYYY-MM-DD; empty when the reason is `unreadableDate`, whose `rawDate` carries the file's text",
+  })
   date: string;
 
   @ApiProperty({ description: "The row's amount as the file gave it" })
@@ -348,6 +501,31 @@ export class ImportSkippedRowDto {
 
   @ApiProperty({ enum: IMPORT_SKIP_REASONS })
   reason: ImportSkipReason;
+
+  @ApiPropertyOptional({
+    description:
+      "The line of the file the row starts on, 1-based with the header; set for a CSV row the parse left out (`unreadableDate`, `unreadableAmount` and the investment-mode reasons); for a QIF record the line it starts on, for an OFX transaction its 1-based position (`unreadableAmount`, `unreadableDate`)",
+  })
+  rowNumber?: number;
+
+  @ApiPropertyOptional({
+    description:
+      "The date field as the file gave it, empty when it has none; set for `unreadableDate`",
+  })
+  rawDate?: string;
+
+  @ApiPropertyOptional({
+    description:
+      "The cell named by `field` (the amount when `field` is absent), as the file gave it; set for `unreadableAmount`, and for an `unreadableDate` whose amount cannot be read either; `amount` is 0 because the file's text gives none",
+  })
+  rawAmount?: string;
+
+  @ApiPropertyOptional({
+    enum: ["amount", "quantity", "price", "commission", "tax"],
+    description:
+      "The CSV column `rawAmount` is in; set for a CSV `unreadableAmount` row",
+  })
+  field?: "amount" | "quantity" | "price" | "commission" | "tax";
 }
 
 /**
@@ -423,6 +601,42 @@ export class ImportResultDto {
 
   @ApiPropertyOptional({
     description:
+      "Rows and split lines imported uncategorized because the category the file named maps to a Transfer category, which goes only on a transfer. Absent when zero.",
+  })
+  categoriesNotFitting?: number;
+
+  @ApiPropertyOptional({
+    description:
+      "Dividend, interest, capital-gain and reinvestment rows imported without an income category because the category the file named maps to one that is not an Income category. Absent when zero.",
+  })
+  incomeCategoriesNotFitting?: number;
+
+  @ApiPropertyOptional({
+    description:
+      "Categories whose QIF tax schedule (`R`) names a TXF refnum neither the US nor the Canadian catalogue has, so the import gave them a neutral line on a form of its own rather than guess a meaning. Absent when zero.",
+  })
+  neutralTaxLines?: number;
+
+  @ApiPropertyOptional({
+    description:
+      "Employee stock option events (Grant, Vest, Exercise, Expire) imported as a record that moves no cash and no shares although the file stated an amount for them. Absent when zero.",
+  })
+  optionEventsWithAmount?: number;
+
+  @ApiPropertyOptional({
+    description:
+      "Possible duplicates merged into the existing transaction they pair with. Absent when zero.",
+  })
+  duplicatesMerged?: number;
+
+  @ApiPropertyOptional({
+    description:
+      "Possible duplicates imported after the existing transaction they pair with was deleted (also counted in `imported`). Absent when zero.",
+  })
+  duplicatesReplaced?: number;
+
+  @ApiPropertyOptional({
+    description:
       "Number of imported transactions that one of the user's transaction rules (trigger: import) changed. Absent when no rule changed a row.",
   })
   transactionsChangedByRules?: number;
@@ -433,6 +647,83 @@ export class ImportResultDto {
       "Warnings about suspect transactions that may need manual review (e.g. potential Quicken merged transfers that could not be reliably auto-removed)",
   })
   warnings?: string[];
+}
+
+/** The existing transaction a file row pairs with, as the check shows it. */
+export class ImportDuplicateExistingDto implements DuplicateExistingView {
+  @ApiProperty()
+  id: string;
+
+  @ApiProperty({ description: "YYYY-MM-DD" })
+  transactionDate: string;
+
+  @ApiProperty({ description: "Signed amount as a decimal string" })
+  amount: string;
+
+  @ApiProperty({ nullable: true, type: String })
+  payeeName: string | null;
+
+  @ApiProperty({ nullable: true, type: String })
+  categoryName: string | null;
+
+  @ApiProperty({ nullable: true, type: String })
+  description: string | null;
+
+  @ApiProperty({ nullable: true, type: String })
+  referenceNumber: string | null;
+
+  @ApiProperty({ enum: TransactionStatus })
+  status: TransactionStatus;
+
+  @ApiProperty()
+  isTransfer: boolean;
+
+  @ApiProperty()
+  isSplit: boolean;
+
+  @ApiProperty({ nullable: true, type: String })
+  transferAccountName: string | null;
+}
+
+/** One possible duplicate of a file import. */
+export class ImportDuplicateRowDto {
+  @ApiProperty({
+    description: "The row's position in the parsed file, 0-based",
+  })
+  row: number;
+
+  @ApiProperty({ description: "YYYY-MM-DD" })
+  transactionDate: string;
+
+  @ApiProperty()
+  amount: number;
+
+  @ApiProperty({ nullable: true, type: String })
+  payee: string | null;
+
+  @ApiProperty({ nullable: true, type: String })
+  memo: string | null;
+
+  @ApiProperty({ nullable: true, type: String })
+  referenceNumber: string | null;
+
+  @ApiProperty({ type: ImportDuplicateExistingDto })
+  existingTransaction: ImportDuplicateExistingDto;
+
+  @ApiProperty({ enum: DUPLICATE_ACTIONS, isArray: true })
+  duplicateActions: DuplicateAction[];
+}
+
+/** `POST /import/{qif,ofx,csv}/duplicates`: nothing in it was written. */
+export class ImportDuplicatesResponseDto {
+  @ApiProperty()
+  accountId: string;
+
+  @ApiProperty()
+  currencyCode: string;
+
+  @ApiProperty({ type: [ImportDuplicateRowDto] })
+  rows: ImportDuplicateRowDto[];
 }
 
 // --- Multi-account QIF DTOs ---
@@ -549,6 +840,20 @@ export class ParsedQifMultiAccountResponseDto {
 
   @ApiProperty({ type: [String], description: "Sample dates from the file" })
   sampleDates: string[];
+
+  @ApiPropertyOptional({
+    type: () => CsvUnreadableAmountsDto,
+    description:
+      "The QIF records, across all accounts, the import will leave out because an amount cannot be read; `rowNumber` is the line the record starts on",
+  })
+  unreadableAmounts?: CsvUnreadableAmountsDto;
+
+  @ApiPropertyOptional({
+    type: () => CsvUnreadableDatesDto,
+    description:
+      "The QIF records, across all accounts, the import will leave out because a date cannot be read; `rowNumber` is the line the record starts on",
+  })
+  unreadableDates?: CsvUnreadableDatesDto;
 }
 
 // --- OFX DTOs ---
@@ -561,7 +866,7 @@ export class ParseOfxDto {
   content: string;
 }
 
-export class ImportOfxDto {
+export class ImportOfxDto extends DuplicateDecisionsField {
   @ApiProperty({ description: "OFX file content as string" })
   @IsString()
   @IsNotEmpty()
@@ -809,11 +1114,15 @@ export class CsvColumnMappingConfigDto {
   @Max(100)
   reconciliationStatus?: number;
 
-  @ApiProperty({ description: "Date format for parsing" })
+  @ApiProperty({
+    description:
+      "Date format for parsing: a built-in one (MM/DD/YYYY, DD/MM/YYYY, YYYY-MM-DD, YYYY-DD-MM, DD-MMM-YYYY, MMM DD, YYYY) or a pattern of YYYY, YY, MMM, MM, DD and separators",
+  })
   @IsString()
-  @Matches(/^[YDMW/\-.]+$/, {
+  // Space and comma separate a month name ("MMM DD, YYYY", "DD MMM YYYY").
+  @Matches(/^[YDMW/\-., ]+$/, {
     message:
-      "dateFormat must contain only date pattern characters (Y, M, D) and separators (/, -, .)",
+      "dateFormat must contain only date pattern characters (Y, M, D) and separators (/, -, ., comma, space)",
   })
   @MaxLength(20)
   dateFormat: string;
@@ -950,6 +1259,16 @@ export class CsvColumnMappingConfigDto {
 
   @ApiPropertyOptional({
     description:
+      "Column index for taxes on the row (withholding, transaction tax); one TAX charge line",
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(100)
+  taxColumn?: number;
+
+  @ApiPropertyOptional({
+    description:
       "Per-action keyword overrides for classifying action-column values (a list replaces the built-in defaults for that action)",
     type: CsvActionKeywordsDto,
   })
@@ -1020,7 +1339,7 @@ export class ParseCsvDto {
   transferRules?: CsvTransferRuleDto[];
 }
 
-export class ImportCsvDto {
+export class ImportCsvDto extends DuplicateDecisionsField {
   @ApiProperty({ description: "CSV file content as string" })
   @IsString()
   @IsNotEmpty()
@@ -1079,13 +1398,16 @@ export class ImportCsvDto {
   securityMappings?: SecurityMappingDto[];
 
   @ApiPropertyOptional({
-    description: "Date format override",
+    description:
+      "Date format override; the wizard sends the column mapping's, so it takes the same patterns",
   })
   @IsOptional()
   @IsString()
-  @Matches(/^[YDMW/\-.]+$/, {
+  // Space and comma separate a month name ("MMM DD, YYYY"), as in
+  // CsvColumnMappingConfigDto.dateFormat.
+  @Matches(/^[YDMW/\-., ]+$/, {
     message:
-      "dateFormat must contain only date pattern characters (Y, M, D) and separators (/, -, .)",
+      "dateFormat must contain only date pattern characters (Y, M, D) and separators (/, -, ., comma, space)",
   })
   @MaxLength(20)
   dateFormat?: string;
@@ -1161,6 +1483,14 @@ export class CsvHeadersResponseDto {
 
   @ApiProperty()
   rowCount: number;
+
+  @ApiProperty({
+    type: [String],
+    nullable: true,
+    description:
+      "Per column, the date format that reads the most of its values over the whole file, or null where none reads any",
+  })
+  columnDateFormats: (string | null)[];
 
   @ApiProperty({
     description:

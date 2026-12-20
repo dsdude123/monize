@@ -64,6 +64,7 @@
       "tag": "标签",
       "account": "账户",
       "scheduled_transaction": "计划交易",
+      "scheduled_posting": "计划交易",
       "security": "证券",
       "budget": "预算",
       "custom_report": "报表"
@@ -86,7 +87,17 @@
       "CAPITAL_GAIN_SHORT": "短期资本收益",
       "CAPITAL_GAIN_LONG": "长期资本收益",
       "REDEEM": "赎回存单/债券",
-      "RETURN_OF_CAPITAL": "资本返还"
+      "RETURN_OF_CAPITAL": "资本返还",
+      "SHORT_SELL": "卖空",
+      "BUY_TO_COVER": "买入平仓",
+      "CAPITAL_GAIN_MEDIUM": "中期资本收益",
+      "REINVEST_CAPITAL_GAIN_MEDIUM": "中期资本收益再投资",
+      "MISC_INCOME": "其他收入",
+      "MISC_EXPENSE": "其他支出",
+      "OPTION_GRANT": "期权授予",
+      "OPTION_VEST": "期权归属",
+      "OPTION_EXERCISE": "期权行权",
+      "OPTION_EXPIRE": "期权到期"
     },
     "descriptions": {
       "createdAccount": "已创建账户\"{name}\"",
@@ -114,6 +125,7 @@
       "createdScheduledTransaction": "已创建计划交易\"{name}\"",
       "updatedScheduledTransaction": "已更新计划交易\"{name}\"",
       "deletedScheduledTransaction": "已删除计划交易\"{name}\"",
+      "postedScheduledTransaction": "已过账计划交易\"{name}\"",
       "createdSecurity": "已创建证券\"{symbol}\"",
       "updatedSecurity": "已更新证券\"{symbol}\"",
       "deletedSecurity": "已删除证券\"{symbol}\"",
@@ -125,8 +137,12 @@
       "deletedTransaction": "已删除交易 {payee} {amount}",
       "convertedToTransfer": "已将交易 {payee} {amount} 转换为转账",
       "convertedToTransaction": "已将转账 {payee} {amount} 转换为交易",
+      "confirmedTransactionAmount": "已确认 {payee} {amount} 的估算金额",
       "bulkUpdatedTransactions": "已批量更新 {count, plural, one {# 笔交易} other {# 笔交易}}",
       "createdTransfer": "已创建从 {from} 到 {to} 的转账 {amount}",
+      "editedTransfer": "已编辑转账",
+      "changedTransferStatus": "已更改转账状态",
+      "deletedTransfer": "已删除转账",
       "createdInvestmentTransaction": "已创建 {action} 交易",
       "updatedInvestmentTransaction": "已更新 {action} 交易",
       "deletedInvestmentTransaction": "已删除 {action} 交易",
@@ -135,11 +151,13 @@
       "ranTransactionRule": "已在 {count, plural, other {# 笔交易}}上运行规则“{name}”"
     },
     "undonePrefix": "已撤销：{description}",
-    "redonePrefix": "已重做：{description}"
+    "redonePrefix": "已重做：{description}",
+    "deletedTransactionsLink": "已删除的交易"
   },
   "pageHeader": {
-    "helpAriaLabel": "打开 Monize 文档以获取此部分的帮助",
-    "helpTooltip": "打开 Monize 文档以获取此部分的帮助"
+    "helpAriaLabel": "此页面的帮助",
+    "helpTooltip": "此页面的帮助",
+    "collapsedTitleWithContext": "{title} – {context}"
   },
   "bootSplash": {
     "loading": "正在加载 Monize",

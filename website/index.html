@@ -13,7 +13,7 @@
 <meta property="og:title" content="Monize — self-hosted personal finance that actually balances">
 <meta property="og:description" content="Your money, your server. Accounts, budgets, investments, bills, 46 reports, multi-currency and Microsoft Money import. Free and open source.">
 <meta property="og:url" content="https://monize.net/">
-<meta property="og:image" content="https://raw.githubusercontent.com/wiki/kenlasko/monize/images/dashboard-overview.png">
+<meta property="og:image" content="https://monize.net/docs/images/dashboard-overview.png">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="preconnect" href="https://raw.githubusercontent.com" crossorigin>
 <link rel="dns-prefetch" href="https://api.github.com">
@@ -28,7 +28,7 @@
 <header id="hdr">
   <a class="brand" href="#top" id="brand"><img class="logo" src="assets/img/monize-logo.svg" alt="Monize logo" data-fallback="logo"><span>Monize</span></a>
   <nav id="nav">
-    <a href="#features">Features</a><a href="#tour">Screens</a><a href="#reports">Reports</a>
+    <a href="#styles">Styles</a><a href="#features">Features</a><a href="#tour">Screens</a><a href="#reports">Reports</a>
     <a href="#ai">AI</a><a href="#migrate">Migrate</a><a href="#selfhost">Self-host</a><a href="#faq">FAQ</a><a href="/docs/">Docs</a>
   </nav>
   <div class="hdr-cta">
@@ -60,6 +60,7 @@
       <div class="row">
         <a class="btn primary big" href="https://demo.monize.net" target="_blank" rel="noopener">▶ Play with the live demo</a>
         <a class="btn ghost big" href="https://github.com/kenlasko/monize" target="_blank" rel="noopener">★ Get it on GitHub</a>
+        <a class="btn ghost big" href="/docs/windows#download" data-win-download>⊞ Download for Windows</a>
       </div>
       <p class="tiny" style="margin-top:14px">No sign-up needed. The demo resets every day at 4:00&nbsp;AM UTC — click everything.</p>
       <ul class="stats" id="stats">
@@ -73,6 +74,20 @@
 </section>
 
 <div class="marq" aria-hidden="true"><div class="marq-in" id="marq"></div></div>
+
+<section class="sec" id="styles">
+  <div class="wrap">
+    <div class="sec-h rv"><span class="eyebrow">New in 1.22</span>
+      <h2>Three looks, one ledger</h2>
+      <p>Pick a UI style in Settings and the whole app changes shape, not just colour: the dashboard, the register and the forms are laid out anew. Each style brings its own palettes, in light and dark.</p>
+    </div>
+    <div class="grid g3 rv">
+      <figure class="card" style="padding:0;overflow:hidden"><img data-shot="dashboard-overview" alt="The dashboard in the Standard UI style"><figcaption style="padding:12px 16px;color:var(--mut);font-size:.85rem"><b>Standard</b> — the familiar Monize look</figcaption></figure>
+      <figure class="card" style="padding:0;overflow:hidden"><img data-shot="ui-style-folio" alt="The dashboard in the Folio UI style, set out like a financial statement"><figcaption style="padding:12px 16px;color:var(--mut);font-size:.85rem"><b>Folio</b> — a ledger book: serif figures, ruled tables, square corners</figcaption></figure>
+      <figure class="card" style="padding:0;overflow:hidden"><img data-shot="ui-style-pebble" alt="The dashboard in the Pebble UI style, built from blocks of colour"><figcaption style="padding:12px 16px;color:var(--mut);font-size:.85rem"><b>Pebble</b> — bold type, colour blocks and pill-shaped controls</figcaption></figure>
+    </div>
+  </div>
+</section>
 
 <section class="sec" id="features">
   <div class="wrap">
@@ -184,6 +199,13 @@
       <div>
         <div class="card" style="margin-bottom:14px"><h3>Prerequisites</h3>
           <p>Docker &amp; Docker Compose · PostgreSQL 16+ · Node 24 only if you build from source.</p></div>
+        <div class="card" style="margin-bottom:14px"><h3>Just one Windows PC?</h3>
+          <p>One installer with everything inside, database included: no Docker, no server, no admin rights. It runs on that PC only, so phones and other devices cannot reach it (<a href="/docs/windows#what-the-windows-app-cannot-do">what it cannot do</a>).</p>
+          <div class="row" style="margin-top:12px">
+            <a class="btn primary" href="/docs/windows#download" data-win-download>⊞ Download for Windows</a>
+            <a class="btn ghost" href="https://github.com/kenlasko/monize/releases" target="_blank" rel="noopener" data-win-beta>Windows beta</a>
+          </div>
+          <p class="tiny" style="margin-top:10px"><span data-win-version>Windows 10/11, 64-bit.</span> In beta: the first official release is 1.22.0, so for now get the <a href="https://github.com/kenlasko/monize/releases" target="_blank" rel="noopener">latest beta</a>. Unsigned for now: SmartScreen asks you to confirm. <a href="/docs/windows">Windows guide</a></p></div>
         <h3 style="margin:18px 0 10px">Stack</h3>
         <div class="stack" id="stack"></div>
         <h3 style="margin:20px 0 10px">Also included</h3>
@@ -221,6 +243,7 @@
         <a class="btn primary big" href="https://demo.monize.net" target="_blank" rel="noopener">▶ Open the live demo</a>
         <a class="btn ghost big" href="https://github.com/kenlasko/monize" target="_blank" rel="noopener">★ Star on GitHub</a>
         <a class="btn ghost big" href="/docs/">📖 Read the docs</a>
+        <a class="btn ghost big" href="/docs/windows#download" data-win-download>⊞ Download for Windows</a>
       </div>
     </div>
   </div>
@@ -246,7 +269,9 @@
         <li><a href="/docs/getting-started">Installation</a></li>
         <li><a href="/docs/importing-from-microsoft-money">From Microsoft Money</a></li>
         <li><a href="/docs/importing-from-quicken">From Quicken</a></li>
-        <li><a href="https://github.com/kenlasko/monize/blob/main/LICENSE" target="_blank" rel="noopener">AGPL-3.0 licence</a></li></ul></div>
+        <li><a href="https://github.com/kenlasko/monize/blob/main/LICENSE" target="_blank" rel="noopener">AGPL-3.0 licence</a></li>
+        <li><a href="/docs/windows#code-signing-policy">Code signing policy</a></li>
+        <li><a href="https://github.com/kenlasko/monize/blob/main/PRIVACY.md" target="_blank" rel="noopener">Privacy</a></li></ul></div>
     </div>
     <div class="fbot"><span>© <span id="yr"></span> Monize. Released under the AGPL-3.0 licence.</span>
       <span>Screenshots from the public demo &amp; project wiki.</span></div>

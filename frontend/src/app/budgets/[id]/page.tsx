@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import toast from 'react-hot-toast';
@@ -11,6 +11,7 @@ import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 import { BudgetDashboard } from '@/components/budgets/BudgetDashboard';
 import { BudgetPeriodDetail } from '@/components/budgets/BudgetPeriodDetail';
 import { BudgetPeriodSelector } from '@/components/budgets/BudgetPeriodSelector';
+import type { BudgetBucketStatusState } from '@/components/budgets/BudgetBucketSummary';
 import { BudgetBackLink } from '@/components/budgets/BudgetBackLink';
 import { BudgetSwitcher } from '@/components/budgets/BudgetSwitcher';
 import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
@@ -18,10 +19,13 @@ import { useOnUndoRedo } from '@/hooks/useOnUndoRedo';
 import { useOnAiAction } from '@/hooks/useOnAiAction';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { budgetsApi } from '@/lib/budgets';
-import { scheduledTransactionsApi } from '@/lib/scheduled-transactions';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { getErrorMessage } from '@/lib/errors';
-import { STRATEGY_LABELS } from '@/components/budgets/utils/budget-labels';
+import { strategyLabel } from '@/components/budgets/utils/budget-labels';
+import { figuresUnknown } from '@/components/budgets/utils/line-completeness';
+import { FLOAT_BREAKDOWN_HEADING_ID } from '@/components/budgets/BudgetFloatBreakdown';
+import { buildTransactionsHref } from '@/lib/transactions-href';
+import { budgetPlanEditable } from '@/lib/budget-plan';
 import type {
   Budget,
   BudgetSummary,
@@ -29,7 +33,7 @@ import type {
   BudgetPeriod,
   BudgetTrendPoint,
 } from '@/types/budget';
-import type { ScheduledTransaction } from '@/types/scheduled-transaction';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 export default function BudgetDetailPage() {
   return (
@@ -39,9 +43,12 @@ export default function BudgetDetailPage() {
   );
 }
 
-function computeHealthScore(summary: BudgetSummary): number {
+// `null` while spending is partial: a score over a converted part would read as
+// a measurement (read as `=== false`; absent is no information).
+function computeHealthScore(summary: BudgetSummary): number | null {
   let score = 100;
   const expenseCategories = summary.categoryBreakdown.filter((c) => !c.isIncome);
+  if (expenseCategories.some(figuresUnknown)) return null;
 
   for (const cat of expenseCategories) {
     if (cat.percentUsed > 100) {
@@ -54,7 +61,7 @@ function computeHealthScore(summary: BudgetSummary): number {
     }
   }
 
-  if (summary.percentUsed > 100) {
+  if (summary.percentUsed !== null && summary.percentUsed > 100) {
     score -= (summary.percentUsed - 100) * 0.8;
   }
 
@@ -72,15 +79,23 @@ function BudgetDetailContent() {
   const [summary, setSummary] = useState<BudgetSummary | null>(null);
   const [velocity, setVelocity] = useState<BudgetVelocity | null>(null);
   const [periods, setPeriods] = useState<BudgetPeriod[]>([]);
-  const [scheduledTransactions, setScheduledTransactions] = useState<
-    ScheduledTransaction[]
-  >([]);
   const [dailySpending, setDailySpending] = useState<
     Array<{ date: string; amount: number }>
   >([]);
   const [trendData, setTrendData] = useState<
     BudgetTrendPoint[]
   >([]);
+  // A failed daily-spending or trend read is not a budget with nothing spent.
+  const [supportingFailed, setSupportingFailed] = useState({
+    daily: false,
+    trend: false,
+  });
+  const [bucketStatus, setBucketStatus] = useState<BudgetBucketStatusState>({
+    state: 'loading',
+  });
+  // The newest bucket-status request; a slower, older one (another budget, or
+  // an earlier reload) must not land over it.
+  const bucketStatusRequest = useRef(0);
   const [selectedPeriodId, setSelectedPeriodId] = useState<string | null>(null);
   const [selectedPeriod, setSelectedPeriod] = useState<BudgetPeriod | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -98,33 +113,70 @@ function BudgetDetailContent() {
     setError(null);
   }
 
+  // The newest page load; a slower, older one (the budget the switcher left,
+  // or an earlier reload) must not land over it.
+  const loadRequest = useRef(0);
+
   // The mount / budget-switch load: the state already says loading.
   const fetchData = useCallback(() => {
+    const load = ++loadRequest.current;
+    const isCurrentLoad = () => loadRequest.current === load;
     // Writes live in `run` so they land after the request, not during the effect.
     const run = async () => {
       try {
-        const [summaryData, velocityData, periodsData, stData, dailyData, trend] =
+        const summaryRequest = budgetsApi.getSummary(budgetId);
+        // Only a Bucket budget has a bucket status. It needs only the summary,
+        // so it starts as soon as the summary answers rather than after the
+        // slowest of the page's reads, and never fails the page: its own card
+        // says the request failed.
+        void summaryRequest
+          .then((summaryData) => {
+            if (!isCurrentLoad() || summaryData.budget.strategy !== 'BUCKET') return;
+            const request = ++bucketStatusRequest.current;
+            const isCurrent = () => bucketStatusRequest.current === request;
+            setBucketStatus({ state: 'loading' });
+            budgetsApi
+              .getBucketStatus(budgetId)
+              .then((data) => {
+                if (isCurrent()) setBucketStatus({ state: 'ready', data });
+              })
+              .catch(() => {
+                if (isCurrent()) setBucketStatus({ state: 'error' });
+              });
+          })
+          // The summary's own failure is reported by the page load below.
+          .catch(() => undefined);
+
+        const failedReads = { daily: false, trend: false };
+        const [summaryData, velocityData, periodsData, dailyData, trend] =
           await Promise.all([
-            budgetsApi.getSummary(budgetId),
+            summaryRequest,
             budgetsApi.getVelocity(budgetId),
             budgetsApi.getPeriods(budgetId),
-            scheduledTransactionsApi.getAll(),
-            budgetsApi.getDailySpending(budgetId).catch(() => []),
-            budgetsApi.getTrend(budgetId).catch(() => []),
+            budgetsApi.getDailySpending(budgetId).catch(() => {
+              failedReads.daily = true;
+              return [];
+            }),
+            budgetsApi.getTrend(budgetId).catch(() => {
+              failedReads.trend = true;
+              return [];
+            }),
           ]);
+        if (!isCurrentLoad()) return;
 
         setSummary(summaryData);
         setVelocity(velocityData);
         setPeriods(periodsData);
-        setScheduledTransactions(stData);
         setDailySpending(dailyData);
         setTrendData(trend);
+        setSupportingFailed(failedReads);
       } catch (err) {
+        if (!isCurrentLoad()) return;
         const message = getErrorMessage(err, t('pages.detail.toasts.loadFailed'));
         setError(message);
         toast.error(message);
       } finally {
-        setIsLoading(false);
+        if (isCurrentLoad()) setIsLoading(false);
       }
     };
     return run();
@@ -203,30 +255,57 @@ function BudgetDetailContent() {
     }
   };
 
-  const handleCategoryClick = useCallback(
-    (budgetCategoryId: string) => {
+  // The period's transactions in one category.
+  const openPeriodTransactions = useCallback(
+    (categoryFilterId: string) => {
       if (!summary) return;
-      const cat = summary.categoryBreakdown.find(
-        (c) => c.budgetCategoryId === budgetCategoryId,
-      );
-      if (!cat?.categoryId) return;
-      const periodEndVal = summary.budget.periodEnd
-        ?? new Date(
-          new Date(summary.budget.periodStart + 'T00:00:00').getFullYear(),
-          new Date(summary.budget.periodStart + 'T00:00:00').getMonth() + 1,
-          0,
-        )
-          .toISOString()
-          .split('T')[0];
       localStorage.setItem('transactions.filter.accountStatus', JSON.stringify('active'));
       const params = new URLSearchParams({
-        startDate: summary.budget.periodStart,
-        endDate: periodEndVal,
-        categoryIds: cat.categoryId,
+        startDate: summary.periodStart,
+        endDate: summary.periodEnd,
+        categoryIds: categoryFilterId,
       });
       router.push(`/transactions?${params.toString()}`);
     },
     [summary, router],
+  );
+
+  const handleCategoryClick = useCallback(
+    (budgetCategoryId: string) => {
+      const cat = summary?.categoryBreakdown.find(
+        (c) => c.budgetCategoryId === budgetCategoryId,
+      );
+      // The float spans many categories: its row leads to where it went.
+      if (cat?.isFloat === true) {
+        document
+          .getElementById(FLOAT_BREAKDOWN_HEADING_ID)
+          ?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+        return;
+      }
+      if (!cat?.categoryId) return;
+      openPeriodTransactions(cat.categoryId);
+    },
+    [summary, openPeriodTransactions],
+  );
+
+  // A row of Where the Float Went opens exactly what the float counted in
+  // that category this period (issue #2922): the budget's accounts, no VOID
+  // row, no uncategorized deposit, no subcategory and no split line of
+  // another category. `accountStatus: 'all'` keeps a closed account's rows,
+  // which the float counted too.
+  const handleFloatCategoryClick = useCallback(
+    (categoryId: string | null) => {
+      if (!summary) return;
+      router.push(
+        buildTransactionsHref({
+          startDate: summary.periodStart,
+          endDate: summary.periodEnd,
+          budgetFloat: { budgetId, categoryId: categoryId ?? 'uncategorized' },
+          accountStatus: 'all',
+        }),
+      );
+    },
+    [summary, router, budgetId],
   );
 
   if (isLoading) {
@@ -243,7 +322,7 @@ function BudgetDetailContent() {
     return (
       <PageLayout>
         <main className="px-4 sm:px-6 lg:px-12 pt-6 pb-8">
-          <div className="bg-white dark:bg-gray-800 shadow rounded-lg p-12 text-center">
+          <div className={`${CARD_CLASS} p-12 text-center`}>
             <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 mb-2">
               {error || t('pages.detail.notFound')}
             </h3>
@@ -273,7 +352,8 @@ function BudgetDetailContent() {
               onSelect={(id) => router.push(`/budgets/${id}`)}
             />
           }
-          subtitle={`${STRATEGY_LABELS[summary.budget.strategy] ?? summary.budget.strategy} budget - ${currencyCode}`}
+          subtitle={t('pages.detail.subtitle', { strategy: strategyLabel(t, summary.budget.strategy), currency: currencyCode })}
+          help="budgets"
           actions={
             <div className="flex items-center gap-3">
               <BudgetPeriodSelector
@@ -281,6 +361,14 @@ function BudgetDetailContent() {
                 selectedPeriodId={selectedPeriodId}
                 onPeriodChange={handlePeriodChange}
               />
+              {budgetPlanEditable(summary.budget) && (
+                <Button
+                  variant="outline"
+                  onClick={() => router.push(`/budgets/${budgetId}/plan`)}
+                >
+                  {t('pages.detail.annualPlan')}
+                </Button>
+              )}
               <Button
                 variant="outline"
                 onClick={() => router.push(`/budgets/${budgetId}/edit`)}
@@ -307,10 +395,13 @@ function BudgetDetailContent() {
           <BudgetDashboard
             summary={summary}
             velocity={velocity}
-            scheduledTransactions={scheduledTransactions}
             dailySpending={dailySpending}
             trendData={trendData}
+            dailyFailed={supportingFailed.daily}
+            trendFailed={supportingFailed.trend}
+            onRetry={fetchData}
             healthScore={healthScore}
+            bucketStatus={bucketStatus}
             displayCurrency={currencyCode}
             // A bare amount is the budget's currency; a row that knows its own
             // currency says so, because an occurrence's amount is in the
@@ -319,6 +410,7 @@ function BudgetDetailContent() {
               formatCurrency(amount, code ?? currencyCode)
             }
             onCategoryClick={handleCategoryClick}
+            onFloatCategoryClick={handleFloatCategoryClick}
           />
         )}
         <ConfirmDialog

@@ -1,5 +1,7 @@
+import type { TaxTreatment } from './category';
 import type { ContactLookupSource } from './payee';
 import type { InvestmentAction } from './investment';
+import type { UnsplitCashLegLine } from './transaction';
 import type { RuleAction, RuleConditionNode, RuleTrigger } from './transaction-rule';
 import type { RuleStructurePlan } from './transaction-rule-run';
 import type {
@@ -101,12 +103,20 @@ export interface AiUsageSummary {
   totalInputTokens: number;
   totalOutputTokens: number;
   totalEstimatedCostByCurrency: EstimatedCostByCurrency;
+  /** The reporting currency every `*InReportingCurrency` figure is in. */
+  reportingCurrency?: string;
+  /**
+   * The costs converted by the server, each day's at that day's rate (issue
+   * #2106); null while a cost has no admissible rate.
+   */
+  totalEstimatedCostInReportingCurrency?: number | null;
   byProvider: Array<{
     provider: string;
     requests: number;
     inputTokens: number;
     outputTokens: number;
     estimatedCostByCurrency: EstimatedCostByCurrency;
+    estimatedCostInReportingCurrency?: number | null;
   }>;
   byFeature: Array<{
     feature: string;
@@ -114,6 +124,7 @@ export interface AiUsageSummary {
     inputTokens: number;
     outputTokens: number;
     estimatedCostByCurrency: EstimatedCostByCurrency;
+    estimatedCostInReportingCurrency?: number | null;
   }>;
   recentLogs: Array<{
     id: string;
@@ -125,6 +136,7 @@ export interface AiUsageSummary {
     durationMs: number;
     estimatedCost: number | null;
     costCurrency: string | null;
+    estimatedCostInReportingCurrency?: number | null;
     createdAt: string;
   }>;
 }
@@ -249,6 +261,8 @@ export const AI_ACTION_TYPES = [
   'create_payee',
   'update_payee',
   'delete_payee',
+  // Merge one payee into another: the first is deleted, its rows move.
+  'merge_payee',
   'create_security',
   'update_security',
   'delete_security',
@@ -257,6 +271,9 @@ export const AI_ACTION_TYPES = [
   'create_investment_transactions',
   'update_transaction',
   'delete_transaction',
+  // Un-split an investment's cash side: removes its split lines, each
+  // transfer line's transaction in the other account with them.
+  'delete_cash_leg_splits',
   'update_investment_transaction',
   'delete_investment_transaction',
   'create_transfer',
@@ -270,9 +287,41 @@ export const AI_ACTION_TYPES = [
   'update_transaction_rule',
   'delete_transaction_rule',
   'run_transaction_rule',
+  // Tags (`manage_tags`): one card each on the single card, or a batch_actions
+  // envelope with a `*_tag` operation on the bulk card.
+  'create_tag',
+  'update_tag',
+  'delete_tag',
+  // Tax forms and their lines (`manage_tax_forms`): one card each on the single
+  // card, or a batch_actions envelope with that operation on the bulk card.
+  'create_tax_form',
+  'update_tax_form',
+  'delete_tax_form',
+  'create_tax_form_line',
+  'update_tax_form_line',
+  'delete_tax_form_line',
+  // Categories (`manage_categories`): one card each, or a batch_actions
+  // envelope with that operation on the bulk card.
+  'create_category',
+  'update_category',
+  'delete_category',
+  // A category's tax form lines and the tags each requires
+  // (`manage_category_tax_lines`, issue #3021): one card on the single card.
+  'update_category_tax_lines',
 ] as const;
 
 export type AiActionType = (typeof AI_ACTION_TYPES)[number];
+
+/** A tax form line a category is reported on, by name, as a card shows it. */
+export interface CategoryTaxLinePreview {
+  form: string;
+  /** "number name", or the name; null for the form alone. */
+  line: string | null;
+  copy: string | null;
+  /** The treatment the line carries (issue #3047); absent when it follows the category's. */
+  treatment?: TaxTreatment;
+  percentage?: number | null;
+}
 
 /** The four transaction-rule action types. */
 export type RuleAiActionType =
@@ -296,6 +345,24 @@ export interface PendingActionSplit {
   memo?: string | null;
   /** `"ai"` when the AI chose this line's category (email-receipt proposals). */
   categorySource?: 'ai';
+  /** Tags the line keeps from the line it replaces. */
+  tagNames?: string[];
+}
+
+/**
+ * The tag change an edit makes on one existing split line: the line, named by
+ * its category, amount and memo, and the tags it gains (new ones among them)
+ * and loses.
+ */
+export interface PendingActionSplitTagChange {
+  categoryName: string | null;
+  amount: number;
+  memo?: string | null;
+  /** A transfer line: the account whose counterpart transaction changes too. */
+  legAccountName?: string;
+  tagNames?: string[];
+  newTagNames?: string[];
+  removeTagNames?: string[];
 }
 
 /** One chat file a create/update card will save on the transaction on approval. */
@@ -305,7 +372,59 @@ export interface PendingActionAttachment {
   byteSize: number;
 }
 
-export interface PendingActionPreview {
+/** Where a foreign-currency entry's exchange rate came from (the card says which). */
+export type ForeignEntryRateSource = 'supplied' | 'derived' | 'market';
+
+/**
+ * A cash create or edit card's foreign-currency entry: present only when the
+ * row is entered in another currency, or when an edit changes that entry;
+ * `originalCurrencyCode: null` means the edit removes it. `amount` above stays
+ * what the account is charged, in its own currency.
+ */
+export interface PendingActionForeignEntry {
+  originalAmount?: number | null;
+  originalCurrencyCode?: string | null;
+  exchangeRate?: number;
+  exchangeRateSource?: ForeignEntryRateSource;
+}
+
+/**
+ * One fee or tax of an investment card (docs/specs/investment-charges.md
+ * section 13), in the security's currency.
+ */
+export interface PendingActionChargeLine {
+  kind: 'FEE' | 'TAX';
+  amount: number;
+  categoryId: string | null;
+  categoryName: string | null;
+  memo: string | null;
+}
+
+/**
+ * A payee alias edit, backfill or merge as the card shows it
+ * (`PayeeEditPreviewFields` on the server). Each is absent when the action
+ * makes no such change.
+ */
+export interface PendingActionPayeeEdit {
+  /** update_payee: alias texts added, as stored. */
+  addAliases?: string[];
+  /** update_payee: the payee's alias texts removed. */
+  removeAliases?: string[];
+  /** update_payee: uncategorized transactions the default category reaches. */
+  transactionsToCategorize?: number;
+  /** merge_payee: the payee kept (`name` is the one merged away and deleted). */
+  mergeTargetName?: string;
+  /** merge_payee: whether the merged payee's name becomes an alias of the kept one. */
+  mergeAddsAlias?: boolean;
+  /** merge_payee: transactions, scheduled transactions, rules and custom reports moved to the kept payee. */
+  mergeTransactionCount?: number;
+  mergeScheduledCount?: number;
+  mergeRuleCount?: number;
+  mergeReportCount?: number;
+}
+
+export interface PendingActionPreview
+  extends PendingActionForeignEntry, PendingActionPayeeEdit {
   accountName?: string;
   amount?: number;
   currencyCode?: string;
@@ -334,9 +453,105 @@ export interface PendingActionPreview {
   tagNames?: string[];
   /** The subset of `tagNames` the approval creates because the user has no such tag yet. */
   newTagNames?: string[];
+  /** update_transaction / update_transfer: tag names the approval removes (the others stay). */
+  removeTagNames?: string[];
+  /** update_transaction: the tag changes the approval makes on existing split lines. */
+  splitTagChanges?: PendingActionSplitTagChange[];
   /** update_transaction: the reference number ("Ref #") the approval sets; absent when it is left as it is. */
   referenceNumber?: string;
   name?: string | null;
+  // Tag display fields (create_tag / update_tag / delete_tag); `name` is the
+  // tag's name after the action.
+  /** update_tag: the tag's current name, when the edit renames it. */
+  previousName?: string;
+  /** The colour (#RRGGBB) and icon the action sets: null clears, absent leaves it. */
+  tagColor?: string | null;
+  tagIcon?: string | null;
+  /** delete_tag: how many rows (transactions, split lines, schedules, securities) carry the tag. */
+  tagCarriedCount?: number;
+  /** delete_tag: the category tax form lines that require the tag (issue #3021); absent for none. */
+  tagTaxLineCount?: number;
+  // Tax form display fields (`manage_tax_forms`); `name` is the form's or
+  // the line's name after the action, `previousName` its name now on a rename.
+  /** A line action: the form the line belongs to. */
+  taxFormName?: string;
+  /** A line's number after the action (null: none); absent when an edit keeps it. */
+  taxLineNumber?: string | null;
+  /** update_tax_form_line: the number the line has now, when the edit changes it. */
+  previousTaxLineNumber?: string | null;
+  /** The form's description and jurisdiction the action sets (null clears). */
+  taxFormDescription?: string | null;
+  taxFormJurisdiction?: string | null;
+  /** create_tax_form: the lines created with the form, as "number name". */
+  taxFormLines?: string[];
+  /** delete_tax_form: the lines deleted with the form. */
+  taxFormLineCount?: number;
+  /** A deletion: the categories that lose the form or line. */
+  taxFormCategoryCount?: number;
+  /** A deletion: the retirement plan contribution kinds that lose the form or line. */
+  taxFormRetirementKindCount?: number;
+  // Category display fields (`manage_categories`); `name` is the category's
+  // name after the action, `previousName` its qualified name now on a rename.
+  // On an edit a field the action leaves alone is absent; null is a clear.
+  /** The parent's qualified name; null for a top-level category. */
+  categoryParent?: string | null;
+  /** update_category: the parent now, when the edit moves the category. */
+  previousCategoryParent?: string | null;
+  categoryType?: 'income' | 'expense' | 'transfer';
+  previousCategoryType?: 'income' | 'expense' | 'transfer';
+  categoryDescription?: string | null;
+  categoryColor?: string | null;
+  categoryIcon?: string | null;
+  categoryAutoSign?: boolean | null;
+  /** The category's own group; null takes its parent's. */
+  categoryGroup?: string | null;
+  /** A cleared group on a subcategory: it takes its parent's. */
+  categoryGroupInherited?: boolean;
+  /** update_category: subcategories that take the new type with it. */
+  categorySubtreeRetyped?: number;
+  /** "Mark as"; null takes its parent's (none on a top-level category). */
+  categoryBudgetMark?: string | null;
+  /** A cleared mark on a subcategory: it takes its parent's. */
+  categoryBudgetMarkInherited?: boolean;
+  categoryAbbreviation?: string | null;
+  categoryTaxInclude?: boolean;
+  categoryTaxTreatment?: string | null;
+  categoryTaxPercentage?: number | null;
+  /** Every tax form line the category is reported on after the action. */
+  categoryTaxLines?: CategoryTaxLinePreview[];
+  addedCategoryTaxLines?: CategoryTaxLinePreview[];
+  removedCategoryTaxLines?: CategoryTaxLinePreview[];
+  /** update_category: the tax settings are copied to the subcategories. */
+  categoryTaxToDescendants?: boolean;
+  /** delete_category: records moved to `categoryReassignTo`. */
+  categoryUsageCount?: number;
+  /** delete_category: where the records go; null is Uncategorized. */
+  categoryReassignTo?: string | null;
+  /** update_category_tax_lines: what the card does to the category's link. */
+  categoryTaxLineOp?: 'add' | 'update' | 'remove';
+  /** update_category_tax_lines: the link's line as "number name"; null for the form alone. */
+  taxLineLabel?: string | null;
+  /** update_category_tax_lines: the link's copy after the action. */
+  taxFormCopy?: string | null;
+  /** update_category_tax_lines: the copy it has now, when the edit changes it. */
+  previousTaxFormCopy?: string | null;
+  /** update_category_tax_lines: the tags the link requires after the action. */
+  requiredTagNames?: string[];
+  /** update_category_tax_lines: the tags it requires now, when the edit changes them. */
+  previousRequiredTagNames?: string[];
+  /** update_category_tax_lines: the line's own treatment after the action; null follows the category's (issue #3047). */
+  lineTaxTreatment?: TaxTreatment | null;
+  lineTaxPercentage?: number | null;
+  /** update_category_tax_lines: the treatment it has now, when the edit changes it. */
+  previousLineTaxTreatment?: TaxTreatment | null;
+  previousLineTaxPercentage?: number | null;
+  /** update_category_tax_lines: the payee rule after the action (issue #3044). */
+  payeeMode?: 'any' | 'only' | 'except';
+  /** update_category_tax_lines: the payees `payeeMode` names, A-Z. */
+  payeeNames?: string[];
+  /** update_category_tax_lines: the payee rule it has now, when the edit changes it. */
+  previousPayeeMode?: 'any' | 'only' | 'except';
+  previousPayeeNames?: string[];
   /** Payee website, as the commit would store it. */
   website?: string | null;
   /** Payee contact details, as the commit would store them. */
@@ -349,6 +564,13 @@ export interface PendingActionPreview {
    * disturb a completed reconciliation.
    */
   isReconciled?: boolean;
+  /** A delete of a split transfer's receiving leg removes only that line from this split. */
+  splitLine?: { payeeName: string | null; transactionDate: string };
+  /**
+   * delete_cash_leg_splits: the lines the un-split removes; a transfer line
+   * names the account whose transaction goes with it.
+   */
+  cashLegSplitLines?: Omit<UnsplitCashLegLine, 'splitId'>[];
   /**
    * Category-split lines for a split create_transaction / update_transaction.
    * When present the card shows the breakdown in place of the single category.
@@ -381,11 +603,19 @@ export interface PendingActionPreview {
   scheduledDueDate?: string | null;
   /** REDEEM of a bond-linked security: what the redemption pays, split. */
   bondRedemptionSplit?: PendingActionRedemptionSplit | null;
+  /** The fees and taxes the row will hold once approved, each with its category's name. */
+  chargeLines?: PendingActionChargeLine[];
+  /** A distribution's Income category, by name; null for none. */
+  incomeCategoryName?: string | null;
+  /** A cash distribution's gross, before its fees and taxes; null for any other action. */
+  grossAmount?: number | null;
   // create_security display fields (symbol/securityName/securityCurrency above
   // are reused for the ticker, full name, and currency).
   securityType?: string | null;
   exchange?: string | null;
   isFavourite?: boolean;
+  /** update_security: the active state the edit sets; absent leaves it unchanged. */
+  isActive?: boolean;
   /**
    * Per-row previews for the bulk actions (`create_transactions`,
    * `create_investment_transactions`). Every pasted row in order -- both the
@@ -479,11 +709,104 @@ export interface PendingActionRule extends PendingActionRuleState {
 }
 
 /** One row in a bulk confirmation card; `status: 'error'` rows are flagged. */
-export interface PendingActionPreviewRow {
+export interface PendingActionPreviewRow
+  extends PendingActionForeignEntry, PendingActionPayeeEdit {
   status: 'ok' | 'error';
   error?: string;
   // Payee display field (batch_actions with a payee operation).
   name?: string | null;
+  // Tag display fields (create_tag / update_tag / delete_tag); `name` is the
+  // tag's name after the action.
+  /** update_tag: the tag's current name, when the edit renames it. */
+  previousName?: string;
+  /** The colour (#RRGGBB) and icon the action sets: null clears, absent leaves it. */
+  tagColor?: string | null;
+  tagIcon?: string | null;
+  /** delete_tag: how many rows (transactions, split lines, schedules, securities) carry the tag. */
+  tagCarriedCount?: number;
+  /** delete_tag: the category tax form lines that require the tag (issue #3021); absent for none. */
+  tagTaxLineCount?: number;
+  // Tax form display fields (`manage_tax_forms`); `name` is the form's or
+  // the line's name after the action, `previousName` its name now on a rename.
+  /** A line action: the form the line belongs to. */
+  taxFormName?: string;
+  /** A line's number after the action (null: none); absent when an edit keeps it. */
+  taxLineNumber?: string | null;
+  /** update_tax_form_line: the number the line has now, when the edit changes it. */
+  previousTaxLineNumber?: string | null;
+  /** The form's description and jurisdiction the action sets (null clears). */
+  taxFormDescription?: string | null;
+  taxFormJurisdiction?: string | null;
+  /** create_tax_form: the lines created with the form, as "number name". */
+  taxFormLines?: string[];
+  /** delete_tax_form: the lines deleted with the form. */
+  taxFormLineCount?: number;
+  /** A deletion: the categories that lose the form or line. */
+  taxFormCategoryCount?: number;
+  /** A deletion: the retirement plan contribution kinds that lose the form or line. */
+  taxFormRetirementKindCount?: number;
+  // Category display fields (`manage_categories`); `name` is the category's
+  // name after the action, `previousName` its qualified name now on a rename.
+  // On an edit a field the action leaves alone is absent; null is a clear.
+  /** The parent's qualified name; null for a top-level category. */
+  categoryParent?: string | null;
+  /** update_category: the parent now, when the edit moves the category. */
+  previousCategoryParent?: string | null;
+  categoryType?: 'income' | 'expense' | 'transfer';
+  previousCategoryType?: 'income' | 'expense' | 'transfer';
+  categoryDescription?: string | null;
+  categoryColor?: string | null;
+  categoryIcon?: string | null;
+  categoryAutoSign?: boolean | null;
+  /** The category's own group; null takes its parent's. */
+  categoryGroup?: string | null;
+  /** A cleared group on a subcategory: it takes its parent's. */
+  categoryGroupInherited?: boolean;
+  /** update_category: subcategories that take the new type with it. */
+  categorySubtreeRetyped?: number;
+  /** "Mark as"; null takes its parent's (none on a top-level category). */
+  categoryBudgetMark?: string | null;
+  /** A cleared mark on a subcategory: it takes its parent's. */
+  categoryBudgetMarkInherited?: boolean;
+  categoryAbbreviation?: string | null;
+  categoryTaxInclude?: boolean;
+  categoryTaxTreatment?: string | null;
+  categoryTaxPercentage?: number | null;
+  /** Every tax form line the category is reported on after the action. */
+  categoryTaxLines?: CategoryTaxLinePreview[];
+  addedCategoryTaxLines?: CategoryTaxLinePreview[];
+  removedCategoryTaxLines?: CategoryTaxLinePreview[];
+  /** update_category: the tax settings are copied to the subcategories. */
+  categoryTaxToDescendants?: boolean;
+  /** delete_category: records moved to `categoryReassignTo`. */
+  categoryUsageCount?: number;
+  /** delete_category: where the records go; null is Uncategorized. */
+  categoryReassignTo?: string | null;
+  /** update_category_tax_lines: what the card does to the category's link. */
+  categoryTaxLineOp?: 'add' | 'update' | 'remove';
+  /** update_category_tax_lines: the link's line as "number name"; null for the form alone. */
+  taxLineLabel?: string | null;
+  /** update_category_tax_lines: the link's copy after the action. */
+  taxFormCopy?: string | null;
+  /** update_category_tax_lines: the copy it has now, when the edit changes it. */
+  previousTaxFormCopy?: string | null;
+  /** update_category_tax_lines: the tags the link requires after the action. */
+  requiredTagNames?: string[];
+  /** update_category_tax_lines: the tags it requires now, when the edit changes them. */
+  previousRequiredTagNames?: string[];
+  /** update_category_tax_lines: the line's own treatment after the action; null follows the category's (issue #3047). */
+  lineTaxTreatment?: TaxTreatment | null;
+  lineTaxPercentage?: number | null;
+  /** update_category_tax_lines: the treatment it has now, when the edit changes it. */
+  previousLineTaxTreatment?: TaxTreatment | null;
+  previousLineTaxPercentage?: number | null;
+  /** update_category_tax_lines: the payee rule after the action (issue #3044). */
+  payeeMode?: 'any' | 'only' | 'except';
+  /** update_category_tax_lines: the payees `payeeMode` names, A-Z. */
+  payeeNames?: string[];
+  /** update_category_tax_lines: the payee rule it has now, when the edit changes it. */
+  previousPayeeMode?: 'any' | 'only' | 'except';
+  previousPayeeNames?: string[];
   /** Payee website, as the commit would store it. */
   website?: string | null;
   /** Payee contact details, as the commit would store them. */
@@ -512,9 +835,18 @@ export interface PendingActionPreviewRow {
     categoryName: string | null;
     amount: number;
     memo?: string | null;
+    tagNames?: string[];
   }>;
+  /** Bulk update: tag names the row adds, the new ones among them, and those it removes. */
+  tagNames?: string[];
+  newTagNames?: string[];
+  removeTagNames?: string[];
+  /** Bulk update: the tag changes the row makes on existing split lines. */
+  splitTagChanges?: PendingActionSplitTagChange[];
   /** True when this bulk update/delete row targets a reconciled transaction. */
   isReconciled?: boolean;
+  /** A delete row for a split transfer's receiving leg removes only that line from this split. */
+  splitLine?: { payeeName: string | null; transactionDate: string };
   /**
    * What the user's rules will also do to this created row on approval, with a
    * transfer or split they add (display-only; the single card's shape).
@@ -524,6 +856,8 @@ export interface PendingActionPreviewRow {
   symbol?: string | null;
   securityName?: string | null;
   securityCurrency?: string | null;
+  /** update_security: the active state the edit sets; absent leaves it unchanged. */
+  isActive?: boolean;
   quantity?: number | null;
   price?: number | null;
   commission?: number;
@@ -534,6 +868,9 @@ export interface PendingActionPreviewRow {
   accruedInterest?: number;
   bondSeriesCode?: string | null;
   bondRedemptionSplit?: PendingActionRedemptionSplit | null;
+  chargeLines?: PendingActionChargeLine[];
+  incomeCategoryName?: string | null;
+  grossAmount?: number | null;
 }
 
 /**

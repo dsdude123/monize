@@ -17,6 +17,7 @@ import {
 } from "../auth/oidc/oidc-password-login";
 import { DataSource, EntityManager, FindOptionsWhere } from "typeorm";
 import { withScopedDb } from "../common/db/scoped-db";
+import { skipDeleteAudit } from "../common/db/delete-audit";
 import { withSystemContext } from "../common/db/with-context";
 import * as bcrypt from "bcryptjs";
 import * as crypto from "crypto";
@@ -536,6 +537,11 @@ export class AdminService {
     // and preferences are worthless once the account is gone either way.
     // Delegate sessions acting *as* this user go too -- the owner they point
     // at is about to disappear.
+    // The location is read from a settings row that cascades with the user, so
+    // it is resolved before the delete and erased after the commit.
+    const backupLocation =
+      await this.autoBackupService.resolveLocationForErasure(targetUserId);
+
     // One transaction: a partially cleared account would leave live sessions
     // pointing at a user row that is about to disappear.
     await withScopedDb(this.dataSource, async (manager) => {
@@ -553,6 +559,8 @@ export class AdminService {
         );
       }
 
+      // The users cascade removes the audit records with the account.
+      await skipDeleteAudit(manager);
       await eraseSharedUser(manager, targetUserId);
       const refreshTokens = manager.getRepository(RefreshToken);
       await refreshTokens.delete({ userId: targetUserId });
@@ -565,6 +573,12 @@ export class AdminService {
         .delete({ userId: targetUserId });
       await manager.getRepository(User).remove(targetUser);
     });
+    if (backupLocation) {
+      await this.autoBackupService.eraseStoredBackups(
+        targetUserId,
+        backupLocation,
+      );
+    }
     return { downgraded: false };
   }
 

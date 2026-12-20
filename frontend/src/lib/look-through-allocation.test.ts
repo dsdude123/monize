@@ -28,6 +28,37 @@ describe('collapseLookThrough', () => {
     expect(other.percentage).toBeCloseTo(31.7);
   });
 
+  // INV-REPORT-005: Other's share is the sum of its parts' server shares,
+  // each divided from the unrounded sums. An unclassified 0.00498 of 1.00498
+  // reads 0.00 over 1.00 but is 0.5% of the portfolio.
+  it('reads Other\'s share from the server rather than dividing two readings', () => {
+    const slices = collapseLookThrough(
+      {
+        items: [bucket('US', 1, 99.5)],
+        totalPortfolioValue: 1,
+        unclassifiedValue: 0.01,
+        unclassifiedPercentage: 0.5,
+      },
+      'Other',
+    );
+    expect(slices[1]).toMatchObject({ isOther: true, percentage: 0.5 });
+  });
+
+  it('sums a large remainder exactly (Discussion #2343)', () => {
+    // 300000000000.03 * 10000 is 3000000000000300.5 in doubles, which the
+    // float scaling rounded to 300000000000.0301.
+    const slices = collapseLookThrough(
+      {
+        items: [],
+        totalPortfolioValue: 300_000_000_000.03,
+        unclassifiedValue: 300_000_000_000.03,
+      },
+      'Other',
+    );
+    expect(slices).toHaveLength(1);
+    expect(slices[0].value).toBe(300_000_000_000.03);
+  });
+
   it('omits Other when everything is classified and nothing overflows', () => {
     const slices = collapseLookThrough(
       {

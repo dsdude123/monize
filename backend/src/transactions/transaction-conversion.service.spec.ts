@@ -140,6 +140,9 @@ describe("TransactionConversionService", () => {
     manager.update.mockResolvedValue({ affected: 1 });
     manager.delete.mockResolvedValue({ affected: 1 });
     manager.find.mockResolvedValue([]);
+    // A raw read answers rows: none unless a test says otherwise (the kept
+    // leg's category type, read under the lock).
+    manager.query.mockResolvedValue([]);
 
     transactionsService = {
       findOne: jest.fn(),
@@ -396,9 +399,11 @@ describe("TransactionConversionService", () => {
       await service.convertToTransfer(USER, ROW, transferDto);
 
       expect(accountsService.updateBalance).not.toHaveBeenCalled();
+      // Both legs' accounts take a row, so each is checked open under its
+      // balance-write lock (INV-BALANCE-001).
       expect(accountsService.recalculateCurrentBalance.mock.calls).toEqual([
-        [USER, CHEQUING],
-        [USER, SAVINGS],
+        [USER, CHEQUING, { openOnly: true }],
+        [USER, SAVINGS, { openOnly: true }],
       ]);
     });
 
@@ -480,6 +485,22 @@ describe("TransactionConversionService", () => {
       expect(manager.save).not.toHaveBeenCalled();
     });
 
+    it("refuses an investment transaction's cash leg, writing nothing", async () => {
+      arrangeRow();
+      manager.query.mockImplementation(async (sql: string) =>
+        String(sql).includes("investment_transactions")
+          ? [{ id: "inv-1" }]
+          : [],
+      );
+
+      await expect(
+        service.convertToTransfer(USER, ROW, transferDto),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(manager.update).not.toHaveBeenCalled();
+      expect(manager.save).not.toHaveBeenCalled();
+      expect(accountsService.updateBalance).not.toHaveBeenCalled();
+    });
+
     it("reports a row that vanished under the lock as not found", async () => {
       arrangeRow();
       stubLockedTransactions(locks, []);
@@ -528,6 +549,69 @@ describe("TransactionConversionService", () => {
       return leg;
     }
 
+    it("refuses when the counterpart is an investment cash leg, writing nothing", async () => {
+      arrangeLeg();
+      manager.query.mockImplementation(
+        async (sql: string, params?: unknown[]) =>
+          sql.includes("investment_transactions") && params?.[0] === COUNTERPART
+            ? [{ id: "inv-1" }]
+            : [],
+      );
+
+      await expect(
+        service.convertToTransaction(USER, ROW, {}),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(manager.delete).not.toHaveBeenCalled();
+      expect(manager.update).not.toHaveBeenCalled();
+      expect(transactionsService.update).not.toHaveBeenCalled();
+      expect(accountsService.updateBalance).not.toHaveBeenCalled();
+    });
+
+    it("converts an own leg that is an investment cash leg back to a plain row (the repair path)", async () => {
+      arrangeLeg();
+      manager.query.mockImplementation(
+        async (sql: string, params?: unknown[]) =>
+          sql.includes("investment_transactions") && params?.[0] === ROW
+            ? [{ id: "inv-1" }]
+            : [],
+      );
+
+      await service.convertToTransaction(USER, ROW, {});
+
+      expect(updateOf(ROW).length).toBeGreaterThan(0);
+      expect(manager.delete).toHaveBeenCalled();
+    });
+
+    it("clears a Transfer category the kept leg held, in the statement that detaches it (INV-CATEGORY-001)", async () => {
+      arrangeLeg({ categoryId: "cat-transfer" });
+      manager.query.mockImplementation(async (sql: string) =>
+        sql.includes("category_type") ? [{ categoryType: "transfer" }] : [],
+      );
+
+      await service.convertToTransaction(USER, ROW, {});
+
+      expect(updateOf(ROW)).toEqual([
+        {
+          isTransfer: false,
+          linkedTransactionId: null,
+          exchangeRate: 1,
+          amountIsProvisional: false,
+          categoryId: null,
+        },
+      ]);
+    });
+
+    it("keeps an Income or Expense category the kept leg held", async () => {
+      arrangeLeg({ categoryId: "cat-1" });
+      manager.query.mockImplementation(async (sql: string) =>
+        sql.includes("category_type") ? [{ categoryType: "expense" }] : [],
+      );
+
+      await service.convertToTransaction(USER, ROW, {});
+
+      expect(updateOf(ROW)[0]).not.toHaveProperty("categoryId");
+    });
+
     it("removes and reverses the counterpart, detaches the leg and applies the body in one transaction", async () => {
       arrangeLeg();
 
@@ -539,8 +623,16 @@ describe("TransactionConversionService", () => {
       });
       expect(accountsService.updateBalance).toHaveBeenCalledWith(SAVINGS, -50);
       // Detached with the pair's rate gone: a plain row has no rate of its own.
+      // A provisional amount is a transfer leg's (design P3 of
+      // docs/specs/provisional-amounts.md): the flag goes in the same
+      // write that ends the row's life as a leg.
       expect(updateOf(ROW)).toEqual([
-        { isTransfer: false, linkedTransactionId: null, exchangeRate: 1 },
+        {
+          isTransfer: false,
+          linkedTransactionId: null,
+          exchangeRate: 1,
+          amountIsProvisional: false,
+        },
       ]);
       expect(transactionsService.update).toHaveBeenCalledWith(
         USER,

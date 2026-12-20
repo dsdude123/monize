@@ -1,5 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, fireEvent, act } from '@/test/render';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { cleanup, render, screen, waitFor, fireEvent, act } from '@/test/render';
+import { usePreferencesStore } from '@/store/preferencesStore';
 import { SecurityPerformanceReport } from './SecurityPerformanceReport';
 
 vi.mock('@/lib/pdf-export', () => ({
@@ -278,6 +279,52 @@ describe('SecurityPerformanceReport', () => {
     expect(screen.getByText('Annualized Return')).toBeInTheDocument();
   });
 
+  it("reads a security held in two accounts as the exact sum of the two (issue #2414)", async () => {
+    // 1.0007 + 1.0143 is 2.0149999999999997 in doubles, which read $2.01; the
+    // exact sum, 2.015, reads $2.02.
+    const [base] = mockHoldings;
+    mockGetSecurities.mockResolvedValue(mockSecurities);
+    mockGetPortfolioSummary.mockResolvedValue({
+      holdings: [
+        { ...base, marketValue: 1.0007, costBasis: 0.5 },
+        { ...base, id: 'h-2', accountId: 'acc-2', marketValue: 1.0143, costBasis: 0.5 },
+      ],
+    });
+    mockGetSecurityPrices.mockResolvedValue([]);
+    mockGetTransactions.mockResolvedValue({ data: [], pagination: { hasMore: false } });
+
+    render(<SecurityPerformanceReport />);
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: SELECT_PLACEHOLDER })).toBeInTheDocument();
+    });
+    await selectSecurity('AAPL - Apple Inc.');
+
+    const card = (await screen.findByText('Current Value')).parentElement as HTMLElement;
+    expect(card.textContent).toContain('$2.02');
+  });
+
+  it('reads the total return as the exact difference of value and cost (issue #2414)', async () => {
+    // 1.0050 - 0.5000 is 0.5049999999999999 in doubles, which read $0.50; the
+    // exact 0.505 reads $0.51.
+    const [base] = mockHoldings;
+    mockGetSecurities.mockResolvedValue(mockSecurities);
+    mockGetPortfolioSummary.mockResolvedValue({
+      holdings: [{ ...base, marketValue: 1.005, costBasis: 0.5 }],
+    });
+    mockGetSecurityPrices.mockResolvedValue([]);
+    mockGetTransactions.mockResolvedValue({ data: [], pagination: { hasMore: false } });
+
+    render(<SecurityPerformanceReport />);
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: SELECT_PLACEHOLDER })).toBeInTheDocument();
+    });
+    await selectSecurity('AAPL - Apple Inc.');
+
+    const card = (await screen.findByText('Total Return')).parentElement as HTMLElement;
+    expect(card.textContent).toContain('$0.51');
+    expect(card.textContent).not.toContain('$0.50');
+  });
+
   it('renders price chart with price data', async () => {
     mockGetSecurities.mockResolvedValue(mockSecurities);
     mockGetPortfolioSummary.mockResolvedValue({ holdings: mockHoldings });
@@ -298,6 +345,47 @@ describe('SecurityPerformanceReport', () => {
       expect(screen.getByText('Price History - AAPL')).toBeInTheDocument();
     });
     expect(screen.getByTestId('area-chart')).toBeInTheDocument();
+  });
+
+  it('draws a calendar period from the close before it opens, and steps it back', async () => {
+    window.localStorage.setItem(
+      'reports.security-performance.range',
+      JSON.stringify({ dateRange: '1m', startDate: '', endDate: '' }),
+    );
+    mockGetSecurities.mockResolvedValue(mockSecurities);
+    mockGetPortfolioSummary.mockResolvedValue({ holdings: mockHoldings });
+    mockGetSecurityPrices.mockResolvedValue([]);
+    mockGetTransactions.mockResolvedValue({ data: [], pagination: { hasMore: false } });
+
+    render(<SecurityPerformanceReport />);
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: SELECT_PLACEHOLDER })).toBeInTheDocument();
+    });
+    await selectSecurity('AAPL - Apple Inc.');
+
+    // 1M is this calendar month, measured from the last close of the previous one.
+    const now = new Date();
+    const ymd = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const lastOfPrevious = new Date(now.getFullYear(), now.getMonth(), 0);
+    await waitFor(() =>
+      expect(mockGetSecurityPrices).toHaveBeenLastCalledWith('s-1', {
+        startDate: ymd(lastOfPrevious),
+        endDate: ymd(now),
+      }),
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Previous period' }));
+    });
+    const lastOfTwoBack = new Date(now.getFullYear(), now.getMonth() - 1, 0);
+    await waitFor(() =>
+      expect(mockGetSecurityPrices).toHaveBeenLastCalledWith('s-1', {
+        startDate: ymd(lastOfTwoBack),
+        endDate: ymd(lastOfPrevious),
+      }),
+    );
+    window.localStorage.removeItem('reports.security-performance.range');
   });
 
   it('switches to transactions view', async () => {
@@ -664,6 +752,43 @@ describe('SecurityPerformanceReport', () => {
     });
     expect(screen.getByText('Needs 1+ year of data')).toBeInTheDocument();
     expect(screen.getAllByText('-').length).toBeGreaterThanOrEqual(1);
+  });
+
+  describe('the user day', () => {
+    afterEach(() => {
+      cleanup();
+      vi.useRealTimers();
+      usePreferencesStore.setState({ preferences: null });
+    });
+
+    it.each([
+      ['Pacific/Auckland', '2026-03-31T20:00:00Z', true],
+      ['UTC', '2026-03-31T20:00:00Z', false],
+    ])('%s ages a buy of 2025-03-31 from the user today: annualized shown %s', async (timezone, instant, shown) => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date(instant));
+      usePreferencesStore.setState({ preferences: { timezone } as never });
+      mockGetSecurities.mockResolvedValue(mockSecurities);
+      mockGetPortfolioSummary.mockResolvedValue({ holdings: mockHoldings });
+      mockGetSecurityPrices.mockResolvedValue([]);
+      mockGetTransactions.mockResolvedValue({
+        data: [
+          { id: 'tx-1', transactionDate: '2025-03-31', action: 'BUY', quantity: 10, price: 150, totalAmount: 1500, securityId: 's-1', security: { symbol: 'AAPL', name: 'A' }, accountId: 'acc-1' },
+        ],
+        pagination: { hasMore: false },
+      });
+
+      render(<SecurityPerformanceReport />);
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: SELECT_PLACEHOLDER })).toBeInTheDocument();
+      });
+      await selectSecurity('AAPL - Apple Inc.');
+      await waitFor(() => {
+        expect(screen.getByText('Annualized Return')).toBeInTheDocument();
+      });
+      if (shown) expect(screen.queryByText('Needs 1+ year of data')).not.toBeInTheDocument();
+      else expect(screen.getByText('Needs 1+ year of data')).toBeInTheDocument();
+    });
   });
 
   it('shows an unpriced holding as unknown, with no return or percentage', async () => {
@@ -1355,6 +1480,59 @@ describe('SecurityPerformanceReport', () => {
     // Coverage is null on this one; it is still selectable, which is what makes
     // its first fetch possible.
     expect(screen.getByText('FTSE 100')).toBeInTheDocument();
+  });
+
+  // Issue #2745: a region the picker does not list is a benchmark nobody can
+  // pick, however the catalog names it.
+  it('offers the FTSE/JSE Top 40 under its own Africa & Middle East heading', async () => {
+    mockGetSecurities.mockResolvedValue(mockSecurities);
+    mockGetPortfolioSummary.mockResolvedValue({ holdings: mockHoldings });
+    mockGetMarketIndexes.mockResolvedValue([
+      ...mockMarketIndexes,
+      {
+        code: 'JSE_TOP_40',
+        yahooSymbol: '^J200.JO',
+        defaultName: 'FTSE/JSE Top 40',
+        currencyCode: 'ZAR',
+        region: 'AFRICA_MIDDLE_EAST',
+        exchanges: ['JSE'],
+        coverage: { earliestDate: null, latestDate: null },
+      },
+      {
+        code: 'TA_125',
+        yahooSymbol: '^TA125.TA',
+        defaultName: 'TA-125',
+        currencyCode: 'ILS',
+        region: 'AFRICA_MIDDLE_EAST',
+        exchanges: ['TASE'],
+        coverage: { earliestDate: null, latestDate: null },
+      },
+      {
+        code: 'IBOVESPA',
+        yahooSymbol: '^BVSP',
+        defaultName: 'Ibovespa',
+        currencyCode: 'BRL',
+        region: 'LATIN_AMERICA',
+        exchanges: ['BVMF'],
+        coverage: { earliestDate: null, latestDate: null },
+      },
+    ]);
+
+    render(<SecurityPerformanceReport />);
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: 'Add a market index...' }),
+      ).toBeInTheDocument();
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Add a market index...' }));
+    });
+
+    expect(screen.getByText('Africa & Middle East')).toBeInTheDocument();
+    expect(screen.getByText('FTSE/JSE Top 40')).toBeInTheDocument();
+    expect(screen.getByText('TA-125')).toBeInTheDocument();
+    expect(screen.getByText('Latin America')).toBeInTheDocument();
+    expect(screen.getByText('Ibovespa')).toBeInTheDocument();
   });
 
   it('is not empty when nothing has been fetched for any index', async () => {

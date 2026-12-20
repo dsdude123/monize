@@ -12,7 +12,7 @@ interface PaginationProps {
   itemName?: string; // e.g., "transactions", "securities"
   minimal?: boolean; // Remove shadow and rounded styling for inline use
   infoRight?: React.ReactNode; // Optional content to render left of the page stepper
-  infoAfter?: React.ReactNode; // Optional content to render immediately right of "Showing X-Y of Z"
+  infoBefore?: React.ReactNode; // Optional content to render immediately left of "Showing X-Y of Z"
 }
 
 export function Pagination({
@@ -24,7 +24,7 @@ export function Pagination({
   itemName = 'items',
   minimal = false,
   infoRight,
-  infoAfter,
+  infoBefore,
 }: PaginationProps) {
   const t = useTranslations('common');
   const [inputPage, setInputPage] = useState(currentPage.toString());
@@ -75,13 +75,17 @@ export function Pagination({
   // Determine which jump buttons to show based on total pages
   const showLargeJumps = totalPages > 10;
 
-  const buttonClass = "px-2 h-[26px] text-sm font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-md transition-colors motion-reduce:transition-none hover:bg-gray-50 dark:hover:bg-gray-600 disabled:opacity-50 disabled:cursor-not-allowed";
+  const buttonClass = "ui-page-btn px-2 h-[26px] text-sm font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-md transition-colors motion-reduce:transition-none hover:bg-gray-50 dark:hover:bg-gray-600 disabled:opacity-50 disabled:cursor-not-allowed";
 
   return (
-    <div className={`flex flex-col min-[820px]:flex-row items-center justify-between gap-3 ${minimal ? 'bg-transparent' : 'bg-white dark:bg-gray-800 px-4 py-3 shadow dark:shadow-gray-700/50 rounded-lg'}`}>
+    <div className={`ui-pagination flex flex-col min-[820px]:flex-row items-center justify-between gap-3 ${minimal ? 'bg-transparent' : 'bg-white dark:bg-gray-800 px-4 py-3 shadow dark:shadow-gray-700/50 rounded-lg'}`}>
       {/* Showing X-Y of Z, and whatever the caller wants read as part of that
           line rather than as part of the paging controls. */}
-      <div className="flex items-center gap-2">
+      {/* Once the row stacks, a leading control (the Table / Calendar
+          switch) holds the left-hand edge, as it does on the calendar's own
+          toolbar, rather than being centred with the line beside it. */}
+      <div className={`flex items-center gap-2 ${infoBefore ? 'self-start min-[820px]:self-auto' : ''}`}>
+        {infoBefore}
         <div className="text-sm text-gray-700 dark:text-gray-300">
           {t('pagination.showing')}{' '}
           <span className="font-medium">{startItem}</span>
@@ -91,7 +95,6 @@ export function Pagination({
           <span className="font-medium">{totalItems}</span>
           {' '}{itemName}
         </div>
-        {infoAfter}
       </div>
 
       {/* Whatever the caller puts beside the paging controls, then the
@@ -120,7 +123,7 @@ export function Pagination({
           <button
             onClick={() => goToPage(currentPage - 10)}
             disabled={currentPage <= 1}
-            className={`${buttonClass} hidden sm:inline-flex`}
+            className={`${buttonClass} hidden sm:inline-flex items-center justify-center`}
             title={t('pagination.back10Pages')}
           >
             -10
@@ -171,7 +174,7 @@ export function Pagination({
           <button
             onClick={() => goToPage(currentPage + 10)}
             disabled={currentPage >= totalPages}
-            className={`${buttonClass} hidden sm:inline-flex`}
+            className={`${buttonClass} hidden sm:inline-flex items-center justify-center`}
             title={t('pagination.forward10Pages')}
           >
             +10

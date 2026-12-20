@@ -2,6 +2,8 @@
 
 Scope approved in [discussion #1796](https://github.com/kenlasko/monize/discussions/1796), including use of the existing bank-sync framework. Investment holdings and trades are excluded.
 
+Status: shipped in PR #1840 (merged 2026-10-23). An author review against the plan on 2026-12-06 found nothing outstanding; the plan is retired and this document is kept as the specification the code is held to.
+
 ## 1. Outcome and scope
 
 Add `simplefin` as a second bank-sync provider, retaining Enable Banking. A US user connects institutions in SimpleFIN Bridge, pastes a setup token into Monize, maps discovered accounts to Monize accounts, previews booked transactions, and enables daily imports.
@@ -32,7 +34,7 @@ The generic provider interface still assumes RSA credentials and a redirect/sess
 
 ## 3. User experience
 
-1. Settings → Bank sync offers Enable Banking and SimpleFIN Bridge.
+1. Settings → Bank sync offers Enable Banking and SimpleFIN Bridge. The provider shown by default follows the active linked accounts: SimpleFIN when every active connection that is linked to at least one open Monize account is a SimpleFIN connection, Enable Banking otherwise (including when there is none, or the connections have not loaded). An explicit selection wins for the current visit and is not stored (`defaultProvider` in `frontend/src/app/settings/bank-sync/page.tsx`).
 2. SimpleFIN explains read-only access and links to the Bridge setup page. Bank selection and bank authentication happen there.
 3. User pastes a setup token into a masked input and selects Connect. The input is cleared after submission and is never persisted in browser storage or URLs.
 4. Backend claims the token, stores the encrypted access URL, and discovers institutions/accounts. UI shows institution, account name, currency, reported balance, balance timestamp, and actionable provider errors.
@@ -85,6 +87,7 @@ Create a new timestamped migration and update `database/schema.sql` in the same 
 | Credential shape CHECK | Enable Banking requires its existing two fields and null access URL; SimpleFIN requires non-null access URL and null RSA/application fields. |
 | Uniqueness | Preserve one credential per `(user_id, provider)`. |
 | Provider request events | Add `bank_sync_provider_requests(id, user_id, credential_id, requested_at)` with an index on `(credential_id, requested_at)` and FK cleanup on credential deletion. This stores quota reservations, never URLs or payloads. |
+| Stored downloads (issue #3134) | `bank_sync_simplefin_reads(id, user_id, credential_id, access_url_hash, date_from, date_to, reaches_present, padded, fetched_at, payload_enc)`: one complete read's raw Account Set responses, encrypted (AES-256-GCM, `EncryptionService`), never the access URL in plain text. Direct RLS, excluded from every backup, cascades with the credential. See "Stored downloads" below. |
 | Existing institution/account tables | Reuse them. `external_session_id` stores the non-secret SimpleFIN `conn_id` for SimpleFIN only. `institution_country` is left empty when the provider does not report it; currency must not be used to infer geography. |
 
 All new user-owned rows receive existing direct RLS policies in the migration. Database access uses `withScopedDb` and existing request/system/user contexts. Credential ciphertext and request-event tables are excluded from portable backups; add explicit tests for both. Restores require reconnecting SimpleFIN and must not fabricate a working credential.
@@ -113,7 +116,7 @@ Initial support is restricted to exact hosts `bridge.simplefin.org` and `beta-br
 
 Use Node URL parsing to extract/decode the access credentials into an Authorization header and remove userinfo from the request URL before fetch. Encrypt the complete access URL with `EncryptionService` immediately; never return or log it. Claim tokens, Authorization headers, and provider response bodies must also be excluded from logs and telemetry, including `BANK_SYNC_LOG_RAW` for this adapter.
 
-Use the existing provider-health gate and sanitized failure helpers. Each request has a 30-second deadline and a 10 MiB decoded-body limit; exceeding either fails the operation without truncation/import. A response with more than 50,000 transaction rows fails explicitly. Keep payloads only in operation memory. No new dependency is required unless the outbound-IP pinning cannot be implemented safely with installed HTTP tooling; that dependency decision needs separate review.
+Use the existing provider-health gate and sanitized failure helpers. Each request has a 30-second deadline and a 10 MiB decoded-body limit; exceeding either fails the operation without truncation/import. A response with more than 50,000 transaction rows fails explicitly. Keep payloads in operation memory, except the encrypted stored download of section 9 ("Stored downloads"). No new dependency is required unless the outbound-IP pinning cannot be implemented safely with installed HTTP tooling; that dependency decision needs separate review.
 
 ## 8. Identity and data mapping
 
@@ -160,9 +163,19 @@ Each manual or scheduled operation takes the earliest required linked-account cu
 
 Before any `/accounts` request, acquire a row lock on the credential inside a short transaction, count request reservations in the preceding rolling 24 hours, and reserve all windows of the complete read only if they fit within 24. Commit before network I/O. Count failed attempts as spent; concurrent workers cannot each spend the last slot. Treat this conservative local cap as a ceiling, not a guarantee the provider has quota. Observe provider throttling and do not automatically retry within an operation. Replenishment time is derived from the oldest relevant reservation.
 
-Reuse one Account Set result for transaction and balance reads within an operation. Prefer a single all-account read per time window; never send one transactions call and one balance call for every account. Preview confirmation may fetch again and consumes another reservation; compare the existing plan fingerprint and require a renewed preview if it changed. Do not import a partial multi-window preview. A large backfill may be divided into explicitly reviewed complete batches, each with its own preview/fingerprint/cursor; advance only after commit.
+Reuse one Account Set result for transaction and balance reads within an operation. Prefer a single all-account read per time window; never send one transactions call and one balance call for every account. Preview confirmation reads the stored download the preview read ("Stored downloads" below), so it spends no request; when none is left it fetches again and consumes another reservation. Either way, compare the existing plan fingerprint and require a renewed preview if it changed. Do not import a partial multi-window preview. A large backfill may be divided into explicitly reviewed complete batches, each with its own preview/fingerprint/cursor; advance only after commit.
 
 Show `last fetched` separately from source `balance-date` and last successful import. A new fetch does not imply the bank refreshed. Never infer coverage before the earliest returned transaction: an empty history is not proof that older history exists or does not exist. Explain institution-dependent history limits.
+
+### Stored downloads
+
+SimpleFIN allows about 24 requests a day and disables access tokens that keep asking more often, so data Monize already downloaded is not downloaded again for the same decision (issue #3134, approved by the maintainer on the issue).
+
+- **What is stored.** Every read that went to the network stores the raw Account Set responses of all its windows in `bank_sync_simplefin_reads`, encrypted under `ENCRYPTION_KEY`, keyed by the credential and `hashToken(accessUrl)`, with the date range it covered, whether that range ran through the day it was fetched (`reaches_present`), whether it asked for a day more on each side (`padded`, `simplefinWindowsPadded`: a reader outside UTC) and `fetched_at`. A read SimpleFIN reported as failed (a blocking global error, an HTTP error) is not stored. Storing a read deletes the credential's expired reads, its reads made with another access URL and the reads it can stand in for (a range it covers, unpadded unless it is padded itself). Those superseded reads are deleted even when the new read is not kept, so a confirmation never answers from a download older than the one its preview showed: a read too large to keep (over 32 MiB serialized) is used for its own operation only, and a failure to store is logged, followed by a delete of its own, and never fails the read. A store takes the owner row, then the credential, `FOR KEY SHARE` before it touches any read row, the order the other SimpleFIN writers take, so it cannot deadlock with a removal of the credential that cascades into those rows; a credential already gone stores nothing.
+- **Who reuses it.** Only a preview (`POST /bank-sync/accounts/:id/preview`) and the confirmation of its plan (`POST /bank-sync/accounts/:id/sync` with `planFingerprint`), through `SimplefinProvider.withStoredReads`. A manual "Sync now" or "Sync all" and the daily sync always download, and their download is stored for the previews that follow, so the possible duplicates a sync held are reviewed without another request. When "Sync now" opens the preview instead (an account awaiting its first preview), the preview downloads (`{ "refresh": true }`, `BankSyncPreviewModal`'s `refresh`, kept for its retries) and its confirmation reuses that download. The preview's "Download again" (`{ "refresh": true }`) downloads and stores; it is offered only for a reused download, since another request for data seconds old spends the day's budget on nothing.
+- **When it answers.** The newest unexpired read of the same credential and access URL whose `date_from` is on or before the request's and whose `date_to` is on or after it, or which `reaches_present`; for a reader outside UTC, only a `padded` one, since an unpadded read lacks the hours such a reader counts into its first and last day. A stored read that cannot answer for the account asked about (missing from it, because the account was added at SimpleFIN Bridge afterwards, or blocked in it) is not an answer: the read downloads instead, so a retry is never refused by the same stored data for a day. A read is reused for 24 hours after `fetched_at` (`SIMPLEFIN_READ_REUSE_HOURS`); expired rows are deleted hourly (`BankSyncCronService.purgeExpiredReads`, `docs/cron-jobs.md`). The stored responses are mapped again on reuse, so booking dates follow the reader's time zone exactly as a new download's would, and every refusal of the mapping applies unchanged.
+- **What it means for the data.** A reused read has none of the rows the bank posted after `fetched_at`; the preview says when the data was downloaded (`download.fetchedAt`, `download.reused`) and offers "Download again". The sync window's seven-day overlap with the last success covers those rows on the next sync, since a reused read is at most 24 hours old.
+- **What it never does.** It never answers across credentials, users or access URLs (the key and RLS), never outlives the credential (`ON DELETE CASCADE`), is never exported in a backup, and is unreadable under another `ENCRYPTION_KEY` (AES-GCM authenticates; an unreadable row means "download again").
 
 ### Countryless SimpleFIN profiles
 
@@ -196,6 +209,8 @@ Enable Banking continues to match source, country and normalized bank name.
 
 Error text is sanitized, bounded, translated where app-authored, and redacted before storage or display. Scope errors before permitting unaffected accounts; a top-level error cannot be attributed optimistically.
 
+**What a failed read tells the person (issue #3134).** A refusal names the limit that was hit and when the next request can be made, never only "too many requests". Monize's own budget refusal states how many requests the read needs, how many of the 24 are left, and the instant enough reservations leave the rolling 24 hours (`SimplefinRequestBudgetService.reserve` returns it as `availableAt`); SimpleFIN's own HTTP 429 carries its `Retry-After`. Where SimpleFIN sent words (an `errlist` message that blocks the batch or the account, or a plain-text or JSON HTTP error body, at most 4 KiB read), the message quotes them after redacting the credential and bounding them (`simplefin.errors.ts`). That text was already cut to a length before Monize saw it whole, so it goes through `simplefinMessageRedactor`, which also redacts an ending that is the beginning of a secret (the cut fell inside it). A provider message is carried at most 300 characters (`MAX_BANK_SYNC_PROVIDER_MESSAGE_LENGTH`), so a message is composed with what the person cannot learn elsewhere first, the refusal and the next-request time, which are never cut; the explanation of the daily limit follows only when it fits, and SimpleFIN's quote is shortened to the room left (left out under 20 characters). The time is written in the request's language and time zone, UTC (named) without one. Such a message is marked `shownToUser`, so `mapBankSyncProviderError` answers with it under the kind's status; a rate limit is answered as `{ message, errorCode: "BANK_SYNC_RATE_LIMITED", retryAt }`, which the global exception filter passes through (it replaces only a 429 that carries no `errorCode`, the throttler's).
+
 ## 11. Write and security invariants
 
 Preserve INV-BANKSYNC-001/002/003, INV-BALANCE-001, and INV-CACHE-001. Extend the credential invariant wording to cover access URLs as well as private keys.
@@ -227,7 +242,7 @@ Release acceptance: user can import a USD checking and credit-card account, repe
 
 ## 13. Delivery and rollback
 
-Use `docs/specs/simplefin-bank-sync.md` for the approved contract and paired `docs/future-plans/simplefin-bank-sync.md` / `simplefin-bank-sync-tasks.md` for execution. Record approval before implementation and follow repository contribution rules before any upstream PR.
+This document is the approved contract. It was delivered in PR #1840 (merge `299d5db04`, 2026-10-23), linked to discussion #1796, with follow-up fixes for the cache key, the credential lock order and the fixture secrets; the implementation plan and its task list are retired.
 
 Build and test on an isolated branch/test stack. Back up PostgreSQL and deployment configuration before production migration. Preserve current `ENCRYPTION_KEY`, `JWT_SECRET`, volumes, host ports, proxy routing, and authentication settings.
 
@@ -249,7 +264,7 @@ The internal credential union accepts an omitted enable_banking discriminant onl
 
 Institution identity and metadata: SimpleFIN institution external_session_id is an opaque sf2 SHA-256 of [server origin, conn_id], preventing cross-server reconnects from inheriting mappings. Existing non-null country/PSU columns use an empty country (unspecified) and the legacy personal placeholder; SimpleFIN UI must not present those as provider-reported facts. Discovery returns balance timestamps, persisted per account in bank_balance_at and returned through the account view.
 
-Money precision and read contexts: the existing number-based planner/writer cannot preserve every decimal(20,4) value. The SimpleFIN read boundary refuses values that cannot retain their four-decimal representation safely, instead of silently converting them. Operation-scoped batch results are not a cross-request cache. Legacy redirect/session registry operations remain separate from the registered SimpleFIN data-reader lookup.
+Money precision and read contexts: the existing number-based planner/writer cannot preserve every `NUMERIC(24,8)` value. The SimpleFIN read boundary refuses values that cannot retain their four-decimal representation safely, instead of silently converting them. Operation-scoped batch results are shared within an operation; across requests only the encrypted stored download ("Stored downloads") is reused, and only by a preview and its confirmation. Legacy redirect/session registry operations remain separate from the registered SimpleFIN data-reader lookup.
 
 ## Provider request-window limit
 

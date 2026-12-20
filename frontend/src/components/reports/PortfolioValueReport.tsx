@@ -1,5 +1,7 @@
 'use client';
 
+import { accountValueWithCash } from '@/lib/portfolio-headline';
+import { SEGMENTED_GROUP_CLASS, segmentClass } from '@/components/ui/segmented-control';
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useTranslations } from 'next-intl';
 import { useMainAccountName } from '@/hooks/useMainAccountName';
@@ -24,9 +26,10 @@ import { useChartDateFormat } from '@/hooks/useChartDateFormat';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { gainLossColor } from '@/lib/format';
 import { useExchangeRates } from '@/hooks/useExchangeRates';
-import { useDateRange } from '@/hooks/useDateRange';
+import { useReportPeriod } from '@/hooks/useReportPeriod';
+import { REPORT_RANGES_MARKET } from '@/lib/report-period';
 import { useFinancialToday } from '@/hooks/useFinancialToday';
-import { usePortfolioRangeWindow } from '@/hooks/usePortfolioRangeWindow';
+import { useReportPeriodPortfolioWindow } from '@/hooks/usePortfolioRangeWindow';
 import { usePortfolioPeriodResult } from '@/hooks/usePortfolioPeriodResult';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { usePersistedAccountFilter } from '@/hooks/usePersistedAccountFilter';
@@ -34,6 +37,7 @@ import { DateRangeSelector } from '@/components/ui/DateRangeSelector';
 import { InfoTooltip } from '@/components/ui/InfoTooltip';
 import { ChartViewToggle } from '@/components/ui/ChartViewToggle';
 import { ReportToolbarActions } from '@/components/reports/ReportToolbarActions';
+import { ReportToolbar } from '@/components/reports/ReportToolbar';
 import { ReportAccountMultiSelect } from '@/components/reports/ReportAccountMultiSelect';
 import { IncompleteDataDetails } from '@/components/reports/IncompleteDataDetails';
 import {
@@ -51,6 +55,7 @@ import { useSortableTable, compareValues } from '@/hooks/useSortableTable';
 import { exportCsvSections, type CsvValue } from '@/lib/csv-export';
 import { createLogger } from '@/lib/logger';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { ReportError } from './ReportError';
 import { UnknownAmount } from '@/components/ui/UnknownAmount';
 import { PartialTotal } from '@/components/ui/PartialTotal';
 import { usePartialTotalNote } from '@/hooks/usePartialTotalNote';
@@ -98,6 +103,8 @@ type SecuritiesBreakdown = {
      * `=== false`.
      */
     complete?: boolean;
+    /** The bands an incomplete point names as unknown (`unknownBandKeysOf`). */
+    unknownBandKeys?: string[];
   }>;
   kind: 'daily' | 'monthEnd' | 'intraday';
 };
@@ -127,6 +134,10 @@ import {
   breakdownInvestedValue,
 } from '@/lib/invested-value';
 import { preferredCurrency } from '@/lib/default-currency';
+import { CHART_GRID_PROPS, CHART_TOOLTIP_CLASS } from '@/lib/chart-style';
+import { ChartActiveDot } from '@/components/ui/ChartActiveDot';
+import { ChartAreaGradient } from '@/components/ui/ChartAreaGradient';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 const logger = createLogger('PortfolioValueReport');
 
@@ -173,7 +184,7 @@ function CustomTooltip({ active, payload, fmtFull, portfolioLabel }: {
   if (!active || !payload?.length) return null;
   const data = payload[0]?.payload;
   return (
-    <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg p-3">
+    <div className={CHART_TOOLTIP_CLASS}>
       <p className="font-medium text-gray-900 dark:text-gray-100 mb-1">{data?.name}</p>
       <p className="text-sm text-emerald-600 dark:text-emerald-400">
         {portfolioLabel} {fmtFull(payload[0].value)}
@@ -182,32 +193,84 @@ function CustomTooltip({ active, payload, fmtFull, portfolioLabel }: {
   );
 }
 
-function SecuritiesTooltip({ active, payload, fmtFull, totalLabel }: {
+/**
+ * A band's value at a point of the by-security breakdown. A band absent from a
+ * complete point is a security not held there, a known zero. Absent from a
+ * point the server marked incomplete it may be the security it could not
+ * price or convert, so it is unknown, never written as 0 (spec rule 7): only
+ * the bands the point names (`unknownBandKeys`) where it names them, and
+ * every absent band where it cannot (a missing rate, which names a pair and
+ * not a band, or a backend that names nothing), the conservative answer.
+ */
+function breakdownBandValue(
+  point: { values: Record<string, number>; complete?: boolean; unknownBandKeys?: string[] },
+  key: string,
+): number | null {
+  if (key in point.values) return point.values[key];
+  if (point.complete !== false) return 0;
+  return point.unknownBandKeys === undefined || point.unknownBandKeys.includes(key) ? null : 0;
+}
+
+/**
+ * The bands an incomplete point leaves unknown, where the point says which:
+ * it is short only of prices (its own rate list is present and empty) and
+ * names the securities it could not price. Each named security's own band,
+ * and the rolled-up band when a named security has no band of its own.
+ * `undefined` where the point cannot say, so every absent band is unknown.
+ */
+function unknownBandKeysOf(
+  point: { unpricedSecurityIds?: string[]; missingRatePairs?: string[] },
+  series: readonly InvestmentBreakdownSeries[],
+): string[] | undefined {
+  const unpriced = point.unpricedSecurityIds;
+  if (!unpriced || !point.missingRatePairs || point.missingRatePairs.length > 0) {
+    return undefined;
+  }
+  const keys = new Set(series.map((band) => band.key));
+  const otherKey = series.find((band) => band.type === 'other')?.key;
+  const own = unpriced.filter((id) => keys.has(id));
+  const rolledUp = otherKey !== undefined && unpriced.some((id) => !keys.has(id));
+  return rolledUp ? [...own, otherKey] : own;
+}
+
+function SecuritiesTooltip({ active, payload, fmtFull, totalLabel, unknownReason }: {
   active?: boolean;
-  payload?: Array<{ name?: string; value?: number; color?: string; payload?: { name: string } }>;
+  payload?: Array<{
+    name?: string;
+    value?: number | null;
+    color?: string;
+    payload?: { name: string; total?: number | string | null };
+  }>;
   fmtFull: (v: number) => string;
   totalLabel: string;
+  unknownReason: string;
 }) {
   if (!active || !payload?.length) return null;
-  const name = payload[0]?.payload?.name;
+  const point = payload[0]?.payload;
+  const name = point?.name;
   // Largest contribution first, so the tooltip reads top-down like the stack.
   const entries = payload
-    .filter((e) => typeof e.value === 'number' && e.value !== 0)
-    .sort((a, b) => (b.value ?? 0) - (a.value ?? 0));
-  const total = payload.reduce((sum, e) => sum + (e.value ?? 0), 0);
+    .filter((e): e is typeof e & { value: number } => typeof e.value === 'number' && e.value !== 0)
+    .sort((a, b) => b.value - a.value);
+  // The point's own total, the server's single reading of it, never the bands
+  // added up again: each band is apportioned from it, so their sum can sit a
+  // unit off. A point the server could not finish has no total to show.
+  const total = typeof point?.total === 'number' ? point.total : null;
   return (
-    <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg p-3 max-h-72 overflow-y-auto">
+    <div className={`${CHART_TOOLTIP_CLASS} max-h-72 overflow-y-auto`}>
       <p className="font-medium text-gray-900 dark:text-gray-100 mb-1">{name}</p>
       {entries.map((e, i) => (
         <p key={i} className="text-sm flex items-center gap-2" style={{ color: e.color }}>
           <span className="inline-block w-2.5 h-2.5 rounded-sm flex-shrink-0" style={{ backgroundColor: e.color }} />
           <span className="text-gray-600 dark:text-gray-300">{e.name}</span>
-          <span className="ml-auto text-gray-900 dark:text-gray-100 whitespace-nowrap">{fmtFull(e.value ?? 0)}</span>
+          <span className="ml-auto text-gray-900 dark:text-gray-100 whitespace-nowrap">{fmtFull(e.value)}</span>
         </p>
       ))}
       <p className="text-sm font-medium text-gray-900 dark:text-gray-100 mt-1 pt-1 border-t border-gray-100 dark:border-gray-700 flex items-center gap-2">
         <span>{totalLabel}</span>
-        <span className="ml-auto whitespace-nowrap">{fmtFull(total)}</span>
+        <span className="ml-auto whitespace-nowrap">
+          {total === null ? <UnknownAmount reasonText={unknownReason} /> : fmtFull(total)}
+        </span>
       </p>
     </div>
   );
@@ -300,32 +363,46 @@ export function PortfolioValueReport() {
     '2y',
   );
   const {
-    dateRange,
+    dateRange: selectedRange,
     setDateRange,
-    startDate: customStartDate,
+    startDate: enteredStartDate,
     setStartDate: setCustomStartDate,
-    endDate: customEndDate,
+    endDate: enteredEndDate,
     setEndDate: setCustomEndDate,
     resolvedRange,
     isValid: datesEntered,
-  } = useDateRange({
+    offset,
+    periodNav,
+  } = useReportPeriod({
     defaultRange: persistedRange,
-    alignment: 'month',
   });
+  // The selected preset names a calendar period the chevrons step; what the
+  // chart asks for is that period as a portfolio window. Only 1D on today
+  // (intraday) and All keep their preset; every other period is a dated
+  // window from the close before it opens, read below exactly as a custom
+  // window is, so its daily/monthly choice follows its length.
+  const { range: dateRange, window: chartWindow } = useReportPeriodPortfolioWindow({
+    range: selectedRange,
+    offset,
+    period: resolvedRange,
+  });
+  const datedWindow = dateRange === 'custom' && selectedRange !== 'custom';
+  const customStartDate = datedWindow ? resolvedRange.start : enteredStartDate;
+  const customEndDate = datedWindow ? resolvedRange.end : enteredEndDate;
   const today = useFinancialToday();
   const handleRangeChange = useCallback(
     (next: string) => {
       setDateRange(next);
       if (next === 'custom') {
         // The To date opens on today; the From date is the reader's to pick.
-        if (!customEndDate) setCustomEndDate(today);
+        if (!enteredEndDate) setCustomEndDate(today);
         // Only the presets are remembered: the custom dates are not stored, so
         // a remembered "custom" would reopen on a window with no dates.
         return;
       }
       setPersistedRange(next);
     },
-    [setDateRange, setPersistedRange, customEndDate, setCustomEndDate, today],
+    [setDateRange, setPersistedRange, enteredEndDate, setCustomEndDate, today],
   );
 
   const isCustom = dateRange === 'custom';
@@ -343,10 +420,6 @@ export function PortfolioValueReport() {
   // The window this chart requests is not the period the range names: a price
   // series opens on the close it is measured from. See
   // `portfolio-range-window.ts` for the per-range rules.
-  const chartWindow = usePortfolioRangeWindow({
-    range: dateRange,
-    base: resolvedRange,
-  });
 
   // Per-security stacked view. Available on every range: intraday ranges pull
   // the live per-security intraday series, the rest use the daily breakdown
@@ -474,7 +547,7 @@ export function PortfolioValueReport() {
             : formatChartDate(p.date, 'MMM d, yyyy'),
         iso: p.date,
         total: p.total,
-        invested: breakdownInvestedValue(p, cashKey),
+        invested: breakdownInvestedValue(p, cashKey, data.currency),
         values: p.values,
         // A point missing a price or a rate is a subtotal of the INVESTED
         // value: the KPI cards refuse to call it a high or a low and the chart
@@ -497,6 +570,7 @@ export function PortfolioValueReport() {
           (p.missingRatePairs
             ? p.missingRatePairs.length === 0
             : data.fxComplete !== false),
+        unknownBandKeys: unknownBandKeysOf(p, data.series),
       }));
       setBreakdown({ series: data.series, points, kind: granularity });
       setIncompleteCauses(
@@ -555,7 +629,7 @@ export function PortfolioValueReport() {
         name: formatIntradayLabel(p.timestamp, dateRange),
         iso: p.timestamp,
         total: p.total,
-        invested: breakdownInvestedValue(p, cashKey),
+        invested: breakdownInvestedValue(p, cashKey, data.currency),
         values: p.values,
         // A bar short of a price or a rate is a subtotal of the INVESTED
         // value, exactly as on the daily path; `cashComplete` is not read for
@@ -696,11 +770,16 @@ export function PortfolioValueReport() {
           setPortfolio(portfolioResult);
           setAccounts(accountsResult);
         } else {
+          // The previous selection's breakdown is not this selection's.
+          setPortfolio(null);
           setLoadFailed(true);
         }
       } catch (error) {
         logger.error('Failed to load portfolio data:', error);
-        if (loadSeqRef.current === seq) setLoadFailed(true);
+        if (loadSeqRef.current === seq) {
+          setPortfolio(null);
+          setLoadFailed(true);
+        }
       } finally {
         if (loadSeqRef.current === seq) {
           setIsLoading(false);
@@ -974,9 +1053,12 @@ export function PortfolioValueReport() {
       index: idx,
       name: p.name,
       // The report's measure: securities, no cash. The cash band still has its
-      // own column, but the total column is the invested value.
-      total: p.invested,
+      // own column, but the total column is the invested value, unknown at a
+      // point the server could not finish (a subtotal is not a total).
+      total: p.complete === false ? null : p.invested,
       values: p.values,
+      complete: p.complete,
+      unknownBandKeys: p.unknownBandKeys,
     }));
     rows.sort((a, b) => {
       const comparison =
@@ -1073,12 +1155,12 @@ export function PortfolioValueReport() {
     // suffixed as such. A bare subtotal in a document that leaves the application is
     // the same defect as one on screen.
     const breakdownRows = portfolio?.holdingsByAccount.map((acct) => [
-      acct.accountName,
+      mainAccountName(acct.accountName),
       cellFor(fmtFull(acct.totalMarketValue), accountPartial(acct, acct.totalMarketValue)),
       fmtFull(acct.cashBalance),
       cellFor(
-        fmtFull(acct.totalMarketValue + acct.cashBalance),
-        accountPartial(acct, acct.totalMarketValue + acct.cashBalance),
+        fmtFull(accountValueWithCash(acct)),
+        accountPartial(acct, accountValueWithCash(acct)),
       ),
       cellFor(
         `${acct.totalGainLoss >= 0 ? '+' : ''}${fmtFull(acct.totalGainLoss)}`,
@@ -1191,10 +1273,13 @@ export function PortfolioValueReport() {
         ...securitiesSeries.map((s) => s.label),
         t('portfolioValue.colTotal'),
       ];
+      // An unknown band or total writes the words the screen prints, never 0.
+      const csvCell = (value: number | null) =>
+        value === null ? t('portfolioValue.notAvailable') : value;
       const rows = sortedBreakdownRows.map((row) => [
         row.name,
-        ...securitiesSeries.map((s) => row.values[s.key] ?? 0),
-        row.total,
+        ...securitiesSeries.map((s) => csvCell(breakdownBandValue(row, s.key))),
+        csvCell(row.total),
       ]);
       exportCsvSections('portfolio-value-by-security', [
         periodSummarySection(),
@@ -1221,7 +1306,7 @@ export function PortfolioValueReport() {
   // animate into the new data instead of unmounting and re-drawing.
   if (isLoading && chartPoints.length === 0 && !intradayUnavailable) {
     return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
+      <div className={`${CARD_CLASS} p-6`}>
         <div className="space-y-4">
           <Skeleton className="h-8 w-1/3" />
           <Skeleton className="h-64 w-full" />
@@ -1234,7 +1319,7 @@ export function PortfolioValueReport() {
     <div className="space-y-6">
       {/* Summary Cards */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+        <div className={`${CARD_CLASS} p-4`}>
           <div className="text-sm text-gray-500 dark:text-gray-400 flex items-center">
             {t('portfolioValue.highestValue')}
             {valuesIncomplete && (
@@ -1251,7 +1336,7 @@ export function PortfolioValueReport() {
             )}
           </div>
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+        <div className={`${CARD_CLASS} p-4`}>
           <div className="text-sm text-gray-500 dark:text-gray-400 flex items-center">
             {t('portfolioValue.lowestValue')}
             {valuesIncomplete && (
@@ -1272,7 +1357,7 @@ export function PortfolioValueReport() {
             the chart's last point less its first. It includes what was paid
             into them, which is why it is captioned as a value change and never
             as a return. */}
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+        <div className={`${CARD_CLASS} p-4`}>
           <div className="text-sm text-gray-500 dark:text-gray-400 flex items-center">
             {t('portfolioValue.valueChange')}
             <InfoTooltip placement="top" text={t('portfolioValue.investedValueChangeTooltip')} />
@@ -1288,7 +1373,7 @@ export function PortfolioValueReport() {
         {/* What was paid into the securities, less what came out of them, and
             beneath it what they paid out: the two parts of the value change
             that are not performance. */}
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+        <div className={`${CARD_CLASS} p-4`}>
           <div className="text-sm text-gray-500 dark:text-gray-400 flex items-center">
             {t('portfolioValue.netInvested')}
             <InfoTooltip placement="top" text={t('portfolioValue.netInvestedTooltip')} />
@@ -1315,7 +1400,7 @@ export function PortfolioValueReport() {
         </div>
         {/* What is left once the money paid in is taken out and the money
             paid out counted: the only figure a percentage belongs over. */}
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+        <div className={`${CARD_CLASS} p-4`}>
           <div className="text-sm text-gray-500 dark:text-gray-400 flex items-center">
             {t('portfolioValue.investmentResult')}
             <InfoTooltip placement="top" text={t('portfolioValue.investmentResultTooltip')} />
@@ -1351,78 +1436,75 @@ export function PortfolioValueReport() {
       )}
 
       {/* Controls */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+      <div className={`${CARD_CLASS} p-4`}>
         {/* Both rows align on the first line's text rather than centring, so
             the custom range's date fields open below the controls without
             moving the picker, the switches or the actions down with them. */}
-        <div className="flex flex-wrap gap-4 items-baseline">
-          <div className="flex w-full flex-wrap gap-2 items-baseline sm:w-auto">
-            {/* Full width on a phone: at `w-48` the picker and the ten range
-                buttons beside it are wider than the screen. */}
+        <ReportToolbar
+          align="baseline"
+          account={
             <ReportAccountMultiSelect
               accounts={accounts}
               value={selectedAccountIds}
               onChange={setSelectedAccountIds}
               className="w-full sm:w-48"
             />
+          }
+          dateRange={
             <DateRangeSelector
-              ranges={['1d', '1w', 'mtd', '1m', '3m', 'ytd', '1y', '2y', '5y', 'all']}
-              value={dateRange}
+              ranges={REPORT_RANGES_MARKET}
+              value={selectedRange}
               onChange={handleRangeChange}
+              periodNav={periodNav}
               showCustom
-              customStartDate={customStartDate}
+              customStartDate={enteredStartDate}
               onCustomStartDateChange={setCustomStartDate}
-              customEndDate={customEndDate}
+              customEndDate={enteredEndDate}
               onCustomEndDateChange={setCustomEndDate}
               activeColour="bg-emerald-600"
             />
-          </div>
-          {/* The view switches and the actions are one trailing group, so the
-              switches sit against Refresh/Export at the right edge. They wrap
-              on a phone rather than carrying the export off the card, and the
-              actions take a line of their own there. */}
-          <div className="flex w-full flex-wrap items-center gap-3 sm:ml-auto sm:w-auto">
-            {/* Total vs. per-security stacked view, available on every range. */}
-            <div className="inline-flex rounded-md overflow-hidden border border-gray-200 dark:border-gray-600">
-              {(['total', 'securities'] as const).map((mode) => {
-                const isActive = (securitiesActive ? 'securities' : 'total') === mode;
-                return (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() => setSeriesMode(mode)}
-                    aria-pressed={isActive}
-                    className={`px-3 py-1.5 text-sm font-medium transition-colors ${
-                      isActive
-                        ? 'bg-emerald-600 text-white'
-                        : 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300'
-                    }`}
-                  >
-                    {mode === 'total'
-                      ? t('portfolioValue.viewTotal')
-                      : t('portfolioValue.viewSecurities')}
-                  </button>
-                );
-              })}
-            </div>
+          }
+          view={
             <ChartViewToggle
               value={chartViewType}
               onChange={(v) => setChartViewType(v as 'area' | 'table')}
               options={['area', 'table']}
               activeColour="bg-emerald-600"
             />
+          }
+          actions={
             <ReportToolbarActions
               onRefreshComplete={() => setReloadKey((k) => k + 1)}
               onExportPdf={handleExportPdf}
               onExportCsv={handleExportCsv}
               disabled={isLoading || loadFailed || chartPoints.length === 0}
             />
+          }
+        >
+          {/* Total vs. per-security stacked view, available on every range. */}
+          <div className={SEGMENTED_GROUP_CLASS}>
+            {(['total', 'securities'] as const).map((mode) => {
+              const isActive = (securitiesActive ? 'securities' : 'total') === mode;
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => setSeriesMode(mode)}
+                  aria-pressed={isActive}
+                  className={segmentClass(isActive)}
+                >
+                  {mode === 'total'
+                    ? t('portfolioValue.viewTotal')
+                    : t('portfolioValue.viewSecurities')}
+                </button>
+              );
+            })}
           </div>
-        </div>
+        </ReportToolbar>
       </div>
 
       {/* Chart */}
-      <div ref={chartRef} className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 px-2 py-4 sm:p-6">
+      <div ref={chartRef} className={`${CARD_CLASS} px-2 py-4 sm:p-6`}>
         <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4 flex items-center gap-1.5">
           {t('portfolioValue.chartTitle')}
           {/* Background-load indicator: chart stays on screen during a
@@ -1493,6 +1575,8 @@ export function PortfolioValueReport() {
                 : '',
             })}
           />
+        ) : chartPoints.length === 0 && loadFailed ? (
+          <ReportError inline onRetry={() => setReloadKey((k) => k + 1)} />
         ) : chartPoints.length === 0 ? (
           <EmptyState title={t('portfolioValue.noData')} />
         ) : securitiesActive && breakdown ? (
@@ -1537,13 +1621,16 @@ export function PortfolioValueReport() {
                   {sortedBreakdownRows.map((row) => (
                     <tr key={`${row.index}-${row.name}`} className="hover:bg-gray-50 dark:hover:bg-gray-700/50">
                       <td className="px-4 py-3 text-sm text-gray-900 dark:text-gray-100 whitespace-nowrap">{row.name}</td>
-                      {securitiesSeries.map((s) => (
-                        <td key={s.key} className="px-4 py-3 text-right text-sm text-gray-900 dark:text-gray-100 whitespace-nowrap">
-                          {fmtFull(row.values[s.key] ?? 0)}
-                        </td>
-                      ))}
+                      {securitiesSeries.map((s) => {
+                        const value = breakdownBandValue(row, s.key);
+                        return (
+                          <td key={s.key} className="px-4 py-3 text-right text-sm text-gray-900 dark:text-gray-100 whitespace-nowrap">
+                            {value === null ? <UnknownAmount reasonText={t('portfolioValue.pointIncomplete')} /> : fmtFull(value)}
+                          </td>
+                        );
+                      })}
                       <td className="px-4 py-3 text-right text-sm font-medium text-gray-900 dark:text-gray-100 whitespace-nowrap">
-                        {fmtFull(row.total)}
+                        {row.total === null ? <UnknownAmount reasonText={t('portfolioValue.pointIncomplete')} /> : fmtFull(row.total)}
                       </td>
                     </tr>
                   ))}
@@ -1558,7 +1645,7 @@ export function PortfolioValueReport() {
             >
               <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                 <AreaChart data={stackedChartData} margin={{ top: 20, right: 30, left: 0, bottom: 30 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke={chartColors.grid} />
+                  <CartesianGrid {...CHART_GRID_PROPS} />
                   <XAxis
                     dataKey="name"
                     tick={{ fontSize: 12 }}
@@ -1566,10 +1653,11 @@ export function PortfolioValueReport() {
                     tickFormatter={formatXAxisTick}
                   />
                   <YAxis domain={yAxisDomain} tickFormatter={fmtAxis} tick={{ fontSize: 12 }} />
-                  <Tooltip content={<SecuritiesTooltip fmtFull={fmtFull} totalLabel={t('portfolioValue.colTotal')} />} />
+                  <Tooltip content={<SecuritiesTooltip fmtFull={fmtFull} totalLabel={t('portfolioValue.colTotal')} unknownReason={t('portfolioValue.pointIncomplete')} />} />
                   <Legend />
                   {securitiesSeries.map((s) => (
                     <Area
+                      activeDot={ChartActiveDot}
                       key={s.key}
                       type="monotone"
                       dataKey={s.key}
@@ -1640,13 +1728,10 @@ export function PortfolioValueReport() {
             <ResponsiveContainer width="100%" height="100%" minWidth={0}>
               <AreaChart data={chartPoints} margin={{ top: 30, right: 30, left: 0, bottom: 30 }}>
                 <defs>
-                  <linearGradient id="colorPortfolioValue" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor={chartColors.income} stopOpacity={0.3} />
-                    <stop offset="95%" stopColor={chartColors.income} stopOpacity={0} />
-                  </linearGradient>
+                  <ChartAreaGradient id="colorPortfolioValue" color={chartColors.income} />
                 </defs>
                 <ChartFlagShadowFilter />
-                <CartesianGrid strokeDasharray="3 3" stroke={chartColors.grid} />
+                <CartesianGrid {...CHART_GRID_PROPS} />
                 <XAxis
                   dataKey="name"
                   tick={{ fontSize: 12 }}
@@ -1660,6 +1745,7 @@ export function PortfolioValueReport() {
                 />
                 <Tooltip content={<CustomTooltip fmtFull={fmtFull} portfolioLabel={t('portfolioValue.tooltipPortfolio')} />} />
                 <Area
+                  activeDot={ChartActiveDot}
                   type="monotone"
                   dataKey="Value"
                   connectNulls={false}
@@ -1711,12 +1797,15 @@ export function PortfolioValueReport() {
       </div>
 
       {/* Portfolio Breakdown */}
+      {loadFailed && (chartPoints.length > 0 || intradayUnavailable) && (
+        <ReportError onRetry={() => setReloadKey((k) => k + 1)} />
+      )}
       {portfolio && portfolio.holdingsByAccount.length > 0 && (() => {
         const sortedBreakdown = [...portfolio.holdingsByAccount].sort((a, b) => {
           let comparison = 0;
           switch (sortField) {
             case 'account':
-              comparison = compareValues(a.accountName, b.accountName);
+              comparison = compareValues(mainAccountName(a.accountName), mainAccountName(b.accountName));
               break;
             case 'holdings':
               comparison = compareValues(a.totalMarketValue, b.totalMarketValue);
@@ -1726,8 +1815,8 @@ export function PortfolioValueReport() {
               break;
             case 'total':
               comparison = compareValues(
-                a.totalMarketValue + a.cashBalance,
-                b.totalMarketValue + b.cashBalance,
+                accountValueWithCash(a),
+                accountValueWithCash(b),
               );
               break;
             case 'gainLoss':
@@ -1737,7 +1826,7 @@ export function PortfolioValueReport() {
           return sortDirection === 'asc' ? comparison : -comparison;
         });
         return (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 overflow-hidden">
+        <div className={`${CARD_CLASS} overflow-hidden`}>
           <div className="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
             <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100">
               {t('portfolioValue.breakdownTitle')}
@@ -1805,7 +1894,7 @@ export function PortfolioValueReport() {
                   >
                     {/* Account: the row identity. The name wraps unclamped. */}
                     <td role="cell" className="col-start-1 row-start-1 p-0 text-xs break-words font-medium text-gray-900 dark:text-gray-100 sm:table-cell sm:px-4 sm:py-3 sm:text-base sm:break-normal">
-                      {acct.accountName}
+                      {mainAccountName(acct.accountName)}
                     </td>
                     <td role="cell" className={`col-start-1 row-start-2 text-gray-900 dark:text-gray-100 ${MONEY_CELL}`}>
                       <CellLabel className={CAPTION_CLASS}>{breakdownColumns.holdings.label}</CellLabel>
@@ -1820,8 +1909,8 @@ export function PortfolioValueReport() {
                     {/* Total: the headline figure, beside the account. */}
                     <td role="cell" className={`col-start-3 row-start-1 font-medium text-gray-900 dark:text-gray-100 ${MONEY_CELL}`}>
                       <CellLabel className={CAPTION_CLASS}>{breakdownColumns.total.label}</CellLabel>
-                      <PartialTotal total={accountPartial(acct, acct.totalMarketValue + acct.cashBalance)} displayCurrency={acct.currencyCode}>
-                        {fmtFull(acct.totalMarketValue + acct.cashBalance)}
+                      <PartialTotal total={accountPartial(acct, accountValueWithCash(acct))} displayCurrency={acct.currencyCode}>
+                        {fmtFull(accountValueWithCash(acct))}
                       </PartialTotal>
                     </td>
                     <td role="cell" className={`col-start-3 row-start-2 font-medium ${gainLossColor(acct.totalGainLoss)} ${MONEY_CELL}`}>

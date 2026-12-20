@@ -83,20 +83,71 @@ const rowOf = (name: string) =>
 test("categories-page", async () => {
   await go(page, "/categories");
   await expect(rowOf("Restaurants")).toBeVisible();
+  // The Group column is filled in (a subcategory's inherited from its parent).
+  await expect(
+    page.getByRole("main").getByText("Wellbeing", { exact: true }).first(),
+  ).toBeVisible();
   await docShot(page, "categories-page");
 });
 
-test("categories-edit-dialog", async () => {
+test("categories-groups-dialog", async () => {
+  // Manage groups, with the demo's groups and how many categories name each.
   await go(page, "/categories");
-  await rowOf("Restaurants")
+  await page.getByRole("button", { name: "Manage groups" }).click();
+  const dialog = page.getByRole("dialog", { name: "Manage category groups" });
+  await expect(dialog.getByText("Wellbeing", { exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+  await waitForReady(page);
+  await docShot(page, "categories-groups-dialog", dialog);
+  await dialog.getByRole("button", { name: "Close" }).first().click();
+});
+
+test("categories-edit-dialog", async () => {
+  // A category with every new field filled in: its group, abbreviation, mark
+  // and tax settings (credit, T1 General, "Donations and gifts"). The window is
+  // taller so the whole Tax section is in the picture.
+  await page.setViewportSize(TALL);
+  await go(page, "/categories");
+  await rowOf("Gifts & Donations")
     .getByRole("button", { name: "Edit", exact: true })
     .click();
   const dialog = page.getByRole("dialog");
   await expect(
     dialog.getByRole("heading", { name: "Edit Category" }),
   ).toBeVisible();
-  await expect(dialog.getByLabel("Category Name")).toHaveValue("Restaurants");
+  await expect(dialog.getByLabel("Category Name")).toHaveValue(
+    "Gifts & Donations",
+  );
+  await expect(dialog.getByLabel("Abbreviation (optional)")).toHaveValue("DON");
+  await expect(dialog.getByLabel("Include on tax reports")).toBeChecked();
+  // The Combobox's visible label is not tied to its input, so the field is
+  // found by its placeholder.
+  await expect(
+    dialog.getByPlaceholder("Search forms and lines, or type a new form"),
+  ).toHaveValue("T1 General", { timeout: 30_000 });
+  await waitForReady(page);
   await docShot(page, "categories-edit-dialog", dialog);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+});
+
+test("categories-icon-picker", async () => {
+  // The picker open on a new category's Icon field: suggestions for the
+  // name above the Common set. Nothing is saved.
+  await go(page, "/categories");
+  await page.getByRole("button", { name: "+ New Category" }).click();
+  const dialog = page
+    .getByRole("dialog")
+    .filter({ has: page.getByRole("heading", { name: "New Category" }) });
+  await dialog.getByLabel("Category Name").fill("Groceries");
+  await dialog.getByRole("button", { name: "Icon" }).click();
+  const picker = page.getByRole("dialog", { name: "Icon" });
+  await expect(picker.getByText("Suggested")).toBeVisible();
+  await expect(
+    picker.getByRole("button", { name: "shopping cart" }).first(),
+  ).toBeVisible();
+  await docShot(page, "categories-icon-picker", picker);
+  await page.keyboard.press("Escape");
   await dialog.getByRole("button", { name: "Cancel" }).click();
 });
 
@@ -159,6 +210,61 @@ test("payees-detail", async () => {
   await chartDrawn(page);
   await waitForReady(page);
   await docShot(page, "payees-detail");
+});
+
+/**
+ * The lookup asks Google Places, which the capture stack cannot reach with a
+ * real key. The stack is started with a placeholder GOOGLE_PLACES_API_KEY, so
+ * the server truthfully reports a source and the detail page offers the
+ * button; the lookup's own answer is drawn from a fixture, the way
+ * settings-and-security.spec.ts draws Connected Apps. The demo's employer has
+ * an address and no website, so the answer shows one value to add and one to
+ * replace. The dialog is cancelled, so nothing is saved.
+ */
+const LOOKUP_PAYEE = "Maple Leaf Technologies";
+
+test("payees-contact-lookup", async () => {
+  const payees =
+    await apiFor(page).get<{ id: string; name: string }[]>("/payees");
+  const payee = payees.find((p) => p.name === LOOKUP_PAYEE);
+  if (!payee) throw new Error(`The demo data has no ${LOOKUP_PAYEE} payee.`);
+  await page.route(/\/api\/v1\/payees\/[^/]+\/lookup-contact$/, (route) =>
+    route.fulfill({
+      json: {
+        reason: "ok",
+        suggestions: [
+          {
+            label: null,
+            website: "https://www.mapleleaftech.ca/",
+            address: "2400 Yonge St Suite 1100, Toronto, ON M4P 2H4, Canada",
+            email: null,
+            phone: null,
+          },
+        ],
+      },
+    }),
+  );
+  try {
+    await go(
+      page,
+      `/payees/${payee.id}`,
+      page.getByText("2400 Yonge Street, Suite 1100").first(),
+    );
+    await page.getByRole("button", { name: "Look up contact details" }).click();
+    const dialog = page.getByRole("dialog", {
+      name: "Confirm contact details",
+    });
+    await expect(dialog.getByText("Replace", { exact: true })).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(dialog.getByText("Add", { exact: true })).toBeVisible();
+    await waitForReady(page);
+    await docShot(page, "payees-contact-lookup", dialog);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toBeHidden();
+  } finally {
+    await page.unrouteAll({ behavior: "wait" });
+  }
 });
 
 test("payees-merge-dialog", async () => {

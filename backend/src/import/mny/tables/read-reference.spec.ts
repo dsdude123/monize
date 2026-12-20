@@ -16,19 +16,19 @@ describe("readReferenceData", () => {
   it("reads payees, which are empty in every sample file", () => {
     const db = fakeMnyDatabase({
       PAY: {
-        columns: ["hpay", "szFull", "fHidden"],
+        columns: ["hpay", "szFull", "fHidden", "szAls"],
         rows: [
-          { hpay: 4, szFull: "  Acme Ltd  ", fHidden: false },
-          { hpay: 5, szFull: "#", fHidden: true },
+          { hpay: 4, szFull: "  Acme Ltd  ", fHidden: false, szAls: " ac " },
+          { hpay: 5, szFull: "#", fHidden: true, szAls: "" },
         ],
       },
     });
 
     expect(readReferenceData(db).payees).toEqual([
-      { handle: 4, name: "Acme Ltd", hidden: false },
+      { handle: 4, name: "Acme Ltd", hidden: false, abbreviation: "ac" },
       // Degenerate names survive the reader; filtering them is the mapper's
       // job, so the preview can report how many were skipped.
-      { handle: 5, name: "#", hidden: true },
+      { handle: 5, name: "#", hidden: true, abbreviation: null },
     ]);
   });
 
@@ -87,6 +87,105 @@ describe("readReferenceData", () => {
       },
     });
     expect(readReferenceData(without).categories[0].classification).toBe(0);
+  });
+
+  it("reads a category's group, abbreviation and comment", () => {
+    const db = fakeMnyDatabase({
+      CAT: {
+        columns: [
+          "hcat",
+          "szFull",
+          "hcatParent",
+          "nLevel",
+          "lType",
+          "fTax",
+          "lConcept",
+          "szAls",
+          "mComment",
+        ],
+        rows: [
+          {
+            hcat: 300,
+            szFull: "Parking",
+            hcatParent: 131,
+            nLevel: 1,
+            lType: 1,
+            fTax: false,
+            lConcept: 26,
+            szAls: " EM ",
+            mComment: "",
+          },
+        ],
+      },
+    });
+
+    expect(readReferenceData(db).categories[0]).toMatchObject({
+      categoryType: 1,
+      concept: 26,
+      abbreviation: "EM",
+      comment: null,
+    });
+  });
+
+  it("reads no group when a file has no lConcept column", () => {
+    const db = fakeMnyDatabase({
+      CAT: {
+        columns: ["hcat", "szFull", "hcatParent", "nLevel"],
+        rows: [{ hcat: 300, szFull: "Parking", hcatParent: 131, nLevel: 1 }],
+      },
+    });
+
+    expect(readReferenceData(db).categories[0]).toMatchObject({
+      concept: -1,
+      abbreviation: null,
+      comment: null,
+    });
+  });
+
+  it("reads every TXSRC row, whatever its srct", () => {
+    const db = fakeMnyDatabase({
+      TXSRC: {
+        columns: ["htxsrc", "srct", "lHsrc", "txn", "txcpy", "txpd"],
+        rows: [
+          { htxsrc: 1, srct: 3, lHsrc: 2, txn: 262, txcpy: 1, txpd: -1 },
+          { htxsrc: 40, srct: 1, lHsrc: 150, txn: 460, txcpy: 2, txpd: -1 },
+        ],
+      },
+    });
+
+    expect(readReferenceData(db).taxSources).toEqual([
+      {
+        handle: 1,
+        sourceType: 3,
+        sourceHandle: 2,
+        refnum: 262,
+        copy: 1,
+        txpd: -1,
+      },
+      {
+        handle: 40,
+        sourceType: 1,
+        sourceHandle: 150,
+        refnum: 460,
+        copy: 2,
+        txpd: -1,
+      },
+    ]);
+  });
+
+  it("reads no tax sources from a file without TXSRC, and says so", () => {
+    const data = readReferenceData(fakeMnyDatabase({}));
+
+    expect(data.taxSources).toEqual([]);
+    expect(data.taxSourcesAvailability).toMatchObject({
+      table: "TXSRC",
+      present: false,
+      rowCount: 0,
+    });
+    // Not a "missing table": Money 99 never had one.
+    expect(data.availability.map((entry) => entry.table)).not.toContain(
+      "TXSRC",
+    );
   });
 
   it("reads exchange rates", () => {

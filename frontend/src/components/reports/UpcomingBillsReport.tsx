@@ -1,7 +1,10 @@
 'use client';
 
 import { useState, useMemo } from 'react';
+import { useReportState } from '@/hooks/useReportState';
 import { useTranslations } from 'next-intl';
+import { useFinancialToday } from '@/hooks/useFinancialToday';
+import { rangeAnchor } from '@/lib/date-range';
 import { Skeleton } from '@/components/ui/LoadingSkeleton';
 import { useRouter } from 'next/navigation';
 import {
@@ -10,23 +13,24 @@ import {
   endOfMonth,
   eachDayOfInterval,
   isSameMonth,
-  isToday,
   addMonths,
   subMonths,
   getDay,
 } from 'date-fns';
 import { scheduledTransactionsApi } from '@/lib/scheduled-transactions';
-import { ScheduledTransaction } from '@/types/scheduled-transaction';
+import { ScheduledTransaction, ScheduledTransactionOverride } from '@/types/scheduled-transaction';
 import { parseLocalDate } from '@/lib/utils';
 import {
   SCHEDULED_KIND_AMOUNT_CLASSES,
   SCHEDULED_KIND_CHIP_CLASSES,
   occurrenceKind,
+  type ScheduledKind,
 } from '@/lib/scheduled-kind';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { useDateFormat } from '@/hooks/useDateFormat';
 import { useChartDateFormat } from '@/hooks/useChartDateFormat';
 import { ReportToolbarActions } from '@/components/reports/ReportToolbarActions';
+import { ReportToolbar } from '@/components/reports/ReportToolbar';
 import { exportToCsv } from '@/lib/csv-export';
 import { useReportData } from '@/hooks/useReportData';
 import { ReportError } from '@/components/reports/ReportError';
@@ -36,6 +40,7 @@ import { useExchangeRates } from '@/hooks/useExchangeRates';
 import { isComplete, type ConvertedTotal } from '@/lib/currency-total';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { SEGMENTED_GROUP_CLASS, segmentClass } from '@/components/ui/segmented-control';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 /** How far ahead the report projects, matching the three months it always has. */
 const HORIZON_MONTHS = 3;
@@ -60,6 +65,12 @@ interface UpcomingBill {
   scheduledTransaction: ScheduledTransaction;
   dueDate: Date;
   /**
+   * THIS occurrence posts itself once due: the server's per-occurrence answer,
+   * which folds in an occurrence opted into or out of the schedule's
+   * auto-posting. The schedule's `autoPost` only for an older backend.
+   */
+  autoPosts: boolean;
+  /**
    * What THIS occurrence would post today, from the server's occurrence contract;
    * `null` when it cannot be determined (issue #1247). Never the persisted
    * `amount`, and never the schedule-level figure applied to every projected
@@ -78,8 +89,26 @@ interface UpcomingBill {
    * falling back to the schedule's snapshot sign.
    */
   directionAmount: number | null;
+  /** The override governing THIS occurrence, so `occurrenceKind` reads its effective lines. */
+  override: ScheduledTransactionOverride | null;
+  /** The amount is the schedule's history estimate (issue #2096). */
+  estimated: boolean;
   isOverdue: boolean;
 }
+
+/**
+ * What an occurrence is, as this report totals and exports it. A scheduled
+ * trade is an investment here, as the server classifies it: a purchase that
+ * leaves the account is not a bill, and a dividend is not a deposit owed.
+ */
+function reportKind(bill: UpcomingBill): ScheduledKind | 'investment' {
+  const kind = occurrenceKind(bill, bill.scheduledTransaction);
+  return kind !== 'transfer' && bill.scheduledTransaction.isInvestment ? 'investment' : kind;
+}
+
+/** The kinds whose amount is money due; the rest are counted, never summed. */
+const isMoneyDue = (bill: UpcomingBill): boolean =>
+  !['transfer', 'deposit', 'investment'].includes(reportKind(bill));
 
 export function UpcomingBillsReport() {
   const t = useTranslations('reports');
@@ -89,14 +118,15 @@ export function UpcomingBillsReport() {
   const formatChartDate = useChartDateFormat();
   // Every occurrence is priced in its own currency, so a single total needs a
   // conversion rather than an addition (issue #1247).
-  const { convertToDefault, defaultCurrency } = useExchangeRates();
-  const [currentMonth, setCurrentMonth] = useState(new Date());
-  const [viewType, setViewType] = useState<'calendar' | 'list'>('calendar');
+  const { conversionToDefault, defaultCurrency } = useExchangeRates();
+  const financialToday = useFinancialToday();
+  const [currentMonth, setCurrentMonth] = useReportState('month', () => rangeAnchor({ today: financialToday }));
+  const [viewType, setViewType] = useReportState<'calendar' | 'list'>('view', 'calendar');
 
   // The window is fixed for the life of the mount, so the request key is stable
   // across re-renders (the month arrows move the calendar, not the horizon).
   const [through] = useState(() =>
-    format(addMonths(new Date(), HORIZON_MONTHS), 'yyyy-MM-dd'),
+    format(addMonths(rangeAnchor({ today: financialToday }), HORIZON_MONTHS), 'yyyy-MM-dd'),
   );
 
   // Schedules for their names, kinds and accounts; occurrences for the dates and
@@ -137,8 +167,7 @@ export function UpcomingBillsReport() {
   );
 
   const upcomingBills = useMemo((): UpcomingBill[] => {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const today = parseLocalDate(financialToday);
     const byId = new Map(scheduledTransactions.map((st) => [st.id, st]));
 
     // The server orders by due date already; an occurrence whose schedule is not
@@ -151,14 +180,21 @@ export function UpcomingBillsReport() {
         {
           scheduledTransaction,
           dueDate,
+          autoPosts: occurrence.autoPosts ?? scheduledTransaction.autoPost,
           amount: occurrence.amount,
           currencyCode: occurrence.currencyCode,
           directionAmount: occurrence.directionAmount,
+          override:
+            [
+              ...(scheduledTransaction.futureOverrides ?? []),
+              ...(scheduledTransaction.nextOverride ? [scheduledTransaction.nextOverride] : []),
+            ].find((o) => o.originalDate.split('T')[0] === occurrence.originalDate) ?? null,
+          estimated: occurrence.estimated === true,
           isOverdue: dueDate < today,
         },
       ];
     });
-  }, [response, scheduledTransactions]);
+  }, [response, scheduledTransactions, financialToday]);
 
   const calendarDays = useMemo((): CalendarDay[] => {
     const monthStart = startOfMonth(currentMonth);
@@ -186,14 +222,12 @@ export function UpcomingBillsReport() {
     return days.map((date) => ({
       date,
       isCurrentMonth: isSameMonth(date, currentMonth),
-      isToday: isToday(date),
+      isToday: format(date, 'yyyy-MM-dd') === financialToday,
       bills: billsByDate.get(format(date, 'yyyy-MM-dd')) || [],
     }));
-  }, [currentMonth, upcomingBills]);
+  }, [currentMonth, upcomingBills, financialToday]);
 
   const summary = useMemo(() => {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
     const monthEnd = endOfMonth(currentMonth);
 
     const overdue = upcomingBills.filter((b) => b.isOverdue);
@@ -201,9 +235,9 @@ export function UpcomingBillsReport() {
       (b) => !b.isOverdue && b.dueDate <= monthEnd && isSameMonth(b.dueDate, currentMonth)
     );
 
-    // A transfer moves money between the user's own accounts, so it is counted
-    // as something coming up but never added to a money total -- summing it
-    // beside bills and deposits would overstate both. An occurrence whose
+    // Transfers, deposits and investments are counted as something coming up
+    // but never added to the amount due: a pay cheque is not a bill, and its
+    // magnitude beside the rent read as money owed. An occurrence whose
     // current amount is unknown makes the total unknown rather than smaller
     // (issue #1247); the known part is kept separately and never shown under
     // the total's own caption.
@@ -214,13 +248,13 @@ export function UpcomingBillsReport() {
       occurrencesUnavailable
         ? { value: 0, missingCurrencies: [], excludedCount: 1 }
         : sumEffectiveOccurrences(
-            bills.filter((b) => !b.scheduledTransaction.isTransfer),
+            bills.filter(isMoneyDue),
             (b) => ({
               amount: b.amount,
               currencyCode: b.currencyCode,
               complete: b.amount !== null,
             }),
-            convertToDefault,
+            conversionToDefault,
             Math.abs,
           );
 
@@ -230,7 +264,7 @@ export function UpcomingBillsReport() {
       thisMonthCount: thisMonth.length,
       thisMonthTotal: totalOf(thisMonth),
     };
-  }, [upcomingBills, currentMonth, convertToDefault, occurrencesUnavailable]);
+  }, [upcomingBills, currentMonth, conversionToDefault, occurrencesUnavailable]);
 
   const handleBillClick = (_st: ScheduledTransaction) => {
     router.push('/bills');
@@ -240,6 +274,7 @@ export function UpcomingBillsReport() {
     const headers = [
       t('upcomingBills.csvColBillName'),
       t('upcomingBills.csvColDueDate'),
+      t('upcomingBills.csvColKind'),
       t('upcomingBills.csvColAmount'),
       // The amount column holds the occurrence's own figure, so the currency is
       // its own column rather than a fact the reader has to assume. A
@@ -253,6 +288,7 @@ export function UpcomingBillsReport() {
     const rows: (string | number)[][] = upcomingBills.map((bill) => [
       bill.scheduledTransaction.name,
       format(bill.dueDate, 'yyyy-MM-dd'),
+      t(`upcomingBills.kind.${reportKind(bill)}`),
       // An amount nobody can work out is exported as an explicit marker, not as
       // an empty cell (indistinguishable from zero once a spreadsheet totals the
       // column) and not as the stale stored figure (issue #1247).
@@ -260,7 +296,7 @@ export function UpcomingBillsReport() {
       bill.currencyCode,
       bill.scheduledTransaction.frequency,
       bill.scheduledTransaction.account?.name || '',
-      bill.isOverdue ? t('upcomingBills.csvStatusOverdue') : bill.scheduledTransaction.autoPost ? t('upcomingBills.csvStatusAuto') : t('upcomingBills.csvStatusManual'),
+      bill.isOverdue ? t('upcomingBills.csvStatusOverdue') : bill.autoPosts ? t('upcomingBills.csvStatusAuto') : t('upcomingBills.csvStatusManual'),
     ]);
     return { headers, rows };
   };
@@ -304,7 +340,7 @@ export function UpcomingBillsReport() {
 
   if (isLoading) {
     return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
+      <div className={`${CARD_CLASS} p-6`}>
         <div className="space-y-4">
           <Skeleton className="h-8 w-1/3" />
           <Skeleton className="h-64 w-full" />
@@ -335,14 +371,14 @@ export function UpcomingBillsReport() {
 
       {/* Summary Cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+        <div className={`${CARD_CLASS} ui-rep-tile p-4`}>
           <div className="text-sm text-gray-500 dark:text-gray-400">{t('upcomingBills.activeBills')}</div>
           <div className="text-2xl font-bold text-gray-900 dark:text-gray-100">
             {scheduledTransactions.length}
           </div>
         </div>
         {summary.overdueCount > 0 && (
-          <div className="bg-red-50 dark:bg-red-900/20 rounded-lg p-4">
+          <div className="ui-rep-tile bg-red-50 dark:bg-red-900/20 rounded-lg p-4">
             <div className="text-sm text-red-600 dark:text-red-400">{t('upcomingBills.overdue')}</div>
             <div className="text-xl font-bold text-red-700 dark:text-red-300">
               {summary.overdueCount}
@@ -356,7 +392,7 @@ export function UpcomingBillsReport() {
             </div>
           </div>
         )}
-        <div className="bg-blue-50 dark:bg-blue-900/20 rounded-lg p-4">
+        <div className="ui-rep-tile bg-blue-50 dark:bg-blue-900/20 rounded-lg p-4">
           <div className="text-sm text-blue-600 dark:text-blue-400">{t('upcomingBills.thisMonth')}</div>
           <div className="text-xl font-bold text-blue-700 dark:text-blue-300">
             {summary.thisMonthCount}
@@ -372,39 +408,41 @@ export function UpcomingBillsReport() {
       </div>
 
       {/* Controls */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+      <div className={`${CARD_CLASS} p-4`}>
         {/* The month stepper alone fills a phone, so the view switch and the
             export take a line of their own below it rather than being pushed
             off the right of the card. One row from `sm` up. */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setCurrentMonth(subMonths(currentMonth, 1))}
-              className="p-2 rounded-md hover:bg-gray-100 dark:hover:bg-gray-700"
-            >
-              <svg className="h-5 w-5 text-gray-600 dark:text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-              </svg>
-            </button>
-            <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 min-w-[160px] text-center">
-              {formatChartDate(currentMonth, 'MMMM yyyy')}
-            </h3>
-            <button
-              onClick={() => setCurrentMonth(addMonths(currentMonth, 1))}
-              className="p-2 rounded-md hover:bg-gray-100 dark:hover:bg-gray-700"
-            >
-              <svg className="h-5 w-5 text-gray-600 dark:text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-              </svg>
-            </button>
-            <button
-              onClick={() => setCurrentMonth(new Date())}
-              className="ml-2 px-3 py-1 text-sm text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded-md"
-            >
-              {t('upcomingBills.todayButton')}
-            </button>
-          </div>
-          <div className="flex w-full flex-wrap items-center gap-3 sm:w-auto">
+        <ReportToolbar
+          dateRange={
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setCurrentMonth(subMonths(currentMonth, 1))}
+                className="p-2 rounded-md hover:bg-gray-100 dark:hover:bg-gray-700"
+              >
+                <svg className="h-5 w-5 text-gray-600 dark:text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
+                </svg>
+              </button>
+              <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 min-w-[160px] text-center">
+                {formatChartDate(currentMonth, 'MMMM yyyy')}
+              </h3>
+              <button
+                onClick={() => setCurrentMonth(addMonths(currentMonth, 1))}
+                className="p-2 rounded-md hover:bg-gray-100 dark:hover:bg-gray-700"
+              >
+                <svg className="h-5 w-5 text-gray-600 dark:text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+                </svg>
+              </button>
+              <button
+                onClick={() => setCurrentMonth(rangeAnchor({ today: financialToday }))}
+                className="ml-2 px-3 py-1 text-sm text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded-md"
+              >
+                {t('upcomingBills.todayButton')}
+              </button>
+            </div>
+          }
+          view={
             <div className={SEGMENTED_GROUP_CLASS} role="group" aria-label={t('reportPage.viewLabel')}>
               <button
                 type="button"
@@ -423,22 +461,24 @@ export function UpcomingBillsReport() {
                 {t('upcomingBills.listView')}
               </button>
             </div>
-          </div>
-          <ReportToolbarActions
-            onExportCsv={handleExportCsv}
-            onExportPdf={handleExportPdf}
-            disabled={upcomingBills.length === 0}
-          />
-        </div>
+          }
+          actions={
+            <ReportToolbarActions
+              onExportCsv={handleExportCsv}
+              onExportPdf={handleExportPdf}
+              disabled={upcomingBills.length === 0}
+            />
+          }
+        />
       </div>
 
       {scheduledTransactions.length === 0 ? (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
+        <div className={`${CARD_CLASS} p-6`}>
           <EmptyState title={t('upcomingBills.noBills')} />
         </div>
       ) : viewType === 'calendar' ? (
         /* Calendar View */
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 overflow-hidden">
+        <div className={`${CARD_CLASS} overflow-hidden`}>
           <div className="grid grid-cols-7">
             {([t('upcomingBills.dayLabels.sun'), t('upcomingBills.dayLabels.mon'), t('upcomingBills.dayLabels.tue'), t('upcomingBills.dayLabels.wed'), t('upcomingBills.dayLabels.thu'), t('upcomingBills.dayLabels.fri'), t('upcomingBills.dayLabels.sat')]).map((day) => (
               <div
@@ -480,9 +520,9 @@ export function UpcomingBillsReport() {
                         className={`px-1 py-0.5 text-xs rounded truncate cursor-pointer flex items-center gap-0.5 ${
                           SCHEDULED_KIND_CHIP_CLASSES[occurrenceKind(bill, st)]
                         } hover:opacity-80`}
-                        title={st.autoPost ? t('upcomingBills.calendarAutoTitle', { name: st.name }) : t('upcomingBills.calendarManualTitle', { name: st.name })}
+                        title={bill.autoPosts ? t('upcomingBills.calendarAutoTitle', { name: st.name }) : t('upcomingBills.calendarManualTitle', { name: st.name })}
                       >
-                        {!st.autoPost && (
+                        {!bill.autoPosts && (
                           <svg className="h-3 w-3 flex-shrink-0 text-amber-600 dark:text-amber-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 9v2m0 4h.01" />
                           </svg>
@@ -503,7 +543,7 @@ export function UpcomingBillsReport() {
         </div>
       ) : (
         /* List View */
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 overflow-hidden">
+        <div className={`${CARD_CLASS} overflow-hidden`}>
           <div className="divide-y divide-gray-200 dark:divide-gray-700">
             {upcomingBills.slice(0, 50).map((bill, index) => (
               <div
@@ -527,7 +567,7 @@ export function UpcomingBillsReport() {
                         {t('upcomingBills.overdueLabel')}
                       </span>
                     )}
-                    {bill.scheduledTransaction.autoPost ? (
+                    {bill.autoPosts ? (
                       <span className="px-1.5 py-0.5 bg-green-100 text-green-700 dark:bg-green-900/50 dark:text-green-400 text-xs rounded">
                         {t('upcomingBills.autoLabel')}
                       </span>
@@ -557,6 +597,11 @@ export function UpcomingBillsReport() {
                       formatCurrency(Math.abs(bill.amount), bill.currencyCode)
                     )}
                   </div>
+                  {bill.estimated && (
+                    <div className="text-xs text-gray-500 dark:text-gray-400">
+                      {t('upcomingBills.estimated')}
+                    </div>
+                  )}
                   <div className="text-sm text-gray-500 dark:text-gray-400">
                     {formatDate(bill.dueDate)}
                   </div>

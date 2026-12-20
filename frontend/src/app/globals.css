@@ -1,5 +1,17 @@
 @import "tailwindcss";
 @import "./themes.css";
+@import "./ui-styles.css";
+@import "./ui-styles-register.css";
+@import "./ui-styles-entry.css";
+@import "./ui-styles-shell.css";
+@import "./ui-styles-kit.css";
+@import "./ui-styles-accounts.css";
+@import "./ui-styles-bills.css";
+@import "./ui-styles-investments.css";
+@import "./ui-styles-budgets.css";
+@import "./ui-styles-reports.css";
+@import "./ui-styles-lists.css";
+@import "./ui-styles-settings.css";
 
 /* Custom theme extensions */
 @theme {
@@ -26,6 +38,22 @@
      from the inline-card baseline keep the old one until they are converted. */
   --shadow-card: 0 1px 2px 0 rgb(0 0 0 / 0.04), 0 2px 6px -1px rgb(0 0 0 / 0.07);
 
+  /* The dark-mode card shadow. A drop shadow alone is invisible on a dark
+     page, which is why cards used to wear a light gray-700 glow instead; that
+     glow read as a halo round every panel. This lights the card from above
+     instead: a 1px inset highlight along the top edge (the bevel) over a
+     plain dark drop. The highlight is white at a few percent, so it lifts the
+     themed card colour by the same step on every palette. `CARD_CLASS` wears
+     it as `dark:shadow-card-dark`. */
+  --shadow-card-dark: inset 0 1px 0 0 rgb(255 255 255 / 0.05), 0 1px 2px 0 rgb(0 0 0 / 0.3),
+    0 2px 6px -1px rgb(0 0 0 / 0.3);
+
+  /* A floating surface over content (chart tooltips): the same top-edge
+     highlight as the dark card over a deeper drop, since it sits above the
+     card rather than on the page. */
+  --shadow-popover-dark: inset 0 1px 0 0 rgb(255 255 255 / 0.06),
+    0 12px 24px -8px rgb(0 0 0 / 0.6);
+
   /* Table stripe color -- subtle alternating row in dark mode (between gray-900 and gray-800) */
   --color-table-stripe-dark: #161d2b;
 
@@ -45,6 +73,33 @@
     to {
       opacity: 1;
       transform: none;
+    }
+  }
+
+  /* A guided-tour card arriving on a new step: it rises a few pixels into
+     place (from `--tour-arrive-from`, so a sheet pinned to the top of a phone
+     drops in instead), and a halo pulses out from its edge once. Movement is
+     what the eye finds first on a busy page. Pair with motion-reduce:animate-none. */
+  --animate-tour-arrive: tour-arrive 260ms ease-out;
+  --animate-tour-pulse: tour-pulse 900ms ease-out;
+
+  @keyframes tour-arrive {
+    from {
+      opacity: 0;
+      transform: translateY(var(--tour-arrive-from, 0.5rem));
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  @keyframes tour-pulse {
+    from {
+      box-shadow: 0 0 0 0 color-mix(in oklab, var(--color-blue-500) 60%, transparent);
+    }
+    to {
+      box-shadow: 0 0 0 14px transparent;
     }
   }
 
@@ -74,6 +129,23 @@
 /* Dark mode variant */
 @variant dark (&:where(.dark, .dark *));
 
+/* The shape tokens the shared primitives read (Card, Button, inputs, Modal,
+   Badge), at their Standard values. A UI style in ui-styles.css redefines
+   them under `html[data-ui-style]`; Standard sets no attribute and keeps
+   these, which equal the literal utilities the primitives used to carry. */
+:root {
+  --ui-radius-card: var(--radius-lg);
+  --ui-radius-control: var(--radius-md);
+  --ui-radius-field: var(--radius-md);
+  --ui-radius-dialog: var(--radius-lg);
+  --ui-radius-pill: 9999px;
+  --ui-card-border: var(--color-gray-200);
+  --ui-font-display: var(--font-sans);
+}
+.dark {
+  --ui-card-border: var(--color-gray-700);
+}
+
 /* Flash colours (amber-50 / amber-400 in light, amber-900@30% / amber-500 in
    dark) for the highlight-flash animation above. */
 :root {
@@ -85,13 +157,72 @@
   --highlight-flash-ring: #f59e0b;
 }
 
-/* Base styles -- extend background behind display cutouts */
+/* Base styles -- extend background behind display cutouts.
+   `color-scheme` tells the browser which native chrome to draw: the page
+   scrollbar, form-control popups and the date-picker icon. Dark mode is a
+   class here, not the OS media query, so without it Chromium on Windows keeps
+   painting a light scrollbar beside a dark page. */
 html {
+  color-scheme: light;
   @apply bg-gray-50;
 }
 
 html.dark {
+  color-scheme: dark;
   @apply bg-gray-900;
+}
+
+/* Ambient accent glow behind the page header. One soft radial wash from the
+   accent ramp through color-mix, so every palette gets its own tint without a
+   per-theme entry. It is painted on the page wrapper, not `body`, because
+   `PageLayout` and `SwipeShell` are opaque and would cover it. It has faded out
+   9rem down, so it stops with the header and never sits behind a table. Light
+   mode spends less of it: on pale paper the same share reads as a stain. */
+:root {
+  --ambient-glow: color-mix(in oklab, var(--color-blue-500) 10%, transparent);
+}
+.dark {
+  --ambient-glow: color-mix(in oklab, var(--color-blue-500) 16%, transparent);
+}
+/* Midnight is unlit black for OLED and highcontrast spends nothing on
+   decoration, so neither paints a glow. */
+html[data-theme='midnight'],
+html[data-theme='highcontrast'] {
+  --ambient-glow: transparent;
+}
+
+/* The picture on the sign-in screen's brand panel settles into place. */
+@media (prefers-reduced-motion: no-preference) {
+  .auth-brand-rise {
+    animation: auth-brand-rise 0.7s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+@keyframes auth-brand-rise {
+  from {
+    opacity: 0;
+    transform: translateY(1.5rem);
+  }
+}
+
+.page-ambient-glow {
+  background-image: radial-gradient(56rem 13rem at 15% -4rem, var(--ambient-glow), transparent);
+  background-repeat: no-repeat;
+}
+
+:root {
+  /* The room a page leaves for the fixed tab bar, only while one is drawn. */
+  --tab-bar-space: 0px;
+}
+
+@media screen and (width < 80rem) {
+  :root:has([data-mobile-tab-bar]) {
+    --tab-bar-space: 4rem;
+  }
+}
+
+/* A section jumped to clears the status bar of an installed app. */
+html {
+  scroll-padding-top: env(safe-area-inset-top);
 }
 
 body {
@@ -161,6 +292,11 @@ body {
   --chart-8: #84cc16;
   --chart-9: #f97316;
   --chart-10: #6366f1;
+  /* The projected part of a bar drawn beside an accent-coloured part (the
+     retirement plan limit bar): a hue picked per theme to sit well clear of
+     the accent, never a lighter step of it. theme-contrast.test.ts holds the
+     separation for every theme and mode. */
+  --chart-projected: #ec4899;
 }
 
 /* Dark-mode chart defaults. The light `--chart-1..10` above are picked to sit
@@ -192,6 +328,7 @@ body {
   --chart-8: #a3e635;
   --chart-9: #fb923c;
   --chart-10: #818cf8;
+  --chart-projected: #f472b6;
 }
 
 /* Form element styling (replaces @tailwindcss/forms) */
@@ -389,6 +526,48 @@ button {
       #000 calc(100% - var(--scroll-fade)),
       transparent
     );
+  }
+}
+
+/* Loading placeholder sweep. A highlight band travels across the element
+ * over its own `bg-*` blocks, which reads as content on its way rather than a
+ * blinking box. It is an overlay (`::after`), so it works on a single block
+ * and on a wrapper of several blocks alike, and needs no knowledge of the
+ * block colours. Placeholders keep `animate-pulse` beside it: with reduced
+ * motion the sweep is never drawn and the element keeps the pulse it always
+ * had, and the tests that find a loading state by `.animate-pulse` still
+ * find it. When the sweep runs it replaces the pulse rather than adding to it.
+ * `Skeleton` wears it; a hand-rolled placeholder adds it next to its
+ * `animate-pulse` (`src/test/skeleton-shimmer.guard.test.ts`). */
+:root {
+  --skeleton-sheen: rgb(255 255 255 / 0.55);
+}
+.dark {
+  --skeleton-sheen: rgb(255 255 255 / 0.06);
+}
+@keyframes skeleton-shimmer {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .skeleton-shimmer {
+    position: relative;
+    overflow: hidden;
+    isolation: isolate;
+    animation: none;
+  }
+  .skeleton-shimmer::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(100deg, transparent 20%, var(--skeleton-sheen) 50%, transparent 80%);
+    transform: translateX(-100%);
+    animation: skeleton-shimmer 1.6s ease-in-out infinite;
   }
 }
 

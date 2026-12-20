@@ -1,21 +1,28 @@
+import { conversionFigure } from "../common/report-figure";
 import { Injectable, Logger } from "@nestjs/common";
 import { DataSource } from "typeorm";
 
 import { withScopedDb } from "../common/db/scoped-db";
+import {
+  ProvisionalCounts,
+  loadProvisionalCounts,
+} from "../common/provisional-count.util";
 import { mapWithConcurrency } from "../common/concurrency.util";
 import { FxAggregate } from "../common/fx-aggregate";
+import { FIAT_MONEY_DECIMALS } from "../common/round.util";
 import { addDaysYMD, todayYMD } from "../common/date-utils";
 import { preferredCurrency } from "../common/default-currency.util";
 import {
   RateIndex,
   buildRateIndex,
-  convertAtDate,
+  conversionAtDate,
 } from "../common/time-series/rate-index.util";
 import { calendarRangeDays } from "../common/validators/calendar-range.validator";
 import { UserPreference } from "../users/entities/user-preference.entity";
 import { AccountsService } from "./accounts.service";
 import { BalanceForecastService } from "./balance-forecast.service";
 import { BalanceForecastGap } from "./balance-forecast.util";
+import { accountCarriesBalanceSql } from "./account-carries-balance";
 import { enumerateDaysYMD } from "../net-worth/series-dates.util";
 
 /** One day of the range, as the calendar's Balances layer reads it. */
@@ -36,6 +43,14 @@ export interface DailyBalanceTotalPoint {
    * that says so (`docs/financial-calculation-contract.md` section 1).
    */
   knownSubtotal: number;
+  /**
+   * How many provisional transfer amounts (Monize's estimates, awaiting the
+   * other account's own import) are inside `knownSubtotal`: each account's
+   * non-VOID legs dated on or before `date`, summed over the accounts whose
+   * balance it holds (`docs/specs/provisional-amounts.md` section 6,
+   * P5). The figure is unchanged by them.
+   */
+  provisionalCount: number;
   /** `date > today`, decided by the server's day and echoed as `today`. */
   isProjected: boolean;
   /**
@@ -82,6 +97,22 @@ export interface DailyBalanceTotalsResponse {
  * replica.
  */
 const FORECAST_CONCURRENCY = 5;
+
+/** One row of `AccountsService.getDailyBalances`. */
+export interface DailyAccountBalance {
+  date: string;
+  balance: number;
+  accountId: string;
+  currencyCode: string;
+}
+
+/** A {@link DailyAccountBalance} with its value in the reporting currency. */
+export interface DailyAccountBalanceConverted extends DailyAccountBalance {
+  /** The reader's reporting currency, which `convertedBalance` is in. */
+  convertedCurrency: string;
+  /** The balance at the day's own rate (today's for a future day), or null. */
+  convertedBalance: number | null;
+}
 
 /** One scoped account, as both halves of the answer need it. */
 interface ScopedAccount {
@@ -155,6 +186,7 @@ export class DailyBalanceTotalsService {
           date,
           total: null,
           knownSubtotal: 0,
+          provisionalCount: 0,
           isProjected: date > today,
           missingRatePairs: [],
         })),
@@ -203,9 +235,23 @@ export class DailyBalanceTotalsService {
             unforecastableAccountIds: [] as string[],
           };
 
+    // A day's balance holds every ledger row dated on or before it -- a
+    // projected day's includes the future-dated rows up to it -- so each day
+    // counts the legs dated on or before itself.
+    const provisional: ProvisionalCounts = await withScopedDb(
+      this.dataSource,
+      (m) =>
+        loadProvisionalCounts(
+          m,
+          scope.map((a) => a.id),
+          dates,
+        ),
+    );
+
     const days = dates.map((date) => {
       const isProjected = date > today;
       const aggregate = new FxAggregate();
+      let provisionalCount = 0;
       // A projection is priced at today's rate: the day it is about has no rate
       // yet, and reaching for the nearest one would report a forecast at a rate
       // nobody ever struck.
@@ -223,24 +269,27 @@ export class DailyBalanceTotalsService {
           aggregate.addUnknown();
           continue;
         }
-        aggregate.add(
-          convertAtDate(
-            balance,
-            account.currencyCode,
-            currencyCode,
-            rateDate,
-            rateIndex,
-            this.logger,
-          ),
+        const converted = conversionAtDate(
+          balance,
           account.currencyCode,
           currencyCode,
+          rateDate,
+          rateIndex,
+          this.logger,
         );
+        aggregate.add(converted, account.currencyCode, currencyCode);
+        // Counted over the balances that converted, as `knownSubtotal` is
+        // (design section 8).
+        if (converted !== null) {
+          provisionalCount += provisional.of(account.id, date);
+        }
       }
 
       return {
         date,
         total: aggregate.total,
         knownSubtotal: aggregate.knownSubtotal,
+        provisionalCount,
         isProjected,
         missingRatePairs: aggregate.missingPairs,
       };
@@ -262,13 +311,80 @@ export class DailyBalanceTotalsService {
   }
 
   /**
+   * Each per-account daily balance with its value in the reader's reporting
+   * currency beside it, for a reader that totals accounts of several
+   * currencies (the Transactions page's balance line).
+   *
+   * A history day converts at that day's rate and a projected day at today's,
+   * the same rule as {@link getDailyBalanceTotals}. Converting the whole series
+   * at today's rate read a currency's move since a day as a move in the
+   * balance (issue #2106). A row with no admissible rate carries
+   * `convertedBalance: null`, never its own amount.
+   */
+  async withReportingCurrency(
+    userId: string,
+    rows: ReadonlyArray<DailyAccountBalance>,
+  ): Promise<DailyAccountBalanceConverted[]> {
+    if (rows.length === 0) return [];
+    const today = todayYMD();
+    const pref = await withScopedDb(this.dataSource, (m) =>
+      m.getRepository(UserPreference).findOne({ where: { userId } }),
+    );
+    const currencyCode = preferredCurrency(pref);
+    const currencies = new Set(
+      rows.map((r) => r.currencyCode).filter((code) => code !== currencyCode),
+    );
+    let first = rows[0].date;
+    let last = rows[0].date;
+    for (const row of rows) {
+      if (row.date < first) first = row.date;
+      if (row.date > last) last = row.date;
+    }
+    const rateIndex =
+      currencies.size === 0
+        ? new Map()
+        : await this.loadRateIndex(
+            currencies,
+            currencyCode,
+            first,
+            last,
+            today,
+          );
+    return rows.map((row) => {
+      const converted =
+        row.currencyCode === currencyCode
+          ? row.balance
+          : conversionAtDate(
+              row.balance,
+              row.currencyCode,
+              currencyCode,
+              row.date > today ? today : row.date,
+              rateIndex,
+              this.logger,
+            );
+      return {
+        ...row,
+        convertedCurrency: currencyCode,
+        // A converted, reporting-currency figure: the fiat four places, read
+        // once from the exact conversion (INV-REPORT-005).
+        convertedBalance:
+          converted === null || typeof converted === "number"
+            ? converted
+            : conversionFigure(converted, FIAT_MONEY_DECIMALS),
+      };
+    });
+  }
+
+  /**
    * The accounts to total, with the currency each one's balance is in.
    *
    * Resolved explicitly rather than left to `getDailyBalances`'s "no ids means
    * everything", because both halves need the same list: the projection asks
    * per account, and the currency set decides what the totals are reported in.
-   * Closed accounts are out of scope -- their balance is settled and a closed
-   * account on every day of the grid is noise.
+   * A closed account at zero is out of scope -- it adds nothing and on every
+   * day of the grid it is noise. One closed with a balance left in it stays in
+   * (`accountCarriesBalanceSql`): that balance still counts, as it does in net
+   * worth and the Accounts page totals.
    */
   private async resolveScope(
     userId: string,
@@ -286,7 +402,7 @@ export class DailyBalanceTotalsService {
            FROM accounts
           WHERE (user_id = $1 OR id = ANY($3::UUID[]))
             AND ($2::UUID[] IS NULL OR id = ANY($2::UUID[]))
-            AND is_closed = false
+            AND ${accountCarriesBalanceSql()}
           ORDER BY id`,
         [userId, idsParam, jointAccountIds],
       ),
@@ -313,6 +429,23 @@ export class DailyBalanceTotalsService {
     const currencies = new Set(
       scope.map((a) => a.currencyCode).filter((code) => code !== currencyCode),
     );
+    return this.loadRateIndex(
+      currencies,
+      currencyCode,
+      startDate,
+      endDate,
+      today,
+    );
+  }
+
+  /** {@link loadRates} for an explicit set of currencies. */
+  private loadRateIndex(
+    currencies: Set<string>,
+    currencyCode: string,
+    startDate: string,
+    endDate: string,
+    today: string,
+  ): Promise<RateIndex> {
     const from = startDate < today ? startDate : today;
     const to = endDate > today ? endDate : today;
     return buildRateIndex(
@@ -322,6 +455,8 @@ export class DailyBalanceTotalsService {
       currencyCode,
       from,
       to,
+      undefined,
+      today,
     );
   }
 

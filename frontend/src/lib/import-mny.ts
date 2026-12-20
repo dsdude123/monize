@@ -1,32 +1,5 @@
-import apiClient from './api';
-import { clearAllCache } from './apiCache';
+import { createBinaryImportClient } from './import-binary-client';
 import { AccountType } from '@/types/account';
-
-/**
- * Client for the Microsoft Money (`.mny`) import endpoints.
- *
- * Two things differ from the QIF/OFX/CSV client. The file goes up as multipart
- * binary rather than as text in a JSON body -- a `.mny` file is a Jet database
- * and reading it with `File.text()` would corrupt it. And the import is a
- * background job, so `start` returns a job to poll rather than a result.
- *
- * Timeouts are per call because the defaults cannot fit both: decrypting and
- * parsing a 200 MB file takes far longer than the shared 10 s, while a poll that
- * hangs for 10 s makes the progress bar feel broken.
- */
-
-/** Upload + parse of a 200 MB-class file, including the round trip. */
-const PARSE_TIMEOUT_MS = 300_000;
-/**
- * Starting is normally an insert and a return -- except with "start fresh",
- * where the wipe runs **inside** this request on purpose, so its credentials
- * never reach the job row. Deleting a populated profile does not fit in the
- * shared 10 s, and timing out here is worse than slow: the server carries on
- * wiping and importing while the wizard reports a failed start.
- */
-const START_TIMEOUT_MS = 120_000;
-/** A poll is a single indexed row read; anything slower is a real problem. */
-const POLL_TIMEOUT_MS = 10_000;
 
 export type MnyEra =
   | 'money99'
@@ -68,6 +41,76 @@ export interface MnyPreviewAccount {
    * "no information" rather than crashing; absent draws no badge.
    */
   excludeFromNetWorth?: boolean;
+  /**
+   * The `key` of the other half of an investment pair. Optional for the same
+   * reason as above; absent reads every row as standing alone.
+   */
+  linkedKey?: string | null;
+}
+
+/**
+ * The handle that decides whether a row is imported. The server keeps or drops
+ * an investment pair as one, by its investment account's handle, so the cash
+ * half answers with the brokerage half's (null when the pair has none).
+ */
+export function selectionHandle(
+  account: MnyPreviewAccount,
+  accounts: readonly MnyPreviewAccount[],
+): number | null {
+  if (account.accountSubType !== 'INVESTMENT_CASH' || !account.linkedKey) {
+    return account.handle;
+  }
+  const brokerage = accounts.find((other) => other.key === account.linkedKey);
+  return brokerage?.handle ?? account.handle;
+}
+
+function holdsNothing(account: MnyPreviewAccount): boolean {
+  return (
+    account.transactionCount === 0 &&
+    account.investmentCount === 0 &&
+    account.openingBalance === 0
+  );
+}
+
+/**
+ * The accounts the review step starts unticked: Money's watch accounts that
+ * hold nothing. A watch account tracks quotes, not money, so an empty one
+ * would only add a zero account (issue #1173 asked for watch accounts to start
+ * deselected; issue #2975 reported Money 2000's as two stray accounts). One
+ * with rows stays ticked, since leaving it out would turn its transfers into
+ * one-sided transactions; a pair is judged on both halves, because the cash
+ * half's rows and balance are not counted on the brokerage half that decides
+ * it. The box is the user's to tick again.
+ */
+export function defaultExcludedAccountHandles(
+  accounts: readonly MnyPreviewAccount[],
+): Set<number> {
+  const byKey = new Map(accounts.map((account) => [account.key, account]));
+  return new Set(
+    accounts
+      .filter((account) => {
+        if (account.handle === null || account.excludeFromNetWorth !== true) {
+          return false;
+        }
+        if (selectionHandle(account, accounts) !== account.handle) {
+          return false;
+        }
+        // A brokerage half whose companion the server did not name (a backend
+        // from before `linkedKey`) cannot be judged on both halves: an absent
+        // field is no information, so the pair stays ticked.
+        if (
+          account.accountSubType === 'INVESTMENT_BROKERAGE' &&
+          account.linkedKey === undefined
+        ) {
+          return false;
+        }
+        const partner = account.linkedKey
+          ? byKey.get(account.linkedKey)
+          : undefined;
+        return holdsNothing(account) && (!partner || holdsNothing(partner));
+      })
+      .map((account) => account.handle as number),
+  );
 }
 
 export type MnyFrequency =
@@ -129,6 +172,10 @@ export interface MnyPreviewCounts {
   billsDetected: number;
   /** Bill series the mapper could not use -- not unticked ones. */
   billsSkipped: number;
+  /** Payee aliases a KMyMoney file's matching rules become; absent for Money. */
+  payeeAliasesToCreate?: number;
+  /** Payees that get a default category from a KMyMoney file; absent for Money. */
+  payeeDefaultCategoriesToSet?: number;
 }
 
 export interface MnyFileCounts {
@@ -174,8 +221,50 @@ export interface MnyWarningSummary {
   rowsTruncated?: boolean;
 }
 
+/** What a too-long name belongs to; mirrors the backend `MnyRenameKind`. */
+export type MnyRenameKind =
+  | 'payee'
+  | 'account'
+  | 'category'
+  | 'security'
+  | 'schedule'
+  | 'institution'
+  | 'tag';
+
+/** The name the import uses for one too-long name (`options.renames`). */
+export interface MnyRename {
+  kind: MnyRenameKind;
+  /** The element's ordinal within its section of the file. */
+  handle: number;
+  name: string;
+}
+
+/** One name longer than the Monize column it is written to (KMyMoney). */
+export interface MnyNameFix {
+  kind: MnyRenameKind;
+  handle: number;
+  /** The name as the file has it, possibly cut for the preview. */
+  original: string;
+  /** The whole name's length, in characters. */
+  originalLength: number;
+  /** The most characters the new name may have. */
+  maxLength: number;
+}
+
+export interface MnyNameFixes {
+  entries: MnyNameFix[];
+  /** Too-long names past the preview's cap: shortened automatically, never listed. */
+  omitted: number;
+}
+
 export interface MnyImportOptions {
   wipeExistingData: boolean;
+  /**
+   * KMyMoney: this file is a different book from the unkeyed KMyMoney data the
+   * profile already holds, so it is imported beside it. Absent from an older
+   * backend's preview.
+   */
+  importAlongside?: boolean;
   referencedOnlyPayees: boolean;
   referencedOnlyCategories: boolean;
   importClosedAccounts: boolean;
@@ -187,6 +276,91 @@ export interface MnyImportOptions {
     currencyOverride: string | null;
   }>;
   bills: number[];
+  /**
+   * The names the import uses for the file's too-long names; the preview
+   * echoes the shortened ones. Absent on a Money preview from an older backend.
+   */
+  renames?: MnyRename[];
+}
+
+/** Container facts of a KMyMoney file; mirrors the backend `KmyFileSummary`. */
+export interface KmyFileSummary {
+  container: 'gzip' | 'xml';
+  /** Decoded FIXVERSION; 12 is current. */
+  fixVersion: number;
+  appVersion: string | null;
+  lastModified: string | null;
+  /** YYYY-MM-DD the file's balances and holdings are cut off at: the day the file was read. */
+  asOf: string;
+}
+
+/** What KMyMoney's upload is for this profile; mirrors the backend `KmySyncMode`. */
+export type KmySyncMode = 'sync' | 'firstImport' | 'withoutKeys';
+
+export type KmySyncReason =
+  | 'deletedInMonize'
+  | 'changedInMonize'
+  | 'reconciledInMonize'
+  | 'investmentChanged'
+  | 'shapeChanged'
+  | 'deletedInKmy';
+
+/** One transaction a sync kept in Monize's version; mirrors `KmySyncRowSummary`. */
+export interface KmySyncRowSummary {
+  reason: KmySyncReason;
+  /** What Monize has; `date` is YYYY-MM-DD, empty when every row is gone. */
+  date: string;
+  accountName: string;
+  /** Null when Monize has no figure (every row gone, or no investment total). */
+  amount: number | null;
+  currencyCode: string;
+  payeeName: string | null;
+  /** What KMyMoney now has; null for a transaction it deleted. */
+  kmyDate: string | null;
+  kmyAmount: number | null;
+  kmyPayeeName: string | null;
+}
+
+export interface KmySyncCounts {
+  new: number;
+  updated: number;
+  unchanged: number;
+  conflicts: number;
+  deletedInKmy: number;
+}
+
+/**
+ * What a KMyMoney upload does as a sync, in the preview and in the result
+ * (docs/specs/kmymoney-sync.md section 7). Lists are capped at 200; counts are
+ * exact.
+ */
+export interface KmySyncResult {
+  mode: KmySyncMode;
+  /** ISO, sync mode only. */
+  lastSyncedAt: string | null;
+  /** ISO: another KMyMoney file this profile synced. */
+  otherFileSyncedAt: string | null;
+  /** The start needs "start fresh" or "import alongside". */
+  needsStartFresh: boolean;
+  /**
+   * Keys of the preview accounts an earlier import of this file mapped: always
+   * imported, in the Monize account's currency. Absent from an older backend.
+   */
+  mappedAccountKeys?: string[];
+  counts: KmySyncCounts;
+  conflicts: KmySyncRowSummary[];
+  deletedInKmy: KmySyncRowSummary[];
+  openingBalanceDiffers: Array<{
+    accountName: string;
+    kmyAmount: number;
+    monizeAmount: number;
+    currencyCode: string;
+  }>;
+  schedulesBehind: Array<{
+    name: string;
+    kmyNextDueDate: string;
+    monizeNextDueDate: string;
+  }>;
 }
 
 export interface MnyPreview {
@@ -205,6 +379,13 @@ export interface MnyPreview {
   missingFields: string[];
   warnings: MnyWarningSummary[];
   options: MnyImportOptions;
+  /** Set only for a KMyMoney file; absent means a Money file. */
+  sourceFormat?: 'kmy';
+  kmyFile?: KmyFileSummary;
+  /** KMyMoney only: what this upload does as a sync. */
+  kmySync?: KmySyncResult;
+  /** Names too long for Monize, which the review step offers to rename; KMyMoney only. */
+  nameFixes?: MnyNameFixes;
 }
 
 export interface MnyAccountVerification {
@@ -217,6 +398,12 @@ export interface MnyAccountVerification {
   delta: number;
   transactionCount: number;
   matches: boolean;
+  /** KMyMoney only: what the import's own rows sum to; `expectedBalance` is then the file's figure. */
+  mappedBalance?: number;
+  /** KMyMoney only: the backend's verdict on whether `mappedBalance` differs from `expectedBalance`. */
+  mappedDiffers?: boolean;
+  /** KMyMoney only: the account's own currency; absent means the file's base currency. */
+  currencyCode?: string;
 }
 
 export interface MnyHoldingVerification {
@@ -252,6 +439,21 @@ export interface MnyImportResult {
    * lots report such a row until its series is chosen. Absent when zero.
    */
   bondRowsWithoutSeries?: number;
+  /**
+   * Rows and split lines imported without the file's category because it is
+   * a Transfer category, which goes only on a transfer. Absent when zero.
+   */
+  categoriesNotFitting?: number;
+  /** Payee aliases written; absent for a Money import. */
+  payeeAliasesCreated?: number;
+  /** Payees given a default category; absent for a Money import. */
+  payeeDefaultCategoriesSet?: number;
+  /** Payees given contact details; absent for a Money import. */
+  payeeContactDetailsSet?: number;
+  /** KMyMoney only: the day the figures in `verification` and `holdings` are cut off at. */
+  fileAsOf?: string;
+  /** KMyMoney only: what the import did as a sync, from the commit's own classification. */
+  kmySync?: KmySyncResult;
   pricesImported: number;
   exchangeRatesImported: number;
   billsCreated: number;
@@ -301,67 +503,28 @@ export type MnyImportOptionsInput = Partial<
   bills?: number[];
 };
 
-export const mnyImportApi = {
+/**
+ * The calls the wizard makes to a binary-file import backend. Microsoft Money
+ * and KMyMoney share the whole job machinery, so one hook drives either client;
+ * see `createBinaryImportClient` for what each call does and why its timeout is
+ * what it is.
+ */
+export interface BinaryImportClient {
   /**
-   * Uploads the file, decrypts and previews it, and stages it for import.
-   * The password is sent only on this call and is never stored server-side.
+   * Uploads the file, reads and previews it, and stages it for import. A
+   * password is sent only on this call and is never stored server-side; only
+   * the Money client uses one.
    */
-  parse: async (file: File, password?: string): Promise<MnyPreview> => {
-    const formData = new FormData();
-    formData.append('file', file);
-    if (password) {
-      formData.append('password', password);
-    }
-    const response = await apiClient.post<MnyPreview>(
-      '/import/mny/parse',
-      formData,
-      {
-        headers: { 'Content-Type': 'multipart/form-data' },
-        timeout: PARSE_TIMEOUT_MS,
-      },
-    );
-    return response.data;
-  },
-
-  start: async (
+  parse: (file: File, password?: string) => Promise<MnyPreview>;
+  start: (
     stagedFileId: string,
     options?: MnyImportOptionsInput,
     wipeCredentials?: { password?: string; oidcIdToken?: string },
-  ): Promise<MnyImportJob> => {
-    const response = await apiClient.post<MnyImportJob>(
-      '/import/mny/start',
-      {
-        stagedFileId,
-        ...(options ? { options } : {}),
-        ...(wipeCredentials?.password
-          ? { wipePassword: wipeCredentials.password }
-          : {}),
-        ...(wipeCredentials?.oidcIdToken
-          ? { wipeOidcIdToken: wipeCredentials.oidcIdToken }
-          : {}),
-      },
-      { timeout: START_TIMEOUT_MS },
-    );
-    return response.data;
-  },
+  ) => Promise<MnyImportJob>;
+  getJob: (id: string) => Promise<MnyImportJob>;
+  discardStagedFile: (id: string) => Promise<void>;
+}
 
-  getJob: async (id: string): Promise<MnyImportJob> => {
-    const response = await apiClient.get<MnyImportJob>(
-      `/import/mny/jobs/${id}`,
-      { timeout: POLL_TIMEOUT_MS },
-    );
-    // The import runs server-side after `start` returns, so the write lands
-    // here rather than at a mutation call. A failed job can still have written
-    // rows before it stopped, so both terminal states invalidate. An MNY import
-    // writes accounts, categories, payees, tags, securities and schedules, and a
-    // wipe deletes them, so no prefix is narrow enough.
-    if (response.data.status === 'completed' || response.data.status === 'failed') {
-      clearAllCache();
-    }
-    return response.data;
-  },
-
-  discardStagedFile: async (id: string): Promise<void> => {
-    await apiClient.delete(`/import/mny/staged/${id}`);
-  },
-};
+/** Client for the Microsoft Money (`.mny`) import endpoints. */
+export const mnyImportApi: BinaryImportClient =
+  createBinaryImportClient('/import/mny');

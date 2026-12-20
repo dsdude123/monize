@@ -7,6 +7,7 @@ import { ScheduledTransaction } from "../scheduled-transactions/entities/schedul
 import { ScheduledTransactionOverride } from "../scheduled-transactions/entities/scheduled-transaction-override.entity";
 import { ScheduledEffectiveAmountService } from "../scheduled-transactions/scheduled-effective-amount.service";
 import { ScheduledOccurrenceService } from "../scheduled-transactions/scheduled-occurrence.service";
+import { ScheduledAmountEstimateService } from "../scheduled-transactions/scheduled-amount-estimate.service";
 import { ScheduledTransactionLoanService } from "../scheduled-transactions/scheduled-transaction-loan.service";
 import { InvestmentTransactionsService } from "../securities/investment-transactions.service";
 import { createScopedDbMocks } from "../test-helpers/scoped-db-testing";
@@ -14,6 +15,8 @@ import {
   createInvestmentFxMock,
   InvestmentFxMock,
 } from "../test-helpers/investment-fx-testing";
+import { Currency } from "../currencies/entities/currency.entity";
+import { currencyPlacesRepoMock } from "../test-helpers/currency-places-testing";
 
 jest.mock("../common/db/scoped-db", () =>
   jest.requireActual("../test-helpers/scoped-db-testing").scopedDbMockModule(),
@@ -29,6 +32,7 @@ jest.mock("../common/date-utils", () => ({
 
 describe("BalanceForecastService", () => {
   let service: BalanceForecastService;
+  let module: TestingModule;
   let effectiveAmounts: ScheduledEffectiveAmountService;
   let accountsRepo: { findOne: jest.Mock };
   let scheduledRepo: { find: jest.Mock };
@@ -41,6 +45,7 @@ describe("BalanceForecastService", () => {
     scheduledRepo = { find: jest.fn() };
     overridesRepo = { find: jest.fn().mockResolvedValue([]) };
     const mocks = createScopedDbMocks([
+      [Currency, currencyPlacesRepoMock({ BTC: 8 })],
       [Account, accountsRepo],
       [ScheduledTransaction, scheduledRepo],
       [ScheduledTransactionOverride, overridesRepo],
@@ -58,13 +63,22 @@ describe("BalanceForecastService", () => {
       { from: "CAD", to: "CAD" },
     );
 
-    const module: TestingModule = await Test.createTestingModule({
+    module = await Test.createTestingModule({
       providers: [
         BalanceForecastService,
         // Both read-side services are real, over a stubbed FX source: the dates,
         // the amounts and the account each occurrence is charged to ARE their
         // output, so a double would test nothing (issue #1247).
         ScheduledOccurrenceService,
+        // No estimated schedule unless a test says so (issue #2096); the
+        // estimate's own arithmetic is `amount-estimate.spec.ts`'s.
+        {
+          provide: ScheduledAmountEstimateService,
+          useValue: {
+            estimateMany: jest.fn().mockResolvedValue(new Map()),
+            estimateFor: jest.fn(),
+          },
+        },
         // No loan bill here: the per-occurrence loan pricing is
         // `scheduled-occurrence.service.spec.ts`'s.
         {
@@ -176,6 +190,49 @@ describe("BalanceForecastService", () => {
     expect(result.points).toContainEqual({ date: "2024-07-20", balance: 800 });
   });
 
+  it("projects a BTC wallet at its eight places (INV-MONEY-001)", async () => {
+    accountsRepo.findOne.mockResolvedValue({
+      id: "acc-1",
+      currencyCode: "BTC",
+      openingBalance: 0,
+      currentBalance: 0.01249993,
+    });
+    stubBalances("0.01249993");
+    // The real resolver reads the settlement pair; a BTC wallet's is BTC/BTC.
+    investmentTransactionsService.resolveSettlementCurrencyPair.mockResolvedValue(
+      { from: "BTC", to: "BTC" },
+    );
+    scheduledRepo.find.mockResolvedValue([
+      {
+        id: "st-1",
+        name: "Node hosting",
+        accountId: "acc-1",
+        transferAccountId: null,
+        amount: -0.000025,
+        currencyCode: "BTC",
+        frequency: "MONTHLY",
+        nextDueDate: "2024-07-20",
+        endDate: null,
+        occurrencesRemaining: null,
+        isInvestment: false,
+        isSplit: false,
+        splits: [],
+      },
+    ]);
+
+    const result = await service.getBalanceForecast("user-1", "acc-1", 60);
+
+    // At four places the anchor read 0.0125 and the fee moved nothing.
+    expect(result.points[0]).toEqual({
+      date: "2024-07-08",
+      balance: 0.01249993,
+    });
+    expect(result.points).toContainEqual({
+      date: "2024-07-20",
+      balance: 0.01247493,
+    });
+  });
+
   it("merges future-dated real transactions into the forecast", async () => {
     accountsRepo.findOne.mockResolvedValue({
       id: "acc-1",
@@ -273,6 +330,8 @@ describe("BalanceForecastService", () => {
       // it is. The stale figure appears nowhere.
       expect(result.points).toEqual([{ date: "2024-07-08", balance: 1000 }]);
       expect(result.complete).toBe(false);
+      // No rows either: they would be the projection the series withheld.
+      expect(result.occurrences).toEqual([]);
       expect(result.gaps).toEqual([
         {
           scheduledTransactionId: "st-inv",
@@ -304,6 +363,58 @@ describe("BalanceForecastService", () => {
         fromCurrency: "USD",
         toCurrency: "CAD",
       });
+    });
+
+    it("reports an unknown estimate as one, not as a missing settlement rate (issue #2096)", async () => {
+      accountsRepo.findOne.mockResolvedValue(chequing);
+      stubBalances("1000");
+      scheduledRepo.find.mockResolvedValue([
+        {
+          id: "st-heat",
+          name: "Heating",
+          accountId: "acc-1",
+          transferAccountId: null,
+          amount: -999,
+          currencyCode: "CAD",
+          frequency: "MONTHLY",
+          nextDueDate: "2024-07-20",
+          isActive: true,
+          isSplit: false,
+          isTransfer: false,
+          isInvestment: false,
+          payeeId: "payee-1",
+          categoryId: "cat-1",
+          amountIsEstimated: true,
+          splits: [],
+        },
+      ]);
+      const estimates = module.get(ScheduledAmountEstimateService);
+      (estimates.estimateMany as jest.Mock).mockResolvedValue(
+        new Map([
+          [
+            "st-heat",
+            {
+              status: "missing-rate",
+              currencyCode: "CAD",
+              profile: null,
+              missingPair: { from: "EUR", to: "CAD" },
+            },
+          ],
+        ]),
+      );
+
+      const result = await service.getBalanceForecast("user-1", "acc-1", 60);
+
+      expect(result.complete).toBe(false);
+      expect(result.gaps).toEqual([
+        {
+          scheduledTransactionId: "st-heat",
+          name: "Heating",
+          reason: "unknownEstimate",
+          fromCurrency: "EUR",
+          toCurrency: "CAD",
+        },
+      ]);
     });
 
     it("withholds a transfer arriving from an account in another currency", async () => {
@@ -415,6 +526,334 @@ describe("BalanceForecastService", () => {
         toCurrency: "CAD",
       });
       expect(result.points).toEqual([{ date: "2024-07-08", balance: 1000 }]);
+    });
+  });
+
+  describe("a split with a transfer line", () => {
+    const splitSchedule = {
+      id: "st-split",
+      name: "Loan payment",
+      accountId: "acc-1",
+      transferAccountId: null,
+      isTransfer: false,
+      amount: -100,
+      currencyCode: "CAD",
+      frequency: "MONTHLY",
+      nextDueDate: "2024-07-20",
+      endDate: null,
+      occurrencesRemaining: null,
+      isActive: true,
+      isInvestment: false,
+      isSplit: true,
+      splits: [
+        { transferAccountId: null, amount: -30 },
+        { transferAccountId: "acc-2", amount: -70 },
+      ],
+    };
+
+    it("credits the target account by the negated line amount", async () => {
+      accountsRepo.findOne.mockResolvedValue({ ...chequing, id: "acc-2" });
+      stubBalances("1000");
+      // The candidate-id read, then the schedule read.
+      dataSource.query.mockResolvedValueOnce([{ id: "st-split" }]);
+      scheduledRepo.find.mockResolvedValue([splitSchedule]);
+
+      const result = await service.getBalanceForecast("user-1", "acc-2", 60);
+
+      expect(result.complete).toBe(true);
+      expect(result.points).toContainEqual({
+        date: "2024-07-20",
+        balance: 1070,
+      });
+    });
+
+    it("sends a receiving account none of the source's memo, category or split choice", async () => {
+      accountsRepo.findOne.mockResolvedValue({ ...chequing, id: "acc-2" });
+      stubBalances("1000");
+      dataSource.query.mockResolvedValueOnce([{ id: "st-split" }]);
+      scheduledRepo.find.mockResolvedValue([
+        {
+          ...splitSchedule,
+          categoryId: "cat-pay",
+          description: "Owner's private memo",
+        },
+      ]);
+
+      const result = await service.getBalanceForecast("user-1", "acc-2", 60);
+
+      expect(result.occurrences.length).toBeGreaterThan(0);
+      for (const occurrence of result.occurrences) {
+        expect(occurrence).toMatchObject({
+          categoryId: null,
+          description: null,
+          isSplit: false,
+        });
+      }
+    });
+
+    it("keeps the memo and split choice on the account that settles it", async () => {
+      accountsRepo.findOne.mockResolvedValue(chequing);
+      stubBalances("1000");
+      scheduledRepo.find.mockResolvedValue([
+        { ...splitSchedule, categoryId: null, description: "Pay day" },
+      ]);
+
+      const result = await service.getBalanceForecast("user-1", "acc-1", 60);
+
+      expect(result.occurrences[0]).toMatchObject({
+        description: "Pay day",
+        isSplit: true,
+      });
+    });
+
+    it("still charges the source account the whole split", async () => {
+      accountsRepo.findOne.mockResolvedValue(chequing);
+      stubBalances("1000");
+      scheduledRepo.find.mockResolvedValue([splitSchedule]);
+
+      const result = await service.getBalanceForecast("user-1", "acc-1", 60);
+
+      expect(result.points).toContainEqual({
+        date: "2024-07-20",
+        balance: 900,
+      });
+    });
+
+    describe("a mortgage-shaped schedule", () => {
+      const loanProjection = (principal: number | null) => ({
+        scheduledTransactionId: "st-split",
+        loanAccountId: "acc-2",
+        status: "priced",
+        currencyCode: "CAD",
+        occurrences: [
+          {
+            originalDate: "2024-08-20",
+            dueDate: "2024-08-20",
+            overrideId: null,
+            amount: 80,
+            principal,
+            interest: 20,
+            extraPrincipal: principal === null ? null : 0,
+          },
+        ],
+      });
+      const arrange = (principal: number | null) => {
+        accountsRepo.findOne.mockResolvedValue({
+          ...chequing,
+          id: "acc-2",
+          name: "Mortgage",
+        });
+        stubBalances("1000");
+        dataSource.query.mockResolvedValueOnce([{ id: "st-split" }]);
+        scheduledRepo.find.mockResolvedValue([splitSchedule]);
+        (
+          module.get(ScheduledTransactionLoanService) as unknown as {
+            projectLoanOccurrencesMany: jest.Mock;
+          }
+        ).projectLoanOccurrencesMany.mockResolvedValue(
+          new Map([["st-split", loanProjection(principal)]]),
+        );
+      };
+
+      it("credits the loan the projected principal, not the template's line", async () => {
+        arrange(60);
+        const result = await service.getBalanceForecast("user-1", "acc-2", 60);
+        // The next occurrence keeps the template's 70; the one after is 60.
+        expect(result.points).toContainEqual({
+          date: "2024-07-20",
+          balance: 1070,
+        });
+        expect(result.points).toContainEqual({
+          date: "2024-08-20",
+          balance: 1130,
+        });
+      });
+
+      it("withholds only the loan's chart, not another line target's", async () => {
+        arrange(null);
+        accountsRepo.findOne.mockReset();
+        accountsRepo.findOne.mockResolvedValue({
+          ...chequing,
+          id: "acc-3",
+          name: "Savings",
+        });
+        stubBalances("1000");
+        dataSource.query.mockResolvedValueOnce([{ id: "st-split" }]);
+        scheduledRepo.find.mockResolvedValue([
+          {
+            ...splitSchedule,
+            splits: [
+              { transferAccountId: null, amount: -30 },
+              { transferAccountId: "acc-2", amount: -60 },
+              { transferAccountId: "acc-3", amount: -10 },
+            ],
+          },
+        ]);
+        const result = await service.getBalanceForecast("user-1", "acc-3", 60);
+        // The escrow line is stated: its credit stands though the loan's
+        // principal is unknown.
+        expect(result.complete).toBe(true);
+        expect(result.points).toContainEqual({
+          date: "2024-07-20",
+          balance: 1010,
+        });
+        expect(result.points).toContainEqual({
+          date: "2024-08-20",
+          balance: 1020,
+        });
+      });
+
+      it("keeps an override's own stated lines, with no gap", async () => {
+        arrange(null);
+        overridesRepo.find.mockResolvedValue([
+          {
+            id: "ovr-1",
+            scheduledTransactionId: "st-split",
+            originalDate: "2024-08-20",
+            overrideDate: "2024-08-20",
+            amount: -100,
+            isSplit: true,
+            splits: [
+              { categoryId: null, transferAccountId: null, amount: -10 },
+              { categoryId: null, transferAccountId: "acc-2", amount: -90 },
+            ],
+          },
+        ]);
+        const result = await service.getBalanceForecast("user-1", "acc-2", 60);
+        // 07-20 is the template's 70; 08-20 states its own 90, so no principal
+        // is needed and nothing is withheld.
+        expect(result.complete).toBe(true);
+        expect(result.points).toContainEqual({
+          date: "2024-08-20",
+          balance: 1160,
+        });
+      });
+
+      it("reports a gap when the projection cannot give the principal", async () => {
+        arrange(null);
+        const result = await service.getBalanceForecast("user-1", "acc-2", 60);
+        expect(result.complete).toBe(false);
+        expect(result.gaps).toEqual([
+          expect.objectContaining({
+            scheduledTransactionId: "st-split",
+            reason: "unknownLoanPrincipal",
+            accountName: "Mortgage",
+          }),
+        ]);
+      });
+    });
+
+    it("reads the override's lines, not the template's", async () => {
+      accountsRepo.findOne.mockResolvedValue({ ...chequing, id: "acc-2" });
+      stubBalances("1000");
+      dataSource.query.mockResolvedValueOnce([{ id: "st-split" }]);
+      scheduledRepo.find.mockResolvedValue([splitSchedule]);
+      overridesRepo.find.mockResolvedValue([
+        {
+          id: "ovr-1",
+          scheduledTransactionId: "st-split",
+          originalDate: "2024-07-20",
+          overrideDate: "2024-07-20",
+          amount: -100,
+          isSplit: true,
+          splits: [
+            { categoryId: null, transferAccountId: null, amount: -10 },
+            { categoryId: null, transferAccountId: "acc-2", amount: -90 },
+          ],
+        },
+      ]);
+
+      const result = await service.getBalanceForecast("user-1", "acc-2", 60);
+
+      expect(result.points).toContainEqual({
+        date: "2024-07-20",
+        balance: 1090,
+      });
+    });
+    describe("a line into an account in another currency (INV-SCHEDSPLITFX-003)", () => {
+      const usdTarget = { ...chequing, id: "acc-2", currencyCode: "USD" };
+      const once = { ...splitSchedule, frequency: "ONCE" };
+      const overrideLine = (line: Record<string, unknown>) => [
+        {
+          id: "ovr-fx",
+          scheduledTransactionId: "st-split",
+          originalDate: "2024-07-20",
+          overrideDate: "2024-07-20",
+          amount: -100,
+          isSplit: true,
+          splits: [
+            { categoryId: null, transferAccountId: null, amount: -30 },
+            {
+              categoryId: null,
+              transferAccountId: "acc-2",
+              amount: -70,
+              ...line,
+            },
+          ],
+        },
+      ];
+      const arrange = () => {
+        accountsRepo.findOne.mockResolvedValue(usdTarget);
+        (accountsRepo as unknown as { find: jest.Mock }).find = jest
+          .fn()
+          .mockResolvedValue([
+            { id: "acc-1", currencyCode: "CAD" },
+            { id: "acc-2", currencyCode: "USD" },
+          ]);
+        stubBalances("1000");
+        dataSource.query.mockResolvedValueOnce([{ id: "st-split" }]);
+        scheduledRepo.find.mockResolvedValue([once]);
+      };
+
+      it("credits the stated received amount, which needs no rate", async () => {
+        arrange();
+        overridesRepo.find.mockResolvedValue(
+          overrideLine({
+            transferTargetAmount: 51.1,
+            transferTargetFromCurrency: "CAD",
+            transferTargetToCurrency: "USD",
+          }),
+        );
+
+        const result = await service.getBalanceForecast("user-1", "acc-2", 60);
+
+        // 70 CAD leaves the source; 51.10 USD arrives, never 70.
+        expect(result.complete).toBe(true);
+        expect(result.points).toContainEqual({
+          date: "2024-07-20",
+          balance: 1051.1,
+        });
+      });
+
+      it("keeps the gap, naming the pair, when the line states nothing", async () => {
+        arrange();
+        overridesRepo.find.mockResolvedValue(overrideLine({}));
+
+        const result = await service.getBalanceForecast("user-1", "acc-2", 60);
+
+        expect(result.complete).toBe(false);
+        expect(result.gaps[0]).toMatchObject({
+          reason: "crossCurrencyTransfer",
+          fromCurrency: "CAD",
+          toCurrency: "USD",
+        });
+      });
+
+      it("keeps the gap for a figure stated for another pair", async () => {
+        arrange();
+        overridesRepo.find.mockResolvedValue(
+          overrideLine({
+            transferTargetAmount: 51.1,
+            transferTargetFromCurrency: "CAD",
+            transferTargetToCurrency: "EUR",
+          }),
+        );
+
+        const result = await service.getBalanceForecast("user-1", "acc-2", 60);
+
+        expect(result.complete).toBe(false);
+        expect(result.gaps[0].reason).toBe("crossCurrencyTransfer");
+      });
     });
   });
 
@@ -574,6 +1013,65 @@ describe("BalanceForecastService", () => {
         count: 1,
         amount: -200,
       });
+      // The rows behind the line, each at the amount it moved the line by;
+      // the overdue one keeps its own date (issue #3131).
+      expect(result.occurrences).toEqual([
+        {
+          scheduledTransactionId: "st-1",
+          name: "Rent",
+          originalDate: "2024-06-20",
+          occurrenceDate: "2024-06-20",
+          appliedOn: "2024-07-09",
+          overdue: true,
+          amount: -200,
+          categoryId: null,
+          description: null,
+          isSplit: false,
+        },
+        expect.objectContaining({
+          occurrenceDate: "2024-07-20",
+          appliedOn: "2024-07-20",
+          overdue: false,
+        }),
+        expect.objectContaining({
+          occurrenceDate: "2024-08-20",
+          appliedOn: "2024-08-20",
+        }),
+      ]);
+    });
+
+    it("lists an occurrence with its override's category and memo, the rest with the schedule's", async () => {
+      scheduledRepo.find.mockResolvedValue([
+        rent({ categoryId: "cat-rent", description: "Unit 4" }),
+      ]);
+      overridesRepo.find.mockResolvedValue([
+        {
+          id: "ovr-jul",
+          scheduledTransactionId: "st-1",
+          originalDate: "2024-07-20",
+          overrideDate: "2024-07-20",
+          amount: null,
+          categoryId: "cat-parking",
+          description: "Parking instead",
+          isSplit: null,
+          splits: null,
+        },
+      ]);
+
+      const result = await service.getBalanceForecast("user-1", "acc-1", 60);
+
+      expect(
+        result.occurrences.map((o) => [
+          o.occurrenceDate,
+          o.categoryId,
+          o.description,
+          o.isSplit,
+        ]),
+      ).toEqual([
+        ["2024-06-20", "cat-rent", "Unit 4", false],
+        ["2024-07-20", "cat-parking", "Parking instead", false],
+        ["2024-08-20", "cat-rent", "Unit 4", false],
+      ]);
     });
 
     it("counts an auto-post schedule the cron has not posted yet", async () => {

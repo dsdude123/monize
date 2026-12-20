@@ -1,7 +1,11 @@
 import { Injectable } from "@nestjs/common";
 import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/server";
-import { AiRelayService } from "../../ai/relay/ai-relay.service";
+import {
+  AiRelayService,
+  RELAY_POLL_REFUSED,
+} from "../../ai/relay/ai-relay.service";
+import { SecurityNoticeService } from "../../notifications/security-notice.service";
 import {
   callerKey,
   resolveUserContext,
@@ -33,7 +37,10 @@ import { uuidString } from "./schema-fragments";
  */
 @Injectable()
 export class McpRelayTools {
-  constructor(private readonly relayService: AiRelayService) {}
+  constructor(
+    private readonly relayService: AiRelayService,
+    private readonly securityNotices: SecurityNoticeService,
+  ) {}
 
   register(server: McpServer) {
     server.registerTool(
@@ -43,31 +50,43 @@ export class McpRelayTools {
         annotations: READ_ONLY,
         description:
           "Long-poll for the next prompt typed in the Monize web chat. " +
-          "{ hasPrompt: false }: call again immediately to keep listening. " +
-          "{ hasPrompt: false, stop: true }: the user has gone inactive -- stop " +
-          "the polling loop and exit cleanly; they will reconnect you. " +
-          "{ hasPrompt: true }: the result carries the prompt, `history` " +
-          "(oldest first), any `attachments` (read each `uri` to view an image " +
-          "or PDF; text files are already inlined into the prompt) and " +
-          "`guidance` -- follow it, and always finish the claimed prompt with " +
-          "post_response.",
+          "{ hasPrompt: false }: call again. With stop: true the user went " +
+          "inactive: exit, they will reconnect you. With heldElsewhere: true " +
+          "another connection of this account serves the chat: stop and " +
+          "exit. { hasPrompt: true }: carries the prompt, `history` (oldest " +
+          "first), any `attachments` (read each `uri`; text files are inlined) " +
+          "and `guidance` -- follow it, and always finish the prompt with post_response.",
         inputSchema: z.object({}),
         outputSchema: getNextPromptOutput,
       },
       async (_args, ctx) => {
         const user = resolveUserContext(ctx);
-        if (!user) return toolError("No user context");
+        // The credential is what a relay turn is bound to (#2176); a request
+        // that cannot name one is refused rather than served user-wide.
+        if (!user?.credentialId) return toolError("No user context");
         const check = requireScope(user.scopes, "read");
         if (check.error) return check.result;
 
         try {
           // The claim is bound to THIS caller: it is what makes a later write
           // from this agent part of the relay turn, and a write from any other
-          // caller of the same user a direct client's.
+          // caller of the same user a direct client's. Only the credential
+          // serving the user's chat claims anything; another one comes back
+          // empty, never with someone else's prompt.
           const claimed = await this.relayService.waitForPrompt(
             user.userId,
             callerKey(ctx),
+            user.credentialId,
           );
+          if (claimed === RELAY_POLL_REFUSED) {
+            // Stop, but not through the idle clock: it is per user, and a
+            // refused poller must not consume the stop meant for the holder.
+            return toolResult({
+              hasPrompt: false,
+              heldElsewhere: true,
+              stop: true,
+            });
+          }
           if (!claimed) {
             // No prompt this window. If the user has gone quiet long enough,
             // tell the agent to stop looping instead of polling forever.
@@ -75,6 +94,16 @@ export class McpRelayTools {
               return toolResult({ hasPrompt: false, stop: true });
             }
             return toolResult({ hasPrompt: false });
+          }
+          // First claim by a credential: the dedupe key makes a repeat a no-op.
+          // Not awaited: it runs on every claimed turn, almost always to find
+          // the key already written, and the agent should not wait on that.
+          // It opens its own transaction and never throws (`send` catches).
+          if (user.credentialId) {
+            void this.securityNotices.relayCredentialFirstUse(
+              user.userId,
+              user.credentialId,
+            );
           }
           return toolResult({
             hasPrompt: true,
@@ -112,15 +141,19 @@ export class McpRelayTools {
       },
       async (args, ctx) => {
         const user = resolveUserContext(ctx);
-        if (!user) return toolError("No user context");
+        // The credential is what a relay turn is bound to (#2176); a request
+        // that cannot name one is refused rather than served user-wide.
+        if (!user?.credentialId) return toolError("No user context");
         const check = requireScope(user.scopes, "read");
         if (check.error) return check.result;
 
         try {
+          // Only the credential that claimed the turn may answer it.
           const delivered = await this.relayService.postResponse(
             user.userId,
             args.promptId,
             args.text,
+            user.credentialId,
           );
           return toolResult({ delivered });
         } catch (err: unknown) {
@@ -137,11 +170,10 @@ export class McpRelayTools {
         description:
           "Stream one short sentence of live narration to the web chat while " +
           'you work on a claimed prompt ("Looking up the groceries ' +
-          'category..."). Send one before each lookup or decision, and at ' +
-          "least every minute or two while reading or composing. It does not " +
-          "answer the prompt: finish with post_response. delivered:false means " +
-          "only that live narration is not attached right now -- keep working; " +
-          "cards and your final answer are still buffered and shown.",
+          'category..."): before each lookup or decision, and at least every ' +
+          "minute or two. It does not answer the prompt: finish with " +
+          "post_response. delivered:false means only that narration is not " +
+          "attached now; keep working, cards and your answer are still shown.",
         inputSchema: z.object({
           promptId: uuidString().describe("The promptId from get_next_prompt."),
           text: z.string().max(2000).describe("One short status sentence."),
@@ -150,7 +182,9 @@ export class McpRelayTools {
       },
       async (args, ctx) => {
         const user = resolveUserContext(ctx);
-        if (!user) return toolError("No user context");
+        // The credential is what a relay turn is bound to (#2176); a request
+        // that cannot name one is refused rather than served user-wide.
+        if (!user?.credentialId) return toolError("No user context");
         const check = requireScope(user.scopes, "read");
         if (check.error) return check.result;
 
@@ -160,8 +194,9 @@ export class McpRelayTools {
             args.promptId,
             args.text,
             // Re-binds the turn when an agent reconnects mid-prompt with a
-            // fresh caller key; knowing the promptId is what proves ownership.
+            // fresh caller key -- only for the credential that claimed it.
             callerKey(ctx),
+            user.credentialId,
           );
           return toolResult({ delivered });
         } catch (err: unknown) {

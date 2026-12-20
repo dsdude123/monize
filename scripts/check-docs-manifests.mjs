@@ -42,6 +42,7 @@ const DOCS = [
   'e2e/CLAUDE.md',
   'backend/src/mcp/CLAUDE.md',
   'docs/guard-tests.md',
+  'docs/agent-instructions.md',
   'docs/backend/mcp.md',
   'helm/README.md',
   'database/CLAUDE.md',
@@ -307,7 +308,7 @@ const NPM_RUN = /npm run ([\w:.-]+)/g;
 
 function collectScriptNames() {
   const names = new Set();
-  for (const dir of ['', 'backend', 'frontend', 'e2e']) {
+  for (const dir of ['', 'backend', 'frontend', 'e2e', 'desktop', 'mobile']) {
     const manifest = join(REPO_ROOT, dir, 'package.json');
     if (!existsSync(manifest)) continue;
     const { scripts = {} } = JSON.parse(readFileSync(manifest, 'utf8'));

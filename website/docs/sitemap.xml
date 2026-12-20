@@ -2,9 +2,11 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>https://monize.net/docs/</loc></url>
   <url><loc>https://monize.net/docs/getting-started</loc></url>
+  <url><loc>https://monize.net/docs/windows</loc></url>
   <url><loc>https://monize.net/docs/importing-transactions</loc></url>
   <url><loc>https://monize.net/docs/importing-from-quicken</loc></url>
   <url><loc>https://monize.net/docs/importing-from-microsoft-money</loc></url>
+  <url><loc>https://monize.net/docs/importing-from-kmymoney</loc></url>
   <url><loc>https://monize.net/docs/dashboard</loc></url>
   <url><loc>https://monize.net/docs/accounts</loc></url>
   <url><loc>https://monize.net/docs/transactions</loc></url>
@@ -15,6 +17,7 @@
   <url><loc>https://monize.net/docs/email-receipts</loc></url>
   <url><loc>https://monize.net/docs/shared-expenses</loc></url>
   <url><loc>https://monize.net/docs/warranties</loc></url>
+  <url><loc>https://monize.net/docs/deliveries</loc></url>
   <url><loc>https://monize.net/docs/categories-and-payees</loc></url>
   <url><loc>https://monize.net/docs/tags</loc></url>
   <url><loc>https://monize.net/docs/rules</loc></url>

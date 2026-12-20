@@ -15,6 +15,8 @@ import { ContactLookupSource } from "../lookup/payee-contact-lookup.types";
 
 @Entity("payees")
 @Unique(["userId", "name"])
+// The target of the (payee_id, user_id) key of category_tax_line_payees.
+@Unique("uq_payees_id_user", ["id", "userId"])
 export class Payee {
   @ApiProperty({ example: "c5f5d5f0-1234-4567-890a-123456789abc" })
   @PrimaryGeneratedColumn("uuid")
@@ -132,6 +134,20 @@ export class Payee {
   @ApiProperty({ example: true, description: "Whether the payee is active" })
   @Column({ type: "boolean", name: "is_active", default: true })
   isActive: boolean;
+
+  /**
+   * Short codes typed to pick this payee in the payee picker and Quick Add
+   * ("hd" for Home Depot). Up to ten, compared ignoring case, and one
+   * namespace with category abbreviations per user (PAYEE-ABBR-1, held by
+   * the `enforce_abbreviation_namespace` trigger).
+   */
+  @ApiProperty({ example: ["hd"], type: [String] })
+  @Column({
+    type: "text",
+    array: true,
+    default: () => "'{}'::text[]",
+  })
+  abbreviations: string[];
 
   @ManyToOne(() => Category, { nullable: true })
   @JoinColumn({ name: "default_category_id" })

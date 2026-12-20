@@ -1,9 +1,10 @@
 "use client";
 
-import { useState, useMemo, useRef } from "react";
+import { useMemo, useRef } from "react";
+import { useReportState } from "@/hooks/useReportState";
 import { useTranslations } from "next-intl";
 import { Skeleton } from '@/components/ui/LoadingSkeleton';
-import { useRouter } from "next/navigation";
+import { useReportRouter } from "@/hooks/useReportRouter";
 import { endOfMonth, format } from "date-fns";
 import {
   BarChart,
@@ -20,19 +21,26 @@ import { YearData } from "@/types/built-in-reports";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useChartDateFormat } from "@/hooks/useChartDateFormat";
 import { useSortableTable, compareValues } from "@/hooks/useSortableTable";
-import { chartColors, chartSeriesColor } from "@/lib/chart-colors";
+import { chartSeriesColor } from "@/lib/chart-colors";
 import { resolvePdfColor } from "@/components/reports/resolve-pdf-color";
 import { ReportToolbarActions } from '@/components/reports/ReportToolbarActions';
+import { ReportToolbar } from '@/components/reports/ReportToolbar';
 import { ChartViewToggle } from "@/components/ui/ChartViewToggle";
 import { SortableHeader } from "@/components/ui/SortableHeader";
 import { TH_CLASS, Th } from "@/components/ui/Table";
 import { exportToCsv } from "@/lib/csv-export";
 import { useReportData } from "@/hooks/useReportData";
 import { ReportError } from "@/components/reports/ReportError";
-import { PartialDataNotice } from "@/components/reports/PartialDataNotice";
+import { PartialDataNotice, partialDataNoticeText } from "@/components/reports/PartialDataNotice";
 import { PartialTotal } from "@/components/ui/PartialTotal";
 import { UnknownAmount } from "@/components/ui/UnknownAmount";
 import { reportTotal, type ConvertedTotal } from "@/lib/currency-total";
+import { CHART_GRID_PROPS, CHART_TOOLTIP_CLASS } from '@/lib/chart-style';
+import { CARD_CLASS } from '@/components/ui/Card';
+import { DateRangeSelector } from '@/components/ui/DateRangeSelector';
+import { Select } from '@/components/ui/Select';
+import { YEAR_OVER_YEAR_RANGES, useYearOverYearWindow } from '@/hooks/useYearOverYearWindow';
+import { YEAR_OVER_YEAR_MIN_YEAR } from '@/lib/report-period';
 
 type YearOverYearSortField = string; // 'name' or any year as a string
 
@@ -83,21 +91,24 @@ export function monthClickRange(
 
 interface YearOverYearTooltipProps {
   active?: boolean;
-  payload?: Array<{ name: string; value: number; color: string }>;
+  /** `value` is `null` for a month the response does not carry. */
+  payload?: Array<{ name: string; value: number | null; color: string }>;
   label?: string;
   formatCurrency: (value: number) => string;
 }
 
 function YearOverYearTooltip({ active, payload, label, formatCurrency }: YearOverYearTooltipProps) {
+  const tCommon = useTranslations('common');
   if (active && payload && payload.length) {
     return (
-      <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg p-3">
+      <div className={CHART_TOOLTIP_CLASS}>
         <p className="font-medium text-gray-900 dark:text-gray-100 mb-1">
           {label}
         </p>
         {payload.map((entry, index) => (
           <p key={index} className="text-sm" style={{ color: entry.color }}>
-            {entry.name}: {formatCurrency(entry.value)}
+            {entry.name}:{' '}
+            {typeof entry.value === 'number' ? formatCurrency(entry.value) : tCommon('unknownAmount.marker')}
           </p>
         ))}
       </div>
@@ -108,25 +119,36 @@ function YearOverYearTooltip({ active, payload, label, formatCurrency }: YearOve
 
 export function YearOverYearReport() {
   const t = useTranslations('reports');
-  const router = useRouter();
+  const router = useReportRouter();
   const { formatCurrencyCompact: formatCurrency, formatCurrencyAxis, formatSignedPercent, defaultCurrency } =
     useNumberFormat();
   const tCommon = useTranslations('common');
   const formatChartDate = useChartDateFormat();
   const chartRef = useRef<HTMLDivElement>(null);
-  const [yearsToCompare, setYearsToCompare] = useState(2);
-  const [metric, setMetric] = useState<"expenses" | "income" | "savings">(
+  const yearWindow = useYearOverYearWindow();
+  const { request: yearRequest, isValid: yearWindowValid } = yearWindow;
+  // Custom offers every year from the first the report can cover to this one,
+  // newest first.
+  const yearOptions = useMemo(
+    () =>
+      Array.from({ length: yearWindow.currentYear - YEAR_OVER_YEAR_MIN_YEAR + 1 }, (_, i) => {
+        const year = String(yearWindow.currentYear - i);
+        return { value: year, label: year };
+      }),
+    [yearWindow.currentYear],
+  );
+  const [metric, setMetric] = useReportState<"expenses" | "income" | "savings">('metric', 
     "expenses",
   );
-  const [viewType, setViewType] = useState<'bar' | 'table'>('bar');
+  const [viewType, setViewType] = useReportState<'bar' | 'table'>('view', 'bar');
   const { sortField, sortDirection, handleSort } = useSortableTable<YearOverYearSortField>(
     'reports.year-over-year.table.sort',
     { field: 'name', direction: 'asc' },
   );
 
   const { data: response, isLoading, error, reload } = useReportData(
-    () => builtInReportsApi.getYearOverYear(yearsToCompare),
-    [yearsToCompare],
+    () => (yearWindowValid ? builtInReportsApi.getYearOverYear(yearRequest) : Promise.resolve(null)),
+    [yearRequest, yearWindowValid],
   );
 
   const yearData = useMemo<YearData[]>(() => response?.data ?? [], [response]);
@@ -135,18 +157,18 @@ export function YearOverYearReport() {
 
   const chartData = useMemo(() => {
     return Array.from({ length: 12 }, (_, monthIndex) => {
-      const data: { name: string; monthIndex: number; [key: string]: number | string } = {
+      const data: { name: string; monthIndex: number; [key: string]: number | string | null } = {
         name: formatChartDate(new Date(2000, monthIndex, 1), 'MMM'),
         monthIndex,
       };
 
       yearData.forEach((yd) => {
+        // The server's figure as it arrives: the table and the CSV read it, so
+        // it is not rounded to whole units for the bars. A month the response
+        // does not carry is unknown, never a measured zero (spec rule 7): no
+        // bar, a marker in the table, an empty CSV cell.
         const monthData = yd.months.find((m) => m.month === monthIndex + 1);
-        if (monthData) {
-          data[`${yd.year}`] = Math.round(monthData[metric]);
-        } else {
-          data[`${yd.year}`] = 0;
-        }
+        data[`${yd.year}`] = monthData ? monthData[metric] : null;
       });
 
       return data;
@@ -246,6 +268,7 @@ export function YearOverYearReport() {
     await exportToPdf({
       title: t('yearOverYear.pdfTitle'),
       subtitle: `${t(`yearOverYear.${metric}`)} | ${years[0]} - ${years[years.length - 1]}`,
+      description: partialDataNoticeText(t, { missingCurrencies: response?.missingCurrencies ?? [], excludedCount: response?.excludedCount ?? 0, displayCurrency: reportingCurrency }) ?? undefined,
       summaryCards: cards,
       chartContainer: chartRef.current,
       tableData: years.length >= 2 ? { headers: tableHeaders, rows: tableRows } : undefined,
@@ -258,58 +281,67 @@ export function YearOverYearReport() {
     });
   };
 
+  // A chart row's figure for one year, or `null` for a month it does not carry.
+  const monthCell = (row: (typeof chartData)[number], year: number): number | null => {
+    const value = row[`${year}`];
+    return typeof value === "number" ? value : null;
+  };
+
   const handleExportCsv = () => {
     const headers = [t('yearOverYear.colMonth'), ...years.map(String)];
     const rows = sortedTableData.map((row) => [
       row.name,
-      ...years.map((year) => Number(row[year]) || 0),
+      ...years.map((year) => monthCell(row, year)),
     ]);
-    exportToCsv(`year-over-year-${metric}`, headers, rows);
+    const note = partialDataNoticeText(t, { missingCurrencies: response?.missingCurrencies ?? [], excludedCount: response?.excludedCount ?? 0, displayCurrency: reportingCurrency });
+    exportToCsv(`year-over-year-${metric}`, headers, note ? [...rows, [], [note]] : rows);
   };
-
-  if (error) {
-    return <ReportError onRetry={reload} />;
-  }
-
-  if (isLoading) {
-    return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
-        <div className="space-y-4">
-          <Skeleton className="h-8 w-1/3" />
-          <Skeleton className="h-96 w-full" />
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div className="space-y-6">
       {/* Controls */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
-        <div className="flex flex-wrap gap-6 items-center">
-          <div className="flex items-center gap-2">
-            <label className="text-sm font-medium text-gray-700 dark:text-gray-300">
-              {t('yearOverYear.compareLabel')}
-            </label>
-            <select
-              value={yearsToCompare}
-              onChange={(e) => setYearsToCompare(Number(e.target.value))}
-              className="rounded-md border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 text-sm font-sans"
-            >
-              <option value={2} className="font-sans">
-                {t('yearOverYear.years2')}
-              </option>
-              <option value={3} className="font-sans">
-                {t('yearOverYear.years3')}
-              </option>
-              <option value={4} className="font-sans">
-                {t('yearOverYear.years4')}
-              </option>
-              <option value={5} className="font-sans">
-                {t('yearOverYear.years5')}
-              </option>
-            </select>
-          </div>
+      <div className={`${CARD_CLASS} p-4`}>
+        <ReportToolbar
+          dateRange={
+            <DateRangeSelector
+              ranges={YEAR_OVER_YEAR_RANGES}
+              value={yearWindow.range}
+              onChange={yearWindow.setRange}
+              periodNav={yearWindow.periodNav}
+              showCustom
+              customFields={
+                <>
+                  <Select
+                    label={tCommon('dateRange.startYear')}
+                    value={String(yearWindow.customStartYear)}
+                    onChange={(e) => yearWindow.setCustomStartYear(Number(e.target.value))}
+                    options={yearOptions}
+                  />
+                  <Select
+                    label={tCommon('dateRange.endYear')}
+                    value={String(yearWindow.customEndYear)}
+                    onChange={(e) => yearWindow.setCustomEndYear(Number(e.target.value))}
+                    options={yearOptions}
+                  />
+                </>
+              }
+            />
+          }
+          view={
+            <ChartViewToggle
+              value={viewType}
+              onChange={(v) => setViewType(v as 'bar' | 'table')}
+              options={['bar', 'table']}
+            />
+          }
+          actions={
+            <ReportToolbarActions
+              onExportPdf={handleExportPdf}
+              onExportCsv={handleExportCsv}
+              disabled={chartData.length === 0}
+            />
+          }
+        >
           <div className="flex gap-2 items-center">
             {(["expenses", "income", "savings"] as const).map((m) => (
               <button
@@ -325,24 +357,19 @@ export function YearOverYearReport() {
               </button>
             ))}
           </div>
-          {/* `ml-auto` from `sm` up only. On a phone the groups wrap onto
-              lines of their own, and pushing this one to the right edge left it
-              hanging under two left-aligned rows; on one line it is still the
-              trailing group. */}
-          <div className="flex items-center gap-3 sm:ml-auto">
-            <ChartViewToggle
-              value={viewType}
-              onChange={(v) => setViewType(v as 'bar' | 'table')}
-              options={['bar', 'table']}
-            />
-          </div>
-          <ReportToolbarActions
-            onExportPdf={handleExportPdf}
-            onExportCsv={handleExportCsv}
-            disabled={chartData.length === 0}
-          />
-        </div>
+        </ReportToolbar>
       </div>
+      {error ? (
+        <ReportError onRetry={reload} />
+      ) : isLoading ? (
+        <div className={`${CARD_CLASS} p-6`}>
+          <div className="space-y-4">
+            <Skeleton className="h-8 w-1/3" />
+            <Skeleton className="h-96 w-full" />
+          </div>
+        </div>
+      ) : (
+        <>
 
       <PartialDataNotice
         missingCurrencies={response?.missingCurrencies ?? []}
@@ -355,7 +382,7 @@ export function YearOverYearReport() {
         {years.map((year, index) => (
           <div
             key={year}
-            className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4"
+            className={`${CARD_CLASS} p-4`}
             style={{
               borderLeft: `4px solid ${chartSeriesColor(index)}`,
             }}
@@ -402,7 +429,7 @@ export function YearOverYearReport() {
       </div>
 
       {/* Monthly Comparison Chart or Table */}
-      <div ref={chartRef} className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 px-2 py-4 sm:p-6">
+      <div ref={chartRef} className={`${CARD_CLASS} px-2 py-4 sm:p-6`}>
         <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">
           {t('yearOverYear.monthlyComparisonTitle', { metric: t(`yearOverYear.${metric}`) })}
         </h3>
@@ -442,14 +469,14 @@ export function YearOverYearReport() {
                       {row.name}
                     </td>
                     {years.map((year) => {
-                      const value = Number(row[year]) || 0;
+                      const value = monthCell(row, year);
                       return (
                         <td
                           key={year}
                           className="px-4 py-3 text-right text-sm text-gray-900 dark:text-gray-100 cursor-pointer"
                           onClick={() => handleBarClick(year, row.monthIndex)}
                         >
-                          {formatCurrency(value)}
+                          {value === null ? tCommon("unknownAmount.marker") : formatCurrency(value)}
                         </td>
                       );
                     })}
@@ -477,7 +504,7 @@ export function YearOverYearReport() {
                 data={chartData}
                 margin={{ top: 20, right: 10, left: 0, bottom: 5 }}
               >
-                <CartesianGrid strokeDasharray="3 3" stroke={chartColors.grid} />
+                <CartesianGrid {...CHART_GRID_PROPS} />
                 <XAxis dataKey="name" tick={{ fontSize: 12 }} />
                 <YAxis
                   tickFormatter={formatCurrencyAxis}
@@ -506,7 +533,7 @@ export function YearOverYearReport() {
 
       {/* Year-over-Year Change */}
       {years.length >= 2 && (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
+        <div className={`${CARD_CLASS} p-6`}>
           <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">
             {t('yearOverYear.yearOverYearChange')}
           </h3>
@@ -581,6 +608,8 @@ export function YearOverYearReport() {
             </table>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

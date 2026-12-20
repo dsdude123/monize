@@ -3,11 +3,31 @@
 import { ReactNode, useEffect, useId, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { InfoTooltip } from './InfoTooltip';
+import type { DocsLink } from '@/lib/docs-links';
 
 // Tracks programmatic history.back() calls from modal cleanup.
 // When a nested modal closes programmatically, it pops its history entry which fires popstate.
 // Parent modals must skip that popstate to avoid cascading closes.
 let pendingProgrammaticPops = 0;
+
+// The popstates those back() calls cause, marked by the one listener below.
+// It consumes each counted pop exactly once, whether or not a modal is still
+// open to see it: a count left with no modal listening used to swallow the
+// next modal's real Back. Marked per event rather than by a flag, because a
+// browser runs microtasks between the listeners of one dispatch.
+const programmaticPopEvents = new WeakSet<Event>();
+let programmaticPopListening = false;
+
+/** Registered with the first history entry, so it runs before every modal's own listener. */
+function listenForProgrammaticPops() {
+  if (programmaticPopListening) return;
+  programmaticPopListening = true;
+  window.addEventListener('popstate', (event) => {
+    if (pendingProgrammaticPops === 0) return;
+    pendingProgrammaticPops--;
+    programmaticPopEvents.add(event);
+  });
+}
 
 // Tracks how many modals currently need body scroll locked.
 // Only the last modal to close should restore body overflow.
@@ -76,10 +96,15 @@ interface ModalProps {
    *  Every call site used to hand-roll this, which is how eight different
    *  heading treatments ended up in the tree for the same slot. */
   title?: ReactNode;
+  /** Keep `title` as the dialog's accessible name but draw no heading, for a
+   *  surface whose first line is its own control (the command palette's box). */
+  titleHidden?: boolean;
   /** Optional explanation, drawn as an `InfoTooltip` beside the title rather
    *  than a paragraph every reader must read again on each open, and wired to
    *  `aria-describedby`. */
   description?: string;
+  /** Where the guide explains `description` further; adds a "Learn more" link to its tooltip. */
+  descriptionLearnMore?: DocsLink;
   /** Right-aligned action row along the bottom. */
   footer?: ReactNode;
   /** Padding for the body.
@@ -92,7 +117,7 @@ interface ModalProps {
   /** Fill the phone's viewport, and stay the centred card everywhere else.
    *
    *  For a surface whose content wants every pixel a phone has -- an
-   *  attachment preview -- the 16px backdrop inset and the 90vh cap are
+   *  attachment preview -- the 16px backdrop inset and the height cap are
    *  wasted space, and the backdrop's padding is not reachable from
    *  `className` (it sits on the outer element). Spelled with `max-sm:`
    *  variants only: Tailwind emits those after every base utility, so they
@@ -110,8 +135,20 @@ interface ModalProps {
    *  The body is always wrapped here, with the `padding` asked for. It scrolls
    *  only as a last resort, when a viewport is too short for what the caller
    *  gave a floor to. Off by default; combined with `fullScreenOnPhone` the
-   *  phone gets the whole viewport. Centre variant only. */
-  fixedHeight?: boolean;
+   *  phone gets the whole viewport. Centre variant only.
+   *
+   *  `'viewport'` is the same column made as tall as the viewport less the
+   *  backdrop's `p-4` inset, with no 56rem ceiling: for a surface whose body is
+   *  something to look at rather than a form -- an attachment preview -- where
+   *  a tall monitor's extra height is the point, not empty space under a
+   *  short form. With `anchorTop` the backdrop's top inset is `4dvh`, so the
+   *  panel is `96dvh - 1rem` and still ends inside the viewport. */
+  fixedHeight?: boolean | 'viewport';
+  /** Sit near the top of the screen instead of centred, so a panel whose height
+   *  follows its content does not move its top edge as the content changes. The
+   *  panel starts 4dvh down; a caller that scrolls its own content caps it at
+   *  `96dvh - 1rem`. Centre variant only. */
+  anchorTop?: boolean;
 }
 
 const maxWidthClasses = {
@@ -138,11 +175,14 @@ export function Modal({
   variant = 'center',
   elevated = false,
   title,
+  titleHidden = false,
   description,
+  descriptionLearnMore,
   footer,
   padding = 'none',
   fullScreenOnPhone = false,
   fixedHeight = false,
+  anchorTop = false,
 }: ModalProps) {
   const generatedId = useId();
   const titleId = `${generatedId}-title`;
@@ -190,6 +230,7 @@ export function Modal({
     if (!pushHistory) return;
 
     if (isOpen && !historyPushedRef.current) {
+      listenForProgrammaticPops();
       window.history.pushState({ ...window.history.state, modal: true }, '');
       historyPushedRef.current = true;
       closedByPopstateRef.current = false;
@@ -218,12 +259,9 @@ export function Modal({
   useEffect(() => {
     if (!isOpen || !pushHistory || !historyPushedRef.current) return;
 
-    const handlePopstate = () => {
+    const handlePopstate = (event: PopStateEvent) => {
       // Skip popstate events caused by programmatic modal cleanup (not user back button)
-      if (pendingProgrammaticPops > 0) {
-        pendingProgrammaticPops--;
-        return;
-      }
+      if (programmaticPopEvents.has(event)) return;
       // Another modal already handled this popstate in the same event dispatch cycle
       if (popstateConsumed) return;
       if (historyPushedRef.current) {
@@ -365,7 +403,15 @@ export function Modal({
 
   const isDrawer = variant === 'drawer-left';
   const fillPhone = fullScreenOnPhone && !isDrawer;
-  const fixed = fixedHeight && !isDrawer;
+  const fixed = fixedHeight !== false && !isDrawer;
+  // `'viewport'` is the viewport less the backdrop's insets, which `anchorTop`
+  // changes at the top.
+  const fixedHeightClass =
+    fixedHeight !== 'viewport'
+      ? 'h-[min(90vh,56rem)]'
+      : anchorTop
+        ? 'h-[calc(96dvh-1rem)]'
+        : 'h-[calc(100dvh-2rem)]';
 
   // Backdrop alignment: drawer pins its panel to the left edge; the default
   // centers the card with padding.
@@ -374,7 +420,9 @@ export function Modal({
   } flex ${
     isDrawer
       ? 'justify-start'
-      : 'items-center justify-center p-4'
+      : anchorTop
+        ? 'items-start justify-center p-4 pt-[4dvh]'
+        : 'items-center justify-center p-4'
   }${fillPhone ? ' max-sm:p-0' : ''}`;
 
   // Panel shape. The drawer is a full-height left sheet that slides in from
@@ -386,12 +434,18 @@ export function Modal({
   // is no exit animation: the panel unmounts on close, and holding it mounted
   // to animate out would mean tracking closing state through the stacked-modal
   // and popstate machinery for a few hundred milliseconds of polish.
+  //
+  // A panel that is not `fixedHeight` sizes to its content and is capped at
+  // the viewport less the backdrop's `p-4` inset, never at a fraction of it:
+  // a 90vh cap scrolled a long form inside the panel on a short desktop
+  // window while the backdrop still had room to spare (#2019). `dvh` follows
+  // a phone browser's collapsing toolbar, which `vh` does not.
   const panelClassName = isDrawer
     ? `bg-white dark:bg-gray-800 shadow-xl dark:shadow-gray-700/50 h-full w-[85%] max-w-sm ${overflowClass} outline-none transition-transform duration-200 ease-out translate-x-0 starting:-translate-x-full motion-reduce:transition-none ${className}`
-    : `bg-white dark:bg-gray-800 rounded-lg shadow-xl dark:shadow-gray-700/50 ${maxWidthClasses[maxWidth]} w-full ${
+    : `ui-dialog bg-white dark:bg-gray-800 rounded-(--ui-radius-dialog) shadow-xl dark:shadow-gray-700/50 ${maxWidthClasses[maxWidth]} w-full ${
         fixed
-          ? `h-[min(90vh,56rem)] flex flex-col ${allowOverflow ? 'overflow-visible' : 'overflow-hidden'}`
-          : `max-h-[90vh] ${overflowClass}`
+          ? `${fixedHeightClass} flex flex-col ${allowOverflow ? 'overflow-visible' : 'overflow-hidden'}`
+          : `max-h-[calc(100dvh-2rem)] ${overflowClass}`
       } outline-none transition duration-200 ease-out opacity-100 scale-100 starting:opacity-0 starting:scale-95 motion-reduce:transition-none${fillPhone ? ' max-sm:h-dvh max-sm:max-h-none max-sm:max-w-none max-sm:rounded-none' : ''} ${className}`;
 
   // The title and the button row follow the New Transaction dialog: a large
@@ -424,7 +478,12 @@ export function Modal({
         onClick={(e) => e.stopPropagation()}
         onSubmit={(e) => e.stopPropagation()}
       >
-        {title && (
+        {title && titleHidden && (
+          <h2 id={titleId} className="sr-only">
+            {title}
+          </h2>
+        )}
+        {title && !titleHidden && (
           <div className={titleBlockClassName} data-modal-heading>
             <h2
               id={titleId}
@@ -434,7 +493,7 @@ export function Modal({
             </h2>
             {description && (
               <>
-                <InfoTooltip text={description} usePortal />
+                <InfoTooltip text={description} usePortal learnMore={descriptionLearnMore} />
                 <span id={descriptionId} className="sr-only">
                   {description}
                 </span>

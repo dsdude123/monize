@@ -2150,11 +2150,15 @@ describe("EmailReceiptPipelineService.process", () => {
       const h = ready();
       const result = await run(h);
       expect(h.actions.confirm).toHaveBeenCalledTimes(1);
-      expect(h.actions.confirm).toHaveBeenCalledWith(USER, {
-        actionId: "action-1",
-        signature: "sig-1",
-        descriptor: action.descriptor,
-      });
+      expect(h.actions.confirm).toHaveBeenCalledWith(
+        USER,
+        {
+          actionId: "action-1",
+          signature: "sig-1",
+          descriptor: action.descriptor,
+        },
+        "import",
+      );
       expect(result).toMatchObject({ status: "review", autoApplied: true });
     });
 
@@ -2310,11 +2314,14 @@ describe("autoApplyAllowed", () => {
     cardBuilt: true,
     linked: false,
     forwarded: false,
+    aiCategorized: false,
     ...over,
   });
 
   it("holds when every condition does", () => {
     expect(autoApplyAllowed(facts())).toBe(true);
+    // An AI-chosen category is display-only (design 5.6): a person approves it.
+    expect(autoApplyAllowed(facts({ aiCategorized: true }))).toBe(false);
     expect(autoApplyAllowed(facts({ linked: true }))).toBe(false);
     // A forward's sender is a claim of its text: a person looks (A26-H02).
     expect(autoApplyAllowed(facts({ forwarded: true }))).toBe(false);
@@ -3036,11 +3043,15 @@ describe("EmailReceiptPipelineService.process: the email's own schema.org order"
         expect.anything(),
         expect.objectContaining({ mailboxAutoApply: true }),
       );
-      expect(h.actions.confirm).toHaveBeenCalledWith(USER, {
-        actionId: action.actionId,
-        signature: action.signature,
-        descriptor: action.descriptor,
-      });
+      expect(h.actions.confirm).toHaveBeenCalledWith(
+        USER,
+        {
+          actionId: action.actionId,
+          signature: action.signature,
+          descriptor: action.descriptor,
+        },
+        "import",
+      );
       expect(result.autoApplied).toBe(true);
     });
 

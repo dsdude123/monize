@@ -11,6 +11,7 @@ import type {
   BankSyncProfileNote,
   BankSyncResult,
 } from '@/types/bank-sync';
+import { getSelectByLabel, selectOptionLabels } from '@/test/icon-select';
 
 const mockUpdateConnection = vi.fn();
 const mockDeleteConnection = vi.fn();
@@ -204,8 +205,8 @@ const click = async (name: string | RegExp) => {
   });
 };
 
-const linkSelect = () => screen.getByLabelText('Monize account') as HTMLSelectElement;
-const optionLabels = () => Array.from(linkSelect().options).map((o) => o.textContent);
+const linkSelect = () => getSelectByLabel('Monize account');
+const optionLabels = () => selectOptionLabels(linkSelect());
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -900,9 +901,20 @@ describe('BankSyncConnectionCard', () => {
       expect(optionLabels()).toEqual([
         'Not linked',
         'Create a new account',
-        'Dollars (USD)',
+        'Dollars',
         'Euros (EUR)',
       ]);
+    });
+
+    it('never offers a crypto wallet, which no bank feed reports', () => {
+      renderCard(connection({ accounts: [bankAccount({ currencyCode: null })] }), {
+        accounts: [
+          account({ id: 'eur', name: 'Euros' }),
+          account({ id: 'btc', name: 'Bitcoin Wallet', accountType: 'CRYPTO', currencyCode: 'BTC' }),
+        ],
+      });
+
+      expect(optionLabels()).toEqual(['Not linked', 'Create a new account', 'Euros (EUR)']);
     });
 
     it('keeps the current link selected even though it is linked', () => {
@@ -1166,6 +1178,18 @@ describe('BankSyncConnectionCard', () => {
         '1 transaction imported, none skipped, none refused',
       );
       expect(onChanged).toHaveBeenCalled();
+    });
+
+    it('says how many possible duplicates were held back for the preview', async () => {
+      mockSyncAccount.mockResolvedValue(result({ imported: 1, skipped: 0, heldDuplicates: 2 }));
+      renderCard(linked());
+
+      await click('Sync now');
+
+      expect(toast.success).toHaveBeenCalledWith(
+        '1 transaction imported, none skipped, none refused. 2 possible duplicates are waiting for your decision in the preview',
+        { duration: 8000 },
+      );
     });
 
     it('reports a sync that found nothing as such, not as a failure', async () => {
@@ -1810,8 +1834,17 @@ describe('BankSyncConnectionCard', () => {
       await click('Sync now');
 
       expect(mockSyncAccount).not.toHaveBeenCalled();
-      await waitFor(() => expect(mockPreviewAccount).toHaveBeenCalledWith('ba-1'));
+      // A manual sync is always fresh: the preview it opens downloads (issue #3134).
+      await waitFor(() => expect(mockPreviewAccount).toHaveBeenCalledWith('ba-1', { refresh: true }));
       expect(await screen.findByText('Preview import into Checking')).toBeInTheDocument();
+    });
+
+    it('says when the preview is needed because possible duplicates wait for a decision', () => {
+      renderCard(linked({ needsPreview: true, heldDuplicateCount: 1 }));
+      expect(
+        screen.getByText('1 possible duplicate is waiting for your decision in the preview.'),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/first import is confirmed from a preview/)).not.toBeInTheDocument();
     });
 
     it('offers no second Preview button while Sync now is the preview, and explains why', () => {
@@ -1831,7 +1864,7 @@ describe('BankSyncConnectionCard', () => {
       expect(mockPreviewAccount).not.toHaveBeenCalled();
 
       await click('Preview');
-      await waitFor(() => expect(mockPreviewAccount).toHaveBeenCalledWith('ba-1'));
+      await waitFor(() => expect(mockPreviewAccount).toHaveBeenCalledWith('ba-1', { refresh: false }));
       expect(await screen.findByText('Preview import into Checking')).toBeInTheDocument();
     });
 
@@ -1868,8 +1901,7 @@ describe('BankSyncConnectionCard', () => {
       await waitFor(() =>
         expect(mockSyncAccount).toHaveBeenCalledWith('ba-1', 'f'.repeat(64), {
           importKeys: ['ref:a', 'ref:b'],
-          excludeKeys: [],
-        }),
+          excludeKeys: [], mergeKeys: [], keepKeys: [], replaceKeys: [] }),
       );
       await waitFor(() => expect(onChanged).toHaveBeenCalled());
       expect(toast.success).toHaveBeenCalledWith(expect.stringContaining('2 transactions imported'));

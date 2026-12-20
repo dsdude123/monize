@@ -64,6 +64,7 @@
       "tag": "Etiqueta",
       "account": "Cuenta",
       "scheduled_transaction": "Programada",
+      "scheduled_posting": "Programada",
       "security": "Valor",
       "budget": "Presupuesto",
       "custom_report": "Informe"
@@ -86,7 +87,17 @@
       "CAPITAL_GAIN_SHORT": "Ganancia de capital a corto plazo",
       "CAPITAL_GAIN_LONG": "Ganancia de capital a largo plazo",
       "REDEEM": "Rescate de CD/bono",
-      "RETURN_OF_CAPITAL": "Devolución de capital"
+      "RETURN_OF_CAPITAL": "Devolución de capital",
+      "SHORT_SELL": "Venta en corto",
+      "BUY_TO_COVER": "Compra para cubrir",
+      "CAPITAL_GAIN_MEDIUM": "Ganancia de capital a medio plazo",
+      "REINVEST_CAPITAL_GAIN_MEDIUM": "Reinversión de ganancias a medio plazo",
+      "MISC_INCOME": "Otros ingresos",
+      "MISC_EXPENSE": "Otros gastos",
+      "OPTION_GRANT": "Concesión de opciones",
+      "OPTION_VEST": "Consolidación de opciones",
+      "OPTION_EXERCISE": "Ejercicio de opciones",
+      "OPTION_EXPIRE": "Vencimiento de opciones"
     },
     "descriptions": {
       "createdAccount": "Cuenta \"{name}\" creada",
@@ -114,6 +125,7 @@
       "createdScheduledTransaction": "Transacción programada \"{name}\" creada",
       "updatedScheduledTransaction": "Transacción programada \"{name}\" actualizada",
       "deletedScheduledTransaction": "Transacción programada \"{name}\" eliminada",
+      "postedScheduledTransaction": "Transacción programada \"{name}\" registrada",
       "createdSecurity": "Valor \"{symbol}\" creado",
       "updatedSecurity": "Valor \"{symbol}\" actualizado",
       "deletedSecurity": "Valor \"{symbol}\" eliminado",
@@ -125,8 +137,12 @@
       "deletedTransaction": "Transacción {payee} {amount} eliminada",
       "convertedToTransfer": "Transacción {payee} {amount} convertida en transferencia",
       "convertedToTransaction": "Transferencia {payee} {amount} convertida en transacción",
+      "confirmedTransactionAmount": "Importe estimado de {payee} {amount} confirmado",
       "bulkUpdatedTransactions": "Actualización masiva de {count, plural, one {# transacción} other {# transacciones}}",
       "createdTransfer": "Transferencia {amount} de {from} a {to} creada",
+      "editedTransfer": "Transferencia editada",
+      "changedTransferStatus": "Estado de una transferencia cambiado",
+      "deletedTransfer": "Transferencia eliminada",
       "createdInvestmentTransaction": "Transacción de {action} creada",
       "updatedInvestmentTransaction": "Transacción de {action} actualizada",
       "deletedInvestmentTransaction": "Transacción de {action} eliminada",
@@ -135,11 +151,13 @@
       "ranTransactionRule": "Se ejecutó la regla «{name}» en {count, plural, one {# transacción} other {# transacciones}}"
     },
     "undonePrefix": "Deshecho: {description}",
-    "redonePrefix": "Rehecho: {description}"
+    "redonePrefix": "Rehecho: {description}",
+    "deletedTransactionsLink": "Transacciones eliminadas"
   },
   "pageHeader": {
-    "helpAriaLabel": "Abrir la documentación de Monize para obtener ayuda con esta sección",
-    "helpTooltip": "Abrir la documentación de Monize para obtener ayuda con esta sección"
+    "helpAriaLabel": "Ayuda sobre esta página",
+    "helpTooltip": "Ayuda sobre esta página",
+    "collapsedTitleWithContext": "{title} – {context}"
   },
   "bootSplash": {
     "loading": "Cargando Monize",

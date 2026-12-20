@@ -15,10 +15,12 @@ import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 import { Modal } from '@/components/ui/Modal';
+import { transactionModalProps } from '@/components/transactions/transaction-modal';
 import { UnsavedChangesDialog } from '@/components/ui/UnsavedChangesDialog';
 import { WarrantyClaimList } from '@/components/warranties/WarrantyClaimList';
 import { WarrantyDetailCard } from '@/components/warranties/WarrantyDetailCard';
 import { WarrantyDocumentsSection } from '@/components/warranties/WarrantyDocumentsSection';
+import { WarrantyLinkTransactionDialog } from '@/components/warranties/WarrantyLinkTransactionDialog';
 import { WarrantyStatusBadge } from '@/components/warranties/WarrantyStatusBadge';
 import { WarrantySummaryCards } from '@/components/warranties/WarrantySummaryCards';
 import { WarrantySwitcher } from '@/components/warranties/WarrantySwitcher';
@@ -34,6 +36,7 @@ import { warrantiesApi } from '@/lib/warranties';
 import { useAuthStore } from '@/store/authStore';
 import type { Transaction } from '@/types/transaction';
 import type { CreateWarrantyData, Warranty } from '@/types/warranty';
+import { TransactionFormPlaceholder } from '@/components/transactions/TransactionFormPlaceholder';
 
 const WarrantyForm = dynamic(
   () => import('@/components/warranties/WarrantyForm').then((m) => m.WarrantyForm),
@@ -43,7 +46,7 @@ const WarrantyForm = dynamic(
 // The register's own edit window, opened here for the linked purchase.
 const TransactionForm = dynamic(
   () => import('@/components/transactions/TransactionForm').then((m) => m.TransactionForm),
-  { ssr: false },
+  { ssr: false, loading: TransactionFormPlaceholder },
 );
 
 const logger = createLogger('WarrantyDetail');
@@ -129,6 +132,9 @@ function WarrantyDetailContent({ warrantyId }: { warrantyId: string }) {
   }, [warrantyId, reloadToken]);
 
   const reload = useCallback(() => setReloadToken((n) => n + 1), []);
+  // Bumped when the purchase is saved: its attachments, which the Documents
+  // section lists under "From the linked purchase", may have changed with it.
+  const [purchaseVersion, setPurchaseVersion] = useState(0);
   useOnUndoRedo(reload);
   useOnAiAction(reload);
 
@@ -144,6 +150,8 @@ function WarrantyDetailContent({ warrantyId }: { warrantyId: string }) {
   } = useFormModal<Warranty>();
   const purchaseModal = useFormModal<Transaction>();
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [linkingPurchase, setLinkingPurchase] = useState(false);
+  const [confirmUnlink, setConfirmUnlink] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const warranty = loaded !== null && loaded.id === warrantyId ? loaded.warranty : null;
@@ -240,8 +248,33 @@ function WarrantyDetailContent({ warrantyId }: { warrantyId: string }) {
   const handlePurchaseSaved = () => {
     purchaseModal.close();
     invalidateCache('warranties:');
+    setPurchaseVersion((n) => n + 1);
     reload();
     releasePurchaseNavigation();
+  };
+
+  // Linking, changing or clearing the purchase moves the register's warranty
+  // badge and the transaction's attachments (a linked warranty's documents
+  // are the transaction's too), which the register reads again on its own
+  // load; the warranty's cached reads went with the write.
+  const handlePurchaseLinked = () => {
+    setLinkingPurchase(false);
+    toast.success(t('detail.link.linked'));
+    reload();
+  };
+
+  const handleConfirmUnlink = async () => {
+    setConfirmUnlink(false);
+    setBusy(true);
+    try {
+      await warrantiesApi.update(warrantyId, { transactionId: null });
+      toast.success(t('detail.unlink.done'));
+      reload();
+    } catch (error) {
+      toast.error(getErrorMessage(error, t('detail.unlink.failed')));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleToggleArchive = async () => {
@@ -304,6 +337,7 @@ function WarrantyDetailContent({ warrantyId }: { warrantyId: string }) {
       <>
         <PageHeader
           title={warranty.name}
+          help="warranties"
           titleAdornment={
             <span className="inline-flex flex-wrap items-center gap-2">
               {/* Jump straight to another warranty instead of going back to
@@ -336,8 +370,20 @@ function WarrantyDetailContent({ warrantyId }: { warrantyId: string }) {
 
         <div className="space-y-6">
           <WarrantySummaryCards warranty={warranty} />
-          <WarrantyDetailCard warranty={warranty} onEditPurchase={readOnly ? undefined : handleEditPurchase} />
-          <WarrantyDocumentsSection warrantyId={warranty.id} readOnly={readOnly} />
+          <WarrantyDetailCard
+            warranty={warranty}
+            onEditPurchase={readOnly || busy ? undefined : handleEditPurchase}
+            onLinkPurchase={readOnly || busy ? undefined : () => setLinkingPurchase(true)}
+            onUnlinkPurchase={readOnly || busy ? undefined : () => setConfirmUnlink(true)}
+          />
+          {/* Keyed on the purchase as well: the section lists the linked
+              purchase's attachments (issue 2818), so a link, an unlink or a
+              saved purchase reads the list again. */}
+          <WarrantyDocumentsSection
+            key={`${warranty.id}:${warranty.transactionId ?? 'none'}:${purchaseVersion}`}
+            warrantyId={warranty.id}
+            readOnly={readOnly}
+          />
           <WarrantyClaimList warrantyId={warranty.id} today={warranty.today} onChanged={reload} readOnly={readOnly} />
         </div>
 
@@ -367,8 +413,7 @@ function WarrantyDetailContent({ warrantyId }: { warrantyId: string }) {
           isOpen={purchaseModal.showForm}
           onClose={handleClosePurchase}
           {...purchaseModal.modalProps}
-          maxWidth="6xl"
-          className="p-6 !max-w-[69rem]"
+          {...transactionModalProps}
           title={tt('page.editModal.editTitle')}
         >
           {purchaseModal.showForm && purchaseModal.editingItem && (
@@ -379,6 +424,7 @@ function WarrantyDetailContent({ warrantyId }: { warrantyId: string }) {
               onDirtyChange={purchaseModal.setFormDirty}
               submitRef={purchaseModal.formSubmitRef}
               onOpenWarranty={readOnly ? undefined : handleOpenWarrantyFromPurchase}
+              onWarrantyLinked={readOnly ? undefined : reload}
             />
           )}
         </Modal>
@@ -392,6 +438,23 @@ function WarrantyDetailContent({ warrantyId }: { warrantyId: string }) {
             pendingPurchaseNavigation.current = null;
             purchaseModal.unsavedChangesDialog.onCancel();
           }}
+        />
+
+        {linkingPurchase && (
+          <WarrantyLinkTransactionDialog
+            warranty={warranty}
+            onClose={() => setLinkingPurchase(false)}
+            onLinked={handlePurchaseLinked}
+          />
+        )}
+        <ConfirmDialog
+          isOpen={confirmUnlink}
+          title={t('detail.unlink.title')}
+          message={t('detail.unlink.message', { name: warranty.name })}
+          confirmLabel={t('detail.unlink.confirm')}
+          variant="warning"
+          onConfirm={handleConfirmUnlink}
+          onCancel={() => setConfirmUnlink(false)}
         />
 
         <ConfirmDialog

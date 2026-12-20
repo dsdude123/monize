@@ -6,6 +6,7 @@
       "category": "Danh mục",
       "amount": "Số tiền",
       "schedule": "Lịch",
+      "lastPaid": "Thanh toán gần nhất",
       "auto": "Tự động đăng",
       "actions": "Hành động"
     },
@@ -24,7 +25,25 @@
     "modifiedAmountTitle": "Đã sửa cho lần xuất hiện tiếp theo",
     "modifiedDateTitle": "Ngày đã được thay đổi cho lần này",
     "splitBadge": "Phần chia ({count})",
+    "splitTooltip": {
+      "heading": "Lần xuất hiện tiếp theo: {count, plural, one {# dòng phần chia} other {# dòng phần chia}}",
+      "line": "{label}: {amount}",
+      "lineMemo": "{label}: {amount} ({memo})",
+      "investment": "{action} {security}",
+      "amountUnknown": "không rõ số tiền",
+      "amountPending": "đang tính",
+      "amountAtPosting": "quy đổi theo tỷ giá ngày ghi sổ",
+      "unsplit": "Lần xuất hiện tiếp theo không được chia: nó đã được sửa để ghi vào một danh mục duy nhất.",
+      "loanLoading": "Đang tính tiền gốc và lãi của khoản thanh toán này.",
+      "loanFailed": "Không thể tải tiền gốc và lãi của khoản thanh toán này. Mở lại để thử lại.",
+      "loanUnknown": "Không thể tính tiền gốc và lãi của khoản thanh toán này. {reason}",
+      "loanPayment": "Khoản thanh toán này: {amount}"
+    },
     "autoPostBadge": "Bật",
+    "autoPostNextOnBadge": "Lần tới bật",
+    "autoPostNextOffBadge": "Lần tới tắt",
+    "autoPostNextOnTitle": "Lần phát sinh ngày {date} được ghi tự động, dù hóa đơn này thường được ghi thủ công. Thay đổi trong Chỉnh sửa lần xuất hiện.",
+    "autoPostNextOffTitle": "Lần phát sinh ngày {date} để bạn tự ghi, dù hóa đơn này thường được ghi tự động. Thay đổi trong Chỉnh sửa lần xuất hiện.",
     "inactiveSuffix": " — Không hoạt động",
     "actionTitles": {
       "post": "Đăng giao tác",
@@ -63,7 +82,8 @@
       "skipFailed": "Không thể bỏ qua lần xuất hiện",
       "deleteFailed": "Không thể xóa"
     },
-    "foreignAmountTitle": "Số tiền người nhận tính phí, bằng đơn vị tiền tệ của họ"
+    "foreignAmountTitle": "Số tiền người nhận tính phí, bằng đơn vị tiền tệ của họ",
+    "estimatedLabel": "Ước tính"
   },
   "filters": {
     "label": "Bộ lọc",
@@ -82,6 +102,7 @@
     "descriptionInvestment": "Đăng {action} {security} trên {account}. Điều chỉnh số lượng / giá / tổng số bên dưới nếu lần xuất hiện này khác.",
     "descriptionTransfer": "Đăng chuyển khoản \"{name}\" từ {sourceAccount} đến {targetAccount}.",
     "descriptionRegular": "Đăng \"{name}\" vào {account}. Sửa đổi các giá trị bên dưới nếu cần cho lần đăng này.",
+    "paymentWebsite": "Trang web thanh toán: <link>{site}</link>",
     "transactionDateLabel": "Ngày giao tác",
     "todayButton": "Hôm nay",
     "quantityLabel": "Số lượng (cổ phiếu)",
@@ -113,7 +134,8 @@
       "totalAmountRequired": "Cần có tổng số tiền",
       "splitsMinimum": "Giao tác chia cần ít nhất 2 phần",
       "splitsTotal": "Tổng số tiền các phần phải bằng số tiền giao tác",
-      "fxRateUnavailable": "Không có tỷ giá từ {from} sang {to} vào ngày này."
+      "fxRateUnavailable": "Không có tỷ giá từ {from} sang {to} vào ngày này.",
+      "estimateUnknown": "Không biết số tiền ước tính của lần này. Hãy nhập số tiền để ghi."
     },
     "latestPlaceholder": "Mới nhất: {price}",
     "descriptionPlaceholder": "Mô tả...",
@@ -126,18 +148,21 @@
       "noRateWarning": "Không tìm thấy tỷ giá từ {from} sang {to} vào {date}. Hãy chọn ngày khác, hoặc làm mới tỷ giá.",
       "feeCaption": "Bao gồm phí giao dịch nước ngoài {percent}% ({fee}).",
       "totalInCurrency": "Tổng bằng {currency}"
-    }
+    },
+    "estimatedHint": "Số tiền này là ước tính; hãy đổi thành số bạn thực sự đã trả. {detail}"
   },
   "occurrencePicker": {
     "title": "Chọn ngày xuất hiện",
-    "description": "Chọn lần xuất hiện nào của \"{name}\" để sửa đổi:",
+    "description": "Chọn lần xuất hiện nào của \"{name}\" để sửa đổi. Thay đổi một lần ở đây chỉ ghi đè ngày đó; mọi lần xuất hiện khác vẫn tiếp tục theo lịch. <guide>Tìm hiểu thêm</guide>.",
     "modifiedBadge": "Đã sửa",
     "nextDueBadge": "Đến hạn tiếp theo",
     "dateMoved": "Ngày đã được chuyển từ {date}",
     "amountChange": "Số tiền: {amount}",
     "categoryChange": "Danh mục: {category}",
     "noteChange": "Ghi chú: {note}",
-    "splitModified": "Phần chia đã được sửa"
+    "splitModified": "Phần chia đã được sửa",
+    "estimatedAmount": "Ước tính: {amount}",
+    "estimateUnknown": "Không rõ ước tính"
   },
   "loanOccurrence": {
     "loading": "Đang tính khoản thanh toán của từng kỳ.",
@@ -197,7 +222,11 @@
       "quantityRequired": "Số lượng phải lớn hơn không",
       "priceRequired": "Giá phải lớn hơn không",
       "totalAmountRequired": "Cần có tổng số tiền"
-    }
+    },
+    "estimatedHint": "Số tiền này là ước tính cho lần này. Giữ nguyên thì lần này sẽ tiếp tục theo ước tính khi có các khoản thanh toán mới. {detail}",
+    "keepEstimate": "Giữ số tiền này, ngay cả khi các khoản thanh toán mới làm thay đổi ước tính",
+    "autoPostLabel": "Tự động đăng khi đến hạn",
+    "autoPostNeedsAmount": "Nhập số tiền của lần phát sinh này để ghi tự động. Khi còn theo số ước tính, bạn xác nhận bằng cách tự ghi."
   },
   "form": {
     "tabs": {
@@ -224,7 +253,17 @@
       "CAPITAL_GAIN_SHORT": "Lãi vốn ngắn hạn",
       "CAPITAL_GAIN_LONG": "Lãi vốn dài hạn",
       "REDEEM": "Đáo hạn CD/trái phiếu",
-      "RETURN_OF_CAPITAL": "Hoàn vốn"
+      "RETURN_OF_CAPITAL": "Hoàn vốn",
+      "SHORT_SELL": "Bán khống",
+      "BUY_TO_COVER": "Mua bù bán khống",
+      "CAPITAL_GAIN_MEDIUM": "Lãi vốn trung hạn",
+      "REINVEST_CAPITAL_GAIN_MEDIUM": "Tái đầu tư lãi vốn trung hạn",
+      "MISC_INCOME": "Thu nhập khác",
+      "MISC_EXPENSE": "Chi phí khác",
+      "OPTION_GRANT": "Cấp quyền chọn",
+      "OPTION_VEST": "Thụ hưởng quyền chọn",
+      "OPTION_EXERCISE": "Thực hiện quyền chọn",
+      "OPTION_EXPIRE": "Hết hạn quyền chọn"
     },
     "submitCreate": "Tạo",
     "submitUpdate": "Cập nhật",
@@ -257,7 +296,7 @@
     "toAccountPlaceholder": "Chọn tài khoản đích...",
     "transferAmountLabel": "Số tiền chuyển",
     "transferCategoryLabel": "Danh mục (tùy chọn)",
-    "transferCategoryNote": "Tùy chọn: phân loại khoản chuyển này (ví dụ: khoản đóng góp đầu tư định kỳ) để nó xuất hiện trong bảng phân tích danh mục hằng tháng. Khoản này không được tính là thu nhập hay chi phí.",
+    "transferCategoryNote": "Tùy chọn: phân loại khoản chuyển này (ví dụ: khoản đóng góp đầu tư định kỳ). Danh mục chuyển khoản liệt kê khoản chuyển dưới danh mục đó trong bảng phân tích danh mục hằng tháng. Khoản chuyển không được tính là thu nhập hay chi phí.",
     "actionLabel": "Hành động",
     "securityLabel": "Giấy chứng khoán",
     "securityPlaceholder": "Chọn giấy chứng khoán...",
@@ -267,6 +306,7 @@
     "commissionLabel": "Hoa hồng",
     "totalValueLabel": "Tổng giá trị",
     "fundingAccountLabel": "Tài khoản tài trợ (tùy chọn)",
+    "fundingAccountTooltip": "Tài khoản mà tiền mặt của lịch này thực sự được quyết toán, không phải tài khoản môi giới ở trên: tài khoản mà dự báo dòng tiền ghi nợ hoặc ghi có. Để trống để dùng tài khoản tiền mặt riêng của tài khoản môi giới.",
     "fundingAccountPlaceholder": "Sử dụng tiền mặt môi giới (mặc định)",
     "fundingAccountHelp": "Mặc định là mặt tiền mặt của tài khoản đầu tư. Chọn tài khoản khác để mô hình hóa đóng góp + mua.",
     "endConditionTitle": "Điều kiện kết thúc (tùy chọn)",
@@ -278,6 +318,8 @@
     "autoPostLabel": "Tự động đăng khi đến hạn",
     "tagsLabel": "Thẻ",
     "tagsPlaceholder": "Chọn thẻ...",
+    "paymentWebsiteLabel": "Trang web thanh toán",
+    "paymentWebsitePlaceholder": "billpay.example.com",
     "createTagLabel": "Tạo thẻ mới...",
     "newTagTitle": "Thẻ mới",
     "noPriceHistory": "Chưa có lịch sử giá cho chứng khoán này. Nhập giá thủ công.",
@@ -295,24 +337,29 @@
       "selectTransferDestination": "Vui lòng chọn tài khoản đích cho chuyển khoản",
       "differentTransferAccounts": "Tài khoản nguồn và đích phải khác nhau",
       "splitsMinimum": "Giao tác chia cần ít nhất 2 phần",
-      "splitsTotal": "Tổng số tiền các phần phải bằng số tiền giao tác",
       "brokerageAccountRequired": "Giao tác đầu tư đã định cần tài khoản môi giới",
       "securityRequired": "Hành động đầu tư này cần giấy chứng khoán",
       "quantityRequired": "Số lượng phải lớn hơn không",
       "priceRequired": "Giá phải lớn hơn không",
       "totalAmountRequired": "Tổng số tiền là bắt buộc cho hành động này",
-      "fxRateRequired": "Hãy nhập số tiền bằng đơn vị tiền tệ đã chọn trước khi lưu. Hiện chưa có tỷ giá."
+      "fxRateRequired": "Hãy nhập số tiền bằng đơn vị tiền tệ đã chọn trước khi lưu. Hiện chưa có tỷ giá.",
+      "estimateNeedsPayeeAndCategory": "Chọn người nhận và danh mục để ước tính số tiền."
     },
     "fx": {
       "amountInCurrency": "Số tiền bằng {currency}",
       "estimateCaption": "Khoảng {total} theo tỷ giá 1 {from} = {rate} {to}.",
       "noRateWarning": "Không tìm thấy tỷ giá từ {from} sang {to}. Hãy chọn đơn vị tiền tệ khác, hoặc nhập số tiền bằng {to}.",
       "feeCaption": "Bao gồm phí giao dịch nước ngoài {percent}% ({fee})."
-    }
+    },
+    "estimateLabel": "Ước tính",
+    "estimateTooltip": "Tính số tiền của mỗi lần từ các khoản thanh toán trong 24 tháng qua cho người nhận này thuộc danh mục này, theo từng tháng, để hóa đơn tốn nhiều hơn vào một số tháng được dự báo như vậy. Bạn vẫn có thể thay đổi bất kỳ lần nào và xác nhận số tiền khi ghi.",
+    "estimateTooltipTransfer": "Tính số tiền của từng lần từ các chuyển khoản đến tài khoản này trong 24 tháng qua. Khi tài khoản nợ nhiều hơn, khoản thanh toán được tăng cho khớp: với thẻ tín dụng có ngày chốt sao kê và ngày đến hạn, đó là khoản thanh toán cho sao kê đã chốt và khoản cho chu kỳ hiện tại; nếu không, là khoản thanh toán kế tiếp. Bạn vẫn có thể thay đổi bất kỳ lần nào, và xác nhận số tiền khi ghi.",
+    "estimateDelegateDisabled": "Chỉ chủ sở hữu mới có thể bật hoặc tắt ước tính: ước tính đọc các khoản thanh toán trong mọi tài khoản của chủ sở hữu.",
+    "estimatedAmountNote": "Tự động tính từ lịch sử thanh toán. {detail}",
+    "autoPostDisabledEstimate": "Số tiền ước tính được xác nhận khi bạn ghi, nên không được ghi tự động."
   },
   "postTransaction": {
-    "minSplits": "Giao tác chia cần ít nhất 2 phần",
-    "splitMismatch": "Tổng số tiền các phần phải bằng số tiền giao tác"
+    "minSplits": "Giao tác chia cần ít nhất 2 phần"
   },
   "frequency": {
     "ONCE": "Một lần",
@@ -327,10 +374,90 @@
     "EVERY4MONTHS": "Mỗi 4 tháng",
     "SEMIANNUAL": "Hai lần một năm",
     "YEARLY": "Hàng năm",
-    "EVERY2YEARS": "Mỗi 2 năm"
+    "EVERY2YEARS": "Mỗi 2 năm",
+    "CUSTOM": "Tùy chỉnh"
+  },
+  "customRecurrence": {
+    "title": "Lặp lại",
+    "unitLabel": "Lặp lại theo",
+    "units": {
+      "WEEK": "Hàng tuần",
+      "MONTH": "Hàng tháng",
+      "YEAR": "Hàng năm"
+    },
+    "every": "Mỗi",
+    "intervalLabel": "Lặp lại mỗi",
+    "unitSuffix": {
+      "WEEK": "{interval, plural, other {tuần vào}}",
+      "MONTH": "{interval, plural, other {tháng vào ngày}}",
+      "YEAR": "{interval, plural, other {năm vào}}"
+    },
+    "weekdaysLabel": "Các ngày trong tuần",
+    "monthDaysLabel": "Các ngày trong tháng",
+    "lastDayChip": "Ngày cuối",
+    "lastDay": "ngày cuối",
+    "dayOfMonth": "{day, selectordinal, other {#}}",
+    "monthHint": "Ngày vượt quá cuối của tháng ngắn sẽ rơi vào ngày cuối tháng đó, và hai ngày trùng cùng một ngày chỉ được ghi một lần.",
+    "datesLabel": "Các ngày trong năm",
+    "monthLabel": "Tháng",
+    "dayLabel": "Ngày",
+    "addDate": "Thêm ngày",
+    "removeDate": "Xóa {date}",
+    "yearHint": "Ngày 29 tháng 2 rơi vào ngày 28 tháng 2 ở những năm không có ngày này.",
+    "summary": {
+      "WEEK": "{interval, plural, other {Mỗi # tuần vào {days}}}",
+      "MONTH": "{interval, plural, other {Mỗi # tháng vào ngày {days}}}",
+      "YEAR": "{interval, plural, other {Mỗi # năm vào {days}}}"
+    },
+    "errors": {
+      "noDays": {
+        "WEEK": "Chọn ít nhất một ngày trong tuần.",
+        "MONTH": "Chọn ít nhất một ngày trong tháng.",
+        "YEAR": "Thêm ít nhất một ngày."
+      },
+      "interval": "Nhập một số từ 1 đến 12.",
+      "invalid": "Không thể lưu mẫu này. Hãy chọn lại các ngày."
+    },
+    "firstOccurrence": "Lần xuất hiện đầu tiên: {date}",
+    "nextOccurrence": "Lần xuất hiện tiếp theo: {date}",
+    "nextOccurrenceOffPattern": "Lần xuất hiện tiếp theo: {date}. Ngày này nằm ngoài mẫu; các lần sau sẽ theo mẫu.",
+    "orphanWarning": "{count, plural, other {# lần xuất hiện đã sửa ({dates}) không còn khớp với mẫu này và sẽ bị xóa khi bạn lưu.}}",
+    "notForLoan": "Khoản thanh toán khoản vay hoặc thế chấp không thể dùng tần suất tùy chỉnh; hãy chọn tần suất cố định.",
+    "notForPayroll": "Hóa đơn lương có giới hạn khấu trừ không thể dùng tần suất tùy chỉnh; hãy chọn tần suất cố định."
   },
   "validation": {
     "nameRequired": "Tên là bắt buộc",
-    "dueDateRequired": "Ngày đến hạn là bắt buộc"
+    "dueDateRequired": "Ngày đến hạn là bắt buộc",
+    "paymentWebsiteInvalid": "Nhập địa chỉ web, ví dụ example.com"
+  },
+  "estimate": {
+    "thePayee": "người nhận này",
+    "theAccount": "tài khoản này",
+    "theCategory": "danh mục này",
+    "basis": "Ước tính từ {count, plural, other {# khoản thanh toán}}, lần gần nhất vào {date}.",
+    "basisWithGrowth": "Ước tính từ {count, plural, other {# khoản thanh toán}}, lần gần nhất vào {date}, với mức thay đổi {growth} so với cùng kỳ năm trước.",
+    "basisYear": "Trung bình của {count, plural, other {# khoản thanh toán}} trong 12 tháng qua, lần gần nhất vào {date}.",
+    "basisRecent": "Trung bình của {count, plural, other {# khoản thanh toán}} gần nhất, lần gần nhất vào {date}.",
+    "basisRecentWithGrowth": "Trung bình của {count, plural, other {# khoản thanh toán}} gần nhất, lần gần nhất vào {date}, với mức thay đổi {growth} so với cùng kỳ năm trước.",
+    "basisSeasonal": "Trung bình của {count, plural, other {# khoản thanh toán}} gần nhất, được điều chỉnh theo mùa của từng tháng, lần gần nhất vào {date}.",
+    "basisSeasonalWithGrowth": "Trung bình của {count, plural, other {# khoản thanh toán}} gần nhất, được điều chỉnh theo mùa của từng tháng, lần gần nhất vào {date}, với mức thay đổi {growth} so với cùng kỳ năm trước.",
+    "basisWithheld": "Ước tính từ lịch sử thanh toán của người nhận và danh mục.",
+    "basisWithheldTransfer": "Ước tính từ lịch sử chuyển khoản đến {account}.",
+    "raisedToBalance": "Đã tăng để trả đủ số {account} còn nợ cho lần thanh toán này.",
+    "raisedToProjected": "Đã tăng để trả đủ số {account} đã chi trong kỳ này cộng với khoản chi dự kiến trước khi chốt sao kê.",
+    "basisAndRaise": "{basis} {raised}",
+    "noHistoryTransfer": "Không có chuyển khoản nào từ tài khoản này đến {account} trong {months} tháng qua, nên chưa biết số tiền. Hãy nhập số tiền của từng lần, hoặc ghi một chuyển khoản.",
+    "missingRateTransfer": "Không có tỷ giá từ {from} sang {to} để quy đổi một chuyển khoản trước đây hoặc số {account} còn nợ, nên chưa biết số tiền. Hãy thêm tỷ giá ở trang Tiền tệ.",
+    "noBasisTransfer": "Hãy chọn tài khoản đích để ước tính số tiền từ các chuyển khoản đến tài khoản đó.",
+    "pendingTransfer": "Số tiền được tính từ các chuyển khoản đến tài khoản này và số nó còn nợ.",
+    "noHistory": "Không có khoản thanh toán nào cho {payee} trong {category} trong {months} tháng qua, nên chưa biết số tiền. Hãy nhập số tiền của mỗi lần, hoặc ghi một khoản thanh toán.",
+    "missingRate": "Không có tỷ giá từ {from} sang {to} để quy đổi một khoản thanh toán trước đây, nên chưa biết số tiền. Hãy thêm tỷ giá ở trang Tiền tệ.",
+    "noBasis": "Chọn người nhận và danh mục để ước tính số tiền từ lịch sử thanh toán của chúng.",
+    "pending": "Số tiền được tính từ lịch sử thanh toán của người nhận và danh mục."
+  },
+  "chargesFromSchedule": "Mỗi lần phát sinh ghi nhận phí, thuế và danh mục thu nhập của lịch. Hãy sửa lịch để thay đổi chúng.",
+  "filterChips": {
+    "unknownPayee": "Người nhận không xác định",
+    "unknownAccount": "Tài khoản không xác định"
   }
 }

@@ -11,13 +11,16 @@ import {
   JobClaimService,
   JobClaimType,
 } from "../../common/jobs/job-claim.service";
+import { DeliveryScanService } from "../../deliveries/delivery-scan.service";
 import { tr } from "../../i18n/translate";
 import { EmailReceiptAiService } from "../ai/email-receipt-ai.service";
+import { ReceiptPdfAttachService } from "../attach/receipt-pdf-attach.service";
 import type { EmailReceiptAiMode } from "../entities/email-receipt-mailbox.entity";
 import type { EmailReceiptStatus } from "../entities/email-receipt.entity";
 import {
   ImapMailboxClient,
   type FetchSinceResult,
+  type MailboxConnection,
 } from "../imap/imap-mailbox-client";
 import { EmailReceiptMailboxService } from "../mailbox/email-receipt-mailbox.service";
 import {
@@ -34,6 +37,7 @@ import {
   buildReceiptRow,
   insertReceiptRows,
   skippedRow,
+  type BuildReceiptRowOptions,
   type ReceiptRow,
 } from "./receipt-rows";
 
@@ -100,7 +104,8 @@ const EMPTY: EmailReceiptPollOutcome = {
  * The poll of the receipts mailboxes (design sections 6 and 8): every 15
  * minutes, per enabled mailbox, under a per-mailbox lease, read what arrived
  * since the cursor, store it, run the pipeline over what is pending, retry what
- * did not match, and (mode `automatic`) take the bounded AI step.
+ * did not match, read the stored emails for a delivery status
+ * (`DeliveryScanService`), and (mode `automatic`) take the bounded AI step.
  *
  * What stops a second replica repeating it (docs/concurrency-and-idempotency.md
  * section 7): `claimLease(EmailReceiptPoll, userId, mailboxId)`, taken per
@@ -132,6 +137,8 @@ export class EmailReceiptPollService {
     private readonly pipeline: EmailReceiptPipelineService,
     private readonly ai: EmailReceiptAiService,
     private readonly attention: EmailReceiptsAttentionAlertService,
+    private readonly pdfAttach: ReceiptPdfAttachService,
+    private readonly deliveryScan: DeliveryScanService,
   ) {}
 
   @Cron("*/15 * * * *")
@@ -360,7 +367,9 @@ export class EmailReceiptPollService {
           maxBytes: this.limits.maxMessageBytes,
         },
       );
-      const stored = await this.ingest(userId, mailboxId, fetched);
+      const stored = await this.ingest(userId, mailboxId, fetched, {
+        recordPdfParts: loaded.attachPdfs,
+      });
       outcome.fetched = stored.stored;
       outcome.skipped = stored.skipped;
       await this.mailbox.recordPollSuccess(userId, mailboxId);
@@ -388,10 +397,111 @@ export class EmailReceiptPollService {
       outcome,
       deadline,
     );
+    if (loaded.attachPdfs) {
+      await this.attachPdfs(userId, mailboxId, loaded.connection, deadline);
+    }
     return outcome;
   }
 
-  /** Pending emails, the re-match and the automatic AI step; `outcome.processed` counts. */
+  /**
+   * "Attach again" (docs/specs/email-receipt-attachments.md section 5):
+   * the attach step alone, under the same mailbox lease as a poll
+   * (INV-RECEIPT-006), whether or not the mailbox is set to be read
+   * automatically. A held lease is `busy` and the receipt waits for the next
+   * poll; a mailbox whose switch is off attaches nothing. No mailbox is a 404.
+   */
+  async attachNow(
+    userId: string,
+  ): Promise<{ busy: boolean; attached: number }> {
+    const view = await this.mailbox.getView(userId);
+    if (!view) {
+      throw new NotFoundException(
+        tr(
+          "errors.emailReceipts.mailboxNotFound",
+          "No mailbox is set up for this account.",
+        ),
+      );
+    }
+    const leaseToken = await this.jobClaims.claimLease(
+      JobClaimType.EmailReceiptPoll,
+      userId,
+      view.id,
+      POLL_LEASE_MS,
+    );
+    if (leaseToken === null) return { busy: true, attached: 0 };
+    const deadline = Date.now() + LEASE_WORK_BUDGET_MS;
+    try {
+      return await this.whileLeaseHeld(
+        userId,
+        view.id,
+        leaseToken,
+        async () => {
+          let loaded;
+          try {
+            loaded = await this.mailbox.loadConnection(userId);
+          } catch (error) {
+            this.logger.warn(
+              `Receipt PDFs: the mailbox could not be loaded user=${userId} (${describeFailure(error)})`,
+            );
+            return { busy: false, attached: 0 };
+          }
+          if (!loaded || loaded.mailboxId !== view.id || !loaded.attachPdfs) {
+            return { busy: false, attached: 0 };
+          }
+          const attached = await this.attachPdfs(
+            userId,
+            view.id,
+            loaded.connection,
+            deadline,
+          );
+          return { busy: false, attached };
+        },
+      );
+    } finally {
+      await this.releaseLease(userId, view.id, leaseToken);
+    }
+  }
+
+  /**
+   * "Attach again" for one receipt: reset its outcome (`retry`: locked, checked
+   * and refused in one transaction), then run the attach step now. The answer
+   * says whether the lease was free; when it was not, the receipt waits for
+   * the next poll.
+   */
+  async retryAttachNow(
+    userId: string,
+    receiptId: string,
+  ): Promise<{ busy: boolean; attached: number }> {
+    await this.pdfAttach.retry(userId, receiptId);
+    return this.attachNow(userId);
+  }
+
+  /** The attach step; a failure is logged and never fails the poll. */
+  private async attachPdfs(
+    userId: string,
+    mailboxId: string,
+    connection: MailboxConnection,
+    deadline: number,
+  ): Promise<number> {
+    if (Date.now() > deadline) return 0;
+    try {
+      const result = await this.pdfAttach.run(userId, mailboxId, connection, {
+        maxBytes: this.limits.maxMessageBytes,
+        deadline,
+      });
+      return result.attached;
+    } catch (error) {
+      this.logger.warn(
+        `Receipt PDF attach step failed user=${userId} (${describeFailure(error)})`,
+      );
+      return 0;
+    }
+  }
+
+  /**
+   * Pending emails, the re-match, the delivery pass and the automatic AI step;
+   * `outcome.processed` counts the receipts.
+   */
   private async processStored(
     userId: string,
     mailboxId: string,
@@ -418,6 +528,12 @@ export class EmailReceiptPollService {
       );
     }
 
+    // The delivery pass (docs/specs/delivery-tracking.md section 4): after the
+    // pipeline, whatever each email's receipt status, under this lease and
+    // identity. Before the automatic AI step, which may spend the rest of the
+    // work budget; its own AI questions draw on this poll's budget.
+    await this.scanDeliveries(userId, mailboxId, aiMode, budget, deadline);
+
     if (aiMode === "automatic" && Date.now() <= deadline) {
       try {
         await this.ai.runAutomaticStep(userId, { deadline });
@@ -426,6 +542,28 @@ export class EmailReceiptPollService {
           `Receipt AI step failed user=${userId} (${describeFailure(error)})`,
         );
       }
+    }
+  }
+
+  /** The delivery pass; a failure is logged and never fails the poll. */
+  private async scanDeliveries(
+    userId: string,
+    mailboxId: string,
+    aiMode: EmailReceiptAiMode,
+    aiBudget: { remaining: number },
+    deadline: number,
+  ): Promise<void> {
+    if (Date.now() > deadline) return;
+    try {
+      await this.deliveryScan.scanMailbox(userId, mailboxId, {
+        aiMode,
+        aiBudget,
+        deadline,
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Delivery pass failed user=${userId} (${describeFailure(error)})`,
+      );
     }
   }
 
@@ -439,6 +577,7 @@ export class EmailReceiptPollService {
     userId: string,
     mailboxId: string,
     fetched: FetchSinceResult,
+    options: BuildReceiptRowOptions,
   ): Promise<{ stored: number; skipped: number }> {
     const now = new Date();
     const ownAddresses = ownAddressesOnce(() =>
@@ -453,6 +592,7 @@ export class EmailReceiptPollService {
           message.internalDate,
           now,
           ownAddresses,
+          options,
         ),
       );
     }

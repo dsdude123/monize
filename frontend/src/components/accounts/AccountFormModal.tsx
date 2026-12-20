@@ -1,12 +1,17 @@
 'use client';
 
+import { useState } from 'react';
 import dynamic from 'next/dynamic';
-import { useTranslations } from 'next-intl';
+import { useLocale, useTranslations } from 'next-intl';
 import toast from 'react-hot-toast';
 import { Modal } from '@/components/ui/Modal';
 import { UnsavedChangesDialog } from '@/components/ui/UnsavedChangesDialog';
 import { accountsApi } from '@/lib/accounts';
+import { attachmentsApi } from '@/lib/attachments';
+import { formatNameList } from '@/lib/helpers/format-name-list';
+import { createLogger } from '@/lib/logger';
 import { Account, MortgageType } from '@/types/account';
+import type { StagedAttachment } from '@/types/attachment';
 import { showErrorToast } from '@/lib/errors';
 import { UseFormModalReturn } from '@/hooks/useFormModal';
 import type { AccountFormInitialValues } from '@/components/accounts/AccountForm';
@@ -15,6 +20,8 @@ const AccountForm = dynamic(
   () => import('@/components/accounts/AccountForm').then((m) => m.AccountForm),
   { ssr: false },
 );
+
+const logger = createLogger('AccountFormModal');
 
 /** The slice of useFormModal state this modal needs to render and control itself. */
 type AccountFormModalState = Pick<
@@ -61,6 +68,8 @@ export function AccountFormModal({
   preselectedMortgageType,
 }: AccountFormModalProps) {
   const t = useTranslations('accounts');
+  const ta = useTranslations('attachments');
+  const locale = useLocale();
   const {
     showForm,
     editingItem,
@@ -71,6 +80,42 @@ export function AccountFormModal({
     unsavedChangesDialog,
     formSubmitRef,
   } = formModal;
+
+  // A new account's documents, staged in the form and uploaded once the
+  // account exists. Dropped whenever the window closes, saved or not
+  // ("info from previous render": no effect resets them).
+  const [stagedDocuments, setStagedDocuments] = useState<StagedAttachment[]>([]);
+  const [wasOpen, setWasOpen] = useState(showForm);
+  if (wasOpen !== showForm) {
+    setWasOpen(showForm);
+    if (!showForm) setStagedDocuments([]);
+  }
+
+  /**
+   * Upload the staged documents to the account just created. The account
+   * already exists, so a failed upload is reported by file name and never
+   * undoes the create; nothing is retried.
+   */
+  const uploadStagedDocuments = async (accountId: string) => {
+    const failed: string[] = [];
+    for (const { file, original } of stagedDocuments) {
+      try {
+        // A scan pair goes in ONE request, which is what makes it a pair.
+        await attachmentsApi.upload({ accountId }, file, original);
+      } catch (error) {
+        failed.push(file.name);
+        logger.error('Failed to upload a staged account document:', error);
+      }
+    }
+    if (failed.length > 0) {
+      toast.error(
+        ta('account.uploadFailedAfterCreate', {
+          count: failed.length,
+          names: formatNameList(locale, failed),
+        }),
+      );
+    }
+  };
 
   const handleFormSubmit = async (data: any) => {
     try {
@@ -119,6 +164,7 @@ export function AccountFormModal({
         const clearableFields = ['description', 'accountNumber'] as const;
         for (const key of clearableFields) {
           if (
+            key in data &&
             (cleanedData[key] === '' || cleanedData[key] === undefined) &&
             editingItem[key]
           ) {
@@ -134,8 +180,29 @@ export function AccountFormModal({
           cleanedData.fxFeePercent === '' ||
           (typeof cleanedData.fxFeePercent === 'number' &&
             isNaN(cleanedData.fxFeePercent));
-        if (feePercentEmpty && editingItem.fxFeePercent != null) {
+        if ('fxFeePercent' in data && feePercentEmpty && editingItem.fxFeePercent != null) {
           cleanedData.fxFeePercent = null;
+        }
+
+        // Same rule for the other optional numbers: null only when the form
+        // submitted the key and the row stored a value. A form branch that
+        // omits the key (a settlement account) leaves the stored value alone.
+        for (const key of [
+          'creditLimit',
+          'interestRate',
+          'statementDueDay',
+          'statementSettlementDay',
+        ] as const) {
+          if (!(key in data)) continue;
+          const v = cleanedData[key];
+          const empty =
+            v === undefined || v === '' || (typeof v === 'number' && isNaN(v));
+          // AccountForm loads a stored 0 credit limit as empty (the DTO
+          // refuses 0), so a 0 that comes back empty was not emptied.
+          const stored = editingItem[key];
+          if (empty && stored != null && Number(stored) !== 0) {
+            cleanedData[key] = null;
+          }
         }
       }
 
@@ -183,6 +250,7 @@ export function AccountFormModal({
         if (created.paymentMatchingError) {
           toast.error(created.paymentMatchingError.message);
         }
+        await uploadStagedDocuments(created.id);
       }
       close();
       onSaved();
@@ -216,6 +284,8 @@ export function AccountFormModal({
           onDirtyChange={setFormDirty}
           submitRef={formSubmitRef}
           preselectedMortgageType={preselectedMortgageType}
+          stagedDocuments={isEditing ? undefined : stagedDocuments}
+          onStagedDocumentsChange={isEditing ? undefined : setStagedDocuments}
         />
       </Modal>
       <UnsavedChangesDialog {...unsavedChangesDialog} />

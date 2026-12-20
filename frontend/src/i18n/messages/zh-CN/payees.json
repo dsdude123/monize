@@ -37,7 +37,8 @@
       "withoutCategory": "无分类"
     },
     "applyDefaultCategories": "应用默认分类",
-    "lookupSettings": "收款方查询设置"
+    "lookupSettings": "收款方查询设置",
+    "eyebrow": "收款人索引"
   },
   "list": {
     "columns": {
@@ -78,10 +79,18 @@
     "toasts": {
       "deleted": "收款人已成功删除",
       "deleteFailed": "删除收款人失败"
+    },
+    "inUse": {
+      "mergeHint": "要保留这些项目，请将此收款方合并到另一个收款方。合并会把所有项目移到您选择的收款方。",
+      "mergeInstead": "改为合并"
     }
   },
   "form": {
     "nameLabel": "收款人名称",
+    "abbreviationsLabel": "缩写（可选）",
+    "abbreviationsPlaceholder": "hd, depot",
+    "abbreviationsTaken": "其中一个缩写已被其他收款人或类别使用",
+    "abbreviationsHelp": "在交易或快速添加中输入时调出此收款人的简短代码。用逗号分隔；每个缩写在你的所有收款人和类别中必须唯一。",
     "categoryLabel": "默认分类",
     "notesLabel": "备注（可选）",
     "websiteLabel": "网站",
@@ -115,6 +124,8 @@
     "addAsAliasLabel": "将\"{name}\"添加为目标收款人的别名",
     "willLabel": "此操作将：",
     "willMoveTransactions": "将所有来自\"{source}\"的交易移至\"{target}\"",
+    "willRepointRules": "{count, plural, one {将使用\"{source}\"的 # 条规则改为使用\"{target}\"} other {将使用\"{source}\"的 # 条规则改为使用\"{target}\"}}",
+    "willRepointReports": "{count, plural, one {将按\"{source}\"筛选的 # 份自定义报表改为按\"{target}\"筛选} other {将按\"{source}\"筛选的 # 份自定义报表改为按\"{target}\"筛选}}",
     "willAddAlias": "将\"{source}\"添加为别名，以便未来导入时自动匹配",
     "willDelete": "删除\"{source}\"收款人",
     "merging": "合并中...",
@@ -125,7 +136,8 @@
       "aliasAdded": "别名已添加",
       "sourceDeleted": "\"{name}\"已删除",
       "failed": "合并收款人失败"
-    }
+    },
+    "targetPlaceholder": "选择目标收款人..."
   },
   "categoryAutoAssign": {
     "title": "自动分配默认分类",
@@ -163,7 +175,8 @@
       "backfilled": "{count, plural, one {已分类 # 笔交易} other {已分类 # 笔交易}}",
       "loadFailed": "加载建议失败",
       "applyFailed": "应用分类分配失败"
-    }
+    },
+    "transactionCount": "{count} 笔交易"
   },
   "autoMerge": {
     "title": "自动合并收款人",
@@ -256,7 +269,10 @@
       "deactivated": "{count, plural, one {已停用 # 个收款人} other {已停用 # 个收款人}}",
       "loadFailed": "加载预览失败",
       "deactivateFailed": "停用收款人失败"
-    }
+    },
+    "rangeMin": "6个月",
+    "rangeMid": "5年",
+    "rangeMax": "10年"
   },
   "reactivate": {
     "title": "重新激活收款人",
@@ -289,7 +305,9 @@
     "nameRequired": "收款人名称为必填项",
     "emailInvalid": "请输入有效的电子邮件地址",
     "phoneInvalid": "请输入有效的电话号码",
-    "phoneNeedsCountryCode": "请添加国家/地区代码，例如 +1 206 448 8762"
+    "phoneNeedsCountryCode": "请添加国家/地区代码，例如 +1 206 448 8762",
+    "abbreviationsTooMany": "一个收款人最多可以有 10 个缩写",
+    "abbreviationTooLong": "每个缩写最多 20 个字符"
   },
   "defaultCategoryBackfill": {
     "allConfirmTitle": "应用默认分类？",

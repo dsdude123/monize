@@ -1,6 +1,7 @@
 import { Logger } from "@nestjs/common";
 import { YahooFinanceService, YahooQuoteResult } from "./yahoo-finance.service";
 import { OPEN_WINDOW_MS } from "../provider-health/provider-circuit";
+import { SECURITY_EXCHANGES } from "./security-enums";
 import { ProviderHealthService } from "../provider-health/provider-health.service";
 import { createTestProviderHealth } from "../test-helpers/provider-health-testing";
 
@@ -37,6 +38,79 @@ describe("YahooFinanceService", () => {
     (service as any).cookie = "test-cookie";
     (service as any).crumbExpiresAt = Date.now() + 3600000;
   };
+
+  /**
+   * The crypto exchange rate provider may remember an absence, so it needs
+   * "Yahoo says no such symbol" kept apart from "Yahoo did not answer"
+   * (INV-FX-005); `fetchQuote` folds both into `null`.
+   */
+  describe("fetchQuoteAnswer", () => {
+    it("answers the quote, asking the symbol as given", async () => {
+      mockFetchResponse({
+        chart: {
+          result: [
+            {
+              meta: {
+                symbol: "BTC-CAD",
+                regularMarketPrice: 137250.12,
+                regularMarketTime: 1762353000,
+              },
+            },
+          ],
+        },
+      });
+
+      const answer = await service.fetchQuoteAnswer("BTC-CAD");
+
+      expect(answer?.quote?.regularMarketPrice).toBe(137250.12);
+      expect(answer?.quote?.regularMarketTime).toBe(1762353000);
+      const [url] = (global.fetch as jest.Mock).mock.calls[0];
+      expect(url).toContain("/v8/finance/chart/BTC-CAD?");
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([404, 422])(
+      "answers no quote when Yahoo reports the symbol absent with %i",
+      async (status) => {
+        mockFetchResponse({}, false, status);
+
+        expect(await service.fetchQuoteAnswer("NOPE-CAD")).toEqual({
+          quote: null,
+        });
+        // No alternate listing is tried for a coin pair.
+        expect(global.fetch).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it("answers no quote for a 200 whose chart error says Not Found", async () => {
+      mockFetchResponse({
+        chart: { result: null, error: { code: "Not Found" } },
+      });
+
+      expect(await service.fetchQuoteAnswer("NOPE-CAD")).toEqual({
+        quote: null,
+      });
+    });
+
+    it("is null for a fault, an unknown body or a network error: not an answer", async () => {
+      mockFetchResponse({}, false, 500);
+      expect(await service.fetchQuoteAnswer("BTC-CAD")).toBeNull();
+
+      mockFetchResponse({
+        chart: { result: null, error: { code: "Too Many Requests" } },
+      });
+      expect(await service.fetchQuoteAnswer("BTC-CAD")).toBeNull();
+
+      mockFetchError(new Error("ECONNRESET"));
+      expect(await service.fetchQuoteAnswer("BTC-CAD")).toBeNull();
+    });
+
+    it("leaves fetchQuote's answer for an absent symbol at null", async () => {
+      mockFetchResponse({}, false, 404);
+
+      expect(await service.fetchQuote("NOPE-CAD", "CRYPTO")).toBeNull();
+    });
+  });
 
   describe("fetchQuote", () => {
     it("should fetch and return quote data for a valid symbol", async () => {
@@ -391,6 +465,298 @@ describe("YahooFinanceService", () => {
 
       expect(result!.currencyCode).toBe("GBP");
     });
+
+    // Issue #2745: the JSE quotes in South African cents. A ZAR security must
+    // receive rand, not a price 100 times too high, and not a ZAC code it
+    // cannot be recorded in.
+    it("divides a ZAc (JSE cents) quote into rand and reports ZAR", async () => {
+      mockFetchResponse({
+        chart: {
+          result: [
+            {
+              meta: {
+                symbol: "NED.JO",
+                currency: "ZAc",
+                regularMarketPrice: 26600,
+                regularMarketDayHigh: 26850,
+                regularMarketDayLow: 26400,
+              },
+            },
+          ],
+        },
+      });
+
+      const result = await service.fetchQuote("NED", "JSE");
+
+      expect((global.fetch as jest.Mock).mock.calls[0][0]).toContain("NED.JO");
+      expect(result!.currencyCode).toBe("ZAR");
+      expect(result!.regularMarketPrice).toBe(266);
+      expect(result!.regularMarketDayHigh).toBe(268.5);
+      expect(result!.regularMarketDayLow).toBe(264);
+    });
+  });
+
+  // Issues #2751 and #2772-#2775.
+  describe("Middle East exchanges", () => {
+    const listings = [
+      ["TASE", "TEVA", "TEVA.TA", "Tel Aviv", "ILS"],
+      ["TADAWUL", "2222", "2222.SR", "Saudi Stock Exchange", "SAR"],
+      ["QSE", "QNBK", "QNBK.QA", "DOH", "QAR"],
+      ["DFM", "EMAAR", "EMAAR.AE", "DFM", "AED"],
+      ["CAI", "COMI", "COMI.CA", "Cairo Stock Exchange", "EGP"],
+    ] as const;
+
+    it.each(listings)(
+      "maps %s both ways and matches it as a preferred exchange",
+      (code, base, symbol, exchDisp) => {
+        expect(service.getYahooSymbol(base, code)).toBe(symbol);
+        expect(service.extractExchangeFromSymbol(symbol)).toBe(code);
+        expect(
+          service.getExchangePriority(symbol, exchDisp, [code]),
+        ).toBeLessThan(0);
+      },
+    );
+
+    it.each(listings)(
+      "routes a %s lookup back to its listing",
+      async (code, base, symbol, exchDisp, currency) => {
+        mockFetchResponse({
+          quotes: [{ symbol, exchDisp, longname: base, typeDisp: "Equity" }],
+        });
+
+        const result = await service.lookupSecurity(base, [code]);
+
+        expect(result).toMatchObject({
+          symbol: base,
+          exchange: code,
+          currencyCode: currency,
+        });
+        expect(service.getYahooSymbol(result!.symbol, result!.exchange)).toBe(
+          symbol,
+        );
+      },
+    );
+
+    it("does not treat Cairo's .CA as a Canadian listing", () => {
+      expect(service.getExchangePriority("COMI.CA", "EGX")).toBe(3);
+      expect(service.getAlternateSymbols("COMI.CA", "CAI")).toEqual([]);
+    });
+
+    it("divides an agorot (ILA) quote into shekels and reports ILS", async () => {
+      mockFetchResponse({
+        chart: {
+          result: [
+            {
+              meta: {
+                symbol: "TEVA.TA",
+                currency: "ILA",
+                regularMarketPrice: 13070,
+              },
+            },
+          ],
+        },
+      });
+
+      const result = await service.fetchQuote("TEVA", "TASE");
+
+      expect((global.fetch as jest.Mock).mock.calls[0][0]).toContain("TEVA.TA");
+      expect(result!.currencyCode).toBe("ILS");
+      expect(result!.regularMarketPrice).toBe(130.7);
+    });
+
+    it("divides an agorot series into shekels and names ILS", async () => {
+      mockFetchResponse({
+        chart: {
+          result: [
+            {
+              meta: { currency: "ILA", symbol: "TEVA.TA" },
+              timestamp: [1700000000],
+              indicators: {
+                quote: [
+                  {
+                    open: [13000],
+                    high: [13100],
+                    low: [12900],
+                    close: [13070],
+                    volume: [1000],
+                  },
+                ],
+                adjclose: [{ adjclose: [13000] }],
+              },
+            },
+          ],
+        },
+      });
+
+      const series = await service.fetchHistoricalSeries("TEVA", "TASE");
+
+      expect(series!.currencyCode).toBe("ILS");
+      expect(series!.prices[0]).toEqual(
+        expect.objectContaining({ close: 130.7, adjClose: 130 }),
+      );
+    });
+  });
+
+  // Issues #2752-#2765.
+  describe("European exchanges", () => {
+    const listings = [
+      ["SIX", "NESN", "NESN.SW", "Swiss", "CHF"],
+      ["BME", "SAN", "SAN.MC", "Madrid Stock Exchange CATS", "EUR"],
+      ["BRU", "ABI", "ABI.BR", "Brussels Stock Exchange", "EUR"],
+      ["LIS", "EDP", "EDP.LS", "Lisbon Stock Exchange", "EUR"],
+      ["DUB", "RYA", "RYA.IR", "Irish", "EUR"],
+      ["OSL", "EQNR", "EQNR.OL", "Oslo", "NOK"],
+      ["CPH", "NOVO-B", "NOVO-B.CO", "Copenhagen", "DKK"],
+      ["HEL", "NOKIA", "NOKIA.HE", "HEL", "EUR"],
+      ["VIE", "OMV", "OMV.VI", "Vienna", "EUR"],
+      ["WSE", "PKO", "PKO.WA", "WSE", "PLN"],
+      ["IST", "THYAO", "THYAO.IS", "IST", "TRY"],
+      ["ATH", "ETE", "ETE.AT", "Athens", "EUR"],
+      ["PRA", "CEZ", "CEZ.PR", "Prague Stock Exchange", "CZK"],
+      ["BUD", "OTP", "OTP.BD", "BUD", "HUF"],
+    ] as const;
+
+    it.each(listings)(
+      "maps %s both ways and matches it as a preferred exchange",
+      (code, base, symbol, exchDisp) => {
+        expect(service.getYahooSymbol(base, code)).toBe(symbol);
+        expect(service.extractExchangeFromSymbol(symbol)).toBe(code);
+        expect(
+          service.getExchangePriority(symbol, exchDisp, [code]),
+        ).toBeLessThan(0);
+        // The display alone matches, and matches no other exchange here.
+        const matched = listings
+          .map(([other]) => other)
+          .filter(
+            (other) => service.getExchangePriority("X", exchDisp, [other]) < 0,
+          );
+        expect(matched).toEqual([code]);
+      },
+    );
+
+    it.each(listings)(
+      "routes a %s lookup back to its listing",
+      async (code, base, symbol, exchDisp, currency) => {
+        mockFetchResponse({
+          quotes: [{ symbol, exchDisp, longname: base, typeDisp: "Equity" }],
+        });
+
+        const result = await service.lookupSecurity(base, [code]);
+
+        expect(result).toMatchObject({
+          symbol: base,
+          exchange: code,
+          currencyCode: currency,
+        });
+        expect(service.getYahooSymbol(result!.symbol, result!.exchange)).toBe(
+          symbol,
+        );
+      },
+    );
+  });
+
+  // Issues #2766-#2771 and #2780.
+  describe("Asia-Pacific exchanges", () => {
+    const listings = [
+      ["NZX", "FPH", "FPH.NZ", "New Zealand", "NZD"],
+      ["IDX", "BBCA", "BBCA.JK", "Jakarta", "IDR"],
+      ["KLS", "1155", "1155.KL", "Kuala Lumpur Stock Exchange", "MYR"],
+      ["SET", "PTT", "PTT.BK", "SET", "THB"],
+      ["KOSDAQ", "247540", "247540.KQ", "KOSDAQ", "KRW"],
+      ["TWO", "6488", "6488.TWO", "Taipei", "TWD"],
+      ["HOSE", "VNM", "VNM.VN", "VSE", "VND"],
+    ] as const;
+
+    it.each(listings)(
+      "maps %s both ways and matches it as a preferred exchange",
+      (code, base, symbol, exchDisp) => {
+        expect(service.getYahooSymbol(base, code)).toBe(symbol);
+        expect(service.extractExchangeFromSymbol(symbol)).toBe(code);
+        // The display alone matches, and matches no other exchange here.
+        const matched = listings
+          .map(([other]) => other)
+          .filter(
+            (other) => service.getExchangePriority("X", exchDisp, [other]) < 0,
+          );
+        expect(matched).toEqual([code]);
+      },
+    );
+
+    it.each(listings)(
+      "routes a %s lookup back to its listing",
+      async (code, base, symbol, exchDisp, currency) => {
+        mockFetchResponse({
+          quotes: [{ symbol, exchDisp, longname: base, typeDisp: "Equity" }],
+        });
+
+        const result = await service.lookupSecurity(base, [code]);
+
+        expect(result).toMatchObject({
+          symbol: base,
+          exchange: code,
+          currencyCode: currency,
+        });
+        expect(service.getYahooSymbol(result!.symbol, result!.exchange)).toBe(
+          symbol,
+        );
+      },
+    );
+
+    it("tells Taipei's .TWO from the Taiwan exchange's .TW", () => {
+      expect(service.extractExchangeFromSymbol("6488.TWO")).toBe("TWO");
+      expect(service.extractExchangeFromSymbol("2330.TW")).toBe("TAI");
+    });
+  });
+
+  // Issues #2776-#2779.
+  describe("Latin American exchanges", () => {
+    const listings = [
+      ["BVMF", "PETR4", "PETR4.SA", "São Paulo", "BRL"],
+      ["BMV", "WALMEX", "WALMEX.MX", "Mexico", "MXN"],
+      ["BUE", "GGAL", "GGAL.BA", "Buenos Aires", "ARS"],
+      ["SGO", "SQM-B", "SQM-B.SN", "Santiago Stock Exchange", "CLP"],
+    ] as const;
+
+    it.each(listings)(
+      "maps %s both ways and matches it as a preferred exchange",
+      (code, base, symbol, exchDisp) => {
+        expect(service.getYahooSymbol(base, code)).toBe(symbol);
+        expect(service.extractExchangeFromSymbol(symbol)).toBe(code);
+        // The display alone matches, and matches no other exchange here.
+        const matched = listings
+          .map(([other]) => other)
+          .filter(
+            (other) => service.getExchangePriority("X", exchDisp, [other]) < 0,
+          );
+        expect(matched).toEqual([code]);
+      },
+    );
+
+    it.each(listings)(
+      "routes a %s lookup back to its listing",
+      async (code, base, symbol, exchDisp, currency) => {
+        mockFetchResponse({
+          quotes: [{ symbol, exchDisp, longname: base, typeDisp: "Equity" }],
+        });
+
+        const result = await service.lookupSecurity(base, [code]);
+
+        expect(result).toMatchObject({
+          symbol: base,
+          exchange: code,
+          currencyCode: currency,
+        });
+        expect(service.getYahooSymbol(result!.symbol, result!.exchange)).toBe(
+          symbol,
+        );
+      },
+    );
+
+    it("does not let a preferred BMV claim an AMEX listing", () => {
+      expect(service.getExchangePriority("X", "AMEX", ["BMV"])).toBeGreaterThan(
+        0,
+      );
+    });
   });
 
   describe("fetchQuotes", () => {
@@ -494,6 +860,45 @@ describe("YahooFinanceService", () => {
       // Pence divided into pounds exactly once, by the same read of the same
       // field that named the currency.
       expect(series!.prices[0].close).toBe(51.5);
+    });
+
+    it("divides a ZAc series into rand and names ZAR (issue #2745)", async () => {
+      mockFetchResponse({
+        chart: {
+          result: [
+            {
+              meta: { currency: "ZAc", symbol: "NED.JO" },
+              timestamp: [1700000000],
+              indicators: {
+                quote: [
+                  {
+                    open: [26500],
+                    high: [26700],
+                    low: [26300],
+                    close: [26600],
+                    volume: [1000000],
+                  },
+                ],
+                adjclose: [{ adjclose: [26000] }],
+              },
+            },
+          ],
+        },
+      });
+
+      const series = await service.fetchHistoricalSeries("NED", "JSE");
+
+      expect(series!.currencyCode).toBe("ZAR");
+      expect(series!.symbol).toBe("NED.JO");
+      expect(series!.prices[0]).toEqual(
+        expect.objectContaining({
+          open: 265,
+          high: 267,
+          low: 263,
+          close: 266,
+          adjClose: 260,
+        }),
+      );
     });
 
     it("reports no currency rather than guessing when the payload omits one", async () => {
@@ -1063,6 +1468,35 @@ describe("YahooFinanceService", () => {
   });
 
   describe("lookupSecurity", () => {
+    // Issue #2745: the result named the exchange by Yahoo's display text and no
+    // currency, and the stored bare `NED` was then priced as another company.
+    it("names a JSE listing's exchange JSE and its currency ZAR", async () => {
+      mockFetchResponse({
+        quotes: [
+          {
+            symbol: "NED.JO",
+            longname: "Nedbank Group Limited",
+            exchDisp: "Johannesburg",
+            typeDisp: "Equity",
+          },
+        ],
+      });
+
+      const result = await service.lookupSecurity("NED.JO");
+
+      expect(result).toEqual(
+        expect.objectContaining({
+          symbol: "NED",
+          exchange: "JSE",
+          currencyCode: "ZAR",
+        }),
+      );
+      // The stored symbol and exchange route back to the same listing.
+      expect(service.getYahooSymbol(result!.symbol, result!.exchange!)).toBe(
+        "NED.JO",
+      );
+    });
+
     it("should return the best matching security from search results", async () => {
       mockFetchResponse({
         quotes: [
@@ -1409,6 +1843,111 @@ describe("YahooFinanceService", () => {
     });
   });
 
+  /**
+   * Discussion #2005 / issue #379: a coin was looked up as USD on Yahoo's `CCC`
+   * venue whatever its quote fiat, because the exchange guess reads every
+   * dotless symbol as USD. Saved that way, every EUR price for `BTC-EUR` is
+   * refused by `verifyProviderCurrency` and the holding never gets a value.
+   */
+  describe("lookupSecurityMany for a cryptocurrency", () => {
+    const coin = (symbol: string, extra: Record<string, string> = {}) => ({
+      symbol,
+      shortname: `${symbol} coin`,
+      quoteType: "CRYPTOCURRENCY",
+      exchange: "CCC",
+      exchDisp: "CCC",
+      typeDisp: "Cryptocurrency",
+      ...extra,
+    });
+
+    it("takes the currency from the fiat leg and names the canonical exchange", async () => {
+      mockFetchResponse({ quotes: [coin("BTC-EUR")] });
+
+      const [result] = await service.lookupSecurityMany("BTC-EUR");
+
+      expect(result).toMatchObject({
+        symbol: "BTC-EUR",
+        exchange: "CRYPTO",
+        securityType: "CRYPTO",
+        currencyCode: "EUR",
+      });
+    });
+
+    it("reads a USD pair as USD and a CAD pair as CAD", async () => {
+      mockFetchResponse({ quotes: [coin("BTC-USD"), coin("DOT-CAD")] });
+
+      const results = await service.lookupSecurityMany("BTC");
+
+      expect(
+        results.map((r) => [r.symbol, r.exchange, r.currencyCode]),
+      ).toEqual([
+        ["BTC-USD", "CRYPTO", "USD"],
+        ["DOT-CAD", "CRYPTO", "CAD"],
+      ]);
+    });
+
+    it("recognises a coin by quoteType alone", async () => {
+      mockFetchResponse({
+        quotes: [{ symbol: "ETH-GBP", quoteType: "CRYPTOCURRENCY" }],
+      });
+
+      const [result] = await service.lookupSecurityMany("ETH-GBP");
+
+      expect(result).toMatchObject({
+        exchange: "CRYPTO",
+        securityType: "CRYPTO",
+        currencyCode: "GBP",
+      });
+    });
+
+    // Unknown is null, never USD: the form then asks the person for the
+    // currency instead of saving one every price will be refused against.
+    it("reports no currency for a coin symbol without a fiat leg", async () => {
+      mockFetchResponse({ quotes: [coin("BTC"), coin("BTC-USDT")] });
+
+      const results = await service.lookupSecurityMany("BTC");
+
+      expect(results.map((r) => [r.symbol, r.currencyCode])).toEqual([
+        ["BTC", null],
+        ["BTC-USDT", null],
+      ]);
+      expect(results.every((r) => r.exchange === "CRYPTO")).toBe(true);
+    });
+
+    it("still reads a dotless US equity as USD", async () => {
+      mockFetchResponse({
+        quotes: [
+          {
+            symbol: "BRK-B",
+            quoteType: "EQUITY",
+            exchDisp: "NYSE",
+            typeDisp: "Equity",
+          },
+        ],
+      });
+
+      const [result] = await service.lookupSecurityMany("BRK-B");
+
+      expect(result).toMatchObject({
+        symbol: "BRK-B",
+        exchange: "NYSE",
+        securityType: "STOCK",
+        currencyCode: "USD",
+      });
+    });
+
+    it("applies the same rule to the single-result lookup", async () => {
+      mockFetchResponse({ quotes: [coin("BTC-EUR")] });
+
+      const result = await service.lookupSecurity("BTC-EUR");
+
+      expect(result).toMatchObject({
+        exchange: "CRYPTO",
+        currencyCode: "EUR",
+      });
+    });
+  });
+
   describe("getYahooSymbol", () => {
     it("should return symbol with .TO suffix for TSX exchange", () => {
       expect(service.getYahooSymbol("RY", "TSX")).toBe("RY.TO");
@@ -1430,6 +1969,16 @@ describe("YahooFinanceService", () => {
       expect(service.getYahooSymbol("WEED", "CSE")).toBe("WEED.CN");
     });
 
+    // Issue #2745: without a Johannesburg entry the bare ticker went to Yahoo
+    // and priced a different company that happens to share it.
+    it("should return symbol with .JO suffix for the Johannesburg Stock Exchange", () => {
+      expect(service.getYahooSymbol("NED", "JSE")).toBe("NED.JO");
+      expect(service.getYahooSymbol("NED", "Johannesburg")).toBe("NED.JO");
+      expect(service.getYahooSymbol("NED", "Johannesburg Stock Exchange")).toBe(
+        "NED.JO",
+      );
+    });
+
     it("should return symbol with no suffix for NYSE", () => {
       expect(service.getYahooSymbol("AAPL", "NYSE")).toBe("AAPL");
     });
@@ -1448,6 +1997,13 @@ describe("YahooFinanceService", () => {
 
     it("should return symbol unchanged for unknown exchange", () => {
       expect(service.getYahooSymbol("TEST", "UNKNOWN_EXCHANGE")).toBe("TEST");
+    });
+
+    // A coin is quoted under its full Yahoo symbol; an exchange suffix would
+    // name a listing that does not exist.
+    it("returns a crypto pair unchanged on the CRYPTO exchange", () => {
+      expect(service.getYahooSymbol("BTC-EUR", "CRYPTO")).toBe("BTC-EUR");
+      expect(service.getYahooSymbol("BTC-EUR", "CCC")).toBe("BTC-EUR");
     });
 
     it("should handle case-insensitive exchange matching", () => {
@@ -1517,6 +2073,45 @@ describe("YahooFinanceService", () => {
     it("returns no alternates for a currency pair", () => {
       expect(service.getAlternateSymbols("USDCAD=X")).toEqual([]);
       expect(service.getAlternateSymbols("CADUSD=X")).toEqual([]);
+    });
+
+    // A coin trades on no exchange either, so `BTC-EUR.TO` is three more
+    // guaranteed misses on every refresh Yahoo did not answer. The exchange
+    // says so, whatever the symbol's last leg: `USDT` is no ISO code.
+    it("returns no alternates for a security on the crypto exchange", () => {
+      expect(service.getAlternateSymbols("BTC-EUR", "CRYPTO")).toEqual([]);
+      expect(service.getAlternateSymbols("BTC-USDT", "CRYPTO")).toEqual([]);
+      expect(service.getAlternateSymbols("BTC", "CRYPTO")).toEqual([]);
+    });
+
+    // A coin created before the lookup named `CRYPTO` still carries `CCC`.
+    it("returns no alternates for a coin still on Yahoo's CCC venue", () => {
+      expect(service.getAlternateSymbols("DOT-CAD", "CCC")).toEqual([]);
+    });
+
+    // The symbol's shape decides nothing: a hyphenated listing keeps its
+    // Canadian suffixes, as does a dotless symbol with no exchange.
+    it("keeps the alternates of a hyphenated listing", () => {
+      expect(service.getAlternateSymbols("ENB-PFU", "TSX")).toEqual([
+        "ENB-PFU.TO",
+        "ENB-PFU.V",
+        "ENB-PFU.CN",
+      ]);
+      expect(service.getAlternateSymbols("RY", null)).toEqual([
+        "RY.TO",
+        "RY.V",
+        "RY.CN",
+      ]);
+    });
+
+    // Each fetch path hands the security's exchange through, so a coin that
+    // misses costs one request, not four.
+    it("tries no alternates when a crypto quote misses", async () => {
+      mockFetchResponse({ chart: { result: [] } });
+
+      await service.fetchQuote("BTC-USDT", "CRYPTO");
+
+      expect(global.fetch).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -1603,6 +2198,10 @@ describe("YahooFinanceService", () => {
       expect(service.extractExchangeFromSymbol("CBA.AX")).toBe("ASX");
     });
 
+    it("should extract JSE from .JO suffix", () => {
+      expect(service.extractExchangeFromSymbol("NED.JO")).toBe("JSE");
+    });
+
     it("should return null for symbols without dot", () => {
       expect(service.extractExchangeFromSymbol("AAPL")).toBeNull();
     });
@@ -1673,6 +2272,12 @@ describe("YahooFinanceService", () => {
         ).toBeLessThan(0);
       });
 
+      it("should match a preferred JSE against a .JO result", () => {
+        expect(
+          service.getExchangePriority("NED.JO", "Johannesburg", ["JSE"]),
+        ).toBeLessThan(0);
+      });
+
       it("should rank first preferred higher than second preferred", () => {
         const first = service.getExchangePriority("VOD.L", "LSE", [
           "LSE",
@@ -1740,6 +2345,206 @@ describe("YahooFinanceService", () => {
           service.getExchangePriority("RELIANCE", "BOMBAY", ["BOMBAY"]),
         ).toBeLessThan(0);
       });
+    });
+  });
+
+  // Issue #2750: ten listed Preferred Exchanges had no Yahoo suffix, so the
+  // bare ticker was sent to Yahoo and priced whichever listing shares it
+  // (ASML on Amsterdam became the Nasdaq ADR, in USD).
+  describe("listed exchanges with a Yahoo suffix (issue #2750)", () => {
+    const cases: Array<{
+      code: string;
+      suffix: string;
+      ticker: string;
+      display: string;
+      currency: string;
+      longNames: string[];
+    }> = [
+      {
+        code: "AMS",
+        suffix: ".AS",
+        ticker: "ASML",
+        display: "Amsterdam",
+        currency: "EUR",
+        longNames: ["Amsterdam", "Euronext Amsterdam"],
+      },
+      {
+        code: "MIL",
+        suffix: ".MI",
+        ticker: "ENI",
+        display: "Milan",
+        currency: "EUR",
+        longNames: ["Milan", "Borsa Italiana"],
+      },
+      {
+        code: "STO",
+        suffix: ".ST",
+        ticker: "VOLV-B",
+        display: "Stockholm",
+        currency: "SEK",
+        longNames: ["Stockholm", "Stockholm Stock Exchange"],
+      },
+      {
+        code: "SHA",
+        suffix: ".SS",
+        ticker: "600519",
+        display: "Shanghai",
+        currency: "CNY",
+        longNames: ["Shanghai", "Shanghai Stock Exchange"],
+      },
+      {
+        code: "SHE",
+        suffix: ".SZ",
+        ticker: "000858",
+        display: "Shenzhen",
+        currency: "CNY",
+        longNames: ["Shenzhen", "Shenzhen Stock Exchange"],
+      },
+      {
+        code: "KRX",
+        suffix: ".KS",
+        ticker: "005930",
+        display: "KSE",
+        currency: "KRW",
+        longNames: ["KSE", "Korea", "Korea Exchange"],
+      },
+      {
+        code: "TAI",
+        suffix: ".TW",
+        ticker: "2330",
+        display: "Taiwan",
+        currency: "TWD",
+        longNames: ["Taiwan", "Taiwan Stock Exchange"],
+      },
+      {
+        code: "SGX",
+        suffix: ".SI",
+        ticker: "D05",
+        display: "SES",
+        currency: "SGD",
+        longNames: ["SES", "Singapore", "Singapore Exchange"],
+      },
+      {
+        code: "BSE",
+        suffix: ".BO",
+        ticker: "RELIANCE",
+        display: "BSE",
+        currency: "INR",
+        longNames: ["Bombay", "Bombay Stock Exchange"],
+      },
+      {
+        code: "NSE",
+        suffix: ".NS",
+        ticker: "RELIANCE",
+        display: "NSE",
+        currency: "INR",
+        longNames: ["National Stock Exchange of India"],
+      },
+    ];
+
+    describe.each(cases)("$code ($suffix)", (c) => {
+      const yahooSymbol = `${c.ticker}${c.suffix}`;
+
+      it("adds the suffix for the code and the exchange's names", () => {
+        expect(service.getYahooSymbol(c.ticker, c.code)).toBe(yahooSymbol);
+        expect(service.getYahooSymbol(c.ticker, c.code.toLowerCase())).toBe(
+          yahooSymbol,
+        );
+        for (const name of c.longNames) {
+          expect(service.getYahooSymbol(c.ticker, name)).toBe(yahooSymbol);
+        }
+      });
+
+      it("maps the suffix back to the canonical code", () => {
+        expect(service.extractExchangeFromSymbol(yahooSymbol)).toBe(c.code);
+      });
+
+      it("ranks a result first when the exchange is preferred", () => {
+        expect(
+          service.getExchangePriority(yahooSymbol, c.display, [c.code]),
+        ).toBe(-1);
+        // By the display name alone, as a result with an unknown suffix.
+        expect(
+          service.getExchangePriority(`${c.ticker}.XX`, c.display, [c.code]),
+        ).toBe(-1);
+      });
+
+      it("looks up the listing under the code and currency, and routes back to it", async () => {
+        mockFetchResponse({
+          quotes: [
+            {
+              symbol: yahooSymbol,
+              longname: "Listed company",
+              exchDisp: c.display,
+              typeDisp: "Equity",
+            },
+          ],
+        });
+
+        const result = await service.lookupSecurity(yahooSymbol);
+
+        expect(result).toEqual(
+          expect.objectContaining({
+            symbol: c.ticker,
+            exchange: c.code,
+            currencyCode: c.currency,
+          }),
+        );
+        expect(service.getYahooSymbol(result!.symbol, result!.exchange!)).toBe(
+          yahooSymbol,
+        );
+      });
+
+      it("asks Yahoo for the suffixed listing, never the bare ticker or a Canadian alternate", async () => {
+        mockFetchResponse({}, false, 404);
+
+        await service.fetchQuote(c.ticker, c.code);
+
+        const urls = (global.fetch as jest.Mock).mock.calls.map(
+          (call) => call[0] as string,
+        );
+        expect(urls).toHaveLength(1);
+        expect(urls[0]).toContain(encodeURIComponent(yahooSymbol));
+      });
+    });
+
+    // Every exchange a person can pick in Preferred Exchanges, or a tool can
+    // name, must reach its own listing on Yahoo: a new entry in
+    // SECURITY_EXCHANGES without a suffix here prices whatever listing shares
+    // the bare ticker. US venues need no suffix; a coin trades on no exchange.
+    const NO_SUFFIX_EXCHANGES = new Set([
+      "NYSE",
+      "NASDAQ",
+      "AMEX",
+      "ARCA",
+      "BATS",
+      "CRYPTO",
+    ]);
+    it.each(SECURITY_EXCHANGES.filter((e) => !NO_SUFFIX_EXCHANGES.has(e)))(
+      "routes the listed exchange %s to a suffix that maps back, with a currency",
+      (code) => {
+        const yahooSymbol = service.getYahooSymbol("TICK", code);
+        expect(yahooSymbol).toMatch(/^TICK\.[A-Z]+$/);
+        expect(service.extractExchangeFromSymbol(yahooSymbol)).toBe(code);
+        expect(
+          (service as any).getCurrencyFromExchange(code, yahooSymbol),
+        ).toMatch(/^[A-Z]{3}$/);
+        expect(service.getExchangePriority(yahooSymbol, "", [code])).toBe(-1);
+      },
+    );
+
+    it("keeps BSE and NSE apart: the same ticker, two listings", () => {
+      expect(service.getYahooSymbol("RELIANCE", "BSE")).toBe("RELIANCE.BO");
+      expect(service.getYahooSymbol("RELIANCE", "NSE")).toBe("RELIANCE.NS");
+      expect(
+        service.getExchangePriority("RELIANCE.NS", "NSE", ["BSE"]),
+      ).toBeGreaterThan(0);
+      expect(
+        service.getExchangePriority("RELIANCE.BO", "BSE", ["NSE"]),
+      ).toBeGreaterThan(0);
+      expect(
+        service.getExchangePriority("RELIANCE.BO", "BSE", ["NSE", "BSE"]),
+      ).toBe(-1);
     });
   });
 

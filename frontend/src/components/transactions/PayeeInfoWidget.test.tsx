@@ -1,5 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@/test/render';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@/test/render';
+import { usePreferencesStore } from '@/store/preferencesStore';
 import { PayeeInfoWidget } from './PayeeInfoWidget';
 import { Payee } from '@/types/payee';
 import { Category } from '@/types/category';
@@ -104,6 +105,7 @@ describe('PayeeInfoWidget', () => {
       {
         payeeName: 'Hydro One',
         payeeId: 'p-hydro',
+        currencyCode: 'CAD',
         amounts: [100, 100, 100.5],
         dates: ['2026-04-28', '2026-05-28', '2026-06-28'],
         frequency: 'monthly',
@@ -196,6 +198,25 @@ describe('PayeeInfoWidget', () => {
     expect(screen.getByText('Recurring: Monthly · CAD 100.50')).toBeInTheDocument();
   });
 
+  it('shows a recurring amount in the currency it was billed in (issue #2155)', async () => {
+    mockedTransactions.getRecurringCharges.mockResolvedValue([
+      {
+        payeeName: 'Hydro One',
+        payeeId: 'p-hydro',
+        currencyCode: 'USD',
+        amounts: [100, 100, 100.5],
+        dates: ['2026-04-28', '2026-05-28', '2026-06-28'],
+        frequency: 'monthly',
+        currentAmount: 100.5,
+        previousAmount: 100,
+        categoryName: 'Electricity',
+        categoryId: 'c-2',
+      },
+    ]);
+    await renderWidget();
+    expect(screen.getByText('Recurring: Monthly · USD 100.50')).toBeInTheDocument();
+  });
+
   it('hides the recurring line when cadence is irregular', async () => {
     mockedTransactions.getRecurringCharges.mockResolvedValue([]);
     await renderWidget();
@@ -241,6 +262,34 @@ describe('PayeeInfoWidget', () => {
     expect(mockPush).toHaveBeenCalledWith('/bills');
   });
 
+  it('notes the estimated amounts the period figures include', async () => {
+    mockedTransactions.getSummary.mockResolvedValue({
+      totalIncome: 50,
+      totalExpenses: 1200.5,
+      netCashFlow: -1150.5,
+      transactionCount: 12,
+      provisionalCount: 1,
+      lastTransactionDate: '2026-06-28',
+      byCurrency: {
+        CAD: { totalIncome: 50, totalExpenses: 1200.5, netCashFlow: -1150.5, transactionCount: 12 },
+      },
+    });
+    await renderWidget();
+    // The figures are shown, and one note covers them: the count does not say
+    // which figure holds the estimate, so none of them is marked.
+    expect(screen.getByText('CAD 1200.50')).toBeInTheDocument();
+    expect(screen.getByTestId('provisional-data-notice')).toHaveTextContent(
+      '1 amount in these figures is an estimate',
+    );
+    expect(screen.queryByTestId('provisional-mark')).not.toBeInTheDocument();
+  });
+
+  it('notes nothing without a provisional count', async () => {
+    await renderWidget();
+    expect(screen.getByText('CAD 1200.50')).toBeInTheDocument();
+    expect(screen.queryByTestId('provisional-data-notice')).not.toBeInTheDocument();
+  });
+
   it('shows the empty state when the period has no transactions', async () => {
     mockedTransactions.getSummary.mockResolvedValue({
       totalIncome: 0,
@@ -269,5 +318,35 @@ describe('PayeeInfoWidget', () => {
     expect(onEdit).toHaveBeenCalled();
     fireEvent.click(screen.getByLabelText('Hide payee info'));
     expect(onCollapse).toHaveBeenCalled();
+  });
+});
+
+describe('PayeeInfoWidget: the user day', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockedTransactions.getSummary.mockResolvedValue(null as never);
+    mockedTransactions.getGroupedTotals.mockResolvedValue([]);
+    mockedTransactions.getRecurringCharges.mockResolvedValue([]);
+    mockedPayees.getAliases.mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    usePreferencesStore.setState({ preferences: null });
+  });
+
+  it.each([
+    ['Pacific/Auckland', '2026-03-31T20:00:00Z', '2026-04-01', '2025-04-01'],
+    ['America/Los_Angeles', '2026-04-01T03:00:00Z', '2026-03-31', '2025-03-31'],
+    ['UTC', '2026-03-31T20:00:00Z', '2026-03-31', '2025-03-31'],
+  ])('%s looks back a year from the user today', async (timezone, instant, endDate, startDate) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(instant));
+    usePreferencesStore.setState({ preferences: { timezone } as never });
+    await renderWidget();
+    expect(mockedTransactions.getRecurringCharges).toHaveBeenCalledWith(
+      expect.objectContaining({ startDate, endDate }),
+    );
   });
 });

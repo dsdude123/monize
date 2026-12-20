@@ -1,7 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import {
   IsOptional,
-  IsNumber,
   IsUUID,
   IsString,
   IsBoolean,
@@ -14,12 +13,15 @@ import {
   IsDateString,
   MaxLength,
 } from "class-validator";
-import { Type } from "class-transformer";
+import { Transform, Type } from "class-transformer";
 import { IsCalendarDate } from "../../common/validators/is-calendar-date.validator";
 import { SanitizeHtml } from "../../common/decorators/sanitize-html.decorator";
 import { InvestmentSplitDto } from "../../transactions/dto/create-transaction-split.dto";
 import { SplitKind } from "../../transactions/entities/split-kind.enum";
 import { TRANSACTION_NOTE_MAX_LENGTH } from "../../common/transaction-note";
+import { IsMoneyAmount } from "../../common/validators/is-money-amount.validator";
+import { IsFxRate } from "../../common/validators/is-fx-rate.validator";
+import { IsShareQuantity } from "../../common/validators/is-share-quantity.validator";
 
 class InlineSplitDto {
   // Id of the scheduled/override split this inline row came from (issue #1167
@@ -71,10 +73,27 @@ class InlineSplitDto {
   investment?: InvestmentSplitDto;
 
   @ApiPropertyOptional({ description: "Amount for this split" })
-  @IsNumber({ maxDecimalPlaces: 4 })
+  @IsMoneyAmount()
   @Min(-999999999999)
   @Max(999999999999)
   amount: number;
+
+  // What this transfer line says arrives, unsigned, in the target account's
+  // currency (INV-SCHEDSPLITFX-001): what the posting credits
+  // instead of the market conversion for its date.
+  @ApiPropertyOptional({
+    description:
+      "Amount received by the target account, in its currency; cross-currency transfer lines only",
+  })
+  @IsOptional()
+  // An emptied field is `null`, whichever way a client spells it: an empty
+  // string skips the validators below and must not reach the service as one.
+  @Transform(({ value }: { value: unknown }) => (value === "" ? null : value))
+  @ValidateIf((_o, v) => v !== null && v !== "")
+  @IsMoneyAmount()
+  @Min(0)
+  @Max(999999999999)
+  transferTargetAmount?: number | null;
 
   @ApiPropertyOptional({ description: "Memo for this split" })
   @IsOptional()
@@ -116,7 +135,7 @@ export class PostScheduledTransactionDto {
 
   @ApiPropertyOptional({ description: "Override amount for this posting only" })
   @IsOptional()
-  @IsNumber({ maxDecimalPlaces: 4 })
+  @IsMoneyAmount()
   @Min(-999999999999)
   @Max(999999999999)
   amount?: number;
@@ -126,7 +145,7 @@ export class PostScheduledTransactionDto {
       "Override foreign amount for this posting only, in the schedule's entry currency. Ignored unless the schedule carries a foreign currency; the account-currency amount is derived from it at the rate for the posting date.",
   })
   @IsOptional()
-  @IsNumber({ maxDecimalPlaces: 4 })
+  @IsMoneyAmount()
   @Min(-999999999999)
   @Max(999999999999)
   originalAmount?: number;
@@ -136,8 +155,7 @@ export class PostScheduledTransactionDto {
       "Override exchange rate for this posting only (account-currency units per 1 unit of the entry currency). Defaults to the stored rate for the posting date.",
   })
   @IsOptional()
-  @IsNumber({ maxDecimalPlaces: 10 })
-  @Min(0.000001)
+  @IsFxRate()
   exchangeRate?: number;
 
   @ApiPropertyOptional({
@@ -184,7 +202,7 @@ export class PostScheduledTransactionDto {
     description: "Override quantity for this posting only (investment kind)",
   })
   @IsOptional()
-  @IsNumber({ maxDecimalPlaces: 8 })
+  @IsShareQuantity()
   @Min(0)
   @Max(999999999999)
   investmentQuantity?: number;
@@ -193,7 +211,7 @@ export class PostScheduledTransactionDto {
     description: "Override price for this posting only (investment kind)",
   })
   @IsOptional()
-  @IsNumber({ maxDecimalPlaces: 10 })
+  @IsMoneyAmount(10)
   @Min(0)
   @Max(999999999999)
   investmentPrice?: number;
@@ -203,7 +221,7 @@ export class PostScheduledTransactionDto {
       "Override total amount for this posting only (investment kind, amount-only actions)",
   })
   @IsOptional()
-  @IsNumber({ maxDecimalPlaces: 4 })
+  @IsMoneyAmount(4)
   @Min(-999999999999)
   @Max(999999999999)
   investmentTotalAmount?: number;

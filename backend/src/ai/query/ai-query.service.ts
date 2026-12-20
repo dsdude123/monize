@@ -62,6 +62,7 @@ export interface QueryRunOptions {
  * A tool is never listed when it writes, shows a confirm card, reads data
  * behind an `@OwnerOnly` or non-`@AllowDelegate` route, or is not yet reviewed:
  * a new tool is withheld from delegates until it is added here on purpose.
+ * `search_help` reads only the public user guide, never a user's data.
  */
 export const DELEGATE_ALLOWED_AI_TOOLS: readonly string[] = [
   "list_transactions",
@@ -78,6 +79,10 @@ export const DELEGATE_ALLOWED_AI_TOOLS: readonly string[] = [
   "list_payees",
   "generate_report",
   "list_warranties",
+  "search_help",
+  // `GET /tags` and `GET /tags/usage` are `@AllowDelegate`, and a full-scope
+  // delegate's usage is the owner's (no account narrows it).
+  "list_tags",
 ];
 
 /**
@@ -94,6 +99,11 @@ export const DELEGATE_ALLOWED_AI_TOOLS: readonly string[] = [
 export const DELEGATE_DENIED_AI_TOOLS: readonly string[] = [
   "manage_transactions",
   "manage_payees",
+  "manage_tags",
+  "manage_categories",
+  // Prepares a confirm card for a write (its `list` is folded into the tool).
+  "manage_tax_forms",
+  "manage_category_tax_lines",
   "manage_securities",
   "manage_investment_transactions",
   "manage_transaction_rules",

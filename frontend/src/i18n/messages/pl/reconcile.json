@@ -1,5 +1,6 @@
 {
   "title": "Uzgodnij konto",
+  "eyebrow": "Arkusz uzgodnienia",
   "subtitle": "Porównaj swoje zapisy z wyciągiem bankowym",
   "subtitleActive": "Uzgadnianie: {name}",
   "setup": {
@@ -10,6 +11,15 @@
     "statementDateLabel": "Data wyciągu",
     "statementBalanceLabel": "Saldo końcowe wyciągu",
     "start": "Rozpocznij uzgadnianie"
+  },
+  "previousStatement": {
+    "balance": "Poprzedni wyciąg ({date}) zakończył się saldem {amount}. Ten wyciąg powinien zaczynać się od tego salda.",
+    "balanceShort": "Poprzednio: {amount} dnia {date}",
+    "noBalance": "Poprzedni wyciąg ({date}) zapisano bez salda końcowego.",
+    "noBalanceShort": "Poprzednio ({date}): brak zapisanego salda",
+    "none": "Dla tego konta nie zapisano wcześniejszego wyciągu.",
+    "loadFailed": "Nie udało się wczytać poprzedniego wyciągu.",
+    "retry": "Spróbuj ponownie"
   },
   "summary": {
     "statementBalance": "Saldo wyciągu",
@@ -52,7 +62,13 @@
     "noPayment": "Nie znaleziono zaplanowanej płatności dla tego konta. Czy chcesz utworzyć płatność dla uzgodnionego salda <b>{amount}</b>?",
     "createPayment": "Utwórz zaplanowaną płatność",
     "backToAccounts": "Powrót do kont",
-    "reconcileAnother": "Uzgodnij kolejne konto"
+    "reconcileAnother": "Uzgodnij kolejne konto",
+    "viewStatements": "Zobacz wyciągi tego konta"
+  },
+  "statementFiles": {
+    "hint": "Przechowuj wyciąg z dnia {date} razem z tym kontem. Dodanie pliku zapisuje wyciąg.",
+    "add": "Dodaj pliki wyciągu",
+    "ensureFailed": "Nie udało się zarejestrować wyciągu"
   },
   "toasts": {
     "loadAccountsFailed": "Nie udało się wczytać kont",
@@ -76,6 +92,8 @@
     "title": "Usuń transakcję",
     "message": "Usunąć tę transakcję? Zostanie usunięta z konta i z tego uzgodnienia.",
     "transferTitle": "Usuń przelew",
+    "splitLegTitle": "Usuń przelew z podziału",
+    "splitLegMessage": "Ten przelew jest jedną linią transakcji podzielonej {hasPayee, select, true {z {payee} } other {}}z dnia {date}. Usunięcie usuwa tylko tę linię i przelicza sumę podziału. Podział i jego pozostałe linie zostają. Zostanie też usunięty z tego uzgodnienia.",
     "transferMessage": "Usunąć ten przelew? Obie jego strony zostaną usunięte, na tym koncie i na drugim."
   },
   "stale": {

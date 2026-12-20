@@ -1,4 +1,5 @@
 import {
+  periodStartForDate,
   bucketStartSql,
   enumerateIncomeExpensePeriods,
   periodKeyForStart,
@@ -6,6 +7,20 @@ import {
 } from "./income-expense-buckets";
 
 describe("income vs expenses bucketing", () => {
+  describe("periodStartForDate", () => {
+    it("names the month and the year a date falls in", () => {
+      expect(periodStartForDate("2025-03-17", "month")).toBe("2025-03-01");
+      expect(periodStartForDate("2025-03-17", "year")).toBe("2025-01-01");
+    });
+
+    it("names the week by its first day for the user's week start", () => {
+      // 2025-03-19 is a Wednesday.
+      expect(periodStartForDate("2025-03-19", "week", 1)).toBe("2025-03-17");
+      expect(periodStartForDate("2025-03-19", "week", 0)).toBe("2025-03-16");
+      expect(periodStartForDate("2025-03-19", "week", 3)).toBe("2025-03-19");
+    });
+  });
+
   describe("weekTruncOffsetDays", () => {
     it("shifts nothing for a Monday start, which is what PostgreSQL already does", () => {
       expect(weekTruncOffsetDays(1)).toBe(0);
@@ -30,6 +45,12 @@ describe("income vs expenses bucketing", () => {
       expect(sql).not.toContain("make_interval");
     });
 
+    it("truncates to the year for the breakdown's yearly funds (issue #2413)", () => {
+      const sql = bucketStartSql("year", "t.transaction_date", "$3");
+      expect(sql).toContain("date_trunc('year', t.transaction_date)");
+      expect(sql).not.toContain("make_interval");
+    });
+
     it("shifts, truncates and shifts back for a week", () => {
       const sql = bucketStartSql("week", "t.transaction_date", "$3");
       expect(sql).toContain("date_trunc('week'");
@@ -48,6 +69,19 @@ describe("income vs expenses bucketing", () => {
   });
 
   describe("enumerateIncomeExpensePeriods", () => {
+    it("covers every year the window touches, keyed YYYY", () => {
+      const periods = enumerateIncomeExpensePeriods(
+        "2024-03-15",
+        "2025-06-30",
+        "year",
+      );
+      expect(periods).toEqual([
+        { period: "2024", periodStart: "2024-01-01", periodEnd: "2024-12-31" },
+        { period: "2025", periodStart: "2025-01-01", periodEnd: "2025-12-31" },
+      ]);
+      expect(periodKeyForStart("2025-01-01", "year")).toBe("2025");
+    });
+
     it("covers every month the window touches, partial months included", () => {
       const periods = enumerateIncomeExpensePeriods(
         "2025-01-15",

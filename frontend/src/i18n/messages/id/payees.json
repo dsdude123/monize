@@ -37,7 +37,8 @@
       "withoutCategory": "Tanpa Kategori"
     },
     "applyDefaultCategories": "Terapkan Kategori Default",
-    "lookupSettings": "Pengaturan pencarian penerima"
+    "lookupSettings": "Pengaturan pencarian penerima",
+    "eyebrow": "Indeks penerima"
   },
   "list": {
     "columns": {
@@ -78,10 +79,18 @@
     "toasts": {
       "deleted": "Penerima berhasil dihapus",
       "deleteFailed": "Gagal menghapus penerima"
+    },
+    "inUse": {
+      "mergeHint": "Untuk mempertahankan item ini, gabungkan penerima pembayaran ini ke penerima lain. Penggabungan memindahkan semua item ke penerima yang Anda pilih.",
+      "mergeInstead": "Gabungkan saja"
     }
   },
   "form": {
     "nameLabel": "Nama Penerima",
+    "abbreviationsLabel": "Singkatan (opsional)",
+    "abbreviationsPlaceholder": "hd, depot",
+    "abbreviationsTaken": "Salah satu singkatan ini sudah digunakan oleh penerima atau kategori lain",
+    "abbreviationsHelp": "Kode pendek yang memunculkan penerima ini saat diketik di transaksi atau Tambah Cepat. Pisahkan dengan koma; masing-masing harus unik di antara penerima dan kategori Anda.",
     "categoryLabel": "Kategori Default",
     "notesLabel": "Catatan (opsional)",
     "websiteLabel": "Situs web",
@@ -115,6 +124,8 @@
     "addAsAliasLabel": "Tambahkan \"{name}\" sebagai alias pada penerima target",
     "willLabel": "Ini akan:",
     "willMoveTransactions": "Memindahkan semua transaksi dari \"{source}\" ke \"{target}\"",
+    "willRepointRules": "{count, plural, one {Ubah # aturan yang memakai \"{source}\" agar memakai \"{target}\"} other {Ubah # aturan yang memakai \"{source}\" agar memakai \"{target}\"}}",
+    "willRepointReports": "{count, plural, one {Ubah # laporan kustom yang memfilter \"{source}\" agar memfilter \"{target}\"} other {Ubah # laporan kustom yang memfilter \"{source}\" agar memfilter \"{target}\"}}",
     "willAddAlias": "Menambahkan \"{source}\" sebagai alias agar impor di masa depan cocok otomatis",
     "willDelete": "Menghapus penerima \"{source}\"",
     "merging": "Menggabungkan...",
@@ -125,7 +136,8 @@
       "aliasAdded": "alias ditambahkan",
       "sourceDeleted": "\"{name}\" dihapus",
       "failed": "Gagal menggabungkan penerima"
-    }
+    },
+    "targetPlaceholder": "Pilih penerima tujuan..."
   },
   "categoryAutoAssign": {
     "title": "Tetapkan Kategori Default Otomatis",
@@ -163,7 +175,8 @@
       "backfilled": "{count, plural, one {Dikategorikan # transaksi} other {Dikategorikan # transaksi}}",
       "loadFailed": "Gagal memuat saran",
       "applyFailed": "Gagal menerapkan penugasan kategori"
-    }
+    },
+    "transactionCount": "{count} transaksi"
   },
   "autoMerge": {
     "title": "Gabungkan Penerima Otomatis",
@@ -256,7 +269,10 @@
       "deactivated": "{count, plural, one {Dinonaktifkan # penerima} other {Dinonaktifkan # penerima}}",
       "loadFailed": "Gagal memuat pratinjau",
       "deactivateFailed": "Gagal menonaktifkan penerima"
-    }
+    },
+    "rangeMin": "6 bulan",
+    "rangeMid": "5 tahun",
+    "rangeMax": "10 tahun"
   },
   "reactivate": {
     "title": "Aktifkan Kembali Penerima",
@@ -289,7 +305,9 @@
     "nameRequired": "Nama penerima wajib diisi",
     "emailInvalid": "Masukkan alamat email yang valid",
     "phoneInvalid": "Masukkan nomor telepon yang valid",
-    "phoneNeedsCountryCode": "Tambahkan kode negara, misalnya +1 206 448 8762"
+    "phoneNeedsCountryCode": "Tambahkan kode negara, misalnya +1 206 448 8762",
+    "abbreviationsTooMany": "Penerima dapat memiliki paling banyak 10 singkatan",
+    "abbreviationTooLong": "Setiap singkatan paling banyak 20 karakter"
   },
   "defaultCategoryBackfill": {
     "allConfirmTitle": "Terapkan kategori default?",

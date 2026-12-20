@@ -12,9 +12,20 @@ import { tr } from "../i18n/translate";
 import { DataSource, EntityManager, In } from "typeorm";
 import { acquireAdvisoryLock, LockScope } from "../common/db/locks";
 import { withScopedDb } from "../common/db/scoped-db";
+import {
+  RecordInUseEntry,
+  recordInUseException,
+  recordInUseSummary,
+} from "../common/helpers/record-in-use";
+import { findSecurityReferences } from "./security-references";
+import { roundToDecimals } from "../common/round.util";
+import { assertSecurityCurrencyIsFiatIn } from "./security-currency-kind.util";
+import { CurrenciesService } from "../currencies/currencies.service";
 import { returnedRows } from "../common/db/query-result";
 import { findTradeListings } from "./trade-listings";
+import { escapeLikePattern } from "../transactions/transaction-search.util";
 import { Security } from "./entities/security.entity";
+import { SecurityActiveFilter } from "./security-enums";
 import { SecurityTag } from "./entities/security-tag.entity";
 import { Holding } from "./entities/holding.entity";
 import { InvestmentTransaction } from "./entities/investment-transaction.entity";
@@ -46,7 +57,11 @@ import {
   countryForCurrency,
   COUNTRY_OPTIONS,
 } from "./security-enums";
-import { todayYMD } from "../common/date-utils";
+import {
+  notAfterTodaySql,
+  readerToday,
+  USER_DATED_PRICE_SOURCES,
+} from "./latest-price.util";
 import {
   DailyPriceChange,
   PricePoint,
@@ -136,6 +151,11 @@ export interface UpdateSecurityPreview {
   exchange: string | null;
   currencyCode: string;
   isFavourite: boolean;
+  /**
+   * The active state the edit sets; absent when it leaves it alone, so the
+   * commit never writes back a state read before a concurrent change.
+   */
+  isActive?: boolean;
   /** Manual country allocation (decimal 0-1 weights), when the edit sets it. */
   countryWeightings: { name: string; weight: number }[] | null;
   /** Manual asset-class allocation (decimal 0-1 weights), when the edit sets it. */
@@ -147,6 +167,23 @@ export interface DeleteSecurityPreview {
   securityId: string;
   symbol: string;
   name: string;
+}
+
+/** Refuse (409) while any row outside the security's own prices and tags still uses it. */
+function refuseWhileReferenced(
+  symbol: string,
+  references: RecordInUseEntry[],
+): void {
+  if (references.length === 0) return;
+  const summary = recordInUseSummary(references);
+  throw recordInUseException(
+    tr(
+      "errors.securities.inUse",
+      `Security "${symbol}" cannot be deleted: it is still used by ${summary}. Remove or reassign these first.`,
+      { symbol, summary },
+    ),
+    references,
+  );
 }
 
 /** One candidate returned by the LLM/MCP security lookup tool. */
@@ -169,16 +206,54 @@ export interface LlmSecurityLookup {
   candidates: LlmSecurityLookupCandidate[];
 }
 
-/** One security held in an account, as listed by `manage_securities`. */
-export interface LlmAccountSecurity {
+/** One of the user's securities, as listed by `manage_securities`. */
+export interface LlmSecurity {
   symbol: string;
   name: string;
   securityType: string | null;
   exchange: string | null;
   currencyCode: string;
   isFavourite: boolean;
+  /** False for a deactivated security, hidden from the active lists. */
+  isActive: boolean;
+}
+
+/** The most securities a `manage_securities` list without an account returns. */
+export const LLM_SECURITY_LIST_LIMIT = 200;
+
+/** The securities a `manage_securities` list without an account returns. */
+export interface LlmSecurityList {
+  /** At most `LLM_SECURITY_LIST_LIMIT`, by symbol. */
+  securities: LlmSecurity[];
+  /** Every security matching the filter, listed or not. */
+  totalCount: number;
+  /** True when `securities` is fewer than `totalCount`. */
+  truncated: boolean;
+}
+
+/** One security held in an account, as listed by `manage_securities`. */
+export interface LlmAccountSecurity extends LlmSecurity {
   quantity: number;
   averageCost: number | null;
+}
+
+/** The `isActive` value a filter keeps, or undefined for both. */
+function activeStateOf(status: SecurityActiveFilter): boolean | undefined {
+  if (status === "active") return true;
+  if (status === "inactive") return false;
+  return undefined;
+}
+
+function llmSecurity(security: Security): LlmSecurity {
+  return {
+    symbol: security.symbol,
+    name: security.name,
+    securityType: security.securityType ?? null,
+    exchange: security.exchange ?? null,
+    currencyCode: security.currencyCode,
+    isFavourite: security.isFavourite,
+    isActive: security.isActive,
+  };
 }
 
 @Injectable()
@@ -196,6 +271,9 @@ export class SecuritiesService {
     private bondPriceService: BondPriceService,
     @Inject(forwardRef(() => BondSeriesService))
     private bondSeriesService: BondSeriesService,
+    // forwardRef: CurrenciesModule and this module import each other.
+    @Inject(forwardRef(() => CurrenciesService))
+    private currenciesService: CurrenciesService,
   ) {}
 
   /**
@@ -567,7 +645,7 @@ export class SecuritiesService {
     return [...byKey.values()]
       .map(({ name, weight }) => ({
         name,
-        weight: Math.round(weight * 10000) / 10000,
+        weight: roundToDecimals(weight, 4),
       }))
       .sort((a, b) => b.weight - a.weight);
   }
@@ -725,6 +803,24 @@ export class SecuritiesService {
     return normalizeWebsite(value);
   }
 
+  /**
+   * A security priced from a web page table needs the page: without it every
+   * refresh answers nothing. The form asks for it; this holds the API to it.
+   */
+  private assertQuotePageNamed(
+    quoteProvider: string | null,
+    quoteUrl: string | null,
+  ): void {
+    if (quoteProvider === "html_table" && !quoteUrl) {
+      throw new BadRequestException(
+        tr(
+          "errors.securities.quoteUrlRequired",
+          "A security priced from a web page table needs the page address.",
+        ),
+      );
+    }
+  }
+
   async create(
     userId: string,
     createSecurityDto: CreateSecurityDto,
@@ -741,6 +837,13 @@ export class SecuritiesService {
     if ("irWebsite" in securityData) {
       securityData.irWebsite = this.normalizeWebsite(securityData.irWebsite);
     }
+    if ("quoteUrl" in securityData) {
+      securityData.quoteUrl = securityData.quoteUrl?.trim() || null;
+    }
+    this.assertQuotePageNamed(
+      securityData.quoteProvider ?? null,
+      securityData.quoteUrl ?? null,
+    );
 
     const saved = await withScopedDb(this.dataSource, async (m) => {
       // Check if symbol already exists for this user
@@ -757,6 +860,16 @@ export class SecuritiesService {
           ),
         );
       }
+
+      // A security is priced in fiat (INV-CRYPTO-001), refused before the write.
+      await assertSecurityCurrencyIsFiatIn(m, securityData.currencyCode);
+      // The currency may have no row yet (an exchange's currency nobody on
+      // this deployment added, e.g. from an AI or MCP lookup): create it for
+      // this user in this transaction, before the save needs its foreign key.
+      await this.currenciesService.ensureCurrencyForUser(
+        userId,
+        securityData.currencyCode,
+      );
 
       if (!securityData.bondProgramId) securityData.bondAutoFetch = false;
       if (securityData.bondProgramId) {
@@ -845,13 +958,13 @@ export class SecuritiesService {
       security_id: string;
       source: string | null;
       close_price: string | number | null;
-    }> = await withScopedDb(this.dataSource, (m) =>
+    }> = await withScopedDb(this.dataSource, async (m) =>
       m.query(
         `SELECT DISTINCT ON (security_id) security_id, source, close_price
          FROM security_prices
-         WHERE security_id = ANY($1::uuid[])
+         WHERE security_id = ANY($1::uuid[]) AND ${notAfterTodaySql("$2", "$3")}
          ORDER BY security_id, price_date DESC, created_at DESC`,
-        [ids],
+        [ids, await readerToday(m), USER_DATED_PRICE_SOURCES],
       ),
     );
     const latestById = new Map(rows.map((r) => [r.security_id, r]));
@@ -987,6 +1100,8 @@ export class SecuritiesService {
       security.quoteProvider = updateSecurityDto.quoteProvider ?? null;
     if (updateSecurityDto.msnInstrumentId !== undefined)
       security.msnInstrumentId = updateSecurityDto.msnInstrumentId ?? null;
+    if (updateSecurityDto.quoteUrl !== undefined)
+      security.quoteUrl = updateSecurityDto.quoteUrl?.trim() || null;
     // One canonical spelling: the same instrument in capitals is not a change.
     if (updateSecurityDto.bondProgramId !== undefined)
       security.bondProgramId =
@@ -1014,9 +1129,20 @@ export class SecuritiesService {
       (security.quoteProvider &&
         security.quoteProvider !== beforeData.quoteProvider) ||
       (security.msnInstrumentId &&
-        security.msnInstrumentId !== beforeData.msnInstrumentId)
+        security.msnInstrumentId !== beforeData.msnInstrumentId) ||
+      (security.quoteUrl && security.quoteUrl !== beforeData.quoteUrl)
     ) {
       security.skipPriceUpdates = false;
+    }
+    // The row as it will be written, before anything is: a refusal writes
+    // nothing. Only a request that touches the provider or the address is held
+    // to it, so a security saved before this check existed can still be renamed
+    // or starred while it waits for its address.
+    if (
+      updateSecurityDto.quoteProvider !== undefined ||
+      updateSecurityDto.quoteUrl !== undefined
+    ) {
+      this.assertQuotePageNamed(security.quoteProvider, security.quoteUrl);
     }
 
     // Accounts whose derived state must be refreshed after the commit because the
@@ -1044,8 +1170,10 @@ export class SecuritiesService {
         bond_auto_fetch: boolean;
         security_type: string | null;
         currency_code: string;
+        is_active: boolean;
       }> = await m.query(
-        `SELECT bond_program_id, bond_auto_fetch, security_type, currency_code
+        `SELECT bond_program_id, bond_auto_fetch, security_type, currency_code,
+                is_active
            FROM securities
           WHERE id = $1 AND user_id = $2
           FOR UPDATE`,
@@ -1075,12 +1203,33 @@ export class SecuritiesService {
       if (updateSecurityDto.currencyCode === undefined) {
         security.currencyCode = current.currency_code;
       }
+      // The active state comes from the locked row too, so an edit that does
+      // not name it cannot undo a concurrent (de)activation. A deactivation is
+      // refused while shares are held, as `deactivate` refuses it: decided on
+      // the value change against the locked row, so a resent `false` on an
+      // already inactive security is not a new decision.
+      if (updateSecurityDto.isActive === undefined) {
+        security.isActive = current.is_active;
+      } else if (!security.isActive && current.is_active) {
+        await this.assertNoSharesHeld(m, userId, id);
+      }
       beforeData.bondProgramId = current.bond_program_id;
       beforeData.bondAutoFetch = current.bond_auto_fetch;
+      beforeData.isActive = current.is_active;
 
       linkChanged = security.bondProgramId !== current.bond_program_id;
       const currencyChanged = security.currencyCode !== current.currency_code;
       const typeChanged = security.securityType !== current.security_type;
+
+      // A security is priced in fiat (INV-CRYPTO-001); only a currency that
+      // moved is checked, so a resent stored code is not a new decision.
+      if (currencyChanged) {
+        await assertSecurityCurrencyIsFiatIn(m, security.currencyCode);
+        await this.currenciesService.ensureCurrencyForUser(
+          userId,
+          security.currencyCode,
+        );
+      }
 
       // A link the instrument cannot honour is refused here, in the write's own
       // transaction and before it. Also on a currency or type change of a
@@ -1162,20 +1311,52 @@ export class SecuritiesService {
   async deactivate(userId: string, id: string): Promise<Security> {
     const security = await this.findOne(userId, id);
 
-    // Check if security has any holdings with non-zero quantity
-    // Using ABS() to handle potential small negative values from rounding
-    const holdingsCount = await withScopedDb(this.dataSource, (m) =>
-      m
-        .getRepository(Holding)
-        .createQueryBuilder("holding")
-        .leftJoin("holding.account", "account")
-        .where("holding.securityId = :securityId", { securityId: id })
-        .andWhere("account.userId = :userId", { userId })
-        .andWhere("ABS(holding.quantity) > :threshold", {
-          threshold: 0.00000001,
-        })
-        .getCount(),
-    );
+    // One transaction, the security row locked `FOR UPDATE` before the
+    // holdings are counted: an investment write reads the row `FOR KEY SHARE`
+    // (`assertSecuritiesActiveIn`), which conflicts with it, so a write in
+    // flight commits before the count is taken and a write arriving after
+    // this commit sees the row inactive and refuses (#2323). The row lock is
+    // this transaction's only lock, so it never waits on a writer while one
+    // waits on it.
+    return withScopedDb(this.dataSource, async (m) => {
+      await m.query(
+        "SELECT id FROM securities WHERE id = $1 AND user_id = $2 FOR UPDATE",
+        [security.id, userId],
+      );
+
+      await this.assertNoSharesHeld(m, userId, id);
+
+      // A targeted UPDATE, not a save of the row read above: a full save would
+      // write back every column of a stale read, e.g. a bond link changed in
+      // between (INV-BOND-005).
+      const repo = m.getRepository(Security);
+      await repo.update({ id: security.id, userId }, { isActive: false });
+      return repo.findOneOrFail({ where: { id: security.id, userId } });
+    });
+  }
+
+  /**
+   * Refuse deactivating a security while any account still holds shares of it.
+   * Called inside the deactivating write's transaction, after the security row
+   * is locked `FOR UPDATE` (`deactivate`, `update`), so a concurrent investment
+   * write commits before the count or sees the row inactive and refuses.
+   * ABS() tolerates a rounding residue below zero.
+   */
+  private async assertNoSharesHeld(
+    m: EntityManager,
+    userId: string,
+    securityId: string,
+  ): Promise<void> {
+    const holdingsCount = await m
+      .getRepository(Holding)
+      .createQueryBuilder("holding")
+      .leftJoin("holding.account", "account")
+      .where("holding.securityId = :securityId", { securityId })
+      .andWhere("account.userId = :userId", { userId })
+      .andWhere("ABS(holding.quantity) > :threshold", {
+        threshold: 0.00000001,
+      })
+      .getCount();
 
     if (holdingsCount > 0) {
       throw new ForbiddenException(
@@ -1185,15 +1366,6 @@ export class SecuritiesService {
         ),
       );
     }
-
-    // A targeted UPDATE, not a save of the row read above: a full save would
-    // write back every column of a stale read, e.g. a bond link changed in
-    // between (INV-BOND-005).
-    return withScopedDb(this.dataSource, async (m) => {
-      const repo = m.getRepository(Security);
-      await repo.update({ id: security.id, userId }, { isActive: false });
-      return repo.findOneOrFail({ where: { id: security.id, userId } });
-    });
   }
 
   async activate(userId: string, id: string): Promise<Security> {
@@ -1210,57 +1382,30 @@ export class SecuritiesService {
 
   async remove(userId: string, id: string): Promise<void> {
     const security = await this.findOne(userId, id);
-
-    // Check for any holdings with non-zero quantity
-    // Using ABS() to handle potential small negative values from rounding
-    const holdingsCount = await withScopedDb(this.dataSource, (m) =>
-      m
-        .getRepository(Holding)
-        .createQueryBuilder("holding")
-        .leftJoin("holding.account", "account")
-        .where("holding.securityId = :securityId", { securityId: id })
-        .andWhere("account.userId = :userId", { userId })
-        .andWhere("ABS(holding.quantity) > :threshold", {
-          threshold: 0.00000001,
-        })
-        .getCount(),
-    );
-
-    if (holdingsCount > 0) {
-      throw new ForbiddenException(
-        tr(
-          "errors.securities.cannotDeleteWithHoldings",
-          "Cannot delete security that has holdings. Remove all holdings first.",
-        ),
-      );
-    }
-
-    // Check for any investment transactions referencing this security
-    // includes VOID rows: records read -- a VOID row still references the
-    // security and would be orphaned by the delete.
-    const transactionsCount = await withScopedDb(this.dataSource, (m) =>
-      m
-        .getRepository(InvestmentTransaction)
-        .createQueryBuilder("tx")
-        .where("tx.securityId = :securityId", { securityId: id })
-        .andWhere("tx.userId = :userId", { userId })
-        .getCount(),
-    );
-
-    if (transactionsCount > 0) {
-      throw new ForbiddenException(
-        tr(
-          "errors.securities.cannotDeleteWithTransactions",
-          "Cannot delete security that has investment transactions. Delete all related transactions first.",
-        ),
-      );
-    }
-
-    // Clean up any zero-quantity holding records before deleting the security,
-    // then delete the security itself -- one transaction so a failure can never
-    // strand the holdings without their security.
     const beforeData = { ...security };
+
+    // Lock, count and delete in one transaction: a reference committed while
+    // this waits for the lock is counted, and a refusal has written nothing.
+    // Zero-quantity holdings are bookkeeping and go with the security.
     await withScopedDb(this.dataSource, async (m) => {
+      const locked = await m.getRepository(Security).findOne({
+        where: { id, userId },
+        lock: { mode: "pessimistic_write" },
+      });
+      if (!locked) {
+        throw new NotFoundException(
+          tr(
+            "errors.securities.notFoundById",
+            `Security with ID ${id} not found`,
+            { id },
+          ),
+        );
+      }
+      refuseWhileReferenced(
+        locked.symbol,
+        await findSecurityReferences(m, userId, id),
+      );
+
       const holdingsRepo = m.getRepository(Holding);
       const zeroHoldings = await holdingsRepo
         .createQueryBuilder("holding")
@@ -1273,7 +1418,7 @@ export class SecuritiesService {
       }
 
       // Security prices cascade-delete via FK constraint
-      await m.getRepository(Security).remove(security);
+      await m.getRepository(Security).remove(locked);
     });
 
     this.actionHistoryService.record(userId, {
@@ -1306,6 +1451,7 @@ export class SecuritiesService {
     if (securities.length === 0) return [];
 
     const ids = securities.map((s) => s.id);
+    const today = await withScopedDb(this.dataSource, readerToday);
     // Two most recent prices per security in a single pass. The dates come with
     // them: whether the pair is a daily move at all is a question about when
     // the two closes are, not only what they are.
@@ -1320,11 +1466,11 @@ export class SecuritiesService {
          SELECT security_id, close_price, price_date,
                 ROW_NUMBER() OVER (PARTITION BY security_id ORDER BY price_date DESC) as rn
          FROM security_prices
-         WHERE security_id = ANY($1::uuid[])
+         WHERE security_id = ANY($1::uuid[]) AND ${notAfterTodaySql("$2", "$3")}
        ) sub
        WHERE rn <= 2
        ORDER BY security_id, rn`,
-        [ids],
+        [ids, today, USER_DATED_PRICE_SOURCES],
       ),
     );
 
@@ -1335,7 +1481,6 @@ export class SecuritiesService {
       priceMap.set(row.security_id, existing);
     }
 
-    const today = todayYMD();
     return securities.map((s) => {
       const prices = priceMap.get(s.id) || [];
       // The price shown is the latest close there is, even when it is too old
@@ -1367,20 +1512,21 @@ export class SecuritiesService {
   async getDailyPriceChange(
     securityId: string,
   ): Promise<DailyPriceChange | null> {
+    const today = await withScopedDb(this.dataSource, readerToday);
     const rows: Array<{ close_price: string; price_date: string }> =
       await withScopedDb(this.dataSource, (m) =>
         m.query(
           `SELECT close_price, TO_CHAR(price_date, 'YYYY-MM-DD') AS price_date
              FROM security_prices
-           WHERE security_id = $1
+           WHERE security_id = $1 AND ${notAfterTodaySql("$2", "$3")}
            ORDER BY price_date DESC
            LIMIT 2`,
-          [securityId],
+          [securityId, today, USER_DATED_PRICE_SOURCES],
         ),
       );
     return resolveDailyPriceChange(
       rows.map((r) => ({ price: Number(r.close_price), date: r.price_date })),
-      todayYMD(),
+      today,
     );
   }
 
@@ -1400,37 +1546,63 @@ export class SecuritiesService {
   }
 
   /**
-   * The securities with a non-zero holding in one account, ordered by symbol.
-   * Backs the `list` operation of `manage_securities` on both tool surfaces.
-   * The caller resolves the account (and so its ownership); the user filter on
-   * the security keeps the query tenant-safe regardless.
+   * The securities with a non-zero holding in one account, ordered by symbol,
+   * narrowed by active state. Backs the `list` operation of
+   * `manage_securities` with an account on both tool surfaces. The caller
+   * resolves the account (and so its ownership); the user filter on the
+   * security keeps the query tenant-safe regardless.
    */
   async listSecuritiesInAccount(
     userId: string,
     accountId: string,
+    status: SecurityActiveFilter = "all",
   ): Promise<LlmAccountSecurity[]> {
-    const holdings = await withScopedDb(this.dataSource, (m) =>
-      m
+    const isActive = activeStateOf(status);
+    const holdings = await withScopedDb(this.dataSource, (m) => {
+      const query = m
         .getRepository(Holding)
         .createQueryBuilder("h")
         .innerJoinAndSelect("h.security", "s")
         .where("h.accountId = :accountId", { accountId })
         .andWhere("s.userId = :userId", { userId })
-        .andWhere("h.quantity <> 0")
-        .orderBy("s.symbol", "ASC")
-        .getMany(),
-    );
+        .andWhere("h.quantity <> 0");
+      if (isActive !== undefined) {
+        query.andWhere("s.isActive = :isActive", { isActive });
+      }
+      return query.orderBy("s.symbol", "ASC").getMany();
+    });
 
     return holdings.map((h) => ({
-      symbol: h.security.symbol,
-      name: h.security.name,
-      securityType: h.security.securityType ?? null,
-      exchange: h.security.exchange ?? null,
-      currencyCode: h.security.currencyCode,
-      isFavourite: h.security.isFavourite,
+      ...llmSecurity(h.security),
       quantity: Number(h.quantity),
       averageCost: h.averageCost == null ? null : Number(h.averageCost),
     }));
+  }
+
+  /**
+   * The user's securities, ordered by symbol, narrowed by active state, at
+   * most `LLM_SECURITY_LIST_LIMIT` of them. Backs the `list` operation of
+   * `manage_securities` without an account on both tool surfaces.
+   * `totalCount` is every match, so a cut list says it was cut rather than
+   * reading as the whole.
+   */
+  async listSecuritiesForLlm(
+    userId: string,
+    status: SecurityActiveFilter = "all",
+  ): Promise<LlmSecurityList> {
+    const isActive = activeStateOf(status);
+    const [securities, totalCount] = await withScopedDb(this.dataSource, (m) =>
+      m.getRepository(Security).findAndCount({
+        where: isActive === undefined ? { userId } : { userId, isActive },
+        order: { symbol: "ASC" },
+        take: LLM_SECURITY_LIST_LIMIT,
+      }),
+    );
+    return {
+      securities: securities.map(llmSecurity),
+      totalCount,
+      truncated: totalCount > securities.length,
+    };
   }
 
   async search(userId: string, query: string): Promise<Security[]> {
@@ -1442,7 +1614,7 @@ export class SecuritiesService {
         .andWhere("security.isActive = :isActive", { isActive: true })
         .andWhere(
           "(LOWER(security.symbol) LIKE LOWER(:query) OR LOWER(security.name) LIKE LOWER(:query))",
-          { query: `%${query}%` },
+          { query: `%${escapeLikePattern(query)}%` },
         )
         .orderBy("security.symbol", "ASC")
         .take(20)
@@ -1513,7 +1685,7 @@ export class SecuritiesService {
         .andWhere("security.isActive = :isActive", { isActive: true })
         .andWhere(
           "(LOWER(security.symbol) LIKE LOWER(:like) OR LOWER(security.name) LIKE LOWER(:like))",
-          { like: `%${trimmed}%` },
+          { like: `%${escapeLikePattern(trimmed)}%` },
         )
         .orderBy("security.symbol", "ASC")
         .take(10)
@@ -1638,16 +1810,33 @@ export class SecuritiesService {
       exchange?: string | null;
       currencyCode?: string;
       isFavourite?: boolean;
+      isActive?: boolean;
       countryWeightings?: AllocationWeight[];
       assetWeightings?: AllocationWeight[];
     },
   ): Promise<UpdateSecurityPreview> {
     const security = await this.resolveSecurityForManage(userId, input.query);
+
+    // The commit refuses deactivating a security whose shares are still held
+    // (`update`, as `deactivate`); the preview asks the same question first.
+    if (input.isActive === false && security.isActive) {
+      await withScopedDb(this.dataSource, (m) =>
+        this.assertNoSharesHeld(m, userId, security.id),
+      );
+    }
     const securityType =
       input.securityType !== undefined
         ? input.securityType
         : (security.securityType ?? null);
     const currencyCode = input.currencyCode ?? security.currencyCode;
+
+    // The commit refuses a CRYPTO currency (INV-CRYPTO-001); so does the
+    // preview, through the same check.
+    if (currencyCode !== security.currencyCode) {
+      await withScopedDb(this.dataSource, (m) =>
+        assertSecurityCurrencyIsFiatIn(m, currencyCode),
+      );
+    }
 
     // The commit refuses a currency or type change that breaks a bond link
     // (`update`); the preview runs the same validation so the person is not
@@ -1682,6 +1871,7 @@ export class SecuritiesService {
           : (security.exchange ?? null),
       currencyCode,
       isFavourite: input.isFavourite ?? security.isFavourite,
+      ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
       countryWeightings:
         input.countryWeightings !== undefined
           ? this.normalizeAllocationWeightings(input.countryWeightings)
@@ -1699,6 +1889,12 @@ export class SecuritiesService {
     input: { query: string },
   ): Promise<DeleteSecurityPreview> {
     const security = await this.resolveSecurityForManage(userId, input.query);
+    refuseWhileReferenced(
+      security.symbol,
+      await withScopedDb(this.dataSource, (m) =>
+        findSecurityReferences(m, userId, security.id),
+      ),
+    );
     return {
       securityId: security.id,
       symbol: security.symbol,
@@ -1814,6 +2010,12 @@ export class SecuritiesService {
         ),
       );
     }
+
+    // The commit refuses a CRYPTO currency (INV-CRYPTO-001); so does the
+    // preview, through the same check.
+    await withScopedDb(this.dataSource, (m) =>
+      assertSecurityCurrencyIsFiatIn(m, currencyCode),
+    );
 
     // Enforce the per-user unique symbol up front so a duplicate is reported at
     // preview time with the same message the REST/confirm write would throw.

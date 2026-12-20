@@ -11,6 +11,17 @@
     "AEX": "AEX",
     "FTSE_MIB": "FTSE MIB",
     "OMXS30": "OMX 스톡홀름 30",
+    "SMI": "SMI",
+    "IBEX_35": "IBEX 35",
+    "BEL_20": "BEL 20",
+    "PSI": "PSI",
+    "ISEQ_ALL_SHARE": "ISEQ 종합지수",
+    "OSEBX": "오슬로 벤치마크 지수",
+    "OMXC25": "OMX 코펜하겐 25",
+    "OMXH25": "OMX 헬싱키 25",
+    "ATX": "ATX",
+    "BIST_100": "BIST 100",
+    "ATHENS_GENERAL": "아테네 종합지수",
     "EURO_STOXX_50": "유로 스톡스 50",
     "NIKKEI_225": "닛케이 225",
     "HANG_SENG": "항셍지수",
@@ -21,6 +32,14 @@
     "TAIEX": "대만 가권지수",
     "STI": "스트레이츠 타임스 지수",
     "SENSEX": "BSE 센섹스",
-    "NIFTY_50": "NIFTY 50"
+    "NIFTY_50": "NIFTY 50",
+    "NZX_50": "S&P/NZX 50",
+    "JAKARTA_COMPOSITE": "자카르타 종합지수",
+    "KLCI": "FTSE 부르사 말레이시아 KLCI",
+    "KOSDAQ_COMPOSITE": "코스닥 종합지수",
+    "JSE_TOP_40": "FTSE/JSE Top 40",
+    "IBOVESPA": "보베스파 지수",
+    "IPC_MEXICO": "S&P/BMV IPC",
+    "TA_125": "TA-125 지수"
   }
 }

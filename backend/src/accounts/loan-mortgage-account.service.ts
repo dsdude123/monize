@@ -11,6 +11,7 @@ import { Account, AccountType } from "./entities/account.entity";
 import { Institution } from "../institutions/entities/institution.entity";
 import { CreateAccountDto } from "./dto/create-account.dto";
 import { assertLoanInterestCategory } from "./loan-interest-category";
+import { assertAccountCurrencyKindIn } from "./account-currency-kind.util";
 import { ScheduledTransactionsService } from "../scheduled-transactions/scheduled-transactions.service";
 import { FrequencyType as FrequencyTypeDto } from "../scheduled-transactions/dto/create-scheduled-transaction.dto";
 import {
@@ -35,11 +36,8 @@ import {
   periodsPerYearForStoredFrequency,
   toMortgagePaymentFrequency,
 } from "./payment-frequency.util";
-import {
-  formatDateYMD,
-  localDateForColumn,
-  todayYMD,
-} from "../common/date-utils";
+import { formatDateYMD, todayYMD } from "../common/date-utils";
+import { ensureYMD } from "../common/recurrence";
 import { ledgerMovementPredicate } from "../common/ledger-balance.sql";
 import { roundMoney } from "../common/round.util";
 import { tr } from "../i18n/translate";
@@ -49,6 +47,17 @@ import {
   refuseStatedPayment,
 } from "../loan-rate-changes/loan-rate-changes.service";
 import { withScopedDb } from "../common/db/scoped-db";
+import {
+  assertCategoryOwned,
+  assertPayeeOwned,
+} from "../common/owned-references.util";
+import { loanFeeFactsFor } from "../loan-installments/loan-fees";
+import { LoanFee } from "../loan-fees/entities/loan-fee.entity";
+import {
+  assertLoanFeeCategories,
+  normalizeLoanFees,
+  priceFeeTemplateLines,
+} from "../loan-fees/loan-fee-terms";
 import { datedLoanDebt } from "./dated-loan-debt.util";
 import {
   MortgageType,
@@ -289,6 +298,15 @@ export class LoanMortgageAccountService {
     // a schedule the splits check refuses rolls the account back too, so a
     // retry cannot duplicate it. The schedule service's own withScopedDb joins.
     const createdLoan = await withScopedDb(this.dataSource, async (m) => {
+      // INV-CRYPTO-001: a loan or mortgage is in a fiat currency.
+      await assertAccountCurrencyKindIn(
+        m,
+        accountData.accountType,
+        accountData.currencyCode,
+      );
+      // Stored ids the FK would accept from another user.
+      await assertCategoryOwned(m, userId, accountData.overpaymentCategoryId);
+      await assertPayeeOwned(m, userId, accountData.overpaymentPayeeId);
       const repo = m.getRepository(Account);
       const account = repo.create({
         ...accountData,
@@ -302,7 +320,7 @@ export class LoanMortgageAccountService {
         // A TypeORM `date` column, serialized with local getters: a UTC-midnight
         // value is stored a day early west of Greenwich, and this date anchors
         // every amortization the account later computes.
-        paymentStartDate: localDateForColumn(paymentStartDate),
+        paymentStartDate: ensureYMD(paymentStartDate),
         sourceAccountId,
         interestCategoryId: interestCatId,
       });
@@ -375,8 +393,12 @@ export class LoanMortgageAccountService {
       prepaymentMode,
       termMonths,
       amortizationMonths,
+      loanFees: requestedFees,
       ...accountData
     } = createAccountDto;
+    // Normalized before anything else is read: a malformed fee is the
+    // request's, and refused before any write (mortgage-fees spec section 7).
+    const loanFees = normalizeLoanFees(requestedFees ?? []);
 
     if (
       !mortgagePaymentFrequency ||
@@ -431,9 +453,10 @@ export class LoanMortgageAccountService {
         ),
       );
     }
-    await withScopedDb(this.dataSource, (m) =>
-      assertLoanInterestCategory(m, userId, interestCategoryId),
-    );
+    await withScopedDb(this.dataSource, async (m) => {
+      await assertLoanInterestCategory(m, userId, interestCategoryId);
+      await assertLoanFeeCategories(m, userId, loanFees, interestCategoryId);
+    });
     const interestCatId = interestCategoryId;
 
     await this.assertSourceCurrency(
@@ -504,6 +527,22 @@ export class LoanMortgageAccountService {
           total: amortization.paymentAmount,
         };
 
+    // Each fee's first line, priced on the opening debt (mortgage-fees spec
+    // section 7): the bill is the installment plus every fee line.
+    const feeLines = priceFeeTemplateLines(
+      loanFees,
+      loanFeeFactsFor(
+        {
+          currencyCode: accountData.currencyCode,
+          originalPrincipal: storedOriginalPrincipal,
+          openingBalance: -mortgageAmount,
+        },
+        mortgageAmount,
+        mortgagePaymentFrequency,
+      ),
+    );
+    const firstBill = roundMoney(firstInstallment.total + feeLines.total);
+
     const termEndDate = termMonths
       ? mortgageTermEndDate(new Date(paymentStartDate), termMonths)
       : null;
@@ -530,6 +569,15 @@ export class LoanMortgageAccountService {
     // a schedule the splits check refuses rolls the account back too, so a
     // retry cannot duplicate it. The schedule service's own withScopedDb joins.
     const created = await withScopedDb(this.dataSource, async (m) => {
+      // INV-CRYPTO-001: a loan or mortgage is in a fiat currency.
+      await assertAccountCurrencyKindIn(
+        m,
+        accountData.accountType,
+        accountData.currencyCode,
+      );
+      // Stored ids the FK would accept from another user.
+      await assertCategoryOwned(m, userId, accountData.overpaymentCategoryId);
+      await assertPayeeOwned(m, userId, accountData.overpaymentPayeeId);
       const repo = m.getRepository(Account);
       const account = repo.create({
         ...accountData,
@@ -543,7 +591,7 @@ export class LoanMortgageAccountService {
         // A TypeORM `date` column, serialized with local getters: a UTC-midnight
         // value is stored a day early west of Greenwich, and this date anchors
         // every amortization the account later computes.
-        paymentStartDate: localDateForColumn(paymentStartDate),
+        paymentStartDate: ensureYMD(paymentStartDate),
         sourceAccountId,
         interestCategoryId: interestCatId,
         mortgageType,
@@ -560,7 +608,7 @@ export class LoanMortgageAccountService {
           accountId: sourceAccountId,
           name: `Mortgage Payment - ${saved.name}`,
           payeeName: institutionName,
-          amount: -firstInstallment.total,
+          amount: -firstBill,
           currencyCode: accountData.currencyCode,
           frequency: FrequencyTypeDto[scheduledFrequency],
           nextDueDate: paymentStartDate,
@@ -579,8 +627,29 @@ export class LoanMortgageAccountService {
               amount: -firstInstallment.interest,
               memo: "Interest",
             },
+            ...feeLines.lines.map((line) => ({
+              categoryId: line.categoryId,
+              amount: -line.amount,
+              memo: line.memo,
+            })),
           ],
         });
+
+      if (loanFees.length > 0) {
+        const feeRepo = m.getRepository(LoanFee);
+        await feeRepo.save(
+          loanFees.map((fee, index) =>
+            feeRepo.create({
+              ...fee,
+              amount: fee.amount === null ? null : Number(fee.amount),
+              rate: fee.rate === null ? null : Number(fee.rate),
+              userId,
+              accountId: saved.id,
+              sortOrder: index,
+            }),
+          ),
+        );
+      }
 
       saved.scheduledTransactionId = scheduledTransaction.id;
       return { savedAccount: await repo.save(saved), scheduledTransaction };

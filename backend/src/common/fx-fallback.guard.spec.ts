@@ -193,31 +193,19 @@ describe("currency conversion has no silent identity fallback", () => {
     reason: string;
   }> = [
     {
-      file: "transactions/transaction-transfer.service.ts",
-      count: 3,
-      reason:
-        "reads the transfer leg's stored or submitted exchange_rate " +
-        "(`existingExchangeRate ?? 1`, a non-positive stored rate, " +
-        "`toTransaction.exchangeRate || 1`); the column is NOT NULL DEFAULT 1 " +
-        "and none of these is a lookup that failed. Owned by another " +
-        "remediation stream.",
-    },
-    {
       file: "transactions/transactions.service.ts",
       count: 1,
       reason:
-        "`transactionData.exchangeRate || 1` defaults an omitted input " +
-        "exchange_rate (NOT NULL DEFAULT 1), not a failed lookup. Owned by " +
-        "another remediation stream.",
+        "Only an entry without an original currency defaults an omitted " +
+        "transactionData.exchangeRate to 1. Foreign entries preserve null.",
     },
     {
       file: "action-history/action-history.service.ts",
-      count: 5,
+      count: 1,
       reason:
-        "replays a stored transaction's `exchangeRate ?? 1` when undoing or " +
-        "redoing an action; the value is the row's own exchange_rate column " +
-        "(NOT NULL DEFAULT 1), not a lookup that failed. Owned by another " +
-        "remediation stream.",
+        "Only the investment transaction restore defaults a missing rate " +
+        "to match investment_transactions.exchange_rate (NOT NULL DEFAULT 1). " +
+        "Ordinary transaction restores preserve an explicit null.",
     },
   ];
 
@@ -311,8 +299,9 @@ describe("currency conversion has no silent identity fallback", () => {
 
   it("never calls the removed ReportCurrencyService.convertAmount", () => {
     // A report with nowhere to say "unknown" was the only reason the
-    // unconverted-amount door existed. Each report now uses `tryConvertAmount`,
-    // excludes the row and names the currency.
+    // unconverted-amount door existed. Each report now converts through the
+    // nullable converter `buildConverter` returns, excludes the row and names
+    // the currency.
     const offenders: string[] = [];
     for (const file of files) {
       const rel = relative(SRC_ROOT, file).split("\\").join("/");

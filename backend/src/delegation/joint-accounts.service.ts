@@ -8,10 +8,18 @@ import { DataSource, In } from "typeorm";
 import { withScopedDb } from "../common/db/scoped-db";
 import { withSystemContext } from "../common/db/with-context";
 import { roundMoney } from "../common/round.util";
+import {
+  loadCurrencyPlacesForRead,
+  moneyDecimalsForCode,
+} from "../common/currency-places.util";
 import { todayYMD } from "../common/date-utils";
 import { tr } from "../i18n/translate";
 import { Account } from "../accounts/entities/account.entity";
 import { Category } from "../categories/entities/category.entity";
+import { CategoryGroup } from "../categories/entities/category-group.entity";
+import { TaxForm } from "../tax-forms/entities/tax-form.entity";
+import { TaxFormLine } from "../tax-forms/entities/tax-form-line.entity";
+import { compareTaxFormLines } from "../tax-forms/tax-line-order";
 import { Payee } from "../payees/entities/payee.entity";
 import { User } from "../users/entities/user.entity";
 import { AccountDelegate } from "./entities/account-delegate.entity";
@@ -23,6 +31,9 @@ import {
 } from "./cross-owner-access.service";
 import { DelegateOperation } from "./decorators/delegate-access.decorator";
 import { LEDGER_MOVEMENT_PREDICATE } from "../common/ledger-balance.sql";
+import { loadProvisionalCounts } from "../common/provisional-count.util";
+import type { CategoryTaxLineRef } from "../categories/category-tax-line.types";
+import { withTaxLines } from "../categories/category-tax-lines";
 
 /**
  * The single definition of which account types a joint grantee may WRITE to
@@ -67,6 +78,8 @@ export type JointAccountRow = Account & {
   jointPermissions: JointPermissions;
   canDelete: boolean;
   futureTransactionsSum: number;
+  /** The provisional legs inside `currentBalance`, as on an owned row. */
+  provisionalCount: number;
 };
 
 /**
@@ -199,7 +212,7 @@ export class JointAccountsService {
     const exclusions = await this.getNetWorthExclusions(realUserId);
     const today = todayYMD();
 
-    const [futureSums, currentSums] = await withScopedDb(
+    const [futureSums, currentSums, places, provisional] = await withScopedDb(
       this.dataSource,
       async (manager) => {
         const future: Array<{ accountId: string; futureSum: string }> =
@@ -225,16 +238,35 @@ export class JointAccountsService {
              GROUP BY a.id, a.opening_balance`,
             [accountIds, today],
           );
-        return [future, current] as const;
+        // Each account's sums are in its own currency, rounded at its
+        // precision; the currencies are read once for the whole list.
+        const currencyPlaces = await loadCurrencyPlacesForRead(
+          manager,
+          accounts.map((a) => a.currencyCode),
+        );
+        // Over the rows inside `currentBalance`, as `AccountsService.findAll`
+        // counts an owned row, so the two halves of the list agree.
+        const provisionalCounts = await loadProvisionalCounts(
+          manager,
+          accountIds,
+          [today],
+        );
+        return [future, current, currencyPlaces, provisionalCounts] as const;
       },
     );
+    const decimalsOf = new Map(
+      accounts.map((a) => [a.id, moneyDecimalsForCode(places, a.currencyCode)]),
+    );
     const futureSumMap = new Map(
-      futureSums.map((r) => [r.accountId, roundMoney(Number(r.futureSum))]),
+      futureSums.map((r) => [
+        r.accountId,
+        roundMoney(Number(r.futureSum), decimalsOf.get(r.accountId)),
+      ]),
     );
     const currentBalanceMap = new Map(
       currentSums.map((r) => [
         r.accountId,
-        roundMoney(Number(r.currentBalance)),
+        roundMoney(Number(r.currentBalance), decimalsOf.get(r.accountId)),
       ]),
     );
 
@@ -253,6 +285,7 @@ export class JointAccountsService {
         // The account object itself is owner-only for a grantee.
         canDelete: false,
         futureTransactionsSum: futureSumMap.get(account.id) ?? 0,
+        provisionalCount: provisional.of(account.id, today),
       };
     });
   }
@@ -442,10 +475,30 @@ export class JointAccountsService {
     categories: Array<
       Pick<
         Category,
-        "id" | "name" | "parentId" | "icon" | "color" | "isIncome" | "isSystem"
-      >
+        | "id"
+        | "name"
+        | "parentId"
+        | "icon"
+        | "color"
+        | "categoryType"
+        | "isSystem"
+        | "categoryGroupId"
+        | "abbreviation"
+        | "taxInclude"
+        | "taxTreatment"
+        | "taxPercentage"
+      > & { taxLines: CategoryTaxLineRef[] }
     >;
-    payees: Array<Pick<Payee, "id" | "name" | "defaultCategoryId">>;
+    /** The owner's category groups, as the owner's categories are (CT-9). */
+    categoryGroups: Array<Pick<CategoryGroup, "id" | "name">>;
+    /** The owner's tax forms and their lines (CT-9). */
+    taxForms: Array<Pick<TaxForm, "id" | "name" | "jurisdiction">>;
+    taxFormLines: Array<
+      Pick<TaxFormLine, "id" | "taxFormId" | "lineNumber" | "name">
+    >;
+    payees: Array<
+      Pick<Payee, "id" | "name" | "defaultCategoryId" | "abbreviations">
+    >;
     payeesCanCreate: boolean;
     categoriesCanCreate: boolean;
   }> {
@@ -463,9 +516,8 @@ export class JointAccountsService {
 
     // Readable in the grantee's own session: the migration-134
     // delegation-scoped read arms cover these tables under enforcement.
-    const [categories, payees] = await withScopedDb(
-      this.dataSource,
-      async (manager) => {
+    const [categories, categoryGroups, taxForms, taxFormLines, payees] =
+      await withScopedDb(this.dataSource, async (manager) => {
         const ownerCategories = await manager.getRepository(Category).find({
           where: { userId: access.ownerUserId },
           select: [
@@ -474,22 +526,62 @@ export class JointAccountsService {
             "parentId",
             "icon",
             "color",
-            "isIncome",
+            "categoryType",
             "isSystem",
+            "categoryGroupId",
+            "abbreviation",
+            "taxInclude",
+            "taxTreatment",
+            "taxPercentage",
           ],
           order: { name: "ASC" },
         });
-        const ownerPayees = await manager.getRepository(Payee).find({
-          where: { userId: access.ownerUserId, isActive: true },
-          select: ["id", "name", "defaultCategoryId"],
+        // The links carry the same delegation read arm (#3016).
+        const withLines = await withTaxLines(
+          manager,
+          access.ownerUserId,
+          ownerCategories,
+        );
+        // Groups carry the same delegation read arm as categories (B1).
+        const ownerGroups = await manager.getRepository(CategoryGroup).find({
+          where: { userId: access.ownerUserId },
+          select: ["id", "name"],
           order: { name: "ASC" },
         });
-        return [ownerCategories, ownerPayees] as const;
-      },
-    );
+        // Forms and lines carry the same delegation read arm (B1).
+        const ownerForms = await manager.getRepository(TaxForm).find({
+          where: { userId: access.ownerUserId },
+          select: ["id", "name", "jurisdiction"],
+          order: { name: "ASC" },
+        });
+        // Sorted numerically, as every list of lines is ("2" before "10").
+        const ownerLines = (
+          await manager.getRepository(TaxFormLine).find({
+            where: { userId: access.ownerUserId },
+            select: ["id", "taxFormId", "lineNumber", "name"],
+          })
+        ).sort(compareTaxFormLines);
+        const ownerPayees = await manager.getRepository(Payee).find({
+          where: { userId: access.ownerUserId, isActive: true },
+          // The owner's abbreviations pick the owner's payees in the
+          // grantee's picker, as the categories' do.
+          select: ["id", "name", "defaultCategoryId", "abbreviations"],
+          order: { name: "ASC" },
+        });
+        return [
+          withLines,
+          ownerGroups,
+          ownerForms,
+          ownerLines,
+          ownerPayees,
+        ] as const;
+      });
 
     return {
       categories,
+      categoryGroups,
+      taxForms,
+      taxFormLines,
       payees,
       payeesCanCreate: !!delegation?.payeesCanCreate,
       categoriesCanCreate: !!delegation?.categoriesCanCreate,

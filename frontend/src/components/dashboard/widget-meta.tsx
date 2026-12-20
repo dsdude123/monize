@@ -3,6 +3,7 @@
 import type { ComponentType, ReactNode, SVGProps } from 'react';
 import Link from 'next/link';
 import {
+  AcademicCapIcon,
   ArrowPathIcon,
   ArrowsRightLeftIcon,
   ArrowTrendingUpIcon,
@@ -26,14 +27,26 @@ import {
   ScaleIcon,
   ShieldCheckIcon,
   StarIcon,
+  SunIcon,
+  TruckIcon,
   UsersIcon,
 } from '@heroicons/react/24/outline';
 // Type-only import: erased at compile time, so no runtime cycle with the
 // registry (which imports the widgets, which import WidgetCard, which
 // imports this file).
 import type { DashboardWidgetId } from './widget-registry';
+import { TINT_CLASS } from '@/lib/tint-class';
 
 type WidgetIconComponent = ComponentType<SVGProps<SVGSVGElement>>;
+
+/**
+ * The separator between a widget id and its copy number in an instance key:
+ * the first copy of a widget is keyed by its bare id (`spending-by-payee`),
+ * later copies by `<id>--<n>` (`spending-by-payee--2`). Here rather than in the
+ * registry so a widget's own card can read its widget from its key without
+ * pulling the registry into every widget chunk.
+ */
+export const WIDGET_COPY_SEPARATOR = '--';
 
 /**
  * Per-widget icon for the dashboard card headers. Distinct per widget on
@@ -55,6 +68,7 @@ export const WIDGET_ICONS: Record<DashboardWidgetId, WidgetIconComponent> = {
   'income-expenses': ArrowsUpDownIcon,
   'budget-status': ClipboardDocumentCheckIcon,
   insights: LightBulbIcon,
+  trivia: AcademicCapIcon,
   'favourite-reports': BookmarkIcon,
   'spending-by-payee': UsersIcon,
   'monthly-spending-trend': ChartBarIcon,
@@ -68,19 +82,84 @@ export const WIDGET_ICONS: Record<DashboardWidgetId, WidgetIconComponent> = {
   'weekend-weekday': CalendarIcon,
   'cash-flow-sankey': ArrowsRightLeftIcon,
   'warranties-expiring': ShieldCheckIcon,
+  deliveries: TruckIcon,
+  'retirement-plans': SunIcon,
+};
+
+export type WidgetDomain = 'accounts' | 'investments' | 'bills' | 'insights';
+
+/**
+ * The part of the app each widget belongs to, which sets its tint so a long
+ * dashboard can be scanned by colour. `bills` is anything about what is coming
+ * due, `insights` anything that analyses past spending and income.
+ */
+export const WIDGET_DOMAINS: Record<DashboardWidgetId, WidgetDomain> = {
+  'favourite-accounts': 'accounts',
+  'net-worth': 'accounts',
+  'assets-liabilities': 'accounts',
+  'credit-utilization-accounts': 'accounts',
+  'credit-utilization-total': 'accounts',
+  'top-movers': 'investments',
+  'favourite-securities': 'investments',
+  'portfolio-value': 'investments',
+  'sector-weightings': 'investments',
+  'security-type-allocation': 'investments',
+  'geographic-allocation': 'investments',
+  'retirement-plans': 'investments',
+  'upcoming-bills': 'bills',
+  'cash-flow-forecast': 'bills',
+  'recurring-expenses': 'bills',
+  'warranties-expiring': 'bills',
+  deliveries: 'bills',
+  insights: 'insights',
+  'favourite-reports': 'insights',
+  'expenses-pie': 'insights',
+  'income-expenses': 'insights',
+  'budget-status': 'insights',
+  'spending-by-payee': 'insights',
+  'monthly-spending-trend': 'insights',
+  'income-by-source': 'insights',
+  'weekend-weekday': 'insights',
+  'cash-flow-sankey': 'insights',
+  trivia: 'insights',
 };
 
 /**
- * The tinted icon puck before a widget title. Blue ramp only, so every
- * colour theme re-tints it through its own accent.
+ * Chart tokens, so a palette recolours the domains with everything else. The
+ * categorical slots rather than the semantic ones (`--chart-warning`): a bill
+ * is not a warning, and the slots are the set each palette keeps apart.
  */
+const DOMAIN_TOKEN: Record<WidgetDomain, string> = {
+  accounts: '[--widget-tint:var(--chart-primary)]',
+  investments: '[--widget-tint:var(--chart-5)]',
+  bills: '[--widget-tint:var(--chart-3)]',
+  insights: '[--widget-tint:var(--chart-7)]',
+};
+
+/** The wash and glyph colour of a widget's domain, for anything standing in for it. */
+export function widgetTintClass(id: DashboardWidgetId): string {
+  return `${DOMAIN_TOKEN[WIDGET_DOMAINS[id]]} ${TINT_CLASS}`;
+}
+
+/**
+ * The widget an instance key belongs to, by the part before the copy
+ * separator, or null when that names no widget. Says nothing about whether the
+ * copy number is valid: the registry's `widgetOfInstanceKey` decides that.
+ */
+export function widgetIdOfInstanceKey(key: string): DashboardWidgetId | null {
+  const at = key.indexOf(WIDGET_COPY_SEPARATOR);
+  const id = at < 0 ? key : key.slice(0, at);
+  return Object.hasOwn(WIDGET_ICONS, id) ? (id as DashboardWidgetId) : null;
+}
+
+/** The tinted icon puck before a widget title, coloured by the widget's domain. */
 export function WidgetIconPuck({ id }: { id: DashboardWidgetId }) {
   const Icon = WIDGET_ICONS[id];
   if (!Icon) return null;
   return (
     <span
       aria-hidden
-      className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-300"
+      className={`ui-widget-puck flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md ${widgetTintClass(id)}`}
     >
       <Icon className="h-4 w-4" />
     </span>
@@ -109,7 +188,7 @@ export function WidgetTitle({
   className?: string;
   children: ReactNode;
 }) {
-  const headingClass = `${TITLE_CLASS} truncate ${className}`.trimEnd();
+  const headingClass = `ui-widget-title ${TITLE_CLASS} truncate ${className}`.trimEnd();
   if (!href) return <h3 className={headingClass}>{children}</h3>;
   return (
     <h3 className={headingClass}>
@@ -141,7 +220,7 @@ export function WidgetHeading({
   children: ReactNode;
 }) {
   return (
-    <div className={`flex min-w-0 items-center gap-2.5 ${className}`}>
+    <div className={`ui-widget-head flex min-w-0 items-center gap-2.5 ${className}`}>
       <WidgetIconPuck id={id} />
       <WidgetTitle href={href}>{children}</WidgetTitle>
     </div>

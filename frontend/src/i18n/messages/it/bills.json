@@ -13,16 +13,17 @@
     "summaryNetUnpriceable": "Non è stato possibile valorizzare una o più pianificazioni",
     "summaryDueNow": "In scadenza",
     "loadingText": "Caricamento transazioni pianificate...",
-    "chartUnavailable": "Grafico temporaneamente non disponibile"
+    "chartUnavailable": "Grafico temporaneamente non disponibile",
+    "eyebrow": "Ricorrenti"
   },
   "viewTabs": {
     "filterLabel": "Tipo di pianificazione",
     "filterAll": "Tutte ({count})",
     "filterBills": "Fatture ({count})",
     "filterDeposits": "Versamenti ({count})",
-    "todayButton": "Oggi",
-    "previousMonth": "Mese precedente",
-    "nextMonth": "Mese successivo"
+    "chipBills": "Fatture",
+    "chipDeposits": "Versamenti",
+    "clearType": "Mostra tutti i tipi di pianificazione"
   },
   "form": {
     "titleNew": "Nuova transazione pianificata",
@@ -55,7 +56,15 @@
     "legendAriaLabel": "Linee della previsione",
     "tooltipTransactionForAccount": "{name} ({account})",
     "unavailableMissingRates": "Questa previsione non può essere mostrata in {displayCurrency}: nessun tasso di cambio disponibile per {currencies}, e un saldo proiettato si basa su ogni giorno precedente. Aggiungi un tasso, oppure scegli un conto a valuta singola.",
-    "untitledTransaction": "Transazione"
+    "untitledTransaction": "Transazione",
+    "tooltipEstimated": "(stimato)",
+    "unavailableUnknownEstimates": "Questa previsione non può ancora essere mostrata: l'importo stimato di una bolletta inclusa è sconosciuto, e un saldo previsto si basa su ogni giorno precedente. Inserisci l'importo di quell'occorrenza oppure disattiva Stima sulla bolletta.",
+    "unknownEstimateItem": "{name}: {reason}",
+    "unavailableUnknownLoanPrincipal": "La previsione non è disponibile perché la quota capitale di una rata del periodo è sconosciuta.",
+    "unknownLoanPrincipalItem": "{name}: {reason}",
+    "loanProjectionsFailed": "Impossibile caricare le rate dei prestiti per {names}.",
+    "loanProjectionsRetry": "Riprova",
+    "unavailableCrossCurrencyCredits": "Questa previsione non può ancora essere mostrata: una parte di un pagamento va a un conto in un'altra valuta, e l'importo che arriva viene stabilito quando il pagamento viene registrato, quindi non può essere proiettato in anticipo. Interessati: {names}."
   },
   "calendar": {
     "days": {
@@ -74,5 +83,18 @@
     "notFound": "Pagamento pianificato non trovato",
     "loadFailed": "Caricamento delle transazioni pianificate non riuscito",
     "overridesDeleteFailed": "Eliminazione delle sostituzioni non riuscita"
+  },
+  "toolbar": {
+    "showing": "Visualizzazione di <b>{shown}</b> su <b>{total}</b> fatture e versamenti",
+    "exportButton": "Esporta",
+    "exportTitle": "Esporta fatture e versamenti in CSV",
+    "exported": "{count, plural, one {Esportata # pianificazione} other {Esportate # pianificazioni}}"
+  },
+  "outlook": {
+    "title": "I prossimi quattordici giorni",
+    "stripLabel": "Fatture e depositi programmati nei prossimi quattordici giorni: entrate sopra la linea, uscite sotto",
+    "today": "Oggi",
+    "nextUpOn": "Prossima scadenza, {date}",
+    "daysLabel": "I prossimi quattordici giorni, un chip per giorno"
   }
 }

@@ -22,6 +22,8 @@ import { CREDIT_UTILIZATION_TOTAL_DEFAULT, AccountsConfig } from './widget-confi
 const WIDGET_ID = 'credit-utilization-total';
 
 interface CreditUtilizationTotalWidgetProps {
+  /** This copy's instance key, which its settings are stored under; the widget's own id by default. */
+  widgetId?: string;
   accounts: Account[];
   isLoading: boolean;
 }
@@ -35,6 +37,7 @@ interface TotalSlice {
 }
 
 export function CreditUtilizationTotalWidget({
+  widgetId = WIDGET_ID,
   accounts,
   isLoading,
 }: CreditUtilizationTotalWidgetProps) {
@@ -43,7 +46,7 @@ export function CreditUtilizationTotalWidget({
   const { formatCurrency, formatPercent } = useNumberFormat();
   const { convert, defaultCurrency } = useExchangeRates();
   const { config, updateConfig } = useWidgetConfig<AccountsConfig>(
-    WIDGET_ID,
+    widgetId,
     CREDIT_UTILIZATION_TOTAL_DEFAULT,
   );
 
@@ -100,12 +103,12 @@ export function CreditUtilizationTotalWidget({
   return (
     <WidgetCard
       title={t('creditUtilizationTotal.title')}
-      widgetId={WIDGET_ID}
+      widgetId={widgetId}
       configControls={creditAccounts.length > 0 ? configControls : undefined}
       configTitle={t('creditUtilizationTotal.title')}
     >
       {isLoading ? (
-        <div className="flex-1 min-h-[260px] animate-pulse rounded-md bg-gray-100 dark:bg-gray-700/50" />
+        <div className="flex-1 min-h-[260px] animate-pulse skeleton-shimmer rounded-md bg-gray-100 dark:bg-gray-700/50" />
       ) : totals.limit === 0 && totals.missingCurrencies.length > 0 ? (
         // Cards exist but none could be converted -- say the utilisation could
         // not be worked out and name the currencies, rather than showing the

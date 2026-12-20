@@ -41,6 +41,7 @@ function renderStep(overrides: Record<string, unknown> = {}) {
     headers: ['Date', 'Amount', 'Payee', 'Category'],
     sampleRows,
     columnValues: distinctColumnValues(sampleRows),
+    columnDateFormats: [],
     columnMapping: defaultMapping(),
     onColumnMappingChange: vi.fn(),
     onInvestmentModeChange: vi.fn(),
@@ -635,6 +636,51 @@ describe('CsvColumnMappingStep', () => {
     });
   });
 
+  describe('detected date format', () => {
+    it('preselects the format the server detected for the date column over the whole file', () => {
+      // The first sample rows read either way; the server saw a later row
+      // dated after the 12th.
+      const props = renderStep({
+        sampleRows: [['01/03/2026', '100.00', 'Store', 'Food']],
+        columnDateFormats: ['DD/MM/YYYY', null, null, null],
+        columnMapping: { ...defaultMapping(), amount: 1 },
+      });
+
+      expect(props.onColumnMappingChange).toHaveBeenCalledWith(
+        expect.objectContaining({ dateFormat: 'DD/MM/YYYY' }),
+      );
+    });
+
+    it('uses the mapped date column, not the first column', () => {
+      const props = renderStep({
+        headers: ['Posted', 'Amount', 'Payee', 'Date'],
+        columnDateFormats: ['YYYY-MM-DD', null, null, 'DD-MMM-YYYY'],
+        columnMapping: { ...defaultMapping(), date: 3, amount: 1 },
+      });
+
+      expect(props.onColumnMappingChange).toHaveBeenCalledWith(
+        expect.objectContaining({ dateFormat: 'DD-MMM-YYYY' }),
+      );
+    });
+
+    it('keeps the mapping\'s format when the server detected none or the same one', () => {
+      const props = renderStep({
+        columnDateFormats: [null, null, null, null],
+        columnMapping: { ...defaultMapping(), amount: 1 },
+      });
+      expect(props.onColumnMappingChange).not.toHaveBeenCalled();
+      expect(screen.getByDisplayValue('MM/DD/YYYY')).toBeInTheDocument();
+    });
+
+    it('offers the month-name formats in the picker', () => {
+      renderStep({ columnMapping: { ...defaultMapping(), amount: 1, dateFormat: 'MMM DD, YYYY' } });
+
+      expect(screen.getByDisplayValue('MMM DD, YYYY')).toBeInTheDocument();
+      expect(screen.getByRole('option', { name: 'DD-MMM-YYYY' })).toBeInTheDocument();
+      expect(screen.queryByPlaceholderText('e.g. DD.MM.YYYY')).not.toBeInTheDocument();
+    });
+  });
+
   describe('custom date format', () => {
     it('switches to custom mode and shows a free-text input when "Custom..." is chosen', () => {
       renderStep({ columnMapping: { ...defaultMapping(), amount: 1 } });
@@ -660,7 +706,7 @@ describe('CsvColumnMappingStep', () => {
     });
 
     it('treats a non-standard dateFormat in the mapping as custom on mount', () => {
-      // No sampleRows -> autoDetectedFormat is null, so the mapping's
+      // No detected format -> autoDetectedFormat is null, so the mapping's
       // non-standard dateFormat drives the custom-mode detection.
       renderStep({
         sampleRows: [],
@@ -826,6 +872,22 @@ describe('CsvColumnMappingStep', () => {
       expect(screen.queryByText('Category')).not.toBeInTheDocument();
       expect(screen.queryByText('Subcategory')).not.toBeInTheDocument();
       expect(screen.queryByText('Transfer Detection Rules')).not.toBeInTheDocument();
+    });
+
+    it('maps an optional tax column, one TAX charge line on each row', () => {
+      const props = renderStep({
+        headers: investmentHeaders,
+        sampleRows: investmentRows,
+        columnMapping: { ...defaultMapping(), amount: 5, investmentMode: true },
+      });
+
+      const taxSelect = screen.getByText('Taxes').parentElement!.querySelector('select')!;
+      expect(taxSelect.value).toBe('');
+      fireEvent.change(taxSelect, { target: { value: '5' } });
+
+      expect(props.onColumnMappingChange).toHaveBeenCalledWith(
+        expect.objectContaining({ taxColumn: 5 }),
+      );
     });
 
     it('shows the Sign, Category, and transfer rules sections in banking mode', () => {
@@ -998,6 +1060,7 @@ describe('CsvColumnMappingStep', () => {
             headers={investmentHeaders}
             sampleRows={investmentRows}
             columnValues={distinctColumnValues(investmentRows)}
+            columnDateFormats={investmentHeaders.map(() => null)}
             columnMapping={mapping}
             onColumnMappingChange={(next) => { seen.push(next); setMapping(next); }}
             onInvestmentModeChange={vi.fn()}

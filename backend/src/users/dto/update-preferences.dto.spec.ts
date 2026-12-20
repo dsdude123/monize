@@ -25,6 +25,39 @@ describe("UpdatePreferencesDto language validation", () => {
   );
 });
 
+async function lengthError(field: string, value: string) {
+  const dto = plainToInstance(UpdatePreferencesDto, { [field]: value });
+  const errors = await validate(dto);
+  return errors.find((e) => e.property === field);
+}
+
+describe("UpdatePreferencesDto length caps match user_preferences columns", () => {
+  // dateFormat/numberFormat are VARCHAR(20), timezone is VARCHAR(50)
+  // (database/schema.sql): a value past the column's own width must be
+  // refused here, not accepted and then truncated or rejected by Postgres.
+  // numberFormat also carries @IsNumberLocale, so its boundary values are
+  // syntactically valid BCP 47 tags (private-use subtags padding the
+  // length), not an arbitrary "x" run that would fail for an unrelated
+  // reason at every length.
+  it.each([
+    ["dateFormat", "x".repeat(20)],
+    ["numberFormat", "en-US-x-aaaaaaaa-bbb"], // 20 chars
+    ["timezone", "x".repeat(50)],
+  ])("accepts %s at its length cap", async (field, value) => {
+    expect(value).toHaveLength(field === "timezone" ? 50 : 20);
+    expect(await lengthError(field, value)).toBeUndefined();
+  });
+
+  it.each([
+    ["dateFormat", "x".repeat(21)],
+    ["numberFormat", "en-US-x-aaaaaaaa-bbbb"], // 21 chars
+    ["timezone", "x".repeat(51)],
+  ])("rejects %s one character past its length cap", async (field, value) => {
+    expect(value).toHaveLength(field === "timezone" ? 51 : 21);
+    expect(await lengthError(field, value)).toBeDefined();
+  });
+});
+
 async function aiBubbleError(aiBubbleEnabled: unknown) {
   const dto = plainToInstance(UpdatePreferencesDto, { aiBubbleEnabled });
   const errors = await validate(dto);
@@ -263,5 +296,34 @@ describe("UpdatePreferencesDto defaultCurrency validation", () => {
 
   it("accepts an omitted value (optional)", async () => {
     expect((await defaultCurrencyResult(undefined)).error).toBeUndefined();
+  });
+});
+
+describe("UpdatePreferencesDto tax year start validation", () => {
+  const errorOf = async (field: string, value: unknown) => {
+    const dto = plainToInstance(UpdatePreferencesDto, { [field]: value });
+    const errors = await validate(dto);
+    return errors.find((e) => e.property === field);
+  };
+
+  it.each([1, 4, 12])("accepts start month %p", async (month) => {
+    expect(await errorOf("taxYearStartMonth", month)).toBeUndefined();
+  });
+
+  it.each([0, 13, 4.5, "4", null])("rejects start month %p", async (month) => {
+    expect(await errorOf("taxYearStartMonth", month)).toBeDefined();
+  });
+
+  it.each([1, 6, 31])("accepts start day %p", async (day) => {
+    expect(await errorOf("taxYearStartDay", day)).toBeUndefined();
+  });
+
+  it.each([0, 32, 1.5, "6", null])("rejects start day %p", async (day) => {
+    expect(await errorOf("taxYearStartDay", day)).toBeDefined();
+  });
+
+  it("accepts both omitted, so an unrelated update need not send them", async () => {
+    expect(await errorOf("taxYearStartMonth", undefined)).toBeUndefined();
+    expect(await errorOf("taxYearStartDay", undefined)).toBeUndefined();
   });
 });

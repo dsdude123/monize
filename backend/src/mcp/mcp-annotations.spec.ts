@@ -4,6 +4,10 @@ import { collectToolConfigs } from "./testing/collect-tool-configs";
 const WRITE_TOOLS = new Set([
   "manage_transactions",
   "manage_payees",
+  "manage_tags",
+  "manage_tax_forms",
+  "manage_categories",
+  "manage_category_tax_lines",
   "manage_securities",
   "manage_investment_transactions",
   "manage_transaction_rules",
@@ -29,12 +33,16 @@ const OPEN_WORLD_TOOLS = new Set<string>(["fetch_bond_series"]);
 const DESTRUCTIVE_TOOLS = new Set([
   "manage_transactions",
   "manage_payees",
+  "manage_tags",
+  "manage_tax_forms",
+  "manage_categories",
+  "manage_category_tax_lines",
   "manage_securities",
   "manage_investment_transactions",
   "manage_transaction_rules",
 ]);
 
-const EXPECTED_TOOL_COUNT = 26;
+const EXPECTED_TOOL_COUNT = 32;
 
 describe("MCP tool spec compliance", () => {
   const configs = collectToolConfigs();

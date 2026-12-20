@@ -90,7 +90,7 @@ Each module holds `{feature}.module.ts`, controller, service, their specs, `enti
 | Excluding investment cash from a report | `investmentExclusionSql` / `applyInvestmentTransactionFilters`, `reportableTransactionAmountSql` | an account-type or sub-type predicate |
 | A SQL function called from `src/` | declared in `src/common/db/required-db-functions.ts` with its migration | a bare call the boot check does not know |
 | A number a person reads | `src/common/number-locale.util.ts` | the `en-US` helpers in `format-currency.util.ts` (machine output only) |
-| A `@Query()` value before a service slices or compares it | a pipe (`ParseCurrencyCodePipe`, `ParseCalendarDatePipe`, `ParseUUIDPipe`) or `isCalendarDate`, which reject a non-string first | a bare regular expression `.test` on the raw value, which a repeated key's array passes by coercion |
+| A `@Query()` value before a service slices or compares it | a pipe (`ParseCurrencyCodePipe`, `ParseCalendarDatePipe`, `ParseUUIDPipe`) or `isCalendarDate`, which reject a non-string first, on a parameter declared `string` | a bare regex `.test` on the raw value, which a repeated key's array passes |
 | A stored close valuing a held position on a day | `valuationClosePointOn` (`src/securities/bond-valuation-close.util.ts`) | `positionCloseAsOf` for a bond-linked security: it carries a day the engine refused |
 | A rate for a date | `resolveFxRate` (`src/common/time-series/fx-rate-resolver.ts`), or `ExchangeRateService.resolveStoredRate` / `getRateForDate` | `getLatestRate`, or a `rate_date DESC LIMIT 1` of your own |
 | Writing a row to `exchange_rates` | `canonicalRateRow` (`src/currencies/canonical-rate.util.ts`), which stores each pair in one orientation | a second inverted row beside it, or the orientation a provider or an imported file happened to record |
@@ -116,7 +116,7 @@ Shared finance review uses `sharedReviewState`; unbooked entries remain optional
 | Module edges, global providers, `main.ts`, env vars, logging, OIDC, CodeQL | `docs/backend/modules-and-runtime.md` |
 | Entities, DTOs, raw SQL, phone numbers, text caps, regex escaping | `docs/backend/entities-and-dtos.md` |
 | Ownership, identity, joint accounts, refusals, predicates | `docs/backend/database-access-and-tenancy.md` and `docs/row-level-security-contract.md` |
-| Transaction writes, exports, loans, categories, currency of a value, Money import | `docs/backend/transactions-and-money.md`, then `docs/financial-semantics.md` |
+| Transaction writes, exports, loans, category types, currency of a value, Money import | `docs/backend/transactions-and-money.md`, then `docs/financial-semantics.md` |
 | Prices, securities, outbound providers and the breaker | `docs/backend/securities-and-providers.md` |
 | Adding a country's bonds, a new bond product or engine primitive | `docs/backend/bond-adapters.md` |
 | AI assistant, tools, payee lookup and enrichment, search | `docs/backend/ai-and-payees.md` |

@@ -134,10 +134,13 @@
       "investments": "投资",
       "transactions": "交易",
       "application": "应用",
-      "defaultViews": "默认视图"
+      "defaultViews": "默认视图",
+      "mobileNavigation": "移动端导航"
     },
     "themeLabel": "主题",
     "defaultCurrencyLabel": "默认货币",
+    "defaultCurrencyHelp": "用于汇总您的账户、净资产和报表，是货币页面中「汇率」列换算的目标货币。",
+    "defaultCurrencyNoCrypto": "此处不提供加密货币：合计和报表始终以法定货币显示。",
     "preferredExchangesLabel": "首选交易所（用于证券查询）",
     "preferredExchangesHelp": "按优先顺序选择最多 3 个交易所。查询证券时将优先使用这些交易所。",
     "exchangePriorityPlaceholder": "优先级 {n}",
@@ -150,12 +153,18 @@
     "timezoneLabel": "时区",
     "timezonePlaceholder": "搜索时区...",
     "weekStartsOnLabel": "一周开始于",
+    "taxYearStartLabel": "税务年度开始于",
+    "taxYearStartMonthLabel": "税务年度开始月份",
+    "taxYearStartDayLabel": "税务年度开始日",
+    "taxYearStartHelp": "税务摘要报表涵盖从此日期起的一个税务年度。日历年度的税务年度请保持 1 月 1 日；英国的税务年度从 4 月 6 日开始。",
     "showCreatedAtLabel": "在交易表单中显示创建日期",
     "showCreatedAtTooltip": "在交易表单中显示交易最初创建的日期和时间。这与交易日期不同，可帮助您了解条目实际添加到 Monize 的时间。",
     "showWhatsNewLabel": "升级后显示更新内容",
     "showWhatsNewTooltip": "在 Monize 更新到新版本后，您首次登录时显示版本说明摘要。您随时可以通过点击本页面底部或登录界面上的版本号重新打开它。",
     "lockReconciledLabel": "锁定已对账交易",
     "lockReconciledTooltip": "关闭时，如果某项修改会改变已对账交易的日期或金额，Monize 会先提醒你，然后仍允许修改。开启时，已对账交易完全不能编辑、删除或取消对账。要更正请再次关闭。",
+    "investmentDescriptionAsCashPayeeLabel": "将投资说明显示为现金记录的收款方",
+    "investmentDescriptionAsCashPayeeTooltip": "开启后，投资交易关联的现金记录会将交易说明（例如证券名称）显示为收款方，而“Dividend: ABC 10.00”之类的自动生成文本会移到现金记录的说明中。没有说明的交易仍使用自动生成的收款方。仅适用于开启后保存的交易；已有的现金记录不会更改。",
     "timeFormatLabel": "时间格式",
     "timeFormatOptions": {
       "h24": "24 小时制 (14:30)",
@@ -177,7 +186,8 @@
       "saved": "偏好设置已保存",
       "saveFailed": "保存偏好设置失败",
       "themeSaveFailed": "保存主题失败",
-      "colorThemeSaveFailed": "保存颜色主题失败"
+      "colorThemeSaveFailed": "保存颜色主题失败",
+      "uiStyleSaveFailed": "保存界面风格失败"
     },
     "browserLocale": "使用浏览器语言（自动检测）",
     "numberFormatOptions": {
@@ -201,8 +211,25 @@
       "light": "浅色",
       "dark": "深色"
     },
+    "uiStyleLabel": "界面风格",
+    "uiStyleHint": "更改字体、形状和表格样式。适用于任何颜色主题。",
+    "uiStyleOptions": {
+      "standard": {
+        "name": "标准",
+        "description": "熟悉的 Monize 外观。"
+      },
+      "folio": {
+        "name": "对开本",
+        "description": "账本风格：衬线标题、带线条的表格、方形边角。"
+      },
+      "pebble": {
+        "name": "卵石",
+        "description": "粗体字、圆角色块和胶囊形控件。"
+      }
+    },
     "colorThemeLabel": "颜色主题",
     "colorThemeHint": "预览使用您当前的浅色或深色模式。",
+    "colorThemeStyleHint": "正在显示为{style}风格设计的颜色主题。",
     "colorThemeOptions": {
       "default": "默认",
       "latte": "拿铁",
@@ -216,6 +243,8 @@
       "dracula": "Dracula",
       "tokyonight": "Tokyo Night",
       "rosepine": "Rosé Pine",
+      "ledger": "账簿",
+      "studio": "工作室",
       "midnight": "午夜",
       "highcontrast": "高对比度",
       "colorblind": "色盲友好"
@@ -238,11 +267,23 @@
       "columnTables": {
         "transactions": "交易",
         "investmentHoldings": "投资持仓",
-        "investmentRegister": "投资交易"
+        "investmentRegister": "投资交易",
+        "categories": "分类"
       },
       "applyHere": "在此浏览器中使用这些默认设置",
       "applyHereHelp": "清除此浏览器已保存的视图设置，使上述默认设置在此处也生效。",
       "appliedHere": "此浏览器现在使用您的默认视图"
+    },
+    "mobileTabs": {
+      "intro": "为手机或平板底部的标签栏选择最多三个标签。添加按钮和“更多”始终显示。",
+      "slotLabel": "标签 {number}",
+      "none": "无",
+      "addOpensLabel": "+ 按钮打开",
+      "addOpensOptions": {
+        "quickAdd": "快速添加",
+        "fullForm": "新建交易表单"
+      },
+      "addOpensHelp": "适用于 + 按钮开始新建交易的位置：交易页面，以及没有自己可添加内容的页面。快速添加提供“完整表单”按钮，用于处理其余情况。"
     }
   },
   "notifications": {
@@ -322,8 +363,13 @@
       "unsupported": {
         "unsupported": "此浏览器无法接收推送通知。",
         "denied": "此浏览器已阻止 Monize 的通知。请在浏览器的网站设置中允许通知，然后重新加载本页。",
-        "ios-browser": "在 iPhone 和 iPad 上，只有将 Monize 添加到主屏幕后推送通知才会生效。请使用“分享”，然后选择“添加到主屏幕”，并从那里打开 Monize。"
+        "ios-browser": "在 iPhone 和 iPad 上，只有将 Monize 添加到主屏幕后推送通知才会生效。请使用“分享”，然后选择“添加到主屏幕”，并从那里打开 Monize。",
+        "shell": {
+          "electron": "Monize 桌面窗口中无法使用通知。请从托盘菜单(\"Open in browser\")在浏览器中打开 Monize,推送通知在浏览器中仍可正常使用。",
+          "capacitor": "Monize Android 应用暂不支持推送通知。请在浏览器中打开 Monize 以接收通知。"
+        }
       },
+      "native": "Monize 桌面应用在运行时会在这台电脑上显示您的通知，即使窗口已关闭到托盘也是如此，因此这里无需启用任何内容。通知的显示方式由 Windows 的通知设置决定。",
       "disabledReason": {
         "GONE": "已无法送达。请在该浏览器中重新启用推送。",
         "KEY_ROTATED": "此实例轮换推送密钥对时已停用。请在该浏览器中重新启用推送。",
@@ -393,6 +439,7 @@
         "BONDS": "债券",
         "AI_REVIEW": "AI 审核提案",
         "WARRANTIES": "保修提醒",
+        "SECURITY": "安全",
         "SHARED_EXPENSES": "共同支出"
       },
       "channelNotApplicable": "不适用于此通知类型",
@@ -437,7 +484,8 @@
     },
     "docs": {
       "label": "文档",
-      "description": "浏览用户指南。"
+      "description": "浏览用户指南。",
+      "openOnline": "在 monize.net 上打开"
     },
     "supportBackup": {
       "label": "创建支持备份",
@@ -538,10 +586,14 @@
         "budgets": "所有预算和预算提醒",
         "monthlySummaries": "每月账户余额摘要",
         "customReports": "自定义报表、标签和导入映射",
-        "actionHistory": "操作历史记录（撤销/重做）"
+        "actionHistory": "操作历史记录（撤销/重做）",
+        "rules": "所有交易规则",
+        "institutions": "金融机构",
+        "deletedTransactions": "已删除交易的记录"
       },
       "optionalHeading": "可选择同时删除：",
       "accountsOption": "账户",
+      "accountsOptionDetail": "同时删除指定了账户的投资报表和蒙特卡洛情景。",
       "categoriesOption": "分类",
       "payeesOption": "收款人",
       "currencyPreferencesOption": "货币偏好",
@@ -585,7 +637,8 @@
   },
   "apiAccess": {
     "heading": "API 访问",
-    "description": "创建个人访问令牌，通过 MCP 连接 Claude Desktop 等外部 AI 工具。",
+    "description": "创建个人访问令牌，通过 MCP 连接 Claude Desktop 等外部 AI 工具，或调用 /api/v1 的 REST API。",
+    "restrictedNote": "读取令牌只能读取。登录、安全、管理、共享和备份端点不适用于令牌。",
     "createTokenButton": "创建令牌",
     "mcpServerUrlLabel": "MCP 服务器 URL",
     "mcpServerUrlHelp": "配置 Claude Code 或 Claude Desktop 等 MCP 客户端时使用此 URL。",
@@ -599,7 +652,7 @@
     "revokeButton": "撤销",
     "revokeModal": {
       "title": "撤销令牌",
-      "message": "此令牌将立即失效。使用该令牌的任何 MCP 连接将被断开。",
+      "message": "此令牌将立即失效。使用该令牌的任何 MCP 连接或 API 客户端将被断开。",
       "confirmLabel": "撤销"
     },
     "createModal": {
@@ -653,6 +706,39 @@
     },
     "relative": {
       "never": "从未"
+    }
+  },
+  "connectedApps": {
+    "heading": "已连接的应用",
+    "description": "您通过授权页面允许访问 Monize 账户的应用，例如通过 MCP 连接的 AI 助手。应用的名称由其自行决定，因此每一行都以该应用的授权发送目标开头。请撤销任何您不认识的应用。",
+    "emptyTitle": "没有已连接的应用",
+    "emptyDescription": "当您在 Monize 的授权页面允许某个应用后，它会显示在这里。",
+    "loadError": "无法加载已连接的应用，因此此列表可能不完整。",
+    "retryButton": "重试",
+    "callsItself": "自称“{name}”",
+    "destinationUnknown": "目标未知",
+    "registrationExpired": "注册已过期；应用重新连接时会再次注册",
+    "scopes": {
+      "read": "读取",
+      "write": "写入"
+    },
+    "connectedOn": "连接于 {date}",
+    "lastUsed": "上次使用 {time}",
+    "notUsedYet": "尚未使用",
+    "expiresOn": "访问权限于 {date} 结束",
+    "separator": " · ",
+    "revokeButton": "撤销",
+    "revokeAriaLabel": "撤销 {name}",
+    "revokeModal": {
+      "title": "撤销此应用？",
+      "message": "“{name}”将立即失去对您 Monize 账户的访问权限。若要再次使用，请从该应用重新连接。",
+      "confirmLabel": "撤销",
+      "revoking": "正在撤销..."
+    },
+    "toasts": {
+      "loadFailed": "无法加载已连接的应用",
+      "revoked": "应用已撤销",
+      "revokeFailed": "无法撤销该应用"
     }
   },
   "autoBackup": {
@@ -804,14 +890,24 @@
       "oidcRestoreButton": "重新验证并恢复",
       "restoringButton": "恢复中...",
       "confirmRestoreButton": "确认恢复",
+      "running": {
+        "title": "正在恢复",
+        "description": "服务器正在用备份替换您的数据。完成后结果会显示在这里。您可以离开此页面；恢复会继续进行，您返回时此页面会再次显示它。"
+      },
       "toasts": {
         "pleaseSelectFile": "请选择备份文件",
         "pleaseEnterPassword": "请输入您的密码以确认",
         "encryptedNeedsPassword": "此备份已加密。请在\"备份密码\"字段中输入创建时使用的密码，然后重试。",
         "failed": "恢复备份失败",
-        "interrupted": "恢复在服务器响应之前被中断。恢复要么全部生效，要么完全不生效，因此您的数据要么已完全恢复，要么保持不变。请先重新加载页面确认，再重试。",
+        "checkingStatus": "连接已断开，正在检查状态...",
+        "notStarted": "在服务器开始恢复之前连接已断开。您的数据未被替换，可以重试。",
+        "statusUnreachable": "与服务器的连接已断开，此后服务器一直没有响应。恢复可能仍在服务器上进行，请不要开始新的恢复。请在几分钟后重新加载页面查看其状态。",
+        "statusLost": "服务器已不再保留此次恢复的状态。请重新加载页面，查看当前的数据。",
+        "stalled": "恢复在完成前停止了，很可能是因为服务器重新启动。恢复已回滚，您的数据未被替换。您可以重新开始。",
         "reauthRedirect": "正在跳转到身份提供商以确认你的身份。返回后请重新选择备份文件。"
       },
+      "keepOriginalUuids": "保留原始 UUID",
+      "keepOriginalUuidsHelp": "保留还原记录的 UUID。如果与现有数据冲突，还原将停止。",
       "selectedFile": "已选择：{filename}"
     },
     "restoreResult": {
@@ -837,6 +933,12 @@
       "doneButton": "完成",
       "unlinkedBondSecuritiesList": "受影响的证券:{symbols}。",
       "unlinkedBondSecuritiesMore": "以及另外 {count} 个",
+      "currencyKindMismatchAccounts": "{count, plural, other {# 个账户恢复时使用的货币类别与其账户类型不符}}：加密货币账户需要加密货币，其他账户需要法定货币，而在本服务器上该货币属于另一类别。请修改账户的货币，或在“货币”页面修改该货币的类别。",
+      "currencyKindMismatchAccountsList": "受影响的账户:{names}。",
+      "currencyKindMismatchSecurities": "{count, plural, other {# 个证券}}在本服务器上以加密货币计价，而证券需要法定货币。请修改证券的货币，或在“货币”页面修改该货币的类别。",
+      "currencyKindMismatchSecuritiesList": "受影响的证券:{symbols}。",
+      "currencyKindMismatchMore": "以及另外 {count} 个",
+      "currencyKindMismatchDefaultCurrency": "您的默认货币 {code} 在本服务器上是加密货币，但合计和报表始终以法定货币显示。请在“设置 → 偏好设置”中选择一种法定货币作为默认货币。",
       "counts": {
         "sharedGroups": "共同支出群组",
         "sharedParticipants": "群组参与者",
@@ -847,7 +949,34 @@
         "sharedPersonLinks": "已关联的联系人",
         "sharedIntegrations": "个人财务关联",
         "sharedPostings": "共同支出的个人记账",
-        "sharedLedgerLinks": "已关联的个人交易"
+        "sharedLedgerLinks": "已关联的个人交易",
+        "retirementPlans": "退休计划",
+        "retirementPlanAccounts": "退休计划账户",
+        "retirementPlanLimits": "退休计划额度",
+        "retirementPlanKinds": "退休计划缴款类型",
+        "retirementPlanYears": "退休计划年度",
+        "retirementPlanLimitYears": "退休计划额度金额",
+        "budgetBuckets": "预算资金桶",
+        "budgetPeriodBuckets": "预算期间资金桶",
+        "budgetCategoryMonths": "预算月度金额",
+        "investmentTransactionCharges": "投资费用和税费",
+        "scheduledInvestmentCharges": "计划的投资费用和税费",
+        "deletedTransactions": "已删除的交易",
+        "kmySyncFiles": "已同步的 KMyMoney 文件",
+        "kmySyncEntities": "KMyMoney 同步映射",
+        "kmySyncTransactions": "已同步的 KMyMoney 交易",
+        "kmySyncTransactionRows": "已同步的 KMyMoney 行",
+        "deliveries": "包裹配送",
+        "deliveryEvents": "配送状态更新"
+      },
+      "delegationRowsLost": "无法恢复的共享访问条目：{count} 个。它们是其他用户在您某个账户上设置的授权、收藏或净资产排除。该账户不在备份中，或共享已被移除。请重新与该用户共享此账户。",
+      "delegationRowsKept": "已保留的共享访问条目：{count} 个。与您共享账户的人在已恢复的账户上保留其访问权限、收藏和净资产排除。",
+      "severedReferences": "有些行指向备份中不存在的数据。它们已在没有该链接的情况下恢复：",
+      "severedReferenceKind": {
+        "transactions_linked_transaction_id": "失去配对交易的跨用户转账：{count} 笔。对方用户一侧不在您的备份中。",
+        "accounts_institution_id": "失去所属机构的账户：{count} 个。备份中不包含该机构。请在账户上重新选择机构。",
+        "budget_categories_bucket_id": "失去分组的预算类别：{count} 个。它们按未分配计算。",
+        "other": "失去链接的行（{name}）：{count} 行。"
       }
     },
     "storedBackups": {
@@ -1062,6 +1191,7 @@
     "sharedAccess": "共享访问",
     "emergencyAccess": "紧急访问",
     "apiAccess": "API 访问",
+    "connectedApps": "已连接的应用",
     "aiSettings": "AI 设置",
     "emailReceipts": "邮件收据",
     "backupRestore": "备份与恢复",
@@ -1069,6 +1199,7 @@
     "dangerZone": "危险区域",
     "about": "关于",
     "payeeLookup": "收款方查询",
+    "documents": "文档",
     "bankSync": "银行同步"
   },
   "page": {
@@ -1101,6 +1232,10 @@
       "title": "银行同步",
       "description": "通过 Open Banking 连接您的银行，并将其已入账的交易导入您的账户。"
     },
+    "documentsCard": {
+      "title": "文档",
+      "description": "您上传的所有收据、手册、扫描件和对账单，以及它们的存储位置和所附加的项目。"
+    },
     "delegateSecurityError": "无法加载您的安全设置。",
     "toasts": {
       "securityLoadFailed": "加载安全设置失败",
@@ -1118,6 +1253,14 @@
       "enabled": "已启用悬浮聊天气泡",
       "disabled": "已禁用悬浮聊天气泡",
       "saveFailed": "无法更新聊天气泡设置"
+    },
+    "trivia": {
+      "title": "AI 趣闻",
+      "subtitle": "用关于你的净资产和投资的趣闻填充仪表板上的“趣闻”小组件。内容每天早上重新生成，如果你已设置提供商，则由 AI 撰写。请在仪表板上通过“自定义”添加该小组件。关闭后，小组件不显示任何趣闻，也不会请求提供商。",
+      "toggleLabel": "用 AI 趣闻填充仪表板上的“趣闻”小组件",
+      "enabled": "已启用 AI 趣闻",
+      "disabled": "已禁用 AI 趣闻",
+      "saveFailed": "无法更新 AI 趣闻设置"
     },
     "demoRestricted": {
       "heading": "演示模式受限",
@@ -1167,8 +1310,8 @@
     },
     "alreadyGranted": {
       "heading": "紧急访问已授权",
-      "description": "您指定的联系人已收到接管账户的魔法链接。如果这是误操作，请在下方清除已授权状态以使未完成的链接失效。",
-      "clearButton": "清除已授权状态"
+      "clearButton": "清除已授权状态",
+      "descriptionWithDate": "您指定的联系人已于 {date} 收到接管账户的魔法链接。如果这是误操作，请在下方清除已授权状态以使未完成的链接失效。"
     },
     "loadError": "无法加载紧急访问设置。",
     "settings": {
@@ -1703,7 +1846,8 @@
       "createdLinked": "账户已创建并关联",
       "createdLinkFailed": "账户已创建，但无法关联",
       "preview": "预览",
-      "firstSyncPreview": "首次导入需通过交易预览来确认。"
+      "firstSyncPreview": "首次导入需通过交易预览来确认。",
+      "heldDuplicates": "{count, plural, other {# 条可能重复项正在预览中等待您决定。}}"
     },
     "link": {
       "title": "关联到 {account}",
@@ -1741,7 +1885,9 @@
         "missing_identity": "缺少银行交易标识: {count, number}"
       },
       "needsPreview": "请打开 {accounts} 的预览并确认首次导入",
-      "withNeedsPreview": "{message}。{needsPreview}"
+      "withNeedsPreview": "{message}。{needsPreview}",
+      "heldDuplicates": "{count, plural, other {# 条可能重复项正在预览中等待您决定}}",
+      "withHeldDuplicates": "{message}。{held}"
     },
     "callback": {
       "title": "正在连接您的银行",
@@ -1795,7 +1941,8 @@
         "pending": "待处理",
         "before_cutoff": "早于开始日期",
         "withCount": "{label} ({count})",
-        "excluded": "例外"
+        "excluded": "例外",
+        "possible_duplicate": "可能重复"
       },
       "outcome": {
         "new": "新增",
@@ -1803,7 +1950,8 @@
         "refused": "已拒绝",
         "pending": "待处理",
         "before_cutoff": "早于开始日期",
-        "excluded": "例外"
+        "excluded": "例外",
+        "possible_duplicate": "可能重复"
       },
       "refusal": {
         "missing_date": "无日期",
@@ -1850,8 +1998,18 @@
           "tag": "来自银行操作类型的标签：{tag}"
         }
       },
+      "download": {
+        "fresh": "已于 {time} 从 SimpleFIN 下载。",
+        "reused": "显示的是 {time} 从 SimpleFIN 下载的内容；未重新下载。此后银行入账的交易未列出。重新下载会占用 SimpleFIN 的一次每日请求。",
+        "again": "重新下载"
+      },
       "historyBatch": "历史批次：{from} 至 {to}。",
-      "historyBatchRemaining": "历史批次：{from} 至 {to}。 仍有更多历史记录。导入此批次后，请预览下一批次。"
+      "historyBatchRemaining": "历史批次：{from} 至 {to}。 仍有更多历史记录。导入此批次后，请预览下一批次。",
+      "applyDecisions": "应用决定",
+      "duplicates": {
+        "intro": "这些交易看起来与账户中已有的交易相似。在您决定如何处理每一条之前，不会为它们写入任何内容。",
+        "summary": "可能重复：{later} 条留待稍后，{merge} 条已合并，{keep} 条已保留，{replace} 条已替换，{import} 条已导入，{except} 条已添加到例外"
+      }
     },
     "simplefin": {
       "provider": "数据提供商",
@@ -1890,6 +2048,108 @@
       },
       "resume": "恢复同步",
       "lastKnownConnected": "上次成功检查时 SimpleFIN 已连接。"
+    }
+  },
+  "documents": {
+    "backLink": "返回设置",
+    "title": "文档",
+    "subtitle": "您上传的每个文件，无论附加在何处。",
+    "loadFailed": "无法加载您的文档。没有任何内容丢失；请重试。",
+    "summaryFailed": "无法加载合计。没有任何内容丢失；请重试。",
+    "retry": "重试",
+    "sortLabel": "排序方式",
+    "empty": {
+      "title": "暂无文档",
+      "description": "您附加到交易、保修、账户、对账单和共同支出的文件会显示在这里。"
+    },
+    "emptyFiltered": {
+      "title": "没有匹配的文档",
+      "description": "更改筛选条件或搜索以查看更多。"
+    },
+    "summary": {
+      "heading": "摘要",
+      "totalItems": "项目总数",
+      "totalSize": "总大小",
+      "totalSizeHint": "包含与扫描件一起保留的原始照片。",
+      "scanOriginals": "扫描原件",
+      "scanOriginalsValue": "{count, plural, other {# 个文件}}，{size}",
+      "largest": "最大的文件",
+      "largestNone": "无",
+      "largestValue": "{filename}（{size}）",
+      "activeProvider": "新上传的文件存储在",
+      "byType": "按类型",
+      "byKind": "按附加对象",
+      "byLocation": "按存储位置",
+      "byLocationHint": "统计每个已存储的文件，包括扫描原件。",
+      "countAndSize": "{count, plural, other {# 个文件}}，{size}",
+      "none": "没有任何存储内容"
+    },
+    "typeGroups": {
+      "images": "图片",
+      "pdf": "PDF",
+      "other": "其他"
+    },
+    "providers": {
+      "database": "数据库",
+      "local": "本地文件夹",
+      "s3": "S3 对象存储"
+    },
+    "kinds": {
+      "transaction": "交易",
+      "warranty": "保修",
+      "account": "账户",
+      "account-statement": "账户对账单",
+      "shared-group": "共享群组",
+      "shared-entry": "共同支出"
+    },
+    "toolbar": {
+      "kindLabel": "附加到",
+      "kindAll": "全部",
+      "searchLabel": "按文件名搜索",
+      "searchPlaceholder": "按文件名搜索"
+    },
+    "columns": {
+      "filename": "文件名",
+      "path": "路径",
+      "attachedTo": "附加到",
+      "size": "大小",
+      "uploaded": "上传时间",
+      "actions": "操作"
+    },
+    "location": {
+      "database": "存储在数据库中",
+      "noPath": "此文件没有可用的路径",
+      "withheld": "只有管理员才能看到文件在服务器上的存储位置。",
+      "host": "主机路径",
+      "container": "容器路径",
+      "object": "对象存储地址"
+    },
+    "attached": {
+      "unknown": "未知",
+      "unavailable": "不可用：无法读取此文件所附加的项目",
+      "transaction": "{payee}",
+      "transactionDetail": "{date} · {amount} · {account}",
+      "statement": "{account}",
+      "statementDetail": "日期为 {date} 的对账单",
+      "sharedEntry": "{title}",
+      "sharedEntryDetail": "在 {group} 中"
+    },
+    "size": {
+      "original": "原始照片：{size}"
+    },
+    "actions": {
+      "preview": "预览",
+      "editTransaction": "编辑交易",
+      "viewInTransactions": "在交易中查看",
+      "openWarranty": "打开保修",
+      "openAccount": "打开账户",
+      "openSharedGroup": "打开共享群组",
+      "delete": "删除"
+    },
+    "transactionLoadFailed": "无法加载交易。请重试。",
+    "pagination": {
+      "itemName": "文档",
+      "total": "{count, plural, other {# 个文档}}"
     }
   }
 }

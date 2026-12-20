@@ -3,6 +3,9 @@ import { render, screen, fireEvent } from '@/test/render';
 import { TransferTransactionFields } from './TransferTransactionFields';
 import { Account, TransferCandidate } from '@/types/account';
 import { Payee } from '@/types/payee';
+import { clearCurrencyDecimals, registerCurrencyDecimals } from '@/lib/currency-decimals';
+import { getSelectByLabel } from '@/test/icon-select';
+import { usePreferencesStore } from '@/store/preferencesStore';
 
 let mockActingAsUserId: string | null = null;
 vi.mock('@/store/authStore', () => ({
@@ -10,7 +13,8 @@ vi.mock('@/store/authStore', () => ({
     selector({ actingAsUserId: mockActingAsUserId }),
 }));
 
-vi.mock('@/lib/format', () => ({
+vi.mock('@/lib/format', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/format')>()),
   getCurrencySymbol: (code: string) => {
     const map: Record<string, string> = { CAD: '$', USD: 'US$', EUR: 'E' };
     return map[code] || '$';
@@ -42,8 +46,8 @@ vi.mock('@/components/ui/Combobox', () => ({
 }));
 
 vi.mock('@/components/ui/CurrencyInput', () => ({
-  CurrencyInput: ({ label, value, onChange, error, prefix, allowNegative: _allowNegative }: any) => (
-    <div data-testid={`currency-input-${label}`}>
+  CurrencyInput: ({ label, value, onChange, error, prefix, decimalPlaces, allowNegative: _allowNegative }: any) => (
+    <div data-testid={`currency-input-${label}`} data-decimal-places={decimalPlaces ?? ''}>
       <label>{label}</label>
       {prefix && <span data-testid={`currency-prefix-${label}`}>{prefix}</span>}
       <input
@@ -77,7 +81,7 @@ function createAccount(overrides: Partial<Account> = {}): Account {
     closedDate: null,
     isFavourite: false,
     favouriteSortOrder: 0,
-    excludeFromNetWorth: false,
+    excludeFromNetWorth: false, isTaxAdvantaged: false,
     paymentAmount: null,
     paymentFrequency: null,
     paymentStartDate: null,
@@ -155,6 +159,8 @@ describe('TransferTransactionFields', () => {
   };
 
   beforeEach(() => {
+    // One test sets a CAD default currency; every other test starts without one.
+    usePreferencesStore.setState({ preferences: null });
     vi.clearAllMocks();
     mockActingAsUserId = null;
   });
@@ -260,9 +266,9 @@ describe('TransferTransactionFields', () => {
       />
     );
 
-    const fromSelect = screen.getByLabelText('From Account');
+    const fromSelect = getSelectByLabel('From Account');
     const options = Array.from(fromSelect.querySelectorAll('option'));
-    const labels = options.map(o => o.textContent);
+    const labels = options.map(o => o.label);
 
     expect(labels).toContain('Chequing (CAD)');
     expect(labels).not.toContain('Brokerage (CAD)');
@@ -275,20 +281,28 @@ describe('TransferTransactionFields', () => {
       name: 'Brokerage',
       accountSubType: 'INVESTMENT_BROKERAGE',
     });
+    const walletAccount = createAccount({
+      id: 'acc-btc',
+      name: 'Bitcoin Wallet',
+      accountType: 'CRYPTO',
+      currencyCode: 'BTC',
+    });
 
     render(
       <TransferTransactionFields
         {...defaultProps}
-        accounts={[savingsAccount, investmentAccount]}
+        accounts={[savingsAccount, investmentAccount, walletAccount]}
       />
     );
 
-    const toSelect = screen.getByLabelText('To Account');
+    const toSelect = getSelectByLabel('To Account');
     const options = Array.from(toSelect.querySelectorAll('option'));
-    const labels = options.map(o => o.textContent);
+    const labels = options.map(o => o.label);
 
     expect(labels).toContain('Savings (CAD)');
     expect(labels).not.toContain('Brokerage (CAD)');
+    // A crypto wallet is a transfer destination like any bank account.
+    expect(labels).toContain('Bitcoin Wallet (BTC)');
   });
 
   it('excludes the currently selected "From" account from To Account dropdown', () => {
@@ -303,9 +317,9 @@ describe('TransferTransactionFields', () => {
       />
     );
 
-    const toSelect = screen.getByLabelText('To Account');
+    const toSelect = getSelectByLabel('To Account');
     const options = Array.from(toSelect.querySelectorAll('option'));
-    const labels = options.map(o => o.textContent);
+    const labels = options.map(o => o.label);
 
     expect(labels).toContain('Savings (CAD)');
     expect(labels).not.toContain('Chequing (CAD)');
@@ -322,9 +336,9 @@ describe('TransferTransactionFields', () => {
       />
     );
 
-    const fromSelect = screen.getByLabelText('From Account');
+    const fromSelect = getSelectByLabel('From Account');
     const options = Array.from(fromSelect.querySelectorAll('option'));
-    const labels = options.map(o => o.textContent);
+    const labels = options.map(o => o.label);
 
     expect(labels).toContain('Open Account (CAD)');
     // Closed accounts are shown but disabled (unless currently selected)
@@ -343,9 +357,9 @@ describe('TransferTransactionFields', () => {
       />
     );
 
-    const fromSelect = screen.getByLabelText('From Account');
+    const fromSelect = getSelectByLabel('From Account');
     const options = Array.from(fromSelect.querySelectorAll('option'));
-    const labels = options.map(o => o.textContent);
+    const labels = options.map(o => o.label);
 
     expect(labels).toContain('Closed Account (CAD) (Closed)');
   });
@@ -362,9 +376,9 @@ describe('TransferTransactionFields', () => {
       />
     );
 
-    const fromSelect = screen.getByLabelText('From Account');
+    const fromSelect = getSelectByLabel('From Account');
     const fromOptions = Array.from(fromSelect.querySelectorAll('option'));
-    const fromLabels = fromOptions.slice(1).map(o => o.textContent);
+    const fromLabels = fromOptions.slice(1).map(o => o.label);
 
     expect(fromLabels).toEqual([
       'Alpha (CAD)',
@@ -388,6 +402,70 @@ describe('TransferTransactionFields', () => {
 
     expect(screen.getByText('Transfer Amount (CAD)')).toBeInTheDocument();
     expect(screen.getByText('Amount Received (USD)')).toBeInTheDocument();
+  });
+
+  it('enters each leg of a coin transfer at its own places, and an ISO leg at the default', () => {
+    registerCurrencyDecimals([{ code: 'BTC', decimalPlaces: 4 }]);
+    try {
+      render(
+        <TransferTransactionFields
+          {...defaultProps}
+          watchedCurrencyCode="CAD"
+          crossCurrencyInfo={{
+            fromCurrency: 'CAD',
+            toCurrency: 'BTC',
+            fromAccountName: 'CAD Account',
+            toAccountName: 'Bitcoin Wallet',
+          }}
+        />
+      );
+      expect(screen.getByTestId('currency-input-Transfer Amount (CAD)')).toHaveAttribute(
+        'data-decimal-places',
+        '2',
+      );
+      expect(screen.getByTestId('currency-input-Amount Received (BTC)')).toHaveAttribute(
+        'data-decimal-places',
+        '4',
+      );
+    } finally {
+      clearCurrencyDecimals();
+    }
+  });
+
+  it('enters each coin leg at the column scale before the registry has loaded', () => {
+    render(
+      <TransferTransactionFields
+        {...defaultProps}
+        watchedCurrencyCode="BTC"
+        crossCurrencyInfo={{
+          fromCurrency: 'BTC',
+          toCurrency: 'ETH',
+          fromAccountName: 'Bitcoin Wallet',
+          toAccountName: 'Ether Wallet',
+        }}
+      />
+    );
+    expect(screen.getByTestId('currency-input-Transfer Amount (BTC)')).toHaveAttribute(
+      'data-decimal-places',
+      '8',
+    );
+    expect(screen.getByTestId('currency-input-Amount Received (ETH)')).toHaveAttribute(
+      'data-decimal-places',
+      '8',
+    );
+  });
+
+  it('enters a coin transfer amount at its own places', () => {
+    registerCurrencyDecimals([{ code: 'BTC', decimalPlaces: 4 }]);
+    try {
+      render(<TransferTransactionFields {...defaultProps} watchedCurrencyCode="BTC" />);
+      expect(screen.getByTestId('currency-input-Transfer Amount')).toHaveAttribute(
+        'data-decimal-places',
+        '4',
+      );
+    } finally {
+      clearCurrencyDecimals();
+    }
   });
 
   it('routes cross-currency amount edits through the supplied handlers', () => {
@@ -474,7 +552,7 @@ describe('TransferTransactionFields', () => {
       />
     );
 
-    const toSelect = screen.getByLabelText('To Account');
+    const toSelect = getSelectByLabel('To Account');
     fireEvent.change(toSelect, { target: { value: 'acc-2' } });
 
     expect(defaultProps.setTransferToAccountId).toHaveBeenCalledWith('acc-2');
@@ -491,7 +569,7 @@ describe('TransferTransactionFields', () => {
       />
     );
 
-    const toSelect = screen.getByLabelText('To Account');
+    const toSelect = getSelectByLabel('To Account');
     fireEvent.change(toSelect, { target: { value: 'acc-2' } });
 
     expect(defaultProps.setTransferTargetAmount).toHaveBeenCalledWith(undefined);
@@ -512,7 +590,7 @@ describe('TransferTransactionFields', () => {
 
     const payeeSelect = screen.getByTestId('combobox-select-Payee (optional)');
     const options = Array.from(payeeSelect.querySelectorAll('option'));
-    const labels = options.map(o => o.textContent);
+    const labels = options.map(o => o.label);
 
     expect(labels).toContain('Bank Transfer');
     expect(labels).toContain('Wire Service');
@@ -545,10 +623,10 @@ describe('TransferTransactionFields', () => {
       />
     );
 
-    const toSelect = screen.getByLabelText('To Account');
+    const toSelect = getSelectByLabel('To Account');
     const firstOption = toSelect.querySelector('option');
 
-    expect(firstOption?.textContent).toBe('Select destination account...');
+    expect(firstOption?.label).toBe('Select destination account...');
   });
 
   it('calls setValue for amount when Transfer Amount changes', () => {
@@ -564,7 +642,9 @@ describe('TransferTransactionFields', () => {
     );
   });
 
-  it('includes currency code in account labels', () => {
+  it('includes the currency code only for accounts outside the default currency', () => {
+    // A CAD user: their CAD accounts need no code, the USD one does.
+    usePreferencesStore.setState({ preferences: { defaultCurrency: 'CAD' } as never });
     const usdAccount = createAccount({ id: 'acc-usd', name: 'US Account', currencyCode: 'USD' });
     const cadAccount = createAccount({ id: 'acc-cad', name: 'CAD Account', currencyCode: 'CAD' });
 
@@ -575,11 +655,11 @@ describe('TransferTransactionFields', () => {
       />
     );
 
-    const fromSelect = screen.getByLabelText('From Account');
+    const fromSelect = getSelectByLabel('From Account');
     const options = Array.from(fromSelect.querySelectorAll('option'));
-    const labels = options.map(o => o.textContent);
+    const labels = options.map(o => o.label);
 
-    expect(labels).toContain('CAD Account (CAD)');
+    expect(labels).toContain('CAD Account');
     expect(labels).toContain('US Account (USD)');
   });
 
@@ -599,9 +679,9 @@ describe('TransferTransactionFields', () => {
       />
     );
 
-    const toSelect = screen.getByLabelText('To Account');
+    const toSelect = getSelectByLabel('To Account');
     const labels = Array.from(toSelect.querySelectorAll('option')).map(
-      (o) => o.textContent,
+      (o) => o.label,
     );
     expect(labels).toContain('Hidden account');
   });
@@ -617,9 +697,9 @@ describe('TransferTransactionFields', () => {
       />
     );
 
-    const fromSelect = screen.getByLabelText('From Account');
+    const fromSelect = getSelectByLabel('From Account');
     const labels = Array.from(fromSelect.querySelectorAll('option')).map(
-      (o) => o.textContent,
+      (o) => o.label,
     );
     expect(labels).toContain('Hidden account');
   });
@@ -634,9 +714,9 @@ describe('TransferTransactionFields', () => {
         />,
       );
 
-      const toSelect = screen.getByLabelText('To Account');
+      const toSelect = getSelectByLabel('To Account');
       const labels = Array.from(toSelect.querySelectorAll('option')).map(
-        (o) => o.textContent,
+        (o) => o.label,
       );
       expect(labels).toContain('Shared with you');
       expect(labels).toContain('Owner Chequing (CAD) — Alice Owner');
@@ -652,9 +732,9 @@ describe('TransferTransactionFields', () => {
         />,
       );
 
-      const toSelect = screen.getByLabelText('To Account');
+      const toSelect = getSelectByLabel('To Account');
       const labels = Array.from(toSelect.querySelectorAll('option')).map(
-        (o) => o.textContent,
+        (o) => o.label,
       );
       expect(labels).toContain('Your accounts');
     });
@@ -671,9 +751,9 @@ describe('TransferTransactionFields', () => {
         />,
       );
 
-      const toSelect = screen.getByLabelText('To Account');
+      const toSelect = getSelectByLabel('To Account');
       const labels = Array.from(toSelect.querySelectorAll('option')).map(
-        (o) => o.textContent,
+        (o) => o.label,
       );
       expect(labels).toContain('Creatable (CAD) — Alice Owner');
       expect(labels).not.toContain('ReadOnly (CAD) — Alice Owner');
@@ -696,9 +776,9 @@ describe('TransferTransactionFields', () => {
         />,
       );
 
-      const toSelect = screen.getByLabelText('To Account');
+      const toSelect = getSelectByLabel('To Account');
       const labels = Array.from(toSelect.querySelectorAll('option')).map(
-        (o) => o.textContent,
+        (o) => o.label,
       );
       expect(labels).not.toContain('NoEdit (CAD) — Alice Owner');
     });
@@ -713,9 +793,9 @@ describe('TransferTransactionFields', () => {
         />,
       );
 
-      const toSelect = screen.getByLabelText('To Account');
+      const toSelect = getSelectByLabel('To Account');
       const labels = Array.from(toSelect.querySelectorAll('option')).map(
-        (o) => o.textContent,
+        (o) => o.label,
       );
       expect(labels).not.toContain('Hidden account');
       expect(labels).toContain('Owner Chequing (CAD) — Alice Owner');
@@ -737,8 +817,8 @@ describe('TransferTransactionFields', () => {
         />,
       );
 
-      expect(screen.getByLabelText('From Account')).toBeDisabled();
-      expect(screen.getByLabelText('To Account')).toBeDisabled();
+      expect(getSelectByLabel('From Account')).toBeDisabled();
+      expect(getSelectByLabel('To Account')).toBeDisabled();
       expect(
         screen.getByText(/no longer shared with you/i),
       ).toBeInTheDocument();
@@ -752,8 +832,8 @@ describe('TransferTransactionFields', () => {
         />,
       );
 
-      expect(screen.getByLabelText('From Account')).not.toBeDisabled();
-      expect(screen.getByLabelText('To Account')).not.toBeDisabled();
+      expect(getSelectByLabel('From Account')).not.toBeDisabled();
+      expect(getSelectByLabel('To Account')).not.toBeDisabled();
       expect(
         screen.queryByText(/no longer shared with you/i),
       ).not.toBeInTheDocument();

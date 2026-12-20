@@ -1,3 +1,4 @@
+import { LoanFee } from "../loan-fees/entities/loan-fee.entity";
 import { Test, TestingModule } from "@nestjs/testing";
 import { NotFoundException, ServiceUnavailableException } from "@nestjs/common";
 import { DataSource } from "typeorm";
@@ -8,6 +9,8 @@ import { ScheduledTransactionOverride } from "./entities/scheduled-transaction-o
 import { Account, AccountType } from "../accounts/entities/account.entity";
 import { LoanRateChange } from "../loan-rate-changes/entities/loan-rate-change.entity";
 import { createScopedDbMocks } from "../test-helpers/scoped-db-testing";
+import { Currency } from "../currencies/entities/currency.entity";
+import { currencyPlacesRepoMock } from "../test-helpers/currency-places-testing";
 
 jest.mock("../common/db/scoped-db", () =>
   jest.requireActual("../test-helpers/scoped-db-testing").scopedDbMockModule(),
@@ -20,6 +23,7 @@ describe("ScheduledTransactionLoanService", () => {
   let accountsRepository: Record<string, jest.Mock>;
   let rateChangesRepository: Record<string, jest.Mock>;
   let overridesRepository: Record<string, jest.Mock>;
+  let loanFeesRepository: Record<string, jest.Mock>;
   let manager: Record<string, jest.Mock>;
 
   const loanAccountId = "acc-loan";
@@ -105,7 +109,11 @@ describe("ScheduledTransactionLoanService", () => {
       find: jest.fn().mockResolvedValue([]),
     };
 
+    loanFeesRepository = { find: jest.fn().mockResolvedValue([]) };
+
     const scopedDb = createScopedDbMocks([
+      [Currency, currencyPlacesRepoMock({ BTC: 8 })],
+      [LoanFee, loanFeesRepository],
       [ScheduledTransaction, scheduledTransactionsRepository],
       [ScheduledTransactionSplit, splitsRepository],
       [Account, accountsRepository],
@@ -1634,6 +1642,36 @@ describe("ScheduledTransactionLoanService", () => {
   });
 
   describe("bookTemplateAtMinorUnit", () => {
+    it("books a BTC template as stored: a satoshi is the coin's smallest unit (INV-MONEY-001)", async () => {
+      // At a fiat minor unit this wallet's -0.005025 bill posted as -0.01.
+      const booked = await service.bookTemplateAtMinorUnit(
+        makeScheduledTransaction({ amount: -0.005025, currencyCode: "BTC" }),
+        [
+          {
+            id: "split-transfer",
+            transferAccountId: null,
+            categoryId: "cat-a",
+            amount: -0.005,
+            memo: null,
+          },
+          {
+            id: "split-fee",
+            transferAccountId: null,
+            categoryId: "cat-fee",
+            amount: -0.000025,
+            memo: "Network fee",
+          },
+        ] as unknown as ScheduledTransactionSplit[],
+      );
+      expect(booked).toEqual({
+        amountsBySplitId: new Map([
+          ["split-transfer", -0.005],
+          ["split-fee", -0.000025],
+        ]),
+        parentAmount: -0.005025,
+      });
+    });
+
     it("books the stored template the way the Post dialog pre-fills it", async () => {
       accountsRepository.findOne.mockResolvedValue(makeLoanAccount());
       const booked = await service.bookTemplateAtMinorUnit(
@@ -1718,6 +1756,56 @@ describe("ScheduledTransactionLoanService", () => {
           memo: "Interest",
         },
       ] as unknown as ScheduledTransactionSplit[];
+
+    it("posts a mortgage's fee lines as the bill showed them and re-divides only the loan portion (INV-LOAN-011)", async () => {
+      accountsRepository.findOne.mockResolvedValue(
+        makeLoanAccount({
+          accountType: "MORTGAGE",
+          currentBalance: -200000,
+          interestRate: 6,
+          paymentFrequency: "MONTHLY",
+          paymentAmount: 1500,
+          currencyCode: "CAD",
+          interestCategoryId: "cat-interest",
+        } as Partial<Account>),
+      );
+      loanFeesRepository.find.mockResolvedValue([
+        {
+          categoryId: "cat-tax",
+          name: "Property tax",
+          calculation: "FIXED",
+          basis: "ANNUAL",
+          amount: 3600,
+          rate: null,
+        },
+      ]);
+      manager.query.mockResolvedValue([{ balance: "-198500" }]);
+
+      const result = await service.resolvePostingAllocation(
+        makeScheduledTransaction({ amount: -1800 }),
+        [
+          ...templateSplits(),
+          {
+            id: "split-tax",
+            transferAccountId: null,
+            categoryId: "cat-tax",
+            amount: -300,
+            memo: "Property tax",
+          } as unknown as ScheduledTransactionSplit,
+        ],
+        "2026-06-01",
+      );
+
+      expect(loanFeesRepository.find).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { accountId: loanAccountId } }),
+      );
+      if (result.kind !== "allocation") throw new Error("unreachable");
+      // 1,800 - 300 of tax = 1,500 of loan: 992.50 interest, 507.50 principal.
+      expect(result.amountsBySplitId.get("split-interest")).toBe(-992.5);
+      expect(result.amountsBySplitId.get("split-principal")).toBe(-507.5);
+      expect(result.amountsBySplitId.get("split-tax")).toBe(-300);
+      expect(result.parentAmount).toBe(-1800);
+    });
 
     it("re-resolves the split amounts from the ledger at the posting boundary", async () => {
       // The stored template was computed when the previous occurrence posted

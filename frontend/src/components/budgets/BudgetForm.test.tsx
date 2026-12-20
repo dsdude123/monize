@@ -71,6 +71,68 @@ describe('BudgetForm', () => {
     });
   });
 
+  describe('transfers in as income (issue #2141)', () => {
+    const label = 'Count transfers in from excluded accounts as income';
+
+    it('keeps the other config keys when the option changes', async () => {
+      const handleSave = vi.fn().mockResolvedValue(undefined);
+      render(
+        <BudgetForm
+          budget={{ ...mockBudget, config: { excludedAccountIds: ['acc-hisa'] } }}
+          onSave={handleSave}
+          onCancel={vi.fn()}
+        />,
+      );
+
+      const toggle = screen.getByLabelText(label);
+      expect(toggle).not.toBeChecked();
+      fireEvent.click(toggle);
+      fireEvent.click(screen.getByText('Save Changes'));
+
+      await waitFor(() => {
+        expect(handleSave).toHaveBeenCalledWith(
+          expect.objectContaining({
+            config: { excludedAccountIds: ['acc-hisa'], transfersInAsIncome: true },
+          }),
+        );
+      });
+    });
+
+    it('sends no config when the option is unchanged', async () => {
+      const handleSave = vi.fn().mockResolvedValue(undefined);
+      render(
+        <BudgetForm
+          budget={{
+            ...mockBudget,
+            config: { excludedAccountIds: ['acc-hisa'], transfersInAsIncome: true },
+          }}
+          onSave={handleSave}
+          onCancel={vi.fn()}
+        />,
+      );
+
+      expect(screen.getByLabelText(label)).toBeChecked();
+      fireEvent.click(screen.getByText('Save Changes'));
+
+      await waitFor(() => expect(handleSave).toHaveBeenCalled());
+      expect(handleSave.mock.calls[0][0]).not.toHaveProperty('config');
+    });
+
+    it('warns that nothing counts while no account is excluded', () => {
+      render(
+        <BudgetForm
+          budget={{ ...mockBudget, config: { transfersInAsIncome: true } }}
+          onSave={vi.fn()}
+          onCancel={vi.fn()}
+        />,
+      );
+
+      expect(
+        screen.getByText('This budget excludes no account yet, so nothing is counted.'),
+      ).toBeInTheDocument();
+    });
+  });
+
   it('calls onCancel when cancel button is clicked', () => {
     const handleCancel = vi.fn();
     render(
@@ -172,7 +234,7 @@ describe('BudgetForm', () => {
     expect(screen.getByText('Budget Name')).toBeInTheDocument();
   });
 
-  it('passes undefined description when field is empty on submit', async () => {
+  it('passes null description when field is empty on submit', async () => {
     const handleSave = vi.fn().mockResolvedValue(undefined);
     const budgetNoDesc = { ...mockBudget, description: '' } as any;
     render(<BudgetForm budget={budgetNoDesc} onSave={handleSave} onCancel={vi.fn()} />);
@@ -180,7 +242,7 @@ describe('BudgetForm', () => {
     fireEvent.click(screen.getByText('Save Changes'));
     await waitFor(() => {
       expect(handleSave).toHaveBeenCalledWith(
-        expect.objectContaining({ description: undefined }),
+        expect.objectContaining({ description: null }),
       );
     });
   });
@@ -253,11 +315,28 @@ describe('BudgetForm', () => {
     expect(screen.getByText('Rollover')).toBeInTheDocument();
     expect(screen.getByText('Zero-Based')).toBeInTheDocument();
     expect(screen.getByText('50/30/20')).toBeInTheDocument();
+    expect(screen.getByText('Bucket')).toBeInTheDocument();
   });
 
   it('renders all budget type options', () => {
     render(<BudgetForm budget={mockBudget} onSave={vi.fn()} onCancel={vi.fn()} />);
     expect(screen.getByText('Annual')).toBeInTheDocument();
     expect(screen.getByText('Pay Period')).toBeInTheDocument();
+  });
+
+  it('sends null for a cleared description and base income (issue #2712 M-2)', async () => {
+    const handleSave = vi.fn().mockResolvedValue(undefined);
+    render(<BudgetForm budget={mockBudget} onSave={handleSave} onCancel={vi.fn()} />);
+
+    fireEvent.change(screen.getByLabelText('Description (optional)'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('Base Income (optional)'), { target: { value: '' } });
+    await act(async () => {
+      fireEvent.click(screen.getByText('Save Changes'));
+    });
+
+    await waitFor(() => expect(handleSave).toHaveBeenCalled());
+    const payload = handleSave.mock.calls[0][0];
+    expect(payload).toHaveProperty('description', null);
+    expect(payload).toHaveProperty('baseIncome', null);
   });
 });

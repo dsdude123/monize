@@ -66,22 +66,25 @@ assets/js/docs.js              documentation search, page list, on-this-page, co
 assets/js/theme-boot.js        documentation theme before first paint (blocking, in <head>)
 docs/*.md                      documentation source, one file per page
 docs/nav.json                  documentation page order and groups
-docs/images/                   documentation screenshots
+docs/images/                   documentation screenshots, also the home page's
 docs/*.html, search-index.json, sitemap.xml   GENERATED from docs/*.md -- never edit by hand
 assets/img/monize-logo.svg     favicon + header mark
-assets/img/screenshots/        optional local copies of the wiki screenshots
-scripts/fetch-screenshots.sh   downloads them (macOS/Linux)
-scripts/fetch-screenshots.ps1  downloads them (Windows)
 ```
 
 ## Screenshots
 
-Every screenshot is loaded from `assets/img/screenshots/<name>.png` **first**, and falls back to
-`https://raw.githubusercontent.com/wiki/kenlasko/monize/images/<name>.png` if that file is not there.
-So the site looks complete out of the box, and gets faster the moment you run the fetch script.
+The home page shows the user guide's own screenshots: every `data-shot` name loads
+`docs/images/<name>.png`, so retaking the guide's pictures (`npm run docs:screenshots` in `e2e/`)
+updates the home page too, with no copy to keep in step. A name the guide does not have falls back to
+`https://raw.githubusercontent.com/wiki/kenlasko/monize/images/<name>.png`, the old wiki copy.
+
+The UI style pictures (`ui-style-folio`, `ui-style-pebble` and their `-register` pairs) are taken
+by the README capture (`npm run readme:screenshots`, `e2e/readme/03-desktop-features.spec.ts`) and
+shown in the guide's Theme and Colour Theme section, which keeps them past the docs build's
+unused-image check.
 
 If an image exists in neither place, a tidy "Screenshot pending - <name>.png" placeholder appears
-instead of a broken image. Dropping the PNG into `assets/img/screenshots/` fixes it with no code change.
+instead of a broken image.
 
 ## Editing
 
@@ -202,10 +205,28 @@ npm run docs:check     # what CI runs (via frontend/src/test/website-docs.test.t
 The generator is `frontend/scripts/build-website-docs.mjs`. It renders with the frontend's own
 `react-markdown` + `remark-gfm`, so it needs `npm ci` in `frontend/` and nothing else.
 
+### The guide also ships in the backend image
+
+The backend image copies `website/docs/*.md`, `nav.json` and `search-index.json` (no generated
+HTML) into `./help`, and the public `GET /api/v1/help` endpoints serve them to the app's in-app
+help, so help matches the running version and works offline. The screenshots ship too: the image
+build converts every `docs/images/*.png` to WebP (`backend/scripts/convert-help-images.sh`, in
+the Dockerfile's `help-images` stage) and the help panel shows the one matching the app's theme,
+exactly as the website does. A new, retaken or renamed picture therefore reaches the app with no
+extra step; nothing generated from it is committed. A new top-level file the app needs (not a page
+or a picture: those are already covered by `*.md` and `images/*.png`) has to be added to the
+`COPY website/docs/...` lines in `backend/Dockerfile` and to the `website/docs` exceptions in the
+root `.dockerignore`. `backend/src/help/help.real-docs.spec.ts` fails when the bundle and the
+generated pages disagree, pictures included.
+
 ### Changing the documentation
 
 - **Edit the `.md` file, then run `npm run docs:build`** and commit both. A generated page that
   does not match its Markdown fails `website-docs.test.ts`.
+- **A merge conflict in a generated file** (`search-index.json`, `sitemap.xml`, a `docs/*.html`)
+  is resolved by keeping either side and running `npm run docs:build` again; never merge the
+  hunks by hand. The search index is written one entry per line so that pull requests editing
+  different pages merge without one.
 - **A new page** is a new `docs/<slug>.md` (lower-case, hyphenated) starting with one `# Title`,
   plus an entry in `docs/nav.json` with a one-sentence `summary` (used on the landing page and as
   the page's description). A page missing from `nav.json`, or listed there without a file, fails
@@ -264,6 +285,13 @@ npm run docs:screenshots -- docs-screenshots/warranties.spec.ts   # one page's p
 npm run docs:screenshots -- -g warranties-list                    # one picture, both themes
 docker compose -p monize-docs -f ../docker-compose.e2e.yml down -v
 ```
+
+Three pictures need a setting the e2e stack leaves out. Under the override's `backend`
+`environment`, set placeholder values for `EMAIL_RECEIPTS_GOOGLE_CLIENT_ID`,
+`EMAIL_RECEIPTS_GOOGLE_CLIENT_SECRET`, `EMAIL_RECEIPTS_MICROSOFT_CLIENT_ID`,
+`EMAIL_RECEIPTS_MICROSOFT_CLIENT_SECRET` (the Mailbox tab's Connect buttons) and
+`GOOGLE_PLACES_API_KEY` (the payee lookup button). Any non-empty text does: no sign-in or
+lookup is ever sent with them, and the pictures that would need an answer draw it from a fixture.
 
 After capturing, recompress the pictures without changing a pixel, which saves about a quarter
 of their size: `oxipng -o 3 --strip safe website/docs/images/*.png` (any lossless optimizer will

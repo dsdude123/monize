@@ -10,6 +10,7 @@ import {
 } from "@nestjs/common";
 import { DataSource, In } from "typeorm";
 import bcrypt from "bcryptjs";
+import { decoyPasswordHash } from "./password-verification";
 import * as otplib from "otplib";
 import * as QRCode from "qrcode";
 import { AuthService } from "./auth.service";
@@ -36,6 +37,11 @@ import {
   type UserPreferenceRepoMock,
 } from "../test-helpers/user-preference-testing";
 import { authAttemptCounterProvider } from "../test-helpers/auth-attempt-counter-testing";
+import {
+  issueLoginDeviceCookie,
+  loginDeviceCookieName,
+  verifyLoginDeviceCookie,
+} from "./login-device";
 import { singleUseTokenProvider } from "../test-helpers/single-use-token-testing";
 
 jest.mock("../common/db/scoped-db", () =>
@@ -628,6 +634,63 @@ describe("AuthService", () => {
         expect(failedAttemptWrites()[0][1][0]).toBe("deleg-guard");
       });
 
+      // The write re-reads the row under its lock; each of these changed
+      // between the claim's unlocked check and that read.
+      it.each<[string, Record<string, unknown>, unknown]>([
+        [
+          "rotated by an owner's reset",
+          { rotated: true },
+          UnauthorizedException,
+        ],
+        [
+          "locked out",
+          { lockedUntil: new Date(Date.now() + 60_000) },
+          ForbiddenException,
+        ],
+        [
+          "promoted to a full account",
+          { fullAccount: true },
+          ConflictException,
+        ],
+        [
+          "given a second factor",
+          { twoFactor: true, twoFactorSecret: "encrypted-secret" },
+          ForbiddenException,
+        ],
+      ])(
+        "refuses a claim whose row was %s before the write, with no tokens and no save",
+        async (_label, change, refusal) => {
+          const row = await claimRow();
+          const { rotated, fullAccount, twoFactor, ...columns } = change;
+          if (twoFactor) {
+            preferencesRepository.findOne
+              .mockResolvedValueOnce(null)
+              .mockResolvedValueOnce({ twoFactorEnabled: true });
+          }
+          const locked = {
+            ...row,
+            ...columns,
+            ...(rotated
+              ? { passwordHash: await bcrypt.hash("Owner-Reset-7!xY", 4) }
+              : {}),
+          };
+          usersRepository.findOne
+            .mockResolvedValueOnce(row)
+            .mockResolvedValueOnce(locked);
+          if (fullAccount) {
+            delegationService.isFullAccount
+              .mockResolvedValueOnce(false)
+              .mockResolvedValueOnce(true);
+          }
+
+          await expect(claim()).rejects.toThrow(refusal as never);
+          expect(usersRepository.save).not.toHaveBeenCalled();
+          expect(usersRepository.update).not.toHaveBeenCalled();
+          expect(refreshTokensRepository.save).not.toHaveBeenCalled();
+          expect(failedAttemptWrites()).toHaveLength(rotated ? 1 : 0);
+        },
+      );
+
       it("refuses a claim on a delegate with active 2FA, with no tokens and no save", async () => {
         await claimRow({ twoFactorSecret: "encrypted-secret" });
         preferencesRepository.findOne.mockResolvedValue({
@@ -956,7 +1019,10 @@ describe("AuthService", () => {
       await expect(
         service.login({ email: "test@example.com", password: "ValidPass123!" }),
       ).rejects.toThrow(/Invalid credentials/);
-      expect(compare).not.toHaveBeenCalled();
+      // The comparison still runs, so the refusal costs what a wrong password
+      // does (#2885), but its answer is never used: the right password is
+      // refused all the same.
+      expect(compare).toHaveBeenCalledTimes(1);
       expect(usersRepository.save).not.toHaveBeenCalled();
       expect(refreshTokensRepository.save).not.toHaveBeenCalled();
     });
@@ -1104,6 +1170,83 @@ describe("AuthService", () => {
       expect(result.accessToken).toBeDefined();
     });
 
+    it("makes the sign-in decoy hash at boot", async () => {
+      const hash = jest.spyOn(bcrypt, "hash");
+      service.onModuleInit();
+      await decoyPasswordHash();
+      // Memoized per process: made at most once whichever call got there first.
+      expect(hash.mock.calls.length).toBeLessThanOrEqual(1);
+      hash.mockRestore();
+    });
+
+    describe("a refused sign-in spends the same verification work (#2885)", () => {
+      const ATTEMPT = "Wrong-Pass-1!";
+      let ownHash: string;
+      beforeAll(async () => {
+        ownHash = await bcrypt.hash("Correct-Pass-1!", 4);
+      });
+
+      // [label, the row the lookup returns, the hash the one comparison uses]
+      const cases: Array<
+        [string, () => Record<string, unknown> | null, "decoy" | "own"]
+      > = [
+        ["no account for the address", () => null, "decoy"],
+        [
+          "an SSO-only account with no password",
+          () => ({ ...mockUser, authProvider: "oidc", passwordHash: null }),
+          "decoy",
+        ],
+        [
+          "an SSO account that kept a password hash",
+          () => ({ ...mockUser, authProvider: "oidc", passwordHash: ownHash }),
+          "own",
+        ],
+        [
+          "a locked account",
+          () => ({
+            ...mockUser,
+            passwordHash: ownHash,
+            lockedUntil: new Date(Date.now() + 60_000),
+          }),
+          "own",
+        ],
+        [
+          "a wrong password on an active account",
+          () => ({ ...mockUser, passwordHash: ownHash }),
+          "own",
+        ],
+        [
+          "a wrong password on a deactivated account",
+          () => ({ ...mockUser, passwordHash: ownHash, isActive: false }),
+          "own",
+        ],
+      ];
+
+      it.each(cases)(
+        "%s: exactly one bcrypt comparison of the attempt",
+        async (_label, row, against) => {
+          usersRepository.findOne.mockResolvedValue(row());
+          stageFailedAttempt({ attempts: 1 });
+          const compare = jest.spyOn(bcrypt, "compare");
+          compare.mockClear();
+
+          await expect(
+            service.login({ email: "test@example.com", password: ATTEMPT }),
+          ).rejects.toThrow();
+
+          expect(compare).toHaveBeenCalledTimes(1);
+          const [plain, hash] = compare.mock.calls[0] as [string, string];
+          expect(plain).toBe(ATTEMPT);
+          if (against === "own") {
+            expect(hash).toBe(ownHash);
+          } else {
+            // The decoy's cost is pinned in password-verification.spec.ts.
+            expect(hash).toBe(await decoyPasswordHash());
+          }
+        },
+      );
+    });
+
     it("rejects login when account is locked", async () => {
       usersRepository.findOne.mockResolvedValue({
         ...mockUser,
@@ -1116,6 +1259,191 @@ describe("AuthService", () => {
       expect((service as any).logger.warn).toHaveBeenCalledWith(
         expect.stringContaining("account locked"),
       );
+    });
+
+    describe("known login device (#2181)", () => {
+      const PASSWORD = "CorrectPass";
+      let hash: string;
+      beforeAll(async () => {
+        hash = await bcrypt.hash(PASSWORD, 4);
+      });
+      const lockedUser = () => ({
+        ...mockUser,
+        passwordHash: hash,
+        failedLoginAttempts: 7,
+        lockedUntil: new Date(Date.now() + 60 * 60 * 1000),
+      });
+      const deviceKey = () => (service as any).loginDeviceKey as string;
+      /** The cookie jar of a browser that signed in as `userId` under `pwHash`. */
+      const jar = (
+        userId: string,
+        pwHash: string,
+        now: number = Date.now(),
+      ) => ({
+        [loginDeviceCookieName(deviceKey(), userId)]: issueLoginDeviceCookie(
+          deviceKey(),
+          userId,
+          pwHash,
+          now,
+        ),
+      });
+      const attempt = (password: string, cookies?: Record<string, unknown>) =>
+        service.login(
+          { email: "test@example.com", password },
+          undefined,
+          undefined,
+          cookies,
+        );
+      const counters = () => (service as any).attemptCounters;
+      const accountResetCall = () =>
+        scopedManager.query.mock.calls.find((c) =>
+          String(c[0]).includes("SET failed_login_attempts = 0"),
+        );
+
+      it("issues a cookie bound to the current password, and none to an account that cannot use one", async () => {
+        usersRepository.findOne.mockResolvedValueOnce({
+          ...mockUser,
+          passwordHash: hash,
+        });
+        const cookie = await service.issueLoginDeviceCookie(mockUser.id);
+        expect(cookie?.name).toBe(
+          loginDeviceCookieName(deviceKey(), mockUser.id),
+        );
+        expect(
+          verifyLoginDeviceCookie(
+            deviceKey(),
+            mockUser.id,
+            hash,
+            cookie?.value,
+          ),
+        ).toBe(true);
+
+        usersRepository.findOne.mockResolvedValueOnce({
+          ...mockUser,
+          passwordHash: null,
+        });
+        await expect(
+          service.issueLoginDeviceCookie(mockUser.id),
+        ).resolves.toBeNull();
+
+        // SSO account without OIDC_ALLOW_PASSWORD_LOGIN: password sign-in is
+        // refused, so there is no password lock to be spared.
+        usersRepository.findOne.mockResolvedValueOnce({
+          ...mockUser,
+          authProvider: "oidc",
+          passwordHash: hash,
+        });
+        await expect(
+          service.issueLoginDeviceCookie(mockUser.id),
+        ).resolves.toBeNull();
+      });
+
+      it("feeds the per-account lockout from every source while the account is unlocked", async () => {
+        // Guesses spread over many IPs all land on the one account counter; a
+        // cookie changes nothing and writes nothing before the lock.
+        usersRepository.findOne.mockResolvedValue({
+          ...mockUser,
+          passwordHash: hash,
+        });
+        stageFailedAttempt({ attempts: 1 });
+
+        await expect(attempt("Wrong", jar(mockUser.id, hash))).rejects.toThrow(
+          UnauthorizedException,
+        );
+
+        expect(failedAttemptCall()).toBeDefined();
+        expect(counters().increment).not.toHaveBeenCalled();
+      });
+
+      it("refuses every login under the lock that lacks this account's live cookie", async () => {
+        usersRepository.findOne.mockResolvedValue(lockedUser());
+        const otherAccount = jar("another-user", hash);
+        const supersededHash = jar(mockUser.id, await bcrypt.hash("Old", 4));
+        const expired = jar(
+          mockUser.id,
+          hash,
+          Date.now() - 181 * 24 * 60 * 60 * 1000,
+        );
+        const misfiled = {
+          [loginDeviceCookieName(deviceKey(), mockUser.id)]:
+            Object.values(otherAccount)[0],
+        };
+        const forged = {
+          [loginDeviceCookieName(deviceKey(), mockUser.id)]: "abc.def.ghi",
+        };
+
+        for (const cookies of [
+          undefined,
+          otherAccount,
+          supersededHash,
+          expired,
+          misfiled,
+          forged,
+        ]) {
+          await expect(attempt(PASSWORD, cookies)).rejects.toThrow(
+            ForbiddenException,
+          );
+        }
+      });
+
+      it("lets the owner in from a known device while strangers keep the account locked", async () => {
+        usersRepository.findOne.mockResolvedValue(lockedUser());
+        preferencesRepository.findOne.mockResolvedValue(null);
+
+        const result = await attempt(PASSWORD, jar(mockUser.id, hash));
+
+        expect(result.accessToken).toBeDefined();
+        // The strangers' lock and count stand; clearing them would hand them a
+        // fresh allowance every time the owner signs in.
+        expect(accountResetCall()).toBeUndefined();
+        expect(counters().reset).toHaveBeenCalledWith(
+          "login-device",
+          expect.any(String),
+        );
+      });
+
+      it("hands a 2FA account on a known device to the second factor, not to the lock", async () => {
+        usersRepository.findOne.mockResolvedValue({
+          ...lockedUser(),
+          twoFactorSecret: "secret",
+        });
+        preferencesRepository.findOne.mockResolvedValue({
+          twoFactorEnabled: true,
+        });
+
+        const result = await attempt(PASSWORD, jar(mockUser.id, hash));
+
+        expect(result.requires2FA).toBe(true);
+        expect(accountResetCall()).toBeUndefined();
+      });
+
+      it("does not spare a known device a lock the 2FA budget set", async () => {
+        usersRepository.findOne.mockResolvedValue(lockedUser());
+        counters().rows.set(`2fa-lock\u0000${mockUser.id}`, {
+          count: 1,
+          windowExpiresAt: new Date(Date.now() + 30 * 60 * 1000),
+        });
+
+        await expect(attempt(PASSWORD, jar(mockUser.id, hash))).rejects.toThrow(
+          ForbiddenException,
+        );
+      });
+
+      it("counts a known device's failures on its own budget, then locks it out too", async () => {
+        usersRepository.findOne.mockResolvedValue(lockedUser());
+        const cookies = jar(mockUser.id, hash);
+
+        for (let i = 0; i < 10; i++) {
+          await expect(attempt("Wrong", cookies)).rejects.toThrow(
+            UnauthorizedException,
+          );
+        }
+        expect(failedAttemptCall()).toBeUndefined();
+
+        await expect(attempt(PASSWORD, cookies)).rejects.toThrow(
+          ForbiddenException,
+        );
+      });
     });
 
     it("allows login when lock has expired", async () => {
@@ -4216,7 +4544,8 @@ describe("AuthService", () => {
       expect(mockQB.update).toHaveBeenCalled();
       expect(mockQB.set).toHaveBeenCalledWith(
         expect.objectContaining({
-          lockedUntil: expect.any(Date),
+          // GREATEST(...) on the database clock: never shortens a longer lock.
+          lockedUntil: expect.any(Function),
         }),
       );
     });

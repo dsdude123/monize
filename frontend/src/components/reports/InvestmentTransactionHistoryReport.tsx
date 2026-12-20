@@ -1,5 +1,6 @@
 'use client';
 
+import { InvestmentGainNote } from '@/components/reports/TradingChargesNote';
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { Skeleton } from '@/components/ui/LoadingSkeleton';
 import { format } from 'date-fns';
@@ -22,11 +23,13 @@ import { parseLocalDate } from '@/lib/utils';
 import { useDateFormat } from '@/hooks/useDateFormat';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { useExchangeRates } from '@/hooks/useExchangeRates';
-import { useDateRange } from '@/hooks/useDateRange';
+import { useReportPeriod } from '@/hooks/useReportPeriod';
+import { REPORT_RANGES_TREND } from '@/lib/report-period';
 import { useReportData } from '@/hooks/useReportData';
 import { usePersistedAccountFilter } from '@/hooks/usePersistedAccountFilter';
 import { DateRangeSelector } from '@/components/ui/DateRangeSelector';
 import { ReportToolbarActions } from '@/components/reports/ReportToolbarActions';
+import { ReportToolbar } from '@/components/reports/ReportToolbar';
 import { MultiSelect } from '@/components/ui/MultiSelect';
 import { ReportAccountMultiSelect } from '@/components/reports/ReportAccountMultiSelect';
 import { ReportError } from '@/components/reports/ReportError';
@@ -50,6 +53,7 @@ import {
   type SortColumnsByField,
 } from '@/components/reports/InvestmentTransactionHistoryReportParts';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 const logger = createLogger('InvestmentTransactionHistoryReport');
 
@@ -128,6 +132,16 @@ export function InvestmentTransactionHistoryReport() {
     CAPITAL_GAIN_LONG: t('investmentTransactions.actionCapitalGainLong'),
     REDEEM: t('investmentTransactions.actionRedeem'),
     RETURN_OF_CAPITAL: t('investmentTransactions.actionReturnOfCapital'),
+    SHORT_SELL: t('investmentTransactions.actionShortSell'),
+    BUY_TO_COVER: t('investmentTransactions.actionBuyToCover'),
+    CAPITAL_GAIN_MEDIUM: t('investmentTransactions.actionCapitalGainMedium'),
+    REINVEST_CAPITAL_GAIN_MEDIUM: t('investmentTransactions.actionReinvestCapitalGainMedium'),
+    MISC_INCOME: t('investmentTransactions.actionMiscIncome'),
+    MISC_EXPENSE: t('investmentTransactions.actionMiscExpense'),
+    OPTION_GRANT: t('investmentTransactions.actionOptionGrant'),
+    OPTION_VEST: t('investmentTransactions.actionOptionVest'),
+    OPTION_EXERCISE: t('investmentTransactions.actionOptionExercise'),
+    OPTION_EXPIRE: t('investmentTransactions.actionOptionExpire'),
   }), [t]);
 
   const actionOptions = useMemo(
@@ -139,7 +153,7 @@ export function InvestmentTransactionHistoryReport() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [t],
   );
-  const { dateRange, setDateRange, resolvedRange, isValid } = useDateRange({ defaultRange: '1y', alignment: 'month' });
+  const { dateRange, setDateRange, resolvedRange, isValid, startDate, setStartDate, endDate, setEndDate, periodNav } = useReportPeriod({ defaultRange: '1y', alignment: 'month' });
   const { start: rangeStart, end: rangeEnd } = resolvedRange;
   const isSingleAccount = selectedAccountIds.length === 1;
   const { sortField, sortDirection, handleSort } = useSortableTable<InvestmentTxSortField>(
@@ -330,9 +344,9 @@ export function InvestmentTransactionHistoryReport() {
 
   const accountNameMap = useMemo(() => {
     const map = new Map<string, string>();
-    accounts.forEach((a) => map.set(a.id, a.name));
+    accounts.forEach((a) => map.set(a.id, mainAccountName(a.name)));
     return map;
-  }, [accounts]);
+  }, [accounts, mainAccountName]);
 
   const sortedTransactions = useMemo(() => {
     const sorted = [...filteredTransactions];
@@ -369,6 +383,14 @@ export function InvestmentTransactionHistoryReport() {
             compareValues(rowPriceCurrency(a), rowPriceCurrency(b)) ||
             compareValues(a.price, b.price);
           break;
+        case 'charges':
+          comparison =
+            compareValues(rowCommissionCurrency(a), rowCommissionCurrency(b)) ||
+            compareValues(
+              a.commission == null ? null : Number(a.commission),
+              b.commission == null ? null : Number(b.commission),
+            );
+          break;
         case 'total':
           comparison =
             compareValues(rowAmountCurrency(a), rowAmountCurrency(b)) ||
@@ -380,7 +402,7 @@ export function InvestmentTransactionHistoryReport() {
     return sorted;
   }, [filteredTransactions, sortField, sortDirection, accountNameMap]);
 
-  // The seven sortable columns, keyed by field so the record is exhaustive and
+  // The eight sortable columns, keyed by field so the record is exhaustive and
   // each entry must name its own key (see `SortColumnsByField`). One entry
   // carries a column's label, its sort field, its tier-only header classes and
   // its export cell, so the two header rows, the phone captions and both halves
@@ -436,6 +458,20 @@ export function InvestmentTransactionHistoryReport() {
             ? (fmtRowPrice(tx.price, rowPriceCurrency(tx)) ?? tCommon('unknownAmount.marker'))
             : tx.price
           : '',
+    },
+    // The row's fees and taxes together: its stored commission, the sum of
+    // its charge lines (INV-CHARGE-001), in the row's own commission currency.
+    charges: {
+      field: 'charges',
+      label: t('investmentTransactions.colCommission'),
+      align: 'right',
+      csvValue: (tx, formatted) =>
+        tx.commission == null
+          ? ''
+          : formatted
+            ? (fmtRowMoney(tx.commission, rowCommissionCurrency(tx)) ??
+              tCommon('unknownAmount.marker'))
+            : tx.commission,
     },
     total: {
       field: 'total',
@@ -495,18 +531,9 @@ export function InvestmentTransactionHistoryReport() {
             ? t('investmentTransactions.basisTransaction')
             : t('investmentTransactions.basisMarket'),
       },
-      {
-        label: t('investmentTransactions.colCommission'),
-        value: (tx: InvestmentTransaction, formatted: boolean) =>
-          tx.commission == null
-            ? ''
-            : formatted
-              ? (fmtRowMoney(tx.commission, rowCommissionCurrency(tx)) ??
-                tCommon('unknownAmount.marker'))
-              : tx.commission,
-      },
+      { label: columns.charges.label, value: columns.charges.csvValue },
     ],
-    [t, tCommon, columns, fmtRowMoney],
+    [t, columns],
   );
 
   // Their order, rendered by BOTH header rows and matched by the cells' DOM
@@ -624,7 +651,7 @@ export function InvestmentTransactionHistoryReport() {
   // capped client rows in its place is the defect this gate closes.
   if ((isLoading && response === null) || (isSummaryLoading && summary === null)) {
     return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
+      <div className={`${CARD_CLASS} p-6`}>
         <div className="space-y-4">
           <Skeleton className="h-8 w-1/3" />
           <Skeleton className="h-64 w-full" />
@@ -637,13 +664,13 @@ export function InvestmentTransactionHistoryReport() {
     <div className="space-y-6">
       {/* Summary Cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+        <div className={`${CARD_CLASS} ui-rep-tile p-4`}>
           <div className="text-sm text-gray-500 dark:text-gray-400">{t('investmentTransactions.totalTransactions')}</div>
           <div className="text-xl font-bold text-gray-900 dark:text-gray-100">
             {summary ? summary.transactionCount : unknownKpi}
           </div>
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+        <div className={`${CARD_CLASS} ui-rep-tile p-4`}>
           <div className="text-sm text-gray-500 dark:text-gray-400">
             {summary && summary.fxComplete === false
               ? t('investmentTransactions.knownVolume')
@@ -670,19 +697,22 @@ export function InvestmentTransactionHistoryReport() {
             )}
           </div>
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+        <div className={`${CARD_CLASS} ui-rep-tile p-4`}>
           <div className="text-sm text-gray-500 dark:text-gray-400">{t('investmentTransactions.actionTypes')}</div>
           <div className="text-xl font-bold text-gray-900 dark:text-gray-100">
             {summary ? actionSummaries.length : unknownKpi}
           </div>
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+        <div className={`${CARD_CLASS} ui-rep-tile p-4`}>
           <div className="text-sm text-gray-500 dark:text-gray-400">{t('investmentTransactions.securitiesTraded')}</div>
           <div className="text-xl font-bold text-gray-900 dark:text-gray-100">
             {summary ? summary.securitiesTraded : unknownKpi}
           </div>
         </div>
       </div>
+      {/* The Fees/Taxes column is the gain side of a trading charge's double
+          view (INV-CHARGE-006). */}
+      <InvestmentGainNote />
 
       {/* Which rate answered. One sale used to read one figure here and another
           in the realized-gains report, with nothing on either saying why: these
@@ -695,47 +725,58 @@ export function InvestmentTransactionHistoryReport() {
       )}
 
       {/* Controls */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+      <div className={`${CARD_CLASS} p-4`}>
         {/* One control per line on a phone, the desktop row from `sm` up. The
             two pickers are `w-48` each: side by side they are wider than a
             phone, and the pair was pushed off the right of the screen rather
             than wrapped, because the box holding them did not wrap. */}
-        <div className="flex flex-wrap gap-3 items-center">
-          <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:items-center">
+        <ReportToolbar
+          account={
             <ReportAccountMultiSelect
               accounts={accounts}
               value={selectedAccountIds}
               onChange={setSelectedAccountIds}
               className="w-full sm:w-48"
             />
-            <div className="w-full sm:w-48">
-              <MultiSelect
-                ariaLabel={t('investmentTransactions.filterByAction')}
-                placeholder={t('investmentTransactions.allActionsPlaceholder')}
-                showSearch={false}
-                options={actionOptions}
-                value={selectedActions}
-                onChange={setSelectedActions}
-              />
-            </div>
+          }
+          dateRange={
+            <DateRangeSelector
+              ranges={REPORT_RANGES_TREND}
+              value={dateRange}
+              onChange={setDateRange}
+              periodNav={periodNav}
+              showCustom
+              customStartDate={startDate}
+              onCustomStartDateChange={setStartDate}
+              customEndDate={endDate}
+              onCustomEndDateChange={setEndDate}
+            />
+          }
+          actions={
+            <ReportToolbarActions
+              onRefreshComplete={reloadAll}
+              onExportCsv={handleExportCsv}
+              onExportPdf={handleExportPdf}
+              disabled={isLoading || isSummaryLoading || !!error || !!summaryError || filteredTransactions.length === 0}
+            />
+          }
+        >
+          <div className="w-full sm:w-48">
+            <MultiSelect
+              ariaLabel={t('investmentTransactions.filterByAction')}
+              placeholder={t('investmentTransactions.allActionsPlaceholder')}
+              showSearch={false}
+              options={actionOptions}
+              value={selectedActions}
+              onChange={setSelectedActions}
+            />
           </div>
-          <DateRangeSelector
-            ranges={['6m', '1y', '2y', 'all']}
-            value={dateRange}
-            onChange={setDateRange}
-          />
-          <ReportToolbarActions
-            onRefreshComplete={reloadAll}
-            onExportCsv={handleExportCsv}
-            onExportPdf={handleExportPdf}
-            disabled={isLoading || isSummaryLoading || !!error || !!summaryError || filteredTransactions.length === 0}
-          />
-        </div>
+        </ReportToolbar>
       </div>
 
       {/* Action Summary */}
       {actionSummaries.length > 0 && (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
+        <div className={`${CARD_CLASS} p-6`}>
           <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">
             {t('investmentTransactions.activitySummary')}
           </h3>
@@ -773,11 +814,11 @@ export function InvestmentTransactionHistoryReport() {
 
       {/* Transaction List */}
       {filteredTransactions.length === 0 ? (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
+        <div className={`${CARD_CLASS} p-6`}>
           <EmptyState title={t('investmentTransactions.noTransactions')} />
         </div>
       ) : (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 overflow-hidden">
+        <div className={`${CARD_CLASS} overflow-hidden`}>
           <div className="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
             <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100">
               {t('investmentTransactions.transactionHistory', { count: filteredTransactions.length })}
@@ -801,7 +842,7 @@ export function InvestmentTransactionHistoryReport() {
           </div>
           {/* Below `sm` the table becomes a block and each row wraps into a
               two-column grid of EQUAL `minmax(0,1fr)` tracks (for the reason
-              `MONEY_CELL` measures), so all SEVEN columns fit a phone on FOUR
+              `MONEY_CELL` measures), so all EIGHT columns fit a phone on FIVE
               lines, with no horizontal scroll for any amount inside the budget
               that constant states -- which is every ordinary figure and, in the
               doubled-ISO form a single foreign account produces, seven figures
@@ -813,9 +854,10 @@ export function InvestmentTransactionHistoryReport() {
                 2  account                  | price
                 3  action pill (both tracks)
                 4  quantity                 | date
+                5                           | fees/taxes
 
-              Four lines because seven cells over two tracks cannot be fewer,
-              and two tracks is what this box holds. Measured before: the table
+              Four lines held the seven original cells; fees/taxes, added later,
+              takes a fifth, and two tracks is what this box holds. Measured before: the table
               is 773-868px inside a 288px wrapper at 320px (and inside 358px at
               390px), so on a phone today the quantity, the price and the total
               -- the three figures the row is read for -- sit entirely behind a
@@ -827,7 +869,7 @@ export function InvestmentTransactionHistoryReport() {
               THE ACCOUNT COLUMN IS THE ONE PLACE THIS CARD SHOWS MORE THAN THE
               TIER TABLE. Its header and its cell are `hidden md:table-cell`
               today, so no phone and no TABLET has ever seen it -- while
-              `account` is one of the seven persisted sort fields, offered by a
+              `account` is one of the eight persisted sort fields, offered by a
               column header nobody below 768px can reach. Below `sm` the cell is
               a visible grid item; from `sm` up it resolves to exactly today's
               `hidden md:table-cell` (measured at 700px: still hidden, and the
@@ -908,7 +950,7 @@ export function InvestmentTransactionHistoryReport() {
           <div className="overflow-x-auto">
             <table role="table" className="block min-w-full divide-y divide-gray-200 dark:divide-gray-700 sm:table">
               <thead role="rowgroup" className="block bg-gray-50 dark:bg-gray-900/50 sm:table-header-group">
-                {/* Phone sort strip: the same seven controls, wrapped. */}
+                {/* Phone sort strip: the same eight controls, wrapped. */}
                 <tr role="row" className="flex flex-wrap gap-x-2 gap-y-1 px-4 py-2 sm:hidden">
                   {sortColumns.map((col) => (
                     <SortableHeader<InvestmentTxSortField>
@@ -999,6 +1041,20 @@ export function InvestmentTransactionHistoryReport() {
                       {tx.price == null
                         ? '-'
                         : (fmtRowMoney(tx.price, rowPriceCurrency(tx)) ?? (
+                            <UnknownAmount reason="unknownCurrency" />
+                          ))}
+                    </td>
+                    {/* Fees and taxes go on a line of their own under the
+                        date: the four lines above are full. A row that
+                        recorded none is a dash, as the register draws it. */}
+                    <td
+                      role="cell"
+                      className={`col-start-2 row-start-5 text-gray-900 dark:text-gray-100 ${MONEY_CELL}`}
+                    >
+                      <CellLabel className={CAPTION_CLASS}>{columns.charges.label}</CellLabel>
+                      {tx.commission == null || Number(tx.commission) === 0
+                        ? '-'
+                        : (fmtRowMoney(Number(tx.commission), rowCommissionCurrency(tx)) ?? (
                             <UnknownAmount reason="unknownCurrency" />
                           ))}
                     </td>

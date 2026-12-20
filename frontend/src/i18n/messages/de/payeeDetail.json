@@ -78,6 +78,7 @@
     "wasAmount": "vorher {amount}",
     "usualDay": "Meist um den {day}. des Monats",
     "nextBill": "Nächste Rechnung",
+    "nextBillLoadFailed": "Die nächste Rechnung konnte nicht geladen werden.",
     "viewBills": "In Rechnungen & Einzahlungen anzeigen"
   },
   "keyInfo": {
@@ -92,6 +93,7 @@
     "aliases": "Aliasse",
     "largestTransaction": "Größte Buchung",
     "largestValue": "{amount} am {date}",
+    "largestUnknownRates": "Unbekannt: kein Wechselkurs von {currencies} in {reportingCurrency}. Kurse auf der Seite Währungen hinzufügen oder aktualisieren.",
     "overpaymentFor": "Sondertilgungs-Empfänger für",
     "website": "Website",
     "address": "Adresse",

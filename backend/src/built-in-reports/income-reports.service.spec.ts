@@ -13,6 +13,11 @@ import {
   DataSourceMock,
   ManagerMock,
 } from "../test-helpers/scoped-db-testing";
+import {
+  FIXTURE_TX_DATE,
+  rateIndexOf,
+} from "../test-helpers/report-rate-testing";
+import { CATEGORY_TAX_DEFAULTS } from "../test-helpers/category-testing";
 
 jest.mock("../common/db/scoped-db", () =>
   jest.requireActual("../test-helpers/scoped-db-testing").scopedDbMockModule(),
@@ -39,9 +44,10 @@ describe("IncomeReportsService", () => {
     description: null,
     icon: null,
     color: "#5733FF",
-    isIncome: true,
+    categoryType: "income",
     autoSign: null,
     isSystem: false,
+    ...CATEGORY_TAX_DEFAULTS,
     createdAt: new Date("2025-01-03"),
   };
 
@@ -55,9 +61,10 @@ describe("IncomeReportsService", () => {
     description: null,
     icon: null,
     color: "#FF5733",
-    isIncome: true,
+    categoryType: "income",
     autoSign: null,
     isSystem: false,
+    ...CATEGORY_TAX_DEFAULTS,
     createdAt: new Date("2025-01-01"),
   };
 
@@ -71,9 +78,10 @@ describe("IncomeReportsService", () => {
     description: null,
     icon: null,
     color: "#33FF57",
-    isIncome: true,
+    categoryType: "income",
     autoSign: null,
     isSystem: false,
+    ...CATEGORY_TAX_DEFAULTS,
     createdAt: new Date("2025-01-02"),
   };
 
@@ -97,7 +105,7 @@ describe("IncomeReportsService", () => {
     };
 
     exchangeRateService = {
-      getLatestRates: jest.fn().mockResolvedValue(mockExchangeRates),
+      getRateIndex: jest.fn().mockResolvedValue(rateIndexOf(mockExchangeRates)),
     };
 
     ({ manager: scopedManager, dataSource: scopedDataSource } =
@@ -163,7 +171,7 @@ describe("IncomeReportsService", () => {
 
       for (const [sql, params] of scopedManager.query.mock.calls) {
         expect(sql).not.toContain("account_id = ANY");
-        expect(params).toEqual([mockUserId, "2025-12-31", "2025-01-01"]);
+        expect(params).toEqual([mockUserId, "2025-12-31", "USD", "2025-01-01"]);
       }
     });
 
@@ -177,8 +185,14 @@ describe("IncomeReportsService", () => {
       });
 
       const [sql, params] = scopedManager.query.mock.calls[0];
-      expect(sql).toContain("AND t.account_id = ANY($4::uuid[])");
-      expect(params).toEqual([mockUserId, "2025-12-31", "2025-01-01", ids]);
+      expect(sql).toContain("AND t.account_id = ANY($5::uuid[])");
+      expect(params).toEqual([
+        mockUserId,
+        "2025-12-31",
+        "USD",
+        "2025-01-01",
+        ids,
+      ]);
       expect(sql).toContain("(t.status IS NULL OR t.status != 'VOID')");
       expect(sql).toContain("t.is_transfer = false");
       expect(sql.indexOf("account_id = ANY")).toBeLessThan(
@@ -186,7 +200,7 @@ describe("IncomeReportsService", () => {
       );
     });
 
-    it("numbers the account parameter $3 when there is no start date", async () => {
+    it("numbers the account parameter $4 when there is no start date", async () => {
       scopedManager.query.mockResolvedValue([]);
       categoriesRepository.find.mockResolvedValue([]);
       const ids = ["a1b2c3d4-0000-4000-8000-000000000001"];
@@ -196,14 +210,24 @@ describe("IncomeReportsService", () => {
       });
 
       const [sql, params] = scopedManager.query.mock.calls[0];
-      expect(sql).toContain("AND t.account_id = ANY($3::uuid[])");
-      expect(params).toEqual([mockUserId, "2025-12-31", ids]);
+      expect(sql).toContain("AND t.account_id = ANY($4::uuid[])");
+      expect(params).toEqual([mockUserId, "2025-12-31", "USD", ids]);
     });
 
     it("keeps subcategories separate with 'Parent: Child' name format", async () => {
       scopedManager.query.mockResolvedValue([
-        { category_id: "cat-child", currency_code: "USD", total: "1000.00" },
-        { category_id: "cat-parent", currency_code: "USD", total: "4000.00" },
+        {
+          category_id: "cat-child",
+          currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
+          total: "1000.00",
+        },
+        {
+          category_id: "cat-parent",
+          currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
+          total: "4000.00",
+        },
       ]);
       categoriesRepository.find.mockResolvedValue([
         mockParentCategory,
@@ -232,8 +256,18 @@ describe("IncomeReportsService", () => {
       // The query returns the signed net (5000 - 400); a positive-only
       // predicate would have reported 5000.
       scopedManager.query.mockResolvedValue([
-        { category_id: "cat-income", currency_code: "USD", total: "4600.00" },
-        { category_id: "cat-parent", currency_code: "USD", total: "-100.00" },
+        {
+          category_id: "cat-income",
+          currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
+          total: "4600.00",
+        },
+        {
+          category_id: "cat-parent",
+          currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
+          total: "-100.00",
+        },
       ]);
       categoriesRepository.find.mockResolvedValue([
         mockIncomeCategory,
@@ -248,14 +282,21 @@ describe("IncomeReportsService", () => {
 
       const sql = scopedManager.query.mock.calls[0][0];
       expect(sql).not.toContain("COALESCE(ts.amount, t.amount) > 0");
-      expect(result.data).toHaveLength(1);
-      expect(result.data[0].total).toBe(4600);
-      expect(result.totalIncome).toBe(4600);
+      expect(result.data.map((row) => [row.total, row.percentage])).toEqual([
+        [4600, null],
+        [-100, null],
+      ]);
+      expect(result.totalIncome).toBe(4500);
     });
 
     it("skips uncategorized rows in JS (SQL already filters them out)", async () => {
       scopedManager.query.mockResolvedValue([
-        { category_id: null, currency_code: "USD", total: "200.00" },
+        {
+          category_id: null,
+          currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
+          total: "200.00",
+        },
       ]);
       categoriesRepository.find.mockResolvedValue([]);
 
@@ -274,6 +315,7 @@ describe("IncomeReportsService", () => {
         {
           category_id: "nonexistent-id",
           currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
           total: "300.00",
         },
       ]);
@@ -291,7 +333,12 @@ describe("IncomeReportsService", () => {
 
     it("converts income amounts from foreign currencies", async () => {
       scopedManager.query.mockResolvedValue([
-        { category_id: "cat-income", currency_code: "GBP", total: "1000.00" },
+        {
+          category_id: "cat-income",
+          currency_code: "GBP",
+          tx_date: FIXTURE_TX_DATE,
+          total: "1000.00",
+        },
       ]);
       categoriesRepository.find.mockResolvedValue([mockIncomeCategory]);
 
@@ -305,10 +352,11 @@ describe("IncomeReportsService", () => {
       expect(result.data[0].total).toBe(1270);
     });
 
-    it("limits results to top 15 sources", async () => {
+    it("returns every source and totals all of them", async () => {
       const rawResults = Array.from({ length: 20 }, (_, i) => ({
         category_id: `cat-inc-${i}`,
         currency_code: "USD",
+        tx_date: FIXTURE_TX_DATE,
         total: `${(20 - i) * 100}.00`,
       }));
       const categories: Category[] = Array.from({ length: 20 }, (_, i) => ({
@@ -321,9 +369,10 @@ describe("IncomeReportsService", () => {
         description: null,
         icon: null,
         color: null,
-        isIncome: true,
+        categoryType: "income",
         autoSign: null,
         isSystem: false,
+        ...CATEGORY_TAX_DEFAULTS,
         createdAt: new Date(),
       }));
       scopedManager.query.mockResolvedValue(rawResults);
@@ -335,7 +384,10 @@ describe("IncomeReportsService", () => {
         "2025-12-31",
       );
 
-      expect(result.data).toHaveLength(15);
+      expect(result.data).toHaveLength(20);
+      // 100 + 200 + ... + 2000
+      expect(result.totalIncome).toBe(21000);
+      expect(result.knownIncome).toBe(21000);
     });
 
     it("passes startDate parameter when provided", async () => {
@@ -345,7 +397,12 @@ describe("IncomeReportsService", () => {
       await service.getIncomeBySource(mockUserId, "2025-06-01", "2025-12-31");
 
       const queryCall = scopedManager.query.mock.calls[0];
-      expect(queryCall[1]).toEqual([mockUserId, "2025-12-31", "2025-06-01"]);
+      expect(queryCall[1]).toEqual([
+        mockUserId,
+        "2025-12-31",
+        "USD",
+        "2025-06-01",
+      ]);
     });
 
     it("omits startDate filter when undefined", async () => {
@@ -355,13 +412,18 @@ describe("IncomeReportsService", () => {
       await service.getIncomeBySource(mockUserId, undefined, "2025-12-31");
 
       const queryCall = scopedManager.query.mock.calls[0];
-      expect(queryCall[1]).toEqual([mockUserId, "2025-12-31"]);
-      expect(queryCall[0]).not.toContain("$3");
+      expect(queryCall[1]).toEqual([mockUserId, "2025-12-31", "USD"]);
+      expect(queryCall[0]).not.toContain("transaction_date >= $");
     });
 
     it("uses the subcategory's own color (does not roll up to parent)", async () => {
       scopedManager.query.mockResolvedValue([
-        { category_id: "cat-child", currency_code: "USD", total: "500.00" },
+        {
+          category_id: "cat-child",
+          currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
+          total: "500.00",
+        },
       ]);
       categoriesRepository.find.mockResolvedValue([
         mockParentCategory,
@@ -380,8 +442,18 @@ describe("IncomeReportsService", () => {
 
     it("merges multi-currency rows for the same subcategory", async () => {
       scopedManager.query.mockResolvedValue([
-        { category_id: "cat-income", currency_code: "USD", total: "100.00" },
-        { category_id: "cat-income", currency_code: "EUR", total: "200.00" },
+        {
+          category_id: "cat-income",
+          currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
+          total: "100.00",
+        },
+        {
+          category_id: "cat-income",
+          currency_code: "EUR",
+          tx_date: FIXTURE_TX_DATE,
+          total: "200.00",
+        },
       ]);
       categoriesRepository.find.mockResolvedValue([mockIncomeCategory]);
 
@@ -397,7 +469,7 @@ describe("IncomeReportsService", () => {
       expect(result.data[0].total).toBe(320);
     });
 
-    it("filters by is_income = true in the SQL query (income categories only)", async () => {
+    it("filters by the income type in the SQL query (income categories only)", async () => {
       scopedManager.query.mockResolvedValue([]);
       categoriesRepository.find.mockResolvedValue([]);
 
@@ -405,12 +477,17 @@ describe("IncomeReportsService", () => {
 
       const sql = scopedManager.query.mock.calls[0][0];
       expect(sql).toContain("INNER JOIN categories c");
-      expect(sql).toContain("c.is_income = true");
+      expect(sql).toContain("c.category_type = 'income'");
     });
 
     it("rounds totals to 2 decimal places", async () => {
       scopedManager.query.mockResolvedValue([
-        { category_id: "cat-income", currency_code: "USD", total: "33.333" },
+        {
+          category_id: "cat-income",
+          currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
+          total: "33.335",
+        },
       ]);
       categoriesRepository.find.mockResolvedValue([mockIncomeCategory]);
 
@@ -420,7 +497,8 @@ describe("IncomeReportsService", () => {
         "2025-12-31",
       );
 
-      expect(result.data[0].total).toBe(33.333);
+      // USD's two places, half away from zero (issue #2410).
+      expect(result.data[0].total).toBe(33.34);
     });
 
     it("filters out the asset value change category in the SQL query", async () => {
@@ -443,10 +521,20 @@ describe("IncomeReportsService", () => {
   // ---------------------------------------------------------------------------
   describe("getIncomeBySource with a currency that has no rate", () => {
     it("withholds the total, keeps the converted subtotal and names the currency", async () => {
-      exchangeRateService.getLatestRates.mockResolvedValue([]);
+      exchangeRateService.getRateIndex.mockResolvedValue(rateIndexOf([]));
       scopedManager.query.mockResolvedValue([
-        { category_id: "cat-income", currency_code: "USD", total: "50.00" },
-        { category_id: "cat-parent", currency_code: "JPY", total: "100000" },
+        {
+          category_id: "cat-income",
+          currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
+          total: "50.00",
+        },
+        {
+          category_id: "cat-parent",
+          currency_code: "JPY",
+          tx_date: FIXTURE_TX_DATE,
+          total: "100000",
+        },
       ]);
       categoriesRepository.find.mockResolvedValue([
         mockIncomeCategory,
@@ -486,6 +574,378 @@ describe("IncomeReportsService", () => {
   });
 
   // ---------------------------------------------------------------------------
+  // getIncomeBySource: a coin's sum is read at its stored scale (INV-MONEY-001)
+  // ---------------------------------------------------------------------------
+  describe("getIncomeBySource with a coin's total", () => {
+    it("converts a 2,500-sat total instead of rounding it to zero", async () => {
+      userPreferenceRepository.findOne.mockResolvedValue({
+        defaultCurrency: "CAD",
+      });
+      exchangeRateService.getRateIndex.mockResolvedValue(
+        rateIndexOf([{ fromCurrency: "BTC", toCurrency: "CAD", rate: 136000 }]),
+      );
+      scopedManager.query.mockResolvedValue([
+        {
+          category_id: "cat-income",
+          currency_code: "BTC",
+          tx_date: FIXTURE_TX_DATE,
+          total: "0.00002500",
+        },
+      ]);
+      categoriesRepository.find.mockResolvedValue([mockIncomeCategory]);
+
+      const result = await service.getIncomeBySource(
+        mockUserId,
+        "2025-01-01",
+        "2025-12-31",
+      );
+
+      expect(result.currency).toBe("CAD");
+      expect(result.data).toHaveLength(1);
+      expect(result.data[0].total).toBe(3.4);
+      expect(result.totalIncome).toBe(3.4);
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // getIncomeBySource: rounded once, after the parts are summed (issue #2360)
+  // ---------------------------------------------------------------------------
+  describe("getIncomeBySource rounding of converted parts", () => {
+    beforeEach(() => {
+      exchangeRateService.getRateIndex.mockResolvedValue(
+        rateIndexOf([{ fromCurrency: "EUR", toCurrency: "USD", rate: 1.2474 }]),
+      );
+      categoriesRepository.find.mockResolvedValue([mockIncomeCategory]);
+    });
+
+    it("converts two 100.01 EUR receipts on one day to 249.50 USD", async () => {
+      scopedManager.query.mockResolvedValue([
+        {
+          category_id: "cat-income",
+          currency_code: "EUR",
+          tx_date: FIXTURE_TX_DATE,
+          total: "200.02000000",
+        },
+      ]);
+
+      const result = await service.getIncomeBySource(
+        mockUserId,
+        "2026-01-01",
+        "2026-01-31",
+      );
+
+      expect(result.data[0].total).toBe(249.5);
+      expect(result.totalIncome).toBe(249.5);
+    });
+
+    it("gives the same figure when the receipts fall on two days", async () => {
+      // Each day's part converts to 124.752474; rounded one by one they summed
+      // to 249.5050, which showed as 249.51.
+      scopedManager.query.mockResolvedValue([
+        {
+          category_id: "cat-income",
+          currency_code: "EUR",
+          tx_date: FIXTURE_TX_DATE,
+          total: "100.01000000",
+        },
+        {
+          category_id: "cat-income",
+          currency_code: "EUR",
+          tx_date: "2026-01-16",
+          total: "100.01000000",
+        },
+      ]);
+
+      const result = await service.getIncomeBySource(
+        mockUserId,
+        "2026-01-01",
+        "2026-01-31",
+      );
+
+      expect(result.data[0].total).toBe(249.5);
+      expect(result.totalIncome).toBe(249.5);
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // A component's own digits are not rounded away (issue #2414)
+  // ---------------------------------------------------------------------------
+  describe("getIncomeBySource holds each converted part at its own digits", () => {
+    // 7.681 EUR at 1.2475589116 is exactly 9.5824999999996 USD; two are
+    // 19.1649999999992, which reads 19.16. Held at twelve places each day's
+    // part read 9.5825, so two days summed to 19.165 and read 19.17 while
+    // one day's 15.362 EUR read 19.16.
+    beforeEach(() => {
+      exchangeRateService.getRateIndex.mockResolvedValue(
+        rateIndexOf([
+          { fromCurrency: "EUR", toCurrency: "USD", rate: 1.2475589116 },
+        ]),
+      );
+      categoriesRepository.find.mockResolvedValue([mockIncomeCategory]);
+    });
+
+    it.each([
+      ["one day", [{ tx_date: FIXTURE_TX_DATE, total: "15.36200000" }]],
+      [
+        "two days",
+        [
+          { tx_date: FIXTURE_TX_DATE, total: "7.68100000" },
+          { tx_date: "2026-01-16", total: "7.68100000" },
+        ],
+      ],
+    ])(
+      "totals two 7.681 EUR receipts on %s at 19.16",
+      async (_label, parts) => {
+        scopedManager.query.mockResolvedValue(
+          parts.map((part) => ({
+            category_id: "cat-income",
+            currency_code: "EUR",
+            ...part,
+          })),
+        );
+
+        const result = await service.getIncomeBySource(
+          mockUserId,
+          "2026-01-01",
+          "2026-01-31",
+        );
+
+        expect(result.data[0].total).toBe(19.16);
+        expect(result.totalIncome).toBe(19.16);
+      },
+    );
+  });
+
+  // ---------------------------------------------------------------------------
+  // Rounded once, after the parts are folded (issue #2384)
+  // ---------------------------------------------------------------------------
+  describe("totals rounded once, after the parts are folded (issues #2384, #2410)", () => {
+    // 100.01 EUR at 1.2474 is 124.752474 USD: 124.75 alone, and 249.504948
+    // for two, which reads 249.50. A total that added two four-place
+    // readings came to 249.5050, which showed as 249.51. 1.00 EUR is 1.2474,
+    // 1.25 alone; two are 2.4948, 2.49.
+    beforeEach(() => {
+      exchangeRateService.getRateIndex.mockResolvedValue(
+        rateIndexOf([{ fromCurrency: "EUR", toCurrency: "USD", rate: 1.2474 }]),
+      );
+    });
+
+    it.each([
+      ["100.01000000", 124.75, 249.5],
+      ["1.00000000", 1.25, 2.49],
+    ])("totals two sources of %s EUR once", async (total, row, headline) => {
+      categoriesRepository.find.mockResolvedValue([
+        mockIncomeCategory,
+        { ...mockIncomeCategory, id: "cat-bonus", name: "Bonus" },
+      ]);
+      scopedManager.query.mockResolvedValue(
+        ["cat-income", "cat-bonus"].map((categoryId) => ({
+          category_id: categoryId,
+          currency_code: "EUR",
+          tx_date: FIXTURE_TX_DATE,
+          total,
+        })),
+      );
+
+      const result = await service.getIncomeBySource(
+        mockUserId,
+        "2026-01-01",
+        "2026-01-31",
+      );
+
+      expect(result.data.map((d) => d.total)).toEqual([row, row]);
+      expect(result.totalIncome).toBe(headline);
+    });
+
+    it("divides each source's share from the unrounded figures (issue #2414)", async () => {
+      // Two receipts of 1.00 EUR at 1.2474 in two income categories: each
+      // reads 1.25 over an income of 2.49, and 1.25 / 2.49 is 50.2%. Each is
+      // half of the income: 1.2474 / 2.4948.
+      categoriesRepository.find.mockResolvedValue([
+        mockIncomeCategory,
+        { ...mockIncomeCategory, id: "cat-bonus", name: "Bonus" },
+      ]);
+      scopedManager.query.mockResolvedValue(
+        ["cat-income", "cat-bonus"].map((categoryId) => ({
+          category_id: categoryId,
+          currency_code: "EUR",
+          tx_date: FIXTURE_TX_DATE,
+          total: "1.00000000",
+        })),
+      );
+
+      const result = await service.getIncomeBySource(
+        mockUserId,
+        "2026-01-01",
+        "2026-01-31",
+      );
+
+      expect(result.data.map((d) => d.total)).toEqual([1.25, 1.25]);
+      expect(result.knownIncome).toBe(2.49);
+      expect(result.data.map((d) => d.percentage)).toEqual([50, 50]);
+    });
+
+    it("reads a 2.50498 source as 2.50, not through 2.5050 as 2.51 (issue #2410)", async () => {
+      exchangeRateService.getRateIndex.mockResolvedValue(
+        rateIndexOf([
+          { fromCurrency: "EUR", toCurrency: "USD", rate: 2.50498 },
+        ]),
+      );
+      categoriesRepository.find.mockResolvedValue([mockIncomeCategory]);
+      scopedManager.query.mockResolvedValue([
+        {
+          category_id: "cat-income",
+          currency_code: "EUR",
+          tx_date: FIXTURE_TX_DATE,
+          total: "1.00000000",
+        },
+      ]);
+
+      const result = await service.getIncomeBySource(
+        mockUserId,
+        "2026-01-01",
+        "2026-01-31",
+      );
+
+      expect(result.data[0].total).toBe(2.5);
+      expect(result.totalIncome).toBe(2.5);
+    });
+
+    it("keeps a source that earned less than a cent", async () => {
+      exchangeRateService.getRateIndex.mockResolvedValue(
+        rateIndexOf([
+          {
+            fromCurrency: "EUR",
+            toCurrency: "USD",
+            rate: 1.2,
+            rateDate: "2026-01-10",
+          },
+          {
+            fromCurrency: "EUR",
+            toCurrency: "USD",
+            rate: 1.2000003,
+            rateDate: "2026-01-20",
+          },
+        ]),
+      );
+      categoriesRepository.find.mockResolvedValue([mockIncomeCategory]);
+      scopedManager.query.mockResolvedValue([
+        {
+          category_id: "cat-income",
+          currency_code: "EUR",
+          tx_date: "2026-01-12",
+          total: "-100.00000000",
+        },
+        {
+          category_id: "cat-income",
+          currency_code: "EUR",
+          tx_date: "2026-01-22",
+          total: "100.00000000",
+        },
+      ]);
+
+      const result = await service.getIncomeBySource(
+        mockUserId,
+        "2026-01-01",
+        "2026-01-31",
+      );
+
+      expect(result.data).toHaveLength(1);
+      expect(result.data[0].total).toBe(0);
+    });
+
+    it.each([
+      ["100.01", 124.75, 249.5],
+      ["1", 1.25, 2.49],
+    ])(
+      "totals two months of %s EUR of income and their net once",
+      async (income, row, headline) => {
+        scopedManager.query.mockResolvedValue(
+          ["2026-01-01", "2026-02-01"].map((periodStart) => ({
+            period_start: periodStart,
+            currency_code: "EUR",
+            tx_date: FIXTURE_TX_DATE,
+            income,
+            expenses: "0",
+          })),
+        );
+
+        const result = await service.getIncomeVsExpenses(
+          mockUserId,
+          "2026-01-01",
+          "2026-02-28",
+        );
+
+        expect(result.data.map((d) => d.income)).toEqual([row, row]);
+        expect(result.totals).toMatchObject({
+          income: headline,
+          expenses: 0,
+          net: headline,
+        });
+      },
+    );
+
+    it("nets each period and the window from unrounded income and expenses", async () => {
+      // 100.01 EUR in and 0.01 EUR out at 1.2474 net 124.74 USD exactly in
+      // each month; the sides read 124.75 and 0.01, the window's 249.50 and
+      // 0.02 (249.504948 and 0.024948).
+      scopedManager.query.mockResolvedValue(
+        ["2026-01-01", "2026-02-01"].map((periodStart) => ({
+          period_start: periodStart,
+          currency_code: "EUR",
+          tx_date: FIXTURE_TX_DATE,
+          income: "100.01",
+          expenses: "0.01",
+        })),
+      );
+
+      const result = await service.getIncomeVsExpenses(
+        mockUserId,
+        "2026-01-01",
+        "2026-02-28",
+      );
+
+      expect(result.data.map((d) => d.net)).toEqual([124.74, 124.74]);
+      expect(result.totals.net).toBe(249.48);
+      expect(result.totals.income).toBe(249.5);
+      expect(result.totals.expenses).toBe(0.02);
+    });
+
+    it("hands each month's income and expenses on as aggregates (issue #2407)", async () => {
+      scopedManager.query.mockResolvedValue(
+        ["2026-01-01", "2026-02-01"].map((periodStart) => ({
+          period_start: periodStart,
+          currency_code: "EUR",
+          tx_date: FIXTURE_TX_DATE,
+          income: "100.01",
+          expenses: "0.01",
+        })),
+      );
+
+      const plain = await service.getIncomeVsExpenses(
+        mockUserId,
+        "2026-01-01",
+        "2026-02-28",
+      );
+      const { response, periods } =
+        await service.getIncomeVsExpensesWithAggregates(
+          mockUserId,
+          "2026-01-01",
+          "2026-02-28",
+        );
+
+      // The response is the one the report answers; each month's figures are
+      // its aggregates' readings, and the aggregates are exact.
+      expect(response).toEqual(plain);
+      expect([...periods.keys()]).toEqual(["2026-01", "2026-02"]);
+      const january = periods.get("2026-01")!;
+      expect(january.income.unroundedSubtotal).toBe(124.752474);
+      expect(january.expenses.unroundedSubtotal).toBe(0.012474);
+      expect(january.income.knownSubtotalAt(2)).toBe(response.data[0].income);
+    });
+  });
+
+  // ---------------------------------------------------------------------------
   // getIncomeVsExpenses
   // ---------------------------------------------------------------------------
   describe("getIncomeVsExpenses", () => {
@@ -497,6 +957,7 @@ describe("IncomeReportsService", () => {
     ) => ({
       period_start: periodStart,
       currency_code: currency,
+      tx_date: FIXTURE_TX_DATE,
       income,
       expenses,
     });
@@ -522,6 +983,25 @@ describe("IncomeReportsService", () => {
         true,
       );
       expect(result.totals).toMatchObject({ income: 0, expenses: 0, net: 0 });
+    });
+
+    it("reports the trading charges inside the expenses (spec 10)", async () => {
+      scopedManager.query.mockResolvedValue([
+        row("2025-01-01", "5000.00", "3000.00"),
+        {
+          ...row("2025-01-01", "0", "25.25"),
+          trading_charges: "20.30",
+        },
+      ]);
+
+      const result = await service.getIncomeVsExpenses(
+        mockUserId,
+        "2025-01-01",
+        "2025-01-31",
+      );
+
+      expect(result.totals.expenses).toBe(3025.25);
+      expect(result.tradingCharges).toBe(20.3);
     });
 
     it("calculates income, expenses and net per bucket", async () => {
@@ -566,6 +1046,25 @@ describe("IncomeReportsService", () => {
 
       expect(result.data[0].periodStart).toBe("2025-02-01");
       expect(result.data[0].periodEnd).toBe("2025-02-28");
+    });
+
+    it("leaves a bucket's foreign group out whole when one of its days has no rate (issue #2106)", async () => {
+      // EUR->USD is stored for the fixture day only; 2024-01-05 has no rate.
+      scopedManager.query.mockResolvedValue([
+        row("2025-01-01", "100.00", "0.00", "EUR"),
+        { ...row("2025-01-01", "0.00", "40.00", "EUR"), tx_date: "2024-01-05" },
+      ]);
+
+      const result = await service.getIncomeVsExpenses(
+        mockUserId,
+        "2025-01-01",
+        "2025-01-31",
+      );
+
+      expect(result.data[0].income).toBe(0);
+      expect(result.data[0].expenses).toBe(0);
+      expect(result.totals.income).toBeNull();
+      expect(result.excludedCount).toBe(1);
     });
 
     it("merges multiple currency rows for the same bucket", async () => {
@@ -626,8 +1125,8 @@ describe("IncomeReportsService", () => {
       expect(result.totals.net).toBe(-500);
     });
 
-    it("rounds every monetary value to money precision", async () => {
-      // Money is decimal(20,4), so `roundMoney` keeps four places, not two.
+    it("rounds every monetary value once at the reporting currency's places", async () => {
+      // USD's two places (issue #2410), from the stored figures' own digits.
       scopedManager.query.mockResolvedValue([
         row("2025-01-01", "1000.55555", "500.44444"),
       ]);
@@ -638,8 +1137,8 @@ describe("IncomeReportsService", () => {
         "2025-01-31",
       );
 
-      expect(result.data[0].income).toBe(1000.5556);
-      expect(result.data[0].expenses).toBe(500.4444);
+      expect(result.data[0].income).toBe(1000.56);
+      expect(result.data[0].expenses).toBe(500.44);
     });
 
     it("passes startDate as a parameter when provided", async () => {
@@ -648,8 +1147,8 @@ describe("IncomeReportsService", () => {
       await service.getIncomeVsExpenses(mockUserId, "2025-06-01", "2025-06-30");
 
       const [sql, params] = scopedManager.query.mock.calls[0];
-      expect(sql).toContain("t.transaction_date >= $3");
-      expect(params[2]).toBe("2025-06-01");
+      expect(sql).toContain("t.transaction_date >= $4");
+      expect(params[3]).toBe("2025-06-01");
     });
 
     it("omits the startDate filter when it is undefined", async () => {
@@ -683,8 +1182,8 @@ describe("IncomeReportsService", () => {
       );
 
       const [sql, params] = scopedManager.query.mock.calls[0];
-      expect(sql).toContain("t.account_id = ANY($4::uuid[])");
-      expect(params[3]).toEqual(["acct-1", "acct-2"]);
+      expect(sql).toContain("t.account_id = ANY($5::uuid[])");
+      expect(params[4]).toEqual(["acct-1", "acct-2"]);
     });
 
     it("adds no account filter for an empty selection", async () => {
@@ -734,6 +1233,34 @@ describe("IncomeReportsService", () => {
       expect(sql).toContain("make_interval(days => $3::int)");
     });
 
+    // The yearly breakdown's funds block added twelve monthly readings into a
+    // year; the database groups the year's rows and the year is read once
+    // (issue #2413).
+    it("buckets by year when asked, keyed YYYY", async () => {
+      scopedManager.query.mockResolvedValue([
+        row("2025-01-01", "0.005", "0"),
+        row("2025-01-01", "0.004", "0", "USD"),
+      ]);
+
+      const result = await service.getIncomeVsExpenses(
+        mockUserId,
+        "2024-01-01",
+        "2025-06-30",
+        { bucket: "year" },
+      );
+
+      expect(result.data.map((d) => d.period)).toEqual(["2024", "2025"]);
+      expect(result.data[1]).toMatchObject({
+        periodStart: "2025-01-01",
+        periodEnd: "2025-12-31",
+        income: 0.01,
+      });
+      const [sql, params] = scopedManager.query.mock.calls[0];
+      expect(sql).toContain("date_trunc('year'");
+      expect(sql).not.toContain("make_interval");
+      expect(params).toEqual([mockUserId, "2025-06-30", "USD", "2024-01-01"]);
+    });
+
     it("groups by month with no week shifting when the bucket is a month", async () => {
       scopedManager.query.mockResolvedValue([]);
 
@@ -745,7 +1272,7 @@ describe("IncomeReportsService", () => {
       // The week offset is not bound at all: PostgreSQL infers a parameter's
       // type from where it appears, so an unused one is a query that will not
       // even plan ("could not determine data type of parameter $3").
-      expect(params).toEqual([mockUserId, "2025-01-31", "2025-01-01"]);
+      expect(params).toEqual([mockUserId, "2025-01-31", "USD", "2025-01-01"]);
       expect(sql).not.toContain("make_interval");
     });
   });
@@ -762,6 +1289,7 @@ describe("IncomeReportsService", () => {
     ) => ({
       period_start: periodStart,
       currency_code: currency,
+      tx_date: FIXTURE_TX_DATE,
       income,
       expenses,
     });
@@ -775,6 +1303,7 @@ describe("IncomeReportsService", () => {
     ) => ({
       period_start: periodStart,
       currency_code: currency,
+      tx_date: FIXTURE_TX_DATE,
       value,
       income,
       expenses,
@@ -790,6 +1319,7 @@ describe("IncomeReportsService", () => {
       period_start: periodStart,
       value,
       currency_code: currency,
+      tx_date: FIXTURE_TX_DATE,
       inflow,
       outflow,
     });
@@ -933,6 +1463,79 @@ describe("IncomeReportsService", () => {
       expect(household.totals.expenses).toBe(0);
       expect(household.taggedInflows).toBe(1000);
       expect(household.taggedOutflows).toBe(1000);
+    });
+
+    it("counts each bucket's provisional legs inside its tagged flows (design section 6, P5)", async () => {
+      scopedManager.query
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([
+          // An imported estimate tagged household, beside a confirmed leg.
+          {
+            ...flowRow("household", "80.00", "100.00"),
+            provisional_count: "1",
+          },
+          { ...flowRow("work", "0.00", "50.00"), provisional_count: "0" },
+        ])
+        .mockResolvedValueOnce([flowRow("household", "0.00", "20.00")]);
+
+      const result = await service.getIncomeVsExpenses(
+        mockUserId,
+        "2025-01-01",
+        "2025-01-31",
+        { tagKey: "scope" },
+      );
+
+      const household = bucketByValue(result.buckets, "household");
+      expect(household.taggedInflows).toBe(80);
+      expect(household.provisionalCount).toBe(1);
+      expect(bucketByValue(result.buckets, "work").provisionalCount).toBe(0);
+      expect(
+        bucketByValue(result.buckets, UNTAGGED_TAG_BUCKET_ID).provisionalCount,
+      ).toBe(0);
+      // The All figures hold no transfer leg, so they carry no count (I1).
+      expect(result).not.toHaveProperty("provisionalCount");
+
+      const [wholeSql, splitSql] = scopedManager.query.mock.calls
+        .slice(2, 4)
+        .map((call) => call[0] as string);
+      expect(wholeSql).toContain(
+        "t.amount_is_provisional as leg_is_provisional",
+      );
+      expect(wholeSql).toContain(
+        "COUNT(*) FILTER (WHERE tr.leg_is_provisional = true) as provisional_count",
+      );
+      // A split's transfer line is never provisional.
+      expect(splitSql).not.toContain("amount_is_provisional");
+    });
+
+    // The All figure's 0.015 of income and 0.005 of expenses, and the
+    // bucket's 0.005 of tagged inflows and 0.004 of outflows, read 0.02, 0.01,
+    // 0.01 and 0.00: the page's Balance of the four readings was 0.02 where
+    // the period's, 0.011, reads 0.01 (issue #2413). The Balance is the All
+    // figure's, not the bucket's own categorized rows'.
+    it("sends each period's Balance from the four aggregates, read once", async () => {
+      scopedManager.query
+        .mockResolvedValueOnce([row("2025-01-01", "0.015", "0.005")])
+        .mockResolvedValueOnce([valueRow("2025-01-01", "household", "0", "0")])
+        .mockResolvedValueOnce([flowRow("household", "0.005", "0.004")])
+        .mockResolvedValueOnce([]);
+
+      const result = await service.getIncomeVsExpenses(
+        mockUserId,
+        "2025-01-01",
+        "2025-01-31",
+        { tagKey: "scope" },
+      );
+
+      const household = bucketByValue(result.buckets, "household");
+      expect(household.data[0]).toMatchObject({
+        taggedInflows: 0.01,
+        taggedOutflows: 0,
+        balance: 0.01,
+      });
+      // 0.011 over the 0.020 that came in.
+      expect(household.data[0].balancePercent).toBe(55);
     });
 
     it("truth table 3.2: income stays 100, never 200, when a salary is later moved through tagged transfers", async () => {
@@ -1165,7 +1768,9 @@ describe("IncomeReportsService", () => {
 
       const [wholeSql] = scopedManager.query.mock.calls[2];
       const [splitSql] = scopedManager.query.mock.calls[3];
-      expect(wholeSql).not.toContain("linked_transaction_id");
+      // The counterpart is joined only to scope the flows; the transfer-rate
+      // subquery reads it by id on its own (issue #2153).
+      expect(wholeSql).not.toContain("LEFT JOIN transactions lt");
       expect(wholeSql).not.toContain("lt.");
       expect(splitSql).not.toContain("NOT (ts.transfer_account_id");
     });
@@ -1274,7 +1879,9 @@ describe("IncomeReportsService", () => {
 
       const [wholeSql] = scopedManager.query.mock.calls[2];
       const [splitSql] = scopedManager.query.mock.calls[3];
-      expect(wholeSql).not.toContain("linked_transaction_id");
+      // The counterpart is joined only to scope the flows; the transfer-rate
+      // subquery reads it by id on its own (issue #2153).
+      expect(wholeSql).not.toContain("LEFT JOIN transactions lt");
       expect(splitSql).not.toContain("NOT (ts.transfer_account_id");
     });
 
@@ -1292,7 +1899,13 @@ describe("IncomeReportsService", () => {
 
       expect(valueSql).toContain("date_trunc('week'");
       // Default weekStartsOn is Monday (1); weekTruncOffsetDays(1) === 0.
-      expect(valueParams).toEqual([mockUserId, "2025-01-31", 0, "scope"]);
+      expect(valueParams).toEqual([
+        mockUserId,
+        "2025-01-31",
+        0,
+        "scope",
+        "USD",
+      ]);
       for (const sql of [valueSql, wholeFlowSql, splitFlowSql]) {
         expect(sql).not.toContain("transaction_date >=");
       }

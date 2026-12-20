@@ -1,0 +1,138 @@
+{
+  "title": "Pengiriman",
+  "none": "Pembelian ini tidak dilacak.",
+  "loadFailed": "Tidak dapat memuat status pengiriman.",
+  "package": "Paket {number}",
+  "trackingNumber": "Nomor resi {number}",
+  "carrier": "Kurir {carrier}",
+  "noPayee": "—",
+  "status": {
+    "order_received": "Pesanan diterima",
+    "ready_to_ship": "Siap dikirim",
+    "picked_up": "Telah diambil",
+    "in_transit": "Dalam perjalanan",
+    "out_for_delivery": "Sedang diantar",
+    "delivered": "Terkirim"
+  },
+  "badge": {
+    "partial": "{delivered} dari {count} terkirim",
+    "ariaLabel": "Pengiriman: {label}"
+  },
+  "stepper": {
+    "reached": " (tercapai)",
+    "notReached": " (belum tercapai)"
+  },
+  "duration": {
+    "days": "{days}h {hours}j",
+    "hours": "{hours}j {minutes}m",
+    "minutes": "{minutes}m",
+    "lessThanMinute": "Kurang dari 1m"
+  },
+  "source": {
+    "email": "Email",
+    "ai": "Dibaca AI dari email",
+    "manual": "Ditambahkan manual"
+  },
+  "form": {
+    "status": "Status",
+    "occurredAt": "Tanggal dan waktu",
+    "occurredAtHelp": "Kosongkan tanggal dan waktu untuk menggunakan waktu sekarang.",
+    "trackingNumber": "Nomor resi (opsional)",
+    "carrier": "Kurir (opsional)",
+    "cancel": "Batal"
+  },
+  "actions": {
+    "track": "Lacak pengiriman",
+    "startTracking": "Mulai melacak",
+    "update": "Perbarui status",
+    "saveStatus": "Simpan status",
+    "stop": "Hentikan pelacakan"
+  },
+  "events": {
+    "title": "Peristiwa pengiriman",
+    "remove": "Hapus peristiwa {status}",
+    "removeTitle": "Hapus peristiwa ini",
+    "timeIn": "{duration} dalam status {status}"
+  },
+  "stopDialog": {
+    "title": "Hentikan pelacakan?",
+    "message": "Paket ini tidak lagi dilacak. Peristiwa yang dibaca dari email disisihkan dan peristiwa yang Anda tambahkan manual dihapus.",
+    "confirm": "Hentikan pelacakan"
+  },
+  "toasts": {
+    "tracking": "Melacak pengiriman ini",
+    "trackFailed": "Tidak dapat memulai pelacakan",
+    "updated": "Status diperbarui",
+    "updateFailed": "Tidak dapat memperbarui status",
+    "stopped": "Pelacakan dihentikan",
+    "stopFailed": "Tidak dapat menghentikan pelacakan",
+    "eventRemoved": "Peristiwa dihapus",
+    "eventRemoveFailed": "Tidak dapat menghapus peristiwa"
+  },
+  "tab": {
+    "loadFailed": "Tidak dapat memuat pengiriman Anda.",
+    "packages": {
+      "title": "Paket",
+      "tabsLabel": "Paket saat ini atau sebelumnya",
+      "current": "Saat ini",
+      "past": "Lalu",
+      "emptyCurrent": "Tidak ada paket dalam perjalanan.",
+      "emptyPast": "Tidak ada pengiriman sebelumnya."
+    },
+    "empty": {
+      "title": "Belum ada paket yang dilacak",
+      "description": "Monize melacak pembelian secara otomatis begitu ada surel pengiriman di kotak surel Anda yang cocok dengannya. Simpan nomor pesanan di Nomor Referensi transaksi agar surel dapat menemukannya."
+    },
+    "summary": {
+      "label": "Ringkasan pengiriman",
+      "awaitingShipment": "Menunggu pengiriman",
+      "inTransit": "Dalam perjalanan",
+      "outForDelivery": "Sedang diantar",
+      "deliveredRecently": "Terkirim, {days} hari terakhir",
+      "needsAttention": "Perlu perhatian",
+      "needsAttentionHint": "{stale} tanpa pembaruan terbaru, {unmatched} belum dicocokkan",
+      "needsAttentionUnknown": "Surel yang belum dicocokkan tidak dapat dimuat.",
+      "atLeast": "{count}+"
+    },
+    "statusChart": {
+      "title": "Paket dalam perjalanan menurut status",
+      "label": "Paket dalam perjalanan, menurut status",
+      "total": "Dalam perjalanan",
+      "value": "{count, plural, one {# paket} other {# paket}} ({share})",
+      "empty": "Saat ini tidak ada yang sedang dalam perjalanan."
+    },
+    "timeChart": {
+      "title": "Rata-rata waktu di setiap status",
+      "subtitle": "Berdasarkan {count, plural, one {# paket terakhir Anda yang terkirim} other {# paket terakhir Anda yang terkirim}}.",
+      "toDeliver": "Dari pesanan sampai di pintu: rata-rata {days} hari",
+      "days": "{days} hari",
+      "samples": "{count, plural, one {Diukur dari # paket} other {Diukur dari # paket}}",
+      "empty": "Setelah paket terkirim, waktu yang dihabiskannya di setiap status akan tampil di sini."
+    },
+    "totalTime": {
+      "delivered": "Terkirim dalam {duration}",
+      "onTheWay": "Dalam perjalanan selama {duration}"
+    },
+    "noRecentUpdate": "Belum ada pembaruan terbaru",
+    "openTransaction": "Buka transaksi untuk {payee}",
+    "progressLabel": "Perkembangan paket dari {payee}",
+    "unmatched": {
+      "title": "Email tidak cocok",
+      "description": "Email pengiriman yang tidak dapat dicocokkan dengan pembelian.",
+      "empty": "Tidak ada email pengiriman yang tidak cocok.",
+      "loadFailed": "Tidak dapat memuat email yang tidak cocok.",
+      "from": "Dari {sender}",
+      "reads": "Terbaca sebagai {status}",
+      "chooseLabel": "Pembelian yang akan ditautkan",
+      "choosePlaceholder": "Pilih pembelian",
+      "candidate": "{payee}, {date}, {amount}",
+      "noCandidates": "Tidak ada pembelian yang mungkin cocok",
+      "link": "Tautkan",
+      "dismiss": "Abaikan",
+      "linked": "Email ditautkan ke pembelian",
+      "linkFailed": "Tidak dapat menautkan email",
+      "dismissed": "Email diabaikan",
+      "dismissFailed": "Tidak dapat mengabaikan email"
+    }
+  }
+}

@@ -14,12 +14,12 @@ import type {
   SharedGroupDetail,
   SharedPerson,
 } from "@/types/shared-expense";
-import { randomUuid } from "./uuid";
+import { newClientId } from "@/lib/client-id";
 
 const root = "/shared-expenses";
 const groupPath = (id: string) => `${root}/groups/${id}`;
 export const sharedCommand = (expectedRevision = 0): SharedCommand => ({
-  operationId: randomUuid(),
+  operationId: newClientId(),
   expectedRevision,
 });
 

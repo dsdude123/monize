@@ -3,8 +3,11 @@ import { render, screen, fireEvent } from '@/test/render';
 import { SplitTransactionFields } from './SplitTransactionFields';
 import { Account } from '@/types/account';
 import { Payee } from '@/types/payee';
+import { getSelectByLabel } from '@/test/icon-select';
+import { usePreferencesStore } from '@/store/preferencesStore';
 
-vi.mock('@/lib/format', () => ({
+vi.mock('@/lib/format', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/format')>()),
   getCurrencySymbol: (code: string) => (code === 'USD' ? 'US$' : '$'),
   getDecimalPlacesForCurrency: () => 2,
 }));
@@ -42,7 +45,7 @@ vi.mock('@/components/ui/Combobox', () => ({
 }));
 
 vi.mock('@/components/ui/CurrencyInput', () => ({
-  CurrencyInput: ({ label, value, onChange, error, prefix }: any) => (
+  CurrencyInput: ({ label, value, onChange, error, prefix, allowSignToggle }: any) => (
     <div data-testid={`currency-input-${label}`}>
       <label>{label}</label>
       {prefix && <span data-testid={`currency-prefix-${label}`}>{prefix}</span>}
@@ -52,6 +55,11 @@ vi.mock('@/components/ui/CurrencyInput', () => ({
         value={value ?? ''}
         onChange={(e) => onChange(e.target.value ? Number(e.target.value) : undefined)}
       />
+      {allowSignToggle && (
+        <button type="button" aria-label={`Change sign of ${label}`} onClick={() => onChange(-(value ?? 0))}>
+          +/-
+        </button>
+      )}
       {error && <span data-testid={`currency-error-${label}`}>{error}</span>}
     </div>
   ),
@@ -77,7 +85,7 @@ function createAccount(overrides: Partial<Account> = {}): Account {
     closedDate: null,
     isFavourite: false,
     favouriteSortOrder: 0,
-    excludeFromNetWorth: false,
+    excludeFromNetWorth: false, isTaxAdvantaged: false,
     paymentAmount: null,
     paymentFrequency: null,
     paymentStartDate: null,
@@ -146,6 +154,8 @@ describe('SplitTransactionFields', () => {
   };
 
   beforeEach(() => {
+    // One test sets a CAD default currency; every other test starts without one.
+    usePreferencesStore.setState({ preferences: null });
     vi.clearAllMocks();
   });
 
@@ -241,9 +251,9 @@ describe('SplitTransactionFields', () => {
       />
     );
 
-    const accountSelect = screen.getByLabelText('Account');
+    const accountSelect = getSelectByLabel('Account');
     const options = Array.from(accountSelect.querySelectorAll('option'));
-    const labels = options.map(o => o.textContent);
+    const labels = options.map(o => o.label);
 
     expect(labels).toContain('Chequing (CAD)');
     expect(labels).not.toContain('Brokerage (CAD)');
@@ -260,9 +270,9 @@ describe('SplitTransactionFields', () => {
       />
     );
 
-    const accountSelect = screen.getByLabelText('Account');
+    const accountSelect = getSelectByLabel('Account');
     const options = Array.from(accountSelect.querySelectorAll('option'));
-    const labels = options.map(o => o.textContent);
+    const labels = options.map(o => o.label);
 
     expect(labels).toContain('Open Account (CAD)');
     expect(labels).not.toContain('Closed Account (CAD) (Closed)');
@@ -279,9 +289,9 @@ describe('SplitTransactionFields', () => {
       />
     );
 
-    const accountSelect = screen.getByLabelText('Account');
+    const accountSelect = getSelectByLabel('Account');
     const options = Array.from(accountSelect.querySelectorAll('option'));
-    const labels = options.map(o => o.textContent);
+    const labels = options.map(o => o.label);
 
     expect(labels).toContain('Closed Account (CAD) (Closed)');
   });
@@ -298,9 +308,9 @@ describe('SplitTransactionFields', () => {
       />
     );
 
-    const accountSelect = screen.getByLabelText('Account');
+    const accountSelect = getSelectByLabel('Account');
     const options = Array.from(accountSelect.querySelectorAll('option'));
-    const accountLabels = options.slice(1).map(o => o.textContent);
+    const accountLabels = options.slice(1).map(o => o.label);
 
     expect(accountLabels).toEqual([
       'Alpha (CAD)',
@@ -324,7 +334,7 @@ describe('SplitTransactionFields', () => {
 
     const payeeSelect = screen.getByTestId('combobox-select-Payee');
     const options = Array.from(payeeSelect.querySelectorAll('option'));
-    const labels = options.map(o => o.textContent);
+    const labels = options.map(o => o.label);
 
     expect(labels).toContain('Grocery Store');
     expect(labels).toContain('Hardware Store');
@@ -366,6 +376,14 @@ describe('SplitTransactionFields', () => {
     expect(defaultProps.handleAmountChange).toHaveBeenCalledWith(150);
   });
 
+  it('offers the +/- sign toggle on Total Amount, as the Amount field does', () => {
+    render(<SplitTransactionFields {...defaultProps} watchedAmount={-100} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Change sign of Total Amount' }));
+
+    expect(defaultProps.handleAmountChange).toHaveBeenCalledWith(100);
+  });
+
   it('calls handleAmountChange with undefined when Total Amount is cleared', () => {
     render(<SplitTransactionFields {...defaultProps} watchedAmount={100} />);
 
@@ -404,21 +422,24 @@ describe('SplitTransactionFields', () => {
     expect(payeeSelect).toHaveValue('p1');
   });
 
-  it('includes currency code in account labels', () => {
+  it('includes the currency code only for accounts outside the default currency', () => {
+    // A CAD user: their CAD accounts need no code, the USD one does.
+    usePreferencesStore.setState({ preferences: { defaultCurrency: 'CAD' } as never });
     const usdAccount = createAccount({ id: 'acc-usd', name: 'US Savings', currencyCode: 'USD' });
 
     render(
       <SplitTransactionFields
         {...defaultProps}
-        accounts={[usdAccount]}
+        accounts={[usdAccount, createAccount({ id: 'acc-cad', name: 'Chequing', currencyCode: 'CAD' })]}
       />
     );
 
-    const accountSelect = screen.getByLabelText('Account');
+    const accountSelect = getSelectByLabel('Account');
     const options = Array.from(accountSelect.querySelectorAll('option'));
-    const labels = options.map(o => o.textContent);
+    const labels = options.map(o => o.label);
 
     expect(labels).toContain('US Savings (USD)');
+    expect(labels).toContain('Chequing');
   });
 
   it('shows "Select account..." as the first option placeholder', () => {
@@ -429,10 +450,10 @@ describe('SplitTransactionFields', () => {
       />
     );
 
-    const accountSelect = screen.getByLabelText('Account');
+    const accountSelect = getSelectByLabel('Account');
     const firstOption = accountSelect.querySelector('option');
 
-    expect(firstOption?.textContent).toBe('Select account...');
+    expect(firstOption?.label).toBe('Select account...');
     expect(firstOption?.value).toBe('');
   });
 

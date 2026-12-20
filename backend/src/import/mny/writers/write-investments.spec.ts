@@ -1,11 +1,13 @@
 import { EntityManager } from "typeorm";
 import { InvestmentAction } from "../../../securities/entities/investment-transaction.entity";
+import { InvestmentChargeKind } from "../../../securities/entities/investment-transaction-charge.entity";
 import { TransactionStatus } from "../../../transactions/entities/transaction.entity";
 import {
   MappedInvestmentTransaction,
   MappedSecurity,
 } from "../model/mny-import-model";
 import { writeInvestments, writeSecurities } from "./write-investments";
+import { currencyKindRows } from "../../../test-helpers/currency-kind-testing";
 
 /**
  * The investment writer's contract: securities are find-or-create by symbol, a
@@ -52,7 +54,7 @@ function investment(
     cashAmount: -1009.99,
     status: TransactionStatus.CLEARED,
     payeeHandle: null,
-    categoryHandle: null,
+    incomeCategoryHandle: null,
     description: null,
     linkedInvestmentId: null,
     tagHandles: [],
@@ -65,6 +67,10 @@ interface Doubles {
   securities: Record<string, jest.Mock>;
   investments: Record<string, jest.Mock>;
   transactions: Record<string, jest.Mock>;
+  /** The charge lines: one FEE line per row that states a commission. */
+  charges: Record<string, jest.Mock>;
+  /** The user_preferences repository: no row reads as every preference off. */
+  preferences: Record<string, jest.Mock>;
   query: jest.Mock;
 }
 
@@ -95,7 +101,16 @@ function doubles(
   const transactions = {
     insert: jest.fn().mockResolvedValue(undefined),
   } as unknown as Record<string, jest.Mock>;
+  const charges = {
+    insert: jest.fn().mockResolvedValue(undefined),
+  } as unknown as Record<string, jest.Mock>;
+  const preferences = {
+    findOne: jest.fn().mockResolvedValue(null),
+  } as unknown as Record<string, jest.Mock>;
   const query = jest.fn(async (sql: string, params: unknown[] = []) => {
+    // The `currencies` kind read (INV-CRYPTO-001) answers BTC as a coin.
+    const kindRows = currencyKindRows(sql, params);
+    if (kindRows) return kindRows;
     if (sql.includes("bond_auto_fetch")) {
       return [
         {
@@ -128,12 +143,22 @@ function doubles(
     getRepository: jest.fn((entity: { name?: string }) => {
       if (entity?.name === "Security") return securities;
       if (entity?.name === "InvestmentTransaction") return investments;
+      if (entity?.name === "InvestmentTransactionCharge") return charges;
+      if (entity?.name === "UserPreference") return preferences;
       return transactions;
     }),
     query,
   } as unknown as EntityManager;
 
-  return { manager, securities, investments, transactions, query } as Doubles;
+  return {
+    manager,
+    securities,
+    investments,
+    transactions,
+    charges,
+    preferences,
+    query,
+  } as Doubles;
 }
 
 const baseInput = {
@@ -150,6 +175,18 @@ const baseInput = {
 };
 
 describe("writeSecurities", () => {
+  it("refuses a security in a CRYPTO currency before inserting any (INV-CRYPTO-001)", async () => {
+    const { manager, securities } = doubles();
+
+    await expect(
+      writeSecurities(manager, "user-1", [
+        security({ handle: 1, symbol: "VOO" }),
+        security({ handle: 2, symbol: "XBT", currencyCode: "BTC" }),
+      ]),
+    ).rejects.toThrow(/BTC is a cryptocurrency/);
+    expect(securities.insert).not.toHaveBeenCalled();
+  });
+
   it("creates the securities the user does not have", async () => {
     const { manager, securities } = doubles();
 
@@ -189,6 +226,18 @@ describe("writeSecurities", () => {
       securityType: null,
       exchange: null,
       isActive: true,
+    });
+  });
+
+  it("writes the security type a source supplies", async () => {
+    const { manager, securities } = doubles();
+
+    await writeSecurities(manager, "user-1", [
+      security({ securityType: "ETF" }),
+    ]);
+
+    expect(securities.insert.mock.calls[0][0][0]).toMatchObject({
+      securityType: "ETF",
     });
   });
 
@@ -243,6 +292,79 @@ describe("writeInvestments", () => {
       totalAmount: 1009.99,
       linkedTransactionId: null,
     });
+  });
+
+  it("labels the cash leg with the description as payee when the preference is on (#2663)", async () => {
+    const { manager, transactions, preferences } = doubles();
+    preferences.findOne.mockResolvedValue({
+      investmentDescriptionAsCashPayee: true,
+    });
+
+    await writeInvestments(manager, "user-1", {
+      ...baseInput,
+      transactions: [investment({ description: "Vanguard S&P 500" })],
+    });
+
+    const cashRow = transactions.insert.mock.calls[0][0][0];
+    expect(cashRow.payeeName).toBe("Vanguard S&P 500");
+    expect(cashRow.description).toMatch(/^Buy: VOO /);
+  });
+
+  it("keeps the generated payee when the preference is off (#2663)", async () => {
+    const { manager, transactions } = doubles();
+
+    await writeInvestments(manager, "user-1", {
+      ...baseInput,
+      transactions: [investment({ description: "Vanguard S&P 500" })],
+    });
+
+    const cashRow = transactions.insert.mock.calls[0][0][0];
+    expect(cashRow.payeeName).toMatch(/^Buy: VOO /);
+    expect(cashRow.description).toBe("Vanguard S&P 500");
+  });
+
+  it("moves a distribution's Income category off the cash rows it wrote, for this user (spec 11.4)", async () => {
+    const { manager, query, transactions } = doubles();
+
+    await writeInvestments(manager, "user-1", {
+      ...baseInput,
+      transactions: [investment()],
+    });
+
+    const moves = query.mock.calls.filter(([sql]) =>
+      String(sql).includes("move_investment_cash_row_income_categories"),
+    );
+    expect(moves).toEqual([
+      [
+        "SELECT move_investment_cash_row_income_categories($1::uuid)",
+        ["user-1"],
+      ],
+    ]);
+    // After the rows it reads exist.
+    expect(
+      query.mock.invocationCallOrder[query.mock.invocationCallOrder.length - 1],
+    ).toBeGreaterThan(transactions.insert.mock.invocationCallOrder[0]);
+  });
+
+  it("writes the cash leg at its currency's own places when the source names them", async () => {
+    const coin = doubles();
+    await writeInvestments(coin.manager, "user-1", {
+      ...baseInput,
+      moneyPlaces: new Map([["BTC", 8]]),
+      transactions: [
+        investment({ cashAmount: -0.123456789, currencyCode: "BTC" }),
+      ],
+    });
+    expect(coin.transactions.insert.mock.calls[0][0][0].amount).toBe(
+      -0.12345679,
+    );
+
+    const fiat = doubles();
+    await writeInvestments(fiat.manager, "user-1", {
+      ...baseInput,
+      transactions: [investment({ cashAmount: -0.123456789 })],
+    });
+    expect(fiat.transactions.insert.mock.calls[0][0][0].amount).toBe(-0.1235);
   });
 
   it("puts the trade's Money classification on the cash leg it writes", async () => {
@@ -751,7 +873,7 @@ describe("writeInvestments", () => {
     );
   });
 
-  it("carries Money's own payee and category onto the cash leg", async () => {
+  it("carries Money's own payee onto the cash leg, and no category (investment charges spec 11.4)", async () => {
     const { manager, transactions } = doubles();
 
     await writeInvestments(manager, "user-1", {
@@ -759,7 +881,14 @@ describe("writeInvestments", () => {
       payeeIdByHandle: new Map([[4, "payee-4"]]),
       payeeNameByHandle: new Map([[4, "Broker"]]),
       categoryIdByHandle: new Map([[9, "category-9"]]),
-      transactions: [investment({ payeeHandle: 4, categoryHandle: 9 })],
+      categoryTypeById: new Map([["category-9", "income" as const]]),
+      transactions: [
+        investment({
+          action: InvestmentAction.DIVIDEND,
+          payeeHandle: 4,
+          incomeCategoryHandle: 9,
+        }),
+      ],
     });
 
     // The synthesized label is a fallback, never an override: a payee the
@@ -767,7 +896,161 @@ describe("writeInvestments", () => {
     expect(transactions.insert.mock.calls[0][0][0]).toMatchObject({
       payeeId: "payee-4",
       payeeName: "Broker",
-      categoryId: "category-9",
+      categoryId: null,
+    });
+  });
+
+  describe("an investment row's categories (docs/specs/investment-charges.md 7.4)", () => {
+    const categories = {
+      categoryIdByHandle: new Map([
+        [8, "cat-dividends"],
+        [15, "cat-withholding"],
+        [16, "cat-fees"],
+      ]),
+      categoryTypeById: new Map([
+        ["cat-dividends", "income" as const],
+        ["cat-withholding", "expense" as const],
+        ["cat-fees", "expense" as const],
+      ]),
+    };
+
+    it("writes the KMyMoney dividend of 10.00 with a withholding split as gross 10.00, a charge of 2.50 and a deposit of 7.50, both categories set", async () => {
+      const { manager, investments, transactions, charges } = doubles();
+
+      const result = await writeInvestments(manager, "user-1", {
+        ...baseInput,
+        ...categories,
+        transactions: [
+          investment({
+            action: InvestmentAction.DIVIDEND,
+            quantity: null,
+            price: 10,
+            commission: 2.5,
+            totalAmount: 7.5,
+            cashAmount: 7.5,
+            incomeCategoryHandle: 8,
+            charges: [
+              {
+                kind: InvestmentChargeKind.FEE,
+                amount: 2.5,
+                categoryHandle: 15,
+                memo: "Withholding tax",
+              },
+            ],
+          }),
+        ],
+      });
+
+      const row = investments.insert.mock.calls[0][0][0];
+      expect(row).toMatchObject({
+        action: InvestmentAction.DIVIDEND,
+        totalAmount: 7.5,
+        commission: 2.5,
+        incomeCategoryId: "cat-dividends",
+      });
+      // The gross the row reports: total plus its charges.
+      expect(row.totalAmount + row.commission).toBe(10);
+      expect(transactions.insert.mock.calls[0][0][0]).toMatchObject({
+        amount: 7.5,
+        categoryId: null,
+      });
+      expect(charges.insert.mock.calls[0][0]).toEqual([
+        {
+          userId: "user-1",
+          investmentTransactionId: row.id,
+          kind: "FEE",
+          amount: 2.5,
+          categoryId: "cat-withholding",
+          memo: "Withholding tax",
+          sortOrder: 0,
+          needsReview: false,
+        },
+      ]);
+      expect(result.warnings).toEqual([]);
+    });
+
+    it("leaves off and reports a category of the wrong type, keeping every amount", async () => {
+      const { manager, investments, charges } = doubles();
+
+      const result = await writeInvestments(manager, "user-1", {
+        ...baseInput,
+        ...categories,
+        transactions: [
+          investment({
+            handle: 42,
+            action: InvestmentAction.DIVIDEND,
+            commission: 3,
+            totalAmount: 7,
+            cashAmount: 7,
+            // An Expense category as the income one, an Income one on a fee.
+            incomeCategoryHandle: 16,
+            charges: [
+              {
+                kind: InvestmentChargeKind.FEE,
+                amount: 1,
+                categoryHandle: 16,
+                memo: null,
+              },
+              {
+                kind: InvestmentChargeKind.FEE,
+                amount: 2,
+                categoryHandle: 8,
+                memo: null,
+              },
+            ],
+          }),
+        ],
+      });
+
+      expect(investments.insert.mock.calls[0][0][0]).toMatchObject({
+        incomeCategoryId: null,
+        commission: 3,
+        totalAmount: 7,
+      });
+      expect(
+        charges.insert.mock.calls[0][0].map(
+          (line: { amount: number; categoryId: string | null }) => [
+            line.amount,
+            line.categoryId,
+          ],
+        ),
+      ).toEqual([
+        [1, "cat-fees"],
+        [2, null],
+      ]);
+      expect(result.warnings).toEqual([
+        expect.objectContaining({
+          code: "investmentCategoryNotHeld",
+          detail: "income, fee",
+          row: expect.objectContaining({ handle: 42 }),
+        }),
+      ]);
+    });
+
+    it("writes no income category on an action that takes none, and no category of an unread type", async () => {
+      const { manager, investments } = doubles();
+
+      await writeInvestments(manager, "user-1", {
+        ...baseInput,
+        ...categories,
+        transactions: [
+          investment({
+            id: "11111111-1111-1111-1111-111111111111",
+            incomeCategoryHandle: 8,
+          }),
+          investment({
+            id: "22222222-2222-2222-2222-222222222222",
+            action: InvestmentAction.DIVIDEND,
+            incomeCategoryHandle: 8,
+          }),
+        ],
+        categoryTypeById: new Map(),
+      });
+
+      const rows = investments.insert.mock.calls[0][0];
+      expect(
+        rows.map((row: { incomeCategoryId: unknown }) => row.incomeCategoryId),
+      ).toEqual([null, null]);
     });
   });
 
@@ -796,6 +1079,37 @@ describe("writeInvestments", () => {
     // duplicate the user sees in the register.
     const FUNDING_ROW = "bbbbbbbb-0000-0000-0000-000000000001";
     const SPLIT_LEG = "cccccccc-0000-0000-0000-000000000001";
+
+    it("writes the file's commission as one FEE line, after the row it belongs to (INV-CHARGE-001)", async () => {
+      const { manager, investments, charges } = doubles();
+      const order: string[] = [];
+      investments.insert.mockImplementation(async () => {
+        order.push("investment");
+      });
+      charges.insert.mockImplementation(async () => {
+        order.push("charges");
+      });
+
+      await writeInvestments(manager, "user-1", {
+        ...baseInput,
+        transactions: [investment({})],
+      });
+
+      const row = investments.insert.mock.calls[0][0][0];
+      expect(order).toEqual(["investment", "charges"]);
+      expect(charges.insert.mock.calls[0][0]).toEqual([
+        {
+          userId: "user-1",
+          investmentTransactionId: row.id,
+          kind: "FEE",
+          amount: row.commission,
+          categoryId: null,
+          memo: null,
+          sortOrder: 0,
+          needsReview: false,
+        },
+      ]);
+    });
 
     it("adopts the funding row instead of writing a cash leg", async () => {
       const { manager, transactions, investments } = doubles();

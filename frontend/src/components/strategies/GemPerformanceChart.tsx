@@ -39,7 +39,10 @@ import {
 import { GemCard, GemEmptyState, GemSwatch, GemUnknown } from "./GemPrimitives";
 import { useDateFormat } from "@/hooks/useDateFormat";
 import { useGemLabels } from "./useGemLabels";
+import { SEGMENTED_GROUP_CLASS, segmentClass } from "@/components/ui/segmented-control";
 import { cn } from "@/lib/utils";
+import { CHART_GRID_PROPS } from '@/lib/chart-style';
+import { ChartActiveDot } from '@/components/ui/ChartActiveDot';
 
 /**
  * The subset of Recharts' label-render props the end-of-line label needs. Typed
@@ -132,7 +135,7 @@ export function GemPerformanceChart({
     <div
       role="group"
       aria-label={t("gem.chart.rangeAriaLabel")}
-      className="flex flex-wrap gap-1"
+      className={`${SEGMENTED_GROUP_CLASS} flex-wrap`}
     >
       {GEM_RANGES.map((option) => {
         const isActive = option === range;
@@ -142,12 +145,7 @@ export function GemPerformanceChart({
             type="button"
             aria-pressed={isActive}
             onClick={() => onRangeChange(option)}
-            className={cn(
-              "rounded px-2 py-1 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-gray-800",
-              isActive
-                ? "bg-blue-600 text-white dark:bg-blue-500"
-                : "bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600",
-            )}
+            className={segmentClass(isActive)}
           >
             {t(`gem.chart.ranges.${option}` as Parameters<typeof t>[0])}
           </button>
@@ -233,10 +231,7 @@ export function GemPerformanceChart({
                 data={rows}
                 margin={{ top: 8, right: 60, left: 0, bottom: 0 }}
               >
-                <CartesianGrid
-                  strokeDasharray="3 3"
-                  stroke={chartColors.grid}
-                />
+                <CartesianGrid {...CHART_GRID_PROPS} />
                 <XAxis
                   dataKey="ts"
                   type="number"
@@ -315,6 +310,7 @@ export function GemPerformanceChart({
                   const colour = GEM_ROLE_COLOURS[role];
                   return (
                     <Line
+                      activeDot={ChartActiveDot}
                       key={role}
                       type="monotone"
                       dataKey={role}
@@ -364,6 +360,7 @@ export function GemPerformanceChart({
                     strategy's assets, and it must not read as one. */}
                 {simulated && (
                   <Line
+                    activeDot={ChartActiveDot}
                     type="monotone"
                     dataKey={GEM_PORTFOLIO_SERIES}
                     name={t("gem.chart.currentPortfolio")}

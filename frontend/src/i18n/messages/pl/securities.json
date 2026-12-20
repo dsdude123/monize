@@ -116,6 +116,8 @@
     "exchangeLabel": "Giełda",
     "currencyLabel": "Waluta",
     "currencyNotConfigured": "{code} — brak w Twoich walutach",
+    "currencyPlaceholder": "Wybierz walutę...",
+    "currencyNotReported": "Dostawca nie podał waluty tej kryptowaluty. Wybierz walutę fiducjarną, w której jest notowana.",
     "quoteProviderLabel": "Dostawca notowań",
     "skipPriceUpdatesLabel": "Wyłącz automatyczne aktualizacje cen",
     "skipPriceUpdatesHelp": "Monize nie będzie pobierać cen dla tego papieru wartościowego. Użyj tej opcji dla papieru, którego żaden dostawca nie wycenia; ceny wprowadzone samodzielnie nadal się liczą. Wybranie innego dostawcy notowań lub identyfikatora instrumentu MSN ponownie włącza aktualizacje.",
@@ -145,7 +147,8 @@
       "msn": "MSN",
       "lse": "LSE",
       "deutsche_boerse": "Deutsche Börse",
-      "bond_engine": "Silnik obligacji"
+      "bond_engine": "Silnik obligacji",
+      "html_table": "Tabela na stronie WWW"
     },
     "types": {
       "select": "Wybierz typ...",
@@ -211,7 +214,26 @@
     "bondAutoFetchHelp": "Gdy opcja jest włączona, Monize codziennie odczytuje nowe serie tego rodzaju obligacji z oficjalnego źródła, dzięki czemu możesz zapisać zakup bez wcześniejszego pobierania serii.",
     "bondCountryLabel": "Kraj",
     "bondCountryOther": "Inny",
-    "bondCountryOtherInfo": "Wsparcie dla obligacji innych krajów można zgłosić na <link>GitHubie projektu</link>."
+    "bondCountryOtherInfo": "Wsparcie dla obligacji innych krajów można zgłosić na <link>GitHubie projektu</link>.",
+    "quoteTable": {
+      "urlLabel": "Strona internetowa z tabelą kursów",
+      "urlHelp": "Strona musi zawierać tabelę, której nagłówek ma kolumnę daty i kolumnę kursu zamknięcia.",
+      "test": "Testuj",
+      "previewFailed": "Nie udało się odczytać strony.",
+      "summary": "{count, plural, one {# dzień} few {# dni} many {# dni} other {# dnia}} od {first} do {last}",
+      "columns": "Użyte kolumny: {columns}",
+      "currency": "Waluta podana na stronie: {currency}",
+      "noCurrency": "Strona nie podaje waluty; kursy są zapisywane w walucie papieru.",
+      "skipped": "{count, plural, one {Pominięto # nieczytelny wiersz} few {Pominięto # nieczytelne wiersze} many {Pominięto # nieczytelnych wierszy} other {Pominięto # nieczytelnego wiersza}}",
+      "headers": {
+        "date": "Data",
+        "open": "Otwarcie",
+        "high": "Maks.",
+        "low": "Min.",
+        "close": "Zamknięcie",
+        "volume": "Wolumen"
+      }
+    }
   },
   "priceForm": {
     "dateLabel": "Data",
@@ -276,6 +298,7 @@
     "allAccounts": "Wszystkie konta ({shares})",
     "accountClosed": "{name} (zamknięte)",
     "addTransaction": "+ Dodaj transakcję",
+    "inactiveLocked": "{symbol} jest dezaktywowany, więc jego transakcji nie można dodawać, zmieniać ani usuwać. Najpierw aktywuj go na stronie Papiery wartościowe.",
     "loading": "Ładowanie transakcji...",
     "emptyAll": "Brak transakcji dla tego papieru wartościowego.",
     "emptyAccount": "Brak transakcji dla tego papieru wartościowego na wybranym koncie.",
@@ -308,7 +331,17 @@
       "CAPITAL_GAIN_SHORT": "Krótkoterminowy zysk kapitałowy",
       "CAPITAL_GAIN_LONG": "Długoterminowy zysk kapitałowy",
       "REDEEM": "Wykup CD/obligacji",
-      "RETURN_OF_CAPITAL": "Zwrot kapitału"
+      "RETURN_OF_CAPITAL": "Zwrot kapitału",
+      "SHORT_SELL": "Krótka sprzedaż",
+      "BUY_TO_COVER": "Odkup krótkiej pozycji",
+      "CAPITAL_GAIN_MEDIUM": "Średnioterminowy zysk kapitałowy",
+      "REINVEST_CAPITAL_GAIN_MEDIUM": "Reinwestycja średnioterminowych zysków kapitałowych",
+      "MISC_INCOME": "Pozostałe przychody",
+      "MISC_EXPENSE": "Pozostałe wydatki",
+      "OPTION_GRANT": "Przyznanie opcji",
+      "OPTION_VEST": "Nabycie uprawnień do opcji",
+      "OPTION_EXERCISE": "Wykonanie opcji",
+      "OPTION_EXPIRE": "Wygaśnięcie opcji"
     },
     "toasts": {
       "loadHistoryFailed": "Nie udało się wczytać historii",
@@ -358,7 +391,9 @@
     "nameMax": "Nazwa może mieć maksymalnie 255 znaków",
     "currencyRequired": "Waluta jest wymagana",
     "bondProgramRequired": "Rodzaj obligacji jest wymagany",
-    "descriptionMax": "Opis może mieć maksymalnie 5000 znaków"
+    "descriptionMax": "Opis może mieć maksymalnie 5000 znaków",
+    "quoteUrlRequired": "Podaj stronę z tabelą kursów.",
+    "quoteUrlInvalid": "Podaj pełny adres zaczynający się od http:// lub https://."
   },
   "priceValidation": {
     "dateRequired": "Data jest wymagana",

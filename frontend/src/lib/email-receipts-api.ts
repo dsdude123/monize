@@ -4,6 +4,7 @@ import { receiptSearchParams } from './receipt-search';
 import { AI_REVIEW_APPROVE_BATCH_MAX } from '@/types/email-receipts';
 import type {
   EmailReceiptApproveResult,
+  EmailReceiptAttachPdfsResult,
   EmailReceiptBulkApprovable,
   EmailReceiptBulkFilter,
   EmailReceiptBulkPayload,
@@ -24,6 +25,7 @@ import type {
   EmailReceiptOAuthProvider,
   EmailReceiptOAuthProviders,
   EmailReceiptParser,
+  EmailReceiptParserReadResult,
   EmailReceiptParserTestResult,
   EmailReceiptPollResult,
   EmailReceiptsOverview,
@@ -347,6 +349,17 @@ export const emailReceiptsApi = {
     },
 
     /**
+     * "Attach again": set a `partial`, `unavailable` or `failed` attach outcome
+     * back to pending and run the attach step now. `busy` means a poll held the
+     * mailbox, so the step waits for the next one; `attached` counts the PDFs
+     * this run wrote. An attachment is not a ledger write: no cache to clear.
+     */
+    attachPdfs: async (id: string): Promise<EmailReceiptAttachPdfsResult> => {
+      const response = await apiClient.post<EmailReceiptAttachPdfsResult>(`${RECEIPTS}/${id}/attach-pdfs`);
+      return response.data;
+    },
+
+    /**
      * Queue an AI review request for the email, for its own transaction or the
      * one named. No provider is called: the request waits, pending, for the
      * assistant in the chat (or an MCP agent) to claim it by id.
@@ -434,6 +447,15 @@ export const emailReceiptsApi = {
     /** Read a stored email with a definition that is not saved; writes nothing. */
     test: async (payload: TestEmailReceiptParserPayload): Promise<EmailReceiptParserTestResult> => {
       const response = await apiClient.post<EmailReceiptParserTestResult>(`${PARSERS}/test`, payload);
+      return response.data;
+    },
+
+    /**
+     * What a definition that is not saved reads from a stored email, without the
+     * transaction search: the profile editor asks for it as a profile is typed.
+     */
+    read: async (payload: TestEmailReceiptParserPayload, signal?: AbortSignal): Promise<EmailReceiptParserReadResult> => {
+      const response = await apiClient.post<EmailReceiptParserReadResult>(`${PARSERS}/read`, payload, { signal });
       return response.data;
     },
   },

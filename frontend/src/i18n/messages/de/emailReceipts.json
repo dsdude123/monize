@@ -5,7 +5,8 @@
   },
   "page": {
     "title": "E-Mail-Belege",
-    "subtitle": "Lies Bestellbestätigungen aus einem Postfach und wandle sie in aufgeschlüsselte Buchungen um: was verbunden ist, was aus jeder E-Mail geworden ist und was auf dich wartet"
+    "subtitle": "Lies Bestellbestätigungen aus einem Postfach und wandle sie in aufgeschlüsselte Buchungen um: was verbunden ist, was aus jeder E-Mail geworden ist und was auf dich wartet",
+    "eyebrow": "Belegeingang"
   },
   "mailbox": {
     "heading": "Postfach",
@@ -93,9 +94,11 @@
         "automatic": "Beim Abruf fragt die KI zu einem zugeordneten Beleg nach, den kein freigegebenes Profil vollständig lesen konnte, und entwirft ein Profil für einen Absender, der noch keines hat."
       },
       "autoApplyLabel": "Vorschläge automatisch anwenden",
-      "autoApplyHelp": "Standardmäßig aus. Ein Vorschlag wird nur dann ohne Nachfrage angewendet, wenn alles Folgende zutrifft: Ein freigegebenes Profil hat die ganze E-Mail gelesen, die Buchung wurde über eine Bestellnummer oder eine Referenz gefunden oder über genauen Betrag und Empfänger, mit genau einem Kandidaten, und der Vorschlag geht auf den Cent auf. Eine Handelsbestätigung wird nur dann ohne Nachfrage gebucht, wenn ihr Handelsprofil freigegeben ist, es den ganzen Handel gelesen hat, der Kurs zu den Anteilen und der Summe passt (eine Bardividende, die nur ihren Betrag nennt, hat nichts zu prüfen) und deine Konten noch keinen passenden Handel enthalten. Alles andere wartet auf deine Freigabe.",
+      "autoApplyHelp": "Standardmäßig aus. Ein Vorschlag, dessen Artikelkategorien die KI gewählt hat, wartet immer auf Ihre Freigabe. Ein Vorschlag wird nur dann ohne Nachfrage angewendet, wenn alles Folgende zutrifft: Ein freigegebenes Profil hat die ganze E-Mail gelesen, die Buchung wurde über eine Bestellnummer oder eine Referenz gefunden oder über genauen Betrag und Empfänger, mit genau einem Kandidaten, und der Vorschlag geht auf den Cent auf. Eine Handelsbestätigung wird nur dann ohne Nachfrage gebucht, wenn ihr Handelsprofil freigegeben ist, es den ganzen Handel gelesen hat, der Kurs zu den Anteilen und der Summe passt (eine Bardividende, die nur ihren Betrag nennt, hat nichts zu prüfen) und deine Konten noch keinen passenden Handel enthalten. Alles andere wartet auf deine Freigabe.",
       "profileLimitLabel": "Vorschläge von Profilen auf das tägliche KI-Limit anrechnen",
-      "profileLimitHelp": "Standardmäßig an: Eine Änderung, die ein Profil aus einer E-Mail vorschlägt, zählt wie jeder andere KI-Vorschlag zum Tageslimit KI-vorgeschlagener Änderungen. Schalte es aus, wenn ein großer Stapel gespeicherter E-Mails das Limit sonst aufbrauchen würde. Nur Vorschläge von Profilen sind ausgenommen; jeder Vorschlag wartet weiterhin auf deine Freigabe."
+      "profileLimitHelp": "Standardmäßig an: Eine Änderung, die ein Profil aus einer E-Mail vorschlägt, zählt wie jeder andere KI-Vorschlag zum Tageslimit KI-vorgeschlagener Änderungen. Schalte es aus, wenn ein großer Stapel gespeicherter E-Mails das Limit sonst aufbrauchen würde. Nur Vorschläge von Profilen sind ausgenommen; jeder Vorschlag wartet weiterhin auf deine Freigabe.",
+      "attachPdfsLabel": "PDF-Belege nach der Genehmigung an die Buchung anhängen",
+      "attachPdfsHelp": "Standardmäßig an: Sobald Sie den Vorschlag einer E-Mail genehmigen, werden die enthaltenen PDFs (eine Rechnung, eine Bestellbestätigung) erneut aus dem Postfach gelesen und an die Buchung angehängt. Angehängt werden nur E-Mails, die gelesen wurden, während dies an ist; ausschalten hängt nichts Neues mehr an."
     },
     "status": {
       "lastPolled": "Letzter Abruf",
@@ -200,6 +203,7 @@
     "columns": {
       "name": "Profil",
       "status": "Status",
+      "type": "Typ",
       "payee": "Zahlungsempfänger",
       "actions": "Aktionen"
     },
@@ -257,6 +261,7 @@
     },
     "reparse": "E-Mails erneut auslesen ({count})",
     "kindTrade": "Wertpapierhandel",
+    "kindOrder": "Bestellbeleg",
     "discardIgnore": "Ignoriert seine E-Mails",
     "discardDelete": "Löscht seine E-Mails"
   },
@@ -285,6 +290,17 @@
     "saveFailed": "Das Profil konnte nicht gespeichert werden",
     "conflict": "Dieses Profil wurde an anderer Stelle geändert, seit du es geöffnet hast. Lade es neu, um die aktuelle Version zu sehen. Deine Änderungen hier sind nicht gespeichert.",
     "conflictReload": "Profil neu laden",
+    "required": {
+      "heading": "Das Profil kann noch nicht gespeichert werden. Beheben Sie zuerst Folgendes:",
+      "item": "{field}: {problem}",
+      "nameMissing": "Geben Sie einen Namen für das Profil ein.",
+      "domainsMissing": "Geben Sie mindestens eine Absenderdomain ein, z. B. shop.example.com.",
+      "domainsInvalid": "Kein Domainname: {values}. Geben Sie Domains wie shop.example.com ein, eine pro Zeile.",
+      "domainsTooMany": "Geben Sie höchstens {max} Absenderdomains ein.",
+      "subjectTooMany": "Geben Sie höchstens {max} Betreffwörter ein.",
+      "subjectTooLong": "Jedes Betreffwort darf höchstens {max} Zeichen lang sein.",
+      "server": "Der Server hat dieses Feld abgelehnt. Der Grund steht unter dem Formular."
+    },
     "patterns": {
       "sourceLabel": "Zeilenquelle",
       "sourceHint": "Mit welcher Darstellung der E-Mail die folgenden Muster verglichen werden. Text ist der Textteil der E-Mail, eine Zeile pro Zeilenumbruch. HTML liest den HTML-Teil: Jeder Block und jede Tabellenzelle wird zu einer eigenen Zeile, sodass ein Produktname, den der Text auf mehrere Zeilen verteilt, zusammenbleibt. Die Ansicht „Zeilen“ der E-Mail zeigt genau, was jede Quelle liefert.",
@@ -391,10 +407,10 @@
         "waitIfLineHint": "Eine E-Mail mit einer dieser Zeilen wird zurückgehalten und später erneut gelesen, etwa eine Teilausführung."
       },
       "fieldsHeading": "Der Handel",
-      "fieldsHelp": "Die Handelsart, das Kürzel und eine Summe oder ein Preis sind Pflicht, ebenso die Stückzahl außer bei einer Bardividende. Die Handelsart wird aus ihrem Text gelesen: Dividend oder Distribution ist eine Bardividende, Reinvest oder DRIP eine reinvestierte Dividende, sonst Buy oder Sell. Jedes Feld nimmt Muster auf, eines pro Zeile, in Reihenfolge versucht.",
+      "fieldsHelp": "Die Handelsart, das Wertpapier und eine Summe oder ein Preis sind Pflicht, ebenso die Stückzahl außer bei einer Bardividende. Die Handelsart wird aus ihrem Text gelesen: Dividend oder Distribution ist eine Bardividende, Reinvest oder DRIP eine reinvestierte Dividende, sonst Buy oder Sell. Jedes Feld nimmt Muster auf, eines pro Zeile, in Reihenfolge versucht.",
       "fields": {
         "tradeAction": "Muster für die Handelsart",
-        "tradeSymbol": "Muster für das Kürzel",
+        "tradeSymbol": "Muster für das Wertpapier",
         "tradeQuantity": "Muster für die Stückzahl",
         "tradeTotal": "Muster für die Handelssumme",
         "tradePrice": "Muster für den Preis pro Anteil",
@@ -406,7 +422,7 @@
       "amountsHelp": "Die Summe ist der ausgeführte Betrag, bei einem Kauf oder einer reinvestierten Dividende mit Provision; bei einer Bardividende ist sie der ausgezahlte Betrag. Der Preis (bei einer Dividende der Betrag je Anteil) dient zur Gegenprüfung und ergibt mit der Stückzahl die Summe, wenn die E-Mail keine nennt. Ein Betrag, der seine Währung nennt (US$, C$, USD, €), legt auch die Währung des Handels fest.",
       "rulesHeading": "Kontoregeln",
       "rulesHelp": "Auf welches Konto der Handel gebucht wird. Die Regeln werden der Reihe nach mit dem Kontotext verglichen, den die Kontomuster lesen, und die erste passende gewinnt; {star} steht für beliebigen Text. Eine Regel mit Währung gilt nur für einen Handel in dieser Währung, daher sind zwei Konten, die der Broker gleich schreibt, etwa ein RRSP in CAD und eines in USD, beide als RRSP angezeigt, zwei Regeln mit demselben Text und verschiedenen Währungen. Nennt die E-Mail keinen Kontotext, kann nur eine Regel mit dem Text {star} gelten. Das Standardkonto nimmt den Rest.",
-      "currencyOrder": "Die Währung des Handels wird in dieser Reihenfolge bestimmt: aus dem Betrag selbst, wenn er eine nennt (US$, C$, USD, €), dann aus der ersten Währungsmarkierung unten, die zu einer Zeile der E-Mail passt, dann aus der Währung deines Wertpapiers für das Kürzel. Eine Regel mit Währung rät nie: Wenn keine der drei die Währung verrät, wartet die E-Mail auf dich, statt auf eines der Konten gebucht zu werden.",
+      "currencyOrder": "Die Währung des Handels wird in dieser Reihenfolge bestimmt: aus dem Betrag selbst, wenn er eine nennt (US$, C$, USD, €), dann aus der ersten Währungsmarkierung unten, die zu einer Zeile der E-Mail passt, dann aus der Währung deines Wertpapiers. Eine Regel mit Währung rät nie: Wenn keine der drei die Währung verrät, wartet die E-Mail auf dich, statt auf eines der Konten gebucht zu werden.",
       "ruleMatchLabel": "Kontotext der Regel {rule}",
       "ruleMatchPlaceholder": "Kontotext, etwa RRSP",
       "ruleCurrencyLabel": "Währung der Regel {rule}",
@@ -449,6 +465,42 @@
       "ignoreHelp": "Jede E-Mail, die zu diesem Profil passt, wird beim Eintreffen ignoriert: Sie schlägt nichts vor. Für Absender, mit deren E-Mails du nie etwas zu tun haben willst.",
       "deleteHelp": "Jede E-Mail, die zu diesem Profil passt, wird beim Eintreffen aus Monize gelöscht (in deinem Postfach bleibt sie). Eine gelöschte E-Mail lässt sich nicht zurückholen.",
       "noReading": "Dieses Profil liest nichts aus und braucht daher keine Muster, Kategorien oder Zuordnung. Die Absenderdomains und Betreffwörter oben bestimmen, welche E-Mails es übernimmt."
+    },
+    "preview": {
+      "label": "E-Mail-Vorschau",
+      "show": "E-Mail anzeigen",
+      "hide": "E-Mail ausblenden",
+      "heading": "Die E-Mail beim Schreiben des Profils",
+      "help": "Wähle eine gespeicherte E-Mail. Was jedes Muster liest, wird beim Tippen darin markiert: das Feld, das du bearbeitest, in Bernstein, die anderen in Blau. Es wird nichts geschrieben.",
+      "from": "Von",
+      "subject": "Betreff",
+      "viewLabel": "E-Mail anzeigen als",
+      "viewHtml": "HTML",
+      "viewText": "Text",
+      "reading": "E-Mail wird erneut gelesen...",
+      "upToDate": "Aktuell",
+      "upToDateUnfinished": "Aktuell. Teile des Profils, die noch nicht fertig sind, werden nicht markiert.",
+      "legend": {
+        "label": "Was das Profil gelesen hat. Wähle einen Eintrag, um ihn in der E-Mail zu finden.",
+        "items": "{count, plural, one {# Artikel} other {# Artikel}}",
+        "section": "Artikelbereich",
+        "fees": "Gebühren"
+      },
+      "refused": "Die Markierungen stammen von einer früheren Version des Profils: Der Server kann es in seinem jetzigen Zustand nicht lesen.",
+      "failed": "Die E-Mail konnte nicht erneut gelesen werden, daher stammen die Markierungen von einer früheren Version des Profils.",
+      "refusedFirst": "Der Server kann das Profil in seinem jetzigen Zustand nicht lesen, daher ist noch nichts markiert.",
+      "failedFirst": "Die E-Mail konnte mit dem Profil nicht gelesen werden, daher ist noch nichts markiert.",
+      "emailFailed": "Diese E-Mail konnte nicht geladen werden.",
+      "frameTitle": "Die E-Mail mit markierten Stellen, die das Profil liest",
+      "missingLines": "{count, plural, one {Zeile {lines} wird} other {Zeilen {lines} werden}} nur in der Textansicht markiert: Das HTML dieser E-Mail enthält {count, plural, one {sie} other {sie}} nicht.",
+      "noLines": "Diese E-Mail hat keine Zeilen zum Lesen.",
+      "noHtmlLines": "Dieses Profil liest den HTML-Teil, und diese E-Mail hat keinen.",
+      "linesLabel": "Die Zeilen, die das Profil liest, nummeriert"
+    },
+    "invalidDialog": {
+      "title": "Dieses Profil kann noch nicht gespeichert werden",
+      "body": "Etwas, das das Profil braucht, fehlt oder ist nicht gültig. Es wird unter dem Formular aufgeführt. Was die fertigen Teile lesen, bleibt in der E-Mail markiert.",
+      "show": "Zeigen, was zu beheben ist"
     }
   },
   "problems": {
@@ -513,7 +565,7 @@
       "aiCategories": "KI-Kategorien",
       "trade": "Der Handelsabschnitt",
       "tradeAction": "Muster für die Handelsart",
-      "tradeSymbol": "Muster für das Kürzel",
+      "tradeSymbol": "Muster für das Wertpapier",
       "tradeQuantity": "Muster für die Stückzahl",
       "tradeTotal": "Muster für die Handelssumme",
       "tradePrice": "Muster für den Preis pro Anteil",
@@ -578,7 +630,7 @@
   },
   "test": {
     "heading": "Mit einer gespeicherten E-Mail testen",
-    "help": "Liest eine gespeicherte E-Mail mit den obigen Mustern, gespeichert oder nicht, und zeigt, was gefunden würde und welche Buchung dazu passen würde. Es wird nichts geschrieben.",
+    "help": "Liest die in der Vorschau gewählte E-Mail mit dem Profil in seinem jetzigen Zustand, gespeichert oder nicht, und zeigt, was gefunden würde und welche Buchung dazu passen würde. Es wird nichts geschrieben.",
     "loadFailed": "Die gespeicherten E-Mails konnten nicht geladen werden, daher gibt es noch nichts zum Testen.",
     "noReceipts": "Noch keine E-Mails gespeichert. Rufe zuerst das Postfach ab.",
     "receiptLabel": "E-Mail",
@@ -631,7 +683,7 @@
         "reference": "Referenz",
         "linkKey": "Link-Schlüssel",
         "action": "Handelsart",
-        "symbol": "Kürzel",
+        "symbol": "Wertpapier",
         "quantity": "Anteile",
         "price": "Preis",
         "commission": "Provision",
@@ -662,7 +714,9 @@
         "amount_payee": "Betrag und Zahlungsempfänger",
         "amount_date": "Betrag und Datum"
       }
-    }
+    },
+    "testing": "Teste {subject} von {sender} ({date})",
+    "chooseInPreview": "Wähle in der Vorschau eine E-Mail aus, um das Profil damit zu testen."
   },
   "parsed": {
     "notFound": "Nicht gefunden",
@@ -738,7 +792,8 @@
     "expired": "Abgelaufen",
     "pending_ai": "Wartet auf die KI",
     "request_missing": "Anfrage fehlt",
-    "component": "Wartet auf die Rückzahlung"
+    "component": "Wartet auf die Rückzahlung",
+    "tracking": "Sendungsverfolgung"
   },
   "receipts": {
     "loading": "E-Mails werden geladen",
@@ -826,6 +881,7 @@
       "approved": "Vorschlag freigegeben",
       "approveFailed": "Der Vorschlag konnte nicht freigegeben werden",
       "reprocessed": "E-Mail erneut verarbeitet",
+      "reprocessedTracking": "E-Mail erneut verarbeitet: einer Buchung zugeordnet, die Lieferung wird jetzt verfolgt",
       "reprocessFailed": "Die E-Mail konnte nicht erneut verarbeitet werden",
       "ignored": "E-Mail ignoriert",
       "ignoreFailed": "Die E-Mail konnte nicht ignoriert werden",
@@ -1008,7 +1064,7 @@
       "schema_org": "Es wurde kein Profil benötigt: Die Bestellung wurde aus den strukturierten Daten (schema.org) der E-Mail gelesen.",
       "item_amount_missing": "Eine Position hat keinen Betrag, und die E-Mail enthält keine einzelne Summe, die ihr zugewiesen werden könnte.",
       "trade_no_action": "Das Profil hat in dieser E-Mail keinen Kauf, keinen Verkauf, keine Dividende und keine Reinvestition gefunden.",
-      "trade_no_symbol": "Das Profil hat in dieser E-Mail kein Börsenkürzel gefunden.",
+      "trade_no_symbol": "Das Profil hat in dieser E-Mail kein Wertpapier gefunden.",
       "trade_no_quantity": "Das Profil hat in dieser E-Mail keine Anzahl von Anteilen gefunden, die ein Kauf, ein Verkauf oder eine reinvestierte Dividende braucht.",
       "trade_no_amount": "Das Profil hat in dieser E-Mail weder eine Summe noch einen Preis gefunden.",
       "trade_no_account": "Das Profil konnte nicht erkennen, für welches Konto dieser Handel gilt.",
@@ -1080,11 +1136,33 @@
     "tradeTransactionSummary": "{action, select, BUY {Gekauft: {quantity} {symbol} für {total} am {date}.} SELL {Verkauft: {quantity} {symbol} für {total} am {date}.} DIVIDEND {Dividende von {symbol}: {total} am {date}.} REINVEST {Dividende reinvestiert in {quantity} {symbol} für {total} am {date}.} other {{quantity} {symbol} für {total} am {date}.}}",
     "noTradeTransaction": "Noch keine: Der Trade wird gebucht, wenn du den Vorschlag freigibst, oder mit einer bereits erfassten Transaktion verknüpft.",
     "candidateShares": "{quantity} Anteile",
-    "tradeNoCandidates": "Keine Investmenttransaktion dieses Kontos, dieser Handelsart und dieses Kürzels innerhalb einer Woche um den Handelstag ist frei zum Verknüpfen. Wenn du den Trade selbst erfasst hast, prüfe Konto und Datum; andernfalls gib den Vorschlag im Prüfeingang frei.",
+    "tradeNoCandidates": "Keine Investmenttransaktion dieses Kontos, dieser Handelsart und dieses Wertpapiers innerhalb einer Woche um den Handelstag ist frei zum Verknüpfen. Wenn du den Trade selbst erfasst hast, prüfe Konto und Datum; andernfalls gib den Vorschlag im Prüfeingang frei.",
     "aiTradeHeading": "Vom KI-Agenten vorgeschlagener Handel",
     "aiTradeReader": "Keins: Der KI-Agent liest sie als Handel",
     "noAiTradeTransaction": "Noch keine: Der Trade wird gebucht, wenn du den Vorschlag des KI-Agenten freigibst.",
-    "tradeProposalHeading": "Was der Vorschlag buchen würde"
+    "tradeProposalHeading": "Was der Vorschlag buchen würde",
+    "pdfs": {
+      "heading": "PDF-Anhänge",
+      "beforeApproval": "{count, plural, one {Diese E-Mail enthält # PDF. Es wird an die Buchung angehängt, sobald Sie den Vorschlag genehmigen.} other {Diese E-Mail enthält # PDFs. Sie werden an die Buchung angehängt, sobald Sie den Vorschlag genehmigen.}}",
+      "waiting": "{count, plural, one {Warten auf das Postfach: Das PDF der E-Mail wird bei der nächsten Abfrage des Postfachs an die Buchung angehängt.} other {Warten auf das Postfach: Die # PDFs der E-Mail werden bei der nächsten Abfrage des Postfachs an die Buchung angehängt.}}",
+      "switchedOff": "Das Anhängen von PDFs ist für dieses Postfach ausgeschaltet, daher werden die PDFs der E-Mail nicht angehängt. Schalten Sie auf der Registerkarte Postfach PDF-Belege nach der Genehmigung an die Buchung anhängen ein, um sie anzuhängen.",
+      "attached": "{count, plural, one {Das PDF der E-Mail ist an die Buchung angehängt.} other {Die # PDFs der E-Mail sind an die Buchung angehängt.}}",
+      "reasons": {
+        "attachment_cap": "Nicht alle PDFs wurden angehängt: Die Buchung hat bereits so viele Anhänge, wie sie aufnehmen kann. Entfernen Sie einen ihrer Anhänge und klicken Sie dann auf Erneut anhängen.",
+        "part_rejected": "Nicht alle PDFs wurden angehängt: Eine Datei war größer als 10 MB, war kein PDF oder stimmte nicht mehr mit der E-Mail überein, wie sie zuerst gelesen wurde. Laden Sie sie aus der E-Mail herunter und hängen Sie sie von Hand an die Buchung an.",
+        "message_gone": "Die E-Mail ist nicht mehr im Postfachordner (gelöscht oder verschoben), daher konnten ihre PDFs nicht erneut gelesen werden. Legen Sie sie zurück in den Ordner und klicken Sie auf Erneut anhängen, oder hängen Sie ihre PDFs von Hand an die Buchung an, wenn Sie die E-Mail noch anderswo haben oder der Absender sie erneut senden kann.",
+        "mailbox_unreachable": "Das Postfach war nach mehreren Versuchen nicht erreichbar, daher wurden die PDFs nicht angehängt. Prüfen Sie die Verbindung des Postfachs und klicken Sie dann auf Erneut anhängen."
+      },
+      "statusFallback": {
+        "partial": "Nicht alle PDFs wurden angehängt.",
+        "unavailable": "Die PDFs konnten nicht erneut aus dem Postfach gelesen werden.",
+        "failed": "Die PDFs konnten nicht angehängt werden."
+      },
+      "attachAgain": "Erneut anhängen",
+      "attachRan": "Das Postfach wurde erneut gelesen; diese E-Mail zeigt das Ergebnis.",
+      "attachBusy": "Das Postfach wird gerade abgefragt; die PDFs werden angehängt, sobald diese Abfrage fertig ist.",
+      "attachFailed": "Die PDFs konnten nicht erneut angehängt werden."
+    }
   },
   "picker": {
     "heading": "Buchung auswählen",
@@ -1142,7 +1220,7 @@
   "recognize": {
     "title": "Mit KI erkennen",
     "tradeTitle": "Mit KI als Handel erkennen",
-    "tradeMessage": "Die KI liest diese E-Mail als Handelsbestätigung eines Brokers und schlägt die Wertpapiertransaktion vor, die sie meldet (Konto, Kauf, Verkauf, Bardividende oder reinvestierte Dividende, Börsenkürzel, Anteile und Summe). Nichts wird gespeichert, bis du es freigibst.",
+    "tradeMessage": "Die KI liest diese E-Mail als Handelsbestätigung eines Brokers und schlägt die Wertpapiertransaktion vor, die sie meldet (Konto, Kauf, Verkauf, Bardividende oder reinvestierte Dividende, Wertpapier, Anteile und Summe). Nichts wird gespeichert, bis du es freigibst.",
     "tradeConfirm": "Als Handel erkennen",
     "transactionSummary": "{date}, {amount}, {payee}",
     "noPayee": "kein Zahlungsempfänger",
@@ -1172,7 +1250,8 @@
       "overview": "Übersicht",
       "emails": "E-Mails",
       "profiles": "Profile",
-      "mailbox": "Postfach"
+      "mailbox": "Postfach",
+      "deliveries": "Lieferungen"
     },
     "demoRestricted": {
       "heading": "Im Demomodus eingeschränkt",
@@ -1202,6 +1281,7 @@
       "body": "Die Anfrage ist fehlgeschlagen, daher darf nichts hier als leer gelten. Versuche es erneut.",
       "retry": "Erneut versuchen"
     },
+    "emailCount": "{count, plural, one {{formatted} E-Mail} other {{formatted} E-Mails}}",
     "mailbox": {
       "title": "Postfach",
       "none": "Es ist noch kein Postfach verbunden.",
@@ -1222,29 +1302,36 @@
       "lastError": "Letzter Fehler: {error}"
     },
     "emails": {
-      "title": "E-Mails",
-      "stored": "gespeichert",
-      "processable": "{count, plural, one {# E-Mail kann erneut verarbeitet werden} other {# E-Mails können erneut verarbeitet werden}}.",
+      "title": "Gespeicherte E-Mails",
       "open": "E-Mails öffnen"
     },
+    "processable": {
+      "title": "Erneut verarbeitbar",
+      "help": "E-Mails, die darauf warten, gelesen zu werden, oder die noch kein Ergebnis haben, das ein neues Profil oder eine neue Buchung noch ändern kann."
+    },
     "proposals": {
-      "title": "Vorschläge",
-      "waiting": "warten auf deine Freigabe",
+      "title": "Wartende Vorschläge",
       "review": "Vorschläge prüfen",
       "open": "KI-Prüfungseingang öffnen"
     },
     "profiles": {
-      "title": "Profile",
-      "approved": "freigegeben",
-      "drafts": "{count, plural, one {# Entwurf wartet auf deine Freigabe} other {# Entwürfe warten auf deine Freigabe}}.",
+      "title": "Freigegebene Profile",
+      "drafts": "{count, plural, one {{formatted} Entwurf wartet auf deine Freigabe} other {{formatted} Entwürfe warten auf deine Freigabe}}.",
       "manage": "Profile öffnen"
+    },
+    "status": {
+      "title": "E-Mails nach Status",
+      "total": "Gespeichert",
+      "tooltip": "{count} ({share} der gespeicherten E-Mails)",
+      "none": "Es sind noch keine E-Mails gespeichert.",
+      "noneBody": "E-Mails erscheinen hier, sobald das Postfach gelesen wurde oder archivierte E-Mails importiert wurden."
     },
     "uncovered": {
       "title": "Absender ohne Profil",
       "help": "Von diesen Absendern gibt es E-Mails, die kein Profil liest. Erstelle ein Profil für einen davon: Die Anleitung im Tab „Profile“ führt dich durch.",
       "none": "Jeder Absender der gespeicherten E-Mails wird von einem Profil abgedeckt.",
-      "row": "{domain} ({count, plural, one {# E-Mail} other {# E-Mails}})",
-      "create": "Profil erstellen"
+      "create": "Profil erstellen",
+      "createFor": "Profil für {domain} erstellen"
     }
   },
   "wizard": {
@@ -1428,12 +1515,16 @@
     "proposalPrice": "Preis: {price} je Anteil",
     "proposalDividendPerShare": "Betrag je Anteil: {price}",
     "proposalCommission": "Provision: {commission}",
+    "proposalGross": "Bruttodividende, vor Gebühren und Steuern: {amount}",
+    "proposalFee": "Gebühr: {amount}",
+    "proposalTax": "Steuer: {amount}",
+    "proposalChargeDetail": "{kind, select, TAX {Steuer} other {Gebühr}}: {amount} ({detail})",
     "proposalReview": "Gebucht wird erst, wenn du freigibst.",
     "proposalReviewLink": "Im Posteingang prüfen",
     "aiWaiting": "Der KI-Agent hat den Trade noch nicht vorgeschlagen. Sein Vorschlag erscheint hier und im Prüfungs-Posteingang.",
     "aiBooked": "Aus dem Vorschlag des KI-Agenten gebucht: siehe die Transaktion oben.",
     "aiNoProposal": "Für diese E-Mail wartet kein Vorschlag des KI-Agenten.",
-    "currencyFrom": "Währung: {currency}, {source, select, amount {vom Betrag genannt} marker {aus einer Währungsmarkierung des Profils} other {aus deinem Wertpapier für das Kürzel}}",
+    "currencyFrom": "Währung: {currency}, {source, select, amount {vom Betrag genannt} marker {aus einer Währungsmarkierung des Profils} other {aus deinem Wertpapier}}",
     "bookTo": "Gebucht auf: {account}",
     "bookToNotTradable": "Gebucht auf {account}, das kein offenes Depotkonto ist, daher kann der Handel dort nicht gebucht werden.",
     "bookToUnknown": "Gebucht auf ein Konto, das nicht in deiner Liste ist, daher kann der Handel dort nicht gebucht werden."

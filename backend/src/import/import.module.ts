@@ -1,6 +1,9 @@
 import { Module, forwardRef } from "@nestjs/common";
 import { ImportController } from "./import.controller";
 import { MnyImportController } from "./mny/mny-import.controller";
+import { KmyImportController } from "./kmy/kmy-import.controller";
+import { KmyParserService } from "./kmy/kmy-parser.service";
+import { KMY_SOURCE_PARSER } from "./mny/model/import-source";
 import { ImportService } from "./import.service";
 import { ImportEntityCreatorService } from "./import-entity-creator.service";
 import { ImportInvestmentProcessorService } from "./import-investment-processor.service";
@@ -17,6 +20,8 @@ import { CurrenciesModule } from "../currencies/currencies.module";
 import { UsersModule } from "../users/users.module";
 import { TransactionRulesModule } from "../transaction-rules/transaction-rules.module";
 import { TagsModule } from "../tags/tags.module";
+import { TransactionsModule } from "../transactions/transactions.module";
+import { DeliveriesModule } from "../deliveries/deliveries.module";
 
 @Module({
   imports: [
@@ -26,8 +31,15 @@ import { TagsModule } from "../tags/tags.module";
     forwardRef(() => UsersModule),
     TransactionRulesModule,
     TagsModule,
+    // For TransactionsService.remove: "delete mine and import" of a possible
+    // duplicate goes through the one delete path, in the import's transaction.
+    TransactionsModule,
+    // The delivery rematch after an import commits
+    // (`ImportPostProcessingService.run`); DeliveriesModule imports no feature
+    // module.
+    DeliveriesModule,
   ],
-  controllers: [ImportController, MnyImportController],
+  controllers: [ImportController, MnyImportController, KmyImportController],
   providers: [
     ImportService,
     ImportPostProcessingService,
@@ -39,6 +51,8 @@ import { TagsModule } from "../tags/tags.module";
     MnyMarketRateService,
     MnyImportJobService,
     MnyImportService,
+    KmyParserService,
+    { provide: KMY_SOURCE_PARSER, useExisting: KmyParserService },
   ],
   exports: [
     ImportService,

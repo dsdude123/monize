@@ -5,8 +5,8 @@ arithmetic each derived figure is defined by. This is the narrow reference that
 `docs/financial-calculation-contract.md` and `docs/time-series-contract.md`
 assume. Those two own missing-data propagation, the cost-basis/tax truth table,
 materialized-result versioning, adjusted-versus-raw prices and period
-boundaries; none of that is repeated here. Root `CLAUDE.md` states the
-`decimal(20,4)` and `roundFxRate` rules at a glance -- this document gives the
+boundaries; none of that is repeated here. `AGENTS.md` states the
+`NUMERIC(24,8)` money and `roundFxRate` rules at a glance -- this document gives the
 full field table and the call sites.
 
 It exists because a semantic that lives in three places drifts in two of them.
@@ -16,7 +16,7 @@ rather than by either one failing a test.
 
 ## 1. Signs
 
-`transactions.amount` is a single signed `decimal(20,4)`. There is no debit/credit
+`transactions.amount` is a single signed `NUMERIC(24,8)`. There is no debit/credit
 column and no type flag:
 
 ```text
@@ -51,6 +51,19 @@ source leg non-negative breaks leg identification everywhere at once.
 
 For a foreign-currency entry, `normalizeFxEntry` requires `originalAmount` and
 `amount` to share a sign (either may be exactly zero).
+
+### A liability type in credit is held, not owed
+
+A Credit Card, Loan, Mortgage or Line of Credit account is owed while its
+balance is negative. At a positive balance (an overpaid access bond, a card
+refunded past zero) it holds that credit, so a net worth split counts it with
+the assets: `getMonthlyNetWorth` (`backend/src/net-worth/net-worth.service.ts`)
+on the server, `isOwedBalance` (`frontend/src/types/account.ts`) on the client
+for the Accounts page and the Account Balances report. Counting the credit as
+owed raised liabilities by it and read net worth twice the credit low for every
+month the account stood in credit (issue #2955). A zero, or an unknown balance,
+stays on its type's side. The per-type breakdown (`byAccountType`) carries each
+type's signed balance whichever side it lands on, so it still sums to net worth. INV-REPORT-007.
 
 ## 2. Transfers
 
@@ -90,6 +103,32 @@ strength of a status, must apply to both legs in the same transaction, or to
 neither.
 ```
 
+### A transfer's category: one per transfer, of any type
+
+A category has a type, Income, Expense or Transfer (`categories.category_type`,
+its only statement since the `is_income` flag was dropped, #2478). A Transfer
+category goes only on a transfer: a transfer leg, a split's transfer line and
+the row it links, and their scheduled forms. An ordinary row, a split's
+category line and a scheduled category row take only Income or Expense
+(INV-CATEGORY-001). A transfer may also keep an Income or Expense category, as
+it could before the type existed; nothing is migrated.
+
+A category write on a transfer sets both of its legs, and a split's transfer
+line together with the row it links; across two owners it sets the writer's
+leg only (INV-CATEGORY-002). A split's transfer line may carry a category: a
+line that has one is not thereby a category line, so a reader that treats "has a
+category" as "is interest" also asks whether the line is a transfer.
+
+Where the category shows: the Monthly Category Breakdown lists a transfer under
+its Transfer category (outgoing and incoming rows) and every other transfer in
+its per-account row; a custom report can filter and group by Transfer category
+and measures transfers as Outgoing, Incoming or Net (INV-REPORT-003,
+INV-REPORT-004); a budget line may name a Transfer category, and then wins over
+a per-account transfer line, with budget income split into Actual Income,
+Transfer Funding and Total Budget Funding
+(`docs/specs/transfer-categories.md` sections 6 to 8). A transfer is still
+never income, expenses or net.
+
 ### Cash flow Sankey: a transfer leg is a flow by scope and class
 
 The Cash Flow Sankey report (`backend/src/built-in-reports/cash-flow-sankey.service.ts`,
@@ -116,7 +155,8 @@ transfer leg as a flow. Its rules, from `docs/specs/sankey-cash-flow.md`:
 6. **Investment-generated cash legs are not flows.** `investmentExclusionSql` is
    on every branch, the transfer branches included (SANKEY-003).
 7. **The diagram closes:** `income + inflows + deficit = expenses + outflows +
-   unspent` in integer ten-thousandths, with at most one of `deficit` /
+   unspent` in integer units of the reporting currency's minor unit (cents for
+   USD, whole yen for JPY), with at most one of `deficit` /
    `unspent` non-zero. Both are the arithmetic residual, never a transaction; a
    response where the identity fails is a 500, never a drawing (SANKEY-001).
 8. **Uncategorized is a node.** Uncategorized income and uncategorized spending
@@ -147,17 +187,28 @@ Stored: originalAmount 100.00, originalCurrencyCode USD, exchangeRate 1.3500,
 
 **Storage orientation is not the same question.** The rule above is about a
 transaction's own `exchangeRate` column. A row in `exchange_rates` is stored in
-one orientation per pair -- `from_currency` sorting before `to_currency` --
-written by `canonicalRateRow`
-(`backend/src/currencies/canonical-rate.util.ts`), and every lookup resolves
-either direction through `resolveFxRate`, so nothing reads the storage layout as
-a statement about which way round the market quotes a pair (INV-FX-003).
+one orientation per pair -- `from_currency` sorting before `to_currency`, except
+that a pair with exactly one cryptocurrency side is stored coin -> fiat
+whichever code sorts first, because a coin's fiat -> coin rate keeps too few
+figures at ten decimals (`XBT->IDR` 1.52e9 as `IDR->XBT` is `0.0000000007`, 6%
+off) -- written by `canonicalRateRow`
+(`backend/src/currencies/canonical-rate.util.ts`, given each writer's reading of
+`currencies.kind`), and every lookup resolves either direction through
+`resolveFxRate`, so nothing reads the storage layout as a statement about which
+way round the market quotes a pair (INV-FX-003). A rate that as stored would be
+at or above 1e10 (the `NUMERIC(20,10)` ceiling) or round to zero is refused and
+reported per pair as out of range.
 
 **Precision.** A rate is not money. `roundFxRate` rounds to
 `FX_RATE_DECIMALS = 10`, matching the `NUMERIC(20,10)` columns; display uses
 `FX_RATE_DISPLAY_DECIMALS = 6`. `roundMoney(1 / 1.3652)` gives `0.7325`, which
 inverts back to `1.3661` -- four decimal places on a rate is a reconciliation
-error, not a rounding preference.
+error, not a rounding preference. A rate read off the reverse orientation is
+`1 / stored` and carries float noise past ten places, so a resolver that hands a
+rate to a preview rounds it with `roundFxRate` first:
+`InvestmentTransactionsService.resolveCashExchangeRateOrNull` does, so the AI/MCP
+card signs the rate the confirm-time `@IsFxRate()` accepts and the row stores
+(#3005).
 
 **Conversion.** `applyFxConversion` folds the account's `fxFeePercent` in as a
 cost, always reducing the magnitude:
@@ -179,20 +230,73 @@ surface converts it at that rate -- the register, the realized-gains report and
 the transaction-history KPIs alike. The market rate on the row's own date is
 the fallback for a row carrying none (`resolveFxRate`, INV-FX-001), and the
 surface says which of the two it used rather than leaving the reader with two
-figures for one sale. A stored `1` between two different currencies is the
-column's default, not a rate: it falls back like an absent one. INV-FX-002.
+figures for one sale. On a transaction, a foreign entry's stored `1` is a rate
+like any other. An update that first adds a foreign entry to a plain row must
+supply a positive rate. It cannot inherit the plain row's default `1`,
+so EUR 100 charged as USD 100 reads EUR 100
+(issue #2344); a scheduled transaction's update refuses the same edit, and an
+undo or redo of a transaction edit restores the original amount and currency
+with the rate (issue #2358). Rows the old update path had already left at the inherited `1` beside
+amounts it contradicts were healed by migration
+`20261123221734_heal_foreign_entry_default_rate.sql`, which rewrote the rate to
+the one the row's two amounts imply with the account's fee backed out, the
+rate `resolveForeignEntry` derives from two amounts; a `1` the amounts agree
+with was kept. The column's default `1` sits only on rows with no original
+currency, which take the market rate. An investment row's stored `1` between two
+different currencies is still the column's default, not a rate: it falls back
+like an absent one. INV-FX-002.
 
 **Validation.** `normalizeFxEntry(input, accountCurrencyCode)` is shared by
-transactions and scheduled transactions so both accept and reject exactly the
-same shapes:
+transactions and scheduled transactions. Only the posting service can
+supply a null rate for a pinned total with zero foreign units.
 
 | Input | Result |
 | --- | --- |
 | Neither `originalAmount` nor `originalCurrencyCode` | Both `null` -- an ordinary entry |
 | Exactly one of the pair | Rejected, `fxFieldsIncomplete` |
 | `originalCurrencyCode` equals the account currency | Stripped to both `null`, tolerated |
-| A foreign pair with no `exchangeRate`, or one `<= 0` | Rejected, `fxRateRequired` |
+| A scheduled posting with a pinned account total and zero foreign units | Keep the total and foreign pair. Store a null rate because the total cannot be divided by zero (INV-FX-001). |
+| Any other foreign pair with no `exchangeRate`, or one `<= 0` | Rejected, `fxRateRequired` |
 | `originalAmount` and `amount` with opposite signs | Rejected, `fxSignMismatch` |
+
+When a posting has no implied rate, the transaction form keeps the booked
+total and omits unchanged FX fields on unrelated edits. Undo preserves the
+explicit null. Only older snapshots that omit the rate get the default of
+`1`. AI and MCP query results keep the original amount and currency and
+omit the unknown rate. The register attributes no fee to that row.
+
+**Entry from a tool.** `manage_transactions` (MCP and the AI Assistant) takes
+`originalAmount` and `originalCurrencyCode` with any subset of `amount` (what
+the account was charged) and `exchangeRate`. `resolveForeignEntry`
+(`backend/src/common/foreign-entry.util.ts`), behind `previewForeignEntry`
+(`backend/src/transactions/foreign-entry-preview.ts`), works the entry out the
+way the transaction form does, then runs `normalizeFxEntry` so the preview
+refuses what the commit would:
+
+| `amount` | `exchangeRate` | Result |
+| --- | --- | --- |
+| given | given | Both kept when the rate converts (fee included) to the amount within one unit of the account currency's `decimal_places`; refused otherwise, rewriting neither |
+| given | - | Rate derived from the two amounts, the fee backed out (`fxBaseFromCharged`) |
+| - | given | Amount from `applyFxConversion` |
+| - | - | The market rate for the date (a create only), refused naming the pair and date when none exists, or might be unreachable; both amounts zero is refused with no lookup (zero needs no rate) |
+
+The amount charged is the fact: a conversion never replaces it. On an edit the
+row's own figures fill in what the caller omits, the row's amount included, so
+a changed original amount or currency derives the rate again from what the
+account was charged, and only a new rate with no amount sent computes a new
+amount; an amount sent beside a new rate is held to it like a create's (moved or
+not, it is never rewritten from the rate), and a figure resent as the row holds
+it is no change. A moved amount on a
+foreign row derives the rate again rather than leaving it stale (the row's own
+rate resent beside it included, unless the original amount is sent too: all
+three figures sent are held to each other exactly as on a create), a different currency
+needs its own `originalAmount` (the row's is in the old one), and the account's
+own currency as `originalCurrencyCode` clears the entry (refusing a rate, or an
+original amount that differs from the amount). A derived rate the
+`NUMERIC(20,10)` column cannot hold is refused naming both amounts. The lookup
+runs outside any transaction, since it may ask a provider. The card says where the
+rate came from (`exchangeRateSource`: supplied, derived or market; display
+only, never signed), INV-FX-002. A transfer refuses the two fields.
 
 ### A missing rate is not a rate of 1
 
@@ -216,14 +320,84 @@ figure under a CAD heading, which is worse than an error because it is
 plausible. `docs/financial-calculation-contract.md` section 1 governs what to
 return instead.
 
+### A cryptocurrency is a currency priced through its Yahoo pair
+
+A currency has a `kind`, `FIAT` or `CRYPTO` (`currencies.kind`). A `CRYPTO`
+currency is the currency of `CRYPTO` accounts only, and nothing else holds one
+(INV-CRYPTO-001); a security stays priced in fiat. Its `quote_symbol` is the
+Yahoo `<COIN>-<FIAT>` symbol it is priced from (`BTC-EUR`), NULL on every fiat
+row; the coin leg is Yahoo's ticker, which need not equal the three-letter code
+(`DOG` priced from `DOGE-USD`), because `currencies.code` and every column
+referencing it stay `VARCHAR(3)`.
+
+- **The crypto provider is always present and always last.** The factory in
+  `currencies.module.ts` appends `CryptoFxProvider` (source `yahoo_crypto`)
+  after the fiat providers (Frankfurter, then Yahoo).
+- **A coin pair is claimed.** `FxRateProvider.claims` decides who may be asked
+  before `carries` does: a pair with a coin on either side goes only to a
+  provider that claims the coin, and a claiming provider is asked about no fiat
+  pair (`FxProviderChain`, INV-CRYPTO-002). Yahoo's fiat adapter carries every
+  code, so without the claim a coin pair would reach its `=X` grammar first.
+- **The fiat leg is the pair asked, not the symbol's.** The symbol names the
+  coin; the quote is whichever fiat the pair names, so `BTC` mapped to
+  `BTC-EUR` is priced against CAD through `BTC-CAD`. `resolveFxRate` consults a
+  pair's two directions and no pivot currency, so the refresh asks for the coin
+  against every fiat in use directly (`canonicalPairsByBase`), never through a
+  third currency. A pair of two coins is asked once as `<coinA>-<coinB>`.
+- **A coin is quoted every day.** Besides the weekday refresh, a Saturday and
+  Sunday tick (`scheduledCryptoRateRefresh`, `docs/cron-jobs.md`) runs
+  `refreshCryptoRates`, the pairs with a coin side only; an observation is
+  dated by the UTC day of the quote's market time.
+- **Precision is the coin's own places, up to eight.** Money is
+  `NUMERIC(24,8)` and a coin's amounts are stored and rounded at
+  `moneyDecimalsFor(decimalPlaces)`: `decimalPlaces` is capped at 8, the default
+  for a coin, so a 2,500-satoshi fee is `0.00002500` BTC, while a fiat currency
+  keeps four. An amount with more places than the coin carries is refused
+  (`errors.transactions.amountPrecisionExceeded`), never rounded
+  (INV-MONEY-001, section 4). The rate itself is an ordinary
+  `NUMERIC(20,10)` rate (section 4).
+- **A coin is never the reporting currency.** A converted figure outside a
+  report (an account list's total, the budget page) is `roundMoney` in the
+  reporting currency at four places, and four places of a coin are too coarse
+  for a total (0.0001 BTC is about 14 CAD); the preferences update refuses one
+  (`errors.preferences.defaultCurrencyCrypto`, decision 11 of the spec). A
+  report figure is read at its currency's own places (section 4), so a coin's
+  reaches its eight.
+- **A coin's re-pointed ticker is a kind-sized change.** On a code data
+  references, a new fiat leg in `quote_symbol` is allowed and a new coin
+  ticker is refused (`quoteSymbolInUse`), because `currencies` is shared.
+- **A coin without a price symbol is unpriced, not worthless.** The refresh
+  reports the pair uncarried and names the Currencies page; every converted
+  figure in that coin is unknown, never zero and never at 1 (FIN-002 above).
+
+The design and its truth tables are `docs/specs/crypto-accounts.md`.
+
 ## 4. Precision by field
 
-Money is `decimal(20,4)`. Everything below is a deliberate exception; a value
-whose column is wider must not be rounded to money precision on the way in.
+Money is `NUMERIC(24,8)`: the columns hold eight places, and an amount is
+rounded at `moneyDecimalsFor(currency.decimalPlaces)` (`backend/src/common/round.util.ts`),
+four for every fiat currency and the coin's own places, up to eight, for a
+cryptocurrency (INV-MONEY-001). Everything below is a deliberate exception; a
+value whose column is wider must not be rounded to money precision on the way in.
+
+A **report figure** -- a reporting-only conversion, or a sum, difference or
+mean of them, that a built-in report, the custom report, the Cash Flow Sankey,
+a budget report, the monthly net worth, the portfolio summary, the Portfolio
+Value report's series or an assistant or MCP report tool hands out -- is not
+stored and is not rounded at money precision. It is rounded once,
+on the server, at its currency's own places: `reportPlacesFor` (the ISO minor
+unit, else the currency row's `decimal_places`: 2 for USD, 0 for JPY, 8 for a
+coin), read through `FxAggregate.knownSubtotalAt(places)` / `totalAt(places)`
+or `reportFigure(value, places)` (`backend/src/common/report-figure.ts`). The
+screen formats it at the same places, so its rounding changes nothing, and the
+CSV, the PDF and the assistant read the figure the screen shows
+(`docs/specs/report-rounding-and-aggregation.md` section 6). A posted amount, a
+price, a quantity, a rate and a percentage keep their own precision.
 
 | Field | Precision | Note |
 | --- | --- | --- |
-| `transactions.amount`, `transaction_splits.amount`, `accounts.opening_balance`, `accounts.current_balance`, budget amounts, `investment_transactions.total_amount`, `investment_transactions.commission` | `NUMERIC(20,4)` | money |
+| `transactions.amount`, `transaction_splits.amount`, `accounts.opening_balance`, `accounts.current_balance`, budget amounts, `investment_transactions.total_amount`, `investment_transactions.commission` | `NUMERIC(24,8)` | money; rounded at `moneyDecimalsFor(currency.decimalPlaces)` (4 for fiat, up to 8 for a coin); `applyFxConversion(amount, rate, fxFeePercent, { toDecimals })` rounds a conversion at the target currency's precision |
+| `shared_entries`, `shared_allocations` and `shared_ledger_links` money columns | `NUMERIC(20,4)` | the deliberate exception: that subsystem is fiat by construction (a group's currency must be `FIAT`), so it keeps four places (`docs/specs/money-precision.md` section 10) |
 | `exchange_rates.rate` and every `exchange_rate` column that mirrors it | `NUMERIC(20,10)` | round with `roundFxRate`, display at 6dp |
 | `investment_transactions.quantity`, `holdings.quantity`, `scheduled_transactions.investment_quantity` | `NUMERIC(20,8)` | share counts -- and the SPLIT ratio, see section 6 |
 | `investment_transactions.price`, `holdings.average_cost`, `security_prices.{open,high,low,close,adjusted_close}_price`, `scheduled_transactions.investment_price` | `NUMERIC(24,10)` | per-share prices are wider than money |
@@ -234,12 +408,31 @@ The MS Money importer narrows investment values to 6dp price / 8dp quantity
 before writing. That is an importer choice about source fidelity, not the
 storage precision, and it is the one place the two legitimately differ.
 
+### Integer units are shifted, never multiplied
+
+A sum or a comparison in integer units (ten-thousandths for fiat, 1e-8 for a
+share count or a coin) converts each value on its decimal digits:
+`moneyUnits(x, decimals)` for units a caller does arithmetic with,
+`sumMoney(values, decimals)` for a total, `toScaledUnits` / `fromScaledUnits`
+for a `BigInt` running total (`backend/src/common/round.util.ts`; on the client
+`toMoneyUnits` / `fromMoneyUnits` in `frontend/src/lib/format.ts`). Never
+`Math.round(x * 10000)`: for a large amount the float product is not the
+integer it denotes (`300000000000.03 * 10000` is `3000000000000300.5`), so the
+amount scales to `...301` and its negation to `...300`, a pair that should
+cancel leaves `0.0001`, and one amount reads back as `300000000000.0301`
+(Discussion #2343). A `number` of units is exact only while it is a safe
+integer (about 900 billion at four places, 90 million at eight); a running
+total that can pass that is a `BigInt`. `backend/src/common/money-units.guard.spec.ts`
+and `frontend/src/test/money-units.guard.test.ts` fail the float form; a
+percentage built as `Math.round(r * 10000) / 100` is a ratio and passes.
+INV-MONEY-001.
+
 ### The executed total is the fact; the per-share price is derived
 
 A trade's `total_amount` is what it came to; `price` is a quotient of it and
 carries the division's remainder, not the trade's meaning. So:
 
-- A caller that supplies a total has it stored **as given** at 4dp, and the
+- A caller that supplies a total has it stored **as given** at its currency's money precision (4dp for fiat), and the
   price derived from it at the price column's 10dp:
   `price = (total -/+ commission) / quantity`, the commission taken back out of
   an acquisition and put back into a disposal.
@@ -279,9 +472,93 @@ the canonical case sums exactly:
 -3.3333 - 3.3333 - 3.3334 = -10.0000
 ```
 
-Note what makes this work: the comparison happens at 4dp, the storage
-precision. Rounding to cents before comparing -- which a currency input is
+Note what makes this work: the comparison happens at the money precision
+(4dp for fiat, the coin's places for a coin), the storage precision. Rounding to cents before comparing -- which a currency input is
 tempted to do -- makes three amounts that do not sum appear to.
+
+### Removing one line
+
+`DELETE /transactions/:id/splits/:splitId` (`TransactionSplitService.removeSplit`)
+takes the line's money out of the parent with it when the lines added up to the
+parent: the parent's amount drops by the line's, and its account moves by the
+line's contribution through `deletionBalanceEffect` (nothing for a VOID parent,
+a recomputation for a future-dated one), so removing -60.00 from a -100.00
+parent leaves -40.00 and returns 60.00 to the account. A set that did not add
+up was built line by line through `addSplit`, which moves neither the parent's
+amount nor its account, so its removal moves neither back; so is a parent not
+yet flagged `isSplit`, which `addSplit` sets only at the second line, even when
+its one line equals the whole amount. When one line is left and it accounts for the
+whole parent, the parent becomes it: a category line gives the parent its
+category; a transfer line makes the parent that plain transfer, keeping the
+counterpart and linking the pair both ways. A last line that does not cover the
+parent (a set built line by line through `addSplit`) stays a split. A
+collapse carries the line's tags onto the parent (they join the parent's own)
+and its memo into a blank parent description; a description the parent
+already has is kept. The re-total is `retotalSplitParent`
+(`backend/src/transactions/split-parent-total.ts`), the same one the edit of a
+split-transfer leg's amount uses. Before issue #2025 the parent kept its full
+amount, and a last transfer line's counterpart was deleted on a request that
+never named it; before issue #2039 a collapse dropped the line's tags and memo
+with its row.
+
+### Adding one line
+
+`POST /transactions/:id/splits` (`TransactionSplitService.addSplit`) is the
+mirror of the removal when the parent is a whole set, flagged `isSplit` with
+lines that add up to it: the parent's amount becomes the new total and its
+account moves by the line through `retotalSplitParent`, so a -10.00 line on a
+-100.00 set leaves a -110.00 parent and 10.00 more out of the account, and a
++10.00 line leaves -90.00 and 10.00 back. Any other parent keeps the
+incremental rule: its lines fill it without moving its amount or its account,
+and a line that would take their total past the parent is refused. Before issue
+#2039 a whole set refused a line of the parent's sign and accepted one of the
+other sign, leaving lines that no longer added up to the parent.
+
+### A transfer line's received amount
+
+A transfer line's `amount` is in the parent's currency; its counterpart is in
+the target account's. The line may carry `transferTargetAmount`, the unsigned
+amount that arrived, and it follows the plain transfer's `toAmount` rules
+(`resolveSplitTransferAmount` in `transaction-split.service.ts`): across
+currencies it wins over the market rate and the counterpart stores its implied
+rate, `roundFxRate(received / |amount|)`; between two accounts in one currency it
+must equal `|amount|`; zero on one side only is refused; any line that is not a
+transfer refuses it. The counterpart takes the opposite sign of the line.
+Absent, the counterpart is converted at the market rate for the parent's date,
+as before.
+
+A split save replaces every line, so the received amount is kept on two
+sides. The server fills a line that continues a recorded one (same target, same
+amount, parent account unchanged) with its recorded figure when the caller
+states none (`carryRecordedReceivedAmounts`, on both replacement paths): an AI
+or MCP split edit, or a memo change, no longer re-prices a counterpart at that
+day's market rate. The transaction form loads the figure from each own line's
+counterpart (`findOne` and the register carry `{ id, amount, currencyCode }`,
+never to a joint reader) and sends it back, tagged with the parent currency it
+was stated against so a figure for a previous currency is neither shown nor
+sent. A duplicate or quick fill copies none. Undo compares it, so an edit of
+that figure alone is refused like any other leg change.
+The full rules and test matrix are in `docs/specs/split-cross-currency-transfer.md`.
+
+A scheduled split states a received amount for one occurrence, never on its
+template: a template line fixing both sides would fix the rate for every
+future date. The Post dialog sends `transferTargetAmount` on the line it
+posts, and an occurrence override stores one in its `splits` JSONB beside the
+currency pair the server derived for it (`stampOverrideReceivedAmounts`); the
+stored figure applies only while the schedule's account and the line's target
+still have that pair (`applicableReceivedAmount`). A posting credits the inline
+figure, else the applicable override figure, else the market conversion for
+the posting date, through the same `statedSplitTransferCounterpart` a
+hand-entered split runs. `ScheduledOccurrenceService` reports the applicable
+figure on the occurrence's transfer line (`receivedAmount`,
+`receivedCurrencyCode`), and the balance forecast charts the receiving account
+by it. INV-SCHEDSPLITFX-001 to -003; `docs/specs/scheduled-split-received-amount.md`.
+
+A transfer that pays a fee on the way, such as coin sent from a `CRYPTO`
+account with a network fee, is a split: one transfer line for what the
+counterpart receives (with its received amount when the currencies differ) and
+one category line for the fee, both in the parent's currency, under the rules
+above (`docs/specs/crypto-accounts.md`, decision 9).
 
 ## 6. Investments
 
@@ -373,10 +650,25 @@ the ledger the SPLIT row now belongs to (INV-HOLDING-001).
 `holdings.service.ts` implements this correctly (`qty *= txQty`). Section 9
 records where it is implemented additively instead.
 
+### A short position holds its proceeds until it is covered
+
+A SHORT_SELL takes a position below zero; it is the only action that may
+(`validateNoNegativeHoldingsHistory`, which also lets a short moved in from
+another account and a partial cover leave a position there). Its cash and
+total are a SELL's, but its proceeds for the units sold short are not a gain:
+`replayPositionBasis` holds them as a credit, a negative cost basis. A
+BUY_TO_COVER relieves the credit in proportion to the units it covers and
+realizes `credit relieved - cover cost` on its own date; units bought beyond
+the short are an ordinary acquisition. A short moved between accounts carries
+its credit, as a transfer carries basis. The stored holding keeps
+`average_cost = 0` for a negative quantity. Definition, worked examples and the
+missing-data cases: `docs/specs/money-investment-activities.md` section 2.
+
 ### A reinvested distribution is income
 
-A REINVEST (and REINVEST_INTEREST, REINVEST_CAPITAL_GAIN_SHORT and
-REINVEST_CAPITAL_GAIN_LONG) is a distribution paid in shares: income of the same
+A REINVEST (and REINVEST_INTEREST, REINVEST_CAPITAL_GAIN_SHORT,
+REINVEST_CAPITAL_GAIN_MEDIUM and REINVEST_CAPITAL_GAIN_LONG) is a distribution
+paid in shares: income of the same
 kind as its cash twin (`incomeKind` in
 `backend/src/securities/investment-replay.util.ts`) and a purchase of the
 shares in the same row, with no cash leg. It is on the 1099-DIV like a cash
@@ -399,8 +691,82 @@ Each formula is on one side of the ledger or the other:
 
 The built-in income and tax reports are category reports over the cash ledger
 and leave out every investment distribution, cash or reinvested
-(INV-REPORT-001). A legacy reinvest with neither a total nor a price is in no
+(INV-REPORT-001). The Tax Summary counts a transfer only on its
+outgoing leg and only under a tax-included category (INV-TAXSUM-001). A legacy reinvest with neither a total nor a price is in no
 cost basis (`acquisitionCost` returns `null`) and in no income.
+
+### Charge lines and income categories
+
+**Built in phases.** `docs/specs/investment-charges.md` is canonical, and
+`docs/system-invariants.md` holds each of INV-CHARGE-001 to INV-CHARGE-006's
+status, naming the paths still to come where one is `partial`. This is what
+the figures mean.
+
+An investment transaction owns a list of charge lines. Each is a `FEE` or a
+`TAX` with an amount in the security's currency, an optional expense category
+and an optional memo. The kind is a label and never changes the arithmetic.
+`commission` stays and is the sum of the lines, so every basis, proceeds and
+gain formula in this section reads the same figure it reads today:
+
+```text
+Buy:  10 shares at 500.00, fees 4.95 and 0.35, tax 15.00
+      commission 20.30   total and basis 5,020.30
+Sell: 10 shares at 520.00, fee 4.95
+      commission 4.95    proceeds 5,195.05   realized gain 174.75
+```
+
+A cash distribution (DIVIDEND, INTEREST, CAPITAL_GAIN and its refinements,
+RETURN_OF_CAPITAL) is the one arithmetic that changed: its `total_amount` and
+its cash row are the gross less the charges, where the commission used to be
+ignored.
+
+```text
+Dividend: gross 10.00, taxes 1.50, 0.94 and 0.06
+          commission 2.50   total and deposit 7.50
+          reported income 10.00   counted in a return 7.50
+```
+
+- **The gross is `total_amount + commission`**, a sum of two stored money
+  figures, and is stored nowhere. It is never `quantity * price`, which is a
+  quotient of the total (INV-TRADE-001).
+- **Income is the gross; a return is on the net.** A surface that reports
+  income reads the gross. A figure that measures a gain or a return (a gain
+  read as `value + income - cost`, period returns, Net Invested, the portfolio
+  period result) reads the net, because a distribution's charge is in no cost
+  basis and the money never arrived. INV-CHARGE-002.
+- **A return of capital reduces the basis by the net that arrived**, so its
+  charge stays in the basis, as a SELL's reduces the proceeds.
+- **A REINVEST is unchanged.** Its charges are in its basis and in its income:
+  both are `quantity * price + commission`.
+- **When only the charges of a stored row change, the principal is held**:
+  the new total is the stored total with the old charges taken out and the new
+  ones put in, and the price is not touched. The total is not re-derived from
+  the stored price, which is a quotient and on an imported distribution may be
+  a per-share figure or absent.
+- **The server never creates or resizes a line to make a total agree.** A
+  remainder between a supplied total and `quantity * price` with the stated
+  charges goes into the price, as it does today.
+
+An income action (`incomeKind` is non-null) may hold one income category. A
+charge line takes a category of type expense and the income category one of
+type income (INV-CHARGE-004). The linked cash row holds no category and stays
+out of every category figure by linkage (INV-REPORT-001). A categorized charge
+posts as a negative amount and a categorized distribution as its positive
+gross, through one shared query that every category report and budget unions
+with its ledger rows; each posting is converted at its row's own rate
+(INV-FX-002). An uncategorized charge or distribution counts in no category
+figure. INV-CHARGE-005.
+
+A categorized charge on a BUY, a SELL, a REINVEST or a RETURN_OF_CAPITAL is
+therefore seen twice, in two kinds of figure: as an expense of its category,
+and inside the cost basis or the realized gain. No figure adds the two, giving
+a line a category moves no investment figure, and each side discloses the
+other. INV-CHARGE-006.
+
+The cash impact of a distribution is therefore no longer independent of its
+commission. One sentence above changes when phase 3 is built: "The built-in
+income and tax reports ... leave out every investment distribution" becomes
+true only of a distribution with no income category.
 
 ### A daily change needs two adjacent closes AND a current one
 
@@ -554,7 +920,13 @@ INV-PORTRESULT-001.
 An occurrence may carry an override. `scheduled_transaction_overrides` is unique
 on `(scheduled_transaction_id, original_date)`
 (`uq_sched_txn_overrides_occurrence`, migration 168), so one occurrence has at
-most one override.
+most one override. An edit takes a share lock on the schedule and then a
+write lock on the override. If a post or skip consumed the override first,
+the edit returns 404 without recreating it.
+
+Skipping a one-time schedule consumes its sole occurrence. The schedule
+stays on file with zero occurrences remaining and is inactive. The skip
+removes the occurrence override and creates no transaction.
 
 A month-based cadence (monthly, every 2 or 4 months, quarterly, semiannual,
 yearly, every 2 years) keeps the day-of-month of the schedule's `start_date` as
@@ -567,6 +939,19 @@ the user moved the due day. With no `start_date` the previous date's day is
 kept. A schedule that already drifted (at 28 Mar with a start on the 31st) stays
 on its current day; nothing is re-anchored silently. Loan payment calendars (`advancePaymentDates`,
 `advanceDate`) step from the first payment date and are not covered by this rule.
+
+The Custom frequency (`CUSTOM`) has no fixed cycle: it repeats on the weekdays,
+days of the month or dates of the year its `custom_recurrence` rule names, every
+N weeks, months or years counted from the period holding `start_date`
+(`docs/specs/custom-recurrence.md`). Every step of such a schedule passes
+`calculateNextDueDate` the rule and the start date, and a step without the rule
+throws rather than repeating the date. A changed rule or start date puts
+`next_due_date` on the pattern (the first rule date on or after it), and a
+change of frequency, of rule, or of start date while Custom deletes the future
+overrides whose slot the new pattern no longer holds, in the same transaction
+(`backend/src/scheduled-transactions/custom-recurrence-write.ts`). A loan payment and a payroll
+bill cannot be Custom, so the loan installment calendar and pricing never see it
+(`assertFixedCadence`).
 
 That constraint used to name `override_date`, and the sentence above was drawn
 from it as if the two were interchangeable -- they are not, and the conclusion
@@ -623,7 +1008,7 @@ alone left every consumer free to pick the wrong occurrence and be confidently
 wrong about a number that was itself correct. INV-OCCURRENCE-003 in
 `docs/system-invariants.md` records the enforcement.
 
-An occurrence that fell due and was neither posted nor skipped is still owed. Posting and skipping both advance `next_due_date` past the slot, and every expansion walks from there, so an occurrence that comes back dated before a projection's first day is one the user still has to pay or collect. Both balance projections apply it on their first day rather than dropping it: the cash-flow forecast on today, the account balance forecast on tomorrow, because its today is the posted balance. Each projection says how many it carried. Dropping it showed a balance that only held if the bill was never paid. That is the opposite of a forecast, and the gap grew with every day the bill stayed unposted (discussion #1784). Only the last 31 days are carried (`OVERDUE_CARRY_DAYS`, the same number in `common/scheduled-occurrences.ts` and `lib/forecast.ts`): an occurrence older than that is read as a schedule the user forgot rather than a bill still owed, so a forgotten schedule moves a projection by at most one window of occurrences instead of every slot since it was last posted. `BudgetsService.getUpcomingBills`, which safe-to-spend subtracts, counts from the same day, so a bill the forecast calls owed is not also reported as money available to spend. The occurrence keeps every other rule: its effective amount and date, its share of `occurrences_remaining`, the schedule's `end_date`, and the withholding when it cannot be priced. The projection knows an occurrence is settled only through `next_due_date`: a bill paid by entering a plain transaction, with its occurrence left unposted, is counted a second time on the first day until that occurrence is posted or skipped. The projected half of the calendar's daily totals (`GET /accounts/daily-balance-totals`) carries the same occurrences on the same day but does not say so: its response has no `overdue` field (`docs/backend/transactions-and-money.md`).
+An occurrence that fell due and was neither posted nor skipped is still owed. Posting and skipping both advance `next_due_date` past the slot, and every expansion walks from there, so an occurrence that comes back dated before a projection's first day is one the user still has to pay or collect. Both balance projections apply it on their first day rather than dropping it: the cash-flow forecast on today, the account balance forecast on tomorrow, because its today is the posted balance. Each projection says how many it carried. Dropping it showed a balance that only held if the bill was never paid. That is the opposite of a forecast, and the gap grew with every day the bill stayed unposted (discussion #1784). Only the last 31 days are carried (`OVERDUE_CARRY_DAYS`, the same number in `common/scheduled-occurrences.ts` and `lib/forecast.ts`): an occurrence older than that is read as a schedule the user forgot rather than a bill still owed, so a forgotten schedule moves a projection by at most one window of occurrences instead of every slot since it was last posted. `BudgetsService.getUpcomingBills`, which safe-to-spend subtracts, counts from the same day, so a bill the forecast calls owed is not also reported as money available to spend. It lists only what the budget tracks: an occurrence out of an account the budget excludes is left out, and a scheduled transfer, plain or a split's transfer line, counts only as the budget's actuals would count it once posted (`transferCountsAgainstBudget`: an outgoing per-account line for its destination, or an outgoing line on its category where the destination is outside the budget, a Transfer category's own line taking the leg from the per-account ones, `docs/specs/transfer-categories.md` sections 6.1 and 6.3), so a transfer to savings or a card with no such line does not lower safe-to-spend; a row carries the whole occurrence as `amountDue` and the part that counts as `amount`, and a zero-amount reminder is a row that adds nothing; the bills page and calendar still list every transfer as amount due. The occurrence keeps every other rule: its effective amount and date, its share of `occurrences_remaining`, the schedule's `end_date`, and the withholding when it cannot be priced. The projection knows an occurrence is settled only through `next_due_date`: a bill paid by entering a plain transaction, with its occurrence left unposted, is counted a second time on the first day until that occurrence is posted or skipped. The projected half of the calendar's daily totals (`GET /accounts/daily-balance-totals`) carries the same occurrences on the same day but does not say so: its response has no `overdue` field (`docs/backend/transactions-and-money.md`).
 
 ```text
 FIN-OCC-PIN
@@ -685,9 +1070,9 @@ type uses the nominal convention, including a Canadian variable-rate mortgage,
 which is an `ANNUITY` mortgage (`docs/specs/mortgage-types.md`, table 4.2).
 
 The convention is a trait of the mortgage type (`accounts.mortgage_type`,
-`DEFAULT 'ANNUITY'`): `MORTGAGE_TYPE_TRAITS` decides it once per layer
+`NOT NULL DEFAULT 'ANNUITY'`): `MORTGAGE_TYPE_TRAITS` decides it once per layer
 and every consumer asks `compoundingFor(type)` of the type `mortgageTypeOf`
-reads, which reads a null (only a 1.19.x rollback writes one) as `ANNUITY`.
+reads.
 Every non-mortgage account carries the default, so a plain `LOAN` prices
 as `ANNUITY`.
 
@@ -964,7 +1349,7 @@ real extra or short payment, so the lines booked are the row's amount
 divided by the amount policy below, never the priced total's own split
 unless the row paid exactly that.
 
-`paid = abs(row.amount)`, `diff = paid - T` at 4dp. Within
+`paid = abs(row.amount)`, `diff = paid - T` at 4dp (a loan is fiat). Within
 `LOAN_SETTLEMENT_TOLERANCE_MINOR_UNITS = 5` minor units of the account's
 currency (0.05 EUR/USD, 5 JPY, 0.005 KWD) the difference is rounding, not
 money, and lands on the interest line: a bank's own day-count or rounding

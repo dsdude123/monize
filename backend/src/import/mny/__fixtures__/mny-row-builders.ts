@@ -12,6 +12,7 @@ import {
   MnySecurity,
   MnySecurityPrice,
   MnySecuritySplit,
+  MnyTaxSource,
   MnyTransaction,
   MnyTransactionSplit,
   MnyTransfer,
@@ -90,6 +91,7 @@ export function mnyPayee(overrides: Partial<MnyPayee> = {}): MnyPayee {
     handle: 1,
     name: "Payee",
     hidden: false,
+    abbreviation: null,
     ...overrides,
   };
 }
@@ -103,6 +105,24 @@ export function mnyCategory(overrides: Partial<MnyCategory> = {}): MnyCategory {
     classification: 0,
     categoryType: 0,
     taxRelated: false,
+    concept: -1,
+    abbreviation: null,
+    comment: null,
+    ...overrides,
+  };
+}
+
+/** A `TXSRC` row linking category `sourceHandle` to tax line `refnum`. */
+export function mnyTaxSource(
+  overrides: Partial<MnyTaxSource> = {},
+): MnyTaxSource {
+  return {
+    handle: 1,
+    sourceType: 1,
+    sourceHandle: 1,
+    refnum: 460,
+    copy: 1,
+    txpd: -1,
     ...overrides,
   };
 }
@@ -187,6 +207,7 @@ export function mnyBill(overrides: Partial<MnyBill> = {}): MnyBill {
     instance: 0,
     endsOn: null,
     maxInstances: 0,
+    nextUnpaidInstance: -1,
     ...overrides,
   };
 }
@@ -274,6 +295,14 @@ export function referenceData(
     payees: [],
     categories: [],
     classifications: [],
+    taxSources: [],
+    taxSourcesAvailability: {
+      table: "TXSRC",
+      present: false,
+      rowCount: 0,
+      missingFields: [],
+      resolvedColumns: {},
+    },
     availability: [],
     ...overrides,
   };
@@ -285,6 +314,7 @@ export function transactionData(
 ): MnyTransactionData {
   return {
     format: "msisam",
+    actionCodes: "moneyPlus",
     transactions: [],
     splits: [],
     transfers: [],

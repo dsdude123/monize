@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor, fireEvent, act, within } from "@/test/render";
+import { cleanup, render, screen, waitFor, fireEvent, act, within } from "@/test/render";
+import { usePreferencesStore } from "@/store/preferencesStore";
+import { afterEach } from "vitest";
 import { AccountBalancesReport } from "./AccountBalancesReport";
 
 vi.mock("@/lib/pdf-export", () => ({
@@ -276,6 +278,69 @@ describe("AccountBalancesReport", () => {
     expect(
       within(screen.getByTestId("summary-networth")).getByText("$3800.00"),
     ).toBeInTheDocument();
+  });
+
+  // A loan in credit holds it: summed as owed, the credit raised liabilities
+  // and read net worth twice the credit low (issue #2955).
+  it("counts a liability-type account in credit with the assets", async () => {
+    mockGetAll.mockResolvedValue([
+      acc(),
+      acc({ id: "acc-2", name: "Visa", accountType: "CREDIT_CARD" }),
+      acc({ id: "acc-3", name: "Access Bond", accountType: "LOAN" }),
+    ]);
+    mockGetBalancesAsOf.mockResolvedValue(
+      balancesFor([balance("acc-1", 5000), balance("acc-2", -1200), balance("acc-3", 300)]),
+    );
+    render(<AccountBalancesReport />);
+    await waitFor(() => {
+      expect(screen.getByText("Total Assets")).toBeInTheDocument();
+    });
+    expect(
+      within(screen.getByTestId("summary-assets")).getByText("$5300.00"),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId("summary-liabilities")).getByText("$1200.00"),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId("summary-networth")).getByText("$4100.00"),
+    ).toBeInTheDocument();
+    // The loan's group heading and its row read the credit as held, not in
+    // the red of an amount owed.
+    const credit = screen.getAllByText("$300.00");
+    expect(credit.length).toBeGreaterThanOrEqual(2);
+    for (const el of credit) {
+      expect(el.closest('[class*="text-red-600"]')).toBeNull();
+      expect(el.closest('[class*="text-green-600"]')).not.toBeNull();
+    }
+  });
+
+  // Each card was read at four places and shown at two: assets of 0.12495
+  // read 0.1250 and printed $0.13, and so did the net of the two readings,
+  // where the assets are $0.12 and the net, 0.12491, is $0.12 (issue #2413).
+  it("nets the two sides before rounding, once at the places shown", async () => {
+    mockGetAll.mockResolvedValue([
+      acc(),
+      acc({ id: "acc-2", name: "Euro Savings", accountType: "SAVINGS", currencyCode: "EUR" }),
+      acc({ id: "acc-3", name: "Visa", accountType: "CREDIT_CARD", currencyCode: "USD" }),
+    ]);
+    mockGetBalancesAsOf.mockResolvedValue(
+      balancesFor(
+        [
+          balance("acc-1", 0.1249),
+          balance("acc-2", 0.0001, { currencyCode: "EUR" }),
+          balance("acc-3", -0.0001, { currencyCode: "USD" }),
+        ],
+        TODAY,
+        { CAD: 1, EUR: 0.5, USD: 0.4 },
+      ),
+    );
+    render(<AccountBalancesReport />);
+    await waitFor(() => {
+      expect(screen.getByText("Total Assets")).toBeInTheDocument();
+    });
+    expect(within(screen.getByTestId("summary-assets")).getByText("$0.12")).toBeInTheDocument();
+    expect(within(screen.getByTestId("summary-liabilities")).getByText("$0.00")).toBeInTheDocument();
+    expect(within(screen.getByTestId("summary-networth")).getByText("$0.12")).toBeInTheDocument();
   });
 
   it("navigates to the register on an account click", async () => {
@@ -920,6 +985,63 @@ describe("AccountBalancesReport", () => {
       expect(screen.queryByTestId("chart-net-worth")).not.toBeInTheDocument();
     });
 
+    // Each slice is read at four places on its own: two of 0.00005 read 0.0001
+    // each, so the slices summed to 0.1250 ($0.13) where the accounts come to
+    // 0.1249 ($0.12), and an account with no rate left the "Total" unmarked
+    // (issue #2413).
+    it("prints the accounts summed once under Total, not the slices' sum", async () => {
+      mockGetAll.mockResolvedValue([
+        acc({ currentBalance: 0.1248 }),
+        acc({ id: "acc-2", name: "Euro Savings", accountType: "SAVINGS", currencyCode: "EUR" }),
+        acc({ id: "acc-3", name: "Euro Cash", accountType: "CASH", currencyCode: "EUR" }),
+      ]);
+      mockGetBalancesAsOf.mockResolvedValue(
+        balancesFor(
+          [
+            balance("acc-1", 0.1248),
+            balance("acc-2", 0.0001, { currencyCode: "EUR" }),
+            balance("acc-3", 0.0001, { currencyCode: "EUR" }),
+          ],
+          TODAY,
+          { CAD: 1, EUR: 0.5 },
+        ),
+      );
+      render(<AccountBalancesReport />);
+      await waitFor(() => {
+        expect(screen.getByText("Total Assets")).toBeInTheDocument();
+      });
+      await act(async () => { fireEvent.click(chartViewButton()); });
+      await waitFor(() => {
+        expect(screen.getByTestId("pie-chart")).toBeInTheDocument();
+      });
+      expect(screen.getByTestId("chart-total")).toHaveTextContent("$0.12");
+      expect(
+        within(screen.getByTestId("chart-total")).queryByTestId("partial-total-marker"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("marks the chart's Total partial when an account has no rate", async () => {
+      mockGetAll.mockResolvedValue([
+        acc({ currentBalance: 3000 }),
+        acc({ id: "acc-2", name: "Yen Savings", accountType: "SAVINGS", currencyCode: "JPY" }),
+      ]);
+      mockGetBalancesAsOf.mockResolvedValue(
+        balancesFor([balance("acc-1", 3000), balance("acc-2", 7000, { currencyCode: "JPY" })]),
+      );
+      render(<AccountBalancesReport />);
+      await waitFor(() => {
+        expect(screen.getByText("Total Assets")).toBeInTheDocument();
+      });
+      await act(async () => { fireEvent.click(chartViewButton()); });
+      await waitFor(() => {
+        expect(screen.getByTestId("pie-chart")).toBeInTheDocument();
+      });
+      expect(screen.getByTestId("chart-total")).toHaveTextContent("$3000.00");
+      expect(
+        within(screen.getByTestId("chart-total")).getByTestId("partial-total-marker"),
+      ).toBeInTheDocument();
+    });
+
     it("draws each ungrouped account signed, liabilities on their own palette", async () => {
       mockGetAll.mockResolvedValue([
         acc(),
@@ -999,8 +1121,52 @@ describe("AccountBalancesReport", () => {
     });
     const [filename, headers, rows] = mockExportToCsv.mock.calls[0];
     expect(filename).toBe("account-balances-2024-03-31");
-    expect(headers).toEqual(["Account", "Group", "Balance"]);
-    expect(rows).toEqual([["Chequing", "Chequing", "$5000.00"]]);
+    expect(headers).toEqual(["Account", "Group", "Balance", "Currency"]);
+    expect(rows).toEqual([["Chequing", "Chequing", 5000, "CAD"]]);
+  });
+
+  // A CSV money cell is the number in its own currency, named beside it, never
+  // the screen's formatted text; an unknown balance is the screen's cause text,
+  // never 0 (docs/frontend/financial-figures.md, issue #2413).
+  it("exports each balance as a number in its own currency, and an unknown one as its cause", async () => {
+    mockGetAll.mockResolvedValue([
+      acc({ id: "acc-1", currencyCode: "EUR" }),
+      acc({
+        id: "acc-inv",
+        name: "Brokerage",
+        accountType: "INVESTMENT",
+        accountSubType: "INVESTMENT_BROKERAGE",
+      }),
+    ]);
+    mockGetBalancesAsOf.mockResolvedValue(
+      balancesFor(
+        [
+          balance("acc-1", 2.505, { currencyCode: "EUR" }),
+          balance("acc-inv", 0, { unpricedHoldingsCount: 1, valuationComplete: false }),
+        ],
+        "2024-03-31",
+        { CAD: 1, EUR: 1.5 },
+      ),
+    );
+    render(<AccountBalancesReport />);
+    await waitFor(() => {
+      expect(screen.getByTestId("export-csv")).toBeInTheDocument();
+    });
+    await act(async () => { fireEvent.click(screen.getByTestId("export-csv")); });
+    await waitFor(() => {
+      expect(mockExportToCsv).toHaveBeenCalled();
+    });
+    const rows = mockExportToCsv.mock.calls[0][2] as unknown[][];
+    expect(rows.find((row) => row[0] === "Chequing")).toEqual(["Chequing", "Chequing", 2.505, "EUR"]);
+    const brokerage = rows.find((row) => row[0] === "Brokerage")!;
+    expect(typeof brokerage[2]).toBe("string");
+    expect(brokerage[2]).not.toBe("0");
+
+    const { exportToPdf } = await import("@/lib/pdf-export");
+    (exportToPdf as any).mockClear();
+    await act(async () => { fireEvent.click(screen.getByTestId("export-pdf")); });
+    const pdfRows = (exportToPdf as any).mock.calls[0][0].tableData.rows as string[][];
+    expect(pdfRows.find((row) => row[0] === "Chequing")).toEqual(["Chequing", "Chequing", "$2.50"]);
   });
 
   it("shows the report error state when a fetch fails", async () => {
@@ -1022,6 +1188,18 @@ describe("AccountBalancesReport", () => {
       expect(screen.getByRole("heading", { name: "Other" })).toBeInTheDocument();
     });
     expect(screen.queryByRole("heading", { name: "Asset" })).not.toBeInTheDocument();
+  });
+
+  it("names a CRYPTO account by its own label", async () => {
+    mockGetAll.mockResolvedValue([
+      acc({ name: "Bitcoin Wallet", accountType: "CRYPTO", currencyCode: "BTC" }),
+    ]);
+    mockGetBalancesAsOf.mockResolvedValue(balancesFor([balance("acc-1", 0.0125)]));
+    render(<AccountBalancesReport />);
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Crypto Wallet" })).toBeInTheDocument();
+    });
+    expect(screen.queryByRole("heading", { name: "CRYPTO" })).not.toBeInTheDocument();
   });
 
   it("falls back to the raw type for a type it has no label for", async () => {
@@ -1313,3 +1491,27 @@ function rowNames(): string[] {
     (button) => button.querySelector("div.font-medium")?.textContent?.trim() ?? "",
   );
 }
+
+describe("AccountBalancesReport: the user day", () => {
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    usePreferencesStore.setState({ preferences: null });
+  });
+
+  it.each([
+    ["Pacific/Auckland", "2026-03-31T20:00:00Z", "2026-04-01"],
+    ["America/Los_Angeles", "2026-04-01T03:00:00Z", "2026-03-31"],
+    ["UTC", "2026-03-31T20:00:00Z", "2026-03-31"],
+  ])("%s measures balances as of the user today", async (timezone, instant, day) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(instant));
+    usePreferencesStore.setState({ preferences: { timezone } as never });
+    mockGetAll.mockReturnValue(new Promise(() => {}));
+    mockGetBalancesAsOf.mockReturnValue(new Promise(() => {}));
+    await act(async () => {
+      render(<AccountBalancesReport />);
+    });
+    expect(mockGetBalancesAsOf).toHaveBeenCalledWith(day);
+  });
+});

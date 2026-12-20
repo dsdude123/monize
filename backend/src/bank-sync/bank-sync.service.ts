@@ -10,7 +10,11 @@ import {
   Optional,
 } from "@nestjs/common";
 import { DataSource, EntityManager } from "typeorm";
-import { Account, AccountSubType } from "../accounts/entities/account.entity";
+import {
+  Account,
+  AccountSubType,
+  AccountType,
+} from "../accounts/entities/account.entity";
 import { todayYMD } from "../common/date-utils";
 import { returnedRows } from "../common/db/query-result";
 import { withScopedDb } from "../common/db/scoped-db";
@@ -23,7 +27,11 @@ import { isCalendarDate } from "../common/validators/is-calendar-date.validator"
 import { tr } from "../i18n/translate";
 import { repriceSettledLoanTemplates } from "../loan-installments/reprice-template";
 import { NetWorthService } from "../net-worth/net-worth.service";
-import { SYNC_LEASE_TTL_MS } from "./bank-sync.constants";
+import { RateHistoryCatchUpService } from "../currencies/rate-history-catch-up.service";
+import {
+  BANK_SYNC_MONEY_DECIMALS,
+  SYNC_LEASE_TTL_MS,
+} from "./bank-sync.constants";
 import type { BankSyncConnectionStatus } from "./bank-sync.constants";
 import { BankSyncCredentialsService } from "./bank-sync-credentials.service";
 import {
@@ -102,7 +110,7 @@ export function normalizeBankBalance(
   }
   const referenceDate = balance.referenceDate?.trim();
   return {
-    amount: roundMoney(Number(amountText)),
+    amount: roundMoney(Number(amountText), BANK_SYNC_MONEY_DECIMALS),
     ...(balance.reportedAt !== undefined
       ? { reportedAt: balance.reportedAt }
       : {}),
@@ -156,10 +164,20 @@ export class BankSyncService {
     private readonly previewer: BankSyncPreviewService,
     private readonly jobClaims: JobClaimService,
     private readonly netWorth: NetWorthService,
+    private readonly rateHistoryCatchUp: RateHistoryCatchUpService,
     @Optional() private readonly simplefin?: SimplefinProvider,
   ) {}
 
-  /** Operation-scoped sharing; no cache survives a preview, sync or daily run. */
+  /**
+   * Let `run`'s SimpleFIN reads be answered from a stored download of the last
+   * 24 hours (issue #3134): only a preview and the confirmation of its plan.
+   * A manual sync and the daily sync always download.
+   */
+  private withStoredReads<T>(run: () => Promise<T>): Promise<T> {
+    return this.simplefin ? this.simplefin.withStoredReads(run) : run();
+  }
+
+  /** Operation-scoped sharing of one read across the accounts a sync reads. */
   withReadContext<T>(
     userId: string,
     ids: readonly string[],
@@ -222,6 +240,14 @@ export class BankSyncService {
           ),
         );
       }
+      if (account.accountType === AccountType.CRYPTO) {
+        throw new BadRequestException(
+          tr(
+            "errors.bankSync.accountCrypto",
+            "A cryptocurrency wallet cannot receive bank transactions. Link a bank account instead.",
+          ),
+        );
+      }
       if (
         row.currencyCode !== null &&
         row.currencyCode.toUpperCase() !== account.currencyCode.toUpperCase()
@@ -262,6 +288,7 @@ export class BankSyncService {
         row.lastImportedCount = 0;
         row.lastSkippedCount = 0;
         row.lastRefusedCount = 0;
+        row.heldDuplicateCount = 0;
       }
       row.accountId = account.id;
       row.syncFromDate = cutoff;
@@ -372,6 +399,7 @@ export class BankSyncService {
     userId: string,
     bankAccountId: string,
     psu: PsuContext | null,
+    refresh = false,
   ): Promise<BankSyncPreviewView> {
     try {
       return await this.underLease(
@@ -379,7 +407,13 @@ export class BankSyncService {
         bankAccountId,
         false,
         async ({ ctx, credentials }) => {
-          const fetched = await this.fetchAndPlan(ctx, credentials, psu);
+          // A preview reuses the last day's download unless the person asked
+          // to download again.
+          const fetched = refresh
+            ? await this.fetchAndPlan(ctx, credentials, psu)
+            : await this.withStoredReads(() =>
+                this.fetchAndPlan(ctx, credentials, psu),
+              );
           return this.previewer.build({
             userId,
             bankAccountId,
@@ -388,6 +422,7 @@ export class BankSyncService {
             plannedCurrencyCode: ctx.account.currencyCode,
             explained: fetched.explained,
             balance: fetched.balance,
+            download: fetched.download,
             tagOperationType: ctx.connection.tagOperationType,
             profile: resolveConnectionProfile(ctx.connection),
           });
@@ -472,11 +507,13 @@ export class BankSyncService {
               "Open the preview for this bank account and confirm the first import before it is synced automatically.",
             ),
           );
-        const { explained, balance } = await this.fetchAndPlan(
-          ctx,
-          credentials,
-          psu,
-        );
+        // The confirmation of a preview's plan reads what the preview read
+        // (a stored download, issue #3134); a sync without one downloads.
+        const { explained, balance } = expectedFingerprint
+          ? await this.withStoredReads(() =>
+              this.fetchAndPlan(ctx, credentials, psu),
+            )
+          : await this.fetchAndPlan(ctx, credentials, psu);
         const { plan } = explained;
 
         // Step 5: the one write transaction.
@@ -496,29 +533,56 @@ export class BankSyncService {
 
         // Step 6: after the commit, drop what depends on the balance, and
         // reprice the schedules a settlement rule claimed on (INV-CACHE-001).
-        if (written.imported > 0) {
+        // A merge can move a row's date, and a replace deleted one.
+        const ledgerChanged =
+          written.imported > 0 || written.merged > 0 || written.replaced > 0;
+        if (ledgerChanged) {
           this.netWorth.triggerDebouncedRecalc(account.id, userId);
         }
         // An account a rule moved money into (the loan of a settlement) has
         // its own derived state to refresh; the synced account was dispatched
         // above.
-        for (const accountId of new Set(written.affectedAccountIds)) {
-          if (accountId !== account.id) {
-            this.netWorth.triggerDebouncedRecalc(accountId, userId);
-          }
+        const otherAccountIds = [...new Set(written.affectedAccountIds)].filter(
+          (accountId) => accountId !== account.id,
+        );
+        for (const accountId of otherAccountIds) {
+          this.netWorth.triggerDebouncedRecalc(accountId, userId);
+        }
+        // The rows a sync writes reach back to the account's sync start, which
+        // can predate every stored rate of a foreign account currency: pull
+        // that history as an import and a restore do (issues #2186, #2226), in
+        // the background and after the commit. A fill that stored rates
+        // invalidates the snapshots converted without them.
+        if (ledgerChanged) {
+          const syncedAccountIds = [account.id, ...otherAccountIds];
+          this.rateHistoryCatchUp.start(
+            userId,
+            syncedAccountIds,
+            "Post-sync",
+            () => {
+              for (const accountId of syncedAccountIds) {
+                this.netWorth.triggerDebouncedRecalc(accountId, userId);
+              }
+            },
+          );
         }
         await repriceSettledLoanTemplates(
           this.dataSource,
           written.settledScheduleIds,
         );
+        await this.writer.dispatchAfterCommit(userId, written);
         this.logger.log(
-          `Bank account ${bankAccountId} synced: ${written.imported} imported, ${written.skipped} already imported, ${written.excluded} added to the exceptions`,
+          `Bank account ${bankAccountId} synced: ${written.imported} imported, ${written.skipped} already imported, ${written.excluded} added to the exceptions, ${written.merged} merged, ${written.kept} kept, ${written.replaced} replaced, ${written.heldDuplicates} possible duplicates held`,
         );
         return {
           bankAccountId,
           imported: written.imported,
           skipped: written.skipped,
           excluded: written.excluded,
+          merged: written.merged,
+          kept: written.kept,
+          replaced: written.replaced,
+          heldDuplicates: written.heldDuplicates,
           refused: plan.refused,
           pending: plan.pending,
           beforeCutoff: plan.beforeCutoff,
@@ -526,7 +590,7 @@ export class BankSyncService {
             balance === null
               ? null
               : {
-                  amount: balance.amount.toFixed(4),
+                  amount: balance.amount.toFixed(BANK_SYNC_MONEY_DECIMALS),
                   currencyCode: balance.currencyCode,
                   referenceDate: balance.referenceDate,
                 },
@@ -617,6 +681,7 @@ export class BankSyncService {
   ): Promise<{
     explained: ExplainedBankImport;
     balance: NormalizedBankBalance | null;
+    download: { fetchedAt: string; reused: boolean } | null;
   }> {
     const { link, connection, account } = ctx;
     const today = todayYMD();
@@ -670,7 +735,7 @@ export class BankSyncService {
         remaining: window.dateTo < today,
         refused: explained.plan.refused,
       };
-    return { explained, balance };
+    return { explained, balance, download: read.download ?? null };
   }
 
   /**
@@ -857,6 +922,14 @@ export class BankSyncService {
         tr(
           "errors.bankSync.accountBrokerage",
           "An investment brokerage account cannot receive bank transactions. Link its cash account instead.",
+        ),
+      );
+    }
+    if (ctx.account.accountType === AccountType.CRYPTO) {
+      throw new BadRequestException(
+        tr(
+          "errors.bankSync.accountCrypto",
+          "A cryptocurrency wallet cannot receive bank transactions. Link a bank account instead.",
         ),
       );
     }

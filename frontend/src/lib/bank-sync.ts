@@ -31,7 +31,13 @@ const SYNC_TIMEOUT_MS = 120_000;
 
 /** True when any account of the answer wrote a transaction row. */
 function wroteRows(entries: readonly BankSyncConnectionEntry[]): boolean {
-  return entries.some((entry) => 'imported' in entry && entry.imported > 0);
+  return entries.some(
+    (entry) =>
+      'imported' in entry &&
+      // A merge moves a row's date and a replace deletes one: both change what
+      // the balance caches hold, as an import does.
+      (entry.imported > 0 || (entry.merged ?? 0) > 0 || (entry.replaced ?? 0) > 0),
+  );
 }
 
 /**
@@ -212,12 +218,19 @@ export const bankSyncApi = {
    * written. It reads the bank, so it takes a sync's timeout. A failure drops
    * `bank-sync:` because the server may have recorded a lapsed consent on the
    * connection; a success changes nothing a cache holds.
+   *
+   * A SimpleFIN preview reuses a download of the last 24 hours when one covers
+   * the account, so a preview spends none of SimpleFIN's daily requests;
+   * `refresh` is the person asking to download again.
    */
-  previewAccount: async (id: string): Promise<BankSyncPreview> => {
+  previewAccount: async (
+    id: string,
+    options: { refresh?: boolean } = {},
+  ): Promise<BankSyncPreview> => {
     try {
       const response = await apiClient.post<BankSyncPreview>(
         `/bank-sync/accounts/${id}/preview`,
-        undefined,
+        options.refresh ? { refresh: true } : undefined,
         { timeout: SYNC_TIMEOUT_MS },
       );
       return response.data;
@@ -243,7 +256,15 @@ export const bankSyncApi = {
     const body = {
       ...(planFingerprint ? { planFingerprint } : {}),
       ...(selection
-        ? { importKeys: selection.importKeys, excludeKeys: selection.excludeKeys }
+        ? {
+            importKeys: selection.importKeys,
+            excludeKeys: selection.excludeKeys,
+            // Sent only when the preview offered a decision about a possible
+            // duplicate, so an older server is never sent a list it refuses.
+            ...(selection.mergeKeys?.length ? { mergeKeys: selection.mergeKeys } : {}),
+            ...(selection.keepKeys?.length ? { keepKeys: selection.keepKeys } : {}),
+            ...(selection.replaceKeys?.length ? { replaceKeys: selection.replaceKeys } : {}),
+          }
         : {}),
     };
     try {

@@ -34,6 +34,7 @@ import { AccountsModule } from "./accounts/accounts.module";
 import { TransactionsModule } from "./transactions/transactions.module";
 import { AttachmentsModule } from "./attachments/attachments.module";
 import { CategoriesModule } from "./categories/categories.module";
+import { TaxFormsModule } from "./tax-forms/tax-forms.module";
 import { CurrenciesModule } from "./currencies/currencies.module";
 import { SecuritiesModule } from "./securities/securities.module";
 import { PayeesModule } from "./payees/payees.module";
@@ -60,7 +61,10 @@ import { OAuthModule } from "./oauth/oauth.module";
 import { BudgetsModule } from "./budgets/budgets.module";
 import { CalendarModule } from "./calendar/calendar.module";
 import { WarrantiesModule } from "./warranties/warranties.module";
+import { DeliveriesModule } from "./deliveries/deliveries.module";
 import { PayrollDeductionsModule } from "./payroll-deductions/payroll-deductions.module";
+import { RetirementPlansModule } from "./retirement-plans/retirement-plans.module";
+import { LoanFeesModule } from "./loan-fees/loan-fees.module";
 import { TagsModule } from "./tags/tags.module";
 import { TransactionRulesModule } from "./transaction-rules/transaction-rules.module";
 import { AiReviewModule } from "./ai-review/ai-review.module";
@@ -71,9 +75,11 @@ import { LoanRateChangesModule } from "./loan-rate-changes/loan-rate-changes.mod
 import { BackupModule } from "./backup/backup.module";
 import { ActionHistoryModule } from "./action-history/action-history.module";
 import { UpdatesModule } from "./updates/updates.module";
+import { HelpModule } from "./help/help.module";
 import { MonteCarloModule } from "./monte-carlo/monte-carlo.module";
 import { StrategiesModule } from "./strategies/strategies.module";
 import { DelegationModule } from "./delegation/delegation.module";
+import { QueryErrorLogger } from "./common/db/query-error-logger";
 import { EmergencyAccessModule } from "./emergency-access/emergency-access.module";
 import { BondsModule } from "./bonds/bonds.module";
 import { I18nModule } from "./i18n/i18n.module";
@@ -124,6 +130,10 @@ import { SharedExpensesModule } from "./shared-expenses/shared-expenses.module";
           entities: [__dirname + "/**/*.entity{.ts,.js}"],
           synchronize: false, // Use migrations in production
           logging: ["error"],
+          // TypeORM's default console logger, except that a statement marked
+          // PARAMETERS_NOT_LOGGED (a restore's multi-row INSERT) fails without
+          // its rows in the log.
+          logger: new QueryErrorLogger(["error"]),
           ssl:
             configService.get("DATABASE_SSL") === "true"
               ? {
@@ -187,6 +197,7 @@ import { SharedExpensesModule } from "./shared-expenses/shared-expenses.module";
     TransactionsModule,
     AttachmentsModule,
     CategoriesModule,
+    TaxFormsModule,
     PayeesModule,
     InstitutionsModule,
     CurrenciesModule,
@@ -212,7 +223,10 @@ import { SharedExpensesModule } from "./shared-expenses/shared-expenses.module";
     BudgetsModule,
     CalendarModule,
     WarrantiesModule,
+    DeliveriesModule,
     PayrollDeductionsModule,
+    RetirementPlansModule,
+    LoanFeesModule,
     TagsModule,
     TransactionRulesModule,
     AiReviewModule,
@@ -223,6 +237,7 @@ import { SharedExpensesModule } from "./shared-expenses/shared-expenses.module";
     BackupModule,
     ActionHistoryModule,
     UpdatesModule,
+    HelpModule,
     MonteCarloModule,
     StrategiesModule,
     DelegationModule,

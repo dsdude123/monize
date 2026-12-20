@@ -21,7 +21,7 @@ import {
   type ReceiptTradeDefinition,
 } from '@/types/email-receipts';
 import { isRecord } from '@/lib/helpers/is-record';
-import { randomUuid } from '@/lib/uuid';
+import { newClientId } from '@/lib/client-id';
 
 /**
  * The parser editor's form state and its conversion to and from the stored
@@ -193,14 +193,14 @@ export const emptyParserForm = (overrides: Partial<ParserFormState> = {}): Parse
 
 /** A new, empty account rule row (any currency, no account yet). */
 export const newTradeAccountRule = (): TradeAccountRuleRow => ({
-  id: randomUuid(),
+  id: newClientId(),
   match: '',
   currency: '',
   accountId: '',
 });
 
 /** A new, empty currency marker row. */
-export const newTradeCurrencyMarker = (): TradeCurrencyMarkerRow => ({ id: randomUuid(), match: '', currency: '' });
+export const newTradeCurrencyMarker = (): TradeCurrencyMarkerRow => ({ id: newClientId(), match: '', currency: '' });
 
 /**
  * The currencies a trade profile's pickers offer, in order: the user's base
@@ -304,11 +304,15 @@ export function splitWords(text: string): string[] {
     .filter((word) => word !== '');
 }
 
-/** Domains separated by whitespace, commas or semicolons; a leading `@` is what a pasted address leaves. */
+/**
+ * Domains separated by whitespace, commas or semicolons. A pasted sender
+ * address (`notifications@shop.example.com`, or `@shop.example.com`) keeps
+ * only its domain: everything up to the last `@` is dropped.
+ */
 export function splitDomains(text: string): string[] {
   return text
     .split(/[\s,;]+/)
-    .map((domain) => domain.trim().replace(/^@+/, ''))
+    .map((domain) => domain.trim().replace(/^.*@/, ''))
     .filter((domain) => domain !== '');
 }
 
@@ -530,14 +534,14 @@ export function definitionToFormFields(value: unknown): DefinitionFields {
     waitIfLine: stringList(definition.waitIfLine).join('\n'),
     ...tradePatternFields(trade),
     tradeAccountRules: records(trade.accountRules).map((rule) => ({
-      id: randomUuid(),
+      id: newClientId(),
       match: text(rule.match),
       currency: text(rule.currency),
       accountId: text(rule.accountId),
     })),
     tradeDefaultAccountId: text(trade.defaultAccountId),
     tradeCurrencyMarkers: records(trade.currencyMarkers).map((marker) => ({
-      id: randomUuid(),
+      id: newClientId(),
       match: text(marker.match),
       currency: text(marker.currency),
     })),

@@ -12,6 +12,8 @@ import {
   AttachmentsService,
   UploadedAttachmentFile,
 } from "@/attachments/attachments.service";
+import { WarrantyAttachmentCopyService } from "@/attachments/warranty-attachment-copy.service";
+import { WarrantyDocumentCandidatesService } from "@/attachments/warranty-document-candidates.service";
 import type { AttachmentStorageProvider } from "@/attachments/storage/attachment-storage.interface";
 import { AttachmentStorageRegistry } from "@/attachments/storage/attachment-storage.registry";
 import { OidcReauthService } from "@/auth/oidc/oidc-reauth.service";
@@ -22,6 +24,7 @@ import { BackupRestoreDatabaseService } from "@/backup/backup-restore-database.s
 import { BackupRestoreService } from "@/backup/backup-restore.service";
 import { BackupService } from "@/backup/backup.service";
 import { BondPriceService } from "@/bonds/bond-price.service";
+import { RateHistoryCatchUpService } from "@/currencies/rate-history-catch-up.service";
 import { withScopedDb } from "@/common/db/scoped-db";
 import { withSystemContext, withUserContext } from "@/common/db/with-context";
 import { EncryptionService } from "@/common/encryption/encryption.service";
@@ -151,6 +154,7 @@ describe("A warranty's documents under RLS enforcement (WTY-003)", () => {
     const storage: AttachmentStorageProvider = {
       name: "s3",
       addressable: true,
+      locate: () => null,
       save: async (key: string, data: Buffer) => {
         objects.set(key, data);
       },
@@ -218,7 +222,7 @@ describe("A warranty's documents under RLS enforcement (WTY-003)", () => {
           AND conrelid = 'transaction_attachments'::regclass`,
     );
     expect(check?.def).toMatch(
-      /num_nonnulls\(transaction_id, warranty_id, shared_group_id, shared_entry_id\) = 1/,
+      /num_nonnulls\(transaction_id, warranty_id, shared_group_id, shared_entry_id, account_id, account_statement_id\) = 1/,
     );
     expect(
       await harness.app.query(`SELECT id FROM transaction_attachments`),
@@ -452,12 +456,15 @@ describe("A warranty's documents under RLS enforcement (WTY-003)", () => {
       ).toEqual([linkedTxId, otherTxId].sort());
     });
 
-    it("changes a document's kind on both halves of its scan pair, never on a transaction's attachment", async () => {
+    it("changes a document's kind on both halves of its scan pair, never on an attachment of a transaction no warranty links", async () => {
       const visibleId = await uploadWarrantyScanPair();
+      // The unlinked purchase: no warranty reaches its attachment, so it has
+      // no kind to change (W4). The linked purchase's attachment is one of
+      // the warranty's documents (issue 2840), covered below.
       const own = await asAlice(() =>
         attachments.create(
           aliceId,
-          { kind: "transaction", id: linkedTxId },
+          { kind: "transaction", id: otherTxId },
           upload("invoice.png", PNG),
         ),
       );
@@ -476,6 +483,21 @@ describe("A warranty's documents under RLS enforcement (WTY-003)", () => {
       );
       expect(kinds).toEqual(["manual", "manual"]);
 
+      // The hidden original is no list's row: named alone it is not found,
+      // and the pair keeps one kind.
+      await expect(
+        asAlice(() =>
+          attachments.updateDocumentKind(
+            aliceId,
+            updated.originalAttachmentId as string,
+            "photo",
+          ),
+        ),
+      ).rejects.toThrow(/Attachment not found/);
+      expect(
+        (await rowsOf("warranty_id", warrantyId)).map((r) => r.document_kind),
+      ).toEqual(["manual", "manual"]);
+
       // The warranty certificate is a kind the database accepts too
       // (chk_attachment_document_kind).
       await asAlice(() =>
@@ -491,10 +513,273 @@ describe("A warranty's documents under RLS enforcement (WTY-003)", () => {
         ),
       ).rejects.toThrow(/document kind applies only to a warranty/);
       expect(
+        (await rowsOf("transaction_id", otherTxId)).map((r) => r.document_kind),
+      ).toEqual(["other"]);
+    });
+  });
+
+  /**
+   * Issue 2818: the mirror of the ruling above. The purchase's receipt is the
+   * warranty's proof, so the warranty reaches the linked transaction's own
+   * attachments through `warranties.transaction_id` instead of holding a
+   * copy, and "Add Existing" neither offers nor copies what it already lists.
+   */
+  describe("a warranty reaches its linked purchase's attachments without a copy", () => {
+    /** A PNG whose bytes, and so whose sha256, are its own. */
+    const png = (tag: number) => Buffer.concat([PNG, Buffer.from([tag])]);
+
+    const copies = () =>
+      new WarrantyAttachmentCopyService(harness.app, attachments);
+    const candidates = () => new WarrantyDocumentCandidatesService(harness.app);
+
+    it("lists the purchase's attachment after the warranty's own documents to the owner, and counts it", async () => {
+      const own = await asAlice(() =>
+        attachments.create(
+          aliceId,
+          { kind: "warranty", id: warrantyId },
+          upload("manual.png", png(1)),
+          undefined,
+          "manual",
+        ),
+      );
+      const receipt = await asAlice(() =>
+        attachments.create(
+          aliceId,
+          { kind: "transaction", id: linkedTxId },
+          upload("receipt.png", png(2)),
+        ),
+      );
+      // The positive control: another purchase's receipt is not reached.
+      await asAlice(() =>
+        attachments.create(
+          aliceId,
+          { kind: "transaction", id: otherTxId },
+          upload("grocer.png", png(3)),
+        ),
+      );
+
+      const list = await asAlice(() =>
+        attachments.findAllFor(aliceId, { kind: "warranty", id: warrantyId }),
+      );
+      expect(list.map((a) => [a.id, a.transactionId, a.warrantyId])).toEqual([
+        [own.id, null, warrantyId],
+        [receipt.id, linkedTxId, null],
+      ]);
+      // Reached, never copied: the purchase still holds its one row.
+      expect(
+        (await rowsOf("transaction_id", linkedTxId)).map((r) => r.id),
+      ).toEqual([receipt.id]);
+      expect(await rowsOf("warranty_id", warrantyId)).toHaveLength(1);
+
+      const view = await asAlice(() => warranties.findOne(aliceId, warrantyId));
+      expect(view.documentCount).toBe(2);
+
+      // An acting delegate reads the warranty's own documents alone: the
+      // purchase's attachment keeps its owner-only download rule.
+      const delegateList = await asAlice(() =>
+        attachments.findAllFor(
+          aliceId,
+          { kind: "warranty", id: warrantyId },
+          { isDelegate: true },
+        ),
+      );
+      expect(delegateList.map((a) => a.id)).toEqual([own.id]);
+    });
+
+    it("sets the kind of the purchase's attachment from the warranty, on the purchase's own row (issue 2840)", async () => {
+      const receipt = await asAlice(() =>
+        attachments.create(
+          aliceId,
+          { kind: "transaction", id: linkedTxId },
+          upload("receipt.png", png(5)),
+        ),
+      );
+
+      const updated = await asAlice(() =>
+        attachments.updateDocumentKind(aliceId, receipt.id, "receipt"),
+      );
+      expect(updated).toMatchObject({
+        id: receipt.id,
+        transactionId: linkedTxId,
+        warrantyId: null,
+        documentKind: "receipt",
+      });
+      // The row keeps its one parent, the transaction; only the kind moved.
+      expect(await rowsOf("transaction_id", linkedTxId)).toEqual([
+        expect.objectContaining({
+          id: receipt.id,
+          warranty_id: null,
+          document_kind: "receipt",
+        }),
+      ]);
+      const list = await asAlice(() =>
+        attachments.findAllFor(aliceId, { kind: "warranty", id: warrantyId }),
+      );
+      expect(list.map((a) => [a.id, a.documentKind])).toEqual([
+        [receipt.id, "receipt"],
+      ]);
+
+      // Unlinked, the purchase's attachment is no warranty's document again,
+      // and its kind is refused.
+      await db.query(
+        `UPDATE warranties SET transaction_id = NULL WHERE id = $1`,
+        [warrantyId],
+      );
+      await expect(
+        asAlice(() =>
+          attachments.updateDocumentKind(aliceId, receipt.id, "manual"),
+        ),
+      ).rejects.toThrow(/document kind applies only to a warranty/);
+      expect(
         (await rowsOf("transaction_id", linkedTxId)).map(
           (r) => r.document_kind,
         ),
-      ).toEqual(["other"]);
+      ).toEqual(["receipt"]);
+    });
+
+    it("lists and counts once a purchase receipt the warranty already holds a copy of", async () => {
+      // A copy made by Add Existing before the warranty reached its purchase.
+      const receipt = await asAlice(() =>
+        attachments.create(
+          aliceId,
+          { kind: "transaction", id: linkedTxId },
+          upload("receipt.png", png(9)),
+        ),
+      );
+      const copy = await asAlice(() =>
+        attachments.create(
+          aliceId,
+          { kind: "warranty", id: warrantyId },
+          upload("receipt.png", png(9)),
+          undefined,
+          "receipt",
+        ),
+      );
+
+      const list = await asAlice(() =>
+        attachments.findAllFor(aliceId, { kind: "warranty", id: warrantyId }),
+      );
+      expect(list.map((a) => a.id)).toEqual([copy.id]);
+      expect(list.map((a) => a.id)).not.toContain(receipt.id);
+      const view = await asAlice(() => warranties.findOne(aliceId, warrantyId));
+      expect(view.documentCount).toBe(1);
+    });
+
+    it("drops the purchase's attachment from the warranty when the purchase is unlinked", async () => {
+      await asAlice(() =>
+        attachments.create(
+          aliceId,
+          { kind: "transaction", id: linkedTxId },
+          upload("receipt.png", png(4)),
+        ),
+      );
+      await db.query(
+        `UPDATE warranties SET transaction_id = NULL WHERE id = $1`,
+        [warrantyId],
+      );
+
+      expect(
+        await asAlice(() =>
+          attachments.findAllFor(aliceId, { kind: "warranty", id: warrantyId }),
+        ),
+      ).toEqual([]);
+      const view = await asAlice(() => warranties.findOne(aliceId, warrantyId));
+      expect(view.documentCount).toBe(0);
+    });
+
+    it("offers another purchase's and another warranty's documents, never what the warranty already lists", async () => {
+      const receipt = await asAlice(() =>
+        attachments.create(
+          aliceId,
+          { kind: "transaction", id: linkedTxId },
+          upload("receipt.png", png(5)),
+        ),
+      );
+      const grocer = await asAlice(() =>
+        attachments.create(
+          aliceId,
+          { kind: "transaction", id: otherTxId },
+          upload("grocer.png", png(6)),
+        ),
+      );
+      // The same bytes as the purchase's receipt, on another transaction:
+      // the warranty already has that file, so it is not offered again.
+      await asAlice(() =>
+        attachments.create(
+          aliceId,
+          { kind: "transaction", id: otherTxId },
+          upload("receipt-again.png", png(5)),
+        ),
+      );
+      const [kettle] = await db.query(
+        `INSERT INTO warranties (user_id, name, purchase_date, expires_on)
+         VALUES ($1, 'Kettle', '2026-09-01', '2027-09-01') RETURNING id`,
+        [aliceId],
+      );
+      const manual = await asAlice(() =>
+        attachments.create(
+          aliceId,
+          { kind: "warranty", id: kettle.id },
+          upload("kettle-manual.png", png(7)),
+          undefined,
+          "manual",
+        ),
+      );
+
+      const page = await asAlice(() =>
+        candidates().list(aliceId, warrantyId, {}),
+      );
+      expect(page.hasMore).toBe(false);
+      expect(page.data.map((c) => c.id).sort()).toEqual(
+        [grocer.id, manual.id].sort(),
+      );
+      expect(page.data.find((c) => c.id === grocer.id)?.source).toEqual({
+        kind: "transaction",
+        transactionId: otherTxId,
+        date: "2026-10-01",
+        payeeName: "Grocer",
+        description: null,
+        amount: -499,
+        currencyCode: "USD",
+      });
+      expect(page.data.find((c) => c.id === manual.id)?.source).toEqual({
+        kind: "warranty",
+        warrantyId: kettle.id,
+        name: "Kettle",
+        purchaseDate: "2026-09-01",
+      });
+      expect(page.data.map((c) => c.id)).not.toContain(receipt.id);
+
+      const searched = await asAlice(() =>
+        candidates().list(aliceId, warrantyId, { q: "kettle" }),
+      );
+      expect(searched.data.map((c) => c.id)).toEqual([manual.id]);
+
+      const firstPage = await asAlice(() =>
+        candidates().list(aliceId, warrantyId, { limit: 1 }),
+      );
+      expect(firstPage.data).toHaveLength(1);
+      expect(firstPage.hasMore).toBe(true);
+    });
+
+    it("refuses to copy the purchase's own attachment onto the warranty, writing nothing", async () => {
+      const receipt = await asAlice(() =>
+        attachments.create(
+          aliceId,
+          { kind: "transaction", id: linkedTxId },
+          upload("receipt.png", png(8)),
+        ),
+      );
+
+      await expect(
+        asAlice(() =>
+          copies().copyToWarranty(aliceId, warrantyId, {
+            sourceAttachmentId: receipt.id,
+            documentKind: "receipt",
+          }),
+        ),
+      ).rejects.toThrow(/already on this warranty/);
+      expect(await rowsOf("warranty_id", warrantyId)).toEqual([]);
     });
   });
 
@@ -606,6 +891,12 @@ describe("A warranty survives a backup round trip", () => {
             recomputeSecurity: async () => ({}),
             recomputeLinkedSecurities: async () => undefined,
           },
+        },
+        // Not the subject: the post-restore rate history fill reaches the FX
+        // provider (rate-history-catch-up.service.ts).
+        {
+          provide: RateHistoryCatchUpService,
+          useValue: { start: () => undefined },
         },
         // The restore's bond series recovery finds nothing to recover here.
         {
@@ -753,11 +1044,11 @@ describe("A warranty survives a backup round trip", () => {
     expect(restored).toMatchObject({
       name: "Dishwasher",
       serial_numbers: ["SN-1", "SN-2"],
-      price: "1299.9900",
+      price: "1299.99000000",
       expires_on: "2028-10-01",
       txn_user: target.id,
       payee_user: target.id,
-      txn_amount: "-1299.9900",
+      txn_amount: "-1299.99000000",
     });
     expect(restored.id).not.toBe(warranty.id);
 

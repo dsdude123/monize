@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useRef } from 'react';
-import { useRouter } from 'next/navigation';
+import { useReportRouter } from '@/hooks/useReportRouter';
 import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/Button';
 import { Skeleton } from '@/components/ui/LoadingSkeleton';
@@ -13,6 +13,7 @@ import { useReportData } from '@/hooks/useReportData';
 import { usePersistedAccountId } from '@/hooks/usePersistedAccountFilter';
 import { ReportError } from '@/components/reports/ReportError';
 import { ReportToolbarActions } from '@/components/reports/ReportToolbarActions';
+import { ReportToolbar } from '@/components/reports/ReportToolbar';
 import { LoanDetailView } from '@/components/accounts/loan-detail/LoanDetailView';
 import { LineOfCreditView } from '@/components/accounts/loan-detail/LineOfCreditView';
 import type { AccountType } from '@/types/account';
@@ -20,6 +21,9 @@ import type { Transaction } from '@/types/transaction';
 import type { LoanScenario } from '@/types/loan-scenario';
 import type { LoanRateChange } from '@/types/loan-rate-change';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { AccountSelect } from '@/components/accounts/shared/AccountSelect';
+import { accountSelectOption } from '@/lib/account-utils';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 const DEBT_ACCOUNT_TYPES: AccountType[] = ['LOAN', 'MORTGAGE', 'LINE_OF_CREDIT'];
 
@@ -33,7 +37,7 @@ const ACCOUNT_STORAGE_KEY = 'monize-reports-loan-overpayment-simulator-account';
  */
 export function LoanOverpaymentSimulatorReport() {
   const t = useTranslations('reports');
-  const router = useRouter();
+  const router = useReportRouter();
   /**
    * The loan view publishes its PDF export here instead of drawing its own
    * button below the card, the way the account detail header already takes it.
@@ -118,7 +122,7 @@ export function LoanOverpaymentSimulatorReport() {
 
   if (accountsLoading) {
     return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
+      <div className={`${CARD_CLASS} p-6`}>
         <div className="space-y-4">
           <Skeleton className="h-8 w-1/3" />
           <Skeleton className="h-64 w-full" />
@@ -129,7 +133,7 @@ export function LoanOverpaymentSimulatorReport() {
 
   if (accounts.length === 0) {
     return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
+      <div className={`${CARD_CLASS} p-6`}>
         <EmptyState title={t('loanOverpayment.empty')} />
       </div>
     );
@@ -137,27 +141,36 @@ export function LoanOverpaymentSimulatorReport() {
 
   return (
     <div className="space-y-6">
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-              {t('loanOverpayment.labelSelectAccount')}
-            </label>
-            <select
-              value={selectedAccountId}
-              onChange={(e) => setSelectedAccountId(e.target.value)}
-              className="rounded-md border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 min-w-[200px]"
-            >
-              {accounts
-                .slice()
-                .sort((a, b) => a.name.localeCompare(b.name))
-                .map((account) => (
-                  <option key={account.id} value={account.id}>
-                    {account.name}
-                  </option>
-                ))}
-            </select>
-          </div>
+      <div className={`${CARD_CLASS} p-4`}>
+        <ReportToolbar
+          align="end"
+          account={
+            <div>
+              <AccountSelect
+                label={t('loanOverpayment.labelSelectAccount')}
+                value={selectedAccountId}
+                onChange={(e) => setSelectedAccountId(e.target.value)}
+                options={accounts
+                  .slice()
+                  .sort((a, b) => a.name.localeCompare(b.name))
+                  .map((account) => accountSelectOption(account, account.name))}
+                className="min-w-[200px]"
+              />
+            </div>
+          }
+          actions={
+            <>
+              {/* Disabled rather than absent while the loan view is not up (no
+                  account, a line of credit, or still loading): there is nothing to
+                  export yet, and a button that comes and goes moves the row. */}
+              <ReportToolbarActions
+                onExportPdf={() => { void exportPdfRef.current?.(); }}
+                disabled={!showsLoanDetail}
+                className="sm:self-auto"
+              />
+            </>
+          }
+        >
           {selectedAccount && (
             <Button
               variant="outline"
@@ -167,21 +180,13 @@ export function LoanOverpaymentSimulatorReport() {
               {t('loanOverpayment.viewTransactions')}
             </Button>
           )}
-          {/* Disabled rather than absent while the loan view is not up (no
-              account, a line of credit, or still loading): there is nothing to
-              export yet, and a button that comes and goes moves the row. */}
-          <ReportToolbarActions
-            onExportPdf={() => { void exportPdfRef.current?.(); }}
-            disabled={!showsLoanDetail}
-            className="sm:self-auto"
-          />
-        </div>
+        </ReportToolbar>
       </div>
 
       {selectedAccount && isRevolving && <LineOfCreditView account={selectedAccount} />}
 
       {selectedAccount && !isRevolving && dataLoading && (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
+        <div className={`${CARD_CLASS} p-6`}>
           <Skeleton className="h-64 w-full" />
         </div>
       )}

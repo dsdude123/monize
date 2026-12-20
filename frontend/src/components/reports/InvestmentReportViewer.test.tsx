@@ -96,6 +96,8 @@ describe('InvestmentReportViewer', () => {
     expect(screen.getByText('BBB')).toBeInTheDocument();
     expect(screen.getByText(/As of 2024-06-10/)).toBeInTheDocument();
     expect(screen.getByText(/2 holdings/)).toBeInTheDocument();
+    // INV-CHARGE-006: the Fees and taxes column and the gains are the gain side.
+    expect(screen.getByTestId('investment-gain-note')).toHaveTextContent(/after investment fees and taxes/);
   });
 
   /**
@@ -385,6 +387,36 @@ describe('InvestmentReportViewer', () => {
     expect(screen.getByText('$100 USD')).toBeInTheDocument();
   });
 
+  it('rounds a base-currency product once at the base currency places in the CSV', async () => {
+    mockGetById.mockResolvedValue(report);
+    mockExecute.mockResolvedValue({
+      ...result,
+      baseCurrency: 'CAD',
+      columns: ['symbol', 'marketValue'],
+      groups: [
+        {
+          key: 'all',
+          label: '',
+          rows: [
+            // 2.003984 * 1.25 = 2.50498: the cell reads 2.50, and so must the file.
+            { id: '1', currency: 'USD', baseExchangeRate: 1.25, values: { symbol: 'AAA', marketValue: 2.003984 } },
+          ],
+        },
+      ],
+      rowCount: 1,
+    });
+    await renderViewer();
+    await screen.findByText('AAA');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'CAD' }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }));
+    });
+    const exportedRows = mockExportToCsv.mock.calls.at(-1)?.[2];
+    expect(exportedRows[0][1]).toBe(2.5);
+  });
+
   it('renders an unknown marker in base mode when a row has no rate to base', async () => {
     // baseExchangeRate is null when no rate exists for the pair. `num * null`
     // coerces to 0, so without the guard a real foreign holding rendered as
@@ -489,5 +521,67 @@ describe('InvestmentReportViewer', () => {
     await screen.findByText('AAA');
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     expect(mockPush).toHaveBeenCalledWith('/reports/investment/r1/edit');
+  });
+
+  describe('pivot layout', () => {
+    const pivot = {
+      measure: 'marketValue',
+      rows: {
+        field: 'ACCOUNT',
+        overlapping: false,
+        headers: [
+          { key: 'a1', label: 'RRSP', depth: 0 },
+          { key: 'a2', label: 'TFSA', depth: 0 },
+        ],
+      },
+      columns: {
+        field: 'SECURITY_TYPE',
+        overlapping: false,
+        headers: [
+          { key: 'ETF', label: 'ETF', depth: 0 },
+          { key: 'Stock', label: 'Stock', depth: 0 },
+        ],
+      },
+      cells: {
+        a1: { ETF: { value: 50, count: 1 }, Stock: { value: 100, count: 1 } },
+        a2: { Stock: { value: 30, count: 1 } },
+      },
+      rowTotals: { a1: { value: 150, count: 2 }, a2: { value: 30, count: 1 } },
+      columnTotals: { ETF: { value: 50, count: 1 }, Stock: { value: 130, count: 2 } },
+      grandTotal: { value: 180, count: 3 },
+      percentOf: 'NONE',
+    };
+
+    beforeEach(() => {
+      mockExecute.mockResolvedValue({ ...result, rowCount: 3, pivot });
+    });
+
+    it('shows the pivot in place of the holdings list, in the base currency', async () => {
+      await renderViewer();
+      const table = await screen.findByTestId('pivot-table');
+      expect(within(table).getByText('Account / Security type')).toBeInTheDocument();
+      expect(within(table).getByText('$180')).toBeInTheDocument();
+      expect(within(table).getByText('$130')).toBeInTheDocument();
+      // No currency switch: a pivot sums holdings in different currencies.
+      expect(screen.queryByRole('group', { name: 'Currency' })).toBeNull();
+      // Its cells open nothing: holdings have no register by account and security.
+      expect(within(table).queryAllByRole('button')).toHaveLength(0);
+    });
+
+    it('exports the pivot as shown, swapped, from the toolbar', async () => {
+      await renderViewer();
+      await screen.findByTestId('pivot-table');
+      fireEvent.click(screen.getByRole('button', { name: 'Swap rows and columns' }));
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'CSV' }));
+      });
+      const [, headers, rows] = mockExportToCsv.mock.calls[0];
+      expect(headers).toEqual(['Security type / Account', 'RRSP', 'TFSA', 'Total']);
+      expect(rows[1]).toEqual(['Stock', 100, 30, 130]);
+      expect(rows[2]).toEqual(['Total', 150, 30, 180]);
+    });
   });
 });
