@@ -201,7 +201,7 @@
   },
   "mapCategories": {
     "heading": "Mappa categorie",
-    "description": "Le seguenti categorie sono state trovate nel file QIF. Abbinale a categorie esistenti o creane di nuove.",
+    "description": "Le seguenti categorie sono state trovate nel file importato. Abbinale a categorie esistenti o creane di nuove.",
     "needAttention": "{count} richiedono attenzione",
     "matchedCategories": "{count} abbinate a categorie",
     "matchedLoans": "{count} abbinate a prestiti",
@@ -235,7 +235,7 @@
   },
   "mapSecurities": {
     "heading": "Mappa titoli",
-    "description": "I seguenti titoli sono stati trovati nel file QIF. Abbinali a titoli esistenti o creane di nuovi.",
+    "description": "I seguenti titoli sono stati trovati nel file importato. Abbinali a titoli esistenti o creane di nuovi.",
     "needAttention": "{count} richiedono attenzione",
     "ready": "{count} pronti",
     "lookingUp": "Ricerca titoli in corso...",
@@ -255,7 +255,7 @@
   },
   "mapAccounts": {
     "heading": "Mappa conti di trasferimento",
-    "description": "I seguenti conti di trasferimento sono stati trovati nel file QIF. Abbinali a conti esistenti o creane di nuovi.",
+    "description": "I seguenti conti di trasferimento sono stati trovati nel file importato. Abbinali a conti esistenti o creane di nuovi.",
     "mapToExisting": "Abbina a esistente",
     "orCreateNew": "O crea nuovo",
     "newAccountNamePlaceholder": "Nome nuovo conto",
@@ -296,6 +296,18 @@
       "missingProceeds": "Vendita senza prezzo né ricavo",
       "missingSplitRatio": "Frazionamento senza rapporto"
     },
+    "rejectedReasonHints": {
+      "missingSecurity": "Queste azioni richiedono un titolo, ma la cella del titolo è vuota.",
+      "missingQuantity": "Queste azioni richiedono una quantità di quote, ma la cella della quantità è vuota o pari a zero, oppure non è abbinata alcuna colonna di quantità.",
+      "missingAmount": "La cella dell'importo è vuota o pari a zero, quindi non c'è liquidità da registrare. Una riga la cui azione non è riconosciuta viene importata come liquidità solo se ha un importo; se è un movimento di quote, aggiungi il suo valore di azione alle parole chiave di quell'azione nel passaggio di abbinamento delle colonne.",
+      "missingProceeds": "Una vendita richiede un prezzo o un importo del ricavato, ed entrambe le celle sono vuote o pari a zero.",
+      "missingSplitRatio": "Un frazionamento richiede il suo rapporto nella colonna della quantità, e quella cella è vuota o pari a zero."
+    },
+    "rejectedRow": "Riga {row}",
+    "rejectedRowInFile": "{file}, riga {row}",
+    "rejectedRowCells": "data {date}, azione {action}, titolo {security}, importo {amount}",
+    "rejectedEmptyCell": "(vuoto)",
+    "rejectedMoreRows": "e {count, plural, one {# altra riga} other {altre # righe}}",
     "rejectedGoBack": "Torna al passaggio di mappatura delle colonne per modificare le colonne o le parole chiave operazione.",
     "unreadableDatesNotice": "{count, plural, one {# riga ha una data che non può essere letta} other {# righe hanno date che non possono essere lette}} come {format} e non {count, plural, one {verrà importata} other {verranno importate}}:",
     "unreadableDateRow": "Riga {line}: \"{rawDate}\"",

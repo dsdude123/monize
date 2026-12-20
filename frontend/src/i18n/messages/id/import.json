@@ -201,7 +201,7 @@
   },
   "mapCategories": {
     "heading": "Petakan Kategori",
-    "description": "Kategori berikut ditemukan di file QIF Anda. Petakan ke kategori yang ada atau buat yang baru.",
+    "description": "Kategori berikut ditemukan di file impor Anda. Petakan ke kategori yang ada atau buat yang baru.",
     "needAttention": "{count} perlu perhatian",
     "matchedCategories": "{count} dicocokkan ke kategori",
     "matchedLoans": "{count} dicocokkan ke pinjaman",
@@ -235,7 +235,7 @@
   },
   "mapSecurities": {
     "heading": "Petakan Sekuritas",
-    "description": "Sekuritas berikut ditemukan di file QIF Anda. Petakan ke sekuritas yang ada atau buat yang baru.",
+    "description": "Sekuritas berikut ditemukan di file impor Anda. Petakan ke sekuritas yang ada atau buat yang baru.",
     "needAttention": "{count} perlu perhatian",
     "ready": "{count} siap",
     "lookingUp": "Mencari sekuritas...",
@@ -255,7 +255,7 @@
   },
   "mapAccounts": {
     "heading": "Petakan Akun Transfer",
-    "description": "Akun transfer berikut ditemukan di file QIF Anda. Petakan ke akun yang ada atau buat yang baru.",
+    "description": "Akun transfer berikut ditemukan di file impor Anda. Petakan ke akun yang ada atau buat yang baru.",
     "mapToExisting": "Petakan ke yang ada",
     "orCreateNew": "Atau buat baru",
     "newAccountNamePlaceholder": "Nama akun baru",
@@ -296,6 +296,18 @@
       "missingProceeds": "Penjualan tanpa harga atau hasil penjualan",
       "missingSplitRatio": "Pemecahan tanpa rasio"
     },
+    "rejectedReasonHints": {
+      "missingSecurity": "Tindakan ini memerlukan sekuritas, tetapi sel sekuritas kosong.",
+      "missingQuantity": "Tindakan ini memerlukan jumlah saham, tetapi sel jumlah kosong atau nol, atau tidak ada kolom jumlah yang dipetakan.",
+      "missingAmount": "Sel nominal kosong atau nol, jadi tidak ada kas yang dicatat. Baris dengan tindakan yang tidak dikenali hanya diimpor sebagai kas jika memiliki nominal; jika itu pergerakan saham, tambahkan nilai tindakannya ke kata kunci tindakan tersebut pada langkah pemetaan kolom.",
+      "missingProceeds": "Penjualan memerlukan harga atau nominal hasil penjualan, dan kedua sel kosong atau nol.",
+      "missingSplitRatio": "Pemecahan saham memerlukan rasionya di kolom jumlah, dan sel itu kosong atau nol."
+    },
+    "rejectedRow": "Baris {row}",
+    "rejectedRowInFile": "{file}, baris {row}",
+    "rejectedRowCells": "tanggal {date}, tindakan {action}, sekuritas {security}, nominal {amount}",
+    "rejectedEmptyCell": "(kosong)",
+    "rejectedMoreRows": "dan {count, plural, other {# baris lainnya}}",
     "rejectedGoBack": "Kembali ke langkah pemetaan kolom untuk menyesuaikan kolom atau kata kunci tindakan.",
     "unreadableDatesNotice": "{count, plural, other {# baris}} memiliki tanggal yang tidak dapat dibaca sebagai {format} dan tidak akan diimpor:",
     "unreadableDateRow": "Baris {line}: \"{rawDate}\"",

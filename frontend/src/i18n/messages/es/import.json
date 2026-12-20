@@ -201,7 +201,7 @@
   },
   "mapCategories": {
     "heading": "Asignar Categorías",
-    "description": "Las siguientes categorías se encontraron en tu archivo QIF. Asígnalas a categorías existentes o crea nuevas.",
+    "description": "Las siguientes categorías se encontraron en tu archivo de importación. Asígnalas a categorías existentes o crea nuevas.",
     "needAttention": "{count} requieren atención",
     "matchedCategories": "{count} asignadas a categorías",
     "matchedLoans": "{count} asignadas a préstamos",
@@ -235,7 +235,7 @@
   },
   "mapSecurities": {
     "heading": "Asignar Valores",
-    "description": "Los siguientes valores se encontraron en tu archivo QIF. Asígnalos a valores existentes o crea nuevos.",
+    "description": "Los siguientes valores se encontraron en tu archivo de importación. Asígnalos a valores existentes o crea nuevos.",
     "needAttention": "{count} requieren atención",
     "ready": "{count} listos",
     "lookingUp": "Buscando valores...",
@@ -255,7 +255,7 @@
   },
   "mapAccounts": {
     "heading": "Asignar Cuentas de Transferencia",
-    "description": "Las siguientes cuentas de transferencia se encontraron en tu archivo QIF. Asígnalas a cuentas existentes o crea nuevas.",
+    "description": "Las siguientes cuentas de transferencia se encontraron en tu archivo de importación. Asígnalas a cuentas existentes o crea nuevas.",
     "mapToExisting": "Asignar a existente",
     "orCreateNew": "O crear nueva",
     "newAccountNamePlaceholder": "Nombre de nueva cuenta",
@@ -296,6 +296,18 @@
       "missingProceeds": "Venta sin precio ni importe obtenido",
       "missingSplitRatio": "División sin proporción"
     },
+    "rejectedReasonHints": {
+      "missingSecurity": "Estas acciones necesitan un valor, pero la celda del valor está vacía.",
+      "missingQuantity": "Estas acciones necesitan una cantidad de participaciones, pero la celda de cantidad está vacía o es cero, o no hay ninguna columna de cantidad asignada.",
+      "missingAmount": "La celda del importe está vacía o es cero, así que no hay efectivo que registrar. Una fila cuya acción no se reconoce solo se importa como efectivo si tiene un importe; si es un movimiento de participaciones, añade su valor de acción a las palabras clave de esa acción en el paso de asignación de columnas.",
+      "missingProceeds": "Una venta necesita un precio o un importe de ingresos, y ambas celdas están vacías o son cero.",
+      "missingSplitRatio": "Un desdoblamiento necesita su proporción en la columna de cantidad, y esa celda está vacía o es cero."
+    },
+    "rejectedRow": "Fila {row}",
+    "rejectedRowInFile": "{file}, fila {row}",
+    "rejectedRowCells": "fecha {date}, acción {action}, valor {security}, importe {amount}",
+    "rejectedEmptyCell": "(vacío)",
+    "rejectedMoreRows": "y {count, plural, one {# fila más} other {# filas más}}",
     "rejectedGoBack": "Vuelve al paso de mapeo de columnas para ajustar las columnas o las palabras clave de acción.",
     "unreadableDatesNotice": "{count, plural, one {# fila tiene una fecha que no se puede leer} other {# filas tienen fechas que no se pueden leer}} como {format} y no {count, plural, one {se importará} other {se importarán}}:",
     "unreadableDateRow": "Fila {line}: \"{rawDate}\"",

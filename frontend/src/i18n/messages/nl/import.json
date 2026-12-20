@@ -201,7 +201,7 @@
   },
   "mapCategories": {
     "heading": "Categorieën koppelen",
-    "description": "De volgende categorieën zijn gevonden in jouw QIF-bestand. Koppel ze aan bestaande categorieën of maak nieuwe aan.",
+    "description": "De volgende categorieën zijn gevonden in jouw importbestand. Koppel ze aan bestaande categorieën of maak nieuwe aan.",
     "needAttention": "{count} vereisen aandacht",
     "matchedCategories": "{count} gekoppeld aan categorieën",
     "matchedLoans": "{count} gekoppeld aan leningen",
@@ -235,7 +235,7 @@
   },
   "mapSecurities": {
     "heading": "Waardepapieren koppelen",
-    "description": "De volgende waardepapieren zijn gevonden in jouw QIF-bestand. Koppel ze aan bestaande waardepapieren of maak nieuwe aan.",
+    "description": "De volgende waardepapieren zijn gevonden in jouw importbestand. Koppel ze aan bestaande waardepapieren of maak nieuwe aan.",
     "needAttention": "{count} vereisen aandacht",
     "ready": "{count} gereed",
     "lookingUp": "Waardepapieren opzoeken...",
@@ -255,7 +255,7 @@
   },
   "mapAccounts": {
     "heading": "Overboekingsrekeningen koppelen",
-    "description": "De volgende overboekingsrekeningen zijn gevonden in jouw QIF-bestand. Koppel ze aan bestaande rekeningen of maak nieuwe aan.",
+    "description": "De volgende overboekingsrekeningen zijn gevonden in jouw importbestand. Koppel ze aan bestaande rekeningen of maak nieuwe aan.",
     "mapToExisting": "Koppelen aan bestaande",
     "orCreateNew": "Of nieuw aanmaken",
     "newAccountNamePlaceholder": "Naam nieuwe rekening",
@@ -296,6 +296,18 @@
       "missingProceeds": "Verkoop zonder koers of opbrengst",
       "missingSplitRatio": "Splitsing zonder verhouding"
     },
+    "rejectedReasonHints": {
+      "missingSecurity": "Deze acties hebben een waardepapier nodig, maar de cel voor het waardepapier is leeg.",
+      "missingQuantity": "Deze acties hebben een aantal stukken nodig, maar de cel voor het aantal is leeg of nul, of er is geen kolom voor het aantal gekoppeld.",
+      "missingAmount": "De cel voor het bedrag is leeg of nul, dus er is geen contant geld te boeken. Een rij waarvan de actie niet wordt herkend, wordt alleen als contante boeking geïmporteerd als die een bedrag heeft; is het een beweging van stukken, voeg de actiewaarde dan bij de stap kolomkoppeling toe aan de trefwoorden van die actie.",
+      "missingProceeds": "Een verkoop heeft een koers of een opbrengst nodig, en beide cellen zijn leeg of nul.",
+      "missingSplitRatio": "Een splitsing heeft de verhouding in de kolom voor het aantal nodig, en die cel is leeg of nul."
+    },
+    "rejectedRow": "Rij {row}",
+    "rejectedRowInFile": "{file}, rij {row}",
+    "rejectedRowCells": "datum {date}, actie {action}, waardepapier {security}, bedrag {amount}",
+    "rejectedEmptyCell": "(leeg)",
+    "rejectedMoreRows": "en {count, plural, one {# andere rij} other {# andere rijen}}",
     "rejectedGoBack": "Ga terug naar de stap kolomkoppeling om kolommen of actiesleutelwoorden aan te passen.",
     "unreadableDatesNotice": "{count, plural, one {# rij heeft een datum die} other {# rijen hebben datums die}} niet als {format} gelezen {count, plural, one {kan} other {kunnen}} worden en niet {count, plural, one {wordt} other {worden}} geïmporteerd:",
     "unreadableDateRow": "Rij {line}: \"{rawDate}\"",

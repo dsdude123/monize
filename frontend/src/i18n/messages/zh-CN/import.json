@@ -201,7 +201,7 @@
   },
   "mapCategories": {
     "heading": "映射分类",
-    "description": "以下分类在您的 QIF 文件中找到。将它们映射到现有分类或创建新分类。",
+    "description": "以下分类在您的导入文件中找到。将它们映射到现有分类或创建新分类。",
     "needAttention": "{count} 个需要关注",
     "matchedCategories": "{count} 个已匹配到分类",
     "matchedLoans": "{count} 个已匹配到贷款",
@@ -235,7 +235,7 @@
   },
   "mapSecurities": {
     "heading": "映射证券",
-    "description": "以下证券在您的 QIF 文件中找到。将它们映射到现有证券或创建新证券。",
+    "description": "以下证券在您的导入文件中找到。将它们映射到现有证券或创建新证券。",
     "needAttention": "{count} 个需要关注",
     "ready": "{count} 个已就绪",
     "lookingUp": "查询证券中...",
@@ -255,7 +255,7 @@
   },
   "mapAccounts": {
     "heading": "映射转账账户",
-    "description": "以下转账账户在您的 QIF 文件中找到。将它们映射到现有账户或创建新账户。",
+    "description": "以下转账账户在您的导入文件中找到。将它们映射到现有账户或创建新账户。",
     "mapToExisting": "映射到现有",
     "orCreateNew": "或创建新建",
     "newAccountNamePlaceholder": "新账户名称",
@@ -296,6 +296,18 @@
       "missingProceeds": "卖出缺少价格或成交金额",
       "missingSplitRatio": "拆股缺少比例"
     },
+    "rejectedReasonHints": {
+      "missingSecurity": "这些操作需要证券，但证券单元格为空。",
+      "missingQuantity": "这些操作需要份额数量，但数量单元格为空或为零，或者没有映射数量列。",
+      "missingAmount": "金额单元格为空或为零，因此没有可记账的现金。操作未被识别的行只有在有金额时才会作为现金导入；如果它是份额变动，请在列映射步骤中把它的操作值添加到对应操作的关键字中。",
+      "missingProceeds": "卖出需要价格或卖出所得金额，而两个单元格都为空或为零。",
+      "missingSplitRatio": "拆股需要在数量列中填写比例，而该单元格为空或为零。"
+    },
+    "rejectedRow": "第 {row} 行",
+    "rejectedRowInFile": "{file}，第 {row} 行",
+    "rejectedRowCells": "日期 {date}，操作 {action}，证券 {security}，金额 {amount}",
+    "rejectedEmptyCell": "（空）",
+    "rejectedMoreRows": "以及另外 {count, plural, other {# 行}}",
     "rejectedGoBack": "返回列映射步骤以调整列或操作关键词。",
     "unreadableDatesNotice": "{count, plural, other {# 行}}的日期无法按 {format} 读取，将不会导入：",
     "unreadableDateRow": "第 {line} 行：“{rawDate}”",

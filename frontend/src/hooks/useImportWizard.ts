@@ -277,6 +277,7 @@ export function useImportWizard() {
   const [fileType, setFileType] = useState<ImportFileType>('qif');
   const [csvHeaders, setCsvHeaders] = useState<string[]>([]);
   const [csvSampleRows, setCsvSampleRows] = useState<string[][]>([]);
+  const [csvColumnValues, setCsvColumnValues] = useState<string[][]>([]);
   const [csvColumnDateFormats, setCsvColumnDateFormats] = useState<(string | null)[]>([]);
   const [csvColumnMapping, setCsvColumnMapping] = useState<CsvColumnMappingConfig>(DEFAULT_CSV_COLUMN_MAPPING);
   const [csvTransferRules, setCsvTransferRules] = useState<CsvTransferRule[]>([]);
@@ -586,6 +587,7 @@ export function useImportWizard() {
         const headersResponse = await importApi.parseCsvHeaders(content);
         setCsvHeaders(headersResponse.headers);
         setCsvSampleRows(headersResponse.sampleRows);
+        setCsvColumnValues(headersResponse.columnValues);
         setCsvColumnDateFormats(headersResponse.columnDateFormats);
 
         // Store all file contents
@@ -795,6 +797,7 @@ export function useImportWizard() {
       const headersResponse = await importApi.parseCsvHeaders(importFiles[0].fileContent, delimiter);
       setCsvHeaders(headersResponse.headers);
       setCsvSampleRows(headersResponse.sampleRows);
+      setCsvColumnValues(headersResponse.columnValues);
       setCsvColumnDateFormats(headersResponse.columnDateFormats);
       setCsvColumnMapping(prev => ({ ...prev, delimiter }));
     } catch (error) {
@@ -813,6 +816,7 @@ export function useImportWizard() {
       const headersResponse = await importApi.parseCsvHeaders(importFiles[0].fileContent, csvColumnMapping.delimiter);
       setCsvHeaders(headersResponse.headers);
       setCsvSampleRows(headersResponse.sampleRows);
+      setCsvColumnValues(headersResponse.columnValues);
       setCsvColumnDateFormats(headersResponse.columnDateFormats);
     } catch (error) {
       toast.error(getErrorMessage(error, t('toasts.updateCsvPreviewFailed')));
@@ -1495,6 +1499,7 @@ export function useImportWizard() {
     setMultiAccountTypeChoices({});
     setCsvHeaders([]);
     setCsvSampleRows([]);
+    setCsvColumnValues([]);
     setCsvColumnDateFormats([]);
     setCsvColumnMapping(DEFAULT_CSV_COLUMN_MAPPING);
     setCsvTransferRules([]);
@@ -1577,7 +1582,7 @@ export function useImportWizard() {
     multiAccountTypeChoices, handleMultiAccountAccountTypeChange,
     // CSV-specific exports
     fileType,
-    csvHeaders, csvSampleRows, csvColumnDateFormats,
+    csvHeaders, csvSampleRows, csvColumnValues, csvColumnDateFormats,
     csvColumnMapping, handleCsvColumnMappingChange,
     handleCsvInvestmentModeChange,
     csvTransferRules, handleCsvTransferRulesChange,

@@ -1491,6 +1491,12 @@ export class CsvHeadersResponseDto {
       "Per column, the date format that reads the most of its values over the whole file, or null where none reads any",
   })
   columnDateFormats: (string | null)[];
+
+  @ApiProperty({
+    description:
+      "Distinct non-empty values per column across every data row (capped per column)",
+  })
+  columnValues: string[][];
 }
 
 export class ColumnMappingResponseDto {

@@ -201,7 +201,7 @@
   },
   "mapCategories": {
     "heading": "カテゴリのマッピング",
-    "description": "QIF ファイルで見つかったカテゴリです。既存のカテゴリにマッピングするか、新しいカテゴリを作成してください。",
+    "description": "インポートファイルで見つかったカテゴリです。既存のカテゴリにマッピングするか、新しいカテゴリを作成してください。",
     "needAttention": "{count} 件の対応が必要",
     "matchedCategories": "{count} 件のカテゴリに照合済み",
     "matchedLoans": "{count} 件のローンに照合済み",
@@ -235,7 +235,7 @@
   },
   "mapSecurities": {
     "heading": "有価証券のマッピング",
-    "description": "QIF ファイルで見つかった有価証券です。既存の有価証券にマッピングするか、新しい有価証券を作成してください。",
+    "description": "インポートファイルで見つかった有価証券です。既存の有価証券にマッピングするか、新しい有価証券を作成してください。",
     "needAttention": "{count} 件の対応が必要",
     "ready": "{count} 件の準備完了",
     "lookingUp": "有価証券を検索中...",
@@ -255,7 +255,7 @@
   },
   "mapAccounts": {
     "heading": "振替勘定科目のマッピング",
-    "description": "QIF ファイルで見つかった振替勘定科目です。既存の勘定科目にマッピングするか、新しい勘定科目を作成してください。",
+    "description": "インポートファイルで見つかった振替勘定科目です。既存の勘定科目にマッピングするか、新しい勘定科目を作成してください。",
     "mapToExisting": "既存にマッピング",
     "orCreateNew": "または新規作成",
     "newAccountNamePlaceholder": "新しい勘定科目名",
@@ -296,6 +296,18 @@
       "missingProceeds": "価格も売却代金もない売却",
       "missingSplitRatio": "分割比率のない株式分割"
     },
+    "rejectedReasonHints": {
+      "missingSecurity": "これらのアクションには有価証券が必要ですが、有価証券のセルが空です。",
+      "missingQuantity": "これらのアクションには株数が必要ですが、数量のセルが空かゼロであるか、数量の列がマッピングされていません。",
+      "missingAmount": "金額のセルが空かゼロのため、記帳する現金がありません。認識されないアクションの行は、金額がある場合にのみ現金として取り込まれます。株式の移動である場合は、列のマッピングの手順でそのアクションの値を該当するアクションのキーワードに追加してください。",
+      "missingProceeds": "売却には価格または売却代金が必要ですが、どちらのセルも空かゼロです。",
+      "missingSplitRatio": "分割には数量の列に比率が必要ですが、そのセルが空かゼロです。"
+    },
+    "rejectedRow": "{row} 行目",
+    "rejectedRowInFile": "{file}、{row} 行目",
+    "rejectedRowCells": "日付 {date}、アクション {action}、有価証券 {security}、金額 {amount}",
+    "rejectedEmptyCell": "(空)",
+    "rejectedMoreRows": "他 {count, plural, other {# 行}}",
     "rejectedGoBack": "列マッピングの手順に戻り、列またはアクションキーワードを調整してください。",
     "unreadableDatesNotice": "{count, plural, other {# 件の行}}は日付を {format} として読み取れないため、インポートされません:",
     "unreadableDateRow": "{line} 行目: 「{rawDate}」",

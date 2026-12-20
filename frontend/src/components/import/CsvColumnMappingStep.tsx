@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/Button';
 import { InfoTooltip } from '@/components/ui/InfoTooltip';
 import { CsvTransferRules } from './CsvTransferRules';
+import { CsvActionKeywordInput } from './CsvActionKeywordInput';
 import { ImportStep } from '@/app/import/import-utils';
 import {
   CsvColumnMappingConfig,
@@ -22,6 +23,8 @@ import { CARD_CLASS } from '@/components/ui/Card';
 interface CsvColumnMappingStepProps {
   headers: string[];
   sampleRows: string[][];
+  /** Distinct values per column over every data row, from the headers endpoint */
+  columnValues: string[][];
   /** Per column, the date format the server found reads most of the file. */
   columnDateFormats: (string | null)[];
   columnMapping: CsvColumnMappingConfig;
@@ -54,6 +57,7 @@ type AmountMode = 'single' | 'split';
 export function CsvColumnMappingStep({
   headers,
   sampleRows,
+  columnValues,
   columnDateFormats,
   columnMapping,
   onColumnMappingChange,
@@ -154,15 +158,23 @@ export function CsvColumnMappingStep({
     onNext();
   };
 
+  // Every distinct value in a column across the whole file; the sample rows
+  // hold only the first few, which hides actions that appear later. Without
+  // a header row the first row is data too.
+  const distinctValuesInColumn = (index: number): string[] => {
+    const values = columnValues[index] || [];
+    const firstRow = columnMapping.hasHeader ? '' : (headers[index] || '').trim();
+    return firstRow ? [...new Set([firstRow, ...values])] : values;
+  };
+
   const actionColumnValues = investmentMode && columnMapping.actionColumn !== undefined
-    ? [...new Set(sampleRows.map((row) => (row[columnMapping.actionColumn!] || '').trim()).filter(Boolean))]
+    ? distinctValuesInColumn(columnMapping.actionColumn)
     : [];
   const unmatchedActionValues = actionColumnValues.filter(
     (v) => classifyCsvActionValue(v, columnMapping.actionKeywords) === null,
   );
 
-  const handleActionKeywordsChange = (action: CanonicalInvestmentAction, text: string) => {
-    const values = text.split(',').map((v) => v.trim()).filter(Boolean);
+  const handleActionKeywordsChange = (action: CanonicalInvestmentAction, values: string[]) => {
     const next = { ...(columnMapping.actionKeywords || {}) };
     if (values.length > 0) {
       next[action] = values;
@@ -437,9 +449,7 @@ export function CsvColumnMappingStep({
                 </select>
               </div>
               {(() => {
-                const uniqueValues = [...new Set(
-                  sampleRows.map((row) => row[columnMapping.amountTypeColumn!] || '').filter(Boolean)
-                )];
+                const uniqueValues = distinctValuesInColumn(columnMapping.amountTypeColumn!);
                 return uniqueValues.length > 0 ? (
                   <p className="text-xs text-gray-500 dark:text-gray-400">
                     {t('csvMapping.valuesFound', { values: uniqueValues.join(', ') })}
@@ -636,12 +646,10 @@ export function CsvColumnMappingStep({
                           <label className="block text-xs text-gray-600 dark:text-gray-400 mb-1">
                             {t(`csvMapping.actionNames.${action}` as Parameters<typeof t>[0])}
                           </label>
-                          <input
-                            type="text"
-                            value={(columnMapping.actionKeywords?.[action] || []).join(', ')}
-                            onChange={(e) => handleActionKeywordsChange(action, e.target.value)}
+                          <CsvActionKeywordInput
+                            keywords={columnMapping.actionKeywords?.[action] || []}
+                            onKeywordsChange={(values) => handleActionKeywordsChange(action, values)}
                             placeholder={DEFAULT_INVESTMENT_ACTION_KEYWORDS[action].join(', ')}
-                            className="w-full px-2 py-1.5 text-sm border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
                           />
                         </div>
                       ))}

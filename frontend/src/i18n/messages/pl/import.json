@@ -201,7 +201,7 @@
   },
   "mapCategories": {
     "heading": "Przypisz kategorie",
-    "description": "W pliku QIF znaleziono poniższe kategorie. Przypisz je do istniejących kategorii lub utwórz nowe.",
+    "description": "W importowanym pliku znaleziono poniższe kategorie. Przypisz je do istniejących kategorii lub utwórz nowe.",
     "needAttention": "{count} wymaga uwagi",
     "matchedCategories": "{count} dopasowano do kategorii",
     "matchedLoans": "{count} dopasowano do pożyczek",
@@ -235,7 +235,7 @@
   },
   "mapSecurities": {
     "heading": "Przypisz papiery wartościowe",
-    "description": "W pliku QIF znaleziono poniższe papiery wartościowe. Przypisz je do istniejących lub utwórz nowe.",
+    "description": "W importowanym pliku znaleziono poniższe papiery wartościowe. Przypisz je do istniejących lub utwórz nowe.",
     "needAttention": "{count} wymaga uwagi",
     "ready": "{count} gotowych",
     "lookingUp": "Wyszukiwanie papierów wartościowych...",
@@ -255,7 +255,7 @@
   },
   "mapAccounts": {
     "heading": "Przypisz konta przelewów",
-    "description": "W pliku QIF znaleziono poniższe konta przelewów. Przypisz je do istniejących kont lub utwórz nowe.",
+    "description": "W importowanym pliku znaleziono poniższe konta przelewów. Przypisz je do istniejących kont lub utwórz nowe.",
     "mapToExisting": "Przypisz do istniejącego",
     "orCreateNew": "Lub utwórz nowe",
     "newAccountNamePlaceholder": "Nazwa nowego konta",
@@ -296,6 +296,18 @@
       "missingProceeds": "Sprzedaż bez ceny lub przychodu",
       "missingSplitRatio": "Podział bez współczynnika"
     },
+    "rejectedReasonHints": {
+      "missingSecurity": "Te operacje wymagają papieru wartościowego, ale komórka papieru wartościowego jest pusta.",
+      "missingQuantity": "Te operacje wymagają liczby jednostek, ale komórka ilości jest pusta lub równa zero albo nie przypisano kolumny ilości.",
+      "missingAmount": "Komórka kwoty jest pusta lub równa zero, więc nie ma gotówki do zaksięgowania. Wiersz z nierozpoznaną operacją jest importowany jako gotówka tylko wtedy, gdy ma kwotę; jeśli to ruch jednostek, dodaj jego wartość operacji do słów kluczowych tej operacji w kroku przypisywania kolumn.",
+      "missingProceeds": "Sprzedaż wymaga ceny lub kwoty wpływów, a obie komórki są puste lub równe zero.",
+      "missingSplitRatio": "Podział wymaga proporcji w kolumnie ilości, a ta komórka jest pusta lub równa zero."
+    },
+    "rejectedRow": "Wiersz {row}",
+    "rejectedRowInFile": "{file}, wiersz {row}",
+    "rejectedRowCells": "data {date}, operacja {action}, papier wartościowy {security}, kwota {amount}",
+    "rejectedEmptyCell": "(puste)",
+    "rejectedMoreRows": "i {count, plural, one {# inny wiersz} few {# inne wiersze} many {# innych wierszy} other {# innego wiersza}}",
     "rejectedGoBack": "Wróć do kroku mapowania kolumn, aby dostosować kolumny lub słowa kluczowe akcji.",
     "unreadableDatesNotice": "{count, plural, one {# wiersz ma datę, której nie można odczytać jako {format}, i nie zostanie zaimportowany} few {# wiersze mają daty, których nie można odczytać jako {format}, i nie zostaną zaimportowane} many {# wierszy ma daty, których nie można odczytać jako {format}, i nie zostanie zaimportowanych} other {# wiersza ma daty, których nie można odczytać jako {format}, i nie zostanie zaimportowanych}}:",
     "unreadableDateRow": "Wiersz {line}: \"{rawDate}\"",

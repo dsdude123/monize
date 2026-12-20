@@ -3707,6 +3707,7 @@ describe("ImportService", () => {
         headers: ["Date", "Amount", "Payee"],
         sampleRows: [["2025-01-01", "-50", "Store"]],
         rowCount: 1,
+        columnValues: [["2025-01-01"], ["-50"], ["Store"]],
         columnDateFormats: ["YYYY-MM-DD", null, null],
       });
 
@@ -3726,6 +3727,7 @@ describe("ImportService", () => {
         headers: ["Date", "Amount", "Payee"],
         sampleRows: [["2025-01-01", "-50", "Store"]],
         rowCount: 1,
+        columnValues: [["2025-01-01"], ["-50"], ["Store"]],
         columnDateFormats: ["YYYY-MM-DD", null, null],
       });
 
@@ -3859,7 +3861,21 @@ describe("ImportService", () => {
         actionCounts: { buy: 2, cashIn: 1 },
         cashFallbackValues: ["Journal"],
         uncostedShareRows: 1,
-        rejectedRows: [{ reason: "missingProceeds", count: 1 }],
+        rejectedRows: [
+          {
+            reason: "missingProceeds",
+            count: 1,
+            rows: [
+              {
+                rowNumber: 4,
+                date: "01/16/2026",
+                action: "Sell",
+                security: "AAPL",
+                amount: "",
+              },
+            ],
+          },
+        ],
       };
       mockedParseCsv.mockReturnValue({
         accountType: "INVESTMENT",

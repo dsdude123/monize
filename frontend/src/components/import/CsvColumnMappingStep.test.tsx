@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { useState } from 'react';
+import userEvent from '@testing-library/user-event';
 import { render } from '@/test/render';
 import { screen, fireEvent } from '@testing-library/react';
 import { CsvColumnMappingStep } from './CsvColumnMappingStep';
@@ -22,13 +24,23 @@ function defaultMapping(): CsvColumnMappingConfig {
   };
 }
 
+// What the headers endpoint answers for a file holding only these rows.
+function distinctColumnValues(rows: string[][]): string[][] {
+  const width = Math.max(0, ...rows.map((r) => r.length));
+  return Array.from({ length: width }, (_, i) => [
+    ...new Set(rows.map((r) => (r[i] || '').trim()).filter(Boolean)),
+  ]);
+}
+
 function renderStep(overrides: Record<string, unknown> = {}) {
+  const sampleRows = (overrides.sampleRows as string[][] | undefined) ?? [
+    ['2024-01-01', '100.00', 'Store', 'Food'],
+    ['2024-01-02', '50.00', 'Gas Station', 'Transport'],
+  ];
   const defaultProps = {
     headers: ['Date', 'Amount', 'Payee', 'Category'],
-    sampleRows: [
-      ['2024-01-01', '100.00', 'Store', 'Food'],
-      ['2024-01-02', '50.00', 'Gas Station', 'Transport'],
-    ],
+    sampleRows,
+    columnValues: distinctColumnValues(sampleRows),
     columnDateFormats: [],
     columnMapping: defaultMapping(),
     onColumnMappingChange: vi.fn(),
@@ -968,6 +980,42 @@ describe('CsvColumnMappingStep', () => {
       ).toBeInTheDocument();
     });
 
+    it('lists action values from every row, not only the sample rows', () => {
+      renderStep({
+        headers: investmentHeaders,
+        sampleRows: investmentRows,
+        columnValues: [[], ['Bought', 'Journal', 'Sold', 'Dividend Received']],
+        columnMapping: {
+          ...defaultMapping(),
+          amount: 5,
+          investmentMode: true,
+          actionColumn: 1,
+          securityColumn: 2,
+        },
+      });
+
+      expect(
+        screen.getByText('Action values found: Bought, Journal, Sold, Dividend Received'),
+      ).toBeInTheDocument();
+    });
+
+    it('counts the first row as data when the file has no header row', () => {
+      renderStep({
+        headers: investmentHeaders.map((h, i) => (i === 1 ? 'Sold' : h)),
+        sampleRows: investmentRows,
+        columnMapping: {
+          ...defaultMapping(),
+          hasHeader: false,
+          amount: 5,
+          investmentMode: true,
+          actionColumn: 1,
+          securityColumn: 2,
+        },
+      });
+
+      expect(screen.getByText('Action values found: Sold, Bought, Journal')).toBeInTheDocument();
+    });
+
     it('round-trips the action keyword editor', () => {
       const props = renderStep({
         headers: investmentHeaders,
@@ -994,6 +1042,53 @@ describe('CsvColumnMappingStep', () => {
       expect(props.onColumnMappingChange).toHaveBeenCalledWith(
         expect.objectContaining({ actionKeywords: { buy: ['acquisto', 'compra'] } }),
       );
+    });
+
+    it('lets a keyword list be typed with spaces and commas', async () => {
+      const user = userEvent.setup();
+      const seen: CsvColumnMappingConfig[] = [];
+      function ControlledStep() {
+        const [mapping, setMapping] = useState<CsvColumnMappingConfig>({
+          ...defaultMapping(),
+          amount: 5,
+          investmentMode: true,
+          actionColumn: 1,
+          securityColumn: 2,
+        });
+        return (
+          <CsvColumnMappingStep
+            headers={investmentHeaders}
+            sampleRows={investmentRows}
+            columnValues={distinctColumnValues(investmentRows)}
+            columnDateFormats={investmentHeaders.map(() => null)}
+            columnMapping={mapping}
+            onColumnMappingChange={(next) => { seen.push(next); setMapping(next); }}
+            onInvestmentModeChange={vi.fn()}
+            transferRules={[]}
+            onTransferRulesChange={vi.fn()}
+            accounts={[]}
+            savedMappings={[]}
+            onSaveMapping={vi.fn()}
+            onLoadMapping={vi.fn()}
+            onDeleteMapping={vi.fn()}
+            onDelimiterChange={vi.fn()}
+            onHasHeaderChange={vi.fn()}
+            isLoading={false}
+            onNext={vi.fn()}
+            setStep={vi.fn()}
+          />
+        );
+      }
+      render(<ControlledStep />);
+
+      await user.click(screen.getByText('Customize action keywords'));
+      const buyInput = screen.getByPlaceholderText(
+        'buy, bought, purchase, buy to open, you bought',
+      ) as HTMLInputElement;
+      await user.type(buyInput, 'market buy, bought');
+
+      expect(buyInput.value).toBe('market buy, bought');
+      expect(seen.at(-1)?.actionKeywords).toEqual({ buy: ['market buy', 'bought'] });
     });
 
     it('removes an action override when its keyword input is cleared', () => {

@@ -201,7 +201,7 @@
   },
   "mapCategories": {
     "heading": "Mapper les catégories",
-    "description": "Les catégories suivantes ont été trouvées dans votre fichier QIF. Associez-les à des catégories existantes ou créez-en de nouvelles.",
+    "description": "Les catégories suivantes ont été trouvées dans votre fichier d'import. Associez-les à des catégories existantes ou créez-en de nouvelles.",
     "needAttention": "{count} nécessite(nt) une attention",
     "matchedCategories": "{count} associée(s) à des catégories",
     "matchedLoans": "{count} associée(s) à des prêts",
@@ -235,7 +235,7 @@
   },
   "mapSecurities": {
     "heading": "Mapper les titres",
-    "description": "Les titres suivants ont été trouvés dans votre fichier QIF. Associez-les à des titres existants ou créez-en de nouveaux.",
+    "description": "Les titres suivants ont été trouvés dans votre fichier d'import. Associez-les à des titres existants ou créez-en de nouveaux.",
     "needAttention": "{count} nécessite(nt) une attention",
     "ready": "{count} prêt(s)",
     "lookingUp": "Recherche des titres…",
@@ -255,7 +255,7 @@
   },
   "mapAccounts": {
     "heading": "Mapper les comptes de virement",
-    "description": "Les comptes de virement suivants ont été trouvés dans votre fichier QIF. Associez-les à des comptes existants ou créez-en de nouveaux.",
+    "description": "Les comptes de virement suivants ont été trouvés dans votre fichier d'import. Associez-les à des comptes existants ou créez-en de nouveaux.",
     "mapToExisting": "Associer à l'existant",
     "orCreateNew": "Ou créer nouveau",
     "newAccountNamePlaceholder": "Nouveau nom de compte",
@@ -296,6 +296,18 @@
       "missingProceeds": "Vente sans cours ni produit",
       "missingSplitRatio": "Division sans ratio"
     },
+    "rejectedReasonHints": {
+      "missingSecurity": "Ces actions nécessitent un titre, mais la cellule du titre est vide.",
+      "missingQuantity": "Ces actions nécessitent une quantité de parts, mais la cellule de quantité est vide ou nulle, ou aucune colonne de quantité n'est associée.",
+      "missingAmount": "La cellule du montant est vide ou nulle, il n'y a donc aucun montant en espèces à enregistrer. Une ligne dont l'action n'est pas reconnue n'est importée comme mouvement d'espèces que si elle a un montant ; s'il s'agit d'un mouvement de titres, ajoutez sa valeur d'action aux mots-clés de cette action à l'étape d'association des colonnes.",
+      "missingProceeds": "Une vente nécessite un prix ou un montant de produit, et les deux cellules sont vides ou nulles.",
+      "missingSplitRatio": "Un fractionnement nécessite son ratio dans la colonne de quantité, et cette cellule est vide ou nulle."
+    },
+    "rejectedRow": "Ligne {row}",
+    "rejectedRowInFile": "{file}, ligne {row}",
+    "rejectedRowCells": "date {date}, action {action}, titre {security}, montant {amount}",
+    "rejectedEmptyCell": "(vide)",
+    "rejectedMoreRows": "et {count, plural, one {# autre ligne} other {# autres lignes}}",
     "rejectedGoBack": "Revenez à l'étape de mappage des colonnes pour ajuster les colonnes ou les mots-clés d'action.",
     "unreadableDatesNotice": "{count, plural, one {# ligne a une date qui ne peut pas être lue} other {# lignes ont des dates qui ne peuvent pas être lues}} au format {format} et ne {count, plural, one {sera pas importée} other {seront pas importées}} :",
     "unreadableDateRow": "Ligne {line} : « {rawDate} »",
