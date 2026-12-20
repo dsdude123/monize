@@ -4,6 +4,7 @@ import { AccountsModule } from "@/accounts/accounts.module";
 import { Account } from "@/accounts/entities/account.entity";
 import { updateAccountBalance } from "@/import/import-context";
 import { ImportEntityCreatorService } from "@/import/import-entity-creator.service";
+import { CurrenciesService } from "@/currencies/currencies.service";
 import { withScopedDb } from "@/common/db/scoped-db";
 import { withUserContext } from "@/common/db/with-context";
 import {
@@ -89,7 +90,7 @@ describe("import balance writes (integration, CONC-001)", () => {
         // One import transaction, one call per imported row, exactly as the QIF
         // and investment processors drive it.
         for (const amount of IMPORTED_AMOUNTS) {
-          await updateAccountBalance(m, accountId, amount);
+          await updateAccountBalance(m, accountId, amount, 4);
         }
       }),
     );
@@ -114,7 +115,7 @@ describe("import balance writes (integration, CONC-001)", () => {
 
     const firstDone = withUserContext(userId, () =>
       withScopedDb(dataSource, async (m) => {
-        await updateAccountBalance(m, accountId, 40.25);
+        await updateAccountBalance(m, accountId, 40.25, 4);
         signalFirstApplied();
         await firstCanCommit;
       }),
@@ -124,7 +125,7 @@ describe("import balance writes (integration, CONC-001)", () => {
 
     const secondDone = withUserContext(userId, () =>
       withScopedDb(dataSource, (m) =>
-        updateAccountBalance(m, accountId, -15.5),
+        updateAccountBalance(m, accountId, -15.5, 4),
       ),
     );
 
@@ -154,12 +155,9 @@ describe("import balance writes (integration, CONC-001)", () => {
 
     await withUserContext(userId, () =>
       withScopedDb(dataSource, (m) =>
-        new ImportEntityCreatorService().applyOpeningBalance(
-          m,
-          accountId,
-          snapshot,
-          100.1234,
-        ),
+        new ImportEntityCreatorService(
+          {} as CurrenciesService,
+        ).applyOpeningBalance(m, accountId, snapshot, 100.1234),
       ),
     );
 

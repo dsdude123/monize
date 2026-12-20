@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, act } from '@/test/render';
+import { render, screen, fireEvent, waitFor, act, within } from '@/test/render';
 import { PostTransactionDialog } from './PostTransactionDialog';
 import toast from 'react-hot-toast';
 
@@ -84,6 +84,19 @@ vi.mock('@/lib/forecast', () => ({
 }));
 
 vi.mock('@/lib/categoryUtils', () => ({
+  // The holder-aware builders, as the real ones shape them: "Parent: Child"
+  // labels, Transfer categories only where a transfer holds the category.
+  buildCategoryPickerOptions: (cats: any[], holder: string, toOption: (c: any, label: string) => unknown) =>
+    (cats || [])
+      .filter((c: any) => holder === 'transfer' || c.categoryType !== 'transfer')
+      .map((c: any) => {
+        const p = (cats || []).find((x: any) => x.id === c.parentId);
+        return toOption(c, p ? `${p.name}: ${c.name}` : c.name);
+      }),
+  getCategorySelectOptionsFor: (cats: any[], holder: string) =>
+    (cats || [])
+      .filter((c: any) => holder === 'transfer' || c.categoryType !== 'transfer')
+      .map((c: any) => ({ value: c.id, label: c.name })),
   buildCategoryTree: (cats: any[]) => (cats || []).map((c: any) => ({ category: c })),
 }));
 
@@ -396,7 +409,8 @@ describe('PostTransactionDialog', () => {
         fireEvent.click(screen.getByTestId('combobox-category-create'));
       });
 
-      expect(onCreateCategory).toHaveBeenCalledWith('vet bills');
+      // A category typed on an ordinary row or a category line is an Income or Expense one.
+    expect(onCreateCategory).toHaveBeenCalledWith('vet bills', 'category');
       expect(screen.getByTestId('combobox-category')).toHaveValue('c-new');
     });
 
@@ -744,7 +758,9 @@ describe('PostTransactionDialog', () => {
     });
   });
 
-  it('omits referenceNumber from payload when empty', async () => {
+  it('sends an empty referenceNumber when none is entered', async () => {
+    // An omitted key makes the backend fall back to the schedule's stored
+    // reference, so an empty field is sent as an empty string (issue #1979).
     const onPosted = vi.fn();
     render(<PostTransactionDialog {...defaultProps} onPosted={onPosted} />);
 
@@ -755,7 +771,73 @@ describe('PostTransactionDialog', () => {
     await waitFor(() => {
       expect(mockPostApi).toHaveBeenCalled();
       const payload = mockPostApi.mock.calls[0][1];
-      expect(payload.referenceNumber).toBeUndefined();
+      expect(payload.referenceNumber).toBe('');
+    });
+  });
+
+  // Issue #2647: the schedule's payment website is a link in the dialog.
+  it('links to the payment website stored on the schedule', () => {
+    render(
+      <PostTransactionDialog
+        {...defaultProps}
+        scheduledTransaction={{
+          ...defaultProps.scheduledTransaction,
+          paymentWebsite: 'https://www.hydro.example.com/account/pay',
+        }}
+      />,
+    );
+    const link = screen.getByRole('link', { name: 'hydro.example.com' });
+    expect(link).toHaveAttribute('href', 'https://www.hydro.example.com/account/pay');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(link.closest('p')).toHaveTextContent('Payment website: hydro.example.com');
+  });
+
+  it('shows no payment link when the schedule has none', () => {
+    render(<PostTransactionDialog {...defaultProps} />);
+    expect(screen.queryByText(/Payment website:/)).not.toBeInTheDocument();
+  });
+
+  it('never links a stored address that is not http(s)', () => {
+    render(
+      <PostTransactionDialog
+        {...defaultProps}
+        scheduledTransaction={{
+          ...defaultProps.scheduledTransaction,
+          paymentWebsite: 'javascript:alert(1)',
+        }}
+      />,
+    );
+    expect(screen.queryByText(/Payment website:/)).not.toBeInTheDocument();
+    expect(document.querySelector('a[href^="javascript"]')).toBeNull();
+  });
+
+  it('prefills the reference number stored on the schedule (issue #1979)', () => {
+    render(
+      <PostTransactionDialog
+        {...defaultProps}
+        scheduledTransaction={{ ...defaultProps.scheduledTransaction, referenceNumber: 'ACCT-42' }}
+      />,
+    );
+    const refInput = screen.getByPlaceholderText('Cheque #, confirmation #...') as HTMLInputElement;
+    expect(refInput.value).toBe('ACCT-42');
+  });
+
+  it('sends an empty referenceNumber when the stored one is cleared', async () => {
+    render(
+      <PostTransactionDialog
+        {...defaultProps}
+        scheduledTransaction={{ ...defaultProps.scheduledTransaction, referenceNumber: 'ACCT-42' }}
+      />,
+    );
+    fireEvent.change(screen.getByPlaceholderText('Cheque #, confirmation #...'), { target: { value: '' } });
+
+    const buttons = screen.getAllByText('Post Transaction');
+    fireEvent.click(buttons[buttons.length - 1]);
+
+    await waitFor(() => {
+      expect(mockPostApi).toHaveBeenCalled();
+      expect(mockPostApi.mock.calls[0][1].referenceNumber).toBe('');
     });
   });
 
@@ -950,6 +1032,34 @@ describe('PostTransactionDialog', () => {
     });
   });
 
+  it("shows a split investment line's template fees, taxes and income category read-only (docs/specs/investment-charges.md 2.4)", () => {
+    const splitTx = {
+      ...scheduledTransaction,
+      isSplit: true,
+      splits: [
+        { id: 'sp1', categoryId: 'c1', amount: -8, memo: '' },
+        {
+          id: 'sp2',
+          kind: 'investment',
+          amount: -7.99,
+          memo: '',
+          investmentAction: 'DIVIDEND',
+          investmentSecurity: { symbol: 'GEV', name: 'GE Vernova', currencyCode: 'USD' },
+          investmentCharges: [
+            { id: 'l1', kind: 'TAX', amount: 1.5, categoryId: null, category: null, memo: 'US withholding', sortOrder: 0 },
+          ],
+          investmentIncomeCategory: { id: 'cat-div', name: 'Dividends' },
+        },
+      ],
+    } as any;
+
+    render(<PostTransactionDialog {...defaultProps} scheduledTransaction={splitTx} />);
+    const summary = screen.getByTestId('scheduled-charges-summary');
+    expect(summary.textContent).toContain('GEV');
+    expect(summary.textContent).toContain('US withholding');
+    expect(summary.textContent).toContain('Dividends');
+  });
+
   // --- Split payload in POST ---
   it('sends split data in payload when isSplit is true', async () => {
     const onPosted = vi.fn();
@@ -965,6 +1075,61 @@ describe('PostTransactionDialog', () => {
         splits: expect.any(Array),
         categoryId: null,
       }));
+    });
+  });
+
+  // Issue #3119: lines that leave part of the amount unassigned ask what to do
+  // with the difference, as the transaction form does.
+  describe('unassigned split amount on post', () => {
+    // Amount -20 against lines of -8 and -7.99: -4.01 is unassigned.
+    const unbalanced = { ...splitTransaction, amount: -20 } as any;
+
+    const postUnbalanced = async () => {
+      render(<PostTransactionDialog {...defaultProps} scheduledTransaction={unbalanced} />);
+      const buttons = screen.getAllByText('Post Transaction');
+      await act(async () => {
+        fireEvent.click(buttons[buttons.length - 1]);
+      });
+      return screen.findByRole('dialog', { name: 'Unassigned split amount' });
+    };
+
+    const choose = async (dialog: HTMLElement, name: RegExp) => {
+      fireEvent.click(within(dialog).getByRole('radio', { name }));
+      await act(async () => {
+        fireEvent.click(within(dialog).getByRole('button', { name: 'OK' }));
+      });
+    };
+
+    it('asks before posting and posts nothing when the user goes back', async () => {
+      const dialog = await postUnbalanced();
+      expect(mockPostApi).not.toHaveBeenCalled();
+      expect(toast.error).not.toHaveBeenCalled();
+      expect(within(dialog).getByRole('radio', { name: /Go back/ })).toBeChecked();
+      await act(async () => {
+        fireEvent.click(within(dialog).getByRole('button', { name: 'OK' }));
+      });
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog', { name: 'Unassigned split amount' })).not.toBeInTheDocument(),
+      );
+      expect(mockPostApi).not.toHaveBeenCalled();
+    });
+
+    it("changes the amount to the lines' sum and posts", async () => {
+      const dialog = await postUnbalanced();
+      await choose(dialog, /Change the transaction amount/);
+      await waitFor(() => expect(mockPostApi).toHaveBeenCalledTimes(1));
+      const payload = mockPostApi.mock.calls[0][1];
+      expect(payload.amount).toBe(-15.99);
+      expect(payload.splits.map((s: any) => s.amount)).toEqual([-8, -7.99]);
+    });
+
+    it('spreads the difference over the lines in whole cents and posts', async () => {
+      const dialog = await postUnbalanced();
+      await choose(dialog, /Spread .* across the split lines/);
+      await waitFor(() => expect(mockPostApi).toHaveBeenCalledTimes(1));
+      const payload = mockPostApi.mock.calls[0][1];
+      expect(payload.amount).toBe(-20);
+      expect(payload.splits.map((s: any) => s.amount)).toEqual([-10.01, -9.99]);
     });
   });
 
@@ -1725,6 +1890,34 @@ describe('PostTransactionDialog', () => {
         expect(row.textContent).toContain('0.00');
       });
       expect(row.textContent).not.toContain('NaN');
+    });
+
+    it('shows the template fees and taxes read-only and labels the amount as the deposit (docs/specs/investment-charges.md 2.4)', () => {
+      const dividendTx = {
+        ...investmentTransaction,
+        investmentAction: 'DIVIDEND',
+        investmentQuantity: null,
+        investmentPrice: null,
+        investmentTotalAmount: 7.5,
+        investmentCommission: 2.5,
+        investmentCharges: [
+          { id: 'l1', kind: 'TAX', amount: 2.5, categoryId: null, category: null, memo: 'US withholding', sortOrder: 0 },
+        ],
+        investmentIncomeCategoryId: 'cat-div',
+        investmentIncomeCategory: { id: 'cat-div', name: 'Dividends' },
+      };
+      render(
+        <PostTransactionDialog
+          {...defaultProps}
+          scheduledTransaction={dividendTx}
+        />,
+      );
+      expect(screen.getByLabelText('Net deposited')).toBeInTheDocument();
+      const summary = screen.getByTestId('scheduled-charges-summary');
+      expect(summary.textContent).toContain('US withholding');
+      expect(summary.textContent).toContain('Dividends');
+      // Read-only: no editor, no amount box for a line.
+      expect(screen.queryByTestId('charges-table')).not.toBeInTheDocument();
     });
 
     it('prefills investmentTotalAmount from nextOverride for DIVIDEND', () => {
@@ -2628,5 +2821,230 @@ describe('PostTransactionDialog - rate lookup while stepping the date', () => {
     // No rate and no pinned amount: the backend resolves for the posting date.
     expect(payload.exchangeRate).toBeUndefined();
     expect(payload.amount).toBeUndefined();
+  });
+});
+
+// Issue #2096: an estimated occurrence opens at its month's estimate.
+describe('PostTransactionDialog: an estimated schedule (issue #2096)', () => {
+  const baseRow = {
+    id: 's1', name: 'Heating', amount: -999, currencyCode: 'CAD',
+    accountId: 'a1', categoryId: 'c1', description: '',
+    nextDueDate: '2025-02-15T00:00:00Z', isTransfer: false, isSplit: false,
+    account: { name: 'Checking' },
+  } as any;
+  const statedOverride = {
+    amount: -250, categoryId: 'c1', description: null,
+    overrideDate: '2025-02-15', isSplit: false, splits: null,
+  };
+  const defaultProps = {
+    isOpen: true,
+    scheduledTransaction: baseRow,
+    categories: [{ id: 'c1', name: 'Utilities', parentId: null }] as any[],
+    accounts: [{ id: 'a1', name: 'Checking', currentBalance: 5000 }] as any[],
+    scheduledTransactions: [] as any[],
+    futureTransactions: [] as any[],
+    onClose: vi.fn(),
+    onPosted: vi.fn(),
+  };
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const estimate = (months: Record<string, { amount: number; basis: 'seasonal' | 'recent' }>) => ({
+    status: Object.keys(months).length > 0 ? 'estimated' : 'no-history',
+    currencyCode: 'CAD',
+    months,
+    paymentCount: Object.keys(months).length > 0 ? 6 : 0,
+    latestPaymentDate: Object.keys(months).length > 0 ? '2025-01-15' : null,
+    growthRate: null,
+    historyMonths: 24,
+    missingPair: null,
+  });
+  const heating = {
+    // The snapshot amount, -999, is what the dialog must not post.
+    ...baseRow,
+    amountIsEstimated: true,
+    amountEstimate: estimate({ '2025-02': { amount: -212.5, basis: 'seasonal' } }),
+  } as any;
+
+  it("posts the month's estimate and says it is one", async () => {
+    mockPostApi.mockClear();
+    render(<PostTransactionDialog {...defaultProps} scheduledTransaction={heating} />);
+
+    expect(screen.getByText(/This amount is an estimate/)).toBeInTheDocument();
+    const buttons = screen.getAllByText('Post Transaction');
+    fireEvent.click(buttons[buttons.length - 1]);
+
+    await waitFor(() => {
+      expect(mockPostApi).toHaveBeenCalledWith(
+        's1',
+        expect.objectContaining({ amount: -212.5 }),
+      );
+    });
+  });
+
+  it('refuses to post an unknown estimate left empty', async () => {
+    mockPostApi.mockClear();
+    render(
+      <PostTransactionDialog
+        {...defaultProps}
+        scheduledTransaction={{ ...heating, amountEstimate: estimate({}) }}
+      />,
+    );
+
+    const buttons = screen.getAllByText('Post Transaction');
+    fireEvent.click(buttons[buttons.length - 1]);
+
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith(
+        "This occurrence's estimated amount is unknown. Enter the amount to post it.",
+      );
+    });
+    expect(mockPostApi).not.toHaveBeenCalled();
+  });
+
+  it('posts an override that states the amount, not the estimate', async () => {
+    mockPostApi.mockClear();
+    render(
+      <PostTransactionDialog
+        {...defaultProps}
+        scheduledTransaction={{
+          ...heating,
+          nextOverride: statedOverride,
+        }}
+      />,
+    );
+
+    expect(screen.queryByText(/This amount is an estimate/)).not.toBeInTheDocument();
+    const buttons = screen.getAllByText('Post Transaction');
+    fireEvent.click(buttons[buttons.length - 1]);
+
+    await waitFor(() => {
+      expect(mockPostApi).toHaveBeenCalledWith(
+        's1',
+        expect.objectContaining({ amount: -250 }),
+      );
+    });
+  });
+});
+
+// Issue #2458: an estimated bill entered in another currency opens at its
+// month's estimate in the biller's currency, converted at the posting date's
+// rate, never at the stored biller amount.
+describe('PostTransactionDialog: an estimated foreign-currency bill (issue #2458)', () => {
+  const foreignEstimated = {
+    id: 's-fx', name: 'Streaming', amount: -140, currencyCode: 'CAD',
+    originalAmount: -100, originalCurrencyCode: 'USD', exchangeRate: 1.4,
+    accountId: 'a1', categoryId: 'c1', description: '',
+    nextDueDate: '2026-03-01T00:00:00Z', isTransfer: false, isSplit: false,
+    account: { name: 'Checking' },
+    amountIsEstimated: true,
+    amountEstimate: {
+      status: 'estimated',
+      currencyCode: 'CAD',
+      originalCurrencyCode: 'USD',
+      exchangeRate: 1.4,
+      months: { '2026-03': { amount: -154, basis: 'recent', originalAmount: -110 } },
+      paymentCount: 3,
+      latestPaymentDate: '2026-02-01',
+      growthRate: null,
+      historyMonths: 24,
+      missingPair: null,
+    },
+  } as any;
+  const props = {
+    isOpen: true,
+    scheduledTransaction: foreignEstimated,
+    categories: [{ id: 'c1', name: 'Entertainment', parentId: null }] as any[],
+    accounts: [{ id: 'a1', name: 'Checking', currentBalance: 5000, fxFeePercent: null }] as any[],
+    scheduledTransactions: [] as any[],
+    futureTransactions: [] as any[],
+    onClose: vi.fn(),
+    onPosted: vi.fn(),
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetRateForDate.mockResolvedValue(1.5);
+  });
+
+  it("opens at the month's biller-currency estimate and sends it", async () => {
+    await act(async () => {
+      render(<PostTransactionDialog {...props} />);
+    });
+    await waitFor(() => expect(mockGetRateForDate).toHaveBeenCalledWith('USD', 'CAD', '2026-03-01'));
+
+    const amount = screen.getByLabelText('Amount in USD') as HTMLInputElement;
+    expect(amount.value).toContain('110');
+    expect(screen.getByText(/This amount is an estimate/)).toBeInTheDocument();
+
+    const buttons = screen.getAllByText('Post Transaction');
+    await act(async () => {
+      fireEvent.click(buttons[buttons.length - 1]);
+    });
+    await waitFor(() => {
+      expect(mockPostApi).toHaveBeenCalledWith(
+        's-fx',
+        expect.objectContaining({ originalAmount: -110 }),
+      );
+    });
+    expect(mockPostApi.mock.calls[0][1]).not.toHaveProperty('amount');
+  });
+
+  it('opens an unknown estimate at zero and refuses to post it unchanged', async () => {
+    await act(async () => {
+      render(
+        <PostTransactionDialog
+          {...props}
+          scheduledTransaction={{
+            ...foreignEstimated,
+            amountEstimate: { ...foreignEstimated.amountEstimate, status: 'no-history', months: {} },
+          }}
+        />,
+      );
+    });
+    await waitFor(() => expect(mockGetRateForDate).toHaveBeenCalled());
+
+    const buttons = screen.getAllByText('Post Transaction');
+    await act(async () => {
+      fireEvent.click(buttons[buttons.length - 1]);
+    });
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith(
+        "This occurrence's estimated amount is unknown. Enter the amount to post it.",
+      );
+    });
+    expect(mockPostApi).not.toHaveBeenCalled();
+  });
+
+  it('posts a typed foreign amount for an unknown estimate while the rate preview has not answered', async () => {
+    mockGetRateForDate.mockRejectedValue(new Error('offline'));
+    await act(async () => {
+      render(
+        <PostTransactionDialog
+          {...props}
+          scheduledTransaction={{
+            ...foreignEstimated,
+            amountEstimate: { ...foreignEstimated.amountEstimate, status: 'no-history', months: {} },
+          }}
+        />,
+      );
+    });
+    const amountInput = screen.getByLabelText('Amount in USD');
+    await act(async () => {
+      fireEvent.change(amountInput, { target: { value: '-120' } });
+      fireEvent.blur(amountInput);
+    });
+
+    const buttons = screen.getAllByText('Post Transaction');
+    await act(async () => {
+      fireEvent.click(buttons[buttons.length - 1]);
+    });
+    await waitFor(() => {
+      expect(mockPostApi).toHaveBeenCalledWith(
+        's-fx',
+        expect.objectContaining({ originalAmount: -120 }),
+      );
+    });
   });
 });

@@ -2,10 +2,10 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslations } from 'next-intl';
+import { HelpLink } from '@/components/help/HelpLink';
 import {
   ScheduledTransaction,
   ScheduledTransactionOverride,
-  FrequencyType,
   LoanOccurrence,
   LoanOccurrencesProjection,
   SelectedLoanOccurrence,
@@ -13,12 +13,13 @@ import {
 import { useDateFormat } from '@/hooks/useDateFormat';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { parseLocalDate } from '@/lib/utils';
-import { advanceByFrequency, anchorDayOf, isOneTime } from '@/lib/frequency';
+import { advanceSchedule, isOneTime, SteppableSchedule } from '@/lib/frequency';
 import { Modal } from '@/components/ui/Modal';
 import { LOAN_OCCURRENCES_MAX_COUNT, scheduledTransactionsApi } from '@/lib/scheduled-transactions';
 import { isLoanBillCandidate } from '@/lib/loan-occurrence';
 import { createLogger } from '@/lib/logger';
 import { useLoanOccurrenceMissingText } from './useLoanOccurrenceMissingText';
+import { estimatedOccurrenceAmount, occurrenceFollowsEstimate } from '@/lib/scheduled-effective-amount';
 
 const logger = createLogger('OccurrenceDatePicker');
 
@@ -47,9 +48,8 @@ type LoanAmountsState =
 
 function calculateNextDates(
   startDate: string,
-  frequency: FrequencyType,
+  schedule: SteppableSchedule,
   count: number,
-  startAnchor?: string | null,
 ): string[] {
   const dates: string[] = [];
   let currentDate = parseLocalDate(startDate);
@@ -62,8 +62,8 @@ function calculateNextDates(
     dates.push(`${year}-${month}-${day}`);
 
     // One-time schedules have no next occurrence.
-    if (isOneTime(frequency)) return dates;
-    currentDate = advanceByFrequency(currentDate, frequency, anchorDayOf(startAnchor, currentDate));
+    if (isOneTime(schedule)) return dates;
+    currentDate = advanceSchedule(currentDate, schedule);
   }
 
   return dates;
@@ -105,11 +105,20 @@ export function OccurrenceDatePicker({
     const count = scheduledTransaction.occurrencesRemaining ?? 5;
     return calculateNextDates(
       scheduledTransaction.nextDueDate,
-      scheduledTransaction.frequency,
+      {
+        frequency: scheduledTransaction.frequency,
+        startDate: scheduledTransaction.startDate,
+        customRecurrence: scheduledTransaction.customRecurrence,
+      },
       count,
-      scheduledTransaction.startDate,
     );
-  }, [scheduledTransaction.nextDueDate, scheduledTransaction.startDate, scheduledTransaction.frequency, scheduledTransaction.occurrencesRemaining]);
+  }, [
+    scheduledTransaction.nextDueDate,
+    scheduledTransaction.startDate,
+    scheduledTransaction.frequency,
+    scheduledTransaction.customRecurrence,
+    scheduledTransaction.occurrencesRemaining,
+  ]);
 
   // Build the final list of dates to display:
   // - For each calculated date, if it has an override, show the override date instead
@@ -208,7 +217,14 @@ export function OccurrenceDatePicker({
       title={t('occurrencePicker.title')}
     >
       <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">
-        {t('occurrencePicker.description', { name: scheduledTransaction.name })}
+        {t.rich('occurrencePicker.description', {
+          name: scheduledTransaction.name,
+          guide: (chunks) => (
+            <HelpLink link="billOccurrenceOverride" className="font-medium underline hover:text-gray-700 dark:hover:text-gray-200">
+              {chunks}
+            </HelpLink>
+          ),
+        })}
       </p>
 
       {loanAmounts.kind === 'loading' && (
@@ -246,6 +262,11 @@ export function OccurrenceDatePicker({
           const hasOverride = overrideDateSet.has(date);
           const isNextDue = date === nextDueDate;
           const override = hasOverride ? overrideByDate.get(date) : undefined;
+          // Each month's estimate, where this occurrence follows it (issue
+          // #2096): the figure the forecast projects for the date it falls on.
+          const estimate = occurrenceFollowsEstimate(scheduledTransaction, override)
+            ? estimatedOccurrenceAmount(scheduledTransaction, override?.overrideDate ?? date)
+            : undefined;
           const changes: string[] = [];
           if (override) {
             if (override.originalDate !== override.overrideDate) {
@@ -254,7 +275,14 @@ export function OccurrenceDatePicker({
             // A priced loan occurrence shows its own amount below, override
             // included; comparing the override with the template would set it
             // against a figure the occurrence never had.
-            if (!pricedProjection && override.amount != null && Number(override.amount) !== Number(scheduledTransaction.amount)) {
+            // An estimated schedule's stored amount is only a snapshot, so any
+            // amount an override states is a change (issue #2096).
+            if (
+              !pricedProjection &&
+              override.amount != null &&
+              (scheduledTransaction.amountIsEstimated === true ||
+                Number(override.amount) !== Number(scheduledTransaction.amount))
+            ) {
               changes.push(t('occurrencePicker.amountChange', { amount: formatCurrency(Math.abs(override.amount), scheduledTransaction.currencyCode) }));
             }
             if (override.category && override.categoryId !== scheduledTransaction.categoryId) {
@@ -324,6 +352,15 @@ export function OccurrenceDatePicker({
                       {t('loanOccurrence.notProjected')}
                     </span>
                   )}
+                </div>
+              )}
+              {estimate !== undefined && (
+                <div className="mt-1 text-sm text-gray-700 dark:text-gray-300">
+                  {estimate === null
+                    ? t('occurrencePicker.estimateUnknown')
+                    : t('occurrencePicker.estimatedAmount', {
+                        amount: formatCurrency(estimate, scheduledTransaction.currencyCode),
+                      })}
                 </div>
               )}
               {changes.length > 0 && (

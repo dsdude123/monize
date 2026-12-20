@@ -5,11 +5,15 @@ import {
   ConflictException,
   Logger,
   Inject,
+  Optional,
   forwardRef,
 } from "@nestjs/common";
+import { I18nService } from "nestjs-i18n";
+import { markSuperseded } from "../common/db/delete-audit";
 import { DataSource, EntityManager, In, IsNull } from "typeorm";
 import { withScopedDb } from "../common/db/scoped-db";
-import { lockHoldingScope } from "../common/db/locks";
+import { lockCategoryOwnerShared, lockHoldingScope } from "../common/db/locks";
+import { holdDeliveriesOf } from "../deliveries/delivery-carry-over";
 import {
   Account,
   AccountType,
@@ -54,16 +58,24 @@ import {
   UpdateColumnMappingDto,
   CsvHeadersResponseDto,
   ColumnMappingResponseDto,
+  ImportDuplicateDecisionDto,
+  ImportDuplicatesResponseDto,
+  SKIPPED_ROWS_LIMIT,
 } from "./dto/import.dto";
 import {
+  accountMoneyDecimals,
+  assertImportAmountPrecision,
   ImportContext,
+  loadMoneyDecimals,
   recordSkippedRow,
   restoreRowCounters,
   snapshotRowCounters,
   updateAccountBalance,
   closedAccountError,
+  mappedSecurityIds,
 } from "./import-context";
 import { loadHeldExternalIds } from "./ofx-external-id";
+import { MONEY_SCALE, roundMoney } from "../common/round.util";
 import { isExternalIdConflict } from "../transactions/transaction-external-id";
 import { ImportEntityCreatorService } from "./import-entity-creator.service";
 import { ImportPostProcessingService } from "./import-post-processing.service";
@@ -83,6 +95,20 @@ import { tr } from "../i18n/translate";
 import { TransactionRulesApplierService } from "../transaction-rules/transaction-rules-applier.service";
 import { insertCategoryIfAbsent } from "./insert-category-if-absent";
 import { splitCategoryPath } from "./category-path.util";
+import { QifCategoryTaxTarget, writeQifCategoryTax } from "./qif-category-tax";
+import { storedLanguageTranslator } from "./stored-language-translator";
+import { assertAccountCurrencyKindIn } from "../accounts/account-currency-kind.util";
+import { TransactionsService } from "../transactions/transactions.service";
+import {
+  fileDuplicateRows,
+  ImportDuplicateDecisionRefusedException,
+  ImportDuplicatesChangedException,
+  loanCategoryNames,
+  mergeFileRow,
+  pairFileRows,
+  planFileDuplicates,
+  type FileDuplicatePlan,
+} from "./import-duplicates";
 
 @Injectable()
 export class ImportService {
@@ -97,6 +123,11 @@ export class ImportService {
     private rulesApplier: TransactionRulesApplierService,
     @Inject(forwardRef(() => HoldingsService))
     private holdingsService: HoldingsService,
+    @Inject(forwardRef(() => TransactionsService))
+    private transactionsService: TransactionsService,
+    // Global in the app; absent, a neutral tax form is named in English.
+    @Optional()
+    private readonly i18n?: I18nService,
   ) {}
 
   /**
@@ -173,22 +204,37 @@ export class ImportService {
     userId: string,
     dto: ImportQifDto,
   ): Promise<ImportResultDto> {
-    const validation = validateQifContent(dto.content);
-    if (!validation.valid) {
-      throw new BadRequestException(validation.error);
-    }
-
-    const result = parseQif(dto.content, dto.dateFormat as DateFormat);
-
     return this.importParsedTransactions(
       userId,
-      result,
+      this.parseQifForImport(dto),
       dto.accountId,
       dto.categoryMappings,
       dto.accountMappings,
       dto.securityMappings,
       dto.dateFormat as DateFormat,
+      dto.duplicateDecisions,
     );
+  }
+
+  /** The possible duplicates an import of this QIF file would find; writes nothing. */
+  async findQifDuplicates(
+    userId: string,
+    dto: ImportQifDto,
+  ): Promise<ImportDuplicatesResponseDto> {
+    return this.findFileDuplicates(
+      userId,
+      this.parseQifForImport(dto),
+      dto.accountId,
+      dto.categoryMappings,
+    );
+  }
+
+  private parseQifForImport(dto: ImportQifDto): QifParseResult {
+    const validation = validateQifContent(dto.content);
+    if (!validation.valid) {
+      throw new BadRequestException(validation.error);
+    }
+    return parseQif(dto.content, dto.dateFormat as DateFormat);
   }
 
   // --- Multi-account QIF ---
@@ -233,11 +279,19 @@ export class ImportService {
       }
     }
 
+    const unreadable = result.accountBlocks
+      .flatMap((block) => block.unreadableAmountRows ?? [])
+      .sort((a, b) => a.rowNumber - b.rowNumber);
+    const unreadableDates = result.accountBlocks
+      .flatMap((block) => block.unreadableDateRows ?? [])
+      .sort((a, b) => a.rowNumber - b.rowNumber);
+
     return {
       isMultiAccount: result.isMultiAccount,
       categoryDefs: result.categoryDefs.map((c) => ({
         name: c.name,
         description: c.description,
+        // income-flag-ok: the parsed file's own flag
         isIncome: c.isIncome,
       })),
       tagDefs: result.tagDefs.map((t) => ({
@@ -249,6 +303,30 @@ export class ImportService {
       securities: Array.from(allSecurities).sort(),
       detectedDateFormat: result.detectedDateFormat,
       sampleDates: result.sampleDates,
+      ...(unreadableDates.length > 0
+        ? {
+            unreadableDates: {
+              count: unreadableDates.length,
+              rows: unreadableDates
+                .slice(0, SKIPPED_ROWS_LIMIT)
+                .map(({ rowNumber, rawDate }) => ({ rowNumber, rawDate })),
+            },
+          }
+        : {}),
+      ...(unreadable.length > 0
+        ? {
+            unreadableAmounts: {
+              count: unreadable.length,
+              rows: unreadable
+                .slice(0, SKIPPED_ROWS_LIMIT)
+                .map(({ rowNumber, rawAmount, field }) => ({
+                  rowNumber,
+                  rawAmount,
+                  ...(field !== undefined ? { field } : {}),
+                })),
+            },
+          }
+        : {}),
     };
   }
 
@@ -296,6 +374,9 @@ export class ImportService {
     const settledScheduleIds = new Set<string>();
     const importStartTime = new Date();
     let hasInvestment = false;
+    // The securities this file named, mapped or created: the only ones the
+    // post-import price backfill fetches history for (#2931).
+    const importedSecurityIds = new Set<string>();
 
     const importResult: ImportResultDto = {
       imported: 0,
@@ -320,8 +401,12 @@ export class ImportService {
     // bad row roll back without discarding the rest of the file.
     try {
       await withScopedDb(this.dataSource, async (manager) => {
-        // First lock of the transaction: advisory before row locks.
+        // First locks of the transaction: advisory before row locks, the
+        // holdings scope before the category owner's
+        // (`docs/specs/investment-charges.md` section 7.5). The shared
+        // category lock holds a type change off every category the rows take.
         await this.lockImportedHoldingScopes(manager, userId);
+        await lockCategoryOwnerShared(manager, userId);
 
         // The user's import-trigger rules, once for the whole file (design 6.3).
         const importRules = await this.rulesApplier.loadRulesFor(
@@ -425,10 +510,15 @@ export class ImportService {
         // Step 6: Import transactions per account block
         for (const block of result.accountBlocks) {
           let accountId = accountNameToId.get(block.accountName);
+          // Records the parse left out count with the rest of an unresolved block.
+          const blockRecords =
+            block.transactions.length +
+            (block.unreadableAmountRows?.length ?? 0) +
+            (block.unreadableDateRows?.length ?? 0);
           if (!accountId) {
-            importResult.errors += block.transactions.length;
+            importResult.errors += blockRecords;
             importResult.errorMessages.push(
-              `Skipped ${block.transactions.length} transactions: could not resolve account "${block.accountName}"`,
+              `Skipped ${blockRecords} transactions: could not resolve account "${block.accountName}"`,
             );
             continue;
           }
@@ -437,7 +527,7 @@ export class ImportService {
             where: { id: accountId },
           });
           if (!account) {
-            importResult.errors += block.transactions.length;
+            importResult.errors += blockRecords;
             importResult.errorMessages.push(
               `Account "${block.accountName}" (${accountId}) not found in database`,
             );
@@ -478,6 +568,10 @@ export class ImportService {
             userId,
             accountId,
             account,
+            moneyDecimals: await loadMoneyDecimals(
+              manager,
+              account.currencyCode,
+            ),
             categoryMap,
             accountMap,
             loanCategoryMap: new Map(),
@@ -494,8 +588,49 @@ export class ImportService {
             importRules,
           };
 
+          // The parse left these records out; the result names them.
+          // In file order, as the single-account path lists them.
+          const leftOut = [
+            ...(block.unreadableDateRows ?? []).map((row) => ({
+              row: {
+                date: "",
+                amount: row.amount,
+                payee: row.payee,
+                rowNumber: row.rowNumber,
+                rawDate: row.rawDate,
+                ...(row.rawAmount !== undefined
+                  ? { rawAmount: row.rawAmount }
+                  : {}),
+              },
+              reason: row.isTransfer
+                ? ("unreadableDateTransfer" as const)
+                : ("unreadableDate" as const),
+            })),
+            ...(block.unreadableAmountRows ?? []).map((row) => ({
+              row: {
+                date: row.date,
+                amount: 0,
+                payee: row.payee,
+                rowNumber: row.rowNumber,
+                rawAmount: row.rawAmount,
+                field: row.field,
+              },
+              reason: row.isTransfer
+                ? ("unreadableAmountTransfer" as const)
+                : ("unreadableAmount" as const),
+            })),
+          ].sort((x, y) => x.row.rowNumber - y.row.rowNumber);
+          for (const { row, reason } of leftOut) {
+            recordSkippedRow(importResult, row, reason, account.currencyCode);
+          }
+
           // Apply opening balance
           if (block.openingBalance !== null) {
+            assertImportAmountPrecision(
+              ctx,
+              block.openingBalance,
+              "opening balance",
+            );
             await this.entityCreator.applyOpeningBalance(
               manager,
               accountId,
@@ -552,6 +687,9 @@ export class ImportService {
         }
 
         await this.rebuildImportedHoldings(manager, userId, affectedAccountIds);
+        for (const securityId of mappedSecurityIds(securityMap)) {
+          importedSecurityIds.add(securityId);
+        }
 
         // Post-block cleanup: detect and remove Quicken merged split transfers
         // that were imported before their split counterparts (reverse block order).
@@ -583,6 +721,7 @@ export class ImportService {
       hasInvestment,
       affectedAccountIds,
       settledScheduleIds,
+      importedSecurityIds,
     );
 
     // Detect loan/mortgage accounts needing payment setup
@@ -606,6 +745,7 @@ export class ImportService {
     processedCategories: Map<string, string>,
     importResult: ImportResultDto,
   ): Promise<void> {
+    const taxTargets: QifCategoryTaxTarget[] = [];
     for (const def of categoryDefs) {
       // For Quicken categories starting with underscore, use description as name
       const effectiveName =
@@ -629,6 +769,24 @@ export class ImportService {
       if (def.name !== effectiveName) {
         categoryMap.set(def.name, leafId);
       }
+      taxTargets.push({
+        categoryId: leafId,
+        taxRelated: def.taxRelated,
+        taxSchedule: def.taxSchedule,
+      });
+    }
+
+    // T and R: fill blanks only, so a category the user already set up keeps
+    // its tax settings. A neutral form is named in the user's stored
+    // language, as the Money import names it, so both find the same form.
+    const tax = await writeQifCategoryTax(
+      manager,
+      userId,
+      taxTargets,
+      await storedLanguageTranslator(manager, this.i18n, userId),
+    );
+    if (tax.neutralLines > 0) {
+      importResult.neutralTaxLines = tax.neutralLines;
     }
   }
 
@@ -792,6 +950,9 @@ export class ImportService {
       // Create new account. Every named block has a type by now: the
       // import refused before its transaction began otherwise.
       const accountType = block.accountType as AccountType;
+      // INV-CRYPTO-001, before this account's write; a refusal rolls the
+      // whole import back.
+      await assertAccountCurrencyKindIn(manager, accountType, currencyCode);
 
       if (accountType === AccountType.INVESTMENT) {
         // Create investment account pair
@@ -944,22 +1105,39 @@ export class ImportService {
     userId: string,
     dto: ImportOfxDto,
   ): Promise<ImportResultDto> {
-    const validation = validateOfxContent(dto.content);
-    if (!validation.valid) {
-      throw new BadRequestException(validation.error);
-    }
-
-    const result = parseOfx(dto.content);
-
+    // The figures are read at the storage scale; the processor refuses any
+    // that carry more places than the destination account's currency does.
     return this.importParsedTransactions(
       userId,
-      result,
+      this.parseOfxForImport(dto),
       dto.accountId,
       dto.categoryMappings,
       dto.accountMappings,
       [],
       dto.dateFormat as DateFormat,
+      dto.duplicateDecisions,
     );
+  }
+
+  /** The possible duplicates an import of this OFX file would find; writes nothing. */
+  async findOfxDuplicates(
+    userId: string,
+    dto: ImportOfxDto,
+  ): Promise<ImportDuplicatesResponseDto> {
+    return this.findFileDuplicates(
+      userId,
+      this.parseOfxForImport(dto),
+      dto.accountId,
+      dto.categoryMappings,
+    );
+  }
+
+  private parseOfxForImport(dto: ImportOfxDto): QifParseResult {
+    const validation = validateOfxContent(dto.content);
+    if (!validation.valid) {
+      throw new BadRequestException(validation.error);
+    }
+    return parseOfx(dto.content);
   }
 
   // --- CSV ---
@@ -996,6 +1174,32 @@ export class ImportService {
     userId: string,
     dto: ImportCsvDto,
   ): Promise<ImportResultDto> {
+    return this.importParsedTransactions(
+      userId,
+      this.parseCsvForImport(dto),
+      dto.accountId,
+      dto.categoryMappings,
+      dto.accountMappings,
+      dto.securityMappings || [],
+      dto.dateFormat as DateFormat,
+      dto.duplicateDecisions,
+    );
+  }
+
+  /** The possible duplicates an import of this CSV file would find; writes nothing. */
+  async findCsvDuplicates(
+    userId: string,
+    dto: ImportCsvDto,
+  ): Promise<ImportDuplicatesResponseDto> {
+    return this.findFileDuplicates(
+      userId,
+      this.parseCsvForImport(dto),
+      dto.accountId,
+      dto.categoryMappings,
+    );
+  }
+
+  private parseCsvForImport(dto: ImportCsvDto): QifParseResult {
     const validation = validateCsvContent(dto.content);
     if (!validation.valid) {
       throw new BadRequestException(validation.error);
@@ -1029,6 +1233,7 @@ export class ImportService {
       quantityColumn: dto.columnMapping.quantityColumn,
       priceColumn: dto.columnMapping.priceColumn,
       commissionColumn: dto.columnMapping.commissionColumn,
+      taxColumn: dto.columnMapping.taxColumn,
       actionKeywords: dto.columnMapping.actionKeywords,
     };
 
@@ -1040,17 +1245,60 @@ export class ImportService {
       }),
     );
 
-    const result = parseCsv(dto.content, csvConfig, transferRules);
+    return parseCsv(dto.content, csvConfig, transferRules);
+  }
 
-    return this.importParsedTransactions(
-      userId,
-      result,
-      dto.accountId,
-      dto.categoryMappings,
-      dto.accountMappings,
-      dto.securityMappings || [],
-      dto.dateFormat as DateFormat,
-    );
+  /**
+   * The possible duplicates of a parsed file in its destination account
+   * (docs/specs/import-duplicate-review.md section 5), paired by the functions
+   * the import uses inside its transaction. Read-only. An investment file, or a
+   * brokerage account, has none: its rows are not compared.
+   */
+  private async findFileDuplicates(
+    userId: string,
+    result: QifParseResult,
+    accountId: string,
+    categoryMappings: CategoryMappingDto[],
+  ): Promise<ImportDuplicatesResponseDto> {
+    return withScopedDb(this.dataSource, async (manager) => {
+      const account = await manager.getRepository(Account).findOne({
+        where: { id: accountId, userId },
+      });
+      if (!account) {
+        throw new NotFoundException(
+          tr("errors.import.accountNotFound", "Account not found"),
+        );
+      }
+      const answer: ImportDuplicatesResponseDto = {
+        accountId,
+        currencyCode: account.currencyCode,
+        rows: [],
+      };
+      if (
+        result.accountType === "INVESTMENT" ||
+        account.accountSubType === AccountSubType.INVESTMENT_BROKERAGE
+      ) {
+        return answer;
+      }
+      const decimals = await loadMoneyDecimals(manager, account.currencyCode);
+      const held = await loadHeldExternalIds(
+        manager,
+        accountId,
+        result.transactions,
+      );
+      const pairs = await pairFileRows(
+        manager,
+        userId,
+        accountId,
+        result.transactions,
+        held,
+        loanCategoryNames(categoryMappings),
+      );
+      return {
+        ...answer,
+        rows: fileDuplicateRows(result.transactions, pairs, decimals),
+      };
+    });
   }
 
   // --- Column Mapping CRUD ---
@@ -1218,10 +1466,37 @@ export class ImportService {
         end: endDate,
       },
       detectedDateFormat: result.detectedDateFormat,
+      ...(result.dateFormatConclusive !== undefined
+        ? { dateFormatConclusive: result.dateFormatConclusive }
+        : {}),
       sampleDates: result.sampleDates,
       openingBalance: result.openingBalance,
       openingBalanceDate: result.openingBalanceDate,
       investmentSummary: result.investmentSummary,
+      ...(result.unreadableDateRows
+        ? {
+            unreadableDates: {
+              count: result.unreadableDateRows.length,
+              rows: result.unreadableDateRows
+                .slice(0, SKIPPED_ROWS_LIMIT)
+                .map(({ rowNumber, rawDate }) => ({ rowNumber, rawDate })),
+            },
+          }
+        : {}),
+      ...(result.unreadableAmountRows
+        ? {
+            unreadableAmounts: {
+              count: result.unreadableAmountRows.length,
+              rows: result.unreadableAmountRows
+                .slice(0, SKIPPED_ROWS_LIMIT)
+                .map(({ rowNumber, rawAmount, field }) => ({
+                  rowNumber,
+                  rawAmount,
+                  ...(field !== undefined ? { field } : {}),
+                })),
+            },
+          }
+        : {}),
     };
   }
 
@@ -1233,13 +1508,25 @@ export class ImportService {
     accountMappings: AccountMappingDto[],
     securityMappings?: SecurityMappingDto[],
     _dateFormat?: DateFormat,
+    duplicateDecisions: readonly ImportDuplicateDecisionDto[] = [],
   ): Promise<ImportResultDto> {
-    const account = await withScopedDb(this.dataSource, (manager) =>
-      manager.getRepository(Account).findOne({
-        where: { id: accountId, userId },
-      }),
+    // The account currency's money precision is read with the account; the
+    // processors refuse a file amount that carries more places than it.
+    const { account, moneyDecimals } = await withScopedDb(
+      this.dataSource,
+      async (manager) => {
+        const found = await manager.getRepository(Account).findOne({
+          where: { id: accountId, userId },
+        });
+        return {
+          account: found,
+          moneyDecimals: found
+            ? await loadMoneyDecimals(manager, found.currencyCode)
+            : undefined,
+        };
+      },
     );
-    if (!account) {
+    if (!account || moneyDecimals === undefined) {
       throw new NotFoundException(
         tr("errors.import.accountNotFound", "Account not found"),
       );
@@ -1296,6 +1583,12 @@ export class ImportService {
     affectedAccountIds.add(accountId);
     const settledScheduleIds = new Set<string>();
     const importStartTime = new Date();
+    // What a "delete mine and import" deletion moved, dispatched after the
+    // commit rather than inside the import's transaction.
+    const deferredRecompute = {
+      accountIds: new Set<string>(),
+      securityIds: new Set<string>(),
+    };
 
     const importResult: ImportResultDto = {
       imported: 0,
@@ -1315,19 +1608,67 @@ export class ImportService {
       },
     };
 
+    // The parse already left these rows out; the result names them in file
+    // order, so the first SKIPPED_ROWS_LIMIT listed are the file's first.
+    const leftOutRows = [
+      ...(result.unreadableDateRows ?? []).map((row) => ({
+        row: {
+          date: "",
+          amount: row.amount,
+          payee: row.payee,
+          rowNumber: row.rowNumber,
+          rawDate: row.rawDate,
+          ...(row.rawAmount !== undefined ? { rawAmount: row.rawAmount } : {}),
+        },
+        reason: row.isTransfer
+          ? ("unreadableDateTransfer" as const)
+          : ("unreadableDate" as const),
+      })),
+      ...(result.unreadableAmountRows ?? []).map((row) => ({
+        row: {
+          date: row.date,
+          amount: 0,
+          payee: row.payee,
+          rowNumber: row.rowNumber,
+          rawAmount: row.rawAmount,
+          field: row.field,
+        },
+        reason: row.isTransfer
+          ? ("unreadableAmountTransfer" as const)
+          : ("unreadableAmount" as const),
+      })),
+      ...(result.rejectedInvestmentRows ?? []).map((row) => ({
+        row: {
+          date: row.date,
+          amount: row.amount,
+          payee: row.payee,
+          rowNumber: row.rowNumber,
+        },
+        reason: row.reason,
+      })),
+    ].sort((a, b) => a.row.rowNumber - b.row.rowNumber);
+    for (const { row, reason } of leftOutRows) {
+      recordSkippedRow(importResult, row, reason, account.currencyCode);
+    }
+
     // One transaction for the whole import, exactly as the former QueryRunner
     // block was: per-transaction SAVEPOINTs inside it let a single bad row roll
     // back without discarding the rest of the file.
     try {
       await withScopedDb(this.dataSource, async (manager) => {
-        // First lock of the transaction: advisory before row locks.
+        // First locks of the transaction: advisory before row locks, the
+        // holdings scope before the category owner's
+        // (`docs/specs/investment-charges.md` section 7.5). The shared
+        // category lock holds a type change off every category the rows take.
         await this.lockImportedHoldingScopes(manager, userId);
+        await lockCategoryOwnerShared(manager, userId);
 
         const ctx: ImportContext = {
           manager,
           userId,
           accountId,
           account,
+          moneyDecimals,
           categoryMap,
           accountMap,
           loanCategoryMap,
@@ -1353,6 +1694,22 @@ export class ImportService {
             ? []
             : await this.rulesApplier.loadRulesFor(manager, userId, "import"),
         };
+
+        // The possible duplicates and what the person decided about them
+        // (docs/specs/import-duplicate-review.md section 5), before the first
+        // write: a decision about a pair that is not the one checked refuses
+        // the whole import here. An investment file's rows are not compared.
+        const duplicatePlans = isInvestment
+          ? new Map<number, FileDuplicatePlan>()
+          : await planFileDuplicates(
+              manager,
+              userId,
+              accountId,
+              result.transactions,
+              ctx.heldExternalIds,
+              duplicateDecisions,
+              loanCategoryNames(categoryMappings),
+            );
 
         // Create new entities
         await this.entityCreator.createCategories(
@@ -1392,6 +1749,11 @@ export class ImportService {
 
         // Apply opening balance
         if (result.openingBalance !== null) {
+          assertImportAmountPrecision(
+            ctx,
+            result.openingBalance,
+            "opening balance",
+          );
           await this.entityCreator.applyOpeningBalance(
             manager,
             accountId,
@@ -1413,11 +1775,44 @@ export class ImportService {
             const savepointName = `tx_import_${txIndex}`;
             await manager.query(`SAVEPOINT ${savepointName}`);
             const counters = snapshotRowCounters(importResult);
+            // `txIndex` is 1-based; the decisions name 0-based positions.
+            const duplicate = duplicatePlans.get(txIndex - 1);
+            // A replace frees the deleted row's bank id in the map; a rolled
+            // back row puts the delete back, so it puts the id back too.
+            const replacedKey =
+              duplicate?.action === "replace"
+                ? duplicate.existing.externalId
+                : null;
+            const replacedHolder =
+              replacedKey === null
+                ? undefined
+                : ctx.heldExternalIds.get(replacedKey);
             try {
               if (isInvestment) {
                 await this.investmentProcessor.processTransaction(ctx, qifTx);
-              } else {
-                await this.regularProcessor.processTransaction(ctx, qifTx);
+              } else if (
+                duplicate === undefined ||
+                (await this.applyDuplicatePlan(
+                  ctx,
+                  duplicate,
+                  qifTx,
+                  deferredRecompute,
+                ))
+              ) {
+                ctx.supersedes =
+                  duplicate?.action === "replace"
+                    ? duplicate.existing.id
+                    : undefined;
+                try {
+                  await this.regularProcessor.processTransaction(ctx, qifTx);
+                } finally {
+                  ctx.supersedes = undefined;
+                  ctx.supersededDeliveries = undefined;
+                }
+                if (duplicate?.action === "replace") {
+                  importResult.duplicatesReplaced =
+                    (importResult.duplicatesReplaced ?? 0) + 1;
+                }
               }
               await manager.query(`RELEASE SAVEPOINT ${savepointName}`);
             } catch (error) {
@@ -1425,6 +1820,9 @@ export class ImportService {
               // The payee the row created and the rule change it counted were
               // rolled back with it, so their counters go back too.
               restoreRowCounters(importResult, counters);
+              if (replacedKey !== null && replacedHolder !== undefined) {
+                ctx.heldExternalIds.set(replacedKey, replacedHolder);
+              }
               if (isExternalIdConflict(error)) {
                 // Another writer committed a row holding this row's bank id
                 // after the processor's lookup missed it; the unique index
@@ -1462,6 +1860,13 @@ export class ImportService {
         await this.rebuildImportedHoldings(manager, userId, affectedAccountIds);
       });
     } catch (error) {
+      // A refused set of duplicate decisions wrote nothing: it is the answer.
+      if (
+        error instanceof ImportDuplicatesChangedException ||
+        error instanceof ImportDuplicateDecisionRefusedException
+      ) {
+        throw error;
+      }
       this.logger.error(
         `Import failed after ${importResult.imported} transactions`,
         error.stack,
@@ -1475,12 +1880,27 @@ export class ImportService {
       );
     }
 
+    // A replaced transaction's deletion moved these; their balances and net
+    // worth are recomputed with the rest, and its securities' bond prices here.
+    for (const affected of deferredRecompute.accountIds) {
+      affectedAccountIds.add(affected);
+    }
+    if (deferredRecompute.securityIds.size > 0) {
+      await this.transactionsService.dispatchDeferredRecompute(userId, {
+        accountIds: new Set(),
+        securityIds: deferredRecompute.securityIds,
+      });
+    }
+
     // Post-import processing
+    // The processor adds every security it auto-creates to `securityMap`, so
+    // after the rows are written it names every security this file touched.
     await this.postImportProcessing(
       userId,
       isInvestment,
       affectedAccountIds,
       settledScheduleIds,
+      mappedSecurityIds(securityMap),
     );
 
     // Detect loan/mortgage accounts needing payment setup
@@ -1488,6 +1908,69 @@ export class ImportService {
       await this.findLoanAccountsNeedingSetup(userId, affectedAccountIds);
 
     return importResult;
+  }
+
+  /**
+   * What a paired row does (docs/specs/import-duplicate-review.md section 3),
+   * inside the row's savepoint. True when the row is then written as new:
+   * "import" and "replace" (after the existing transaction is deleted through
+   * the one delete path); false when the row is done: merged into the
+   * existing transaction, or kept (decided, or nobody decided) and listed
+   * among the skipped rows.
+   */
+  private async applyDuplicatePlan(
+    ctx: ImportContext,
+    plan: FileDuplicatePlan,
+    qifTx: QifParseResult["transactions"][number],
+    deferredRecompute: { accountIds: Set<string>; securityIds: Set<string> },
+  ): Promise<boolean> {
+    switch (plan.action) {
+      case "import":
+        return true;
+      case "replace":
+        // An import records no history entry per row, so neither does the
+        // delete; what it moved is dispatched after the commit. Its tracked
+        // deliveries are read under the delete's row lock, and the processor
+        // carries them to the row replacing it (`delivery-carry-over.ts`).
+        ctx.supersededDeliveries = undefined;
+        await this.transactionsService.remove(ctx.userId, plan.existing.id, {
+          recordHistory: false,
+          deferDerivedRecompute: deferredRecompute,
+          beforeWrite: async (m) => {
+            ctx.supersededDeliveries = await holdDeliveriesOf(
+              m,
+              ctx.userId,
+              plan.existing.id,
+            );
+          },
+        });
+        // The deleted row no longer holds its bank id, so the row replacing
+        // it may take that id (the processor looks it up here).
+        if (plan.existing.externalId !== null) {
+          ctx.heldExternalIds.delete(plan.existing.externalId);
+        }
+        return true;
+      case "merge":
+        await mergeFileRow(
+          ctx.manager,
+          ctx.userId,
+          plan.existing,
+          qifTx,
+          ctx.heldExternalIds,
+        );
+        ctx.importResult.duplicatesMerged =
+          (ctx.importResult.duplicatesMerged ?? 0) + 1;
+        return false;
+      case "keep":
+      case null:
+        recordSkippedRow(
+          ctx.importResult,
+          qifTx,
+          plan.action === "keep" ? "keptExisting" : "possibleDuplicate",
+          ctx.account.currencyCode,
+        );
+        return false;
+    }
   }
 
   private buildCategoryMappings(mappings: CategoryMappingDto[]): {
@@ -1759,8 +2242,10 @@ export class ImportService {
 
       let matched = false;
       for (const group of splitGroups) {
-        const total = Math.round(Number(group.totalAmount) * 10000);
-        const expected = Math.round(Number(candidate.amount) * 10000);
+        // Compared at the storage scale, so the match holds at any currency's
+        // precision.
+        const total = roundMoney(Number(group.totalAmount), MONEY_SCALE);
+        const expected = roundMoney(Number(candidate.amount), MONEY_SCALE);
         if (total === expected && Number(group.splitCount) >= 2) {
           // Reliable match: delete the merged transfer and its linked counterpart
           const linkedId = candidate.linked_transaction_id;
@@ -1783,6 +2268,7 @@ export class ImportService {
               manager,
               candidate.account_id,
               candidateDelta,
+              await accountMoneyDecimals(manager, candidate.account_id),
             );
           }
           affectedAccountIds.add(candidate.account_id);
@@ -1798,16 +2284,24 @@ export class ImportService {
                   manager,
                   linkedTx.accountId,
                   linkedDelta,
+                  await accountMoneyDecimals(manager, linkedTx.accountId),
                 );
               }
               // The counterpart can live in an account this import never
               // touched; without this the post-import recompute skips it.
               affectedAccountIds.add(linkedTx.accountId);
               await manager.delete(Transaction, linkedId);
+              // Merged into the split parent: not a deletion.
+              await markSuperseded(manager, userId, [
+                { oldId: linkedId, newId: group.parentId },
+              ]);
             }
           }
 
           await manager.delete(Transaction, candidate.id);
+          await markSuperseded(manager, userId, [
+            { oldId: candidate.id, newId: group.parentId },
+          ]);
           mergedCount++;
           matched = true;
 
@@ -1848,21 +2342,24 @@ export class ImportService {
   }
 
   /**
-   * Shared with the `.mny` pipeline: balance recalculation, price/FX backfill
-   * and net-worth recalc live in `ImportPostProcessingService` so both importers
-   * run one implementation. See that file for why the balance query matters.
+   * Shared with the `.mny` pipeline: balance recalculation, price/FX backfill,
+   * net-worth recalc and the delivery rematch live in
+   * `ImportPostProcessingService` so both importers run one implementation.
+   * See that file for why the balance query matters.
    */
   private async postImportProcessing(
     userId: string,
     isInvestment: boolean,
     affectedAccountIds: Set<string>,
     settledScheduleIds: ReadonlySet<string>,
+    importedSecurityIds: ReadonlySet<string>,
   ): Promise<void> {
     await this.postProcessing.run(
       userId,
       isInvestment,
       affectedAccountIds,
       settledScheduleIds,
+      importedSecurityIds,
     );
   }
 

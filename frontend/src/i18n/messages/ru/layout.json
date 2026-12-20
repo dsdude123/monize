@@ -64,6 +64,7 @@
       "tag": "Тег",
       "account": "Счёт",
       "scheduled_transaction": "Запланированная",
+      "scheduled_posting": "Запланированная",
       "security": "Ценная бумага",
       "budget": "Бюджет",
       "custom_report": "Отчёт"
@@ -86,7 +87,17 @@
       "CAPITAL_GAIN_SHORT": "Краткосрочный прирост капитала",
       "CAPITAL_GAIN_LONG": "Долгосрочный прирост капитала",
       "REDEEM": "Погашение CD/облигации",
-      "RETURN_OF_CAPITAL": "Возврат капитала"
+      "RETURN_OF_CAPITAL": "Возврат капитала",
+      "SHORT_SELL": "Короткая продажа",
+      "BUY_TO_COVER": "Закрытие короткой позиции",
+      "CAPITAL_GAIN_MEDIUM": "Среднесрочный прирост капитала",
+      "REINVEST_CAPITAL_GAIN_MEDIUM": "Реинвестирование среднесрочного прироста капитала",
+      "MISC_INCOME": "Прочие доходы",
+      "MISC_EXPENSE": "Прочие расходы",
+      "OPTION_GRANT": "Предоставление опционов",
+      "OPTION_VEST": "Вестинг опционов",
+      "OPTION_EXERCISE": "Исполнение опционов",
+      "OPTION_EXPIRE": "Истечение опционов"
     },
     "descriptions": {
       "createdAccount": "Создан счёт \"{name}\"",
@@ -114,6 +125,7 @@
       "createdScheduledTransaction": "Создана запланированная проводка \"{name}\"",
       "updatedScheduledTransaction": "Обновлена запланированная проводка \"{name}\"",
       "deletedScheduledTransaction": "Удалена запланированная проводка \"{name}\"",
+      "postedScheduledTransaction": "Проведена запланированная проводка \"{name}\"",
       "createdSecurity": "Создана ценная бумага \"{symbol}\"",
       "updatedSecurity": "Обновлена ценная бумага \"{symbol}\"",
       "deletedSecurity": "Удалена ценная бумага \"{symbol}\"",
@@ -125,8 +137,12 @@
       "deletedTransaction": "Удалена проводка {payee} {amount}",
       "convertedToTransfer": "Транзакция {payee} {amount} преобразована в перевод",
       "convertedToTransaction": "Перевод {payee} {amount} преобразован в транзакцию",
+      "confirmedTransactionAmount": "Подтверждена оценочная сумма {payee} {amount}",
       "bulkUpdatedTransactions": "{count, plural, one {Массово обновлена # проводка} other {Массово обновлено # проводок}}",
       "createdTransfer": "Создан перевод {amount} из {from} в {to}",
+      "editedTransfer": "Перевод отредактирован",
+      "changedTransferStatus": "Статус перевода изменён",
+      "deletedTransfer": "Перевод удалён",
       "createdInvestmentTransaction": "Создана проводка {action}",
       "updatedInvestmentTransaction": "Обновлена проводка {action}",
       "deletedInvestmentTransaction": "Удалена проводка {action}",
@@ -135,11 +151,13 @@
       "ranTransactionRule": "{count, plural, one {Правило «{name}» запущено для # проводки} few {Правило «{name}» запущено для # проводок} many {Правило «{name}» запущено для # проводок} other {Правило «{name}» запущено для # проводок}}"
     },
     "undonePrefix": "Отменено: {description}",
-    "redonePrefix": "Повторено: {description}"
+    "redonePrefix": "Повторено: {description}",
+    "deletedTransactionsLink": "Удалённые транзакции"
   },
   "pageHeader": {
-    "helpAriaLabel": "Открыть документацию Monize для получения справки по этому разделу",
-    "helpTooltip": "Открыть документацию Monize для получения справки по этому разделу"
+    "helpAriaLabel": "Помощь по этой странице",
+    "helpTooltip": "Помощь по этой странице",
+    "collapsedTitleWithContext": "{title} – {context}"
   },
   "bootSplash": {
     "loading": "Загрузка Monize",

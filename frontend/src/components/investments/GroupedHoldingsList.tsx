@@ -1,12 +1,14 @@
 'use client';
 
+import { accountValueWithCash } from '@/lib/portfolio-headline';
+import { CARD_CLASS } from '@/components/ui/Card';
 import { useState, useMemo, useCallback, memo } from 'react';
 import { useTranslations } from 'next-intl';
 import { AccountHoldings, HoldingWithMarketValue } from '@/types/investment';
 import { ChevronDownIcon, ChevronRightIcon } from '@heroicons/react/24/outline';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { useExchangeRates } from '@/hooks/useExchangeRates';
-import { gainLossColor } from '@/lib/format';
+import { gainLossColor, sumMoney, moneyDecimalsForCurrency } from '@/lib/format';
 import { PartialTotal } from '@/components/ui/PartialTotal';
 import { portfolioPartialTotal } from '@/lib/net-worth-completeness';
 import { Skeleton } from '@/components/ui/LoadingSkeleton';
@@ -63,24 +65,24 @@ type SortColumnsByField = TableSortColumnsByField<HoldingsSortField, SortColumn>
 interface GroupedHoldingsListProps {
   holdingsByAccount: AccountHoldings[];
   isLoading: boolean;
-  /** The portfolio's value, or `null` while it is not known (no summary yet, or a failed one). */
+  /**
+   * The portfolio's value, or `null` while it is not known: no summary yet, a failed
+   * one, or a total the server withheld because a price or rate is missing. A share of
+   * a known subtotal is not a share of the portfolio, so "% Port" reads unknown then.
+   */
   totalPortfolioValue: number | null;
   /**
-   * False when `totalPortfolioValue` is a known subtotal rather than the whole
-   * portfolio (a missing price or FX rate). A share of a subtotal is not a
-   * share of the portfolio, so the "% Port" column reads unknown then
-   * (review #1133). Absent reads as complete.
+   * Required: the symbol and the cash row render as links whatever is passed,
+   * so a caller that left these out drew links that did nothing (issue #2255).
    */
-  valuationComplete?: boolean;
-  onSecurityClick?: (securityId: string) => void;
-  onCashClick?: (cashAccountId: string) => void;
+  onSecurityClick: (securityId: string) => void;
+  onCashClick: (cashAccountId: string) => void;
 }
 
 export function GroupedHoldingsList({
   holdingsByAccount,
   isLoading,
   totalPortfolioValue,
-  valuationComplete,
   onSecurityClick,
   onCashClick,
 }: GroupedHoldingsListProps) {
@@ -215,7 +217,6 @@ export function GroupedHoldingsList({
   // conversion surfaces here rather than being silently dropped.
   const getPortfolioPercent = (value: number | null, currencyCode?: string): string => {
     if (value === null || totalPortfolioValue === null || totalPortfolioValue === 0) return '-';
-    if (valuationComplete === false) return '-';
     let converted = value;
     if (currencyCode && currencyCode !== defaultCurrency) {
       const rate = getRate(currencyCode, defaultCurrency);
@@ -242,7 +243,7 @@ export function GroupedHoldingsList({
 
   if (isLoading) {
     return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-3 sm:p-6">
+      <div className={`${CARD_CLASS} p-3 sm:p-6`}>
         <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">
           {t('groupedHoldings.title')}
         </h3>
@@ -274,7 +275,7 @@ export function GroupedHoldingsList({
 
   if (totalHoldings === 0 && !hasCash) {
     return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-3 sm:p-6">
+      <div className={`${CARD_CLASS} p-3 sm:p-6`}>
         <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">
           {t('groupedHoldings.title')}
         </h3>
@@ -286,7 +287,7 @@ export function GroupedHoldingsList({
   }
 
   return (
-    <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 overflow-hidden">
+    <div className={`${CARD_CLASS} overflow-hidden`}>
       <div className="p-3 sm:p-6 pb-3 sm:pb-4 border-b border-gray-200 dark:border-gray-700">
         <div className="flex items-start justify-between gap-3 flex-wrap">
           <div>
@@ -294,7 +295,7 @@ export function GroupedHoldingsList({
               {t('groupedHoldings.title')}
             </h3>
             <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
-              {t('groupedHoldings.accountSummary', { accounts: holdingsByAccount.length, accountsPlural: holdingsByAccount.length !== 1 ? 's' : '', positions: totalHoldings, positionsPlural: totalHoldings !== 1 ? 's' : '' })}
+              {t('groupedHoldings.accountSummary', { accounts: holdingsByAccount.length, positions: totalHoldings })}
             </p>
           </div>
           <ColumnChooserMenu
@@ -310,7 +311,8 @@ export function GroupedHoldingsList({
       <div className="divide-y divide-gray-200 dark:divide-gray-700">
         {sortedAccounts.map((account) => {
           const isExpanded = expandedAccounts.has(account.accountId);
-          const accountTotalValue = account.totalMarketValue + account.cashBalance;
+          // The server's one rounding of value and cash (INV-REPORT-005).
+          const accountTotalValue = accountValueWithCash(account);
           const acctDisplayCurrency = account.currencyCode !== defaultCurrency
             ? account.currencyCode
             : null;
@@ -332,9 +334,9 @@ export function GroupedHoldingsList({
               {/* Account Header */}
               <button
                 onClick={() => toggleAccount(account.accountId)}
-                className="w-full px-3 sm:px-6 py-3 sm:py-4 flex items-center justify-between hover:bg-gray-50 dark:hover:bg-gray-700/30 transition-colors"
+                className="ui-acct-head w-full px-3 sm:px-6 py-3 sm:py-4 flex items-center justify-between hover:bg-gray-50 dark:hover:bg-gray-700/30 transition-colors"
               >
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-3" data-initial={account.accountName.trim().slice(0, 2)}>
                   {isExpanded ? (
                     <ChevronDownIcon className="h-5 w-5 text-gray-400" />
                   ) : (
@@ -346,8 +348,8 @@ export function GroupedHoldingsList({
                     </div>
                     <div className="text-sm text-gray-500 dark:text-gray-400">
                       {account.cashBalance !== 0
-                        ? t('groupedHoldings.positionsWithCash', { count: account.holdings.length, plural: account.holdings.length !== 1 ? 's' : '' })
-                        : t('groupedHoldings.positions', { count: account.holdings.length, plural: account.holdings.length !== 1 ? 's' : '' })}
+                        ? t('groupedHoldings.positionsWithCash', { count: account.holdings.length })
+                        : t('groupedHoldings.positions', { count: account.holdings.length })}
                     </div>
                     {/* This account's totals are in its OWN currency, a different
                         conversion from the portfolio's, so the global state cannot
@@ -370,7 +372,7 @@ export function GroupedHoldingsList({
                       {'\u2248 '}{formatCurrencyBase(defaultApprox, defaultCurrency)} {defaultCurrency}
                     </div>
                   )}
-                  <div className={`text-sm ${getGainLossColor(account.totalGainLoss)}`}>
+                  <div data-sign={signOf(account.totalGainLoss)} className={`ui-gain text-sm ${getGainLossColor(account.totalGainLoss)}`}>
                     <PartialTotal total={accountGainPartial} displayCurrency={account.currencyCode}>
                       {fmtAcct(account.totalGainLoss)} ({formatPercent(account.totalGainLossPercent)})
                     </PartialTotal>
@@ -452,7 +454,7 @@ export function GroupedHoldingsList({
                         <tr role="row" className="grid grid-cols-4 items-start gap-x-3 gap-y-1.5 px-4 py-3 hover:bg-gray-50 dark:hover:bg-gray-700/20 sm:table-row sm:p-0">
                           <td role="cell" className="col-span-2 row-start-1 p-0 whitespace-nowrap sm:table-cell sm:px-6 sm:py-3">
                             <button
-                              onClick={() => account.cashAccountId && onCashClick?.(account.cashAccountId)}
+                              onClick={() => account.cashAccountId && onCashClick(account.cashAccountId)}
                               className="flex items-center gap-2 text-left hover:underline focus:outline-none focus:underline"
                               title={t('groupedHoldings.cashClickTitle')}
                             >
@@ -511,7 +513,7 @@ export function GroupedHoldingsList({
                       )}
 
                       {/* Account Summary Row */}
-                      <tr role="row" className="grid grid-cols-4 items-start gap-x-3 gap-y-1.5 px-4 py-3 bg-gray-50 dark:bg-gray-700/30 font-medium sm:table-row sm:p-0">
+                      <tr role="row" className="ui-holding-total grid grid-cols-4 items-start gap-x-3 gap-y-1.5 px-4 py-3 bg-gray-50 dark:bg-gray-700/30 font-medium sm:table-row sm:p-0">
                         {/* colSpan drives the desktop table (the label spans
                             Symbol and the visible per-share columns); the grid
                             placement drives the phone card. */}
@@ -521,7 +523,7 @@ export function GroupedHoldingsList({
                         {isVisible('costBasis') && (
                           <td role="cell" className={`${placement.total.costBasis} text-gray-900 dark:text-gray-100 ${FIGURE_CELL}`}>
                             <CellLabel className={CAPTION_CLASS}>{t('groupedHoldings.costBasisColumn')}</CellLabel>
-                            {fmtAcct(account.totalCostBasis + account.cashBalance)}
+                            {fmtAcct(account.costBasisWithCash ?? sumMoney([account.totalCostBasis, account.cashBalance], moneyDecimalsForCurrency(account.currencyCode)))}
                           </td>
                         )}
                         {isVisible('mktValue') && (
@@ -538,7 +540,7 @@ export function GroupedHoldingsList({
                         {isVisible('gainLoss') && (
                           <td role="cell" className={`${placement.total.gainLoss} ${FIGURE_CELL}`}>
                             <CellLabel className={CAPTION_CLASS}>{t('groupedHoldings.gainLossColumn')}</CellLabel>
-                            <div className={`text-sm ${getGainLossColor(account.totalGainLoss)}`}>
+                            <div data-sign={signOf(account.totalGainLoss)} className={`ui-gain text-sm ${getGainLossColor(account.totalGainLoss)}`}>
                               <PartialTotal total={accountGainPartial} displayCurrency={account.currencyCode}>
                                 {fmtAcct(account.totalGainLoss)}
                               </PartialTotal>
@@ -570,6 +572,10 @@ export function GroupedHoldingsList({
   );
 }
 
+/** The direction a signed figure points, for the Folio style's mark. */
+const signOf = (value: number | null | undefined) =>
+  value == null || value === 0 ? undefined : value > 0 ? 'up' : 'down';
+
 interface HoldingRowProps {
   holding: HoldingWithMarketValue;
   /**
@@ -590,7 +596,7 @@ interface HoldingRowProps {
   formatPercent: (value: number | null, showSign?: boolean) => string;
   getGainLossColor: (value: number | null) => string;
   getPortfolioPercent: (value: number | null, currencyCode?: string) => string;
-  onSecurityClick?: (securityId: string) => void;
+  onSecurityClick: (securityId: string) => void;
 }
 
 const HoldingRow = memo(function HoldingRow({
@@ -657,12 +663,13 @@ const HoldingRow = memo(function HoldingRow({
   return (
     <tr
       role="row"
-      className="grid grid-cols-4 items-start gap-x-3 gap-y-1.5 px-4 py-3 hover:bg-gray-50 dark:hover:bg-gray-700/20 sm:table-row sm:p-0"
+      className="ui-holding-row grid grid-cols-4 items-start gap-x-3 gap-y-1.5 px-4 py-3 hover:bg-gray-50 dark:hover:bg-gray-700/20 sm:table-row sm:p-0"
     >
       <td role="cell" className="col-span-2 row-start-1 p-0 sm:table-cell sm:whitespace-nowrap sm:px-6 sm:py-3">
         <button
-          onClick={() => onSecurityClick?.(holding.securityId)}
-          className="text-left hover:underline focus:outline-none focus:underline"
+          onClick={() => onSecurityClick(holding.securityId)}
+          data-initial={holding.symbol.slice(0, 3)}
+          className="ui-ticker text-left hover:underline focus:outline-none focus:underline"
           title={t('groupedHoldings.symbolClickTitle')}
         >
           <div className="font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300">
@@ -721,7 +728,7 @@ const HoldingRow = memo(function HoldingRow({
       {isVisible('gainLoss') && (
         <td role="cell" className={`${placement.gainLoss} ${FIGURE_CELL}`}>
           <CellLabel className={CAPTION_CLASS}>{t('groupedHoldings.gainLossColumn')}</CellLabel>
-          <div className={`text-sm font-medium ${getGainLossColor(holding.gainLoss)}`}>
+          <div data-sign={signOf(holding.gainLoss)} className={`ui-gain text-sm font-medium ${getGainLossColor(holding.gainLoss)}`}>
             {fmtVal(holding.gainLoss)}
           </div>
           {isForeignToAccount && (
@@ -729,7 +736,7 @@ const HoldingRow = memo(function HoldingRow({
               {fmtAcctConverted(gainLossAcct)}
             </div>
           )}
-          <div className={`text-xs ${getGainLossColor(holding.gainLossPercent)}`}>
+          <div data-sign={signOf(holding.gainLossPercent)} className={`ui-gain text-xs ${getGainLossColor(holding.gainLossPercent)}`}>
             {formatPercent(holding.gainLossPercent)}
           </div>
         </td>

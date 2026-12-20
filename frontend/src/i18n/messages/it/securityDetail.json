@@ -122,7 +122,7 @@
     "totalInvested": "Totale investito",
     "totalSold": "Totale venduto",
     "dividends": "Dividendi",
-    "fees": "Commissioni",
+    "fees": "Commissioni e imposte",
     "realizedPl": "U/P realizzato",
     "realizedMixed": "Realizzato in {currencies}, quindi non sommato",
     "realizedUnknownReason": "Questo utile non può essere calcolato: la posizione contiene azioni aggiunte senza costo, quindi il costo delle azioni vendute è sconosciuto. Apri la transazione che le ha aggiunte e inserisci il loro prezzo.",
@@ -300,6 +300,7 @@
       "periodValue": "{index}: dal {start} al {end}",
       "rate": "Tasso",
       "principal": "Capitale per obbligazione",
+      "principalIssuePrice": "Nessun costo inserito: viene usato il prezzo d'asta",
       "accruedInterest": "Interessi maturati",
       "grossValue": "Valore lordo",
       "earlyRedemption": "Rimborso anticipato",
@@ -352,7 +353,8 @@
     "assumptions": {
       "title": "Ipotesi della previsione",
       "latestObservation": "{benchmark} ipotizzato al {value} per tutti i periodi successivi, ultimo valore pubblicato ({observation})",
-      "supplied": "{benchmark} ipotizzato al {value} per tutti i periodi successivi"
+      "supplied": "{benchmark} ipotizzato al {value} per tutti i periodi successivi",
+      "suppliedSimpleAnnual": "Si ipotizza che {benchmark} cresca del {value} all'anno (crescita annua semplice, senza capitalizzazione) per ogni mese successivo"
     },
     "missing": {
       "title": "Dati ancora necessari",
@@ -371,8 +373,19 @@
         "firstThen": "Periodo 1: {firstRate}. Poi {benchmark} + {addend}",
         "every": "Ogni periodo: {benchmark} + {addend}",
         "floorZero": "Un valore negativo di {benchmark} conta come 0",
-        "discount": "Sconto sul valore nominale"
+        "dailyFloor": "Il tasso giornaliero (indice più spread) non scende mai sotto {floor}",
+        "discount": "Sconto sul valore nominale",
+        "daily": "Ogni giorno: {benchmark} + {addend}, sommato giorno per giorno",
+        "lockout": "Un'asta nei {days, plural, one {# giorno lavorativo} other {# giorni lavorativi}} precedenti la fine di un periodo non viene usata per quel periodo",
+        "fixedFor": "Fisso {rate} per {periods, plural, one {il primo periodo} other {i primi # periodi}}",
+        "afterValidPeriods": "Il tasso successivo è fissato in seguito dall'emittente; finché non è annunciato, il valore non è noto",
+        "composite": "Ogni periodo: il tasso fisso {fixedRate} combinato con {benchmark}",
+        "compositeFloor": "Un tasso combinato inferiore a 0 vale 0"
       },
+      "daily": "Giornaliero, {benchmark}",
+      "dailyNoIndex": "Giornaliero, {benchmark}: nessun indice ancora salvato",
+      "dailyRun": "Dal {from}: {rate}",
+      "dailyRunUnknown": "Dal {from}: nessun indice salvato",
       "lotHeading": "Lotto acquistato il {date}",
       "range": "dal {start} al {end}",
       "current": "Corrente",
@@ -394,7 +407,8 @@
     },
     "indexation": {
       "inflation": "Indicizzata all'inflazione: dal {date} (periodo 2) il tasso è {benchmark} + {addend}, ricalcolato a ogni periodo",
-      "floating": "Tasso variabile: dal {date} (periodo 2) il tasso è {benchmark} + {addend}, ricalcolato a ogni periodo"
+      "floating": "Tasso variabile: dal {date} (periodo 2) il tasso è {benchmark} + {addend}, ricalcolato a ogni periodo",
+      "composite": "Indicizzato all'inflazione: in ogni periodo il tasso combina il tasso fisso {fixedRate} con {benchmark}, primo periodo compreso"
     },
     "interestParts": {
       "fixed": "Interessi fissi (1º periodo)",
@@ -431,11 +445,16 @@
     },
     "benchmarks": {
       "PL_CPI_GUS_YOY": "Inflazione IPC, 12 mesi (GUS)",
-      "PL_NBP_REFERENCE": "Tasso di riferimento NBP"
+      "PL_NBP_REFERENCE": "Tasso di riferimento NBP",
+      "US_CPI_U_NSA": "CPI-U, tutte le voci, non destagionalizzato (BLS)",
+      "US_TBILL_13W_MMY": "Rendimento dei Treasury bill a 13 settimane",
+      "US_I_BOND_INFLATION": "Tasso di inflazione semestrale della Serie I (Tesoro)"
     },
     "valuationRefusal": {
-      "PURCHASE_OUTSIDE_SALE_WINDOW": "Questa serie può essere acquistata solo dal {from} al {to}. Questo lotto è stato acquistato il {purchaseDate}, quindi non viene valutato."
+      "PURCHASE_OUTSIDE_SALE_WINDOW": "Questa serie può essere acquistata solo dal {from} al {to}. Questo lotto è stato acquistato il {purchaseDate}, quindi non viene valutato.",
+      "PURCHASE_AFTER_MATURITY": "Questa serie è scaduta il {maturityDate}. Questo lotto è stato acquistato il {purchaseDate}, in quel giorno o dopo, quindi non viene valutato."
     },
+    "marketPriceRequired": "Questo titolo contiene una serie negoziata su un mercato, quindi il suo prezzo non dipende dalle sue condizioni. Monize non scrive alcun prezzo per essa: inserisci il prezzo da solo. I valori dei lotti qui sotto sono calcolati dalle condizioni e non sono valori di mercato.",
     "partial": {
       "title": "Questa valutazione è incompleta: leggi le cifre come parziali.",
       "terms": "Le condizioni dell'obbligazione sono incomplete (ad esempio, un calendario non è installato).",
@@ -453,14 +472,17 @@
       "none": "Nessun dato {benchmark} è ancora memorizzato"
     },
     "issuers": {
-      "PL_MF": "Ministero delle Finanze (PL)"
+      "PL_MF": "Ministero delle Finanze (PL)",
+      "US_TREASURY": "Dipartimento del Tesoro degli Stati Uniti (US)"
     },
     "redemption": {
       "title": "Condizioni del rimborso anticipato",
       "fixedFee": "Commissione di rimborso anticipato: {amount} per obbligazione.",
       "forfeitAccrued": "In caso di rimborso anticipato, gli interessi maturati nel periodo corrente vengono persi.",
       "floorAllPeriods": "La commissione non riduce mai il rimborso al di sotto del valore nominale, in nessun periodo.",
-      "floorFirstPeriod": "Solo nel primo periodo la commissione non può ridurre il rimborso al di sotto del valore nominale; nei periodi successivi non c'è questo minimo."
+      "floorFirstPeriod": "Solo nel primo periodo la commissione non può ridurre il rimborso al di sotto del valore nominale; nei periodi successivi non c'è questo minimo.",
+      "earliestMonths": "Rimborsabile da {months, plural, one {# mese} other {# mesi}} dopo la data di emissione.",
+      "forfeitLastMonths": "Se rimborsato entro {years, plural, one {# anno} other {# anni}} dalla data di emissione, si perdono gli interessi {months, plural, one {dell'ultimo mese} other {degli ultimi # mesi}}."
     },
     "programs": {
       "OTS": "OTS: obbligazioni di risparmio a 3 mesi a tasso fisso",
@@ -470,7 +492,14 @@
       "COI": "COI: obbligazioni di risparmio a 4 anni indicizzate all'inflazione",
       "EDO": "EDO: obbligazioni di risparmio a 10 anni indicizzate all'inflazione",
       "ROS": "ROS: obbligazioni di risparmio familiari a 6 anni indicizzate all'inflazione",
-      "ROD": "ROD: obbligazioni di risparmio familiari a 12 anni indicizzate all'inflazione"
+      "ROD": "ROD: obbligazioni di risparmio familiari a 12 anni indicizzate all'inflazione",
+      "BILL": "BILL: Treasury bill, da 4 a 52 settimane, venduti con sconto",
+      "NOTE": "NOTE: Treasury note, da 2 a 10 anni, cedola fissa semestrale",
+      "BOND": "BOND: Treasury bond, 20 e 30 anni, cedola fissa semestrale",
+      "TIPS": "TIPS: titoli del Tesoro protetti dall'inflazione, capitale indicizzato al CPI-U",
+      "FRN": "FRN: Treasury note a tasso variabile, 2 anni, interessi trimestrali",
+      "I": "I: buoni di risparmio Serie I, 30 anni, tasso fisso più inflazione semestrale",
+      "EE": "EE: buoni di risparmio Serie EE, 30 anni, tasso fisso, raddoppiati a 20 anni"
     },
     "series": {
       "title": "Le tue serie",

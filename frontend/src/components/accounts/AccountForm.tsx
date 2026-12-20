@@ -2,11 +2,12 @@
 
 import { useForm, useWatch, Resolver, Controller } from 'react-hook-form';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import '@/lib/zodConfig';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { useState, useEffect, useMemo, useCallback, MutableRefObject } from 'react';
+import { useState, useEffect, useMemo, useCallback, MutableRefObject, type ChangeEvent } from 'react';
 import { ButtonLink } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Combobox } from '@/components/ui/Combobox';
@@ -15,6 +16,7 @@ import { CurrencyInput } from '@/components/ui/CurrencyInput';
 import { NumericInput } from '@/components/ui/NumericInput';
 import { Select } from '@/components/ui/Select';
 import { InfoTooltip } from '@/components/ui/InfoTooltip';
+import { IconPicker } from '@/components/ui/IconPicker';
 import { InstitutionForm } from '@/components/institutions/InstitutionForm';
 import { institutionsApi } from '@/lib/institutions';
 import { Institution } from '@/types/institution';
@@ -44,21 +46,33 @@ import { useMainAccountName } from '@/hooks/useMainAccountName';
 import { categoriesApi } from '@/lib/categories';
 import { createCategoryFromInput } from '@/lib/category-create';
 import { exchangeRatesApi, CurrencyInfo } from '@/lib/exchange-rates';
-import { getCurrencySymbol } from '@/lib/format';
+import { entryDecimalPlaces, getCurrencySymbol, loadedEntryAmount } from '@/lib/format';
+import { HelpLink } from '@/components/help/HelpLink';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
+import { useCurrencyDecimalsVersion } from '@/hooks/useCurrencyDecimalsVersion';
 import { useExchangeRates } from '@/hooks/useExchangeRates';
 import { createLogger } from '@/lib/logger';
 import { getErrorMessage } from '@/lib/errors';
 import { TOUR_ANCHORS, tourAnchor } from '@/lib/tours/anchors';
 import { LoanFields } from './LoanFields';
 import { MortgageFields } from './MortgageFields';
+import {
+  LoanFeeDraft,
+  LoanFeeDraftErrors,
+  loanFeeDraftErrors,
+  loanFeeDraftsToInputs,
+} from '@/lib/loan-fees';
+import type { LoanFeeInput } from '@/types/loan-fee';
 import { AssetFields } from './AssetFields';
 import { AccountExportModal } from './AccountExportModal';
+import { AccountFormDocuments } from './AccountFormDocuments';
+import type { StagedAttachment } from '@/types/attachment';
 import { LoanPaymentSetupDialog } from './LoanPaymentSetupDialog';
 
 import { useFormSubmitRef } from '@/hooks/useFormSubmitRef';
 import { useFormDirtyNotify } from '@/hooks/useFormDirtyNotify';
 import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
+import { accountTypeTakesTaxAdvantaged } from '@/lib/account-tax-advantaged';
 import { FormActions } from '@/components/ui/FormActions';
 import { ArrowDownTrayIcon, ChevronDownIcon } from '@heroicons/react/24/outline';
 
@@ -127,9 +141,14 @@ const buildAccountSchema = (
     'CASH',
     'LINE_OF_CREDIT',
     'ASSET',
+    'CRYPTO',
     'OTHER',
   ]),
-  currencyCode: z.string().length(3, t('validation.currencyCodeLength')),
+  // Empty only after a type switch cleared a currency of the other kind.
+  currencyCode: z
+    .string()
+    .min(1, t('validation.currencyRequired'))
+    .length(3, t('validation.currencyCodeLength')),
   openingBalance: optionalNumber,
   creditLimit: optionalNumber,
   lowBalanceThreshold: optionalNumber.nullable(),
@@ -138,8 +157,11 @@ const buildAccountSchema = (
   description: z.string().optional(),
   accountNumber: z.string().optional(),
   institutionId: z.string().nullable().optional(),
+  // A Lucide icon name; empty means none, so the institution's logo shows.
+  icon: z.string().max(50).optional(),
   isFavourite: z.boolean().optional(),
   excludeFromNetWorth: z.boolean().optional(),
+  isTaxAdvantaged: z.boolean().optional(),
   createInvestmentPair: z.boolean().optional(),
   // The cash half of a linked investment pair. The pair is one account to the
   // user, so its two ledgers are edited on one form: the fields above describe
@@ -291,10 +313,13 @@ export interface AccountFormInitialValues {
  */
 type AccountSubmitData = Omit<
   AccountFormData,
-  'prepaymentMode' | 'paymentMatchingEnabled' | 'paymentMatchingPayeePattern' | 'paymentMatchingDescriptionPattern'
+  'prepaymentMode' | 'paymentMatchingEnabled' | 'paymentMatchingPayeePattern' | 'paymentMatchingDescriptionPattern' | 'icon'
 > & {
+  /** Null clears a stored icon on an edit. */
+  icon?: string | null;
   prepaymentMode?: PrepaymentMode | null;
   paymentMatching?: PaymentMatching;
+  loanFees?: LoanFeeInput[];
 };
 
 /** The cash ledger's own fields as the form loads them from the stored row. */
@@ -325,6 +350,19 @@ function cashLedgerChanged(data: AccountFormData, cash: Account | null): boolean
   );
 }
 
+/**
+ * Whether a currency belongs on an account of this type: a crypto wallet holds
+ * a `CRYPTO` currency, every other type a fiat one (INV-CRYPTO-001,
+ * `docs/specs/crypto-accounts.md` decision 8). A row without a `kind` (an
+ * older API) is fiat.
+ */
+function currencyFitsAccountType(
+  currency: Pick<CurrencyInfo, 'kind'> | undefined,
+  isCryptoAccount: boolean,
+): boolean {
+  return (currency?.kind === 'CRYPTO') === isCryptoAccount;
+}
+
 interface AccountFormProps {
   account?: Account;
   /** Prefill for a new account; ignored when `account` is given. */
@@ -339,6 +377,12 @@ interface AccountFormProps {
    * and nothing is written until it is saved.
    */
   preselectedMortgageType?: MortgageType;
+  /**
+   * A new account's documents, held by the modal that creates it and
+   * uploaded once the account exists. An edit manages saved documents instead.
+   */
+  stagedDocuments?: StagedAttachment[];
+  onStagedDocumentsChange?: (files: StagedAttachment[]) => void;
 }
 
 export function AccountForm({
@@ -349,6 +393,8 @@ export function AccountForm({
   onDirtyChange,
   submitRef,
   preselectedMortgageType,
+  stagedDocuments,
+  onStagedDocumentsChange,
 }: AccountFormProps) {
   const t = useTranslations('accounts');
   const ts = useTranslations('sharedExpenses');
@@ -365,16 +411,24 @@ export function AccountForm({
     { value: 'MORTGAGE', label: t('form.accountTypeOptions.mortgage') },
     { value: 'ASSET', label: t('form.accountTypeOptions.asset') },
     { value: 'CASH', label: t('form.accountTypeOptions.cash') },
+    { value: 'CRYPTO', label: t('form.accountTypeOptions.crypto') },
     { value: 'OTHER', label: t('form.accountTypeOptions.other') },
   ];
   const { formatCurrency } = useNumberFormat();
   const { defaultCurrency } = useExchangeRates();
   const [currencies, setCurrencies] = useState<CurrencyInfo[]>([]);
+  // Whether the currency list has answered: a failed load is not "no
+  // cryptocurrency exists", so the hint below waits for a real answer.
+  const [currenciesLoaded, setCurrenciesLoaded] = useState(false);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [selectedAssetCategoryId, setSelectedAssetCategoryId] = useState<string>(account?.assetCategoryId || '');
   const [assetCategoryName, setAssetCategoryName] = useState<string>('');
   const [selectedInterestCategoryId, setSelectedInterestCategoryId] = useState<string>(account?.interestCategoryId || '');
+  // A new mortgage's fees (docs/specs/mortgage-fees.md); the errors appear
+  // once a save was attempted.
+  const [loanFees, setLoanFees] = useState<LoanFeeDraft[]>([]);
+  const [loanFeeErrors, setLoanFeeErrors] = useState<LoanFeeDraftErrors[] | undefined>(undefined);
   const [interestBookingMode, setInterestBookingMode] = useState<InterestBookingMode>(account?.interestBookingMode || 'AUTO');
   const [selectedOverpaymentCategoryId, setSelectedOverpaymentCategoryId] = useState<string>(account?.overpaymentCategoryId || '');
   const [selectedOverpaymentPayeeId, setSelectedOverpaymentPayeeId] = useState<string>(account?.overpaymentPayeeId || '');
@@ -383,6 +437,11 @@ export function AccountForm({
   // Currency becomes locked once the account has any transactions so existing
   // balances are not silently re-denominated. Stays unlocked while loading.
   const [isCurrencyLocked, setIsCurrencyLocked] = useState(false);
+  // The account whose lock state `canDelete` has answered. Until it answers
+  // (or when it failed) an existing account's lock is unknown, and the type
+  // picker keeps the account to its saved kind rather than clearing a
+  // currency that may be locked.
+  const [lockKnownFor, setLockKnownFor] = useState<string | null>(null);
   // Financial institution selection + inline create.
   const [institutions, setInstitutions] = useState<Institution[]>([]);
   const [selectedInstitutionId, setSelectedInstitutionId] = useState<string>(account?.institutionId || '');
@@ -411,7 +470,7 @@ export function AccountForm({
           openingBalance: account.openingBalance !== undefined
             ? (account.accountType === 'LOAN' || account.accountType === 'MORTGAGE'
               ? Math.round(Math.abs(Number(account.openingBalance)) * 100) / 100
-              : Math.round(Number(account.openingBalance) * 100) / 100)
+              : loadedEntryAmount(Number(account.openingBalance), account.currencyCode))
             : undefined,
           creditLimit: account.creditLimit
             ? Math.round(Number(account.creditLimit) * 100) / 100
@@ -428,8 +487,10 @@ export function AccountForm({
           description: account.description || undefined,
           accountNumber: account.accountNumber || undefined,
           institutionId: account.institutionId || undefined,
+          icon: account.icon ?? '',
           isFavourite: account.isFavourite || false,
           excludeFromNetWorth: account.excludeFromNetWorth || false,
+          isTaxAdvantaged: account.isTaxAdvantaged === true,
           statementDueDay: account.statementDueDay || undefined,
           statementSettlementDay: account.statementSettlementDay || undefined,
           paymentAmount: account.paymentAmount
@@ -458,7 +519,10 @@ export function AccountForm({
       : {
           currencyCode: initialValues?.currencyCode ?? defaultCurrency,
           ...(initialValues?.name ? { name: initialValues.name } : {}),
-          ...(initialValues?.accountType ? { accountType: initialValues.accountType } : {}),
+          // The type select shows its first option, Chequing, before anything
+          // is picked; the default says so, so a field that depends on the
+          // type (the tax-advantaged setting) reads the type the reader sees.
+          accountType: initialValues?.accountType ?? 'CHEQUING',
           ...(initialValues?.accountNumber ? { accountNumber: initialValues.accountNumber } : {}),
           openingBalance:
             initialValues?.openingBalance === null
@@ -466,6 +530,7 @@ export function AccountForm({
               : (initialValues?.openingBalance ?? 0),
           isFavourite: false,
           excludeFromNetWorth: false,
+          isTaxAdvantaged: false,
           paymentFrequency: 'MONTHLY' as PaymentFrequency,
           createInvestmentPair: true,
           mortgageType: 'ANNUITY',
@@ -474,7 +539,11 @@ export function AccountForm({
         },
   });
 
-  useFormDirtyNotify(isDirty, onDirtyChange);
+  // A staged document is an unsaved change: closing the window drops it.
+  useFormDirtyNotify(
+    isDirty || (stagedDocuments !== undefined && stagedDocuments.length > 0),
+    onDirtyChange,
+  );
 
   // Applied as an edit rather than as a default, so the field is dirty: the
   // unsaved-changes prompt guards it and the save sends it like a choice
@@ -515,15 +584,25 @@ export function AccountForm({
         paymentMatchingDescriptionPattern,
         ...withoutMortgageType
       } = data;
+      // An emptied icon is "none": null clears a stored one on an edit, and a
+      // new account simply omits it. The tax-advantaged setting is offered
+      // only on a type that holds money; a type changed away from one sends it
+      // cleared, so a loan never keeps a flag its form no longer shows.
+      const withIcon = {
+        ...withoutMortgageType,
+        icon: withoutMortgageType.icon || (account ? null : undefined),
+        isTaxAdvantaged:
+          accountTypeTakesTaxAdvantaged(data.accountType) && data.isTaxAdvantaged === true,
+      };
       let payload: AccountSubmitData =
         data.accountType === 'MORTGAGE' && mortgageType
           ? {
-              ...withoutMortgageType,
+              ...withIcon,
               mortgageType,
               prepaymentMode:
                 mortgageType === 'LINEAR' ? (prepaymentMode ?? 'SHORTEN_TERM') : null,
             }
-          : withoutMortgageType;
+          : withIcon;
       // Payment matching is create-only, and the UI collects it only for a
       // mortgage: the trimmed pattern is what the rule is built from, so a
       // blank or whitespace-only pattern never reaches the server as one.
@@ -537,6 +616,17 @@ export function AccountForm({
           payeePattern: paymentMatchingPayeePattern.trim(),
           descriptionPattern: paymentMatchingDescriptionPattern?.trim() || undefined,
         };
+      }
+      // A new mortgage's fees, checked here as the server checks them.
+      // Payment matching settles them as lines of each bank debit
+      // (docs/specs/mortgage-fees.md section 8), so the two combine.
+      if (!account && data.accountType === 'MORTGAGE' && loanFees.length > 0) {
+        const feeErrors = loanFeeDraftErrors(loanFees, selectedInterestCategoryId);
+        setLoanFeeErrors(feeErrors);
+        if (feeErrors.some((e) => Object.keys(e).length > 0)) {
+          return;
+        }
+        payload.loanFees = loanFeeDraftsToInputs(loanFees);
       }
       // Editing: an emptied threshold means "clear it", so send null rather than
       // omitting the field (which would leave the stored value untouched). Only
@@ -571,7 +661,7 @@ export function AccountForm({
       }
       return onSubmit(payload);
     },
-    [account, cashHalf, dirtyFields.institutionId, onSubmit],
+    [account, cashHalf, dirtyFields.institutionId, onSubmit, loanFees, selectedInterestCategoryId],
   );
 
   useFormSubmitRef(submitRef, handleSubmit, handleValidatedSubmit);
@@ -583,6 +673,8 @@ export function AccountForm({
   // them to avoid an owner-only save error.
   const isDelegateView = useAuthStore((s) => !!s.actingAsUserId);
   const watchedAccountType = useWatch({ control, name: 'accountType' });
+  const watchedIcon = useWatch({ control, name: 'icon' });
+  const watchedName = useWatch({ control, name: 'name' });
   const watchedOpeningBalance = useWatch({ control, name: 'openingBalance' });
   const watchedCashOpeningBalance = useWatch({ control, name: 'cashOpeningBalance' });
   const watchedCreditLimit = useWatch({ control, name: 'creditLimit' });
@@ -608,6 +700,9 @@ export function AccountForm({
 
   // Show asset fields only for ASSET account type
   const isAssetAccount = watchedAccountType === 'ASSET';
+
+  // A crypto wallet: a coin's currency, no credit limit and no interest rate.
+  const isCryptoAccount = watchedAccountType === 'CRYPTO';
   const watchedDateAcquired = useWatch({ control, name: 'dateAcquired' });
 
   // Show mortgage fields only for MORTGAGE account type
@@ -652,9 +747,18 @@ export function AccountForm({
   }, [editingAccountId, isInvestmentEdit, setValue, stripAccountName]);
 
   // Load supported currencies
-  useEffect(() => {
-    exchangeRatesApi.getCurrencies().then(setCurrencies).catch(() => {});
+  const loadCurrencies = useCallback(() => {
+    exchangeRatesApi
+      .getCurrencies()
+      .then((list) => {
+        setCurrencies(list);
+        setCurrenciesLoaded(true);
+      })
+      .catch(() => {});
   }, []);
+  useEffect(() => {
+    loadCurrencies();
+  }, [loadCurrencies]);
 
   // Load financial institutions for the selector
   useEffect(() => {
@@ -726,6 +830,7 @@ export function AccountForm({
         setIsCurrencyLocked(
           transactionCount > 0 || investmentTransactionCount > 0,
         );
+        setLockKnownFor(account.id);
       })
       .catch((error) => {
         logger.error('Failed to load account transaction count:', error);
@@ -745,18 +850,85 @@ export function AccountForm({
     }
   }, [currencies, setValue, getValues]);
 
-  // Build currency options: default currency first, then alphabetical
+  // Build currency options: only the currencies of the kind this account type
+  // holds, default currency first, then alphabetical. A currency cleared by a
+  // type switch shows the placeholder rather than a first option the form does
+  // not hold.
   const currencyOptions = useMemo(() => {
-    const sorted = [...currencies].sort((a, b) => {
-      if (a.code === defaultCurrency) return -1;
-      if (b.code === defaultCurrency) return 1;
-      return a.code.localeCompare(b.code);
-    });
-    return sorted.map((c) => ({
+    const sorted = currencies
+      .filter((c) => currencyFitsAccountType(c, isCryptoAccount))
+      .sort((a, b) => {
+        if (a.code === defaultCurrency) return -1;
+        if (b.code === defaultCurrency) return 1;
+        return a.code.localeCompare(b.code);
+      });
+    const options = sorted.map((c) => ({
       value: c.code,
       label: `${c.code} - ${c.name} (${c.symbol})`,
     }));
-  }, [currencies, defaultCurrency]);
+    return watchedCurrency
+      ? options
+      : [{ value: '', label: t('form.currencyPlaceholder') }, ...options];
+  }, [currencies, defaultCurrency, isCryptoAccount, watchedCurrency, t]);
+
+  const showNoCryptoCurrencyHint =
+    isCryptoAccount &&
+    currenciesLoaded &&
+    !currencies.some((c) => currencyFitsAccountType(c, true));
+
+  // The hint sends the reader to the Currencies page in another tab; the list
+  // is read again when they come back, so the coin they added can be chosen
+  // without reopening the form.
+  useEffect(() => {
+    if (!showNoCryptoCurrencyHint) return;
+    window.addEventListener('focus', loadCurrencies);
+    return () => window.removeEventListener('focus', loadCurrencies);
+  }, [showNoCryptoCurrencyHint, loadCurrencies]);
+
+  // Whether an existing account's lock is still unknown: `canDelete` has not
+  // answered for it, or failed. Treated as locked to the saved kind, so a type
+  // switch made before the answer cannot clear a locked BTC to ''.
+  const lockUnknown = !!account?.id && lockKnownFor !== account.id;
+  const holdsSavedKind = isCurrencyLocked || lockUnknown;
+
+  // Switching between a crypto wallet and any other type clears a currency of
+  // the other kind; a currency that still fits is kept. A currency locked by
+  // the account's transactions (or whose lock is not known yet) is never
+  // cleared: the type picker offers only the types of its kind
+  // (`accountTypeSelectOptions`).
+  const accountTypeField = register('accountType');
+  const handleAccountTypeChange = (event: ChangeEvent<HTMLSelectElement>) => {
+    void accountTypeField.onChange(event);
+    if (holdsSavedKind) return;
+    const current = getValues('currencyCode');
+    if (!current) return;
+    const info = currencies.find((c) => c.code === current);
+    if (!currencyFitsAccountType(info, event.target.value === 'CRYPTO')) {
+      setValue('currencyCode', '', { shouldDirty: true });
+    }
+  };
+
+  // A locked currency holds the account to its kind (INV-CRYPTO-001): a wallet
+  // cannot become a fiat type, nor a fiat account a wallet, because either
+  // needs a currency of the other kind. The saved type gives the kind, since
+  // the locked currency is the saved one. While the lock is unknown the same
+  // options are disabled, without the tooltip that says why.
+  const lockedToCrypto = holdsSavedKind && account ? account.accountType === 'CRYPTO' : null;
+  const accountTypeSelectOptions =
+    lockedToCrypto === null
+      ? accountTypeOptions
+      : accountTypeOptions.map((option) => ({
+          ...option,
+          disabled: (option.value === 'CRYPTO') !== lockedToCrypto,
+        }));
+
+  // Every type's opening balance and balance alert thresholds are entered at
+  // the currency's entry places (`entryDecimalPlaces`): a registered coin's
+  // own, four for a coin the registry has not loaded, two for any other code.
+  // A late registry load redraws the input at the coin's places, so the form
+  // subscribes to it.
+  useCurrencyDecimalsVersion();
+  const amountDecimalPlaces = entryDecimalPlaces(watchedCurrency);
 
   // Load accounts and categories when LOAN, MORTGAGE, LINE_OF_CREDIT, or ASSET
   // type is selected (for the source-account and value-change/interest category
@@ -864,11 +1036,32 @@ export function AccountForm({
     }
   };
 
+  // A category typed into a mortgage fee's picker, through the one helper
+  // every picker creates with ("Parent: Child" included). Answers the new
+  // category for the fee editor to select; null when nothing was created.
+  const handleLoanFeeCategoryCreate = async (name: string): Promise<Category | null> => {
+    try {
+      const result = await createCategoryFromInput(name, categories, { type: 'expense' });
+      if (!result) return null;
+      setCategories(prev => [...prev, ...result.created]);
+      toast.success(
+        result.parentName
+          ? t('toasts.categoryCreatedNested', { parent: result.parentName, name: result.category.name })
+          : t('toasts.categoryCreated', { name: result.category.name }),
+      );
+      return result.category;
+    } catch (error) {
+      logger.error('Failed to create category:', error);
+      toast.error(getErrorMessage(error, t('toasts.categoryCreateFailed')));
+      return null;
+    }
+  };
+
   // Handle asset category creation - supports "Parent: Child" format
   const handleAssetCategoryCreate = async (name: string) => {
     try {
       const result = await createCategoryFromInput(name, categories, {
-        isIncome: false, // Asset value changes are typically not income
+        type: 'expense', // Asset value changes are typically not income
       });
       if (!result) return;
       setCategories(prev => [...prev, ...result.created]);
@@ -950,12 +1143,43 @@ export function AccountForm({
         {...register('name')}
       />
 
-      <Select
-        label={t('form.accountType')}
-        options={accountTypeOptions}
-        error={errors.accountType?.message}
-        {...register('accountType')}
-      />
+      <div className="grid grid-cols-2 gap-4">
+        <div>
+          <div className="flex items-center mb-1">
+            <label
+              htmlFor="select-account-type"
+              className="block text-sm font-medium text-gray-700 dark:text-gray-300"
+            >
+              {t('form.accountType')}
+            </label>
+            {isCurrencyLocked && lockedToCrypto !== null && (
+              <InfoTooltip text={t('form.accountTypeKindLocked')} />
+            )}
+          </div>
+          <Select
+            id="select-account-type"
+            options={accountTypeSelectOptions}
+            error={errors.accountType?.message}
+            {...accountTypeField}
+            onChange={handleAccountTypeChange}
+          />
+        </div>
+
+        {/* The account's own icon, picked as a category's is; when set it
+            stands in for the institution's logo everywhere the account is
+            drawn (AccountLogo). */}
+        <div>
+          <input type="hidden" {...register('icon')} />
+          <IconPicker
+            label={t('form.icon')}
+            value={watchedIcon || null}
+            onChange={(icon) => setValue('icon', icon, { shouldDirty: true })}
+            onClear={() => setValue('icon', '', { shouldDirty: true })}
+            clearLabel={t('form.iconNone')}
+            suggestFor={watchedName}
+          />
+        </div>
+      </div>
 
       {/* Investment account pair option */}
       {showInvestmentPairOption && (
@@ -1007,8 +1231,39 @@ export function AccountForm({
           onChange={(value) => setValue('openingBalance', value, { shouldValidate: true })}
           error={errors.openingBalance?.message}
           allowNegative={!isLoanAccount && !isMortgageAccount}
+          decimalPlaces={amountDecimalPlaces}
         />
       </div>
+
+      {showNoCryptoCurrencyHint && (
+        <div
+          role="note"
+          className="rounded-md border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-900/20 p-3"
+        >
+          <p className="text-sm text-blue-700 dark:text-blue-300">
+            {t.rich('form.noCryptoCurrencies', {
+              currencies: (chunks) => (
+                <Link
+                  href="/currencies"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-medium underline hover:text-blue-900 dark:hover:text-blue-100"
+                >
+                  {chunks}
+                </Link>
+              ),
+              guide: (chunks) => (
+                <HelpLink
+                  link="cryptoCurrencies"
+                  className="font-medium underline hover:text-blue-900 dark:hover:text-blue-100"
+                >
+                  {chunks}
+                </HelpLink>
+              ),
+            })}
+          </p>
+        </div>
+      )}
 
       <div className="grid grid-cols-2 gap-4">
         <Input
@@ -1035,7 +1290,7 @@ export function AccountForm({
 
       {/* Balance-threshold alerts (edit only; docs/specs/balance-threshold-notifications.md) */}
       <div className="grid grid-cols-2 gap-4">
-        {!isAssetAccount && !isLoanAccount && !isMortgageAccount && (
+        {!isAssetAccount && !isLoanAccount && !isMortgageAccount && !isCryptoAccount && (
           <CurrencyInput
             label={t('form.creditLimit')}
             prefix={currencySymbol}
@@ -1046,7 +1301,7 @@ export function AccountForm({
           />
         )}
 
-        {!isAssetAccount && (
+        {!isAssetAccount && !isCryptoAccount && (
           <Controller
             name="interestRate"
             control={control}
@@ -1101,6 +1356,7 @@ export function AccountForm({
             <CurrencyInput
               label={t('form.lowBalanceThreshold')}
               prefix={currencySymbol}
+              decimalPlaces={amountDecimalPlaces}
               value={watchedLowThreshold ?? undefined}
               onChange={(value) =>
                 setValue('lowBalanceThreshold', value ?? null, {
@@ -1113,6 +1369,7 @@ export function AccountForm({
             <CurrencyInput
               label={t('form.highBalanceThreshold')}
               prefix={currencySymbol}
+              decimalPlaces={amountDecimalPlaces}
               value={watchedHighThreshold ?? undefined}
               onChange={(value) =>
                 setValue('highBalanceThreshold', value ?? null, {
@@ -1196,6 +1453,7 @@ export function AccountForm({
           paymentFrequency={watchedPaymentFrequency}
           paymentStartDate={watchedPaymentStartDate}
           openingBalance={watchedOpeningBalance}
+          sourceAccountId={watchedSourceAccountId}
           setValue={setValue}
           register={register}
           errors={errors}
@@ -1245,6 +1503,10 @@ export function AccountForm({
           handleOverpaymentCategoryChange={handleOverpaymentCategoryChange}
           selectedOverpaymentPayeeId={selectedOverpaymentPayeeId}
           handleOverpaymentPayeeChange={handleOverpaymentPayeeChange}
+          loanFees={account ? undefined : loanFees}
+          onLoanFeesChange={account ? undefined : setLoanFees}
+          loanFeeErrors={loanFeeErrors}
+          onCreateLoanFeeCategory={handleLoanFeeCategoryCreate}
         />
       )}
 
@@ -1360,6 +1622,31 @@ export function AccountForm({
         </div>
       )}
 
+      {accountTypeTakesTaxAdvantaged(watchedAccountType) && (
+        <div
+          className="flex items-start gap-3 px-3 py-2 rounded-md border border-gray-300 dark:border-gray-600"
+          {...tourAnchor(TOUR_ANCHORS.accountTaxAdvantaged)}
+        >
+          <Controller
+            name="isTaxAdvantaged"
+            control={control}
+            render={({ field }) => (
+              <ToggleSwitch
+                checked={!!field.value}
+                onChange={field.onChange}
+                label={t('form.taxAdvantaged')}
+              />
+            )}
+          />
+          <span className="text-sm text-gray-700 dark:text-gray-300">
+            {t('form.taxAdvantaged')}
+            <span className="block text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+              {t('form.taxAdvantagedHint')}
+            </span>
+          </span>
+        </div>
+      )}
+
       {/* Hidden input for form registration */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         {!isDelegateView && (
@@ -1449,6 +1736,12 @@ export function AccountForm({
           </div>
         )}
       </div>
+
+      <AccountFormDocuments
+        account={account}
+        stagedFiles={stagedDocuments}
+        onStagedFilesChange={onStagedDocumentsChange}
+      />
 
       {/* Inline create-institution modal (stacked on top of the account form) */}
       {account && account.jointGranteeCount !== undefined && (

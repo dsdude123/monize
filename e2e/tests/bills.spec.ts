@@ -4,6 +4,7 @@ import {
   createScheduledTransaction,
 } from '../helpers/factories';
 import { uniqueId } from '../helpers/api';
+import { chooseIconSelectOption } from '../helpers/select';
 
 // Full CRUD matrix for Bills & Deposits (scheduled transactions). Preconditions
 // seeded via the API; behaviour driven through the UI. Account is required, so
@@ -27,7 +28,7 @@ test.describe('Bills & Deposits', () => {
     ).toBeVisible({ timeout: 10000 });
     await dialog.getByLabel(/^name$/i).first().fill(name);
     // First real option after the "Select account..." placeholder.
-    await dialog.getByLabel(/^account$/i).first().selectOption({ index: 1 });
+    await chooseIconSelectOption(dialog.getByLabel(/^account$/i).first(), { index: 1 });
     await dialog.getByLabel(/amount/i).first().fill('1500');
     await dialog.getByRole('button', { name: /^create$/i }).first().click();
 
@@ -118,7 +119,16 @@ test.describe('Bills & Deposits', () => {
 
     const calendarButton = page.getByRole('button', { name: /calendar/i });
     await expect(calendarButton).toBeVisible({ timeout: 10000 });
-    await calendarButton.click();
+    await expect(page.getByRole('heading', { name: 'No scheduled transactions' })).toBeVisible({
+      timeout: 10000,
+    });
+    // The toolbar still moves after that, when the forecast and the banners
+    // above it settle, and a press can land where the button just was. Pressing
+    // an already pressed segment does nothing, so the click can simply repeat.
+    await expect(async () => {
+      await calendarButton.click();
+      await expect(calendarButton).toHaveAttribute('aria-pressed', 'true', { timeout: 1000 });
+    }).toPass({ timeout: 10000 });
 
     // Exact matching so short labels like "Mon" don't collide with
     // "Monize" / "Monthly Net".

@@ -5,11 +5,13 @@ import {
   Logger,
 } from "@nestjs/common";
 import { randomUUID } from "crypto";
-import { DataSource, QueryFailedError } from "typeorm";
+import { DataSource, EntityManager, QueryFailedError } from "typeorm";
 import {
   ScheduledTransactionOverride,
   OverrideSplit,
 } from "./entities/scheduled-transaction-override.entity";
+import { ScheduledTransaction } from "./entities/scheduled-transaction.entity";
+import { assertOverrideAutoPostAllowed } from "./occurrence-auto-post";
 import {
   CreateScheduledTransactionOverrideDto,
   UpdateScheduledTransactionOverrideDto,
@@ -27,7 +29,21 @@ export type OverrideInvestmentProvenance = Map<
 >;
 import { validateSplitAmountSum } from "../common/split-amount.util";
 import { withScopedDb } from "../common/db/scoped-db";
+import {
+  fitOverrideCategories,
+  lockOverrideCategoryOwner,
+} from "./scheduled-category-fit";
+import { assertAmountPrecision } from "../common/amount-precision.util";
+import { assertOverrideSplitChargesPost } from "./scheduled-split-investment-charges";
+import { stampOverrideReceivedAmounts } from "./scheduled-split-received-amount";
+import {
+  loadCurrencyPlaces,
+  moneyDecimalsForCode,
+  precisionCurrencyFor,
+} from "../common/currency-places.util";
+import { FIAT_MONEY_DECIMALS } from "../common/round.util";
 import { tr } from "../i18n/translate";
+import { readOverridePostingContent } from "./schedule-posting-content";
 
 /** PostgreSQL's unique-violation SQLSTATE. */
 const UNIQUE_VIOLATION = "23505";
@@ -40,6 +56,45 @@ const UNIQUE_VIOLATION = "23505";
  * something that is not broken.
  */
 const OCCURRENCE_IDENTITY_CONSTRAINT = "uq_sched_txn_overrides_occurrence";
+
+/**
+ * Lock, and so prove, every account an override's split lines transfer into.
+ * Those ids live in the `splits` JSONB, which no foreign key guards, so nothing
+ * else stops a line naming another user's account or one being deleted. The
+ * share lock conflicts with the delete's `lockAccountsForBalanceWrite`: an
+ * account delete either sees this override in its count or this write waits
+ * and then finds the account gone (INV-ACCOUNTDELETE-001).
+ */
+async function lockOverrideTransferAccounts(
+  m: EntityManager,
+  scheduledTransactionId: string,
+  splits:
+    ReadonlyArray<{ transferAccountId?: string | null }> | null | undefined,
+): Promise<void> {
+  const wanted = [
+    ...new Set(
+      (splits ?? [])
+        .map((s) => s.transferAccountId?.toLowerCase())
+        .filter((id): id is string => !!id),
+    ),
+  ];
+  if (wanted.length === 0) return;
+  const found: Array<{ id: string }> = await m.query(
+    `SELECT a.id
+     FROM accounts a
+     JOIN scheduled_transactions st
+       ON st.id = $2 AND st.user_id = a.user_id
+     WHERE a.id = ANY($1::uuid[])
+     ORDER BY a.id
+     FOR SHARE OF a`,
+    [wanted, scheduledTransactionId],
+  );
+  if (found.length < wanted.length) {
+    throw new NotFoundException(
+      tr("errors.accounts.notFound", "Account not found"),
+    );
+  }
+}
 
 function isOccurrenceAlreadyOverridden(error: unknown): boolean {
   if (!(error instanceof QueryFailedError)) return false;
@@ -93,6 +148,12 @@ export class ScheduledTransactionOverrideService {
           transferAccountId: s.transferAccountId ?? null,
           investment,
           amount: s.amount,
+          // The figure as the request stated it; `stampOverrideReceivedAmounts`
+          // judges it and adds its pair inside the write's transaction.
+          ...(s.transferTargetAmount !== undefined &&
+          s.transferTargetAmount !== null
+            ? { transferTargetAmount: s.transferTargetAmount }
+            : {}),
           memo: s.memo ?? null,
         };
       }) ?? null
@@ -103,8 +164,29 @@ export class ScheduledTransactionOverrideService {
     scheduledTransactionId: string,
     createDto: CreateScheduledTransactionOverrideDto,
     investmentProvenance?: OverrideInvestmentProvenance,
+    amountCurrencyCode?: string,
+    /** An acting delegate writes it (INV-RULE-001); verified identity only. */
+    actor: { writtenByDelegate?: boolean } = {},
   ): Promise<ScheduledTransactionOverride> {
     return withScopedDb(this.dataSource, async (m) => {
+      // First lock: the category-owner lock before the schedule's row lock
+      // the checks below take (`common/db/locks.ts`).
+      await lockOverrideCategoryOwner(m, scheduledTransactionId, createDto);
+      const decimals = await this.assertOverrideAmountsPrecision(
+        m,
+        amountCurrencyCode,
+        createDto,
+      );
+      await this.assertAutoPostAllowed(m, scheduledTransactionId, createDto);
+      // The override's category fits the schedule's kind and each split line
+      // its own, all the owner's (INV-CATEGORY-001), before the write.
+      await fitOverrideCategories(m, scheduledTransactionId, createDto);
+      // An investment line a posting would refuse is refused now.
+      await assertOverrideSplitChargesPost(
+        m,
+        scheduledTransactionId,
+        createDto.splits,
+      );
       const repo = m.getRepository(ScheduledTransactionOverride);
       // The friendly refusal, for the ordinary case. It is NOT what makes one
       // override per occurrence true: a SELECT is not a lock, so two concurrent
@@ -140,8 +222,18 @@ export class ScheduledTransactionOverrideService {
             ),
           );
         }
-        this.validateOverrideSplits(createDto.splits, createDto.amount);
+        this.validateOverrideSplits(
+          createDto.splits,
+          createDto.amount,
+          decimals,
+        );
       }
+
+      await lockOverrideTransferAccounts(
+        m,
+        scheduledTransactionId,
+        createDto.splits,
+      );
 
       const override = repo.create({
         scheduledTransactionId,
@@ -151,13 +243,16 @@ export class ScheduledTransactionOverrideService {
         categoryId: createDto.categoryId ?? null,
         description: createDto.description ?? null,
         isSplit: createDto.isSplit ?? null,
-        splits: this.buildOverrideSplits(
-          createDto.splits,
-          investmentProvenance,
+        splits: await stampOverrideReceivedAmounts(
+          m,
+          scheduledTransactionId,
+          this.buildOverrideSplits(createDto.splits, investmentProvenance),
         ),
         investmentQuantity: createDto.investmentQuantity ?? null,
         investmentPrice: createDto.investmentPrice ?? null,
         investmentTotalAmount: createDto.investmentTotalAmount ?? null,
+        autoPost: createDto.autoPost ?? null,
+        writtenByDelegate: actor.writtenByDelegate === true,
       });
 
       try {
@@ -203,12 +298,30 @@ export class ScheduledTransactionOverrideService {
     scheduledTransactionId: string,
     overrideId: string,
   ): Promise<ScheduledTransactionOverride> {
-    const override = await withScopedDb(this.dataSource, (m) =>
-      m.getRepository(ScheduledTransactionOverride).findOne({
-        where: { id: overrideId, scheduledTransactionId },
-        relations: ["category"],
-      }),
+    return withScopedDb(this.dataSource, (m) =>
+      this.readOverride(m, scheduledTransactionId, overrideId),
     );
+  }
+
+  private async readOverride(
+    m: EntityManager,
+    scheduledTransactionId: string,
+    overrideId: string,
+    forUpdate = false,
+  ): Promise<ScheduledTransactionOverride> {
+    const repo = m.getRepository(ScheduledTransactionOverride);
+    const where = { id: overrideId, scheduledTransactionId };
+    // Lock the override alone before loading its nullable category.
+    const locked =
+      !forUpdate ||
+      (await repo.findOne({
+        where,
+        select: { id: true },
+        lock: { mode: "pessimistic_write" },
+      }));
+    const override = locked
+      ? await repo.findOne({ where, relations: ["category"] })
+      : null;
 
     if (!override) {
       throw new NotFoundException(
@@ -264,15 +377,35 @@ export class ScheduledTransactionOverrideService {
     overrideId: string,
     updateDto: UpdateScheduledTransactionOverrideDto,
     investmentProvenance?: OverrideInvestmentProvenance,
+    amountCurrencyCode?: string,
+    /**
+     * Who writes it: an acting delegate's change to what posts marks it, the
+     * owner's own change clears it, an internal write (undefined) or a write
+     * that leaves what posts unchanged leaves it (INV-RULE-001).
+     */
+    actor: { writtenByDelegate?: boolean } = {},
   ): Promise<ScheduledTransactionOverride> {
-    const override = await this.findOverride(
-      scheduledTransactionId,
-      overrideId,
-    );
+    return withScopedDb(this.dataSource, async (m) => {
+      // Post and skip lock the schedule before consuming its override.
+      // Follow that order, then edit only the row still present under lock.
+      await lockOverrideCategoryOwner(m, scheduledTransactionId);
+      await m.getRepository(ScheduledTransaction).findOne({
+        where: { id: scheduledTransactionId },
+        select: { id: true },
+        lock: { mode: "pessimistic_read" },
+      });
+      const override = await this.readOverride(
+        m,
+        scheduledTransactionId,
+        overrideId,
+        true,
+      );
 
-    if (updateDto.isSplit && updateDto.splits && updateDto.splits.length > 0) {
-      const amount = updateDto.amount ?? override.amount;
-      if (amount === null) {
+      const splitAmount =
+        updateDto.isSplit && updateDto.splits && updateDto.splits.length > 0
+          ? (updateDto.amount ?? override.amount)
+          : undefined;
+      if (splitAmount === null) {
         throw new BadRequestException(
           tr(
             "errors.scheduled.updateSplitOverrideRequiresAmount",
@@ -280,35 +413,148 @@ export class ScheduledTransactionOverrideService {
           ),
         );
       }
-      this.validateOverrideSplits(updateDto.splits, amount);
-    }
 
-    // Moving the occurrence's date is an in-place update, so the row (and its
-    // split identities / FX provenance) survives (issue #1167 R10-F3).
-    if (updateDto.overrideDate !== undefined)
-      override.overrideDate = updateDto.overrideDate;
-    if (updateDto.amount !== undefined) override.amount = updateDto.amount;
-    if (updateDto.categoryId !== undefined)
-      override.categoryId = updateDto.categoryId ?? null;
-    if (updateDto.description !== undefined)
-      override.description = updateDto.description;
-    if (updateDto.isSplit !== undefined) override.isSplit = updateDto.isSplit;
-    if (updateDto.splits !== undefined) {
-      override.splits = this.buildOverrideSplits(
-        updateDto.splits,
-        investmentProvenance,
+      // Moving the occurrence's date is an in-place update, so the row (and its
+      // split identities / FX provenance) survives (issue #1167 R10-F3).
+      if (updateDto.overrideDate !== undefined)
+        override.overrideDate = updateDto.overrideDate;
+      if (updateDto.amount !== undefined) override.amount = updateDto.amount;
+      if (updateDto.categoryId !== undefined)
+        override.categoryId = updateDto.categoryId ?? null;
+      if (updateDto.description !== undefined)
+        override.description = updateDto.description;
+      if (updateDto.isSplit !== undefined) override.isSplit = updateDto.isSplit;
+      if (updateDto.splits !== undefined) {
+        override.splits = this.buildOverrideSplits(
+          updateDto.splits,
+          investmentProvenance,
+        );
+      }
+      if (updateDto.investmentQuantity !== undefined)
+        override.investmentQuantity = updateDto.investmentQuantity;
+      if (updateDto.investmentPrice !== undefined)
+        override.investmentPrice = updateDto.investmentPrice;
+      if (updateDto.investmentTotalAmount !== undefined)
+        override.investmentTotalAmount = updateDto.investmentTotalAmount;
+      if (updateDto.autoPost !== undefined)
+        override.autoPost = updateDto.autoPost;
+      const before =
+        actor.writtenByDelegate !== undefined
+          ? await readOverridePostingContent(m, overrideId)
+          : null;
+      if (before) override.writtenByDelegate = before.writtenByDelegate;
+      const decimals = await this.assertOverrideAmountsPrecision(
+        m,
+        amountCurrencyCode,
+        updateDto,
       );
-    }
-    if (updateDto.investmentQuantity !== undefined)
-      override.investmentQuantity = updateDto.investmentQuantity;
-    if (updateDto.investmentPrice !== undefined)
-      override.investmentPrice = updateDto.investmentPrice;
-    if (updateDto.investmentTotalAmount !== undefined)
-      override.investmentTotalAmount = updateDto.investmentTotalAmount;
+      // Judged on the override as this update leaves it.
+      await this.assertAutoPostAllowed(m, scheduledTransactionId, override);
+      // Its category and split lines as the update leaves them, fitted to the
+      // schedule's kind and each line's (INV-CATEGORY-001).
+      await fitOverrideCategories(m, scheduledTransactionId, override);
+      // An investment line a posting would refuse is refused now.
+      if (updateDto.splits) {
+        await assertOverrideSplitChargesPost(
+          m,
+          scheduledTransactionId,
+          updateDto.splits,
+        );
+      }
+      // The lines sum to the override amount at the schedule currency's
+      // precision, judged before the write with the currency read above.
+      if (splitAmount !== undefined && updateDto.splits) {
+        this.validateOverrideSplits(updateDto.splits, splitAmount, decimals);
+      }
+      // The lines the saved override will post: an update that only switches
+      // `isSplit` back on (false -> true or NULL) revives the stored ones, so
+      // they are proved again, not just the ones this request sent.
+      await lockOverrideTransferAccounts(
+        m,
+        scheduledTransactionId,
+        override.isSplit !== false ? override.splits : updateDto.splits,
+      );
+      // Only the lines this request sent are judged and given a pair: stored
+      // lines keep the pair they were stated for, which is what lets a figure
+      // stop applying once an account moves to another currency.
+      if (updateDto.splits !== undefined) {
+        override.splits = await stampOverrideReceivedAmounts(
+          m,
+          scheduledTransactionId,
+          override.splits,
+        );
+      }
+      const saved = await m
+        .getRepository(ScheduledTransactionOverride)
+        .save(override);
+      // An acting delegate's change to what posts marks it, the owner's own
+      // change clears it; an auto-post toggle, a date move or an unchanged
+      // resend leaves it.
+      if (
+        before &&
+        actor.writtenByDelegate !== undefined &&
+        before.writtenByDelegate !== actor.writtenByDelegate &&
+        (await readOverridePostingContent(m, overrideId))?.content !==
+          before.content
+      ) {
+        await m.update(ScheduledTransactionOverride, overrideId, {
+          writtenByDelegate: actor.writtenByDelegate,
+        });
+        saved.writtenByDelegate = actor.writtenByDelegate;
+      }
+      return saved;
+    });
+  }
 
-    return withScopedDb(this.dataSource, (m) =>
-      m.getRepository(ScheduledTransactionOverride).save(override),
-    );
+  /**
+   * Refuse an override that opts an estimated schedule's occurrence into
+   * auto-posting while it follows the estimate, inside the write's
+   * transaction: the schedule is read under a share lock there, so a
+   * concurrent switch to estimating either lands first and is seen, or waits
+   * for this write.
+   */
+  private async assertAutoPostAllowed(
+    m: EntityManager,
+    scheduledTransactionId: string,
+    override: {
+      autoPost?: boolean | null;
+      amount?: number | string | null;
+      isSplit?: boolean | null;
+    },
+  ): Promise<void> {
+    if (override.autoPost !== true) return;
+    const schedule = await m.getRepository(ScheduledTransaction).findOne({
+      where: { id: scheduledTransactionId },
+      select: { id: true, amountIsEstimated: true },
+      lock: { mode: "pessimistic_read" },
+    });
+    assertOverrideAutoPostAllowed(schedule ?? {}, override);
+  }
+
+  /**
+   * Refuse an override amount, or a split line of one, with more places than
+   * the schedule's currency carries (INV-MONEY-001), inside the write's
+   * transaction and before it, and return that currency's money precision.
+   * No currency named, nothing is judged and the precision is the fiat four.
+   */
+  private async assertOverrideAmountsPrecision(
+    m: EntityManager,
+    currencyCode: string | undefined,
+    dto: {
+      amount?: number | null;
+      splits?: { amount: number }[] | null;
+    },
+  ): Promise<number> {
+    if (!currencyCode) return FIAT_MONEY_DECIMALS;
+    const places = await loadCurrencyPlaces(m, [currencyCode]);
+    const currency = precisionCurrencyFor(places, currencyCode);
+    if (dto.amount !== undefined && dto.amount !== null) {
+      assertAmountPrecision(dto.amount, currency, "amount");
+    }
+    for (const [index, split] of (dto.splits ?? []).entries()) {
+      assertAmountPrecision(split.amount, currency, `splits[${index}].amount`);
+    }
+    return moneyDecimalsForCode(places, currencyCode);
   }
 
   async removeOverride(
@@ -352,7 +598,8 @@ export class ScheduledTransactionOverrideService {
       memo?: string | null;
     }[],
     transactionAmount: number,
+    decimals: number,
   ): void {
-    validateSplitAmountSum(splits, transactionAmount);
+    validateSplitAmountSum(splits, transactionAmount, { decimals });
   }
 }

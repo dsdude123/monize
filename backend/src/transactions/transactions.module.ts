@@ -17,6 +17,10 @@ import { JointRegisterService } from "./joint-register.service";
 import { TransactionBulkCreateService } from "./transaction-bulk-create.service";
 import { TransactionConversionService } from "./transaction-conversion.service";
 import { TransactionsController } from "./transactions.controller";
+import { DeletedTransactionsController } from "./deleted-transactions.controller";
+import { DeletedTransactionsService } from "./deleted-transactions.service";
+import { QuickAddController } from "./quick-add/quick-add.controller";
+import { QuickAddInterpretService } from "./quick-add/quick-add-interpret.service";
 import { AccountsModule } from "../accounts/accounts.module";
 import { PayeesModule } from "../payees/payees.module";
 import { TagsModule } from "../tags/tags.module";
@@ -26,6 +30,7 @@ import { SecuritiesModule } from "../securities/securities.module";
 import { DelegationModule } from "../delegation/delegation.module";
 import { TransactionRulesModule } from "../transaction-rules/transaction-rules.module";
 import { CurrenciesModule } from "../currencies/currencies.module";
+import { DeliveriesModule } from "../deliveries/deliveries.module";
 
 @Module({
   imports: [
@@ -56,6 +61,10 @@ import { CurrenciesModule } from "../currencies/currencies.module";
     // Transfers resolve a cross-currency rate server-side rather than posting
     // at 1:1 when the request omits one (audit P5-002).
     forwardRef(() => CurrenciesModule),
+    // The delivery rematch after a create or edit commits
+    // (`rematchDeliveriesAfterCommit`); DeliveriesModule imports no feature
+    // module.
+    DeliveriesModule,
   ],
   providers: [
     TransactionsService,
@@ -68,14 +77,23 @@ import { CurrenciesModule } from "../currencies/currencies.module";
     JointRegisterService,
     TransactionBulkCreateService,
     TransactionConversionService,
+    QuickAddInterpretService,
+    DeletedTransactionsService,
   ],
-  controllers: [TransactionsController],
+  // QuickAddController first: Nest matches routes in registration order, so
+  // its literal `transactions/quick-add/interpret` is never read as an id.
+  controllers: [
+    QuickAddController,
+    DeletedTransactionsController,
+    TransactionsController,
+  ],
   exports: [
     TransactionsService,
     TransactionSplitService,
     TransactionAnalyticsService,
     TransactionTransferService,
     TransactionToolPrepService,
+    JointRegisterService,
   ],
 })
 export class TransactionsModule {}

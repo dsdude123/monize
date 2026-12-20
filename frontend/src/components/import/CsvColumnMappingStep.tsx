@@ -3,24 +3,27 @@
 import { useState, useEffect, useRef } from 'react';
 import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/Button';
+import { InfoTooltip } from '@/components/ui/InfoTooltip';
 import { CsvTransferRules } from './CsvTransferRules';
 import { ImportStep } from '@/app/import/import-utils';
 import {
   CsvColumnMappingConfig,
   CsvTransferRule,
   SavedColumnMapping,
-  DATE_FORMAT_OPTIONS,
-  detectCsvDateFormat,
+  CSV_DATE_FORMAT_OPTIONS,
   CANONICAL_INVESTMENT_ACTIONS,
   DEFAULT_INVESTMENT_ACTION_KEYWORDS,
   CanonicalInvestmentAction,
   classifyCsvActionValue,
 } from '@/lib/import';
 import { Account } from '@/types/account';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 interface CsvColumnMappingStepProps {
   headers: string[];
   sampleRows: string[][];
+  /** Per column, the date format the server found reads most of the file. */
+  columnDateFormats: (string | null)[];
   columnMapping: CsvColumnMappingConfig;
   onColumnMappingChange: (mapping: CsvColumnMappingConfig) => void;
   onInvestmentModeChange: (enabled: boolean) => void;
@@ -51,6 +54,7 @@ type AmountMode = 'single' | 'split';
 export function CsvColumnMappingStep({
   headers,
   sampleRows,
+  columnDateFormats,
   columnMapping,
   onColumnMappingChange,
   onInvestmentModeChange,
@@ -77,18 +81,17 @@ export function CsvColumnMappingStep({
   const [validationError, setValidationError] = useState('');
   const [saveName, setSaveName] = useState('');
   const [showSaveInput, setShowSaveInput] = useState(false);
-  // Auto-detect date format from sample data on first render
+  // On first render, preselect the date format the server detected for the
+  // date column over every row of the file
   const [autoDetectedFormat] = useState(() => {
-    if (sampleRows.length === 0) return null;
     const dateColIndex = columnMapping.date;
     if (dateColIndex === undefined || dateColIndex < 0) return null;
-    const sampleDates = sampleRows.map((row) => row[dateColIndex] || '').filter(Boolean);
-    return detectCsvDateFormat(sampleDates);
+    return columnDateFormats[dateColIndex] ?? null;
   });
 
   const effectiveDateFormat = autoDetectedFormat || columnMapping.dateFormat;
   const [customModeActive, setCustomModeActive] = useState(false);
-  const isCustom = customModeActive || (!DATE_FORMAT_OPTIONS.some((o) => o.value === effectiveDateFormat) && effectiveDateFormat !== '');
+  const isCustom = customModeActive || (!CSV_DATE_FORMAT_OPTIONS.some((o) => o.value === effectiveDateFormat) && effectiveDateFormat !== '');
   const [customFormat, setCustomFormat] = useState(isCustom ? effectiveDateFormat : '');
   const autoDetectedRef = useRef(false);
 
@@ -182,7 +185,7 @@ export function CsvColumnMappingStep({
 
   return (
     <div className="max-w-5xl mx-auto">
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
+      <div className={`${CARD_CLASS} p-6`}>
         <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-4">
           {t('csvMapping.heading')}
         </h2>
@@ -232,7 +235,7 @@ export function CsvColumnMappingStep({
               }}
               className="px-2 py-1 text-sm border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
             >
-              {DATE_FORMAT_OPTIONS.map((o) => (
+              {CSV_DATE_FORMAT_OPTIONS.map((o) => (
                 <option key={o.value} value={o.value}>{o.label}</option>
               ))}
               <option value={CUSTOM_FORMAT_VALUE}>{t('csvMapping.customOption')}</option>
@@ -285,7 +288,10 @@ export function CsvColumnMappingStep({
 
         {/* Column Mapping */}
         <div className="mb-6 space-y-3">
-          <h3 className="text-sm font-medium text-gray-700 dark:text-gray-300">{t('csvMapping.columnMappingTitle')}</h3>
+          <h3 className="text-sm font-medium text-gray-700 dark:text-gray-300">
+            {t('csvMapping.columnMappingTitle')}
+            <InfoTooltip text={t('csvMapping.columnMappingHelp')} learnMore="importCsvMapping" />
+          </h3>
 
           <div>
             <label className="block text-xs text-gray-600 dark:text-gray-400 mb-1">{t('csvMapping.kindField')}</label>
@@ -347,7 +353,10 @@ export function CsvColumnMappingStep({
               </div>
               {!investmentMode && (
               <div>
-                <label className="block text-xs text-gray-600 dark:text-gray-400 mb-1">{t('csvMapping.signField')}</label>
+                <label className="block text-xs text-gray-600 dark:text-gray-400 mb-1">
+                  {t('csvMapping.signField')}
+                  <InfoTooltip text={t('csvMapping.signFieldHelp')} learnMore="importAmountSign" />
+                </label>
                 <select
                   value={columnMapping.amountTypeColumn !== undefined ? 'type-column' : columnMapping.reverseSign ? 'reverse' : 'normal'}
                   onChange={(e) => {
@@ -546,7 +555,7 @@ export function CsvColumnMappingStep({
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div>
                   <label className="block text-xs text-gray-600 dark:text-gray-400 mb-1">{t('csvMapping.quantityField')}</label>
                   <select
@@ -576,6 +585,18 @@ export function CsvColumnMappingStep({
                   <select
                     value={columnMapping.commissionColumn !== undefined ? String(columnMapping.commissionColumn) : ''}
                     onChange={(e) => updateMapping('commissionColumn', e.target.value)}
+                    className="w-full px-2 py-1.5 text-sm border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+                  >
+                    {columnOptions.map((o) => (
+                      <option key={o.value} value={o.value}>{o.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs text-gray-600 dark:text-gray-400 mb-1">{t('csvMapping.taxField')}</label>
+                  <select
+                    value={columnMapping.taxColumn !== undefined ? String(columnMapping.taxColumn) : ''}
+                    onChange={(e) => updateMapping('taxColumn', e.target.value)}
                     className="w-full px-2 py-1.5 text-sm border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
                   >
                     {columnOptions.map((o) => (

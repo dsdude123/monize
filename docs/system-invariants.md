@@ -56,37 +56,64 @@ implied.
 
 | ID | Invariant | Status |
 | --- | --- | --- |
-| INV-IMPORT-001 | At most one pending or running MNY import per user | enforced |
+| INV-IMPORT-001 | At most one pending or running MNY or KMY import per user | enforced |
 | INV-IMPORT-002 | A retry never double-imports | partial |
 | INV-IMPORT-003 | A category collision does not abort an import | enforced |
+| INV-IMPORT-004 | A possible duplicate is never written without the person's decision | enforced |
+| INV-IMPORT-005 | A KMyMoney transaction is written at most once per sync file | partial |
+| INV-IMPORT-006 | A KMyMoney sync never overwrites a Monize change | partial |
+| INV-IMPORT-007 | An import never invents a tax meaning it cannot resolve | enforced |
 | INV-BANKSYNC-001 | A bank transaction is imported into a Monize account at most once | partial |
 | INV-BANKSYNC-002 | Bank sync provider secrets never leave the server | enforced |
 | INV-BANKSYNC-003 | A synced row is written in the Monize account's currency or not at all | enforced |
 | INV-BANKSYNC-004 | Nothing imports a bank account awaiting its first preview except the confirmed single-account sync | enforced |
 | INV-API-001 | An API create carrying an `externalId` produces at most one row per account and key | partial |
-| INV-BALANCE-001 | `current_balance` equals opening balance plus included ledger rows | partial |
+| INV-BALANCE-001 | `current_balance` equals opening balance plus included ledger rows | enforced |
 | INV-HOLDING-001 | A holding equals a deterministic replay of the investment ledger | enforced |
 | INV-HOLDING-002 | Every view replays the ledger the same way | enforced |
+| INV-HOLDING-003 | A deactivated security's investment ledger does not change | enforced |
 | INV-TRANSFER-001 | A transfer's two legs share the VOID boundary and one balance decision | enforced |
+| INV-ACCOUNTDELETE-001 | An account delete refuses rather than takes a ledger row or a schedule naming the account with it | partial |
+| INV-SPLITFX-001 | A cross-currency split transfer line credits its stated received amount at the implied rate, or the market conversion | enforced |
+| INV-SPLITFX-002 | A split line's recorded received amount survives every rewrite that does not change the line | enforced |
+| INV-SPLITFX-003 | Only the owner's read carries a split line's counterpart | enforced |
+| INV-SCHEDSPLITFX-001 | A posted occurrence's cross-currency transfer line credits the received amount stated for it, else the market conversion | enforced |
+| INV-SCHEDSPLITFX-002 | An override line's received amount belongs to the currency pair the server stored with it | enforced |
+| INV-SCHEDSPLITFX-003 | An occurrence's transfer line reports its applicable received amount, and no surface derives one | enforced |
 | INV-REGISTER-001 | A row's running balance is the same figure whichever way the date register runs, and no balance is shown under any other order | enforced |
+| INV-REGISTER-002 | A select-all bulk update or delete never reaches a row the register hid under the same filters, and is confirmed at the count it acts on | enforced |
 | INV-REDEEM-001 | A redemption's accrued interest moves cash once and is income once | enforced |
 | INV-RECONCILE-001 | While the strict lock is on, a reconciled transaction is not altered | enforced |
-| INV-DELEGATION-001 | A grantee's write is authorized in the transaction that writes it, and a revoke is final | partial |
+| INV-DELEGATION-001 | A grantee's write is authorized in the transaction that writes it, and a revoke is final | enforced |
 | INV-FX-001 | An unavailable rate never becomes 1:1, a rate from after the date, or an unboundedly old one | partial |
 | INV-FX-002 | A row that carries its own exchange rate is converted at that rate on every surface | enforced |
 | INV-FX-003 | A currency pair is stored in one orientation | partial |
 | INV-FX-004 | A user-supplied rate never replaces a global exchange-rate observation | enforced |
 | INV-FX-005 | A provider-written rate names its provider, every provider question goes through the chain, and an outage is never remembered as an empty answer | enforced |
+| INV-FX-006 | Whether an amount is provisional is read from `amount_is_provisional` and nowhere else | enforced |
+| INV-FX-007 | No request body sets or edits `amount_is_provisional`, and no edit of a description, memo, payee, category, tags or status changes it | enforced |
+| INV-FX-008 | A provisional leg is a transfer leg: a path that ends its life as one clears the flag | enforced |
+| INV-FX-009 | A figure that sums a provisional amount reports a provisional count above zero on the same response | enforced |
+| INV-FX-010 | Confirming replaces the estimate and moves the balance by the difference in the same transaction; the confirm action moves nothing | enforced |
+| INV-FX-011 | Undo restores `amount_is_provisional` with the row | enforced |
+| INV-CRYPTO-001 | An account's type and its currency's kind agree: a crypto wallet holds a coin, every other account and every security a fiat currency | partial |
+| INV-CRYPTO-002 | A pair with a coin on either side is priced only by the crypto provider, through the coin's Yahoo pair, and that provider prices nothing else | enforced |
+| INV-MONEY-001 | An amount in an account's currency is stored and rounded at that currency's money precision: never more places than it carries, never fewer | enforced |
 | INV-TRADE-001 | The executed total is the fact; the per-share price is derived from it | enforced |
 | INV-PRICE-001 | A stored price is in the currency the security is recorded in | partial |
 | INV-PORTRESULT-001 | A period change is not a return: value change, external flows and investment result are three figures | enforced |
 | INV-PORTRESULT-002 | Cash is not an investment: the invested part's P&L and TWR exclude deposits, withdrawals and idle cash | enforced |
 | INV-PORTCHART-001 | A portfolio chart opens and closes on the closes its figures are measured between | enforced |
+| INV-PORTTWR-001 | The portfolio's time-weighted return series ends on the period result's figure and is withheld where that figure is | enforced |
 | INV-INTRADAY-001 | An intraday bar is valued at its own day's positions, and a finished session closes on the daily series' figure | enforced |
 | INV-REPORT-001 | A report's account scope is investment linkage, not account type | enforced |
 | INV-REPORT-002 | A chart's down-sampling never reaches a count, a total or an export | enforced |
 | INV-REPORT-003 | A transfer leg appears in a report only as a named flow, never inside income, expenses or net | enforced |
-| INV-REPORT-004 | A category's cost is its signed sum within the category, on every report surface | partial |
+| INV-REPORT-004 | A category's cost is its signed sum within the category, on every report surface | enforced |
+| INV-REPORT-005 | A report figure is rounded once, from its own components: no part enters a total as its rounded reading | enforced |
+| INV-REPORT-006 | A split line reads as the whole row it stands for: a transfer line is a leg, and a tag filter counts it once | enforced |
+| INV-REPORT-007 | A liability-type account in credit is held, not owed, on every assets / liabilities split | enforced |
+| INV-REPORT-008 | A pivot table counts a posting once in every total, however many headers it sits under | enforced |
 | INV-SANKEY-001 | The Cash Flow Sankey closes: income + inflows + deficit = expenses + outflows + unspent | enforced |
 | INV-SANKEY-002 | A Sankey transfer leg is counted at most once, by its own account's scope and its counterpart's class | enforced |
 | INV-SANKEY-003 | Investment linkage and VOID are excluded on every Sankey branch | enforced |
@@ -102,14 +129,16 @@ implied.
 | INV-LOAN-008 | One settlement per scheduled occurrence, and the claim commits with the split | enforced |
 | INV-LOAN-009 | An annuity installment's payment is the one stated for its own due date | enforced |
 | INV-LOAN-010 | A loan's interest category and its managed payment template's interest line change together | enforced |
+| INV-LOAN-011 | A mortgage fee line is priced from its own terms at the installment's date, and the bill is the loan portion plus its fee lines | enforced |
 | INV-LOAN-HISTORY-001 | Historical loan interest counted as paid is ledger-backed | partial |
 | INV-BOND-001 | A bond's published terms, period rates, instruments and programs are immutable | enforced |
 | INV-BOND-002 | A missing bond rate is unknown, never substituted | enforced |
 | INV-BOND-003 | Bond money is exact until the issue document rounds it | enforced |
 | INV-BOND-004 | Known and projected bond values never mix | enforced |
-| INV-BOND-005 | A linked security's automatic price comes only from the bond engine; the engine replaces every non-manual row and never a manual one | enforced |
+| INV-BOND-005 | A linked security's automatic price comes only from the bond engine, and only for series priced by their terms; the engine replaces every non-manual row and never a manual one | enforced |
 | INV-BOND-006 | Bond terms enter the catalog only from an adapter's fetch of its official source or an administrator's manual entry on the adapter's template; a person who is not an administrator supplies only a country and a series code | enforced |
 | INV-BOND-007 | A program-linked security's acquisitions with a date of their own are inferred, TRANSFER_IN and ADD_SHARES name their series, a removal the account cannot cover is refused at write time, and an import may store NULL which the lots name | enforced |
+| INV-INTEREST-001 | Interest may name any security (not only a bond), and interest with no security stays account-level | partial |
 | INV-BOND-008 | No country's bond data (series, terms version, benchmark observation) is fetched or stored without a person's action | enforced |
 | INV-BOND-009 | A bond redemption's cash splits into returned principal and interest, never into a capital gain | enforced |
 | INV-BOND-010 | A bond-linked holding's current value is its own account's lots' value, never quantity times the security's blended price | partial |
@@ -121,16 +150,24 @@ implied.
 | INV-OCCURRENCE-001 | One scheduled occurrence has at most one financial effect | enforced |
 | INV-OCCURRENCE-002 | A stored override price survives reopening | enforced |
 | INV-OCCURRENCE-003 | Every surface reports the effective occurrence: its current amount and currency, its direction, on the date it falls | enforced |
+| INV-OCCURRENCE-004 | An estimated schedule's occurrence is its month's history estimate unless an override states its amount, and is auto-posted only when that override states its amount and opts in | partial |
 | INV-PAYROLL-001 | A payroll deduction rule never writes a ledger row; changing one changes no posted transaction | enforced |
 | INV-PAYROLL-002 | The cap on a deduction line is decided under the posting lock from the ledger as it stands | enforced |
 | INV-PAYROLL-003 | The posting and the projection reduce a line by one definition over the server's own figures | enforced |
 | INV-PAYROLL-004 | A rule's reset reminder is raised once per reset date, however many replicas or days are in the window | enforced |
+| INV-RETIRE-001 | A retirement plan never writes a ledger row; creating, changing or deleting one changes no posted transaction | enforced |
+| INV-RETIRE-002 | A ledger row counts at most once in the retirement plans: in one plan, one contribution kind and one plan year | enforced |
+| INV-RETIRE-003 | A retirement plan's contribution windows are contiguous and never overlap | enforced |
+| INV-RETIRE-004 | The retirement plans page and the Tax Summary read a kind's rows for a year through one function | enforced |
+| INV-RETIRE-005 | A ledger row counted by a retirement plan's kind that has a tax treatment is in no category's Tax Summary figure, in any tax year | enforced |
+| INV-RETIRE-006 | A retirement plan figure that cannot be known reads as unknown with its reason, never as zero or as room | enforced |
 | INV-CLAIM-001 | An emergency-access claim token is consumed exactly once | enforced |
 | INV-AUTH-001 | A refresh token rotates once, or the family is revoked | enforced |
 | INV-AUTH-002 | A failed-login counter records every failure | enforced |
 | INV-AUTH-003 | A destructive OIDC action requires a provider round trip | enforced |
 | INV-AUTH-004 | A logout reports only what it achieved | enforced |
 | INV-AUTH-005 | A replaced password ends every credential issued on the old one | enforced |
+| INV-AUTH-006 | A personal access token reaches only opted-in routes, with the scope the request needs | enforced |
 | INV-ACTIVITY-001 | Activity is attributed to whoever acted, not to whoever was acted for | enforced |
 | INV-PROFILE-001 | A user-profile response is an allowlist | enforced |
 | INV-DISPLAY-001 | A figure addressed to a person is rendered in that person's number locale | partial |
@@ -139,6 +176,7 @@ implied.
 | INV-MCP-002 | An MCP request is answered by the MCP transport, never by the app shell | enforced |
 | INV-MCP-003 | A write confirmation is bound to one credential and one change | enforced |
 | INV-MCP-004 | A write happens only on the round a human answered | enforced |
+| INV-MCP-005 | A deletion or multi-row write over MCP needs a human's answer; a write nobody answered for is logged | partial |
 | INV-CURRENCY-001 | A shared currency is deleted only by its creator, on a global count; a user's action never creates or leaves one offered to every user | partial |
 | SE-001 | Accepted shares and contributions conserve the entry total | enforced |
 | SE-002 | An invitation claims a participant without replacing their history | enforced |
@@ -165,10 +203,11 @@ implied.
 | INV-BACKUP-003 | A complete local copy exists before any off-machine copy | enforced |
 | INV-BACKUP-004 | The application can add an off-machine copy and never delete or overwrite one | partial |
 | INV-BACKUP-005 | An off-machine copy is verified before it is recorded as done, and a claim nobody finishes is reclaimed | partial |
-| INV-BACKUP-006 | An artifact is published whole or not at all, on every storage target | enforced |
+| INV-BACKUP-006 | An artifact is published whole or not at all, on every storage target | partial |
 | INV-BACKUP-007 | The automatic backup store and the off-machine destination are two places | enforced |
 | INV-BACKUP-008 | The server stores nothing that decrypts to a user's password | partial |
 | INV-BACKUP-009 | A restore writes only the restoring user's rows, and every reference it writes names a row of the same file | enforced |
+| INV-BACKUP-010 | A restore's outcome outlives its request, and one user runs one restore at a time | enforced |
 | INV-PUSH-001 | A push subscription belongs to the authenticated caller, and no request touches another account's device | enforced |
 | INV-PUSH-002 | The VAPID private key never leaves the server, and is never stored unencrypted | enforced |
 | INV-PUSH-006 | A push channel is offered only while its key pair can actually be used | enforced |
@@ -191,18 +230,37 @@ implied.
 | INV-PORTMOVE-007 | A portfolio movement's external flow is converted at the date each amount crossed the boundary | enforced |
 | INV-PORTMOVE-008 | A late close restates a portfolio movement's baseline instead of being booked as the period's move, and a carried close never withholds it | enforced |
 | INV-RLS-001 | Enforced mode refuses to run on a role that can bypass RLS | enforced |
-| INV-CACHE-001 | A money-moving write invalidates every derived cache | partial |
+| INV-CACHE-001 | A money-moving write invalidates every derived cache | enforced |
 | INV-DAYNOTE-001 | A calendar date is covered by at most one of a user's notes, and a save never reads first | enforced |
 | INV-PAYEE-001 | A contact lookup never overwrites a value the user entered, and the automatic one runs at most once per payee | enforced |
 | INV-PAYEE-002 | Google Places requests in one Pacific calendar month never exceed the cap for the key's owner | enforced |
+| INV-PAYEE-003 | A payee merge moves every reference to the payee it deletes; nothing is cleared by the delete | enforced |
 | INV-RELEASE-001 | The tested, imaged and tagged revisions are one revision | partial |
 | INV-MIGRATION-001 | Migrations apply in numeric prefix order, and a new migration's prefix cannot collide | enforced |
 | INV-HA-001 | A replica serves traffic only while what it shares with the others is reachable | partial |
 | INV-HA-002 | An authentication attempt budget is one number per deployment, not per process | enforced |
 | INV-HA-003 | A single-use artifact is consumed at most once across every replica | enforced |
 | INV-HA-004 | One deployment publishes one OIDC signing key set, stable across restarts | enforced |
-| INV-HA-005 | A relay prompt is claimed by exactly one agent poll and answered at most once | enforced |
-| INV-RULE-001 | A transaction rule never changes the matched row's amount, account, date or status; the only balance it moves is a structural action's counterpart | partial |
+| INV-HA-005 | A relay prompt is claimed by exactly one agent poll of the credential serving the chat, and answered at most once, by that credential | enforced |
+| INV-CATEGORY-001 | A Transfer category is held only by a transfer row: no ordinary row, split category line, scheduled category row or override of one holds one | enforced |
+| INV-CATEGORY-002 | A category write on a transfer sets both of its legs, the writer's leg only across two owners | enforced |
+| INV-CATEGORY-003 | A category's type is its parent's, and `category_type` is the only statement of it | partial |
+| INV-CATEGORY-004 | An expense is a category of type expense, never one that is merely not income | enforced |
+| INV-CATEGORY-005 | A category's budget mark and tax treatment fit its type | enforced |
+| INV-CATEGORY-006 | A category's tax lines each belong to their tax form | enforced |
+| INV-CATEGORY-007 | A tax percentage exists only on a deductible or credit treatment | enforced |
+| INV-CATEGORY-008 | Unticking Include on Tax Reports keeps the tax settings | enforced |
+| INV-CATEGORY-009 | An abbreviation names one category of its owner | enforced |
+| INV-CATEGORY-010 | A budget line's effective group is computed in one place | enforced |
+| INV-CATEGORY-011 | Groups, forms and lines are the ledger owner's reference data, read by a joint grantee | enforced |
+| INV-TAXSUM-001 | The Tax Summary counts a transfer once, on its outgoing leg, and only under a tax-included category; a deductible or credit one only into a tax-advantaged account | enforced |
+| INV-CHARGE-001 | `commission` equals the sum of the row's charge lines, and only an action that takes lines owns any | enforced |
+| INV-CHARGE-002 | A cash distribution's total and deposit are its gross less its charges; its reported income is the gross and a return counts the net | enforced |
+| INV-CHARGE-003 | Charge lines and the income category are accepted or refused per action on every entry point, and a legacy `commission` never guesses between lines | enforced |
+| INV-CHARGE-004 | A charge line holds an expense category and a distribution an income category | enforced |
+| INV-CHARGE-005 | An investment row's categories reach a category figure through one shared query, and its linked cash row never does | enforced |
+| INV-CHARGE-006 | A trading charge is in its category and inside the gain; a category changes no investment figure, and both sides say so | enforced |
+| INV-RULE-001 | A transaction rule never changes the matched row's amount, account, date or status; the only balance it moves is a structural action's counterpart | enforced |
 | INV-RULE-002 | A transaction rule applies inside the transaction that inserts the row, on every creation path | partial |
 | INV-RULE-003 | The preview, the draft test and the commit of a transaction rule are one planner, and a run commits only the plan the person previewed | partial |
 | INV-RULE-004 | A transaction rule is evaluated only for a row whose date is known and inside the rule's active window | partial |
@@ -215,18 +273,31 @@ implied.
 | INV-RECEIPT-006 | One poll per mailbox at a time across replicas | enforced |
 | INV-RECEIPT-007 | An OAuth callback completes only the flow the same user started, once | enforced |
 | INV-RECEIPT-008 | A trade confirmation creates an investment transaction only through the review card and the confirm path | enforced |
-| INV-SEARCH-001 | A transaction search string has one door: one parser, one clause builder, escaped once | partial |
+| INV-DELIVERY-001 | A delivery's status is the furthest status among its events, its time the earliest of that status, and a delivery with no events does not exist | enforced |
+| INV-DELIVERY-002 | One stored email yields at most one delivery event | enforced |
+| INV-DELIVERY-003 | Delivery tracking writes no ledger row and no transaction column | enforced |
+| INV-DELIVERY-004 | An event is linked only to a transaction its owner owns, checked in the linking transaction before the write | enforced |
+| INV-DELIVERY-005 | A dismissed or removed email event is never matched again automatically; only a person's Reprocess of that email revives it | enforced |
+| INV-SEARCH-001 | A transaction search string has one door: one parser, one clause builder, escaped once | enforced |
 | INV-SEARCH-002 | A single bare search term finds exactly what it found before the search syntax | enforced |
 | INV-SEARCH-003 | Every term of a search holds on the row the query counts; every call site searches at split grain | enforced |
 | INV-SEARCH-004 | Matching a search never multiplies a counted row | enforced |
 | INV-SEARCH-005 | The assistant's totals and rows read the search string alike | enforced |
-| INV-WTY-001 | A warranty never writes a ledger row, a balance or a holding | partial |
-| INV-WTY-002 | Every warranty status a surface prints is the server's, from one function | partial |
-| INV-WTY-003 | An attachment has exactly one transaction, warranty, shared-group or shared-entry parent; a transaction's attachments include linked warranty documents through one fragment | enforced |
+| INV-WTY-001 | A warranty never writes a ledger row, a balance or a holding | enforced |
+| INV-WTY-002 | Every warranty status a surface prints is the server's, from one function | enforced |
+| INV-WTY-003 | An attachment has exactly one transaction, warranty, shared-group, shared-entry, account or account-statement parent; a transaction's attachments include linked warranty documents through one fragment | enforced |
 | INV-WTY-004 | Each warranty reminder threshold notifies once per (warranty, expiry date, threshold), across replicas | enforced |
 | INV-WTY-005 | A warranty or claim write naming a row the caller does not own is refused before the write | enforced |
 | INV-WTY-006 | A warranty import's preview and commit are one computation | enforced |
 | INV-WTY-007 | A delegate never learns a transaction outside their readable accounts through a warranty | enforced |
+| INV-STATEMENT-001 | An account has at most one statement per statement date, and finishing a reconciliation records it in the same transaction as the status writes | enforced |
+| INV-BUDGET-001 | Every bucket figure is produced by one pure function | enforced |
+| INV-BUDGET-002 | A line's bucket belongs to the line's own budget, and an income line has none | enforced |
+| INV-BUDGET-003 | A closed period's bucket figures are frozen, and the next period's carry_in equals the closed period's carry_out | enforced |
+| INV-BUDGET-004 | A row counts on at most one line of a budget: its own category's, else the nearest ancestor's that includes subcategories | enforced |
+| INV-BUDGET-005 | The float line counts exactly the spending no other line of its budget counts | enforced |
+| INV-BUDGET-006 | A budget has at most one float line, and it has no category, no transfer account and is not income | enforced |
+| INV-BUDGET-007 | A line's plan for a month is its month amount when one is stored, else its amount, on every surface that reads it | enforced |
 | SE-001 | Accepted contributions and shares conserve both currency totals | enforced |
 | SE-002 | Joining preserves the existing participant's history | enforced |
 | SE-003 | Group membership grants no private finance access | enforced |
@@ -242,7 +313,7 @@ implied.
 
 ## Imports
 
-### INV-IMPORT-001 -- at most one pending or running MNY import per user
+### INV-IMPORT-001 -- at most one pending or running MNY or KMY import per user
 
 ```text
 Statement           For one user, at most one import job may be pending or running.
@@ -338,7 +409,11 @@ Status              partial
 
 Residual (why `partial`): the key is the exact bytes. A Money file saved again
 between two exports differs byte for byte and is not recognised, so its second
-import still duplicates (no source-record key exists on an imported row, DR-S09-04);
+import still duplicates (no source-record key exists on an imported row, DR-S09-04).
+A KMyMoney file with a file identity is keyed by its transactions instead
+(INV-IMPORT-005): a re-saved file syncs, and a sync records no content hash;
+a KMyMoney file without one still duplicates and is gated the next time
+(`docs/specs/kmymoney-sync.md` 6.3);
 a "delete my data" from Settings removes the rows but not the keys, so the file is
 refused until the person imports it with "replace existing data"; and committed
 jobs from before migration 20261022061534 are keyed only where their staged file
@@ -398,6 +473,155 @@ pre-insert snapshot (`docs/financial-calculation-contract.md` section 6). This
 entry named only `import.service.ts` while it was `unenforced`; the 2026-10 audit
 (A26-L15) found the MNY writer had the same gap after the CSV path was fixed, so
 the enforcement above lists every path.
+
+### INV-IMPORT-004 -- a possible duplicate is never written without the person's decision
+
+```text
+Statement           An incoming bank sync, CSV, QIF or OFX row that pairs with a
+                    transaction already in the destination account (same
+                    amount, dates at most 3 days apart, one to one) is written
+                    only by a decision about that pair: import anyway or delete
+                    the existing one and import. Without one it is held (bank
+                    sync) or kept (file), and a decision about a pair other than
+                    the one shown writes nothing.
+Source of truth     transactions, bank_sync_imported_transactions,
+                    bank_sync_accounts.held_duplicate_count
+Enforcement         matchPossibleDuplicates / loadDuplicateCandidates
+                    (backend/src/import-preview/possible-duplicates.ts), called by
+                    the preview and inside the write transaction of
+                    BankSyncWriterService.write and
+                    ImportService.importParsedTransactions; the existing rows a
+                    decision names are row-locked and re-paired before the
+                    check. Bank sync: planFingerprint covers the pairs, and
+                    merge/keep/replace need it (400 otherwise). File: the
+                    decisions are re-checked against the pairs (409).
+Concurrency scope   account
+Retry semantics     A refused decision wrote nothing; preview or check again.
+Failure response    409 (pair changed), 400 (decision not allowed or not a pair)
+Required tests      Unit: possible-duplicates.spec.ts, bank-sync-writer and
+                    import.service specs. Integration: bank-sync.integration.spec.ts
+                    "possible duplicates", import-duplicates.integration.spec.ts.
+Status              enforced
+```
+
+The specification is `docs/specs/import-duplicate-review.md`. Not covered: the
+Microsoft Money and multi-account QIF imports, and investment rows.
+
+### INV-IMPORT-005 -- a KMyMoney transaction is written at most once per sync file
+
+```text
+Statement           For one KMyMoney file (its kmm-id) of one user, a KMyMoney
+                    transaction produces its Monize rows at most once, across a
+                    retry, a repeated upload of the same or a re-saved file, and
+                    a concurrent writer.
+Source of truth     kmy_sync_transactions(sync_file_id, kmy_transaction_id) and
+                    kmy_sync_transaction_rows (migration 20261211020105)
+Enforcement         The unique constraint uq_kmy_sync_transactions_key, written
+                    inside writeAll's one transaction by a plain INSERT
+                    (insertKmySyncKeys, backend/src/import/kmy/sync/kmy-sync-store.ts)
+                    after the group's rows: a conflict aborts the whole import
+                    transaction. prepareKmySync classifies every transaction of
+                    the file against the stored keys first, so a key already
+                    stored is never passed to the writers (classifyKmySync,
+                    kmy-sync-classify.ts, docs/specs/kmymoney-sync.md 5.2). A
+                    sync records no content_sha256 (markDataCommitted's
+                    recordContentHash), so its keys, not the bytes, are its
+                    retry guarantee (spec 6.6).
+Concurrency scope   per user and sync file, under INV-IMPORT-001's one active
+                    import
+Retry semantics     Safe: a failed write rolled its keys back with its rows; a
+                    committed one is found by its keys and every group reads
+                    unchanged.
+Failure response    The import job fails and nothing of it is written.
+Required tests      Unit: kmy-sync-classify.spec.ts (every truth-table row).
+                    Integration: backend/test/integration/kmy-sync.integration.spec.ts
+                    "records a key per written group on a first import, and a
+                    second upload of the same file writes nothing" and the spec
+                    5.5 example's third upload.
+Status              partial
+```
+
+Residual (why `partial`): no failpoint case yet retries a sync that failed inside
+its write, and no two-connection case drives two writers at the key; both are
+named in `docs/specs/kmymoney-sync.md` section 11. The keys' survival of a
+backup round-trip is wired (export, restore plan, restore references) and held
+by the restore guards, but no `backup-restore.integration.spec.ts` case restores
+a synced profile and syncs again; the start-fresh and delete-my-data wipes are
+covered by unit cases on their statements, not by an integration case that
+imports after them. A profile imported before the keys existed is not covered
+at all: the keyless marker gates its next KMyMoney import (spec 6.3) rather than
+matching it row by row.
+
+### INV-IMPORT-006 -- a KMyMoney sync never overwrites a Monize change
+
+```text
+Statement           A group of Monize rows a KMyMoney transaction produced is
+                    updated from the file only when nobody changed it in Monize
+                    since it was written or last acknowledged, none of its rows
+                    is RECONCILED, it holds no investment row, and the new
+                    mapping has the same shape; otherwise nothing of the group is
+                    written and the difference is reported once.
+Source of truth     kmy_sync_transactions.monize_fingerprint and row_count, and
+                    the rows themselves
+Enforcement         prepareKmySync (kmy-sync-session.ts) locks the differing
+                    groups in the order of spec 6.2 (lockKmySyncGroups: accounts
+                    ascending, then transactions and splits FOR UPDATE ascending)
+                    and re-reads their fingerprint under the locks
+                    (readKmySyncRows then kmySyncFingerprintOf, kmy-sync-fingerprint.ts, numerics
+                    and dates as text) before classifyKmySync decides; only a
+                    group whose fingerprint equals the stored one, with no
+                    RECONCILED row and a same-shape pairing (planKmySyncUpdate,
+                    kmy-sync-shape.ts), reaches applyKmySyncUpdates
+                    (kmy-sync-update.ts), which writes only the columns 5.3 lets
+                    differ and moves balances by the change in contribution
+                    through applyAccountBalanceDelta.
+Concurrency scope   per group, under the locks of 6.2
+Retry semantics     A conflict is acknowledged in the same transaction (5.4), so
+                    a retry or a later upload reports nothing new.
+Failure response    The group is kept as Monize has it and listed in the result.
+Required tests      Unit: kmy-sync-classify.spec.ts rows 4 to 9 and the shape
+                    cases. Integration: kmy-sync.integration.spec.ts "keeps
+                    Monize's version of a row both sides changed", "reports a
+                    reconciled row and a row deleted in Monize as conflicts",
+                    the contribution and transfer-split cases, and the two
+                    connection case that an unchanged group's lock is not
+                    waited on.
+Status              partial
+```
+
+Residual (why `partial`): a Monize edit between the preview and the commit is
+covered sequentially ("turns an update the preview showed into a conflict"), not
+by a second connection committing while the sync waits on the lock. The straddling
+share transfer of spec 5.6 is covered by unit cases only (kmy-sync-session.spec.ts),
+with no investment file driven through the job; and that `current_balance`
+before the post-commit recompute equals the recompute's is shown per delta in
+kmy-sync-update.spec.ts, not asserted on a real account between the two.
+
+### INV-IMPORT-007 -- an import never invents a tax meaning it cannot resolve
+
+```text
+Statement           A Money or QIF import writes a tax form and line from a refnum only through the catalogue of the file's own edition. A file with no catalogue, or a refnum the catalogue lacks, keeps the grouping under neutral names and a warning.
+Source of truth     DHD.lcid, TXSRC.txn, backend/src/import/mny/model/money-tax-lines.ts.
+Enforcement         moneyTaxCatalogueFor(lcid) returns a catalogue for 1033 (US) and 4105 (US
+                    and CA) only. Any other lcid, or an unlisted refnum, becomes a line named
+                    "Line <txn>" with external_ref MNY:<lcid>:<txn> on the one form "Microsoft
+                    Money tax lines", and the warning neutralTaxLine (map-category-attributes.ts,
+                    write-category-attributes.ts). qif-category-tax.ts resolves a QIF R against
+                    the US and CA catalogues together (the ranges are disjoint) and does the
+                    same for an R that is no known refnum. The treatment of a neutral line follows the category
+                    type alone.
+Concurrency scope   per import job
+Retry semantics     Re-importing reuses the same form and lines (find-or-create by name).
+Crash semantics     One transaction with the import.
+Failure response    import report warning, not a refusal
+Required tests      Integration: mny-import-category-attributes.integration.spec.ts
+                    ("sample-money2000-de.mny (no catalogue)": 21 lines on one neutral form, and
+                    reused on a second import); import-qif-category-tax.integration.spec.ts.
+                    Unit: write-category-attributes.spec.ts, qif-category-tax.spec.ts.
+Status              enforced
+```
+
+Plan: CT-8.
 
 ## Bank sync
 
@@ -469,13 +693,21 @@ Enforcement         Encrypted with EncryptionService (AES-256-GCM). The view typ
                     has privateKeySet: boolean and no field for the key; the
                     table is in INTENTIONALLY_EXCLUDED_TABLES; the column is not
                     named api_key_enc, so the backup key transport ignores it.
+                    Stored SimpleFIN downloads (bank_sync_simplefin_reads,
+                    issue #3134), whose raw responses can echo the access URL,
+                    are encrypted the same way, keyed by the access URL's
+                    SHA-256 rather than the URL, excluded from every backup, and
+                    reach a client only as the redacted rows the mapping makes.
 Concurrency scope   user
 Retry semantics     --
 Crash semantics     --
 Failure response    --
 Required tests      Unit: the credentials view and every controller answer carry
                     no key material (bank-sync-credentials.service.spec.ts and
-                    simplefin-credentials.service.spec.ts).
+                    simplefin-credentials.service.spec.ts). Integration: a
+                    stored download is ciphertext at rest and answers no other
+                    user or access URL
+                    (test/integration/simplefin-read-store.integration.spec.ts).
 Status              enforced
 ```
 
@@ -505,12 +737,13 @@ Status              enforced
 
 ```text
 Statement           A bank account that needs its preview (linked, and
-                    last_success_at NULL after a link or cut-off change) is
+                    last_success_at NULL after a link or cut-off change, or
+                    possible duplicates held back by the last write) is
                     imported only by the single-account sync the user confirms
                     from the preview; the daily sync and the sync-all route skip
                     it.
 Source of truth     bank_sync_accounts.account_id, sync_from_date,
-                    last_success_at
+                    last_success_at, held_duplicate_count
 Enforcement         One predicate, bankAccountNeedsPreview, read by the account
                     view, BankSyncService.syncConnection and the daily cron;
                     linkAccount clears last_success_at on every link or cut-off
@@ -610,12 +843,39 @@ Enforcement         Every absolute recompute takes the account lock before readi
                     read and its write. The atomic delta path (updateBalance) is
                     unchanged. A VOID transfer moves neither balance
                     (transaction-transfer.service.ts skips both updateBalance calls).
+                    A closed account takes no new row: updateBalance refuses
+                    it (is_closed = false is a predicate of its UPDATE), and
+                    the future-dated form of the same write,
+                    recalculateCurrentBalance with openOnly, refuses it under
+                    its balance-write lock before the recompute. Every writer
+                    that adds a row to an account passes openOnly on its
+                    future-dated branch (TransactionsService create and an edit
+                    that moves the row in, a transfer create and a transfer edit
+                    that moves a leg in, a split's transfer lines on create,
+                    split save and an added line, the conversion to a
+                    transfer; convertRowToTransfer checks it under the same
+                    lock), so a close that committed after the writer's own
+                    open check, while it waited on the account, is refused
+                    rather than receiving a future-dated row. A recompute that
+                    repairs or removes (a delete, an undo, the nightly fold)
+                    leaves it off.
                     A deletion removes every row it would orphan: the bulk delete
                     expands a selected split-transfer leg (whose link names its
                     split parent, not a mirror) to the parent and every sibling
                     leg, locks the parents before the legs and reverses each
                     locked row through deletionBalanceEffect, as the single
                     delete does (A26-H05).
+                    Removing one split line (removeSplit) from a set that
+                    added up to the locked parent re-totals it by the line's
+                    amount and moves the parent's account by its contribution
+                    through deletionBalanceEffect (an addSplit-built partial
+                    set, which moved neither, moves neither back);
+                    a last transfer line becomes the parent's plain transfer
+                    with its counterpart kept, never deleted (issue #2025).
+                    Adding a line (addSplit) to such a set is the mirror: the
+                    parent grows by the line and its account moves by it,
+                    through retotalSplitParent, as removal and the edit of a
+                    split-transfer leg do (issue #2039).
                     A transfer edit derives every delta from rows locked inside
                     its own transaction and refuses with 409 when they differ
                     from what the edit was built on: both legs ascending
@@ -633,9 +893,48 @@ Enforcement         Every absolute recompute takes the account lock before readi
                     the investment-pair rename and re-currency, and the account
                     delete's unlink, update only the changed columns of the
                     other half; an imported opening balance is
-                    applyOpeningBalanceChange (accounts.service.ts), a 4dp
-                    delta of new - old read under lockAccountsForBalanceWrite
+                    applyOpeningBalanceChange (accounts.service.ts), a delta
+                    rounded at the account currency's precision, of new - old read under lockAccountsForBalanceWrite
                     (A26-M13).
+                    An investment edit or delete decides its cash leg from the
+                    locked row: update() and remove()
+                    (investment-transactions.service.ts) take lockHoldingScope
+                    first, then row-lock the investment row (remove(): each
+                    transfer leg, ascending id) through
+                    lockUnchangedInvestmentRow
+                    (securities/investment-row-lock.util.ts) and refuse before
+                    any write a row that is gone (404) or differs in any column a
+                    reversal or reapplication reads (409), so a double-submitted
+                    edit cannot post a second cash row and a delete behind an edit
+                    cannot orphan the edit's cash row (A26-H04). The controller,
+                    the assistant's actions and the MCP tool all reach update() /
+                    remove(); undo takes the same lock (action-history.service.ts).
+                    The cash leg itself, reached through the ordinary transaction
+                    paths, is the trade's: TransactionsService.update refuses a
+                    change of amount, account, date, VOID-ness or split set on it
+                    and remove(), removeAny() and the bulk delete refuse it
+                    (investmentCashLegLocked, void-status-transition.util.ts);
+                    the bulk update writes only payee, category, memo, tags and a
+                    non-VOID status and skips a VOID crossing; the split routes
+                    refuse it; transfer and conversion routes refuse it; a rule
+                    run never selects it (investmentLinkedTransactionExclusion in
+                    rule-run-candidates.ts). The assistant, MCP and the joint
+                    register reach the same methods. What remains editable (payee,
+                    memo, category, tags, reconciliation state) moves no balance.
+                    The assistant's and MCP's cards (TransactionToolPrepService
+                    over previewUpdate, previewDelete and previewUpdateTransfer)
+                    refuse what the commit refuses through the same two helpers,
+                    editChangesCashLegFigures and assertNoInvestmentCashLeg
+                    (void-status-transition.util.ts), so a card is never offered
+                    for a write its commit refuses.
+                    The register edit and the investment edit both row-lock the
+                    cash leg (lockTransactionRow) and compare against the locked
+                    row, so an edit resent from a form built before the trade
+                    changed is refused rather than written. Undo of a register
+                    edit restores the row's snapshot, whose amount, account, date
+                    and VOID-ness the edit could not change; undo is LIFO, so a
+                    later investment edit is undone first and the snapshot's
+                    figures are the trade's again when it is restored.
 Concurrency scope   per account
 Retry semantics     A recompute is idempotent against another recompute and, under
                     the lock, against a concurrent delta.
@@ -644,9 +943,17 @@ Required tests      Source scan: common/db/derived-state-writers.guard.spec.ts -
                     only sanctioned services write current_balance, and each reads
                     under a lock. Two-connection (delta interleaved with a recompute,
                     the delta must survive): backend/test/integration/balance-delta-recompute.integration.spec.ts.
+                    A real account close racing each future-dated write into the
+                    account (create, a split create, a transfer, an edit and a
+                    transfer edit that move a row in, a split save, an added
+                    split line, a conversion to a transfer), each refused with
+                    nothing written:
+                    backend/test/integration/closed-account-future-write.integration.spec.ts.
                     Bulk delete of a split-transfer leg, parent, both legs and a
                     cross-owner leg, on the schema's ON DELETE actions:
                     backend/test/integration/bulk-delete-split-leg.integration.spec.ts.
+                    Removing a split's category line and its transfer line:
+                    backend/test/integration/remove-split-line.integration.spec.ts.
                     Two concurrent transfer edits, same and different values, on a
                     split-transfer leg and a connected cross-owner pair:
                     backend/test/integration/transfer-edit-race.integration.spec.ts.
@@ -654,16 +961,23 @@ Required tests      Source scan: common/db/derived-state-writers.guard.spec.ts -
                     opening-balance undo:
                     backend/test/integration/account-undo.integration.spec.ts.
                     A pair rename with a posting in its window, and an imported
-                    4dp opening balance beside a concurrent movement:
+                    imported opening balance beside a concurrent movement:
                     backend/test/integration/investment-pair-stale-balance.integration.spec.ts,
                     backend/test/integration/import-balance-delta.integration.spec.ts.
-Status              partial
+                    Two concurrent edits of one BUY (exactly one cash row, balance
+                    equals the ledger, the second refused 409) and an edit racing
+                    a delete (no ownerless cash row, the loser refused 409 or
+                    404): backend/test/integration/investment-edit-race.integration.spec.ts.
+                    The cash leg edited, split or deleted through the transaction
+                    routes and through the assistant's and MCP's cards, and a
+                    register edit racing an edit of its trade on two connections:
+                    backend/test/integration/investment-cash-leg-direct-edit.integration.spec.ts.
+Status              enforced
 ```
 
-Open breach found by the 2026-10 audit, outside the ledger remediation stream: an
-investment transaction edited twice at once, or while it is deleted, duplicates or
-orphans its cash leg (A26-H04, task T10 of the securities stream). The status stays
-`partial` until that lands.
+The 2026-10 audit's breach outside the ledger remediation stream -- an investment
+transaction edited twice at once, or while it is deleted, duplicating or orphaning
+its cash leg (A26-H04) -- is closed by the locked-row check above.
 
 See `docs/concurrency-and-idempotency.md` CONC-003. The former secondary breach --
 transfers created as `VOID` moving both balances -- is closed on the create path
@@ -733,6 +1047,108 @@ answers "what does the reader see first", while `INVESTMENT_REPLAY_ORDER` answer
 "what happened first". The running balance is the one figure that depends on the
 first of those, which is why the sort and the balance are one invariant rather
 than two.
+
+### INV-REGISTER-002 -- a select-all bulk command never reaches a row the register hid
+
+```text
+Statement           "Select all matching" followed by a bulk update or a bulk
+                    delete writes only rows the register lists under the same
+                    filters, and the count the person confirms is the number
+                    of transactions the command acts on, never the register's
+                    total.
+Source of truth     the register's list filters (the page's calendarFilters
+                    plus its date range) and the listing's own predicates.
+Enforcement         Client: bulkSelectionFilters (frontend
+                    lib/bulk-selection-filters.ts) derives the select-all
+                    payload by spreading the register's own list filters, so a
+                    filter added to the register reaches the bulk request, and
+                    the API's forbidNonWhitelisted refuses one the bulk DTO
+                    does not know instead of ignoring it.
+                    Server: BulkUpdateFilterDto carries every register filter;
+                    the status, entry-currency, attachment and KEY:VALUE tag
+                    filters are one DTO base (RegisterNarrowingFiltersDto)
+                    shared with the report scope, parsed with
+                    parseTagKeyFilter and applied by applyRegisterRowNarrowing
+                    (transactions/register-row-narrowing.ts), the predicate the
+                    paged listing and the running balance's id subquery call
+                    too. The bulk filter also applies the listing's brokerage
+                    exclusion (brokerageExclusionForEntity).
+                    The count: the bulk update and delete confirmations show
+                    POST /transactions/bulk-selection/count
+                    (TransactionsService.countBulkSelection), the length of
+                    the id list the write's own selection resolves
+                    (TransactionBulkUpdateService.countSelection over
+                    resolveTransactionIds; a report scope counts the
+                    distinct transactions of reportBulkPostings, the postings
+                    its write reads). The bulk selection is narrower than the
+                    register in three places, and the count follows it: the
+                    "uncategorized" and "transfer" category arms take whole
+                    rows only, never a split carrying such a line
+                    (split-bulk-update.md I2), and the selection is the
+                    caller's own rows, never another joint member's. The
+                    page opens neither confirmation until the count has
+                    answered, and opens none when it fails.
+Concurrency scope   a confirmed snapshot (the maintainer's decision on #2886):
+                    a select-all acts on the selection it reads at the start
+                    of the command, before the write transaction, as a
+                    hand-picked (ids) selection acts on its ids. A row that
+                    stops matching the filter between that read and the write
+                    is still written; the row locks and refusals inside the
+                    write (VOID crossing, reconciled lock, category fit) still
+                    apply to it.
+Retry semantics     a retried select-all resolves the selection again under
+                    the same filters.
+Failure response    a tag-key contains/notContains filter without a term is no
+                    condition, as on the register (parseTagKeyFilter); an
+                    unknown filter field is a 400. A count that fails opens no
+                    confirmation.
+Required tests      PG integration (required):
+                    backend/test/integration/bulk-select-all-register-filters.integration.spec.ts
+                    runs a select-all update and delete under a tag-key
+                    (contains, noValue), status, entry-currency and attachment
+                    filter, asserts the register's own query lists exactly the
+                    expected rows, and that the command changes only those;
+                    also a lower-case currency code in both scopes, a tag key
+                    sent in filters on a report-scoped delete, a category
+                    subtree and a category that is not the person's (nothing
+                    selected, never everything), and a 70,000-id exclusion
+                    list bound as one parameter. Its "confirmed count" cases
+                    assert count == rows changed where the register lists one
+                    more: a split with one uncategorised line under
+                    "uncategorized", a split with a transfer line under
+                    "transfer", another joint member's row, and a
+                    report-scoped selection. Its snapshot case changes a
+                    selected row's status between the selection read and the
+                    write and asserts the row is still written.
+                    Unit: register-row-narrowing.spec.ts,
+                    transaction-bulk-update.service.spec.ts (every filter
+                    reaches the selection query; the count is the resolved
+                    ids), transactions.service.spec.ts and
+                    transactions.controller.spec.ts (the count route),
+                    bulk-update.dto.spec.ts (accepted and bounded), frontend
+                    bulk-selection-filters.test.ts, transactions.test.ts and
+                    the transactions page.test.tsx select-all delete payload
+                    and its confirmation at the server's count.
+Status              enforced
+```
+
+The bulk selection is deliberately narrower than the register in three places
+(the maintainer's decision on #2886 was to narrow the count to the bulk scope
+rather than widen the write): the "uncategorized" and "transfer" arms (the
+`shortcut:` in `applyCategoryFilters` of `transaction-bulk-update.service.ts`;
+widening either lets a recategorisation rewrite a split's hidden lines,
+split-bulk-update.md I2) and another joint member's rows. The confirmation
+counts the bulk scope, so the person confirms what changes. A select-all over
+more than about 65,000 rows fails before any write, because the bulk
+pipeline's internal id lists bind one placeholder per id; the maintainer
+declined to change that on #2886. What a reviewer should still watch: the
+category, payee, tag-id, amount and
+search arms are still the bulk service's own clauses (the same parser for
+search), not shared with the listing. They had already drifted once: the tag
+arm joined a split line's tags off its own alias, so line 1's category and
+line 2's tag together selected a split the register hid; the line-level arms
+now share one split alias, as the listing's do (covered by the integration
+spec). Sharing the clauses themselves is what would close this for good.
 
 ### INV-HOLDING-001 -- a holding is a deterministic ledger replay
 
@@ -833,10 +1249,12 @@ Known gap           an unpriced acquisition (acquisitionCost returns null) adds
                     no completeness flag; the surfaces that need one derive it
                     from the ledger (docs/financial-calculation-contract.md).
                     One narrower risk is open and unclosed, recorded here rather
-                    than fixed in passing: a security recorded in GBX normalizes to GBP for the provider
-                    currency check (quote-currency.util.ts) while currency_code
-                    stays GBX, so every reader of that column sees a unit the
-                    prices are not in.
+                    than fixed in passing: a security recorded in a minor quote
+                    unit (GBX, ZAC, ILA) normalizes to its major currency (GBP,
+                    ZAR, ILS) for the provider currency check
+                    (quote-currency.util.ts) while currency_code keeps the minor
+                    unit, so every reader of that column sees a unit the prices
+                    are not in.
 Required tests      Two-connection (concurrent trades on one holding, the stored
                     row compared against the replay):
                     backend/test/integration/holding-concurrent-trades.integration.spec.ts.
@@ -879,13 +1297,38 @@ Enforcement         One shared reducer, called by every surface.
                     holdings.service.ts and net-worth.service.ts (all three of its
                     reducers) call it rather than hand-rolling the fold. The old
                     disagreement (net-worth adding on SPLIT and omitting
-                    ADD_SHARES/REMOVE_SHARES) is gone.
+                    ADD_SHARES/REMOVE_SHARES) is gone. Whether a share
+                    movement carries a cost is one row-level predicate,
+                    isUnknownCostShareMovement (same file): a REMOVE_SHARES or
+                    an ADD_SHARES without a positive price. The holdings
+                    rebuild and as-of replay (holdings.service.ts), the basis
+                    fold (position-basis-replay.ts), the period flows
+                    (portfolio-calculation.service.ts) and the investment
+                    report (investment-report-data.service.ts) all switch on
+                    it, so a priced ADD_SHARES joins the basis at
+                    acquisitionCost(row) on every surface at once.
+                    AddSharesBasisRefreshService rebuilt, once per deployment,
+                    the stored positions holding such a row when the rule
+                    shipped (#2964). A refinement (SHORT_SELL, BUY_TO_COVER,
+                    the medium-term pair, MISC_INCOME) folds as its base
+                    through baseInvestmentAction, and the four OPTION_* events
+                    are in no share-moving set (#2975,
+                    docs/specs/money-investment-activities.md). Rows of one
+                    instant reach every fold through orderTransferOutBeforeIn,
+                    which moves only the transfer legs, so a same-instant
+                    import of a moved short is covered after its credit
+                    arrives.
 Concurrency scope   --
 Failure response    The holdings page and the historical net-worth charts report
                     one share count for a position after any split.
 Required tests      Source scan: securities/investment-replay.guard.spec.ts fails
                     on any SPLIT branch computing a quantity outside the reducer,
-                    a hand-listed disposal set, and a `quantity *=` anywhere.
+                    a hand-listed disposal set, a `quantity *=` anywhere, and
+                    an ADD_SHARES branch in one of the four basis folds that
+                    does not ask isUnknownCostShareMovement. Unit: the Add
+                    Shares examples (docs/specs/realized-gain-basis-and-currency.md
+                    examples 8 to 10) through the holdings rebuild, realized
+                    gains, lots, by period and the investment report.
 Status              enforced
 ```
 
@@ -927,6 +1370,64 @@ period from the ledger -- but `backfillHistoricalPrices` used to skip inactive
 securities, so the one operation that fills price history could not fill the
 history of exactly those positions (#1389).
 
+### INV-HOLDING-003 -- a deactivated security's investment ledger does not change
+
+```text
+Statement           While securities.is_active is false, no request adds, edits,
+                    deletes or voids an investment transaction of that security,
+                    nor moves a row onto it. Deactivation requires a zero
+                    position, so the security stays at zero until the person
+                    activates it again. A status change that stays on one side
+                    of VOID (clear, reconcile) moves no shares and is allowed.
+Source of truth     securities.is_active, read by the writing transaction
+Enforcement         assertSecuritiesActiveIn
+                    (backend/src/securities/inactive-security.util.ts), inside
+                    each write's own transaction after lockHoldingScope and
+                    before the first write: InvestmentTransactionsService create,
+                    transferSecurity, update, updateLinkedTransfer, updateStatus
+                    (VOID crossings), remove, createEmbeddedForSplit,
+                    reverseAndRemoveEmbedded and applyParentStatusToEmbeddedRows
+                    (VOID crossings); the investment undo/redo in
+                    ActionHistoryService; the QIF/OFX/CSV investment row. The AI
+                    and MCP previews refuse the same rows before a card is
+                    offered (assertSecurityActive). The row is read FOR KEY SHARE
+                    and SecuritiesService.deactivate locks it FOR UPDATE before
+                    it counts the holdings, so a write in flight commits before
+                    the count and a write after the deactivation sees it.
+                    backend/src/securities/inactive-security.guard.spec.ts lists
+                    every write path and fails when one stops asking or asks
+                    outside its transaction. Exempt, as whole-ledger rewrites
+                    rather than edits of a security's rows: the backup restore,
+                    the MNY/KMY import, removeAll and the account and user
+                    deletes.
+Concurrency scope   per security row (FOR KEY SHARE against FOR UPDATE)
+Retry semantics     A refusal is terminal until the security is activated;
+                    nothing is written, so a retry is harmless.
+Crash semantics     Not applicable -- the guard writes nothing.
+Failure response    409 Conflict, errors.securities.inactiveSecurityLocked,
+                    naming the security and where to activate it
+Required tests      Unit: the helper reads FOR KEY SHARE and refuses with the
+                    symbol (inactive-security.util.spec.ts); each service path
+                    refuses before writing, and a reconcile is still allowed
+                    (investment-transactions.service.spec.ts, "#2323"); the undo
+                    and import paths (action-history.service.spec.ts,
+                    import-investment-processor.service.spec.ts); deactivate
+                    locks before it counts (securities.service.spec.ts). PG
+                    integration: an adjustment on an inactive security is
+                    refused and writes nothing, and the cleanup goes through
+                    once it is activated
+                    (backend/test/integration/security-transaction-history.integration.spec.ts).
+                    Source scan: inactive-security.guard.spec.ts. Still owed: a
+                    two-connection test of deactivate against a concurrent BUY.
+Status              enforced
+```
+
+Issue #2323: a mutual fund deactivated at zero shares had one of its
+transactions deleted afterwards, which left shares on an inactive security,
+and the Securities list hid Activate whenever shares were held. Both halves
+are fixed: Activate is always offered on an inactive security (the recovery
+path for data already in that state), and the write that caused it is refused.
+
 ### INV-TRANSFER-001 -- both legs, one decision
 
 ```text
@@ -942,7 +1443,13 @@ Enforcement         The balance decision is made once per pair, keyed on VOID.
                     boundary mirrors the counterpart leg and a split parent's
                     transfer children (applyVoidTransitionToMirrorLeg,
                     applyParentStatusToTransferCounterparts in
-                    transaction-reconciliation.service.ts). markCleared / reconcile
+                    transaction-reconciliation.service.ts). Only VOID-ness
+                    itself is shared: entering VOID writes VOID onto the
+                    counterpart, but leaving it writes UNRECONCILED with no
+                    reconciled date, never the CLEARED/RECONCILED status chosen
+                    for the leg the user opened -- the same rule covers
+                    updateTransfer's inline pairing and the bulk path's
+                    dragged-in mirror legs (#2071). markCleared / reconcile
                     / unreconcile deliberately do NOT mirror, because a reconcile
                     state is per-ledger. Guards: deletion-balance.guard.spec.ts,
                     investment-void-classification.guard.spec.ts,
@@ -970,6 +1477,29 @@ Enforcement         The balance decision is made once per pair, keyed on VOID.
                     the removed leg through removeLockedTransactionLeg; a VOID
                     row moves nothing in either direction:
                     backend/test/integration/transaction-conversion.integration.spec.ts.
+                    An investment's cash leg never carries split lines: the
+                    register edit (TransactionsService.update with splits),
+                    updateSplits, addSplit and removeSplit refuse it under the
+                    parent's row lock, before any write, with
+                    investmentCashLegLocked. A transfer line on the leg put
+                    money in another account the trade never paid there, and
+                    deleting the trade deleted the leg and left that line's
+                    counterpart unlinked with its amount still in the balance.
+                    A cash leg split before that refusal is held too: a new
+                    amount on its transfer line's leg (updateSplitTransferLeg,
+                    which re-totals the parent) and a single delete of that leg
+                    (remove(), which deletes a split line's leg with its parent)
+                    are refused the same way. Such a leg returns to a plain row
+                    through the register edit with an empty split array, which
+                    removes each transfer line's leg with its balance and keeps
+                    the leg's amount. Until then every write of its trade is
+                    refused before it writes (assertInvestmentCashLegsNotSplit,
+                    investmentCashLegSplit: update, updateStatus, remove,
+                    removeAll and the update and delete previews in
+                    investment-transactions.service.ts), since a delete would
+                    strand the lines' legs, an edit re-total the leg under them
+                    and the VOID mirror skip a split parent:
+                    backend/test/integration/investment-cash-leg-direct-edit.integration.spec.ts.
 Concurrency scope   per transfer pair
 Failure response    consistent balances across the pair on every VOID transition.
 Required tests      Per status-changing path, both legs' balances stay consistent
@@ -986,6 +1516,293 @@ a reconcile state is genuinely per-ledger (a cross-owner transfer's two ledgers
 reconcile independently), and only the VOID boundary -- where money either moved
 or did not -- is shared. See `docs/financial-semantics.md` section 11, "Editing one row must not leave
 the pair describing two different events".
+
+### INV-ACCOUNTDELETE-001 -- a delete takes nothing it was not asked to
+
+```text
+Statement           Permanently deleting an account removes only the account
+                    (and a loan or mortgage's own payment schedule). An account
+                    any ledger row or any scheduled transaction names is refused,
+                    with the count, and the reader is told to close it instead.
+Source of truth     transactions, investment_transactions, scheduled_transactions,
+                    scheduled_transaction_splits and scheduled_transaction_overrides
+                    rows naming the account
+Enforcement         AccountsService.delete runs one transaction: the account's
+                    lockAccountsForBalanceWrite, assertAccountUnreferenced (one
+                    409 RECORD_IN_USE with a count per kind, from
+                    findAccountReferences over ACCOUNT_REFERENCES in
+                    accounts/account-references.ts, which the spec checks
+                    against schema.sql), the loan's own
+                    schedule as the locked row names it (removeWithoutHistory),
+                    then the account. A refusal, or a failure to remove that
+                    schedule, writes nothing. After the commit the schedule's undo
+                    entry is written, awaited, before the account's, whose snapshot
+                    drops the pointer to it, so undo restores the loan and then
+                    the schedule. A row insert's FK lock
+                    conflicts with the account lock (see INV-TRANSFER-001). The
+                    schedule count is countSchedulesReferencingAccounts
+                    (backend/src/accounts/account-schedule-references.ts), one
+                    indexed lookup per reference, unioned: a schedule paid from
+                    the account (ON DELETE CASCADE), a scheduled transfer into it
+                    (ON DELETE SET NULL, which turned the transfer into an
+                    uncategorized plain transaction), an investment funded from it
+                    (no action: the delete failed on the FK), a split line
+                    transferring into it (ON DELETE CASCADE, which left the other
+                    schedule's lines short of its amount), or a pending split
+                    override's line transferring into it
+                    (scheduled_transaction_overrides.splits[].transferAccountId,
+                    matched case-insensitively; an override of a slot before
+                    next_due_date, or with is_split false, never posts those lines
+                    and is not counted, while a NULL is_split follows the
+                    schedule's and counts) (#2028). That JSONB has no foreign
+                    key, so an override write share-locks every account its lines
+                    transfer into, owned by the schedule's user, and refuses a
+                    missing one, over the lines the saved override will post
+                    (lockOverrideTransferAccounts in
+                    backend/src/scheduled-transactions/scheduled-transaction-override.service.ts):
+                    it either commits before the delete's count or waits and finds
+                    the account gone.
+                    The delete also refuses on rows that keep an account id with
+                    no foreign key: transaction_rules (condition, actions),
+                    custom_reports.filters and investment_reports.config
+                    (matched as text, LIKE), the trade account ids of
+                    email_receipt_parsers.definition (read from their JSON
+                    paths, not text), the trade account of a waiting
+                    ai_review_requests.proposal (kind email_trade; status
+                    pending, claimed or proposed and not past expires_at,
+                    read from $.trade.accountId, so an approval is not left
+                    to fail at confirm with a 404; the category delete reads
+                    the proposal's category paths the same way, in
+                    ai-review/ai-review-proposal-paths.ts; the payee and
+                    security deletes read $.action.descriptor.payeeId and
+                    .securityId of the same waiting requests), and
+                    monte_carlo_scenarios.account_ids (a UUID[], matched with
+                    ANY). Nothing locks the account row
+                    for a save of one of these, so a save that names the account
+                    while the delete runs is not blocked: it can commit after
+                    the count and leave a dangling id.
+                    The list's canDelete and GET /accounts/:id/can-delete read the
+                    same counts, so the delete action is not offered for a refused
+                    account.
+                    Unenforced: a rule-run undo that rewinds a schedule cursor
+                    re-inserts the overrides the advance pruned
+                    (backend/src/scheduled-transactions/schedule-cursor.ts) without
+                    checking their lines' accounts, so one naming an account
+                    deleted since comes back pointing at nothing.
+Concurrency scope   account
+Failure response    400 (404 for an override line naming a missing account),
+                    nothing written
+Required tests      PG integration per referencing column, that a loan's own
+                    schedule is left out and goes with the loan, and that a
+                    refused loan keeps it; two connections for an override write
+                    against the delete's lock, both ways:
+                    backend/test/integration/account-delete-schedules.integration.spec.ts;
+                    the ledger re-count under the lock:
+                    backend/test/integration/account-delete-race.integration.spec.ts.
+Status              partial
+```
+
+### INV-SPLITFX-001 -- a split transfer line credits what arrived
+
+```text
+Statement           A split's transfer line moves `amount` (parent currency).
+                    Its counterpart is the line's stated `transferTargetAmount`,
+                    signed opposite to the line, at the implied rate
+                    roundFxRate(received / |amount|); without one it is the
+                    market conversion for the parent's date, and no rate refuses
+                    the write. A same-currency line moves the same amount on both
+                    sides; zero on one side only is refused; a received amount on
+                    a line that is not a transfer is refused.
+Source of truth     The counterpart transactions row (amount, exchange_rate),
+                    linked through transaction_splits.linked_transaction_id.
+Enforcement         TransactionSplitService.resolveSplitTransferAmount, called
+                    by createSplits and addSplit, over
+                    statedSplitTransferCounterpart for a stated figure;
+                    assertTargetAmountOnTransfer in
+                    validateSplits and addSplit. The rules follow the plain
+                    transfer's toAmount (TransactionTransferService.resolveTransferFx).
+                    Editing the counterpart leg from its own account
+                    (TransactionTransferService.updateSplitTransferLeg) follows
+                    the same reading in a cross-currency pair: `toAmount` is the
+                    leg's amount, `amount` is the line's, and the leg stores the
+                    implied rate.
+Concurrency scope   The parent row (lockTransactionRow) on every replacement.
+Retry semantics     A replacement is one transaction; a retry rewrites the same
+                    lines.
+Crash semantics     Nothing commits before the counterparts are written.
+Failure response    400 (transferRateUnavailable, transferSameCurrencyMustConserve,
+                    transferAmountsMustAgreeOnZero, transferImpliedRateInvalid,
+                    splitTransferTargetAmountRequiresTransfer), before any write.
+Required tests      transaction-split.service.spec.ts "transferTargetAmount";
+                    transaction-transfer.service.spec.ts "form payload";
+                    split-transfer-received-amount.integration.spec.ts.
+Status              enforced
+```
+
+Spec: `docs/specs/split-cross-currency-transfer.md`.
+
+### INV-SPLITFX-002 -- a recorded received amount survives a rewrite
+
+```text
+Statement           A split write replaces every line. A line that continues a
+                    recorded one keeps the received amount its counterpart holds
+                    unless the caller states another: the server fills it for a
+                    line with the same target and amount whose parent account is
+                    unchanged, a line stating its own figure claims its recorded
+                    match first, and the client sends back what it loaded. A
+                    received amount belongs to one currency pair: the client tags
+                    it with the parent currency it was stated against, neither
+                    shows nor sends it for another, and restores it when the
+                    parent returns to that currency with the line unchanged
+                    (same counterpart account, same amount); a line pointed at
+                    another account starts empty. A
+                    duplicate or quick fill copies none. Undo compares it, so an
+                    edit of that figure alone is refused like any leg change.
+Source of truth     The counterpart's amount before the replacement deletes it.
+Enforcement         carryRecordedReceivedAmounts through
+                    TransactionSplitService.withRecordedReceivedAmounts, in
+                    updateSplits and TransactionsService.update, inside the
+                    replacement's transaction after the parent lock;
+                    useSplitTransferFxAutofill (transferTargetFromCurrency,
+                    the stated-figure restore); toSplitRows receivedAmountsIn;
+                    splitsEqualByValue over snapshotTransaction's receivedAmount.
+Concurrency scope   The parent row.
+Retry semantics     Idempotent: a retry carries the same figure.
+Crash semantics     --
+Failure response    --
+Required tests      split-received-amount.util.spec.ts; the integration cases
+                    "re-save omits it", "amount changed", "parent moves to
+                    another account"; SplitEditor.crossCurrency.test.tsx; the hook
+                    tests; action-history.service.spec.ts "changed only what a
+                    line received"; TransactionForm.test.tsx received amounts.
+Status              enforced
+```
+
+### INV-SPLITFX-003 -- only the owner reads a split line's counterpart
+
+```text
+Statement           A read returns a split transfer line's counterpart (`id`,
+                    `amount`, `currencyCode` and nothing else) only on the
+                    reader's own split. A joint reader sees the owner's split
+                    but cannot edit its lines, and the counterpart may sit in an
+                    account of the owner's that was never shared.
+Source of truth     transactions.user_id of the split parent.
+Enforcement         TransactionsService.attachSplitCounterpartAmounts (findOne)
+                    and ownSplitCounterpartsOnly (findAll).
+Concurrency scope   --
+Retry semantics     --
+Crash semantics     --
+Failure response    The counterpart is null.
+Required tests      split-received-amount.util.spec.ts "ownSplitCounterpartsOnly";
+                    the integration "joint reader" cases (findOne and findAll).
+Status              enforced
+```
+
+### INV-SCHEDSPLITFX-001 -- a posted occurrence credits what was stated
+
+```text
+Statement           A posted occurrence's cross-currency transfer line credits
+                    the received amount stated for it: the inline line's figure
+                    (the Post dialog); else, for an inline line that states none
+                    and continues an override line (same id, target and amount),
+                    or for a posting with no inline lines, the override line's
+                    figure while it applies (INV-SCHEDSPLITFX-002); else the
+                    market conversion for the posting date. No rate and no
+                    figure refuses the posting. A template line states none.
+Source of truth     The posted counterpart transactions row (amount,
+                    exchange_rate), as for INV-SPLITFX-001.
+Enforcement         ScheduledTransactionsService.post passes the figure as the
+                    posted line's transferTargetAmount (overrideReceivedAmounts)
+                    to TransactionsService.create, so the conversion and every
+                    refusal are statedSplitTransferCounterpart's
+                    (transactions/split-transfer-stated-amount.ts), the function
+                    a hand-entered split runs.
+Concurrency scope   The posting's transaction: the occurrence claim, the money
+                    and the schedule cursor commit together (INV-OCCURRENCE-001).
+Retry semantics     As INV-OCCURRENCE-001: the occurrence key refuses a second
+                    posting.
+Crash semantics     Nothing commits before the counterpart is written.
+Failure response    400 before any write (transferRateUnavailable and the
+                    refusals of INV-SPLITFX-001).
+Required tests      scheduled-transactions.service.spec.ts "a transfer line's
+                    received amount at posting";
+                    scheduled-split-received-amount.integration.spec.ts
+                    (credited figure, refusal that wrote nothing, auto-post path).
+Status              enforced
+```
+
+Spec: `docs/specs/scheduled-split-received-amount.md`.
+
+### INV-SCHEDSPLITFX-002 -- an override's figure belongs to one pair
+
+```text
+Statement           An override line's transferTargetAmount is stored beside
+                    the currency pair it was stated for
+                    (transferTargetFromCurrency, transferTargetToCurrency),
+                    derived on the server from the schedule's account and the
+                    line's target; a request naming the pair is refused by the
+                    DTO. The figure applies only while both accounts still have
+                    that pair; otherwise, and for a figure with no recorded
+                    pair, it is ignored. A line a posting would refuse is
+                    refused when the override is saved; a same-currency line
+                    stores no figure. The override editor saves only a figure
+                    the user typed or the override already held, never one it
+                    prefilled from a rate (transferTargetDerived).
+Source of truth     scheduled_transaction_overrides.splits (JSONB).
+Enforcement         stampOverrideReceivedAmounts inside the override's write
+                    transaction, after lockOverrideTransferAccounts, on the
+                    lines a request sends (stored lines keep their pair);
+                    applicableReceivedAmount on every read
+                    (scheduled-transactions/scheduled-split-received-amount.ts).
+                    rekeyOverrideSplits carries the keys through a template save.
+Concurrency scope   The override row; the target accounts are share-locked.
+Retry semantics     Idempotent: a retry stores the same figure and pair.
+Crash semantics     --
+Failure response    400 before the write (splitTransferTargetAmountRequiresTransfer,
+                    transferSameCurrencyMustConserve,
+                    transferAmountsMustAgreeOnZero, transferImpliedRateInvalid).
+Required tests      scheduled-split-received-amount.spec.ts;
+                    scheduled-transaction-override.service.spec.ts "a transfer
+                    line's received amount"; scheduled-transaction-override.dto.spec.ts
+                    "received amount"; the integration "pair is not the
+                    accounts' pair" case; splitSerialization.test.ts;
+                    OverrideEditorDialog.crossCurrency.test.tsx "saves no
+                    figure for a prefill the user left alone".
+Status              enforced
+```
+
+### INV-SCHEDSPLITFX-003 -- the occurrence reports its received amount
+
+```text
+Statement           An occurrence's transfer line carries receivedAmount and
+                    receivedCurrencyCode (the target's currency) when a figure
+                    applies under INV-SCHEDSPLITFX-002, and neither otherwise.
+                    No consumer derives one from the line amount, which is in
+                    the schedule's currency. The balance forecast charts an
+                    account that only receives such a line by the stated figure
+                    and keeps its crossCurrencyTransfer gap without one. A
+                    delegate who cannot read the target account is sent neither
+                    the figure nor its pair. The client's cash-flow forecast
+                    reads the figure from the override's splits and applies the
+                    same pair test, so the two forecasts agree.
+Source of truth     ScheduledOccurrenceService (INV-OCCURRENCE-003).
+Enforcement         effectiveTransferLines; BalanceForecastService and
+                    deltaFor (accounts/balance-forecast.util.ts);
+                    statedLineCredit (frontend lib/forecast.ts);
+                    DelegateScheduledTransferMaskInterceptor, which also walks
+                    the overrides a schedule carries.
+Concurrency scope   --
+Retry semantics     --
+Crash semantics     --
+Failure response    The fields are absent; the forecast reports the gap with
+                    its pair.
+Required tests      scheduled-occurrence.service.spec.ts "a transfer line's
+                    stated received amount"; balance-forecast.service.spec.ts
+                    "a line into an account in another currency";
+                    forecast.test.ts "a line stating what the target receives";
+                    delegate-scheduled-transfer-mask.interceptor.spec.ts.
+Status              enforced
+```
 
 ### INV-REDEEM-001 -- a redemption's accrued interest moves cash once
 
@@ -1033,23 +1850,41 @@ Enforcement         CrossOwnerAccessService.assertAccessStillHeld, on the
                     cleared toggle (through the beforeWrite hook of the
                     TransactionsService operation it reuses; update, remove and
                     the toggle also refuse a row the owner moved out of the
-                    joint account). Delegation section and capability flags are
+                    joint account), the grantee's move of an own row into a
+                    joint account (the create half's beforeWrite, in the
+                    same transaction as the original's delete), and the
+                    joint category create (the
+                    beforeWrite hook of CategoriesService.create, which also
+                    re-reads categories_can_create FOR SHARE on the
+                    delegation). Delegation section and capability flags are
                     one conditional UPDATE keyed on the owner (A26-M05);
-                    createDelegate's link reads the login FOR UPDATE.
-Concurrency scope   per delegation
+                    createDelegate's link reads the login FOR UPDATE, and
+                    resetDelegatePassword decides "no other owner" in the
+                    transaction that writes the credential, after the
+                    delegation FOR SHARE and the login FOR NO KEY UPDATE (which
+                    conflicts with the link's FOR UPDATE but not with a token
+                    rotation's foreign-key FOR KEY SHARE).
+Concurrency scope   per delegation; per login for a link against a reset
 Failure response    404 / 403, nothing written.
 Required tests      Under the unprivileged role with RLS enforced, the owner's
                     change committed between the grantee's authorization and the
                     write: backend/test/integration/delegated-write-recheck.integration.spec.ts.
-Status              partial
+                    A link and a reset of one login forced to interleave on its
+                    row lock, in both orders:
+                    backend/test/integration/delegate-password-reset-race.integration.spec.ts.
+Status              enforced
 ```
 
-Open, by design of the 2026-10 remediation split: the joint category create
-(`JointCategoriesService.create`) still writes under the bypass with no
-in-transaction re-check, since `CategoriesService.create` has no hook yet; and
-`resetDelegatePassword` still checks "no other owner" in one transaction and writes
-the credential in another (its write half is changed by the auth stream; the link
-side of the serialization, `createDelegate` locking the login, is in place).
+Both gaps left open by the 2026-10 remediation split are closed. The joint
+category create passes a `beforeWrite` hook to `CategoriesService.create`, and
+the recheck spec commits a revoke, a withdrawn capability and an un-shared
+account between its authorization and its write. `resetDelegatePassword`
+re-reads the delegation, locks the login and counts the login's other owners
+inside the transaction that writes the credential, so a link that commits first
+refuses the reset (403, password unchanged) and a link that comes second finds
+the login already delegated and leaves the credential alone. Only the link waits
+on that lock: an account or a delegation the login itself comes to own is
+inserted under the foreign key's FOR KEY SHARE, which does not conflict with it.
 
 ### INV-RECONCILE-001 -- while the strict lock is on, a reconciled transaction is not altered
 
@@ -1065,7 +1900,8 @@ Statement           While user_preferences.lock_reconciled_transactions is true,
 Source of truth     transactions.status, read from the row locked by the writing
                     transaction; user_preferences.lock_reconciled_transactions
                     for whether the lock applies.
-Enforcement         assertReconciledRowsMutable / assertReconciledIdsMutable
+Enforcement         assertReconciledRowsMutable / assertReconciledIdsMutable /
+                    assertReconciledRowsMatchingMutable
                     (backend/src/transactions/reconciled-lock.util.ts), called
                     inside each mutation's own withScopedDb, after the row lock
                     and before the first write.
@@ -1081,20 +1917,38 @@ Enforcement         assertReconciledRowsMutable / assertReconciledIdsMutable
                     updateTransfer and each branch they hand off to, scanned on
                     its own (updateSplitTransferLeg,
                     updateConnectedCrossOwnerTransfer, updateFrozenTransferLeg,
-                    removeCrossOwnerTransfer,
-                    removeTransferFromSplitInTransaction; an assertion in one
+                    removeCrossOwnerTransfer; the delete of a
+                    split-transfer leg is TransactionSplitService.removeSplit,
+                    listed below; an assertion in one
                     branch no longer satisfies the whole route, A26-M11). A
                     cross-owner leg is asked under its own owner's setting,
                     since each owner reconciles their own statement.
                     TransactionBulkUpdateService.bulkUpdate /
                     bulkDelete, TransactionSplitService.updateSplits / addSplit /
-                    removeSplit, ActionHistoryService.undoTransactionUpdate (undo
+                    removeSplit, and the transfer legs a split parent holds in
+                    other accounts: deleteSplitSideEffects (behind updateSplits,
+                    the update with splits, remove, the conversion and
+                    bulkDelete) and removeSplit lock and ask every leg they
+                    delete or relink before the first write (issue #2039),
+                    the mirror transfer leg or investment cash leg a VOID
+                    crossing writes, on the status route, the generic update
+                    and InvestmentTransactionsService.updateStatus
+                    (assertMirrorLegVoidTransitionMutable before the first
+                    write, and applyVoidTransitionToMirrorLeg again before it
+                    writes the leg; issue #2072),
+                    ActionHistoryService.undoTransactionUpdate (undo
                     and redo of a transaction edit), ActionHistoryService.undoBulkUpdate
                     (undo and redo of a bulk update, every row of the snapshot
-                    locked first) and
+                    locked first),
                     InvestmentTransactionsService.updateEmbeddedSplitParent (the
                     split parent's amount recomputed when an embedded investment
-                    row changes). The last three receive an ambient EntityManager
+                    row changes), CategoriesService.reassignCategoryRows (a
+                    category delete with reassign and the reassign route),
+                    PayeesService.mergePayees and
+                    PayeeAutoMergeService.applyGroup (issue #2709).
+                    undoTransactionUpdate, undoBulkUpdate,
+                    updateEmbeddedSplitParent and reassignCategoryRows
+                    receive an ambient EntityManager
                     rather than opening their own withScopedDb, so the guard scans
                     them with a `beforeWrite` marker -- the assertion must precede
                     the method's first write. The AI assistant, the MCP tools and
@@ -1122,6 +1976,9 @@ Required tests      Unit: the guard refuses on a reconciled row, allows the same
                     entry point still asks, inside its transaction
                     (backend/src/transactions/reconciled-lock.guard.spec.ts),
                     now including the undo/redo and embedded-investment paths.
+                    A reconciled split-transfer leg refuses the removal of
+                    either line and the replacement of the set, writing
+                    nothing: backend/test/integration/remove-split-line.integration.spec.ts.
                     Still owed: a two-connection test that the refusal holds
                     against a concurrent write.
 Status              enforced
@@ -1208,8 +2065,7 @@ Enforcement         The 1:1 half is enforced. Consumers return null on an absent
                     ExchangeRateService.getLatestRates answers one row per
                     directionless pair, the newer stored direction inside
                     FX_MAX_RATE_AGE_DAYS of today (a tie to the canonical row),
-                    so the built-in reports' rate map and GET
-                    /currencies/exchange-rates no longer carry a frozen
+                    so GET /currencies/exchange-rates no longer carries a frozen
                     pre-1.17 mirror row or a rate of any age; getLatestRate's
                     bound defaults to FX_MAX_RATE_AGE_DAYS instead of none; and
                     InvestmentTransactionsService.resolveCashExchangeRateOrNull
@@ -1228,14 +2084,19 @@ Enforcement         The 1:1 half is enforced. Consumers return null on an absent
                     path as well: ReportCurrencyService.convertAmount, the
                     pass-through that returned the unconverted amount, is
                     deleted, and every report converts through the nullable
-                    tryConvertAmount. A row whose currency has no rate is left
+                    converter ReportCurrencyService.buildConverter returns. A
+                    row whose currency has no rate on its date is left
                     out of every figure and recorded in a ConversionGaps
                     (built-in-reports/report-currency.service.ts); each response
                     carries `currency`, `missingCurrencies` and `excludedCount`,
                     and a headline total is null beside a `known*` subtotal
                     while anything is excluded. A transaction row in the
                     Uncategorized list that cannot be converted keeps its own
-                    amount under its own currency code. The frontend renders the
+                    amount under its own currency code, and so does a custom
+                    report's transaction list (metric NONE, no grouping): the
+                    row stays listed with `value: null` beside its
+                    `accountAmount`, so it can be matched against a statement,
+                    and is in no sum (issue #2342). The frontend renders the
                     subtotal through PartialTotal. The scan's
                     RETURNS_ITS_INPUT_UNCONVERTED list is empty, a further scan
                     fails any call to convertAmount under built-in-reports/, and
@@ -1247,26 +2108,112 @@ Enforcement         The 1:1 half is enforced. Consumers return null on an absent
                     (NOT NULL DEFAULT 1) in files other remediation streams own.
                     convertWithRateLookup answers null for an empty currency
                     code rather than treating it as the target currency.
-Known gap           The built-in reports convert a past period at the current
-                    rate (a flat latest-rate map), which is the look-ahead clause
-                    of the statement for every historical bucket; that is a
-                    policy the maintainer has to state.
-                    Convert before summing (A26-H12) is closed on three paths:
+                    The built-in reports and the custom report engine convert a
+                    past period at the rate of each row's own date, never at
+                    today's (issue #2106, which closed the look-ahead gap a flat
+                    latest-rate map left in every historical bucket): each
+                    report query selects rateBasisColumnsSql's `tx_date` and
+                    `own_rate` and groups by them, so a foreign aggregate is
+                    split by day while a reporting-currency one stays whole
+                    (and a group with a day no rate reaches is left out whole,
+                    wholeGroups, counted once in excludedCount -- the tax
+                    summary's categories too; Bill Payment History converts
+                    each payment alone and nets nothing; the custom report
+                    engine converts row by row and its cells leave a
+                    (group, category, currency) part with a row no rate
+                    reaches out whole, rows that converted included
+                    (reports/report-net-cells.ts, issue #2130), its
+                    excludedCount counting those rows too);
+                    buildConverter takes the row's own rate where it reaches
+                    the reporting currency (INV-FX-002), else convertAtDate over
+                    one ExchangeRateService.getRateIndex load for the span the
+                    foreign rows cover. A grouping that judges its total
+                    (Weekend vs Weekday's net-spending test, Recurring
+                    Expenses' occurrence threshold) folds the days back
+                    together, or counts over a window, before judging. The
+                    custom report's budget variance converts the plan at the
+                    window's last day. fx-latest-rates.integration.spec.ts:
+                    1,000 USD from sixty days ago reads at that day's 1.25, not
+                    today's 1.40.
+                    The same issue moved every other surface that summed past
+                    amounts with the client's latest-rate map onto a server
+                    figure converted at each row's own rate or date
+                    (convertDatedRows in report-currency.service.ts for the
+                    dated fold; the transaction summary, grouped totals,
+                    tag-key breakdown and the category and payee detail account
+                    panels split their one read by day and own rate
+                    (built-in-reports/rate-basis-parts.ts) rather than reading
+                    the rows a second time, issue #2130): the transaction summary's `converted`, the
+                    grouped totals' and tag-key breakdown's `convertedTotal`,
+                    the category and payee detail account panels, the
+                    foreign-fee summary's `convertedFeeTotal`, the daily
+                    balances' `convertedBalance`, the capital-gain entries'
+                    `inReportingCurrency` (the fold run in the reporting
+                    currency: each boundary at its date's rate, each flow at
+                    its own), the
+                    realized gains' `inReportingCurrency` and the AI usage
+                    costs; the intraday chart prices only the latest session at
+                    the live spot. A holding's cost and total net invested in
+                    the reporting currency are historical: the replay's
+                    targetCurrency converts each purchase at its own date
+                    (position-basis-replay.ts), computeNetInvestmentFlowsInReporting
+                    each flow at its own; a holding with no usable history
+                    still falls back to today's rate, having no dates.
+                    A capital-gain entry's `inReportingCurrency` comes from
+                    the capital-gains fold itself, kept in the reporting
+                    currency in the same pass over calculateRealizedGains'
+                    reporting replay, and its realized gain sums each sale's
+                    disposalInReporting figure (securities/disposal-in-reporting.ts),
+                    the rule Realized Gains lists, so the two state a sale's
+                    gain alike (issue #2130; portfolio-calculation.service.spec.ts
+                    and fx-latest-rates.integration.spec.ts "alike in Realized
+                    Gains and the capital-gain entries": 1,100 USD at 1.40 less
+                    1,000 USD at 1.25 is 290 CAD in both, where converting the
+                    period's 100 USD at its rate read 140).
+                    The assistant's spending insights and cash-flow forecast
+                    (ai/insights/insights-aggregator.service.ts,
+                    ai/forecast/forecast-aggregator.service.ts history and
+                    income patterns) convert each foreign part on its own day,
+                    no longer at its month's last day, a rate struck after every
+                    earlier row of the month (issues #2130 and #2146;
+                    fx-own-rate-surfaces.integration.spec.ts: USD 132 on day 15
+                    at that day's 1.20 is EUR 110, where the month's last 1.175
+                    read 112.34). Their detected recurring charges are detected
+                    per currency and state the latest and previous occurrence
+                    converted at its own rate or date, the billed amount named
+                    beside it, or unknown with the pair
+                    (TransactionAnalyticsService.getRecurringCharges
+                    `reportingCurrency`, ai/context/recurring-charge-prompt.ts;
+                    issue #2155).
+Known gap           Convert before summing (A26-H12) is closed on three paths:
                     the custom report engine (reports/reports.service.ts,
-                    tryConvertAmount per row, FxAggregate, `summary.total` null
+                    each row converted at its own date, FxAggregate, `summary.total` null
                     beside `knownTotal`), the AI/MCP transaction analytics
                     (TransactionAnalyticsService LLM methods, each row at its own
                     date, `totalsCurrency` / `fxComplete` / `missingRatePairs`)
                     and budget actuals in budgets/budget-spending.util.ts
                     queryCategorySpending (each row at its own date into the
                     budget's currency, per-key completeness,
-                    resolveCategorySpentOrNull). It is still open where the
+                    resolveCategorySpentOrNull). A budget's income
+                    (resolveBudgetIncome), the savings rate's
+                    no-income-category income, the health history's open
+                    period (an unrated category is left out of its score) and
+                    every live trend figure (budget-trend-reports.service.ts,
+                    `valuationComplete` and `missingRatePairs` per point, read
+                    on the trend chart, the category trend, Budget vs Actual
+                    and Category Performance through PartialTrendFigure) now
+                    read that converted query too (issue #2155).
+                    It is still open where the
                     callers have not been moved: budgets.service.ts,
                     budget-alert.service.ts, budget-period.service.ts and the
-                    budget report and generator services still read
+                    budget report services still read
                     resolveCategorySpent, the converted part, so a category with
                     a missing rate shows a subtotal as its spent figure and
-                    alerts on it; computeActualIncome sums currencies unconverted;
+                    alerts on it, and an income-linked budget derives its lines
+                    from resolveBudgetIncome's converted part with no flag
+                    beside it; the budget generator
+                    (budget-generator.service.ts) still sums its monthly
+                    category, income and transfer statistics across currencies;
                     getLlmInvestmentTransactions totals, the ai/insights
                     aggregator and getTransfersByAccount's roll-ups still add
                     currencies.
@@ -1328,7 +2275,8 @@ Enforcement         portfolio-calculation.service.ts has always multiplied
                     total_amount by the row's exchange_rate (realized gains, the
                     capital-gains fold, the cash-flow sums).
                     investment-reports/investment-transaction-summary.service.ts
-                    now does the same: usableRowRate() takes the stored rate when
+                    now does the same through investmentRowRateInto
+                    (securities/investment-row-fx.util.ts): usableRowRate() takes the stored rate when
                     it is positive and is not the column's default 1 across two
                     different currencies; the row's settlement currency comes
                     from its funding account, its brokerage's linked cash sleeve
@@ -1347,6 +2295,108 @@ Enforcement         portfolio-calculation.service.ts has always multiplied
                     confirmation, which commit the rate it returns) carries the
                     stored rate unless the edit names one or another security
                     (A26-M20).
+                    GET /investment-transactions stamps every listed row with
+                    the same function's factors into the reporting and its
+                    account's currency (reportingRate, accountRate,
+                    securities/investment-row-reporting-rates.ts), and the
+                    client's convertRowAmount multiplies by them, so the
+                    Dividend Income, Dividend Yield and account YTD figures
+                    read a row's own rate as the summary does.
+                    GET /transactions (and the rule editor's rows by id) stamps
+                    every register row with its factor into the reporting
+                    currency (reportingRate, transactions/
+                    register-reporting-rates.ts) by transactionRateBasis, the
+                    reader's own transfer legs through transferRateSql, and the
+                    market rate on the row's own date otherwise; the Folio
+                    footer and the Folio and Pebble day nets total a page that
+                    mixes currencies by those factors and mark a row with none
+                    as left out (issue #2308).
+                    The built-in reports and the custom report engine read
+                    transactions.exchange_rate the way the Cash Flow Sankey
+                    does: a foreign entry whose original currency is the
+                    reporting currency converts at its own rate, a recorded
+                    1:1 included (ownRateSql and transactionRateBasis in
+                    built-in-reports/report-currency.service.ts; a foreign
+                    entry cannot be stored without a rate, and an update that
+                    adds one to a plain row or a plain schedule must name it,
+                    and undo restores the original amount and currency with
+                    the rate, issues #2344 and #2358; the rows the old update path left
+                    at the inherited 1 beside amounts it contradicts were
+                    rewritten to the rate their amounts imply by migration
+                    20261123221734_heal_foreign_entry_default_rate.sql), and
+                    anything else takes the market rate on its own date
+                    (issue #2106).
+                    A transfer's own conversion is its two posted amounts: the
+                    custom report engine converts a transfer leg, or a split's
+                    transfer line, whose other side posted in the reporting
+                    currency at what that side moved (100 USD that arrived as
+                    90 EUR reads 90 EUR), whether or not the other side is in
+                    the report's scope (reports/transfer-counterpart.ts,
+                    discussion #2139). The other side is read from the same-owner
+                    joins of the report's fetch, as context only; a cross-owner
+                    or unreadable counterpart falls back to the market rate, and
+                    so does a provisional counterpart (amount_is_provisional,
+                    set by the importer until the other account's file is
+                    imported), whose amount is not yet what moved (issue
+                    #2338, design P4 of specs/provisional-amounts.md);
+                    the column is the only signal, so a confirmed row whose
+                    description still carries the PENDING IMPORT note is a
+                    posted amount. With no market rate the leg is reported
+                    missing. The
+                    SQL reads apply the same rule (issue #2153): a read whose
+                    rows can be transfer legs selects transferRateSql
+                    (built-in-reports/transfer-rate-sql.ts), the leg's amount
+                    over its counterpart's (never a provisional
+                    counterpart's), as the own rate ahead of a stored
+                    one, through ownRateSql / rateBasisColumnsSql with
+                    `transferLegs` or splitByRateBasis's `transferLegs`
+                    (fx_transfer_rate). The counterpart is a same-owner
+                    subquery by id, independent of the read's filters, and
+                    exactly one other side must answer. Only the reader's own
+                    legs read it (transferRateReader, the authenticated
+                    identity): a delegate or a joint account's grantee reading
+                    somebody else's ledger keeps the market rate, so no figure
+                    is derived from an account they may not read. That
+                    covers the Cash Flow Sankey's transfer flows, the Monthly
+                    Category Breakdown's transfer rows, Income vs Expenses'
+                    tagged transfer flows, TransactionAnalyticsService's
+                    summary, grouped totals, tag breakdown, monthly totals and
+                    flow totals, and the payee and category detail pages'
+                    account panels (built-in-reports/account-breakdown-fx.ts),
+                    and budget actuals' outgoing-transfer lines
+                    (budgets/budget-spending.util.ts). Every
+                    TransactionAnalyticsService read over the shared filtered
+                    query (summary, grouped totals, tag breakdown, monthly and
+                    flow totals) keeps a split's transfer line exactly when it
+                    keeps the whole transfer rows, so with transfers in scope
+                    both sides of a split's transfer count, the line at its own
+                    transfer rate (`transferLegs` with `wholeLegs`); the line
+                    is never "Uncategorized", and a split counts once by id
+                    however many rate parts its lines fall in (`splitIds` in
+                    foldRateParts, issue #2337).
+                    Like the Sankey, these reports do not yet say which of the
+                    two rates answered. The assistant's and the MCP tools'
+                    transaction analytics (TransactionAnalyticsService: the
+                    list/query totals, grouped breakdowns, period comparisons
+                    and monthly totals) group each part by its own rate
+                    (byOwnRate) and convert it through the same
+                    transactionRateBasis / convertRateBasis rule, so the
+                    assistant's total for a sale agrees with Spending by
+                    Category's (issue #2130). Budget actuals
+                    (budgets/budget-spending.util.ts queryCategorySpending,
+                    category and outgoing-transfer lines) and the assistant's
+                    spending insights (ai/insights/insights-aggregator.service.ts,
+                    each part on its own date, no longer at its month's last
+                    day) read the same columns through the same rule, and so do
+                    the assistant's cash-flow forecast history and income
+                    patterns (ai/forecast/forecast-aggregator.service.ts, split
+                    by day and own rate through splitByRateBasis, issue #2146).
+                    The currency detail page's reporting-currency total
+                    (currencies/currency-detail.service.ts getUsageSummary,
+                    issue #2243) groups its rows by rateBasisColumnsSql with
+                    the reader's own transfer legs and converts each part
+                    through convertRateBasis, withholding the total while any
+                    part has no rate.
 Test                investment-transaction-summary.service.spec.ts: a sale of
                     820.91 USD settled at 3.7287 reads 3,060.9271 PLN and asks
                     for no market rate; a row without a rate is converted at the
@@ -1355,6 +2405,94 @@ Test                investment-transaction-summary.service.spec.ts: a sale of
                     investment-transactions.service.spec.ts "the row's own exchange
                     rate": a description-only edit previews the stored 1.40, not
                     today's 1.37.
+                    report-currency.service.spec.ts: a row settled at 1.35
+                    converts 1,350 CAD to 1,000 USD and loads no rate history;
+                    spending-reports.service.spec.ts and reports.service.spec.ts
+                    the same through a report. reports.service.spec.ts
+                    "transfer legs convert at the amounts moved": the outgoing
+                    leg of 100 USD -> 90 EUR alone reads -90 EUR against a
+                    market 0.80, with no rate on file at all, and when the
+                    incoming leg's stored rate disagrees; the incoming leg alone
+                    reads 100 USD; a split transfer's counterpart reads its own
+                    line, not the parent's amount; while the incoming leg is
+                    the importer's provisional +100 EUR estimate the outgoing
+                    leg reads the market's -80 EUR, or is missing with no rate
+                    (also report-custom-transfer-fx.integration.spec.ts, for a
+                    split line's counterpart too), and -90 once the import
+                    confirmed it, or when the confirmed row's description still
+                    carries the PENDING IMPORT note.
+                    report-transfer-fx-surfaces.integration.spec.ts holds the
+                    same 100 USD -> 90 EUR transfer, plain and as a split line,
+                    to 90 EUR (the market's 80) in the Sankey, the Monthly
+                    Category Breakdown, Income vs Expenses' tagged flows, the
+                    transaction summary, grouped totals, tag breakdown, monthly
+                    totals, MCP flow totals, a payee's account panel and a
+                    budget's transfer actuals (a delegate's summary keeps the
+                    market's 80, and so do the Sankey and the summary while the
+                    EUR legs are provisional, but not when a confirmed leg's
+                    description carries the note), and each 90 EUR
+                    leg to 100 USD
+                    (the market's 112.50), on PostgreSQL; the monthly total of
+                    both accounts nets each transfer's two sides to the
+                    groceries line's -48 EUR, and a payee's summary and monthly
+                    totals both read -48 EUR, with the MCP resources' summary
+                    buckets matching their converted totals (issue #2337).
+                    transaction-analytics.service.spec.ts "a row carrying its own
+                    rate": EUR 100 charged as USD 125 reads EUR 100 in the
+                    assistant's totals and breakdown, the report rule's figure,
+                    not the market's EUR 106.38; fx-latest-rates.integration.spec.ts
+                    "alike in the reports and the assistant" holds Spending by
+                    Category, list_transactions, the transaction summary and the
+                    grouped totals, the category detail panel and the spending
+                    insights to one EUR 150 on PostgreSQL;
+                    budget-multi-currency-actuals.integration.spec.ts converts a
+                    JPY row at its own 125 per CAD beside one at the market rate.
+                    fx-own-rate-surfaces.integration.spec.ts holds the
+                    discussion #2105 row (EUR 100 charged as USD 125, market
+                    1.175) beside a market-rate row, EUR income received at its
+                    own rate and a reporting-currency row to one EUR 260 of
+                    expenses and EUR 200 of income (a reader ignoring the own
+                    rate reads 266.38, one at the month's last rate 262.34) in
+                    Spending by Category, by
+                    Payee, the monthly trend, Income vs Expenses, Income by
+                    Source, a custom report, list_transactions, the MCP flow
+                    totals, compare_periods, the transaction summary, the
+                    monthly totals, the spending insights and the forecast, on
+                    PostgreSQL, and "recorded at 1:1" holds issue #2344's EUR
+                    100 charged as USD 100 to EUR 100 (the market reads 85.11)
+                    in Spending by Category, a custom report and
+                    list_transactions; transactions.service.spec.ts and
+                    scheduled-transactions.service.spec.ts refuse an update
+                    that adds a foreign entry to a plain row or schedule
+                    without a rate; action-history.service.spec.ts undoes and
+                    redoes an edit that added a foreign entry with its rate;
+                    migration-heal-foreign-entry-default-rate.integration.spec.ts
+                    rewrites an inherited 1 to the rate the amounts imply, the
+                    fee backed out, keeps every 1 the amounts agree with, and
+                    leaves shared-expense ledger rows without raising PSE01,
+                    on PostgreSQL; forecast-aggregator.service.spec.ts "a row
+                    carrying its own rate" the same in the forecast's history
+                    and income. currency-detail.integration.spec.ts totals
+                    EUR 100 at the market's 1.60, EUR 100 paid from a CAD
+                    account at its own 1.50, a EUR 200 transfer that arrived as
+                    CAD 290 and EUR 40 paid as CAD 64 to one CAD 664 (the
+                    market rate on every row reads 704), on PostgreSQL.
+Scope               Not the portfolio period result's flows, which convert each
+                    row at the market rate on its own day by design
+                    (docs/specs/portfolio-period-result.md sections 2 and 10.2,
+                    case 11): the external flows (securities/external-flow.util.ts,
+                    folded by net-worth/period-flow-fold.util.ts,
+                    notification-center/portfolio-flow.util.ts and
+                    securities/daily-movement.service.ts) and the invested
+                    capital and income (net-worth/invested-capital-flow.util.ts).
+                    Each is subtracted from a value change that values the same
+                    cash or shares at that day's market rate, so it is measured
+                    at the same rate: a contribution entered as CAD 1,000 and
+                    charged to a USD sleeve as USD 735, on a day the market said
+                    0.74, adds CAD 993.24 to the value change and to the flows
+                    and leaves the investment result at 0 (INV-PORTRESULT-001);
+                    at its own rate the CAD 6.76 conversion spread would read as
+                    an investment loss.
 Status              enforced
 ```
 
@@ -1363,7 +2501,11 @@ Status              enforced
 ```text
 Statement           For every currency pair and rate_date there is at most one
                     row in exchange_rates, and its from_currency sorts before its
-                    to_currency. A pair held in two rows is a pair that can
+                    to_currency -- except a pair with exactly one CRYPTO side,
+                    which is stored coin -> fiat whichever code sorts first,
+                    because a coin's fiat -> coin rate keeps too few figures at
+                    ten decimals (XBT->IDR 1.52e9 stored as IDR->XBT is
+                    0.0000000007, 6% off; spec section 12). A pair held in two rows is a pair that can
                     contradict itself: nothing keeps the two reciprocal, and
                     resolveFxRate answers with the more recently observed
                     direction, so a one-sided write decides which of two
@@ -1371,18 +2513,27 @@ Statement           For every currency pair and rate_date there is at most one
                     report could disagree with nothing saying so.
 Source of truth     exchange_rates. The orientation rule is
                     backend/src/currencies/canonical-rate.util.ts
-                    (canonicalRateRow, isCanonicalOrientation), and
-                    directionlessPairKey is built on the same comparison so the
-                    ordering is written once.
+                    (canonicalRateRow, isCanonicalOrientation, each taking an
+                    isCoin lookup of currencies.kind that defaults to "no coin").
+                    directionlessPairKey and exchange_rate_coverage stay in
+                    plain code order (codeOrderedPair): they name a pair, not a
+                    stored direction.
 Enforcement         Every writer routes through canonicalRateRow: saveRate and
                     persistRateSeries in currencies/exchange-rate.service.ts, and
                     resolveExchangeRates in
                     import/mny/writers/write-prices.ts, which used to store
                     whichever orientation the Money file recorded. The helper
-                    inverts at the rate column's ten decimal places and refuses a
-                    same-currency pair or a non-positive rate, so a refusal
-                    happens before the write rather than as a row nothing may
-                    use. currencies/exchange-rate-orientation.guard.spec.ts is
+                    inverts at the rate column's ten decimals and refuses a
+                    same-currency pair, a non-positive rate, and a rate that as
+                    stored would be at or above 1e10 or round to zero
+                    (canonicalRateRefusal "out_of_range", reported per pair as
+                    "Rate out of range" rather than failing a batch), so a
+                    refusal happens before the write rather than as a row
+                    nothing may use. Each writer reads currencies.kind once per
+                    operation: the refresh from currenciesInUse (saveRate,
+                    canonicalPairsByBase), persistRateSeries and the Money
+                    importer through loadCoinLookup
+                    (currencies/coin-lookup.ts) on their own manager. currencies/exchange-rate-orientation.guard.spec.ts is
                     the scan: an INSERT INTO exchange_rates in a third file, or
                     in one of those two without the helper, fails it.
                     On the read side getLatestRates lists one row per pair, the
@@ -1425,10 +2576,14 @@ Test                canonical-rate.util.spec.ts holds the truth table, including
 Status              partial -- the writers and the guard hold for every new row,
                     and rows written before this release still carry both
                     orientations. The contract release removes them and adds
-                    CHECK (from_currency < to_currency), which is the mechanism
-                    that makes this enforced; it cannot ship until the expand
-                    release is deployed everywhere, because the previous release
-                    writes the mirror row this constraint would refuse. Spec:
+                    the constraint that makes this enforced; it cannot ship
+                    until the expand release is deployed everywhere, because the
+                    previous release writes the mirror row it would refuse. It
+                    can no longer be CHECK (from_currency < to_currency): a
+                    coin-first row violates it and a CHECK cannot read
+                    currencies.kind, so the contract step needs a trigger or an
+                    equivalent that orients by the coin rule (spec section 12).
+                    Spec:
                     docs/specs/exchange-rate-canonical-orientation.md; the
                     migration is written out in
                     docs/future-plans/exchange-rate-canonical-orientation-tasks.md.
@@ -1477,7 +2632,8 @@ Status              enforced -- the conflict action is the mechanism, and the
 ```text
 Statement           Every exchange_rates row a provider writes carries that
                     provider's source slug. Every provider question passes
-                    through FxProviderChain in the order FX_PROVIDERS names.
+                    through FxProviderChain in its fixed order (Frankfurter,
+                    Yahoo, then the crypto pair provider).
                     "The provider answered with nothing" and "no provider
                     answered" are kept apart per provider, so an outage at one
                     provider is never remembered as an empty window: a window
@@ -1486,12 +2642,18 @@ Statement           Every exchange_rates row a provider writes carries that
                     the gap fill from ever asking again. What a fill learned
                     about a pair's history (exchange_rate_coverage) is scoped to
                     the chain that learned it: a row recorded under another
-                    ordered set of providers says nothing about this one.
-Source of truth     FX_PROVIDERS (the configured order, parsed against
-                    FX_PROVIDER_NAMES) and FxRateProvider.source (the slug each
+                    ordered set of providers says nothing about this one. A
+                    pair no provider that may be asked carries (a coin without
+                    a quote_symbol) was asked of nobody, so it is not
+                    remembered either: no empty window and no coverage row,
+                    because a symbol mapped later changes the answer without
+                    changing the chain; a coin's ticker first set or changed
+                    deletes the code's coverage rows.
+Source of truth     FX_PROVIDER_NAMES (the fiat order the module factory builds
+                    the chain from) and FxRateProvider.source (the slug each
                     adapter writes).
 Enforcement         backend/src/currencies/providers/fx-provider-chain.ts asks
-                    the providers in FX_PROVIDERS order and gates every call on
+                    the providers in that order and gates every call on
                     carries. ExchangeRateService asks the chain for every rate
                     question (the refresh per base, the backfill and
                     fillRateWindow per window, getRateForDate's provider step,
@@ -1506,17 +2668,33 @@ Enforcement         backend/src/currencies/providers/fx-provider-chain.ts asks
                     (carriesAny, verifyCurrency, searchCurrency; task B5), and
                     provider-call.guard.spec.ts scans the whole currencies
                     directory for a fetch outside the breaker. The Frankfurter
-                    adapter (currencies/providers/frankfurter-fx.provider.ts)
-                    exists and answers null only for a non-answer, but nothing
-                    asks it until an operator names it in FX_PROVIDERS (the
-                    default changes at task R1).
+                    adapter (currencies/providers/frankfurter-v2-fx.provider.ts,
+                    source frankfurter_v2, docs/specs/frankfurter-v2-provider.md)
+                    answers null only for a non-answer; the ECB-only v1 adapter
+                    it replaced is gone, and its slug frankfurter stays on the
+                    source guard's list because its rows are still stored.
+                    The fixed euro rates (euro-fixed-fx.provider.ts, source
+                    euro_fixed) make no call and always answer.
                     exchange_rate_coverage.providers records the ordered source
                     slugs of the chain that wrote each row;
                     ExchangeRateHistoryService reads a row under any other
                     value (NULL included) as unestablished, and its upsert
                     replaces the three dates rather than merging them when the
                     stored value differs (IS DISTINCT FROM in the ON CONFLICT
-                    clause).
+                    clause). FxDailySeriesResult.carried is false when no
+                    provider that may be asked carries the pair;
+                    ensureRatesForDate remembers no window and the gap fill
+                    (ExchangeRateHistoryService.fetchWindows) records no
+                    coverage and no window for such a pair, refusing it with
+                    "<code> has no price symbol; map one on the Currencies
+                    page". CurrenciesService.kindUpdates deletes the code's
+                    exchange_rate_coverage rows (either code order) in the
+                    update's transaction when a CRYPTO row's coin ticker is
+                    first set or changed, and update() then calls
+                    ExchangeRateHistoryService.forgetEmptyWindowsFor, which
+                    clears this process's two empty-window memories for the
+                    code; another replica's entries expire within
+                    EMPTY_WINDOW_TTL_MS.
 Test                The section 5 truth table of
                     docs/specs/exchange-rate-providers.md as named cases
                     in fx-provider-chain.spec.ts (in particular: first provider
@@ -1524,21 +2702,471 @@ Test                The section 5 truth table of
                     exchange-rate.service.spec.ts with the chain faked (the
                     source and the date taken from the observation, the three
                     refresh reports kept apart, an unanswered window never
-                    remembered); currencies.service.spec.ts with the chain
-                    faked (no global fetch reached by the lookup);
+                    remembered, an uncarried window never remembered);
+                    currencies.service.spec.ts with the chain faked (no global
+                    fetch reached by the lookup; "what a fill learned under
+                    the old price symbol");
                     fx-provider-source.guard.spec.ts;
                     provider-call.guard.spec.ts over currencies;
                     exchange-rate-history.service.spec.ts ("a coverage row is
-                    scoped to the provider chain that wrote it") and
+                    scoped to the provider chain that wrote it"; an unmapped
+                    coin records no coverage and no empty window) and
                     fx-rate-coverage.integration.spec.ts over the real upsert.
 Status              enforced -- the chain, the service on it, the source
                     guard and the currency lookup on the chain are on main
                     (tasks B1, B2 and B5 of
                     docs/specs/exchange-rate-providers.md), the
-                    default order is frankfurter,yahoo (task R1), and the
-                    section 5 truth table cases are named in
-                    fx-provider-chain.spec.ts.
+                    order is fixed at euro_fixed,frankfurter_v2,yahoo
+                    (FX_PROVIDERS was
+                    removed with the v1 adapter; euro_fixed was put first
+                    on 2026-12-10, docs/specs/euro-legacy-fixed-rates.md),
+                    and the section 5 truth
+                    table cases are named in fx-provider-chain.spec.ts.
 ```
+
+### INV-FX-006 -- a provisional amount is the column, never the description
+
+```text
+Statement           Whether a transaction's amount is the importer's estimate
+                    for the other account's leg of a cross-currency transfer
+                    is read from transactions.amount_is_provisional and from
+                    nothing else (design P1 of
+                    specs/provisional-amounts.md). No edit of a
+                    description can make an amount provisional or confirm one,
+                    and no description carries the state: the importer's old
+                    PENDING IMPORT note is retired.
+Source of truth     transactions.amount_is_provisional (migration
+                    20261125132236_transactions_amount_is_provisional.sql).
+Enforcement         The importer's pending lookups match the column
+                    (import-regular-processor.service.ts PROVISIONAL_LEG_SQL),
+                    and so do the report readers (INV-FX-002). The importer
+                    writes a provisional leg's description as the file's memo.
+                    Migration
+                    20261126115405_transactions_strip_pending_import_note.sql
+                    cut the exact note out of every transfer leg holding it,
+                    flagged or confirmed, without touching the flag (a third
+                    backfill by the text would have re-flagged legs a reader
+                    had confirmed; issue #2400), and the restore of an older
+                    backup does the same through
+                    backup/restore-legacy-normalizations.ts, flagging by the
+                    text only for an artifact from before the importer wrote
+                    the column. import/pending-import-note.guard.spec.ts fails
+                    on the old text in any code under backend/src outside that
+                    normalization.
+Test                migration-transactions-strip-pending-import-note.integration.spec.ts:
+                    a note-only description becomes NULL, a memo-plus-note one
+                    the memo, an already-stripped one is untouched, twice; a
+                    confirmed leg loses the note and stays confirmed; a
+                    non-transfer row, an edited note and a shared-expense
+                    ledger row are left alone.
+                    backup-restore.integration.spec.ts "the retired PENDING
+                    IMPORT note in an older artifact": a pre-column artifact
+                    restores its marked legs flagged and without the note, and
+                    a later one strips the note and keeps its legs confirmed.
+                    import-qif-plain-transfer.integration.spec.ts: a confirmed
+                    row whose description holds the words is not matched as
+                    pending.
+Status              enforced -- the reading half, for backend/src, which the
+                    guard scans; the frontend has no reader of the text and is
+                    not scanned. The text itself can linger where nothing
+                    reads it: a pod of the previous release still writes the
+                    note (beside the flag) during the rollout of the strip
+                    migration, which runs once at container start; migration
+                    20261126180000_transactions_strip_pending_import_note_repeat.sql
+                    repeats the strip for those legs (the same statement, a
+                    no-op on rows already handled, issue #2402). An
+                    action-history snapshot taken before the strip still holds
+                    the old description, so undoing such an edit can write the
+                    note back as text.
+```
+
+### INV-FX-007 -- a request never sets or edits the provisional flag
+
+```text
+Statement           transactions.amount_is_provisional is written by the
+                    importer (true), the confirm action, a transfer edit that
+                    states a different amount for the leg, and the paths that
+                    end a leg's life as a transfer leg (false) -- and by
+                    nothing else (design P2 of
+                    specs/provisional-amounts.md). No DTO accepts the
+                    field, and an edit of description, memo, payee, category,
+                    tags or status, or a resend of the stored amounts, leaves
+                    it alone. A change is a value difference, not a field
+                    being present.
+Source of truth     transactions.amount_is_provisional.
+Enforcement         The global validation pipe (whitelist and
+                    forbidNonWhitelisted) refuses the field on the create,
+                    update, transfer, convert, bulk, bulk-create and split
+                    bodies. transfer-leg updates compare the stated amount
+                    with the stored one before clearing the flag
+                    (transaction-transfer.service.ts).
+Test                transactions/dto/amount-is-provisional.dto.spec.ts (every
+                    body refuses the field);
+                    provisional-amount-confirm.integration.spec.ts rows 6 and
+                    10 (a description edit, a resend of the stored amounts and
+                    a split parent edit leave it provisional).
+Status              enforced.
+```
+
+### INV-FX-008 -- a provisional leg is a transfer leg
+
+```text
+Statement           A row with amount_is_provisional = true is a transfer leg
+                    (design P3). A path that turns it into an ordinary
+                    transaction, or moves the pair into one currency, where
+                    nothing is estimated, clears the flag in the same write.
+Source of truth     transactions.amount_is_provisional with is_transfer.
+Enforcement         transaction-conversion.service.ts clears it on
+                    convert-to-transaction; transaction-transfer.service.ts
+                    clears it when a leg moves to a same-currency pair or
+                    states a different amount. Each runs in the write's own
+                    withScopedDb transaction.
+Test                provisional-amount-confirm.integration.spec.ts "P3: a leg
+                    converted to an ordinary transaction is no longer
+                    provisional" and "a leg moved into a same-currency pair is
+                    confirmed"; transaction-conversion.service.spec.ts.
+Status              enforced for the paths that exist (the conversion and the
+                    transfer edit, which the bulk, assistant and MCP routes
+                    reach through the same services). A new path that ends a
+                    leg's life as a transfer leg must clear the flag itself;
+                    no guard finds one that does not.
+```
+
+### INV-FX-009 -- a figure with an estimate says so
+
+```text
+Statement           Every response that sums or lists a provisional amount
+                    carries provisionalCount over exactly the rows inside its
+                    figure (design P5): account balances and net worth, custom
+                    reports, transaction analytics, the assistant and MCP, the
+                    Cash Flow, Monthly Category Breakdown and Income vs
+                    Expenses reports, the payee and category account panels,
+                    budget transfer actuals and the currency usage summary. A
+                    row left out for want of a rate, a void row and a
+                    future-dated one count nowhere, and a closed account's
+                    legs count in no net worth month it holds zero in (issue
+                    #2624). Nothing is withheld: the
+                    figure is shown and the count marks it. The client reads
+                    the count as a number, so an absent field draws nothing.
+Source of truth     transactions.amount_is_provisional, counted in SQL by one
+                    shared predicate
+                    (common/ledger-balance.sql.ts, ledgerProvisionalPredicate
+                    and PROVISIONAL_COUNTS_AS_OF_DATES_SQL; the analytics
+                    reads count through provisionalCountSql).
+Enforcement         Per-surface specs (design section 10); no source guard
+                    finds a surface that omits the count.
+Test                provisional-count.integration.spec.ts,
+                    provisional-count-reports.integration.spec.ts,
+                    report-transfer-fx-surfaces.integration.spec.ts (count 1
+                    while the legs are provisional, 0 once confirmed, on every
+                    surface it covers), report-custom-transfer-fx.integration.spec.ts.
+Status              partial -- every surface that reads transfer legs today
+                    carries the count, but a new report that sums transfer legs
+                    is only caught in review. Scope cuts 5 and 6 of the design
+                    (no separate estimated subtotal; a confirmed side
+                    converted at the market rate is not flagged) are
+                    deliberate.
+```
+
+### INV-FX-010 -- confirming replaces the estimate
+
+```text
+Statement           When the amount is confirmed the estimate is replaced and
+                    the balance moves by the difference in the same
+                    transaction (design P6). A later import of the other
+                    account writes the file's amount and clears the flag in one
+                    update; the confirm action keeps the stored amount, clears
+                    the flag and moves no amount, rate or balance.
+Source of truth     transactions.amount and amount_is_provisional;
+                    accounts.current_balance.
+Enforcement         ImportRegularProcessorService.matchPendingTransfer (one
+                    UPDATE, atomic balance delta); TransactionsService
+                    confirmAmount, a conditional UPDATE ... WHERE
+                    amount_is_provisional inside one withScopedDb
+                    transaction, so a second or a concurrent confirm refuses
+                    and writes nothing; owner only (no @AllowDelegate).
+Test                provisional-amount-confirm.integration.spec.ts rows 9 and
+                    10; import-qif-plain-transfer.integration.spec.ts and
+                    import-qif-split-transfer.integration.spec.ts.
+Status              enforced.
+```
+
+### INV-FX-011 -- undo restores the flag
+
+```text
+Statement           Undoing a delete or an edit of a provisional row restores
+                    it provisional, and a confirmed one confirmed (design P7).
+                    Undoing a confirmation is refused once the reader has
+                    stated another amount for the leg.
+Source of truth     the action-history snapshot (beforeData) and
+                    transactions.amount_is_provisional.
+Enforcement         The column is in the restore field list and in every raw
+                    INSERT INTO transactions column list of
+                    action-history.service.ts.
+Test                action-history-provisional-undo.integration.spec.ts;
+                    provisional-amount-confirm.integration.spec.ts (undo and
+                    redo of a confirmation); action-history.service.spec.ts.
+Status              enforced.
+```
+
+### INV-CRYPTO-001 -- an account's type and its currency's kind agree
+
+```text
+Statement           accounts.account_type = 'CRYPTO' if and only if the
+                    currencies.kind of accounts.currency_code is 'CRYPTO'. A
+                    crypto wallet holds a coin; every other type, both halves
+                    of an investment pair included, holds a fiat currency. A
+                    security's currency_code is never a CRYPTO currency (a
+                    security is priced in fiat). A currency's kind does not
+                    change once any row other than an activation references
+                    the code.
+Source of truth     accounts.account_type, accounts.currency_code and
+                    currencies.kind (CHECK currencies_kind_check: FIAT or
+                    CRYPTO).
+Enforcement         Service-level, no trigger. assertAccountCurrencyKind /
+                    assertAccountCurrencyKindIn
+                    (backend/src/accounts/account-currency-kind.util.ts), read
+                    and checked inside the transaction that writes the row,
+                    before the write: AccountsService create,
+                    createInvestmentAccountPair and update (when the type or
+                    the currency moves, and for a linked half's new currency
+                    against INVESTMENT); LoanMortgageAccountService create
+                    paths; the QIF import (ImportService) and
+                    ImportEntityCreatorService; the MNY writer
+                    (import/mny/writers/write-reference.ts). Securities:
+                    assertSecurityCurrencyIsFiatIn
+                    (backend/src/securities/security-currency-kind.util.ts) in
+                    SecuritiesService create and update, ImportEntityCreatorService
+                    and the MNY investments writer. The kind gate:
+                    CurrenciesService.update locks the currency row FOR UPDATE
+                    and refuses a kind change while
+                    currency_code_referenced_by_data (migration
+                    20261105195749) reports a reference; that function covers
+                    every foreign key to currencies(code) except
+                    user_currency_preferences, held by
+                    currency-references.spec.ts. A first price symbol on a
+                    CRYPTO code that had none is refused
+                    firstQuoteSymbolInUse, under the same FOR UPDATE, while
+                    currency_code_used_by_other_users (migration
+                    20261111133530) reports that another user activates the
+                    code or holds data in it: currencies is shared and only
+                    its creator edits it, so the first ticker would set every
+                    other holder's price (currencies.service.spec.ts,
+                    currency-references.spec.ts).
+Concurrency scope   The account or security row and the currency row. The
+                    account and security writers read the kind FOR KEY SHARE
+                    (assertAccountCurrencyKindIn,
+                    assertSecurityCurrencyIsFiatIn), which conflicts with the
+                    kind gate's FOR UPDATE: a write arriving during a kind
+                    change waits and checks the new kind, and a kind change
+                    arriving after the read waits for the write to commit and
+                    then refuses kindInUse. The currencies row is the only lock
+                    the two share, so they cannot deadlock. A retirement plan
+                    write (RetirementPlansService create, and update when the
+                    currency changes) takes the same FOR KEY SHARE on the
+                    plan's currency (assertKnownCurrency) and checks no kind:
+                    currency_code_referenced_by_data counts retirement_plans,
+                    so a kind change arriving after it waits and then refuses
+                    kindInUse.
+Retry semantics     A refusal writes nothing; a retry is refused the same way.
+Crash semantics     Nothing commits before the check.
+Failure response    400 accountCurrencyKindMismatch (accounts),
+                    400 currencyMustBeFiat (securities), 409 kindInUse or
+                    firstQuoteSymbolInUse (currencies), before any write.
+Required tests      account-currency-kind.util.spec.ts;
+                    security-currency-kind.util.spec.ts;
+                    action-history.service.spec.ts ("undo and redo hold the
+                    currency kind rules"); backup.service.spec.ts (the restore
+                    reports currencyKindMismatches); accounts.service.spec.ts,
+                    loan-mortgage-account.service.spec.ts,
+                    import-entity-creator.service.spec.ts,
+                    write-reference.spec.ts, write-investments.spec.ts and
+                    securities.service.spec.ts per writer;
+                    currencies.service.spec.ts (kindInUse);
+                    currency-references.spec.ts;
+                    crypto-accounts.integration.spec.ts (the section 5 truth
+                    table of docs/specs/crypto-accounts.md on create and
+                    update, and "a kind change racing an account write" on two
+                    connections, in both orders).
+Status              partial -- no database trigger, and the backup restore
+                    detects rather than refuses. Undo and redo are covered:
+                    ActionHistoryService.undoAccount and the security undo call
+                    assertUndoCurrencyKind (action-history/undo-currency-kind.ts),
+                    which runs assertAccountCurrencyKindIn /
+                    assertSecurityCurrencyIsFiatIn in the undo's transaction
+                    before a snapshot carrying a type and a currency is written
+                    back (the undo of a create deletes and needs none). The
+                    restore (BackupRestoreService, through
+                    BackupRestoreDatabaseService.findCurrencyKindMismatches)
+                    reads, after the accounts, securities and preferences are
+                    written, every account whose type and currency kind
+                    disagree, every security in a CRYPTO currency and a CRYPTO
+                    reporting currency, logs them and returns them as
+                    currencyKindMismatches beside restored. It does not refuse:
+                    currencies is global, so a code's kind is this deployment's
+                    and a file whose BTC was a coin may land where BTC is fiat,
+                    and the restore refuses only cross-user references, reporting
+                    every other repairable difference.
+```
+
+Spec: `docs/specs/crypto-accounts.md`, decision 8.
+
+### INV-CRYPTO-002 -- a coin is priced only through its pair
+
+```text
+Statement           A pair with a CRYPTO currency on either side is asked of
+                    the crypto provider and of no other, and the crypto
+                    provider is asked about no fiat pair. Every exchange_rates
+                    row a provider writes for such a pair carries the source
+                    yahoo_crypto: a fiat provider never answers for a coin, and
+                    the coin provider never answers, or masks an outage of, a
+                    fiat pair.
+Source of truth     currencies.kind and currencies.quote_symbol (the Yahoo
+                    <COIN>-<FIAT> symbol; CHECK
+                    currencies_quote_symbol_crypto_only keeps it NULL on a FIAT
+                    row); CryptoFxProvider.source.
+Enforcement         FxProviderChain (backend/src/currencies/providers/
+                    fx-provider-chain.ts): a provider's optional claims(code)
+                    decides who may be asked before carries does -- a claimed
+                    pair only of a provider that claims one of its codes, an
+                    unclaimed pair only of a provider that claims nothing -- on
+                    latest, dailySeries and live alike. CryptoFxProvider
+                    (providers/crypto-fx.provider.ts) claims every CRYPTO code
+                    and carries a CRYPTO code with a quote_symbol and every FIAT
+                    code, answering from a snapshot of currencies that a code
+                    it does not hold re-reads first (at most once per
+                    CRYPTO_MISS_RELOAD_MS, so a coin created on another replica
+                    or by a restore is not routed to Yahoo's =X grammar), and
+                    the restore forgets the snapshot after it commits;
+                    the factory in currencies.module.ts appends it after the
+                    fiat providers (PAIR_PROVIDER_NAMES). Its calls reach Yahoo
+                    through YahooFxProvider's pair-symbol methods and so through
+                    YahooFinanceService's throttle and breaker. INV-FX-005's
+                    source guard holds the slug inside the providers directory.
+Concurrency scope   global -- exchange_rates is shared reference data.
+Retry semantics     As INV-FX-005: null is "did not answer" and is retried
+                    next tick; a symbol Yahoo reports as not found is an
+                    answer with nothing in it.
+Crash semantics     --
+Failure response    A coin without a quote_symbol is claimed but not carried:
+                    the refresh reports the pair uncarried with "<code> has no
+                    price symbol; map one on the Currencies page", and every
+                    converted figure in that coin is unknown (INV-FX-001). A
+                    failed read of currencies rejects claims and carries, and
+                    so does a code the read does not hold (within the
+                    miss-reload throttle or after the re-read: every code in
+                    use has a currencies row, so absence means a stale read);
+                    the chain reads that as "could not say", asks nobody about
+                    a pair whose claim it cannot settle, and the refresh
+                    reports it "No provider answered".
+Required tests      fx-provider-chain.spec.ts ("FxProviderChain and a provider
+                    that claims coins"); crypto-fx.provider.spec.ts ("carries
+                    and claims", "in the chain"); exchange-rate.service.spec.ts
+                    (refreshCryptoRates, the weekend tick, the unmapped-coin
+                    message).
+Status              enforced -- for the rows the chain writes. Rows written
+                    outside it are not provider answers and are not covered:
+                    the demo seed stores its BTC->CAD series under yahoo_crypto
+                    through ExchangeRateService.storeRateSeries, and a Money
+                    import's rate history is written under mny_import and a KMyMoney
+                    import's under kmy_import.
+```
+
+Spec: `docs/specs/crypto-accounts.md`, decision 5.
+
+### INV-MONEY-001 -- precision is the currency's
+
+```text
+Statement           An amount in an account's currency is stored at
+                    moneyDecimalsFor(currency.decimal_places) places: four for
+                    every fiat currency, the coin's own places (up to eight)
+                    for a cryptocurrency. A write carrying more places than
+                    that is refused, never rounded, and a derived figure (a
+                    conversion, a sum, a delta) is rounded at that precision,
+                    so a 2,500-satoshi fee is 0.00002500 BTC and never zero.
+                    Fiat behaves byte for byte as it did at NUMERIC(20,4).
+Source of truth     The money columns, NUMERIC(24,8) (migration
+                    20261106012628_money_scale_8.sql), and
+                    currencies.decimal_places (CHECK BETWEEN 0 AND 8). The
+                    three fiat-only shared-expense tables (shared_entries,
+                    shared_allocations, shared_ledger_links) stay NUMERIC(20,4)
+                    by design; a shared group's currency must be FIAT
+                    (sharedExpenses.groupCurrencyMustBeFiat).
+Enforcement         Service-level, in the write's own transaction before the
+                    first write. assertAmountPrecision
+                    (backend/src/common/amount-precision.util.ts) on every
+                    writer of an account-currency amount, reading the places
+                    through loadCurrencyPlaces / moneyDecimalsForCode
+                    (common/currency-places.util.ts); a retirement plan's yearly
+                    limit figures read the plan currency FOR KEY SHARE
+                    (assertKnownCurrency, retirement-plans putYear) for the
+                    same reason. An account statement's balance
+                    (account_statements.statement_balance) goes through
+                    assertAmountPrecision like every other writer, with no
+                    exception: assertStatementBalancePrecision
+                    (accounts/account-statement-write.ts), under
+                    lockStatementAccount, which reads the currency FOR KEY
+                    SHARE, in upsertAccountStatement (get-or-create and
+                    bulkReconcile, which also asks it before its first status
+                    write) and the statement PATCH, before the first write.
+                    The decimal-places lowering gate
+                    (CurrenciesService.assertDecimalPlacesFit) refuses a
+                    lowering below the places any stored amount carries,
+                    through currency_min_decimal_places_in_use, which scans
+                    every money column in the currency: transactions and
+                    their splits, the account balances and thresholds,
+                    account statement balances
+                    (20261218172630_statement_balance_decimal_places_gate.sql),
+                    scheduled transactions, their splits and overrides, and
+                    retirement plan limit figures; currency-references.spec.ts
+                    holds it to those columns. roundMoney(x, decimals)
+                    and sumMoney(values, decimals) at every derivation site, with
+                    sumMoney exact in BigInt (common/round.util.ts), and
+                    applyFxConversion(amount, rate, fxFeePercent, { toDecimals })
+                    for a conversion into a currency
+                    (common/fx-entry.util.ts). DTO amount fields use
+                    @IsMoneyAmount, @IsShareQuantity and @IsFxRate
+                    (common/validators/), which count places through
+                    decimalPlacesOf and so survive a value below 1e-6 where
+                    class-validator's maxDecimalPlaces throws. The client
+                    mirrors it: frontend/src/lib/format.ts roundMoney / sumMoney
+                    with decimals, moneyDecimalsForCurrency and
+                    entryDecimalPlaces over the registry in
+                    lib/currency-decimals.ts. Two source guards with empty
+                    baselines: backend/src/common/money-precision.guard.spec.ts
+                    (no one-argument roundMoney / sumMoney / toMoneyNumber, no
+                    literal 10000 scale and no ROUND(..., 4) on the listed
+                    account-currency paths) and
+                    backend/src/common/money-amount-dto.guard.spec.ts (no
+                    maxDecimalPlaces on a money-named DTO field); the frontend's
+                    frontend/src/test/money-precision.guard.test.ts holds the
+                    same on the account-currency files. Integer units are
+                    shifted from the decimal digits (moneyUnits, toScaledUnits;
+                    toMoneyUnits on the client), never Math.round(x * 10000),
+                    which misreads a large amount (Discussion #2343):
+                    backend/src/common/money-units.guard.spec.ts and
+                    frontend/src/test/money-units.guard.test.ts scan every
+                    production file.
+Concurrency scope   per write; the places are read inside the write's
+                    transaction, and a currency's decimal_places is edited on
+                    the Currencies page.
+Retry semantics     A refused amount writes nothing and a retry with a
+                    corrected amount is an ordinary write.
+Crash semantics     --
+Failure response    400 errors.transactions.amountPrecisionExceeded, naming the
+                    currency and its places.
+Required tests      Unit: assertAmountPrecision, roundMoney / sumMoney /
+                    applyFxConversion at eight places, the validators, and each
+                    writer's refusal. Source scan: the backend and frontend
+                    guards above. PG integration (the column holds
+                    eight places and a fiat value is unchanged; the lowering
+                    gate refused under a retirement limit figure and a
+                    statement balance):
+                    backend/test/integration/money-precision.integration.spec.ts.
+Status              enforced
+```
+
+Spec: `docs/specs/money-precision.md`.
 
 ### INV-TRADE-001 -- the executed total is the fact, the price is derived
 
@@ -1551,7 +3179,9 @@ Statement           What a trade came to is what it came to. A caller that
                     never re-derived from a stored price unless the price, the
                     quantity, the commission or the action is what changed --
                     compared by value, because the form resends every field.
-Source of truth     investment_transactions.total_amount NUMERIC(20,4), with
+Source of truth     investment_transactions.total_amount NUMERIC(24,8) (still a
+                    fiat amount: INV-CRYPTO-001 keeps a security in a fiat
+                    currency, the column is widened with the rest), with
                     price NUMERIC(24,10) beside it.
 Enforcement         securities/investment-amount.util.ts is the one door:
                     deriveInvestmentTotal, derivePriceFromTotal and
@@ -1585,7 +3215,8 @@ Statement           A row in security_prices is a bare number, and the currency 
                     is read in is securities.currency_code. So a provider answer
                     may be stored against a security only when the currency the
                     provider reports for that answer is the security's own, after
-                    one normalization of both sides (GBX/GBp is GBP).
+                    one normalization of both sides (a minor quote unit is its
+                    major currency: GBX/GBp is GBP, ZAc is ZAR, ILA is ILS).
 Source of truth     The provider's own metadata: Yahoo's chart `meta.currency`,
                     MSN's chart `currency`. It, not the exchange, is what says
                     which listing answered -- a USD-denominated ETF on the LSE is
@@ -1617,6 +3248,28 @@ Enforcement         securities/providers/quote-currency.util.ts decides it once:
                     failed, was refused, or answered about another currency
                     (refuseForeignCurrency) leaves the month to be asked again
                     (A26-L20).
+                    The transaction-derived writers (upsertTransactionPrice,
+                    backfillTransactionPrices) and the valuation fallback that
+                    reproduces them (NetWorthService.loadTxPriceSeries) average
+                    only rows passing tradePriceInSecurityCurrencySql
+                    (securities/trade-price-currency.util.ts): a row whose own
+                    exchange_rate converts it (positive, not 1), or whose
+                    settlement currency is the security's: the linked cash
+                    row's, the split parent's for an embedded line, and for a
+                    row with neither the account the API resolves its rate
+                    against (resolveSettlementCurrencyPair: the funding
+                    account, else a brokerage's linked cash account, else the
+                    row's own). Such a price is used as stored: every writer
+                    already holds it in the security's currency and the rate
+                    is for its cash leg, so applying the rate again would
+                    convert it twice. A cross-currency row at rate 1 (an
+                    import's crossCurrencyTradeUnconverted trade, its price
+                    still in the account's currency) contributes nothing; a
+                    date left with no such row gets no transaction-derived
+                    price. upsertTransactionPrice deletes the one the day had,
+                    and backfillTransactionPrices deletes a transaction-sourced
+                    row on any day that has trades but none qualifying (a day
+                    with no trade at all is left alone).
 Known gap           **Unverifiable is accepted, not refused.** A provider that
                     reports no currency (MSN's chart series routinely does not,
                     and its Quotes endpoint only sometimes does), or a security
@@ -1628,6 +3281,25 @@ Known gap           **Unverifiable is accepted, not refused.** A provider that
                     from the database. Closing that is a column on
                     security_prices plus a migration, which this entry does not
                     claim.
+                    **A trade price's currency is inferred, not recorded.** No
+                    column says which currency investment_transactions.price
+                    is in, so the filter reads it off the rate and the
+                    settlement currency and is conservative where they cannot
+                    say. A cross-currency row at rate 1 whose price is in
+                    fact the security's is left out with the unconverted ones:
+                    a QIF/OFX trade the importer found no rate for (it posts
+                    no cash and keeps the default 1), a QIF/OFX reinvestment
+                    (cash-free, never rated), a KMyMoney trade with no cash
+                    split, an API trade given an explicit rate of 1 or settled
+                    across a 1:1 peg. Such a day gets no transaction-derived
+                    price. And a row written before the filter stays until a
+                    backfill or an edit of its day's trades runs (both now
+                    delete it). It cannot catch the reverse: a Money
+                    trade left unconverted and then paired with a funding row
+                    in a third currency (applyInvestmentCashSources) stores
+                    that row's ratio as its rate, so its account-currency
+                    price passes. Telling those apart needs the row to record
+                    the currency its price is in, which no column does.
 Concurrency scope   security
 Retry semantics     A refusal is deterministic for a given provider answer, so a
                     retry refuses again until the security's currency, symbol or
@@ -1653,7 +3325,24 @@ Required tests      Present: providers/quote-currency.util.spec.ts (the table:
                     that a group whose representative refuses still prices the
                     members the answer fits (refresh and backfill); and
                     frontend usePriceRefresh.test.tsx, that the refusal reason
-                    reaches the toast.
+                    reaches the toast. For the transaction-derived path,
+                    trade-price-currency.util.spec.ts, the
+                    security-price.service.spec.ts cases that both reads (the
+                    average and the source action) carry the predicate and
+                    that the backfill's cleanup deletes only transaction
+                    sources, net-worth.service.spec.ts that all three fallback
+                    reads carry it, and backend/test/integration/
+                    transaction-price-currency.integration.spec.ts against
+                    PostgreSQL: a USD security in a CAD brokerage, where the
+                    converted row, the row settled in USD at rate 1, a
+                    cash-free REINVEST in a brokerage whose linked cash is
+                    USD, a row funded from a USD account with no cash row, and
+                    a CAD security at rate 1 are stored, the unconverted
+                    rate-1 row (with and without a cash row) is not, a mixed
+                    day averages only its converted row, both writers delete
+                    an old row on an unconverted day (the backfill sparing a
+                    day with no trade), and loadValuationSeries' fallback
+                    (window and pre-window boundary) agrees.
                     Owed: an integration test that a refused refresh leaves the
                     previous row intact.
 Status              partial
@@ -1675,9 +3364,14 @@ date (`resolveFxRate` over the file's `CRNC_EXCHG` rows) and carries the rate as
 that date is used (`MnyMarketRateService`: stored history, then the rate provider)
 with a `crossCurrencyTradeMarketRate` warning; with neither, the row is still
 stored in the account's currency at rate 1, with a `crossCurrencyTradeUnconverted`
-warning. The guard that would keep such a row out of `security_prices` (average
-only rows whose rate is not 1 or whose account currency is the security's) belongs
-in `security-price.service.ts` and is left to the securities stream.
+warning. Such a row is now kept out of `security_prices`: the transaction-derived
+writers average only rows whose own rate converts them or whose settlement
+currency is the security's (`tradePriceInSecurityCurrencySql`), and use the price
+as stored rather than converting it again; the backfill also removes a row it
+stored for such a day before the filter. The entry stays partial for the
+unverifiable-provider gap, for a trade price's currency being inferred rather than
+recorded (the conservative exclusions and the third-currency funding case named
+under Known gap), and for the owed refused-refresh integration test above.
 
 ### INV-PORTRESULT-001 -- a period change is not a return
 
@@ -1835,6 +3529,16 @@ Enforcement         investedPeriodResult
                     definitions, the truth table, the twelve numerical cases
                     and the test matrix; section 11 does the same for the
                     money-weighted figure.
+                    The Investment Performance report's cards read the same
+                    route for its window, and its holdings rows read
+                    GET /net-worth/investments-period-result/securities: the
+                    same investedPeriodResult run over each security's own
+                    component of IV and its own capital and income rows
+                    (securityPeriodResults,
+                    backend/src/net-worth/security-period-result.util.ts),
+                    over the window PortfolioPeriodResultService.measuredFrom
+                    draws, so the rows plus unattributedPnl add up to the
+                    card; docs/specs/investment-performance-report-period.md.
                     foldDailyInvestments and foldMonthlyInvestments carry value
                     and securitiesValue at the money pipeline's 4dp precision
                     (roundMoney), never Math.round to whole units, and
@@ -1902,6 +3606,43 @@ The figures and the line were each right on their own and wrong together: the
 figures were measured from the period's own start, and a long range's line
 opened on the end of the starting month. A reader subtracting the first point
 from the last got a number that matched nothing on the page.
+
+### INV-PORTTWR-001 -- the time-weighted return line ends where the card ends
+
+```text
+Statement           For one scope, currency and window, the series of the
+                    invested part's time-weighted return opens at 0 on the
+                    window's first close and its last point equals the period
+                    result's investmentReturnPercent. It is drawn only where
+                    that figure is reported: a day whose invested value is a
+                    subtotal, or a capital or income row that did not convert,
+                    withholds the whole series with the period result's own
+                    reasons, never a chain restarted past the gap. Deposits,
+                    withdrawals and idle cash move no point. Each account of a
+                    per-account request is its own scope over the same window,
+                    not a slice of the combined series.
+Source of truth     investedDayFactors and investedPeriodResult
+                    (backend/src/net-worth/invested-period-result.util.ts):
+                    the one place a day's base and ending are written, read
+                    by the card's chain and by the series alike.
+Enforcement         investedTwrSeries reads the same decision, through
+                    investedTimeWeightedDecision (investedPeriodResult without
+                    the money-weighted solve, plus the factors it chained),
+                    and draws only where it reports a figure
+                    (backend/src/net-worth/invested-twr-series.util.ts), served
+                    by PortfolioTwrSeriesService behind
+                    GET /net-worth/investments-twr-series. The util spec holds
+                    the last point equal to the decision's return over
+                    generated value and flow paths and the withheld cases equal
+                    to the decision's reasons; the service spec holds the
+                    per-account scoping and the shared opening day.
+                    docs/specs/portfolio-twr-series.md.
+Status              enforced.
+```
+
+The card and a line drawn beside it each chain daily factors; two spellings of
+the factor are two returns wearing one caption (#1392), so the series reads the
+factors from the function the card reads.
 
 ### INV-INTRADAY-001 -- an intraday bar holds what its own day held
 
@@ -1996,7 +3737,8 @@ Enforcement         One predicate, in backend/src/common/investment-filter.util.
                     so it derives its figure through
                     reportableTransactionAmountSql: the sum of the children that
                     are neither transfer nor investment, NULL when the row
-                    represents no ordinary cash. Spending by Payee, Recurring
+                    represents no ordinary cash. Spending by Payee now reads qualifying split
+                    lines directly, like Spending by Category. Recurring
                     Expenses, Bill Payment History and the Uncategorized list
                     and summary read that instead of t.amount. Duplicate
                     Transactions is the one declared exception, marked in its SQL
@@ -2113,13 +3855,17 @@ Also covered        backend/src/reports/ -- the USER-DEFINED custom report
                     per payment with no split join, so it derives the reportable
                     amount too: it had been training on a -560 parent as 560 of
                     household spending.
-                    The category-keyed aggregates (ai/insights,
-                    budgets/budget-generator, the payee totals) are structurally
-                    unable to admit either row and are deliberately not listed as
-                    mechanism: each INNER JOINs a category, and a generated cash
-                    leg has none while a split parent's own category_id is NULL.
-                    If one of those joins is ever loosened to a LEFT JOIN it
-                    needs this predicate in the same change.
+                    The category-keyed aggregates (ai/insights, budgets'
+                    actuals and generator, the category page, grouped totals
+                    by category) once relied on an INNER JOIN to a category to
+                    keep a generated cash leg out. The Money and KMyMoney
+                    importers give that leg a category, so such a row counted
+                    in a budget and not in Spending by Category. Since issue
+                    #2657 each of them applies the linkage exclusion as well
+                    (docs/specs/investment-charges.md section 9.3), and
+                    backend/src/common/investment-category-postings.guard
+                    .spec.ts fails a per-category ledger read that carries no
+                    exclusion (INV-CHARGE-005).
 Status              enforced
 ```
 
@@ -2318,7 +4064,14 @@ Statement           A transfer leg appears in a report only as a NAMED FLOW, and
                       accounts", or an inflow "From savings & investments",
                       "Borrowed" or "From other accounts", decided by the
                       counterpart account's type
-                      (docs/specs/sankey-cash-flow.md sections 3-5).
+                      (docs/specs/sankey-cash-flow.md sections 3-5);
+                    - a row of the Monthly Category Breakdown's Transfers
+                      group: a Transfer category's outgoing or incoming row
+                      for the legs holding it, an account's for every other
+                      leg (docs/specs/transfer-categories.md section 7);
+                    - a custom report's transfer measure (Outgoing,
+                      Incoming or Net), which reads transfer legs only
+                      (docs/specs/transfer-categories.md section 8).
                     Each leg counts once, by its own account and its own sign.
                     Without one of those two, a report excludes transfers
                     exactly as before. Transfers never enter income, expenses or
@@ -2334,7 +4087,12 @@ Enforcement         Every income/expense query keeps t.is_transfer = false and
                     and write only taggedInflows / taggedOutflows. The Sankey's
                     transfer queries write only the class:* / inflow:* nodes,
                     which its totals report as outflows / inflows beside
-                    expenses / income rather than inside them.
+                    expenses / income rather than inside them. The
+                    breakdown's transfer query writes only its Transfers
+                    group, outside income, expenses and balance
+                    (monthly-category-breakdown.service.ts); a transfer
+                    measure replaces the report's direction and reads legs
+                    only (reports.service.ts, report-config.ts).
 Concurrency scope   -- (read path)
 Retry semantics     -- (read path)
 Crash semantics     -- (read path)
@@ -2344,6 +4102,9 @@ Required tests      income-reports.service.spec.ts: a parity spec proves the
                     tagged transfer in taggedInflows and not in income.
                     cash-flow-sankey.service.spec.ts: a transfer leg lands on its
                     class node and never in totals.income or totals.expenses.
+                    transfer-category-reads.integration.spec.ts: the
+                    breakdown's Transfer category rows leave income,
+                    expenses and balance at zero.
 Status              enforced
 ```
 
@@ -2352,6 +4113,16 @@ destination classes. The half that matters -- a transfer is never income -- is
 unchanged: the Sankey reports a savings transfer as an outflow beside the
 expenses, never as one of them.
 
+A custom report with direction BOTH measures account movement in its ungrouped
+transaction list (metric NONE) and its TOTAL_AMOUNT groups and headline.
+With **Include transfers**, the client labels that measure "Net cash movement"
+(`customReportMeasure`). Each qualifying leg counts with its own sign. A
+same-currency pair in scope cancels. When one side is in the reporting currency
+and a settled counterleg is available, the report values the pair at the
+amounts transferred (INV-FX-002). Independent market valuations can leave a
+residual. A transfer with just one side selected contributes that side alone.
+Grouped NONE also sums signed postings. AVERAGE divides their signed sum by the existing group count (INV-REPORT-004).
+
 ### INV-SANKEY-001 -- the Cash Flow Sankey closes
 
 The design (`docs/specs/sankey-cash-flow.md`) names these five SANKEY-001
@@ -2359,7 +4130,9 @@ to SANKEY-005; the catalog prefixes them like every other entry.
 
 ```text
 Statement           income + inflows + deficit = expenses + outflows + unspent,
-                    in integer ten-thousandths, with at most one of deficit /
+                    in integer units of the reporting currency's minor unit
+                    (10^-places: cents for USD, whole yen for JPY, issue
+                    #2410), with at most one of deficit /
                     unspent non-zero. The residual is arithmetic, never a
                     transaction, and a diagram that does not close is never
                     drawn.
@@ -2425,34 +4198,550 @@ Status              enforced
 ```text
 Statement           A category's figure in a report is the signed sum of its
                     rows of both signs, netted within that one category and
-                    never across two: a refund lowers the category's cost, and a
-                    category whose credits meet its debits is not spending.
-                    Transfers are not a category and are not netted.
+                    never across two. In Spending by Category a refund lowers
+                    the cost of an expense category already assigned to the
+                    posting. Activity with zero net stays visible; when refunds
+                    exceed debits the category has negative net spending.
+                    Transfers are not a category and are not netted, except
+                    under a custom report's transfer measure: there a
+                    category's transfer legs (whole legs and split transfer
+                    lines) net within that category, and the measure reads
+                    the negative legs as a magnitude (Outgoing), the
+                    positive legs (Incoming) or their signed sum (Net)
+                    (docs/specs/transfer-categories.md section 8).
 Source of truth     The signed amounts on transactions and transaction_splits.
-Enforcement         Built-in reports: NET_SPEND_AMOUNT / isNetSpending
+Enforcement         Spending by Category sums NET_SPEND_AMOUNT within each
+                    group. An assigned expense category with qualifying activity
+                    keeps its row at any sign. Income reversals are excluded from
+                    spending. Tax Summary retains each classified leaf in its
+                    income or expense section at any sign. Unclassified
+                    spending groups use isNetSpending
                     (backend/src/built-in-reports/spending-reports.service.ts);
                     client summaries: netEntityTotal. Custom report engine
                     (backend/src/reports/reports.service.ts): each line lands in
                     a (group, category) cell, signed; a cell is kept only when
                     its net is in the report's direction (EXPENSES_ONLY:
                     isNetSpending of the negated net; INCOME_ONLY: a positive
-                    net; BOTH: the magnitude of the net), and a group is the sum
-                    of its kept cells (audit A26-M33). The metric NONE list keeps
-                    its row-level direction filter.
+                    net). After direction filtering, TOTAL_AMOUNT and grouped NONE sum signed cells.
+                    Its complete headline nets the eligible components before
+                    display rounding. Its known subtotal excludes incomplete
+                    category/currency parts consistently across groupings.
+                    Tag rows can overlap: their headline
+                    uses each component once, and counts a parent transaction
+                    once even if distinct splits contribute. AVERAGE divides the signed numerator by the existing count for each group.
+                    Without a transfer measure, its headline includes each qualifying component once
+                    and divides by the number of distinct contributing transactions across groups.
+                    The ungrouped BOTH / NONE list preserves each row's sign.
+                    The signed measures use "Net amount" or "Net cash movement"
+                    with transfers. See customReportMeasure in
+                    frontend/src/lib/custom-report-measure.ts.
+                    Under a transfer measure (config.transferMeasure,
+                    aggregationConfig in backend/src/reports/report-config.ts)
+                    netLinesOf keys a transfer leg's cell by its category
+                    rather than by the leg, and a group a rate is missing
+                    from is marked incomplete, a net's value withheld.
                     The loan history's Interest Paid
                     (frontend/src/lib/loan-history.ts) sums each interest row
                     signed, so a lender's refund nets (A26-S15-05).
+                    backend/src/common/category-net.guard.spec.ts (the report,
+                    budget, analytics and assistant aggregators) and
+                    frontend/src/lib/category-net.guard.test.ts (lib/, the
+                    reports, dashboard and budget components, app/) fail a
+                    per-row Math.abs summed into a figure (an accumulator, a
+                    reduce, a reassignment, a map bucket's .set or a .push,
+                    sumMoney / sumConverted / pageSum / an aggregate's add)
+                    and SUM(ABS( in server SQL. An absolute
+                    value taken after the net (a ranking key, a slice size,
+                    a category's net) or over rows of one sign carries its
+                    reason on the line as `abs-after-net:`; the tag-key
+                    breakdown's documented per-row magnitude is one, since a
+                    tag value is not a category.
 Concurrency scope   --
 Failure response    --
 Required tests      Integration:
+                    backend/test/integration/report-signed-expense-categories.integration.spec.ts
+                    (purchase of 100, refunds of 30, 100 and 150: category and
+                    headline read 70, 0 and -50 respectively);
                     backend/test/integration/report-custom-net-and-search.integration.spec.ts
-                    (Groceries -100 and +30: 70 under EXPENSES_ONLY and BOTH, by
-                    category and by month) and the reports.service.spec.ts cases;
+                    (Groceries -100 and +30: expense magnitude 70, signed BOTH
+                    total -70. A saved BOTH / TOTAL_AMOUNT report re-executes
+                    with signed groups.) reports.service.spec.ts also covers
+                    signed tag totals over overlapping groups;
                     frontend/src/lib/loan-history.test.ts "nets an interest
-                    refund".
-Known gap           No source scan holds the rule: a new aggregator summing
-                    Math.abs per row passes every guard.
-Status              partial
+                    refund";
+                    backend/test/integration/report-custom-transfer-measure.integration.spec.ts
+                    (the numerical example of docs/specs/transfer-categories.md
+                    section 8.3 in CAD and EUR, and its missing-rate case);
+                    report-signed-expense-categories.integration.spec.ts
+                    "nets an expense with its refund and an income with its
+                    reversal" (Groceries -100 and +30 read 70 of spending,
+                    Salary +500 and -50 read 450 of income, neither netting
+                    across the other); the two guards above, each with planted
+                    violations of every form and the marker checked in both
+                    directions.
+Status              enforced
+```
+
+### INV-REPORT-005 -- a report figure is rounded once, from its own components
+
+```text
+Statement           A reporting-only money figure is rounded once, from the
+                    exact sum of its converted components, at the precision
+                    it is presented at: on the wire, its currency's own
+                    places, so the screen, the CSV, the PDF and the assistant
+                    read one figure. No part (a cell, a category, a month,
+                    a node) enters the figure above it as its rounded reading,
+                    so an additive total is the same for every grouping that
+                    holds each component once; a direction decision reads the
+                    sign before rounding; a presentation whose parts must add
+                    up apportions them from the parent's single rounding. A
+                    posted amount is the fact and is not re-derived.
+Source of truth     The converted components, accumulated in FxAggregate
+                    (backend/src/common/fx-aggregate.ts), each held at its
+                    fifteen significant digits and never at fewer than twelve
+                    places (issue #2414); the places a figure is read at,
+                    reportPlacesFor (backend/src/common/report-figure.ts).
+Enforcement         FxAggregate.merge / mergeNegated fold a part exactly;
+                    FxAggregate.sign reads a direction; apportionUnits splits a
+                    parent between its parts; knownSubtotalAt(places) /
+                    totalAt(places) and reportFigure read a report figure at
+                    its currency's places (issue #2410: the built-in and
+                    custom reports, the Sankey, the budget reports, the
+                    monthly net worth, the portfolio summary and the
+                    Portfolio Value series, the assistant's and MCP's report
+                    tools). Applied in the Cash Flow Sankey
+                    (cash-flow-sankey-assembly.ts), the custom report
+                    (report-net-cells.ts, report-rows.ts), the built-in
+                    reports converted in stage 1
+                    (docs/specs/report-rounding-and-aggregation.md section 5),
+                    convertDatedRows, convertingTotal
+                    (backend/src/common/converting-total.ts, issue #2538),
+                    the monthly net worth, the Monthly
+                    Comparison's changes (each the difference of the two
+                    months' aggregates), the portfolio
+                    gains (each account's and the summary's), the AI
+                    insights, forecast and flow totals and the client's
+                    sumConverted
+                    (frontend/src/lib/currency-total.ts). The window's net
+                    worth change is the server's netWorthChangeFromStart
+                    (the first and last months' aggregates, one difference
+                    read once), which the Net Worth report and widget read
+                    through netWorthWindowChange
+                    (frontend/src/lib/net-worth-change.ts); the client's
+                    charts of report figures carry the server's figures
+                    rather than whole units into their tables, tooltips,
+                    cards and CSVs (issue #2412). A total the response
+                    carries is read rather than rebuilt (the custom report's
+                    shares and headline, the Cash Flow PDF's category
+                    totals, Weekend vs Weekday's weekendShare /
+                    weekdayShare), and a page total folds its parts' exact
+                    sums: combineTotals rounds the signed sum of
+                    ConvertedTotal.exact once (issue #2413). The Monthly &
+                    Yearly Breakdown's totals
+                    (monthly-category-breakdown-totals.ts), a tag-bucket
+                    period's Balance and the Foreign Currency Fees totals
+                    (fx-fee-totals.ts, GET /transactions/fx-fee-totals) are
+                    the server's, each folded from aggregates and read once.
+                    Income by Source sends each source's percentage, divided
+                    from the unrounded aggregates, which the report, its
+                    dashboard widget and the dashboard trivia read. A total
+                    only an investment report's page can build (Realized Gains,
+                    Dividend Income, Dividend Yield Growth, the allocation
+                    reports, their dashboard widgets and the geographic
+                    allocation) is the exact sum
+                    of its rows' figures through pageSum / foldPageSums, each
+                    share and yield through pageRatio
+                    (frontend/src/lib/page-total.ts); a security held in
+                    several accounts rolls up at money precision
+                    (aggregateHoldingsBySecurity); Portfolio Value's
+                    by-security tooltip reads the point's own total, and an
+                    unknown band is unknown in its table and CSV (issue
+                    #2414). The budget paths fold each line's aggregate
+                    (CategorySpending's spendingAggregates /
+                    transferSpendingAggregates / transferIncomeAggregates,
+                    through resolveCategorySpentAggregate, sumLineActuals and
+                    resolveBudgetIncomeAggregate in budget-spending.util.ts):
+                    Budget Health's income and expense sides, the budget
+                    trend's open and live months and category series, the
+                    daily activity, the seasonal patterns, the budget
+                    summary's total spent and Total Budget Funding
+                    (budgetFunding), the period close's frozen totals, the
+                    alerts' milestone, flex-group and income-shortfall totals
+                    and linked income; a line's own figure keeps its
+                    reading. A bucket's spent and the unassigned spent fold
+                    their lines' aggregates (computeBudgetBucketFigures'
+                    spentOf), which the live card
+                    (getSummaryWithLineAggregates) and the period close
+                    (PeriodActuals.lineAggregates) pass alike, so the frozen
+                    figure is the one the card showed (INV-BUDGET-001; rows
+                    frozen before issue #2925 keep their figures). The
+                    Monthly Comparison's investment figures are read once at
+                    the report's places from the daily fold's readings and
+                    the flow aggregates (getPeriodResult's reportPlaces,
+                    investedFiguresAtPlaces, issue #2925). The sector, country and asset-class weightings
+                    (sector-weighting.service.ts) fold each bucket as an
+                    aggregate read once at the reporting currency's places,
+                    divide every share from the unrounded sums and send the
+                    unclassified share (unclassifiedPercentage), which the
+                    Geographic Allocation and Sector Weightings reports and
+                    the look-through slices read. The net worth series sends
+                    each month's netWorthChangePercent from the two months'
+                    aggregates, which the dashboard's month change reads.
+                    The portfolio summary reads an account's totals once at
+                    its currency's places -- its market value at its money
+                    precision, because the Accounts page and the dashboard
+                    add it across accounts -- and sends what the client added:
+                    each account's valueWithCash and costBasisWithCash,
+                    and accountCurrencyTotals, the accounts folded in their
+                    shared currency as known* figures beside its
+                    valuationComplete (accountCurrencyTotals in
+                    portfolio.service.ts), which the Investments page, the
+                    Portfolio Value report, the asset allocation chart, the
+                    Investment Performance report, the Portfolio Summary
+                    card's foreign view and its headline read
+                    (accountValueWithCash, frontend/src/lib/portfolio-headline.ts); a holding's own value, cost and gain leave
+                    unrounded, the exact components a page total folds. The
+                    Portfolio Value report's intraday bars are aggregates of
+                    their unrounded contributions read once at the display
+                    currency's places, a finished session closing on the
+                    daily fold's aggregate at the same places, and the
+                    intraday breakdown apportions its bands as the daily one.
+                    A converted component folds as its FxConversion
+                    (backend/src/common/fx-conversion.ts; the client's
+                    frontend/src/lib/fx-conversion.ts): the amount, a
+                    multiplier and a divisor, multiplied exactly in a BigInt
+                    and divided once at 10^-20, and a sum with no computed
+                    double among its parts is read in integers (issue #2925).
+                    The doors return it: conversionAtDate,
+                    conversionOfRateBasis (a row's own rate divides),
+                    convertAtTransferAmounts, the report converter,
+                    PortfolioCalculationService.conversionToDefault (an
+                    inverse observation divides), and on the client
+                    useExchangeRates' conversion / conversionToDefault,
+                    conversionWithRateMap and conversionOfRowAmount; every
+                    report, net worth, budget, analytics, AI, portfolio and
+                    page total folds it, and
+                    backend/src/common/fx-conversion.guard.spec.ts fails an
+                    aggregate fed a double product or quotient of an amount
+                    and a rate, and any call of the double-returning
+                    convertAtDate / convertRateBasis / convertToDefault other
+                    than a unit-rate probe or a sanctioned single figure (a
+                    price point of a ratio), so a double cannot reach an
+                    aggregate through a variable. The client folds at the
+                    same 10^-20. A figure a page sums leaves the server
+                    unrounded at its fifteen significant digits
+                    (unroundedFigure: Realized Gains' and the monthly capital
+                    gains' rows, the latter folded as aggregates, which the
+                    investment account page's year to date folds as the
+                    Realized Gains report does; each
+                    account's unroundedMarketValue, which the Accounts page
+                    and the dashboard add), and a security held in several
+                    accounts rolls up exactly and unrounded (unroundedSum in
+                    frontend/src/lib/page-total.ts). Left by decision: a
+                    holding's value is quantity x price converted, held as
+                    that double, and the cash-flow forecast rounds each
+                    projected occurrence as the posting it models.
+                    backend/src/common/report-rounding.guard.spec.ts fails an
+                    addConverted, add, sumMoney, +=, -=, + or - over an
+                    aggregate's knownSubtotal / unroundedSubtotal /
+                    knownSubtotalAt(...) / totalAt(...) (a sort comparator
+                    excepted), and an isNetSpending over a reading or a
+                    roundMoney; a reading first stored in a variable and then
+                    folded passes it. The same spec fails a four-place
+                    knownSubtotal read in the report engines
+                    (backend/src/built-in-reports, backend/src/reports) outside
+                    a sort comparator; elsewhere (the budget reports, the
+                    monthly net worth, the assistant's tools) the places are
+                    held by each surface's specs.
+Concurrency scope   -- (read path)
+Retry semantics     -- (read path)
+Crash semantics     -- (read path)
+Failure response    -- a report answers; it does not refuse.
+Required tests      backend/src/common/fx-aggregate.spec.ts (mergeNegated, sign,
+                    apportionUnits over generated parts);
+                    cash-flow-sankey.property.spec.ts over two-currency ledgers
+                    (closes at both depths, depth moves no total, each side's
+                    total is one FxAggregate over its rows);
+                    cash-flow-sankey.service.spec.ts "rounds each figure once";
+                    reports.service.spec.ts "rounded once, whatever the
+                    grouping" (generated three-currency ledgers under seven
+                    groupings against one FxAggregate over the rows); an
+                    "issue #2384" case in each built-in report's spec, the AI
+                    aggregators' and frontend/src/lib/currency-total.test.ts;
+                    the "issue #2410" cases (a 2.50498 figure reads 2.50 in
+                    the built-in reports, the custom report's headline and
+                    transaction list, the Sankey and generate_report over the
+                    real Spending by Category; a JPY report and Sankey in
+                    whole yen), fx-aggregate.spec.ts at 0, 2, 4 and 8 places
+                    and the Sankey property specs over CAD and JPY ledgers;
+                    the "issue #2412" cases (net-worth.service.spec.ts's
+                    change from the first month; the client's totals of
+                    months that each round up, a slice and a tagged outflow
+                    of 0.40, a Year over Year month the response does not
+                    carry); the "issue #2413" cases (currency-total.test.ts's
+                    two sides that each round up; the accounts page's,
+                    bills page's, register's and Account Balances' nets; the
+                    custom report chart's share under an average metric and
+                    over a listed row's headline; the Cash Flow PDF's
+                    category totals; comparison-reports.service.spec.ts's
+                    weekend share and means from the unrounded sums; the
+                    Sankey's merged figures; fx-fee-totals.spec.ts and
+                    getFxFeeTotals over three 2.50496 fees;
+                    monthly-category-breakdown-totals.spec.ts and the
+                    breakdown service's year fold; the tag bucket's period
+                    Balance in income-reports.service.spec.ts); the "issue
+                    #2414" cases (two 7.681 EUR receipts at 1.2475589116 read
+                    19.16 on one date and on two in fx-aggregate.spec.ts,
+                    Income by Source, the custom report and
+                    currency-total.test.ts; Income by Source's two equal
+                    sources at 50%; the custom report's generated ledgers
+                    against an exact decimal reference and each category's
+                    share against its exact ratio; page-total.test.ts; each
+                    investment report's total of rows whose float sum drifts
+                    below a half-cent, and Portfolio Value's unknown band);
+                    the INV-REPORT-005 boundary cases (two lines netting
+                    1.00004 total 2.0001, two netting -0.00249 total 0.00 at
+                    two places) in budget-line-aggregates.spec.ts,
+                    budget-health-reports.service.spec.ts,
+                    budget-trend-reports.service.spec.ts,
+                    budget-period.service.spec.ts, budget-alert.service.spec.ts
+                    and budgets.service.spec.ts; sector-weighting.service.spec.ts
+                    "figures read once from their exact sums" (a sector of two
+                    1.00249 holdings reads 2.00, an Other of 0.00498 is 0.5%);
+                    look-through-allocation.test.ts and
+                    GeographicAllocationReport.test.tsx (the server's Other
+                    share); net-worth.service.spec.ts and
+                    dashboard-hero-figures.test.ts (0.004 over 0.006 is
+                    66.67%, not 0%); portfolio-calculation.service.spec.ts
+                    (an account worth two 1.00249 holdings reads 2.00, its
+                    value with 0.0025 of cash 1.00 not 1.01) and
+                    portfolio.service.spec.ts (accountCurrencyTotals over two
+                    accounts; a live intraday bar of two 1.00249 holdings
+                    reads 2.00 and its bands add up to it);
+                    portfolio-headline.test.ts, GroupedHoldingsList.test.tsx
+                    and PortfolioSummaryCard.test.tsx read the server's sums;
+                    the issue #2925 cases: budget-bucket-figures.util.spec.ts
+                    (two lines netting 1.00004 spend 2.0001 in a bucket and
+                    unassigned, two netting -0.00249 spend 0.00 at two
+                    places), budget-bucket-reports.service.spec.ts and
+                    budget-period.service.spec.ts (the live card and the
+                    frozen bucket row both 2.0001);
+                    portfolio-period-result.service.spec.ts "figures read at
+                    a report's places" (two holdings of 505.00248 end at
+                    1010.00 and earn 10.00, where the four-place series reads
+                    1010.01 and 10.01) and monthly-comparison.service.spec.ts
+                    (reportPlaces passed); fx-conversion.spec.ts (a sum of
+                    products on the 3,830,418.545 midpoint reads .55, a
+                    quotient just under 7,593,556.115 reads .11 where its
+                    double read .12, a sum of quotients on 8,750,831.625
+                    reads .63, a computed double keeps its nudge;
+                    unroundedFigure drops 2025.0000000000002's noise and
+                    two 1.00004 figures total 2.0001), fx-conversion.guard.spec.ts
+                    with planted cases, report-currency.service.spec.ts (an
+                    own-rate and an inverse divide read .11, through
+                    convertDatedRows too), portfolio-calculation.service.spec.ts
+                    (an inverse observation divides; unroundedMarketValue
+                    2.00498 beside 2.005; a holding's value and an unpriced
+                    cost read their exact conversion), portfolio-flow.util.spec.ts
+                    and daily-movement.service.spec.ts (an inverse-rate flow
+                    divides; the remainder closes on the listed rows),
+                    ai-usage.service.spec.ts, disposal-in-reporting.spec.ts,
+                    security-detail.service.spec.ts, transfer-counterpart.spec.ts (a
+                    part of a transfer leg held as 50 x 90 / 100),
+                    frontend/src/lib/fx-conversion.test.ts (the same
+                    midpoints through sumConverted, pageSum and
+                    conversionWithRateMap, at twenty places),
+                    aggregate-holdings.test.ts (two accounts of 1.00249 roll
+                    up to 2.00498, not 2.005), InvestmentDetailView.test.tsx
+                    (two gains of 1.00249 read $2.00) and
+                    PortfolioSummaryCard.test.tsx (the approximate total
+                    folds exactly).
+Status              enforced
+```
+
+### INV-REPORT-006 -- a split line reads as the whole row it stands for
+
+```text
+Statement           A split line counts as the whole row it stands for: a
+                    transfer line is a transfer leg on its parent's account at
+                    the line's signed amount, and a transfers-only read counts
+                    it beside the whole transfer rows, once. A tag filter
+                    selects a line when its parent or the line carries a
+                    selected tag and counts it once, however many tags match.
+                    The parent is never counted beside its lines.
+Source of truth     transaction_splits.transfer_account_id for what a line is;
+                    the line's own signed amount.
+Enforcement         The Cash Flow Sankey (wholeTransferLegsQuery /
+                    splitTransferLegsQuery), Income vs Expenses' tagged flows,
+                    the budget transfer builders (budget-spending.util.ts),
+                    the custom report (netLinesOf), the Monthly Category
+                    Breakdown's transfer rows (getTransferRows) and
+                    getTransfersByAccount read both shapes, each with a
+                    split-line branch; the breakdown's two branches share the
+                    Sankey's investment scope (INVESTMENT_EXCLUSION_NO_SPLITS
+                    beside INVESTMENT_EXCLUSION, issue #2925). The analytics
+                    and register Transfers filter (createFilteredAnalyticsQuery,
+                    findAll, computeSplitAwareSum, buildFilteredIdsSubquery)
+                    matches transfer_account_id at line grain, and so do the
+                    is:transfer search term (transaction-search.util.ts) and
+                    the select-all bulk selection's Transfers arm
+                    (applyCategoryFilters in transaction-bulk-update.service.ts).
+                    A bulk recategorization through the Transfers filter or an
+                    is:transfer search rewrites none of a split's category
+                    lines (resolveCategoryRestriction, searchSelectsTransfersOnly;
+                    the client sends the active search as searchFilter in both
+                    selection modes); through the uncategorized pseudo-id it
+                    rewrites only the uncategorized lines the register listed,
+                    beside any real category's (resolveLineRestriction,
+                    issue #2925). Under a category, transfer, tag or
+                    income/expense filter, or any search, the register draws
+                    a split by its matching lines, and the amount range
+                    compares each line's own amount in the listing, its
+                    balance subquery and sum (which applies the search to the
+                    lines it adds), the filtered totals
+                    (createFilteredAnalyticsQuery), the export rows and the
+                    select-all (registerRangeReadsLines,
+                    registerSearchNarrows; a search other than is:transfer
+                    since issue #2925), and a recategorization under a
+                    category or tag filter or a search rewrites only the
+                    in-range lines the register showed, and with no range a
+                    tag filter or a search still only the lines it drew
+                    (resolveLineRestriction, linesMatchingSearch; the client
+                    sends the range and the
+                    tag filter as amountFilterFrom / amountFilterTo /
+                    tagFilterIds in both modes; an income/expense view
+                    rewrites the postings it listed). A bulk tag change
+                    through any such view writes the same category lines,
+                    not their parent, unless the parent carries the filtered
+                    tag itself (readShownSplitLineTags, issue #3031). The tag-key breakdown
+                    (getTransactionBreakdownByTagKey) reads a posting's tags
+                    -- its row's, and a split line's own beside its
+                    parent's -- and joins one tag per distinct value, so a
+                    posting counts once under each value either level gives
+                    (issue #2925). externalFlowSubtotalsSql reads a split at
+                    line grain and drops a transfer line into the boundary as
+                    it drops a whole transfer row. The tag filters of the
+                    analytics and the register sum (tagFilterExistsSql) and the
+                    tag-key filter (buildTagKeyFilterClause) are EXISTS tests.
+                    Budget Health's income fallback reads at line grain
+                    without transfer and embedded investment lines.
+Concurrency scope   -- (read path)
+Retry semantics     -- (read path)
+Crash semantics     -- (read path)
+Failure response    -- a report answers; it does not refuse.
+Required tests      report-transfer-fx-surfaces.integration.spec.ts: the
+                    breakdown, getTransfersByAccount, the Transfers filter in
+                    the analytics and the register (pages 1 and 2) read the
+                    split line; both accounts in scope net to zero.
+                    tag-filter-sum-once.integration.spec.ts: a line matching
+                    several tags counts once; the tag-key breakdown counts a
+                    row once under a value two of its tags give and under
+                    each of two distinct values, reads a line-only tag, gives
+                    every line its parent's tag, counts a line once under a
+                    value its parent and itself both give (two spellings on
+                    the line) and under its own value beside its parent's.
+                    register-split-transfer-line.integration.spec.ts: a split
+                    of Groceries -60 and a -40 transfer line, selection and
+                    mutation apart (the Transfers filter and is:transfer list
+                    and select it by the line; a recategorization through
+                    either leaves the Groceries line), the amount range on the
+                    shown line under a category and the Transfers filter, the
+                    tagged line alone under a tag filter in both modes, the
+                    export's lines.
+                    register-uncategorized-split-line.integration.spec.ts: a
+                    mixed split (Groceries -60, uncategorized -25 and -5,
+                    Household -10) recategorized through the uncategorized
+                    pseudo-id rewrites only its uncategorized lines, with and
+                    without a range, hand-picked and select-all.
+                    register-search-split-line-range.integration.spec.ts: a
+                    split whose parent (-100) and matched line (-60) fall on
+                    opposite sides of the range under a search: the listing,
+                    its balance, the totals, the export, the select-all and a
+                    recategorization in both modes read the line.
+                    monthly-breakdown-transfer-investment-scope.integration.spec.ts:
+                    a brokerage sleeve's whole leg and an investment
+                    transaction's cash leg leave the breakdown's transfer rows
+                    beside an ordinary transfer, as a sleeve's line does.
+                    external-flow-split-transfer.integration.spec.ts:
+                    a whole and a split transfer read alike out and in, a line
+                    into the boundary is internal, a mixed split counts its
+                    category line once and no parent.
+                    budget-health-split-transfer.integration.spec.ts: transfer
+                    and investment lines are not income. e2e/tests/split-line-equivalence.spec.ts: the four
+                    figures on screen.
+Status              enforced
+```
+
+### INV-REPORT-007 -- a liability-type account in credit is held, not owed
+
+```text
+Statement           A Credit Card, Loan, Mortgage or Line of Credit account is
+                    owed while its balance is negative. At a positive balance
+                    (an overpaid access bond, a card refunded past zero) it
+                    holds the credit, and every split of net worth into assets
+                    and liabilities counts it with the assets. Counting it as
+                    owed raised liabilities by the credit and read net worth
+                    twice the credit low for every month it stood in credit
+                    (issue #2955). A zero, or an unknown balance, stays on its
+                    type's side. A per-type breakdown carries each type's
+                    signed balance, so it sums to net worth whichever side the
+                    balance lands on.
+Source of truth     The account's balance at the date the split is for:
+                    monthly_account_balances.balance for the series, the
+                    account's current balance on the Accounts page, the as-of
+                    balance on the Account Balances report.
+Enforcement         Server: NetWorthService.getMonthlyNetWorth
+                    (backend/src/net-worth/net-worth.service.ts) decides the
+                    side from the stored balance's sign; getLatestNetWorth, the
+                    account summary, the dashboard widgets, the monthly
+                    comparison and the assistant's and MCP's figures all read
+                    that series. Client: isOwedBalance
+                    (frontend/src/types/account.ts) for the Accounts page
+                    summary and the Account Balances report's totals, rows,
+                    headings, Assets / Liabilities grouping and scope filter.
+Concurrency scope   -- (read path)
+Retry semantics     -- (read path)
+Crash semantics     -- (read path)
+Failure response    -- a report answers; it does not refuse.
+Required tests      Unit: net-worth.service.spec.ts "counts a liability-type
+                    account in credit as held, not owed" (a loan at -100,000,
+                    +50,000 and -10,000 beside a chequing account across three
+                    months holds net worth at 400,000) and "marks the assets
+                    side incomplete for an unconverted credit on a liability";
+                    frontend/src/types/account.test.ts; the "in credit" cases
+                    in app/accounts/page.test.tsx, AccountBalancesReport.test.tsx
+                    and account-balances/grouping.test.ts.
+Status              enforced
+```
+
+### INV-REPORT-008 -- a pivot table counts a posting once in every total
+
+```text
+Statement           A custom report's pivot table adds each posting line once
+                    to each row total, each column total and the grand total
+                    it belongs to, never once per header it sits under. On a
+                    tag or tag-key axis a line carrying two matching tags sits
+                    under both headers, so the headers can sum past the total;
+                    the table says so. A split line contributes its own amount
+                    under its own tags (a 100 expense split 60/40 across two
+                    projects is 60 and 40). Every figure is settled by the net
+                    cells a one-axis report uses (INV-REPORT-004), and a
+                    figure a missing rate or the row limit left partial is
+                    withheld with its known part (docs/specs/custom-report-pivot.md).
+Source of truth     The report's posting lines (netLinesOf).
+Enforcement         buildPivot (backend/src/reports/report-pivot.ts) keeps one
+                    net-cell set per figure kind (cells, row totals, column
+                    totals, grand total) and adds a line to each total once.
+Concurrency scope   -- (read path)
+Retry semantics     -- (read path)
+Crash semantics     -- (read path)
+Failure response    -- a report answers; past 2000 rows or 200 columns it
+                    refuses with the count, never cuts.
+Required tests      Unit: report-pivot.spec.ts "shows a posting under every
+                    matching tag but counts it once in every total", "puts
+                    each split line under its own project", "lays out the
+                    issue's example".
+Status              enforced
 ```
 
 ### INV-SANKEY-003 -- investment linkage and VOID are out of every branch
@@ -2678,9 +4967,8 @@ Enforcement         The convention is the nominal annual rate divided by the
                     compoundingFor in backend/src/accounts/mortgage-type.util.ts
                     and frontend/src/lib/mortgage-type.ts, Records over the type
                     so a type without a row is a compile error, read through
-                    mortgageTypeOf from accounts.mortgage_type, DEFAULT
-                    'ANNUITY' (a null, which only a 1.19.x rollback writes,
-                    reads as ANNUITY). getPeriodicRate and
+                    mortgageTypeOf from accounts.mortgage_type, NOT NULL
+                    DEFAULT 'ANNUITY'. getPeriodicRate and
                     calculateEffectiveAnnualRate on the backend, and
                     getPeriodicRate and effectiveAnnualRate in
                     frontend/src/lib/loan-frequency.ts, take only the type.
@@ -3130,8 +5418,8 @@ Enforcement         amortizationMethodFor over MORTGAGE_TYPE_TRAITS
                     accounts.payment_amount null for LINEAR and INTEREST_ONLY
                     (no stored constant payment can disagree with the method)
                     and accounts.prepayment_mode null off LINEAR; the column
-                    defaults to ANNUITY and mortgageTypeOf reads a null as
-                    ANNUITY, so every mortgage names its method. Type detection (detectMortgageType,
+                    is NOT NULL DEFAULT 'ANNUITY', so every mortgage names its
+                    method. Type detection (detectMortgageType,
                     backend/src/accounts/mortgage-type-detection.util.ts) only
                     suggests: neither detection route writes a row, and the
                     user confirms the type in the account form.
@@ -3447,6 +5735,64 @@ Known gaps          Templates that drifted before this invariant are repaired
 Status              enforced
 ```
 
+### INV-LOAN-011 -- a mortgage fee line is priced from its own terms, and the bill is the loan portion plus its fee lines
+
+```text
+Statement           A mortgage's configured fees (loan_fees) are lines of its
+                    payment template identified by category. Each is priced by
+                    priceLoanFee from its calculation (fixed, a percentage of
+                    the ledger debt through the installment's date, or a
+                    percentage of the original principal) and its basis (per
+                    payment, or annual over the periods per year), in whole
+                    minor units. The loan pricing divides only the loan
+                    portion (the bill minus its fee lines), and every template
+                    rewrite, posting, projection and settlement answers the
+                    bill as the loan portion plus its fee lines.
+Source of truth     loan_fees; the template's scheduled_transaction_splits,
+                    read under the schedule row lock.
+Enforcement         priceLoanFee (backend/src/loan-installments/loan-fees.ts);
+                    identifyLoanTemplate's fee lines and priceInstallment's
+                    loan portion (price-installment.ts); applyLoanTemplateRewrite
+                    writes fee lines and parent together; the posting keeps the
+                    stored fee lines (the bill shown is never resized);
+                    projectLoanOccurrences reprices them per slot;
+                    planLoanSettlement reprices them at the matched slot on
+                    the folded debt, writes them as their own lines and runs
+                    the amount policy over the loan portion, from fees
+                    loadLoanSettlementFacts reads after the settlement locks.
+                    UNIQUE (account_id, category_id) on loan_fees; the fee
+                    service refuses the interest category, and
+                    planLoanInterestRelink refuses a fee's category.
+                    LoanFeesService.replace locks the account then the schedule
+                    and moves the parent by exactly the change in fee lines.
+Concurrency scope   per loan: account row lock, then schedule row lock.
+Retry semantics     Safe: a replace is idempotent on its set; a repeated
+                    rewrite of an unchanged template writes nothing.
+Crash semantics     One withScopedDb transaction per write: the fees, the
+                    lines and the parent commit together or not at all.
+Failure response    400 for a category that is not the caller's, is the
+                    interest category or appears twice, for bounds, and for a
+                    non-mortgage; 404 for an account that is not the caller's;
+                    an unknown original principal declines the installment.
+Required tests      Met: loan-installments/loan-fees.spec.ts (pricing,
+                    identification, purposes, projection, rewrite),
+                    scheduled-transaction-loan.service.spec.ts (posting),
+                    loan-fees/loan-fees.service.spec.ts (replace),
+                    loan-mortgage-account.service.spec.ts (create),
+                    loan-interest-category.spec.ts,
+                    plan-loan-settlement.spec.ts and
+                    loan-settlement-facts.spec.ts (settlement), and against
+                    PostgreSQL
+                    test/integration/mortgage-fees.integration.spec.ts (the
+                    replace, a fee-carrying posting and its advancement, the
+                    one-fee-per-category index) and
+                    test/integration/mortgage-fee-settlement.integration.spec.ts
+                    (a fee-carrying settlement, its claim and the next slot).
+Known gaps          None known. Fees and a payment matching rule combine on
+                    every path (docs/specs/mortgage-fees.md section 8).
+Status              enforced
+```
+
 ### INV-LOAN-HISTORY-001 -- historical loan interest counted as paid is ledger-backed
 
 ```text
@@ -3683,6 +6029,15 @@ Enforcement         resolvePeriodRates (backend/src/bonds/engine/rate-resolution
                     such null also makes valuationComplete false); a future
                     period is PROJECTED from a named assumption, structured as
                     { benchmarkId, value, basis, observation }.
+                    One bounded exception, under WHOLE_MONTHS_COMPOUND only
+                    (US savings bonds, docs/specs/us-savings-bonds.md 7): in
+                    the first whole month (m = 0) of a started period with no
+                    rate, inputsOnDay (engine/prepared-lot.ts) passes 0 as that
+                    period's rate so the earlier periods can be valued. The
+                    value is PV(k-1) x (1 + r)^(0/n), so the placeholder cannot
+                    move it; the period's rate stays null in the rate schedule
+                    and in `missing`, valuationComplete stays false, and from
+                    the second month the value is null again.
 Concurrency scope   --
 Retry semantics     -- (computed on read)
 Crash semantics     -- (nothing stored)
@@ -3698,7 +6053,11 @@ Failure response    null with the missing observation named; a future cash
                     and lastFetchedAt are returned as benchmarkCoverage.
 Required tests      bond-engine.spec.ts truth-table rows (spec section 4), the
                     STEP coverage rule, the UNKNOWN cash flow and
-                    projectionMissing cases, and the NBP coverage cases.
+                    projectionMissing cases, and the NBP coverage cases; for
+                    the m = 0 exception, bond-engine-monthly.spec.ts ("the
+                    first month of a period with no rate", and the second
+                    month unknown) and the savings goldens S12b and S13
+                    (adapters/us/savings-cases.json).
 Status              enforced (engine, read by bond-valuation.service.ts and by
                     the bond_engine price sync in bond-price.service.ts, which
                     writes no price for a day whose lots lack a gross value)
@@ -3709,7 +6068,10 @@ Status              enforced (engine, read by bond-valuation.service.ts and by
 ```text
 Statement           Bond amounts and rates are computed in exact rational
                     arithmetic and rounded only where the issue document
-                    rounds, per bond, then multiplied by the quantity.
+                    rounds: per bond and then multiplied by the quantity under
+                    rounding.basis PER_UNIT (the default), once on the lot under
+                    PER_HOLDING, per reference amount and then scaled under
+                    REFERENCE_AMOUNT (roundLot, engine/rounding.ts).
 Source of truth     the terms document (rounding, capitalization.baseRounding)
 Enforcement         ExactDecimal (backend/src/bonds/domain/exact-decimal.ts)
                     parses only decimal strings; the engine's formulas take
@@ -3745,7 +6107,7 @@ Required tests      bond-engine.spec.ts known/projected cases.
 Status              enforced
 ```
 
-### INV-BOND-005 -- a linked security's automatic price is the bond engine's; it replaces every non-manual row and never a manual one
+### INV-BOND-005 -- a linked security's automatic price is the bond engine's, for series priced by their terms; it replaces every non-manual row and never a manual one
 
 ```text
 Statement           A security linked to a bond program
@@ -3764,7 +6126,21 @@ Statement           A security linked to a bond program
                     (coupons are recorded as INTEREST income, the close is the
                     value), and a manual price written over an engine row does
                     not inherit the engine's adjusted_close. An unchanged day
-                    is not rewritten.
+                    is not rewritten. Per marketability
+                    (docs/specs/bond-marketable-primitives.md section 3): the
+                    engine writes the price only when every series the
+                    security's ledger names is RETAIL_REDEEMABLE or a discount
+                    instrument (ZERO_COUPON_DISCOUNT); for a MARKETABLE coupon
+                    series it writes none, deletes any bond_engine row of the
+                    security, and the valuation reports marketPriceRequired
+                    true so the surface tells the person to enter the price
+                    (a manual price always wins). A quote provider is still
+                    never asked about a linked security.
+                    The same policy values a holding on every surface:
+                    bondHoldingValue (backend/src/bonds/bond-holding-value.ts)
+                    gives a holding of such a series the person's price times
+                    its quantity, and none (unpriced) without a price, never
+                    the engine's par.
 Source of truth     securities.bond_program_id; security_prices.source
 Enforcement         Three mechanisms.
                     1. One predicate, isPricedByQuoteProvider
@@ -3806,7 +6182,9 @@ Enforcement         Three mechanisms.
                        and the security has priced acquisitions (BUY,
                        REINVEST and its variants, not void) whose price is
                        not within [0.5, 2] x the face value of the row's own
-                       series
+                       series (BOND_UNIT_PRICE_BAND; for a marketable coupon
+                       series, whose unit price is a cash price, within
+                       (0, 5] x it: BOND_CASH_PRICE_BAND)
                        (its stored series, or the one on sale on its date)
                        per bond, because the quantity is then not a number of
                        bonds. The same band is the rule of every WRITE of a
@@ -3832,6 +6210,19 @@ Enforcement         Three mechanisms.
                        bond-adapters.ts): an empty catalog is never a way past
                        the band. A row already outside the band when the guard
                        began does not block an unrelated write or a delete.
+                       The manual price of a linked security is read against
+                       the same cash band: for a security linked to a
+                       marketable coupon program (the only source of such a
+                       holding's value) a close, open, high or low above
+                       5 x the face value is refused with errorCode
+                       MANUAL_PRICE_NOT_CASH_PRICE
+                       (assertManualPriceIsCashPrice, backend/src/bonds/
+                       bond-write-guard.ts) inside the transaction of
+                       SecurityPriceService.createManualPrice and updatePrice,
+                       the only routes that write a manual price (the AI
+                       assistant and MCP have no price-writing tool; the .mny
+                       import writes its own source, not manual); a series the
+                       engine prices and a Polish bond are not read.
                        After the commit of a split parent's create, edit, void
                        or delete, the embedded rows' securities are repriced
                        (recomputeBondPricesAfterWrite via
@@ -3893,7 +6284,10 @@ Lots                Lots are derived per account and per series (spec section
                     date is outside terms.saleWindow gets no valuation:
                     status REFUSED, refusal PURCHASE_OUTSIDE_SALE_WINDOW, every
                     figure null, valuationComplete false (a null saleWindow is
-                    no restriction), and its day gets no price row.
+                    no restriction), and its day gets no price row; a lot of a
+                    MARKETABLE series bought on or after its maturity is
+                    REFUSED the same way (PURCHASE_AFTER_MATURITY), unless its
+                    purchase date is an assumed stand-in.
 Retry semantics     A retried recompute writes nothing it already wrote
                     (written = 0, deleted = 0).
 Crash semantics     Reads, the upsert, the delete and the account updated_at
@@ -3932,7 +6326,12 @@ Required tests      bond-prices.integration.spec.ts (real PostgreSQL: a manual
                     bond-price.service.spec.ts (including the 10-year EDO lot
                     series bound and the blend over two series),
                     bond-lots.spec.ts (per-account and per-series FIFO and the
-                    paired transfer), securities.service.spec.ts (link
+                    paired transfer), bond-manual-price-band.integration.spec.ts
+                    (a manual price of a marketable coupon security above five
+                    times the face value is refused on create and update, an
+                    engine-priced bill and a Polish bond are not read),
+                    bond-write-guard.spec.ts (assertManualPriceIsCashPrice),
+                    securities.service.spec.ts (link
                     refusals: type, quantity, currency, uppercase UUID, undo),
                     action-history undo spec, provider-priced.guard.spec.ts,
                     backup specs (support backup drops the link; restore
@@ -4080,6 +6479,52 @@ Enforcement         backend/src/bonds/no-automatic-bonds.guard.spec.ts (every
 Status              enforced
 ```
 
+### INV-INTEREST-001 -- interest paid on a security is stored on that security
+
+```text
+Statement           An INTEREST investment transaction may name the security it
+                    was paid on, as Microsoft Money does for a bond's coupon.
+                    When the entry form is given one, the transaction stores it
+                    (investment_transactions.security_id) and the per-security
+                    history and the investment reports attribute the interest to
+                    that security. Interest entered with no security stays an
+                    account-level row, exactly as before. The form offers every
+                    security for Interest, of any securityType (issue #2257):
+                    income earned on a non-bond security no longer has to be
+                    recorded as a Dividend. Editing an existing Interest row
+                    keeps the security it carries, and a row saved as another
+                    action (a Dividend on a stock) that is changed to Interest
+                    keeps that security too. Emptying the security on an
+                    existing row sends securityId null, which the update stores
+                    as no security (an omitted field means unchanged), so the
+                    row becomes account-level.
+Source of truth     investment_transactions.security_id on the INTEREST row.
+Enforcement         Server: InvestmentTransactionsService.create and update
+                    store whatever security (or none) the caller's own
+                    ownership-lookup validates, with no restriction on its
+                    securityType. Client: InvestmentTransactionForm offers
+                    every security for Interest and sends what is described
+                    above. A bond program's series resolver treats INTEREST as
+                    a row that names no series.
+Concurrency scope   -- (single-row write)
+Retry semantics     Same as any investment transaction create or update.
+Crash semantics     Same as any investment transaction create or update.
+Failure response    -- (no Interest-specific refusal; ordinary ownership
+                    checks still apply to the security id).
+Required tests      Present: investment-transactions.service.spec.ts (create
+                    and update store a bond or a non-bond security, or no
+                    security; a Dividend on a stock turned into Interest keeps
+                    the stock; clears to null) and frontend unit tests in
+                    InvestmentTransactionForm.test.tsx (every security is
+                    offered, a bond or a stock reaches create, no security
+                    stays undefined, an edit keeps it, clearing it on an edit
+                    sends null, a Dividend on a stock changed to Interest keeps
+                    it). Owed: an integration test that INTEREST with a security
+                    is reported against it in the per-security history and the
+                    investment reports.
+Status              partial
+```
+
 ### INV-BOND-007 -- a program-linked security's rows name a series of its program, or the ledger says which does not
 
 ```text
@@ -4165,7 +6610,10 @@ Enforcement         One resolver, resolveTransactionSeries
                     not block an unrelated edit. GET
                     /bonds/securities/:id/series-on-sale and /series-holdings
                     answer the form with the same code (seriesOnSaleSql, the
-                    lot derivation). The link follows the rows:
+                    lot derivation); the redemption split reads the portions a
+                    removal takes, with the exact cost each carried, from the
+                    fold itself (takenByLastRow), never from a difference of
+                    two folds grouped by day. The link follows the rows:
                     clearForeignSeries (securities update and the undo of a link
                     change) clears the series outside the new program in the
                     link's transaction, hasQuantitiesThatAreNotBonds reads a
@@ -4245,9 +6693,12 @@ Source of truth     the lot's terms, rates and redemption date, through the same
                     valuation (spec docs/specs/bond-redemption-interest.md
                     sections 2 and 3)
 Enforcement         redemptionSplit (backend/src/bonds/engine/bond-engine.ts,
-                    redemption-split.ts): every figure is rounded per bond by
-                    the terms and then multiplied by the quantity, so the three
-                    sums hold to the last digit; interest is
+                    redemption-split.ts): every figure is rounded as the
+                    terms' rounding.basis says (per bond and then multiplied by
+                    the quantity under PER_UNIT; once on the lot under
+                    PER_HOLDING; per reference amount under REFERENCE_AMOUNT;
+                    roundLot, engine/rounding.ts), so the three sums hold to
+                    the last digit; interest is
                     max(0, grossInterest - deduction) and principalReturned is
                     payout - interest. A refused day or an unknown rate gives a
                     refusal and null figures, never 0.
@@ -4255,7 +6706,8 @@ Concurrency scope   --
 Retry semantics     --
 Crash semantics     --
 Failure response    a refusal (NOT_REDEEMABLE, TOO_EARLY, TOO_LATE, RECORD_DAY,
-                    TERMS_INCOMPLETE, RATE_UNKNOWN, PURCHASE_OUTSIDE_SALE_WINDOW)
+                    TERMS_INCOMPLETE, RATE_UNKNOWN, PURCHASE_OUTSIDE_SALE_WINDOW,
+                    PURCHASE_AFTER_MATURITY)
                     and null figures
 Required tests      backend/src/bonds/engine/redemption-split.spec.ts (the
                     table of the spec, a day-by-day sweep of the identity for a
@@ -4286,10 +6738,17 @@ Statement           The current market value of a bond-linked holding (one
                     financial today, never quantity x the security's daily
                     bond_engine price, which blends the lots of every account.
                     An unknown lot makes the holding unpriced (marketValue null,
-                    pricesComplete false), never the blend.
+                    pricesComplete false), never the blend. A holding of a series
+                    the engine does not price (a marketable coupon security,
+                    marketPriceRequired) is instead the person's price times its
+                    quantity, unpriced without a price, never the engine's par
+                    (INV-BOND-005); bondHoldingValue
+                    (backend/src/bonds/bond-holding-value.ts) is the one function
+                    that decides, and every holdings surface calls it.
 Source of truth     the account's lots (bondLotsAsOf over the ledger) valued by
                     the engine (BondValuationService.valueByAccount)
-Enforcement         PortfolioCalculationService.valueBondHoldings, used by
+Enforcement         bondHoldingValue, called by
+                    PortfolioCalculationService.valueBondHoldings, used by
                     calculateHoldingsWithValues and getAccountMarketValues; the
                     account balances report (valuePositions), sector weightings
                     and GEM positions call valueByAccount once per linked
@@ -4315,7 +6774,15 @@ Required tests      backend/src/securities/portfolio-calculation.service.spec.ts
                     (two accounts holding different series of one program, an
                     unknown lot, a valuation that throws);
                     backend/test/integration/bond-holding-value.integration.spec.ts
-Status              partial. Still reading positionCloseAsOf (a carried engine
+                    (including a series valued by the person's price),
+                    backend/test/integration/us-treasury-flow.integration.spec.ts
+                    (a bill, a note and a TIPS through the write path)
+Status              partial. The holdings surfaces (portfolio holdings and totals,
+                    account market values, the account balances report, sector
+                    and asset-class weightings, GEM positions) all value a
+                    bond-linked holding through bondHoldingValue, a source scan
+                    holds that none calls valueByAccount without it. Still
+                    reading positionCloseAsOf (a carried engine
                     close, or a trade price) over a refused day, and to be moved
                     to valuationClosePointOn with the refusal carried as an
                     unknown component: net worth daily and monthly
@@ -4513,12 +6980,58 @@ a `settle_loan_installment` rule claims an occurrence a bank row paid through
 the same `INSERT ... ON CONFLICT DO NOTHING RETURNING id` (INV-LOAN-008), so a
 bill post and a settlement of one slot cannot both succeed. And `post()` now
 records the transaction it created on its claim (`transaction_id`, `ON DELETE
-CASCADE`), for every schedule: deleting a posted bill's transaction, or undoing
-its create, deletes the claim in the same statement. The occurrence then has no
-effect, and the cursor is not rewound, so the auto-post cron (which reads the
-cursor) does not re-post it; a person who moves `next_due_date` back onto that
-date can post it again, where before the claim outlived its transaction and
-`post()` answered "already posted". An investment post records no transaction.
+CASCADE`), for every schedule: deleting a posted bill's transaction deletes the
+claim in the same statement. The occurrence then has no effect, and the cursor
+is not rewound, so the auto-post cron (which reads the cursor) does not re-post
+it; a person who moves `next_due_date` back onto that date can post it again,
+where before the claim outlived its transaction and `post()` answered "already
+posted". An investment post records no transaction.
+
+Undo of a posting (issue #2165). `post()` writes the money through
+`TransactionsService.create`, `writeTransferLegs` or
+`InvestmentTransactionsService.create` with their own history switched off
+(`recordHistory: false`) and, after its commit, records one
+`scheduled_posting` entry (`backend/src/scheduled-transactions/scheduled-posting-history.ts`):
+the rows it wrote, the claim, the slot, and either the cursor advance (the
+columns before and after, and the overrides the posting removed, read under
+the schedule lock before the advance) or, for a one-time bill, every row of the
+schedule its delete cascaded over (`to_jsonb`, rebuilt with
+`jsonb_populate_record`). The undo (`backend/src/action-history/scheduled-posting-undo.ts`)
+locks the schedule row and refuses before any write while a later slot of the
+schedule holds a claim made after the posting (`SCHEDULED_POSTING_UNDO_LATER_OCCURRENCE`,
+last in, first out, as for a rule run's settlements; a claim the posting found
+ahead of the cursor is recorded with it and does not count) or while the cursor
+stands anywhere but where the posting left it (`SCHEDULED_POSTING_UNDO_CURSOR_MOVED`:
+a skip records no entry, and a rewind past it would undo the skip too). It then
+removes the rows through the undo of the create that wrote them, after the
+strict reconciled lock on every row, releases the claim, and rewinds the cursor
+with `rewindScheduleCursor` (an override it puts back whose category was
+deleted since loses the category, as `ON DELETE SET NULL` did), putting an
+estimated schedule's stored amount back to the estimate it held before the
+posting, or re-inserts the one-time
+schedule (over the columns the table has now, so one added since takes its
+default; with its lines, their tags, its overrides, its payroll rules and its
+loan link; a category, a payee or the schedule's own transfer account deleted
+since is cleared, as `ON DELETE SET NULL` would have, and anything else gone
+refuses `SCHEDULED_POSTING_UNDO_REFERENCE_GONE`), all in the undo's one
+transaction. Where the hourly auto-post cron would post the occurrence again
+(the schedule auto-posts, is active, is not estimated, and the slot is due
+today or earlier in the user's effective timezone, by its override's date when
+it has one, an earlier one included), the undo removes the money and releases
+the claim but leaves the cursor advanced and a one-time bill deleted, so the
+occurrence ends as a skip leaves it (`wouldAutoPost`; maintainer decision on
+issue #2165); a schedule the advance left active is active again, since the
+removed payment may have retired it after the commit (a loan's last
+installment). Redo is
+refused (`SCHEDULED_POSTING_REDO`): posting again is `post()`'s job, at the
+prices, rates and loan balance of the day. A posting that wrote no money of its
+own (`recordOnly`, a retired loan) records no entry, and a transfer with a leg
+in another owner's account keeps the transfer's per-owner entries, whose undo
+does not rewind the schedule. `scheduled-posting-undo.integration.spec.ts`
+holds the ledger, the balances, the claim and the cursor across a plain bill,
+a consumed override, a one-time split bill, a transfer, a claim found ahead of
+the cursor, a category deleted before the restore, the due auto-post skip
+(with a cron tick after it) and the refusals.
 
 ### INV-OCCURRENCE-002 -- a stored override price survives
 
@@ -4591,8 +7104,14 @@ Enforcement         Server: every occurrence-aware surface consumes the occurren
                     that column, warned that a purchase would overdraw an account
                     the trade never moves while the funding account covering it
                     exactly went unprojected.
-                    occurrence-selection.guard.spec.ts is the scan, over the files
-                    that import the resolver or the occurrence service: a second
+                    occurrence-selection.guard.spec.ts is the scan. Two of its
+                    checks read wider: the stored-sign direction read over every
+                    file that imports the schedule entity (one counted exception,
+                    a loan-managed override's own sign in
+                    project-loan-occurrences.ts), and an override amount
+                    defaulted to anything but null over every source file. The
+                    rest read the files that import the resolver or the
+                    occurrence service: a second
                     recurrence loop, a second overrideEffectiveKey lookup, a read
                     of the resolver's `base` outside the two places where the base
                     is the question, a new resolveMany call site, or a direction
@@ -4817,6 +7336,87 @@ Known scope         Two client-side expansions remain, both named in the fronten
 Status              enforced
 ```
 
+### INV-OCCURRENCE-004 -- an estimated occurrence is its month's estimate
+
+```text
+Statement           An occurrence of a schedule with amount_is_estimated, which
+                    no override states the amount (or split lines) of, is priced
+                    at the payee and category's history estimate for the month
+                    it falls in, on every surface and at posting; an unknown
+                    estimate is unknown, never the stored snapshot; an override
+                    that states an amount is never replaced by an estimate; an
+                    estimated schedule's occurrence is posted automatically
+                    only when its override states the amount and opts in
+                    (auto_post = true): one that follows the estimate never is
+                    (docs/specs/scheduled-amount-estimate.md, issue #2096). An
+                    estimated transfer's occurrence is its month's estimate of
+                    the transfers between its two accounts, raised (never
+                    lowered) to what the destination owes for the occurrences
+                    its balance floor governs (section 10, issue #2164). A bill
+                    entered in another currency is estimated in that currency
+                    and converted into the account's at the newest stored
+                    rate, and posts its month's estimate at the posting date's
+                    rate (section 11, issue #2458).
+Source of truth     The ledger (non-void payments to the payee in the category,
+                    24 months; for a transfer, the transfers between its
+                    accounts and the destination's as-of balances) read by
+                    ScheduledAmountEstimateService; the arithmetic in
+                    scheduled-transactions/amount-estimate.ts and
+                    transfer-estimate-floor.ts.
+                    scheduled_transactions.amount is a snapshot of the next
+                    occurrence's estimate, written on save.
+Enforcement         ScheduledOccurrenceService.expand prices each estimated slot
+                    (priceEstimatedOccurrences), so every occurrence consumer
+                    INV-OCCURRENCE-003 names reads it; findAll sends the
+                    per-month amountEstimate and the next occurrence's estimate
+                    as effectiveAmount; post() books the occurrence's estimate
+                    when no amount is entered and refuses an unknown one. On the
+                    client estimatedOccurrenceAmount (lib/scheduled-effective-
+                    amount.ts) is the one reader, used by lib/forecast.ts, the
+                    Post dialog, the occurrence editor and picker; it reads a
+                    transfer's floor months before the plain month, and the
+                    server applies the floor inside estimatedAmountFor, so no
+                    caller prices a transfer without it. Auto-post:
+                    assertEstimatable refuses the schedule-wide pair before any
+                    write; whether one occurrence auto-posts is
+                    occurrenceAutoPosts (scheduled-transactions/occurrence-auto-
+                    post.ts) over the schedule and its current override, the
+                    cron's override read is the same predicate in SQL
+                    (OCCURRENCE_AUTO_POSTS_SQL) and its by-date read filters
+                    amount_is_estimated; the under-lock requireActiveAutoPost
+                    check and the posting undo's wouldAutoPost call
+                    occurrenceAutoPosts; assertOverrideAutoPostAllowed refuses
+                    an override opting in while it follows the estimate,
+                    inside the override write's transaction with the schedule
+                    read under a share lock. Bill reminders (the daily email
+                    and the budget bell's manualOnly read) keep an occurrence
+                    only when autoPosts is false.
+Concurrency scope   schedule; the estimate is read-only.
+Retry semantics     a read; a retried post recomputes the same estimate from the
+                    same ledger.
+Crash semantics     nothing is written per occurrence; the snapshot is written
+                    in the schedule's own update.
+Failure response    unknown amount (null) with the status that says why; a post
+                    of an unknown estimate without an amount is a 400.
+Required tests      amount-estimate.spec.ts, transfer-estimate-floor.spec.ts,
+                    scheduled-amount-estimate.service.spec.ts (and its
+                    integration twin),
+                    scheduled-occurrence.service.spec.ts and
+                    scheduled-transactions.service.spec.ts (the estimate
+                    blocks), occurrence-auto-post.spec.ts and
+                    scheduled-occurrence-auto-post.integration.spec.ts (the
+                    per-occurrence auto-post choice), forecast.test.ts, the dialog and form tests named
+                    in docs/specs/scheduled-amount-estimate.md section 8.
+Known scope         GET /scheduled-transactions/due and /upcoming return the raw
+                    row with its snapshot amount (no client surface reads them).
+                    No CHECK constraint holds auto_post off on an estimated row:
+                    the expanding migration leaves it to the service so the
+                    previous release keeps working during a rollout, and a later
+                    contract migration can add it. No source-scanning guard
+                    keeps a new client surface off amountEstimate.
+Status              partial
+```
+
 ## Payroll deductions
 
 Specified in `docs/specs/payroll-deductions.md`. A rule names a payroll
@@ -4828,7 +7428,8 @@ forecast projects the same reduction.
 ### INV-PAYROLL-001 -- a rule never writes the ledger
 
 - **Statement.** `backend/src/payroll-deductions/` reads `transactions` and
-  `transaction_splits` and writes only `payroll_deduction_rules`. A rule
+  `transaction_splits` and writes only `payroll_deduction_rules` and its
+  figures per period, `payroll_deduction_rule_periods`. A rule
   created, changed or deleted in October leaves every row posted before
   October as it was; the cap applies to the next occurrence posted.
 - **Mechanism.** The module imports no ledger writer and issues no
@@ -4846,6 +7447,9 @@ forecast projects the same reduction.
   runs after the lock and before the occurrence claim;
   `payroll-deduction-cap.spec.ts` pins the period and the query shape, and
   the posting spec pins the call site.
+  `test/integration/payroll-deduction-cap-race.integration.spec.ts` posts two
+  bills against one maximum on two connections and books -100 and -50, never
+  -200.
 - **Status.** enforced.
 
 ### INV-PAYROLL-003 -- one definition of paid, remaining and capped
@@ -4875,8 +7479,117 @@ forecast projects the same reduction.
   window pass.
 - **Mechanism.** The notification's `dedupe_key` is
   `pdr:reset:<ruleId>:<resetOn>` and `NotificationService.create` is
-  `INSERT ... ON CONFLICT DO NOTHING`; `payroll-deduction-reset-reminder.service.spec.ts`
-  covers the window and the lost insert.
+  `INSERT ... ON CONFLICT DO NOTHING`; `pdr:reset:` is in
+  `STATE_KEYED_DEDUPE_PREFIXES`, so `NotificationService.purgeOld` does not
+  forget the row inside the window. A rule whose next period already has its
+  own figures is not reminded. `payroll-deduction-reset-reminder.service.spec.ts`
+  covers the window, the lost insert, the next period already entered and the
+  purge prefix.
+- **Status.** enforced.
+
+### INV-RETIRE-001 -- a retirement plan never writes the ledger
+
+- **Statement.** `backend/src/retirement-plans/` reads `transactions` and
+  `transaction_splits` and writes only its own six tables
+  (`docs/specs/retirement-accounts.md` section 6, spec RA-1). Creating,
+  editing or deleting a plan, or entering a year's figures, leaves every
+  posted row, balance and holding as it was.
+- **Mechanism.** The module imports no ledger writer and no transaction,
+  split or holding entity, writes no ledger or balance entity through the
+  entity API (it reads `Account` only to check a membership), and issues no
+  `INSERT`, `UPDATE` or `DELETE` against a ledger table, its name quoted or
+  not; `retirement-plans.guard.spec.ts` scans its sources for all four. The
+  current year's projection (spec section 16) reads scheduled occurrences
+  through `RetirementPlanProjectionsModule`
+  (`backend/src/retirement-plan-projections/`), which imports the scheduled
+  transactions module and exports only its own read, so the plans module
+  never imports the module whose service posts occurrences. The same guard
+  scans that directory (`projectionOffences`): the RA-1 bans hold there, it
+  may take from `scheduled-transactions/` only the module (in its module
+  file), `ScheduledOccurrenceService` and the schedule entity, and it calls
+  no write method and issues no SQL write at all. A suggested amount is
+  written by the client through the scheduled transactions route.
+- **Status.** enforced.
+
+### INV-RETIRE-002 -- a row counts once
+
+- **Statement.** A ledger row counts in at most one plan, one contribution
+  kind and one plan year (spec RA-2).
+- **Mechanism.** An account is in one plan on any date: the plan write checks
+  every membership's dates against the owner's other plans under the
+  per-owner advisory lock (`lockRetirementPlans`) before its first write,
+  and `retirement-plans.integration.spec.ts` commits only one of two
+  concurrent plans naming one account. Kinds are tried in position order and
+  the first match wins (`retirement-plan-rows.ts`, its unit spec). A row's
+  plan year is `planYearOf` its date over windows that partition the calendar
+  (INV-RETIRE-003).
+- **Status.** enforced.
+
+### INV-RETIRE-003 -- windows partition the calendar
+
+- **Statement.** The window of plan year N runs from the day after the
+  deadline of N-1 through the deadline of N, so a plan's windows never
+  overlap and never leave a gap (spec RA-3).
+- **Mechanism.** A window is derived from two consecutive deadlines
+  (`windowOf`, `retirement-plan-window.ts`), never stored. A year write or a
+  change of the plan's default deadline is refused unless every deadline is
+  strictly later than the one before it (`findDeadlineOrderViolation`),
+  checked under the plan row lock before the first write;
+  `retirement-plan-window.spec.ts` and `retirement-plans.integration.spec.ts`.
+- **Status.** enforced.
+
+### INV-RETIRE-004 -- one function for a kind's rows
+
+- **Statement.** The retirement plans page and the Tax Summary read a kind's
+  rows for a year through one function and differ only in the currency they
+  convert to (spec RA-4).
+- **Mechanism.** `loadRetirementPlanRows` (`retirement-plan-rows.ts`) takes
+  the currency its rate basis targets. The page's summary
+  (`retirement-plan-summaries.ts`) and the Tax Summary
+  (`loadRetirementPlanTaxRows`, `retirement-plan-tax.ts`) both read through
+  it, with the same kinds in the same order (`planKindMatchers`) and the same
+  windows (`planDeadlines`, `windowOf`);
+  `tax-summary-retirement-plans.integration.spec.ts` compares the two figures
+  for one year.
+- **Status.** enforced.
+
+### INV-RETIRE-005 -- a row a treated kind counts is in no category's tax figure
+
+- **Statement.** A ledger row counted by a contribution kind that has a tax
+  treatment is reported in the Tax Summary only by that kind, in the plan year
+  whose window holds the row's date. Neither of its legs is in a category's
+  figure, count or missing currency, in that tax year or any other (spec
+  RA-5).
+- **Mechanism.** Each plan row that is a transfer's leg names the ledger row
+  or split line of its other leg (`RetirementPlanRow.otherLeg`). `loadRetirementPlanTaxRows`
+  (`retirement-plan-tax.ts`) reads every plan that has a treated kind over its
+  window, the tax year and the incoming-leg date of every transfer the
+  category read returned, and answers the keys of both legs of each row a
+  treated kind counted, whatever its plan year. `applyRetirementPlans`
+  (`backend/src/built-in-reports/tax-summary-plans.ts`) drops those rows from
+  the category read before `summarizeTaxRows` sees them. A row an untreated
+  kind takes first stays with its category.
+  `tax-summary-retirement-plans.integration.spec.ts` covers the three transfer
+  shapes, a transfer out, an ordinary deposit and legs dated in two tax years;
+  `retirement-plan-tax.spec.ts` and `tax-summary-plans.spec.ts` the keys and
+  the counts.
+- **Status.** enforced.
+
+### INV-RETIRE-006 -- unknown is never zero or room
+
+- **Statement.** No figure entered for the year, a gap in a `CUMULATIVE`
+  limit's span, or a row with no rate into the plan's currency makes the
+  figures it reaches `null` with the reason (`missingYears`,
+  `missingCurrencies`) and the known part beside them; an empty window with
+  everything known is a known zero, and a kind with nothing to match on reads
+  `tracked: false` (spec RA-6, section 11).
+- **Mechanism.** `retirement-plan-summary.ts` folds every figure through
+  `FxAggregate` and reads room only from entered figures;
+  `retirement-plan-summary.spec.ts` covers each case of spec section 11 and
+  table D. The current year's projection (`retirement-plan-projection.ts`,
+  spec section 16.4) folds the same way: an occurrence of unknown amount or a
+  row with no rate withholds the projected figures it reaches and the
+  suggestion, `retirement-plan-projection.spec.ts`.
 - **Status.** enforced.
 
 ## Authentication and authorization
@@ -4899,9 +7612,11 @@ Retry semantics     Safe: the second complete finds the token consumed and is
                     refused.
 Failure response    the loser gets 404, having written nothing --
                     docs/financial-calculation-contract.md section 7.
-Required tests      Present: emergency-access-claim.controller.spec.ts asserts the
-                    loser (a zero-row consume) is refused. A two-connection test is
-                    the gold-standard proof still owed.
+Required tests      emergency-access-claim.controller.spec.ts asserts the loser (a
+                    zero-row consume) is refused;
+                    test/integration/emergency-access-claim-race.integration.spec.ts
+                    races two completes of one link on two connections: one wins,
+                    the other is a 404, and the password is the winner's.
 Status              enforced
 ```
 
@@ -5008,9 +7723,22 @@ Enforcement         An atomic CTE increments in the database. recordFailedLogin
                     statement bounds the lock (30 minutes doubling per five
                     failures, at most 4 hours) and forgets the escalation once a
                     lock expired more than 24 hours ago, so a stranger who knows
-                    the address cannot extend a lockout without limit. A password
-                    reset (email, admin, owner of a delegate, emergency claim)
-                    clears the counter and the lock. The success path resets the
+                    the address cannot extend a lockout without limit. The count
+                    is per account, not per IP, so guesses spread over many
+                    addresses share one budget. Under a password lock, a browser
+                    holding this account's login_device_* cookie (auth/login-
+                    device.ts, #2181; HMAC over the account, its issue time and
+                    the current password hash) goes on to the password check on
+                    its own auth_attempt_counters budget, reserved before bcrypt
+                    (CONC-010), and its failures do not feed this counter; past
+                    that budget, or under a lock the 2FA budget set (marked by
+                    the 2fa-lock counter), it is refused like any other. So
+                    strangers cannot lock the owner out of a browser they already
+                    use, and the owner's sign-in there does not clear their count.
+                    A password reset (email, admin, owner of a delegate, emergency
+                    claim) clears the counter and the lock, and revokes every such
+                    cookie with the hash. The success path (other than through a
+                    lock on a known device) resets the
                     counter and the lock in SQL and then writes only last_login
                     (AuthService.recordLastLogin); it used to save the entity read
                     before bcrypt, which wrote the old count back over the reset
@@ -5024,9 +7752,16 @@ Required tests      Two connections: test/integration/login-lockout.integration.
                     PostgreSQL. test/integration/credential-writes-atomic.integration.spec.ts
                     drives AuthService.login with four prior failures (plain and
                     trusted-device 2FA) and asserts the counter is 0 and one later
-                    failure does not lock. Unit: login-lockout.spec.ts pins the parameters;
-                    auth.service.spec.ts asserts the login emits the single
-                    incrementing statement; auth-email.service.spec.ts asserts a
+                    failure does not lock; its #2181 block proves on real
+                    PostgreSQL that a known device signs in through the lock
+                    without clearing it, that 15 concurrent wrong guesses on one
+                    cookie get exactly 10 password checks, and that a replaced
+                    password revokes the cookie. Unit: login-lockout.spec.ts pins
+                    the parameters; auth.service.spec.ts asserts the login emits
+                    the single incrementing statement and, in "known login device
+                    (#2181)", the unlocked, refused, spared, 2FA-lock and
+                    spent-budget cases; login-device.spec.ts pins the cookie
+                    binding and expiry; auth-email.service.spec.ts asserts a
                     reset clears the lock.
 Status              enforced
 ```
@@ -5061,6 +7796,21 @@ Enforcement         backend/src/auth/credential-revocation.ts.
                     at error with the account id and rethrown, never reported as a
                     clean reset. POST /auth/tokens carries
                     @RequireStepUp("personal-access-token") under StepUpGuard.
+                    A replaced temporary password does not claim the login
+                    either: the /register claim of a delegate-only login
+                    (commitDelegateClaim, auth/delegate-claim.ts) writes in one
+                    transaction that locks the login FOR NO KEY UPDATE,
+                    re-verifies the proof against the locked row's hash when it
+                    is not the one already checked, and writes only the claim's
+                    columns (CONC-008); it used to save the snapshot it had
+                    verified against, over a reset that committed in between.
+                    That closes the order where the reset commits first. The
+                    other order (the claim commits first, then a reset that
+                    passed its "no other owner" check on an unlocked read saves
+                    its snapshot over the claimed login) is closed only once
+                    resetDelegatePassword decides and writes under the same
+                    lock (PR #2877, INV-DELEGATION-001); until then the reset's
+                    UPDATE waits for the claim's lock and then writes anyway.
 Concurrency scope   per account
 Failure response    a failed OAuth sweep after the commit surfaces as an error; the
                     password has changed and the log line names the account whose
@@ -5079,9 +7829,72 @@ Required tests      Unit: auth-email.service.spec.ts, users.service.spec.ts,
                     owner-of-delegate reset), and installs a statement-level
                     BEFORE UPDATE trigger on personal_access_tokens to assert a
                     failed PAT revocation leaves the admin and delegate resets'
-                    password, and the disable, unchanged. Still owed: a
+                    password, and the disable, unchanged.
+                    test/integration/delegate-claim-reset-race.integration.spec.ts
+                    commits an owner's reset between a delegate claim's password
+                    check and its write, under the unprivileged role, and asserts
+                    the claim with the old temporary password is refused and the
+                    reset's hash stands. Still owed: a
                     real-database test that a PAT minted before a reset is refused
                     by the bearer guard after it.
+Status              enforced
+```
+
+### INV-AUTH-006 -- a personal access token reaches only opted-in routes, with the scope the request needs
+
+```text
+Statement           A personal access token (`pat_...`, sent as
+                    `Authorization: Bearer`) authenticates a REST request only on a
+                    route that opted in with @AllowPat(), that asks for neither a
+                    step-up (@RequireStepUp) nor a role (@Roles), and that is not
+                    marked @NoPat(); and only when the token holds the scope the
+                    request needs: `read` for GET, HEAD and OPTIONS, `write` for
+                    every other method, except a non-GET handler marked
+                    @PatScope("read"). `write` does not imply `read`. A route that
+                    did not opt in is closed, so a new controller is session-only
+                    until someone decides otherwise. A PAT always acts as its
+                    owner, never as a delegate.
+Source of truth     personal_access_tokens (hash, scopes, expires_at, is_revoked);
+                    the @AllowPat / @NoPat / @PatScope metadata on each controller
+Enforcement         backend/src/auth/guards/pat-access.guard.ts. PatAccessGuard is
+                    global (APP_GUARD, registered from AuthModule). For a PAT bearer
+                    it applies the route policy from metadata alone (403, before
+                    any lookup), validates the token (PatService.validateToken:
+                    401 when invalid, expired or revoked), then checks the scope
+                    (403, hasApiScope, exact membership), and only then records
+                    the token in a WeakMap (admitPat).
+                    JwtStrategy.authenticate authenticates a PAT only from that
+                    record (admittedPatOf), never from a fresh validation and never
+                    from a cookie: a `pat_` bearer with no record fails with 401.
+                    CsrfGuard skips the double-submit check for a PAT bearer, which
+                    is safe only because patBearerOf
+                    (backend/src/auth/pat-access/pat-bearer.ts) is the one
+                    predicate PatAccessGuard, JwtStrategy and CsrfGuard all call.
+                    The MCP transport is @PatSelfAuthenticated() and checks scope
+                    per tool; a controller that authenticates nobody (health,
+                    OAuth discovery) is @PatIgnored(). RequestContextInterceptor does not touch
+                    users.last_activity_at for a PAT request, so a script cannot
+                    hold off the emergency-access timer. The reviewed list of open
+                    controllers (46) and of @PatScope("read") handlers is held in
+                    pat-access.routes.guard.spec.ts, so opening a controller or
+                    declaring a POST a pure read is an edit to that list in the
+                    same PR.
+Concurrency scope   per request
+Failure response    401 for an invalid, expired or revoked token; 403 for a closed
+                    route or a missing scope. The only write is the token's own
+                    last_used_at, at most once a minute, once it has validated.
+Required tests      Unit: pat-access.guard.spec.ts (route policy, scope matrix,
+                    closed route refused before any lookup), pat-access.routes.guard.spec.ts (scans the
+                    source: the open controllers and the @PatScope("read") counts
+                    are exactly the reviewed lists, @AllowPat() sits only on a
+                    class, and the session-only directories (admin, auth,
+                    backup, delegation, emergency-access, mcp, oauth, push,
+                    users) carry no PAT decorator), pat-bearer.spec.ts (the shared predicate and the
+                    WeakMap record), jwt.strategy.spec.ts (a PAT authenticates only
+                    from the guard's record, never falls through to the cookie),
+                    csrf.guard.spec.ts (a PAT bearer skips the CSRF check). Still
+                    owed: there is no real-HTTP or integration test that sends a
+                    PAT through the full global guard chain to a real controller.
 Status              enforced
 ```
 
@@ -5504,7 +8317,8 @@ Enforcement         On 2026-07-28 the first round RETURNS the question
                     server waits for the dialog and refuses on any answer that
                     is not an accept, except where the client demonstrably
                     cannot show one ("unsupported"), where the client's own
-                    per-tool approval prompt is the consent step.
+                    per-tool approval prompt is the consent step -- for a
+                    single create or edit only (INV-MCP-005).
 Concurrency scope   per tool call
 Failure response    A tool error naming the refusal; no write.
 Required tests      Present: mcp-confirm.spec.ts covers every non-accept answer.
@@ -5513,6 +8327,57 @@ Required tests      Present: mcp-confirm.spec.ts covers every non-accept answer.
                     happened only in the first case. The write-tool specs cover
                     the same on both rounds.
 Status              enforced
+```
+
+### INV-MCP-005 -- an unanswered confirmation never deletes or writes in bulk
+
+```text
+Statement           When no confirmation dialog reached a human ("unsupported":
+                    a client that declared no elicitation, or whose dialog was
+                    never answered: a timeout or a closed connection),
+                    nothing is deleted and no more than one action card is
+                    written; every such round leaves a log line
+                    that separates it from a write a person approved. This
+                    protects users of clients that cannot show a dialog; it is
+                    not a defence against a stolen bearer, whose caller answers
+                    its own dialog (that is the credential layer's job).
+Source of truth     backend/src/mcp/mcp-confirm.ts
+Enforcement         confirmWriteMany, the only confirmation door, applies
+                    applyUnconfirmedPolicy to every round on both revisions
+                    before returning to the tool: needsHumanAnswer (fails closed:
+                    more than one action card, an action that is missing, has
+                    no string type or has an unknown type, any delete_* action
+                    or merge_payee (a merge deletes the payee merged away;
+                    `deletesRecords`), a payee edit or batch row carrying
+                    applyCategoryToTransactions (a backfill recategorizes
+                    many rows; `recategorizesRows`), or a batch_actions,
+                    create_transactions, create_investment_transactions or
+                    run_transaction_rule card; the first three holding exactly
+                    one row and not deleting count as a single write) throws
+                    ConfirmRequiredError, which safeToolError returns as a
+                    refusal before the tool writes. A dialog that times out or
+                    loses its connection in a round that needs a human throws
+                    ConfirmNotAnsweredError instead, without marking the
+                    session silent; for a single write it marks the session
+                    "unanswered" and the write proceeds. Each unconfirmed round logs a Logger.warn line
+                    "mcp-unconfirmed-write outcome=refused|allowed" with the
+                    user, the credential and the action types.
+Concurrency scope   per tool call
+Failure response    A tool error telling the user to approve the change in the
+                    Monize web chat, the app, or a client that shows dialogs
+                    (ConfirmRequiredError), or that the confirmation was not
+                    answered in time and the change can be made again or in the
+                    Monize web chat or Monize itself (ConfirmNotAnsweredError);
+                    no write.
+Required tests      Present: mcp-confirm.spec.ts covers a delete, a bulk card and
+                    a multi-item round with no elicitation and with an
+                    unanswered one, a single create still allowed, and the log
+                    line; transactions.tool.spec.ts drives the reported
+                    raw-client delete and asserts nothing is removed.
+Status              partial -- a single create or edit still proceeds on the
+                    client's own approval prompt, and the record is an operator
+                    log line, not something the user sees: no notification is
+                    raised for a credential's first unconfirmed write.
 ```
 
 ### INV-CURRENCY-001 -- shared currency deletion
@@ -5531,7 +8396,10 @@ Enforcement         Creator-only, on a genuinely global count, under a lock.
                     function currency_code_in_use_globally (migration 137) which
                     covers every FK including budgets and both exchange_rates
                     columns -- not the caller's tenant-scoped count.
-                    No user action creates a currency offered to every user:
+                    No system row is created active, the bootstrap default and
+                    the bond catalog's included, and none the user did not add
+                    is listed to them. No user action creates a currency
+                    offered to every user:
                     a request path calls ensureCurrencyForUser, which writes a
                     known ISO code as an inactive reference row and any other
                     code as the user's own, and activates only that user's
@@ -5552,6 +8420,8 @@ Required tests      Present: currency-references.spec.ts derives the reference l
                     A two-connection delete-versus-use test is still owed.
                     currency-ownership.integration.spec.ts: a first default of
                     PLN saves on a fresh instance and is offered to nobody else;
+                    a new user is listed only the default they chose, never the
+                    inactive bootstrap USD or a bond program's PLN (#2186);
                     a non-ISO code is its user's own; deleting the creator
                     removes an unreferenced custom currency and deactivates a
                     referenced one, also on a direct DELETE FROM users.
@@ -6025,6 +8895,101 @@ Required tests      Two-connection: concurrent claims over the last slot, one
                     unit spec mocks that plumbing away.
 Status              enforced
 ```
+### INV-PAYEE-003 -- a payee merge moves every reference to the payee it deletes
+
+```text
+Statement           Merging a payee into another (the Merge dialog, POST
+                    /payees/merge, and Auto-Merge's apply) leaves no row that
+                    pointed at the source payee without a payee: every one
+                    points at the surviving payee before the source is deleted.
+                    transactions and scheduled_transactions have no ON DELETE
+                    action (a row left behind fails the delete), payee_aliases
+                    cascades, and every other reference is ON DELETE SET NULL,
+                    so a column the merge does not move is silently cleared by
+                    the delete (#2026: warranties, email receipt parsers, a
+                    loan's overpayment payee and shared-expense people lost
+                    theirs). The same holds for a payee id stored in JSON, where
+                    no foreign key exists: the condition and actions of
+                    transaction_rules and the filters of custom_reports.
+Source of truth     The foreign keys to payees(id) in database/schema.sql, and
+                    PAYEE_JSON_REFERENCES for the ids kept in JSON.
+Enforcement         PAYEE_REFERENCE_MOVES (backend/src/payees/payee-references.ts)
+                    holds one statement per referencing column, each scoped to
+                    the merging user; reassignPayeeReferences runs them all in
+                    the merge's withScopedDb transaction before the remove, and
+                    both merges call it. payee-references.spec.ts parses
+                    schema.sql and fails when the map and the foreign keys
+                    disagree in either direction. A moved receipt parser's
+                    revision is bumped, so an editor holding the old revision is
+                    refused rather than writing the deleted payee back.
+                    A plain delete is refused the same way: PayeesService.remove
+                    locks the payee row, findPayeeReferences counts every
+                    reference (aliases excepted, plus rule and saved-report
+                    JSONB and the $.action.descriptor.payeeId of a waiting
+                    ai_review_requests.proposal) in the same
+                    transaction, and any count above zero is a 409 RECORD_IN_USE
+                    (recordInUseException, common/helpers/record-in-use.ts) with
+                    { kind, count } per kind and nothing written;
+                    previewDeletePayee (AI/MCP) refuses the same way.
+                    PAYEE_REFERENCE_COUNTS is typed to PAYEE_REFERENCE_MOVES' keys.
+                    Categories and securities are refused the same way (#2368):
+                    CATEGORY_REFERENCES and SECURITY_REFERENCES give every
+                    foreign key to the table a refuse, part or clear policy
+                    (each refuse entry carries its counting sql), and
+                    findCategoryReferences and findSecurityReferences count the
+                    refuse ones through countReferences
+                    (common/helpers/record-in-use.ts); a security delete also
+                    counts the $.action.descriptor.securityId of a waiting
+                    ai_review_requests.proposal. Deleting a schedule
+                    refuses nothing: SCHEDULED_TRANSACTION_REFERENCES has only
+                    part and clear, and removeWithoutHistory unlinks a loan's
+                    payment schedule (accounts.scheduled_transaction_id) first;
+                    their specs parse schema.sql through foreignKeysTo
+                    (common/schema-references.test-helpers.ts). Accounts and
+                    tags have ACCOUNT_REFERENCES and TAG_REFERENCES the same way
+                    (findAccountReferences, findTagReferences); the undo of a
+                    create and the redo of a delete run the entity's finder
+                    first (action-history/undo-references.ts).
+                    A tag delete refuses only for ids kept in JSON with no
+                    foreign key (findTagBlockers: transaction_rules and
+                    custom_reports); the link tables cascade and the schedules'
+                    tag_ids is stripped, on purpose (PR #2378), by one helper,
+                    stripTagFromSchedules (tags/tag-references.ts), which
+                    TagsService.remove and the action-history delete of a tag
+                    (the redo of a delete, the undo of a create:
+                    undoSimpleEntity) both run in their own transaction before
+                    the row goes. The redo of a tag delete refuses for the same
+                    two kinds as the delete and the undo of a create for every
+                    row carrying the tag. A category or account
+                    delete also refuses for an email_receipt_parsers.definition
+                    that names it at a category or account field (the paths in
+                    PARSER_CATEGORY_ID_PATHS / PARSER_ACCOUNT_ID_PATHS, which
+                    receipt-parser.id-paths.spec.ts holds equal to the fields
+                    collectParserCategoryIds / collectParserAccountIds read, not
+                    the definition's free text), and a security delete for an
+                    upcoming scheduled override's investment line
+                    (splits[].investment.securityId, is_split not false, on or
+                    after the schedule's next_due_date; a schedule already
+                    counted through its own columns is not counted twice).
+                    Not enforced: a rule, report, parser or override saved while
+                    the delete runs takes no lock on the record, so it can
+                    commit after the count and leave a dangling id.
+                    repointPayeeJsonReferences (payee-json-references.ts)
+                    rewrites the JSON ids; payee-json-references.spec.ts fails
+                    when a rule action type carrying a payeeId is missing from
+                    PAYEE_RULE_ACTION_PATHS.
+Concurrency scope   per user
+Crash semantics     One transaction: the moves and the delete commit together or
+                    not at all.
+Required tests      Present: payee-references.spec.ts (schema parity and the
+                    statements); payees.service.spec.ts and
+                    payee-auto-merge.service.spec.ts (each move runs before the
+                    remove); backend/test/integration/payee-merge-references.integration.spec.ts
+                    (both merges under enforced RLS leave warranties, parsers,
+                    loan overpayment links and shared people on the target, and
+                    another payee's references untouched).
+Status              enforced
+```
 ### INV-BACKUP-001 -- a backup is complete, verified, owner-namespaced
 
 ```text
@@ -6304,17 +9269,27 @@ Crash semantics     local: a crash leaves a temp file the next run's
 Failure response    The run is recorded failed and alerted; nothing is published.
                     A promotion or retention failure is a BACKUP_PARTIAL admin
                     alert with the run still reflecting what the export found.
-Required tests      Unit, both targets: local-backup-storage.target.spec.ts and
-                    s3-backup-storage.target.spec.ts ("leaves the previous
-                    artifact complete when a publish fails"; the declared length
-                    and checksum; the absent IfNoneMatch). Integration against
+Required tests      Unit: local-backup-storage.target.spec.ts ("leaves the
+                    previous artifact complete when a publish fails") and
+                    s3-backup-storage.target.spec.ts (the declared length and
+                    checksum; the absent IfNoneMatch). Integration against
                     MinIO: test/integration/backup-store-s3.integration.spec.ts
                     (a checksum that does not match the bytes is refused by the
                     destination and leaves the key absent; an aborted publish
                     leaves the previous artifact intact). The local half runs
                     against a real mkdtemp, never a mocked fs, because what is
                     claimed is what the directory looks like afterwards.
-Status              enforced
+Status              partial -- the local target is enforced. The s3 half that
+                    belongs to the service (a mismatched checksum is refused and
+                    leaves the key absent; an aborted publish leaves the previous
+                    artifact intact) is proved only by
+                    backup-store-s3.integration.spec.ts, which is gated on
+                    BACKUP_STORE_S3_TEST_ENDPOINT; no workflow sets it and the
+                    backend-integration-tests job has no MinIO service, so CI
+                    never runs those cases. The unit suite pins that the put
+                    declares ChecksumSHA256; nothing in CI shows a destination
+                    acting on it. The entry returns to enforced when that job
+                    runs the suite against MinIO.
 ```
 
 ### INV-BACKUP-007 -- the store and the off-machine copy are two places
@@ -6408,14 +9383,22 @@ Enforcement         resolveRestoreReferences (backup/restore-references.ts),
                     the restore -- except the two SEVERED_WHEN_UNRESOLVED
                     columns a genuine export can carry (a cross-owner transfer's
                     counterpart, a legacy backup's institution), which are set
-                    NULL. Every key is then remapped to a fresh id, and a UUID
-                    nested in a JSONB or array value that names no row of the
-                    file is replaced by one that names nothing (remapRestoreRow).
+                    NULL. The standard restore remaps keys to fresh IDs. The
+                    UUID-preserving restore keeps archived keys, refuses
+                    cross-table collisions, and uses strict inserts so an
+                    existing row cannot receive a restored reference. In both
+                    modes, an unresolved UUID nested in JSONB or an array is
+                    replaced by one that names nothing (remapRestoreRow).
                     The Phase-3 repair UPDATEs carry user_id = $3, or the owning
                     parent's (DeferredFkRepair.ownedThrough). The reference
                     columns are RESTORE_REFERENCE_COLUMNS, checked against every
                     foreign key and scalar UUID column in database/schema.sql.
-                    Holds with RLS_MODE=off, the default.
+                    Holds with RLS_MODE=off, the default. A restore also removes
+                    none of another user's rows for good: the grants,
+                    favourites and net-worth exclusions on the user's accounts
+                    are read before the wipe and written back onto the restored
+                    accounts (restore-delegations.ts), the rest counted in
+                    RestoreResult.delegationRows.
 Concurrency scope   per restore (one transaction under the maintenance lease)
 Retry semantics     A refused file is refused identically on retry; nothing was
                     written.
@@ -6428,7 +9411,52 @@ Required tests      Unit: restore-references.spec.ts (schema coverage in both
                     every repair to the restoring user's rows"). Integration:
                     backup-restore.integration.spec.ts (a crafted file naming a
                     second user's rows is refused and leaves both users' data
-                    untouched).
+                    untouched; a delegate's grant, favourite and exclusion
+                    survive a replace restore of the owner). Unit:
+                    restore-delegations.spec.ts.
+Status              enforced
+```
+
+### INV-BACKUP-010 -- a restore's outcome outlives its request
+
+```text
+Statement           Whether a restore is running, committed or failed is
+                    readable after the request that started it was lost (a
+                    reverse proxy's read timeout, a reload), for a day after it
+                    finished; and a user has at most one restore running.
+Source of truth     restore_runs.status, written by RestoreRunService
+                    (backup/restore-run.service.ts).
+Enforcement         The restore route answers 202 with the run once restoreData
+                    calls onAccepted, after re-authentication; RestoreRunService
+                    .track records committed (with the counters) or failed.
+                    One running restore per user: the partial unique index
+                    idx_restore_runs_one_running_per_user, whose 23505 is
+                    answered 409 (migration 20261215205921). A replica that dies
+                    stops the heartbeat; a running row past
+                    RESTORE_STALE_AFTER_MS is failed as stalled by the user's
+                    next read or start, and by the hourly sweep.
+Concurrency scope   per user (the unique index); the status writes are their own
+                    short transactions under the owner's withUserContext.
+Retry semantics     A 409 is retried after the running restore finishes; a
+                    stalled run frees the slot when it is failed.
+Crash semantics     The restore transaction rolls back; the row stays running
+                    until its heartbeat is stale, then reads failed (stalled).
+                    A replica only blocked past the window that then commits
+                    overwrites the row with committed.
+Failure response    409 while a restore is running; failed with a reason
+                    (refused + message, stalled, error) otherwise.
+Required tests      Unit: restore-run.service.spec.ts (409 on the index's
+                    constraint only, reap before start and read, commit never
+                    overwritten by a failure, no unexpected error text stored,
+                    heartbeat), backup.controller.restore.spec.ts (202 at
+                    acceptance, a refusal before it is still the answer, the
+                    upload reservation released when the restore settles),
+                    backup.service.spec.ts (onAccepted only after
+                    re-authentication). Integration:
+                    restore-runs.integration.spec.ts (two concurrent starts,
+                    one refused; a stale run failed before the next start and
+                    a late commit still recorded; the sweep's stall and
+                    one-day purge by the database's clock).
 Status              enforced
 ```
 
@@ -7072,7 +10100,10 @@ Enforcement         The lock is held across the write and the decision, so the
 Concurrency scope   per (user, category), across replicas
 Failure response    A suppressed fan-out is a skipped send; the row is already
                     committed.
-Required tests      notification-dispatch.service.spec.ts.
+Required tests      notification-dispatch.service.spec.ts;
+                    test/integration/notification-dispatch-throttle-race.integration.spec.ts
+                    (two same-category events on two connections: both rows,
+                    one send).
 Status              enforced
 ```
 
@@ -7270,6 +10301,23 @@ Enforcement         invalidateBalanceCaches (frontend lib/apiCache.ts) drops the
                     TTL remains the bound rather than the mechanism;
                     docs/backend/securities-and-providers.md states which one
                     covers what.
+                    An undo or redo is a money-moving write like the one it
+                    reverses: every ActionHistoryService handler that moves a
+                    balance or a holding returns the accounts it moved (a
+                    transaction create's, edit's and delete's; a transfer's
+                    legs; an investment row's brokerage and cash accounts; a
+                    bulk change's rows; an account edit that restores the
+                    opening balance or the acquisition date; an account a
+                    delete's undo restores, whose snapshots the delete took
+                    with it; a rule run's and
+                    a scheduled posting's removed rows), and undo and redo
+                    dispatch NetWorthService.triggerDebouncedRecalc for each
+                    after the commit, never inside it
+                    (recomputeMovedAccounts), the dispatch the forward write
+                    makes. Holdings are rebuilt inside the undo's transaction,
+                    as the forward write rebuilds them, and the client clears
+                    every cache family on an undo or redo
+                    (frontend lib/action-history.ts, clearAllCache).
 Concurrency scope   per browser tab; per pod for the server-side memo's
                     entries, deployment-wide for its invalidation
 Failure response    a saved transaction drops the budget cache, so the progress
@@ -7278,9 +10326,19 @@ Required tests      Present: frontend cache-prefix-classification.guard.test.ts
                     requires every cache prefix to declare itself transaction-
                     derived (and be dropped) or reference-data (and be kept), so a
                     new family cannot default to stale; balance-cache.guard.test.ts
-                    requires every balance-writing API method to invalidate
-                    (its route list names the reassign, the category backfill
-                    and the price routes); the same classification guard fails
+                    parses every apiClient.post|put|patch|delete call in src/,
+                    works out its route, and fails one whose API method does
+                    not invalidate unless the route, and where another verb on
+                    it moves money the verb, is classified with its reason as
+                    moving no money (MOVES_NO_MONEY), so a new write is held
+                    from its first commit unless it lands on a route already
+                    classified for its verb; it requires
+                    clearAllCache() on the routes that change what every
+                    figure is derived from (CLEARS_EVERYTHING: the reporting
+                    currency and timezone save, data deletion, imports, a
+                    restore, undo and redo, an assistant action, a review
+                    approval) and fails a classification no write uses; the
+                    same classification guard fails
                     a getCached or setCache call outside apiCache.ts; one lib
                     case per channel (categories, payees, tags, investments,
                     exchange-rates, user-settings, import, import-mny) and a
@@ -7293,11 +10351,25 @@ Required tests      Present: frontend cache-prefix-classification.guard.test.ts
                     answering it, and a refused announcement to leave the local
                     drop standing. The cross-replica hop itself is proved by the
                     CLUSTER_MODE=multi E2E shard, where the write and the read
-                    land on different replicas.
-Status              partial: the balance-cache guard is a route list, so a new
-                    recategorising or valuation-input route is held only once it
-                    is added there, and the preference and rate-refresh drops
-                    are held by unit tests, not a scan.
+                    land on different replicas. The "net-worth recompute after
+                    an undo or redo (INV-CACHE-001)" block of
+                    action-history.service.spec.ts requires each balance-moving
+                    undo and redo handler to dispatch the recompute for exactly
+                    the accounts it moved, after the commit, and none for a
+                    refused undo or an account edit that moves no figure;
+                    action-history.rule-run.spec.ts and
+                    action-history.scheduled-posting.spec.ts hold the same for
+                    a rule run and for a posted transaction, transfer and trade.
+                    A new handler cannot skip it: movedAccountIds is a required
+                    field of MovedAccountId (action-history/moved-account.ts),
+                    the brand recalculateBalance and rebuildHoldings return, so
+                    every executeUndo case states it or tsc fails, and
+                    moved-account.guard.spec.ts fails a method that drops a
+                    recompute's accounts or runs one without returning them.
+                    Which fields of a preference save clear the cache is a
+                    branch a scan cannot evaluate; user-settings.test.ts holds
+                    it.
+Status              enforced
 ```
 
 ### INV-DAYNOTE-001 -- one note per day, written without reading first
@@ -7649,9 +10721,12 @@ Status              enforced
 ```text
 Statement           A queued AI-relay prompt is claimed by exactly one agent
                     poll, answered at most once, and handed to the browser at
-                    most once.
-Source of truth     ai_relay_prompts.status, with claimed_by and the deadlines
-                    beside it.
+                    most once. Only the one credential serving the user's chat
+                    claims, and only the credential that claimed a turn may
+                    answer it or adopt it from a reconnected session (#2176).
+Source of truth     ai_relay_prompts.status, with claimed_by, claimed_credential
+                    and the deadlines beside it; ai_relay_agents.agent_credential
+                    and agent_seen_at for the credential serving the chat.
 Enforcement         backend/src/ai/relay/ai-relay.service.ts. The claim is a CTE selecting
                     the oldest pending, unexpired row FOR UPDATE SKIP LOCKED
                     and an UPDATE that re-checks status = 'pending', so a second
@@ -7664,7 +10739,20 @@ Enforcement         backend/src/ai/relay/ai-relay.service.ts. The claim is a CTE
                     reconnecting browser cannot be shown one answer twice. The
                     claim and the agent's inactivity clock commit together, so a
                     failed clock write rolls the claim back and the next poll
-                    takes it. Buffered confirmation cards use ON CONFLICT
+                    takes it. Before the claim, the same transaction upserts
+                    ai_relay_agents (holdChat): the caller keeps or takes the
+                    chat only when no credential holds it, it is the holder, or
+                    the holder has been quiet past CONNECTED_WINDOW_MS with no
+                    turn in flight or just answered; the upsert's row lock
+                    serialises a takeover against the holder's claim. A holder
+                    whose agent_seen_at is younger than HOLD_REFRESH_MS (a third
+                    of the window) keeps the chat without writing, which no
+                    takeover can contest, since one needs the full window of
+                    quiet. The answer
+                    and the report_progress adoption add claimed_credential =
+                    the caller's credential, so another credential of the same
+                    user holding the promptId writes nothing. Buffered
+                    confirmation cards use ON CONFLICT
                     (user_id, id) DO NOTHING RETURNING to tell a duplicate from
                     an insert. The one part that stays in memory is
                     backend/src/ai/relay/relay-stream.registry.ts, the open SSE sockets this
@@ -7684,11 +10772,928 @@ Required tests      Two connections and two instances:
                     skipped rather than queued, a second post_response refused,
                     an answer for an unclaimed turn refused, a late answer handed
                     over exactly once, an expired prompt never claimed, one
-                    user's prompt never handed to another's agent, the buffered
+                    user's prompt never handed to another's agent, another
+                    credential's poll and answer refused while the holder holds
+                    the chat, one holder out of two concurrent credentials, a
+                    takeover only from a quiet holder with no turn in flight,
+                    the buffered
                     cards drained oldest-first and only once, and an idempotent
                     sweep). backend/test/integration/postgres-event-bus.integration.spec.ts
                     proves the wake-up crosses two instances, including after
                     both connections are dropped.
+Status              enforced
+```
+
+## Categories
+
+Design: `docs/specs/transfer-categories.md` (discussion #2387). A category gains
+a type, `income`, `expense` or `transfer`; the four entries below are what the
+type must not break. All four are `unenforced` until the pull request that
+builds each mechanism (the specification's section 2) moves it.
+
+### INV-CATEGORY-001 -- a Transfer category is held only by a transfer row
+
+```text
+Statement           No category row holds a category whose type is transfer.
+                    A category row is an ordinary transaction, a split's
+                    category line, a scheduled ordinary transaction, a
+                    scheduled split's category line, or an override line of
+                    one. A transfer row (a transfer leg, a split's transfer
+                    line and the row it links, and their scheduled forms)
+                    accepts a category of any type. A payee's default
+                    category, an asset account's asset category, a payroll
+                    deduction rule's category and a loan's interest and fee
+                    categories are never a Transfer category, and are refused
+                    from the release that can first create one (PR 2).
+Source of truth     The category's type (categories.category_type, added in
+                    PR 2) against the row's own kind: transactions.is_transfer,
+                    transaction_splits.transfer_account_id, their scheduled
+                    counterparts, and for an override its schedule's
+                    is_transfer.
+Enforcement         The fit helper (fitCategory, fitCategories in
+                    backend/src/categories/category-fit.ts), asked by every
+                    path that writes a category onto a row inside its write
+                    transaction and before the first write, with the row's
+                    holder; a command over many rows (bulk update, a rule run,
+                    an import) skips the rows a category does not fit, with a
+                    reason. A source scan
+                    (backend/src/categories/category-fit.guard.spec.ts) fails
+                    a category write on a row entity or row table that does
+                    not ask the helper. The BEFORE row trigger under an
+                    advisory lock per category owner on transactions,
+                    transaction_splits, scheduled_transactions and
+                    scheduled_transaction_splits, and an override's
+                    category_id checked against its schedule, shipped with
+                    the type in PR 2 (specification sections 11 and 13); the
+                    override's split JSON is held by the service, and a line
+                    that does not fit refuses the post.
+Concurrency scope   category owner: every category write takes the owner's
+                    advisory lock shared and a type change takes it
+                    exclusive (specification section 12; the mechanism the
+                    maintainer approved on issue #2452).
+Retry semantics     A refused write wrote nothing, and a retry is refused
+                    again.
+Crash semantics     -- (the check and the write share one transaction)
+Failure response    400 from the service; from the backstop, SQLSTATE 23514
+                    with constraint name category_fits_row, which alone is
+                    answered as 400 (every other 23514 stays a 500).
+Required tests      The entry-point integration matrix of specification
+                    section 4 (backend/test/integration/category-fit-*.spec.ts);
+                    the backstop on each table; a two-connection race of a
+                    type change against a row write.
+Status              enforced
+```
+
+Every path the specification's section 4 lists asks the helper, and the
+matrix holds each with a Transfer, an Income or Expense, and no category. A
+stored setting a previous release wrote (a payee default, an asset category) is
+skipped where it is applied, the row written uncategorized. A Money import that
+merges a file category into an existing Transfer category of the same name
+writes no category row with it (`fitMnyCategory`).
+
+### INV-CATEGORY-002 -- one category per transfer
+
+```text
+Statement           A category write on a transfer sets both of its legs to
+                    that category in one transaction, and a split's transfer
+                    line together with the row it links. Across two owners it
+                    sets the writer's leg only: a category belongs to one
+                    person. A request whose category both legs already hold is
+                    not a write; one that differs from either leg's is. Legs that differ before this work keep their
+                    values until the next category write.
+Source of truth     transactions.category_id on both legs (linked by
+                    linked_transaction_id); transaction_splits.category_id and
+                    the linked row's category_id.
+Enforcement         Every category write on a transfer sets its other side in
+                    the same transaction: transferLegColumns (create),
+                    updateTransfer and the conversions write both legs; the
+                    plain patch, bulk update, a rule's set_category and the
+                    assistant's categorize action reach the other leg, or a
+                    split transfer line together with its linked row, through
+                    backend/src/transactions/transfer-category-partner.ts,
+                    locked with the row and recorded for undo; a split's
+                    transfer line writes its linked row; the scheduled post
+                    passes one category to both; a Money import gives both
+                    legs the outgoing leg's category. Across two owners there
+                    is no partner and the writer's leg alone is written.
+Concurrency scope   transfer: both legs locked in ascending id
+                    (lockTransactionRows), a split parent before the row its
+                    transfer line links, transactions before splits
+                    (docs/concurrency-and-idempotency.md section 5).
+Retry semantics     Idempotent: a repeated write sets the same values.
+Crash semantics     -- (both legs in one transaction)
+Failure response    -- (a write either sets both legs or refuses)
+Required tests      The entry-point integration matrix of specification
+                    section 4, each row checking both legs.
+Status              enforced
+```
+
+Each of the one-legged paths the specification's section 4 cited (the plain
+`PATCH /transactions/:id`, bulk update, `updateSplitTransferLeg`, a rule's
+`convert_to_transfer` with `clearCategory: false`, the QIF payee default, the
+Money importer, the removal of a split line collapsing into a transfer) now
+writes both sides or none, and the matrix checks both. Legs that already
+differed keep their values until the next category write; nothing rewrites
+them.
+
+### INV-CATEGORY-003 -- a category's type is its parent's
+
+```text
+Statement           A category's type is income, expense or transfer and
+                    equals its parent's type, for every category written from
+                    PR 2 on. categories.category_type is the only statement of
+                    it: the legacy is_income flag and its mirror were dropped
+                    (#2478, 20261127205950_categories_drop_is_income.sql), and
+                    the API neither accepts nor returns isIncome.
+Source of truth     categories.category_type (PR 2), categories.parent_id.
+Enforcement         backend/src/categories/categories.service.ts gives a new
+                    child its parent's type and refuses a type change or a
+                    move while a holder would no longer fit (INV-CATEGORY-001).
+                    In the database the categories triggers
+                    trg_categories_sync_type (gives a child its parent's type
+                    on every insert and move) and trg_categories_cascade_type
+                    (a re-type reaches the subtree) hold it for a write that
+                    bypasses the service. A backup or an undo snapshot taken
+                    before 1.22.0 carries only is_income; the restore and the
+                    undo give it the type the flag named
+                    (backend/src/categories/legacy-income-flag.util.ts). Rows
+                    that existed before the type keep their own type, so a
+                    child may still differ from its parent until the category
+                    or an ancestor is next moved or re-typed; that is why the
+                    status is partial.
+Concurrency scope   category
+Retry semantics     --
+Crash semantics     -- (one transaction)
+Failure response    400 on a type change or a move that a holder refuses, and
+                    on a request that sends isIncome (forbidNonWhitelisted).
+Required tests      Integration: a child takes its parent's type on insert and
+                    on a move, and a re-type reaches the subtree
+                    (category-type-schema.integration.spec.ts); the migrations
+                    replayed onto a baseline that has is_income drop it and
+                    the trigger still types a child
+                    (migration-path.integration.spec.ts). Unit: schema.sql has
+                    no is_income (legacy-category-type-restore.spec.ts, which
+                    parses it); a pre-1.22.0 backup row and undo snapshot take
+                    the type their flag named (legacy-income-flag.util.spec.ts,
+                    legacy-category-type-restore.spec.ts,
+                    action-history.service.spec.ts).
+Status              partial
+```
+
+The violation exists in today's data: a moved category was re-typed alone and
+its children kept their flag (`CategoriesService.update` before PR 2), and the
+Money importer stored each category's own flag. The backfill kept each child's
+own type, because re-typing it would move figures (no migration, decision 3),
+and the migration counted the mismatches (specification section 11). A mismatch
+lasts until the category or an ancestor is next moved or re-typed.
+
+### INV-CATEGORY-004 -- an expense is a category of type expense
+
+```text
+Statement           A reader that means "expense" tests the type for expense,
+                    through one typed helper per layer, and never reads "not
+                    income" as expense. A Transfer category is never counted
+                    as spending or as income.
+Source of truth     categories.category_type (PR 2).
+Enforcement         One typed helper per layer: backend/src/categories/
+                    category-type.util.ts (categoryTypeOf, isIncomeCategory,
+                    isExpenseCategory, categoryTypeIs for SQL) and
+                    frontend/src/lib/category-type.ts. A source scan per
+                    layer (backend/src/common/category-type.guard.spec.ts,
+                    frontend/src/lib/category-type.guard.test.ts) fails a new
+                    raw isIncome or is_income read; a budget line's own
+                    column carries the income-flag-ok marker.
+Concurrency scope   -- (read path)
+Retry semantics     -- (read path)
+Crash semantics     -- (read path)
+Failure response    --
+Required tests      Unit tests of the helpers; the source scan.
+Status              enforced
+```
+
+The violation was latent: while no Transfer category exists, "not income" and
+"expense" pick the same categories. From the first Transfer category on, every
+reader the sweep missed would count it as spending; the sweep and the two scans
+close that.
+
+### INV-CATEGORY-005 -- a category's mark and tax treatment fit its type
+
+```text
+Statement           A category's budget mark and tax treatment are values its type takes (plan section 6). Income takes REGULAR_INCOME or IRREGULAR_INCOME and TAXABLE_INCOME, NON_TAXABLE_INCOME or INFORMATIONAL; expense takes NEED, WANT or SAVING and DEDUCTIBLE, CREDIT, TAX_PAID or INFORMATIONAL; transfer takes NEED, WANT or SAVING and DEDUCTIBLE, CREDIT or INFORMATIONAL.
+Source of truth     categories.category_type, categories.budget_mark, categories.tax_treatment,
+                    category_tax_lines.tax_treatment (a line's own treatment, issue #3047;
+                    assertLinkTreatmentValid on write, clearUnfitLinkTreatments on a re-type).
+Enforcement         Service validation, no database constraint (the CHECKs
+                    chk_categories_budget_mark and chk_categories_tax_treatment only bound the
+                    value set, not the pairing with the type). assertBudgetMarkFits and
+                    assertTaxTreatmentFits in backend/src/categories/category-classification.ts
+                    refuse a misfit write with 400. A move or type change re-types the subtree
+                    and then clearUnfitBudgetMarks and clearUnfitTaxTreatments clear, in the same
+                    transaction, the marks and treatments that no longer fit on the root and its
+                    descendants; the response lists what was cleared and the undo snapshot
+                    restores it (category-undo-snapshot.ts). The Money import and QIF import
+                    drop a misfit mark (warning categoryMarkDropped) and fall back to the type's
+                    default treatment (write-category-attributes.ts, qif-category-tax.ts).
+Concurrency scope   per user (the category rows are locked FOR UPDATE before the clear)
+Retry semantics     A repeated write is idempotent.
+Crash semantics     The clear and the re-type share one transaction; nothing half-applied.
+Failure response    400 for a misfit write; a move succeeds and lists the cleared values
+Required tests      Integration: test/integration/category-groups.integration.spec.ts
+                    ("budget marks (CT-1)"), tax-forms.integration.spec.ts ("a move to an income
+                    parent clears the treatments that no longer fit and lists them"). Unit:
+                    categories.service.classification.spec.ts, categories.service.tax.spec.ts.
+                    Source scan: src/common/category-classification.guard.spec.ts names every
+                    writer of budget_mark or tax_treatment (the service, the helpers, the undo
+                    snapshot, the Money writer, the QIF writer) with the fit check it calls, and
+                    fails a new writer or a writer that loses its check.
+Status              enforced
+```
+
+The database refuses an unknown value but not a pairing with the wrong type;
+the source scan is what fails a write that skips the helpers (a new importer,
+a raw query). Plan: docs/specs/category-tax-groups.md section 7, CT-1.
+
+### INV-CATEGORY-006 -- a category's tax lines each belong to their tax form
+
+```text
+Statement           Each tax form line a category is reported on names a tax form, optionally one of that form's lines, and optionally a copy, all of the category's owner; one form, line and copy appears once per category.
+Source of truth     category_tax_lines (category_id, tax_form_id, tax_form_line_id, tax_form_copy), tax_form_lines.tax_form_id.
+Enforcement         database/migrations/20261213151046_category_tax_lines.sql (issue #3016).
+                    The composite foreign key fk_category_tax_lines_line
+                    (tax_form_line_id, tax_form_id) -> tax_form_lines(id, tax_form_id) refuses a
+                    line of another form; tax_form_id is NOT NULL, so a line never stands without
+                    its form. fk_category_tax_lines_category_owner and
+                    fk_category_tax_lines_form_owner carry user_id, so a link cannot cross
+                    owners. uq_category_tax_lines_link (UNIQUE NULLS NOT DISTINCT on category,
+                    form, line and copy) refuses a repeated link. Every key cascades, so deleting
+                    the category, the form or the line deletes the links naming it. The service
+                    pre-checks with assertTaxLinesValid (404 for another owner's form or line,
+                    400 for a line of another form or a repeated link) and writes through
+                    replaceCategoryTaxLines (src/categories/category-tax-lines.ts), which locks
+                    the category row first, so two replaces of one category's list never merge.
+                    The tags a link requires (category_tax_line_tags, migration 20261213174131,
+                    issue #3021) are same-owner by construction too:
+                    fk_category_tax_line_tags_link_owner and fk_category_tax_line_tags_tag_owner
+                    carry user_id, both cascade, and the replace writes them with the links it
+                    inserts; assertTaxLinesValid refuses another owner's tag (404) and locks the
+                    tags it checks (FOR KEY SHARE), so a concurrent tag delete waits.
+                    The payees a link counts (category_tax_line_payees, migration
+                    20261214201024, issue #3044) are the same: fk_category_tax_line_payees_link_owner
+                    and fk_category_tax_line_payees_payee_owner carry user_id (payees gains
+                    uq_payees_id_user for the second), both cascade, assertTaxLinesValid refuses
+                    another owner's payee (404) and locks the payees it checks (FOR KEY SHARE).
+                    The superseded columns categories.tax_form_id, tax_form_line_id and
+                    tax_form_copy keep their old constraints until a later release drops them;
+                    nothing reads them, and the replace mirrors the first link into them for the
+                    previous release.
+Concurrency scope   per category row (the replace's FOR UPDATE)
+Retry semantics     A repeated write is idempotent: the same list replaces the same list.
+Crash semantics     The replace's delete and insert share the caller's transaction; nothing partial.
+Failure response    400 or 404 from the service; 23503 or 23505 from a write that skips it
+Required tests      Integration: test/integration/category-tax-schema.integration.spec.ts
+                    ("refuses a line from a different form (CT-2)", "refuses one form, line and
+                    copy twice on a category", the delete-a-form, delete-a-line and
+                    delete-a-category cases), tax-forms.integration.spec.ts ("refuses a line of
+                    another form and a link named twice, writing nothing").
+Status              enforced
+```
+
+Deleting a line deletes only the links naming it; deleting a form deletes the
+links to it and to its lines; a category keeps its other links. Plan: CT-2.
+
+### INV-CATEGORY-007 -- a percentage exists only on a deductible or credit treatment
+
+```text
+Statement           A category's tax_percentage is set only when its tax_treatment is DEDUCTIBLE or CREDIT, and lies in (0, 100].
+Source of truth     categories.tax_percentage, categories.tax_treatment; the same pair on
+                    category_tax_lines (issue #3047), held by chk_category_tax_lines_tax_percentage
+                    and chk_category_tax_lines_tax_percentage_treatment.
+Enforcement         CHECK chk_categories_tax_percentage_treatment
+                    (tax_percentage IS NULL OR tax_treatment IN ('DEDUCTIBLE','CREDIT')) and
+                    chk_categories_tax_percentage (0 < tax_percentage <= 100). The service
+                    (resolveCategoryTaxFields in category-classification.ts) clears the percentage
+                    when the treatment changes to one that takes none, so a normal edit never
+                    meets the CHECK. The Money and QIF imports never set a percentage.
+Concurrency scope   per category row
+Retry semantics     A repeated write is idempotent.
+Crash semantics     Atomic in the statement.
+Failure response    400 from the service; 23514 from a write that skips it
+Required tests      Integration: category-tax-schema.integration.spec.ts ("refuses a percentage
+                    on TAXABLE_INCOME and accepts one on DEDUCTIBLE (CT-3)", "refuses a percentage
+                    outside (0, 100]"); tax-forms.integration.spec.ts ("clears the percentage when
+                    the treatment changes away").
+Status              enforced
+```
+
+Plan: CT-3.
+
+### INV-CATEGORY-008 -- unticking Include on Tax Reports keeps the tax settings
+
+```text
+Statement           Clearing tax_include does not change tax_treatment, tax_percentage, the form, the line or the copy. Only the Tax Summary reads tax_include.
+Source of truth     categories.tax_include and the five tax columns.
+Enforcement         None structural: no code path clears the tax fields on untick, and
+                    getTaxSummary is the only reader of tax_include. The Money and QIF imports
+                    rely on it (7 categories in the maintainer's file and all 41 in the German
+                    file carry a line with fTax off).
+Concurrency scope   per category row
+Retry semantics     A repeated write is idempotent.
+Crash semantics     --
+Failure response    --
+Required tests      Integration: tax-forms.integration.spec.ts ("defaults the treatment, keeps
+                    every field when unticked, ..."); mny-import-category-attributes.integration.spec.ts
+                    ("... with tax_include off on all 41 linked categories"). Source scan:
+                    src/common/category-classification.guard.spec.ts (the only SQL that nulls a
+                    tax column is the fit clear, resolveCategoryTaxFields reads taxInclude only
+                    to set or tick it, nothing else branches on it being false).
+Status              enforced
+```
+
+Held by the absence of a clearing path, by the two specs and by the source
+scan, not by a constraint. Plan: CT-4.
+
+### INV-CATEGORY-009 -- an abbreviation names one category of its owner
+
+```text
+Statement           Two categories of one owner never share an abbreviation, compared case-insensitively.
+Source of truth     categories.abbreviation.
+Enforcement         Partial unique index uq_categories_user_abbreviation on
+                    (user_id, lower(abbreviation)) WHERE abbreviation IS NOT NULL. The service
+                    pre-checks with assertAbbreviationFree and translates the unique violation
+                    (isUniqueViolationOf, ABBREVIATION_UNIQUE_INDEX) into 409. The Money import
+                    keeps the lowest hcat's abbreviation and warns (duplicateCategoryAbbreviation).
+Concurrency scope   per user
+Retry semantics     A repeated write with its own value is accepted.
+Crash semantics     Atomic in the statement.
+Failure response    409 Conflict
+Required tests      Integration: category-groups.integration.spec.ts ("abbreviations (CT-5)"),
+                    category-tax-schema.integration.spec.ts ("refuses a duplicate abbreviation per
+                    owner, case-insensitively (CT-5)").
+Status              enforced
+```
+
+Plan: CT-5.
+
+### INV-CATEGORY-010 -- a budget line's effective group is computed in one place
+
+```text
+Statement           A budget line's group is its own category_group when set, else the group named by its category's effective budget mark (NEED, WANT or SAVING), else none; the 50/30/20 summary, the Health Score, the budget reports and the wizard read it the same way.
+Source of truth     budget_categories.category_group, categories.budget_mark and its ancestors.
+Enforcement         backend/src/budgets/effective-budget-group.util.ts (effectiveBudgetGroup,
+                    loadEffectiveBudgetMarks) over backend/src/categories/category-effective.util.ts
+                    (resolveEffectiveCategoryValues, the nearest-ancestor rule). Readers call the
+                    helper; no database rule. The income marks never name a group.
+Concurrency scope   per budget
+Retry semantics     A read; safe.
+Crash semantics     --
+Failure response    --
+Required tests      Unit: effective-budget-group.util.spec.ts, category-effective.util.spec.ts;
+                    integration: category-groups.integration.spec.ts ("reads the effective mark and
+                    group through two ancestors"). Source scan:
+                    src/common/category-classification.guard.spec.ts (no raw budget_mark or
+                    category_group read, no second mark-to-group map, no comparison of a raw
+                    group outside the helper).
+Status              enforced
+```
+
+Held by the helper's unit specs and the source scan. Plan: CT-6.
+
+### INV-CATEGORY-011 -- groups, forms and lines are the ledger owner's reference data, read by a joint grantee
+
+```text
+Statement           category_groups, tax_forms and tax_form_lines belong to the ledger owner; a joint-account grantee reads them as it reads the owner's categories and never writes them in its own name.
+Source of truth     the three tables' user_id.
+Enforcement         Row-level security. The policies category_groups_isolation,
+                    tax_forms_isolation and tax_form_lines_isolation in
+                    20261211195328_category_tax_groups.sql allow the owner, the RLS bypass, and an
+                    active account_delegates grant (the delegation read arm, the same shape as
+                    categories); WITH CHECK is owner-only, and a RESTRICTIVE
+                    <table>_owner_delete policy (20261212144756_delegate_delete_owner_only.sql)
+                    keeps DELETE owner-only. A grantee's create goes through
+                    backend/src/categories/joint-categories.service.ts, which writes as the owner
+                    after assertCategoryCreateGranted.
+Concurrency scope   per owner
+Retry semantics     A repeated create is a 409 on the name.
+Crash semantics     --
+Failure response    404 or an empty read for a stranger; a refusal for an ungranted create
+Required tests      Integration: joint-accounts.integration.spec.ts ("creates the category AS THE OWNER")
+                    covers the grantee's category create path, and tax-forms.integration.spec.ts and
+                    category-groups.integration.spec.ts cover owner isolation ("does not show
+                    another owner's forms", "lets another user have a group of the same name").
+                    category-tax-delegate-read.integration.spec.ts (a grantee reads the owner's
+                    groups, forms and lines under enforced RLS, a stranger and a revoked
+                    delegate read none, a create in the owner's name is refused, an edit is not
+                    applied, a delete removes nothing while the owner's own delete still
+                    works). rls-delegate-delete.guard.spec.ts fails a table given the delegation
+                    read arm without its owner-only delete policy.
+Status              enforced
+```
+
+The policy is present and shaped like the categories policy, and the read,
+write and delete refusals are proved under enforced row-level security. Plan: CT-9.
+
+### INV-TAXSUM-001 -- the Tax Summary counts a transfer once, on its outgoing leg, and only under a tax-included category; a deductible or credit one only into a tax-advantaged account
+
+```text
+Statement           A transfer enters the Tax Summary only as its outgoing (negative) leg, whole or as a split's transfer line, and only when that leg's category has tax_include = true. The incoming leg is never counted. Under a DEDUCTIBLE or CREDIT category the leg counts only when its own account is not tax-advantaged and its other account is one of the owner's that is; a leg leaving a tax-advantaged account (a withdrawal, or a move between two of them) never counts, and one into an unflagged account or into another person's account is left out of every figure and counted in uncountedTransferCount. One exception: a transfer a retirement plan's kind with a tax treatment counts leaves both rules and is reported by the plan, on the plan account's leg (a transfer out as a negative amount) and in the plan's year (INV-RETIRE-005).
+Source of truth     transactions.is_transfer, transactions.amount, transactions.linked_transaction_id, transaction_splits.transfer_account_id, categories.tax_include, categories.tax_treatment, accounts.is_tax_advantaged.
+Enforcement         getTaxSummary in backend/src/built-in-reports/tax-recurring-reports.service.ts
+                    (rows in tax-summary-query.ts). Two UNION arms add the transfer rows: a
+                    whole transfer row (t.is_transfer = true AND t.amount < 0, joined to a
+                    category with tax_include = true) and a split line with a transfer
+                    (ts.transfer_account_id IS NOT NULL AND ts.amount < 0, same join), each
+                    flagged transfer_leg so it never reads as income or an expense
+                    (INV-REPORT-003). The ordinary arm keeps t.is_transfer = false. Each
+                    transfer arm returns the tax-advantaged flag of the leg's own account
+                    (from_tax_advantaged) and of its other account (to_tax_advantaged: the
+                    linked row's account for a whole row, the line's transfer_account_id for
+                    a split line, joined only on the same ledger, da.user_id = $1).
+                    transferRefusal (tax-summary-sections.ts) applies the rule under each tax
+                    form line's own treatment, and summarizeTaxRows leaves a row no line
+                    counts out of every figure and counts the refused transfers. Before that,
+                    applyRetirementPlans (tax-summary-plans.ts) drops the rows a retirement
+                    plan's treated kind counts.
+Concurrency scope   per request
+Retry semantics     A read; safe.
+Crash semantics     --
+Failure response    --
+Required tests      Integration: backend/test/integration/tax-summary-v2.integration.spec.ts
+                    ("counts a transfer once, on its outgoing leg, whole or as a split line
+                    (CT-7)", "counts a deductible transfer only into a tax-advantaged
+                    account, whole or as a split line (CT-7, issue #3002)"); for the
+                    exception, tax-summary-retirement-plans.integration.spec.ts beside it.
+Status              enforced
+```
+
+A cross-owner transfer is not counted under a DEDUCTIBLE or CREDIT category
+and is counted in uncountedTransferCount: the owner's ledger cannot see
+whether the other person's account is tax-advantaged
+(docs/specs/category-tax-groups.md section 15).
+
+## Investment charges
+
+Design: `docs/specs/investment-charges.md` (issue #2481, specification issue
+#2655). An investment transaction gains charge lines and a distribution an
+income category. The six entries below are what that must not break. All six
+are `unenforced`: nothing is built, and each entry says what the system does
+today in the place of the claim. The pull request that builds a mechanism
+moves its entry.
+
+### INV-CHARGE-001 -- `commission` is the sum of the row's charge lines
+
+```text
+Statement           For an action that takes charge lines (BUY, SELL,
+                    DIVIDEND, INTEREST, CAPITAL_GAIN, REINVEST,
+                    RETURN_OF_CAPITAL and their refinements),
+                    investment_transactions.commission equals the sum of the
+                    row's investment_transaction_charges amounts at money
+                    precision. A row of any other action owns no line. One
+                    figure is outside the equality: a negative commission,
+                    a rebate a file import recorded, which no line can state
+                    (a line's amount is never negative) and which owns none.
+                    Cost basis, proceeds and realized gains read commission
+                    and total_amount exactly as before, so the lines are a
+                    breakdown of one figure and never a second figure.
+Source of truth     investment_transaction_charges; commission is a stored
+                    sum written in the same transaction.
+Enforcement         In the service, writeInvestmentCharges
+                    (securities/investment-charge-lines.ts) writes the lines
+                    and commission together, from one plan
+                    (resolveChargePlan), and investment-charges.guard.spec.ts
+                    fails any other file that inserts or updates the lines
+                    table. The backfill gives every commission written before
+                    the table its line, and a restore of an artifact without
+                    the table runs the same SQL function
+                    (backfill_investment_charge_lines). The database holds
+                    it at commit: migration 20261201213205_investment_charges
+                    .sql defines the function of a DEFERRABLE INITIALLY
+                    DEFERRED constraint check (constraint name
+                    investment_commission_is_charge_sum), which refuses a
+                    commission that is not the sum of the lines, admits a
+                    negative commission only with no line, and refuses a
+                    line on an action that takes none; it reads the action
+                    list from the SQL function investment_action_takes
+                    _charges, which the guard spec compares with
+                    actionTakesChargeLines in both directions. Migration
+                    20261208033446_investment_commission_check_triggers.sql
+                    (the release after the one that shipped the lines,
+                    marked contract-after 1.22.0) settles what a pod of the
+                    release before the lines wrote during its rollout,
+                    through the SQL function settle_investment_charge_lines
+                    (a commission with no line gets its line by the
+                    backfill's investment-row step,
+                    backfill_investment_row_charge_lines, never its
+                    scheduled-line step, which would clear the commission a
+                    scheduled split distribution holds as the sum of its
+                    template lines; a line on an action that takes none is
+                    removed; a commission its lines do not come to keeps its
+                    figure and the lines are brought to it: none for zero or
+                    a rebate, the first line resized when there is one line
+                    or the lines come to more, one uncategorized FEE line of
+                    the difference added when they come to less, or the
+                    difference on the last line of a row at the limit of
+                    20), and installs the two triggers, as
+                    database/schema.sql does. A restore of a backup whose
+                    rows show it was taken before the check runs the same
+                    function for the rows it inserts
+                    (restore-legacy-normalizations.ts). The check takes
+                    effect in the first release after v1.22.0, the release
+                    that ships the lines: merged before that tag, a 1.21.x
+                    pod still serving during a rolling update would have its
+                    investment writes refused at commit. A legacy
+                    commission on an action that takes no lines owns no line
+                    and is outside the equality.
+Concurrency scope   holding: the write holds lockHoldingScope and the row
+                    lock it already takes.
+Retry semantics     A replace of the same set of lines is idempotent.
+Crash semantics     One withScopedDb transaction: lines, commission, total,
+                    cash row and holdings commit together or not at all.
+Failure response    400 from the service for a line on an action that takes
+                    none. 23514 from the check (a 500: it is a defect in a
+                    writer, never a user error).
+Required tests      Unit for the action list and for the plan over a row a
+                    previous-release pod wrote; PG integration for the sum
+                    after create, update, replace, undo and restore, for the
+                    check refusing a direct write and admitting a negative
+                    commission only with no line, for the migration settling
+                    each previous-release shape and installing the check
+                    (a scalar-only write refused after it, a replacement of
+                    the lines judged at commit, a mismatched sum and a line
+                    on an ineligible action refused, a re-apply a no-op,
+                    and a scheduled split distribution's commission and an
+                    override's left as they are, by the migration and by
+                    the restore's per-user call);
+                    the source scan of the SQL function against the
+                    constant; the restore normalization's evidence and
+                    call. (investment-charges.util.spec.ts,
+                    restore-legacy-normalizations.spec.ts,
+                    investment-charge-plan.spec.ts,
+                    investment-charges.guard.spec.ts,
+                    investment-charges.integration.spec.ts,
+                    investment-commission-check-migration.integration
+                    .spec.ts, migration-path.integration.spec.ts,
+                    backup-restore.integration.spec.ts)
+Status              enforced
+```
+
+A legacy non-zero `commission` on SPLIT, ADD_SHARES, REMOVE_SHARES or a
+transfer leg is left as stored by the migration and is outside the equality
+(specification section 11.2); no write can change it to another non-zero
+value.
+
+### INV-CHARGE-002 -- a cash distribution deposits its gross less its charges, and reports the gross
+
+```text
+Statement           For DIVIDEND, INTEREST, CAPITAL_GAIN (and its
+                    refinements) and RETURN_OF_CAPITAL, total_amount and the
+                    linked cash row are the gross less the charges. The
+                    income a DIVIDEND, INTEREST or CAPITAL_GAIN reports is
+                    the gross, total_amount + commission, on every surface
+                    that reports income; a figure that measures a gain or a
+                    return counts the net, total_amount. A return of capital
+                    reduces the basis by the net. A REINVEST is unchanged:
+                    its charges are in its basis and in its income.
+Source of truth     investment_transactions.total_amount and commission. The
+                    gross is derived from the two and stored nowhere.
+Enforcement         investment-amount.util.ts and cash-impact.util.ts hold the
+                    cash distributions in the disposal branch, so every path
+                    that derives a total or a cash amount through them (the
+                    API and the form, bulk create, an embedded split line,
+                    a scheduled posting, the assistant, MCP, an email
+                    receipt) stores the net; an update that changes only
+                    the charges holds the principal
+                    (totalWithChargesChanged), decided by
+                    resolveEditedInvestmentAmounts, which update() and the
+                    edit preview both call, so the card a person confirms
+                    shows the total the commit writes; charges above the
+                    gross are refused before the write
+                    (assertChargesWithinGross). investmentIncomeAmount
+                    answers the gross and investmentIncomeReceived the net,
+                    and the readers of specification 5.3 go through one of
+                    the two; the client's copies (investmentIncomeAmount,
+                    computeInvestmentCashImpact, the form's total) match.
+                    A scheduled trade's total is the deposit: its posting
+                    states the template's lines and that total, so the
+                    posted price is the gross, and the projection
+                    (ScheduledEffectiveAmountService) reads the same
+                    deposit; a scheduled split's investment line posts its
+                    template's lines through createEmbeddedForSplit, its
+                    cash the gross less them. The backfill cleared a
+                    commission left on a scheduled split line that is a
+                    cash distribution, so no schedule posts a smaller
+                    deposit than it did. The file importers compute their
+                    own totals by the same rule. A row that states an
+                    amount keeps it as the net the file says arrived (QIF
+                    `T`, a CSV amount, a Money row's amount); the CSV tax
+                    column and the commission add to it to give the gross.
+                    A row that states none is derived as gross less
+                    charges (deriveInvestmentTotal for QIF and CSV,
+                    totalAmountOf for Money, the income splits less the fee
+                    splits for KMyMoney, beside its net cash row), and one
+                    whose derived net would be negative is refused before
+                    it writes (QIF and CSV, assertChargesWithinGross in the
+                    row's savepoint) or skipped and named (Money,
+                    chargesExceedGross). A Money row in another currency
+                    than its account converts its net and its charges at
+                    the file's own rate.
+Concurrency scope   -- (arithmetic; the write's own locks)
+Retry semantics     --
+Crash semantics     --
+Failure response    400 when the charges exceed the gross.
+Required tests      Unit for the three amount functions per base action; PG
+                    integration through the real writer for the dividend of
+                    specification 6.3 (deposit 7.50, income 10.00, return on
+                    7.50) and the cross-currency case at the row's own rate
+                    (INV-FX-002); each importer's explicit and derived
+                    amounts where its format has both.
+                    (investment-charges.util.spec.ts,
+                    investment-charges.integration.spec.ts,
+                    scheduled-investment-charges.integration.spec.ts,
+                    import-qif-investment-charges.integration.spec.ts for
+                    QIF's stated and derived 7.50 and the refused negative
+                    deposit, import-investment-processor.service.spec.ts
+                    and csv-parser.spec.ts for CSV, map-investments.spec.ts
+                    for Money's stated and derived 7.50, its skipped
+                    negative deposit and its cross-currency dividend at the
+                    file's rate, kmy-import-investments.integration.spec.ts
+                    and write-investments.spec.ts for KMyMoney)
+Status              enforced
+```
+
+### INV-CHARGE-003 -- charge lines and the income category are accepted or refused per action on every entry point, and a legacy `commission` never guesses between lines
+
+```text
+Statement           Whether an action takes charge lines and whether it
+                    takes an income category are two predicates, asked by
+                    every path that writes an investment transaction: the
+                    API and the form, an embedded split line, a schedule and
+                    its posting, every importer, the assistant, MCP and an
+                    email receipt. A refusal on one path is the same refusal
+                    on all. A request that states only commission is a no-op
+                    when the value equals the stored one (at the four places
+                    a request can state: a stored figure of more places
+                    resent rounded is the stored one), resizes or creates
+                    the single line when the row has at most one, and is
+                    refused when the value changed and the row has more than
+                    one. Every refusal is raised before the first write.
+Source of truth     actionTakesChargeLines and actionTakesIncomeCategory
+                    (incomeKind is non-null) beside the replay helpers, with
+                    the frontend mirror in investment-actions.ts.
+Enforcement         The two predicates and one resolver of the legacy scalar
+                    (resolveChargePlan, resolveIncomeCategoryId in
+                    securities/investment-charges.util.ts), called by
+                    InvestmentTransactionsService.create, update, the
+                    transfer edit, createEmbeddedForSplit and both previews,
+                    before the first write. Every path that writes through
+                    those methods (bulk create, a scheduled posting, the
+                    assistant, MCP, an email receipt) gets the same
+                    refusals. A schedule's template lines and income
+                    category are resolved by the same two functions inside
+                    the schedule write's transaction
+                    (resolveScheduledInvestmentCharges, and
+                    resolveScheduledSplitCharges for a scheduled split's
+                    line), and its posting hands them to create; an
+                    occurrence's split line states a commission that
+                    occurrenceChargesToPost judges against its template, at
+                    the override's write and at the posting. The split
+                    line's DTO (TransactionInvestmentSplitDto) carries the
+                    lines and the income category. The assistant's and
+                    MCP's manage_investment_transactions carry them,
+                    resolving each category among the caller's own
+                    (resolveToolInvestmentCharges) and committing what the
+                    card signed (investment-commit-args.ts); an email trade
+                    card states the profile's one commission, which the
+                    resolver makes one FEE line. The file importers, which
+                    never refuse a row they can import for its lines or its
+                    category (specification 7.4), ask the same two
+                    predicates through resolveImportedCharges: the lines
+                    the file states on an action that takes them (a CSV's
+                    commission and tax columns, KMyMoney's fee splits), the
+                    legacy single FEE line of one stated commission (QIF
+                    `O`, Money), none on an action that takes none, whose
+                    stated commission is kept as the legacy figure of
+                    specification 11.2 and whose stated lines and income
+                    category are left off and reported. Undo and redo
+                    restore through restoreInvestmentCharges and
+                    restorableIncomeCategoryId, the demo seed through
+                    writeInvestmentCharges.
+                    investment-writers.guard.spec.ts finds every file that
+                    inserts or saves an investment row and fails one not
+                    listed with the functions it must call, or one that
+                    stops calling them.
+Concurrency scope   -- (the write's own locks)
+Retry semantics     A refused write wrote nothing; a retry is refused again.
+Crash semantics     -- (the check and the write share one transaction)
+Failure response    400, with the keys of specification section 7.3. The
+                    ambiguous commission names the lines it could not choose
+                    between.
+Required tests      Unit for the predicates over every InvestmentAction
+                    member; a PG integration matrix of every refusal on
+                    every entry point, each asserted to have written
+                    nothing; the source scan. (investment-charges.util
+                    .spec.ts, investment-charge-plan.spec.ts,
+                    investment-charges.integration.spec.ts for the API and
+                    the ambiguous commission,
+                    investment-charges-split.integration.spec.ts,
+                    investment-charges-tools.integration.spec.ts,
+                    scheduled-investment-charges.integration.spec.ts;
+                    imported-charges.spec.ts for the importers' rules over
+                    every action, import-qif-investment-charges
+                    .integration.spec.ts for a QIF commission on a split
+                    kept with no line and a refused row writing nothing,
+                    write-investments.spec.ts for an income category left
+                    off a non-income action; investment-writers.guard
+                    .spec.ts)
+Status              enforced
+```
+
+### INV-CHARGE-004 -- a charge line holds an expense category and a distribution an income category
+
+```text
+Statement           investment_transaction_charges.category_id, when set,
+                    names the owner's own category of type expense.
+                    investment_transactions.income_category_id, when set,
+                    names the owner's own category of type income. The same
+                    holds for a schedule's template lines and income
+                    category. A category held by either cannot change to a
+                    type its holder does not take.
+Source of truth     categories.category_type against the holder.
+Enforcement         assert_category_has_type, called by BEFORE row triggers
+                    on investment_transaction_charges.category_id and
+                    investment_transactions.income_category_id under the
+                    category owner's shared advisory lock (constraint name
+                    category_type_fits_investment);
+                    category_held_as_investment_charge and
+                    category_held_as_investment_income consulted by
+                    categories_sync_type on a type change, under the
+                    owner's exclusive lock; the fit helper
+                    (categories/category-fit.ts) asked first by the service,
+                    its holder-to-type constant checked against the triggers
+                    in database/schema.sql in both directions
+                    (investment-charges.guard.spec.ts). The schedule
+                    holders take the same assertion from their own triggers:
+                    scheduled_investment_charges.category_id (expense), and
+                    investment_income_category_id on scheduled_transactions
+                    and scheduled_transaction_splits (income), and both
+                    held_as functions read them
+                    (scheduled-investment-charges.integration.spec.ts,
+                    with the two-connection races of a template line's
+                    category in both orders and of a schedule's and a split
+                    line's income category). A type a category takes from
+                    its parent is held the same way: categories_cascade_type
+                    re-types the subtree through each descendant's
+                    categories_sync_type, so a parent's type change and a
+                    move under a parent of the other type are refused while
+                    any descendant is held.
+Concurrency scope   category owner: a line or income-category write takes
+                    the owner's advisory lock shared, a type change takes it
+                    exclusive.
+Retry semantics     A refused write wrote nothing.
+Crash semantics     -- (the check and the write share one transaction)
+Failure response    400 naming the category from the service; from the
+                    backstop, SQLSTATE 23514 with the constraint name above,
+                    answered as 400; 404 for a category that is not the
+                    caller's.
+Required tests      Unit for the fit helper; PG integration for each trigger
+                    and for a type change refused while held, through a
+                    parent too; a two-connection race of a type change
+                    against a line write; the source scan of the constant.
+                    (investment-charges.integration.spec.ts, the races
+                    included, for a line and for a distribution, in both
+                    orders; scheduled-investment-charges.integration.spec.ts
+                    for a template line in both orders;
+                    investment-category-type-holders.integration.spec.ts for
+                    each of the five holders refusing a direct type change,
+                    its parent's type change and a move under a parent of
+                    the other type, a schedule's and a scheduled split
+                    line's Expense income category refused, and the
+                    remaining order of each scheduled income race;
+                    category-fit.spec.ts; investment-charges.guard.spec.ts)
+Status              enforced
+```
+
+### INV-CHARGE-005 -- an investment row's categories reach a category figure through one query, and its cash row never does
+
+```text
+Statement           A categorized charge line and a categorized distribution
+                    count in category reports and budgets, each once,
+                    through one shared query of postings. The linked cash
+                    row and the embedded split line of an investment
+                    transaction count in no category figure, whatever
+                    category they store. An uncategorized charge or
+                    distribution counts in none and is not an Uncategorized
+                    bucket. A VOID row emits no posting. A posting is
+                    converted at its row's own rate (INV-FX-002).
+Source of truth     investment_transaction_charges.category_id and
+                    investment_transactions.income_category_id for what
+                    counts; investment_transactions.transaction_id and
+                    transaction_split_id for what does not (INV-REPORT-001).
+Enforcement         investmentCategoryPostingsSql
+                    (backend/src/common/investment-category-postings.ts),
+                    one derived table of postings, unioned beside the
+                    linkage-excluded ledger by every consumer of the
+                    specification's section 9.4: the built-in category
+                    reports, budget actuals and the budget generator, the
+                    category page, the custom report engine, grouped totals
+                    and the assistant's breakdown and period comparison, and
+                    insights. The consumers that selected by category id
+                    gained the linkage exclusion. The migration
+                    20261202054350_investment_income_category_from_cash_row
+                    .sql moves an Income category an import left on a
+                    distribution's cash row to income_category_id, through a
+                    function the Money and KMyMoney writer and the restore
+                    of an older backup also call. The source scan
+                    backend/src/common/investment-category-postings.guard
+                    .spec.ts fails a per-category ledger read that carries
+                    the exclusion or the postings without the other.
+                    A cross-currency row that stores no positive rate
+                    posts in the security's currency, which each consumer
+                    converts on the row's date or withholds as incomplete
+                    with the pair named (specification section 12). The
+                    category page's per-account breakdown, the one figure in
+                    an account's own currency, reads such a posting (a
+                    reinvestment's, in its security's currency) in that
+                    currency at the rate on the posting's own day, and
+                    answers the account's total as null when there is none
+                    (readAccountTotalsInReportingCurrency,
+                    backend/src/built-in-reports/account-breakdown-fx.ts);
+                    its reporting-currency figure converts the posting from
+                    its own currency, never through the account's. The
+                    panel leaves an unknown account out of its bars and
+                    marks the total partial.
+Concurrency scope   -- (read path)
+Retry semantics     -- (read path)
+Crash semantics     -- (read path)
+Failure response    -- a report answers; a posting whose rate is unusable
+                    makes its figure incomplete, with the repair named.
+Required tests      Present: backend/test/integration/investment-category
+                    -postings.integration.spec.ts (the sign, the row's own
+                    rate, VOID, a reinvestment's currency, the 11.4 move, and
+                    one fixture answering the same category totals from ten
+                    consumers with a categorized imported cash row counting
+                    in none and a budget's excluded account honoured);
+                    backend/test/integration/investment-category-account
+                    -breakdown.integration.spec.ts (a reinvestment's posting
+                    in the account's currency at the rate on its day, the
+                    account's total null without one, and a categorized cash
+                    row adding nothing to its account); the unit cases in
+                    category-detail.service.spec.ts and the category page's
+                    component test of the partial panel; the source scan.
+Status              enforced
+```
+
+### INV-CHARGE-006 -- a trading charge is in its category and inside the gain, a category changes no investment figure, and both sides say so
+
+```text
+Statement           A categorized charge on a BUY, SELL, REINVEST or
+                    RETURN_OF_CAPITAL is reported as an expense of its
+                    category and is also inside the cost basis or the
+                    realized gain. No figure adds the two. Giving a line a
+                    category, a kind or a memo, or taking one away, moves no
+                    basis, no proceeds, no gain and no balance. Every
+                    surface that shows either side discloses the other: the
+                    gain surfaces with a fixed note, the category surfaces
+                    with tradingCharges, the part of the figure that is
+                    also inside a basis or a gain.
+Source of truth     The posting's basis_charge flag, derived from the
+                    owning row's action.
+Enforcement         The replays read commission and total_amount and never
+                    a line. The posting query carries basis_charge, and
+                    every category surface of specification section 10
+                    answers tradingCharges: Spending by Category (per
+                    category and overall), the Monthly Category Breakdown
+                    (per row and overall), Income vs Expenses, Cash Flow,
+                    the category page's summary and each budget line, with
+                    the assistant's and MCP's generate_report summary and
+                    get_budget_status naming it, and the MCP
+                    generate_report description saying it. The report
+                    components and pages disclose it through one component
+                    (TradingChargesNote, frontend/src/components/reports
+                    /TradingChargesNote.tsx): Spending by Category, the
+                    Monthly Category Breakdown, Income vs Expenses, Cash
+                    Flow, the Cash Flow Sankey, the category page's summary
+                    and each budget line in all three list styles; the gain
+                    surfaces of specification section 10 (Realized Gains,
+                    the Dividend Income report's capital gains, the security
+                    detail's position card with its Fees and taxes row, the
+                    investment report and the investment transaction
+                    history report) carry its fixed note
+                    (InvestmentGainNote, same file).
+Concurrency scope   -- (read path)
+Retry semantics     -- (read path)
+Crash semantics     -- (read path)
+Failure response    -- tradingCharges is null when its figure is null.
+Required tests      PG integration: the BUY and SELL of specification 6.1
+                    and 6.2 report a realized gain of 174.75 with no line
+                    categorized and with every line categorized, and
+                    category expenses of 25.25 with tradingCharges of
+                    25.25; component tests that each surface renders its
+                    disclosure. (investment-charge-double-view.integration
+                    .spec.ts holds the first, with the stored totals and the
+                    cash balance unmoved; investment-category-postings
+                    .integration.spec.ts the same 25.25 across the category
+                    consumers; TradingChargesNote.test.tsx and the test of
+                    each surface named above the second.)
 Status              enforced
 ```
 
@@ -7748,12 +11753,34 @@ Enforcement         The action list is a closed union: RULE_ACTION_TYPES and
                     assigns amount, account, date or status. The target
                     account's balance moves through AccountsService.updateBalance
                     (recalculateCurrentBalance for a future-dated row), by the
-                    counterpart's amount, never by a hand-rolled sum. The write
+                    counterpart's amount, never by a hand-rolled sum;
+                    convertRowToTransfer reads the target under that
+                    balance-write lock and refuses a closed one for every date
+                    (recalculateCurrentBalance does not check it), and a split's
+                    transfer line is refused by the split service's open check.
+                    The write
                     returns the accounts it moved (affectedAccountIds) and the
                     callers dispatch the net-worth recompute after the commit
                     (INV-CACHE-001). The run takes the row-lock of every target
                     account of its plan in one ascending-id statement
-                    (lockAccountsForBalanceWrite) before its first write. Undo of
+                    (lockRuleTargetsFindUnavailable, which takes
+                    lockAccountsForBalanceWrite) before its first write and
+                    reads them again under it; a target closed or deleted since
+                    the plan refuses the run with 409 PREVIEW_CHANGED before any
+                    write, carrying the fingerprint a preview now returns (in
+                    which the action is skipped as transfer_account_unavailable).
+                    The run is not re-planned into that skip: it commits only
+                    the plan that was previewed (INV-RULE-003). A
+                    create or an import (applyToNew) plans from target accounts
+                    read without a lock; the first time a row's plan has a
+                    structure, before that row's first rule write, every target
+                    the rules name is row-locked in one ascending statement with
+                    the same balance-write lock and read again
+                    (openRuleTargetsPlanner, lockRuleTargetsFindUnavailable); a
+                    target closed or deleted since is dropped and the row planned
+                    once more, so the action is skipped as
+                    transfer_account_unavailable, exactly as for an account
+                    closed before the plan, and the create commits. Undo of
                     a manual run removes the counterpart legs with
                     deletionBalanceEffect and restores the row from its snapshot
                     (backend/src/action-history/rule-run-undo.ts); before any
@@ -7769,6 +11796,16 @@ Enforcement         The action list is a closed union: RULE_ACTION_TYPES and
                     each leg through removeLockedTransactionLeg
                     (deletionBalanceEffect); redo of such a create is refused
                     (REDO_CREATE_WITH_LEGS) because the legs cannot be replayed.
+                    Both undos report the accounts they moved (undoRuleRun's
+                    affectedAccountIds; undoTransactionCreate returns the row's
+                    own account and each removed leg's, also when a scheduled
+                    posting's undo removes a posted transaction; a posted
+                    transfer or investment row, which no structural action
+                    restructures, reports none), and
+                    ActionHistoryService.undo and redo dispatch
+                    NetWorthService.triggerDebouncedRecalc for each one after
+                    the commit, never inside it (recomputeMovedAccounts,
+                    INV-CACHE-001).
                     A create by an actor who is not the owner
                     (JointRegisterService.create, the acting
                     POST /transactions and the acting scheduled post pass
@@ -7777,7 +11814,23 @@ Enforcement         The action list is a closed union: RULE_ACTION_TYPES and
                     RulePlanContext.structuralNotAllowed, so convert_to_transfer
                     and split are skipped with
                     structural_not_allowed_for_actor while category, payee,
-                    description and tag actions still apply.
+                    description and tag actions still apply. The auto-post
+                    cron has no actor of its own, so its posting is the write
+                    of whoever last changed what it posts: a schedule and an
+                    occurrence override carry written_by_delegate (migration
+                    20261207044438_scheduled_written_by_delegate.sql), set
+                    from req.user.isActing on a create, and on an edit only
+                    when the edit changes what the row posts (true for an
+                    acting delegate, false for the owner). The edit compares
+                    readSchedulePostingContent / readOverridePostingContent
+                    (schedule-posting-content.ts) before and after its write,
+                    inside its transaction; a pause, a date move, an auto-post
+                    toggle or an unchanged resend of the form leaves the
+                    marker, and so does an internal write. post() under the
+                    schedule and override row locks passes actorIsNotOwner on
+                    an automatic post when either is set. Which occurrences the
+                    cron posts is unchanged (occurrenceAutoPosts, the undo's
+                    wouldAutoPost); only how its row is written.
 Concurrency scope   per transaction row, inside the transaction that already
                     holds the row's write; the target account's balance is an
                     atomic SQL delta
@@ -7795,16 +11848,17 @@ Failure response    A submitted action outside the union is refused by
                     rule-validation.ts before any write. loadRulesFor drops a
                     stored rule whose view is invalid, so it is never applied. A
                     refused structural action is a skipped action with a reason
-                    and never throws on a create or import path. Known gap: a
-                    target account closed between the plan and the write makes
-                    the counterpart create fail and the surrounding transaction
-                    roll back, instead of a skipped action. Known gap (accepted):
-                    the auto-post cron posts a schedule as its owner without
-                    actorIsNotOwner, so a schedule an acting delegate (bills
-                    section) created or edited still runs the owner's structural
-                    rules when it auto-posts, and can move an owner account the
-                    delegate holds no grant on. The money stays between the
-                    owner's own accounts, by the owner's own rules.
+                    and never throws on a create or import path, including a
+                    target account closed between the plan and the write (it is
+                    re-read under the target's row lock, which the close holds
+                    until it commits). A manual run is not re-planned (it commits
+                    only the plan previewed, INV-RULE-003): a target closed
+                    between its plan and its account locks, whatever the row's
+                    date, refuses the run with 409 PREVIEW_CHANGED
+                    (errors.transactionRules.targetAccountChanged) before any
+                    write, and the client previews again. A schedule or override
+                    written before the migration is not known to be a
+                    delegate's and reads false (the gap under Status).
 Required tests      Present: rule-effects.spec.ts ("changes only category, payee
                     and tags: never amount, account, date, status or a link (I1)")
                     and transaction-rules-applier.service.spec.ts ("never updates
@@ -7833,43 +11887,105 @@ Required tests      Present: rule-effects.spec.ts ("changes only category, payee
                     the conversion's counterpart and a split's legs and puts the
                     loan balance back, and refuses redo; "a split run undone
                     after the lines were replaced" refuses with
-                    RULE_RUN_UNDO_STRUCTURE_CHANGED and changes nothing);
+                    RULE_RUN_UNDO_STRUCTURE_CHANGED and changes nothing; "a
+                    target account closed while the create waits on it" races a
+                    real close, on its own connection, against a converting and
+                    a splitting create: each create commits as a plain row, with
+                    no counterpart and no loan movement);
+                    transaction-rules-applier.structure-write.spec.ts ("a target
+                    account closed between the plan and the write",
+                    "openRuleTargetsPlanner") asserts the lock before the row's
+                    first rule write, once per call, the skip with
+                    transfer_account_unavailable, and the single re-plan;
                     action-history.service.spec.ts ("a create that wrote legs in
                     other accounts", "redo of a create that wrote legs in other
                     accounts") and rule-run-undo.spec.ts ("when the row's
                     structure is no longer the run's", "a transfer whose link
                     changed since the run") assert the undo of the create and of
-                    the run; rule-effects.structural.spec.ts
+                    the run; action-history.rule-run.spec.ts ("recomputes the
+                    net worth of every account the undo moved, after the
+                    commit", and none for a refused undo), the "a create that
+                    wrote legs in other accounts" block of
+                    action-history.service.spec.ts and
+                    action-history.scheduled-posting.spec.ts ("a posted
+                    transaction's moved accounts are recomputed after the
+                    commit") assert the after-commit net-worth dispatch of both
+                    undos; rule-effects.structural.spec.ts
                     ("structuralNotAllowed") and the "the owner's structural
                     rules on a grantee's create" block of
                     backend/test/integration/joint-accounts.integration.spec.ts
                     assert that a member's create gets no counterpart, no owner
                     balance change and no owner account in the response.
-                    Missing: a two-connection test of the run's account-lock
-                    order (transaction-rules-run.structure-commit.spec.ts asserts
-                    only that the locks are taken once, before the first write);
-                    no net-worth recompute is dispatched after
-                    the undo of a structural run, so the net-worth series can lag
-                    until the next recompute; a test for the target account
-                    closed between plan and write.
+                    backend/test/integration/transaction-rules-run-target-lock.integration.spec.ts
+                    races a real close, on its own connection, against a
+                    manual run waiting on the target's lock: a past-dated and a
+                    future-dated conversion and a split are each refused with
+                    PREVIEW_CHANGED, carrying a fresh preview's fingerprint, and
+                    write no counterpart, line or balance; and two runs
+                    splitting into the same two accounts in opposite part
+                    orders, held at each one's first balance write, both commit
+                    (with the run's up-front account locks removed, one
+                    deadlocks). transaction-rules-run.structure-commit.spec.ts
+                    ("a target account closed between the preview and the
+                    run's locks") asserts the refusal before any write and the
+                    after-commit dispatch withheld; convert-to-transfer.spec.ts
+                    ("bound for a closed target", "future-dated and bound for a
+                    closed target", "reads the target under its balance-write
+                    lock") asserts the conversion's own refusal.
+                    backend/test/integration/scheduled-auto-post-delegate-rules.integration.spec.ts
+                    drives the real hourly cron: a schedule a delegate created,
+                    or edited last, and an occurrence whose override a delegate
+                    created or edited, each auto-post as a plain row with no
+                    counterpart; the owner's own schedule, and a delegate's
+                    schedule the owner changed since, run the owner's
+                    conversion; a delegate's pause, resume, unchanged resend
+                    or occurrence auto-post toggle on the owner's schedule
+                    keeps the owner's conversion, and the owner's pause and
+                    resume of a delegate's schedule keeps it plain.
+                    scheduled-transactions.controller.spec.ts asserts the
+                    marker comes from req.user.isActing on every create and
+                    edit route; schedule-posting-content.spec.ts holds the
+                    timing column lists to database/schema.sql.
 Status              partial
 ```
 
-Status is `partial` because the undo of a structural run (and of a create that a
-rule restructured) reverses the counterpart balance but does not dispatch the
-net-worth recompute for the accounts it moved (INV-CACHE-001), and the
-closed-target-account race rolls the create back instead of skipping the action.
-It becomes `enforced` when both are closed with tests.
+Status is `partial` for one gap the data cannot close: a schedule or an
+occurrence override an acting delegate wrote before migration
+`20261207044438_scheduled_written_by_delegate.sql` reads `written_by_delegate =
+false`, because nothing recorded the actor (`action_history` keeps none), so its
+automatic posting still runs the owner's structural rules until a delegate next
+changes what it posts. Every write since the migration is covered. The gaps
+closed most recently: a manual run now reads its target
+accounts again under the locks it takes before its first write and refuses, with
+409 `PREVIEW_CHANGED` and nothing written, when one closed since the plan
+(rather than rolling back on a generic closed-account error, or, for a
+future-dated row, writing a counterpart into the closed account through
+`recalculateCurrentBalance`); `convertRowToTransfer` refuses a closed target
+under its lock for every date; and the run's account-lock order has its
+two-connection test; and the auto-post cron, which used to run the owner's
+structural rules on a schedule or override an acting delegate wrote, now posts it
+as a non-owner's write, from the `written_by_delegate` marker the schedule and
+the override carry (the gap the entry used to list as accepted); the marker
+moves only on an edit that changes what the row posts, so a delegate pausing the
+owner's schedule does not switch the owner's rules off, and the owner pausing a
+delegate's schedule does not switch them on. Earlier: the
+undo of a structural run, and of a create a rule restructured, dispatches the
+net-worth recompute for every account it moved after the commit; and a target
+account closed while a create or an import waits on it skips the action,
+recorded as `transfer_account_unavailable`, and the create commits.
 
 Lock order, stated as the code has it: a run takes its transaction-row locks
 (`lockTransactionRows`, ascending id), then every target account at once in
 ascending id order, before its first write. That is the order the other
 transaction writers use (a row, then the account whose balance it moves), and it
 is not the "accounts before transactions" of `docs/concurrency-and-idempotency.md`
-section 5 rule 1, which no existing writer follows. The create path still locks
-a conversion's target account as its balance delta runs, after its own insert and
-before the source account's delta, the order the pre-existing transfer-split
-create path has.
+section 5 rule 1, which no existing writer follows. A create or an import locks
+every target account its rules name, in one ascending statement, the first time a
+row's plan has a structure (`openRuleTargetsPlanner`): after its own insert and
+the loan facts' schedule and account locks, and before the rules' payee
+creation, field patch and tags and the source account's delta. That is the
+run's order (accounts locked before its payee creation and writes); before this,
+the create locked one target as its balance delta ran, after those writes.
 
 ### INV-RULE-003 -- the preview, the draft test and the commit of a rule are one planner, and a run commits only the plan that was previewed
 
@@ -7910,9 +12026,10 @@ Retry semantics     A refused commit writes nothing; the client previews again
                     and commits the new fingerprint.
 Crash semantics     The re-plan, the comparison and the writes share one
                     transaction.
-Failure response    409 PREVIEW_CHANGED with the new fingerprint; a conversion
-                    whose row amount moved since the plan is refused and rolls
-                    the transaction back.
+Failure response    409 PREVIEW_CHANGED with the new fingerprint, also when a
+                    target account closed between the plan and the run's account
+                    locks; a conversion whose row amount moved since the plan is
+                    refused and rolls the transaction back.
 Required tests      Present: rule-run-fingerprint.spec.ts;
                     transaction-rules-run.structural.spec.ts (the preview lists
                     the parts and the conversion with its amount, the
@@ -7925,18 +12042,20 @@ Required tests      Present: rule-run-fingerprint.spec.ts;
                     planned one"); backend/test/integration/transaction-rules-structural.integration.spec.ts
                     ("refuses a commit when the row's amount changed since the
                     preview").
-                    Missing: no source-scanning guard fails a second evaluator of
-                    a rule's condition or actions outside rule-effects.ts; the
-                    fingerprint does not cover the target account's open or
-                    closed state, which is read again at the write (a target
-                    closed in between rolls the create or run back, see
+                    The target accounts' open state is not in the fingerprint;
+                    the run reads it again under the account locks it takes
+                    before its first write and refuses with PREVIEW_CHANGED when
+                    a target closed since the plan
+                    (transaction-rules-run.structure-commit.spec.ts and
+                    transaction-rules-run-target-lock.integration.spec.ts, see
                     INV-RULE-001).
+                    Missing: no source-scanning guard fails a second evaluator of
+                    a rule's condition or actions outside rule-effects.ts.
 Status              partial
 ```
 
 The status is `partial` because "one planner" is held by the call structure and
-the tests above, not by a guard that fails on a second evaluator, and because the
-fingerprint is not over the target accounts' state.
+the tests above, not by a guard that fails on a second evaluator.
 
 ### INV-RULE-004 -- a rule is evaluated only for a row dated inside its active window
 
@@ -8162,15 +12281,17 @@ Source of truth     the IMAP server's folder
 Enforcement         backend/src/email-receipts/imap/imap-mailbox-client.ts is the
                     only importer of imapflow; it opens the folder with
                     readOnly: true (EXAMINE) and fetches with source: true, which
-                    imapflow sends as BODY.PEEK[]. imap-source-scan.spec.ts fails
+                    imapflow sends as BODY.PEEK[]; the re-read after approval
+                    that attaches a receipt's PDFs (fetchByUids) is the same
+                    client with the same options. imap-source-scan.spec.ts fails
                     on a write call anywhere under backend/src/email-receipts/,
                     on an open without readOnly: true, and on a second importer.
 Concurrency scope   mailbox
 Retry semantics     a read repeated is a read
 Crash semantics     nothing on the server to undo
 Failure response    --
-Required tests      Present: imap-mailbox-client.spec.ts (options),
-                    imap-source-scan.spec.ts. Missing: a run against a real IMAP
+Required tests      Present: imap-mailbox-client.spec.ts (options, fetchByUids
+                    included), imap-source-scan.spec.ts. Missing: a run against a real IMAP
                     server asserting \Seen stays unset (task E1).
 Status              enforced
 ```
@@ -8221,10 +12342,17 @@ Enforcement         The proposal is AiReviewProposalInput (splits, category,
                     (exact split sum, owned categories, no transfer) and signs the
                     card; confirm marks the request applied in the write's own
                     transaction (markApplied). The auto-apply gate is a pure
-                    function with a table test (email-receipt-pipeline.service.spec.ts).
+                    function with a table test (email-receipt-pipeline.service.spec.ts);
+                    it refuses a reading with an AI-chosen category (aiCategorized).
                     A parser draft (kind email_parser_draft) never reaches a
                     transaction: submit refuses the kind, and the only write is a
                     disabled parser through EmailReceiptParserToolsService.
+                    Attaching an approved email's PDFs is not a ledger write:
+                    ReceiptPdfAttachService runs only for a request already
+                    applied, writes nothing but attachments through
+                    AttachmentsService.create, and re-checks under the
+                    transaction's row lock (its precondition) that the request
+                    is still applied on that transaction.
 Concurrency scope   transaction row
 Retry semantics     a second confirm of the same card is refused by the
                     single-use claim and by markApplied
@@ -8235,7 +12363,11 @@ Required tests      Present: email-receipts-pipeline.integration.spec.ts (a
                     proposal applied end to end), ai-review-requests integration,
                     email-receipts-forwarded-sender.integration.spec.ts (an
                     outside sender's pasted forward block is not the shop's;
-                    the owner's forward is never auto-applied).
+                    the owner's forward is never auto-applied),
+                    email-receipt-pipeline.profile.spec.ts ("never auto-applies a
+                    receipt whose categories the AI chose"),
+                    email-receipt-attachments.integration.spec.ts (PDFs attach
+                    only after approval; a deleted transaction gets nothing).
 Status              enforced
 ```
 
@@ -8419,6 +12551,196 @@ Required tests      Present: email-receipt-trade.service.spec.ts,
 Status              enforced
 ```
 
+## Deliveries
+
+Design: `docs/specs/delivery-tracking.md` (section 7). A delivery is a record
+beside a transaction; it never moves money, so no FX or rounding invariant
+applies.
+
+### INV-DELIVERY-001 -- a delivery's status is its events' furthest
+
+```text
+Statement           A delivery's status is the furthest of its events'
+                    statuses and its status_at the earliest occurred_at among
+                    the events with that status. A late "shipped" after
+                    "delivered" leaves the status; removing the furthest event
+                    moves it back. A delivery whose last event is gone is
+                    deleted, so none exists without an event.
+Source of truth     delivery_events (the rows); deliveries.status and
+                    status_at are derived from them
+Enforcement         recomputeDelivery (backend/src/deliveries/delivery-recorder.ts)
+                    locks the delivery row (pessimistic_write), reads its
+                    events, applies the pure computeDeliveryState
+                    (backend/src/deliveries/delivery-status.ts) and writes the
+                    result or deletes the emptied delivery. It runs in the
+                    transaction of every event write (place, link, move,
+                    remove, stop tracking, carry-over). lockDeliveries takes
+                    the target transaction FOR KEY SHARE, then every delivery
+                    a write needs in one statement ORDER BY id FOR UPDATE;
+                    the email and event locks come after (lock order in the
+                    header of delivery-recorder.ts). The register computes the
+                    least advanced status of a transaction's deliveries in
+                    SQL, not from this state.
+Concurrency scope   delivery
+Retry semantics     a recompute is idempotent: it writes nothing when the state
+                    is unchanged
+Crash semantics     the event write and the recompute share one transaction:
+                    before commit neither happened, after commit both did
+Failure response    a lost placement race re-chooses the delivery (up to
+                    MAX_PLACE_ATTEMPTS), then 409
+Required tests      Present: delivery-status.spec.ts (the pure state),
+                    delivery-recorder.spec.ts (lock before read, furthest wins
+                    at the earliest time, move back, delete on empty, no write
+                    when unchanged), delivery-carry-over.spec.ts (merge by
+                    tracking number), delivery-overrides.spec.ts, and the
+                    integration spec's "moves the status back when an event is
+                    removed" case plus the bank-sync and import-duplicates
+                    carry-over cases against real PostgreSQL.
+                    Missing: a two-connection race of two event writers to one
+                    delivery; the only two-connection case is a transaction
+                    delete against a scan (INV-DELIVERY-002), and the delivery
+                    lock itself is asserted by the unit spec.
+Status              enforced
+```
+
+### INV-DELIVERY-002 -- one email yields at most one event
+
+```text
+Statement           A stored email has at most one delivery event, however
+                    often the delivery pass reads it.
+Source of truth     delivery_events.email_receipt_id
+Enforcement         the partial unique index uq_delivery_events_email_receipt
+                    (WHERE email_receipt_id IS NOT NULL) in database/schema.sql;
+                    insertEmailEvent (delivery-recorder.ts) inserts
+                    ON CONFLICT DO NOTHING under the email's row lock and
+                    answers null when the event exists. The scan reads and
+                    matches the email unlocked, takes the transaction and
+                    delivery locks, then locks the email and re-checks
+                    delivery_scanned_at and the receipt link
+                    (DeliveriesService.recordEmailEvent). A gone or unlinkable
+                    target leaves the event unmatched, never a failure.
+                    A backup restore keeps an event's email only for the
+                    first event naming an email the restoring user still has
+                    (relinkRestoredDeliveryEvents), and marks unread only the
+                    emails left with no event (settleRestoredDeliveries); the
+                    three email-delete paths delete the emails' unmatched
+                    events (deleteUnmatchedEventsOfEmails).
+Concurrency scope   email
+Retry semantics     a second pass over the same email is a no-op
+Crash semantics     the event and email_receipts.delivery_scanned_at are written
+                    in one transaction, so a crash leaves the email unscanned
+                    and the next poll reads it again
+Failure response    null from the insert (no second row)
+Required tests      Present: delivery-recorder.spec.ts (insertEmailEvent),
+                    delivery-email-disposal.spec.ts,
+                    deliveries.integration.spec.ts (a second recording is a
+                    no-op; the index refuses a second row for one email; a
+                    transaction delete and a scan of its receipt-linked email,
+                    on two connections, both complete; a VOID target leaves the
+                    event unmatched; single, bulk and mailbox delete remove
+                    the unmatched events), delivery-restore.spec.ts,
+                    backup-restore.integration.spec.ts (a restore brings
+                    deliveries back, relinks the user's own emails and reads
+                    only the unlinked ones again).
+Status              enforced
+```
+
+### INV-DELIVERY-003 -- delivery tracking writes no ledger row
+
+```text
+Statement           Delivery tracking writes only deliveries, delivery_events
+                    and email_receipts.delivery_scanned_at. It never writes a
+                    transaction, a balance or any transaction column.
+Source of truth     the module's own source
+Enforcement         backend/src/deliveries/deliveries.guard.spec.ts reads
+                    every non-spec file under backend/src/deliveries/ and fails
+                    on a SQL or repository write to any other table, or to
+                    another column of email_receipts. The rematch that follows
+                    a transaction write is scheduled after its commit, not
+                    awaited, and never writes the transaction
+                    (DeliveryRematchScheduler;
+                    rematchDeliveriesAfterCommit in
+                    backend/src/transactions/transactions.service.ts). The
+                    carry-over (delivery-carry-over.ts) and the restore wipe
+                    write only the delivery tables and delivery_scanned_at.
+Concurrency scope   --
+Retry semantics     --
+Crash semantics     --
+Failure response    the guard fails the build
+Required tests      Present: deliveries.guard.spec.ts. The guard is textual: it
+                    scans the deliveries directory only, so a write added in
+                    another module's file is outside it (the email deletes and
+                    the restore wipe call into delivery-email-disposal.ts, which
+                    is inside it).
+Status              enforced
+```
+
+### INV-DELIVERY-004 -- an event links only to a transaction its owner owns
+
+```text
+Statement           An event is placed on, linked to or moved to a transaction
+                    only if the caller owns it (and it is a transaction a
+                    delivery may sit on: not a transfer). A refused link has
+                    written nothing.
+Source of truth     transactions.user_id
+Enforcement         loadLinkableTransaction
+                    (backend/src/email-receipts/pipeline/linkable-transaction.ts)
+                    is read in the same withScopedDb transaction as the link,
+                    before any lock or write (delivery-overrides.ts); RLS on
+                    deliveries and delivery_events (Direct bucket) is the
+                    second wall. A joint-account move refuses a transaction that
+                    has deliveries (joint-move.util.ts).
+Concurrency scope   user
+Retry semantics     a refused call is safe to repeat
+Crash semantics     the check and the write share one transaction
+Failure response    404 for another user's transaction or event, 409 for a
+                    transfer or a changed event
+Required tests      Present: delivery-overrides.spec.ts (another user's
+                    transaction refused before any lock or write, for start and
+                    link), deliveries.integration.spec.ts (a link to another
+                    user's transaction leaves nothing written; RLS enforcing).
+Status              enforced
+```
+
+### INV-DELIVERY-005 -- a dismissed event is never matched again
+
+```text
+Statement           An unmatched event a person dismissed, and an email event
+                    removed from a delivery or set aside by "Stop tracking", is
+                    not matched again by the poll, a rematch or a transaction
+                    write, and its email is not read into a second event.
+                    The one exception is a person's own "Reprocess" of that
+                    email (single or bulk): reopenEmailForRescan
+                    (delivery-rescan.ts) deletes the event and clears
+                    delivery_scanned_at under the email's row lock, and the
+                    email is read again (docs/specs/delivery-tracking.md
+                    section 13).
+Source of truth     delivery_events.dismissed_at
+Enforcement         dismissEmailEvent (delivery-recorder.ts) and dismissEvent
+                    (delivery-overrides.ts) set dismissed_at in the removing
+                    transaction; every automatic selection filters on it
+                    (rematchUnmatched and its per-event read in
+                    deliveries.service.ts; the report's unmatched list in
+                    deliveries-read.ts), and the row stays so INV-DELIVERY-002
+                    stops the email from yielding a new event.
+Concurrency scope   event
+Retry semantics     dismissing a dismissed event is a no-op
+Crash semantics     the dismissal and the status recompute share one
+                    transaction
+Failure response    an event dismissed while a rematch was matching it is not
+                    attached (409 on a manual link)
+Required tests      Present: deliveries.service.spec.ts (the selection asserts
+                    "e.dismissed_at IS NULL"; an event dismissed mid-match is
+                    not attached), delivery-overrides.spec.ts (removeEvent,
+                    dismissEvent).
+                    Missing: an integration case that runs a rematch over a
+                    dismissed row against real PostgreSQL (the integration
+                    rematch cases cover the date window and the owner's
+                    identity); the filter is asserted on the SQL text and on
+                    the mocked row.
+Status              enforced
+```
+
 ## Transaction search
 
 Design: `docs/specs/advanced-search.md` (sections 4 and 5). The
@@ -8433,19 +12755,38 @@ Statement           Every surface that takes a transaction search string reads
                     exactly once, inside the builder.
 Source of truth     backend/src/transactions/apply-transaction-search.ts
                     (applyTransactionSearch, or resolveTransactionSearch plus
-                    applyParsedSearch where one parse feeds several queries).
+                    applyParsedSearch where one parse feeds several queries;
+                    applyInvestmentSearch for the investment register, the
+                    same parser with the investment vocabulary,
+                    docs/specs/advanced-search.md section 15).
 Enforcement         transaction-search.guard.spec.ts fails an import of the
-                    parser or the builder outside the door's three files, and a
-                    hand-built `%${...search...}%` pattern in the
-                    transactions and reports modules. The custom report's text
+                    parser or the builder (either vocabulary's) outside the
+                    door's three files, and a `%` wrapped around any value
+                    outside them in the transactions and reports modules: a
+                    `%` that opens or closes a template beside an
+                    interpolation (`%${v}`, `${v}%`), `'%' + v` or `v + '%'`
+                    with any operand but a plain literal (a concatenation
+                    the formatter wrapped is read as one line), `.concat`
+                    or SQL `CONCAT` with `'%'` (one level of nested
+                    parentheses), an array holding `'%'` and joined, a join
+                    on `'%'`, and `'%' ||` or `|| '%'` in SQL. The scan is
+                    lexical and per line pair: a pattern assembled over
+                    several statements is left to review. In those two
+                    modules a contains pattern is built once, by
+                    containsLikePattern in transaction-search.util.ts, which
+                    the builder's contains arms and the tag-key filter bind.
+                    The tag-key filter never binds an empty term (`%%`, which
+                    matches every row carrying the key): parseTagKeyFilter
+                    reads a contains / notContains with a blank term as no
+                    condition (the register sends one before the term is
+                    typed), and buildTagKeyFilterClause throws on one
+                    (tag-key-filter.util.spec.ts). Both ordinary and
+                    report-scoped bulk selections use the same parser and
+                    clause as the register. The custom report's text
                     filters (the legacy searchText and the filter-group `text`
                     condition) go through the door at split grain (audit
                     A26-L12); before, they were a second LIKE door with `%` and
-                    `_` unescaped. The pattern scan is narrow: it catches
-                    a template literal whose interpolation names a search
-                    value, not a concatenated `'%' + q + '%'` or a template
-                    over a differently named variable; those are left to
-                    review.
+                    `_` unescaped.
                     The controller reads `search` through one searchParam
                     (string check, cut at MAX_SEARCH_LENGTH) on every endpoint.
 Concurrency scope   --
@@ -8453,14 +12794,12 @@ Retry semantics     --
 Crash semantics     --
 Failure response    A non-string `search` is a 400; more than 12 terms is a 400
                     (errors.transactions.searchTooManyTerms).
-Required tests      Source scan (the guard); unit cases for the controller cap.
-Status              partial
+Required tests      Source scan: transaction-search.guard.spec.ts, with a
+                    planted case per hand-built spelling and the
+                    non-patterns it must pass; unit cases for
+                    containsLikePattern and the controller cap.
+Status              enforced
 ```
-
-Status is `partial` because the import ban holds the door and the pattern scan
-does not hold every spelling of a hand-built pattern. It becomes `enforced` when
-the scan matches any `%` wrapped around a non-literal in a query parameter
-outside the builder.
 
 ### INV-SEARCH-002 -- a single bare term finds what it always found
 
@@ -8571,7 +12910,32 @@ Enforcement         warranties.guard.spec.ts walks every non-spec source under
                     convert-to-transfer), of AccountsService or its module,
                     HoldingsService, InvestmentTransactionsService or
                     SecuritiesModule, and any mention of those four service
-                    names; the failure message names WTY-001. The service
+                    names. Its ledgerEntityWriteOffences fails the same
+                    offence through an entity the module may import
+                    (Transaction, TransactionSplit, Account, Holding,
+                    InvestmentTransaction, or an import alias of one): a
+                    write call (save, insert, update, upsert, delete, remove,
+                    softDelete, softRemove, restore, recover, increment,
+                    decrement, clear) on a getRepository of one (as argument
+                    or generic) or a createQueryBuilder over one, directly,
+                    through a name whose nearest binding is one, or through
+                    a parameter typed Repository or a query builder of one;
+                    such a repository handed to another call or returned;
+                    an EntityManager or query-builder write naming one or its
+                    quoted table, public. prefix or not (update(X),
+                    insert().into(X), delete(), softDelete() or restore()
+                    then from(X)); create, preload or merge of one, or new
+                    of one; and raw SQL INSERT INTO, DELETE FROM, MERGE INTO,
+                    TRUNCATE or UPDATE ... SET on transactions,
+                    transaction_splits, accounts, holdings or
+                    investment_transactions, in any case, double-quoted or
+                    public-qualified. The scan reads the module's own source;
+                    a ledger repository bound to a name and passed to a
+                    helper outside the module is not followed (the import
+                    ban and review hold that). Warranty surfaces outside the
+                    module (the MCP and assistant warranty tools) read
+                    through WarrantiesService.
+                    The failure message names WTY-001. The service
                     reaches a purchase and a payee through their entities, by
                     read only (assertOwnedTransaction in
                     warranties.service.ts, loadLinkedTransactions in
@@ -8580,19 +12944,13 @@ Concurrency scope   --
 Retry semantics     --
 Crash semantics     --
 Failure response    --
-Required tests      Source scan: the guard, with planted offences as its
-                    negative control.
-Status              partial
+Required tests      Source scan: warranties.guard.spec.ts, with planted
+                    offences as its negative control (each import, each
+                    spelling of an entity write, each SQL write) and the
+                    module's own reads and its own-table writes as the
+                    positive control.
+Status              enforced
 ```
-
-Status is `partial` because the scan holds the writer services' door and not a
-write through an entity the module may import: a save on
-`getRepository(Transaction)`, or raw SQL writing `transactions`, `accounts` or
-`holdings` from inside `backend/src/warranties/`, would pass it. There is none
-(read on 2026-10-21: the module's two uses of the `Transaction` repository are a
-`findOne` and a select). It becomes `enforced` when the scan also fails a write
-call on those entities' repositories and an `INSERT`, `UPDATE` or `DELETE` that
-names one of those tables.
 
 ### INV-WTY-002 -- every warranty status is the server's
 
@@ -8615,51 +12973,84 @@ Enforcement         On the server, warrantyStatus holds the only date
                     today, status and daysLeft. On the client,
                     WarrantyStatusBadge, WarrantyList, WarrantyDetailCard and
                     WarrantiesExpiringWidget print status and daysLeft, and
-                    their unit tests pin that. No source scan forbids a date
-                    comparison in those components.
+                    their unit tests pin that.
+                    frontend/src/components/warranties/warranty-status.guard.test.ts
+                    scans every warranty surface, comments blanked: every
+                    non-test source under frontend/src/components/warranties/
+                    and frontend/src/app/warranties/, and every component
+                    file named for a warranty (WarrantiesExpiringWidget,
+                    TransactionWarrantiesLine, TransactionLinkWarrantyDialog,
+                    WarrantyBadge, SharedWarrantyPicker). It fails a
+                    relational or equality comparison with expiresOn or any
+                    `today` on either side, the operands read out to the
+                    expression boundary through brackets, `??` and `?.` (an
+                    equality against null, undefined or an empty string, or a
+                    typeof check, is presence and passes); localeCompare on
+                    expiresOn; new Date, Date(), Date.now, Date.parse,
+                    Date.UTC or Temporal.Now; a read of today
+                    (useFinancialToday, financialTodayYmd,
+                    getLocalDateString, getDateStringInTimezone); an import of
+                    date-fns, dayjs, moment or luxon; and a call of a named
+                    date comparison or clock helper (isBefore, isAfter,
+                    differenceInDays, startOfToday, formatDistanceToNow and
+                    the rest of its list). The scan is lexical: an alias of
+                    expiresOn is caught when it meets a today, not when it
+                    meets another local name. A date a surface starts from
+                    is Warranty.today, the server's. The form's helpers in
+                    frontend/src/lib/warranties.ts (warrantyTermEndDate,
+                    expiresBeforePurchase) work on two input dates and decide
+                    no status; they are outside the scan.
 Concurrency scope   --
 Retry semantics     --
 Crash semantics     --
 Failure response    A dated warranty without expires_on (which
                     chk_warranty_expiry makes impossible) throws rather than
                     being given a status.
-Required tests      Present: warranty-status.util.spec.ts (truth table A,
-                    example 1, the bounds agreement),
-                    WarrantyStatusBadge.test.tsx,
-                    WarrantiesExpiringWidget.test.tsx. Missing: a source scan
-                    over the warranty components and the widget.
-Status              partial
+Required tests      warranty-status.util.spec.ts (truth table A, example 1,
+                    the bounds agreement), WarrantyStatusBadge.test.tsx,
+                    WarrantiesExpiringWidget.test.tsx, and the source scan
+                    warranty-status.guard.test.ts with a planted fixture per
+                    banned name and per comparison spelling, and the
+                    surfaces' own presence checks, JSX and generics as its
+                    positive control.
+Status              enforced
 ```
-
-Status is `partial` because the client half holds by unit tests and review, not
-by a scan: a component that compared `expiresOn` with today to pick a colour or
-a sort group would pass every test above. A read on 2026-10-21 found no `Date`
-built in those components; the form's duration helper (`warrantyTermEndDate`
-in `frontend/src/lib/warranties.ts`) turns a term into a date and decides no
-status. It becomes `enforced` when a scan fails a comparison of `expiresOn`, a
-`new Date` or a financial-today read in `frontend/src/components/warranties/`
-and the widget.
 
 ### INV-WTY-003 -- an attachment has exactly one parent
 
 ```text
 Statement           Every transaction_attachments row belongs to exactly one
-                    transaction, warranty, shared-group or shared-entry parent; a transaction's
+                    transaction, warranty, shared-group, shared-entry, account
+                    or account-statement parent; a transaction's
                     attachments are its own rows plus the documents of every
                     warranty linked to it, archived or not, reached through
-                    warranties.transaction_id by one fragment.
+                    warranties.transaction_id by one fragment; and, to its
+                    owner, a warranty's documents are its own rows plus its
+                    linked purchase's own attachments, reached the same way
+                    and never copied (issue 2818).
 Source of truth     transaction_attachments.transaction_id, warranty_id,
-                    shared_group_id and shared_entry_id
-Enforcement         chk_attachment_one_parent requires num_nonnulls of the four
+                    shared_group_id, shared_entry_id, account_id and
+                    account_statement_id
+Enforcement         chk_attachment_one_parent requires num_nonnulls of the six
                     parent columns to equal 1, extended by
-                    20261025192210_shared_expense_documents.sql and declared in
-                    database/schema.sql (in SQL only; the entity does not
-                    carry it). AttachmentsService.create and findAllFor take
-                    an AttachmentParent union (attachment-parent.ts), never
-                    two ids, and the controller has one route per parent; both
-                    halves of a scan pair carry the parent, and the cap of ten
-                    is counted per parent under lockTransactionRow or
-                    lockWarrantyRow (shared parents use lockSharedGroup).
+                    20261025192210_shared_expense_documents.sql and again for
+                    the account and account-statement columns by
+                    20261218162002_account_documents_and_statements.sql,
+                    and declared in database/schema.sql (in SQL only; the
+                    entity does not carry it).
+                    AttachmentsService.create and findAllFor take
+                    an AttachmentParent union (attachment-parent.ts; kinds
+                    transaction, warranty, shared-group, shared-entry, account
+                    and account-statement, every switch ending in
+                    unreachableParent), never two ids, and the controller has
+                    one route per parent; both halves of a scan pair carry the
+                    parent, and the cap (ten per transaction, warranty and
+                    statement, fifty per account and shared group) is counted
+                    on primaries per parent under lockAttachmentParent:
+                    lockTransactionRow, lockWarrantyRow, lockAccountRow or
+                    lockAccountStatementRow, each owner-scoped FOR UPDATE that
+                    answers a missing or foreign parent 404 before any write
+                    (shared parents use lockSharedGroup).
                     The private transaction/warranty reach is written once,
                     attachmentReachableFromTransactionSql and
                     reachedTransactionIdSql in attachment-parent.ts, used by
@@ -8673,6 +13064,16 @@ Enforcement         chk_attachment_one_parent requires num_nonnulls of the four
                     of own rows alone, or a reach into warranty_id that skips
                     warranties.transaction_id, cannot come back; its failure
                     message names WTY-003 and the maintainer's ruling.
+                    The warranty-side reach is written once too,
+                    attachmentReachableFromWarrantySql and
+                    warrantyReachesAttachmentJoinSql, used by the warranty's
+                    document list (owner only: a delegate's list is the own
+                    rows, since a transaction's attachment keeps its
+                    owner-only download), the warranty's documentCount, the
+                    Add Existing candidates read and the copy's "already on
+                    this warranty" refusal. A purchase attachment whose file
+                    the warranty already holds as its own document (a copy
+                    made before the reach) is reached once, as the own row.
 Concurrency scope   the parent row (the cap)
 Retry semantics     --
 Crash semantics     --
@@ -8690,7 +13091,16 @@ Required tests      Present: warranty-attachments.integration.spec.ts (no
                     change reaching both halves of a scan pair),
                     attachments.service.spec.ts (both parents, the cap per
                     parent, the list's reach and order, the kind change),
-                    the guard.
+                    the guard; for the warranty side,
+                    warranty-attachments.integration.spec.ts (the purchase's
+                    attachment listed and counted for the owner and not the
+                    delegate, gone on unlink, never offered or copied by Add
+                    Existing); for the account parents,
+                    account-attachments.integration.spec.ts (a scan pair under
+                    each, another user's 404 with nothing written, a row
+                    naming both refused by the six-column check, a deleted
+                    statement's files tombstoned),
+                    attachments.account-parents.spec.ts and locks.spec.ts.
 Status              enforced
 ```
 
@@ -8835,6 +13245,417 @@ Required tests      Present: warranties.integration.spec.ts (truth table C,
                     its row), warranties.service.spec.ts (the transactionId
                     filter for a delegate), warranties.controller.spec.ts,
                     rls-context-smoke.spec.ts.
+Status              enforced
+```
+
+## Account statements
+
+Design: `docs/future-plans/account-documents.md` (D1, D4, D5, D6, D11).
+
+### INV-STATEMENT-001 -- one statement per account and date, recorded with the reconcile
+
+```text
+Statement           An account has at most one account_statements row per
+                    statement date. Finishing a reconciliation
+                    (bulkReconcile) records the statement for its reconciled
+                    date in the same transaction as its status writes: a
+                    refused reconcile leaves no statement row, a repeated one
+                    leaves one row, and a repeat without a balance keeps the
+                    stored balance.
+Source of truth     account_statements (account_id, statement_date,
+                    statement_balance)
+Enforcement         The unique index uq_account_statements_account_date
+                    (ACCOUNT_STATEMENT_DATE_INDEX on the entity, and
+                    database/schema.sql). One writer for (account, date):
+                    upsertAccountStatement (accounts/account-statement-write.ts),
+                    an INSERT ... ON CONFLICT (account_id, statement_date) DO
+                    UPDATE arbitrated by that index, which writes a given
+                    balance only when it IS DISTINCT FROM the stored one, so
+                    an unchanged repeat writes nothing; a balance with more
+                    places than the account currency's money precision is
+                    refused first (assertAmountPrecision, INV-MONEY-001),
+                    never rounded.
+                    Both POST /accounts/:accountId/statements
+                    (AccountStatementsService.ensure) and
+                    TransactionReconciliationService.bulkReconcile call it
+                    under lockStatementAccount, owner-scoped. The statement
+                    routes (POST, PATCH, DELETE) take the account FOR UPDATE
+                    (lockAccountRow); bulkReconcile takes it FOR KEY SHARE
+                    (lockAccountRowKeyShare) as the first statement of its
+                    transaction, before its transaction rows (accounts before
+                    transactions, docs/concurrency-and-idempotency.md
+                    section 5). KEY SHARE conflicts with FOR UPDATE, so every
+                    statement writer still serializes on the account; it does
+                    not conflict with the FOR NO KEY UPDATE of a transaction
+                    edit's plain balance UPDATE, taken after the edit has
+                    row-locked the transaction, so an edit holding a row
+                    bulkReconcile waits for never waits on bulkReconcile (no
+                    40P01). A bank sync, an import or a recalculation
+                    (lockAccountsForBalanceWrite, FOR UPDATE, account first)
+                    serializes with it on the account. The statement INSERT's
+                    foreign-key check takes the KEY SHARE already held.
+                    bulkReconcile calls the upsert inside its existing
+                    withScopedDb transaction after every refusal (not found,
+                    the reconciled lock, a closed account, a VOID row, a
+                    statement balance with too many places, which is asked
+                    right after the account lock) and
+                    after the status UPDATE, so a refusal is a throw that
+                    rolls the transaction back before or with the statement.
+                    A PATCH to another date is refused 409 by a read under
+                    the account's FOR UPDATE: every statement writer locks the
+                    account in a conflicting mode before the statement row
+                    (lockStatementAccount, then lockAccountStatementRow), so
+                    no row can land on the date between the read and the
+                    commit.
+                    A statement balance is in the account's currency, so
+                    AccountsService.update refuses a currency change (400
+                    errors.accounts.changeCurrencyWithStatementBalances) while
+                    any statement of the account has a non-null
+                    statement_balance, counted inside the update's
+                    transaction under its FOR UPDATE on the account, which
+                    every statement writer's lock waits for. A statement
+                    without a balance, and an account document, do not block
+                    it.
+Concurrency scope   the account row for every statement write (FOR UPDATE in
+                    the statement routes, FOR KEY SHARE in bulkReconcile);
+                    the unique index for the (account, date) key
+Retry semantics     A repeated POST or reconcile is the same row: the upsert
+                    is idempotent on (account, date).
+Crash semantics     -- (one PostgreSQL transaction)
+Failure response    404 for a missing or foreign account or statement; 409 for
+                    a PATCH onto another statement's date; 400 for a currency
+                    change while a statement records a balance
+Required tests      Present: account-statements.integration.spec.ts (real
+                    PostgreSQL under RLS enforcement: a repeated bulkReconcile
+                    leaves one row with the last given balance and keeps it
+                    when the next call omits it; a refused bulkReconcile
+                    leaves no row; another user's statements are invisible and
+                    refused; periodStart is the previous date under the date
+                    filter; the account's delete cascades its statements and
+                    their files with tombstones; "delete my data" removes the
+                    statements of kept accounts; a statement with a balance
+                    blocks a currency change and one without does not; a
+                    two-connection case in which a connection holding a
+                    transaction row FOR UPDATE then updates the account
+                    balance while bulkReconcile waits on that row, and
+                    neither gets 40P01),
+                    account-statements.service.spec.ts,
+                    account-statement-write.spec.ts,
+                    transaction-reconciliation.service.spec.ts (the upsert in
+                    bulkReconcile's transaction after the status write, none
+                    on a refusal; the account locked in keyShare mode),
+                    accounts.service.spec.ts (the currency-change refusal),
+                    locks.spec.ts (lockAccountRowKeyShare's SQL).
+Status              enforced
+```
+
+## Budgets
+
+Specification: `docs/specs/bucket-budget.md` (section 5), where these are
+BUDGET-001 to BUDGET-003.
+
+### INV-BUDGET-001 -- one function writes the bucket arithmetic
+
+```text
+Statement           Every bucket figure (allocated, carriedIn, planned, spent,
+                    available, percentUsed, carryOut, and the totals above
+                    them) is produced by computeBudgetBucketFigures. No other
+                    code adds, subtracts or divides bucket figures. An unknown
+                    allocation is null and so is everything derived from it,
+                    never 0; totalAllocated is null when any allocation is
+                    unknown, and knownAllocated carries the partial sum.
+Source of truth     budget_buckets, the budget's lines as BudgetsService.
+                    getSummary reports them, budget_period_buckets.carry_in
+Enforcement         computeBudgetBucketFigures in
+                    backend/src/budgets/budget-bucket-figures.util.ts is the
+                    only place the section 4 arithmetic is written; every sum
+                    goes through sumMoney and every derived amount through
+                    roundMoney with the currency's decimals, except a
+                    bucket's spent, which folds its lines' aggregates and is
+                    read once (spentOf, INV-REPORT-005; issue #2925). Its two callers
+                    build their input through the one builder beside it,
+                    buildBudgetBucketFiguresInput: the live read
+                    (BudgetBucketReportsService.getBucketStatus) from the
+                    summary's line rows, and the period close
+                    (BudgetPeriodService.closePeriod) from the line actuals it
+                    freezes, each line's budgeted amount read through the
+                    summary's own resolveBudgetLineBudgeted.
+Concurrency scope   --
+Retry semantics     --
+Crash semantics     --
+Failure response    --
+Required tests      Present: budget-bucket-figures.util.spec.ts (truth tables
+                    A, B and C, the section 8 examples, negative spent, the
+                    ten-lines-of-0.1 case), budget-bucket-reports.service.spec.ts,
+                    budget-period.service.spec.ts (the close's frozen rows).
+Status              enforced
+```
+
+The assistant and MCP shape (BudgetReportsService.getLlmBudgetStatus) now
+reads the same function through the bucket status service and passes its
+figures through unchanged. The remaining caller named in the design (the
+dashboard card) is a later task; it must call the function and may not
+restate the arithmetic. There is no source scan over them yet.
+
+### INV-BUDGET-002 -- a line's bucket is its own budget's
+
+```text
+Statement           A budget line's bucket_id names a bucket of the SAME
+                    budget, and an income line has none. A bucket of another
+                    budget, or another person's, is read as missing.
+Source of truth     budget_categories.bucket_id, budget_buckets.budget_id
+Enforcement         assertBucketAssignable, or assertBucketsAssignable for
+                    the bulk line update (one bucket read for the batch)
+                    (backend/src/budgets/budget-bucket-membership.util.ts)
+                    runs inside the withScopedDb transaction of every write
+                    that sets bucket_id, before the write; the bucket is read
+                    by (id, budgetId) under row-level security, so a foreign
+                    id is a 404 and an income line with a bucket is a 400.
+Concurrency scope   the write's own transaction
+Retry semantics     a refused write wrote nothing, so a retry starts clean
+Crash semantics     --
+Failure response    404 for a bucket not of this budget, 400 for an income line;
+                    a restore severs the link instead of refusing the file
+Required tests      Present: budget-buckets.service.spec.ts and the budgets
+                    service specs (truth table D with typed mocks);
+                    backend/test/integration/budget-buckets.integration.spec.ts
+                    under enforced row-level security drives a bucket of the
+                    same person's other budget and one of another person's
+                    budget through addCategory, updateCategory and
+                    bulkUpdateCategories, a bucket on an income line through
+                    all three and through the wizard apply (as a bucketKey),
+                    and re-reads each row to show a refusal wrote nothing
+                    (a bulk batch's valid item included); null clears and an
+                    own bucket sets.
+Status              enforced
+```
+
+The backup restore is the one writer that cannot run `assertBucketAssignable`
+(it writes rows, not requests). `resolveRestoreReferences`
+(`backend/src/backup/restore-references.ts`) requires a line's `bucket_id` to
+name a `budget_buckets` row of the same file, and then sets it NULL (counted in
+`severed`, the line reads as unassigned) when that bucket belongs to a different
+budget than the line or the line is an income line. `restore-references.spec.ts`
+holds the three cases.
+
+### INV-BUDGET-003 -- a closed period's buckets are frozen, and carry once
+
+```text
+Statement           When a budget period closes, one budget_period_buckets row
+                    per bucket the budget has at that moment holds the figures
+                    frozen at the close (bucket_name, target_type,
+                    target_value, income_basis, allocated_amount,
+                    actual_amount, carry_out), and the next period's carry_in
+                    for that bucket equals that carry_out. Nothing rewrites
+                    the frozen columns of a CLOSED period's rows; deleting a
+                    bucket only nulls bucket_id on them.
+Source of truth     budget_period_buckets, budget_periods.status
+Enforcement         BudgetPeriodService.closePeriod writes both inside its one
+                    withScopedDb transaction, under the FOR UPDATE lock on the
+                    OPEN period row that already serialises a close (a second
+                    close waits on it and then finds no OPEN period). The
+                    figures come from computeBudgetBucketFigures over the
+                    close's own line actuals (INV-BUDGET-001). The period's
+                    rows are read under that lock, then each current bucket's
+                    row is updated by id (carry_in kept) or inserted with
+                    carry_in 0; a row with a NULL bucket_id (bucket deleted)
+                    is left as it is, which is why the write is not an
+                    ON CONFLICT on (budget_period_id, bucket_id), where NULLs
+                    are distinct. Each nonzero carry_out is handed to
+                    createPeriodForBudget, which inserts the next period's
+                    carry_in rows only in the branch that won the
+                    ON CONFLICT claim on budget_periods. Outside the close and
+                    that creation, only the whole-account paths (backup
+                    restore, account deletion) write the table, and they
+                    replace or remove rows, never edit them.
+                    BudgetBucketsService never writes budget_period_buckets,
+                    and the FK's ON DELETE SET NULL touches bucket_id alone.
+Concurrency scope   the period row (FOR UPDATE), the close's transaction
+Retry semantics     a close that rolled back wrote nothing; the next run finds
+                    the period still OPEN and closes it whole
+Crash semantics     the frozen rows, the CLOSED status and the next period's
+                    carry_in rows commit together or not at all
+Failure response    a second close is NoOpenPeriodError (a skip for the cron)
+Required tests      Present: budget-period.service.spec.ts (truth table C
+                    through a mocked close with the section 8 figures; the
+                    carry reaching the next period's creation; rows only for a
+                    nonzero carry and only when the claim was won; a bucket
+                    created mid-period inserted with carry_in 0; a NULL
+                    bucket_id row untouched; no bucket read or write for a
+                    budget without buckets), budget-period-lifecycle.spec.ts
+                    (two consecutive closes over a mocked table);
+                    backend/test/integration/budget-buckets.integration.spec.ts
+                    on real PostgreSQL: two consecutive closes with the
+                    section 8 figures asserting each frozen row as literals
+                    and each next period's carry_in equal to the closed
+                    carry_out, uncapped (600, then 1250) and capped at 500
+                    (from a 250 carry-in); a rename and retarget after a close
+                    leaving the CLOSED row byte-for-byte unchanged while the
+                    next close freezes the new name and target; a bucket
+                    deletion nulling bucket_id on its lines and snapshot rows,
+                    which keep bucket_name and their figures, and the next
+                    close leaving the orphaned row alone; the live
+                    getBucketStatus showing the carried-in 250 and the
+                    section 8 figures that the close then freezes.
+Status              enforced
+```
+
+No two-connection test of two concurrent closes exists; the matrix lists that
+kind as supporting only, and the serialising lock is the one the existing
+period close already holds.
+
+### INV-BUDGET-004 -- a row counts on one budget line
+
+```text
+Statement           A transaction, split line or investment posting with
+                    category c counts on at most one line of a budget: c's own
+                    line when the budget has one, otherwise the line of the
+                    nearest ancestor of c whose include_subcategories is true,
+                    otherwise none. The lines' actuals are therefore disjoint,
+                    and every total over them counts a row once.
+Source of truth     budget_categories.category_id, include_subcategories;
+                    categories.parent_id
+Enforcement         budgetCategoryOwners
+                    (backend/src/budgets/budget-category-rollup.util.ts) maps
+                    each covered descendant to its owner; the one actuals read,
+                    queryCategorySpendingBuckets
+                    (backend/src/budgets/budget-spending.util.ts), widens its
+                    category filter to the owned descendants and re-keys every
+                    row to its owner before folding. The owners are decided
+                    over the budget's whole set of lines, read from the
+                    database in the same statement as its currency, never over
+                    the subset of lines a caller passes. A budget has one line
+                    per category: the partial unique index
+                    uq_budget_categories_budget_category (database/schema.sql),
+                    refused first by addCategory under the budget row's lock
+                    and by the generated budget's apply before any write
+                    (issue #2710, M-10).
+Concurrency scope   one read
+Retry semantics     --
+Crash semantics     --
+Failure response    --
+Required tests      budget-category-rollup.util.spec.ts (the truth table of
+                    docs/specs/budget-subcategory-rollup.md section 2, depth,
+                    a cycle) and budget-spending.util.spec.ts (re-keyed rows,
+                    a caller's subset, an incomplete descendant, a Transfer
+                    category's subtree off the per-account lines);
+                    backend/test/integration/
+                    budget-subcategory-rollup.integration.spec.ts on
+                    PostgreSQL (a split, an investment charge posting and a
+                    row on a subcategory reach the covering line, a child's
+                    own line keeps its rows, the switch is read from the
+                    budget's rows, a Transfer subcategory leaves the
+                    per-account line); budget-float-line.integration.spec.ts
+                    (a second line for one category is refused by the index).
+Status              enforced
+```
+
+### INV-BUDGET-005 -- the float counts what no line counts
+
+```text
+Statement           A budget's float line counts every posting in the budget's
+                    scope that no other line of the budget counts and that is
+                    spending: an expense-category posting whose category is
+                    outside the claimed set, an uncategorized outflow, an
+                    investment charge posting in such a category, a transfer
+                    leg holding such a category (as a line on it would count
+                    it). Uncategorized transfers, income categories and
+                    uncategorized inflows are never the float's; the inflows
+                    left out are counted. With the float, every expense
+                    posting in scope counts on exactly one line, and adding a
+                    line moves its category's postings off the float without
+                    changing the total.
+Source of truth     budget_categories.is_float; the claimed set of
+                    INV-BUDGET-004 (every lined category and its owned
+                    descendants)
+Enforcement         readFloatRows
+                    (backend/src/budgets/budget-float-spending.util.ts) reads
+                    the complement of the claimed set, taken from the
+                    budget's whole set of lines inside
+                    queryCategorySpendingBuckets, never from a caller's
+                    subset; lineSpendingKey routes every resolver, so the
+                    summary, close, health, trend, alerts, emails and the
+                    assistant read one figure.
+Concurrency scope   one read
+Retry semantics     --
+Crash semantics     --
+Failure response    a missing rate leaves the float incomplete with the pair
+                    named, as on any line
+Required tests      budget-float-spending.util.spec.ts (the filters and keys)
+                    and backend/test/integration/
+                    budget-float-line.integration.spec.ts on PostgreSQL (the
+                    truth table of docs/specs/budget-float-line.md section 3,
+                    and the lines plus the float summing to the scope's one
+                    total).
+Status              enforced
+```
+
+### INV-BUDGET-006 -- one float line, shaped as a float
+
+```text
+Statement           A budget has at most one float line; a float line has no
+                    category, no transfer account and is neither an income nor
+                    a transfer line.
+Source of truth     budget_categories.is_float
+Enforcement         uq_budget_categories_float (a partial unique index on
+                    budget_id WHERE is_float) and chk_budget_categories_float;
+                    BudgetsService.addFloatLine refuses a second float under
+                    the budget's row lock before it writes, and updateCategory
+                    refuses the income flag on a float.
+Concurrency scope   the budget row lock; the index under a race
+Retry semantics     --
+Crash semantics     the line and its open period's snapshot row commit in one
+                    withScopedDb transaction
+Failure response    400 with errors.budgets.floatAlreadyInBudget or
+                    floatCannotBeIncome
+Required tests      budgets.service.spec.ts (addFloatLine refusals, nothing
+                    written) and budget-float-line.integration.spec.ts (the
+                    index and the CHECK reject a direct insert).
+Status              enforced
+```
+
+### INV-BUDGET-007 -- a line plans its month amount in that month
+
+```text
+Statement           A budget line's plan for a calendar month is its month
+                    amount when one is stored, else its own amount; an
+                    income-linked budget's expense line keeps its percentage.
+                    On an annual or pay-period budget the plan is the month's
+                    share of that amount (a twelfth; pay periods a year over
+                    twelve), monthShareOfBudgetAmount, issue #2710 M-14.
+                    Every surface that reads a line's plan for a month reads
+                    it so (docs/specs/budget-monthly-plan.md).
+Source of truth     budget_category_months (one row per line per month)
+Enforcement         lineMonthAmount / linePlanForMonth / linePlanOverWindow
+                    (backend/src/budgets/budget-month-plan.util.ts), called by
+                    resolveBudgetLineBudgeted and openingLineBudgeted, which
+                    take the period; budget-month-plan.guard.spec.ts fails a
+                    budget read that loads the lines without their month
+                    amounts. BudgetPlanService refuses a write to a budget
+                    that is not Fixed and monthly or is income-linked, and to
+                    a rolling line, before it writes; a write restates an
+                    existing period's record of the line and its total.
+Concurrency scope   the budget row (FOR NO KEY UPDATE), the OPEN period,
+                    the lines, then the month's period rows (FOR UPDATE), the
+                    order a close takes the period rows in; turning rollover
+                    on locks the line row before it counts the month amounts
+Retry semantics     a write is an upsert of the same values: idempotent
+Crash semantics     the month rows and the restated period rows commit in one
+                    withScopedDb transaction
+Failure response    400 with errors.budgets.planNeedsFixedBudget,
+                    planRollingLine or planDuplicateCell; 404 for a line of
+                    another budget
+Required tests      budget-month-plan.util.spec.ts, budget-plan.service.spec.ts
+                    (refusals write nothing, period restatement),
+                    budget-spending.util.spec.ts (resolveBudgetLineBudgeted),
+                    budget-annual-report.service.spec.ts;
+                    test/integration/budget-monthly-plan.integration.spec.ts
+                    (the upsert, the restated period and total, the cascade,
+                    every refusal writing nothing on real PostgreSQL, a save
+                    and a close in either order on two connections, a save
+                    and a rollover switch on one line, exactly one winning);
+                    budget-create-undo.integration.spec.ts (a deleted
+                    budget's undo restores the month amounts)
 Status              enforced
 ```
 
@@ -9016,9 +13837,11 @@ Status              enforced for application changes; owner DELETE policy permit
 Statement           Restoring one's backup neither rewrites the live group nor
                     restores invitations, peer grants or another user's ledger.
 Source of truth     shared-backup.ts detached snapshot and restore ID map
-Enforcement         remapped group/participant/entry references; restoring owner
-                    only membership; cleared invitation/ownership-request state;
-                    private rows validated against the restoring user's file.
+Enforcement         references resolve within the file; the restoring user
+                    receives the sole owner membership; invitation and ownership
+                    requests are cleared. UUID preservation can replace a
+                    matching detached copy belonging solely to the restoring
+                    user, while collisions with live groups abort the restore.
 Concurrency scope   restoring user's existing backup transaction
 Retry semantics     existing restore replacement semantics, not rejoining live groups
 Crash semantics     database restore rollback; attachment bytes obey the existing

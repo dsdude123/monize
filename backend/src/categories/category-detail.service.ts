@@ -2,10 +2,21 @@ import { Injectable } from "@nestjs/common";
 import { Brackets, DataSource, EntityManager } from "typeorm";
 import { withScopedDb } from "../common/db/scoped-db";
 import { roundMoney } from "../common/round.util";
+import {
+  loadCurrencyPlacesForRead,
+  moneyDecimalsForCode,
+} from "../common/currency-places.util";
 import { getAllCategoryIdsWithChildren } from "../common/category-tree.util";
 import { restrictToAccountScope } from "../delegation/delegate-account-scope.util";
 import { Account } from "../accounts/entities/account.entity";
+import { readAccountTotalsInReportingCurrency } from "../built-in-reports/account-breakdown-fx";
+import {
+  LargestMissingRates,
+  rankLargestInReportingCurrency,
+} from "../built-in-reports/largest-transaction-fx";
 import { Transaction } from "../transactions/entities/transaction.entity";
+import { investmentLinkedTransactionExclusion } from "../common/investment-filter.util";
+import { investmentCategoryPostingsSql } from "../common/investment-category-postings";
 import { Payee } from "../payees/entities/payee.entity";
 import { Category } from "./entities/category.entity";
 import { CategoriesService } from "./categories.service";
@@ -30,6 +41,13 @@ function realTransactionScope(
     .andWhere("t.status != 'VOID'")
     .andWhere("t.parent_transaction_id IS NULL");
 }
+
+/**
+ * Whether a posting of the per-account breakdown needs a rate: its currency is
+ * not the reporting currency (`$3`), or not its account's.
+ */
+const POSTING_NEEDS_RATE =
+  "(p.currency_code <> $3 OR p.currency_code <> a.currency_code)";
 
 /**
  * A DATE column selected as `yyyy-MM-dd` text.
@@ -108,12 +126,8 @@ export class CategoryDetailService {
         subtreeIds,
         accountScope,
       );
-      const largestTransaction = await this.getLargestTransaction(
-        m,
-        userId,
-        subtreeIds,
-        accountScope,
-      );
+      const { largestTransaction, largestTransactionMissingRates } =
+        await this.getLargestTransaction(m, userId, subtreeIds, accountScope);
       const defaultCategoryForPayees = await this.getDefaultCategoryPayees(
         m,
         userId,
@@ -125,6 +139,7 @@ export class CategoryDetailService {
         stats,
         accounts,
         largestTransaction,
+        largestTransactionMissingRates,
         defaultCategoryForPayees,
       };
     });
@@ -133,9 +148,11 @@ export class CategoryDetailService {
   /**
    * Base query for every subtree figure: real transactions joined to their
    * split lines, kept when the transaction's own category or a split line's
-   * category is in the subtree. Transfer split lines are excluded exactly as
-   * the analytics summary excludes them -- they move money between own
-   * accounts and are not spending or income.
+   * category is in the subtree. A split's transfer line counts only when it
+   * holds a category of the subtree itself, exactly as a whole transfer leg
+   * holding it does (docs/specs/transfer-categories.md section 9,
+   * INV-REPORT-006); a transfer line holding none, or another, never rides in
+   * on its parent's match.
    *
    * The join can yield several rows per transaction (one per matching split),
    * so counts must use COUNT(DISTINCT t.id) while sums take the per-row
@@ -154,7 +171,19 @@ export class CategoryDetailService {
         .createQueryBuilder(Transaction, "t")
         .leftJoin("t.splits", "split")
         .where("t.user_id = :userId", { userId })
-        .andWhere("(split.transfer_account_id IS NULL OR split.id IS NULL)")
+        // A generated investment cash row is no category's row, whatever an
+        // import stored on it: the investment row's own categories are the
+        // postings read beside this (spec 9.3, INV-REPORT-001).
+        .andWhere(investmentLinkedTransactionExclusion("t"))
+        .andWhere(
+          new Brackets((qb) => {
+            qb.where("split.id IS NULL")
+              .orWhere("split.transfer_account_id IS NULL")
+              .orWhere("split.category_id IN (:...subtreeIds)", {
+                subtreeIds,
+              });
+          }),
+        )
         .andWhere(
           new Brackets((qb) => {
             qb.where("t.category_id IN (:...subtreeIds)", {
@@ -166,6 +195,42 @@ export class CategoryDetailService {
         ),
     );
     return restrictToAccountScope(scoped, "t.account_id", accountScope);
+  }
+
+  /**
+   * The subtree's investment category postings
+   * (`docs/specs/investment-charges.md` section 9.4): the categorized charges
+   * and distributions of investment transactions, filtered by the same
+   * owner, subtree and account scope as the ledger rows. `select` names the
+   * columns over alias `p` (and `a`, the posting's account), `tail` adds a
+   * `GROUP BY` or an `ORDER BY`.
+   */
+  private async readPostings<T>(
+    m: EntityManager,
+    userId: string,
+    subtreeIds: string[],
+    accountScope: readonly string[] | undefined,
+    select: string,
+    tail = "",
+    extraParams: unknown[] = [],
+  ): Promise<T[]> {
+    if (accountScope !== undefined && accountScope.length === 0) return [];
+    const params: unknown[] = [userId, subtreeIds, ...extraParams];
+    let scopeClause = "";
+    if (accountScope !== undefined) {
+      params.push([...accountScope]);
+      scopeClause = `AND p.account_id = ANY($${params.length}::uuid[])`;
+    }
+    return m.query(
+      `SELECT ${select}
+         FROM ${investmentCategoryPostingsSql()} p
+         JOIN accounts a ON a.id = p.account_id
+        WHERE p.user_id = $1
+          AND p.category_id = ANY($2::uuid[])
+          ${scopeClause}
+        ${tail}`,
+      params,
+    );
   }
 
   private async getStats(
@@ -192,10 +257,31 @@ export class CategoryDetailService {
         payeeCount: string;
       }>();
 
+    // One investment transaction is one transaction, however many of its
+    // lines reach the subtree. A posting has no payee.
+    const [postings] = await this.readPostings<{
+      count: string;
+      first: string | null;
+      last: string | null;
+    }>(
+      m,
+      userId,
+      subtreeIds,
+      accountScope,
+      `COUNT(DISTINCT p.investment_transaction_id) AS count,
+       ${dateText("MIN(p.transaction_date)")} AS first,
+       ${dateText("MAX(p.transaction_date)")} AS last`,
+    );
+    const days = (values: (string | null | undefined)[]) =>
+      values.filter((day): day is string => typeof day === "string").sort();
+    const firsts = days([row?.first, postings?.first]);
+    const lasts = days([row?.last, postings?.last]);
+
     return {
-      transactionCount: parseInt(row?.count ?? "0", 10),
-      firstTransactionDate: row?.first ?? null,
-      lastTransactionDate: row?.last ?? null,
+      transactionCount:
+        parseInt(row?.count ?? "0", 10) + parseInt(postings?.count ?? "0", 10),
+      firstTransactionDate: firsts[0] ?? null,
+      lastTransactionDate: lasts[lasts.length - 1] ?? null,
       payeeCount: parseInt(row?.payeeCount ?? "0", 10),
       subcategoryCount: category.children?.length ?? 0,
     };
@@ -207,44 +293,44 @@ export class CategoryDetailService {
     subtreeIds: string[],
     accountScope: readonly string[] | undefined,
   ): Promise<CategoryAccountBreakdownRow[]> {
-    const rows = await this.subtreeTransactionQuery(
+    return readAccountTotalsInReportingCurrency(
       m,
       userId,
-      subtreeIds,
-      accountScope,
-    )
-      .innerJoin(Account, "account", "account.id = t.account_id")
-      .select("account.id", "accountId")
-      .addSelect("account.name", "accountName")
-      .addSelect("account.account_type", "accountType")
-      .addSelect("account.currency_code", "currencyCode")
-      .addSelect("COUNT(DISTINCT t.id)", "transactionCount")
-      .addSelect("SUM(COALESCE(split.amount, t.amount))", "total")
-      .addSelect(dateText("MAX(t.transaction_date)"), "lastTransactionDate")
-      .groupBy("account.id")
-      .addGroupBy("account.name")
-      .addGroupBy("account.account_type")
-      .addGroupBy("account.currency_code")
-      .orderBy("COUNT(DISTINCT t.id)", "DESC")
-      .getRawMany<{
-        accountId: string;
-        accountName: string;
-        accountType: string;
-        currencyCode: string;
-        transactionCount: string;
-        total: string;
-        lastTransactionDate: string | null;
-      }>();
-
-    return rows.map((row) => ({
-      accountId: row.accountId,
-      accountName: row.accountName,
-      accountType: row.accountType,
-      currencyCode: row.currencyCode,
-      transactionCount: parseInt(row.transactionCount, 10),
-      total: roundMoney(Number(row.total)),
-      lastTransactionDate: row.lastTransactionDate ?? null,
-    }));
+      this.subtreeTransactionQuery(
+        m,
+        userId,
+        subtreeIds,
+        accountScope,
+      ).innerJoin(Account, "account", "account.id = t.account_id"),
+      "COALESCE(split.amount, t.amount)",
+      "COUNT(DISTINCT t.id)",
+      // Each posting in its own currency, split as the ledger rows are. A
+      // reinvestment's posting in a security currency other than its
+      // account's (or a cross-currency row that stores no rate) names its
+      // account's currency apart, and counts in the account's total at the
+      // rate on its own day, or leaves that total unknown (INV-CHARGE-005).
+      (reporting) =>
+        this.readPostings(
+          m,
+          userId,
+          subtreeIds,
+          accountScope,
+          `a.id AS "accountId", a.name AS "accountName",
+           a.account_type AS "accountType", p.currency_code AS "currencyCode",
+           a.currency_code AS "accountCurrency",
+           COUNT(DISTINCT p.investment_transaction_id) AS "transactionCount",
+           SUM(p.amount) AS total, 0 AS "provisionalCount",
+           ${dateText("MAX(p.transaction_date)")} AS "lastTransactionDate",
+           CASE WHEN ${POSTING_NEEDS_RATE} THEN ${dateText("p.transaction_date")} END AS fx_day,
+           CASE WHEN ${POSTING_NEEDS_RATE} THEN p.original_currency_code END AS fx_original_currency,
+           CASE WHEN ${POSTING_NEEDS_RATE} THEN p.exchange_rate END AS fx_exchange_rate,
+           NULL AS fx_transfer_rate`,
+          `GROUP BY a.id, a.name, a.account_type, a.currency_code,
+                    p.currency_code, fx_day, fx_original_currency,
+                    fx_exchange_rate`,
+          [reporting],
+        ),
+    );
   }
 
   private async getLargestTransaction(
@@ -252,8 +338,13 @@ export class CategoryDetailService {
     userId: string,
     subtreeIds: string[],
     accountScope: readonly string[] | undefined,
-  ): Promise<CategoryLargestTransaction | null> {
-    const row = await this.subtreeTransactionQuery(
+  ): Promise<{
+    largestTransaction: CategoryLargestTransaction | null;
+    largestTransactionMissingRates: LargestMissingRates | null;
+  }> {
+    // One ledger candidate per currency: amounts in two currencies do not
+    // compare, so the ranking converts them (rankLargestInReportingCurrency).
+    const rows = await this.subtreeTransactionQuery(
       m,
       userId,
       subtreeIds,
@@ -262,6 +353,7 @@ export class CategoryDetailService {
       .innerJoin(Account, "account", "account.id = t.account_id")
       .leftJoin(Payee, "payee", "payee.id = t.payee_id")
       .select("t.id", "id")
+      .distinctOn(["t.currency_code"])
       .addSelect(dateText("t.transaction_date"), "transactionDate")
       .addSelect("COALESCE(split.amount, t.amount)", "amount")
       .addSelect("t.currency_code", "currencyCode")
@@ -269,10 +361,17 @@ export class CategoryDetailService {
       .addSelect("COALESCE(payee.name, t.payee_name)", "payeeName")
       .addSelect("account.id", "accountId")
       .addSelect("account.name", "accountName")
-      .orderBy("ABS(COALESCE(split.amount, t.amount))", "DESC")
+      .addSelect("t.original_currency_code", "fx_original_currency")
+      .addSelect("t.exchange_rate", "fx_exchange_rate")
+      .orderBy("t.currency_code")
+      .addOrderBy("ABS(COALESCE(split.amount, t.amount))", "DESC")
       .addOrderBy("t.transaction_date", "DESC")
-      .limit(1)
-      .getRawOne<{
+      // Equal size on one day (a transfer's two legs holding the category):
+      // the money out first, then the id, so the answer never rests on the
+      // plan the predicates above happen to get.
+      .addOrderBy("COALESCE(split.amount, t.amount)", "ASC")
+      .addOrderBy("t.id", "ASC")
+      .getRawMany<{
         id: string;
         transactionDate: string;
         amount: string;
@@ -281,21 +380,81 @@ export class CategoryDetailService {
         payeeName: string | null;
         accountId: string;
         accountName: string;
+        fx_original_currency: string | null;
+        fx_exchange_rate: string | null;
       }>();
 
-    if (!row) {
-      return null;
+    // The largest investment posting per currency, beside the ledger rows: a
+    // drill-down opens its investment transaction (spec 9.4).
+    const postings = await this.readPostings<{
+      id: string;
+      transactionDate: string;
+      amount: string;
+      currencyCode: string;
+      description: string | null;
+      accountId: string;
+      accountName: string;
+      fx_original_currency: string | null;
+      fx_exchange_rate: string | null;
+    }>(
+      m,
+      userId,
+      subtreeIds,
+      accountScope,
+      `DISTINCT ON (p.currency_code)
+       p.investment_transaction_id AS id,
+       ${dateText("p.transaction_date")} AS "transactionDate",
+       SUM(p.amount) AS amount, p.currency_code AS "currencyCode",
+       MIN(p.memo) AS description,
+       a.id AS "accountId", a.name AS "accountName",
+       MIN(p.original_currency_code) AS fx_original_currency,
+       MIN(p.exchange_rate) AS fx_exchange_rate`,
+      // An investment transaction's contribution is the sum of its postings
+      // in the subtree, as a split's is the sum of its matching lines.
+      `AND p.amount IS NOT NULL
+       GROUP BY p.investment_transaction_id, p.transaction_date,
+                p.currency_code, a.id, a.name
+       ORDER BY p.currency_code, ABS(SUM(p.amount)) DESC,
+                p.transaction_date DESC`,
+    );
+
+    // Ledger rows first: on a full tie the ledger row stays the answer.
+    const { largest, missingRates } = await rankLargestInReportingCurrency(
+      m,
+      userId,
+      [
+        ...rows.map((row) => ({ ...row, isPosting: false })),
+        ...postings.map((posting) => ({
+          ...posting,
+          payeeName: null,
+          isPosting: true,
+        })),
+      ],
+    );
+    if (!largest) {
+      return {
+        largestTransaction: null,
+        largestTransactionMissingRates: missingRates,
+      };
     }
 
+    const places = await loadCurrencyPlacesForRead(m, [largest.currencyCode]);
     return {
-      id: row.id,
-      transactionDate: row.transactionDate,
-      amount: roundMoney(Number(row.amount)),
-      currencyCode: row.currencyCode,
-      accountId: row.accountId,
-      accountName: row.accountName,
-      description: row.description ?? null,
-      payeeName: row.payeeName ?? null,
+      largestTransaction: {
+        id: largest.id,
+        ...(largest.isPosting ? { investmentTransactionId: largest.id } : {}),
+        transactionDate: largest.transactionDate,
+        amount: roundMoney(
+          Number(largest.amount),
+          moneyDecimalsForCode(places, largest.currencyCode),
+        ),
+        currencyCode: largest.currencyCode,
+        accountId: largest.accountId,
+        accountName: largest.accountName,
+        description: largest.description ?? null,
+        payeeName: largest.payeeName ?? null,
+      },
+      largestTransactionMissingRates: null,
     };
   }
 

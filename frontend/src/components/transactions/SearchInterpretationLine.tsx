@@ -1,6 +1,7 @@
 'use client';
 
-import { useTranslations } from 'next-intl';
+import { useLocale, useTranslations } from 'next-intl';
+import { formatNameList } from '@/lib/helpers/format-name-list';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { useDateFormat } from '@/hooks/useDateFormat';
 import { SearchInterpretation, SearchTermEcho } from '@/types/transaction';
@@ -19,6 +20,16 @@ function amountDecimals(value: string): number {
 }
 
 /**
+ * Decimals to show for an echoed share quantity or unit price (the investment
+ * register's fields): exactly as many as the value carries, within the eight
+ * a quantity or price is stored to, and never fewer than `min`.
+ */
+function ownDecimals(value: string, min: number): number {
+  const fraction = value.split('.')[1] ?? '';
+  return Math.min(8, Math.max(min, fraction.length));
+}
+
+/**
  * How the server read the search string, one phrase per term, under the
  * search box: "Reference is 10", "not Category contains transfer". A term the
  * server could not use as written is struck through with the reason, so a
@@ -27,6 +38,7 @@ function amountDecimals(value: string): number {
  */
 export function SearchInterpretationLine({ interpretation }: SearchInterpretationLineProps) {
   const t = useTranslations('transactions');
+  const locale = useLocale();
   const { formatNumber } = useNumberFormat();
   const { formatDate } = useDateFormat();
 
@@ -36,6 +48,8 @@ export function SearchInterpretationLine({ interpretation }: SearchInterpretatio
     // As many decimals as the value carries (money is stored to four), and
     // never fewer than two, so the line never rounds what the server matches.
     if (term.field === 'amount') return formatNumber(Number(value), amountDecimals(value));
+    if (term.field === 'quantity') return formatNumber(Number(value), ownDecimals(value, 0));
+    if (term.field === 'price') return formatNumber(Number(value), ownDecimals(value, 2));
     if (term.field === 'date') return formatDate(value);
     return value;
   };
@@ -51,6 +65,14 @@ export function SearchInterpretationLine({ interpretation }: SearchInterpretatio
     }
     if (ENUM_FIELDS.has(term.field)) {
       return t(`searchInterpretation.enum.${term.field}.${term.value}`);
+    }
+    if (term.values && term.values.length > 1 && (term.op === 'contains' || term.op === 'exact')) {
+      // A value list: any one alternative matches ("is “A” or “B”").
+      const values = term.values.map((value) => t('searchInterpretation.listItem', { value }));
+      return t(`searchInterpretation.anyOf.${term.op}`, {
+        field: t(`searchInterpretation.fields.${term.field}`),
+        values: formatNameList(locale, values, 'disjunction'),
+      });
     }
     return t(`searchInterpretation.ops.${term.op}`, {
       field: t(`searchInterpretation.fields.${term.field}`),

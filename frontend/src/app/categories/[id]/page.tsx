@@ -1,6 +1,10 @@
 'use client';
 
 import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
+import { useFinancialToday } from '@/hooks/useFinancialToday';
+import { format, subDays } from 'date-fns';
+import { rangeAnchor } from '@/lib/date-range';
+import { isAbbreviationConflict } from '@/lib/category-save';
 import dynamic from 'next/dynamic';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
@@ -24,6 +28,8 @@ import { TopGroupsPanel } from '@/components/accounts/shared/TopGroupsPanel';
 import { DateRangeSelector } from '@/components/ui/DateRangeSelector';
 import { DeleteCategoryDialog } from '@/components/categories/DeleteCategoryDialog';
 import { useFormModal } from '@/hooks/useFormModal';
+import { ReportError } from '@/components/reports/ReportError';
+import { useSupportingList } from '@/hooks/useSupportingList';
 import { useOnUndoRedo } from '@/hooks/useOnUndoRedo';
 import { useOnAiAction } from '@/hooks/useOnAiAction';
 import { useExchangeRates } from '@/hooks/useExchangeRates';
@@ -40,15 +46,17 @@ import {
   buildDescendantIdSet,
   rollupToDirectChildren,
 } from '@/lib/categoryUtils';
-import { getErrorMessage } from '@/lib/errors';
+import { getErrorMessage, getRecordInUseEntries, type RecordInUseEntry } from '@/lib/errors';
+import { categoryInUseHref } from '@/lib/record-in-use-hrefs';
+import { RecordInUseDialog } from '@/components/ui/RecordInUseDialog';
 import { createLogger } from '@/lib/logger';
 import {
   buildDisplayCurrencyStrategy,
   summarizeInDisplayCurrency,
   aggregateGroupedTotals,
+  inDisplayCurrency,
 } from '@/components/transactions/widget-shared';
 import type { Category, CategoryDetail, UpdateCategoryData } from '@/types/category';
-import type { ScheduledTransaction } from '@/types/scheduled-transaction';
 import type { Tag } from '@/types/tag';
 import type {
   GroupedTotal,
@@ -91,11 +99,9 @@ function tabFromQuery(value: string | null): TabKey {
   return TAB_KEYS.includes(value as TabKey) ? (value as TabKey) : 'overview';
 }
 
-/** Local `yyyy-MM-dd` for an offset in days from today. */
-function isoDaysAgo(days: number): string {
-  const date = new Date();
-  date.setDate(date.getDate() - days);
-  return date.toISOString().split('T')[0];
+/** `yyyy-MM-dd` for an offset in days before the user's `today`. */
+function isoDaysAgo(today: string, days: number): string {
+  return format(subDays(rangeAnchor({ today }), days), 'yyyy-MM-dd');
 }
 
 /** How many upcoming scheduled items the panel lists. */
@@ -128,6 +134,7 @@ export default function CategoryDetailPage() {
 }
 
 function CategoryDetailContent() {
+  const financialToday = useFinancialToday();
   const t = useTranslations('categoryDetail');
   // The edit modal and delete dialog reuse the categories list's form and toasts.
   const tc = useTranslations('categories');
@@ -136,7 +143,7 @@ function CategoryDetailContent() {
   const searchParams = useSearchParams();
   const categoryId = params.id as string;
 
-  const { convertToDefault, defaultCurrency } = useExchangeRates();
+  const { defaultCurrency } = useExchangeRates();
 
   const [detail, setDetail] = useState<CategoryDetail | null>(null);
   const [analytics, setAnalytics] = useState<CategoryAnalytics | null>(null);
@@ -148,9 +155,20 @@ function CategoryDetailContent() {
   const [tab, setTab] = useState<TabKey>(() => tabFromQuery(searchParams.get('tab')));
   const [payeeRange, setPayeeRange] = useState<PayeeRange>('year');
   const [isDeleting, setIsDeleting] = useState(false);
+  const [inUse, setInUse] = useState<RecordInUseEntry[] | null>(null);
   // Supporting data; a failure costs its feature, never the page.
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [scheduled, setScheduled] = useState<ScheduledTransaction[]>([]);
+  // A failed read leaves a list empty, which is not "nothing scheduled" or "no
+  // subcategories": each list carries its own status and retry.
+  const {
+    data: categories,
+    status: categoriesStatus,
+    reload: reloadCategories,
+  } = useSupportingList(() => categoriesApi.getAll());
+  const {
+    data: scheduled,
+    status: scheduledStatus,
+    reload: reloadScheduled,
+  } = useSupportingList(() => scheduledTransactionsApi.getAll());
   const [tags, setTags] = useState<Tag[]>([]);
 
   const {
@@ -201,8 +219,8 @@ function CategoryDetailContent() {
         // failure in any of them costs its panel, never the page.
         const detailData = await categoriesApi.getDetail(requestedId);
 
-        const today = isoDaysAgo(0);
-        const yearAgo = isoDaysAgo(365);
+        const today = financialToday;
+        const yearAgo = isoDaysAgo(today, 365);
         const thisYearStart = `${today.slice(0, 4)}-01-01`;
         const lastYearStart = `${Number(today.slice(0, 4)) - 1}-01-01`;
         const lastYearSameDate = `${Number(today.slice(0, 4)) - 1}${today.slice(4)}`;
@@ -216,7 +234,7 @@ function CategoryDetailContent() {
           payeeTotalsAllTime,
           categoryTotalsAllTime,
         ] = await Promise.all([
-          transactionsApi.getSummary({ categoryIds: [requestedId] }).catch((err) => {
+          transactionsApi.getSummary({ categoryIds: [requestedId], investmentPostings: true }).catch((err) => {
             logger.error(err);
             return null;
           }),
@@ -225,6 +243,7 @@ function CategoryDetailContent() {
               categoryIds: [requestedId],
               startDate: thisYearStart,
               endDate: today,
+              investmentPostings: true,
             })
             .catch(() => null),
           transactionsApi
@@ -232,6 +251,7 @@ function CategoryDetailContent() {
               categoryIds: [requestedId],
               startDate: lastYearStart,
               endDate: lastYearSameDate,
+              investmentPostings: true,
             })
             .catch(() => null),
           // No date range: the chart covers the category's whole history, and its
@@ -239,7 +259,7 @@ function CategoryDetailContent() {
           // outgrows monthly bars. A window here would silently hide the years
           // before it, which is the opposite of what a detail page is for.
           transactionsApi
-            .getMonthlyTotals({ categoryIds: [requestedId] })
+            .getMonthlyTotals({ categoryIds: [requestedId], investmentPostings: true })
             .catch(() => [] as MonthlyTotal[]),
           transactionsApi
             .getGroupedTotals({
@@ -294,7 +314,7 @@ function CategoryDetailContent() {
       }
     };
     return run();
-  }, [categoryId, t]);
+  }, [categoryId, t, financialToday]);
 
   const loadData = useCallback(() => {
     setIsLoading(true);
@@ -306,27 +326,10 @@ function CategoryDetailContent() {
     fetchData();
   }, [fetchData]);
 
-  // Supporting data, loaded once: the switcher, label maps and subcategory
-  // rollups need the category list, the scheduled panel the schedules, the
-  // tag panel the tag names.
+  // Supporting data, loaded once: the tag panel needs the tag names (the
+  // category list and the schedules load through `useSupportingList`).
   useEffect(() => {
     let cancelled = false;
-    categoriesApi
-      .getAll()
-      .then((list) => {
-        if (!cancelled) setCategories(list);
-      })
-      .catch(() => {
-        if (!cancelled) setCategories([]);
-      });
-    scheduledTransactionsApi
-      .getAll()
-      .then((list) => {
-        if (!cancelled) setScheduled(list);
-      })
-      .catch(() => {
-        if (!cancelled) setScheduled([]);
-      });
     tagsApi
       .getAll()
       .then((list) => {
@@ -340,17 +343,22 @@ function CategoryDetailContent() {
     };
   }, []);
 
-  useOnUndoRedo(loadData);
-  useOnAiAction(loadData);
+  // Undo/redo and AI actions can change schedules and categories too.
+  const reloadAll = useCallback(() => {
+    loadData();
+    reloadScheduled(true);
+    reloadCategories(true);
+  }, [loadData, reloadScheduled, reloadCategories]);
+  useOnUndoRedo(reloadAll);
+  useOnAiAction(reloadAll);
 
   const currencyStrategy = useMemo(
     () =>
       buildDisplayCurrencyStrategy(
         analytics?.lifetimeSummary ?? null,
         defaultCurrency,
-        convertToDefault,
       ),
-    [analytics?.lifetimeSummary, defaultCurrency, convertToDefault],
+    [analytics?.lifetimeSummary, defaultCurrency],
   );
 
   const isMultiCurrency =
@@ -416,7 +424,7 @@ function CategoryDetailContent() {
     const rows = accounts.flatMap((row) => {
       // Unconvertible accounts have an unknown magnitude and are left out of
       // the ranked bars rather than shown as zero.
-      const total = currencyStrategy.toDisplay(row.total, row.currencyCode);
+      const total = inDisplayCurrency(currencyStrategy, row);
       return total === null
         ? []
         : [
@@ -426,6 +434,7 @@ function CategoryDetailContent() {
               currencyCode: currencyStrategy.displayCurrency,
               total,
               count: row.transactionCount,
+              provisionalCount: row.provisionalCount,
             },
           ];
     });
@@ -463,14 +472,19 @@ function CategoryDetailContent() {
   }, [detail?.category.parentId, categories]);
 
   const hasChildren = categories.some((c) => c.parentId === categoryId);
+  // With the category list unknown the tab cannot tell leaf from parent: it is
+  // offered, and says the list failed.
+  const categoriesFailed = categoriesStatus === 'failed';
+  const showSubcategoriesTab = hasChildren || categoriesFailed;
 
   // The Subcategories tab exists only when there are subcategories -- unlike
   // the payee page's aliases tab, which hosts an add flow and is useful empty,
   // an empty subcategory list has nothing to do. A `?tab=subcategories` link
   // to a leaf falls back to the overview.
   const availableTabs = useMemo<TabKey[]>(
-    () => TAB_KEYS.filter((key) => key !== 'subcategories' || hasChildren),
-    [hasChildren],
+    () =>
+      TAB_KEYS.filter((key) => key !== 'subcategories' || showSubcategoriesTab),
+    [showSubcategoriesTab],
   );
   const activeTab: TabKey = availableTabs.includes(tab) ? tab : 'overview';
 
@@ -514,12 +528,17 @@ function CategoryDetailContent() {
           icon: data.icon || null,
           color: data.color || null,
         } as UpdateCategoryData;
-        await categoriesApi.update(categoryId, cleaned);
+        const updated = await categoriesApi.update(categoryId, cleaned);
         toast.success(tc('toasts.updated'));
         close();
         await loadData();
+        // The form reads what the save reported from this.
+        return updated;
       } catch (err) {
-        toast.error(getErrorMessage(err, tc('toasts.updateFailed')));
+        // The form shows a duplicate abbreviation on its own field.
+        if (!isAbbreviationConflict(err)) {
+          toast.error(getErrorMessage(err, tc('toasts.updateFailed')));
+        }
         // Rethrown so the form keeps the user's input and its error state.
         throw err;
       }
@@ -527,21 +546,22 @@ function CategoryDetailContent() {
     [categoryId, close, loadData, tc],
   );
 
-  // The same reassign-then-delete flow the categories list runs; success
+  // The same single reassign-and-delete request the categories list runs; success
   // leaves the page, since the category it described no longer exists.
   const handleConfirmDelete = useCallback(
-    async (reassignToCategoryId: string | null) => {
+    async (reassignToCategoryId?: string | null) => {
       try {
-        const count = await categoriesApi.getTransactionCount(categoryId);
-        if (count > 0) {
-          await categoriesApi.reassignTransactions(categoryId, reassignToCategoryId);
-        }
-        await categoriesApi.delete(categoryId);
+        await categoriesApi.delete(categoryId, reassignToCategoryId);
         toast.success(tc('toasts.deleted'));
         router.push('/categories');
       } catch (err) {
-        toast.error(getErrorMessage(err, tc('toasts.deleteFailed')));
-        logger.error(err);
+        const entries = getRecordInUseEntries(err);
+        if (entries) {
+          setInUse(entries);
+        } else {
+          toast.error(getErrorMessage(err, tc('toasts.deleteFailed')));
+          logger.error(err);
+        }
       } finally {
         setIsDeleting(false);
       }
@@ -601,7 +621,6 @@ function CategoryDetailContent() {
           onEdit={() => openEdit(category)}
           onDelete={() => setIsDeleting(true)}
           categories={categories}
-          onSelectCategory={(id) => router.push(`/categories/${id}`)}
         />
 
         <div className="space-y-6">
@@ -614,6 +633,14 @@ function CategoryDetailContent() {
             currencyStrategy={currencyStrategy}
             isMultiCurrency={isMultiCurrency}
             onTransactionsClick={() => setTab('transactions')}
+            thisYearTradingCharges={
+              analytics?.thisYearSummary?.converted
+                ? {
+                    amount: analytics.thisYearSummary.converted.tradingCharges,
+                    currency: analytics.thisYearSummary.converted.currency,
+                  }
+                : null
+            }
           />
 
           <div>
@@ -685,7 +712,7 @@ function CategoryDetailContent() {
                               // showing, so the figure clicked is the figure
                               // the list adds up to.
                               ...(payeeRange === 'year'
-                                ? { startDate: isoDaysAgo(365), endDate: isoDaysAgo(0) }
+                                ? { startDate: isoDaysAgo(financialToday, 365), endDate: financialToday }
                                 : {}),
                             }
                           : {},
@@ -707,7 +734,9 @@ function CategoryDetailContent() {
                   <SubcategoryBreakdownPanel
                     shares={subcategoryShares}
                     currencyCode={currencyStrategy.displayCurrency}
-                    isLoading={false}
+                    isLoading={categoriesStatus === 'loading'}
+                    categoriesFailed={categoriesFailed}
+                    onRetryCategories={() => reloadCategories()}
                     onSelectChild={(id) => router.push(`/categories/${id}`)}
                   />
                 </div>
@@ -726,7 +755,17 @@ function CategoryDetailContent() {
                       goToRegister(accountId ? { accountId } : {})
                     }
                   />
-                  <CategoryScheduledPanel items={upcomingScheduled} isLoading={false} />
+                  <CategoryScheduledPanel
+                    items={upcomingScheduled}
+                    isLoading={
+                      scheduledStatus === 'loading' ||
+                      categoriesStatus === 'loading'
+                    }
+                    schedulesFailed={scheduledStatus === 'failed'}
+                    categoriesFailed={categoriesStatus === 'failed'}
+                    onRetrySchedules={() => reloadScheduled()}
+                    onRetryCategories={() => reloadCategories()}
+                  />
                 </div>
 
                 <div className="grid gap-6 lg:grid-cols-2">
@@ -769,7 +808,7 @@ function CategoryDetailContent() {
                 />
               </TabPanel>
 
-              {hasChildren && (
+              {showSubcategoriesTab && (
                 <TabPanel
                   idPrefix="categoryDetail"
                   tabKey="subcategories"
@@ -777,13 +816,23 @@ function CategoryDetailContent() {
                   keepMounted
                   className="mt-6"
                 >
-                  <CategorySubcategoriesTab
-                    category={category}
-                    categories={categories}
-                    shares={subcategoryShares}
-                    currencyCode={currencyStrategy.displayCurrency}
-                    onSelectChild={(id) => router.push(`/categories/${id}`)}
-                  />
+                  {categoriesFailed ? (
+                    <div role="alert">
+                      <ReportError
+                        inline
+                        message={t('subcategoriesTab.loadFailed')}
+                        onRetry={() => reloadCategories()}
+                      />
+                    </div>
+                  ) : (
+                    <CategorySubcategoriesTab
+                      category={category}
+                      categories={categories}
+                      shares={subcategoryShares}
+                      currencyCode={currencyStrategy.displayCurrency}
+                      onSelectChild={(id) => router.push(`/categories/${id}`)}
+                    />
+                  )}
                 </TabPanel>
               )}
             </div>
@@ -792,10 +841,14 @@ function CategoryDetailContent() {
 
         {/* The same edit form the categories list opens, so a category is
             edited one way wherever you reach it from. */}
-        <Modal isOpen={showForm} onClose={close} {...modalProps} maxWidth="lg" className="p-6">
-          <h2 className="mb-4 text-2xl font-bold text-gray-900 dark:text-gray-100">
-            {tc('page.modalTitleEdit')}
-          </h2>
+        <Modal
+          isOpen={showForm}
+          onClose={close}
+          {...modalProps}
+          maxWidth="5xl"
+          className="p-6"
+          title={tc('page.modalTitleEdit')}
+        >
           {showForm && editingItem && (
             <CategoryForm
               category={editingItem}
@@ -815,6 +868,11 @@ function CategoryDetailContent() {
           categories={categories}
           onConfirm={handleConfirmDelete}
           onCancel={() => setIsDeleting(false)}
+        />
+        <RecordInUseDialog
+          inUse={inUse && { name: category.name, entries: inUse }}
+          hrefFor={(entry) => categoryInUseHref(categoryId, entry)}
+          onClose={() => setInUse(null)}
         />
       </main>
     </PageLayout>

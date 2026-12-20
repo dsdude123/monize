@@ -5,6 +5,8 @@ import { Account } from "../../../accounts/entities/account.entity";
 import { Category } from "../../../categories/entities/category.entity";
 import { Payee } from "../../../payees/entities/payee.entity";
 import { tr } from "../../../i18n/translate";
+import { assertAccountCurrencyKindIn } from "../../../accounts/account-currency-kind.util";
+import type { ImportSourceFormat } from "../model/import-source";
 import { insertCategoryIfAbsent } from "../../insert-category-if-absent";
 import {
   MappedAccount,
@@ -47,6 +49,7 @@ export async function writeAccounts(
   manager: EntityManager,
   userId: string,
   accounts: readonly MappedAccount[],
+  sourceFormat: ImportSourceFormat = "mny",
 ): Promise<WrittenAccounts> {
   const repo = manager.getRepository(Account);
   const idByKey = new Map<string, string>();
@@ -74,8 +77,10 @@ export async function writeAccounts(
     if (match.isClosed) {
       throw new BadRequestException(
         tr(
-          "errors.import.mnyExistingAccountClosed",
-          `The existing account "${match.name}" is closed, so the Money file cannot be merged into it. Reopen it or rename it, then import again.`,
+          sourceFormat === "kmy"
+            ? "errors.import.kmyExistingAccountClosed"
+            : "errors.import.mnyExistingAccountClosed",
+          `The existing account "${match.name}" is closed, so the ${sourceFormat === "kmy" ? "KMyMoney" : "Money"} file cannot be merged into it. Reopen it or rename it, then import again.`,
           { name: match.name },
         ),
       );
@@ -83,8 +88,10 @@ export async function writeAccounts(
     if (match.currencyCode !== account.currencyCode) {
       throw new BadRequestException(
         tr(
-          "errors.import.mnyExistingAccountCurrency",
-          `The existing account "${match.name}" uses ${match.currencyCode}, but the Money file account uses ${account.currencyCode}. Rename one of them, then import again.`,
+          sourceFormat === "kmy"
+            ? "errors.import.kmyExistingAccountCurrency"
+            : "errors.import.mnyExistingAccountCurrency",
+          `The existing account "${match.name}" uses ${match.currencyCode}, but the ${sourceFormat === "kmy" ? "KMyMoney" : "Money"} file account uses ${account.currencyCode}. Rename one of them, then import again.`,
           {
             name: match.name,
             existing: match.currencyCode,
@@ -109,6 +116,13 @@ export async function writeAccounts(
       reusedIds.add(idByKey.get(account.key) as string);
       continue;
     }
+    // INV-CRYPTO-001, before this account's write; a refusal rolls the
+    // import back.
+    await assertAccountCurrencyKindIn(
+      manager,
+      account.accountType,
+      account.currencyCode,
+    );
     inserted.push(account);
 
     const balance = account.openingBalance;
@@ -125,6 +139,7 @@ export async function writeAccounts(
       currentBalance: balance,
       creditLimit: account.creditLimit,
       description: account.description,
+      institution: account.institutionName ?? null,
       isFavourite: account.favourite,
       excludeFromNetWorth: account.excludeFromNetWorth,
       isClosed: false,
@@ -173,9 +188,7 @@ export async function applyDeferredClosures(
       { id, userId },
       {
         isClosed: true,
-        closedDate: account.closedDate
-          ? (account.closedDate as unknown as Date)
-          : null,
+        closedDate: account.closedDate ?? null,
       },
     );
   }
@@ -192,17 +205,22 @@ export interface WrittenCategories {
 /**
  * Creates the mapped categories, parents first.
  *
- * Money's income flag survives: it is read from `CAT.lType` by the mapper and
- * written here. The QIF path's shared entity creator hardcodes `isIncome: false`,
+ * Money's income flag survives: the mapper decides it from the category's root
+ * (its own `CAT.lType` where the root cannot say) and it is written here. The QIF path's shared entity creator hardcodes `isIncome: false`,
  * which is why this pipeline does not route through it.
  */
 export async function writeCategories(
   manager: EntityManager,
   userId: string,
   categories: readonly MappedCategory[],
+  /**
+   * Full name -> id of categories already resolved elsewhere (a KMyMoney
+   * sync's mapped ones), so a new child finds its mapped parent.
+   */
+  known: ReadonlyMap<string, string> = new Map(),
 ): Promise<WrittenCategories> {
   const repo = manager.getRepository(Category);
-  const idByFullName = new Map<string, string>();
+  const idByFullName = new Map<string, string>(known);
   let created = 0;
 
   const existing = await repo.find({
@@ -235,6 +253,7 @@ export async function writeCategories(
       userId,
       name: category.name,
       parentId,
+      // income-flag-ok: the Money file's own flag
       isIncome: category.isIncome,
     });
     idByFullName.set(category.fullName, id);

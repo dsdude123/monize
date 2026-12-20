@@ -23,20 +23,24 @@ vi.mock('@/hooks/useNumberFormat', async () => {
 });// A currency listed here converts to null (no rate), so its holdings are
 // dropped from the region/exchange aggregation the way the real hook does.
 const unconvertible = { current: new Set<string>() };
-vi.mock('@/hooks/useExchangeRates', () => ({
-  useExchangeRates: () => ({
+vi.mock('@/hooks/useExchangeRates', async () => {
+  const { withExactConversion } = await import('@/test/exact-conversion');
+  return {
+  useExchangeRates: () =>
+    withExactConversion({
     convertToDefault: (n: number, currency: string) =>
       unconvertible.current.has(currency) ? null : n,
     defaultCurrency: 'USD',
   }),
-}));
+};
+});
 
-const getPortfolioSummary = vi.fn();
+const getPortfolioValuation = vi.fn();
 const getSecurities = vi.fn();
 const getCountryWeightings = vi.fn();
 vi.mock('@/lib/investments', () => ({
   investmentsApi: {
-    getPortfolioSummary: (...a: unknown[]) => getPortfolioSummary(...a),
+    getPortfolioValuation: (...a: unknown[]) => getPortfolioValuation(...a),
     getSecurities: (...a: unknown[]) => getSecurities(...a),
     getCountryWeightings: (...a: unknown[]) => getCountryWeightings(...a),
   },
@@ -62,7 +66,7 @@ async function renderWidget() {
 
 describe('GeographicAllocationWidget', () => {
   beforeEach(() => {
-    getPortfolioSummary.mockReset().mockResolvedValue({
+    getPortfolioValuation.mockReset().mockResolvedValue({
       holdings: [holding('s-nyse', 700), holding('s-lse', 300)],
       holdingsByAccount: [],
     });
@@ -100,12 +104,35 @@ describe('GeographicAllocationWidget', () => {
     expect(screen.getByText('United States')).toBeInTheDocument();
   });
 
+  it('asks for the valuation and the country weightings again when the dashboard refreshed prices', async () => {
+    const widget = (refreshKey: number) => (
+      <GeographicAllocationWidget accounts={[investmentAccount]} isLoading={false} refreshKey={refreshKey} />
+    );
+    let view!: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(widget(0));
+    });
+    expect(screen.getByText('North America')).toBeInTheDocument();
+
+    getPortfolioValuation.mockReturnValue(new Promise(() => {}));
+    getCountryWeightings.mockReturnValue(new Promise(() => {}));
+    await act(async () => {
+      view.rerender(widget(1));
+    });
+    expect(getPortfolioValuation).toHaveBeenCalledTimes(2);
+    expect(getCountryWeightings).toHaveBeenCalledTimes(2);
+    // The listing data is not priced, so it is not asked for again.
+    expect(getSecurities).toHaveBeenCalledTimes(1);
+    // The same question asked again: the chart drawn stays until it answers.
+    expect(screen.getByText('North America')).toBeInTheDocument();
+  });
+
   it('marks the region view as a subtotal when a holding could not be converted', async () => {
     // The GBP holding has no rate, so it is dropped from the aggregation. The
     // remaining bars are a share of the convertible subset, not of the whole
     // portfolio, so a note must say so rather than letting them read as 100%.
     unconvertible.current = new Set(['GBP']);
-    getPortfolioSummary.mockResolvedValue({
+    getPortfolioValuation.mockResolvedValue({
       holdings: [holding('s-nyse', 700), holding('s-lse', 300, 'GBP')],
       holdingsByAccount: [],
     });
@@ -121,7 +148,7 @@ describe('GeographicAllocationWidget', () => {
 
   it('explains the empty state as partial when every holding was dropped', async () => {
     unconvertible.current = new Set(['GBP']);
-    getPortfolioSummary.mockResolvedValue({
+    getPortfolioValuation.mockResolvedValue({
       holdings: [holding('s-lse', 300, 'GBP')],
       holdingsByAccount: [],
     });
@@ -135,7 +162,7 @@ describe('GeographicAllocationWidget', () => {
     // missing region rate must not paint a partial note over it.
     unconvertible.current = new Set(['GBP']);
     configState.current = { accountIds: [], view: 'country' };
-    getPortfolioSummary.mockResolvedValue({
+    getPortfolioValuation.mockResolvedValue({
       holdings: [holding('s-nyse', 700), holding('s-lse', 300, 'GBP')],
       holdingsByAccount: [],
     });
@@ -151,7 +178,7 @@ describe('GeographicAllocationWidget', () => {
     'Grouped by where each holding is listed. Switch to Country to see inside funds.';
 
   const oneUsHolding = () => {
-    getPortfolioSummary.mockResolvedValue({ holdings: [holding('s1', 1000)] });
+    getPortfolioValuation.mockResolvedValue({ holdings: [holding('s1', 1000)] });
     getSecurities.mockResolvedValue([security('s1', 'NYSE')]);
     getCountryWeightings.mockResolvedValue({
       items: [{ country: 'United States', totalValue: 1000, percentage: 100 }],

@@ -1,5 +1,6 @@
 'use client';
 
+import { useFinancialToday } from '@/hooks/useFinancialToday';
 import { MutableRefObject } from 'react';
 import { useTranslations } from 'next-intl';
 import { useForm, Controller } from 'react-hook-form';
@@ -12,6 +13,7 @@ import { SecurityPrice, CreateSecurityPriceData } from '@/types/investment';
 import { useFormSubmitRef } from '@/hooks/useFormSubmitRef';
 import { useFormDirtyNotify } from '@/hooks/useFormDirtyNotify';
 import { FormActions } from '@/components/ui/FormActions';
+import { BondUnitHint } from '@/components/investments/BondUnitHint';
 
 const buildPriceSchema = (t: (key: string) => string) => z.object({
   priceDate: z.string().min(1, t('priceValidation.dateRequired')),
@@ -32,10 +34,13 @@ interface SecurityPriceFormProps {
   onCancel: () => void;
   onDirtyChange?: (isDirty: boolean) => void;
   submitRef?: MutableRefObject<(() => void) | null>;
+  /** The security's linked bond program: the form then says what a price of it is. */
+  bondProgramId?: string | null;
 }
 
-export function SecurityPriceForm({ price, onSubmit, onCancel, onDirtyChange, submitRef }: SecurityPriceFormProps) {
+export function SecurityPriceForm({ price, onSubmit, onCancel, onDirtyChange, submitRef, bondProgramId }: SecurityPriceFormProps) {
   const t = useTranslations('securities');
+  const userToday = useFinancialToday();
   const {
     register,
     handleSubmit,
@@ -45,7 +50,7 @@ export function SecurityPriceForm({ price, onSubmit, onCancel, onDirtyChange, su
   } = useForm<PriceFormData>({
     resolver: zodResolver(buildPriceSchema(t)),
     defaultValues: {
-      priceDate: price?.priceDate || new Date().toISOString().substring(0, 10),
+      priceDate: price?.priceDate || userToday,
       closePrice: price?.closePrice != null ? Number(price.closePrice) : undefined,
       openPrice: price?.openPrice != null ? Number(price.openPrice) : undefined,
       highPrice: price?.highPrice != null ? Number(price.highPrice) : undefined,
@@ -104,6 +109,8 @@ export function SecurityPriceForm({ price, onSubmit, onCancel, onDirtyChange, su
           />
         )}
       />
+
+      <BondUnitHint programId={bondProgramId} showUnit={false} />
 
       <div className="grid grid-cols-2 gap-3">
         <Controller

@@ -13,16 +13,17 @@
     "summaryNetUnpriceable": "No se pudo valorar una o más programaciones",
     "summaryDueNow": "Vence ahora",
     "loadingText": "Cargando transacciones planificadas...",
-    "chartUnavailable": "Gráfico temporalmente no disponible"
+    "chartUnavailable": "Gráfico temporalmente no disponible",
+    "eyebrow": "Recurrentes"
   },
   "viewTabs": {
     "filterLabel": "Tipo de programación",
     "filterAll": "Todas ({count})",
     "filterBills": "Facturas ({count})",
     "filterDeposits": "Depósitos ({count})",
-    "todayButton": "Hoy",
-    "previousMonth": "Mes anterior",
-    "nextMonth": "Mes siguiente"
+    "chipBills": "Facturas",
+    "chipDeposits": "Depósitos",
+    "clearType": "Mostrar todos los tipos de programación"
   },
   "form": {
     "titleNew": "Nueva transacción planificada",
@@ -55,7 +56,15 @@
     "legendAriaLabel": "Líneas del pronóstico",
     "tooltipTransactionForAccount": "{name} ({account})",
     "unavailableMissingRates": "Esta previsión no puede mostrarse en {displayCurrency}: no hay tipo de cambio disponible para {currencies}, y un saldo proyectado se apoya en cada día anterior. Añade un tipo, o elige una cuenta de una sola moneda.",
-    "untitledTransaction": "Transacción"
+    "untitledTransaction": "Transacción",
+    "tooltipEstimated": "(estimado)",
+    "unavailableUnknownEstimates": "Esta previsión aún no se puede mostrar: se desconoce el importe estimado de una factura incluida, y un saldo previsto se basa en cada día anterior. Introduzca el importe de esa ocurrencia o desactive Estimar en la factura.",
+    "unknownEstimateItem": "{name}: {reason}",
+    "unavailableUnknownLoanPrincipal": "No se puede mostrar la previsión porque se desconoce cuánto capital amortiza una cuota de este período.",
+    "unknownLoanPrincipalItem": "{name}: {reason}",
+    "loanProjectionsFailed": "No se pudieron cargar los pagos de los préstamos de {names}.",
+    "loanProjectionsRetry": "Reintentar",
+    "unavailableCrossCurrencyCredits": "Esta previsión aún no se puede mostrar: una parte de un pago va a una cuenta en otra moneda, y el importe que llega se fija cuando el pago se registra, por lo que no se puede proyectar de antemano. Afectados: {names}."
   },
   "calendar": {
     "days": {
@@ -74,5 +83,18 @@
     "notFound": "Transacción planificada no encontrada",
     "loadFailed": "Error al cargar las transacciones planificadas",
     "overridesDeleteFailed": "Error al eliminar las modificaciones"
+  },
+  "toolbar": {
+    "showing": "Mostrando <b>{shown}</b> de <b>{total}</b> facturas y depósitos",
+    "exportButton": "Exportar",
+    "exportTitle": "Exportar facturas y depósitos a CSV",
+    "exported": "{count, plural, one {Se exportó # programación} other {Se exportaron # programaciones}}"
+  },
+  "outlook": {
+    "title": "Los próximos catorce días",
+    "stripLabel": "Facturas y depósitos programados para los próximos catorce días: ingresos sobre la línea, gastos bajo ella",
+    "today": "Hoy",
+    "nextUpOn": "Próximo, {date}",
+    "daysLabel": "Los próximos catorce días, una ficha por día"
   }
 }

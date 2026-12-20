@@ -26,7 +26,9 @@ import {
 } from "../transaction-rules/transaction-rules-applier.service";
 import { TransactionStatus } from "../transactions/entities/transaction.entity";
 import { UserPreference } from "../users/entities/user-preference.entity";
+import { MONEY_SCALE, roundMoney, sumMoney } from "../common/round.util";
 import { operationTagLabel } from "./bank-operation";
+import { BANK_SYNC_MONEY_DECIMALS } from "./bank-sync.constants";
 import { findTagId } from "./bank-sync-operation-tags";
 import type { BankSyncProfile } from "./bank-sync-profiles";
 import {
@@ -39,6 +41,12 @@ import {
   newPlannedRows,
   planFingerprint,
 } from "./bank-sync-plan-fingerprint";
+import { findBankRowDuplicates } from "./bank-sync-duplicates";
+import {
+  allowedDuplicateActions,
+  toDuplicateExistingView,
+  type DuplicateCandidate,
+} from "../import-preview/possible-duplicates";
 import {
   loadPayeeDefaultCategories,
   payeeGivingDefaultCategory,
@@ -68,6 +76,8 @@ export interface BuildBankSyncPreviewInput {
   plannedCurrencyCode: string;
   explained: ExplainedBankImport;
   balance: NormalizedBankBalance | null;
+  /** When the data was downloaded and whether it was reused; null when read live. */
+  download?: { fetchedAt: string; reused: boolean } | null;
   /** The connection's `tag_operation_type`: whether the preview shows the operation-type tag. */
   tagOperationType: boolean;
   /**
@@ -100,10 +110,6 @@ interface RowContext {
   /** The default category of a payee a rule chose, by payee id; null when it has none. */
   payeeDefaults: Map<string, PayeeDefaultCategory | null>;
 }
-
-/** Scaled integer of a money value at the column's four decimals. */
-const toUnits = (value: number): number => Math.round(value * 10000);
-const fromUnits = (units: number): string => (units / 10000).toFixed(4);
 
 /**
  * The read-only half of step 5 of a sync (docs/specs/bank-sync.md section 7a).
@@ -176,6 +182,15 @@ export class BankSyncPreviewService {
 
       const ledger = await findHeldRows(m, userId, accountId, plan.planned);
       const newRows = newPlannedRows(plan.planned, ledger);
+      // The new rows that look like a transaction already in the account
+      // (docs/specs/import-duplicate-review.md): resolved like a new row, but
+      // written only by a decision, so left out of `new` and of the balance.
+      const duplicates = await findBankRowDuplicates(
+        m,
+        userId,
+        accountId,
+        newRows,
+      );
 
       // Rules are read once for the whole preview.
       const labels = emptyImportPreviewLabels();
@@ -212,7 +227,15 @@ export class BankSyncPreviewService {
         }
         const held = ledger.get(entry.externalKey as string);
         if (held === undefined) {
-          rows.push(await this.newRow(context, entry));
+          const pair = duplicates.get(entry.externalKey as string);
+          rows.push(
+            pair === undefined
+              ? await this.newRow(context, entry)
+              : this.asPossibleDuplicate(
+                  await this.newRow(context, entry),
+                  pair,
+                ),
+          );
           continue;
         }
         if (held.excluded) {
@@ -235,12 +258,20 @@ export class BankSyncPreviewService {
         (sum, count) => sum + count,
         0,
       );
-      const newUnits = newRows.reduce(
-        (sum, row) => sum + toUnits(row.amount),
-        0,
+      const newTotal = sumMoney(
+        newRows
+          .filter((row) => !duplicates.has(row.externalKey))
+          .map((row) => row.amount),
+        BANK_SYNC_MONEY_DECIMALS,
       );
-      const monizeUnits = toUnits(Number(account.currentBalance));
-      const afterUnits = monizeUnits + newUnits;
+      const monizeBalance = roundMoney(
+        Number(account.currentBalance),
+        BANK_SYNC_MONEY_DECIMALS,
+      );
+      const balanceAfter = sumMoney(
+        [monizeBalance, newTotal],
+        BANK_SYNC_MONEY_DECIMALS,
+      );
       const bank = input.balance;
       const comparable =
         bank !== null && bank.currencyCode.toUpperCase() === currencyCode;
@@ -251,7 +282,8 @@ export class BankSyncPreviewService {
         rows,
         labels,
         summary: {
-          new: newRows.length,
+          new: newRows.length - duplicates.size,
+          possibleDuplicate: duplicates.size,
           duplicate: plan.planned.length - newRows.length - excluded,
           excluded,
           refused,
@@ -259,20 +291,24 @@ export class BankSyncPreviewService {
           pending: plan.pending,
           beforeCutoff: plan.beforeCutoff,
         },
-        monizeBalance: fromUnits(monizeUnits),
-        balanceAfter: fromUnits(afterUnits),
+        monizeBalance: monizeBalance.toFixed(BANK_SYNC_MONEY_DECIMALS),
+        balanceAfter: balanceAfter.toFixed(BANK_SYNC_MONEY_DECIMALS),
         bankBalance:
           bank === null
             ? null
             : {
-                amount: bank.amount.toFixed(4),
+                amount: bank.amount.toFixed(BANK_SYNC_MONEY_DECIMALS),
                 currencyCode: bank.currencyCode,
                 referenceDate: bank.referenceDate,
               },
         difference: comparable
-          ? fromUnits(toUnits(bank.amount) - afterUnits)
+          ? sumMoney(
+              [bank.amount, -balanceAfter],
+              BANK_SYNC_MONEY_DECIMALS,
+            ).toFixed(BANK_SYNC_MONEY_DECIMALS)
           : null,
-        planFingerprint: planFingerprint(newRows, plan.review),
+        planFingerprint: planFingerprint(newRows, plan.review, duplicates),
+        download: input.download ?? null,
         history: plan.review
           ? {
               dateFrom: plan.review.dateFrom,
@@ -294,7 +330,10 @@ export class BankSyncPreviewService {
       externalKey: entry.externalKey,
       refusalReason: entry.reason,
       transactionDate: entry.transactionDate,
-      amount: entry.amount === null ? null : entry.amount.toFixed(4),
+      amount:
+        entry.amount === null
+          ? null
+          : entry.amount.toFixed(BANK_SYNC_MONEY_DECIMALS),
       currencyCode: entry.currencyCode,
       payeeText: entry.payeeText,
       description: entry.description,
@@ -306,6 +345,28 @@ export class BankSyncPreviewService {
       rules: [],
       operationTag: null,
       ruleInput: null,
+      existingTransaction: null,
+      duplicateActions: [],
+    };
+  }
+
+  /**
+   * A new row that pairs with a transaction already in the account: resolved
+   * as the import would write it ("import anyway" writes it so), with the
+   * transaction it looks like and what the person may decide.
+   */
+  private asPossibleDuplicate(
+    row: BankSyncPreviewRowView,
+    existing: DuplicateCandidate,
+  ): BankSyncPreviewRowView {
+    return {
+      ...row,
+      outcome: "possible_duplicate",
+      existingTransaction: toDuplicateExistingView(
+        existing,
+        BANK_SYNC_MONEY_DECIMALS,
+      ),
+      duplicateActions: allowedDuplicateActions(existing),
     };
   }
 
@@ -358,8 +419,11 @@ export class BankSyncPreviewService {
       {
         accountId: account.id,
         currencyCode: context.currencyCode,
-        // The column's own text form, which the writer's stored row carries.
-        amount: entry.amount === null ? null : entry.amount.toFixed(4),
+        // The column's own text form, which the writer's stored row carries:
+        // `NUMERIC(24,8)` reads back at the storage scale, not at the four
+        // places a bank amount is rounded to.
+        amount:
+          entry.amount === null ? null : entry.amount.toFixed(MONEY_SCALE),
         payeeId: payee?.payeeId ?? null,
         payeeName: payee?.payeeName ?? entry.payeeText,
         categoryId: payee?.defaultCategoryId ?? null,

@@ -63,7 +63,7 @@ Export your entire Quicken data file at once:
 
 A full-file export produces a single QIF file that contains:
 
-- **Category definitions** (`!Type:Cat` sections) -- your full category hierarchy with tax-related flags
+- **Category definitions** (`!Type:Cat` sections) -- your full category hierarchy with tax-related flags (**Include on Tax Reports**) and TXF tax schedule numbers (the category's tax form and line)
 - **Tag definitions** (`!Type:Tag` sections) -- your Quicken tags
 - **Account blocks** (`!Account` sections) -- each account's transactions grouped together
 - **Transaction data** -- all transactions across all included accounts
@@ -384,7 +384,7 @@ Understanding the QIF format can help when troubleshooting or manually editing f
 | `Y` | Security name (investment) | `AAPL` |
 | `I` | Price per share (investment) | `150.25` |
 | `Q` | Quantity (investment) | `10` |
-| `O` | Commission (investment) | `9.99` |
+| `O` | Commission (investment) | `9.99`, imported as one fee line on the transaction. A dividend's amount (`T`) is what arrived after it; with no `T`, the dividend is its price less the commission, and a commission larger than that is reported as an error for that transaction |
 | `^` | End of record | |
 
 ### Account Type Headers
@@ -404,6 +404,8 @@ Understanding the QIF format can help when troubleshooting or manually editing f
 - **Category hierarchy:** Uses colon separator (e.g., `Food:Groceries`) unlike Microsoft Money's `/` separator
 - **Date padding:** Quicken may pad single-digit days with spaces (e.g., `2/ 4/19`)
 - **Tags:** Appended after `/` in the category field (e.g., `Food:Groceries/Vacation`)
+- **Investment fees and distributions:** a commission (`O`) is one fee line. The amount of a dividend, interest or capital gain record is what was paid into the account, so Monize reports the gross as that amount plus the commission. The category (`L`) of a dividend, interest, capital gain or reinvestment record becomes the transaction's Income Category when it maps to one of your Income categories, so the income counts in your category reports. A category you leave unmapped is left off. One that maps to a category of another type is left off too, and the import summary says how many transactions it imported without an income category for that reason. A category the import creates for you is an Expense category unless its parent is an Income one, so in **Map Categories** pick an existing Income category (such as **Investment Income: Dividends**) for these. You can also choose one afterwards; see [Fees and Taxes](investments.md#fees-and-taxes)
+- **Employee stock options:** `Grant`, `Vest`, `Exercise` and `Expire` records import as Option Grant, Option Vest, Option Exercise and Option Expire, records on the option security that move no cash and no shares. If one of them has an amount in the file, the import summary says how many did: check the cash balance, and record the purchase of the shares from an exercise as a Buy of the stock if the file does not already hold one
 - **Full-file sections:** `!Type:Cat` for category definitions, `!Type:Tag` for tag definitions, `!Account` for account blocks
 
 ---

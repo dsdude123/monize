@@ -11,6 +11,7 @@ import { EMAIL_RECEIPT_PROCESSABLE_STATUSES } from "./dto/email-receipts.dto";
 import type { EmailReceiptPipelineService } from "../pipeline/email-receipt-pipeline.service";
 import {
   deriveDisplayState,
+  EMAIL_RECEIPT_REPROCESS_DELIVERY_AI_CALLS,
   EMAIL_RECEIPTS_BATCH_AI_CATEGORY_CALLS,
   EMAIL_RECEIPTS_MAX_DOMAINS,
   EmailReceiptsService,
@@ -69,12 +70,29 @@ function setup() {
     candidates: jest.fn(async () => []),
     link: jest.fn(async () => undefined),
   };
+  const deliveryRescan = {
+    rescan: jest.fn(
+      async (
+        _userId: string,
+        _id: string,
+        _budget: { remaining: number },
+      ): Promise<void> => undefined,
+    ),
+  };
   const service = new EmailReceiptsService(
     dataSource as never,
     pipeline,
     tradeLinks as never,
+    deliveryRescan as never,
   );
-  return { service, manager, receiptRepo, pipeline, tradeLinks };
+  return {
+    service,
+    manager,
+    receiptRepo,
+    pipeline,
+    tradeLinks,
+    deliveryRescan,
+  };
 }
 
 const locked = (over: Partial<EmailReceipt> = {}) =>
@@ -122,6 +140,55 @@ describe("deriveDisplayState", () => {
 });
 
 describe("EmailReceiptsService.list", () => {
+  it("carries the delivery a shipping email was matched to, with the transaction it tracks", async () => {
+    const { service, manager } = setup();
+    manager.query.mockResolvedValue([
+      row({
+        status: "no_parser",
+        transaction_id: null,
+        tx_date: null,
+        dv_id: "d-1",
+        dv_status: "in_transit",
+        dv_tx_id: "t-9",
+        dv_tx_date: "2026-09-08",
+        dv_tx_amount: "-120.5000",
+        dv_tx_currency: "CAD",
+        dv_tx_payee: "Amazon.ca",
+      }),
+    ]);
+    const [item] = await service.list(USER, {});
+    const [sql] = manager.query.mock.calls[0];
+    // Only an event on a delivery counts: an unmatched or dismissed one links nothing.
+    expect(sql).toContain(
+      "ON dve.email_receipt_id = r.id AND dve.user_id = r.user_id",
+    );
+    expect(sql).toContain(
+      "AND dve.dismissed_at IS NULL AND dve.delivery_id IS NOT NULL",
+    );
+    expect(sql).toContain(
+      "ON dvt.id = dv.transaction_id AND dvt.user_id = r.user_id",
+    );
+    expect(item.transaction).toBeNull();
+    expect(item.delivery).toEqual({
+      id: "d-1",
+      status: "in_transit",
+      transaction: {
+        id: "t-9",
+        date: "2026-09-08",
+        amount: -120.5,
+        currencyCode: "CAD",
+        payeeName: "Amazon.ca",
+      },
+    });
+  });
+
+  it("carries no delivery for an email whose event is on none", async () => {
+    const { service, manager } = setup();
+    manager.query.mockResolvedValue([row({ dv_id: null, dv_status: null })]);
+    const [item] = await service.list(USER, {});
+    expect(item.delivery).toBeNull();
+  });
+
   it("shows the investment transaction a trade email accounts for", async () => {
     const { service, manager } = setup();
     manager.query.mockResolvedValue([
@@ -227,6 +294,11 @@ describe("EmailReceiptsService.list", () => {
         payeeName: "Shop",
       },
       investmentTransaction: null,
+      pdfCount: null,
+      attachmentsStatus: null,
+      attachmentsReason: null,
+      mailboxAttachPdfs: false,
+      delivery: null,
       createdAt: "2026-09-10T10:05:00.000Z",
     });
     expect(items[1]).toMatchObject({
@@ -236,6 +308,37 @@ describe("EmailReceiptsService.list", () => {
     });
     expect(Object.keys(items[0])).not.toContain("bodyText");
     expect(Object.keys(items[0])).not.toContain("bodyHtml");
+  });
+
+  it("answers the manifest's PDF count and the attach outcome", async () => {
+    const { service, manager } = setup();
+    manager.query.mockResolvedValue([
+      row({
+        pdf_count: 2,
+        attachments_status: "partial",
+        attachments_reason: "attachment_cap",
+        mailbox_attach_pdfs: true,
+      }),
+      row({ id: "receipt-2", pdf_count: 0, mailbox_attach_pdfs: false }),
+    ]);
+    const items = await service.list(USER, {});
+    const [sql] = manager.query.mock.calls[0];
+    // null (not recorded) stays apart from [] (no PDF part).
+    expect(sql).toContain("jsonb_array_length(r.pdf_parts)");
+    // The mailbox's own switch, scoped to the receipt's owner.
+    expect(sql).toContain("rmb.id = r.mailbox_id AND rmb.user_id = r.user_id");
+    expect(items[0]).toMatchObject({
+      pdfCount: 2,
+      attachmentsStatus: "partial",
+      attachmentsReason: "attachment_cap",
+      mailboxAttachPdfs: true,
+    });
+    expect(items[1]).toMatchObject({
+      pdfCount: 0,
+      attachmentsStatus: null,
+      attachmentsReason: null,
+      mailboxAttachPdfs: false,
+    });
   });
 
   describe("the sender domain filter", () => {
@@ -692,6 +795,9 @@ describe("EmailReceiptsService.get", () => {
       quantity: 75.9878,
       price: 26.3200145286,
       commission: 0,
+      // The stored card predates the charge lines: none, and no gross.
+      charges: null,
+      grossAmount: null,
       totalAmount: 2000,
       currencyCode: "CAD",
     });
@@ -1033,6 +1139,36 @@ describe("EmailReceiptsService.reprocess and link", () => {
     expect(detail?.id).toBe(ID);
   });
 
+  it("reprocess has the delivery pass read the email again before the detail is read", async () => {
+    const { service, manager, pipeline, deliveryRescan } = setup();
+    pipeline.process.mockResolvedValue({
+      status: "no_parser",
+      statusReason: null,
+      transactionId: null,
+      matchKind: null,
+      requestId: null,
+      autoApplied: false,
+      unchanged: false,
+      deleted: false,
+    });
+    manager.query.mockImplementationOnce(async () => {
+      // The detail is read only once the rescan has run.
+      expect(deliveryRescan.rescan).toHaveBeenCalled();
+      return [
+        {
+          ...row(),
+          body_text: "",
+          parsed: null,
+          candidate_transaction_ids: [],
+        },
+      ];
+    });
+    await service.reprocess(USER, ID);
+    expect(deliveryRescan.rescan).toHaveBeenCalledWith(USER, ID, {
+      remaining: EMAIL_RECEIPT_REPROCESS_DELIVERY_AI_CALLS,
+    });
+  });
+
   it("reprocess answers null, and reads nothing more, when the email's profile deleted it", async () => {
     const { service, manager, pipeline } = setup();
     pipeline.process.mockResolvedValue({
@@ -1047,6 +1183,22 @@ describe("EmailReceiptsService.reprocess and link", () => {
     });
     await expect(service.reprocess(USER, ID)).resolves.toBeNull();
     expect(manager.query).not.toHaveBeenCalled();
+  });
+
+  it("reprocess does not rescan an email its profile deleted", async () => {
+    const { service, pipeline, deliveryRescan } = setup();
+    pipeline.process.mockResolvedValue({
+      status: "review",
+      statusReason: null,
+      transactionId: null,
+      matchKind: null,
+      requestId: null,
+      autoApplied: false,
+      unchanged: false,
+      deleted: true,
+    });
+    await service.reprocess(USER, ID);
+    expect(deliveryRescan.rescan).not.toHaveBeenCalled();
   });
 
   it("link hands the pipeline the transaction, which checks it in the writing transaction", async () => {
@@ -1220,6 +1372,26 @@ describe("EmailReceiptsService.remove", () => {
       manager.query.mock.invocationCallOrder[
         manager.query.mock.calls.indexOf(dismiss)
       ],
+    );
+  });
+
+  it("deletes the email's unmatched delivery event, before the email, in the same transaction", async () => {
+    const { service, manager, receiptRepo } = setup();
+    receiptRepo.findOne.mockResolvedValue(locked());
+    manager.query.mockResolvedValue([]);
+
+    await service.remove(USER, ID);
+
+    const index = manager.query.mock.calls.findIndex((c) =>
+      /DELETE FROM delivery_events/.test(String(c[0])),
+    );
+    expect(index).toBeGreaterThanOrEqual(0);
+    const [sql, params] = manager.query.mock.calls[index];
+    // Only the unmatched one: a matched event outlives the mailbox copy.
+    expect(sql).toContain("delivery_id IS NULL");
+    expect(params).toEqual([[ID], USER]);
+    expect(manager.query.mock.invocationCallOrder[index]).toBeLessThan(
+      receiptRepo.delete.mock.invocationCallOrder[0],
     );
   });
 
@@ -1987,8 +2159,40 @@ describe("EmailReceiptsService.bulk", () => {
   it("runs in one transaction", async () => {
     const h = bulkSetup([locked(A)]);
     await h.service.bulk(USER, "delete", { ids: [A] }, 1);
-    // Lock, close, the link rows (a component loses its reason first), delete.
-    expect(h.manager.query.mock.calls.length).toBe(4);
+    // Lock, close, the link rows (a component loses its reason first), the
+    // unmatched delivery events, delete.
+    expect(h.manager.query.mock.calls.length).toBe(5);
+  });
+
+  it("deletes the unmatched delivery events of the emails it deletes, after their locks and before the emails", async () => {
+    const h = bulkSetup([locked(A)]);
+    await h.service.bulk(USER, "delete", { ids: [A] }, 1);
+    const calls = h.manager.query.mock.calls.map(([sql, params]) => ({
+      sql: String(sql),
+      params,
+    }));
+    const lock = calls.findIndex((c) => /FOR UPDATE OF r/.test(c.sql));
+    const events = calls.findIndex((c) =>
+      c.sql.includes("DELETE FROM delivery_events"),
+    );
+    const receipts = calls.findIndex((c) =>
+      c.sql.includes("DELETE FROM email_receipts"),
+    );
+    expect(lock).toBeGreaterThanOrEqual(0);
+    expect(events).toBeGreaterThan(lock);
+    expect(events).toBeLessThan(receipts);
+    expect(calls[events].sql).toContain("delivery_id IS NULL");
+    expect(calls[events].params).toEqual([[A], USER]);
+  });
+
+  it("deletes no delivery event when it only ignores", async () => {
+    const h = bulkSetup([locked(A)]);
+    await h.service.bulk(USER, "ignore", { ids: [A] }, 1);
+    expect(
+      h.manager.query.mock.calls.some(([sql]) =>
+        String(sql).includes("DELETE FROM delivery_events"),
+      ),
+    ).toBe(false);
   });
 
   it("deletes the link rows of deleted settlements before the receipts", async () => {
@@ -2095,6 +2299,27 @@ describe("EmailReceiptsService.reprocessSelection", () => {
     // user, onlyStatuses, since, the eight selection values, limit
     expect(args.slice(0, 3)).toEqual([USER, [], SINCE]);
     expect(args[args.length - 1]).toBe(10);
+  });
+
+  it("rescans for a delivery every email it processed, sharing the run's AI budget, never a deleted or untouched one", async () => {
+    const h = run(["a", "b", "c", "d"]);
+    h.pipeline.process
+      .mockResolvedValueOnce(result("no_parser") as never)
+      .mockResolvedValueOnce(result("ignored", { deleted: true }) as never)
+      .mockResolvedValueOnce(result("ignored", { unchanged: true }) as never)
+      .mockResolvedValueOnce(result("unmatched") as never);
+    await h.service.reprocessSelection(USER, { filter: {} });
+    expect(h.deliveryRescan.rescan.mock.calls.map(([, id]) => id)).toEqual([
+      "a",
+      "d",
+    ]);
+    const budgets = h.deliveryRescan.rescan.mock.calls.map(
+      ([, , budget]) => budget,
+    );
+    expect(budgets[0]).toBe(budgets[1]);
+    expect(budgets[0]).toBe(
+      h.pipeline.process.mock.calls[0][2]?.aiCategoryBudget,
+    );
   });
 
   it("counts an email its profile deletes as processed and deleted, under no status, and does not touch it", async () => {

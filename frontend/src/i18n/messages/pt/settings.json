@@ -134,10 +134,13 @@
       "investments": "Investimentos",
       "transactions": "Transações",
       "application": "Aplicação",
-      "defaultViews": "Vistas predefinidas"
+      "defaultViews": "Vistas predefinidas",
+      "mobileNavigation": "Navegação móvel"
     },
     "themeLabel": "Tema",
     "defaultCurrencyLabel": "Moeda Predefinida",
+    "defaultCurrencyHelp": "Usada para totalizar as suas contas, património líquido e relatórios, e é a moeda para a qual a coluna Taxa da página Moedas converte.",
+    "defaultCurrencyNoCrypto": "As criptomoedas não estão disponíveis aqui: os totais e os relatórios são sempre apresentados numa moeda fiduciária.",
     "preferredExchangesLabel": "Bolsas Preferidas (para consultas de títulos)",
     "preferredExchangesHelp": "Selecione até 3 bolsas por ordem de prioridade. Estas serão preferidas ao consultar títulos.",
     "exchangePriorityPlaceholder": "Prioridade {n}",
@@ -150,12 +153,18 @@
     "timezoneLabel": "Fuso Horário",
     "timezonePlaceholder": "Pesquisar fusos horários...",
     "weekStartsOnLabel": "A semana começa em",
+    "taxYearStartLabel": "O ano fiscal começa em",
+    "taxYearStartMonthLabel": "Mês de início do ano fiscal",
+    "taxYearStartDayLabel": "Dia de início do ano fiscal",
+    "taxYearStartHelp": "O relatório Resumo fiscal abrange um ano fiscal a partir desta data. Mantenha 1 de janeiro para um ano fiscal civil; um ano fiscal do Reino Unido começa a 6 de abril.",
     "showCreatedAtLabel": "Mostrar Data de Criação nos formulários de transação",
     "showCreatedAtTooltip": "Apresenta a data e hora em que uma transação foi originalmente criada nos formulários de transação. É diferente da data da transação e pode ajudar a identificar quando um registo foi efetivamente adicionado ao Monize.",
     "showWhatsNewLabel": "Mostrar Novidades após uma atualização",
     "showWhatsNewTooltip": "Mostra um resumo das notas de versão na primeira vez que inicia sessão após o Monize ser atualizado para uma nova versão. Pode reabri-lo a qualquer momento clicando no número da versão na parte inferior desta página ou no ecrã de início de sessão.",
     "lockReconciledLabel": "Bloquear transações reconciliadas",
     "lockReconciledTooltip": "Enquanto esta opção estiver desativada, o Monize avisa antes de uma edição que alteraria a data ou o valor de uma transação reconciliada e depois permite-a. Enquanto estiver ativada, as transações reconciliadas não podem ser editadas, eliminadas nem ter a reconciliação anulada. Desative-a novamente para fazer uma correção.",
+    "investmentDescriptionAsCashPayeeLabel": "Mostrar a descrição do investimento como beneficiário do movimento de numerário",
+    "investmentDescriptionAsCashPayeeTooltip": "Quando ativado, a linha de numerário associada a uma transação de investimento mostra a descrição da transação como beneficiário (por exemplo, o nome do título) e o texto gerado, como «Dividend: ABC 10.00», passa para a descrição da linha de numerário. As transações sem descrição mantêm o beneficiário gerado. Aplica-se às transações guardadas depois de ativar a opção; as linhas de numerário existentes não são alteradas.",
     "timeFormatLabel": "Formato de Hora",
     "timeFormatOptions": {
       "h24": "24 horas (14:30)",
@@ -177,7 +186,8 @@
       "saved": "Preferências guardadas",
       "saveFailed": "Falha ao guardar as preferências",
       "themeSaveFailed": "Falha ao guardar o tema",
-      "colorThemeSaveFailed": "Falha ao guardar o tema de cor"
+      "colorThemeSaveFailed": "Falha ao guardar o tema de cor",
+      "uiStyleSaveFailed": "Falha ao guardar o estilo da interface"
     },
     "browserLocale": "Utilizar locale do browser (deteção automática)",
     "numberFormatOptions": {
@@ -201,8 +211,25 @@
       "light": "Claro",
       "dark": "Escuro"
     },
+    "uiStyleLabel": "Estilo da interface",
+    "uiStyleHint": "Altera a tipografia, as formas e o estilo das tabelas. Funciona com qualquer tema de cor.",
+    "uiStyleOptions": {
+      "standard": {
+        "name": "Padrão",
+        "description": "O aspeto habitual do Monize."
+      },
+      "folio": {
+        "name": "Fólio",
+        "description": "Inspirado nos livros de contabilidade: títulos com serifa, tabelas com linhas e cantos quadrados."
+      },
+      "pebble": {
+        "name": "Seixo",
+        "description": "Tipo de letra a negrito, blocos de cor arredondados e controlos em forma de pílula."
+      }
+    },
     "colorThemeLabel": "Tema de cor",
     "colorThemeHint": "As pré-visualizações usam o seu modo claro ou escuro atual.",
+    "colorThemeStyleHint": "A mostrar os temas de cor feitos para o estilo {style}.",
     "colorThemeOptions": {
       "default": "Predefinido",
       "latte": "Latte",
@@ -216,6 +243,8 @@
       "dracula": "Dracula",
       "tokyonight": "Tokyo Night",
       "rosepine": "Rosé Pine",
+      "ledger": "Livro-razão",
+      "studio": "Studio",
       "midnight": "Midnight",
       "highcontrast": "Alto contraste",
       "colorblind": "Seguro para daltónicos"
@@ -238,11 +267,23 @@
       "columnTables": {
         "transactions": "Transações",
         "investmentHoldings": "Posições de investimento",
-        "investmentRegister": "Transações de investimento"
+        "investmentRegister": "Transações de investimento",
+        "categories": "Categorias"
       },
       "applyHere": "Usar estas predefinições neste navegador",
       "applyHereHelp": "Limpa as definições de vista guardadas por este navegador, para que as predefinições acima também se apliquem aqui.",
       "appliedHere": "Este navegador usa agora as suas vistas predefinidas"
+    },
+    "mobileTabs": {
+      "intro": "Escolha até três separadores para a barra na parte inferior do telemóvel ou tablet. O botão de adicionar e Mais estão sempre presentes.",
+      "slotLabel": "Separador {number}",
+      "none": "Nenhum",
+      "addOpensLabel": "O botão + abre",
+      "addOpensOptions": {
+        "quickAdd": "Adição rápida",
+        "fullForm": "Formulário de nova transação"
+      },
+      "addOpensHelp": "Aplica-se onde o botão + inicia uma nova transação: na página Transações e numa página que não tem nada próprio para adicionar. A adição rápida tem um botão Formulário completo para o resto."
     }
   },
   "notifications": {
@@ -322,8 +363,13 @@
       "unsupported": {
         "unsupported": "Este navegador não consegue receber notificações push.",
         "denied": "As notificações estão bloqueadas para o Monize neste navegador. Permita-as nas definições do site e recarregue esta página.",
-        "ios-browser": "No iPhone e no iPad, as notificações push só funcionam depois de instalar o Monize no ecrã principal. Use Partilhar, depois Adicionar ao ecrã principal, e abra o Monize a partir daí."
+        "ios-browser": "No iPhone e no iPad, as notificações push só funcionam depois de instalar o Monize no ecrã principal. Use Partilhar, depois Adicionar ao ecrã principal, e abra o Monize a partir daí.",
+        "shell": {
+          "electron": "As notificações não estão disponíveis na janela de ambiente de trabalho do Monize. Abra o Monize no navegador a partir do menu da bandeja (\"Open in browser\") e as notificações push continuam a funcionar aí.",
+          "capacitor": "As notificações push ainda não estão disponíveis na aplicação Monize para Android. Abra o Monize no navegador para as receber."
+        }
       },
+      "native": "A aplicação de ambiente de trabalho do Monize mostra as suas notificações neste PC enquanto está em execução, também com a janela fechada na bandeja, por isso não há nada a ativar aqui. As definições de notificação do Windows decidem como aparecem.",
       "disabledReason": {
         "GONE": "Já não está acessível. Ative novamente o push nesse navegador.",
         "KEY_ROTATED": "Desativado quando esta instância rodou o par de chaves push. Ative novamente o push nesse navegador.",
@@ -393,6 +439,7 @@
         "BONDS": "Obrigações",
         "AI_REVIEW": "Propostas de revisão de IA",
         "WARRANTIES": "Lembretes de garantia",
+        "SECURITY": "Segurança",
         "SHARED_EXPENSES": "Despesas partilhadas"
       },
       "channelNotApplicable": "Não aplicável a este tipo de notificação",
@@ -437,7 +484,8 @@
     },
     "docs": {
       "label": "Documentação",
-      "description": "Consulte o guia do utilizador."
+      "description": "Consulte o guia do utilizador.",
+      "openOnline": "Abrir em monize.net"
     },
     "supportBackup": {
       "label": "Criar cópia de suporte",
@@ -538,10 +586,14 @@
         "budgets": "Todos os orçamentos e alertas de orçamento",
         "monthlySummaries": "Resumos mensais do saldo da conta",
         "customReports": "Relatórios personalizados, etiquetas e mapeamentos de importação",
-        "actionHistory": "Histórico de ações (desfazer/refazer)"
+        "actionHistory": "Histórico de ações (desfazer/refazer)",
+        "rules": "Todas as regras de transações",
+        "institutions": "Instituições financeiras",
+        "deletedTransactions": "O registo das transações eliminadas"
       },
       "optionalHeading": "Opcionalmente, também eliminar:",
       "accountsOption": "Contas",
+      "accountsOptionDetail": "Também elimina os relatórios de investimento e os cenários de Monte Carlo que indicam uma conta.",
       "categoriesOption": "Categorias",
       "payeesOption": "Beneficiários",
       "currencyPreferencesOption": "Preferências de moeda",
@@ -585,7 +637,8 @@
   },
   "apiAccess": {
     "heading": "Acesso à API",
-    "description": "Crie tokens de acesso pessoal para ligar ferramentas de IA externas como o Claude Desktop via MCP.",
+    "description": "Crie tokens de acesso pessoal para ligar ferramentas de IA externas como o Claude Desktop via MCP, ou para chamar a REST API em /api/v1.",
+    "restrictedNote": "Os tokens de leitura só podem ler. Os endpoints de início de sessão, segurança, administração, partilha e cópia de segurança não estão disponíveis para tokens.",
     "createTokenButton": "Criar Token",
     "mcpServerUrlLabel": "URL do Servidor MCP",
     "mcpServerUrlHelp": "Utilize este URL ao configurar clientes MCP como o Claude Code ou o Claude Desktop.",
@@ -599,7 +652,7 @@
     "revokeButton": "Revogar",
     "revokeModal": {
       "title": "Revogar Token",
-      "message": "Este token deixará de funcionar imediatamente. Quaisquer ligações MCP que o utilizem serão desligadas.",
+      "message": "Este token deixará de funcionar imediatamente. Quaisquer ligações MCP ou clientes de API que o utilizem serão desligados.",
       "confirmLabel": "Revogar"
     },
     "createModal": {
@@ -653,6 +706,39 @@
     },
     "relative": {
       "never": "Nunca"
+    }
+  },
+  "connectedApps": {
+    "heading": "Aplicações ligadas",
+    "description": "Aplicações a que permitiu o acesso à sua conta Monize a partir do ecrã de consentimento, como assistentes de IA ligados por MCP. Cada linha começa pelo destino das autorizações da aplicação, porque o nome de uma aplicação é o que ela própria escolheu. Revogue qualquer aplicação que não reconheça.",
+    "emptyTitle": "Sem aplicações ligadas",
+    "emptyDescription": "Quando permitir uma aplicação no ecrã de consentimento do Monize, ela aparece aqui.",
+    "loadError": "Não foi possível carregar as aplicações ligadas, por isso esta lista pode estar incompleta.",
+    "retryButton": "Tentar novamente",
+    "callsItself": "Chama-se a si própria «{name}»",
+    "destinationUnknown": "Destino desconhecido",
+    "registrationExpired": "Registo expirado; a aplicação regista-se novamente quando voltar a ligar-se",
+    "scopes": {
+      "read": "Leitura",
+      "write": "Escrita"
+    },
+    "connectedOn": "Ligada em {date}",
+    "lastUsed": "Última utilização {time}",
+    "notUsedYet": "Ainda não utilizada",
+    "expiresOn": "O acesso termina em {date}",
+    "separator": " · ",
+    "revokeButton": "Revogar",
+    "revokeAriaLabel": "Revogar {name}",
+    "revokeModal": {
+      "title": "Revogar esta aplicação?",
+      "message": "«{name}» perde imediatamente o acesso à sua conta Monize. Para a voltar a utilizar, ligue-a novamente a partir da aplicação.",
+      "confirmLabel": "Revogar",
+      "revoking": "A revogar..."
+    },
+    "toasts": {
+      "loadFailed": "Não foi possível carregar as aplicações ligadas",
+      "revoked": "Aplicação revogada",
+      "revokeFailed": "Não foi possível revogar a aplicação"
     }
   },
   "autoBackup": {
@@ -804,14 +890,24 @@
       "oidcRestoreButton": "Reautenticar e Restaurar",
       "restoringButton": "A restaurar...",
       "confirmRestoreButton": "Confirmar Restauro",
+      "running": {
+        "title": "Restauro em curso",
+        "description": "O servidor está a substituir os seus dados pelos da cópia de segurança. O resultado aparece aqui quando terminar. Pode sair desta página; o restauro continua e esta página volta a mostrá-lo quando regressar."
+      },
       "toasts": {
         "pleaseSelectFile": "Por favor selecione um ficheiro de cópia de segurança",
         "pleaseEnterPassword": "Por favor introduza a sua palavra-passe para confirmar",
         "encryptedNeedsPassword": "Esta cópia de segurança está encriptada. Introduza a palavra-passe com que foi criada no campo \"Palavra-passe da cópia de segurança\" e tente novamente.",
         "failed": "Falha ao restaurar a cópia de segurança",
-        "interrupted": "O restauro foi interrompido antes de o servidor responder. Um restauro é aplicado na totalidade ou não é aplicado, por isso os seus dados estão totalmente restaurados ou inalterados. Recarregue a página para verificar antes de tentar novamente.",
+        "checkingStatus": "Ligação perdida, a verificar o estado...",
+        "notStarted": "A ligação perdeu-se antes de o servidor iniciar o restauro. Os seus dados não foram substituídos e pode tentar novamente.",
+        "statusUnreachable": "A ligação ao servidor perdeu-se e este não respondeu desde então. O restauro pode ainda estar em curso no servidor, por isso não inicie outro. Recarregue a página dentro de alguns minutos para ver o estado.",
+        "statusLost": "O servidor já não tem o estado deste restauro. Recarregue a página para ver que dados estão presentes.",
+        "stalled": "O restauro parou antes de terminar, muito provavelmente porque o servidor foi reiniciado. Foi revertido e os seus dados não foram substituídos. Pode iniciá-lo novamente.",
         "reauthRedirect": "Vamos levá-lo ao seu provedor de identidade para confirmar que é você. Ao regressar, escolha novamente o ficheiro da cópia de segurança."
       },
+      "keepOriginalUuids": "Manter os UUID originais",
+      "keepOriginalUuidsHelp": "Mantém os UUID dos registos restaurados. Um conflito com os dados existentes interrompe o restauro.",
       "selectedFile": "Selecionado: {filename}"
     },
     "restoreResult": {
@@ -837,6 +933,12 @@
       "doneButton": "Concluído",
       "unlinkedBondSecuritiesList": "Títulos afetados: {symbols}.",
       "unlinkedBondSecuritiesMore": "e mais {count}",
+      "currencyKindMismatchAccounts": "{count, plural, one {# conta foi restaurada com uma moeda cujo tipo não corresponde ao seu} other {# contas foram restauradas com uma moeda cujo tipo não corresponde ao seu}}: uma conta de criptomoeda precisa de uma criptomoeda e qualquer outra conta de uma moeda fiduciária. Neste servidor, a moeda é do outro tipo. Edite a moeda da conta ou o tipo da moeda na página Moedas.",
+      "currencyKindMismatchAccountsList": "Contas afetadas: {names}.",
+      "currencyKindMismatchSecurities": "{count, plural, one {# título está cotado numa criptomoeda} other {# títulos estão cotados numa criptomoeda}} neste servidor, mas um título precisa de uma moeda fiduciária. Edite a moeda do título ou o tipo da moeda na página Moedas.",
+      "currencyKindMismatchSecuritiesList": "Títulos afetados: {symbols}.",
+      "currencyKindMismatchMore": "e mais {count}",
+      "currencyKindMismatchDefaultCurrency": "A sua moeda predefinida, {code}, é uma criptomoeda neste servidor, mas os totais e os relatórios são sempre apresentados numa moeda fiduciária. Escolha uma Moeda Predefinida fiduciária em Definições → Preferências.",
       "counts": {
         "sharedGroups": "Grupos de despesas partilhadas",
         "sharedParticipants": "Participantes dos grupos",
@@ -847,7 +949,34 @@
         "sharedPersonLinks": "Contactos associados",
         "sharedIntegrations": "Ligações às finanças pessoais",
         "sharedPostings": "Lançamentos pessoais de despesas partilhadas",
-        "sharedLedgerLinks": "Transações pessoais associadas"
+        "sharedLedgerLinks": "Transações pessoais associadas",
+        "retirementPlans": "Planos de reforma",
+        "retirementPlanAccounts": "Contas de planos de reforma",
+        "retirementPlanLimits": "Limites de planos de reforma",
+        "retirementPlanKinds": "Tipos de contribuição de planos de reforma",
+        "retirementPlanYears": "Anos de planos de reforma",
+        "retirementPlanLimitYears": "Valores dos limites de planos de reforma",
+        "budgetBuckets": "Cofres do orçamento",
+        "budgetPeriodBuckets": "Cofres do período do orçamento",
+        "budgetCategoryMonths": "Montantes mensais do orçamento",
+        "investmentTransactionCharges": "Comissões e impostos de investimento",
+        "scheduledInvestmentCharges": "Comissões e impostos de investimento agendados",
+        "deletedTransactions": "Transações eliminadas",
+        "kmySyncFiles": "Ficheiros do KMyMoney sincronizados",
+        "kmySyncEntities": "Ligações de sincronização do KMyMoney",
+        "kmySyncTransactions": "Transações do KMyMoney sincronizadas",
+        "kmySyncTransactionRows": "Linhas do KMyMoney sincronizadas",
+        "deliveries": "Entregas de encomendas",
+        "deliveryEvents": "Atualizações do estado da entrega"
+      },
+      "delegationRowsLost": "Entradas de acesso partilhado que não foi possível restaurar: {count}. São permissões, ou favoritos ou exclusões do património líquido definidos por outro utilizador numa das suas contas. A conta não está na cópia de segurança, ou a partilha foi removida. Partilhe de novo a conta com esse utilizador.",
+      "delegationRowsKept": "Entradas de acesso partilhado mantidas: {count}. As pessoas com quem partilha contas mantêm o acesso, os favoritos e as exclusões do património líquido nas contas restauradas.",
+      "severedReferences": "Algumas linhas apontavam para dados que não estão na cópia de segurança. Foram restauradas sem essa ligação:",
+      "severedReferenceKind": {
+        "transactions_linked_transaction_id": "Transferências de ou para outro utilizador que perderam a transação associada: {count}. O lado do outro utilizador não está na sua cópia de segurança.",
+        "accounts_institution_id": "Contas que perderam a instituição: {count}. A cópia de segurança não a contém. Escolha de novo a instituição na conta.",
+        "budget_categories_bucket_id": "Categorias de orçamento que perderam o grupo: {count}. Contam como não atribuídas.",
+        "other": "Linhas que perderam uma ligação ({name}): {count}."
       }
     },
     "storedBackups": {
@@ -1062,6 +1191,7 @@
     "sharedAccess": "Acesso Partilhado",
     "emergencyAccess": "Acesso de Emergência",
     "apiAccess": "Acesso à API",
+    "connectedApps": "Aplicações ligadas",
     "aiSettings": "Definições de IA",
     "emailReceipts": "Recibos por e-mail",
     "backupRestore": "Cópia de Segurança e Restauro",
@@ -1069,6 +1199,7 @@
     "dangerZone": "Zona de Perigo",
     "about": "Sobre",
     "payeeLookup": "Pesquisa de beneficiários",
+    "documents": "Documentos",
     "bankSync": "Sincronização Bancária"
   },
   "page": {
@@ -1101,6 +1232,10 @@
       "title": "Sincronização Bancária",
       "description": "Ligue o seu banco através do Open Banking e importe as respetivas transações lançadas para as suas contas."
     },
+    "documentsCard": {
+      "title": "Documentos",
+      "description": "Todos os recibos, manuais, digitalizações e extratos que carregou, com o local onde estão guardados e a que estão anexados."
+    },
     "delegateSecurityError": "Não foi possível carregar as suas definições de segurança.",
     "toasts": {
       "securityLoadFailed": "Falha ao carregar as definições de segurança",
@@ -1118,6 +1253,14 @@
       "enabled": "Balão de conversa flutuante ativado",
       "disabled": "Balão de conversa flutuante desativado",
       "saveFailed": "Não foi possível atualizar a definição do balão de conversa"
+    },
+    "trivia": {
+      "title": "Curiosidades de IA",
+      "subtitle": "Preenche o widget Curiosidades do seu painel com factos sobre o seu património líquido e investimentos, refeitos todas as manhãs e redigidos pela IA se tiver um fornecedor configurado. Adicione o widget com Personalizar no painel. Quando desativada, o widget não mostra factos e nenhum fornecedor é consultado.",
+      "toggleLabel": "Preencher o widget Curiosidades do painel com curiosidades de IA",
+      "enabled": "Curiosidades de IA ativadas",
+      "disabled": "Curiosidades de IA desativadas",
+      "saveFailed": "Não foi possível atualizar a definição de curiosidades de IA"
     },
     "demoRestricted": {
       "heading": "Restrito no Modo de Demonstração",
@@ -1167,8 +1310,8 @@
     },
     "alreadyGranted": {
       "heading": "Acesso de emergência já concedido",
-      "description": "os seus contactos designados receberam ligações mágicas para assumir a conta. Se isto não foi intencional, limpe o estado de concessão abaixo para invalidar as ligações pendentes.",
-      "clearButton": "Limpar estado de concessão"
+      "clearButton": "Limpar estado de concessão",
+      "descriptionWithDate": "Em {date}, os seus contactos designados receberam ligações mágicas para assumir a conta. Se isto não foi intencional, limpe o estado de concessão abaixo para invalidar as ligações pendentes."
     },
     "loadError": "Não foi possível carregar as definições de acesso de emergência.",
     "settings": {
@@ -1344,14 +1487,14 @@
         "testFailed": "Falha no teste do modelo"
       },
       "costCurrencies": {
-        "USD": "USD - US Dollar",
+        "USD": "USD - Dólar americano",
         "EUR": "EUR - Euro",
-        "GBP": "GBP - British Pound",
-        "CAD": "CAD - Canadian Dollar",
-        "AUD": "AUD - Australian Dollar",
-        "JPY": "JPY - Japanese Yen",
-        "CNY": "CNY - Chinese Yuan",
-        "INR": "INR - Indian Rupee"
+        "GBP": "GBP - Libra esterlina",
+        "CAD": "CAD - Dólar canadiano",
+        "AUD": "AUD - Dólar australiano",
+        "JPY": "JPY - Iene japonês",
+        "CNY": "CNY - Yuan chinês",
+        "INR": "INR - Rupia indiana"
       },
       "validation": {
         "displayNameMax": "O nome a apresentar não pode ter mais de 100 caracteres",
@@ -1703,7 +1846,8 @@
       "createdLinked": "Conta criada e associada",
       "createdLinkFailed": "A conta foi criada, mas não foi possível associá-la",
       "preview": "Pré-visualização",
-      "firstSyncPreview": "A primeira importação é confirmada a partir de uma pré-visualização das transações."
+      "firstSyncPreview": "A primeira importação é confirmada a partir de uma pré-visualização das transações.",
+      "heldDuplicates": "{count, plural, one {# possível duplicado aguarda a sua decisão na pré-visualização.} many {# possíveis duplicados aguardam a sua decisão na pré-visualização.} other {# possíveis duplicados aguardam a sua decisão na pré-visualização.}}"
     },
     "link": {
       "title": "Associar a {account}",
@@ -1741,7 +1885,9 @@
         "missing_identity": "Falta o identificador da transação bancária: {count, number}"
       },
       "needsPreview": "Abra a pré-visualização de {accounts} e confirme a primeira importação",
-      "withNeedsPreview": "{message}. {needsPreview}"
+      "withNeedsPreview": "{message}. {needsPreview}",
+      "heldDuplicates": "{count, plural, one {# possível duplicado aguarda a sua decisão na pré-visualização} many {# possíveis duplicados aguardam a sua decisão na pré-visualização} other {# possíveis duplicados aguardam a sua decisão na pré-visualização}}",
+      "withHeldDuplicates": "{message}. {held}"
     },
     "callback": {
       "title": "A ligar o seu banco",
@@ -1795,7 +1941,8 @@
         "pending": "Pendentes",
         "before_cutoff": "Antes da data de início",
         "withCount": "{label} ({count})",
-        "excluded": "Exceções"
+        "excluded": "Exceções",
+        "possible_duplicate": "Possíveis duplicados"
       },
       "outcome": {
         "new": "Nova",
@@ -1803,7 +1950,8 @@
         "refused": "Recusada",
         "pending": "Pendente",
         "before_cutoff": "Antes da data de início",
-        "excluded": "Exceção"
+        "excluded": "Exceção",
+        "possible_duplicate": "Possível duplicado"
       },
       "refusal": {
         "missing_date": "Sem data",
@@ -1850,8 +1998,18 @@
           "tag": "Etiqueta do tipo de operação do banco: {tag}"
         }
       },
+      "download": {
+        "fresh": "Transferido do SimpleFIN em {time}.",
+        "reused": "A mostrar o que foi transferido do SimpleFIN em {time}; nada foi transferido de novo. As transações que o banco registou desde então não são apresentadas. Transferir de novo usa um dos pedidos diários do SimpleFIN.",
+        "again": "Transferir de novo"
+      },
       "historyBatch": "Lote do histórico: de {from} a {to}.",
-      "historyBatchRemaining": "Lote do histórico: de {from} a {to}. Há mais histórico. Após esta importação, abra a pré-visualização do lote seguinte."
+      "historyBatchRemaining": "Lote do histórico: de {from} a {to}. Há mais histórico. Após esta importação, abra a pré-visualização do lote seguinte.",
+      "applyDecisions": "Aplicar decisões",
+      "duplicates": {
+        "intro": "Estas transações parecem outras que já estão na conta. Nada é gravado para elas até decidir o que fazer com cada uma.",
+        "summary": "Possíveis duplicados: {later} para mais tarde, {merge} unidos, {keep} mantidos, {replace} substituídos, {import} importados, {except} adicionados às exceções"
+      }
     },
     "simplefin": {
       "provider": "Fornecedor de dados",
@@ -1890,6 +2048,108 @@
       },
       "resume": "Retomar sincronização",
       "lastKnownConnected": "O SimpleFIN estava ligado na última verificação bem-sucedida."
+    }
+  },
+  "documents": {
+    "backLink": "Voltar às Definições",
+    "title": "Documentos",
+    "subtitle": "Todos os ficheiros que carregou, onde quer que estejam anexados.",
+    "loadFailed": "Não foi possível carregar os seus documentos. Nada foi perdido; tente novamente.",
+    "summaryFailed": "Não foi possível carregar os totais. Nada foi perdido; tente novamente.",
+    "retry": "Tentar novamente",
+    "sortLabel": "Ordenar por",
+    "empty": {
+      "title": "Ainda sem documentos",
+      "description": "Os ficheiros que anexa a transações, garantias, contas, extratos e despesas partilhadas aparecem aqui."
+    },
+    "emptyFiltered": {
+      "title": "Nenhum documento corresponde",
+      "description": "Altere o filtro ou a pesquisa para ver mais."
+    },
+    "summary": {
+      "heading": "Resumo",
+      "totalItems": "Total de itens",
+      "totalSize": "Tamanho total",
+      "totalSizeHint": "Inclui as fotografias originais guardadas com as digitalizações.",
+      "scanOriginals": "Originais de digitalizações",
+      "scanOriginalsValue": "{count, plural, one {# ficheiro} other {# ficheiros}}, {size}",
+      "largest": "Maior ficheiro",
+      "largestNone": "Nenhum",
+      "largestValue": "{filename} ({size})",
+      "activeProvider": "Os novos carregamentos são guardados em",
+      "byType": "Por tipo",
+      "byKind": "Por anexado a",
+      "byLocation": "Por local de armazenamento",
+      "byLocationHint": "Conta todos os ficheiros guardados, incluindo os originais de digitalizações.",
+      "countAndSize": "{count, plural, one {# ficheiro} other {# ficheiros}}, {size}",
+      "none": "Nada guardado"
+    },
+    "typeGroups": {
+      "images": "Imagens",
+      "pdf": "PDF",
+      "other": "Outros"
+    },
+    "providers": {
+      "database": "Base de dados",
+      "local": "Pasta local",
+      "s3": "Armazenamento de objetos S3"
+    },
+    "kinds": {
+      "transaction": "Transação",
+      "warranty": "Garantia",
+      "account": "Conta",
+      "account-statement": "Extrato de conta",
+      "shared-group": "Grupo partilhado",
+      "shared-entry": "Despesa partilhada"
+    },
+    "toolbar": {
+      "kindLabel": "Anexado a",
+      "kindAll": "Todos",
+      "searchLabel": "Pesquisar por nome de ficheiro",
+      "searchPlaceholder": "Pesquisar por nome de ficheiro"
+    },
+    "columns": {
+      "filename": "Nome do ficheiro",
+      "path": "Caminho",
+      "attachedTo": "Anexado a",
+      "size": "Tamanho",
+      "uploaded": "Carregado",
+      "actions": "Ações"
+    },
+    "location": {
+      "database": "Guardado na base de dados",
+      "noPath": "Não existe nenhum caminho disponível para este ficheiro",
+      "withheld": "Só um administrador pode ver onde os ficheiros são guardados no servidor.",
+      "host": "Caminho no anfitrião",
+      "container": "Caminho no contentor",
+      "object": "Endereço no armazenamento de objetos"
+    },
+    "attached": {
+      "unknown": "Desconhecido",
+      "unavailable": "Indisponível: não foi possível ler o item a que este ficheiro está anexado",
+      "transaction": "{payee}",
+      "transactionDetail": "{date} · {amount} · {account}",
+      "statement": "{account}",
+      "statementDetail": "Extrato com data de {date}",
+      "sharedEntry": "{title}",
+      "sharedEntryDetail": "Em {group}"
+    },
+    "size": {
+      "original": "Fotografia original: {size}"
+    },
+    "actions": {
+      "preview": "Pré-visualizar",
+      "editTransaction": "Editar transação",
+      "viewInTransactions": "Ver em Transações",
+      "openWarranty": "Abrir garantia",
+      "openAccount": "Abrir conta",
+      "openSharedGroup": "Abrir grupo partilhado",
+      "delete": "Eliminar"
+    },
+    "transactionLoadFailed": "Não foi possível carregar a transação. Tente novamente.",
+    "pagination": {
+      "itemName": "documentos",
+      "total": "{count, plural, one {# documento} other {# documentos}}"
     }
   }
 }

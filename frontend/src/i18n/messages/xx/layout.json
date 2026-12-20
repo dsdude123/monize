@@ -64,6 +64,7 @@
       "tag": "[XX-Tag-XX]",
       "account": "[XX-Account-XX]",
       "scheduled_transaction": "[XX-Scheduled-XX]",
+      "scheduled_posting": "[XX-Scheduled-XX]",
       "security": "[XX-Security-XX]",
       "budget": "[XX-Budget-XX]",
       "custom_report": "[XX-Report-XX]"
@@ -86,7 +87,17 @@
       "CAPITAL_GAIN_SHORT": "[XX-Short-Term Capital Gain-XX]",
       "CAPITAL_GAIN_LONG": "[XX-Long-Term Capital Gain-XX]",
       "REDEEM": "[XX-Redeem CD/Bond-XX]",
-      "RETURN_OF_CAPITAL": "[XX-Return of Capital-XX]"
+      "RETURN_OF_CAPITAL": "[XX-Return of Capital-XX]",
+      "SHORT_SELL": "[XX-Short Sell-XX]",
+      "BUY_TO_COVER": "[XX-Buy to Cover-XX]",
+      "CAPITAL_GAIN_MEDIUM": "[XX-Medium-Term Capital Gain-XX]",
+      "REINVEST_CAPITAL_GAIN_MEDIUM": "[XX-Reinvest Medium-Term Cap Gain-XX]",
+      "MISC_INCOME": "[XX-Other Income-XX]",
+      "MISC_EXPENSE": "[XX-Other Expense-XX]",
+      "OPTION_GRANT": "[XX-Option Grant-XX]",
+      "OPTION_VEST": "[XX-Option Vest-XX]",
+      "OPTION_EXERCISE": "[XX-Option Exercise-XX]",
+      "OPTION_EXPIRE": "[XX-Option Expire-XX]"
     },
     "descriptions": {
       "createdAccount": "[XX-Created account \"{name}\"-XX]",
@@ -114,6 +125,7 @@
       "createdScheduledTransaction": "[XX-Created scheduled transaction \"{name}\"-XX]",
       "updatedScheduledTransaction": "[XX-Updated scheduled transaction \"{name}\"-XX]",
       "deletedScheduledTransaction": "[XX-Deleted scheduled transaction \"{name}\"-XX]",
+      "postedScheduledTransaction": "[XX-Posted scheduled transaction \"{name}\"-XX]",
       "createdSecurity": "[XX-Created security \"{symbol}\"-XX]",
       "updatedSecurity": "[XX-Updated security \"{symbol}\"-XX]",
       "deletedSecurity": "[XX-Deleted security \"{symbol}\"-XX]",
@@ -125,8 +137,12 @@
       "deletedTransaction": "[XX-Deleted transaction {payee} {amount}-XX]",
       "convertedToTransfer": "[XX-Converted transaction {payee} {amount} to a transfer-XX]",
       "convertedToTransaction": "[XX-Converted transfer {payee} {amount} to a transaction-XX]",
+      "confirmedTransactionAmount": "[XX-Confirmed the estimated amount of {payee} {amount}-XX]",
       "bulkUpdatedTransactions": "[XX-Bulk updated {count, plural, one {# transaction} other {# transactions}}-XX]",
       "createdTransfer": "[XX-Created transfer {amount} from {from} to {to}-XX]",
+      "editedTransfer": "[XX-Edited a transfer-XX]",
+      "changedTransferStatus": "[XX-Changed the status of a transfer-XX]",
+      "deletedTransfer": "[XX-Deleted a transfer-XX]",
       "createdInvestmentTransaction": "[XX-Created {action} transaction-XX]",
       "updatedInvestmentTransaction": "[XX-Updated {action} transaction-XX]",
       "deletedInvestmentTransaction": "[XX-Deleted {action} transaction-XX]",
@@ -135,11 +151,13 @@
       "ranTransactionRule": "[XX-Ran rule \"{name}\" on {count, plural, one {# transaction} other {# transactions}}-XX]"
     },
     "undonePrefix": "[XX-Undone: {description}-XX]",
-    "redonePrefix": "[XX-Redone: {description}-XX]"
+    "redonePrefix": "[XX-Redone: {description}-XX]",
+    "deletedTransactionsLink": "[XX-Deleted Transactions-XX]"
   },
   "pageHeader": {
-    "helpAriaLabel": "[XX-Open the Monize documentation for help with this section-XX]",
-    "helpTooltip": "[XX-Open the Monize documentation for help with this section-XX]"
+    "helpAriaLabel": "[XX-Help for this page-XX]",
+    "helpTooltip": "[XX-Help for this page-XX]",
+    "collapsedTitleWithContext": "[XX-{title} – {context}-XX]"
   },
   "bootSplash": {
     "loading": "[XX-Loading Monize-XX]",

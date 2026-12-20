@@ -1,12 +1,12 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { usePreferencesStore } from '@/store/preferencesStore';
+import { financialTodayYmd } from '@/lib/financial-today';
 import { useTranslations } from 'next-intl';
 import toast from 'react-hot-toast';
-import { format } from 'date-fns';
 import { Modal } from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
-import { Select } from '@/components/ui/Select';
 import { DateInput } from '@/components/ui/DateInput';
 import { CurrencyInput } from '@/components/ui/CurrencyInput';
 import { accountsApi } from '@/lib/accounts';
@@ -18,6 +18,8 @@ import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { createLogger } from '@/lib/logger';
 import type { Account } from '@/types/account';
 import type { StatementCycle } from '@/types/credit-card-detail';
+import { ReportError } from '@/components/reports/ReportError';
+import { AccountSelect } from '@/components/accounts/shared/AccountSelect';
 
 const logger = createLogger('PaymentSetupDialog');
 
@@ -54,6 +56,9 @@ export function PaymentSetupDialog({
   const currency = account.currencyCode;
 
   const [accounts, setAccounts] = useState<Account[]>([]);
+  // A failed read is not "no funding accounts": say so and offer a retry.
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
   const [fundingAccountId, setFundingAccountId] = useState('');
   const [amountType, setAmountType] = useState<AmountType>('full');
   const [customAmount, setCustomAmount] = useState<number>(0);
@@ -77,9 +82,12 @@ export function PaymentSetupDialog({
 
   useEffect(() => {
     if (!isOpen) return;
+    let cancelled = false;
     const load = async () => {
+      setLoadFailed(false);
       try {
         const all = await accountsApi.getAll();
+        if (cancelled) return;
         setAccounts(all);
         const options = buildAccountDropdownOptions(
           all,
@@ -92,17 +100,24 @@ export function PaymentSetupDialog({
         );
         setFundingAccountId(options[0]?.value ?? '');
       } catch (error) {
+        if (cancelled) return;
         logger.error('Failed to load funding accounts:', error);
         setAccounts([]);
+        setLoadFailed(true);
         setFundingAccountId('');
       }
       setAmountType(statementAmount != null ? 'statement' : 'full');
       setCustomAmount(fullAmount);
-      setPaymentDate(format(new Date(), 'yyyy-MM-dd'));
+      setPaymentDate(
+        financialTodayYmd(usePreferencesStore.getState().preferences?.timezone),
+      );
       setMode('now');
     };
     load();
-  }, [isOpen, account.id]); // eslint-disable-line react-hooks/exhaustive-deps
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, account.id, reloadKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const amount =
     amountType === 'statement'
@@ -176,7 +191,9 @@ export function PaymentSetupDialog({
       <div>
         <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">{account.name}</p>
 
-        {fundingOptions.length === 0 ? (
+        {loadFailed ? (
+          <ReportError inline onRetry={() => setReloadKey((k) => k + 1)} />
+        ) : fundingOptions.length === 0 ? (
           <p className="text-sm text-gray-500 dark:text-gray-400">
             {t('payment.noFundingAccounts')}
           </p>
@@ -213,7 +230,7 @@ export function PaymentSetupDialog({
               )}
             </fieldset>
 
-            <Select
+            <AccountSelect
               label={t('payment.fromAccount')}
               value={fundingAccountId}
               onChange={(e) => setFundingAccountId(e.target.value)}

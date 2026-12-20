@@ -1,5 +1,4 @@
 import {
-  IsNumber,
   IsUUID,
   IsOptional,
   IsString,
@@ -15,9 +14,10 @@ import {
 import { Type } from "class-transformer";
 import { ApiPropertyOptional } from "@nestjs/swagger";
 import { SanitizeHtml } from "../../common/decorators/sanitize-html.decorator";
-import { InvestmentSplitDto } from "../../transactions/dto/create-transaction-split.dto";
+import { TransactionInvestmentSplitDto } from "../../transactions/dto/create-transaction-split.dto";
 import { SplitKind } from "../../transactions/entities/split-kind.enum";
 import { TRANSACTION_NOTE_MAX_LENGTH } from "../../common/transaction-note";
+import { IsMoneyAmount } from "../../common/validators/is-money-amount.validator";
 
 export class CreateScheduledTransactionSplitDto {
   // The id of the split row this one continues from (issue #1167 F4). On an
@@ -53,35 +53,37 @@ export class CreateScheduledTransactionSplitDto {
   @IsEnum(SplitKind)
   splitKind?: SplitKind;
 
+  // Each id is validated on its own: a transfer line carries both its
+  // account and, optionally, a category of any type (INV-CATEGORY-002), so
+  // neither may skip the other's check.
   @ApiPropertyOptional({
     description:
-      "Category ID for expense/income splits (mutually exclusive with transferAccountId / investment)",
+      "Category ID: a category line's (Income or Expense), or a transfer line's (any type, which the line's linked row holds too). None on an investment line.",
   })
   @IsOptional()
+  @ValidateIf((_o, v) => v !== null && v !== "")
   @IsUUID()
-  @ValidateIf((o) => !o.transferAccountId && !o.investment)
   categoryId?: string;
 
   @ApiPropertyOptional({
-    description:
-      "Target account ID for transfer splits (mutually exclusive with categoryId / investment)",
+    description: "Target account ID for transfer splits (not with investment)",
   })
   @IsOptional()
+  @ValidateIf((_o, v) => v !== null && v !== "")
   @IsUUID()
-  @ValidateIf((o) => !o.categoryId && !o.investment)
   transferAccountId?: string;
 
   @ApiPropertyOptional({
     description:
-      "Embedded investment payload (mutually exclusive with categoryId / transferAccountId). When set, the split is persisted with kind='investment' and posted as an embedded BUY/SELL/etc.",
-    type: InvestmentSplitDto,
+      "Embedded investment payload (mutually exclusive with categoryId / transferAccountId). When set, the split is persisted with kind='investment' and posted as an embedded BUY/SELL/etc. Its `charges` and `incomeCategoryId` are the line's template (docs/specs/investment-charges.md 2.4); omitted, the line keeps the ones of the split it continues (`sourceSplitId`).",
+    type: TransactionInvestmentSplitDto,
   })
   @IsOptional()
   @ValidateNested()
-  @Type(() => InvestmentSplitDto)
-  investment?: InvestmentSplitDto;
+  @Type(() => TransactionInvestmentSplitDto)
+  investment?: TransactionInvestmentSplitDto;
 
-  @IsNumber({ maxDecimalPlaces: 4 })
+  @IsMoneyAmount()
   @Min(-999999999999)
   @Max(999999999999)
   amount: number;

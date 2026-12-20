@@ -1,5 +1,32 @@
 import { Injectable } from "@nestjs/common";
+import {
+  CreateTagPreview,
+  DeleteTagPreview,
+  UpdateTagPreview,
+  tagPreviewRow,
+} from "../../tags/tag-tool-prep.service";
+import {
+  splitTagChangeDisplayFields,
+  splitTagChangeWriteFields,
+  tagChangeDisplayFields,
+  tagChangeWriteFields,
+} from "../../tags/tag-change.util";
+import {
+  TaxFormPreview,
+  taxFormCommitRow,
+  taxFormPreviewRow,
+} from "../../tax-forms/tax-form-tool.types";
+import type { CategoryTaxLinesPreview } from "../../tax-forms/category-tax-line-tool-prep.service";
+import {
+  CategoryPreview,
+  categoryCommitRow,
+  categoryPreviewRow,
+} from "../../categories/category-tool.types";
 import { randomUUID } from "crypto";
+import {
+  foreignEntryDisplayFields,
+  foreignEntryWriteFields,
+} from "../../transactions/foreign-entry-preview";
 import {
   AiActionSigningService,
   AI_ACTION_TTL_MS,
@@ -16,6 +43,15 @@ import {
   CreatePayeeDescriptor,
   UpdatePayeeDescriptor,
   DeletePayeeDescriptor,
+  MergePayeeDescriptor,
+  PayeeAliasEditFields,
+  PayeeEditPreviewFields,
+  CreateTagDescriptor,
+  UpdateTagDescriptor,
+  UpdateCategoryTaxLinesDescriptor,
+  DeleteTagDescriptor,
+  TaxFormDescriptor,
+  CategoryDescriptor,
   CreateSecurityDescriptor,
   UpdateSecurityDescriptor,
   DeleteSecurityDescriptor,
@@ -25,6 +61,7 @@ import {
   UpdateTransactionDescriptor,
   UpdateTransferDescriptor,
   DeleteTransactionDescriptor,
+  DeleteCashLegSplitsDescriptor,
   UpdateInvestmentTransactionDescriptor,
   DeleteInvestmentTransactionDescriptor,
   PendingAiAction,
@@ -52,6 +89,7 @@ import {
   CreateTransactionPreview,
   UpdateTransactionPreview,
   DeleteTransactionPreview,
+  UnsplitCashLegPreview,
 } from "../../transactions/transactions.service";
 import {
   CreateTransferPreview,
@@ -61,12 +99,17 @@ import {
   CreatePayeePreview,
   UpdatePayeePreview,
   DeletePayeePreview,
+  MergePayeePreview,
 } from "../../payees/payees.service";
 import {
   CreateInvestmentTransactionPreview,
   UpdateInvestmentTransactionPreview,
   DeleteInvestmentTransactionPreview,
 } from "../../securities/investment-transactions.service";
+import {
+  investmentChargePreviewFields,
+  investmentChargeWriteFields,
+} from "../../securities/investment-tool-charges";
 import {
   CreateSecurityPreview,
   UpdateSecurityPreview,
@@ -116,6 +159,7 @@ export function transactionPreviewRow(
     payeeWillBeCreated: preview.payeeWillBeCreated,
     categoryName: preview.categoryName,
     description: preview.description,
+    ...foreignEntryDisplayFields(preview),
     ...(preview.ruleEffects ? { ruleEffects: preview.ruleEffects } : {}),
   };
 }
@@ -132,7 +176,67 @@ export function payeePreviewRow(
     address: preview.address,
     email: preview.email,
     phone: preview.phone,
+    ...("payeeId" in preview ? payeeEditDisplayFields(preview) : {}),
   };
+}
+
+/**
+ * The alias edit and backfill of a payee edit, as the card shows them: each
+ * present only when the edit makes it, so a card never implies a change the
+ * commit does not make.
+ */
+export function payeeEditDisplayFields(
+  preview: UpdatePayeePreview,
+): PayeeEditPreviewFields {
+  return {
+    ...(preview.addAliases?.length ? { addAliases: preview.addAliases } : {}),
+    ...(preview.removeAliases?.length
+      ? { removeAliases: preview.removeAliases.map((a) => a.alias) }
+      : {}),
+    ...(preview.applyCategoryToTransactions
+      ? { transactionsToCategorize: preview.transactionsToCategorize ?? 0 }
+      : {}),
+  };
+}
+
+/**
+ * The descriptor half of a payee edit's alias changes and backfill: the texts
+ * to add, the alias ids to remove and the backfill mode, each only when set.
+ */
+export function payeeEditDescriptorFields(
+  preview: UpdatePayeePreview,
+): PayeeAliasEditFields {
+  return {
+    ...(preview.addAliases?.length ? { addAliases: preview.addAliases } : {}),
+    ...(preview.removeAliases?.length
+      ? { removeAliasIds: preview.removeAliases.map((a) => a.id) }
+      : {}),
+    ...(preview.applyCategoryToTransactions
+      ? { applyCategoryToTransactions: preview.applyCategoryToTransactions }
+      : {}),
+  };
+}
+
+/** What a payee merge card shows: the source is `name`, the rest its effect. */
+export function mergePayeeDisplayFields(
+  preview: MergePayeePreview,
+): PayeeEditPreviewFields & { name: string } {
+  return {
+    name: preview.sourceName,
+    mergeTargetName: preview.targetName,
+    mergeAddsAlias: preview.aliasWillBeAdded,
+    mergeTransactionCount: preview.transactionCount,
+    mergeScheduledCount: preview.scheduledCount,
+    mergeRuleCount: preview.ruleCount,
+    mergeReportCount: preview.reportCount,
+  };
+}
+
+/** Map a resolved payee merge preview to a bulk-card display row. */
+export function mergePayeePreviewRow(
+  preview: MergePayeePreview,
+): AiActionPreviewRow {
+  return { status: "ok", ...mergePayeeDisplayFields(preview) };
 }
 
 /** Map a resolved security create/edit preview to a bulk-card display row. */
@@ -144,6 +248,9 @@ export function securityPreviewRow(
     symbol: preview.symbol,
     securityName: preview.name,
     securityCurrency: preview.currencyCode,
+    ...("isActive" in preview && preview.isActive !== undefined
+      ? { isActive: preview.isActive }
+      : {}),
   };
 }
 
@@ -170,6 +277,7 @@ export function investmentPreviewRow(
     accruedInterest: preview.accruedInterest,
     bondSeriesCode: preview.bondSeriesCode,
     bondRedemptionSplit: preview.redemptionSplit,
+    ...investmentChargePreviewFields(preview),
   };
 }
 
@@ -250,6 +358,7 @@ export class AiActionBuilderService {
       categoryId: splits ? null : preview.categoryId,
       description: preview.description,
       currencyCode: preview.currencyCode,
+      ...foreignEntryWriteFields(preview),
       ...(splits ? { splits: splits.map(toSplitRowDescriptor) } : {}),
       ...(attachments?.length ? { attachments } : {}),
     };
@@ -268,6 +377,7 @@ export class AiActionBuilderService {
         payeeWillBeCreated: preview.payeeWillBeCreated,
         categoryName: preview.categoryName,
         description: preview.description,
+        ...foreignEntryDisplayFields(preview),
         ...(preview.ruleEffects ? { ruleEffects: preview.ruleEffects } : {}),
         ...(splits ? { splits: splits.map(toSplitPreview) } : {}),
         ...(attachments?.length
@@ -371,6 +481,7 @@ export class AiActionBuilderService {
       address: preview.address,
       email: preview.email,
       phone: preview.phone,
+      ...payeeEditDescriptorFields(preview),
     };
     return {
       actionId,
@@ -385,7 +496,29 @@ export class AiActionBuilderService {
         address: preview.address,
         email: preview.email,
         phone: preview.phone,
+        ...payeeEditDisplayFields(preview),
       },
+    };
+  }
+
+  buildMergePayee(userId: string, preview: MergePayeePreview): PendingAiAction {
+    const { actionId, expiresAt } = this.newEnvelope();
+    const descriptor: MergePayeeDescriptor = {
+      type: "merge_payee",
+      userId,
+      actionId,
+      expiresAt,
+      sourcePayeeId: preview.sourcePayeeId,
+      targetPayeeId: preview.targetPayeeId,
+      addAsAlias: preview.addAsAlias,
+    };
+    return {
+      actionId,
+      type: "merge_payee",
+      expiresAt,
+      descriptor,
+      signature: this.signingService.sign(descriptor),
+      preview: mergePayeeDisplayFields(preview),
     };
   }
 
@@ -409,6 +542,134 @@ export class AiActionBuilderService {
       signature: this.signingService.sign(descriptor),
       preview: {
         name: preview.name,
+      },
+    };
+  }
+
+  /**
+   * One tag card (create_tag / update_tag / delete_tag). The descriptor carries
+   * exactly what the write sets -- an edit only the fields it changes -- and the
+   * card shows the same through `tagPreviewRow`.
+   */
+  buildTagAction(
+    userId: string,
+    preview: CreateTagPreview | UpdateTagPreview | DeleteTagPreview,
+  ): PendingAiAction {
+    const { actionId, expiresAt } = this.newEnvelope();
+    const envelope = { userId, actionId, expiresAt };
+    const descriptor:
+      CreateTagDescriptor | UpdateTagDescriptor | DeleteTagDescriptor =
+      "carriedCount" in preview
+        ? { ...envelope, type: "delete_tag", tagId: preview.tagId }
+        : "tagId" in preview
+          ? {
+              ...envelope,
+              type: "update_tag",
+              tagId: preview.tagId,
+              ...(preview.name !== undefined ? { name: preview.name } : {}),
+              ...(preview.color !== undefined ? { color: preview.color } : {}),
+              ...(preview.icon !== undefined ? { icon: preview.icon } : {}),
+            }
+          : {
+              ...envelope,
+              type: "create_tag",
+              name: preview.name,
+              color: preview.color,
+              icon: preview.icon,
+            };
+    const { status: _status, ...display } = tagPreviewRow(preview);
+    return {
+      actionId,
+      type: descriptor.type,
+      expiresAt,
+      descriptor,
+      signature: this.signingService.sign(descriptor),
+      preview: display,
+    };
+  }
+
+  /**
+   * One tax form or line card (`manage_tax_forms`). The descriptor is the
+   * preview's commit row (`taxFormCommitRow`, which a batch row is too) and
+   * the card shows the same preview through `taxFormPreviewRow`.
+   */
+  buildTaxFormAction(userId: string, preview: TaxFormPreview): PendingAiAction {
+    const { actionId, expiresAt } = this.newEnvelope();
+    const descriptor = {
+      ...taxFormCommitRow(preview),
+      type: preview.type,
+      userId,
+      actionId,
+      expiresAt,
+    } as TaxFormDescriptor;
+    const { status: _status, ...display } = taxFormPreviewRow(preview);
+    return {
+      actionId,
+      type: descriptor.type,
+      expiresAt,
+      descriptor,
+      signature: this.signingService.sign(descriptor),
+      preview: display,
+    };
+  }
+
+  /**
+   * One category card (`manage_categories`). The descriptor is the preview's
+   * commit row (`categoryCommitRow`, which a batch row is too) and the card
+   * shows the same preview through `categoryPreviewRow`.
+   */
+  buildCategoryAction(
+    userId: string,
+    preview: CategoryPreview,
+  ): PendingAiAction {
+    const { actionId, expiresAt } = this.newEnvelope();
+    const descriptor = {
+      ...categoryCommitRow(preview),
+      type: preview.type,
+      userId,
+      actionId,
+      expiresAt,
+    } as CategoryDescriptor;
+    const { status: _status, ...display } = categoryPreviewRow(preview);
+    return {
+      actionId,
+      type: descriptor.type,
+      expiresAt,
+      descriptor,
+      signature: this.signingService.sign(descriptor),
+      preview: display,
+    };
+  }
+
+  /**
+   * One `manage_category_tax_lines` card (issue #3021): the descriptor signs
+   * the category's lines as read and as the card leaves them; the preview
+   * names the link it changes.
+   */
+  buildCategoryTaxLinesAction(
+    userId: string,
+    preview: CategoryTaxLinesPreview,
+  ): PendingAiAction {
+    const { actionId, expiresAt } = this.newEnvelope();
+    const descriptor: UpdateCategoryTaxLinesDescriptor = {
+      type: "update_category_tax_lines",
+      userId,
+      actionId,
+      expiresAt,
+      categoryId: preview.categoryId,
+      expectedTaxLines: preview.expectedTaxLines,
+      taxLines: preview.taxLines,
+    };
+    return {
+      actionId,
+      type: descriptor.type,
+      expiresAt,
+      descriptor,
+      signature: this.signingService.sign(descriptor),
+      preview: {
+        name: preview.categoryName,
+        categoryTaxLineOp: preview.op,
+        ...preview.display,
       },
     };
   }
@@ -464,6 +725,7 @@ export class AiActionBuilderService {
       exchange: preview.exchange,
       currencyCode: preview.currencyCode,
       isFavourite: preview.isFavourite,
+      ...(preview.isActive !== undefined ? { isActive: preview.isActive } : {}),
       countryWeightings: preview.countryWeightings,
       assetWeightings: preview.assetWeightings,
     };
@@ -480,6 +742,9 @@ export class AiActionBuilderService {
         exchange: preview.exchange,
         securityCurrency: preview.currencyCode,
         isFavourite: preview.isFavourite,
+        ...(preview.isActive !== undefined
+          ? { isActive: preview.isActive }
+          : {}),
       },
     };
   }
@@ -535,6 +800,7 @@ export class AiActionBuilderService {
       exchangeRate: preview.exchangeRate,
       description: preview.description,
       bondInstrumentId: preview.bondInstrumentId,
+      ...investmentChargeWriteFields(preview),
       ...(options.aiReviewRequestId
         ? {
             aiReviewRequestId: options.aiReviewRequestId,
@@ -572,6 +838,7 @@ export class AiActionBuilderService {
         accruedInterest: preview.accruedInterest,
         bondSeriesCode: preview.bondSeriesCode,
         bondRedemptionSplit: preview.redemptionSplit,
+        ...investmentChargePreviewFields(preview),
         ...(options.scheduled
           ? {
               scheduledName: options.scheduled.name,
@@ -606,9 +873,14 @@ export class AiActionBuilderService {
       categoryId: splits ? null : preview.categoryId,
       description: preview.description,
       currencyCode: preview.currencyCode,
+      ...foreignEntryWriteFields(preview),
       ...(splits ? { splits: splits.map(toSplitRowDescriptor) } : {}),
       ...(attachments?.length ? { attachments } : {}),
-      ...(preview.tagNames?.length ? { tagNames: [...preview.tagNames] } : {}),
+      ...tagChangeWriteFields(preview),
+      ...splitTagChangeWriteFields(preview),
+      ...(preview.tagsOnly
+        ? { tagsOnly: true as const }
+        : { expectedRevision: preview.revision }),
       ...(preview.referenceNumber === undefined
         ? {}
         : { referenceNumber: preview.referenceNumber }),
@@ -635,18 +907,13 @@ export class AiActionBuilderService {
           : {}),
         description: preview.description,
         isReconciled: preview.isReconciled,
+        ...foreignEntryDisplayFields(preview),
         ...(splits ? { splits: splits.map(toSplitPreview) } : {}),
         ...(attachments?.length
           ? { attachments: attachments.map(toAttachmentPreview) }
           : {}),
-        ...(preview.tagNames?.length
-          ? {
-              tagNames: [...preview.tagNames],
-              ...(preview.newTagNames?.length
-                ? { newTagNames: [...preview.newTagNames] }
-                : {}),
-            }
-          : {}),
+        ...tagChangeDisplayFields(preview),
+        ...splitTagChangeDisplayFields(preview),
         ...(preview.referenceNumber === undefined
           ? {}
           : { referenceNumber: preview.referenceNumber }),
@@ -681,6 +948,50 @@ export class AiActionBuilderService {
         categoryName: preview.categoryName,
         description: preview.description,
         isReconciled: preview.isReconciled,
+        ...(preview.splitLine ? { splitLine: preview.splitLine } : {}),
+        ...(preview.transferPair ? { transferPair: true as const } : {}),
+      },
+    };
+  }
+
+  /**
+   * The card for un-splitting an investment's cash side: it lists every line
+   * the commit removes, and a transfer line's account, whose leg goes too.
+   */
+  buildDeleteCashLegSplits(
+    userId: string,
+    preview: UnsplitCashLegPreview,
+  ): PendingAiAction {
+    const { actionId, expiresAt } = this.newEnvelope();
+    const descriptor: DeleteCashLegSplitsDescriptor = {
+      type: "delete_cash_leg_splits",
+      userId,
+      actionId,
+      expiresAt,
+      transactionId: preview.transactionId,
+      expectedRevision: preview.revision,
+    };
+    return {
+      actionId,
+      type: "delete_cash_leg_splits",
+      expiresAt,
+      descriptor,
+      signature: this.signingService.sign(descriptor),
+      preview: {
+        accountName: preview.accountName,
+        amount: preview.amount,
+        currencyCode: preview.currencyCode,
+        transactionDate: preview.transactionDate,
+        payeeName: preview.payeeName,
+        isReconciled: preview.isReconciled,
+        cashLegSplitLines: preview.lines.map((line) => ({
+          categoryName: line.categoryName,
+          isTransfer: line.isTransfer,
+          transferAccountName: line.transferAccountName,
+          transferLegReconciled: line.transferLegReconciled,
+          amount: line.amount,
+          memo: line.memo,
+        })),
       },
     };
   }
@@ -708,6 +1019,7 @@ export class AiActionBuilderService {
       exchangeRate: preview.exchangeRate,
       description: preview.description,
       bondInstrumentId: preview.bondInstrumentId,
+      ...investmentChargeWriteFields(preview),
     };
     return {
       actionId,
@@ -733,6 +1045,7 @@ export class AiActionBuilderService {
         accruedInterest: preview.accruedInterest,
         bondSeriesCode: preview.bondSeriesCode,
         bondRedemptionSplit: preview.redemptionSplit,
+        ...investmentChargePreviewFields(preview),
       },
     };
   }
@@ -781,6 +1094,8 @@ export class AiActionBuilderService {
     userId: string,
     okPreviews: CreateTransactionPreview[],
     previewRows: AiActionPreviewRow[],
+    /** Aligned with `okPreviews`: a split row's resolved lines. */
+    okSplits: (ResolvedSplitLine[] | undefined)[] = [],
   ): PendingAiAction {
     const { actionId, expiresAt } = this.newEnvelope();
     const descriptor: CreateTransactionsDescriptor = {
@@ -788,17 +1103,23 @@ export class AiActionBuilderService {
       userId,
       actionId,
       expiresAt,
-      rows: okPreviews.map((preview) => ({
-        accountId: preview.accountId,
-        amount: preview.amount,
-        transactionDate: preview.transactionDate,
-        payeeId: preview.payeeId,
-        payeeName: preview.payeeName,
-        createPayee: preview.payeeWillBeCreated,
-        categoryId: preview.categoryId,
-        description: preview.description,
-        currencyCode: preview.currencyCode,
-      })),
+      rows: okPreviews.map((preview, i) => {
+        const splits = okSplits[i];
+        return {
+          accountId: preview.accountId,
+          amount: preview.amount,
+          transactionDate: preview.transactionDate,
+          payeeId: preview.payeeId,
+          payeeName: preview.payeeName,
+          createPayee: preview.payeeWillBeCreated,
+          // A split row has no single category; categories live in `splits`.
+          categoryId: splits ? null : preview.categoryId,
+          description: preview.description,
+          currencyCode: preview.currencyCode,
+          ...foreignEntryWriteFields(preview),
+          ...(splits ? { splits: splits.map(toSplitRowDescriptor) } : {}),
+        };
+      }),
     };
     return {
       actionId,
@@ -839,6 +1160,7 @@ export class AiActionBuilderService {
         exchangeRate: preview.exchangeRate,
         description: preview.description,
         bondInstrumentId: preview.bondInstrumentId,
+        ...investmentChargeWriteFields(preview),
       })),
     };
     return {
@@ -921,6 +1243,8 @@ export class AiActionBuilderService {
       payeeName: preview.payeeName,
       createPayee: preview.payeeWillBeCreated,
       categoryId: preview.categoryId,
+      ...tagChangeWriteFields(preview),
+      ...(preview.tagsOnly ? { tagsOnly: true as const } : {}),
     };
     return {
       actionId,
@@ -941,6 +1265,7 @@ export class AiActionBuilderService {
         payeeName: preview.payeeName,
         payeeWillBeCreated: preview.payeeWillBeCreated,
         categoryName: preview.categoryName,
+        ...tagChangeDisplayFields(preview),
       },
     };
   }

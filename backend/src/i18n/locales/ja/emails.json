@@ -20,6 +20,8 @@
     "typeExpense": "支出",
     "typeUnknown": "方向不明",
     "amountUnavailable": "金額を取得できません",
+    "estimated": "見積もり",
+    "estimateUnknown": "見積もり不明: 記帳時に金額を入力してください",
     "button": "支払い予定を確認する"
   },
   "mortgageReminder": {
@@ -82,7 +84,7 @@
     "labelBudgeted": "予算額",
     "labelSpent": "支出額",
     "labelRemaining": "残額",
-    "percentUsed": "{{ percent }}% 使用済み",
+    "percentUsed": "{{ percent }} 使用済み",
     "topCategories": "主なカテゴリ",
     "button": "予算ダッシュボードを確認する"
   },
@@ -300,10 +302,14 @@
       "flexMessage": "フレックスグループ「{{ group }}」は合計予算{{ budgeted }}のうち{{ spent }}を使用しました（{{ percent }}%）。",
       "incomeTitle": "収入が予想を下回っています",
       "incomeMessage": "この期間の現時点で、実際の収入（{{ actual }}）は予想収入（{{ expected }}）の{{ ratio }}%です。",
+      "netActivityTitle": "予算の状況",
+      "netSpendingMessage": "純支出：{{ spent }}。予算：{{ budgeted }}。",
+      "netIncomeMessage": "純収入：{{ actual }}。現時点の予定収入：{{ expected }}。",
       "milestoneTitle": "予算は順調です",
       "milestoneMessage": "期間の{{ progress }}%が経過しましたが、予算全体の{{ percent }}%しか使用していません。その調子です！",
       "seasonalTitle": "{{ category }}の季節的な支出増加が予想されます",
-      "seasonalMessage": "前回の{{ month }}には、{{ category }}に通常の{{ increase }}倍を支出しました。予算の調整を検討してください。"
+      "seasonalMessage": "前回の{{ month }}には、{{ category }}に通常の{{ increase }}倍を支出しました。予算の調整を検討してください。",
+      "floatLineName": "自由枠"
     },
     "priceMovement": {
       "title": "価格変動アラート: {{ symbol }} ({{ percent }}%)",
@@ -323,7 +329,9 @@
       "importedTitle": "{{ institution }}: 新しい取引をインポートしました",
       "importedMessage": "毎日の同期で {{ institution }} からインポートした取引: {{ imported }} 件。",
       "importedNoneTitle": "{{ institution }}: 新しい取引はありません",
-      "importedNoneMessage": "{{ institution }} の毎日の同期では新しい取引が見つかりませんでした。"
+      "importedNoneMessage": "{{ institution }} の毎日の同期では新しい取引が見つかりませんでした。",
+      "duplicatesHeldTitle": "{{ institution }}: 確認が必要な重複の可能性",
+      "duplicatesHeldMessage": "{{ institution }} の毎日の同期で、勘定科目に既にある取引と同じように見える取引が保留されました: {{ held }}。銀行同期の設定を開いて、扱いを決めてください。"
     },
     "bond": {
       "maturitySoonTitle": "{{ series }}：{{ date }}に満期",
@@ -341,6 +349,7 @@
         "RATE_UNKNOWN": "参照する金利がまだ公表されていない",
         "TERMS_INCOMPLETE": "シリーズの条件が不完全",
         "PURCHASE_OUTSIDE_SALE_WINDOW": "購入日がシリーズの販売期間外",
+        "PURCHASE_AFTER_MATURITY": "購入日が銘柄の満期日以降になっています",
         "other": "保存されているデータから算出できない"
       },
       "benchmarkTitle": "{{ benchmark }}：新しい観測値 {{ observation }}",
@@ -357,6 +366,7 @@
         "observationNoPublisher": "{{ benchmark }} の {{ observation }} の観測値が保存されていません（未公表、またはその後フィードが取得されていません）；債券ページで更新してください",
         "terms": "{{ series }} の条件が不完全です；債券ページでシリーズを更新してください",
         "purchase": "{{ date }} の {{ series }} の購入が販売期間（{{ from }} ～ {{ to }}）の外です；購入日を修正してください",
+        "purchaseAfterMaturity": "{{ date }} の {{ series }} の購入は、満期（{{ maturity }}）以降です。購入日を修正してください",
         "lots": "元帳からロットを導出できません（{{ code }}）；元帳を修正してください",
         "lotsRow": "{{ date }} の{{ action }}：ロットを導出できません（{{ code }}）；取引を修正してください",
         "lotsRowSeries": "{{ date }} の{{ action }}：シリーズに割り当てられていません（{{ code }}）；その取引でシリーズを選択してください",
@@ -389,6 +399,14 @@
       "expiringMessage": "{{ name }} の保証は {{ date }} に期限切れになります。開いて書類を確認するか、保証請求を記録してください。",
       "todayTitle": "{{ name }}：保証が本日期限切れになります",
       "todayMessage": "{{ name }} の保証は本日 {{ date }} に期限切れになります。開いて書類を確認するか、保証請求を記録してください。"
+    },
+    "security": {
+      "oauthTitle": "新しいアプリが接続されました: {{ clientName }}",
+      "oauthMessage": "アプリケーション {{ clientName }} に、お使いの Monize アカウントへのアクセスが付与されました。心当たりがない場合は、今すぐパスワードを変更してください。接続中のすべてのアプリケーションのアクセスが取り消されます。",
+      "oauthConnectedTitle": "Monize アカウントに新しいアプリが接続されました",
+      "oauthConnectedMessage": "{{ clientName }} と名乗るアプリケーションにアクセスが付与されました。その認可は {{ destination }} に送られます。心当たりがない場合は、設定の「接続済みアプリ」で取り消してください。",
+      "relayTitle": "新しい接続が AI チャットに応答しました",
+      "relayMessage": "これまで Monize の AI チャットに応答したことのない接続が、プロンプトを取得しました。このアシスタントを接続していない場合は、パスワードを変更してください。"
     },
     "payrollDeduction": {
       "resetTitle": "{{ category }}：来年の上限額を確認してください",

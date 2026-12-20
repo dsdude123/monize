@@ -14,6 +14,7 @@
   },
   "page": {
     "title": "账户",
+    "eyebrow": "账户对账单",
     "subtitle": "管理您的银行账户、信用卡和投资",
     "newAccount": "+ 新建账户",
     "newAccountModal": "新建账户",
@@ -23,7 +24,10 @@
       "totalActiveAccounts": "活跃账户总数",
       "netWorth": "资产净值",
       "totalAssets": "资产总额",
-      "totalLiabilities": "负债总额"
+      "totalLiabilities": "负债总额",
+      "title": "摘要",
+      "show": "显示摘要",
+      "hide": "隐藏摘要"
     }
   },
   "list": {
@@ -40,12 +44,23 @@
       "searchPlaceholder": "搜索账户...",
       "searchAriaLabel": "按名称搜索账户",
       "searchClear": "清除搜索",
+      "chipSearch": "“{term}”",
+      "chipAll": "全部",
+      "chipClosed": "已关闭",
+      "removeChip": "移除筛选：{label}",
       "activeCount": "活跃 ({count})",
       "closedCount": "已关闭 ({count})",
       "statusLabel": "状态"
     },
     "accountCount": "{total} 个账户中的 {filtered} 个",
     "groupCount": "{count, plural, one {# 个账户} other {# 个账户}}",
+    "groupBy": {
+      "label": "账户分组方式",
+      "type": "按类型",
+      "institution": "按机构",
+      "noInstitution": "无机构",
+      "unnamedInstitution": "未命名机构"
+    },
     "columns": {
       "accountName": "账户名称",
       "type": "类型",
@@ -87,9 +102,9 @@
       "reopenAccount": "重新开启账户",
       "deleteAccount": "删除账户",
       "deleteTitle": "永久删除账户（无交易记录）",
-      "closeTitleDisabled": "账户余额必须为零才能关闭",
+      "closeTitleDisabled": "关闭前请先卖出或转出该账户中的证券",
       "closeTitleEnabled": "关闭账户",
-      "closeTitleUnknownValue": "无法计算该账户的总额，因此无法确认账户已清空",
+      "closeTitleUnknownValue": "无法计算该账户中证券的价值，因此无法确认账户已不持有证券",
       "details": "详情"
     },
     "jointBadge": "联名",
@@ -109,7 +124,9 @@
   },
   "confirmDialog": {
     "closeTitle": "关闭账户",
-    "closeMessage": "您确定要关闭\"{name}\"吗？账户余额必须为零才能关闭。",
+    "closeMessage": "您确定要关闭\"{name}\"吗？已关闭的账户在重新打开之前无法更改。",
+    "closeMessageWithBalance": "您确定要关闭\"{name}\"吗？其余额 {balance} 会保留在账户中，并继续计入您的净资产。已关闭的账户在重新打开之前无法更改，因此如要将其排除在净资产之外，请在关闭前编辑账户并将其排除。",
+    "closeMessageWithBalanceExcluded": "您确定要关闭\"{name}\"吗？其余额 {balance} 会保留在账户中。该账户已从净资产中排除，因此余额不会计入净资产。已关闭的账户在重新打开之前无法更改。",
     "closeConfirm": "关闭账户",
     "closeConfirmLoading": "正在关闭...",
     "deleteTitle": "删除账户",
@@ -134,8 +151,13 @@
   "form": {
     "accountName": "账户名称",
     "accountType": "账户类型",
+    "icon": "图标",
+    "iconNone": "无图标",
     "currency": "货币",
     "currencyLocked": "货币已锁定，因为此账户已有交易记录。更改货币将静默地重新计价现有余额。",
+    "accountTypeKindLocked": "此账户的交易已锁定货币，因此无法在加密钱包和法定货币账户类型之间切换。",
+    "currencyPlaceholder": "选择货币...",
+    "noCryptoCurrencies": "加密钱包持有一种加密货币，目前尚未设置任何加密货币。请在<currencies>货币页面</currencies>添加一种，然后在此选择。<guide>如何添加加密货币</guide>",
     "openingBalance": "期初余额",
     "loanAmount": "贷款金额",
     "mortgageAmount": "抵押贷款金额",
@@ -152,6 +174,8 @@
     "interestRateRequired": "利率 %",
     "description": "描述（可选）",
     "excludeFromNetWorth": "不计入资产净值",
+    "taxAdvantaged": "税收优惠账户（RRSP、IRA、HSA 等）",
+    "taxAdvantagedHint": "税务摘要只在扣除类转账把钱转入税收优惠账户时计入，从税收优惠账户转出时绝不计入。",
     "favourite": "收藏",
     "addToFavourites": "添加到收藏",
     "removeFromFavourites": "从收藏中移除",
@@ -179,6 +203,7 @@
       "mortgage": "抵押贷款",
       "asset": "资产",
       "cash": "现金",
+      "crypto": "加密钱包",
       "other": "其他"
     },
     "statementDueDayPlaceholder": "例如 15",
@@ -282,7 +307,8 @@
       "yearly": "每年"
     },
     "toasts": {
-      "setupComplete": "已为 {account} 设置计划还款"
+      "setupComplete": "已为 {account} 设置计划还款",
+      "setupFailed": "设置还款失败"
     },
     "firstInstallment": "首期还款",
     "firstInstallmentHelp": "此按揭没有固定还款额：每期还款根据余额、利率和摊还期限计算。这是 {date} 到期的一期，包含任何额外本金。",
@@ -292,6 +318,11 @@
     "paymentMatching": {
       "autoPostDisabled": "已自动关闭：付款匹配会根据银行自身的扣款结清此账单，因此该账单不应再自行记账。",
       "payeePatternRequired": "请输入包含 * 通配符的收款人模式"
+    },
+    "confidenceLevels": {
+      "high": "高",
+      "medium": "中",
+      "low": "低"
     }
   },
   "mortgageFields": {
@@ -457,6 +488,7 @@
   "validation": {
     "nameRequired": "账户名称为必填项",
     "currencyCodeLength": "货币代码必须为 3 个字符",
+    "currencyRequired": "请选择货币",
     "institutionRequired": "请选择或创建机构",
     "interestRateRequired": "利率为必填项",
     "paymentAmountRequired": "还款金额为必填项",
@@ -680,7 +712,8 @@
       "retry": "重试",
       "autoPost": {
         "title": "计划还款仍会自动记账",
-        "body": "此贷款的账单已开启自动过账，因此规则根据银行扣款结算的每期还款也会被账单再次记账。请在“账单与存款”中关闭该账单的自动过账。"
+        "body": "此贷款的账单已开启自动过账，因此规则根据银行扣款结算的每期还款也会被账单再次记账。请在“账单与存款”中关闭该账单的自动过账。",
+        "bodyOccurrence": "此贷款账单即将到来的某一期已设为自动过账，因此账单和规则结算的银行扣款可能都会支付这一期。请在“账单与存款”的“编辑发生”中关闭该期的自动过账。"
       },
       "preconditions": {
         "openingBalance": "贷款的期初余额必须是所处理历史开始时的欠款；每期还款的利息都基于此计算。",
@@ -738,7 +771,9 @@
       "peakBalance": "最高余额",
       "utilization": "使用率",
       "balanceHistory": "余额历史",
-      "noHistory": "没有可用的余额历史。"
+      "noHistory": "没有可用的余额历史。",
+      "historyLoadFailed": "无法加载余额历史。",
+      "peakUnknownDay": "无法计算最高余额：历史中至少有一天的余额未知。"
     },
     "rateHistory": {
       "scheduledUpdateTitle": "更新预定付款？",
@@ -817,6 +852,47 @@
       "title": "这笔贷款无法还清，因此预计还清日期和剩余利息未知。",
       "paymentBelowInterest": "分期（{payment}）低于 {rate}% 的每月利息（约 {interest}），因此余额永远不会减少。请记录真实的分期（利率历史条目或账户的还款金额），使其能覆盖利息。",
       "beyondHorizon": "分期可覆盖利息，但期限超出预测范围，因此不显示还清日期和剩余利息。"
+    }
+  },
+  "loanFees": {
+    "title": "抵押贷款费用",
+    "help": "随每期抵押贷款还款一并收取的保险、税费或其他费用。每项费用都会成为计划还款中单独的一行，记入您选择的分类。费用可以是固定金额、当前余额的百分比（每次还款时重新计算）或原始余额的百分比，按每期还款或按年收取。",
+    "panelDescription": "随每期计划抵押贷款还款一并收取的费用。保存后会更新下一期还款的各行。",
+    "none": "此抵押贷款的还款不收取任何费用。",
+    "name": "费用名称",
+    "category": "分类",
+    "calculation": "计算方式",
+    "basis": "数值适用于",
+    "amount": "金额",
+    "rate": "费率",
+    "add": "添加费用",
+    "remove": "移除费用",
+    "edit": "编辑费用",
+    "editTitle": "抵押贷款费用",
+    "save": "保存费用",
+    "cancel": "取消",
+    "saved": "抵押贷款费用已保存。",
+    "saveFailed": "无法保存抵押贷款费用。",
+    "loading": "正在加载费用...",
+    "loadFailed": "无法加载抵押贷款费用。",
+    "retry": "重试",
+    "unknownCategory": "未知分类",
+    "unknownValue": "未知",
+    "summaryPerPayment": "每期还款 {value}，{calculation}",
+    "summaryAnnual": "每年 {value}，{calculation}",
+    "calculations": {
+      "fixed": "固定金额",
+      "percentCurrentBalance": "当前余额的百分比",
+      "percentOriginalBalance": "原始余额的百分比"
+    },
+    "bases": {
+      "perPayment": "每期还款",
+      "annual": "每年"
+    },
+    "errors": {
+      "required": "必填",
+      "duplicate": "每项费用都需要单独的分类，且不能是利息类别",
+      "range": "请输入不超过 100% 的费率"
     }
   }
 }

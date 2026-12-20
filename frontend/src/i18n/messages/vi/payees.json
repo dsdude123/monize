@@ -37,7 +37,8 @@
       "withoutCategory": "Không có danh mục"
     },
     "applyDefaultCategories": "Áp dụng danh mục mặc định",
-    "lookupSettings": "Cài đặt tra cứu người nhận"
+    "lookupSettings": "Cài đặt tra cứu người nhận",
+    "eyebrow": "Danh bạ người nhận thanh toán"
   },
   "list": {
     "columns": {
@@ -78,10 +79,18 @@
     "toasts": {
       "deleted": "Xóa người nhận thành công",
       "deleteFailed": "Không thể xóa người nhận"
+    },
+    "inUse": {
+      "mergeHint": "Để giữ các mục này, hãy gộp người nhận này vào một người nhận khác. Việc gộp sẽ chuyển mọi mục sang người nhận bạn chọn.",
+      "mergeInstead": "Gộp thay thế"
     }
   },
   "form": {
     "nameLabel": "Tên người nhận",
+    "abbreviationsLabel": "Chữ viết tắt (tùy chọn)",
+    "abbreviationsPlaceholder": "hd, depot",
+    "abbreviationsTaken": "Một trong các chữ viết tắt này đã được một người nhận hoặc danh mục khác sử dụng",
+    "abbreviationsHelp": "Mã ngắn hiển thị người nhận này khi được nhập trong giao dịch hoặc Thêm nhanh. Phân tách bằng dấu phẩy; mỗi mã phải là duy nhất trong số người nhận và danh mục của bạn.",
     "categoryLabel": "Danh mục mặc định",
     "notesLabel": "Ghi chú (tùy chọn)",
     "websiteLabel": "Trang web",
@@ -115,6 +124,8 @@
     "addAsAliasLabel": "Thêm \"{name}\" làm bí danh cho người nhận đích",
     "willLabel": "Điều này sẽ:",
     "willMoveTransactions": "Chuyển tất cả giao dịch từ \"{source}\" sang \"{target}\"",
+    "willRepointRules": "{count, plural, one {Đổi # quy tắc đang dùng \"{source}\" sang dùng \"{target}\"} other {Đổi # quy tắc đang dùng \"{source}\" sang dùng \"{target}\"}}",
+    "willRepointReports": "{count, plural, one {Đổi # báo cáo tùy chỉnh đang lọc theo \"{source}\" sang lọc theo \"{target}\"} other {Đổi # báo cáo tùy chỉnh đang lọc theo \"{source}\" sang lọc theo \"{target}\"}}",
     "willAddAlias": "Thêm \"{source}\" làm bí danh để các lần nhập trong tương lai tự động khớp",
     "willDelete": "Xóa người nhận \"{source}\"",
     "merging": "Đang gộp...",
@@ -125,7 +136,8 @@
       "aliasAdded": "đã thêm bí danh",
       "sourceDeleted": "Đã xóa \"{name}\"",
       "failed": "Không thể gộp người nhận"
-    }
+    },
+    "targetPlaceholder": "Chọn người nhận đích..."
   },
   "categoryAutoAssign": {
     "title": "Tự động gán danh mục mặc định",
@@ -163,7 +175,8 @@
       "backfilled": "{count, plural, one {Đã phân loại # giao dịch} other {Đã phân loại # giao dịch}}",
       "loadFailed": "Không thể tải đề xuất",
       "applyFailed": "Không thể áp dụng gán danh mục"
-    }
+    },
+    "transactionCount": "{count} giao dịch"
   },
   "autoMerge": {
     "title": "Tự động gộp người nhận",
@@ -256,7 +269,10 @@
       "deactivated": "{count, plural, one {Đã vô hiệu hóa # người nhận} other {Đã vô hiệu hóa # người nhận}}",
       "loadFailed": "Không thể tải bản xem trước",
       "deactivateFailed": "Không thể vô hiệu hóa người nhận"
-    }
+    },
+    "rangeMin": "6 tháng",
+    "rangeMid": "5 năm",
+    "rangeMax": "10 năm"
   },
   "reactivate": {
     "title": "Kích hoạt lại người nhận",
@@ -289,7 +305,9 @@
     "nameRequired": "Tên người nhận là bắt buộc",
     "emailInvalid": "Nhập địa chỉ email hợp lệ",
     "phoneInvalid": "Nhập số điện thoại hợp lệ",
-    "phoneNeedsCountryCode": "Hãy thêm mã quốc gia, ví dụ +1 206 448 8762"
+    "phoneNeedsCountryCode": "Hãy thêm mã quốc gia, ví dụ +1 206 448 8762",
+    "abbreviationsTooMany": "Một người nhận có thể có tối đa 10 chữ viết tắt",
+    "abbreviationTooLong": "Mỗi chữ viết tắt có tối đa 20 ký tự"
   },
   "defaultCategoryBackfill": {
     "allConfirmTitle": "Áp dụng danh mục mặc định?",

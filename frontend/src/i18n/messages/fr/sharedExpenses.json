@@ -10,6 +10,8 @@
   "all": "Tous",
   "emptyGroups": "Votre première dépense partagée commence ici",
   "emptyGroupsHelp": "Créez un groupe et ajoutez des noms. Invitez les personnes lorsqu’elles souhaitent participer.",
+  "noMatchingGroups": "Aucun groupe ne correspond",
+  "noMatchingGroupsHelp": "Effacez la recherche ou passez des groupes actifs aux groupes archivés.",
   "groupName": "Nom du groupe",
   "myName": "Votre nom",
   "currency": "Devise",
@@ -53,6 +55,8 @@
   "searchEntries": "Rechercher dans les descriptions et les notes",
   "emptyEntries": "Aucune dépense pour le moment",
   "emptyEntriesHelp": "Ajoutez la première dépense. La part et le solde de chacun seront calculés.",
+  "noMatchingEntries": "Aucune dépense ne correspond",
+  "noMatchingEntriesHelp": "Effacez la recherche ou les filtres pour voir toutes les dépenses.",
   "entryTitle": "Description",
   "amount": "Montant",
   "date": "Date",
@@ -153,6 +157,8 @@
   "payee": "Mon bénéficiaire (facultatif)",
   "choose": "Choisir…",
   "none": "Aucun",
+  "linkedPayee": "Bénéficiaire lié",
+  "actions": "Actions",
   "bookPreview": "Aperçu des modifications",
   "acceptBooking": "Enregistrer dans mes finances",
   "unlink": "Retirer de mes finances",
@@ -373,9 +379,10 @@
   "releaseShare": "Retirer la part fixe de {name}",
   "splitAmountNeeded": "Saisissez une dépense positive pour prévisualiser le coût par personne. La dépense sera revérifiée avant l’enregistrement.",
   "otherRepayment": "Enregistrer un autre remboursement",
+  "statusCount": "{status} ({count, number})",
   "groupCount": "{count, plural, one {# groupe} other {# groupes}}",
   "entryCount": "{count, plural, one {# écriture} other {# écritures}}",
   "saveChanges": "Enregistrer les modifications",
   "searchGroups": "Rechercher des groupes",
-  "statusCount": "{status} ({count, number})"
+  "eyebrow": "Comptes de groupe"
 }

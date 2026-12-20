@@ -141,7 +141,7 @@ export type RuleLoanSettlementSkipReason = (typeof RULE_LOAN_SETTLEMENT_SKIP_REA
  */
 export const RULE_SKIP_REASONS = [
   'reconciled_locked',
-  'transfer_leg_category',
+  'transfer_category_on_category_row',
   'split_category',
   'cross_owner_transfer_payee',
   'empty_render',
@@ -156,6 +156,7 @@ export const RULE_SKIP_REASONS = [
   'transfer_account_unavailable',
   'transfer_currency_mismatch',
   'split_amount_unparseable',
+  'split_amount_precision',
   'split_sum_mismatch',
   'split_too_few_parts',
   ...RULE_LOAN_SETTLEMENT_SKIP_REASONS,

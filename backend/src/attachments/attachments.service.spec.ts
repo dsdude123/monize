@@ -30,9 +30,12 @@ import { AttachmentOrphanSweeper } from "./attachment-orphan-sweeper.service";
 import { lockTransactionRow, lockWarrantyRow } from "../common/db/locks";
 import {
   AttachmentParent,
+  attachmentReachableFromWarrantySql,
   reachedTransactionIdSql,
   reachingWarrantyJoinSql,
+  warrantyReachesAttachmentJoinSql,
 } from "./attachment-parent";
+import { attachmentSourceEmailSql } from "../email-receipts/attach/receipt-attach-sql";
 import { Warranty } from "../warranties/entities/warranty.entity";
 import { requestContextStorage } from "../common/request-context";
 import {
@@ -191,6 +194,7 @@ describe("AttachmentsService", () => {
     storage = {
       name: "database",
       addressable: true,
+      locate: jest.fn().mockReturnValue(null),
       save: jest.fn().mockResolvedValue(undefined),
       load: jest.fn(),
       delete: jest.fn().mockResolvedValue(undefined),
@@ -241,6 +245,7 @@ describe("AttachmentsService", () => {
     const previous = {
       name,
       addressable: true,
+      locate: jest.fn().mockReturnValue(null),
       save: jest.fn().mockResolvedValue(undefined),
       load: jest.fn(),
       delete: jest.fn().mockResolvedValue(undefined),
@@ -400,6 +405,29 @@ describe("AttachmentsService", () => {
         expect(where).toMatchObject({ warrantyId: "wty-1", userId: "user-1" });
         expect(where).not.toHaveProperty("transactionId");
         expect(where.originalOfAttachmentId).toBeDefined();
+      });
+
+      it("runs a caller's precondition under the warranty's lock, and a refusal writes nothing", async () => {
+        const precondition = jest
+          .fn()
+          .mockRejectedValue(new BadRequestException("no"));
+        await expect(
+          service.create(
+            "user-1",
+            WTY,
+            pngFile(),
+            undefined,
+            "receipt",
+            undefined,
+            precondition,
+          ),
+        ).rejects.toBeInstanceOf(BadRequestException);
+        expect(precondition).toHaveBeenCalledTimes(1);
+        expect(
+          (lockWarrantyRow as jest.Mock).mock.invocationCallOrder[0],
+        ).toBeLessThan(precondition.mock.invocationCallOrder[0]);
+        expect(attRepo.save).not.toHaveBeenCalled();
+        expect(storage.save).not.toHaveBeenCalled();
       });
 
       it("rejects when the warranty's cap is reached", async () => {
@@ -813,8 +841,18 @@ describe("AttachmentsService", () => {
       const result = await service.findAllFor("user-1", TXN);
 
       expect(result).toEqual([
-        { id: "a1", originalAttachmentId: null, warrantyName: null },
-        { id: "d1", originalAttachmentId: null, warrantyName: "Dishwasher" },
+        {
+          id: "a1",
+          originalAttachmentId: null,
+          warrantyName: null,
+          sourceEmail: null,
+        },
+        {
+          id: "d1",
+          originalAttachmentId: null,
+          warrantyName: "Dishwasher",
+          sourceEmail: null,
+        },
       ]);
       expect(qb.leftJoin).toHaveBeenCalledWith(
         Warranty,
@@ -858,8 +896,18 @@ describe("AttachmentsService", () => {
       const result = await service.findAllFor("user-1", TXN);
 
       expect(result).toEqual([
-        { id: "scan-1", originalAttachmentId: "orig-1", warrantyName: null },
-        { id: "plain-1", originalAttachmentId: null, warrantyName: null },
+        {
+          id: "scan-1",
+          originalAttachmentId: "orig-1",
+          warrantyName: null,
+          sourceEmail: null,
+        },
+        {
+          id: "plain-1",
+          originalAttachmentId: null,
+          warrantyName: null,
+          sourceEmail: null,
+        },
       ]);
       // Not spelled out here: the shared predicate is the only place it is
       // written, and `primary-attachment.guard.spec.ts` fails a second copy.
@@ -867,25 +915,99 @@ describe("AttachmentsService", () => {
     });
   });
 
-  describe("findAllFor a warranty", () => {
-    it("lists under the warranty column alone, scoped to the user", async () => {
+  describe("findAllFor: the email a PDF came from", () => {
+    it("selects the source email by content and answers it only when both fields are there", async () => {
       qb.getRawAndEntities.mockResolvedValue({
-        entities: [{ id: "a1" }] as TransactionAttachment[],
-        raw: [{ orig_id: null, warranty_name: "Dishwasher" }],
+        entities: [
+          { id: "from-email" },
+          { id: "upload" },
+          { id: "malformed" },
+        ] as TransactionAttachment[],
+        raw: [
+          {
+            orig_id: null,
+            warranty_name: null,
+            source_email: { receiptId: "r-1", subject: "Your order" },
+          },
+          { orig_id: null, warranty_name: null, source_email: null },
+          {
+            orig_id: null,
+            warranty_name: null,
+            source_email: { receiptId: 7, subject: "x" },
+          },
+        ],
+      });
+
+      const result = await service.findAllFor("user-1", TXN);
+
+      expect(result.map((item) => item.sourceEmail)).toEqual([
+        { receiptId: "r-1", subject: "Your order" },
+        null,
+        null,
+      ]);
+      expect(qb.addSelect).toHaveBeenCalledWith(
+        attachmentSourceEmailSql("ta"),
+        "source_email",
+      );
+    });
+  });
+
+  describe("findAllFor a warranty", () => {
+    // Issue 2818: the purchase's receipt is the warranty's proof, reached
+    // through warranties.transaction_id rather than copied.
+    it("lists the warranty's own documents and its linked purchase's attachments to the owner, scoped to the user", async () => {
+      qb.getRawAndEntities.mockResolvedValue({
+        entities: [{ id: "a1" }, { id: "r1" }] as TransactionAttachment[],
+        raw: [
+          { orig_id: null, warranty_name: "Dishwasher" },
+          { orig_id: null, warranty_name: null },
+        ],
       });
 
       const result = await service.findAllFor("user-1", WTY);
 
       expect(result).toEqual([
-        { id: "a1", originalAttachmentId: null, warrantyName: "Dishwasher" },
+        {
+          id: "a1",
+          originalAttachmentId: null,
+          warrantyName: "Dishwasher",
+          sourceEmail: null,
+        },
+        {
+          id: "r1",
+          originalAttachmentId: null,
+          warrantyName: null,
+          sourceEmail: null,
+        },
       ]);
-      expect(qb.where).toHaveBeenCalledWith("ta.warranty_id = :parentId", {
-        parentId: "wty-1",
-      });
+      expect(qb.where).toHaveBeenCalledWith(
+        attachmentReachableFromWarrantySql("ta", ":parentId"),
+        { parentId: "wty-1" },
+      );
       expect(qb.andWhere).toHaveBeenCalledWith("ta.user_id = :userId", {
         userId: "user-1",
       });
       expect(qbConditions).toContain("ta.original_of_attachment_id IS NULL");
+    });
+
+    it("orders the warranty's own documents before its purchase's attachments", async () => {
+      await service.findAllFor("user-1", WTY);
+
+      expect(qb.orderBy).toHaveBeenCalledWith(
+        "ta.transaction_id IS NOT NULL",
+        "ASC",
+      );
+      expect(qb.addOrderBy).toHaveBeenCalledWith("ta.created_at", "ASC");
+    });
+
+    // A transaction's attachment keeps its owner-only download rule, so a
+    // delegate is never listed one they could not preview.
+    it("lists the warranty column alone to an acting delegate", async () => {
+      await service.findAllFor("user-1", WTY, { isDelegate: true });
+
+      expect(qb.where).toHaveBeenCalledWith("ta.warranty_id = :parentId", {
+        parentId: "wty-1",
+      });
     });
   });
 
@@ -896,6 +1018,7 @@ describe("AttachmentsService", () => {
       transactionId: null,
       warrantyId: "wty-1",
       documentKind: "other",
+      originalOfAttachmentId: null,
     } as TransactionAttachment;
 
     it("changes the kind of the row and its scan original in one statement, and answers the list row", async () => {
@@ -929,6 +1052,7 @@ describe("AttachmentsService", () => {
         documentKind: "manual",
         originalAttachmentId: "orig-1",
         warrantyName: "Dishwasher",
+        sourceEmail: null,
       });
       expect(qb.where).toHaveBeenCalledWith("ta.id = :id", { id: "doc-1" });
       expect(qb.andWhere).toHaveBeenCalledWith("ta.user_id = :userId", {
@@ -948,9 +1072,10 @@ describe("AttachmentsService", () => {
       ).toBe(false);
     });
 
-    // A transaction's attachment has no kind (W4): the refusal is the one
-    // `create` gives a kind on a transaction parent, and nothing is written.
-    it("refuses a transaction's attachment with a 400, writing nothing", async () => {
+    // A transaction's attachment no warranty reaches has no kind (W4): the
+    // refusal is the one `create` gives a kind on a transaction parent, and
+    // nothing is written.
+    it("refuses a transaction's attachment no warranty of the caller's reaches with a 400, writing nothing", async () => {
       attRepo.findOne.mockResolvedValue({
         ...document,
         transactionId: "txn-1",
@@ -961,8 +1086,90 @@ describe("AttachmentsService", () => {
         service.updateDocumentKind("user-1", "doc-1", "receipt"),
       ).rejects.toThrow(BadRequestException);
 
+      const reach = managerQuery.mock.calls.find(([sql]) =>
+        String(sql).includes("JOIN warranties w"),
+      );
+      expect(reach?.[1]).toEqual(["doc-1", "user-1"]);
       expect(
         managerQuery.mock.calls.some(([sql]) => String(sql).includes("UPDATE")),
+      ).toBe(false);
+    });
+
+    // Issue 2840: a linked purchase's attachment is one of its warranty's
+    // documents, so the warranty page sets its kind like any other.
+    it("changes the kind of a purchase attachment a warranty of the caller's reaches", async () => {
+      const purchase = {
+        ...document,
+        transactionId: "txn-1",
+        warrantyId: null,
+      } as TransactionAttachment;
+      attRepo.findOne.mockResolvedValue(purchase);
+      managerQuery.mockImplementation(async (sql: string) =>
+        String(sql).includes("JOIN warranties w") ? [{ "?column?": 1 }] : [],
+      );
+      qb.getRawAndEntities.mockResolvedValue({
+        entities: [{ ...purchase, documentKind: "receipt" }],
+        raw: [{ orig_id: null, warranty_name: null }],
+      });
+
+      const result = await service.updateDocumentKind(
+        "user-1",
+        "doc-1",
+        "receipt",
+      );
+
+      // The reach is the warranty list's own join, restricted to the caller's
+      // warranties and the caller's row.
+      const reach = managerQuery.mock.calls.find(([sql]) =>
+        String(sql).includes("JOIN warranties w"),
+      );
+      const reachSql = String(reach?.[0]).replace(/\s+/g, " ");
+      expect(reachSql).toContain(
+        `JOIN warranties w ON ${warrantyReachesAttachmentJoinSql("ta", "w")}`,
+      );
+      expect(reachSql).toContain(
+        "WHERE ta.id = $1 AND ta.user_id = $2 AND w.user_id = $2",
+      );
+      // The link is held until the kind is written: an unlink waits.
+      expect(reachSql).toContain("FOR SHARE OF w");
+      expect(reach?.[1]).toEqual(["doc-1", "user-1"]);
+      const update = managerQuery.mock.calls.find(([sql]) =>
+        String(sql).includes("UPDATE transaction_attachments"),
+      );
+      expect(update?.[1]).toEqual(["receipt", "doc-1", "user-1"]);
+      expect(result.documentKind).toBe("receipt");
+    });
+
+    // The hidden original of a scan pair takes its kind with its visible
+    // half; named alone it would be written alone and fail the pair trigger.
+    it("refuses the hidden original of a scan pair as not found, writing nothing", async () => {
+      attRepo.findOne.mockResolvedValue({
+        ...document,
+        transactionId: "txn-1",
+        warrantyId: null,
+        originalOfAttachmentId: "visible-1",
+      });
+
+      await expect(
+        service.updateDocumentKind("user-1", "doc-1", "receipt"),
+      ).rejects.toThrow(NotFoundException);
+
+      expect(managerQuery).not.toHaveBeenCalled();
+    });
+
+    it("does not look for a reaching warranty when the row is a warranty's own", async () => {
+      attRepo.findOne.mockResolvedValue(document);
+      qb.getRawAndEntities.mockResolvedValue({
+        entities: [{ ...document, documentKind: "photo" }],
+        raw: [{ orig_id: null, warranty_name: "Dishwasher" }],
+      });
+
+      await service.updateDocumentKind("user-1", "doc-1", "photo");
+
+      expect(
+        managerQuery.mock.calls.some(([sql]) =>
+          String(sql).includes("JOIN warranties w"),
+        ),
       ).toBe(false);
     });
   });

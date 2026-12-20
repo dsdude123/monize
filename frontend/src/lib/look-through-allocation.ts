@@ -11,6 +11,8 @@
  * another.
  */
 
+import { FIAT_MONEY_DECIMALS, sumMoney } from '@/lib/format';
+
 /** The fields this module reads from any look-through result. */
 export interface LookThroughResult {
   items: { name: string; totalValue: number; percentage: number }[];
@@ -18,6 +20,8 @@ export interface LookThroughResult {
   totalPortfolioValue: number | null;
   knownSubtotal?: number;
   unclassifiedValue: number;
+  /** The server's share of `unclassifiedValue`; absent from an older server. */
+  unclassifiedPercentage?: number;
 }
 
 /** One bucket ready to draw. */
@@ -28,6 +32,9 @@ export interface LookThroughSlice {
   /** True for the merged remainder, which no drill-down can open. */
   isOther: boolean;
 }
+
+/** The places a server share is sent at. */
+const PERCENT_DECIMALS = 2;
 
 /** How many buckets stay individual before the rest merge into Other. */
 export const LOOK_THROUGH_TOP_N = 10;
@@ -57,20 +64,30 @@ export function collapseLookThrough(
     isOther: false,
   }));
 
-  // Integer arithmetic at the storage precision, so summing many buckets cannot
-  // leave float dust behind.
-  const otherUnits = sorted
-    .slice(topN)
-    .reduce(
-      (sum, item) => sum + Math.round(item.totalValue * 10000),
-      Math.round(result.unclassifiedValue * 10000),
-    );
-  const otherValue = otherUnits / 10000;
+  // Summed exactly at the storage precision, so many buckets cannot leave
+  // float dust behind.
+  const otherValue = sumMoney(
+    [result.unclassifiedValue, ...sorted.slice(topN).map((item) => item.totalValue)],
+    FIAT_MONEY_DECIMALS,
+  );
   if (otherValue > 0.0001) {
     slices.push({
       name: otherLabel,
       value: otherValue,
-      percentage: total > 0 ? (otherValue / total) * 100 : 0,
+      // The sum of its parts' server shares, each divided from the unrounded
+      // sums, never a reading over a reading (INV-REPORT-005).
+      percentage:
+        result.unclassifiedPercentage !== undefined
+          ? sumMoney(
+              [
+                result.unclassifiedPercentage,
+                ...sorted.slice(topN).map((item) => item.percentage),
+              ],
+              PERCENT_DECIMALS,
+            )
+          : total > 0
+            ? (otherValue / total) * 100
+            : 0,
       isOther: true,
     });
   }

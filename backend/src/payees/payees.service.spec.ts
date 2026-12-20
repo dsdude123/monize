@@ -3,14 +3,16 @@ import {
   ConflictException,
   NotFoundException,
   BadRequestException,
+  ForbiddenException,
 } from "@nestjs/common";
 import { DataSource, IsNull, QueryFailedError } from "typeorm";
-import { PayeesService } from "./payees.service";
+import { LLM_PAYEE_ALIAS_LIMIT, PayeesService } from "./payees.service";
 import { Payee } from "./entities/payee.entity";
 import { PayeeAlias } from "./entities/payee-alias.entity";
 import { Transaction } from "../transactions/entities/transaction.entity";
 import { ScheduledTransaction } from "../scheduled-transactions/entities/scheduled-transaction.entity";
 import { Category } from "../categories/entities/category.entity";
+import { answerCategoryFindOne } from "../test-helpers/category-fit-testing";
 import { ActionHistoryService } from "../action-history/action-history.service";
 import {
   createScopedDbMocks,
@@ -22,6 +24,9 @@ import { ContactLookupSuggestions } from "./lookup/payee-contact-lookup.types";
 import { PayeeContactEnrichmentService } from "./lookup/payee-contact-enrichment.service";
 import { getActiveScopedManager, withScopedDb } from "../common/db/scoped-db";
 import { UserPreference } from "../users/entities/user-preference.entity";
+import { Warranty } from "../warranties/entities/warranty.entity";
+import { EmailReceiptParser } from "../email-receipts/entities/email-receipt-parser.entity";
+import { Account } from "../accounts/entities/account.entity";
 
 jest.mock("../common/db/scoped-db", () =>
   jest.requireActual("../test-helpers/scoped-db-testing").scopedDbMockModule(),
@@ -64,6 +69,7 @@ describe("PayeesService", () => {
     contactLookupSource: null,
     defaultCategory: { id: "cat-1", name: "Food & Drink" } as any,
     isActive: true,
+    abbreviations: [],
     createdAt: new Date("2025-01-01"),
   };
 
@@ -85,6 +91,7 @@ describe("PayeesService", () => {
     contactLookupSource: null,
     defaultCategory: null as any,
     isActive: true,
+    abbreviations: [],
     createdAt: new Date("2025-01-02"),
   };
 
@@ -161,7 +168,13 @@ describe("PayeesService", () => {
 
     categoriesRepository = {
       find: jest.fn().mockResolvedValue([]),
-      findOne: jest.fn(),
+      // The backfill's fit check (`fitCategory`): the user's Expense category
+      // unless a test says otherwise.
+      findOne: jest.fn(async (opts?: { where?: { id?: string } }) =>
+        opts?.where?.id
+          ? { id: opts.where.id, name: opts.where.id, categoryType: "expense" }
+          : null,
+      ),
       createQueryBuilder: jest.fn(() => categoryQueryBuilderMock),
     };
 
@@ -210,7 +223,17 @@ describe("PayeesService", () => {
     mockDataSource = dataSource;
     txManager = manager;
     txManager.find.mockResolvedValue([]);
+    // The backfill's category read (`categoryIdForCategoryRow`) goes through
+    // the manager; it answers from the Category repository mock.
+    txManager.findOne.mockImplementation(
+      answerCategoryFindOne(categoriesRepository as { findOne: jest.Mock }),
+    );
+    // No row references the payee (delete's reference count); a test overrides it.
+    txManager.query.mockImplementation(async (sql: string) =>
+      sql.includes("FROM accounts") ? [] : [{ count: 0 }],
+    );
     txManager.update.mockResolvedValue({ affected: 0 });
+    txManager.query.mockResolvedValue([]);
     txManager.create.mockImplementation((_, data) => data);
     txManager.save.mockImplementation((data) => data);
     txManager.createQueryBuilder.mockImplementation(() => ({
@@ -382,6 +405,21 @@ describe("PayeesService", () => {
       expect(created).not.toHaveProperty("contactLookupSource");
     });
 
+    describe("getMergeImpact", () => {
+      it("counts the user's rules and reports that name the payee", async () => {
+        payeesRepository.findOne.mockResolvedValue(mockPayee);
+        txManager.query.mockResolvedValue([{ n: "3" }]);
+
+        const result = await service.getMergeImpact(userId, "payee-1");
+
+        expect(result).toEqual({ rules: 3, reports: 3 });
+        expect(txManager.query).toHaveBeenCalledWith(
+          expect.stringContaining("FROM transaction_rules"),
+          [userId, "%payee-1%"],
+        );
+      });
+    });
+
     describe("previewCreate", () => {
       it("does not look up unless asked", async () => {
         await service.previewCreate(userId, { name: "Acme" });
@@ -478,6 +516,34 @@ describe("PayeesService", () => {
     });
   });
 
+  describe("previewDeactivation cutoff (#2365)", () => {
+    it.each([
+      ["2026-08-31T12:00:00Z", 6, "2026-02-28"],
+      ["2026-03-31T12:00:00Z", 1, "2026-02-28"],
+      ["2028-03-31T12:00:00Z", 1, "2028-02-29"],
+      ["2026-06-15T12:00:00Z", 3, "2026-03-15"],
+    ])(
+      "on %s, %i months unused means before %s",
+      async (now, months, cutoff) => {
+        const andHaving = jest.fn().mockReturnThis();
+        const qb: any = { ...queryBuilderMock, andHaving };
+        payeesRepository.createQueryBuilder.mockReturnValue(qb);
+        (payeesRepository.manager as any).createQueryBuilder.mockReturnValue(
+          qb,
+        );
+        jest.useFakeTimers({ now: new Date(now) });
+        try {
+          await service.previewDeactivation("user-1", 0, months);
+        } finally {
+          jest.useRealTimers();
+        }
+        expect(andHaving).toHaveBeenCalledWith(expect.any(String), {
+          cutoffDate: cutoff,
+        });
+      },
+    );
+  });
+
   // ─── lookupContactForPayee ───────────────────────────────────────────
 
   describe("lookupContactForPayee", () => {
@@ -550,6 +616,7 @@ describe("PayeesService", () => {
         address: null,
         email: null,
         phone: null,
+        abbreviations: [],
         userId,
       });
       expect(payeesRepository.save).toHaveBeenCalled();
@@ -601,6 +668,7 @@ describe("PayeesService", () => {
         address: null,
         email: null,
         phone: null,
+        abbreviations: [],
         userId,
       });
     });
@@ -685,6 +753,87 @@ describe("PayeesService", () => {
     const names = (result: { payees: { name: string }[] }) =>
       result.payees.map((p) => p.name);
 
+    it("carries each payee's alias texts beside its alias count (#3008)", async () => {
+      jest.spyOn(service, "findAll").mockResolvedValue(
+        roster.map((p) => ({
+          ...p,
+          transactionCount: 0,
+          lastUsedDate: null,
+          aliasCount: p.id === "p-amazon" ? 2 : 0,
+          uncategorizedCount: 0,
+        })),
+      );
+      aliasRepository.find.mockResolvedValue([
+        { id: "a1", payeeId: "p-amazon", userId, alias: "AMZN MKTP*" },
+        { id: "a2", payeeId: "p-amazon", userId, alias: "AMAZON.CA" },
+      ]);
+
+      const result = await service.getLlmPayees(userId, { search: "amazon" });
+
+      expect(
+        result.payees.map((p) => [
+          p.name,
+          (p as { aliases: string[] }).aliases,
+        ]),
+      ).toEqual([
+        ["Amazon", ["AMZN MKTP*", "AMAZON.CA"]],
+        ["Old Amazonian Books", []],
+      ]);
+    });
+
+    it("sends at most the alias limit per payee, keeping the full count", async () => {
+      jest.spyOn(service, "findAll").mockResolvedValue(
+        roster.map((p) => ({
+          ...p,
+          transactionCount: 0,
+          lastUsedDate: null,
+          aliasCount: p.id === "p-amazon" ? 30 : 0,
+          uncategorizedCount: 0,
+        })),
+      );
+      aliasRepository.find.mockResolvedValue(
+        Array.from({ length: 30 }, (_, n) => ({
+          id: `a${n}`,
+          payeeId: "p-amazon",
+          userId,
+          alias: `AMZN ${String(n).padStart(2, "0")}`,
+        })),
+      );
+
+      const result = await service.getLlmPayees(userId, { search: "Amazon" });
+      const amazon = result.payees.find((p) => p.id === "p-amazon")!;
+
+      expect(amazon.aliases).toHaveLength(LLM_PAYEE_ALIAS_LIMIT);
+      expect(amazon.aliasCount).toBe(30);
+      // Only the returned payees' aliases are read.
+      expect(aliasRepository.find).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ payeeId: expect.anything() }),
+        }),
+      );
+    });
+
+    it("reads no aliases when no listed payee has one", async () => {
+      jest.spyOn(service, "findAll").mockResolvedValue(
+        roster.map((p) => ({
+          ...p,
+          transactionCount: 0,
+          lastUsedDate: null,
+          aliasCount: 0,
+          uncategorizedCount: 0,
+        })),
+      );
+
+      const result = await service.getLlmPayees(userId, {});
+
+      expect(aliasRepository.find).not.toHaveBeenCalled();
+      expect(
+        result.payees.every(
+          (p) => (p as { aliases: string[] }).aliases.length === 0,
+        ),
+      ).toBe(true);
+    });
+
     it("matches a name substring without regard to case", async () => {
       // The defect: `search` used SQL LIKE, which Postgres evaluates
       // case-sensitively, so a lowercase query matched nothing and the tool
@@ -694,6 +843,11 @@ describe("PayeesService", () => {
 
       expect(names(lower)).toEqual(["Amazon", "Old Amazonian Books"]);
       expect(names(upper)).toEqual(names(lower));
+    });
+
+    it("ignores punctuation in the query", async () => {
+      const result = await service.getLlmPayees(userId, { search: "Amazon!" });
+      expect(names(result)).toEqual(["Amazon", "Old Amazonian Books"]);
     });
 
     it("matches inside the name, not only at its start", async () => {
@@ -858,6 +1012,45 @@ describe("PayeesService", () => {
       expect(result[1]).toMatchObject({ id: "payee-2", transactionCount: 3 });
     });
 
+    it("leaves usageCount out unless the list asks for it", async () => {
+      payeesRepository.find.mockResolvedValue([mockPayee]);
+      payeesRepository.createQueryBuilder.mockReturnValue({
+        ...queryBuilderMock,
+        getRawMany: jest.fn().mockResolvedValue([]),
+      });
+      txManager.query.mockClear();
+
+      const result = await service.findAll(userId);
+
+      expect(result[0]).not.toHaveProperty("usageCount");
+      expect(txManager.query).not.toHaveBeenCalledWith(
+        expect.stringContaining("scheduled_transactions"),
+        [userId],
+      );
+    });
+
+    it("sums every guarded reference into usageCount when asked", async () => {
+      payeesRepository.find.mockResolvedValue([mockPayee, mockPayeeNoCategory]);
+      payeesRepository.createQueryBuilder.mockReturnValue({
+        ...queryBuilderMock,
+        getRawMany: jest.fn().mockResolvedValue([]),
+      });
+      // The scheduled-transactions count is the second reference counted.
+      txManager.query.mockImplementation(async (sql: string) =>
+        sql.includes("FROM scheduled_transactions")
+          ? [{ id: "payee-2", count: 2 }]
+          : [],
+      );
+
+      const result = await service.findAll(userId, undefined, {
+        withUsage: true,
+      });
+
+      expect(result[0].usageCount).toBe(0);
+      expect(result[1].usageCount).toBe(2);
+      expect(result[1].transactionCount).toBe(0);
+    });
+
     it("should return empty array when no payees exist", async () => {
       payeesRepository.find.mockResolvedValue([]);
 
@@ -932,32 +1125,36 @@ describe("PayeesService", () => {
   // ─── search ──────────────────────────────────────────────────────────
 
   describe("search", () => {
-    it("should search payees with ILIKE pattern", async () => {
-      payeesRepository.find.mockResolvedValue([mockPayee]);
+    const zehrs = { ...mockPayee, id: "payee-2", name: "Zehr's Supermarket" };
 
-      const result = await service.search(userId, "star");
+    it("matches a substring, ignoring case and punctuation", async () => {
+      payeesRepository.find.mockResolvedValue([mockPayee, zehrs]);
 
-      expect(result).toEqual([mockPayee]);
+      expect(await service.search(userId, "STAR")).toEqual([mockPayee]);
+      expect(await service.search(userId, "zehrs")).toEqual([zehrs]);
+      expect(await service.search(userId, "supermarket")).toEqual([zehrs]);
       expect(payeesRepository.find).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: expect.objectContaining({ userId }),
-          take: 10,
+          where: { userId, isActive: true },
+          relations: ["defaultCategory"],
+          order: { name: "ASC" },
         }),
       );
     });
 
     it("should respect custom limit", async () => {
-      payeesRepository.find.mockResolvedValue([]);
+      payeesRepository.find.mockResolvedValue([
+        mockPayee,
+        { ...mockPayee, id: "payee-3", name: "Starlight" },
+      ]);
 
-      await service.search(userId, "test", 5);
+      const result = await service.search(userId, "star", 1);
 
-      expect(payeesRepository.find).toHaveBeenCalledWith(
-        expect.objectContaining({ take: 5 }),
-      );
+      expect(result).toEqual([mockPayee]);
     });
 
     it("should return empty array when no matches found", async () => {
-      payeesRepository.find.mockResolvedValue([]);
+      payeesRepository.find.mockResolvedValue([mockPayee]);
 
       const result = await service.search(userId, "zzz");
 
@@ -968,19 +1165,31 @@ describe("PayeesService", () => {
   // ─── autocomplete ────────────────────────────────────────────────────
 
   describe("autocomplete", () => {
-    it("should return payees matching prefix", async () => {
-      payeesRepository.find.mockResolvedValue([mockPayee]);
+    it("should return payees matching prefix, ignoring case and punctuation", async () => {
+      const zehrs = { ...mockPayee, id: "payee-2", name: "Zehr's Supermarket" };
+      payeesRepository.find.mockResolvedValue([mockPayee, zehrs]);
 
-      const result = await service.autocomplete(userId, "Star");
-
-      expect(result).toEqual([mockPayee]);
+      expect(await service.autocomplete(userId, "star")).toEqual([mockPayee]);
+      expect(await service.autocomplete(userId, "zehrs")).toEqual([zehrs]);
+      expect(await service.autocomplete(userId, "market")).toEqual([]);
       expect(payeesRepository.find).toHaveBeenCalledWith(
         expect.objectContaining({
-          take: 10,
           relations: ["defaultCategory"],
           order: { name: "ASC" },
         }),
       );
+    });
+
+    it("caps the result at ten payees", async () => {
+      payeesRepository.find.mockResolvedValue(
+        Array.from({ length: 12 }, (_, i) => ({
+          ...mockPayee,
+          id: `payee-${i}`,
+          name: `Star ${i}`,
+        })),
+      );
+
+      expect(await service.autocomplete(userId, "star")).toHaveLength(10);
     });
 
     it("should return empty array when no prefix matches", async () => {
@@ -1042,6 +1251,7 @@ describe("PayeesService", () => {
         address: null,
         email: null,
         phone: null,
+        abbreviations: [],
         userId,
       });
       expect(payeesRepository.save).toHaveBeenCalled();
@@ -1059,6 +1269,7 @@ describe("PayeesService", () => {
         address: null,
         email: null,
         phone: null,
+        abbreviations: [],
         userId,
       });
     });
@@ -1101,6 +1312,92 @@ describe("PayeesService", () => {
         Payee,
         { id: "payee-1", userId },
         { website: null },
+      );
+    });
+
+    it("applies an alias edit inside the edit's transaction (#3008)", async () => {
+      mockUpdateLookups();
+      aliasRepository.delete = jest.fn();
+      aliasRepository.find.mockImplementation(
+        async ({ where }: { where: { id?: unknown } }) =>
+          where.id
+            ? [{ id: "a1", payeeId: "payee-1", userId, alias: "SBUX 1" }]
+            : [],
+      );
+
+      await service.update(
+        userId,
+        "payee-1",
+        { notes: "coffee" },
+        { addAliases: ["SBUX*"], removeAliasIds: ["a1"] },
+      );
+
+      expect(aliasRepository.delete).toHaveBeenCalledWith(
+        expect.objectContaining({ userId, payeeId: "payee-1" }),
+      );
+      expect(txManager.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          payeeId: "payee-1",
+          userId,
+          alias: "SBUX*",
+        }),
+      );
+      expect(mockQueryRunner.manager.update).toHaveBeenCalledWith(
+        Payee,
+        { id: "payee-1", userId },
+        { notes: "coffee" },
+      );
+    });
+
+    it("records no undoable history entry for an edit that changed only aliases", async () => {
+      mockUpdateLookups();
+      const history = (
+        service as unknown as {
+          actionHistoryService: { record: jest.Mock };
+        }
+      ).actionHistoryService;
+      history.record.mockClear();
+
+      await service.update(userId, "payee-1", {}, { addAliases: ["SBUX*"] });
+      expect(history.record).not.toHaveBeenCalled();
+
+      // A column edit riding along is recorded as before.
+      payeesRepository.findOne
+        .mockResolvedValueOnce({ ...mockPayee })
+        .mockResolvedValueOnce({ ...mockPayee, notes: "coffee" });
+      await service.update(
+        userId,
+        "payee-1",
+        { notes: "coffee" },
+        { addAliases: ["SBUX 2*"] },
+      );
+      expect(history.record).toHaveBeenCalledTimes(1);
+    });
+
+    it("writes nothing to the payee when an alias in its edit is refused", async () => {
+      mockUpdateLookups();
+      aliasRepository.find.mockResolvedValue([
+        {
+          id: "a9",
+          payeeId: "payee-2",
+          userId,
+          alias: "SBUX*",
+          payee: { name: "Other" },
+        },
+      ]);
+
+      await expect(
+        service.update(
+          userId,
+          "payee-1",
+          { notes: "coffee" },
+          { addAliases: ["SBUX 12"] },
+        ),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(mockQueryRunner.manager.update).not.toHaveBeenCalledWith(
+        Payee,
+        expect.anything(),
+        expect.anything(),
       );
     });
 
@@ -1331,6 +1628,23 @@ describe("PayeesService", () => {
       );
     });
 
+    it("refuses a Transfer category as the payee's default, and writes nothing", async () => {
+      payeesRepository.findOne.mockResolvedValueOnce({
+        ...mockPayee,
+        defaultCategoryId: "cat-1",
+      });
+      categoriesRepository.findOne.mockResolvedValue({
+        id: "cat-9",
+        name: "Savings",
+        categoryType: "transfer",
+      });
+
+      await expect(
+        service.update(userId, "payee-1", { defaultCategoryId: "cat-9" }),
+      ).rejects.toThrow(BadRequestException);
+      expect(mockQueryRunner.manager.update).not.toHaveBeenCalled();
+    });
+
     it("should update defaultCategoryId via explicit mapping", async () => {
       // Existing payee already has a loaded relation pointing at the old
       // category -- this is the scenario that exposed the persistence bug.
@@ -1397,6 +1711,138 @@ describe("PayeesService", () => {
       await service.remove(userId, "payee-1");
 
       expect(payeesRepository.remove).toHaveBeenCalledWith(mockPayee);
+      // The row is locked before the references are counted.
+      expect(payeesRepository.findOne).toHaveBeenLastCalledWith(
+        expect.objectContaining({ lock: { mode: "pessimistic_write" } }),
+      );
+    });
+
+    it("refuses with 409 and counts while a warranty and a rule use the payee, writing nothing", async () => {
+      payeesRepository.findOne.mockResolvedValue(mockPayee);
+      txManager.query.mockImplementation(async (sql: string) => {
+        if (sql.includes("FROM warranties")) return [{ count: 2 }];
+        if (sql.includes("FROM transaction_rules")) return [{ count: 1 }];
+        if (sql.includes("FROM accounts")) return [{ id: "loan-1" }];
+        return [{ count: 0 }];
+      });
+
+      const error = await service
+        .remove(userId, "payee-1")
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(ConflictException);
+      const body = (error as ConflictException).getResponse() as any;
+      expect(body.errorCode).toBe("RECORD_IN_USE");
+      expect(body.errors).toEqual([
+        { kind: "warranties", count: 2 },
+        { kind: "loanOverpaymentPayee", count: 1, ids: ["loan-1"] },
+        { kind: "rules", count: 1 },
+      ]);
+      expect(body.message).toContain("warranties (2)");
+      expect(payeesRepository.remove).not.toHaveBeenCalled();
+      expect(
+        (service as any).actionHistoryService.record,
+      ).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["FROM transactions", "transactions"],
+      ["FROM scheduled_transactions", "scheduledTransactions"],
+      ["FROM email_receipt_parsers", "emailReceiptParsers"],
+      ["FROM shared_people", "sharedPeople"],
+      ["FROM shared_postings", "sharedPostings"],
+    ])("refuses while %s holds a row", async (needle, kind) => {
+      payeesRepository.findOne.mockResolvedValue(mockPayee);
+      txManager.query.mockImplementation(async (sql: string) =>
+        sql.includes(needle)
+          ? [{ count: 3 }]
+          : sql.includes("FROM accounts")
+            ? []
+            : [{ count: 0 }],
+      );
+
+      const error = await service
+        .remove(userId, "payee-1")
+        .catch((e: unknown) => e);
+
+      expect((error as ConflictException).getResponse()).toMatchObject({
+        errors: [{ kind, count: 3 }],
+      });
+      expect(payeesRepository.remove).not.toHaveBeenCalled();
+    });
+
+    describe("by an acting delegate (retirement plans are owner-only)", () => {
+      const kindsNaming = (count: number) =>
+        txManager.query.mockImplementation(async (sql: string) =>
+          sql.includes("FROM retirement_plan_kinds")
+            ? [{ count }]
+            : sql.includes("FROM accounts")
+              ? []
+              : [{ count: 0 }],
+        );
+
+      it("refuses (403), writing nothing, a payee a retirement plan kind names", async () => {
+        payeesRepository.findOne.mockResolvedValue(mockPayee);
+        kindsNaming(2);
+
+        const error = await service
+          .remove(userId, "payee-1", { byDelegate: true })
+          .catch((e: unknown) => e);
+
+        expect(error).toBeInstanceOf(ForbiddenException);
+        expect((error as ForbiddenException).message).toBe(
+          "The owner's retirement plans use this, so only the owner can delete it",
+        );
+        expect(payeesRepository.findOne).toHaveBeenLastCalledWith(
+          expect.objectContaining({ lock: { mode: "pessimistic_write" } }),
+        );
+        expect(txManager.query).not.toHaveBeenCalledWith(
+          expect.stringContaining("UPDATE retirement_plan_kinds"),
+          expect.anything(),
+        );
+        expect(payeesRepository.remove).not.toHaveBeenCalled();
+        expect(
+          (service as any).actionHistoryService.record,
+        ).not.toHaveBeenCalled();
+      });
+
+      it("deletes a payee no kind names", async () => {
+        payeesRepository.findOne.mockResolvedValue(mockPayee);
+        kindsNaming(0);
+
+        await service.remove(userId, "payee-1", { byDelegate: true });
+
+        expect(payeesRepository.remove).toHaveBeenCalledWith(mockPayee);
+      });
+
+      it("leaves the owner's delete as it was: it clears the kind and records it", async () => {
+        payeesRepository.findOne.mockResolvedValue(mockPayee);
+        kindsNaming(1);
+
+        await service.remove(userId, "payee-1");
+
+        expect(txManager.query).toHaveBeenCalledWith(
+          expect.stringContaining("UPDATE retirement_plan_kinds SET payee_id"),
+          [null, userId, "payee-1"],
+        );
+        expect(payeesRepository.remove).toHaveBeenCalledWith(mockPayee);
+      });
+    });
+
+    it("previewDeletePayee reports the same refusal", async () => {
+      payeesRepository.findOne.mockResolvedValue(mockPayee);
+      txManager.query.mockImplementation(async (sql: string) =>
+        sql.includes("FROM warranties")
+          ? [{ count: 1 }]
+          : sql.includes("FROM accounts")
+            ? []
+            : [{ count: 0 }],
+      );
+      jest.spyOn(service, "findByName").mockResolvedValue(mockPayee as any);
+
+      await expect(
+        service.previewDeletePayee(userId, { name: mockPayee.name }),
+      ).rejects.toBeInstanceOf(ConflictException);
     });
 
     it("should throw NotFoundException when payee does not exist", async () => {
@@ -2723,6 +3169,172 @@ describe("PayeesService", () => {
 
   // ─── Merge ──────────────────────────────────────────────────────────
 
+  describe("abbreviations (PAYEE-ABBR-1)", () => {
+    const holderQuery = (
+      holder: { name: string; abbreviation: string } | null,
+    ) =>
+      txManager.query.mockImplementation(async (sql: string) =>
+        holder && sql.includes("FROM payees p, unnest(p.abbreviations)")
+          ? [holder]
+          : [],
+      );
+
+    const NAMESPACE_LOCK = 13;
+    const callIndex = (match: (sql: string, params: unknown[]) => boolean) =>
+      txManager.query.mock.calls.findIndex(
+        ([sql, params]: [string, unknown[]]) => match(sql, params ?? []),
+      );
+    const namespaceLockAt = () =>
+      callIndex(
+        (sql, params) =>
+          sql.includes("pg_advisory_xact_lock") && params[0] === NAMESPACE_LOCK,
+      );
+    const holderCheckAt = () =>
+      callIndex((sql) =>
+        sql.includes("FROM payees p, unnest(p.abbreviations)"),
+      );
+
+    it("creates a payee with its abbreviations after checking the namespace", async () => {
+      payeesRepository.findOne.mockResolvedValue(null);
+      holderQuery(null);
+
+      await service.create(userId, {
+        name: "Home Depot",
+        abbreviations: ["hd", "depot"],
+      });
+
+      expect(payeesRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ abbreviations: ["hd", "depot"] }),
+      );
+      const check = txManager.query.mock.calls.find(([sql]: [string]) =>
+        sql.includes("FROM payees p, unnest(p.abbreviations)"),
+      );
+      expect(check?.[1]).toEqual([userId, ["hd", "depot"], null]);
+      // The trigger's lock, taken first so it precedes every row lock.
+      expect(namespaceLockAt()).toBe(0);
+      expect(namespaceLockAt()).toBeLessThan(holderCheckAt());
+    });
+
+    it("refuses a create whose abbreviation another payee holds, before writing", async () => {
+      payeesRepository.findOne.mockResolvedValue(null);
+      holderQuery({ name: "Gas Bar", abbreviation: "hd" });
+
+      const error = await service
+        .create(userId, { name: "Home Depot", abbreviations: ["HD"] })
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect((error as ConflictException).getResponse()).toEqual({
+        message: expect.stringContaining("Gas Bar"),
+        errorCode: "PAYEE_ABBREVIATION_TAKEN",
+      });
+      expect(payeesRepository.save).not.toHaveBeenCalled();
+    });
+
+    it("answers the namespace trigger's refusal on create with the same 409", async () => {
+      payeesRepository.findOne.mockResolvedValue(null);
+      payeesRepository.save.mockRejectedValueOnce(
+        new QueryFailedError(
+          "INSERT",
+          [],
+          Object.assign(new Error("x"), {
+            code: "23505",
+            constraint: "abbreviation_namespace",
+          }),
+        ),
+      );
+
+      await expect(
+        service.create(userId, { name: "Home Depot", abbreviations: ["hd"] }),
+      ).rejects.toBeInstanceOf(ConflictException);
+    });
+
+    it("writes a changed list on update, excluding the payee itself from the check", async () => {
+      payeesRepository.findOne
+        .mockResolvedValueOnce({ ...mockPayee, abbreviations: ["sb"] })
+        .mockResolvedValueOnce({ ...mockPayee, abbreviations: ["sb", "bux"] });
+      holderQuery(null);
+
+      await service.update(userId, "payee-1", { abbreviations: ["sb", "bux"] });
+
+      expect(txManager.update).toHaveBeenCalledWith(
+        Payee,
+        { id: "payee-1", userId },
+        { abbreviations: ["sb", "bux"] },
+      );
+      const check = txManager.query.mock.calls.find(([sql]: [string]) =>
+        sql.includes("FROM payees p, unnest(p.abbreviations)"),
+      );
+      expect(check?.[1]).toEqual([userId, ["sb", "bux"], "payee-1"]);
+      expect(namespaceLockAt()).toBe(0);
+    });
+
+    it("neither checks nor writes a resent list", async () => {
+      payeesRepository.findOne
+        .mockResolvedValueOnce({ ...mockPayee, abbreviations: ["sb"] })
+        .mockResolvedValueOnce({ ...mockPayee, abbreviations: ["sb"] });
+      holderQuery({ name: "Someone", abbreviation: "sb" });
+
+      await service.update(userId, "payee-1", {
+        abbreviations: ["sb"],
+        notes: "edited",
+      });
+
+      expect(txManager.update).toHaveBeenCalledWith(
+        Payee,
+        { id: "payee-1", userId },
+        { notes: "edited" },
+      );
+      // An unchanged list meets no trigger, so it takes no namespace lock.
+      expect(namespaceLockAt()).toBe(-1);
+    });
+
+    it("refuses an update whose new abbreviation a category holds, writing nothing", async () => {
+      payeesRepository.findOne.mockResolvedValueOnce({
+        ...mockPayee,
+        abbreviations: [],
+      });
+      txManager.query.mockImplementation(async (sql: string) =>
+        sql.includes("FROM categories")
+          ? [{ name: "Groceries", abbreviation: "gr" }]
+          : [],
+      );
+
+      await expect(
+        service.update(userId, "payee-1", { abbreviations: ["GR"] }),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(txManager.update).not.toHaveBeenCalled();
+    });
+
+    it("carries the source's abbreviations onto the target of a merge", async () => {
+      const source = {
+        ...mockPayeeNoCategory,
+        id: "payee-2",
+        name: "Depot",
+        abbreviations: ["HD", "dep"],
+      };
+      const target = { ...mockPayee, id: "payee-1", name: "Home Depot" };
+      payeesRepository.findOne
+        .mockResolvedValueOnce(target)
+        .mockResolvedValueOnce(source)
+        .mockResolvedValueOnce({ id: "payee-2", abbreviations: ["HD", "dep"] })
+        .mockResolvedValueOnce({ id: "payee-1", abbreviations: ["hd"] });
+
+      await service.mergePayees(userId, {
+        targetPayeeId: "payee-1",
+        sourcePayeeId: "payee-2",
+        addAsAlias: false,
+      });
+
+      expect(txManager.update).toHaveBeenCalledWith(
+        Payee,
+        { id: "payee-1", userId },
+        { abbreviations: ["hd", "dep"] },
+      );
+      expect(namespaceLockAt()).toBe(0);
+    });
+  });
+
   describe("mergePayees", () => {
     it("should merge payees successfully", async () => {
       const sourcePayee = {
@@ -2750,6 +3362,39 @@ describe("PayeesService", () => {
       expect(result.aliasAdded).toBe(true);
       expect(result.sourcePayeeDeleted).toBe(true);
       expect(mockDataSource.transaction).toHaveBeenCalled();
+    });
+
+    it("refuses a merge that would rewrite a reconciled transaction under the strict lock, writing nothing", async () => {
+      payeesRepository.findOne
+        .mockResolvedValueOnce(mockPayee)
+        .mockResolvedValueOnce(mockPayeeNoCategory);
+      preferencesRepository.findOne.mockResolvedValue({
+        userId,
+        lockReconciledTransactions: true,
+      });
+      txManager.query.mockImplementation(async (sql: string) =>
+        sql.includes("bool_or") ? [{ reconciled: true }] : [],
+      );
+
+      await expect(
+        service.mergePayees(userId, {
+          targetPayeeId: "payee-1",
+          sourcePayeeId: "payee-2",
+        }),
+      ).rejects.toThrow(ConflictException);
+
+      expect(txManager.query).toHaveBeenCalledWith(
+        expect.stringContaining("FOR UPDATE"),
+        [userId, "payee-2", "RECONCILED"],
+      );
+      expect(txManager.update).not.toHaveBeenCalled();
+      expect(txManager.save).not.toHaveBeenCalled();
+      expect(txManager.delete).not.toHaveBeenCalled();
+      expect(
+        txManager.query.mock.calls.filter(([sql]) =>
+          String(sql).trimStart().startsWith("UPDATE"),
+        ),
+      ).toHaveLength(0);
     });
 
     it("should throw BadRequestException when merging payee into itself", async () => {
@@ -2831,6 +3476,108 @@ describe("PayeesService", () => {
         "ROLLBACK TO SAVEPOINT merge_payee_alias",
       );
       expect(mockDataSource.transaction).toHaveBeenCalled();
+    });
+
+    it("moves warranties, receipt parsers, loan and shared-expense links before deleting the source", async () => {
+      const sourcePayee = {
+        ...mockPayeeNoCategory,
+        id: "payee-2",
+        name: "Costco Wholesale",
+      };
+      const targetPayee = { ...mockPayee, id: "payee-1", name: "Costco" };
+      payeesRepository.findOne
+        .mockResolvedValueOnce(targetPayee)
+        .mockResolvedValueOnce(sourcePayee);
+
+      await service.mergePayees(userId, {
+        targetPayeeId: "payee-1",
+        sourcePayeeId: "payee-2",
+        addAsAlias: false,
+      });
+
+      // Every one of these is ON DELETE SET NULL: a reference not moved before
+      // the remove below is cleared by it (#2026).
+      const removeOrder = txManager.remove.mock.invocationCallOrder[0];
+      for (const [entity, where, set] of [
+        [Warranty, { payeeId: "payee-2", userId }, { payeeId: "payee-1" }],
+        [
+          EmailReceiptParser,
+          { payeeId: "payee-2", userId },
+          { payeeId: "payee-1", revision: expect.any(Function) },
+        ],
+        [
+          Account,
+          { overpaymentPayeeId: "payee-2", userId },
+          { overpaymentPayeeId: "payee-1" },
+        ],
+      ] as const) {
+        const index = txManager.update.mock.calls.findIndex(
+          (call: unknown[]) => call[0] === entity,
+        );
+        expect(txManager.update.mock.calls[index]).toEqual([
+          entity,
+          where,
+          set,
+        ]);
+        expect(txManager.update.mock.invocationCallOrder[index]).toBeLessThan(
+          removeOrder,
+        );
+      }
+      for (const table of ["shared_people", "shared_postings"]) {
+        const index = txManager.query.mock.calls.findIndex(
+          (call: unknown[]) =>
+            typeof call[0] === "string" &&
+            call[0].startsWith(`UPDATE ${table} SET payee_id`),
+        );
+        expect(txManager.query.mock.calls[index][1]).toEqual([
+          "payee-1",
+          userId,
+          "payee-2",
+        ]);
+        expect(txManager.query.mock.invocationCallOrder[index]).toBeLessThan(
+          removeOrder,
+        );
+      }
+      expect(txManager.remove).toHaveBeenCalledWith(Payee, sourcePayee);
+    });
+
+    it("repoints a rule's condition and actions to the target before deleting the source", async () => {
+      const sourcePayee = { ...mockPayeeNoCategory, id: "payee-2" };
+      payeesRepository.findOne
+        .mockResolvedValueOnce({ ...mockPayee, id: "payee-1" })
+        .mockResolvedValueOnce(sourcePayee);
+      txManager.query.mockImplementation((sql: string) =>
+        sql.includes("FROM transaction_rules")
+          ? [
+              {
+                id: "rule-1",
+                condition: { field: "payeeId", op: "eq", value: "payee-2" },
+                actions: [{ type: "set_payee", payeeId: "payee-2" }],
+              },
+            ]
+          : [],
+      );
+
+      await service.mergePayees(userId, {
+        targetPayeeId: "payee-1",
+        sourcePayeeId: "payee-2",
+        addAsAlias: false,
+      });
+
+      const call = txManager.query.mock.calls.find(
+        ([sql]: [string]) =>
+          typeof sql === "string" && sql.startsWith("UPDATE transaction_rules"),
+      );
+      expect(call[1]).toEqual([
+        JSON.stringify({ field: "payeeId", op: "eq", value: "payee-1" }),
+        JSON.stringify([{ type: "set_payee", payeeId: "payee-1" }]),
+        "rule-1",
+        userId,
+      ]);
+      const index = txManager.query.mock.calls.indexOf(call);
+      expect(txManager.query.mock.invocationCallOrder[index]).toBeLessThan(
+        txManager.remove.mock.invocationCallOrder[0],
+      );
     });
   });
 
@@ -2957,6 +3704,207 @@ describe("PayeesService", () => {
 
       expect(preview.defaultCategoryId).toBeNull();
       expect(preview.defaultCategoryName).toBeNull();
+    });
+
+    describe("alias edit and backfill (#3008)", () => {
+      const store = {
+        id: "p1",
+        name: "Biedronka",
+        defaultCategoryId: null,
+        defaultCategory: null,
+      };
+
+      beforeEach(() => {
+        payeesRepository.findOne.mockResolvedValue({ ...store });
+        aliasRepository.find.mockImplementation(
+          async ({ where }: { where: { payeeId?: string } }) =>
+            [
+              {
+                id: "a1",
+                payeeId: "p1",
+                userId,
+                alias: "JMP S.A. BIEDRONKA 7495",
+                payee: { name: "Biedronka" },
+              },
+            ].filter((a) => !where.payeeId || a.payeeId === where.payeeId),
+        );
+        categoriesRepository.find.mockResolvedValue([
+          { id: "cat-g", name: "Groceries", parentId: null },
+        ]);
+      });
+
+      it("resolves the aliases to add and remove, and counts the rows a backfill reaches", async () => {
+        txManager.count.mockResolvedValue(270);
+
+        const preview = await service.previewUpdatePayee(userId, {
+          name: "Biedronka",
+          categoryName: "Groceries",
+          addAliases: ["JMP S.A. BIEDRONKA*"],
+          removeAliases: ["JMP S.A. BIEDRONKA 7495"],
+          applyCategoryToUncategorized: true,
+        });
+
+        expect(preview).toEqual({
+          payeeId: "p1",
+          name: "Biedronka",
+          defaultCategoryId: "cat-g",
+          defaultCategoryName: "Groceries",
+          addAliases: ["JMP S.A. BIEDRONKA*"],
+          removeAliases: [{ id: "a1", alias: "JMP S.A. BIEDRONKA 7495" }],
+          applyCategoryToTransactions: "uncategorized",
+          transactionsToCategorize: 270,
+        });
+      });
+
+      it("counts no rows for a stored Transfer default, which the commit's backfill skips", async () => {
+        payeesRepository.findOne.mockResolvedValue({
+          ...store,
+          defaultCategoryId: "cat-xfer",
+          defaultCategory: { id: "cat-xfer", name: "Transfer" },
+        });
+        categoriesRepository.findOne.mockResolvedValue({
+          id: "cat-xfer",
+          name: "Transfer",
+          categoryType: "transfer",
+        });
+        txManager.count.mockResolvedValue(12);
+
+        const preview = await service.previewUpdatePayee(userId, {
+          name: "Biedronka",
+          applyCategoryToUncategorized: true,
+        });
+
+        expect(preview.transactionsToCategorize).toBe(0);
+        expect(preview.applyCategoryToTransactions).toBe("uncategorized");
+      });
+
+      it("refuses a backfill when the payee would have no default category", async () => {
+        await expect(
+          service.previewUpdatePayee(userId, {
+            name: "Biedronka",
+            applyCategoryToUncategorized: true,
+          }),
+        ).rejects.toThrow(/has no default category/);
+      });
+
+      it("refuses an alias that overlaps one the payee keeps", async () => {
+        await expect(
+          service.previewUpdatePayee(userId, {
+            name: "Biedronka",
+            addAliases: ["JMP S.A. BIEDRONKA*"],
+          }),
+        ).rejects.toBeInstanceOf(ConflictException);
+      });
+    });
+
+    describe("previewMergePayee (#3008)", () => {
+      const source = {
+        id: "p-src",
+        name: "ROSSMANN 09",
+        defaultCategoryId: null,
+      };
+      const target = { id: "p-tgt", name: "Rossmann", defaultCategoryId: null };
+
+      beforeEach(() => {
+        payeesRepository.findOne.mockImplementation(
+          async ({ where }: { where: { name: string } }) =>
+            [source, target].find((p) => p.name === where.name) ?? null,
+        );
+        transactionsRepository.count.mockResolvedValue(14);
+        scheduledTransactionsRepository.count = jest.fn().mockResolvedValue(2);
+        // countPayeeJsonReferences: one rule, no custom report.
+        txManager.query.mockImplementation(async (sql: string) => [
+          { n: sql.includes("transaction_rules") ? "1" : "0" },
+        ]);
+        txManager.createQueryBuilder.mockImplementation(() => ({
+          ...queryBuilderMock,
+          getCount: jest.fn().mockResolvedValue(0),
+        }));
+      });
+
+      it("resolves both payees by name and counts what the merge moves", async () => {
+        await expect(
+          service.previewMergePayee(userId, {
+            name: "ROSSMANN 09",
+            into: "Rossmann",
+          }),
+        ).resolves.toEqual({
+          sourcePayeeId: "p-src",
+          sourceName: "ROSSMANN 09",
+          targetPayeeId: "p-tgt",
+          targetName: "Rossmann",
+          addAsAlias: true,
+          aliasWillBeAdded: true,
+          transactionCount: 14,
+          scheduledCount: 2,
+          ruleCount: 1,
+          reportCount: 0,
+        });
+      });
+
+      it("says no alias is added when the source name already is one", async () => {
+        txManager.createQueryBuilder.mockImplementation(() => ({
+          ...queryBuilderMock,
+          getCount: jest.fn().mockResolvedValue(1),
+        }));
+
+        const preview = await service.previewMergePayee(userId, {
+          name: "ROSSMANN 09",
+          into: "Rossmann",
+        });
+
+        expect(preview.addAsAlias).toBe(true);
+        expect(preview.aliasWillBeAdded).toBe(false);
+      });
+
+      it("adds no alias when asked not to", async () => {
+        const preview = await service.previewMergePayee(userId, {
+          name: "ROSSMANN 09",
+          into: "Rossmann",
+          addAsAlias: false,
+        });
+
+        expect(preview.aliasWillBeAdded).toBe(false);
+      });
+
+      it("refuses a merge of a payee into itself", async () => {
+        await expect(
+          service.previewMergePayee(userId, {
+            name: "Rossmann",
+            into: "Rossmann",
+          }),
+        ).rejects.toThrow(/into itself/);
+      });
+
+      it("refuses a merge with no target", async () => {
+        await expect(
+          service.previewMergePayee(userId, { name: "ROSSMANN 09", into: " " }),
+        ).rejects.toBeInstanceOf(BadRequestException);
+      });
+
+      it("refuses an unknown target", async () => {
+        await expect(
+          service.previewMergePayee(userId, {
+            name: "ROSSMANN 09",
+            into: "Rossman",
+          }),
+        ).rejects.toBeInstanceOf(NotFoundException);
+      });
+
+      it("refuses a source with reconciled rows while the reconciled lock is on", async () => {
+        preferencesRepository.findOne.mockResolvedValue({
+          userId,
+          lockReconciledTransactions: true,
+        });
+        transactionsRepository.count.mockResolvedValue(3);
+
+        await expect(
+          service.previewMergePayee(userId, {
+            name: "ROSSMANN 09",
+            into: "Rossmann",
+          }),
+        ).rejects.toBeInstanceOf(ConflictException);
+      });
     });
 
     it("previewDeletePayee throws when the payee is not found", async () => {

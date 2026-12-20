@@ -38,7 +38,12 @@ export interface MarketIndexDefinition {
   /** The currency the index level is quoted in. */
   currencyCode: string;
   /** Grouping for the picker. */
-  region: "NORTH_AMERICA" | "EUROPE" | "ASIA_PACIFIC";
+  region:
+    | "NORTH_AMERICA"
+    | "EUROPE"
+    | "ASIA_PACIFIC"
+    | "AFRICA_MIDDLE_EAST"
+    | "LATIN_AMERICA";
   /** Exchanges this index is the natural benchmark for. */
   exchanges: readonly SecurityExchange[];
 }
@@ -143,6 +148,94 @@ export const MARKET_INDEXES: readonly MarketIndexDefinition[] = [
     exchanges: ["STO"],
   },
   {
+    code: "SMI",
+    yahooSymbol: "^SSMI",
+    defaultName: "SMI",
+    currencyCode: "CHF",
+    region: "EUROPE",
+    exchanges: ["SIX"],
+  },
+  {
+    code: "IBEX_35",
+    yahooSymbol: "^IBEX",
+    defaultName: "IBEX 35",
+    currencyCode: "EUR",
+    region: "EUROPE",
+    exchanges: ["BME"],
+  },
+  {
+    code: "BEL_20",
+    yahooSymbol: "^BFX",
+    defaultName: "BEL 20",
+    currencyCode: "EUR",
+    region: "EUROPE",
+    exchanges: ["BRU"],
+  },
+  {
+    code: "PSI",
+    yahooSymbol: "PSI20.LS",
+    defaultName: "PSI",
+    currencyCode: "EUR",
+    region: "EUROPE",
+    exchanges: ["LIS"],
+  },
+  {
+    code: "ISEQ_ALL_SHARE",
+    yahooSymbol: "^ISEQ",
+    defaultName: "ISEQ All-Share",
+    currencyCode: "EUR",
+    region: "EUROPE",
+    exchanges: ["DUB"],
+  },
+  {
+    code: "OSEBX",
+    yahooSymbol: "OSEBX.OL",
+    defaultName: "Oslo Børs Benchmark Index",
+    currencyCode: "NOK",
+    region: "EUROPE",
+    exchanges: ["OSL"],
+  },
+  {
+    code: "OMXC25",
+    yahooSymbol: "^OMXC25",
+    defaultName: "OMX Copenhagen 25",
+    currencyCode: "DKK",
+    region: "EUROPE",
+    exchanges: ["CPH"],
+  },
+  {
+    code: "OMXH25",
+    yahooSymbol: "^OMXH25",
+    defaultName: "OMX Helsinki 25",
+    currencyCode: "EUR",
+    region: "EUROPE",
+    exchanges: ["HEL"],
+  },
+  {
+    code: "ATX",
+    yahooSymbol: "^ATX",
+    defaultName: "ATX",
+    currencyCode: "EUR",
+    region: "EUROPE",
+    exchanges: ["VIE"],
+  },
+  {
+    code: "BIST_100",
+    yahooSymbol: "XU100.IS",
+    defaultName: "BIST 100",
+    currencyCode: "TRY",
+    region: "EUROPE",
+    exchanges: ["IST"],
+  },
+  {
+    code: "ATHENS_GENERAL",
+    yahooSymbol: "GD.AT",
+    defaultName: "Athens General Composite",
+    currencyCode: "EUR",
+    region: "EUROPE",
+    exchanges: ["ATH"],
+  },
+  {
     code: "EURO_STOXX_50",
     yahooSymbol: "^STOXX50E",
     defaultName: "EURO STOXX 50",
@@ -231,6 +324,72 @@ export const MARKET_INDEXES: readonly MarketIndexDefinition[] = [
     currencyCode: "INR",
     region: "ASIA_PACIFIC",
     exchanges: ["NSE"],
+  },
+  {
+    code: "NZX_50",
+    yahooSymbol: "^NZ50",
+    defaultName: "S&P/NZX 50",
+    currencyCode: "NZD",
+    region: "ASIA_PACIFIC",
+    exchanges: ["NZX"],
+  },
+  {
+    code: "JAKARTA_COMPOSITE",
+    yahooSymbol: "^JKSE",
+    defaultName: "Jakarta Composite",
+    currencyCode: "IDR",
+    region: "ASIA_PACIFIC",
+    exchanges: ["IDX"],
+  },
+  {
+    code: "KLCI",
+    yahooSymbol: "^KLSE",
+    defaultName: "FTSE Bursa Malaysia KLCI",
+    currencyCode: "MYR",
+    region: "ASIA_PACIFIC",
+    exchanges: ["KLS"],
+  },
+  {
+    code: "KOSDAQ_COMPOSITE",
+    yahooSymbol: "^KQ11",
+    defaultName: "KOSDAQ Composite",
+    currencyCode: "KRW",
+    region: "ASIA_PACIFIC",
+    exchanges: ["KOSDAQ"],
+  },
+  {
+    // Quoted in rand, not in the cents the JSE's shares are quoted in.
+    code: "JSE_TOP_40",
+    yahooSymbol: "^J200.JO",
+    defaultName: "FTSE/JSE Top 40",
+    currencyCode: "ZAR",
+    region: "AFRICA_MIDDLE_EAST",
+    exchanges: ["JSE"],
+  },
+  {
+    // Quoted in shekels, not in the agorot Tel Aviv's shares are quoted in.
+    code: "TA_125",
+    yahooSymbol: "^TA125.TA",
+    defaultName: "TA-125",
+    currencyCode: "ILS",
+    region: "AFRICA_MIDDLE_EAST",
+    exchanges: ["TASE"],
+  },
+  {
+    code: "IBOVESPA",
+    yahooSymbol: "^BVSP",
+    defaultName: "Ibovespa",
+    currencyCode: "BRL",
+    region: "LATIN_AMERICA",
+    exchanges: ["BVMF"],
+  },
+  {
+    code: "IPC_MEXICO",
+    yahooSymbol: "^MXX",
+    defaultName: "S&P/BMV IPC",
+    currencyCode: "MXN",
+    region: "LATIN_AMERICA",
+    exchanges: ["BMV"],
   },
 ];
 

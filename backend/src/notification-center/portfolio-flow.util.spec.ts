@@ -1,3 +1,4 @@
+import { FxConversion } from "../common/fx-conversion";
 import { foldExternalFlow } from "./portfolio-flow.util";
 
 describe("foldExternalFlow", () => {
@@ -24,6 +25,21 @@ describe("foldExternalFlow", () => {
     );
     expect(folded.complete).toBe(true);
     expect(folded.value).toBe(1_550); // 1000 + 500*1.1
+  });
+
+  it("folds large flows that cancel to exactly zero (Discussion #2343)", () => {
+    // 300000000000.03 * 10000 is 3000000000000300.5 in doubles, which the
+    // float scaling rounded up for the deposit and toward zero for the
+    // withdrawal, leaving 0.0001.
+    const folded = foldExternalFlow(
+      [
+        { currency: "USD", amount: 300_000_000_000.03 },
+        { currency: "USD", amount: -300_000_000_000.03 },
+      ],
+      "USD",
+      rateFor({}),
+    );
+    expect(folded).toEqual({ complete: true, value: 0, missingPairs: [] });
   });
 
   it("marks the flow incomplete when a currency has no rate", () => {
@@ -123,5 +139,31 @@ describe("foldExternalFlow", () => {
       rateFor({}),
     );
     expect(folded.value).toBe(-5_000);
+  });
+
+  it("divides by an inverse observation exactly, never by its reciprocal (INV-REPORT-005)", () => {
+    // 1,245,797.6201 / 1.3579246801 is 917,427.62934..., which a multiply by
+    // the double reciprocal 1/1.3579246801 read .6294.
+    const flows = [{ currency: "EUR", amount: 1_245_797.6201 }];
+    const exact = foldExternalFlow(flows, "USD", () =>
+      FxConversion.divide(1, 1.3579246801),
+    );
+    const reciprocal = foldExternalFlow(flows, "USD", () => 1 / 1.3579246801);
+    expect(exact).toEqual({
+      complete: true,
+      value: 917_427.6293,
+      missingPairs: [],
+    });
+    expect(reciprocal.value).toBe(917_427.6294);
+  });
+
+  it("treats a unit conversion of zero as a missing rate", () => {
+    const folded = foldExternalFlow(
+      [{ currency: "EUR", amount: 500 }],
+      "USD",
+      () => FxConversion.multiply(1, 0),
+    );
+    expect(folded.complete).toBe(false);
+    expect(folded.missingPairs).toEqual(["EUR->USD"]);
   });
 });

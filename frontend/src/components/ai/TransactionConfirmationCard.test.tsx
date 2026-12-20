@@ -40,6 +40,81 @@ describe('TransactionConfirmationCard', () => {
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
   });
 
+  it('shows what was paid in the other currency and where the rate came from', () => {
+    render(
+      <TransactionConfirmationCard
+        action={makeAction({
+          preview: {
+            ...makeAction().preview,
+            amount: -110,
+            originalAmount: -100,
+            originalCurrencyCode: 'EUR',
+            exchangeRate: 1.1,
+            exchangeRateSource: 'derived',
+          },
+        })}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('Paid')).toBeInTheDocument();
+    expect(screen.getByText('Exchange rate')).toBeInTheDocument();
+    expect(
+      screen.getByText('1 EUR = 1.100000 USD, derived from the two amounts'),
+    ).toBeInTheDocument();
+  });
+
+  it('names the market rate, and says when an edit removes the entry', () => {
+    const { unmount } = render(
+      <TransactionConfirmationCard
+        action={makeAction({
+          preview: {
+            ...makeAction().preview,
+            originalAmount: -100,
+            originalCurrencyCode: 'EUR',
+            exchangeRate: 1.0987,
+            exchangeRateSource: 'market',
+          },
+        })}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/the market rate for the date/)).toBeInTheDocument();
+    unmount();
+    render(
+      <TransactionConfirmationCard
+        action={makeAction({
+          type: 'update_transaction',
+          preview: {
+            ...makeAction().preview,
+            originalAmount: null,
+            originalCurrencyCode: null,
+            exchangeRate: 1,
+          },
+        })}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByText("Removed: entered in the account's currency"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Exchange rate')).not.toBeInTheDocument();
+  });
+
+  it('shows no foreign-currency rows for an ordinary entry', () => {
+    render(
+      <TransactionConfirmationCard
+        action={makeAction()}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText('Paid')).not.toBeInTheDocument();
+    expect(screen.queryByText('Exchange rate')).not.toBeInTheDocument();
+  });
+
   it('renders split lines in place of the single category for a split transaction', () => {
     render(
       <TransactionConfirmationCard
@@ -131,6 +206,29 @@ describe('TransactionConfirmationCard', () => {
       />,
     );
     expect(screen.getByText(/reconciled/i)).toBeInTheDocument();
+  });
+
+  it('says a delete of a split transfer leg removes only that line from the split', () => {
+    render(
+      <TransactionConfirmationCard
+        action={makeAction({
+          type: 'delete_transaction',
+          descriptor: { type: 'delete_transaction' },
+          preview: {
+            accountName: 'Savings',
+            amount: 40,
+            currencyCode: 'USD',
+            transactionDate: '2026-01-15',
+            payeeName: null,
+            categoryName: null,
+            splitLine: { payeeName: 'Costco', transactionDate: '2026-01-14' },
+          },
+        })}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/removes only this transfer line from the split transaction with Costco dated 2026-01-14/)).toBeInTheDocument();
   });
 
   it('shows the reference number an update sets, and no row when it sets none', () => {
@@ -357,6 +455,87 @@ describe('TransactionConfirmationCard', () => {
     expect(screen.getByText('10')).toBeInTheDocument();
   });
 
+  it('shows a dividend as its gross, each tax line with its category, the income category and the net deposited', () => {
+    render(
+      <TransactionConfirmationCard
+        action={makeInvestmentAction({
+          investmentAction: 'DIVIDEND',
+          quantity: null,
+          price: 10,
+          commission: 2.5,
+          totalAmount: 7.5,
+          cashAmount: 7.5,
+          grossAmount: 10,
+          incomeCategoryName: 'Dividends',
+          chargeLines: [
+            { kind: 'TAX', amount: 1.5, categoryId: 'c1', categoryName: 'Withholding', memo: null },
+            { kind: 'TAX', amount: 1, categoryId: null, categoryName: null, memo: 'Surcharge' },
+          ],
+        })}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('Gross, before fees and taxes').nextElementSibling).toHaveTextContent('10.00');
+    const taxes = screen.getAllByText('Tax').map((label) => label.nextElementSibling?.textContent);
+    expect(taxes).toEqual([expect.stringMatching(/1\.50 \(Withholding\)$/), expect.stringMatching(/1\.00 \(Surcharge\)$/)]);
+    expect(screen.getByText('Fees and taxes').nextElementSibling).toHaveTextContent('2.50');
+    expect(screen.getByText('Income category').nextElementSibling).toHaveTextContent('Dividends');
+    expect(screen.getByText('Net deposited').nextElementSibling).toHaveTextContent('7.50');
+    expect(screen.queryByText('Commission')).not.toBeInTheDocument();
+    expect(screen.queryByText('Total')).not.toBeInTheDocument();
+  });
+
+  it('shows a trade with two lines as two rows and their sum, and keeps its total', () => {
+    render(
+      <TransactionConfirmationCard
+        action={makeInvestmentAction({
+          commission: 19.95,
+          totalAmount: 1519.95,
+          grossAmount: null,
+          chargeLines: [
+            { kind: 'FEE', amount: 4.95, categoryId: 'c1', categoryName: 'Brokerage', memo: null },
+            { kind: 'TAX', amount: 15, categoryId: null, categoryName: null, memo: null },
+          ],
+        })}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('Fee').nextElementSibling).toHaveTextContent(/4\.95 \(Brokerage\)$/);
+    expect(screen.getByText('Tax').nextElementSibling).toHaveTextContent(/15\.00$/);
+    expect(screen.getByText('Fees and taxes').nextElementSibling).toHaveTextContent('19.95');
+    expect(screen.getByText('Total').nextElementSibling).toHaveTextContent('1,519.95');
+    expect(screen.queryByText('Gross, before fees and taxes')).not.toBeInTheDocument();
+  });
+
+  it('shows the one commission of a card built without lines', () => {
+    render(
+      <TransactionConfirmationCard action={makeInvestmentAction()} onConfirm={vi.fn()} onCancel={vi.fn()} />,
+    );
+    expect(screen.getByText('Commission').nextElementSibling).toHaveTextContent('9.99');
+    expect(screen.queryByText('Fee')).not.toBeInTheDocument();
+  });
+
+  it('shows a dividend withheld in full as a net of zero', () => {
+    render(
+      <TransactionConfirmationCard
+        action={makeInvestmentAction({
+          investmentAction: 'DIVIDEND',
+          commission: 10,
+          totalAmount: 0,
+          cashAmount: null,
+          grossAmount: 10,
+          chargeLines: [{ kind: 'TAX', amount: 10, categoryId: null, categoryName: null, memo: null }],
+        })}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('Net deposited').nextElementSibling).toHaveTextContent('0.00');
+    expect(screen.queryByText('Fees and taxes')).not.toBeInTheDocument();
+  });
+
   it('names the scheduled bill or deposit that approving the trade marks as paid', () => {
     render(
       <TransactionConfirmationCard
@@ -546,6 +725,35 @@ describe('TransactionConfirmationCard', () => {
     expect(screen.getByText('Pinned to dashboard')).toBeInTheDocument();
   });
 
+  it('shows the active state an update_security sets', () => {
+    render(
+      <TransactionConfirmationCard
+        action={makeSecurityAction(
+          { isActive: false },
+          { type: 'update_security', descriptor: { type: 'update_security' } },
+        )}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('Status')).toBeInTheDocument();
+    expect(screen.getByText('Inactive')).toBeInTheDocument();
+  });
+
+  it('shows no status row for an edit that leaves the active state alone', () => {
+    render(
+      <TransactionConfirmationCard
+        action={makeSecurityAction(
+          {},
+          { type: 'update_security', descriptor: { type: 'update_security' } },
+        )}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText('Status')).toBeNull();
+  });
+
   it('deep-links the view-securities link to the created security', () => {
     render(
       <TransactionConfirmationCard
@@ -635,6 +843,193 @@ describe('TransactionConfirmationCard', () => {
       expect(screen.getByText('Groceries')).toBeInTheDocument();
     });
 
+    it('shows the tags an edit adds (marking new ones) and removes', () => {
+      render(
+        <TransactionConfirmationCard
+          action={makeAction({
+            type: 'update_transaction',
+            descriptor: { type: 'update_transaction' },
+            preview: {
+              accountName: 'Checking',
+              amount: -75,
+              currencyCode: 'USD',
+              transactionDate: '2026-02-01',
+              categoryName: 'Groceries',
+              tagNames: ['Trip', 'Family'],
+              newTagNames: ['Family'],
+              removeTagNames: ['Old'],
+            },
+          })}
+          onConfirm={vi.fn()}
+          onCancel={vi.fn()}
+        />,
+      );
+      expect(screen.getByText('Add tags')).toBeInTheDocument();
+      expect(screen.getByText('Trip, Family (new tag)')).toBeInTheDocument();
+      expect(screen.getByText('Remove tags')).toBeInTheDocument();
+      expect(screen.getByText('Old')).toBeInTheDocument();
+    });
+
+    it('shows the tags a split line keeps', () => {
+      render(
+        <TransactionConfirmationCard
+          action={makeAction({
+            type: 'update_transaction',
+            descriptor: { type: 'update_transaction' },
+            preview: {
+              accountName: 'Checking',
+              amount: -30,
+              currencyCode: 'USD',
+              transactionDate: '2026-02-01',
+              splits: [
+                { categoryName: 'Food', amount: -20, tagNames: ['Trip'] },
+                { categoryName: 'Home', amount: -10 },
+              ],
+            },
+          })}
+          onConfirm={vi.fn()}
+          onCancel={vi.fn()}
+        />,
+      );
+      expect(screen.getByText(/Food: .*20.* · tags: Trip/)).toBeInTheDocument();
+      expect(screen.queryByText(/Home: .*tags/)).toBeNull();
+    });
+
+    it('shows the tags a transfer edit adds and removes', () => {
+      render(
+        <TransactionConfirmationCard
+          action={makeAction({
+            type: 'update_transfer',
+            descriptor: { type: 'update_transfer' },
+            preview: {
+              fromAccountName: 'Checking',
+              toAccountName: 'Savings',
+              amount: 100,
+              currencyCode: 'USD',
+              transactionDate: '2026-02-01',
+              tagNames: ['Trip'],
+              removeTagNames: ['Old'],
+            },
+          })}
+          onConfirm={vi.fn()}
+          onCancel={vi.fn()}
+        />,
+      );
+      expect(screen.getByText('Add tags')).toBeInTheDocument();
+      expect(screen.getByText('Trip')).toBeInTheDocument();
+      expect(screen.getByText('Remove tags')).toBeInTheDocument();
+      expect(screen.getByText('Old')).toBeInTheDocument();
+    });
+
+    it('shows the tags an edit changes on each split line, by the line', () => {
+      render(
+        <TransactionConfirmationCard
+          action={makeAction({
+            type: 'update_transaction',
+            descriptor: { type: 'update_transaction' },
+            preview: {
+              accountName: 'Checking',
+              amount: -30,
+              currencyCode: 'USD',
+              transactionDate: '2026-02-01',
+              splitTagChanges: [
+                {
+                  categoryName: 'Food',
+                  amount: -20,
+                  tagNames: ['Trip', 'Family'],
+                  newTagNames: ['Family'],
+                },
+                { categoryName: 'Soap', amount: -10, memo: 'bulk', removeTagNames: ['Old'] },
+                { categoryName: null, amount: -5, tagNames: ['Trip'], removeTagNames: ['Old'] },
+                { categoryName: 'Savings', amount: -7, legAccountName: 'Savings', tagNames: ['Trip'] },
+              ],
+            },
+          })}
+          onConfirm={vi.fn()}
+          onCancel={vi.fn()}
+        />,
+      );
+      expect(screen.getByText('Split line tags')).toBeInTheDocument();
+      expect(
+        screen.getByText(/^Food .*20\.00: adds tags: Trip, Family \(new tag\)$/),
+      ).toBeInTheDocument();
+      expect(screen.getByText(/^Soap .*10\.00 \(bulk\): removes tags: Old$/)).toBeInTheDocument();
+      expect(
+        screen.getByText(/^Uncategorized .*5\.00: adds tags: Trip; removes tags: Old$/),
+      ).toBeInTheDocument();
+      // A transfer line's approval changes the other account's transaction too.
+      expect(
+        screen.getByText(/^Savings .*7\.00, and its transfer in Savings: adds tags: Trip$/),
+      ).toBeInTheDocument();
+      // The transaction's own tags are not part of this edit.
+      expect(screen.queryByText('Add tags')).not.toBeInTheDocument();
+    });
+
+    it('renders a tag rename with the name it has now and only what changes', () => {
+      render(
+        <TransactionConfirmationCard
+          action={makeAction({
+            type: 'update_tag',
+            descriptor: { type: 'update_tag' },
+            preview: { name: 'Travel', previousName: 'Trip', tagColor: null },
+          })}
+          onConfirm={vi.fn()}
+          onCancel={vi.fn()}
+        />,
+      );
+      expect(screen.getByText('Edit this tag?')).toBeInTheDocument();
+      expect(screen.getByText('Current name')).toBeInTheDocument();
+      expect(screen.getByText('Trip')).toBeInTheDocument();
+      expect(screen.getByText('New name')).toBeInTheDocument();
+      expect(screen.getByText('Travel')).toBeInTheDocument();
+      // A cleared colour says so; an icon the edit leaves alone is not shown.
+      expect(screen.getByText('Colour')).toBeInTheDocument();
+      expect(screen.queryByText('Icon')).toBeNull();
+    });
+
+    it('says how many rows a tag deletion takes the tag off, with no view link', () => {
+      render(
+        <TransactionConfirmationCard
+          action={makeAction({
+            type: 'delete_tag',
+            status: 'confirmed',
+            descriptor: { type: 'delete_tag' },
+            preview: { name: 'Trip', tagCarriedCount: 3 },
+          })}
+          onConfirm={vi.fn()}
+          onCancel={vi.fn()}
+        />,
+      );
+      expect(screen.getByText('Removed from')).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          '3 records (transactions, split lines, scheduled transactions and securities)',
+        ),
+      ).toBeInTheDocument();
+      expect(screen.getByText('Tag deleted')).toBeInTheDocument();
+      expect(screen.queryByRole('link')).toBeNull();
+    });
+
+    it('links a created tag to the tags page', () => {
+      render(
+        <TransactionConfirmationCard
+          action={makeAction({
+            type: 'create_tag',
+            status: 'confirmed',
+            descriptor: { type: 'create_tag' },
+            preview: { name: 'Trip', tagColor: '#FF5733', tagIcon: null },
+          })}
+          onConfirm={vi.fn()}
+          onCancel={vi.fn()}
+        />,
+      );
+      expect(screen.getByText('#FF5733')).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'View tags' })).toHaveAttribute(
+        'href',
+        '/tags',
+      );
+    });
+
     it('shows the updated success message and a view link', () => {
       render(
         <TransactionConfirmationCard
@@ -652,6 +1047,100 @@ describe('TransactionConfirmationCard', () => {
       expect(
         screen.getByRole('link', { name: 'View transaction' }),
       ).toHaveAttribute('href', '/transactions?targetTransactionId=tx-1');
+    });
+
+    it('renders a delete_cash_leg_splits card: every line it removes, the amount that stays, the legs that go', () => {
+      render(
+        <TransactionConfirmationCard
+          action={makeAction({
+            type: 'delete_cash_leg_splits',
+            descriptor: { type: 'delete_cash_leg_splits' },
+            preview: {
+              accountName: 'Brokerage Cash',
+              amount: -1000,
+              currencyCode: 'USD',
+              transactionDate: '2026-02-01',
+              payeeName: null,
+              isReconciled: true,
+              cashLegSplitLines: [
+                { categoryName: 'Fees', isTransfer: false, transferAccountName: null, transferLegReconciled: false, amount: -10, memo: null },
+                { categoryName: null, isTransfer: true, transferAccountName: 'Checking', transferLegReconciled: false, amount: -990, memo: null },
+              ],
+            },
+          })}
+          onConfirm={vi.fn()}
+          onCancel={vi.fn()}
+        />,
+      );
+      expect(screen.getByText('Un-split this cash transaction?')).toBeInTheDocument();
+      expect(screen.getByText('Brokerage Cash')).toBeInTheDocument();
+      expect(screen.getByText('-$1,000.00 (unchanged)')).toBeInTheDocument();
+      expect(screen.getByText('Lines Removed')).toBeInTheDocument();
+      expect(screen.getByText('Fees: -$10.00')).toBeInTheDocument();
+      expect(screen.getByText('Transfer with Checking: -$990.00')).toBeInTheDocument();
+      expect(
+        screen.getByText("A transfer line's transaction in the other account is deleted with it."),
+      ).toBeInTheDocument();
+      // A cash transaction's card has a category row; this one has none.
+      expect(screen.queryByText('Category')).not.toBeInTheDocument();
+      expect(screen.getByText(/reconciled/i)).toBeInTheDocument();
+    });
+
+    it("warns, by account, that the card deletes a reconciled transaction in another account", () => {
+      render(
+        <TransactionConfirmationCard
+          action={makeAction({
+            type: 'delete_cash_leg_splits',
+            descriptor: { type: 'delete_cash_leg_splits' },
+            preview: {
+              accountName: 'Brokerage Cash',
+              amount: -1000,
+              currencyCode: 'USD',
+              transactionDate: '2026-02-01',
+              payeeName: null,
+              isReconciled: false,
+              cashLegSplitLines: [
+                { categoryName: null, isTransfer: true, transferAccountName: 'Checking', transferLegReconciled: true, amount: -600, memo: null },
+                { categoryName: null, isTransfer: true, transferAccountName: null, transferLegReconciled: true, amount: -400, memo: null },
+              ],
+            },
+          })}
+          onConfirm={vi.fn()}
+          onCancel={vi.fn()}
+        />,
+      );
+      expect(
+        screen.getByText(
+          'The transaction in Checking that goes with a transfer line is reconciled. Deleting it changes a completed reconciliation there.',
+        ),
+      ).toBeInTheDocument();
+      // An account whose name could not be read is still warned about.
+      expect(
+        screen.getByText(
+          'The transaction in another account that goes with a transfer line is reconciled. Deleting it changes a completed reconciliation there.',
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it('links a confirmed un-split to the cash transaction it kept', () => {
+      render(
+        <TransactionConfirmationCard
+          action={makeAction({
+            type: 'delete_cash_leg_splits',
+            descriptor: { type: 'delete_cash_leg_splits' },
+            status: 'confirmed',
+            resultId: 'leg-1',
+            preview: { accountName: 'Brokerage Cash', amount: -1000, currencyCode: 'USD', cashLegSplitLines: [] },
+          })}
+          onConfirm={vi.fn()}
+          onCancel={vi.fn()}
+        />,
+      );
+      expect(screen.getByText('Cash transaction un-split')).toBeInTheDocument();
+      expect(screen.getByRole('link')).toHaveAttribute(
+        'href',
+        '/transactions?targetTransactionId=leg-1',
+      );
     });
 
     it('renders a delete_transaction card and offers no view link on success', () => {
@@ -812,6 +1301,111 @@ describe('TransactionConfirmationCard', () => {
         />,
       );
       expect(screen.getByText('Payee updated')).toBeInTheDocument();
+    });
+
+    it('shows an edit\'s alias changes and backfill (#3008)', () => {
+      render(
+        <TransactionConfirmationCard
+          action={makeAction({
+            type: 'update_payee',
+            descriptor: { type: 'update_payee' },
+            preview: {
+              name: 'Biedronka',
+              categoryName: 'Groceries',
+              addAliases: ['JMP S.A. BIEDRONKA*', 'BIEDRONKA.PL'],
+              removeAliases: ['JMP S.A. BIEDRONKA 7495'],
+              transactionsToCategorize: 270,
+            },
+          })}
+          onConfirm={vi.fn()}
+          onCancel={vi.fn()}
+        />,
+      );
+      expect(screen.getByText('Add aliases')).toBeInTheDocument();
+      expect(screen.getByText('JMP S.A. BIEDRONKA*, BIEDRONKA.PL')).toBeInTheDocument();
+      expect(screen.getByText('Remove aliases')).toBeInTheDocument();
+      expect(screen.getByText('JMP S.A. BIEDRONKA 7495')).toBeInTheDocument();
+      expect(screen.getByText('Uncategorized transactions')).toBeInTheDocument();
+      expect(screen.getByText('270 get the default category')).toBeInTheDocument();
+    });
+
+    it('shows no alias or backfill rows for an edit that makes neither', () => {
+      render(
+        <TransactionConfirmationCard
+          action={makeAction({
+            type: 'update_payee',
+            descriptor: { type: 'update_payee' },
+            preview: { name: 'Hydro One', categoryName: 'Bills' },
+          })}
+          onConfirm={vi.fn()}
+          onCancel={vi.fn()}
+        />,
+      );
+      expect(screen.queryByText('Add aliases')).not.toBeInTheDocument();
+      expect(screen.queryByText('Remove aliases')).not.toBeInTheDocument();
+      expect(screen.queryByText('Uncategorized transactions')).not.toBeInTheDocument();
+    });
+
+    it('renders a merge_payee card naming what is deleted, kept and moved (#3008)', () => {
+      render(
+        <TransactionConfirmationCard
+          action={makeAction({
+            type: 'merge_payee',
+            descriptor: { type: 'merge_payee' },
+            preview: {
+              name: 'ROSSMANN 09',
+              mergeTargetName: 'Rossmann',
+              mergeAddsAlias: true,
+              mergeTransactionCount: 14,
+              mergeScheduledCount: 2,
+              mergeRuleCount: 1,
+              mergeReportCount: 0,
+            },
+          })}
+          onConfirm={vi.fn()}
+          onCancel={vi.fn()}
+        />,
+      );
+      expect(screen.getByText('Merge this payee?')).toBeInTheDocument();
+      expect(screen.getByText('Merged and deleted')).toBeInTheDocument();
+      expect(screen.getByText('ROSSMANN 09')).toBeInTheDocument();
+      expect(screen.getByText('Rossmann')).toBeInTheDocument();
+      // One line per kind of thing moved; a kind with none is left out.
+      expect(
+        screen.getByText(/14 transactions\s+2 scheduled transactions\s+1 transaction rule/),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/custom report/)).not.toBeInTheDocument();
+      expect(
+        screen.getByText(
+          '"ROSSMANN 09" is kept as an alias, so future imports of it match the kept payee',
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it('says a merge adds no alias, and links to the kept payee once merged', () => {
+      render(
+        <TransactionConfirmationCard
+          action={makeAction({
+            type: 'merge_payee',
+            descriptor: { type: 'merge_payee' },
+            status: 'confirmed',
+            resultId: 'payee-kept',
+            preview: {
+              name: 'ROSSMANN 09',
+              mergeTargetName: 'Rossmann',
+              mergeAddsAlias: false,
+              mergeTransactionCount: 0,
+            },
+          })}
+          onConfirm={vi.fn()}
+          onCancel={vi.fn()}
+        />,
+      );
+      expect(screen.getByText('Payees merged')).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'View payees' })).toHaveAttribute(
+        'href',
+        '/payees?highlight=payee-kept',
+      );
     });
 
     it('renders a delete_payee card showing only the name', () => {

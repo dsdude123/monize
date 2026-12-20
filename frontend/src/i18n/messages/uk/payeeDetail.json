@@ -78,6 +78,7 @@
     "wasAmount": "було {amount}",
     "usualDay": "Зазвичай близько {day}-го числа місяця",
     "nextBill": "Наступний рахунок",
+    "nextBillLoadFailed": "Не вдалося завантажити наступний рахунок.",
     "viewBills": "Переглянути в рахунках та депозитах"
   },
   "keyInfo": {
@@ -92,6 +93,7 @@
     "aliases": "Псевдоніми",
     "largestTransaction": "Найбільша транзакція",
     "largestValue": "{amount} — {date}",
+    "largestUnknownRates": "Невідомо: немає курсу обміну з {currencies} у {reportingCurrency}. Додайте або оновіть курси на сторінці «Валюти».",
     "overpaymentFor": "Одержувач додаткових платежів для",
     "website": "Сайт",
     "address": "Адреса",

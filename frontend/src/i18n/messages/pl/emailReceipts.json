@@ -5,7 +5,8 @@
   },
   "page": {
     "title": "Paragony z e-maili",
-    "subtitle": "Odczytuj potwierdzenia zamówień ze skrzynki pocztowej i zamieniaj je na transakcje ze szczegółami pozycji: co jest połączone, co się stało z każdą wiadomością i co czeka na Ciebie"
+    "subtitle": "Odczytuj potwierdzenia zamówień ze skrzynki pocztowej i zamieniaj je na transakcje ze szczegółami pozycji: co jest połączone, co się stało z każdą wiadomością i co czeka na Ciebie",
+    "eyebrow": "Skrzynka paragonów"
   },
   "mailbox": {
     "heading": "Skrzynka pocztowa",
@@ -93,9 +94,11 @@
         "automatic": "Podczas sprawdzania skrzynki AI jest pytane o dopasowany paragon, którego żaden zatwierdzony parser nie odczytał w całości, i przygotowuje parser dla nadawcy, który go nie ma."
       },
       "autoApplyLabel": "Stosuj propozycje automatycznie",
-      "autoApplyHelp": "Domyślnie wyłączone. Propozycja jest stosowana bez pytania tylko wtedy, gdy spełnione jest wszystko naraz: zatwierdzony profil odczytał całą wiadomość, transakcję znaleziono po numerze zamówienia, po referencji albo po dokładnej kwocie i odbiorcy przy jednym kandydacie, a propozycja zgadza się co do grosza. Potwierdzenie transakcji jest księgowane bez pytania tylko wtedy, gdy jego profil transakcji jest zatwierdzony, odczytał całą transakcję, cena zgadza się z liczbą jednostek i sumą (dywidenda pieniężna, która podaje tylko swoją kwotę, nie ma czego sprawdzać), a Twoje konta nie zawierają jeszcze takiej samej transakcji. Wszystko inne czeka na Twoją akceptację.",
+      "autoApplyHelp": "Domyślnie wyłączone. Propozycja, w której kategorie pozycji wybrała AI, zawsze czeka na Twoje zatwierdzenie. Propozycja jest stosowana bez pytania tylko wtedy, gdy spełnione jest wszystko naraz: zatwierdzony profil odczytał całą wiadomość, transakcję znaleziono po numerze zamówienia, po referencji albo po dokładnej kwocie i odbiorcy przy jednym kandydacie, a propozycja zgadza się co do grosza. Potwierdzenie transakcji jest księgowane bez pytania tylko wtedy, gdy jego profil transakcji jest zatwierdzony, odczytał całą transakcję, cena zgadza się z liczbą jednostek i sumą (dywidenda pieniężna, która podaje tylko swoją kwotę, nie ma czego sprawdzać), a Twoje konta nie zawierają jeszcze takiej samej transakcji. Wszystko inne czeka na Twoją akceptację.",
       "profileLimitLabel": "Wliczaj propozycje profili do dziennego limitu AI",
-      "profileLimitHelp": "Domyślnie włączone: zmiana, którą profil proponuje na podstawie wiadomości, jest wliczana do dziennego limitu zmian proponowanych przez AI, jak każda inna propozycja AI. Wyłącz tę opcję, gdy duża partia zapisanych wiadomości w innym razie wyczerpałaby limit. Zwolnione są tylko propozycje z profili; każda propozycja nadal czeka na Twoją akceptację."
+      "profileLimitHelp": "Domyślnie włączone: zmiana, którą profil proponuje na podstawie wiadomości, jest wliczana do dziennego limitu zmian proponowanych przez AI, jak każda inna propozycja AI. Wyłącz tę opcję, gdy duża partia zapisanych wiadomości w innym razie wyczerpałaby limit. Zwolnione są tylko propozycje z profili; każda propozycja nadal czeka na Twoją akceptację.",
+      "attachPdfsLabel": "Dołączaj paragony PDF do transakcji po zatwierdzeniu",
+      "attachPdfsHelp": "Domyślnie włączone: po zatwierdzeniu propozycji z e-maila zawarte w nim pliki PDF (faktura, potwierdzenie zamówienia) są ponownie odczytywane ze skrzynki i dołączane do transakcji. Dołączane są tylko e-maile odczytane, gdy ta opcja była włączona; wyłączenie jej sprawia, że nic nowego nie jest dołączane."
     },
     "status": {
       "lastPolled": "Ostatnie sprawdzenie",
@@ -200,6 +203,7 @@
     "columns": {
       "name": "Parser",
       "status": "Status",
+      "type": "Typ",
       "payee": "Odbiorca",
       "actions": "Akcje"
     },
@@ -256,7 +260,8 @@
       "later": "Nie teraz"
     },
     "reparse": "Przeanalizuj ponownie wiadomości ({count})",
-    "kindTrade": "Transakcje maklerskie",
+    "kindTrade": "Transakcja maklerska",
+    "kindOrder": "Potwierdzenie zamówienia",
     "discardIgnore": "Ignoruje swoje wiadomości",
     "discardDelete": "Usuwa swoje wiadomości"
   },
@@ -285,6 +290,17 @@
     "saveFailed": "Nie udało się zapisać parsera",
     "conflict": "Ten parser został zmieniony w innym miejscu od chwili jego otwarcia. Wczytaj go ponownie, aby zobaczyć aktualną wersję. Twoje zmiany tutaj nie są zapisane.",
     "conflictReload": "Wczytaj parser ponownie",
+    "required": {
+      "heading": "Profilu nie można jeszcze zapisać. Najpierw popraw:",
+      "item": "{field}: {problem}",
+      "nameMissing": "Wpisz nazwę profilu.",
+      "domainsMissing": "Wpisz co najmniej jedną domenę nadawcy, np. shop.example.com.",
+      "domainsInvalid": "To nie jest nazwa domeny: {values}. Wpisz domeny takie jak shop.example.com, po jednej w wierszu.",
+      "domainsTooMany": "Wpisz najwyżej {max} domen nadawcy.",
+      "subjectTooMany": "Wpisz najwyżej {max} słów tematu.",
+      "subjectTooLong": "Każde słowo tematu może mieć najwyżej {max} znaków.",
+      "server": "Serwer odrzucił to pole. Powód jest pod formularzem."
+    },
     "patterns": {
       "sourceLabel": "Źródło wierszy",
       "sourceHint": "Z którą postacią wiadomości porównywane są poniższe wzorce. Tekst to część tekstowa wiadomości, jeden wiersz na każde złamanie wiersza. HTML odczytuje część HTML: każdy blok i każda komórka tabeli staje się osobnym wierszem, dzięki czemu nazwa produktu, którą tekst rozbija na kilka wierszy, pozostaje w całości. Widok Wiersze wiadomości pokazuje dokładnie, co daje każde źródło.",
@@ -391,10 +407,10 @@
         "waitIfLineHint": "Wiadomość z jednym z tych wierszy jest wstrzymywana i odczytywana ponownie później, na przykład częściowa realizacja."
       },
       "fieldsHeading": "Transakcja",
-      "fieldsHelp": "Rodzaj transakcji, symbol oraz suma lub cena są wymagane, a także liczba akcji, z wyjątkiem dywidendy pieniężnej. Rodzaj jest odczytywany z tekstu: Dividend lub Distribution to dywidenda pieniężna, Reinvest lub DRIP to reinwestowana dywidenda, w przeciwnym razie Buy lub Sell. Każde pole przyjmuje wzorce, po jednym w wierszu, próbowane po kolei.",
+      "fieldsHelp": "Rodzaj transakcji, papier wartościowy oraz suma lub cena są wymagane, a także liczba akcji, z wyjątkiem dywidendy pieniężnej. Rodzaj jest odczytywany z tekstu: Dividend lub Distribution to dywidenda pieniężna, Reinvest lub DRIP to reinwestowana dywidenda, w przeciwnym razie Buy lub Sell. Każde pole przyjmuje wzorce, po jednym w wierszu, próbowane po kolei.",
       "fields": {
         "tradeAction": "Wzorce rodzaju transakcji",
-        "tradeSymbol": "Wzorce symbolu",
+        "tradeSymbol": "Wzorce papieru wartościowego",
         "tradeQuantity": "Wzorce liczby akcji",
         "tradeTotal": "Wzorce sumy transakcji",
         "tradePrice": "Wzorce ceny za akcję",
@@ -406,7 +422,7 @@
       "amountsHelp": "Suma to wykonana kwota, przy kupnie lub reinwestowanej dywidendzie z prowizją; przy dywidendzie pieniężnej to wypłacona kwota. Cena (przy dywidendzie kwota na akcję) służy do kontroli i razem z liczbą akcji daje sumę, gdy wiadomość jej nie podaje. Kwota, która podaje swoją walutę (US$, C$, USD, €), ustala też walutę transakcji.",
       "rulesHeading": "Reguły konta",
       "rulesHelp": "Na które konto księgowana jest transakcja. Reguły są próbowane po kolei na tekście konta odczytanym przez wzorce konta, a wygrywa pierwsza pasująca; {star} oznacza dowolny tekst. Reguła z walutą dotyczy tylko transakcji w tej walucie, więc dwa konta zapisywane przez maklera tak samo, na przykład RRSP w CAD i RRSP w USD, oba pokazywane jako RRSP, to dwie reguły z tym samym tekstem i różnymi walutami. Gdy wiadomość nie podaje tekstu konta, może zadziałać tylko reguła z tekstem {star}. Resztę przejmuje konto domyślne.",
-      "currencyOrder": "Waluta transakcji jest brana po kolei: z samej kwoty, gdy ją podaje (US$, C$, USD, €), potem z pierwszego znacznika waluty poniżej, który pasuje do wiersza wiadomości, potem z waluty Twojego papieru wartościowego dla tego symbolu. Reguła z walutą nigdy nie zgaduje: gdy żadne z trzech nie wskazuje waluty, wiadomość czeka na Ciebie, zamiast trafić na któreś z kont.",
+      "currencyOrder": "Waluta transakcji jest brana po kolei: z samej kwoty, gdy ją podaje (US$, C$, USD, €), potem z pierwszego znacznika waluty poniżej, który pasuje do wiersza wiadomości, potem z waluty Twojego papieru wartościowego. Reguła z walutą nigdy nie zgaduje: gdy żadne z trzech nie wskazuje waluty, wiadomość czeka na Ciebie, zamiast trafić na któreś z kont.",
       "ruleMatchLabel": "Tekst konta reguły {rule}",
       "ruleMatchPlaceholder": "Tekst konta, na przykład RRSP",
       "ruleCurrencyLabel": "Waluta reguły {rule}",
@@ -449,6 +465,42 @@
       "ignoreHelp": "Każda wiadomość pasująca do tego parsera jest ignorowana po nadejściu: niczego nie proponuje. Dla nadawców, których poczty nigdy nie chcesz obsługiwać.",
       "deleteHelp": "Każda wiadomość pasująca do tego parsera jest usuwana z Monize po nadejściu (zostaje w Twojej skrzynce). Usuniętej wiadomości nie można przywrócić.",
       "noReading": "Ten parser niczego nie odczytuje, więc nie potrzebuje wzorców, kategorii ani dopasowania. O tym, które wiadomości przejmuje, decydują domeny nadawców i słowa z tematu powyżej."
+    },
+    "preview": {
+      "label": "Podgląd wiadomości",
+      "show": "Pokaż wiadomość",
+      "hide": "Ukryj wiadomość",
+      "heading": "Wiadomość podczas pisania parsera",
+      "help": "Wybierz zapisaną wiadomość. To, co odczytuje każdy wzorzec, jest w niej zaznaczane podczas pisania: edytowane pole na bursztynowo, pozostałe na niebiesko. Nic nie jest zapisywane.",
+      "from": "Od",
+      "subject": "Temat",
+      "viewLabel": "Pokaż wiadomość jako",
+      "viewHtml": "HTML",
+      "viewText": "Tekst",
+      "reading": "Ponowne odczytywanie wiadomości...",
+      "upToDate": "Aktualne",
+      "upToDateUnfinished": "Aktualne. Części profilu, które nie są jeszcze gotowe, nie są oznaczane.",
+      "legend": {
+        "label": "Co odczytał parser. Wybierz element, aby znaleźć go w wiadomości.",
+        "items": "{count, plural, one {# pozycja} few {# pozycje} many {# pozycji} other {# pozycji}}",
+        "section": "Sekcja pozycji",
+        "fees": "Opłaty"
+      },
+      "refused": "Zaznaczenia pochodzą z wcześniejszej wersji parsera: serwer nie może go odczytać w obecnym kształcie.",
+      "failed": "Nie udało się ponownie odczytać wiadomości, więc zaznaczenia pochodzą z wcześniejszej wersji parsera.",
+      "refusedFirst": "Serwer nie może odczytać parsera w obecnym kształcie, więc nic nie jest jeszcze zaznaczone.",
+      "failedFirst": "Nie udało się odczytać wiadomości za pomocą parsera, więc nic nie jest jeszcze zaznaczone.",
+      "emailFailed": "Nie udało się wczytać tej wiadomości.",
+      "frameTitle": "Wiadomość z zaznaczeniem tego, co odczytuje parser",
+      "missingLines": "{count, plural, one {Wiersz {lines} jest zaznaczony} few {Wiersze {lines} są zaznaczone} many {Wierszy {lines} jest zaznaczonych} other {Wiersza {lines} jest zaznaczone}} tylko w widoku Tekst: HTML tej wiadomości {count, plural, one {go} few {ich} many {ich} other {ich}} nie zawiera.",
+      "noLines": "Ta wiadomość nie ma wierszy do odczytania.",
+      "noHtmlLines": "Ten parser odczytuje część HTML, a ta wiadomość jej nie ma.",
+      "linesLabel": "Wiersze odczytywane przez parser, ponumerowane"
+    },
+    "invalidDialog": {
+      "title": "Tego profilu nie można jeszcze zapisać",
+      "body": "Brakuje czegoś, czego profil potrzebuje, lub jest to nieprawidłowe. Jest to wymienione pod formularzem. To, co odczytują gotowe części, pozostaje oznaczone w wiadomości.",
+      "show": "Pokaż, co poprawić"
     }
   },
   "problems": {
@@ -513,7 +565,7 @@
       "aiCategories": "Kategorie AI",
       "trade": "Sekcja transakcji",
       "tradeAction": "Wzorce rodzaju transakcji",
-      "tradeSymbol": "Wzorce symbolu",
+      "tradeSymbol": "Wzorce papieru wartościowego",
       "tradeQuantity": "Wzorce liczby akcji",
       "tradeTotal": "Wzorce sumy transakcji",
       "tradePrice": "Wzorce ceny za akcję",
@@ -578,7 +630,7 @@
   },
   "test": {
     "heading": "Testuj na zapisanej wiadomości",
-    "help": "Odczytuje zapisaną wiadomość za pomocą powyższych wzorców, zapisanych lub nie, i pokazuje, co zostałoby znalezione i z którą transakcją by się powiązało. Nic nie jest zapisywane.",
+    "help": "Odczytuje wiadomość wybraną w podglądzie za pomocą parsera w obecnym kształcie, zapisanego lub nie, i pokazuje, co zostałoby znalezione i z którą transakcją by się dopasowało. Nic nie jest zapisywane.",
     "loadFailed": "Nie udało się wczytać zapisanych wiadomości, więc nie ma jeszcze na czym testować.",
     "noReceipts": "Nie zapisano jeszcze żadnych wiadomości. Najpierw sprawdź skrzynkę pocztową.",
     "receiptLabel": "Wiadomość",
@@ -631,7 +683,7 @@
         "reference": "Referencja",
         "linkKey": "Klucz powiązania",
         "action": "Rodzaj transakcji",
-        "symbol": "Symbol",
+        "symbol": "Papier wartościowy",
         "quantity": "Akcje",
         "price": "Cena",
         "commission": "Prowizja",
@@ -662,7 +714,9 @@
         "amount_payee": "Kwota i odbiorca",
         "amount_date": "Kwota i data"
       }
-    }
+    },
+    "testing": "Testowanie: {subject} od {sender} ({date})",
+    "chooseInPreview": "Wybierz wiadomość w podglądzie, aby przetestować na niej parser."
   },
   "parsed": {
     "notFound": "Nie znaleziono",
@@ -738,7 +792,8 @@
     "expired": "Wygasła",
     "pending_ai": "Czeka na AI",
     "request_missing": "Brak prośby",
-    "component": "Czeka na swoją spłatę"
+    "component": "Czeka na swoją spłatę",
+    "tracking": "Śledzenie"
   },
   "receipts": {
     "loading": "Wczytywanie wiadomości",
@@ -826,6 +881,7 @@
       "approved": "Propozycja zatwierdzona",
       "approveFailed": "Nie udało się zatwierdzić propozycji",
       "reprocessed": "Wiadomość przetworzona ponownie",
+      "reprocessedTracking": "E-mail przetworzony ponownie: dopasowany do transakcji, przesyłka jest teraz śledzona",
       "reprocessFailed": "Nie udało się ponownie przetworzyć wiadomości",
       "ignored": "Wiadomość zignorowana",
       "ignoreFailed": "Nie udało się zignorować wiadomości",
@@ -1008,7 +1064,7 @@
       "schema_org": "Parser nie był potrzebny: zamówienie odczytano z danych ustrukturyzowanych (schema.org) zawartych w wiadomości.",
       "item_amount_missing": "Pozycja nie ma kwoty, a wiadomość nie podaje jednej sumy, którą można by jej przypisać.",
       "trade_no_action": "Parser nie znalazł w tej wiadomości ani zakupu, ani sprzedaży, ani dywidendy, ani reinwestycji.",
-      "trade_no_symbol": "Parser nie znalazł w tej wiadomości symbolu giełdowego.",
+      "trade_no_symbol": "Parser nie znalazł w tej wiadomości papieru wartościowego.",
       "trade_no_quantity": "Parser nie znalazł w tej wiadomości liczby jednostek, której wymaga kupno, sprzedaż lub reinwestowana dywidenda.",
       "trade_no_amount": "Parser nie znalazł w tej wiadomości ani sumy, ani ceny.",
       "trade_no_account": "Parser nie ustalił, którego konta dotyczy ta transakcja.",
@@ -1080,11 +1136,33 @@
     "tradeTransactionSummary": "{action, select, BUY {Kupiono {quantity} {symbol} za {total} dnia {date}.} SELL {Sprzedano {quantity} {symbol} za {total} dnia {date}.} DIVIDEND {Dywidenda z {symbol} w kwocie {total} dnia {date}.} REINVEST {Reinwestowano dywidendę w {quantity} {symbol} za {total} dnia {date}.} other {{quantity} {symbol} za {total} dnia {date}.}}",
     "noTradeTransaction": "Jeszcze brak: transakcja zostanie zaksięgowana po zatwierdzeniu propozycji albo połączona z już istniejącą w księdze.",
     "candidateShares": "{quantity} akcji",
-    "tradeNoCandidates": "Żadna transakcja inwestycyjna z tego konta, tego rodzaju i z tym symbolem, w ciągu tygodnia od dnia transakcji, nie jest wolna do połączenia. Jeśli wprowadziłeś ją sam, sprawdź konto i datę; w przeciwnym razie zatwierdź propozycję w skrzynce przeglądu.",
+    "tradeNoCandidates": "Żadna transakcja inwestycyjna z tego konta, tego rodzaju i z tym papierem wartościowym, w ciągu tygodnia od dnia transakcji, nie jest wolna do połączenia. Jeśli wprowadziłeś ją sam, sprawdź konto i datę; w przeciwnym razie zatwierdź propozycję w skrzynce przeglądu.",
     "aiTradeHeading": "Transakcja proponowana przez agenta AI",
     "aiTradeReader": "Brak: agent AI odczytuje ją jako transakcję",
     "noAiTradeTransaction": "Jeszcze brak: transakcja zostanie zaksięgowana po zatwierdzeniu propozycji agenta AI.",
-    "tradeProposalHeading": "Co zaksięgowałaby jego propozycja"
+    "tradeProposalHeading": "Co zaksięgowałaby jego propozycja",
+    "pdfs": {
+      "heading": "Załączniki PDF",
+      "beforeApproval": "{count, plural, one {Ten e-mail zawiera # plik PDF. Zostanie dołączony do transakcji po zatwierdzeniu propozycji.} few {Ten e-mail zawiera # pliki PDF. Zostaną dołączone do transakcji po zatwierdzeniu propozycji.} many {Ten e-mail zawiera # plików PDF. Zostaną dołączone do transakcji po zatwierdzeniu propozycji.} other {Ten e-mail zawiera # pliku PDF. Zostaną dołączone do transakcji po zatwierdzeniu propozycji.}}",
+      "waiting": "{count, plural, one {Oczekiwanie na skrzynkę: plik PDF z e-maila zostanie dołączony do transakcji przy następnym sprawdzeniu skrzynki.} few {Oczekiwanie na skrzynkę: # pliki PDF z e-maila zostaną dołączone do transakcji przy następnym sprawdzeniu skrzynki.} many {Oczekiwanie na skrzynkę: # plików PDF z e-maila zostanie dołączonych do transakcji przy następnym sprawdzeniu skrzynki.} other {Oczekiwanie na skrzynkę: # pliku PDF z e-maila zostanie dołączone do transakcji przy następnym sprawdzeniu skrzynki.}}",
+      "switchedOff": "Dołączanie plików PDF jest wyłączone dla tej skrzynki, więc pliki PDF z e-maila nie są dołączane. Aby je dołączyć, włącz Dołączaj paragony PDF do transakcji po zatwierdzeniu na karcie Skrzynka pocztowa.",
+      "attached": "{count, plural, one {Plik PDF z e-maila jest dołączony do transakcji.} few {# pliki PDF z e-maila są dołączone do transakcji.} many {# plików PDF z e-maila jest dołączonych do transakcji.} other {# pliku PDF z e-maila jest dołączone do transakcji.}}",
+      "reasons": {
+        "attachment_cap": "Nie dołączono wszystkich plików PDF: transakcja ma już tyle załączników, ile może pomieścić. Usuń jeden z jej załączników, a następnie kliknij Dołącz ponownie.",
+        "part_rejected": "Nie dołączono wszystkich plików PDF: plik był większy niż 10 MB, nie był plikiem PDF lub nie zgadzał się już z e-mailem odczytanym za pierwszym razem. Pobierz go z e-maila i dołącz ręcznie do transakcji.",
+        "message_gone": "E-maila nie ma już w folderze skrzynki (usunięty lub przeniesiony), więc nie udało się ponownie odczytać jego plików PDF. Przenieś go z powrotem do folderu i kliknij Dołącz ponownie albo, jeśli masz go jeszcze gdzie indziej lub nadawca może go wysłać ponownie, dołącz jego pliki PDF ręcznie do transakcji.",
+        "mailbox_unreachable": "Po kilku próbach nie udało się połączyć ze skrzynką, więc pliki PDF nie zostały dołączone. Sprawdź połączenie skrzynki, a następnie kliknij Dołącz ponownie."
+      },
+      "statusFallback": {
+        "partial": "Nie dołączono wszystkich plików PDF.",
+        "unavailable": "Nie udało się ponownie odczytać plików PDF ze skrzynki.",
+        "failed": "Nie udało się dołączyć plików PDF."
+      },
+      "attachAgain": "Dołącz ponownie",
+      "attachRan": "Skrzynka została odczytana ponownie; ten e-mail pokazuje wynik.",
+      "attachBusy": "Skrzynka jest właśnie sprawdzana; pliki PDF zostaną dołączone po zakończeniu tego sprawdzania.",
+      "attachFailed": "Nie udało się ponownie dołączyć plików PDF."
+    }
   },
   "picker": {
     "heading": "Wybierz transakcję",
@@ -1142,7 +1220,7 @@
   "recognize": {
     "title": "Rozpoznaj z AI",
     "tradeTitle": "Rozpoznaj jako transakcję z AI",
-    "tradeMessage": "AI przeczyta tę wiadomość jako potwierdzenie transakcji z domu maklerskiego i zaproponuje zgłaszaną w niej transakcję inwestycyjną (konto, kupno, sprzedaż, dywidenda pieniężna lub reinwestowana dywidenda, symbol, jednostki i suma). Nic nie jest zapisywane, dopóki jej nie zatwierdzisz.",
+    "tradeMessage": "AI przeczyta tę wiadomość jako potwierdzenie transakcji z domu maklerskiego i zaproponuje zgłaszaną w niej transakcję inwestycyjną (konto, kupno, sprzedaż, dywidenda pieniężna lub reinwestowana dywidenda, papier wartościowy, jednostki i suma). Nic nie jest zapisywane, dopóki jej nie zatwierdzisz.",
     "tradeConfirm": "Rozpoznaj jako transakcję",
     "transactionSummary": "{date}, {amount}, {payee}",
     "noPayee": "brak odbiorcy",
@@ -1172,7 +1250,8 @@
       "overview": "Przegląd",
       "emails": "Wiadomości",
       "profiles": "Profile",
-      "mailbox": "Skrzynka pocztowa"
+      "mailbox": "Skrzynka pocztowa",
+      "deliveries": "Dostawy"
     },
     "demoRestricted": {
       "heading": "Ograniczone w trybie demo",
@@ -1202,6 +1281,7 @@
       "body": "Żądanie się nie powiodło, więc niczego tutaj nie należy uznawać za puste. Spróbuj ponownie.",
       "retry": "Spróbuj ponownie"
     },
+    "emailCount": "{count, plural, one {{formatted} wiadomość} few {{formatted} wiadomości} many {{formatted} wiadomości} other {{formatted} wiadomości}}",
     "mailbox": {
       "title": "Skrzynka pocztowa",
       "none": "Nie połączono jeszcze żadnej skrzynki pocztowej.",
@@ -1222,29 +1302,36 @@
       "lastError": "Ostatni błąd: {error}"
     },
     "emails": {
-      "title": "Wiadomości",
-      "stored": "zapisanych",
-      "processable": "{count, plural, one {# wiadomość można przetworzyć ponownie} few {# wiadomości można przetworzyć ponownie} many {# wiadomości można przetworzyć ponownie} other {# wiadomości można przetworzyć ponownie}}.",
+      "title": "Zapisane wiadomości",
       "open": "Otwórz wiadomości"
     },
+    "processable": {
+      "title": "Do ponownego przetworzenia",
+      "help": "Wiadomości czekające na odczytanie lub jeszcze bez wyniku, który nowy profil lub nowa transakcja mogą jeszcze zmienić."
+    },
     "proposals": {
-      "title": "Propozycje",
-      "waiting": "czeka na Twoją akceptację",
+      "title": "Oczekujące propozycje",
       "review": "Przejrzyj propozycje",
       "open": "Otwórz skrzynkę przeglądów AI"
     },
     "profiles": {
-      "title": "Profile",
-      "approved": "zatwierdzonych",
-      "drafts": "{count, plural, one {# szkic czeka na Twoją akceptację} few {# szkice czekają na Twoją akceptację} many {# szkiców czeka na Twoją akceptację} other {# szkicu czeka na Twoją akceptację}}.",
+      "title": "Zatwierdzone profile",
+      "drafts": "{count, plural, one {{formatted} szkic czeka na Twoją akceptację} few {{formatted} szkice czekają na Twoją akceptację} many {{formatted} szkiców czeka na Twoją akceptację} other {{formatted} szkicu czeka na Twoją akceptację}}.",
       "manage": "Otwórz profile"
+    },
+    "status": {
+      "title": "Wiadomości według statusu",
+      "total": "Zapisane",
+      "tooltip": "{count} ({share} zapisanych wiadomości)",
+      "none": "Nie zapisano jeszcze żadnych wiadomości.",
+      "noneBody": "Wiadomości pojawią się tutaj po odczytaniu skrzynki pocztowej lub zaimportowaniu zarchiwizowanych wiadomości."
     },
     "uncovered": {
       "title": "Nadawcy bez profilu",
       "help": "Ci nadawcy przysłali wiadomości, których nie odczytuje żaden profil. Utwórz profil dla jednego z nich: kreator na karcie Profile przeprowadzi Cię przez ten proces.",
       "none": "Każdy nadawca zapisanych wiadomości ma profil.",
-      "row": "{domain} ({count, plural, one {# wiadomość} few {# wiadomości} many {# wiadomości} other {# wiadomości}})",
-      "create": "Utwórz profil"
+      "create": "Utwórz profil",
+      "createFor": "Utwórz profil dla {domain}"
     }
   },
   "wizard": {
@@ -1428,12 +1515,16 @@
     "proposalPrice": "Cena: {price} za akcję",
     "proposalDividendPerShare": "Kwota na akcję: {price}",
     "proposalCommission": "Prowizja: {commission}",
+    "proposalGross": "Dywidenda brutto, przed opłatami i podatkami: {amount}",
+    "proposalFee": "Opłata: {amount}",
+    "proposalTax": "Podatek: {amount}",
+    "proposalChargeDetail": "{kind, select, TAX {Podatek} other {Opłata}}: {amount} ({detail})",
     "proposalReview": "Nic nie zostanie zaksięgowane, dopóki tego nie zatwierdzisz.",
     "proposalReviewLink": "Sprawdź w skrzynce",
     "aiWaiting": "Agent AI nie zaproponował jeszcze transakcji. Propozycja pojawi się tutaj i w skrzynce do przeglądu.",
     "aiBooked": "Zaksięgowano na podstawie propozycji agenta AI: zobacz transakcję powyżej.",
     "aiNoProposal": "Dla tej wiadomości nie czeka żadna propozycja agenta AI.",
-    "currencyFrom": "Waluta: {currency}, {source, select, amount {podana w kwocie} marker {ze znacznika waluty profilu} other {z Twojego papieru wartościowego dla symbolu}}",
+    "currencyFrom": "Waluta: {currency}, {source, select, amount {podana w kwocie} marker {ze znacznika waluty profilu} other {z Twojego papieru wartościowego}}",
     "bookTo": "Księgowane na: {account}",
     "bookToNotTradable": "Księgowane na {account}, które nie jest otwartym kontem maklerskim, więc transakcji nie można tam zaksięgować.",
     "bookToUnknown": "Księgowane na konto spoza Twojej listy, więc transakcji nie można tam zaksięgować."

@@ -1,5 +1,6 @@
 'use client';
 
+import { CARD_CLASS } from '@/components/ui/Card';
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useTranslations } from 'next-intl';
 import Link from 'next/link';
@@ -21,6 +22,8 @@ import { gainLossColor } from '@/lib/format';
 import { useExchangeRates } from '@/hooks/useExchangeRates';
 import { useDateRange } from '@/hooks/useDateRange';
 import { usePortfolioRangeWindow } from '@/hooks/usePortfolioRangeWindow';
+import { PORTFOLIO_CHART_RANGES } from '@/components/investments/portfolio-range-window';
+import { PORTFOLIO_DAILY_RANGES, isInvestedPointComplete } from '@/components/investments/portfolio-value-series';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { usePortfolioPeriodResult } from '@/hooks/usePortfolioPeriodResult';
@@ -59,6 +62,9 @@ import {
   hasIncompleteData,
   type IncompleteDataCauses,
 } from '@/lib/incomplete-data-ranges';
+import { CHART_GRID_PROPS, CHART_TOOLTIP_CLASS } from '@/lib/chart-style';
+import { ChartActiveDot } from '@/components/ui/ChartActiveDot';
+import { ChartAreaGradient } from '@/components/ui/ChartAreaGradient';
 
 const NO_INCOMPLETE_DATA: IncompleteDataCauses = { prices: [], rates: [], cash: [] };
 
@@ -71,22 +77,8 @@ function investedCauses(points: Parameters<typeof foldIncompleteData>[0]): Incom
   return { ...foldIncompleteData(points), cash: [] };
 }
 
-/**
- * Whether a point's INVESTED value is one the server could work out. The chart
- * plots the securities alone, so a cash account with no balance for the day
- * (`cashComplete`) cannot make it wrong and is not read. Absent flags are no
- * information, which is why both reads are `=== false`.
- */
-function isInvestedPointComplete(point: {
-  pricesComplete?: boolean;
-  fxComplete?: boolean;
-}): boolean {
-  return point.pricesComplete !== false && point.fxComplete !== false;
-}
-
 const logger = createLogger('InvestmentChart');
 
-const DAILY_RANGES = new Set(['1w', 'mtd', '1m', '3m', 'ytd', '1y', '2y']);
 
 /**
  * The page-level Refresh button broadcasts this event so the chart can clear
@@ -108,7 +100,7 @@ function InvestmentValueTooltip({ active, payload, portfolioLabel, formatValue, 
   if (active && payload && payload.length) {
     const data = payload[0]?.payload;
     return (
-      <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg p-3">
+      <div className={CHART_TOOLTIP_CLASS}>
         <p className="font-medium text-gray-900 dark:text-gray-100 mb-1">{data?.name}</p>
         <p className="text-sm text-emerald-600 dark:text-emerald-400">
           {portfolioLabel}{' '}
@@ -202,7 +194,7 @@ export function InvestmentValueChart({ accountIds, displayCurrency, titleSuffix,
 
   const intradayRange = isIntradayRange(dateRange) ? dateRange : null;
   const isIntraday = intradayRange !== null;
-  const useDaily = !isIntraday && DAILY_RANGES.has(dateRange);
+  const useDaily = !isIntraday && PORTFOLIO_DAILY_RANGES.has(dateRange);
 
   // A price series opens on the close it is measured from, which is not the
   // period the range names -- see `portfolio-range-window.ts`.
@@ -310,8 +302,9 @@ export function InvestmentValueChart({ accountIds, displayCurrency, titleSuffix,
   );
 
   // The fetch alone. Whoever starts it has already put the view into its
-  // loading state: `loadData` for a refresh, the render below for a change of
-  // range, accounts or currency.
+  // loading state: `loadData` for the Refresh button, the render below for a
+  // change of range, accounts or currency. A `refreshKey` reload starts it
+  // without one.
   const fetchData = useCallback(
     (opts: { skipCache?: boolean } = {}) => {
       const seq = ++loadSeqRef.current;
@@ -409,6 +402,10 @@ export function InvestmentValueChart({ accountIds, displayCurrency, titleSuffix,
               }),
             );
             setIncompleteCauses(NO_INCOMPLETE_DATA);
+            // A quiet reload (`refreshKey`) did not clear the last answer's
+            // notices before asking; this answer is intraday after all.
+            setIntradayUnavailable(null);
+            setIntradayFallbackNotice(null);
           } else {
             await loadDailyOrMonthly(seq);
           }
@@ -488,13 +485,19 @@ export function InvestmentValueChart({ accountIds, displayCurrency, titleSuffix,
     };
   }, [isIntraday, loadData]);
 
-  // Re-fetch when the surrounding view reports a write.
+  // Re-fetch when the surrounding view reports a write or new prices.
   //
   // The key this chart has already acted on is what gates the fetch, not the
-  // effect running: `loadData` changes identity on every range, account and
+  // effect running: `fetchData` changes identity on every range, account and
   // currency change, and the effect above already re-fetches for each of those.
   // Without the comparison this effect would fetch a second time for all of
   // them, and once more on any mount under an already-nonzero key.
+  //
+  // The same request asked again, so the drawn chart stays at full strength
+  // with no "Updating" label and the new points replace it when they land: the
+  // automatic price refresh bumps this key every 15 minutes while a market is
+  // open, and is meant to be invisible. Only a new range, account set or
+  // currency marks the chart as loading.
   const actedOnRefreshKey = useRef(refreshKey);
   useEffect(() => {
     if (actedOnRefreshKey.current === refreshKey) return;
@@ -502,8 +505,8 @@ export function InvestmentValueChart({ accountIds, displayCurrency, titleSuffix,
     // The daily and monthly endpoints are uncached, so re-asking is enough; the
     // intraday one is served from sessionStorage until it is dropped.
     if (isIntraday) clearAllIntradayCache();
-    void loadData({ skipCache: true });
-  }, [refreshKey, isIntraday, loadData]);
+    void fetchData({ skipCache: true });
+  }, [refreshKey, isIntraday, fetchData]);
 
   // What the portfolio DID over this window, as the server worked it out: the
   // value change, the money the reader moved in or out, and what is left. A
@@ -674,8 +677,8 @@ export function InvestmentValueChart({ accountIds, displayCurrency, titleSuffix,
   // cache; this extends the same behaviour to daily/monthly ranges.
   if (isLoading && chartPoints.length === 0 && !intradayUnavailable) {
     return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-3 sm:p-6">
-        <div className="animate-pulse space-y-4">
+      <div className={`${CARD_CLASS} p-3 sm:p-6`}>
+        <div className="animate-pulse skeleton-shimmer space-y-4">
           <div className="h-6 bg-gray-200 dark:bg-gray-700 rounded w-1/4" />
           <div className="h-80 bg-gray-200 dark:bg-gray-700 rounded" />
         </div>
@@ -684,11 +687,10 @@ export function InvestmentValueChart({ accountIds, displayCurrency, titleSuffix,
   }
 
   return (
-    <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-3 sm:p-6">
+    <div className={`${CARD_CLASS} p-3 sm:p-6`}>
       {/* Header with title and date range buttons */}
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 mb-4">
         <div>
-        <div className="flex items-center gap-x-3 gap-y-1 flex-wrap">
         <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 flex items-center gap-1.5">
           {t('investmentValueChart.title')}{titleSuffix ? ` (${titleSuffix})` : ''}
           {/* Background-load indicator: chart stays on screen during a refetch
@@ -744,19 +746,6 @@ export function InvestmentValueChart({ accountIds, displayCurrency, titleSuffix,
             </span>
           )}
         </h3>
-        {/* Deep-link to the full Portfolio Value report for the richer view
-            (per-security breakdown, table, PDF/CSV export). */}
-        <Link
-          href="/reports/portfolio-value"
-          title={t('investmentValueChart.viewReportTitle')}
-          className="inline-flex items-center gap-1 text-sm font-medium text-emerald-600 hover:text-emerald-700 dark:text-emerald-400 dark:hover:text-emerald-300"
-        >
-          {t('investmentValueChart.viewReport')}
-          <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14 5l7 7m0 0l-7 7m7-7H3" />
-          </svg>
-        </Link>
-        </div>
         {measuredFromLabel && (
           <p
             className="mt-0.5 text-xs text-gray-500 dark:text-gray-400"
@@ -767,7 +756,7 @@ export function InvestmentValueChart({ accountIds, displayCurrency, titleSuffix,
         )}
         </div>
         <DateRangeSelector
-          ranges={['1d', '1w', 'mtd', '1m', '3m', 'ytd', '1y', '2y', '5y', 'all']}
+          ranges={PORTFOLIO_CHART_RANGES}
           value={dateRange}
           onChange={handleRangeChange}
           activeColour="bg-emerald-600"
@@ -820,6 +809,7 @@ export function InvestmentValueChart({ accountIds, displayCurrency, titleSuffix,
             <InfoTooltip
               placement="top"
               text={t('investmentValueChart.valueChangeTooltip')}
+              learnMore="investmentPeriodResult"
             />
           </div>
           <div
@@ -842,6 +832,7 @@ export function InvestmentValueChart({ accountIds, displayCurrency, titleSuffix,
             <InfoTooltip
               placement="top"
               text={t('investmentValueChart.investmentResultTooltip')}
+              learnMore="investmentPeriodResult"
             />
           </div>
           <div className={`text-lg font-bold ${investmentResult === null ? '' : gainLossColor(investmentResult)}`}>
@@ -933,13 +924,10 @@ export function InvestmentValueChart({ accountIds, displayCurrency, titleSuffix,
               }
             >
               <defs>
-                <linearGradient id="colorInvestments" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor={chartColors.income} stopOpacity={0.3} />
-                  <stop offset="95%" stopColor={chartColors.income} stopOpacity={0} />
-                </linearGradient>
+                <ChartAreaGradient id="colorInvestments" color={chartColors.income} />
               </defs>
               <ChartFlagShadowFilter />
-              <CartesianGrid strokeDasharray="3 3" stroke={chartColors.grid} />
+              <CartesianGrid {...CHART_GRID_PROPS} />
               <XAxis
                 dataKey="name"
                 tick={{ fontSize: 12 }}
@@ -987,7 +975,7 @@ export function InvestmentValueChart({ accountIds, displayCurrency, titleSuffix,
                 fill="url(#colorInvestments)"
                 name="Portfolio Value"
                 isAnimationActive={false}
-                activeDot={{ r: 4, fill: chartColors.income }}
+                activeDot={ChartActiveDot}
                 dot={(props: { cx?: number; cy?: number; index?: number }) => {
                   const { cx, cy, index } = props;
                   if (cx == null || cy == null || index == null) {
@@ -1021,6 +1009,24 @@ export function InvestmentValueChart({ accountIds, displayCurrency, titleSuffix,
           </ResponsiveContainer>
         </div>
       )}
+
+      {/* Deep-link to the full Portfolio Value report for the richer view
+          (per-security breakdown, table, PDF/CSV export). Below the x-axis
+          rather than beside the title, so the "Updating" indicator growing
+          next to the title cannot push the date range selectors onto their
+          own row. */}
+      <div className="flex justify-center mt-2">
+        <Link
+          href="/reports/portfolio-value"
+          title={t('investmentValueChart.viewReportTitle')}
+          className="inline-flex items-center gap-1 text-sm font-medium text-emerald-600 hover:text-emerald-700 dark:text-emerald-400 dark:hover:text-emerald-300"
+        >
+          {t('investmentValueChart.viewReport')}
+          <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14 5l7 7m0 0l-7 7m7-7H3" />
+          </svg>
+        </Link>
+      </div>
     </div>
   );
 }

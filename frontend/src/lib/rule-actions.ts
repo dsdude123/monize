@@ -73,11 +73,14 @@ export type SplitPartKind = 'category' | 'transfer';
 /**
  * One part of a split as the editor holds it. Empty strings stand for "not
  * chosen" and are left out of the stored part (`actionToApi`). `amount` is
- * `{capture}`, `rest`, or empty while still to be chosen.
+ * `{capture}`, `rest`, `fixed` or `percent` (`lib/rule-split-amount.ts`), or
+ * empty while still to be chosen; `amountValue` is the number typed for a
+ * fixed amount or a percentage, null while none is.
  */
 export interface EditorSplitPart {
   readonly uid: string;
   readonly amount: string;
+  readonly amountValue: number | null;
   readonly kind: SplitPartKind;
   readonly categoryId: string;
   readonly transferAccountId: string;
@@ -131,6 +134,8 @@ export type EditorAction =
       /** The other account of the transfer; empty until chosen. */
       readonly accountId: string;
       readonly clearCategory: boolean;
+      /** The category both legs take, of any type; empty for none named. */
+      readonly categoryId: string;
       /** The payee of both legs; empty for none. */
       readonly payeeId: string;
     }
@@ -160,7 +165,16 @@ export type EditableAction = EditorAction;
 
 /** A blank part: the amount still to be chosen, a category line with none picked. */
 export function createSplitPart(amount = ''): EditorSplitPart {
-  return { uid: newUid(), amount, kind: 'category', categoryId: '', transferAccountId: '', payeeId: '', description: '' };
+  return {
+    uid: newUid(),
+    amount,
+    amountValue: null,
+    kind: 'category',
+    categoryId: '',
+    transferAccountId: '',
+    payeeId: '',
+    description: '',
+  };
 }
 
 /**
@@ -187,7 +201,7 @@ export function createAction(type: EditableActionType = 'add_tags'): EditableAct
       return { uid, type, instruction: '' };
     case 'convert_to_transfer':
       // The server's default: the category goes, because a transfer has none.
-      return { uid, type, direction: 'to', accountId: '', clearCategory: true, payeeId: '' };
+      return { uid, type, direction: 'to', accountId: '', clearCategory: true, categoryId: '', payeeId: '' };
     case 'split':
       return { uid, type, payeeId: '', parts: [createSplitPart(), createSplitPart()] };
     case 'settle_loan_installment':

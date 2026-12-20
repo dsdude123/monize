@@ -14,6 +14,7 @@
   },
   "page": {
     "title": "勘定科目",
+    "eyebrow": "口座明細",
     "subtitle": "銀行口座、クレジットカード、投資を管理する",
     "newAccount": "+ 新規勘定科目",
     "newAccountModal": "新規勘定科目",
@@ -23,7 +24,10 @@
       "totalActiveAccounts": "有効な勘定科目の合計",
       "netWorth": "純資産",
       "totalAssets": "総資産",
-      "totalLiabilities": "総負債"
+      "totalLiabilities": "総負債",
+      "title": "概要",
+      "show": "概要を表示",
+      "hide": "概要を非表示"
     }
   },
   "list": {
@@ -40,12 +44,23 @@
       "searchPlaceholder": "勘定科目を検索...",
       "searchAriaLabel": "名前で勘定科目を検索",
       "searchClear": "検索をクリア",
+      "chipSearch": "「{term}」",
+      "chipAll": "すべて",
+      "chipClosed": "閉鎖済み",
+      "removeChip": "フィルターを削除: {label}",
       "activeCount": "有効 ({count})",
       "closedCount": "閉鎖済み ({count})",
       "statusLabel": "ステータス"
     },
     "accountCount": "{total} 件中 {filtered} 件の勘定科目",
     "groupCount": "{count, plural, one {# 件の勘定科目} other {# 件の勘定科目}}",
+    "groupBy": {
+      "label": "勘定科目のグループ化",
+      "type": "種類別",
+      "institution": "金融機関別",
+      "noInstitution": "金融機関なし",
+      "unnamedInstitution": "名前のない金融機関"
+    },
     "columns": {
       "accountName": "勘定科目名",
       "type": "種類",
@@ -87,9 +102,9 @@
       "reopenAccount": "勘定科目を再開",
       "deleteAccount": "勘定科目を削除",
       "deleteTitle": "勘定科目を完全に削除する（取引なし）",
-      "closeTitleDisabled": "閉鎖するには残高がゼロである必要があります",
+      "closeTitleDisabled": "閉鎖する前に、この口座の証券を売却または移管してください",
       "closeTitleEnabled": "勘定科目を閉鎖",
-      "closeTitleUnknownValue": "この口座の合計を算出できないため、残高がゼロであることを確認できません",
+      "closeTitleUnknownValue": "この口座の証券の評価額を算出できないため、証券を保有していないことを確認できません",
       "details": "詳細"
     },
     "jointBadge": "共同",
@@ -109,7 +124,9 @@
   },
   "confirmDialog": {
     "closeTitle": "勘定科目を閉鎖",
-    "closeMessage": "「{name}」を閉鎖してもよろしいですか？残高がゼロでなければ閉鎖できません。",
+    "closeMessage": "「{name}」を閉鎖してもよろしいですか？閉鎖した口座は、再開するまで変更できません。",
+    "closeMessageWithBalance": "「{name}」を閉鎖してもよろしいですか？残高 {balance} は口座に残り、引き続き純資産に含まれます。閉鎖した口座は再開するまで変更できないため、純資産から除外するには、閉鎖する前に口座を編集して除外してください。",
+    "closeMessageWithBalanceExcluded": "「{name}」を閉鎖してもよろしいですか？残高 {balance} は口座に残ります。この口座は純資産から除外されているため、残高は純資産に含まれません。閉鎖した口座は、再開するまで変更できません。",
     "closeConfirm": "勘定科目を閉鎖",
     "closeConfirmLoading": "閉鎖中...",
     "deleteTitle": "勘定科目を削除",
@@ -134,8 +151,13 @@
   "form": {
     "accountName": "勘定科目名",
     "accountType": "勘定科目の種類",
+    "icon": "アイコン",
+    "iconNone": "アイコンなし",
     "currency": "通貨",
     "currencyLocked": "この勘定科目にはすでに取引があるため、通貨はロックされています。変更すると既存の残高が暗黙的に再建てになります。",
+    "accountTypeKindLocked": "この勘定科目の取引により通貨がロックされているため、暗号資産ウォレットと法定通貨の勘定科目タイプの間で切り替えることはできません。",
+    "currencyPlaceholder": "通貨を選択...",
+    "noCryptoCurrencies": "暗号資産ウォレットは1つの暗号資産を保有しますが、まだ設定されていません。<currencies>通貨ページ</currencies>で追加してから、ここで選択してください。<guide>暗号資産の追加方法</guide>",
     "openingBalance": "開始残高",
     "loanAmount": "ローン金額",
     "mortgageAmount": "住宅ローン金額",
@@ -152,6 +174,8 @@
     "interestRateRequired": "利率 %",
     "description": "説明（任意）",
     "excludeFromNetWorth": "純資産から除外",
+    "taxAdvantaged": "税制優遇口座 (RRSP、IRA、HSA など)",
+    "taxAdvantagedHint": "税務サマリーは、控除対象の振替を税制優遇口座へお金を移す場合にのみ集計し、税制優遇口座から出る場合は集計しません。",
     "favourite": "お気に入り",
     "addToFavourites": "お気に入りに追加",
     "removeFromFavourites": "お気に入りから削除",
@@ -179,6 +203,7 @@
       "mortgage": "住宅ローン",
       "asset": "資産",
       "cash": "現金",
+      "crypto": "暗号資産ウォレット",
       "other": "その他"
     },
     "statementDueDayPlaceholder": "例：15",
@@ -282,7 +307,8 @@
       "yearly": "毎年"
     },
     "toasts": {
-      "setupComplete": "{account} の定期支払いが設定されました"
+      "setupComplete": "{account} の定期支払いが設定されました",
+      "setupFailed": "支払いの設定に失敗しました"
     },
     "firstInstallment": "初回の返済額",
     "firstInstallmentHelp": "この住宅ローンには固定の返済額がありません。各回の返済額は残高、金利、償還期間から計算されます。これは {date} が期日の返済額で、追加の元金を含みます。",
@@ -292,6 +318,11 @@
     "paymentMatching": {
       "autoPostDisabled": "自動的に無効化されました。支払いマッチングは銀行自身の引き落としからこの請求を決済するため、請求自体も記帳してはいけません。",
       "payeePatternRequired": "* ワイルドカードを含む受取人パターンを入力してください"
+    },
+    "confidenceLevels": {
+      "high": "高",
+      "medium": "中",
+      "low": "低"
     }
   },
   "mortgageFields": {
@@ -457,6 +488,7 @@
   "validation": {
     "nameRequired": "勘定科目名は必須です",
     "currencyCodeLength": "通貨コードは3文字でなければなりません",
+    "currencyRequired": "通貨を選択してください",
     "institutionRequired": "金融機関を選択または作成してください",
     "interestRateRequired": "利率は必須です",
     "paymentAmountRequired": "支払い金額は必須です",
@@ -680,7 +712,8 @@
       "retry": "再試行",
       "autoPost": {
         "title": "定期支払いがまだ自動で記帳されます",
-        "body": "この融資の請求で自動記帳がオンになっているため、ルールが銀行の引き落としから決済した返済が請求によっても記帳されてしまいます。「請求書・入金」で、この請求の自動記帳をオフにしてください。"
+        "body": "この融資の請求で自動記帳がオンになっているため、ルールが銀行の引き落としから決済した返済が請求によっても記帳されてしまいます。「請求書・入金」で、この請求の自動記帳をオフにしてください。",
+        "bodyOccurrence": "この融資の請求の今後の回が自動記帳に設定されているため、請求とルールが決済する銀行の引き落としの両方がその回を支払う可能性があります。「請求書・入金」の「発生を編集」で、その回の自動記帳をオフにしてください。"
       },
       "preconditions": {
         "openingBalance": "融資の開始残高は、処理する履歴の開始時点の借入残高である必要があります。各回の返済の利息はこの残高に基づいて計算されます。",
@@ -738,7 +771,9 @@
       "peakBalance": "最高残高",
       "utilization": "利用率",
       "balanceHistory": "残高の推移",
-      "noHistory": "残高の履歴はありません。"
+      "noHistory": "残高の履歴はありません。",
+      "historyLoadFailed": "残高履歴を読み込めませんでした。",
+      "peakUnknownDay": "最高残高を計算できません。履歴の中に残高が不明な日が少なくとも1日あります。"
     },
     "rateHistory": {
       "scheduledUpdateTitle": "予定支払いを更新しますか？",
@@ -817,6 +852,47 @@
       "title": "この融資は完済しないため、完済予定日と残りの利息は不明です。",
       "paymentBelowInterest": "返済額（{payment}）は{rate}%での月利（約{interest}）を下回っているため、残高は減りません。利息を賄えるよう、実際の返済額（金利履歴の項目または口座の支払額）を記録してください。",
       "beyondHorizon": "返済額は利息を賄っていますが、期間が予測範囲を超えているため、完済日と残りの利息は表示されません。"
+    }
+  },
+  "loanFees": {
+    "title": "住宅ローンの費用",
+    "help": "住宅ローンの各支払いとあわせて徴収される保険料、税金、その他の費用です。各費用は定期支払いの個別の行になり、選択したカテゴリに記帳されます。費用は固定額、現在残高に対する割合（支払いごとに再計算）、当初残高に対する割合のいずれかで、支払いごとまたは年単位で課されます。",
+    "panelDescription": "住宅ローンの各定期支払いとあわせて徴収される費用です。保存すると次回の支払いの行が更新されます。",
+    "none": "この住宅ローンの支払いでは費用は徴収されません。",
+    "name": "費用名",
+    "category": "カテゴリ",
+    "calculation": "計算方法",
+    "basis": "適用単位",
+    "amount": "金額",
+    "rate": "料率",
+    "add": "費用を追加",
+    "remove": "費用を削除",
+    "edit": "費用を編集",
+    "editTitle": "住宅ローンの費用",
+    "save": "費用を保存",
+    "cancel": "キャンセル",
+    "saved": "住宅ローンの費用を保存しました。",
+    "saveFailed": "住宅ローンの費用を保存できませんでした。",
+    "loading": "費用を読み込み中...",
+    "loadFailed": "住宅ローンの費用を読み込めませんでした。",
+    "retry": "再試行",
+    "unknownCategory": "不明なカテゴリ",
+    "unknownValue": "不明",
+    "summaryPerPayment": "支払いごとに{value}、{calculation}",
+    "summaryAnnual": "年間{value}、{calculation}",
+    "calculations": {
+      "fixed": "固定額",
+      "percentCurrentBalance": "現在残高に対する割合",
+      "percentOriginalBalance": "当初残高に対する割合"
+    },
+    "bases": {
+      "perPayment": "支払いごと",
+      "annual": "年単位"
+    },
+    "errors": {
+      "required": "必須",
+      "duplicate": "各費用には、利息カテゴリ以外の個別のカテゴリが必要です",
+      "range": "100%以下の料率を入力してください"
     }
   }
 }

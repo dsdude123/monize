@@ -63,6 +63,12 @@ vi.mock('@/components/budgets/BudgetCategoryTrend', () => ({
   ),
 }));
 
+vi.mock('@/components/reports/BudgetAnnualComparison', () => ({
+  BudgetAnnualComparison: ({ budgetId, budgetName }: { budgetId: string; budgetName: string }) => (
+    <div data-testid="annual-comparison">{`${budgetId}:${budgetName}`}</div>
+  ),
+}));
+
 vi.mock('recharts', () => ({
   ResponsiveContainer: ({ children }: any) => <div>{children}</div>,
   BarChart: ({ children }: any) => <div data-testid="bar-chart">{children}</div>,
@@ -207,10 +213,13 @@ describe('BudgetVsActualReport', () => {
     await waitFor(() => {
       expect(screen.getByTestId('cat-trend')).toBeInTheDocument();
     });
+    // The annual table sits below the category trend, for the selected budget.
+    expect(screen.getByTestId('annual-comparison')).toHaveTextContent(`${makeBudget().id}:${makeBudget().name}`);
     // Toggle back to overview
     await act(async () => {
       fireEvent.click(screen.getByText('Overview'));
     });
+    expect(screen.queryByTestId('annual-comparison')).toBeNull();
   });
 
   it('switches budget and months selectors and refetches', async () => {
@@ -238,6 +247,34 @@ describe('BudgetVsActualReport', () => {
       expect(screen.getByText(/Failed to load report data/i)).toBeInTheDocument();
     });
     expect(screen.getByRole('button', { name: /Try Again/i })).toBeInTheDocument();
+  });
+
+  it('marks a partial month in the table and the export, naming the rate (issue #2155)', async () => {
+    mockGetAll.mockResolvedValue([makeBudget()]);
+    mockGetTrend.mockResolvedValue([
+      makePoint('2025-01', 1000, 1100),
+      {
+        ...makePoint('2025-02', 1000, 230),
+        valuationComplete: false,
+        missingRatePairs: ['JPY->CAD'],
+      },
+    ]);
+    mockGetCategoryTrend.mockResolvedValue([]);
+    await renderReport();
+
+    const markers = await screen.findAllByTestId('partial-total');
+    expect(markers).toHaveLength(1);
+    expect(markers[0].closest('tr')).toHaveTextContent('Alpha month');
+    expect(screen.getByTestId('budget-trend-partial-note')).toHaveTextContent(
+      'No exchange rate for JPY->CAD: add one on the Currencies page.',
+    );
+
+    const exportBtn = await screen.findByTitle('Export PDF');
+    await act(async () => { fireEvent.click(exportBtn); });
+    await waitFor(() => expect(mockExportToPdf).toHaveBeenCalled());
+    const [whole, partial] = mockExportToPdf.mock.calls[0][0].tableData.rows;
+    expect(whole[2]).not.toContain('(partial)');
+    expect(partial[2]).toContain('(partial)');
   });
 
   it('exports to PDF', async () => {

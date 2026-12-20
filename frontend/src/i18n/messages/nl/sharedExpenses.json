@@ -10,6 +10,8 @@
   "all": "Alle",
   "emptyGroups": "Je eerste gedeelde uitgave begint hier",
   "emptyGroupsHelp": "Maak een groep en voeg namen toe. Nodig mensen uit zodra ze willen meedoen.",
+  "noMatchingGroups": "Geen groepen gevonden",
+  "noMatchingGroupsHelp": "Wis de zoekopdracht of wissel tussen Actief en Gearchiveerd.",
   "groupName": "Groepsnaam",
   "myName": "Je naam",
   "currency": "Valuta",
@@ -53,6 +55,8 @@
   "searchEntries": "Beschrijvingen en notities zoeken",
   "emptyEntries": "Nog geen uitgaven",
   "emptyEntriesHelp": "Voeg de eerste rekening toe. Het aandeel en saldo van iedereen worden voor je berekend.",
+  "noMatchingEntries": "Geen uitgaven gevonden",
+  "noMatchingEntriesHelp": "Wis de zoekopdracht of de filters om alle uitgaven te zien.",
   "entryTitle": "Omschrijving",
   "amount": "Bedrag",
   "date": "Datum",
@@ -153,6 +157,8 @@
   "payee": "Mijn begunstigde (optioneel)",
   "choose": "Kiezen…",
   "none": "Geen",
+  "linkedPayee": "Gekoppelde begunstigde",
+  "actions": "Acties",
   "bookPreview": "Wijzigingen bekijken",
   "acceptBooking": "Opslaan in mijn financiën",
   "unlink": "Verwijderen uit mijn financiën",
@@ -373,9 +379,10 @@
   "releaseShare": "Vast deel van {name} wissen",
   "splitAmountNeeded": "Vul een positief uitgavenbedrag in om de kosten per persoon te bekijken. De uitgave wordt vóór het opslaan opnieuw gecontroleerd.",
   "otherRepayment": "Andere terugbetaling vastleggen",
+  "statusCount": "{status} ({count, number})",
   "groupCount": "{count, plural, one {# groep} other {# groepen}}",
   "entryCount": "{count, plural, one {# boeking} other {# boekingen}}",
   "saveChanges": "Wijzigingen opslaan",
   "searchGroups": "Groepen zoeken",
-  "statusCount": "{status} ({count, number})"
+  "eyebrow": "Groepsrekeningen"
 }

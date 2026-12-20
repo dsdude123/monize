@@ -1,4 +1,5 @@
 import { DEFAULT_LOCALE, localeBase } from "./config";
+import { withReportNames } from "./client-messages";
 import { deepMerge } from "./deep-merge";
 
 /**
@@ -13,6 +14,7 @@ import { deepMerge } from "./deep-merge";
 const NAMESPACES = [
   "common",
   "attachments",
+  "accountStatements",
   "settings",
   "auth",
   "navigation",
@@ -34,9 +36,12 @@ const NAMESPACES = [
   "categories",
   "categoryDetail",
   "currencies",
+  "currencyDetail",
   "dashboard",
+  "deliveries",
   "emailReceipts",
   "emergencyAccess",
+  "help",
   "import",
   "insights",
   "institutions",
@@ -103,7 +108,7 @@ export async function loadMessages(locale: string): Promise<Messages> {
   const entries = await Promise.all(
     NAMESPACES.map(async (ns) => [ns, await loadNamespace(locale, ns)] as const),
   );
-  return Object.fromEntries(entries);
+  return withReportNames(Object.fromEntries(entries));
 }
 
 /**

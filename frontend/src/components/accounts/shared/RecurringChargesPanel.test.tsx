@@ -1,5 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, act, waitFor, fireEvent } from '@/test/render';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { usePreferencesStore } from '@/store/preferencesStore';
+import { render, screen, act, waitFor, fireEvent, cleanup } from '@/test/render';
 import { RecurringChargesPanel } from './RecurringChargesPanel';
 
 vi.mock('@/hooks/useNumberFormat', async () => {
@@ -103,7 +104,18 @@ describe('RecurringChargesPanel', () => {
     expect(screen.getByText(/Next due 2026-07-01/)).toBeInTheDocument();
   });
 
-  it('colours scheduled bills by kind (income green, transfer blue)', async () => {
+  it('describes a Custom schedule by its rule', async () => {
+    mockGetScheduled.mockResolvedValue([
+      schedule({
+        frequency: 'CUSTOM',
+        customRecurrence: { unit: 'MONTH', interval: 1, monthDays: [1, 15] },
+      }),
+    ]);
+    await renderPanel();
+    await waitFor(() => expect(screen.getByText(/Every month on the 1st and 15th/)).toBeInTheDocument());
+  });
+
+  it('colours scheduled bills by kind (income green, transfer out red and negative)', async () => {
     mockGetScheduled.mockResolvedValue([
       schedule({ id: 'inc', payeeName: 'Payroll', payeeId: 'pay-job', amount: 2500 }),
       schedule({
@@ -121,9 +133,26 @@ describe('RecurringChargesPanel', () => {
     const income = screen.getByText('+$2500.00');
     expect(income.className).toContain('text-green-600');
 
-    // Transfers carry no +/- sign and are coloured blue.
-    const transfer = screen.getByText('$300.00');
-    expect(transfer.className).toContain('text-blue-600');
+    // A transfer out of this account reads as an outflow, as on Bills & Deposits
+    // (issue #2933): signed negative and red, not unsigned blue.
+    const transfer = screen.getByText('-$300.00');
+    expect(transfer.className).toContain('text-red-600');
+  });
+
+  it('signs a transfer by its amount so a zero transfer carries no sign (issue #2933)', async () => {
+    mockGetScheduled.mockResolvedValue([
+      schedule({
+        id: 'xfer-zero',
+        payeeName: 'Placeholder transfer',
+        payeeId: null,
+        amount: 0,
+        isTransfer: true,
+        transferAccountId: 'sav-1',
+      }),
+    ]);
+    await renderPanel();
+    await waitFor(() => expect(screen.getByText('Placeholder transfer')).toBeInTheDocument());
+    expect(screen.getByText('$0.00')).toBeInTheDocument();
   });
 
   // Issue #1247: the amount shown is what the next occurrence would post today,
@@ -138,6 +167,8 @@ describe('RecurringChargesPanel', () => {
         amount: -1000,
         currencyCode: 'CAD',
         isInvestment: true,
+        accountId: 'brokerage',
+        settlementAccountId: 'acc-1',
         // The security is USD now, and USD -> CAD resolves at 1.35.
         effectiveAmount: -1350,
         effectiveAmountComplete: true,
@@ -196,6 +227,8 @@ describe('RecurringChargesPanel', () => {
         payeeId: null,
         amount: -1000,
         isInvestment: true,
+        accountId: 'brokerage',
+        settlementAccountId: 'acc-1',
         effectiveAmount: null,
         effectiveAmountComplete: false,
         // A top-level investment is one scalar times one positive rate, so the
@@ -277,6 +310,8 @@ describe('RecurringChargesPanel', () => {
         amount: -1000,
         currencyCode: 'CAD',
         isInvestment: true,
+        accountId: 'brokerage',
+        settlementAccountId: 'acc-1',
         effectiveAmount: null,
         effectiveAmountComplete: false,
         effectiveCurrencyCode: 'CAD',
@@ -310,6 +345,34 @@ describe('RecurringChargesPanel', () => {
     await waitFor(() => expect(screen.getByText('Netflix')).toBeInTheDocument());
     // Netflix appears only as the scheduled bill, never as a "possible" charge.
     expect(screen.queryByText('Possible recurring charges')).not.toBeInTheDocument();
+  });
+
+  it('shows investment bills on the settlement account and excludes those settled elsewhere', async () => {
+    mockGetScheduled.mockResolvedValue([
+      schedule({
+        accountId: 'brokerage',
+        isInvestment: true,
+        settlementAccountId: 'acc-1',
+        payeeName: 'Fund',
+      }),
+      schedule({
+        id: 'st-2',
+        isInvestment: true,
+        investmentFundingAccountId: 'other',
+        payeeName: 'Other fund',
+      }),
+      schedule({
+        id: 'st-3',
+        accountId: 'linked-brokerage',
+        account: { id: 'linked-brokerage', linkedAccountId: 'acc-1' },
+        isInvestment: true,
+        payeeName: 'Linked fund',
+      }),
+    ]);
+    await renderPanel();
+    expect(await screen.findByText('Fund')).toBeInTheDocument();
+    expect(screen.getByText('Linked fund')).toBeInTheDocument();
+    expect(screen.queryByText('Other fund')).not.toBeInTheDocument();
   });
 
   it('excludes scheduled bills from other accounts', async () => {
@@ -399,6 +462,32 @@ describe('RecurringChargesPanel', () => {
     });
     await waitFor(() =>
       expect(mockGetScheduled.mock.calls.length).toBeGreaterThan(scheduledCallsBefore),
+    );
+  });
+});
+
+describe('RecurringChargesPanel: the user day', () => {
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    usePreferencesStore.setState({ preferences: null });
+  });
+
+  it.each([
+    ['Pacific/Auckland', '2026-03-31T20:00:00Z', '2026-04-01', '2025-04-01'],
+    ['America/Los_Angeles', '2026-04-01T03:00:00Z', '2026-03-31', '2025-03-31'],
+    ['UTC', '2026-03-31T20:00:00Z', '2026-03-31', '2025-03-31'],
+  ])('%s looks back a year from the user today', async (timezone, instant, endDate, startDate) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(instant));
+    usePreferencesStore.setState({ preferences: { timezone } as never });
+    await renderPanel();
+    await waitFor(() =>
+      expect(mockGetRecurringCharges).toHaveBeenCalledWith({
+        accountId: 'acc-1',
+        startDate,
+        endDate,
+      }),
     );
   });
 });

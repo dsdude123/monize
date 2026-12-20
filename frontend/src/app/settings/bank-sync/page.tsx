@@ -142,10 +142,10 @@ function BankSyncSettingsContent() {
 
   return (
     <PageLayout>
-      <main className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-12 pt-6 pb-8">
+      <main className="ui-settings-main max-w-4xl mx-auto px-4 sm:px-6 lg:px-12 pt-6 pb-8">
         <BackToSettingsLink label={t("backLink")} />
 
-        <PageHeader title={t("title")} subtitle={t("subtitle")} />
+        <PageHeader title={t("title")} subtitle={t("subtitle")} help="bankSync" />
 
         {isDemoMode && (
           <div className="bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-lg p-6 mb-6">
@@ -237,6 +237,7 @@ function BankSyncSettingsContent() {
               <EmptyState
                 title={t("connections.empty.title")}
                 description={t("connections.empty.description")}
+                help="bankSync"
               />
             </Card>
           ) : (

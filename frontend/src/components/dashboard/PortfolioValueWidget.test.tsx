@@ -6,6 +6,11 @@ import { PortfolioValueWidget } from './PortfolioValueWidget';
 
 // `data-points` carries the rows the chart was handed, so a test can see what is
 // plotted and not only what the header says.
+// `tooltip.content` is the last tooltip body the chart was given, so a test
+// can render what the reader sees on hover.
+const tooltip = vi.hoisted(() => ({
+  content: null as null | ((props: { active: boolean; payload: Array<{ payload: unknown }> }) => React.ReactNode),
+}));
 vi.mock('recharts', async () => ({
   ...(await import('@/test/recharts-mock')).rechartsMock(),
   AreaChart: ({ children, data }: { children?: React.ReactNode; data?: unknown[] }) => (
@@ -13,6 +18,10 @@ vi.mock('recharts', async () => ({
       {children}
     </div>
   ),
+  Tooltip: ({ content }: { content: typeof tooltip.content }) => {
+    tooltip.content = content;
+    return null;
+  },
 }));
 
 const configState = { current: { range: '1y', accountIds: [] as string[] } };
@@ -97,17 +106,15 @@ function periodResult(overrides: Record<string, unknown> = {}) {
   return { ...base, ...mirrored };
 }
 
-const getPortfolioSummary = vi.fn();
+const getPortfolioValuation = vi.fn();
 vi.mock('@/lib/investments', () => ({
   investmentsApi: {
-    getPortfolioSummary: (...a: unknown[]) => getPortfolioSummary(...a),
+    getPortfolioValuation: (...a: unknown[]) => getPortfolioValuation(...a),
   },
 }));
 
+// The dashboard's price refresh, handed down through the widget context.
 const triggerManualRefresh = vi.fn();
-vi.mock('@/hooks/usePriceRefresh', () => ({
-  usePriceRefresh: () => ({ isRefreshing: false, triggerManualRefresh }),
-}));
 
 const investmentAccount = { id: 'i1', accountType: 'INVESTMENT', accountSubType: 'INVESTMENT_BROKERAGE', name: 'Brokerage' } as Account;
 
@@ -130,7 +137,14 @@ function viewport(width: number) {
 
 async function renderWidget() {
   await act(async () => {
-    render(<PortfolioValueWidget accounts={[investmentAccount]} isLoading={false} />);
+    render(
+      <PortfolioValueWidget
+        accounts={[investmentAccount]}
+        isLoading={false}
+        onRefresh={triggerManualRefresh}
+        isRefreshing={false}
+      />,
+    );
   });
 }
 
@@ -139,8 +153,8 @@ describe('PortfolioValueWidget', () => {
     getInvestmentsDaily.mockReset();
     getInvestmentsPeriodResult.mockReset();
     getInvestmentsPeriodResult.mockResolvedValue(periodResult());
-    getPortfolioSummary.mockReset();
-    getPortfolioSummary.mockResolvedValue({ totalPortfolioValue: 12345, holdings: [] });
+    getPortfolioValuation.mockReset();
+    getPortfolioValuation.mockResolvedValue({ totalPortfolioValue: 12345, holdings: [] });
     triggerManualRefresh.mockReset();
     configState.current = { range: '1y', accountIds: [] };
   });
@@ -163,6 +177,16 @@ describe('PortfolioValueWidget', () => {
     expect(screen.getByText('$12345')).toBeInTheDocument();
     expect(screen.queryByText('$10000')).not.toBeInTheDocument();
     expect(screen.getByTestId('responsive-container')).toBeInTheDocument();
+  });
+
+  it("plots and prints the server's figure, not its whole units (issue #2412)", async () => {
+    // Rounded to a whole unit, 1,234.56 was printed at full precision as 1,235.
+    getInvestmentsDaily.mockResolvedValue([{ date: '2026-06-28', value: 1234.56 }]);
+    await renderWidget();
+    const rows = JSON.parse(screen.getByTestId('area-chart').getAttribute('data-points') ?? '[]');
+    expect(rows[0].value).toBe(1234.56);
+    render(<>{tooltip.content!({ active: true, payload: [{ payload: rows[0] }] })}</>);
+    expect(screen.getByText('$1234.56')).toBeInTheDocument();
   });
 
   it('uses daily data for short ranges', async () => {
@@ -190,6 +214,46 @@ describe('PortfolioValueWidget', () => {
     expect(triggerManualRefresh).toHaveBeenCalledTimes(1);
     // No account filter -> refresh every eligible security (undefined scope).
     expect(triggerManualRefresh).toHaveBeenCalledWith(undefined);
+  });
+
+  it('asks for the value, the series and the result again when a price refresh wrote new prices', async () => {
+    getInvestmentsDaily.mockResolvedValue([
+      { date: '2026-05-28', value: 9000 },
+      { date: '2026-06-28', value: 10000 },
+    ]);
+    const widget = (refreshKey: number) => (
+      <PortfolioValueWidget
+        accounts={[investmentAccount]}
+        isLoading={false}
+        refreshKey={refreshKey}
+        onRefresh={triggerManualRefresh}
+        isRefreshing={false}
+      />
+    );
+    let view!: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(widget(0));
+    });
+    expect(screen.getByText('$12345')).toBeInTheDocument();
+    const periodCalls = getInvestmentsPeriodResult.mock.calls.length;
+
+    expect(screen.getByTestId('portfolio-period-change')).toBeInTheDocument();
+
+    getPortfolioValuation.mockResolvedValue({ totalPortfolioValue: 13000, holdings: [] });
+    getInvestmentsDaily.mockImplementation(() => new Promise(() => {}));
+    getInvestmentsPeriodResult.mockImplementation(() => new Promise(() => {}));
+    await act(async () => {
+      view.rerender(widget(1));
+    });
+
+    expect(getPortfolioValuation).toHaveBeenCalledTimes(2);
+    expect(getInvestmentsDaily).toHaveBeenCalledTimes(2);
+    expect(getInvestmentsPeriodResult.mock.calls.length).toBeGreaterThan(periodCalls);
+    expect(screen.getByText('$13000')).toBeInTheDocument();
+    // The same questions asked again: the chart and the investment result
+    // drawn stay until they answer.
+    expect(screen.getByTestId('area-chart')).toBeInTheDocument();
+    expect(screen.getByTestId('portfolio-period-change')).toBeInTheDocument();
   });
 
   it('shows the investment result over the window, not the value change', async () => {
@@ -315,7 +379,7 @@ describe('PortfolioValueWidget', () => {
     // edge so they read as a figure and its change rather than two numbers --
     // and that edge is the card's, not the one where the settings gear starts.
     viewport(1280);
-    getPortfolioSummary.mockResolvedValue({ totalPortfolioValue: 10000, holdings: [] });
+    getPortfolioValuation.mockResolvedValue({ totalPortfolioValue: 10000, holdings: [] });
     getInvestmentsDaily.mockResolvedValue([
       { date: '2026-05-28', value: 8000 },
       { date: '2026-06-28', value: 10000 },
@@ -357,7 +421,7 @@ describe('PortfolioValueWidget', () => {
     // the refresh control rides on the figures' row instead -- one control, in
     // one place, never a second copy hidden at the other breakpoint.
     viewport(400);
-    getPortfolioSummary.mockResolvedValue({ totalPortfolioValue: 10000, holdings: [] });
+    getPortfolioValuation.mockResolvedValue({ totalPortfolioValue: 10000, holdings: [] });
     getInvestmentsDaily.mockResolvedValue([{ date: '2026-06-28', value: 10000 }]);
     await renderWidget();
 
@@ -450,7 +514,7 @@ describe('PortfolioValueWidget', () => {
   it('scopes the refresh to the shown holdings when an account filter is active', async () => {
     configState.current = { range: '1y', accountIds: ['i1'] };
     getInvestmentsDaily.mockResolvedValue([{ date: '2026-06-28', value: 10000 }]);
-    getPortfolioSummary.mockResolvedValue({
+    getPortfolioValuation.mockResolvedValue({
       totalPortfolioValue: 5000,
       holdings: [{ securityId: 's1' }, { securityId: 's2' }, { securityId: 's1' }],
     });
@@ -480,7 +544,7 @@ describe('PortfolioValueWidget', () => {
 
     it('marks the headline partial when valuationComplete is false, every other field complete', async () => {
       getInvestmentsDaily.mockResolvedValue([{ date: '2026-06-28', value: 10000 }]);
-      getPortfolioSummary.mockResolvedValue(
+      getPortfolioValuation.mockResolvedValue(
         summaryWith({ valuationComplete: false }),
       );
       await renderWidget();
@@ -491,7 +555,7 @@ describe('PortfolioValueWidget', () => {
 
     it('marks the headline partial for an unpriced holding and a missing rate', async () => {
       getInvestmentsDaily.mockResolvedValue([{ date: '2026-06-28', value: 10000 }]);
-      getPortfolioSummary.mockResolvedValue(
+      getPortfolioValuation.mockResolvedValue(
         summaryWith({
           valuationComplete: false,
           pricesComplete: false,
@@ -506,7 +570,7 @@ describe('PortfolioValueWidget', () => {
 
     it('prints a complete valuation bare', async () => {
       getInvestmentsDaily.mockResolvedValue([{ date: '2026-06-28', value: 10000 }]);
-      getPortfolioSummary.mockResolvedValue(summaryWith({}));
+      getPortfolioValuation.mockResolvedValue(summaryWith({}));
       await renderWidget();
       expect(screen.getByText('$100000')).toBeInTheDocument();
       expect(screen.queryByTestId('partial-total')).not.toBeInTheDocument();
@@ -514,7 +578,7 @@ describe('PortfolioValueWidget', () => {
 
     it('reads an absent flag as no information, not as incomplete', async () => {
       getInvestmentsDaily.mockResolvedValue([{ date: '2026-06-28', value: 10000 }]);
-      getPortfolioSummary.mockResolvedValue({
+      getPortfolioValuation.mockResolvedValue({
         totalPortfolioValue: 100000,
         holdings: [],
       });

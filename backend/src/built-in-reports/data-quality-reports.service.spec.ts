@@ -1,14 +1,16 @@
+import { FxConversion } from "../common/fx-conversion";
 import { DataSource } from "typeorm";
 import { Test, TestingModule } from "@nestjs/testing";
 import { getRepositoryToken } from "@nestjs/typeorm";
 import { DataQualityReportsService } from "./data-quality-reports.service";
-import { ReportCurrencyService } from "./report-currency.service";
+import { RawRateBasis, ReportCurrencyService } from "./report-currency.service";
 import { Transaction } from "../transactions/entities/transaction.entity";
 import {
   createScopedDbMocks,
   DataSourceMock,
   ManagerMock,
 } from "../test-helpers/scoped-db-testing";
+import { reportPlacesMock } from "../test-helpers/report-rate-testing";
 
 jest.mock("../common/db/scoped-db", () =>
   jest.requireActual("../test-helpers/scoped-db-testing").scopedDbMockModule(),
@@ -30,9 +32,17 @@ describe("DataQualityReportsService", () => {
 
     currencyService = {
       getDefaultCurrency: jest.fn().mockResolvedValue("USD"),
-      buildRateMap: jest.fn().mockResolvedValue(new Map()),
-      tryConvertAmount: jest.fn().mockImplementation((amount) => amount),
+      getReportPlaces: reportPlacesMock(),
+      // The converter a report builds, per row; a test swaps its body.
+      convertRow: jest.fn().mockImplementation((amount: number) => amount),
+      buildConverter: jest.fn(),
     };
+    currencyService.buildConverter.mockImplementation(
+      async () => (amount: number, row: RawRateBasis) => {
+        const value = currencyService.convertRow(amount, row);
+        return value === null ? null : FxConversion.identity(value);
+      },
+    );
 
     ({ manager: scopedManager, dataSource: scopedDataSource } =
       createScopedDbMocks([[Transaction, transactionsRepository as never]]));
@@ -59,6 +69,66 @@ describe("DataQualityReportsService", () => {
   // getUncategorizedTransactions
   // ---------------------------------------------------------------------------
   describe("getUncategorizedTransactions", () => {
+    it("reads a split's transfer line holding a category as a transfer, not as its category line", async () => {
+      scopedManager.query.mockResolvedValue([]);
+
+      await service.getUncategorizedTransactions(
+        mockUserId,
+        undefined,
+        "2025-12-31",
+      );
+
+      // Both the list and the summary: a split is categorized only by a
+      // category line (INV-CATEGORY-001, INV-REPORT-006).
+      const sql = scopedManager.query.mock.calls.map(([text]) => String(text));
+      expect(sql).toHaveLength(2);
+      for (const text of sql) {
+        expect(text).toMatch(
+          /FROM transaction_splits ts\s+WHERE ts\.transaction_id = t\.id\s+AND ts\.category_id IS NOT NULL[\s\S]*?AND ts\.transfer_account_id IS NULL/,
+        );
+      }
+    });
+
+    it("leaves a currency's summary out whole when one of its days has no rate (issue #2106)", async () => {
+      currencyService.convertRow.mockImplementation(
+        (amount: number, row: RawRateBasis) =>
+          row.tx_date === "2024-01-05" ? null : amount,
+      );
+      scopedManager.query.mockResolvedValueOnce([]);
+      scopedManager.query.mockResolvedValueOnce([
+        {
+          currency_code: "EUR",
+          tx_date: "2025-06-01",
+          own_rate: null,
+          total_count: "1",
+          expense_count: "1",
+          expense_total: "100",
+          income_count: "0",
+          income_total: "0",
+        },
+        {
+          currency_code: "EUR",
+          tx_date: "2024-01-05",
+          own_rate: null,
+          total_count: "1",
+          expense_count: "1",
+          expense_total: "50",
+          income_count: "0",
+          income_total: "0",
+        },
+      ]);
+
+      const result = await service.getUncategorizedTransactions(
+        mockUserId,
+        undefined,
+        "2025-12-31",
+      );
+
+      expect(result.summary.expenseTotal).toBeNull();
+      expect(result.summary.knownExpenseTotal).toBe(0);
+      expect(result.summary.totalCount).toBe(2);
+    });
+
     it("returns empty result when no uncategorized transactions exist", async () => {
       // First call: transaction list query
       scopedManager.query.mockResolvedValueOnce([]);
@@ -139,8 +209,8 @@ describe("DataQualityReportsService", () => {
     });
 
     it("converts summary currency groups into one explicitly denominated total", async () => {
-      currencyService.tryConvertAmount.mockImplementation(
-        (amount: number, fromCurrency: string) =>
+      currencyService.convertRow.mockImplementation(
+        (amount: number, { currency_code: fromCurrency }: RawRateBasis) =>
           fromCurrency === "EUR" ? amount * 1.1 : amount,
       );
       scopedManager.query.mockResolvedValueOnce([]);
@@ -178,8 +248,8 @@ describe("DataQualityReportsService", () => {
     });
 
     it("returns a transaction amount in the report currency", async () => {
-      currencyService.tryConvertAmount.mockImplementation(
-        (amount: number, fromCurrency: string) => {
+      currencyService.convertRow.mockImplementation(
+        (amount: number, { currency_code: fromCurrency }: RawRateBasis) => {
           if (fromCurrency === "EUR") return amount * 1.1;
           return amount;
         },
@@ -206,6 +276,43 @@ describe("DataQualityReportsService", () => {
 
       expect(result.transactions[0].amount).toBeCloseTo(-110, 2);
       expect(result.transactions[0].currencyCode).toBe("USD");
+    });
+
+    it("rounds a converted amount once at the report currency's places (issue #2410)", async () => {
+      // -1.00 EUR at 2.50498 is -2.50498 USD, sent unrounded until now: it
+      // reads -2.50. A row already in USD is its posted amount: 124.7525 and
+      // -0.004 stay as stored, so neither reads 124.75 or a zero that the
+      // page's income and expense filters would both drop.
+      currencyService.convertRow.mockImplementation(
+        (amount: number, { currency_code: fromCurrency }: RawRateBasis) =>
+          fromCurrency === "EUR" ? amount * 2.50498 : amount,
+      );
+      const row = (id: string, currency_code: string, amount: string) => ({
+        id,
+        transaction_date: "2025-05-01",
+        currency_code,
+        amount,
+        payee_name: "Store",
+        description: null,
+        account_name: "Account",
+        account_id: "acc-1",
+      });
+      scopedManager.query.mockResolvedValueOnce([
+        row("tx-1", "EUR", "-1.00"),
+        row("tx-2", "USD", "124.7525"),
+        row("tx-3", "USD", "-0.004"),
+      ]);
+      scopedManager.query.mockResolvedValueOnce([]);
+
+      const result = await service.getUncategorizedTransactions(
+        mockUserId,
+        "2025-01-01",
+        "2025-12-31",
+      );
+
+      expect(result.transactions.map((t) => t.amount)).toEqual([
+        -2.5, 124.7525, -0.004,
+      ]);
     });
 
     it("includes startDate filter when provided", async () => {
@@ -237,7 +344,7 @@ describe("DataQualityReportsService", () => {
 
       const listQueryCall = scopedManager.query.mock.calls[0];
       expect(listQueryCall[0]).not.toContain("transaction_date >= $");
-      expect(listQueryCall[1]).toEqual([mockUserId, "2025-12-31", 500]);
+      expect(listQueryCall[1]).toEqual([mockUserId, "2025-12-31", "USD", 500]);
     });
 
     it("uses custom limit parameter", async () => {
@@ -288,8 +395,9 @@ describe("DataQualityReportsService", () => {
         "2025-12-31",
       );
 
-      expect(result.summary.expenseTotal).toBe(33.337);
-      expect(result.summary.incomeTotal).toBe(66.663);
+      // USD's two places (issue #2410).
+      expect(result.summary.expenseTotal).toBe(33.34);
+      expect(result.summary.incomeTotal).toBe(66.66);
     });
 
     it("formats transaction dates as YYYY-MM-DD", async () => {
@@ -329,7 +437,10 @@ describe("DataQualityReportsService", () => {
       expect(currencyService.getDefaultCurrency).toHaveBeenCalledWith(
         mockUserId,
       );
-      expect(currencyService.buildRateMap).toHaveBeenCalledWith("USD");
+      expect(currencyService.buildConverter).toHaveBeenCalledWith(
+        expect.any(Array),
+        "USD",
+      );
       expect(result.summary.currencyCode).toBe("USD");
     });
 
@@ -345,10 +456,11 @@ describe("DataQualityReportsService", () => {
       );
 
       const listQueryCall = scopedManager.query.mock.calls[0];
-      // Params: userId, endDate, startDate, limit
+      // Params: userId, endDate, reporting currency, startDate, limit
       expect(listQueryCall[1]).toEqual([
         mockUserId,
         "2025-12-31",
+        "USD",
         "2025-06-01",
         50,
       ]);
@@ -360,8 +472,9 @@ describe("DataQualityReportsService", () => {
   // ---------------------------------------------------------------------------
   describe("getUncategorizedTransactions with a currency that has no rate", () => {
     beforeEach(() => {
-      currencyService.tryConvertAmount.mockImplementation(
-        (amount: number, from: string) => (from === "JPY" ? null : amount),
+      currencyService.convertRow.mockImplementation(
+        (amount: number, { currency_code: from }: RawRateBasis) =>
+          from === "JPY" ? null : amount,
       );
     });
 
@@ -465,17 +578,136 @@ describe("DataQualityReportsService", () => {
       expect(result.groups).toEqual([]);
       expect(result.summary).toEqual({
         totalGroups: 0,
+        veryHighCount: 0,
         highCount: 0,
         mediumCount: 0,
         lowCount: 0,
         potentialSavings: 0,
+        knownPotentialSavings: 0,
       });
+      expect(result.currency).toBe("USD");
+      expect(result.missingCurrencies).toEqual([]);
     });
 
-    it("detects exact duplicate transactions (same date, amount, payee)", async () => {
+    it("converts each group's extra copies into the reporting currency, at the currency's places (issue #2410)", async () => {
+      // 100 EUR twice (one extra copy) at 1.1 is 110 USD; 50.005 USD three
+      // times (two extra copies) is 100.01. Adding the rows' own amounts made
+      // 200.01 of no currency at all. A JPY pair with no rate is left out and
+      // named, so the total is withheld beside the part that converted.
+      currencyService.convertRow.mockImplementation(
+        (amount: number, { currency_code: from }: RawRateBasis) =>
+          from === "EUR" ? amount * 1.1 : from === "JPY" ? null : amount,
+      );
+      const row = (id: string, amount: string, currency: string) => ({
+        id,
+        transaction_date: "2025-06-15",
+        amount,
+        currency_code: currency,
+        payee_name: `Store ${currency}`,
+        description: null,
+        account_name: "Checking",
+        account_id: "acc-1",
+        category_id: null,
+        category_name: null,
+        is_split: false,
+        status: null,
+      });
+      scopedManager.query.mockResolvedValue([
+        row("e1", "-100.00", "EUR"),
+        row("e2", "-100.00", "EUR"),
+        row("u1", "-50.005", "USD"),
+        row("u2", "-50.005", "USD"),
+        row("u3", "-50.005", "USD"),
+      ]);
+
+      const result = await service.getDuplicateTransactions(
+        mockUserId,
+        "2025-01-01",
+        "2025-12-31",
+      );
+
+      expect(result.summary.potentialSavings).toBe(210.01);
+      expect(result.summary.knownPotentialSavings).toBe(210.01);
+      expect(result.currency).toBe("USD");
+
+      scopedManager.query.mockResolvedValue([
+        row("j1", "-1000", "JPY"),
+        row("j2", "-1000", "JPY"),
+        row("u1", "-50.005", "USD"),
+        row("u2", "-50.005", "USD"),
+      ]);
+      const partial = await service.getDuplicateTransactions(
+        mockUserId,
+        "2025-01-01",
+        "2025-12-31",
+      );
+
+      expect(partial.summary.potentialSavings).toBeNull();
+      expect(partial.summary.knownPotentialSavings).toBe(50.01);
+      expect(partial.missingCurrencies).toEqual(["JPY"]);
+    });
+
+    it("converts each extra copy at its own row's currency, not the group's first (issue #2410)", async () => {
+      // 100.00 USD and 100.00 EUR on one day to one payee match as copies.
+      // The EUR copy is 110 USD at 1.1, not 100 at the first row's currency.
+      currencyService.convertRow.mockImplementation(
+        (amount: number, { currency_code: from }: RawRateBasis) =>
+          from === "EUR" ? amount * 1.1 : amount,
+      );
+      const row = (id: string, currency: string) => ({
+        id,
+        transaction_date: "2025-06-15",
+        amount: "-100.00",
+        currency_code: currency,
+        payee_name: "Store",
+        description: null,
+        account_name: currency,
+        account_id: `acc-${currency}`,
+        category_id: null,
+        category_name: null,
+        is_split: false,
+        status: null,
+      });
+      scopedManager.query.mockResolvedValue([
+        row("u1", "USD"),
+        row("e1", "EUR"),
+      ]);
+
+      const result = await service.getDuplicateTransactions(
+        mockUserId,
+        "2025-01-01",
+        "2025-12-31",
+      );
+
+      expect(result.groups).toHaveLength(1);
+      expect(result.groups[0].transactions.map((t) => t.id)).toEqual([
+        "u1",
+        "e1",
+      ]);
+      expect(result.summary.potentialSavings).toBe(110);
+    });
+
+    it("orders rows that tie on date and amount by id, so a group's first copy is always the same row (issue #2410)", async () => {
+      // With copies in two currencies the first row is the one the impact
+      // leaves out: on a tie with no further key, 110 or 100 by row order.
+      scopedManager.query.mockResolvedValue([]);
+
+      await service.getDuplicateTransactions(
+        mockUserId,
+        "2025-01-01",
+        "2025-12-31",
+      );
+
+      expect(scopedManager.query.mock.calls[0][0]).toMatch(
+        /ORDER BY t\.transaction_date ASC, t\.amount ASC, t\.id ASC/,
+      );
+    });
+
+    it("assigns high confidence when date, amount and payee match but the category differs", async () => {
       scopedManager.query.mockResolvedValue([
         {
           id: "tx-1",
+          category_id: "cat-dining",
           transaction_date: "2025-06-15",
           amount: "-50.00",
           payee_name: "Coffee Shop",
@@ -484,6 +716,7 @@ describe("DataQualityReportsService", () => {
         },
         {
           id: "tx-2",
+          category_id: "cat-groceries",
           transaction_date: "2025-06-15",
           amount: "-50.00",
           payee_name: "Coffee Shop",
@@ -714,6 +947,7 @@ describe("DataQualityReportsService", () => {
       scopedManager.query.mockResolvedValue([
         {
           id: "tx-1",
+          category_id: "cat-dining",
           transaction_date: "2025-06-15",
           amount: "-100.00",
           payee_name: null,
@@ -722,6 +956,7 @@ describe("DataQualityReportsService", () => {
         },
         {
           id: "tx-2",
+          category_id: "cat-groceries",
           transaction_date: "2025-06-15",
           amount: "-100.00",
           payee_name: null,
@@ -818,6 +1053,7 @@ describe("DataQualityReportsService", () => {
         // High confidence pair (same date, amount, payee)
         {
           id: "tx-h1",
+          category_id: "cat-dining",
           transaction_date: "2025-06-10",
           amount: "-10.00",
           payee_name: "Small Store",
@@ -826,6 +1062,7 @@ describe("DataQualityReportsService", () => {
         },
         {
           id: "tx-h2",
+          category_id: "cat-groceries",
           transaction_date: "2025-06-10",
           amount: "-10.00",
           payee_name: "Small Store",
@@ -835,6 +1072,7 @@ describe("DataQualityReportsService", () => {
         // Another high confidence pair (same date, amount; null payees match)
         {
           id: "tx-h3",
+          category_id: "cat-dining",
           transaction_date: "2025-06-20",
           amount: "-500.00",
           payee_name: null,
@@ -843,6 +1081,7 @@ describe("DataQualityReportsService", () => {
         },
         {
           id: "tx-h4",
+          category_id: "cat-groceries",
           transaction_date: "2025-06-20",
           amount: "-500.00",
           payee_name: null,
@@ -911,6 +1150,7 @@ describe("DataQualityReportsService", () => {
         // High confidence group (same date, amount, payee)
         {
           id: "tx-1",
+          category_id: "cat-dining",
           transaction_date: "2025-06-10",
           amount: "-50.00",
           payee_name: "Store A",
@@ -919,6 +1159,7 @@ describe("DataQualityReportsService", () => {
         },
         {
           id: "tx-2",
+          category_id: "cat-groceries",
           transaction_date: "2025-06-10",
           amount: "-50.00",
           payee_name: "Store A",
@@ -982,7 +1223,8 @@ describe("DataQualityReportsService", () => {
       );
 
       const queryCall = scopedManager.query.mock.calls[0];
-      expect(queryCall[1]).toEqual([mockUserId, "2025-12-31"]);
+      // The reporting currency is bound for the rows' rate basis only.
+      expect(queryCall[1]).toEqual([mockUserId, "2025-12-31", "USD"]);
     });
 
     it("uses default medium sensitivity", async () => {
@@ -1193,6 +1435,7 @@ describe("DataQualityReportsService", () => {
       scopedManager.query.mockResolvedValue([
         {
           id: "tx-1",
+          category_id: "cat-dining",
           transaction_date: "2025-06-15",
           amount: "-100.00",
           payee_name: "Coffee Shop",
@@ -1201,6 +1444,7 @@ describe("DataQualityReportsService", () => {
         },
         {
           id: "tx-2",
+          category_id: "cat-groceries",
           transaction_date: "2025-06-15",
           amount: "-100.00",
           payee_name: "COFFEE SHOP",
@@ -1217,6 +1461,211 @@ describe("DataQualityReportsService", () => {
 
       expect(result.groups).toHaveLength(1);
       expect(result.groups[0].confidence).toBe("high");
+    });
+    describe("very high confidence (issue #2234)", () => {
+      const row = (overrides: Record<string, unknown>) => ({
+        id: "tx",
+        transaction_date: "2025-06-15",
+        amount: "-42.00",
+        currency_code: "CAD",
+        account_id: "acct-chequing",
+        payee_name: "Grocer",
+        description: null,
+        account_name: "Checking",
+        category_id: "cat-groceries",
+        category_name: "Food: Groceries",
+        is_split: false,
+        status: "UNRECONCILED",
+        ...overrides,
+      });
+
+      it("assigns very high confidence when date, amount, payee and category all match", async () => {
+        scopedManager.query.mockResolvedValue([
+          row({ id: "tx-1" }),
+          row({ id: "tx-2", status: "CLEARED" }),
+        ]);
+
+        const result = await service.getDuplicateTransactions(
+          mockUserId,
+          "2025-01-01",
+          "2025-12-31",
+        );
+
+        expect(result.groups).toHaveLength(1);
+        expect(result.groups[0].confidence).toBe("very_high");
+        expect(result.groups[0].reasonCode).toBe(
+          "same_date_amount_payee_category",
+        );
+        expect(result.groups[0].reason).toBe(
+          "Same account, date, amount, payee, and category",
+        );
+        expect(result.summary.veryHighCount).toBe(1);
+        expect(result.summary.highCount).toBe(0);
+        expect(result.groups[0].transactions[1]).toEqual({
+          id: "tx-2",
+          transactionDate: "2025-06-15",
+          amount: -42,
+          currencyCode: "CAD",
+          accountId: "acct-chequing",
+          payeeName: "Grocer",
+          description: null,
+          accountName: "Checking",
+          categoryId: "cat-groceries",
+          categoryName: "Food: Groceries",
+          isSplit: false,
+          status: "CLEARED",
+        });
+      });
+
+      it("treats two uncategorized rows as a category match", async () => {
+        scopedManager.query.mockResolvedValue([
+          row({ id: "tx-1", category_id: null, category_name: null }),
+          row({ id: "tx-2", category_id: null, category_name: null }),
+        ]);
+
+        const result = await service.getDuplicateTransactions(
+          mockUserId,
+          "2025-01-01",
+          "2025-12-31",
+        );
+
+        expect(result.groups[0].confidence).toBe("very_high");
+      });
+
+      it("never ranks split parents very high, since their lines may differ", async () => {
+        scopedManager.query.mockResolvedValue([
+          row({ id: "tx-1", category_id: null, is_split: true }),
+          row({ id: "tx-2", category_id: null, is_split: true }),
+        ]);
+
+        const result = await service.getDuplicateTransactions(
+          mockUserId,
+          "2025-01-01",
+          "2025-12-31",
+        );
+
+        expect(result.groups[0].confidence).toBe("high");
+        expect(result.groups[0].transactions[0].isSplit).toBe(true);
+      });
+
+      it("drops the whole group to high when one member's category differs", async () => {
+        scopedManager.query.mockResolvedValue([
+          row({ id: "tx-1" }),
+          row({ id: "tx-2" }),
+          row({ id: "tx-3", category_id: "cat-dining" }),
+        ]);
+
+        const result = await service.getDuplicateTransactions(
+          mockUserId,
+          "2025-01-01",
+          "2025-12-31",
+        );
+
+        expect(result.groups).toHaveLength(1);
+        expect(result.groups[0].transactions).toHaveLength(3);
+        expect(result.groups[0].confidence).toBe("high");
+        expect(result.groups[0].reasonCode).toBe("same_date_amount_payee");
+      });
+
+      it("sorts very high groups ahead of a larger high group", async () => {
+        scopedManager.query.mockResolvedValue([
+          row({ id: "tx-1", amount: "-10.00" }),
+          row({ id: "tx-2", amount: "-10.00" }),
+          row({ id: "tx-3", amount: "-900.00", category_id: "cat-a" }),
+          row({ id: "tx-4", amount: "-900.00", category_id: "cat-b" }),
+        ]);
+
+        const result = await service.getDuplicateTransactions(
+          mockUserId,
+          "2025-01-01",
+          "2025-12-31",
+        );
+
+        expect(result.groups.map((g) => g.confidence)).toEqual([
+          "very_high",
+          "high",
+        ]);
+      });
+
+      it("ranks a one-cent difference high, never very high", async () => {
+        scopedManager.query.mockResolvedValue([
+          row({ id: "tx-1", amount: "54.20" }),
+          row({ id: "tx-2", amount: "54.21" }),
+        ]);
+
+        const result = await service.getDuplicateTransactions(
+          mockUserId,
+          "2025-01-01",
+          "2025-12-31",
+        );
+
+        expect(result.groups).toHaveLength(1);
+        expect(result.groups[0].confidence).toBe("high");
+      });
+
+      it("ranks the same figure in two currencies high, never very high", async () => {
+        scopedManager.query.mockResolvedValue([
+          row({ id: "tx-1", account_id: "acct-usd", currency_code: "USD" }),
+          row({ id: "tx-2", account_id: "acct-cad", currency_code: "CAD" }),
+        ]);
+
+        const result = await service.getDuplicateTransactions(
+          mockUserId,
+          "2025-01-01",
+          "2025-12-31",
+        );
+
+        expect(result.groups[0].confidence).toBe("high");
+      });
+
+      it("ranks one charge on two accounts high, never very high", async () => {
+        scopedManager.query.mockResolvedValue([
+          row({ id: "tx-1", account_id: "acct-chequing" }),
+          row({ id: "tx-2", account_id: "acct-visa", account_name: "Visa" }),
+        ]);
+
+        const result = await service.getDuplicateTransactions(
+          mockUserId,
+          "2025-01-01",
+          "2025-12-31",
+        );
+
+        expect(result.groups[0].confidence).toBe("high");
+      });
+
+      it("reports the sensitivity's day window and a code for a near-date match", async () => {
+        scopedManager.query.mockResolvedValue([
+          row({ id: "tx-1", transaction_date: "2025-06-15" }),
+          row({ id: "tx-2", transaction_date: "2025-06-17" }),
+        ]);
+
+        const result = await service.getDuplicateTransactions(
+          mockUserId,
+          "2025-01-01",
+          "2025-12-31",
+          "high",
+        );
+
+        expect(result.groups[0].confidence).toBe("medium");
+        expect(result.groups[0].reasonCode).toBe(
+          "same_payee_amount_within_days",
+        );
+        expect(result.groups[0].windowDays).toBe(3);
+      });
+
+      it("joins the category and its parent for the displayed path", async () => {
+        scopedManager.query.mockResolvedValue([]);
+
+        await service.getDuplicateTransactions(
+          mockUserId,
+          undefined,
+          "2025-12-31",
+        );
+
+        const sql = scopedManager.query.mock.calls[0][0] as string;
+        expect(sql).toContain("LEFT JOIN categories c ON c.id = t.category_id");
+        expect(sql).toContain("LEFT JOIN categories pc ON pc.id = c.parent_id");
+      });
     });
   });
 });

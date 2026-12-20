@@ -1,15 +1,19 @@
+import type { KmySyncResult } from "../kmy/sync/kmy-sync-summary";
 import {
   AccountSubType,
   AccountType,
 } from "../../accounts/entities/account.entity";
 import { FrequencyType } from "../../scheduled-transactions/dto/create-scheduled-transaction.dto";
 import { MnyImportOptions } from "./model/mny-import-options";
+import type { MnyNameFixes } from "./model/mny-import-model";
+import type { KmyFileSummary } from "./model/import-source";
 import {
   MnyWarningSummary,
   summarizeWarnings,
   warningLookup,
 } from "./model/mny-warnings";
 import { MnyEra, MnyFileCounts, MnyParsedFile } from "./mny-parser.service";
+import type { MappedCategoryAttributeSet } from "./map/map-category-attributes";
 
 /**
  * What the wizard's review step gets: summaries only, never row data.
@@ -41,6 +45,11 @@ export interface MnyPreviewAccount {
   readonly favourite: boolean;
   /** True for Money's watch accounts, which import excluded from net worth. */
   readonly excludeFromNetWorth: boolean;
+  /**
+   * The `key` of the other half of an investment pair, or null. The server
+   * includes or drops a pair as one, by its investment account's handle.
+   */
+  readonly linkedKey: string | null;
 }
 
 /**
@@ -95,6 +104,21 @@ export interface MnyPreviewCounts {
   readonly billsDetected: number;
   /** Bill series the mapper could not use (no template, no usable date). */
   readonly billsSkipped: number;
+  /**
+   * Category groups the file's categories use; the import reuses a group of
+   * the same name. Set only for a Money file, like the three below.
+   */
+  readonly categoryGroupsToImport?: number;
+  /** Tax forms the file's tax lines sit on; a form of the same name is reused. */
+  readonly taxFormsToImport?: number;
+  /** Distinct tax lines in use; a line of the same form, number and name is reused. */
+  readonly taxFormLinesToImport?: number;
+  /** Categories with tax settings: Include on Tax Reports ticked, or a tax line. */
+  readonly taxCategoriesToImport?: number;
+  /** Payee aliases the KMyMoney rules become; set only for a KMyMoney file. */
+  readonly payeeAliasesToCreate?: number;
+  /** Payees that get a default category; set only for a KMyMoney file. */
+  readonly payeeDefaultCategoriesToSet?: number;
 }
 
 export interface MnyPreview {
@@ -122,6 +146,21 @@ export interface MnyPreview {
   readonly warnings: readonly MnyWarningSummary[];
   /** The option set the import will use, with server-computed defaults filled. */
   readonly options: MnyImportOptions;
+  /** Set only for a KMyMoney file; absent means a Money file. */
+  readonly sourceFormat?: "kmy";
+  /** Set only for a KMyMoney file. */
+  readonly kmyFile?: KmyFileSummary;
+  /**
+   * KMyMoney only: what this upload does as a sync (mode, counts, conflicts,
+   * deletions), docs/specs/kmymoney-sync.md section 7.
+   */
+  readonly kmySync?: KmySyncResult;
+  /**
+   * Names too long for their column, which the wizard offers to rename; the
+   * names the import would use are in `options.renames`. Set only for a
+   * KMyMoney file.
+   */
+  readonly nameFixes?: MnyNameFixes;
 }
 
 export interface BuildPreviewInput {
@@ -129,6 +168,25 @@ export interface BuildPreviewInput {
   readonly stagedFileId: string;
   readonly filename: string;
   readonly sizeBytes: number;
+}
+
+function categoryAttributeCounts(
+  attributes: MappedCategoryAttributeSet,
+): Pick<
+  MnyPreviewCounts,
+  | "categoryGroupsToImport"
+  | "taxFormsToImport"
+  | "taxFormLinesToImport"
+  | "taxCategoriesToImport"
+> {
+  return {
+    categoryGroupsToImport: attributes.groups.length,
+    taxFormsToImport: attributes.forms.length,
+    taxFormLinesToImport: attributes.lines.length,
+    taxCategoriesToImport: [...attributes.byHandle.values()].filter(
+      (category) => category.taxTreatment !== null,
+    ).length,
+  };
 }
 
 export function buildPreview(input: BuildPreviewInput): MnyPreview {
@@ -164,10 +222,12 @@ export function buildPreview(input: BuildPreviewInput): MnyPreview {
       transactionCount: parsed.transactionCounts.get(account.key) ?? 0,
       investmentCount: parsed.investmentCounts.get(account.key) ?? 0,
       openingBalance: account.openingBalance,
-      finalBalance: parsed.expectedBalances.get(account.key) ?? 0,
+      finalBalance:
+        (parsed.fileBalances ?? parsed.expectedBalances).get(account.key) ?? 0,
       closed: account.closed,
       favourite: account.favourite,
       excludeFromNetWorth: account.excludeFromNetWorth,
+      linkedKey: account.linkedKey,
     }),
   );
 
@@ -205,6 +265,20 @@ export function buildPreview(input: BuildPreviewInput): MnyPreview {
         : 0,
       billsDetected: parsed.bills.bills.length,
       billsSkipped: parsed.bills.skipped,
+      ...(parsed.categoryAttributes
+        ? categoryAttributeCounts(parsed.categoryAttributes)
+        : {}),
+      ...(parsed.sourceFormat === "kmy"
+        ? {
+            payeeAliasesToCreate: parsed.payees.payees.reduce(
+              (total, payee) => total + (payee.aliases?.length ?? 0),
+              0,
+            ),
+            payeeDefaultCategoriesToSet: parsed.payees.payees.filter(
+              (payee) => (payee.defaultCategoryHandle ?? null) !== null,
+            ).length,
+          }
+        : {}),
     },
     fileCounts: parsed.fileCounts,
     missingTables: parsed.missingTables,
@@ -217,5 +291,8 @@ export function buildPreview(input: BuildPreviewInput): MnyPreview {
       }),
     ),
     options: parsed.options,
+    ...(parsed.sourceFormat === "kmy" ? { sourceFormat: "kmy" as const } : {}),
+    ...(parsed.kmyFile !== undefined ? { kmyFile: parsed.kmyFile } : {}),
+    ...(parsed.nameFixes !== undefined ? { nameFixes: parsed.nameFixes } : {}),
   };
 }

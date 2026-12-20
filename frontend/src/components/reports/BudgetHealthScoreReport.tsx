@@ -5,6 +5,7 @@ import { Skeleton } from '@/components/ui/LoadingSkeleton';
 import { budgetsApi } from '@/lib/budgets';
 import { BudgetHealthGauge } from '@/components/budgets/BudgetHealthGauge';
 import { ReportToolbarActions } from '@/components/reports/ReportToolbarActions';
+import { ReportToolbar } from '@/components/reports/ReportToolbar';
 import { ReportError } from '@/components/reports/ReportError';
 import { SortableHeader } from '@/components/ui/SortableHeader';
 import { CAPTION_CLASS, CellLabel, PHONE_HEADER_CLASS } from '@/components/ui/Table';
@@ -13,11 +14,19 @@ import type {
   SortColumnsByField as TableSortColumnsByField,
 } from '@/components/ui/Table';
 import { useTranslations } from 'next-intl';
+import { useBudgetPartialReason } from '@/hooks/useBudgetPartialReason';
 import { useReportData } from '@/hooks/useReportData';
 import { useSortableTable, compareValues } from '@/hooks/useSortableTable';
 import type { HealthScoreCategoryDetail } from '@/types/budget';
 
 import { useNumberFormat } from '@/hooks/useNumberFormat';
+import { CARD_CLASS } from '@/components/ui/Card';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { DateRangeSelector } from '@/components/ui/DateRangeSelector';
+import { useReportPeriod } from '@/hooks/useReportPeriod';
+import { REPORT_RANGES_MONTHLY } from '@/lib/report-period';
+import { budgetReportMonths } from '@/lib/budget-report-months';
+import { withFloatLineName } from '@/components/budgets/utils/budget-line-name';
 function getImpactColor(impact: number): string {
   if (impact > 0) return 'text-green-600 dark:text-green-400';
   if (impact < 0) return 'text-red-600 dark:text-red-400';
@@ -164,6 +173,8 @@ const FIGURE_CELL =
 
 export function BudgetHealthScoreReport() {
   const t = useTranslations('reports');
+  const tb = useTranslations('budgets');
+  const partialReasonOf = useBudgetPartialReason();
   const { formatPercentTrimmed } = useNumberFormat();
   const chartRef = useRef<HTMLDivElement>(null);
 
@@ -174,6 +185,16 @@ export function BudgetHealthScoreReport() {
     return t('budgetHealthScore.groupUncategorized');
   }, [t]);
   const [selectedBudgetIdState, setSelectedBudgetId] = useState<string>('');
+  // MTD is the current period, scored exactly as the budget page scores it;
+  // any other period is scored by the server as one combined period.
+  const { dateRange, setDateRange, startDate, setStartDate, endDate, setEndDate, resolvedRange, isValid, periodNav } =
+    useReportPeriod({ defaultRange: 'mtd', alignment: 'month' });
+  const reportMonths = useMemo(
+    () => (isValid ? budgetReportMonths(resolvedRange) : null),
+    [isValid, resolvedRange],
+  );
+  const startMonth = reportMonths?.startMonth;
+  const endMonth = reportMonths?.endMonth;
   const { sortField, sortDirection, handleSort } = useSortableTable<CategoryImpactSortField>(
     'reports.budget-health-score.categoryImpact.sort',
     { field: 'impact', direction: 'asc' },
@@ -203,22 +224,17 @@ export function BudgetHealthScoreReport() {
     reload: reloadScore,
   } = useReportData(
     () =>
-      selectedBudgetId
-        ? budgetsApi.getHealthScore(selectedBudgetId)
+      selectedBudgetId && endMonth
+        ? budgetsApi.getHealthScore(selectedBudgetId, { startMonth, endMonth })
         : Promise.resolve(null),
-    [selectedBudgetId],
+    [selectedBudgetId, startMonth, endMonth],
   );
 
-  const isLoading = budgetsLoading || scoreLoading;
-  const error = budgetsError || scoreError;
-  const reload = () => {
-    reloadBudgets();
-    reloadScore();
-  };
 
   const sortedCategoryScores = useMemo(() => {
     if (!healthScore) return [];
-    const sorted = [...healthScore.categoryScores].sort((a, b) => {
+    // The float is named in the reader's language, and sorted by that name.
+    const sorted = withFloatLineName(healthScore.categoryScores, tb('lineNames.float')).sort((a, b) => {
       let comparison = 0;
       switch (sortField) {
         case 'category':
@@ -230,7 +246,7 @@ export function BudgetHealthScoreReport() {
           // localized reader's rows in an order unrelated to what they see, and
           // a null group sorts as an empty string rather than beside its
           // "Uncategorized" label.
-          comparison = compareValues(getGroupLabel(a.categoryGroup), getGroupLabel(b.categoryGroup));
+          comparison = compareValues(getGroupLabel(a.effectiveCategoryGroup ?? a.categoryGroup), getGroupLabel(b.effectiveCategoryGroup ?? b.categoryGroup));
           break;
         case 'percentUsed':
           comparison = compareValues(a.percentUsed, b.percentUsed);
@@ -242,7 +258,7 @@ export function BudgetHealthScoreReport() {
       return sortDirection === 'asc' ? comparison : -comparison;
     });
     return sorted;
-  }, [healthScore, sortField, sortDirection, getGroupLabel]);
+  }, [healthScore, sortField, sortDirection, getGroupLabel, tb]);
 
   // The four sortable columns, keyed by field so the record is exhaustive and
   // each entry must name its own key (see `SortColumnsByField`).
@@ -256,7 +272,7 @@ export function BudgetHealthScoreReport() {
     group: {
       field: 'group',
       label: t('budgetHealthScore.colGroup'),
-      value: (cat) => getGroupLabel(cat.categoryGroup),
+      value: (cat) => getGroupLabel(cat.effectiveCategoryGroup ?? cat.categoryGroup),
       headerAlign: 'left',
     },
     percentUsed: {
@@ -293,19 +309,22 @@ export function BudgetHealthScoreReport() {
     // export silently re-order the tie groups of a Group- or %-sorted table.
     const headers = sortColumns.map((col) => col.label);
     const rows = healthScore
-      ? [...healthScore.categoryScores]
+      ? withFloatLineName(healthScore.categoryScores, tb('lineNames.float'))
           .sort((a, b) => a.impact - b.impact)
           .map((cat) => sortColumns.map((col) => col.value(cat)))
       : [];
-    const scoreColor = healthScore
-      ? healthScore.score >= 80 ? '#16a34a' : healthScore.score >= 60 ? '#ca8a04' : '#dc2626'
-      : '#111827';
+    const score = healthScore?.score ?? null;
+    const scoreColor = score === null
+      ? '#111827'
+      : score >= 80 ? '#16a34a' : score >= 60 ? '#ca8a04' : '#dc2626';
     await exportToPdf({
       title: t('budgetHealthScore.pdfTitle'),
-      summaryCards: healthScore ? [
-        { label: t('budgetHealthScore.finalScore'), value: `${healthScore.score}/100`, color: scoreColor },
+      // An unknown score has no figure to print: the cards are left out.
+      summaryCards: score !== null ? [
+        { label: t('budgetHealthScore.finalScore'), value: `${score}/100`, color: scoreColor },
       ] : undefined,
-      tableData: healthScore ? {
+      // No breakdown rows for an unknown score: "null" must never print.
+      tableData: healthScore && score !== null ? {
         headers: [t('budgetHealthScore.colCategory'), t('budgetHealthScore.colScoreImpact')],
         rows: [
           [t('budgetHealthScore.baseScore'), String(healthScore.breakdown.baseScore)],
@@ -313,7 +332,7 @@ export function BudgetHealthScoreReport() {
           [t('budgetHealthScore.essentialPenalty'), `-${healthScore.breakdown.essentialWeightPenalty}`],
           [t('budgetHealthScore.underBudgetBonus'), `+${healthScore.breakdown.underBudgetBonus}`],
           [t('budgetHealthScore.improvingBonus'), `+${healthScore.breakdown.trendBonus}`],
-          [t('budgetHealthScore.finalScore'), String(healthScore.score)],
+          [t('budgetHealthScore.finalScore'), String(score)],
         ],
       } : undefined,
       additionalTables: rows.length > 0 ? [{
@@ -325,13 +344,16 @@ export function BudgetHealthScoreReport() {
     });
   };
 
-  if (error) {
-    return <ReportError onRetry={reload} />;
+  // The budget list is a one-shot prerequisite: it resolves before the
+  // period's date fields exist. The score's own error and load render inside
+  // the one tree below, so a reload never unmounts a date being typed.
+  if (budgetsError) {
+    return <ReportError onRetry={reloadBudgets} />;
   }
 
-  if (isLoading) {
+  if (budgetsLoading) {
     return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
+      <div className={`${CARD_CLASS} p-6`}>
         <div className="space-y-4">
           <Skeleton className="h-8 w-1/3" />
           <div className="h-40 w-40 bg-gray-200 dark:bg-gray-700 rounded-full mx-auto" />
@@ -343,7 +365,7 @@ export function BudgetHealthScoreReport() {
 
   if (budgets.length === 0) {
     return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6 text-center">
+      <div className={`${CARD_CLASS} p-6 text-center`}>
         <p className="text-gray-500 dark:text-gray-400">
           {t('budgetHealthScore.noBudgets')}
         </p>
@@ -353,32 +375,70 @@ export function BudgetHealthScoreReport() {
 
   return (
     <div className="space-y-6">
-      {/* Budget selector */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
-        <div className="flex flex-wrap gap-3 items-center justify-between">
-          <select
-            value={selectedBudgetId}
-            onChange={(e) => setSelectedBudgetId(e.target.value)}
-            className="px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
-          >
-            {budgets.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
-            ))}
-          </select>
-          <ReportToolbarActions onExportPdf={handleExportPdf} />
-        </div>
+      {/* Budget and period selectors */}
+      <div className={`${CARD_CLASS} p-4`}>
+        <ReportToolbar
+          account={
+            <select
+              value={selectedBudgetId}
+              onChange={(e) => setSelectedBudgetId(e.target.value)}
+              className="px-3 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+            >
+              {budgets.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+          }
+          dateRange={
+            <DateRangeSelector
+              ranges={REPORT_RANGES_MONTHLY}
+              value={dateRange}
+              onChange={setDateRange}
+              periodNav={periodNav}
+              showCustom
+              customStartDate={startDate}
+              onCustomStartDateChange={setStartDate}
+              customEndDate={endDate}
+              onCustomEndDateChange={setEndDate}
+            />
+          }
+          actions={
+            <ReportToolbarActions onExportPdf={handleExportPdf} />
+          }
+        />
       </div>
 
-      {healthScore && (
+      {scoreError && <ReportError onRetry={reloadScore} />}
+
+      {!scoreError && scoreLoading && (
+        <div className={`${CARD_CLASS} p-6`}>
+          <div className="space-y-4">
+            <div className="h-40 w-40 bg-gray-200 dark:bg-gray-700 rounded-full mx-auto" />
+            <Skeleton className="h-32 w-full" />
+          </div>
+        </div>
+      )}
+
+      {!scoreError && !scoreLoading && healthScore?.budgetedInPeriod === false && (
+        <div className={`${CARD_CLASS} p-6`}>
+          <EmptyState title={t('budgetHealthScore.nothingBudgeted')} />
+        </div>
+      )}
+
+      {!scoreError && !scoreLoading && healthScore && healthScore.budgetedInPeriod !== false && (
         <>
           {/* Gauge */}
           <div ref={chartRef} className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <BudgetHealthGauge score={healthScore.score} />
+            <BudgetHealthGauge
+              score={healthScore.score}
+              partialReason={partialReasonOf(healthScore.missingRatePairs)}
+            />
 
-            {/* Score Breakdown */}
-            <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4 sm:p-6">
+            {/* Score Breakdown: there is nothing to break down for an unknown score. */}
+            {healthScore.score !== null && (
+            <div className={`${CARD_CLASS} p-4 sm:p-6`}>
               <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">
                 {t('budgetHealthScore.scoreBreakdown')}
               </h2>
@@ -419,14 +479,24 @@ export function BudgetHealthScoreReport() {
                 </div>
               </div>
             </div>
+            )}
           </div>
 
           {/* Per-Category Impact */}
-          <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4 sm:p-6">
+          <div className={`${CARD_CLASS} p-4 sm:p-6`}>
             <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">
               {t('budgetHealthScore.categoryImpact')}
             </h2>
-            {healthScore.categoryScores.length === 0 ? (
+            {healthScore.score === null ? (
+              // Not "no categories": the lines exist but their figures are unknown.
+              <p
+                className="text-sm text-gray-500 dark:text-gray-400"
+                data-testid="health-partial-note"
+                role="note"
+              >
+                {partialReasonOf(healthScore.missingRatePairs)}
+              </p>
+            ) : healthScore.categoryScores.length === 0 ? (
               <p className="text-sm text-gray-500 dark:text-gray-400">
                 {t('budgetHealthScore.noCategories')}
               </p>
@@ -533,7 +603,7 @@ export function BudgetHealthScoreReport() {
                             {columns.category.value(cat)}
                           </td>
                           <td role="cell" className={`col-start-1 row-start-2 min-w-0 p-0 sm:table-cell ${cellPadding(columns.group)}`}>
-                            <span className={`px-2 py-0.5 text-xs font-medium rounded max-sm:inline-block max-sm:max-w-full ${getGroupColor(cat.categoryGroup)}`}>
+                            <span className={`px-2 py-0.5 text-xs font-medium rounded max-sm:inline-block max-sm:max-w-full ${getGroupColor(cat.effectiveCategoryGroup ?? cat.categoryGroup)}`}>
                               {columns.group.value(cat)}
                             </span>
                           </td>

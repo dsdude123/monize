@@ -3,7 +3,11 @@ import { DataSource } from "typeorm";
 import { withScopedDb } from "../common/db/scoped-db";
 import { FxAggregate } from "../common/fx-aggregate";
 import { convertWithRateLookup } from "../common/currency-conversion.util";
-import { roundMoney } from "../common/round.util";
+import {
+  FIAT_MONEY_DECIMALS,
+  moneyDecimalsFor,
+  roundMoney,
+} from "../common/round.util";
 import {
   applyActionToQuantity,
   INVESTMENT_REPLAY_ORDER_SQL,
@@ -24,11 +28,12 @@ import { ExchangeRateService } from "../currencies/exchange-rate.service";
 import { SecurityPriceService } from "../securities/security-price.service";
 import {
   BondValuationService,
-  ownLotsGrossValue,
   SecurityValueByAccount,
 } from "../bonds/bond-valuation.service";
+import { bondHoldingValue } from "../bonds/bond-holding-value";
 import { preferredCurrency } from "../common/default-currency.util";
 import { LEDGER_MOVEMENT_PREDICATE } from "../common/ledger-balance.sql";
+import { loadProvisionalCounts } from "../common/provisional-count.util";
 
 /**
  * One account's worth at the end of a single day.
@@ -42,6 +47,14 @@ export interface AccountBalanceAsOf {
   accountId: string;
   currencyCode: string;
   balance: number;
+  /**
+   * How many provisional transfer amounts (Monize's estimates, awaiting the
+   * other account's own import) are inside `balance`: non-VOID legs dated on
+   * or before `asOfDate`. `balance` is unchanged by them; the count is what a
+   * reader is told about it (`docs/specs/provisional-amounts.md`
+   * section 6, P5). Zero before the account existed, as `balance` is.
+   */
+  provisionalCount: number;
   marketValue: number | null;
   knownMarketValueSubtotal: number;
   unpricedHoldingsCount: number;
@@ -143,7 +156,7 @@ type AccountPositions = Map<string, Map<string, number>>;
 /** The market-value half of one account's row -- everything but the ledger sum. */
 type AccountValuation = Omit<
   AccountBalanceAsOf,
-  "accountId" | "currencyCode" | "balance" | "existsAsOf"
+  "accountId" | "currencyCode" | "balance" | "provisionalCount" | "existsAsOf"
 >;
 
 /** The securities still held (non-zero) anywhere in a replay. */
@@ -330,6 +343,15 @@ export class AccountBalancesReportService {
       this.ledgerBalances(userId, asOfDate, jointAccountIds, restriction),
       this.firstActivityDates(userId, jointAccountIds, restriction),
     ]);
+    // Over the accounts the query above already scoped, so a restriction or a
+    // joint grant bounds the count exactly as it bounds the balance.
+    const provisional = await withScopedDb(this.dataSource, (m) =>
+      loadProvisionalCounts(
+        m,
+        accounts.map((a) => a.id),
+        [asOfDate],
+      ),
+    );
 
     const marketDate = marketDateFor(asOfDate);
 
@@ -419,6 +441,9 @@ export class AccountBalancesReportService {
         // Before its inception the account held nothing, so the opening balance
         // the ledger sum would otherwise carry does not travel back with it.
         const balance = existsAsOf ? (ledgerBalances.get(a.id) ?? 0) : 0;
+        const provisionalCount = existsAsOf
+          ? provisional.of(a.id, asOfDate)
+          : 0;
         const valuation = marketValues.get(a.id);
         // A row that holds no securities has no market value to report -- that
         // is "does not apply", which is why the completeness flag stays true
@@ -428,6 +453,7 @@ export class AccountBalancesReportService {
             accountId: a.id,
             currencyCode: a.currency_code,
             balance,
+            provisionalCount,
             marketValue: null,
             knownMarketValueSubtotal: 0,
             unpricedHoldingsCount: 0,
@@ -444,6 +470,7 @@ export class AccountBalancesReportService {
           accountId: a.id,
           currencyCode: a.currency_code,
           balance,
+          provisionalCount,
           ...valuation,
           existsAsOf,
         };
@@ -462,20 +489,41 @@ export class AccountBalancesReportService {
     jointAccountIds: string[],
     restriction: string[] | null,
   ): Promise<Map<string, number>> {
-    const rows: Array<{ id: string; balance: string }> = await this.scopedQuery(
+    // Each balance is in its account's own currency, before any conversion,
+    // so it rounds at that currency's precision; the places ride along in
+    // the same statement rather than a read per account.
+    const rows: Array<{
+      id: string;
+      balance: string;
+      decimal_places?: number | string | null;
+    }> = await this.scopedQuery(
       `SELECT a.id,
-                COALESCE(a.opening_balance, 0) + COALESCE(SUM(t.amount), 0) AS balance
+                COALESCE(a.opening_balance, 0) + COALESCE(SUM(t.amount), 0) AS balance,
+                c.decimal_places
            FROM accounts a
+           LEFT JOIN currencies c ON c.code = a.currency_code
            LEFT JOIN transactions t ON t.account_id = a.id
             AND ${LEDGER_MOVEMENT_PREDICATE}
             AND t.transaction_date <= $2
           WHERE (a.user_id = $1 OR a.id = ANY($3::UUID[]))
             AND ($4::UUID[] IS NULL OR a.id = ANY($4::UUID[]))
-          GROUP BY a.id, a.opening_balance`,
+          GROUP BY a.id, a.opening_balance, c.decimal_places`,
       [userId, asOfDate, jointAccountIds, restriction],
     );
 
-    return new Map(rows.map((r) => [r.id, roundMoney(Number(r.balance))]));
+    return new Map(
+      rows.map((r) => [
+        r.id,
+        roundMoney(
+          Number(r.balance),
+          moneyDecimalsFor(
+            r.decimal_places === null || r.decimal_places === undefined
+              ? null
+              : Number(r.decimal_places),
+          ),
+        ),
+      ]),
+    );
   }
 
   /**
@@ -679,23 +727,33 @@ export class AccountBalancesReportService {
         if (Math.abs(quantity) <= QUANTITY_EPSILON) continue;
         // A bond-linked position is its own account's lots, or unknown.
         const isLinked = bondValues.has(securityId);
-        const own = isLinked
-          ? ownLotsGrossValue(bondValues.get(securityId), account.id, quantity)
-          : null;
         const price = prices.prices.get(securityId);
+        const own = isLinked
+          ? bondHoldingValue(
+              bondValues.get(securityId),
+              account.id,
+              quantity,
+              price,
+            )
+          : null;
         // An unpriced position is unknown, not free. Folding it in at zero is
         // what makes a partial valuation look like a settled one.
         if (isLinked ? own === null || "unpriced" in own : price == null) {
           unpriced.add(securityId);
           continue;
         }
-        if (!isLinked && prices.approximated.has(securityId))
+        // A linked holding worth the engine's lots used no stored close; one
+        // worth the person's price used it, approximated or not.
+        if (
+          (own === null || ("basis" in own && own.basis === "MARKET_PRICE")) &&
+          prices.approximated.has(securityId)
+        )
           approximatedPrices.add(securityId);
         const securityCurrency =
           securityCurrencies.get(securityId) ?? account.currencyCode;
         const converted = convertWithRateLookup(
-          own !== null && "grossValue" in own
-            ? Number(own.grossValue)
+          own !== null && "marketValue" in own
+            ? Number(own.marketValue)
             : quantity * (price as number),
           securityCurrency,
           account.currencyCode,
@@ -722,7 +780,11 @@ export class AccountBalancesReportService {
         );
       }
       const complete = aggregate.isComplete && unpriced.size === 0;
-      const knownSubtotal = roundMoney(aggregate.knownSubtotal);
+      // Investment positions are fiat (INV-CRYPTO-001).
+      const knownSubtotal = roundMoney(
+        aggregate.knownSubtotal,
+        FIAT_MONEY_DECIMALS,
+      );
       if (approximatedPrices.size > 0 || approximatedPairs.size > 0) {
         this.logger.log(
           `Account ${account.id} valuation at ${asOfDate} uses the closest available data: ` +

@@ -1,6 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import {
+  estimateAmountOn,
+  estimateEntryOn,
+  estimatedOccurrenceAmount,
+  estimatedOccurrenceOriginalAmount,
   nextOccurrenceEffectiveAmount,
+  occurrenceFollowsEstimate,
   occurrenceAccountIds,
   occurrencePin,
   occurrenceSettlementAccountId,
@@ -8,6 +13,7 @@ import {
   overrideEffectiveAmount,
   scheduleEffectiveAmount,
   sumEffectiveOccurrences,
+  withoutTransferLines,
 } from './scheduled-effective-amount';
 import { isComplete } from './currency-total';
 import type {
@@ -503,5 +509,159 @@ describe('the accounts an occurrence touches', () => {
     expect(
       occurrenceTouchesAccounts(occurrence(), schedule, accountsById, new Set(['chequing-1'])),
     ).toBe(false);
+  });
+});
+
+describe('estimated amounts (issue #2096)', () => {
+  const estimated = (overrides: Partial<ScheduledTransaction> = {}) =>
+    ({
+      id: 'st-heat',
+      amount: -999,
+      currencyCode: 'CAD',
+      isInvestment: false,
+      isSplit: false,
+      isTransfer: false,
+      amountIsEstimated: true,
+      amountEstimate: {
+        status: 'estimated',
+        currencyCode: 'CAD',
+        months: { '2025-02': { amount: -220, basis: 'seasonal' } },
+        paymentCount: 3,
+        latestPaymentDate: '2025-01-10',
+        growthRate: null,
+        historyMonths: 24,
+        missingPair: null,
+      },
+      ...overrides,
+    }) as ScheduledTransaction;
+
+  it("reads the month's estimate, never the snapshot", () => {
+    expect(estimatedOccurrenceAmount(estimated(), '2025-02-10')).toBe(-220);
+    // A month the estimate does not hold is unknown, not -999.
+    expect(estimatedOccurrenceAmount(estimated(), '2025-09-10')).toBeNull();
+    expect(
+      estimatedOccurrenceAmount(estimated({ amountEstimate: null }), '2025-02-10'),
+    ).toBeNull();
+  });
+
+  // Issue #2458: a foreign-currency bill's month carries the biller's figure.
+  it("reads a foreign-currency bill's biller-currency estimate", () => {
+    const foreign = estimated({
+      originalCurrencyCode: 'USD',
+      originalAmount: -100,
+      amountEstimate: {
+        ...estimated().amountEstimate!,
+        originalCurrencyCode: 'USD',
+        exchangeRate: 1.4,
+        months: { '2025-02': { amount: -154, basis: 'recent', originalAmount: -110 } },
+      },
+    });
+    expect(estimatedOccurrenceOriginalAmount(foreign, '2025-02-10')).toBe(-110);
+    expect(estimatedOccurrenceAmount(foreign, '2025-02-10')).toBe(-154);
+    // A month it does not hold is unknown, never the stored -100.
+    expect(estimatedOccurrenceOriginalAmount(foreign, '2025-09-10')).toBeNull();
+    expect(estimatedOccurrenceOriginalAmount(estimated(), '2025-02-10')).toBeUndefined();
+    expect(
+      estimatedOccurrenceOriginalAmount({ ...foreign, amountIsEstimated: false }, '2025-02-10'),
+    ).toBeUndefined();
+  });
+
+  it('is undefined for a schedule that does not estimate', () => {
+    expect(
+      estimatedOccurrenceAmount(estimated({ amountIsEstimated: false }), '2025-02-10'),
+    ).toBeUndefined();
+    expect(occurrenceFollowsEstimate(estimated({ amountIsEstimated: undefined }))).toBe(false);
+  });
+
+  it('lets an override that states an amount or lines govern its occurrence', () => {
+    const st = estimated();
+    expect(occurrenceFollowsEstimate(st)).toBe(true);
+    expect(occurrenceFollowsEstimate(st, { amount: null, isSplit: null })).toBe(true);
+    expect(occurrenceFollowsEstimate(st, { amount: -250, isSplit: null })).toBe(false);
+    expect(occurrenceFollowsEstimate(st, { amount: null, isSplit: true })).toBe(false);
+  });
+
+  it('reads a preview estimate by month', () => {
+    expect(estimateAmountOn(estimated().amountEstimate, '2025-02-28')).toBe(-220);
+    expect(estimateAmountOn(null, '2025-02-28')).toBeNull();
+  });
+
+  describe("a transfer's balance floors (issue #2164)", () => {
+    // The card's statement closed on Feb 5 owing 2700; the open cycle owes 300.
+    const transfer = () =>
+      estimated({
+        isTransfer: true,
+        amountEstimate: {
+          status: 'estimated',
+          currencyCode: 'CAD',
+          months: {
+            '2025-02': { amount: -2000, basis: 'recent' },
+            '2025-03': { amount: -2000, basis: 'recent' },
+            '2025-04': { amount: -2000, basis: 'recent' },
+          },
+          paymentCount: 3,
+          latestPaymentDate: '2025-01-26',
+          growthRate: null,
+          historyMonths: 24,
+          missingPair: null,
+          floors: [
+            {
+              after: '2025-02-05',
+              through: '2025-03-05',
+              months: {
+                '2025-02': { amount: -2700, basis: 'balance' },
+                '2025-03': { amount: -2700, basis: 'balance' },
+              },
+            },
+            {
+              after: '2025-03-05',
+              through: '2025-04-05',
+              months: {
+                '2025-03': { amount: -2000, basis: 'recent' },
+                '2025-04': { amount: -2000, basis: 'recent' },
+              },
+            },
+          ],
+        },
+      });
+
+    it('reads a date a floor governs from the floor, as the server prices it', () => {
+      expect(estimatedOccurrenceAmount(transfer(), '2025-02-26')).toBe(-2700);
+      expect(estimateEntryOn(transfer().amountEstimate, '2025-02-26')?.basis).toBe('balance');
+      // The floor's bounds: after Feb 5, through Mar 5.
+      expect(estimatedOccurrenceAmount(transfer(), '2025-02-05')).toBe(-2000);
+      expect(estimatedOccurrenceAmount(transfer(), '2025-03-05')).toBe(-2700);
+      expect(estimatedOccurrenceAmount(transfer(), '2025-03-26')).toBe(-2000);
+    });
+
+    it('reads the plain month past every floor', () => {
+      expect(estimatedOccurrenceAmount(transfer(), '2025-04-26')).toBe(-2000);
+      expect(estimateEntryOn(transfer().amountEstimate, '2025-04-26')?.basis).toBe('recent');
+    });
+
+    it('reads the months alone from a server that sends no floors', () => {
+      const st = transfer();
+      const { floors: _floors, ...older } = st.amountEstimate!;
+      expect(estimateAmountOn(older, '2025-02-26')).toBe(-2000);
+    });
+  });
+});
+
+describe('withoutTransferLines', () => {
+  it('nets the lines from the amount and the direction, at the occurrence currency', () => {
+    expect(
+      withoutTransferLines({ amount: -0.00013345, currencyCode: 'BTC', directionAmount: -0.00013345 }, -0.00001),
+    ).toMatchObject({ amount: -0.00012345, directionAmount: -0.00012345 });
+  });
+
+  it('nets a known direction even when the amount is unknown', () => {
+    expect(
+      withoutTransferLines({ amount: null, currencyCode: 'CAD', directionAmount: -100 }, -70),
+    ).toEqual({ amount: null, currencyCode: 'CAD', directionAmount: -30 });
+  });
+
+  it('returns the occurrence unchanged without lines', () => {
+    const o = { amount: -100, currencyCode: 'CAD', directionAmount: -100 };
+    expect(withoutTransferLines(o, 0)).toBe(o);
   });
 });

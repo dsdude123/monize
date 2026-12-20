@@ -64,6 +64,7 @@
       "tag": "태그",
       "account": "계정",
       "scheduled_transaction": "예약됨",
+      "scheduled_posting": "예약됨",
       "security": "유가증권",
       "budget": "예산",
       "custom_report": "보고서"
@@ -86,7 +87,17 @@
       "CAPITAL_GAIN_SHORT": "단기 자본이득",
       "CAPITAL_GAIN_LONG": "장기 자본이득",
       "REDEEM": "CD/채권 상환",
-      "RETURN_OF_CAPITAL": "자본 환급"
+      "RETURN_OF_CAPITAL": "자본 환급",
+      "SHORT_SELL": "공매도",
+      "BUY_TO_COVER": "환매수",
+      "CAPITAL_GAIN_MEDIUM": "중기 자본이득",
+      "REINVEST_CAPITAL_GAIN_MEDIUM": "중기 자본이득 재투자",
+      "MISC_INCOME": "기타 수익",
+      "MISC_EXPENSE": "기타 지출",
+      "OPTION_GRANT": "옵션 부여",
+      "OPTION_VEST": "옵션 가득",
+      "OPTION_EXERCISE": "옵션 행사",
+      "OPTION_EXPIRE": "옵션 만료"
     },
     "descriptions": {
       "createdAccount": "계정 \"{name}\" 생성됨",
@@ -114,6 +125,7 @@
       "createdScheduledTransaction": "예약 거래 \"{name}\" 생성됨",
       "updatedScheduledTransaction": "예약 거래 \"{name}\" 업데이트됨",
       "deletedScheduledTransaction": "예약 거래 \"{name}\" 삭제됨",
+      "postedScheduledTransaction": "예약 거래 \"{name}\" 게시됨",
       "createdSecurity": "유가증권 \"{symbol}\" 생성됨",
       "updatedSecurity": "유가증권 \"{symbol}\" 업데이트됨",
       "deletedSecurity": "유가증권 \"{symbol}\" 삭제됨",
@@ -125,8 +137,12 @@
       "deletedTransaction": "거래 삭제됨 {payee} {amount}",
       "convertedToTransfer": "거래 {payee} {amount}을(를) 이체로 변환함",
       "convertedToTransaction": "이체 {payee} {amount}을(를) 거래로 변환함",
+      "confirmedTransactionAmount": "{payee} {amount}의 추정 금액 확인됨",
       "bulkUpdatedTransactions": "{count, plural, one {# 건의 거래} other {# 건의 거래}} 일괄 업데이트됨",
       "createdTransfer": "이체 생성됨 {from}에서 {to}으로 {amount}",
+      "editedTransfer": "이체 수정됨",
+      "changedTransferStatus": "이체 상태 변경됨",
+      "deletedTransfer": "이체 삭제됨",
       "createdInvestmentTransaction": "{action} 거래 생성됨",
       "updatedInvestmentTransaction": "{action} 거래 업데이트됨",
       "deletedInvestmentTransaction": "{action} 거래 삭제됨",
@@ -135,11 +151,13 @@
       "ranTransactionRule": "“{name}” 규칙을 {count, plural, other {# 건}}의 거래에 실행했습니다"
     },
     "undonePrefix": "취소됨: {description}",
-    "redonePrefix": "다시 실행됨: {description}"
+    "redonePrefix": "다시 실행됨: {description}",
+    "deletedTransactionsLink": "삭제된 거래"
   },
   "pageHeader": {
-    "helpAriaLabel": "이 섹션의 도움말을 위해 Monize 문서 열기",
-    "helpTooltip": "이 섹션의 도움말을 위해 Monize 문서 열기"
+    "helpAriaLabel": "이 페이지 도움말",
+    "helpTooltip": "이 페이지 도움말",
+    "collapsedTitleWithContext": "{title} – {context}"
   },
   "bootSplash": {
     "loading": "Monize 로드 중",

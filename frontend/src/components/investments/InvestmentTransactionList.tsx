@@ -1,12 +1,18 @@
 'use client';
 
+import { CARD_CLASS } from '@/components/ui/Card';
 import { useState, useMemo, useCallback, memo, Fragment } from 'react';
 import { useTranslations } from 'next-intl';
 import { useDateFormat } from '@/hooks/useDateFormat';
+import { useMainAccountName } from '@/hooks/useMainAccountName';
 import { DateInput } from '@/components/ui/DateInput';
-import { InvestmentTransaction } from '@/types/investment';
+import { InvestmentTransaction, type InvestmentRegisterFilterSecurity } from '@/types/investment';
+import { MultiSelect, type MultiSelectOption } from '@/components/ui/MultiSelect';
+import { RegisterSearchField } from '@/components/investments/RegisterSearchField';
+import type { SearchInterpretation } from '@/types/transaction';
 import {
   buildInvestmentTxActions,
+  InvestmentChargesValue,
   InvestmentPriceValue,
   InvestmentSharesValue,
   InvestmentTotalValue,
@@ -16,6 +22,7 @@ import {
 import { TransactionStatus } from '@/types/transaction';
 import { investmentsApi } from '@/lib/investments';
 import { getErrorMessage } from '@/lib/errors';
+import { offerUnsplitForRefusal } from '@/store/unsplitCashLegStore';
 import { nextCycleStatus } from '@/lib/transaction-status-cycle';
 import { StatusCellButton } from '@/components/transactions/StatusCellButton';
 import toast from 'react-hot-toast';
@@ -27,7 +34,12 @@ import { useDensityPreference, type DensityView } from '@/store/densityStore';
 import { Account } from '@/types/account';
 import { useFinancialToday } from '@/hooks/useFinancialToday';
 import { useLongPress, type LongPressRowHandlers } from '@/hooks/useLongPress';
-import { useIsMobile } from '@/hooks/useIsMobile';
+import { useIsLgUp, useIsMobile } from '@/hooks/useIsMobile';
+import { useUiStyle } from '@/hooks/useUiStyle';
+import { InvestmentDayHeading } from '@/components/investments/variants/InvestmentDayHeading';
+import { InvestmentChargePills } from '@/components/investments/InvestmentChargePills';
+import { InvestmentChargeReviewNotice } from '@/components/investments/InvestmentChargeReviewNotice';
+import { InvestmentPebbleRegister } from '@/components/investments/variants/InvestmentPebbleRegister';
 import { RowActions } from '@/components/ui/row-actions/RowActions';
 import { RowActionSheet } from '@/components/ui/row-actions/RowActionSheet';
 import { DensityToggle } from '@/components/ui/DensityToggle';
@@ -37,15 +49,48 @@ import { useHiddenColumns } from '@/hooks/useHiddenColumns';
 import { useColumnHeaderActions } from '@/hooks/useColumnHeaderActions';
 import type { HideableColumn } from '@/lib/hidden-columns';
 import { Button } from '@/components/ui/Button';
+import { InvestmentRegisterHead } from '@/components/investments/InvestmentRegisterHead';
+import type {
+  InvestmentTransactionSort,
+  InvestmentTransactionSortField,
+} from '@/lib/investment-transaction-sort';
 import { FunnelIcon } from '@heroicons/react/24/outline';
 
 type BrokerageColumn = HideableColumn<'investmentRegister'>;
 
 export interface TransactionFilters {
-  symbol?: string;
+  /** The rows of any of these securities, from the Symbol picker. */
+  securityIds?: string[];
   action?: string;
+  /**
+   * The search box: the Transactions search grammar over a trade's own fields
+   * (`docs/specs/advanced-search.md` section 15).
+   */
+  search?: string;
   startDate?: string;
   endDate?: string;
+  /**
+   * Only the rows whose fees and taxes the charge lines migration left for
+   * review (`docs/specs/investment-charges.md` section 11.3), set from the
+   * notice above the register.
+   */
+  needsChargeReview?: boolean;
+}
+
+/**
+ * How many filters are narrowing a brokerage register: the number on the
+ * Filter button's badge. A blank search narrows nothing.
+ */
+export function countActiveBrokerageFilters(filters: TransactionFilters | undefined): number {
+  if (!filters) return 0;
+  return (
+    (filters.securityIds?.length ? 1 : 0) +
+    (filters.action ? 1 : 0) +
+    (filters.search?.trim() ? 1 : 0) +
+    (filters.startDate ? 1 : 0) +
+    (filters.endDate ? 1 : 0) +
+    (filters.needsChargeReview ? 1 : 0)
+  );
 }
 
 interface InvestmentTransactionListProps {
@@ -54,6 +99,8 @@ interface InvestmentTransactionListProps {
   isLoading: boolean;
   onDelete?: (id: string) => void;
   onEdit?: (transaction: InvestmentTransaction) => void;
+  /** Opens a new entry pre-filled from the row (the row itself is untouched). */
+  onDuplicate?: (transaction: InvestmentTransaction) => void;
   onNewTransaction?: () => void;
   /**
    * Called after a status change committed. A VOID crossing moves holdings
@@ -63,7 +110,18 @@ interface InvestmentTransactionListProps {
   onStatusChanged?: () => void;
   filters?: TransactionFilters;
   onFiltersChange?: (filters: TransactionFilters) => void;
-  availableSymbols?: string[];
+  /**
+   * The accounts the register lists, for the notice that counts the rows left
+   * for a charge review and narrows the list to them. Absent, no notice.
+   */
+  chargeReviewScope?: { accountIds?: string };
+  /**
+   * The securities the rows on this register trade, with their names, sorted
+   * by symbol: what the Symbol picker offers.
+   */
+  availableSecurities?: InvestmentRegisterFilterSecurity[];
+  /** How the server read the applied search, from the register's response. */
+  searchInterpretation?: SearchInterpretation;
   /**
    * The actions the rows on this register actually use. The Action picker
    * offers these instead of the full vocabulary, which is twenty-odd wide while
@@ -98,6 +156,19 @@ interface InvestmentTransactionListProps {
   totalItems?: number;
   pageSize?: number;
   onPageChange?: (page: number) => void;
+  /**
+   * The column the register is sorted by, where the surface sorts (the
+   * Investments page). Absent draws plain headers in the server's own order,
+   * the date, newest first.
+   */
+  sort?: InvestmentTransactionSort;
+  /**
+   * The order the rows on screen were fetched in, which the date grouping and
+   * the today divider read: the headers show `sort` at once, the rows still
+   * belong to the previous request until the reload lands.
+   */
+  rowsSort?: InvestmentTransactionSort;
+  onSortChange?: (field: InvestmentTransactionSortField) => void;
 }
 
 interface InvestmentTransactionRowProps {
@@ -112,6 +183,7 @@ interface InvestmentTransactionRowProps {
   formatQuantity: (value: number) => string;
   getRowHandlers: (tx: InvestmentTransaction) => LongPressRowHandlers;
   onEdit?: (tx: InvestmentTransaction) => void;
+  onDuplicate?: (tx: InvestmentTransaction) => void;
   onDeleteClick: (tx: InvestmentTransaction) => void;
   onCycleStatus: (tx: InvestmentTransaction) => void;
   hasActions: boolean;
@@ -175,6 +247,17 @@ interface InvestmentTransactionRowProps {
    * card cannot carry.
    */
   wrapped?: boolean;
+  /**
+   * The row sits under a date heading (`InvestmentDayHeading`, Folio at every
+   * width), so it drops its own date: the card's, and the
+   * tier row's Date cell (issues #2508, #2510).
+   */
+  groupedByDate?: boolean;
+  /**
+   * Folio's ledger: the status reads as its single-letter mark, which the
+   * legend under the table explains, as in the cash register.
+   */
+  ledger?: boolean;
 }
 
 const InvestmentTransactionRow = memo(function InvestmentTransactionRow({
@@ -189,11 +272,14 @@ const InvestmentTransactionRow = memo(function InvestmentTransactionRow({
   formatQuantity,
   getRowHandlers,
   onEdit,
+  onDuplicate,
   onDeleteClick,
   onCycleStatus,
   hasActions,
   hidden,
   wrapped = false,
+  groupedByDate = false,
+  ledger = false,
 }: InvestmentTransactionRowProps) {
   const tc = useTranslations('common');
   const actionInfoFor = useInvestmentActionInfo();
@@ -201,8 +287,8 @@ const InvestmentTransactionRow = memo(function InvestmentTransactionRow({
 
   const actions = buildInvestmentTxActions(
     tx,
-    { edit: tc('actions.edit'), delete: tc('actions.delete') },
-    { onEdit, onDeleteClick },
+    { edit: tc('actions.edit'), duplicate: tc('actions.duplicate'), delete: tc('actions.delete') },
+    { onEdit, onDuplicate, onDeleteClick },
   );
 
   // Same treatment as the cash register: a VOID row is struck through and
@@ -226,7 +312,8 @@ const InvestmentTransactionRow = memo(function InvestmentTransactionRow({
     return (
       <tr
         {...getRowHandlers(tx)}
-        className={`group hover:bg-gray-100 dark:hover:bg-gray-800 select-none bg-white dark:bg-gray-900 ${onEdit ? 'cursor-pointer' : ''} ${isVoid ? 'opacity-50' : ''}`}
+        data-band={index % 2}
+        className={`ui-register-row group hover:bg-gray-100 dark:hover:bg-gray-800 select-none bg-white dark:bg-gray-900 ${onEdit ? 'cursor-pointer' : ''} ${isVoid ? 'opacity-50' : ''}`}
       >
         <td className="p-0">
           {/* The inset is this table's own `cellPadding` -- the `wide` scale
@@ -251,6 +338,7 @@ const InvestmentTransactionRow = memo(function InvestmentTransactionRow({
               onCycleStatus={onCycleStatus}
               voidText={voidText}
               hidden={hidden}
+              showDate={!groupedByDate}
             />
           </div>
         </td>
@@ -261,11 +349,14 @@ const InvestmentTransactionRow = memo(function InvestmentTransactionRow({
   return (
     <tr
       {...getRowHandlers(tx)}
-      className={`group hover:bg-gray-100 dark:hover:bg-gray-800 select-none ${density !== 'normal' && index % 2 === 1 ? 'bg-gray-50 dark:bg-table-stripe-dark' : 'bg-white dark:bg-gray-900'} ${onEdit ? 'cursor-pointer' : ''} ${isVoid ? 'opacity-50' : ''}`}
+      data-band={index % 2}
+      className={`ui-register-row group hover:bg-gray-100 dark:hover:bg-gray-800 select-none ${density !== 'normal' && index % 2 === 1 ? 'bg-gray-50 dark:bg-table-stripe-dark' : 'bg-white dark:bg-gray-900'} ${onEdit ? 'cursor-pointer' : ''} ${isVoid ? 'opacity-50' : ''}`}
     >
-      <td className={`${cellPadding} whitespace-nowrap text-sm text-gray-900 dark:text-gray-100 ${voidText}`}>
-        {formatDate(tx.transactionDate)}
-      </td>
+      {!groupedByDate && (
+        <td className={`${cellPadding} whitespace-nowrap text-sm text-gray-900 dark:text-gray-100 ${voidText}`}>
+          {formatDate(tx.transactionDate)}
+        </td>
+      )}
       <td className={`${cellPadding} whitespace-nowrap text-sm text-gray-900 dark:text-gray-100 hidden lg:table-cell`}>
         <span title={accountName}>{accountName || '-'}</span>
       </td>
@@ -277,11 +368,22 @@ const InvestmentTransactionRow = memo(function InvestmentTransactionRow({
       <td className={`${cellPadding}`}>
         <div className="text-sm font-medium text-gray-900 dark:text-gray-100">
           {tx.security?.symbol || '-'}
+          {density !== 'normal' && (
+            <InvestmentChargePills
+              tx={tx}
+              formatCurrency={formatCurrency}
+              reviewOnly
+              className="ml-2 align-middle"
+            />
+          )}
         </div>
         {density === 'normal' && (
           <div className="text-xs text-gray-500 dark:text-gray-400">
             {tx.security?.name || ''}
           </div>
+        )}
+        {density === 'normal' && (
+          <InvestmentChargePills tx={tx} formatCurrency={formatCurrency} className="mt-1" hideCharges />
         )}
       </td>
       {isVisible('shares') && (
@@ -298,7 +400,16 @@ const InvestmentTransactionRow = memo(function InvestmentTransactionRow({
           />
         </td>
       )}
-      <td className={`${cellPadding} whitespace-nowrap text-right text-sm font-medium text-gray-900 dark:text-gray-100 ${voidText}`}>
+      {isVisible('charges') && (
+        <td className={`${cellPadding} whitespace-nowrap text-right text-sm text-gray-900 dark:text-gray-100 hidden md:table-cell ${voidText}`}>
+          <InvestmentChargesValue
+            tx={tx}
+            formatCurrency={formatCurrency}
+            defaultCurrency={defaultCurrency}
+          />
+        </td>
+      )}
+      <td className={`${cellPadding} ui-register-money whitespace-nowrap text-right text-sm font-medium text-gray-900 dark:text-gray-100 ${voidText}`}>
         <InvestmentTotalValue
           tx={tx}
           formatCurrency={formatCurrency}
@@ -309,8 +420,9 @@ const InvestmentTransactionRow = memo(function InvestmentTransactionRow({
         <td className={`${cellPadding} whitespace-nowrap text-center hidden lg:table-cell`}>
           <StatusCellButton
             status={tx.status}
-            dense={density === 'dense'}
+            dense={density === 'dense' || ledger}
             onCycle={() => onCycleStatus(tx)}
+            disabled={tx.account?.isClosed === true}
           />
         </td>
       )}
@@ -329,11 +441,14 @@ export function InvestmentTransactionList({
   isLoading,
   onDelete,
   onEdit,
+  onDuplicate,
   onNewTransaction,
   onStatusChanged,
   filters,
   onFiltersChange,
-  availableSymbols = [],
+  chargeReviewScope,
+  availableSecurities,
+  searchInterpretation,
   availableActions,
   densityView = 'investments',
   viewToggle,
@@ -343,6 +458,9 @@ export function InvestmentTransactionList({
   totalItems,
   pageSize,
   onPageChange,
+  sort,
+  rowsSort,
+  onSortChange,
 }: InvestmentTransactionListProps) {
   const t = useTranslations('investments');
   // Whether paging is this list's to draw. All five props travel together, so
@@ -370,6 +488,16 @@ export function InvestmentTransactionList({
     { value: 'CAPITAL_GAIN_LONG', label: t('transactionList.actionCapitalGainLong') },
     { value: 'REDEEM', label: t('transactionList.actionRedeem') },
     { value: 'RETURN_OF_CAPITAL', label: t('transactionList.actionReturnOfCapital') },
+    { value: 'SHORT_SELL', label: t('transactionList.actionShortSell') },
+    { value: 'BUY_TO_COVER', label: t('transactionList.actionBuyToCover') },
+    { value: 'CAPITAL_GAIN_MEDIUM', label: t('transactionList.actionCapitalGainMedium') },
+    { value: 'REINVEST_CAPITAL_GAIN_MEDIUM', label: t('transactionList.actionReinvestCapitalGainMedium') },
+    { value: 'MISC_INCOME', label: t('transactionList.actionMiscIncome') },
+    { value: 'MISC_EXPENSE', label: t('transactionList.actionMiscExpense') },
+    { value: 'OPTION_GRANT', label: t('transactionList.actionOptionGrant') },
+    { value: 'OPTION_VEST', label: t('transactionList.actionOptionVest') },
+    { value: 'OPTION_EXERCISE', label: t('transactionList.actionOptionExercise') },
+    { value: 'OPTION_EXPIRE', label: t('transactionList.actionOptionExpire') },
   ];
   // "All actions" always stands, and so does whatever is currently selected --
   // a filter set before the rows changed must stay visible in the control that
@@ -392,7 +520,13 @@ export function InvestmentTransactionList({
   const { formatCurrency, formatQuantity } = useNumberFormat();
   const { formatDate } = useDateFormat();
   const { defaultCurrency } = useExchangeRates();
-  const accountMap = useMemo(() => new Map(accounts.map(a => [a.id, a.name])), [accounts]);
+  // The tab already says which ledger this is, so a brokerage reads as the
+  // account the user knows rather than "TFSA - Brokerage".
+  const mainAccountName = useMainAccountName();
+  const accountMap = useMemo(
+    () => new Map(accounts.map(a => [a.id, mainAccountName(a.name)])),
+    [accounts, mainAccountName],
+  );
 
   // Find the index where future investments end and today/past begin.
   // Mirrors TransactionList: rows are sorted DESC by transactionDate so the
@@ -401,14 +535,18 @@ export function InvestmentTransactionList({
   // traveller whose laptop is a day ahead of their configured timezone would
   // otherwise read two TODAY dividers falling on different rows.
   const today = useFinancialToday();
+  // A row is future by its own date, never its position: running oldest-first
+  // the future rows are at the bottom, and under any order but the date
+  // "future" is not a place on the page, so no divider is drawn (-1).
+  const dataSort = rowsSort ?? sort;
+  const sortedByDate = !dataSort || dataSort.field === 'date';
   const futureBoundaryIndex = useMemo(() => {
-    for (let i = 0; i < transactions.length; i++) {
-      if (transactions[i].transactionDate <= today) {
-        return i;
-      }
-    }
-    return transactions.length;
-  }, [transactions, today]);
+    if (!sortedByDate) return -1;
+    const ascending = dataSort?.direction === 'asc';
+    return transactions.findIndex((tx) =>
+      ascending ? tx.transactionDate > today : tx.transactionDate <= today,
+    );
+  }, [transactions, today, sortedByDate, dataSort?.direction]);
   const { density } = useDensityPreference(densityView);
   const [showFilters, setShowFilters] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState<{ isOpen: boolean; transaction: InvestmentTransaction | null }>({ isOpen: false, transaction: null });
@@ -421,10 +559,24 @@ export function InvestmentTransactionList({
     setDeleteConfirm({ isOpen: true, transaction: tx });
   }, []);
 
+  // Pebble shows the selected trade beside the list from `lg` (issue #2903),
+  // as it does the cash register's: there a click selects the trade for the
+  // sidebar, which carries Edit. Below `lg`, and in the other styles, a click
+  // edits it.
+  const uiStyle = useUiStyle();
+  const pebbleList = uiStyle === 'pebble';
+  const isLgUp = useIsLgUp();
+  const inspectorVisible = pebbleList && isLgUp;
+  const [inspectedId, setInspectedId] = useState<string | null>(null);
+  const handleInspect = useCallback((tx: InvestmentTransaction) => setInspectedId(tx.id), []);
+
   const { getRowHandlers } = useLongPress<InvestmentTransaction>({
     onLongPress: setContextTx,
-    onClick: (transaction) => onEdit?.(transaction),
-    enabled: !!(onDelete || onEdit),
+    onClick: (transaction) => {
+      if (inspectorVisible) setInspectedId(transaction.id);
+      else onEdit?.(transaction);
+    },
+    enabled: !!(onDelete || onEdit || onDuplicate),
   });
 
   const handleDeleteConfirm = useCallback(() => {
@@ -460,12 +612,29 @@ export function InvestmentTransactionList({
       toast.success(tStatus('list.status.changed', { status: statusLabels[nextStatus] }));
       onStatusChanged?.();
     } catch (error) {
-      toast.error(getErrorMessage(error, tStatus('list.status.updateError')));
+      if (!offerUnsplitForRefusal(error, onStatusChanged)) {
+        toast.error(getErrorMessage(error, tStatus('list.status.updateError')));
+      }
     }
   }, [onStatusChanged, tStatus]);
 
-  // Check if any filters are active
-  const hasActiveFilters = filters && (filters.symbol || filters.action || filters.startDate || filters.endDate);
+  // How many filters are narrowing the list -- the number on the badge.
+  const activeFilterCount = countActiveBrokerageFilters(filters);
+  const hasActiveFilters = activeFilterCount > 0;
+
+  const securityOptions = useMemo(
+    (): MultiSelectOption[] =>
+      (availableSecurities ?? []).map((security) => ({
+        value: security.id,
+        label: security.name
+          ? t('transactionList.securityOption', {
+              symbol: security.symbol,
+              name: security.name,
+            })
+          : security.symbol,
+      })),
+    [availableSecurities, t],
+  );
 
   // Wide scale: this register carries more columns than any other table.
   const { cellPadding, headerPadding } = useTableDensity(density, 'wide');
@@ -480,6 +649,16 @@ export function InvestmentTransactionList({
   // the `accounts` they pass, so neither has a column the card cannot carry.
   const isMobile = useIsMobile();
   const wrapped = isMobile && density === 'normal';
+  // Folio and Pebble draw this register the way they draw the cash register
+  // beside it (issues #2508, #2510). Folio is a ledger at every width: rules,
+  // green bars and the date as a group row over each day's trades, with no
+  // Date column. Pebble groups the day's trades into white blocks
+  // (`InvestmentPebbleRegister`) at every width and density, phones included,
+  // as the cash register's `PebbleRegister` does. Folio's group rows only mean
+  // something while the rows run in date order; sorted by anything else the
+  // Date column comes back. Standard is unchanged.
+  const ledger = uiStyle === 'folio';
+  const groupedByDate = ledger && sortedByDate;
 
   // The stored `investmentRegister` set (one per table kind), so the
   // Investments page and the account detail page's register panel follow the
@@ -498,16 +677,18 @@ export function InvestmentTransactionList({
     const labels: Record<BrokerageColumn, string> = {
       shares: t('transactionList.sharesColumn'),
       price: t('transactionList.priceColumn'),
+      charges: t('transactionList.chargesColumn'),
       status: tStatus('list.header.status'),
     };
     return hideable.map((id) => ({ id, label: labels[id] }));
   }, [hideable, t, tStatus]);
-  // The headers do not sort (the server orders this register), so a plain
-  // click on one does nothing; a long-press or right-click opens the "Hide
-  // column" sheet.
+  // A plain click on a hideable header sorts by it where the surface sorts
+  // (and does nothing where it does not); a long-press or right-click opens
+  // the "Hide column" sheet.
   const { headerHandlers, sheet: columnHeaderSheet } = useColumnHeaderActions({
     columns: hideableColumns,
     onHide: hideColumn,
+    onHeaderClick: onSortChange,
   });
   const columnChooser = (
     <ColumnChooserMenu
@@ -519,13 +700,15 @@ export function InvestmentTransactionList({
     />
   );
 
-  // Eight data columns less the hidden ones, plus Actions when this surface
-  // offers any. Loop invariant, so it is resolved once rather than per row.
-  const colCount = 8 - hiddenColumns.size + (onDelete || onEdit ? 1 : 0);
+  // Nine data columns less the hidden ones (and the Date column a group row
+  // replaces), plus Actions when this surface offers any. Loop invariant, so
+  // it is resolved once rather than per row.
+  const colCount =
+    9 - hiddenColumns.size - (groupedByDate ? 1 : 0) + (onDelete || onEdit || onDuplicate ? 1 : 0);
 
   if (isLoading) {
     return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-3 sm:p-4">
+      <div className={`${CARD_CLASS} p-3 sm:p-4`}>
         <div className="flex items-center gap-3 mb-3">
           <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100">
             {t('transactionList.title')}
@@ -539,7 +722,7 @@ export function InvestmentTransactionList({
         </div>
         <div className="space-y-3">
           {[1, 2, 3, 4, 5].map((i) => (
-            <div key={i} className="animate-pulse flex justify-between">
+            <div key={i} className="animate-pulse skeleton-shimmer flex justify-between">
               <div className="h-4 bg-gray-200 dark:bg-gray-700 rounded w-1/3" />
               <div className="h-4 bg-gray-200 dark:bg-gray-700 rounded w-1/4" />
             </div>
@@ -551,7 +734,7 @@ export function InvestmentTransactionList({
 
   if (transactions.length === 0 && !hasActiveFilters) {
     return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-3 sm:p-4">
+      <div className={`${CARD_CLASS} p-3 sm:p-4`}>
         <div className="flex flex-wrap justify-between items-center gap-2 mb-3">
           <div className="flex items-center gap-3">
             <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100">
@@ -573,7 +756,10 @@ export function InvestmentTransactionList({
     );
   }
 
-  const handleFilterChange = (key: keyof TransactionFilters, value: string) => {
+  const handleFilterChange = (
+    key: 'action' | 'startDate' | 'endDate' | 'search',
+    value: string,
+  ) => {
     if (onFiltersChange) {
       onFiltersChange({
         ...filters,
@@ -589,7 +775,10 @@ export function InvestmentTransactionList({
   };
 
   return (
-    <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 overflow-hidden">
+    // `ui-register-card`: Pebble clips this card rather than hiding its
+    // overflow (ui-styles-register.css), because `hidden` makes it a scroll
+    // container and the Pebble sidebar is `sticky` against the window.
+    <div className={`${CARD_CLASS} overflow-hidden ui-register-card`}>
       <div className="px-3 pt-3 sm:px-4 sm:pt-4 flex flex-wrap justify-between items-center gap-2">
         <div className="flex items-center gap-3">
           <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100">
@@ -624,7 +813,7 @@ export function InvestmentTransactionList({
             {t('transactionList.filter')}
             {hasActiveFilters && (
               <span className="inline-flex items-center justify-center w-5 h-5 text-xs font-bold text-white bg-blue-600 rounded-full">
-                {[filters?.symbol, filters?.action, filters?.startDate, filters?.endDate].filter(Boolean).length}
+                {activeFilterCount}
               </span>
             )}
           </button>
@@ -642,40 +831,48 @@ export function InvestmentTransactionList({
         {!ownsPaging && (
           <div className="ml-auto flex items-center gap-2">
             {columnChooser}
-            <DensityToggle view={densityView} size="md" />
+            {/* Pebble's block list has no row density to set. */}
+            {!pebbleList && <DensityToggle view={densityView} size="md" />}
           </div>
         )}
         </div>
       </div>
 
+      {/* The rows the charge lines migration left for review */}
+      {chargeReviewScope && onFiltersChange && (
+        <InvestmentChargeReviewNotice
+          accountIds={chargeReviewScope.accountIds}
+          refreshKey={transactions}
+          active={!!filters?.needsChargeReview}
+          onShow={() => onFiltersChange({ ...filters, needsChargeReview: true })}
+          onShowAll={() => onFiltersChange({ ...filters, needsChargeReview: undefined })}
+        />
+      )}
+
       {/* Filter Bar */}
       {showFilters && onFiltersChange && (
         <div className="px-3 sm:px-4 py-3 bg-gray-50 dark:bg-gray-700/30 border-b border-gray-200 dark:border-gray-700">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {/* Symbol Filter */}
-            <div>
-              <label
-                htmlFor="investment-tx-filter-symbol"
-                className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-              >
-                {t('transactionList.symbolFilterLabel')}
-              </label>
-              <select
-                id="investment-tx-filter-symbol"
-                name="investment-tx-filter-symbol"
-                value={filters?.symbol || ''}
-                onChange={(e) => handleFilterChange('symbol', e.target.value)}
-                className="w-full text-sm font-sans border border-gray-300 dark:border-gray-600 rounded-md px-3 py-2 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:ring-blue-500 focus:border-blue-500"
-              >
-                <option value="">{t('transactionList.allSymbols')}</option>
-                {availableSymbols.map((symbol) => (
-                  <option key={symbol} value={symbol}>{symbol}</option>
-                ))}
-              </select>
+          {/* One line at lg: Symbol, Action and Search two columns each, the
+              two dates one each, since a date needs half the room. */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-8 gap-4">
+            {/* Symbol Filter: several at once, each with its name */}
+            <div className="lg:col-span-2">
+              <MultiSelect
+                label={t('transactionList.symbolFilterLabel')}
+                options={securityOptions}
+                value={filters?.securityIds ?? []}
+                onChange={(securityIds) =>
+                  onFiltersChange({
+                    ...filters,
+                    securityIds: securityIds.length > 0 ? securityIds : undefined,
+                  })
+                }
+                placeholder={t('transactionList.allSymbols')}
+              />
             </div>
 
             {/* Action Filter */}
-            <div>
+            <div className="lg:col-span-2">
               <label
                 htmlFor="investment-tx-filter-action"
                 className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
@@ -693,6 +890,19 @@ export function InvestmentTransactionList({
                   <option key={opt.value} value={opt.value}>{opt.label}</option>
                 ))}
               </select>
+            </div>
+
+            {/* Search: the Transactions syntax over a trade's own fields */}
+            <div className="sm:col-span-2">
+              <RegisterSearchField
+                id="investment-tx-filter-search"
+                label={t('transactionList.searchFilterLabel')}
+                placeholder={t('transactionList.searchPlaceholder')}
+                value={filters?.search ?? ''}
+                onChange={(search) => handleFilterChange('search', search)}
+                interpretation={searchInterpretation}
+                variant="investments"
+              />
             </div>
 
             {/* Date Range — onDateChange always emits an ISO date string;
@@ -729,7 +939,7 @@ export function InvestmentTransactionList({
 
       {ownsPaging && (
         <ListTopToolbar
-          densityView={densityView}
+          densityView={pebbleList ? undefined : densityView}
           viewToggle={viewModeToggle}
           currentPage={currentPage}
           totalPages={totalPages}
@@ -742,58 +952,61 @@ export function InvestmentTransactionList({
       )}
 
       {/* Brokerage Transactions Table */}
+      {pebbleList ? (
+        <InvestmentPebbleRegister
+          transactions={transactions}
+          today={today}
+          futureBoundaryIndex={futureBoundaryIndex}
+          accountMap={accountMap}
+          defaultCurrency={defaultCurrency}
+          formatCurrency={formatCurrency}
+          formatQuantity={formatQuantity}
+          getRowHandlers={getRowHandlers}
+          onEdit={onEdit}
+          onDuplicate={onDuplicate}
+          onDeleteClick={handleDeleteClick}
+          hasActions={!!(onDelete || onEdit || onDuplicate)}
+          canDelete={!!onDelete}
+          inspectorVisible={inspectorVisible}
+          inspectedId={inspectedId}
+          onInspect={handleInspect}
+          onCycleStatus={handleCycleStatus}
+          hidden={hiddenColumns}
+          emptyText={t('transactionList.noTransactionsFiltered')}
+          sortStrip={
+            sort && onSortChange ? (
+              <table className="ui-pebble-sortstrip">
+                <InvestmentRegisterHead
+                  wrapped
+                  bare
+                  groupedByDate={false}
+                  headerPadding={headerPadding}
+                  isVisible={isVisible}
+                  headerHandlers={headerHandlers}
+                  hasActions={false}
+                  sort={sort}
+                  onSortChange={onSortChange}
+                />
+              </table>
+            ) : undefined
+          }
+        />
+      ) : (
       <div className="overflow-x-auto">
-        <table className="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+        <table className={`min-w-full divide-y divide-gray-200 dark:divide-gray-700 ${ledger ? 'ui-register' : ''}`}>
           {/* On a phone the wrapped card labels its own values, so the column
-              header goes with the columns. Unlike the cash register and the
-              list tables, there is nothing in this header row to keep: it
-              holds no sort control (this register is ordered by the server and
-              offers no sortable column at any width), no select-all box and no
-              date-view toggle -- only the eight labels the card's own captions
-              now carry. A slim header would therefore have nothing to put in
-              it, and a `<th>` bearing one of those labels would misdescribe
-              the single card cell below to a screen reader. */}
-          {!wrapped && (
-          <thead className="bg-gray-50 dark:bg-gray-800">
-            <tr>
-              <th className={`${headerPadding} text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider`}>
-                {t('transactionList.dateColumn')}
-              </th>
-              <th className={`${headerPadding} text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider hidden lg:table-cell`}>
-                {t('transactionList.accountColumn')}
-              </th>
-              <th className={`${headerPadding} text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider`}>
-                {t('transactionList.actionColumn')}
-              </th>
-              <th className={`${headerPadding} text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider`}>
-                {t('transactionList.symbolColumn')}
-              </th>
-              {isVisible('shares') && (
-                <th className={`${headerPadding} text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider hidden sm:table-cell`} {...headerHandlers('shares')}>
-                  {t('transactionList.sharesColumn')}
-                </th>
-              )}
-              {isVisible('price') && (
-                <th className={`${headerPadding} text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider hidden md:table-cell`} {...headerHandlers('price')}>
-                  {t('transactionList.priceColumn')}
-                </th>
-              )}
-              <th className={`${headerPadding} text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider`}>
-                {t('transactionList.totalColumn')}
-              </th>
-              {isVisible('status') && (
-                <th className={`${headerPadding} text-center text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider hidden lg:table-cell`} {...headerHandlers('status')}>
-                  {tStatus('list.header.status')}
-                </th>
-              )}
-              {(onDelete || onEdit) && (
-                <th className={`${headerPadding} text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider hidden min-[480px]:table-cell sticky right-0 bg-gray-50 dark:bg-gray-800`}>
-                  {t('transactionList.actionsColumn')}
-                </th>
-              )}
-            </tr>
-          </thead>
-          )}
+              header goes with the columns; where the register sorts, its
+              controls come back as a strip of chips. */}
+          <InvestmentRegisterHead
+            wrapped={wrapped}
+            groupedByDate={groupedByDate}
+            headerPadding={headerPadding}
+            isVisible={isVisible}
+            headerHandlers={headerHandlers}
+            hasActions={!!(onDelete || onEdit || onDuplicate)}
+            sort={sort}
+            onSortChange={onSortChange}
+          />
           <tbody className="bg-white dark:bg-gray-900 divide-y divide-gray-200 dark:divide-gray-700">
             {transactions.length === 0 ? (
               <tr>
@@ -821,6 +1034,14 @@ export function InvestmentTransactionList({
                       </td>
                     </tr>
                   )}
+                  {groupedByDate &&
+                    (index === 0 || transactions[index - 1].transactionDate !== tx.transactionDate) && (
+                      <InvestmentDayHeading
+                        date={tx.transactionDate}
+                        today={today}
+                        colSpan={wrapped ? 1 : colCount}
+                      />
+                    )}
                   <InvestmentTransactionRow
                     tx={tx}
                     accountName={accountMap.get(tx.accountId)}
@@ -833,11 +1054,14 @@ export function InvestmentTransactionList({
                     formatQuantity={formatQuantity}
                     getRowHandlers={getRowHandlers}
                     onEdit={onEdit}
+                    onDuplicate={onDuplicate}
                     onDeleteClick={handleDeleteClick}
                     onCycleStatus={handleCycleStatus}
-                    hasActions={!!(onDelete || onEdit)}
+                    hasActions={!!(onDelete || onEdit || onDuplicate)}
                     hidden={hiddenColumns}
                     wrapped={wrapped}
+                    groupedByDate={groupedByDate}
+                    ledger={ledger}
                   />
                 </Fragment>
               );
@@ -845,6 +1069,20 @@ export function InvestmentTransactionList({
           </tbody>
         </table>
       </div>
+      )}
+      {/* Folio's ledger prints each status as its mark; the legend reads them,
+          as under the cash register. Absent with the Status column, and below
+          `lg`, where that column's cells are not drawn. The wrapper carries
+          the breakpoint because the legend's own `display` rule is unlayered
+          and would override a utility on it. */}
+      {ledger && !wrapped && isVisible('status') && (
+        <div className="hidden lg:block">
+          <p className="ui-register-legend">
+            <span><span className="ui-register-mark">{tStatus('list.folio.markCleared')}</span> {tStatus('list.folio.legendCleared')}</span>
+            <span><span className="ui-register-mark">{tStatus('list.folio.markReconciled')}</span> {tStatus('list.folio.legendReconciled')}</span>
+          </p>
+        </div>
+      )}
 
       {/* Delete Confirmation Dialog */}
       <ConfirmDialog
@@ -870,8 +1108,8 @@ export function InvestmentTransactionList({
         actions={contextTx
           ? buildInvestmentTxActions(
               contextTx,
-              { edit: tc('actions.edit'), delete: tc('actions.delete') },
-              { onEdit, onDeleteClick: handleDeleteClick },
+              { edit: tc('actions.edit'), duplicate: tc('actions.duplicate'), delete: tc('actions.delete') },
+              { onEdit, onDuplicate, onDeleteClick: handleDeleteClick },
             )
           : []}
         onClose={() => setContextTx(null)}

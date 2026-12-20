@@ -14,6 +14,7 @@
   },
   "page": {
     "title": "Accounts",
+    "eyebrow": "Statement of accounts",
     "subtitle": "Manage your bank accounts, credit cards, and investments",
     "newAccount": "+ New Account",
     "newAccountModal": "New Account",
@@ -23,7 +24,10 @@
       "totalActiveAccounts": "Total Active Accounts",
       "netWorth": "Net Worth",
       "totalAssets": "Total Assets",
-      "totalLiabilities": "Total Liabilities"
+      "totalLiabilities": "Total Liabilities",
+      "title": "Summary",
+      "show": "Show summary",
+      "hide": "Hide summary"
     }
   },
   "list": {
@@ -42,10 +46,21 @@
       "typeAriaLabel": "Filter by account type",
       "searchPlaceholder": "Search accounts...",
       "searchAriaLabel": "Search accounts by name",
-      "searchClear": "Clear search"
+      "searchClear": "Clear search",
+      "chipSearch": "\"{term}\"",
+      "chipAll": "All",
+      "chipClosed": "Closed",
+      "removeChip": "Remove filter: {label}"
     },
     "accountCount": "{filtered} of {total} accounts",
     "groupCount": "{count, plural, one {# account} other {# accounts}}",
+    "groupBy": {
+      "label": "Group accounts by",
+      "type": "By Type",
+      "institution": "By Institution",
+      "noInstitution": "No Institution",
+      "unnamedInstitution": "Institution Not Named"
+    },
     "columns": {
       "accountName": "Account Name",
       "type": "Type",
@@ -87,9 +102,9 @@
       "reopenAccount": "Reopen Account",
       "deleteAccount": "Delete Account",
       "deleteTitle": "Permanently delete account (no transactions)",
-      "closeTitleDisabled": "Account must have zero balance to close",
+      "closeTitleDisabled": "Sell or transfer this account's securities before closing it",
       "closeTitleEnabled": "Close account",
-      "closeTitleUnknownValue": "This account's total cannot be worked out, so it cannot be confirmed empty",
+      "closeTitleUnknownValue": "The value of this account's securities cannot be worked out, so it cannot be confirmed to hold none",
       "details": "Details"
     },
     "jointBadge": "Joint",
@@ -109,7 +124,9 @@
   },
   "confirmDialog": {
     "closeTitle": "Close Account",
-    "closeMessage": "Are you sure you want to close \"{name}\"? The account must have a zero balance to be closed.",
+    "closeMessage": "Are you sure you want to close \"{name}\"? A closed account cannot be changed until you reopen it.",
+    "closeMessageWithBalance": "Are you sure you want to close \"{name}\"? Its balance of {balance} stays in the account and still counts toward your net worth. A closed account cannot be changed until you reopen it, so to leave it out of net worth, edit the account and exclude it before closing.",
+    "closeMessageWithBalanceExcluded": "Are you sure you want to close \"{name}\"? Its balance of {balance} stays in the account. The account is excluded from net worth, so the balance is not counted there. A closed account cannot be changed until you reopen it.",
     "closeConfirm": "Close Account",
     "closeConfirmLoading": "Closing...",
     "deleteTitle": "Delete Account",
@@ -134,8 +151,13 @@
   "form": {
     "accountName": "Account Name",
     "accountType": "Account Type",
+    "icon": "Icon",
+    "iconNone": "No icon",
     "currency": "Currency",
     "currencyLocked": "Currency is locked because this account already has transactions. Changing it would silently re-denominate existing balances.",
+    "accountTypeKindLocked": "This account's transactions lock its currency, so it cannot switch between a Crypto Wallet and a fiat account type.",
+    "currencyPlaceholder": "Select a currency...",
+    "noCryptoCurrencies": "A crypto wallet holds one cryptocurrency, and none is set up yet. Add one on the <currencies>Currencies page</currencies>, then choose it here. <guide>How to add a cryptocurrency</guide>",
     "openingBalance": "Opening Balance",
     "loanAmount": "Loan Amount",
     "mortgageAmount": "Mortgage Amount",
@@ -152,6 +174,8 @@
     "interestRateRequired": "Interest Rate %",
     "description": "Description (optional)",
     "excludeFromNetWorth": "Exclude from Net Worth",
+    "taxAdvantaged": "Tax-advantaged (RRSP, IRA, HSA...)",
+    "taxAdvantagedHint": "The Tax Summary counts a deductible transfer only when it moves money into a tax-advantaged account, never when it comes out of one.",
     "favourite": "Favourite",
     "addToFavourites": "Add to favourites",
     "removeFromFavourites": "Remove from favourites",
@@ -186,6 +210,7 @@
       "mortgage": "Mortgage",
       "asset": "Asset",
       "cash": "Cash",
+      "crypto": "Crypto Wallet",
       "other": "Other"
     },
     "statementDueDayPlaceholder": "e.g. 15",
@@ -282,7 +307,8 @@
       "yearly": "Yearly"
     },
     "toasts": {
-      "setupComplete": "Scheduled payments set up for {account}"
+      "setupComplete": "Scheduled payments set up for {account}",
+      "setupFailed": "Failed to set up payments"
     },
     "firstInstallment": "First Installment",
     "firstInstallmentHelp": "This mortgage has no fixed payment: each installment is worked out from the balance, the rate and the amortization period. This is the one due {date}, including any extra principal.",
@@ -292,6 +318,11 @@
     "paymentMatching": {
       "autoPostDisabled": "Turned off automatically: payment matching settles this bill from the bank's own debit, so it must not also post itself.",
       "payeePatternRequired": "Enter a payee pattern that includes a * wildcard"
+    },
+    "confidenceLevels": {
+      "high": "High",
+      "medium": "Medium",
+      "low": "Low"
     }
   },
   "mortgageFields": {
@@ -457,6 +488,7 @@
   "validation": {
     "nameRequired": "Account name is required",
     "currencyCodeLength": "Currency code must be 3 characters",
+    "currencyRequired": "Select a currency",
     "institutionRequired": "Please select or create an institution",
     "interestRateRequired": "Interest rate is required",
     "paymentAmountRequired": "Payment amount is required",
@@ -751,7 +783,9 @@
       "peakBalance": "Highest Balance",
       "utilization": "Utilization",
       "balanceHistory": "Balance History",
-      "noHistory": "No balance history available."
+      "noHistory": "No balance history available.",
+      "historyLoadFailed": "Couldn't load the balance history.",
+      "peakUnknownDay": "The highest balance cannot be worked out: the balance of at least one day in the history is unknown."
     },
     "paymentMatching": {
       "title": "Payment matching",
@@ -767,7 +801,8 @@
       "retry": "Try again",
       "autoPost": {
         "title": "The scheduled payment still posts itself",
-        "body": "Auto-post is on for this loan's bill, so an installment the rule settles from the bank's debit would also be posted by the bill. Turn auto-post off on the bill in Bills."
+        "body": "Auto-post is on for this loan's bill, so an installment the rule settles from the bank's debit would also be posted by the bill. Turn auto-post off on the bill in Bills.",
+        "bodyOccurrence": "An upcoming installment of this loan's bill is set to post itself, so the bill and the bank debit the rule settles could both pay it. Turn auto-post off for that installment in Edit Occurrence, in Bills."
       },
       "preconditions": {
         "openingBalance": "The loan's opening balance must be the debt at the start of the history being processed; every installment's interest is priced on it.",
@@ -817,6 +852,47 @@
           "retry": "Try again"
         }
       }
+    }
+  },
+  "loanFees": {
+    "title": "Mortgage fees",
+    "help": "Insurance, taxes or other fees collected with each mortgage payment. Each fee becomes its own line of the scheduled payment, booked to the category you choose. A fee can be a fixed amount, a percentage of the current balance (recalculated at every payment) or a percentage of the original balance, charged per payment or per year.",
+    "panelDescription": "Fees collected with each scheduled mortgage payment. Saving updates the lines of the next payment.",
+    "none": "No fees are collected with this mortgage's payment.",
+    "name": "Fee name",
+    "category": "Category",
+    "calculation": "Calculated as",
+    "basis": "Value applies",
+    "amount": "Amount",
+    "rate": "Rate",
+    "add": "Add a fee",
+    "remove": "Remove fee",
+    "edit": "Edit fees",
+    "editTitle": "Mortgage fees",
+    "save": "Save fees",
+    "cancel": "Cancel",
+    "saved": "The mortgage fees were saved.",
+    "saveFailed": "The mortgage fees could not be saved.",
+    "loading": "Loading fees...",
+    "loadFailed": "The mortgage fees could not be loaded.",
+    "retry": "Retry",
+    "unknownCategory": "Unknown category",
+    "unknownValue": "unknown",
+    "summaryPerPayment": "{value} per payment, {calculation}",
+    "summaryAnnual": "{value} per year, {calculation}",
+    "calculations": {
+      "fixed": "Fixed amount",
+      "percentCurrentBalance": "Percentage of current balance",
+      "percentOriginalBalance": "Percentage of original balance"
+    },
+    "bases": {
+      "perPayment": "Per payment",
+      "annual": "Per year"
+    },
+    "errors": {
+      "required": "Required",
+      "duplicate": "Each fee needs its own category, other than the interest category",
+      "range": "Enter a rate of at most 100%"
     }
   }
 }

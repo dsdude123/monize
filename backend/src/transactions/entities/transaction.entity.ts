@@ -92,7 +92,7 @@ export class Transaction {
   @JoinColumn({ name: "category_id" })
   category: Category | null;
 
-  @Column({ type: "decimal", precision: 20, scale: 4 })
+  @Column({ type: "decimal", precision: 24, scale: 8 })
   amount: number;
 
   @Column({ type: "varchar", name: "currency_code", length: 3 })
@@ -104,8 +104,9 @@ export class Transaction {
     scale: 10,
     name: "exchange_rate",
     default: 1,
+    nullable: true,
   })
-  exchangeRate: number;
+  exchangeRate: number | null;
 
   // Foreign-currency entry: the amount the user actually paid and the currency
   // they paid in. NULL for an ordinary transaction (amount/currencyCode are the
@@ -113,8 +114,8 @@ export class Transaction {
   // unit of originalCurrencyCode and amount ~ round(originalAmount * exchangeRate).
   @Column({
     type: "decimal",
-    precision: 20,
-    scale: 4,
+    precision: 24,
+    scale: 8,
     name: "original_amount",
     nullable: true,
     transformer: {
@@ -196,6 +197,15 @@ export class Transaction {
 
   @Column({ type: "uuid", name: "linked_transaction_id", nullable: true })
   linkedTransactionId: string | null;
+
+  /**
+   * The amount is the importer's estimate for the other account's leg of a
+   * cross-currency transfer, until that account's own file (or the reader)
+   * confirms it. The only source of truth for the state; never accepted from
+   * a request body (docs/specs/provisional-amounts.md, P1 and P2).
+   */
+  @Column({ name: "amount_is_provisional", default: false })
+  amountIsProvisional: boolean;
 
   @ManyToOne(() => Transaction, { nullable: true, onDelete: "SET NULL" })
   @JoinColumn({ name: "linked_transaction_id" })

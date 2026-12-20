@@ -30,6 +30,12 @@ import { UpdateScheduledTransactionDto } from "./dto/update-scheduled-transactio
 import { PostScheduledTransactionDto } from "./dto/post-scheduled-transaction.dto";
 import { SkipScheduledTransactionDto } from "./dto/skip-scheduled-transaction.dto";
 import { ScheduledOccurrencesQueryDto } from "./dto/scheduled-occurrences-query.dto";
+import { AmountEstimateQueryDto } from "./dto/amount-estimate-query.dto";
+import {
+  delegateReadsWholeSchedule,
+  delegateScheduleView,
+} from "./delegate-schedule-view.util";
+import type { ScheduledTransaction } from "./entities/scheduled-transaction.entity";
 import {
   LOAN_OCCURRENCES_DEFAULT_COUNT,
   LoanOccurrencesQueryDto,
@@ -51,8 +57,28 @@ import { DelegateScheduledTransferMaskInterceptor } from "../delegation/intercep
 import { DelegationService } from "../delegation/delegation.service";
 import { JointAccountsService } from "../delegation/joint-accounts.service";
 import { tr } from "../i18n/translate";
+import { AllowPat } from "../auth/pat-access/pat-access.decorator";
+
+/**
+ * A delegate does not turn an estimate on or off (issue #2096): the estimate
+ * reads the owner's payments in every account, so a delegate choosing the
+ * payee and category would read history the delegation cannot. The key is
+ * dropped, so an edit keeps the stored flag and a create saves none.
+ */
+function withoutDelegateEstimateToggle<
+  T extends { amountIsEstimated?: boolean },
+>(req: { user: { isActing?: boolean } }, dto: T): T {
+  if (!req.user.isActing || dto.amountIsEstimated === undefined) return dto;
+  const { amountIsEstimated: _dropped, ...rest } = dto;
+  return rest as T;
+}
+
+type DelegateRequest = {
+  user: { isActing?: boolean; delegationId?: string };
+};
 
 @ApiTags("Scheduled Transactions")
+@AllowPat()
 @Controller("scheduled-transactions")
 @UseGuards(AuthGuard("jwt"))
 @UseInterceptors(DelegateScheduledTransferMaskInterceptor)
@@ -68,29 +94,30 @@ export class ScheduledTransactionsController {
    * Restrict a result set to scheduled rows the delegate may see: those on
    * an account they were granted READ on, OR transfers where the granted
    * account is the source or the recipient (the unreadable counterpart is
-   * masked by DelegateScheduledTransferMaskInterceptor). Non-delegate
-   * requests pass through unchanged.
+   * masked by DelegateScheduledTransferMaskInterceptor), OR the transfer lines
+   * of a split that pay a granted account, and nothing else of that split
+   * (`delegateScheduleView`). Non-delegate requests pass through unchanged.
    */
-  private async filterForDelegate<
-    T extends {
-      accountId: string;
-      transferAccountId?: string | null;
-      isTransfer?: boolean;
-    },
-  >(
-    req: { user: { isActing?: boolean; delegationId?: string } },
+  private async filterForDelegate<T extends ScheduledTransaction>(
+    req: DelegateRequest,
     rows: T[],
   ): Promise<T[]> {
-    if (!req.user.isActing || !req.user.delegationId) return rows;
-    const readable = new Set(
+    const readable = await this.delegateReadable(req);
+    if (!readable) return rows;
+    return rows.flatMap((row) => {
+      if (delegateReadsWholeSchedule(row, readable)) return [row];
+      const view = delegateScheduleView(row, readable);
+      return view ? [view as unknown as T] : [];
+    });
+  }
+
+  /** The accounts an acting delegate may read; `undefined` for the owner. */
+  private async delegateReadable(
+    req: DelegateRequest,
+  ): Promise<ReadonlySet<string> | undefined> {
+    if (!req.user.isActing || !req.user.delegationId) return undefined;
+    return new Set(
       await this.delegationService.readableAccountIds(req.user.delegationId),
-    );
-    return rows.filter(
-      (r) =>
-        readable.has(r.accountId) ||
-        (!!r.isTransfer &&
-          !!r.transferAccountId &&
-          readable.has(r.transferAccountId)),
     );
   }
 
@@ -111,7 +138,13 @@ export class ScheduledTransactionsController {
   )
   @DelegateRequires("create")
   create(@Request() req, @Body() createDto: CreateScheduledTransactionDto) {
-    return this.scheduledTransactionsService.create(req.user.id, createDto);
+    return this.scheduledTransactionsService.create(
+      req.user.id,
+      withoutDelegateEstimateToggle(req, createDto),
+      // Who wrote it decides whether its automatic posting runs the owner's
+      // structural rules (INV-RULE-001); from the verified identity only.
+      { actorIsDelegate: req.user.isActing === true },
+    );
   }
 
   @Get()
@@ -127,7 +160,24 @@ export class ScheduledTransactionsController {
   @DelegateRequiresSection("bills")
   async findAll(@Request() req) {
     const rows = await this.scheduledTransactionsService.findAll(req.user.id);
-    return this.filterForDelegate(req, rows);
+    const visible = await this.filterForDelegate(req, rows);
+    if (!req.user.isActing) return visible;
+    // An estimate reads the owner's payments in every account. A delegate sees
+    // the bill's figures, as they would a typed amount, but not when or how
+    // often the owner paid, which may be in an account they cannot read.
+    return visible.map((row) =>
+      row.amountEstimate
+        ? {
+            ...row,
+            amountEstimate: {
+              ...row.amountEstimate,
+              paymentCount: null,
+              levelPaymentCount: null,
+              latestPaymentDate: null,
+            },
+          }
+        : row,
+    );
   }
 
   @Get("due")
@@ -189,12 +239,50 @@ export class ScheduledTransactionsController {
     @Request() req,
     @Query() query: ScheduledOccurrencesQueryDto,
   ) {
-    const rows =
-      await this.scheduledTransactionsService.findEffectiveOccurrences(
-        req.user.id,
-        { through: query.through, maxPerSchedule: query.maxPerSchedule },
-      );
-    return this.filterForDelegate(req, rows);
+    return this.scheduledTransactionsService.findEffectiveOccurrences(
+      req.user.id,
+      {
+        through: query.through,
+        maxPerSchedule: query.maxPerSchedule,
+        delegateReadable: await this.delegateReadable(req),
+      },
+    );
+  }
+
+  // Before `:id` as well: "amount-estimate" is a literal path segment.
+  @Get("amount-estimate/:accountId")
+  @ApiOperation({
+    summary:
+      "Preview the estimated amount a schedule paying this payee in this category would carry",
+    description:
+      "The per-month estimate from the payee and category's payment history " +
+      "over the last 24 months, in the account's currency (issue #2096), and " +
+      "for a bill entered in another currency in that one too (issue #2458). The " +
+      "same estimate a saved schedule with the Estimate option reads.",
+  })
+  @ApiParam({ name: "accountId", description: "Account UUID" })
+  @ApiResponse({ status: 200, description: "Estimate preview" })
+  @ApiResponse({ status: 400, description: "Bad request" })
+  @ApiResponse({ status: 401, description: "Unauthorized" })
+  // Not open to a delegate: the history spans every one of the owner's
+  // accounts, including ones the delegation cannot read.
+  previewAmountEstimate(
+    @Request() req,
+    @Param("accountId", ParseUUIDPipe) accountId: string,
+    @Query() query: AmountEstimateQueryDto,
+  ) {
+    return this.scheduledTransactionsService.previewAmountEstimate(
+      req.user.id,
+      {
+        accountId,
+        payeeId: query.payeeId ?? null,
+        categoryId: query.categoryId ?? null,
+        transferAccountId: query.transferAccountId || null,
+        frequency: query.frequency || undefined,
+        nextDueDate: query.nextDueDate || undefined,
+        originalCurrencyCode: query.originalCurrencyCode || null,
+      },
+    );
   }
 
   // Also before `:id`: "loan-anchor" is a literal path segment.
@@ -272,7 +360,7 @@ export class ScheduledTransactionsController {
   @DelegateRequiresSection("bills")
   @DelegatedScheduledParam("id")
   findOne(@Request() req, @Param("id", ParseUUIDPipe) id: string) {
-    return this.scheduledTransactionsService.findOne(req.user.id, id);
+    return this.scheduledTransactionsService.findOneForClient(req.user.id, id);
   }
 
   @Patch(":id")
@@ -303,7 +391,12 @@ export class ScheduledTransactionsController {
     @Param("id", ParseUUIDPipe) id: string,
     @Body() updateDto: UpdateScheduledTransactionDto,
   ) {
-    return this.scheduledTransactionsService.update(req.user.id, id, updateDto);
+    return this.scheduledTransactionsService.update(
+      req.user.id,
+      id,
+      withoutDelegateEstimateToggle(req, updateDto),
+      { actorIsDelegate: !!req.user.isActing },
+    );
   }
 
   @Delete(":id")
@@ -516,6 +609,7 @@ export class ScheduledTransactionsController {
       req.user.id,
       id,
       createDto,
+      { actorIsDelegate: req.user.isActing === true },
     );
   }
 
@@ -564,6 +658,7 @@ export class ScheduledTransactionsController {
       id,
       overrideId,
       updateDto,
+      { actorIsDelegate: req.user.isActing === true },
     );
   }
 

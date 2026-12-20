@@ -72,6 +72,10 @@ export class CashFlowSankeyNode {
   @ApiProperty({ enum: SANKEY_NODE_KINDS })
   kind: SankeyNodeKind;
 
+  /** An expense category whose converted receipts exceed its payments. */
+  @ApiPropertyOptional()
+  expenseRefund?: boolean;
+
   /** The category or account name; an English fallback for the fixed nodes. */
   @ApiProperty({ example: "Groceries" })
   label: string;
@@ -161,6 +165,15 @@ export class CashFlowSankeyResponse {
   @ApiProperty({ example: "CAD" })
   currency: string;
 
+  /**
+   * Of the expenses, the categorized investment trading fees and taxes that
+   * are also inside an investment's cost basis or realized gain
+   * (`docs/specs/investment-charges.md` section 10, INV-CHARGE-006). `null`
+   * while the expenses are.
+   */
+  @ApiPropertyOptional({ example: 25.25, nullable: true })
+  tradingCharges?: number | null;
+
   /** The resolved scope: the request's accounts, or the default echoed. */
   @ApiProperty({ type: [String] })
   scopeAccountIds: string[];
@@ -185,4 +198,12 @@ export class CashFlowSankeyResponse {
   /** Aggregate rows left out of the figures for want of a rate. */
   @ApiProperty({ example: 0 })
   excludedCount: number;
+
+  /**
+   * Provisional transfer legs (an imported estimate of what the other account
+   * received or sent) inside the transfer flows that converted. The figures
+   * include them; above 0 the page says the diagram holds estimated amounts.
+   */
+  @ApiProperty({ example: 0 })
+  provisionalCount: number;
 }

@@ -58,10 +58,17 @@ export function locksMockModule() {
     lockHoldingScope: jest.fn().mockResolvedValue(undefined),
     lockTokenFamily: jest.fn().mockResolvedValue(undefined),
     lockTransactionRuleList: jest.fn().mockResolvedValue(undefined),
+    lockRetirementPlans: jest.fn().mockResolvedValue(undefined),
+    lockCategoryOwnerShared: jest.fn().mockResolvedValue(undefined),
+    lockCategoryOwnerExclusive: jest.fn().mockResolvedValue(undefined),
+    lockAbbreviationNamespace: jest.fn().mockResolvedValue(undefined),
     lockAccountsForBalanceWrite: jest.fn().mockResolvedValue(undefined),
     lockTransactionRow: jest.fn().mockResolvedValue(null),
     lockTransactionRows: jest.fn().mockResolvedValue(new Map()),
     lockWarrantyRow: jest.fn().mockResolvedValue(null),
+    lockAccountRow: jest.fn().mockResolvedValue(null),
+    lockAccountRowKeyShare: jest.fn().mockResolvedValue(null),
+    lockAccountStatementRow: jest.fn().mockResolvedValue(null),
     lockInvestmentTransactionRow: jest.fn().mockResolvedValue(null),
   };
 }

@@ -5,7 +5,8 @@
   },
   "page": {
     "title": "Hóa đơn qua email",
-    "subtitle": "Đọc email xác nhận đơn hàng từ một hộp thư và biến chúng thành các giao dịch có từng mục hàng: những gì đã kết nối, kết quả xử lý của từng email và những gì đang chờ bạn"
+    "subtitle": "Đọc email xác nhận đơn hàng từ một hộp thư và biến chúng thành các giao dịch có từng mục hàng: những gì đã kết nối, kết quả xử lý của từng email và những gì đang chờ bạn",
+    "eyebrow": "Hộp thư biên lai"
   },
   "mailbox": {
     "heading": "Hộp thư",
@@ -93,9 +94,11 @@
         "automatic": "Mỗi lần kiểm tra sẽ hỏi AI về hóa đơn đã khớp mà không trình phân tích nào đã duyệt đọc được đầy đủ, và soạn trình phân tích cho người gửi chưa có."
       },
       "autoApplyLabel": "Tự động áp dụng đề xuất",
-      "autoApplyHelp": "Mặc định là tắt. Một đề xuất chỉ được áp dụng mà không hỏi khi thỏa mãn tất cả điều sau: một hồ sơ đã duyệt đọc được toàn bộ email, giao dịch được tìm thấy theo mã đơn hàng hoặc mã tham chiếu, hoặc theo đúng số tiền và người nhận, với duy nhất một ứng viên, và đề xuất khớp tổng đến đơn vị tiền tệ nhỏ nhất. Một xác nhận giao dịch chỉ được ghi sổ mà không hỏi khi hồ sơ giao dịch của nó đã được duyệt, hồ sơ đọc được toàn bộ giao dịch, giá khớp với số lượng và tổng (cổ tức tiền mặt chỉ nêu số tiền thì không có gì để đối chiếu), và các tài khoản của bạn chưa có giao dịch trùng khớp. Mọi trường hợp khác đều chờ bạn phê duyệt.",
+      "autoApplyHelp": "Mặc định là tắt. Đề xuất có danh mục mặt hàng do AI chọn luôn chờ bạn phê duyệt. Một đề xuất chỉ được áp dụng mà không hỏi khi thỏa mãn tất cả điều sau: một hồ sơ đã duyệt đọc được toàn bộ email, giao dịch được tìm thấy theo mã đơn hàng hoặc mã tham chiếu, hoặc theo đúng số tiền và người nhận, với duy nhất một ứng viên, và đề xuất khớp tổng đến đơn vị tiền tệ nhỏ nhất. Một xác nhận giao dịch chỉ được ghi sổ mà không hỏi khi hồ sơ giao dịch của nó đã được duyệt, hồ sơ đọc được toàn bộ giao dịch, giá khớp với số lượng và tổng (cổ tức tiền mặt chỉ nêu số tiền thì không có gì để đối chiếu), và các tài khoản của bạn chưa có giao dịch trùng khớp. Mọi trường hợp khác đều chờ bạn phê duyệt.",
       "profileLimitLabel": "Tính đề xuất của hồ sơ vào giới hạn AI hằng ngày",
-      "profileLimitHelp": "Mặc định là bật: một chỉnh sửa do hồ sơ đề xuất từ email được tính vào giới hạn hằng ngày của các thay đổi do AI đề xuất, giống mọi đề xuất AI khác. Hãy tắt khi một loạt lớn email đã lưu sẽ dùng hết giới hạn. Chỉ các đề xuất từ hồ sơ được miễn; mọi đề xuất vẫn chờ bạn phê duyệt."
+      "profileLimitHelp": "Mặc định là bật: một chỉnh sửa do hồ sơ đề xuất từ email được tính vào giới hạn hằng ngày của các thay đổi do AI đề xuất, giống mọi đề xuất AI khác. Hãy tắt khi một loạt lớn email đã lưu sẽ dùng hết giới hạn. Chỉ các đề xuất từ hồ sơ được miễn; mọi đề xuất vẫn chờ bạn phê duyệt.",
+      "attachPdfsLabel": "Đính kèm biên lai PDF vào giao dịch sau khi phê duyệt",
+      "attachPdfsHelp": "Bật theo mặc định: khi bạn phê duyệt đề xuất của một email, các tệp PDF trong đó (hóa đơn, xác nhận đơn hàng) được đọc lại từ hộp thư và đính kèm vào giao dịch. Chỉ những email được đọc trong lúc tùy chọn này bật mới được đính kèm; tắt đi thì không đính kèm thêm gì mới."
     },
     "status": {
       "lastPolled": "Lần kiểm tra gần nhất",
@@ -200,6 +203,7 @@
     "columns": {
       "name": "Trình phân tích",
       "status": "Trạng thái",
+      "type": "Loại",
       "payee": "Người nhận",
       "actions": "Thao tác"
     },
@@ -257,6 +261,7 @@
     },
     "reparse": "Phân tích lại email ({count})",
     "kindTrade": "Giao dịch chứng khoán",
+    "kindOrder": "Biên nhận đơn hàng",
     "discardIgnore": "Bỏ qua email của nó",
     "discardDelete": "Xóa email của nó"
   },
@@ -285,6 +290,17 @@
     "saveFailed": "Không thể lưu trình phân tích",
     "conflict": "Trình phân tích này đã được thay đổi ở nơi khác kể từ khi bạn mở. Hãy tải lại để xem phiên bản hiện tại. Các chỉnh sửa của bạn ở đây chưa được lưu.",
     "conflictReload": "Tải lại trình phân tích",
+    "required": {
+      "heading": "Chưa thể lưu hồ sơ. Hãy sửa những mục sau trước:",
+      "item": "{field}: {problem}",
+      "nameMissing": "Nhập tên cho hồ sơ.",
+      "domainsMissing": "Nhập ít nhất một tên miền người gửi, chẳng hạn shop.example.com.",
+      "domainsInvalid": "Không phải tên miền: {values}. Nhập các tên miền như shop.example.com, mỗi dòng một tên.",
+      "domainsTooMany": "Nhập tối đa {max} tên miền người gửi.",
+      "subjectTooMany": "Nhập tối đa {max} từ tiêu đề.",
+      "subjectTooLong": "Mỗi từ tiêu đề dài tối đa {max} ký tự.",
+      "server": "Máy chủ đã từ chối trường này. Lý do nằm bên dưới biểu mẫu."
+    },
     "patterns": {
       "sourceLabel": "Nguồn dòng",
       "sourceHint": "Các mẫu bên dưới được so khớp với dạng hiển thị nào của email. Văn bản là phần văn bản của email, mỗi lần xuống dòng là một dòng. HTML đọc phần HTML: mỗi khối và mỗi ô trong bảng trở thành một dòng riêng, nên tên sản phẩm mà phần văn bản tách thành nhiều dòng vẫn được giữ nguyên. Chế độ xem Dòng của email cho thấy chính xác mỗi nguồn trả về gì.",
@@ -391,10 +407,10 @@
         "waitIfLineHint": "Email có một trong các dòng này được giữ lại và đọc lại sau, chẳng hạn lệnh khớp một phần."
       },
       "fieldsHeading": "Giao dịch",
-      "fieldsHelp": "Loại giao dịch, mã chứng khoán và tổng tiền hoặc giá là bắt buộc, số cổ phiếu cũng vậy trừ khi là cổ tức tiền mặt. Loại giao dịch được đọc từ văn bản của nó: Dividend hoặc Distribution là cổ tức tiền mặt, Reinvest hoặc DRIP là cổ tức tái đầu tư, còn lại là Buy hoặc Sell. Mỗi trường nhận các mẫu, mỗi dòng một mẫu, được thử theo thứ tự.",
+      "fieldsHelp": "Loại giao dịch, chứng khoán và tổng tiền hoặc giá là bắt buộc, số cổ phiếu cũng vậy trừ khi là cổ tức tiền mặt. Loại giao dịch được đọc từ văn bản của nó: Dividend hoặc Distribution là cổ tức tiền mặt, Reinvest hoặc DRIP là cổ tức tái đầu tư, còn lại là Buy hoặc Sell. Mỗi trường nhận các mẫu, mỗi dòng một mẫu, được thử theo thứ tự.",
       "fields": {
         "tradeAction": "Mẫu loại giao dịch",
-        "tradeSymbol": "Mẫu mã chứng khoán",
+        "tradeSymbol": "Mẫu chứng khoán",
         "tradeQuantity": "Mẫu số cổ phiếu",
         "tradeTotal": "Mẫu tổng tiền giao dịch",
         "tradePrice": "Mẫu giá mỗi cổ phiếu",
@@ -406,7 +422,7 @@
       "amountsHelp": "Tổng tiền là số tiền đã khớp, với lệnh mua hoặc cổ tức tái đầu tư thì gồm cả phí hoa hồng; với cổ tức tiền mặt thì là số tiền được trả. Giá (với cổ tức là số tiền mỗi cổ phiếu) dùng để đối chiếu và cùng với số cổ phiếu cho ra tổng tiền khi email không nêu. Số tiền có nêu tiền tệ (US$, C$, USD, €) cũng xác định tiền tệ của giao dịch.",
       "rulesHeading": "Quy tắc tài khoản",
       "rulesHelp": "Giao dịch được ghi vào tài khoản nào. Các quy tắc được thử theo thứ tự với văn bản tài khoản mà mẫu tài khoản đọc được, và quy tắc đầu tiên áp dụng được sẽ thắng; {star} là văn bản bất kỳ. Quy tắc có tiền tệ chỉ áp dụng cho giao dịch bằng tiền tệ đó, nên hai tài khoản mà công ty chứng khoán ghi giống nhau, như một RRSP bằng CAD và một bằng USD đều hiện là RRSP, là hai quy tắc cùng văn bản nhưng khác tiền tệ. Khi email không có văn bản tài khoản, chỉ quy tắc có văn bản {star} mới áp dụng được. Tài khoản mặc định nhận phần còn lại.",
-      "currencyOrder": "Tiền tệ của giao dịch được lấy theo thứ tự: từ chính số tiền khi nó nêu một tiền tệ (US$, C$, USD, €), rồi từ dấu hiệu tiền tệ đầu tiên bên dưới khớp với một dòng của email, rồi từ tiền tệ của chứng khoán của bạn cho mã đó. Quy tắc có tiền tệ không bao giờ đoán: khi không cách nào trong ba cách cho biết tiền tệ, email sẽ chờ bạn thay vì được ghi vào một trong các tài khoản.",
+      "currencyOrder": "Tiền tệ của giao dịch được lấy theo thứ tự: từ chính số tiền khi nó nêu một tiền tệ (US$, C$, USD, €), rồi từ dấu hiệu tiền tệ đầu tiên bên dưới khớp với một dòng của email, rồi từ tiền tệ của chứng khoán của bạn. Quy tắc có tiền tệ không bao giờ đoán: khi không cách nào trong ba cách cho biết tiền tệ, email sẽ chờ bạn thay vì được ghi vào một trong các tài khoản.",
       "ruleMatchLabel": "Văn bản tài khoản của quy tắc {rule}",
       "ruleMatchPlaceholder": "Văn bản tài khoản, như RRSP",
       "ruleCurrencyLabel": "Tiền tệ của quy tắc {rule}",
@@ -449,6 +465,42 @@
       "ignoreHelp": "Mọi email khớp với trình phân tích này đều bị bỏ qua khi đến: chúng không đề xuất gì. Dành cho người gửi mà bạn không bao giờ muốn xử lý thư của họ.",
       "deleteHelp": "Mọi email khớp với trình phân tích này đều bị xóa khỏi Monize khi đến (vẫn còn trong hộp thư của bạn). Email đã xóa không thể khôi phục.",
       "noReading": "Trình phân tích này không đọc gì, nên không cần mẫu, danh mục hay khớp giao dịch. Các tên miền người gửi và từ trong tiêu đề ở trên quyết định nó nhận những email nào."
+    },
+    "preview": {
+      "label": "Xem trước email",
+      "show": "Hiện email",
+      "hide": "Ẩn email",
+      "heading": "Email khi bạn viết trình phân tích",
+      "help": "Chọn một email đã lưu. Những gì mỗi mẫu đọc được sẽ được đánh dấu trong email khi bạn gõ: trường đang chỉnh sửa màu hổ phách, các trường khác màu xanh. Không có gì được ghi.",
+      "from": "Từ",
+      "subject": "Tiêu đề",
+      "viewLabel": "Hiện email dưới dạng",
+      "viewHtml": "HTML",
+      "viewText": "Văn bản",
+      "reading": "Đang đọc lại email...",
+      "upToDate": "Đã cập nhật",
+      "upToDateUnfinished": "Đã cập nhật. Các phần chưa hoàn thành của hồ sơ không được đánh dấu.",
+      "legend": {
+        "label": "Những gì trình phân tích đã đọc. Chọn một mục để tìm nó trong email.",
+        "items": "{count, plural, one {# dòng mục hàng} other {# dòng mục hàng}}",
+        "section": "Phần dòng mục hàng",
+        "fees": "Phí"
+      },
+      "refused": "Các dấu đánh dấu thuộc về phiên bản trước của trình phân tích: máy chủ không thể đọc nó ở trạng thái hiện tại.",
+      "failed": "Không thể đọc lại email, nên các dấu đánh dấu thuộc về phiên bản trước của trình phân tích.",
+      "refusedFirst": "Máy chủ không thể đọc trình phân tích ở trạng thái hiện tại, nên chưa có gì được đánh dấu.",
+      "failedFirst": "Không thể đọc email bằng trình phân tích, nên chưa có gì được đánh dấu.",
+      "emailFailed": "Không thể tải email này.",
+      "frameTitle": "Email với những gì trình phân tích đọc được đã đánh dấu",
+      "missingLines": "{count, plural, one {Dòng {lines} được đánh dấu} other {Các dòng {lines} được đánh dấu}} chỉ trong dạng xem Văn bản: HTML của email này không có {count, plural, one {dòng đó} other {các dòng đó}}.",
+      "noLines": "Email này không có dòng nào để đọc.",
+      "noHtmlLines": "Trình phân tích này đọc phần HTML, mà email này không có.",
+      "linesLabel": "Các dòng trình phân tích đọc, có đánh số"
+    },
+    "invalidDialog": {
+      "title": "Chưa thể lưu hồ sơ này",
+      "body": "Thiếu một thứ hồ sơ cần, hoặc nó không hợp lệ. Điều đó được liệt kê bên dưới biểu mẫu. Những gì các phần đã hoàn thành đọc được vẫn được đánh dấu trong email.",
+      "show": "Hiện những gì cần sửa"
     }
   },
   "problems": {
@@ -513,7 +565,7 @@
       "aiCategories": "Danh mục do AI chọn",
       "trade": "Phần giao dịch",
       "tradeAction": "Mẫu loại giao dịch",
-      "tradeSymbol": "Mẫu mã chứng khoán",
+      "tradeSymbol": "Mẫu chứng khoán",
       "tradeQuantity": "Mẫu số cổ phiếu",
       "tradeTotal": "Mẫu tổng tiền giao dịch",
       "tradePrice": "Mẫu giá mỗi cổ phiếu",
@@ -578,7 +630,7 @@
   },
   "test": {
     "heading": "Kiểm thử với một email đã lưu",
-    "help": "Đọc một email đã lưu bằng các mẫu ở trên, dù đã lưu hay chưa, và cho thấy những gì sẽ tìm được và giao dịch nào sẽ khớp. Không có gì được ghi.",
+    "help": "Đọc email được chọn trong phần xem trước bằng trình phân tích ở trạng thái hiện tại, dù đã lưu hay chưa, và cho thấy những gì sẽ tìm được và giao dịch nào sẽ khớp. Không có gì được ghi.",
     "loadFailed": "Không thể tải các email đã lưu, nên chưa có gì để kiểm thử.",
     "noReceipts": "Chưa có email nào được lưu. Hãy kiểm tra hộp thư trước.",
     "receiptLabel": "Email",
@@ -631,7 +683,7 @@
         "reference": "Tham chiếu",
         "linkKey": "Khóa liên kết",
         "action": "Loại giao dịch",
-        "symbol": "Mã",
+        "symbol": "Chứng khoán",
         "quantity": "Cổ phiếu",
         "price": "Giá",
         "commission": "Phí hoa hồng",
@@ -662,7 +714,9 @@
         "amount_payee": "Số tiền và người nhận",
         "amount_date": "Số tiền và ngày"
       }
-    }
+    },
+    "testing": "Đang kiểm thử {subject} từ {sender} ({date})",
+    "chooseInPreview": "Chọn một email trong phần xem trước để kiểm thử trình phân tích trên đó."
   },
   "parsed": {
     "notFound": "Không tìm thấy",
@@ -738,7 +792,8 @@
     "expired": "Đã hết hạn",
     "pending_ai": "Đang chờ AI",
     "request_missing": "Thiếu yêu cầu",
-    "component": "Đang chờ khoản thanh toán của nó"
+    "component": "Đang chờ khoản thanh toán của nó",
+    "tracking": "Đang theo dõi"
   },
   "receipts": {
     "loading": "Đang tải các email",
@@ -826,6 +881,7 @@
       "approved": "Đề xuất được phê duyệt",
       "approveFailed": "Không thể phê duyệt đề xuất",
       "reprocessed": "Đã xử lý lại email",
+      "reprocessedTracking": "Đã xử lý lại email: đã khớp với một giao dịch, hiện đang theo dõi việc giao hàng",
       "reprocessFailed": "Không thể xử lý lại email",
       "ignored": "Đã phớt lờ email",
       "ignoreFailed": "Không thể phớt lờ email",
@@ -1008,7 +1064,7 @@
       "schema_org": "Không cần trình phân tích: đơn hàng được đọc từ dữ liệu có cấu trúc (schema.org) trong email.",
       "item_amount_missing": "Một mục hàng không có số tiền, và email không có tổng duy nhất nào để gán cho nó.",
       "trade_no_action": "Trình phân tích không tìm thấy giao dịch mua, bán, cổ tức hay tái đầu tư nào trong email này.",
-      "trade_no_symbol": "Trình phân tích không tìm thấy mã chứng khoán trong email này.",
+      "trade_no_symbol": "Trình phân tích không tìm thấy chứng khoán trong email này.",
       "trade_no_quantity": "Trình phân tích không tìm thấy số lượng cổ phần trong email này, điều mà lệnh mua, lệnh bán hoặc cổ tức tái đầu tư cần có.",
       "trade_no_amount": "Trình phân tích không tìm thấy tổng cũng như giá trong email này.",
       "trade_no_account": "Trình phân tích không xác định được giao dịch này thuộc tài khoản nào.",
@@ -1080,11 +1136,33 @@
     "tradeTransactionSummary": "{action, select, BUY {Đã mua {quantity} {symbol} với giá {total} vào {date}.} SELL {Đã bán {quantity} {symbol} với giá {total} vào {date}.} DIVIDEND {Cổ tức từ {symbol} là {total} vào {date}.} REINVEST {Đã tái đầu tư cổ tức vào {quantity} {symbol} với giá {total} vào {date}.} other {{quantity} {symbol} với giá {total} vào {date}.}}",
     "noTradeTransaction": "Chưa có: giao dịch được ghi khi bạn duyệt đề xuất, hoặc được liên kết với giao dịch đã có trong sổ cái.",
     "candidateShares": "{quantity} cổ phiếu",
-    "tradeNoCandidates": "Không có giao dịch đầu tư nào của tài khoản, loại giao dịch và mã này trong vòng một tuần quanh ngày giao dịch còn trống để liên kết. Nếu bạn tự nhập giao dịch, hãy kiểm tra tài khoản và ngày; nếu không, hãy duyệt đề xuất trong hộp thư xem xét.",
+    "tradeNoCandidates": "Không có giao dịch đầu tư nào của tài khoản, loại giao dịch và chứng khoán này trong vòng một tuần quanh ngày giao dịch còn trống để liên kết. Nếu bạn tự nhập giao dịch, hãy kiểm tra tài khoản và ngày; nếu không, hãy duyệt đề xuất trong hộp thư xem xét.",
     "aiTradeHeading": "Giao dịch do tác tử AI đề xuất",
     "aiTradeReader": "Không có: tác tử AI đọc email này như một giao dịch",
     "noAiTradeTransaction": "Chưa có: giao dịch được ghi sổ khi bạn duyệt đề xuất của tác tử AI.",
-    "tradeProposalHeading": "Những gì đề xuất của nó sẽ ghi sổ"
+    "tradeProposalHeading": "Những gì đề xuất của nó sẽ ghi sổ",
+    "pdfs": {
+      "heading": "Tệp PDF đính kèm",
+      "beforeApproval": "{count, plural, other {Email này có # tệp PDF. Chúng được đính kèm vào giao dịch khi bạn phê duyệt đề xuất.}}",
+      "waiting": "{count, plural, other {Đang chờ hộp thư: # tệp PDF của email sẽ được đính kèm vào giao dịch ở lần kiểm tra hộp thư tiếp theo.}}",
+      "switchedOff": "Tính năng đính kèm PDF đang tắt cho hộp thư này, nên các tệp PDF của email không được đính kèm. Hãy bật Đính kèm biên lai PDF vào giao dịch sau khi phê duyệt trong thẻ Hộp thư để đính kèm chúng.",
+      "attached": "{count, plural, other {# tệp PDF của email đã được đính kèm vào giao dịch.}}",
+      "reasons": {
+        "attachment_cap": "Không phải mọi tệp PDF đều được đính kèm: giao dịch đã có số tệp đính kèm tối đa. Hãy xóa một tệp đính kèm của giao dịch, rồi nhấn Đính kèm lại.",
+        "part_rejected": "Không phải mọi tệp PDF đều được đính kèm: một tệp lớn hơn 10 MB, không phải PDF hoặc không còn khớp với email như khi được đọc lần đầu. Hãy tải tệp đó từ email và đính kèm thủ công vào giao dịch.",
+        "message_gone": "Email không còn trong thư mục của hộp thư (đã bị xóa hoặc di chuyển), nên không thể đọc lại các tệp PDF của nó. Hãy đặt email trở lại thư mục rồi nhấn Đính kèm lại, hoặc nếu bạn vẫn còn email ở nơi khác hay người gửi có thể gửi lại, hãy đính kèm thủ công các tệp PDF vào giao dịch.",
+        "mailbox_unreachable": "Không thể kết nối với hộp thư sau nhiều lần thử, nên các tệp PDF chưa được đính kèm. Hãy kiểm tra kết nối của hộp thư, rồi nhấn Đính kèm lại."
+      },
+      "statusFallback": {
+        "partial": "Không phải mọi tệp PDF đều được đính kèm.",
+        "unavailable": "Không thể đọc lại các tệp PDF từ hộp thư.",
+        "failed": "Không thể đính kèm các tệp PDF."
+      },
+      "attachAgain": "Đính kèm lại",
+      "attachRan": "Hộp thư đã được đọc lại; email này hiển thị kết quả.",
+      "attachBusy": "Hộp thư đang được kiểm tra; các tệp PDF sẽ được đính kèm khi lần kiểm tra đó xong.",
+      "attachFailed": "Không thể đính kèm lại các tệp PDF."
+    }
   },
   "picker": {
     "heading": "Chọn giao dịch",
@@ -1142,7 +1220,7 @@
   "recognize": {
     "title": "Nhận dạng bằng AI",
     "tradeTitle": "Nhận diện là giao dịch bằng AI",
-    "tradeMessage": "AI sẽ đọc email này như một xác nhận giao dịch của công ty môi giới và đề xuất giao dịch đầu tư mà nó báo cáo (tài khoản, mua, bán, cổ tức tiền mặt hoặc cổ tức tái đầu tư, mã, số lượng và tổng). Không có gì được lưu cho đến khi bạn phê duyệt.",
+    "tradeMessage": "AI sẽ đọc email này như một xác nhận giao dịch của công ty môi giới và đề xuất giao dịch đầu tư mà nó báo cáo (tài khoản, mua, bán, cổ tức tiền mặt hoặc cổ tức tái đầu tư, chứng khoán, số lượng và tổng). Không có gì được lưu cho đến khi bạn phê duyệt.",
     "tradeConfirm": "Nhận diện là giao dịch",
     "transactionSummary": "{date}, {amount}, {payee}",
     "noPayee": "không có người nhận",
@@ -1172,7 +1250,8 @@
       "overview": "Tổng quan",
       "emails": "Email",
       "profiles": "Hồ sơ",
-      "mailbox": "Hộp thư"
+      "mailbox": "Hộp thư",
+      "deliveries": "Giao hàng"
     },
     "demoRestricted": {
       "heading": "Bị hạn chế trong chế độ demo",
@@ -1202,6 +1281,7 @@
       "body": "Yêu cầu thất bại, nên không được coi bất cứ thứ gì ở đây là trống. Hãy thử lại.",
       "retry": "Thử lại"
     },
+    "emailCount": "{count, plural, one {{formatted} email} other {{formatted} email}}",
     "mailbox": {
       "title": "Hộp thư",
       "none": "Chưa kết nối hộp thư nào.",
@@ -1222,29 +1302,36 @@
       "lastError": "Lỗi gần nhất: {error}"
     },
     "emails": {
-      "title": "Email",
-      "stored": "đã lưu",
-      "processable": "{count, plural, one {# email có thể được xử lý lại} other {# email có thể được xử lý lại}}.",
+      "title": "Email đã lưu",
       "open": "Mở danh sách email"
     },
+    "processable": {
+      "title": "Có thể xử lý lại",
+      "help": "Các email đang chờ được đọc, hoặc chưa có kết quả và vẫn có thể thay đổi nhờ một hồ sơ hay giao dịch mới."
+    },
     "proposals": {
-      "title": "Đề xuất",
-      "waiting": "đang chờ bạn phê duyệt",
+      "title": "Đề xuất đang chờ",
       "review": "Xem xét các đề xuất",
       "open": "Mở hộp thư xem xét"
     },
     "profiles": {
-      "title": "Hồ sơ",
-      "approved": "đã duyệt",
-      "drafts": "{count, plural, one {# bản nháp đang chờ bạn phê duyệt} other {# bản nháp đang chờ bạn phê duyệt}}.",
+      "title": "Hồ sơ đã duyệt",
+      "drafts": "{count, plural, one {{formatted} bản nháp đang chờ bạn phê duyệt} other {{formatted} bản nháp đang chờ bạn phê duyệt}}.",
       "manage": "Mở các hồ sơ"
+    },
+    "status": {
+      "title": "Email theo trạng thái",
+      "total": "Đã lưu",
+      "tooltip": "{count} ({share} số email đã lưu)",
+      "none": "Chưa có email nào được lưu.",
+      "noneBody": "Email sẽ xuất hiện ở đây sau khi hộp thư được đọc hoặc email lưu trữ được nhập vào."
     },
     "uncovered": {
       "title": "Người gửi chưa có hồ sơ",
       "help": "Không hồ sơ nào đọc email của những người gửi này. Hãy tạo hồ sơ cho một người gửi: trình hướng dẫn trên tab Hồ sơ sẽ dẫn bạn đi từng bước.",
       "none": "Mọi người gửi của các email đã lưu đều đã có hồ sơ.",
-      "row": "{domain} ({count, plural, one {# email} other {# email}})",
-      "create": "Tạo hồ sơ"
+      "create": "Tạo hồ sơ",
+      "createFor": "Tạo hồ sơ cho {domain}"
     }
   },
   "wizard": {
@@ -1428,12 +1515,16 @@
     "proposalPrice": "Giá: {price} mỗi cổ phiếu",
     "proposalDividendPerShare": "Số tiền mỗi cổ phiếu: {price}",
     "proposalCommission": "Phí: {commission}",
+    "proposalGross": "Cổ tức gộp, trước phí và thuế: {amount}",
+    "proposalFee": "Phí: {amount}",
+    "proposalTax": "Thuế: {amount}",
+    "proposalChargeDetail": "{kind, select, TAX {Thuế} other {Phí}}: {amount} ({detail})",
     "proposalReview": "Chưa có gì được ghi sổ cho đến khi bạn duyệt.",
     "proposalReviewLink": "Xem lại trong hộp thư",
     "aiWaiting": "Tác tử AI chưa đề xuất giao dịch. Đề xuất sẽ hiện ở đây và trong hộp thư xét duyệt.",
     "aiBooked": "Đã ghi sổ từ đề xuất của tác tử AI: xem giao dịch ở trên.",
     "aiNoProposal": "Không có đề xuất nào của tác tử AI đang chờ cho email này.",
-    "currencyFrom": "Tiền tệ: {currency}, {source, select, amount {do số tiền nêu} marker {từ một dấu hiệu tiền tệ của hồ sơ} other {từ chứng khoán của bạn cho mã đó}}",
+    "currencyFrom": "Tiền tệ: {currency}, {source, select, amount {do số tiền nêu} marker {từ một dấu hiệu tiền tệ của hồ sơ} other {từ chứng khoán của bạn}}",
     "bookTo": "Ghi vào: {account}",
     "bookToNotTradable": "Ghi vào {account}, vốn không phải tài khoản chứng khoán đang mở, nên không thể ghi giao dịch vào đó.",
     "bookToUnknown": "Ghi vào một tài khoản không có trong danh sách của bạn, nên không thể ghi giao dịch vào đó."

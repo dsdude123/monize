@@ -5,7 +5,8 @@
   },
   "page": {
     "title": "郵件收據",
-    "subtitle": "從信箱讀取訂單確認郵件，並將其轉換為逐項明細的交易：已連接的內容、每封郵件的處理結果，以及等待您處理的事項"
+    "subtitle": "從信箱讀取訂單確認郵件，並將其轉換為逐項明細的交易：已連接的內容、每封郵件的處理結果，以及等待您處理的事項",
+    "eyebrow": "收據收件匣"
   },
   "mailbox": {
     "heading": "信箱",
@@ -93,9 +94,11 @@
         "automatic": "檢查信箱時，對於已比對但已核准的解析器無法完整讀取的收據，會詢問 AI；對於沒有解析器的寄件者，會起草解析器。"
       },
       "autoApplyLabel": "自動套用提議",
-      "autoApplyHelp": "預設為關閉。僅當以下條件全部成立時，提議才會不經詢問直接套用：已核准的設定檔讀取了整封郵件；透過訂單編號或參考號碼，或透過完全相符的金額和收款人找到了交易，且只有一個候選；提議的合計精確到最小貨幣單位。僅當交易設定檔已核准、讀取了完整的交易、價格與份數和合計相符（只寫明金額的現金股利無需核對），且您的帳戶中尚無相同的交易時，交易確認郵件才會不經詢問直接記帳。其他情況都會等待您的核准。",
+      "autoApplyHelp": "預設為關閉。由 AI 選擇品項類別的提議一律等待你的核准。僅當以下條件全部成立時，提議才會不經詢問直接套用：已核准的設定檔讀取了整封郵件；透過訂單編號或參考號碼，或透過完全相符的金額和收款人找到了交易，且只有一個候選；提議的合計精確到最小貨幣單位。僅當交易設定檔已核准、讀取了完整的交易、價格與份數和合計相符（只寫明金額的現金股利無需核對），且您的帳戶中尚無相同的交易時，交易確認郵件才會不經詢問直接記帳。其他情況都會等待您的核准。",
       "profileLimitLabel": "將設定檔的提議計入每日 AI 上限",
-      "profileLimitHelp": "預設為開啟：設定檔根據郵件提出的修改，與其他 AI 提議一樣，計入 AI 提議變更的每日上限。如果大批已儲存的郵件會耗盡該上限，請將其關閉。只有來自設定檔的提議可免計；每則提議仍需等待您的核准。"
+      "profileLimitHelp": "預設為開啟：設定檔根據郵件提出的修改，與其他 AI 提議一樣，計入 AI 提議變更的每日上限。如果大批已儲存的郵件會耗盡該上限，請將其關閉。只有來自設定檔的提議可免計；每則提議仍需等待您的核准。",
+      "attachPdfsLabel": "核准後將 PDF 收據附加到交易",
+      "attachPdfsHelp": "預設開啟：核准某封郵件的提議後，會從信箱重新讀取其中的 PDF（發票、訂單確認）並附加到交易。只有在此項開啟期間讀取的郵件才會被附加；關閉後不再附加任何新檔案。"
     },
     "status": {
       "lastPolled": "上次檢查",
@@ -200,6 +203,7 @@
     "columns": {
       "name": "解析器",
       "status": "狀態",
+      "type": "類型",
       "payee": "收款人",
       "actions": "操作"
     },
@@ -257,6 +261,7 @@
     },
     "reparse": "重新解析郵件（{count}）",
     "kindTrade": "證券交易",
+    "kindOrder": "訂單收據",
     "discardIgnore": "忽略其郵件",
     "discardDelete": "刪除其郵件"
   },
@@ -285,6 +290,17 @@
     "saveFailed": "無法儲存解析器",
     "conflict": "自您開啟以來，此解析器已在別處被修改。請重新載入以檢視目前版本。您在此所做的修改尚未儲存。",
     "conflictReload": "重新載入解析器",
+    "required": {
+      "heading": "設定檔還無法儲存。請先修正以下問題：",
+      "item": "{field}：{problem}",
+      "nameMissing": "請輸入設定檔的名稱。",
+      "domainsMissing": "請至少輸入一個寄件者網域，例如 shop.example.com。",
+      "domainsInvalid": "不是網域名稱：{values}。請輸入 shop.example.com 這類網域，每行一個。",
+      "domainsTooMany": "最多輸入 {max} 個寄件者網域。",
+      "subjectTooMany": "最多輸入 {max} 個主旨字詞。",
+      "subjectTooLong": "每個主旨字詞最多 {max} 個字元。",
+      "server": "伺服器拒絕了此欄位。原因顯示在表單下方。"
+    },
     "patterns": {
       "sourceLabel": "行來源",
       "sourceHint": "下方模式與郵件的哪種呈現形式比對。「文字」是郵件的文字部分，每個換行一行。「HTML」讀取郵件的 HTML 部分：每個區塊和每個表格儲存格各成一行，因此文字拆成多行的商品名稱仍保持完整。郵件的「行」檢視會準確顯示各來源給出的內容。",
@@ -391,10 +407,10 @@
         "waitIfLineHint": "包含其中一行的郵件會被暫緩，稍後再讀取，例如部分成交。"
       },
       "fieldsHeading": "交易",
-      "fieldsHelp": "交易類型、代碼以及合計或價格為必填，除現金股利外股數也必填。交易類型從其文字讀取：Dividend 或 Distribution 為現金股利，Reinvest 或 DRIP 為股利再投資，否則為 Buy 或 Sell。每個欄位每行一個模式，依序嘗試。",
+      "fieldsHelp": "交易類型、證券以及合計或價格為必填，除現金股利外股數也必填。交易類型從其文字讀取：Dividend 或 Distribution 為現金股利，Reinvest 或 DRIP 為股利再投資，否則為 Buy 或 Sell。每個欄位每行一個模式，依序嘗試。",
       "fields": {
         "tradeAction": "交易類型模式",
-        "tradeSymbol": "代碼模式",
+        "tradeSymbol": "證券模式",
         "tradeQuantity": "股數模式",
         "tradeTotal": "交易合計模式",
         "tradePrice": "每股價格模式",
@@ -406,7 +422,7 @@
       "amountsHelp": "合計是成交金額，買進或股利再投資時含手續費；現金股利的合計是支付的金額。價格（股利為每股金額）用於核對，郵件未寫合計時由價格和股數算出合計。註明貨幣的金額（US$、C$、USD、€）也決定交易的貨幣。",
       "rulesHeading": "帳戶規則",
       "rulesHelp": "交易記入哪個帳戶。規則依序與帳戶模式讀取的帳戶文字比對，第一個適用的規則生效；{star} 表示任意文字。帶貨幣的規則只適用於該貨幣的交易，因此券商寫法相同的兩個帳戶，例如都顯示為 RRSP 的 CAD RRSP 和 USD RRSP，就是文字相同、貨幣不同的兩條規則。郵件未寫帳戶文字時，只有文字為 {star} 的規則可以適用。其餘的由預設帳戶處理。",
-      "currencyOrder": "交易的貨幣依下列順序決定：金額本身註明貨幣時取該貨幣（US$、C$、USD、€），其次是下方第一個與郵件某行相符的貨幣標記，再次是您該代碼證券的貨幣。帶貨幣的規則從不猜測：三者都無法說明貨幣時，郵件會等待您處理，而不會記入任何一個帳戶。",
+      "currencyOrder": "交易的貨幣依下列順序決定：金額本身註明貨幣時取該貨幣（US$、C$、USD、€），其次是下方第一個與郵件某行相符的貨幣標記，再次是您的證券的貨幣。帶貨幣的規則從不猜測：三者都無法說明貨幣時，郵件會等待您處理，而不會記入任何一個帳戶。",
       "ruleMatchLabel": "規則 {rule} 的帳戶文字",
       "ruleMatchPlaceholder": "帳戶文字，例如 RRSP",
       "ruleCurrencyLabel": "規則 {rule} 的貨幣",
@@ -449,6 +465,42 @@
       "ignoreHelp": "與此解析器相符的每封郵件抵達時都會被忽略：它不會提出任何提議。適用於你永遠不想處理其郵件的寄件者。",
       "deleteHelp": "與此解析器相符的每封郵件抵達時都會從 Monize 中刪除（仍保留在你的信箱中）。刪除的郵件無法復原。",
       "noReading": "此解析器不讀取任何內容，因此不需要模式、類別或比對。上方的寄件者網域和主旨字詞決定它接收哪些郵件。"
+    },
+    "preview": {
+      "label": "郵件預覽",
+      "show": "顯示郵件",
+      "hide": "隱藏郵件",
+      "heading": "撰寫解析器時的郵件",
+      "help": "選擇一封已儲存的郵件。每個模式讀取的內容會在輸入時於郵件中標出：正在編輯的欄位為琥珀色，其他為藍色。不會寫入任何資料。",
+      "from": "寄件者",
+      "subject": "主旨",
+      "viewLabel": "郵件顯示方式",
+      "viewHtml": "HTML",
+      "viewText": "文字",
+      "reading": "正在重新讀取郵件...",
+      "upToDate": "已是最新",
+      "upToDateUnfinished": "已是最新。設定檔中尚未完成的部分不會被標記。",
+      "legend": {
+        "label": "解析器讀取的內容。選擇一項即可在郵件中找到它。",
+        "items": "{count, plural, one {# 個明細行} other {# 個明細行}}",
+        "section": "明細行部分",
+        "fees": "費用"
+      },
+      "refused": "標記來自解析器的早期版本：伺服器無法依其現在的樣子讀取它。",
+      "failed": "無法重新讀取郵件，因此標記來自解析器的早期版本。",
+      "refusedFirst": "伺服器無法依解析器現在的樣子讀取它，因此尚未標記任何內容。",
+      "failedFirst": "無法用解析器讀取郵件，因此尚未標記任何內容。",
+      "emailFailed": "無法載入這封郵件。",
+      "frameTitle": "已標出解析器所讀內容的郵件",
+      "missingLines": "{count, plural, one {第 {lines} 行} other {第 {lines} 行}}僅在文字檢視中標出：這封郵件的 HTML 中沒有{count, plural, one {該行} other {這些行}}。",
+      "noLines": "這封郵件沒有可讀取的行。",
+      "noHtmlLines": "此解析器讀取 HTML 部分，而這封郵件沒有。",
+      "linesLabel": "解析器讀取的行（已編號）"
+    },
+    "invalidDialog": {
+      "title": "此設定檔尚無法儲存",
+      "body": "設定檔所需的部分內容缺失或無效，已列在表單下方。已完成部分讀取的內容仍會在郵件中標記。",
+      "show": "顯示需要修正的內容"
     }
   },
   "problems": {
@@ -513,7 +565,7 @@
       "aiCategories": "AI 類別",
       "trade": "交易部分",
       "tradeAction": "交易類型模式",
-      "tradeSymbol": "代碼模式",
+      "tradeSymbol": "證券模式",
       "tradeQuantity": "股數模式",
       "tradeTotal": "交易合計模式",
       "tradePrice": "每股價格模式",
@@ -578,7 +630,7 @@
   },
   "test": {
     "heading": "用已儲存的郵件測試",
-    "help": "使用上方的模式（無論是否已儲存）讀取一封已儲存的郵件，並顯示會找到什麼內容以及會比對到哪筆交易。不會寫入任何資料。",
+    "help": "使用解析器目前的狀態（無論是否已儲存）讀取預覽中所選的郵件，並顯示會找到什麼內容以及會比對到哪筆交易。不會寫入任何資料。",
     "loadFailed": "無法載入已儲存的郵件，因此暫時沒有可供測試的對象。",
     "noReceipts": "尚未儲存任何郵件。請先檢查信箱。",
     "receiptLabel": "郵件",
@@ -631,7 +683,7 @@
         "reference": "參考號碼",
         "linkKey": "連結鍵",
         "action": "交易類型",
-        "symbol": "代碼",
+        "symbol": "證券",
         "quantity": "股數",
         "price": "價格",
         "commission": "佣金",
@@ -662,7 +714,9 @@
         "amount_payee": "金額和收款人",
         "amount_date": "金額和日期"
       }
-    }
+    },
+    "testing": "正在測試 {subject}，來自 {sender}（{date}）",
+    "chooseInPreview": "在預覽中選擇一封郵件，即可用解析器測試它。"
   },
   "parsed": {
     "notFound": "找不到",
@@ -738,7 +792,8 @@
     "expired": "已過期",
     "pending_ai": "等待 AI",
     "request_missing": "請求遺失",
-    "component": "等待其還款"
+    "component": "等待其還款",
+    "tracking": "追蹤中"
   },
   "receipts": {
     "loading": "正在載入郵件",
@@ -826,6 +881,7 @@
       "approved": "提案已核准",
       "approveFailed": "無法核准提案",
       "reprocessed": "郵件已重新處理",
+      "reprocessedTracking": "郵件已重新處理：已比對到一筆交易，正在追蹤其配送",
       "reprocessFailed": "無法重新處理郵件",
       "ignored": "郵件已忽略",
       "ignoreFailed": "無法忽略郵件",
@@ -1008,7 +1064,7 @@
       "schema_org": "無需解析器：訂單是從郵件中的結構化資料（schema.org）讀取的。",
       "item_amount_missing": "某個明細沒有金額，而郵件中也沒有可分配給它的單一合計。",
       "trade_no_action": "解析器在這封郵件中找不到買入、賣出、股利或再投資。",
-      "trade_no_symbol": "解析器在這封郵件中找不到股票代號。",
+      "trade_no_symbol": "解析器在這封郵件中找不到證券。",
       "trade_no_quantity": "解析器在這封郵件中找不到份數，而買入、賣出或股利再投資需要份數。",
       "trade_no_amount": "解析器在這封郵件中找不到合計，也找不到價格。",
       "trade_no_account": "解析器無法判斷這筆交易屬於哪個帳戶。",
@@ -1080,11 +1136,33 @@
     "tradeTransactionSummary": "{action, select, BUY {{date} 以 {total} 買入 {quantity} 股 {symbol}。} SELL {{date} 以 {total} 賣出 {quantity} 股 {symbol}。} DIVIDEND {{date} 收到 {symbol} 的股利 {total}。} REINVEST {{date} 以 {total} 將股利再投資於 {quantity} 股 {symbol}。} other {{date} {quantity} 股 {symbol}，{total}。}}",
     "noTradeTransaction": "尚無：核准提議後會記帳這筆交易，或將其連結到帳本中已有的交易。",
     "candidateShares": "{quantity} 股",
-    "tradeNoCandidates": "在交易日前後一週內，沒有此帳戶、交易類型和代碼的可連結投資交易。如果您自己輸入過這筆交易，請檢查其帳戶和日期；否則請在審核收件匣中核准提議。",
+    "tradeNoCandidates": "在交易日前後一週內，沒有此帳戶、交易類型和證券的可連結投資交易。如果您自己輸入過這筆交易，請檢查其帳戶和日期；否則請在審核收件匣中核准提議。",
     "aiTradeHeading": "AI 代理提議的交易",
     "aiTradeReader": "無：AI 代理將其視為交易讀取",
     "noAiTradeTransaction": "尚無：核准 AI 代理的提議後會記帳這筆交易。",
-    "tradeProposalHeading": "其提議將記入的內容"
+    "tradeProposalHeading": "其提議將記入的內容",
+    "pdfs": {
+      "heading": "PDF 附件",
+      "beforeApproval": "{count, plural, other {這封郵件附有 # 個 PDF。核准提議後會附加到交易。}}",
+      "waiting": "{count, plural, other {正在等待信箱：郵件的 # 個 PDF 將在下次檢查信箱時附加到交易。}}",
+      "switchedOff": "此信箱已關閉 PDF 附加，因此郵件的 PDF 不會被附加。如需附加，請在「信箱」分頁中開啟「核准後將 PDF 收據附加到交易」。",
+      "attached": "{count, plural, other {郵件的 # 個 PDF 已附加到交易。}}",
+      "reasons": {
+        "attachment_cap": "並非所有 PDF 都已附加：此交易的附件已達上限。請刪除其中一個附件，然後按「重新附加」。",
+        "part_rejected": "並非所有 PDF 都已附加：某個檔案超過 10 MB、不是 PDF，或與首次讀取時的郵件不再一致。請從郵件下載並手動附加到交易。",
+        "message_gone": "郵件已不在信箱資料夾中（已刪除或移動），因此無法重新讀取其中的 PDF。請將其放回資料夾後按「重新附加」；如果您在別處仍保留這封郵件，或寄件人可以重新寄送，也可以手動將其 PDF 附加到交易。",
+        "mailbox_unreachable": "多次嘗試後仍無法連線到信箱，因此 PDF 未附加。請檢查信箱的連線，然後按「重新附加」。"
+      },
+      "statusFallback": {
+        "partial": "並非所有 PDF 都已附加。",
+        "unavailable": "無法從信箱重新讀取 PDF。",
+        "failed": "無法附加 PDF。"
+      },
+      "attachAgain": "重新附加",
+      "attachRan": "已重新讀取信箱；這封郵件會顯示結果。",
+      "attachBusy": "正在檢查信箱；檢查完成後會附加 PDF。",
+      "attachFailed": "無法重新附加 PDF。"
+    }
   },
   "picker": {
     "heading": "選擇交易",
@@ -1142,7 +1220,7 @@
   "recognize": {
     "title": "用 AI 辨識",
     "tradeTitle": "用 AI 辨識為交易",
-    "tradeMessage": "AI 會把這封郵件當作券商的交易確認來讀取，並提出它所回報的投資交易（帳戶、買入、賣出、現金股利或股利再投資、股票代號、份數和合計）。在你核准之前不會儲存任何內容。",
+    "tradeMessage": "AI 會把這封郵件當作券商的交易確認來讀取，並提出它所回報的投資交易（帳戶、買入、賣出、現金股利或股利再投資、證券、份數和合計）。在你核准之前不會儲存任何內容。",
     "tradeConfirm": "辨識為交易",
     "transactionSummary": "{date}，{amount}，{payee}",
     "noPayee": "無收款人",
@@ -1172,7 +1250,8 @@
       "overview": "概覽",
       "emails": "郵件",
       "profiles": "設定檔",
-      "mailbox": "信箱"
+      "mailbox": "信箱",
+      "deliveries": "配送"
     },
     "demoRestricted": {
       "heading": "示範模式下無法使用",
@@ -1202,6 +1281,7 @@
       "body": "請求失敗，因此這裡沒有顯示的內容不應被視為空。請重試。",
       "retry": "重試"
     },
+    "emailCount": "{count, plural, one {{formatted} 封郵件} other {{formatted} 封郵件}}",
     "mailbox": {
       "title": "信箱",
       "none": "尚未連接信箱。",
@@ -1222,29 +1302,36 @@
       "lastError": "上次錯誤：{error}"
     },
     "emails": {
-      "title": "郵件",
-      "stored": "已儲存",
-      "processable": "{count, plural, one {可重新處理 # 封郵件} other {可重新處理 # 封郵件}}。",
+      "title": "已儲存的郵件",
       "open": "開啟郵件"
     },
+    "processable": {
+      "title": "可重新處理",
+      "help": "等待讀取的郵件，或尚無結果、仍可能因新的設定檔或交易而改變的郵件。"
+    },
     "proposals": {
-      "title": "提議",
-      "waiting": "等待您的核准",
+      "title": "待處理的提議",
       "review": "審核提議",
       "open": "開啟審核收件匣"
     },
     "profiles": {
-      "title": "設定檔",
-      "approved": "已核准",
-      "drafts": "{count, plural, one {# 份草稿等待您的核准} other {# 份草稿等待您的核准}}。",
+      "title": "已核准的設定檔",
+      "drafts": "{count, plural, one {{formatted} 份草稿等待您的核准} other {{formatted} 份草稿等待您的核准}}。",
       "manage": "開啟設定檔"
+    },
+    "status": {
+      "title": "依狀態區分的郵件",
+      "total": "已儲存",
+      "tooltip": "{count}（占已儲存郵件的 {share}）",
+      "none": "尚未儲存任何郵件。",
+      "noneBody": "讀取信箱或匯入已封存的郵件後，郵件會顯示在這裡。"
     },
     "uncovered": {
       "title": "沒有設定檔的寄件者",
       "help": "這些寄件者寄來的郵件沒有任何設定檔讀取。請為其中之一建立設定檔：「設定檔」分頁上的精靈會逐步引導您。",
       "none": "已儲存郵件的每個寄件者都有設定檔涵蓋。",
-      "row": "{domain}（{count, plural, one {# 封郵件} other {# 封郵件}}）",
-      "create": "建立設定檔"
+      "create": "建立設定檔",
+      "createFor": "為 {domain} 建立設定檔"
     }
   },
   "wizard": {
@@ -1428,12 +1515,16 @@
     "proposalPrice": "價格：每股 {price}",
     "proposalDividendPerShare": "每股金額：{price}",
     "proposalCommission": "手續費：{commission}",
+    "proposalGross": "股息毛額（扣除費用與稅款前）：{amount}",
+    "proposalFee": "費用：{amount}",
+    "proposalTax": "稅款：{amount}",
+    "proposalChargeDetail": "{kind, select, TAX {稅款} other {費用}}：{amount} ({detail})",
     "proposalReview": "在你核准之前不會記帳。",
     "proposalReviewLink": "在收件匣中審閱",
     "aiWaiting": "AI 代理尚未提議這筆交易。提議會顯示在這裡和審閱收件匣中。",
     "aiBooked": "已依 AI 代理的提議記帳：請查看上方的交易。",
     "aiNoProposal": "此郵件沒有等待處理的 AI 代理提議。",
-    "currencyFrom": "貨幣：{currency}，{source, select, amount {由金額註明} marker {來自設定檔的貨幣標記} other {來自您該代碼的證券}}",
+    "currencyFrom": "貨幣：{currency}，{source, select, amount {由金額註明} marker {來自設定檔的貨幣標記} other {來自您的證券}}",
     "bookTo": "記入：{account}",
     "bookToNotTradable": "記入 {account}，但它不是開放的證券帳戶，因此交易無法記入該帳戶。",
     "bookToUnknown": "記入不在您清單中的帳戶，因此交易無法記入該帳戶。"

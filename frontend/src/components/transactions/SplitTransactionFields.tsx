@@ -1,22 +1,24 @@
 'use client';
 
-import { ReactNode, useRef, useState } from 'react';
+import { ReactNode, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { UseFormRegister, UseFormSetValue, FieldErrors } from 'react-hook-form';
 import { Input } from '@/components/ui/Input';
+import { ReferenceNumberInput } from '@/components/transactions/ReferenceNumberInput';
 import { DateInput } from '@/components/ui/DateInput';
 import { CurrencyInput } from '@/components/ui/CurrencyInput';
-import { Select } from '@/components/ui/Select';
 import { Combobox } from '@/components/ui/Combobox';
 import { Transaction } from '@/types/transaction';
 import { Account } from '@/types/account';
 import { Payee } from '@/types/payee';
-import { getCurrencySymbol } from '@/lib/format';
+import { entryDecimalPlaces, getCurrencySymbol } from '@/lib/format';
 import { buildAccountDropdownOptions } from '@/lib/account-utils';
 import { useAccountOptionLabel } from '@/hooks/useMainAccountName';
 import { RecentTransactionsPopover } from './RecentTransactionsPopover';
 import { TRANSACTION_NOTE_MAX_LENGTH } from '@/lib/transaction-note';
 import { NoteLinks } from '@/components/ui/LinkifiedText';
+import { payeePickerOptions } from '@/components/payees/withPayeeIcons';
+import { AccountSelect } from '@/components/accounts/shared/AccountSelect';
 
 interface SplitTransactionFieldsProps {
   register: UseFormRegister<any>;
@@ -83,12 +85,16 @@ export function SplitTransactionFields({
   const accountOptionLabel = useAccountOptionLabel();
   const historyButtonRef = useRef<HTMLButtonElement>(null);
   const [showRecentPopover, setShowRecentPopover] = useState(false);
+  const payeeOptions = useMemo(
+    () => payeePickerOptions(payees, { withCategory: true }),
+    [payees],
+  );
 
   return (
     <div className="space-y-4">
       {/* Row 1: Account, Date, and optionally Create Date */}
       <div className={`grid grid-cols-1 gap-4 ${createdAtSlot ? 'md:grid-cols-3' : 'md:grid-cols-2'}`}>
-        <Select
+        <AccountSelect
           label={t('form.fields.account')}
           error={errors.accountId?.message as string | undefined}
           value={watchedAccountId || ''}
@@ -122,11 +128,7 @@ export function SplitTransactionFields({
             <Combobox
               label={t('form.fields.payee')}
               placeholder={t('form.placeholders.selectOrTypePayee')}
-              options={payees.map(payee => ({
-                value: payee.id,
-                label: payee.name,
-                subtitle: payee.defaultCategory?.name,
-              }))}
+              options={payeeOptions}
               value={selectedPayeeId}
               initialDisplayValue={transaction?.payeeName || ''}
               onChange={handlePayeeChange}
@@ -185,8 +187,12 @@ export function SplitTransactionFields({
               <CurrencyInput
                 label={amountLabel ?? t('form.fields.totalAmount')}
                 prefix={getCurrencySymbol(amountCurrencyCode || watchedCurrencyCode)}
+                // A coin's total at its own places, as its lines are; undefined
+                // (any ISO currency) keeps the input's two.
+                decimalPlaces={entryDecimalPlaces(amountCurrencyCode || watchedCurrencyCode)}
                 value={amountValue !== undefined ? amountValue : watchedAmount}
                 onChange={handleAmountChange}
+                allowSignToggle
                 error={errors.amount?.message as string | undefined}
               />
             );
@@ -218,10 +224,7 @@ export function SplitTransactionFields({
 
       {/* Row 3: Reference Number and Description */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <Input
-          label={t('form.fields.referenceNumber')}
-          type="text"
-          placeholder={t('form.placeholders.referenceNumber')}
+        <ReferenceNumberInput
           error={errors.referenceNumber?.message as string | undefined}
           {...register('referenceNumber')}
         />

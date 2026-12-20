@@ -28,6 +28,7 @@ export enum AccountType {
   LINE_OF_CREDIT = "LINE_OF_CREDIT",
   ASSET = "ASSET",
   OTHER = "OTHER",
+  CRYPTO = "CRYPTO",
 }
 
 export enum AccountSubType {
@@ -86,10 +87,15 @@ export class Account {
   @JoinColumn({ name: "institution_id" })
   institutionRef: Institution | null;
 
+  // A Lucide icon name the person picked; drawn in place of the institution's
+  // logo wherever the account is shown. NULL keeps the institution's mark.
+  @Column({ type: "varchar", length: 50, nullable: true })
+  icon: string | null;
+
   @Column({
     type: "decimal",
-    precision: 20,
-    scale: 4,
+    precision: 24,
+    scale: 8,
     name: "opening_balance",
     default: 0,
     transformer: numericTransformer,
@@ -98,8 +104,8 @@ export class Account {
 
   @Column({
     type: "decimal",
-    precision: 20,
-    scale: 4,
+    precision: 24,
+    scale: 8,
     name: "current_balance",
     default: 0,
     transformer: numericTransformer,
@@ -108,8 +114,8 @@ export class Account {
 
   @Column({
     type: "decimal",
-    precision: 20,
-    scale: 4,
+    precision: 24,
+    scale: 8,
     name: "credit_limit",
     nullable: true,
     transformer: numericTransformer,
@@ -137,14 +143,14 @@ export class Account {
   isClosed: boolean;
 
   @Column({ type: "date", name: "closed_date", nullable: true })
-  closedDate: Date | null;
+  closedDate: string | null;
 
   // Balance-threshold alerts (docs/specs/balance-threshold-notifications.md).
   @Column({
     type: "numeric",
     name: "low_balance_threshold",
-    precision: 20,
-    scale: 4,
+    precision: 24,
+    scale: 8,
     nullable: true,
     transformer: numericTransformer,
   })
@@ -153,8 +159,8 @@ export class Account {
   @Column({
     type: "numeric",
     name: "high_balance_threshold",
-    precision: 20,
-    scale: 4,
+    precision: 24,
+    scale: 8,
     nullable: true,
     transformer: numericTransformer,
   })
@@ -174,6 +180,13 @@ export class Account {
 
   @Column({ name: "exclude_from_net_worth", default: false })
   excludeFromNetWorth: boolean;
+
+  /**
+   * An RRSP, IRA, HSA or similar: the Tax Summary counts a DEDUCTIBLE or
+   * CREDIT transfer only into one, never out of one (CT-7, INV-TAXSUM-001).
+   */
+  @Column({ name: "is_tax_advantaged", default: false })
+  isTaxAdvantaged: boolean;
 
   @Column({
     type: "varchar",
@@ -204,8 +217,8 @@ export class Account {
   // Loan-specific fields
   @Column({
     type: "decimal",
-    precision: 20,
-    scale: 4,
+    precision: 24,
+    scale: 8,
     name: "payment_amount",
     nullable: true,
     transformer: numericTransformer,
@@ -218,8 +231,8 @@ export class Account {
   // the configured value on the next pass (review #1131).
   @Column({
     type: "decimal",
-    precision: 20,
-    scale: 4,
+    precision: 24,
+    scale: 8,
     name: "extra_payment_amount",
     nullable: true,
     transformer: numericTransformer,
@@ -235,7 +248,7 @@ export class Account {
   paymentFrequency: string | null;
 
   @Column({ type: "date", name: "payment_start_date", nullable: true })
-  paymentStartDate: Date | null;
+  paymentStartDate: string | null;
 
   @Column({ type: "uuid", name: "source_account_id", nullable: true })
   sourceAccountId: string | null;
@@ -328,7 +341,7 @@ export class Account {
   assetCategory: Category | null;
 
   @Column({ type: "date", name: "date_acquired", nullable: true })
-  dateAcquired: Date | null;
+  dateAcquired: string | null;
 
   // Links an asset/other account to its financing loan or mortgage so the
   // detail page can show equity (asset value minus the loan balance).
@@ -341,16 +354,14 @@ export class Account {
 
   // Mortgage-specific fields
   // Read only on a MORTGAGE; every other account carries the default, the
-  // annuity engine a plain LOAN uses. Nullable until the contract migration
-  // (a 1.19.x rollback may write null); read it through `mortgageTypeOf`.
+  // annuity engine a plain LOAN uses. Read it through `mortgageTypeOf`.
   @Column({
     type: "varchar",
     length: 20,
     name: "mortgage_type",
-    nullable: true,
     default: "ANNUITY",
   })
-  mortgageType: MortgageType | null;
+  mortgageType: MortgageType;
 
   // What an extra repayment does to a LINEAR mortgage's constant principal;
   // null reads as SHORTEN_TERM, and the column is null on every other type.
@@ -366,15 +377,15 @@ export class Account {
   termMonths: number | null;
 
   @Column({ type: "date", name: "term_end_date", nullable: true })
-  termEndDate: Date | null;
+  termEndDate: string | null;
 
   @Column({ type: "integer", name: "amortization_months", nullable: true })
   amortizationMonths: number | null;
 
   @Column({
     type: "decimal",
-    precision: 20,
-    scale: 4,
+    precision: 24,
+    scale: 8,
     name: "original_principal",
     nullable: true,
     transformer: numericTransformer,

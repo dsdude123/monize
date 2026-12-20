@@ -1,4 +1,5 @@
 import apiClient from './api';
+import type { CategoryType } from '@/lib/category-type';
 import { Category } from '@/types/category';
 
 export interface DelegateContext {
@@ -81,13 +82,15 @@ export interface JointReferenceData {
     parentId: string | null;
     icon: string | null;
     color: string | null;
-    isIncome: boolean;
+    categoryType: CategoryType;
     isSystem: boolean;
   }>;
   payees: Array<{
     id: string;
     name: string;
     defaultCategoryId: string | null;
+    /** The owner's codes for the payee; they pick it in the grantee's picker. */
+    abbreviations?: string[];
   }>;
   payeesCanCreate: boolean;
   categoriesCanCreate: boolean;
@@ -179,7 +182,7 @@ export const delegationApi = {
    */
   createJointCategory: async (
     accountId: string,
-    data: { name: string; parentId?: string; isIncome?: boolean },
+    data: { name: string; parentId?: string; type?: CategoryType },
   ): Promise<Category> => {
     const res = await apiClient.post<Category>(
       `/categories/joint/${accountId}`,

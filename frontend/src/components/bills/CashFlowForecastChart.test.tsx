@@ -1,5 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, within } from '@/test/render';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { cleanup, render, screen, fireEvent, within } from '@/test/render';
+import { usePreferencesStore } from '@/store/preferencesStore';
 import { CashFlowForecastChart } from './CashFlowForecastChart';
 
 // The recharts mock invokes the Area `dot` render-prop and the Tooltip
@@ -125,8 +126,7 @@ const mockGetForecastSummary = vi.fn().mockReturnValue({
 // The builders are mocked; the tooltip's overdue count is the real helper, so
 // a point the mocks hand over is counted the way the chart counts it.
 vi.mock('@/lib/forecast', async (importOriginal) => ({
-  countOverdueOccurrences: (await importOriginal<typeof import('@/lib/forecast')>())
-    .countOverdueOccurrences,
+  ...(await importOriginal<typeof import('@/lib/forecast')>()),
   buildForecast: (...args: any[]) => mockBuildForecast(...args),
   buildMultiAccountForecast: (...args: any[]) => mockBuildMultiAccountForecast(...args),
   getForecastSummary: (...args: any[]) => mockGetForecastSummary(...args),
@@ -376,6 +376,28 @@ describe('CashFlowForecastChart', () => {
     expect(screen.queryByText('House')).not.toBeInTheDocument();
   });
 
+  describe('the user day', () => {
+    afterEach(() => {
+      cleanup();
+      vi.useRealTimers();
+      usePreferencesStore.setState({ preferences: null });
+    });
+
+    it.each([
+      ['Pacific/Auckland', '2026-03-31T20:00:00Z', '2026-04-01'],
+      ['America/Los_Angeles', '2026-04-01T03:00:00Z', '2026-03-31'],
+      ['UTC', '2026-03-31T20:00:00Z', '2026-03-31'],
+    ])('%s builds the forecast from the user today', (timezone, instant, day) => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date(instant));
+      usePreferencesStore.setState({ preferences: { timezone } as never });
+      render(
+        <CashFlowForecastChart scheduledTransactions={[]} accounts={[makeAccount()]} isLoading={false} />
+      );
+      expect(mockBuildForecast.mock.calls.at(-1)?.[6]).toBe(day);
+    });
+  });
+
   it('passes futureTransactions to buildForecast', () => {
     const accounts = [makeAccount()];
     const futureTransactions = [
@@ -398,6 +420,8 @@ describe('CashFlowForecastChart', () => {
       expect.anything(),
       futureTransactions,
       undefined, // no conversion needed for single-currency
+      expect.any(String), // the user's day
+      expect.any(Map), // the loan projections
     );
   });
 
@@ -415,6 +439,8 @@ describe('CashFlowForecastChart', () => {
       expect.anything(),
       [],
       undefined, // no conversion needed for single-currency
+      expect.any(String), // the user's day
+      expect.any(Map), // the loan projections
     );
   });
 
@@ -494,6 +520,8 @@ describe('CashFlowForecastChart', () => {
         expect.anything(),
         expect.anything(),
         mockConvertToDefault,
+        expect.any(String), // the user's day
+        expect.any(Map), // the loan projections
       );
     });
 
@@ -515,6 +543,8 @@ describe('CashFlowForecastChart', () => {
         expect.anything(),
         expect.anything(),
         undefined,
+        expect.any(String), // the user's day
+        expect.any(Map), // the loan projections
       );
     });
   });
@@ -666,6 +696,73 @@ describe('CashFlowForecastChart', () => {
    * ordinary-looking projection understated by a whole account, with nothing on
    * screen to say so.
    */
+  // Issue #2096: an unknown history estimate withholds the line like a missing
+  // rate, but names the bill and why, since there is no rate to add.
+  describe('when an estimate is unknown', () => {
+    it('names the bill and the reason instead of drawing a line', () => {
+      mockBuildForecast.mockReturnValue({
+        points: [],
+        missingCurrencies: [],
+        unknownEstimates: ['st-heat'],
+      });
+      render(
+        <CashFlowForecastChart
+          accounts={[makeAccount()] as any}
+          scheduledTransactions={[
+            {
+              id: 'st-heat',
+              name: 'Heating',
+              payeeName: 'Gas Co',
+              payee: null,
+              category: { id: 'cat-1', name: 'Utilities' },
+              amountIsEstimated: true,
+              amountEstimate: {
+                status: 'no-history',
+                currencyCode: 'CAD',
+                months: {},
+                paymentCount: 0,
+                latestPaymentDate: null,
+                growthRate: null,
+                historyMonths: 24,
+                missingPair: null,
+              },
+            } as any,
+          ]}
+          isLoading={false}
+        />,
+      );
+
+      const alert = screen.getByRole('alert');
+      expect(alert).toHaveTextContent('the estimated amount of a bill in it is unknown');
+      expect(alert).toHaveTextContent(
+        'Heating: No payments to Gas Co in Utilities in the last 24 months',
+      );
+      expect(alert).not.toHaveTextContent('no exchange rate is available');
+    });
+
+    it('marks an estimated occurrence in the tooltip', () => {
+      charts.tooltipPoint = {
+        date: '2025-01-15',
+        balance: 800,
+        transactions: [{ name: 'Heating', amount: -200, estimated: true }],
+      };
+      mockBuildForecast.mockReturnValue(
+        forecastOf([
+          { date: '2025-01-15', balance: 800, transactions: [{ name: 'Heating', amount: -200, estimated: true }] },
+        ]),
+      );
+      render(
+        <CashFlowForecastChart
+          scheduledTransactions={[{} as any]}
+          accounts={[makeAccount()]}
+          isLoading={false}
+        />,
+      );
+
+      expect(screen.getByText('(estimated)')).toBeInTheDocument();
+    });
+  });
+
   describe('when a rate is missing', () => {
     it('says so instead of drawing a line', () => {
       mockBuildForecast.mockReturnValue(forecastOf([], ['EUR']));
@@ -907,6 +1004,8 @@ describe('CashFlowForecastChart', () => {
         ['a1', 'a2'],
         expect.anything(),
         undefined,
+        expect.any(String),
+        expect.any(Map), // the loan projections
       );
     });
 
@@ -956,6 +1055,8 @@ describe('CashFlowForecastChart', () => {
         'a1',
         expect.anything(),
         undefined,
+        expect.any(String),
+        expect.any(Map), // the loan projections
       );
     });
   });
@@ -983,6 +1084,8 @@ describe('CashFlowForecastChart', () => {
         ['a1', 'a2'],
         expect.anything(),
         undefined,
+        expect.any(String), // the user's day
+        expect.any(Map), // the loan projections
       );
     });
 
@@ -1005,6 +1108,8 @@ describe('CashFlowForecastChart', () => {
         'a2',
         expect.anything(),
         undefined,
+        expect.any(String), // the user's day
+        expect.any(Map), // the loan projections
       );
     });
 
@@ -1025,6 +1130,8 @@ describe('CashFlowForecastChart', () => {
         'all',
         expect.anything(),
         undefined,
+        expect.any(String), // the user's day
+        expect.any(Map), // the loan projections
       );
     });
 
@@ -1046,6 +1153,8 @@ describe('CashFlowForecastChart', () => {
         'a1',
         expect.anything(),
         undefined,
+        expect.any(String), // the user's day
+        expect.any(Map), // the loan projections
       );
     });
 
@@ -1084,7 +1193,58 @@ describe('CashFlowForecastChart', () => {
         'all',
         expect.anything(),
         undefined,
+        expect.any(String), // the user's day
+        expect.any(Map), // the loan projections
       );
+    });
+  });
+
+  describe('hiding the chart', () => {
+    const renderChart = (isLoading = false) =>
+      render(
+        <CashFlowForecastChart scheduledTransactions={[]} accounts={[]} isLoading={isLoading} />
+      );
+
+    it('folds into the strip and remembers the choice in localStorage', () => {
+      renderChart();
+      fireEvent.click(screen.getByRole('button', { name: 'Hide chart' }));
+
+      expect(screen.getByTestId('chart-collapsed-strip')).toBeInTheDocument();
+      expect(screen.queryByText('Cash Flow Forecast')).not.toBeInTheDocument();
+      expect(localStorage.getItem('cashFlowForecast.collapsed')).toBe('true');
+    });
+
+    it('starts folded when this browser saved that choice', () => {
+      localStorage.setItem('cashFlowForecast.collapsed', 'true');
+      renderChart();
+
+      expect(screen.getByTestId('chart-collapsed-strip')).toBeInTheDocument();
+      expect(screen.queryByText('1M')).not.toBeInTheDocument();
+    });
+
+    it('restores the chart from the strip and remembers that too', () => {
+      localStorage.setItem('cashFlowForecast.collapsed', 'true');
+      renderChart();
+      fireEvent.click(screen.getByTestId('chart-collapsed-strip'));
+
+      expect(screen.getByText('Cash Flow Forecast')).toBeInTheDocument();
+      expect(screen.queryByTestId('chart-collapsed-strip')).not.toBeInTheDocument();
+      expect(localStorage.getItem('cashFlowForecast.collapsed')).toBe('false');
+    });
+
+    it('reads a stored value that is not a boolean as open', () => {
+      localStorage.setItem('cashFlowForecast.collapsed', '"yes"');
+      renderChart();
+
+      expect(screen.getByText('Cash Flow Forecast')).toBeInTheDocument();
+      expect(screen.queryByTestId('chart-collapsed-strip')).not.toBeInTheDocument();
+    });
+
+    it('offers the hide button while the forecast is loading', () => {
+      renderChart(true);
+      fireEvent.click(screen.getByRole('button', { name: 'Hide chart' }));
+
+      expect(screen.getByTestId('chart-collapsed-strip')).toBeInTheDocument();
     });
   });
 });

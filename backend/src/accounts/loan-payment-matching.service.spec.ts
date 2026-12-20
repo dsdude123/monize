@@ -1,3 +1,5 @@
+import { LoanFee } from "../loan-fees/entities/loan-fee.entity";
+
 import { DataSource } from "typeorm";
 import {
   BadRequestException,
@@ -5,6 +7,10 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { createScopedDbMocks } from "../test-helpers/scoped-db-testing";
+
+/** The mortgage fees a case configures; none unless it says otherwise. */
+const loanFeesMock = { find: jest.fn() };
+beforeEach(() => loanFeesMock.find.mockReset().mockResolvedValue([]));
 
 jest.mock("../common/db/scoped-db", () =>
   jest.requireActual("../test-helpers/scoped-db-testing").scopedDbMockModule(),
@@ -111,6 +117,7 @@ describe("LoanPaymentMatchingService", () => {
       assertDefinitionShape: jest.fn(),
     };
     const mocks = createScopedDbMocks([
+      [LoanFee, loanFeesMock],
       [Account, accounts],
       [ScheduledTransaction, schedules],
     ]);
@@ -269,6 +276,21 @@ describe("LoanPaymentMatchingService", () => {
       expect(schedules.update).toHaveBeenCalledWith(
         { id: scheduleId, userId },
         { autoPost: false },
+      );
+    });
+
+    it("creates the rule for a mortgage whose payment carries fees: the settlement books them (mortgage-fees spec section 8)", async () => {
+      accounts.findOne.mockResolvedValue(
+        loan({ accountType: AccountType.MORTGAGE }),
+      );
+      loanFeesMock.find.mockResolvedValue([{ categoryId: "cat-tax" }]);
+
+      await expect(
+        service.createMatchingRule(userId, loanId, { payeePattern: "ING*" }),
+      ).resolves.toMatchObject({ id: "rule-9" });
+      expect(accounts.update).toHaveBeenCalledWith(
+        { id: loanId, userId },
+        { paymentMatchingRuleId: "rule-9" },
       );
     });
 

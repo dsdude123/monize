@@ -37,6 +37,7 @@ describe("DailyMovementService", () => {
   let flowRows: FakeRow[];
   let rateRows: FakeRow[];
   let securities: Array<Partial<Security>>;
+  let programRows: FakeRow[];
   let queries: Array<{ sql: string; params: unknown[] }>;
 
   beforeEach(async () => {
@@ -46,6 +47,13 @@ describe("DailyMovementService", () => {
     flowRows = [];
     rateRows = [];
     securities = [];
+    programRows = [
+      {
+        issuer_country_code: "PL",
+        issuer_code: "PL_MF",
+        program_code: "EDO",
+      },
+    ];
 
     const preferenceRepo = {
       findOne: jest.fn(async () => ({ defaultCurrency: "CAD" })),
@@ -61,9 +69,10 @@ describe("DailyMovementService", () => {
         // Matched on a fragment unique to each statement. Matching on
         // "FROM investment_transactions" would also catch the external-flow
         // query, whose exclusion subqueries name that table.
-        if (sql.includes("SUM(t.amount)")) return flowRows;
+        if (sql.includes("SUM(COALESCE(fl.amount, t.amount))")) return flowRows;
         if (sql.includes("SELECT account_id, security_id")) return replayRows;
         if (sql.includes("FROM exchange_rates")) return rateRows;
+        if (sql.includes("FROM bond_programs")) return programRows;
         if (sql.includes("FROM accounts")) return scopeRows;
         throw new Error(`unexpected query: ${sql}`);
       },
@@ -505,6 +514,76 @@ describe("DailyMovementService", () => {
     });
   });
 
+  describe("the remainder closes on the listed rows (INV-REPORT-005)", () => {
+    it("leaves what the listed four-place changes do not explain", async () => {
+      // Two positions each moving 0.00005: each row lists 0.0001, while their
+      // exact sum is 0.0001. The popup promises rows + remainder = the cell.
+      replayRows = [buy("a", 1, "2026-09-01"), buy("b", 1, "2026-09-01")];
+      securities = [
+        { id: "a", symbol: "A", currencyCode: "CAD" },
+        { id: "b", symbol: "B", currencyCode: "CAD" },
+      ];
+      netWorth.loadValuationSeries.mockResolvedValue(
+        series({
+          a: [
+            { date: "2026-09-10", close: 10 },
+            { date: "2026-09-11", close: 10.00005 },
+          ],
+          b: [
+            { date: "2026-09-10", close: 20 },
+            { date: "2026-09-11", close: 20.00005 },
+          ],
+        }),
+      );
+      netWorth.getDailyInvestments.mockResolvedValue([
+        value("2026-09-10", 100),
+        value("2026-09-11", 101),
+      ]);
+
+      const res = await service.getDailyMovementDetail("user-1", "2026-09-11");
+
+      expect(res.movement).toBe(1);
+      expect(res.gains.map((row) => row.change)).toEqual([0.0001, 0.0001]);
+      expect(res.remainder).toBe(0.9998);
+    });
+
+    it("folds a foreign flow at an inverse observation by dividing", async () => {
+      // A EUR deposit, the pair stored only as CAD->EUR: 1,245,797.6201 /
+      // 1.3579246801 is 917,427.62934..., which the double reciprocal read
+      // .6294 at four places.
+      rateRows = [
+        {
+          from_currency: "CAD",
+          to_currency: "EUR",
+          rate: "1.3579246801",
+          rate_date: "2026-09-11",
+        },
+      ];
+      flowRows = [
+        { date: "2026-09-11", currency: "EUR", total: "1245797.6201" },
+      ];
+      // A held position struck that day makes it a trading day.
+      replayRows = [buy("abc", 1, "2026-09-01")];
+      securities = [{ id: "abc", symbol: "ABC", currencyCode: "CAD" }];
+      netWorth.loadValuationSeries.mockResolvedValue(
+        series({
+          abc: [
+            { date: "2026-09-10", close: 10 },
+            { date: "2026-09-11", close: 10 },
+          ],
+        }),
+      );
+      netWorth.getDailyInvestments.mockResolvedValue([
+        value("2026-09-10", 100_000),
+        value("2026-09-11", 1_017_427.6293),
+      ]);
+
+      const res = await service.getDailyMovementDetail("user-1", "2026-09-11");
+
+      expect(res.movement).toBe(0);
+    });
+  });
+
   describe("table D: which positions get a row", () => {
     beforeEach(() => {
       netWorth.getDailyInvestments.mockResolvedValue([
@@ -554,6 +633,46 @@ describe("DailyMovementService", () => {
 
       expect(res.gains).toEqual([]);
       expect(res.losses).toEqual([]);
+    });
+
+    it("gives a marketable coupon bond a row from the person's own prices, the previous close carried to the previous day", async () => {
+      // A US Treasury note: the engine writes no price for it, so the manual
+      // prices are its closes. 40 on 09-09, none on 09-10, 52 on 09-11: the
+      // move of 100 units is 100 x (52 - 40) = 1200.
+      programRows = [
+        {
+          issuer_country_code: "US",
+          issuer_code: "US_TREASURY",
+          program_code: "NOTE",
+        },
+      ];
+      replayRows = [buy("ust", 100, "2026-09-01")];
+      securities = [
+        {
+          id: "ust",
+          symbol: "UST",
+          currencyCode: "CAD",
+          bondProgramId: "prog-note",
+        },
+      ];
+      netWorth.loadValuationSeries.mockResolvedValue({
+        stored: new Map([
+          [
+            "ust",
+            [
+              { date: "2026-09-09", close: 40 },
+              { date: "2026-09-11", close: 52 },
+            ],
+          ],
+        ]),
+        txFallback: new Map(),
+      });
+
+      const res = await service.getDailyMovementDetail("user-1", "2026-09-11");
+
+      expect(res.gains.map((g) => [g.securityId, g.change])).toEqual([
+        ["ust", 1200],
+      ]);
     });
 
     it("gives no row to a position sold to zero", async () => {

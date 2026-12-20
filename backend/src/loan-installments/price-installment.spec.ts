@@ -1,3 +1,4 @@
+import { LoanFee } from "../loan-fees/entities/loan-fee.entity";
 import { EntityManager } from "typeorm";
 import {
   datedAnnualRate,
@@ -9,6 +10,7 @@ import {
   declineReason,
   InstallmentPurpose,
   paymentNewlyApplies,
+  periodicRateFor,
   priceInstallment,
   resolveInstallmentCore,
 } from "./price-installment";
@@ -638,6 +640,7 @@ describe("priceInstallment", () => {
     beforeEach(() => {
       rateChangesRepository = { find: jest.fn().mockResolvedValue([]) };
       manager = createScopedDbMocks([
+        [LoanFee, { find: jest.fn().mockResolvedValue([]) }],
         [LoanRateChange, rateChangesRepository],
       ]).manager;
       ledgerDebt = 235000.0012;
@@ -1020,7 +1023,7 @@ describe("priceInstallment", () => {
         interestRate: 5,
         paymentAmount: 584.59,
         extraPaymentAmount: null,
-        paymentStartDate: "2023-02-03" as unknown as Date,
+        paymentStartDate: "2023-02-03",
         amortizationMonths: 300,
         originalPrincipal: 100000,
         openingBalance: -100000,
@@ -1056,6 +1059,7 @@ describe("priceInstallment", () => {
     beforeEach(() => {
       rateChangesRepository = { find: jest.fn().mockResolvedValue([]) };
       manager = createScopedDbMocks([
+        [LoanFee, { find: jest.fn().mockResolvedValue([]) }],
         [LoanRateChange, rateChangesRepository],
       ]).manager;
       manager.query.mockImplementation(async (sql: unknown) =>
@@ -1486,5 +1490,18 @@ describe("priceInstallment", () => {
       expect(identified.principalSplit?.id).toBe("split-principal");
       expect(Number(identified.principalSplit?.amount)).toBe(500);
     });
+  });
+});
+
+describe("periodicRateFor and a CUSTOM schedule", () => {
+  it("refuses the cadence rather than pricing at the monthly default", () => {
+    // A Custom rule has no periods per year; the write path refuses it on a
+    // loan payment (docs/specs/custom-recurrence.md section 5).
+    expect(() =>
+      periodicRateFor({ accountType: "LOAN" } as Account, "CUSTOM", 6),
+    ).toThrow(/CUSTOM/);
+    expect(
+      periodicRateFor({ accountType: "LOAN" } as Account, "MONTHLY", 6),
+    ).toBeCloseTo(0.005);
   });
 });

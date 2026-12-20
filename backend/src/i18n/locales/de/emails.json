@@ -20,6 +20,8 @@
     "typeExpense": "Ausgabe",
     "typeUnknown": "Richtung unbekannt",
     "amountUnavailable": "Betrag nicht verfügbar",
+    "estimated": "Geschätzt",
+    "estimateUnknown": "Schätzung unbekannt: Geben Sie den Betrag beim Buchen ein",
     "button": "Rechnungen &amp; Einzahlungen anzeigen"
   },
   "mortgageReminder": {
@@ -82,7 +84,7 @@
     "labelBudgeted": "Budgetiert",
     "labelSpent": "Ausgegeben",
     "labelRemaining": "Verbleibend",
-    "percentUsed": "{{ percent }}% verwendet",
+    "percentUsed": "{{ percent }} verwendet",
     "topCategories": "Top-Kategorien",
     "button": "Budget-Dashboard anzeigen"
   },
@@ -300,10 +302,14 @@
       "flexMessage": "Die Flex-Gruppe „{{ group }}“ hat {{ spent }} ihres Gesamtbudgets von {{ budgeted }} verbraucht ({{ percent }}%).",
       "incomeTitle": "Einkommen unter den Erwartungen",
       "incomeMessage": "Dein tatsächliches Einkommen ({{ actual }}) beträgt {{ ratio }}% des zu diesem Zeitpunkt erwarteten Einkommens ({{ expected }}).",
+      "netActivityTitle": "Budgetaktivität",
+      "netSpendingMessage": "Nettoausgaben: {{ spent }}. Budget: {{ budgeted }}.",
+      "netIncomeMessage": "Nettoeinnahmen: {{ actual }}. Bisher erwartete Einnahmen: {{ expected }}.",
       "milestoneTitle": "Budget im Plan",
       "milestoneMessage": "{{ progress }}% des Zeitraums sind vergangen und du hast erst {{ percent }}% deines Gesamtbudgets verbraucht. Weiter so!",
       "seasonalTitle": "Saisonaler Ausgabenanstieg für {{ category }} erwartet",
-      "seasonalMessage": "Im letzten {{ month }} hast du für {{ category }} das {{ increase }}-Fache des üblichen Betrags ausgegeben. Erwäge eine Anpassung deines Budgets."
+      "seasonalMessage": "Im letzten {{ month }} hast du für {{ category }} das {{ increase }}-Fache des üblichen Betrags ausgegeben. Erwäge eine Anpassung deines Budgets.",
+      "floatLineName": "Puffer"
     },
     "priceMovement": {
       "title": "Alarm bei Kursänderung: {{ symbol }} ({{ percent }}%)",
@@ -323,7 +329,9 @@
       "importedTitle": "{{ institution }}: neue Buchungen importiert",
       "importedMessage": "Durch die tägliche Synchronisierung aus {{ institution }} importierte Buchungen: {{ imported }}.",
       "importedNoneTitle": "{{ institution }}: keine neuen Buchungen",
-      "importedNoneMessage": "Die tägliche Synchronisierung von {{ institution }} hat keine neuen Buchungen gefunden."
+      "importedNoneMessage": "Die tägliche Synchronisierung von {{ institution }} hat keine neuen Buchungen gefunden.",
+      "duplicatesHeldTitle": "{{ institution }}: mögliche Duplikate zu prüfen",
+      "duplicatesHeldMessage": "Die tägliche Synchronisierung von {{ institution }} hat Buchungen zurückgehalten, die solchen in Ihren Konten ähneln: {{ held }}. Öffnen Sie die Einstellungen der Bank-Synchronisierung, um zu entscheiden, was mit ihnen geschehen soll."
     },
     "bond": {
       "maturitySoonTitle": "{{ series }}: Fälligkeit am {{ date }}",
@@ -341,6 +349,7 @@
         "RATE_UNKNOWN": "ein Zinssatz, von dem sie abhängt, ist noch nicht veröffentlicht",
         "TERMS_INCOMPLETE": "die Konditionen der Serie sind unvollständig",
         "PURCHASE_OUTSIDE_SALE_WINDOW": "ein Kaufdatum liegt außerhalb des Verkaufszeitraums der Serie",
+        "PURCHASE_AFTER_MATURITY": "ein Kaufdatum liegt am oder nach dem Fälligkeitstag der Serie",
         "other": "sie lässt sich aus den gespeicherten Daten nicht berechnen"
       },
       "benchmarkTitle": "{{ benchmark }}: neuer Wert für {{ observation }}",
@@ -357,6 +366,7 @@
         "observationNoPublisher": "der Wert {{ observation }} von {{ benchmark }} ist nicht gespeichert: Er ist noch nicht veröffentlicht, oder der Feed wurde seitdem nicht abgerufen; aktualisieren Sie auf der Anleiheseite",
         "terms": "die Konditionen von {{ series }} sind unvollständig; aktualisieren Sie die Serie auf der Anleiheseite",
         "purchase": "ein Kauf von {{ series }} am {{ date }} liegt außerhalb des Verkaufszeitraums ({{ from }} bis {{ to }}); korrigieren Sie das Kaufdatum",
+        "purchaseAfterMaturity": "ein Kauf von {{ series }} am {{ date }} liegt am oder nach der Fälligkeit ({{ maturity }}); korrigieren Sie das Kaufdatum",
         "lots": "die Lots lassen sich nicht aus dem Buchungsverlauf ableiten ({{ code }}); korrigieren Sie den Buchungsverlauf",
         "lotsRow": "{{ action }} vom {{ date }}: Die Lots lassen sich nicht ableiten ({{ code }}); korrigieren Sie die Buchung",
         "lotsRowSeries": "{{ action }} vom {{ date }} ist keiner Serie zugeordnet ({{ code }}); wählen Sie die Serie in dieser Buchung",
@@ -389,6 +399,14 @@
       "expiringMessage": "Die Garantie für {{ name }} läuft am {{ date }} ab. Öffnen Sie sie, um ihre Dokumente zu prüfen oder einen Anspruch zu erfassen.",
       "todayTitle": "{{ name }}: Garantie läuft heute ab",
       "todayMessage": "Die Garantie für {{ name }} läuft heute, am {{ date }}, ab. Öffnen Sie sie, um ihre Dokumente zu prüfen oder einen Anspruch zu erfassen."
+    },
+    "security": {
+      "oauthTitle": "Neue App verbunden: {{ clientName }}",
+      "oauthMessage": "Der Anwendung {{ clientName }} wurde soeben Zugriff auf Ihr Monize-Konto gewährt. Wenn Sie das nicht waren, ändern Sie jetzt Ihr Passwort: Dadurch wird der Zugriff aller verbundenen Anwendungen widerrufen.",
+      "oauthConnectedTitle": "Neue App mit Ihrem Monize-Konto verbunden",
+      "oauthConnectedMessage": "Einer Anwendung, die sich {{ clientName }} nennt, wurde Zugriff gewährt; ihre Autorisierungen gehen an {{ destination }}. Wenn Sie das nicht waren, widerrufen Sie sie in den Einstellungen unter „Verbundene Apps“.",
+      "relayTitle": "Eine neue Verbindung hat Ihren KI-Chat beantwortet",
+      "relayMessage": "Eine Verbindung, die Ihren Monize-KI-Chat bisher nicht beantwortet hat, hat gerade eine Eingabe abgeholt. Wenn Sie diesen Assistenten nicht verbunden haben, ändern Sie Ihr Passwort."
     },
     "payrollDeduction": {
       "resetTitle": "{{ category }}: Höchstbetrag für das nächste Jahr bestätigen",

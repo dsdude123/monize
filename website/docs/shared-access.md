@@ -15,6 +15,9 @@ Each delegate has their own login. Shared Access is not available in demo mode.
 
 ---
 
+> [!NOTE]
+> **Monize for Windows:** Shared Access works, but everyone signs in on the PC running Monize, in its window or in a browser on that PC, because nothing else can reach it.
+
 ## Concepts
 
 | Term | Meaning |
@@ -145,6 +148,8 @@ Read access to all three is always allowed -- delegates need to see payees, cate
 
 The **Payees > Create** and **Categories > Create** permissions also govern whether a grantee may create a new payee or category while entering a transaction on a joint account.
 
+Retirement plans are yours alone: a delegate never sees them. So even with **Delete**, a delegate cannot delete a payee, a category, a tax form or a tax form line that one of your retirement plans uses to count its contributions. The delete is refused, without saying which plan uses it.
+
 ---
 
 ## Joint Accounts
@@ -163,6 +168,7 @@ Once an account is joint, the grantee sees it in their own context:
 - **Register** -- the account's transactions, and (where permitted) the ability to add, edit and delete rows in it
 - **Net worth** -- included by default; see [Net Worth](#net-worth)
 - **Account detail page** -- the balance chart, cash flow, top categories, top payees and balance forecast, computed exactly as the owner sees them
+- **AI Assistant and MCP** -- the assistant lists the account (naming you as its owner and what the grantee may do in it), reads its transactions when asked about that account on its own, and adds, edits and deletes transactions in it as **Create**, **Edit** and **Delete** allow, with your categories and payees as described below. It cannot attach a file to a transaction in a joint account, set tags on one, or change split transactions or transfers there.
 
 ![Jordan's own Accounts page: their chequing account, with two of Demo User's accounts listed beside it as Joint, Shared by Demo User](images/shared-access-joint-grantee.png)
 
@@ -177,7 +183,7 @@ Only everyday banking accounts accept grantee writes. The rest are shared read-o
 | Account type | Shareable as joint | Grantee writes |
 |--------------|--------------------|----------------|
 | Chequing, Savings, Cash, Credit Card, Line of Credit | Yes | Create / Edit / Delete, as granted |
-| Investment, Loan, Mortgage, Asset, Other | Yes | **None** -- read-only regardless of the grant flags |
+| Investment, Loan, Mortgage, Asset, Crypto Wallet, Other | Yes | **None** -- read-only regardless of the grant flags |
 
 The effective permission the grantee's screen shows is the grant flags combined with this policy, so the interface and the server can never disagree.
 
@@ -191,6 +197,21 @@ Every transaction in a joint account belongs to the **owner's** ledger, even the
 - **Tags are personal on both sides.** The grantee cannot set tags on a joint row; your existing tags on those rows display read-only to them, and tag-based breakdowns stay owner-only.
 
 Rows the grantee creates keep their creator attribution, but they are your transactions, on your account, in your reports.
+
+### Moving a Transaction into a Joint Account
+
+A grantee can move one of their **own** transactions into a joint account they may create transactions in: they edit it, choose the joint account in the **Account** field and save. This is handy when a receipt was entered in the wrong account first. The transaction then becomes a row on your ledger, exactly as if they had entered it in the joint account, and it leaves their account in the same save. Both balances change together or not at all.
+
+- Because the moved row is yours, its payee and category must come from **your** lists. After switching the account, the grantee picks them again from the lists the form now shows; the form asks them to if they try to save with their own.
+- A transaction with **tags**, **attachments** or a **linked warranty** cannot be moved, because those belong to the grantee. They remove them (or unlink the warranty) first, then move it.
+- A transaction that paid one of the grantee's scheduled transactions, or was booked from an email receipt, cannot be moved either: the move would reopen that payment or lose the receipt's link. They enter it in the joint account instead.
+- A transaction with an AI review still open cannot be moved until the review is applied or rejected.
+- A transaction that is part of a shared expense cannot be moved until it is unlinked in **Shared expenses**.
+- A reconciled transaction arrives as **Cleared**, because it was reconciled against the grantee's account, not yours.
+- Transfers and split transactions cannot be moved this way.
+- The moved transaction gets a new id. It does not appear in the grantee's **Deleted Transactions** list, because it was moved, not deleted.
+
+The other direction is yours alone: a grantee cannot move a transaction out of a joint account. You, as the owner, can still move your joint account's transactions to your other accounts as usual.
 
 ### Net Worth
 

@@ -26,6 +26,7 @@ import { PersonalAccessToken, SelfUserProfile } from '@/types/auth';
 import { getErrorMessage } from '@/lib/errors';
 import { useDateFormat } from '@/hooks/useDateFormat';
 import { useRelativeTime } from '@/hooks/useRelativeTime';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 const MCP_PATH = '/api/v1/mcp';
 
@@ -41,11 +42,14 @@ const SCOPE_OPTIONS = [
 ];
 
 const EXPIRY_OPTIONS = [
-  { value: '', labelKey: 'createModal.expiry.none' },
   { value: '30', labelKey: 'createModal.expiry.d30' },
   { value: '90', labelKey: 'createModal.expiry.d90' },
   { value: '365', labelKey: 'createModal.expiry.y1' },
+  { value: '', labelKey: 'createModal.expiry.none' },
 ];
+
+/** The server's own default, so a form that is never touched matches an omitted `expiresAt`. */
+const DEFAULT_EXPIRY_DAYS = '90';
 
 const buildCreateTokenSchema = (t: (key: string) => string) => z.object({
   name: z.string().min(1, t('createModal.validation.nameRequired')).max(100, t('createModal.validation.nameMax')),
@@ -107,7 +111,7 @@ export function ApiAccessSection() {
     resolver: zodResolver(buildCreateTokenSchema(t)),
     defaultValues: {
       name: '',
-      expiryDays: '',
+      expiryDays: DEFAULT_EXPIRY_DAYS,
     },
   });
 
@@ -160,7 +164,8 @@ export function ApiAccessSection() {
 
     setIsCreating(true);
     try {
-      let expiresAt: string | undefined;
+      // `null` is an explicit "never expires": an omitted value means 90 days server-side.
+      let expiresAt: string | null = null;
       if (pending.expiryDays) {
         const date = new Date();
         date.setDate(date.getDate() + parseInt(pending.expiryDays));
@@ -242,7 +247,7 @@ export function ApiAccessSection() {
   const handleCloseCreateModal = () => {
     setShowCreateModal(false);
     setCreatedToken(null);
-    resetForm();
+    resetForm({ name: '', expiryDays: DEFAULT_EXPIRY_DAYS });
     setSelectedScopes(['read']);
     setCopied(false);
   };
@@ -282,7 +287,7 @@ export function ApiAccessSection() {
   const activeTokens = tokens.filter((tok) => !tok.isRevoked);
 
   return (
-    <div className="bg-white dark:bg-gray-800 shadow dark:shadow-gray-700/50 rounded-lg p-6 mb-6">
+    <div className={`${CARD_CLASS} p-6 mb-6`}>
       <div className="flex items-center justify-between mb-4">
         <div>
           <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100">
@@ -290,6 +295,9 @@ export function ApiAccessSection() {
           </h2>
           <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
             {t('description')}
+          </p>
+          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+            {t('restrictedNote')}
           </p>
         </div>
         <Button

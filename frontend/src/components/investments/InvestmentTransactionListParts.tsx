@@ -9,10 +9,15 @@ import {
   redemptionTotalWithInterest,
   supportsAccruedInterest,
 } from '@/lib/investment-actions';
-import { rowAmountCurrency, rowPriceCurrency } from '@/lib/investment-row-currency';
+import {
+  rowAmountCurrency,
+  rowCommissionCurrency,
+  rowPriceCurrency,
+} from '@/lib/investment-row-currency';
 import { priceDecimals, TRADE_PRICE_DISPLAY_DECIMALS } from '@/lib/security-detail';
 import type { RowAction } from '@/components/ui/row-actions/rowAction';
 import type { HideableColumn } from '@/lib/hidden-columns';
+import { InvestmentChargePills } from '@/components/investments/InvestmentChargePills';
 
 /**
  * The fingerprint-free pieces of `InvestmentTransactionList`: the action
@@ -31,8 +36,12 @@ import type { HideableColumn } from '@/lib/hidden-columns';
  */
 export function buildInvestmentTxActions(
   tx: InvestmentTransaction,
-  labels: { edit: string; delete: string },
-  handlers: { onEdit?: (tx: InvestmentTransaction) => void; onDeleteClick: (tx: InvestmentTransaction) => void },
+  labels: { edit: string; duplicate: string; delete: string },
+  handlers: {
+    onEdit?: (tx: InvestmentTransaction) => void;
+    onDuplicate?: (tx: InvestmentTransaction) => void;
+    onDeleteClick: (tx: InvestmentTransaction) => void;
+  },
 ): RowAction[] {
   return [
     {
@@ -42,6 +51,14 @@ export function buildInvestmentTxActions(
       tone: 'primary',
       onClick: () => handlers.onEdit?.(tx),
       hidden: !handlers.onEdit,
+    },
+    {
+      key: 'duplicate',
+      label: labels.duplicate,
+      icon: 'duplicate',
+      tone: 'neutral',
+      onClick: () => handlers.onDuplicate?.(tx),
+      hidden: !handlers.onDuplicate,
     },
     {
       key: 'delete',
@@ -113,7 +130,18 @@ export const ACTION_COLORS: Record<string, string> = {
   CAPITAL_GAIN_SHORT: 'text-purple-600 dark:text-purple-400',
   CAPITAL_GAIN_LONG: 'text-purple-600 dark:text-purple-400',
   REDEEM: 'text-red-600 dark:text-red-400',
+  REINVEST_CAPITAL_GAIN_MEDIUM: 'text-indigo-600 dark:text-indigo-400',
+  CAPITAL_GAIN_MEDIUM: 'text-purple-600 dark:text-purple-400',
+  MISC_INCOME: 'text-blue-600 dark:text-blue-400',
+  SHORT_SELL: 'text-red-600 dark:text-red-400',
+  BUY_TO_COVER: 'text-green-600 dark:text-green-400',
   RETURN_OF_CAPITAL: 'text-cyan-600 dark:text-cyan-400',
+  MISC_EXPENSE: 'text-orange-600 dark:text-orange-400',
+  // The option events move nothing; one colour for the four.
+  OPTION_GRANT: 'text-amber-600 dark:text-amber-400',
+  OPTION_VEST: 'text-amber-600 dark:text-amber-400',
+  OPTION_EXERCISE: 'text-amber-600 dark:text-amber-400',
+  OPTION_EXPIRE: 'text-amber-600 dark:text-amber-400',
 };
 
 export interface InvestmentActionInfo {
@@ -149,6 +177,16 @@ export function useInvestmentActionInfo(): (action: string) => InvestmentActionI
     CAPITAL_GAIN_LONG: { label: t('transactionList.actionCapitalGainLong'), shortLabel: 'LCap', color: ACTION_COLORS.CAPITAL_GAIN_LONG },
     REDEEM: { label: t('transactionList.actionRedeem'), shortLabel: 'Rdm', color: ACTION_COLORS.REDEEM },
     RETURN_OF_CAPITAL: { label: t('transactionList.actionReturnOfCapital'), shortLabel: 'RoC', color: ACTION_COLORS.RETURN_OF_CAPITAL },
+    REINVEST_CAPITAL_GAIN_MEDIUM: { label: t('transactionList.actionReinvestCapitalGainMedium'), shortLabel: 'RMcg', color: ACTION_COLORS.REINVEST_CAPITAL_GAIN_MEDIUM },
+    CAPITAL_GAIN_MEDIUM: { label: t('transactionList.actionCapitalGainMedium'), shortLabel: 'MCap', color: ACTION_COLORS.CAPITAL_GAIN_MEDIUM },
+    MISC_INCOME: { label: t('transactionList.actionMiscIncome'), shortLabel: 'Inc', color: ACTION_COLORS.MISC_INCOME },
+    SHORT_SELL: { label: t('transactionList.actionShortSell'), shortLabel: 'Short', color: ACTION_COLORS.SHORT_SELL },
+    BUY_TO_COVER: { label: t('transactionList.actionBuyToCover'), shortLabel: 'Cover', color: ACTION_COLORS.BUY_TO_COVER },
+    MISC_EXPENSE: { label: t('transactionList.actionMiscExpense'), shortLabel: 'Exp', color: ACTION_COLORS.MISC_EXPENSE },
+    OPTION_GRANT: { label: t('transactionList.actionOptionGrant'), shortLabel: 'Grant', color: ACTION_COLORS.OPTION_GRANT },
+    OPTION_VEST: { label: t('transactionList.actionOptionVest'), shortLabel: 'Vest', color: ACTION_COLORS.OPTION_VEST },
+    OPTION_EXERCISE: { label: t('transactionList.actionOptionExercise'), shortLabel: 'Exer', color: ACTION_COLORS.OPTION_EXERCISE },
+    OPTION_EXPIRE: { label: t('transactionList.actionOptionExpire'), shortLabel: 'Expd', color: ACTION_COLORS.OPTION_EXPIRE },
   };
   return (action: string) =>
     labels[action] || {
@@ -231,6 +269,20 @@ export function InvestmentPriceValue({
   );
 }
 
+/**
+ * The figure the Total column prints, before its currency: a redemption's
+ * accrued interest moved with its proceeds, so the register shows what the
+ * cash account received rather than the stored proceeds, which are only part
+ * of it. The row's cell and the Pebble sidebar's headline both read it.
+ */
+export function investmentRowTotal(
+  tx: Pick<InvestmentTransaction, 'action' | 'totalAmount' | 'accruedInterest'>,
+): number {
+  return supportsAccruedInterest(tx.action)
+    ? redemptionTotalWithInterest(tx.totalAmount, tx.accruedInterest)
+    : tx.totalAmount;
+}
+
 export function InvestmentTotalValue({
   tx,
   formatCurrency,
@@ -243,18 +295,39 @@ export function InvestmentTotalValue({
   const amountCurrency = rowAmountCurrency(tx);
   return (
     <>
-      {formatCurrency(
-        // A redemption's accrued interest moved with its proceeds, so the
-        // register shows what the cash account received rather than the
-        // stored proceeds, which are only part of it.
-        supportsAccruedInterest(tx.action)
-          ? redemptionTotalWithInterest(tx.totalAmount, tx.accruedInterest)
-          : tx.totalAmount,
-        amountCurrency ?? undefined,
-      )}
+      {formatCurrency(investmentRowTotal(tx), amountCurrency ?? undefined)}
       {amountCurrency && amountCurrency !== defaultCurrency && (
         <span className="ml-1 font-normal">{amountCurrency}</span>
       )}
+    </>
+  );
+}
+
+/**
+ * The Fees/Taxes column's figure: the row's fees and taxes together, which is
+ * its stored `commission` (the sum of its charge lines, INV-CHARGE-001), in the
+ * row's own commission currency. A row that recorded none is a dash, as the
+ * charge pills draw nothing for it; a negative commission (an imported rebate)
+ * is a figure like any other. A row whose currency is unknown names that cause
+ * rather than borrowing the reader's currency.
+ */
+export function InvestmentChargesValue({
+  tx,
+  formatCurrency,
+  defaultCurrency,
+}: {
+  tx: InvestmentTransaction;
+  formatCurrency: FormatCurrency;
+  defaultCurrency: string;
+}) {
+  const commission = tx.commission == null ? 0 : Number(tx.commission);
+  if (commission === 0) return <>-</>;
+  const currencyCode = rowCommissionCurrency(tx);
+  if (!currencyCode) return <UnknownAmount reason="unknownCurrency" />;
+  return (
+    <>
+      {formatCurrency(commission, currencyCode)}
+      {currencyCode !== defaultCurrency && <span className="ml-1">{currencyCode}</span>}
     </>
   );
 }
@@ -272,6 +345,11 @@ interface InvestmentTransactionCardBodyProps {
   voidText: string;
   /** The register's hidden columns; each is absent from the card as from the tier row. */
   hidden: ReadonlySet<HideableColumn<'investmentRegister'>>;
+  /**
+   * False under a date heading (Folio's phone eyebrow), which names the
+   * day for every card below it (issue #2508).
+   */
+  showDate?: boolean;
 }
 
 /**
@@ -298,6 +376,7 @@ export function InvestmentTransactionCardBody({
   onCycleStatus,
   voidText,
   hidden,
+  showDate = true,
 }: InvestmentTransactionCardBodyProps) {
   const t = useTranslations('investments');
   const isVisible = (id: string) => !(hidden as ReadonlySet<string>).has(id);
@@ -321,7 +400,11 @@ export function InvestmentTransactionCardBody({
     // 390px, with no word broken and the row down to 207px -- and
     // `documentElement.scrollWidth` and the table's own still equal the
     // viewport at 320, 390 and 800.
-    <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1.5 items-start">
+    // `ui-register-card-grouped` is the cash card's marker for a card under a
+    // date heading; Folio draws that heading as the phone's eyebrow from it.
+    <div
+      className={`grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1.5 items-start ${showDate ? '' : 'ui-register-card-grouped'}`}
+    >
       {/* Line 1, left: when, and what was traded. The date leads, uncaptioned
           -- it is the row's identity and the one column a phone-width tier row
           already shows -- and it cannot shrink, so the action label and the
@@ -339,9 +422,11 @@ export function InvestmentTransactionCardBody({
           it hangs under the tier's Symbol cell at Normal density. */}
       <div className="min-w-0">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-          <span className={`text-sm text-gray-900 dark:text-gray-100 whitespace-nowrap ${voidText}`}>
-            {formatDate(tx.transactionDate)}
-          </span>
+          {showDate && (
+            <span className={`text-sm text-gray-900 dark:text-gray-100 whitespace-nowrap ${voidText}`}>
+              {formatDate(tx.transactionDate)}
+            </span>
+          )}
           <span className={`min-w-0 break-words text-sm font-medium ${actionInfo.color}`}>
             {actionInfo.label}
           </span>
@@ -365,6 +450,7 @@ export function InvestmentTransactionCardBody({
             {tx.security.name}
           </div>
         )}
+        <InvestmentChargePills tx={tx} formatCurrency={formatCurrency} className="mt-1" />
       </div>
       {/* Line 1, right: the key figure. A bare number with no column header to
           name it, so it carries the header's own label, in its own node above
@@ -446,6 +532,7 @@ export function InvestmentTransactionCardBody({
             status={tx.status}
             dense={false}
             onCycle={() => onCycleStatus(tx)}
+            disabled={tx.account?.isClosed === true}
           />
         )}
       </div>

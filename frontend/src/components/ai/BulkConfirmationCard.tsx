@@ -2,6 +2,18 @@
 
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
+import { splitTagChangeText } from '@/components/ai/split-tag-change-text';
+import { foreignEntryText } from '@/components/ai/foreign-entry-text';
+import { mergeMovesText, payeeAliasEditParts } from '@/components/ai/payee-edit-text';
+import {
+  isTaxFormActionType,
+  taxFormBulkDone,
+  taxFormBulkSecondary,
+  taxFormBulkTitle,
+} from '@/components/ai/tax-form-card-text';
+import * as categoryCard from '@/components/ai/category-card-text';
+import { tagRemovedFromText } from '@/components/ai/tag-card-text';
+import { FX_RATE_DISPLAY_DECIMALS } from '@/lib/format';
 import { Button } from '@/components/ui/Button';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import type { PendingAction, PendingActionPreviewRow } from '@/types/ai';
@@ -27,7 +39,7 @@ export function BulkConfirmationCard({
   onCancel,
 }: BulkConfirmationCardProps) {
   const t = useTranslations('ai');
-  const { formatCurrency, formatCurrencyPrecise, formatQuantity } =
+  const { formatCurrency, formatCurrencyPrecise, formatQuantity, formatNumber, formatPercentTrimmed } =
     useNumberFormat();
   const { preview, type, status } = action;
   // The generic batch envelope carries the operation on the (verbatim)
@@ -46,18 +58,36 @@ export function BulkConfirmationCard({
   const isPayee =
     batchOp === 'create_payee' ||
     batchOp === 'update_payee' ||
-    batchOp === 'delete_payee';
+    batchOp === 'delete_payee' ||
+    batchOp === 'merge_payee';
   const isSecurity =
     batchOp === 'create_security' ||
     batchOp === 'update_security' ||
     batchOp === 'delete_security';
+  const isTag =
+    batchOp === 'create_tag' ||
+    batchOp === 'update_tag' ||
+    batchOp === 'delete_tag';
+  const taxFormOp = isTaxFormActionType(batchOp) ? batchOp : null;
+  const categoryOp = categoryCard.isCategoryActionType(batchOp) ? batchOp : null;
 
   const rows = preview.rows ?? [];
   const validCount = rows.filter((r) => r.status === 'ok').length;
   const flaggedCount = rows.length - validCount;
 
-  const title =
-    batchOp === 'update_investment'
+  const tagTitle =
+    batchOp === 'create_tag'
+      ? t('confirmAction.createTagsTitle')
+      : batchOp === 'update_tag'
+        ? t('confirmAction.updateTagsTitle')
+        : t('confirmAction.deleteTagsTitle');
+  const title = categoryOp
+    ? categoryCard.categoryBulkTitle(categoryOp, t)
+    : taxFormOp
+    ? taxFormBulkTitle(taxFormOp, t)
+    : isTag
+    ? tagTitle
+    : batchOp === 'update_investment'
       ? t('confirmAction.updateInvestmentTransactionsTitle')
       : batchOp === 'delete_investment'
         ? t('confirmAction.deleteInvestmentTransactionsTitle')
@@ -69,6 +99,8 @@ export function BulkConfirmationCard({
               ? t('confirmAction.updatePayeesTitle')
               : batchOp === 'delete_payee'
                 ? t('confirmAction.deletePayeesTitle')
+                : batchOp === 'merge_payee'
+                  ? t('confirmAction.mergePayeesTitle')
                 : batchOp === 'create_security'
                   ? t('confirmAction.createSecuritiesTitle')
                   : batchOp === 'update_security'
@@ -89,13 +121,30 @@ export function BulkConfirmationCard({
       ? { href: '/payees', label: t('confirmAction.viewPayees') }
       : isSecurity
         ? { href: '/securities', label: t('confirmAction.viewSecurities') }
+        : isTag
+          ? { href: '/tags', label: t('confirmAction.viewTags') }
+        : taxFormOp
+          ? { href: '/taxes/forms', label: t('confirmAction.viewTaxForms') }
+        : categoryOp
+          ? { href: '/categories', label: t('confirmAction.viewCategories') }
         : { href: '/transactions', label: t('confirmAction.viewTransaction') };
 
   // On success, prefer the server's actual affected count; fall back to the
   // number of valid rows the card displayed.
   const createdCount = action.resultCount ?? validCount;
-  const successMessage =
-    batchOp === 'update_investment'
+  const tagSuccess =
+    batchOp === 'create_tag'
+      ? t('confirmAction.createdTags', { count: createdCount })
+      : batchOp === 'update_tag'
+        ? t('confirmAction.updatedTags', { count: createdCount })
+        : t('confirmAction.deletedTags', { count: createdCount });
+  const successMessage = categoryOp
+    ? categoryCard.categoryBulkDone(categoryOp, createdCount, t)
+    : taxFormOp
+    ? taxFormBulkDone(taxFormOp, createdCount, t)
+    : isTag
+    ? tagSuccess
+    : batchOp === 'update_investment'
       ? t('confirmAction.updatedInvestmentTransactions', { count: createdCount })
       : batchOp === 'delete_investment'
         ? t('confirmAction.deletedInvestmentTransactions', {
@@ -111,6 +160,8 @@ export function BulkConfirmationCard({
               ? t('confirmAction.updatedPayees', { count: createdCount })
               : batchOp === 'delete_payee'
                 ? t('confirmAction.deletedPayees', { count: createdCount })
+                : batchOp === 'merge_payee'
+                  ? t('confirmAction.mergedPayees', { count: createdCount })
                 : batchOp === 'create_security'
                   ? t('confirmAction.createdSecurities', { count: createdCount })
                   : batchOp === 'update_security'
@@ -165,10 +216,34 @@ export function BulkConfirmationCard({
             : '';
         parts.push(`${formatQuantity(row.quantity)}${priceText}`);
       }
-      if (row.totalAmount) {
+      // A distribution's gross, each fee and tax with its category, the net,
+      // and the income category: what each signed row writes
+      // (docs/specs/investment-charges.md section 13).
+      const currency = row.securityCurrency ?? undefined;
+      const isDistribution = row.grossAmount !== undefined && row.grossAmount !== null;
+      if (isDistribution) {
         parts.push(
-          formatCurrency(row.totalAmount, row.securityCurrency ?? undefined),
+          `${t('confirmAction.grossAmount')} ${formatCurrency(row.grossAmount as number, currency)}`,
         );
+      }
+      for (const line of row.chargeLines ?? []) {
+        const amount = formatCurrency(line.amount, currency);
+        const detail = [line.categoryName, line.memo].filter(Boolean).join(', ');
+        parts.push(
+          `${t(line.kind === 'TAX' ? 'confirmAction.chargeTax' : 'confirmAction.chargeFee')} ${
+            detail ? t('confirmAction.chargeLineDetail', { amount, detail }) : amount
+          }`,
+        );
+      }
+      if (row.totalAmount !== undefined && (row.totalAmount !== 0 || isDistribution)) {
+        parts.push(
+          isDistribution
+            ? `${t('confirmAction.netAmount')} ${formatCurrency(row.totalAmount, currency)}`
+            : formatCurrency(row.totalAmount, currency),
+        );
+      }
+      if (row.incomeCategoryName) {
+        parts.push(`${t('confirmAction.incomeCategory')} ${row.incomeCategoryName}`);
       }
       if (row.accruedInterest) {
         parts.push(
@@ -209,6 +284,24 @@ export function BulkConfirmationCard({
         );
       return { primary, secondary: parts.join(' · ') };
     }
+    if (batchOp === 'merge_payee') {
+      // The payee merged away (deleted) into the one kept, then what moves and
+      // whether the merged name stays as an alias. A flagged row has only its
+      // name and its reason.
+      if (row.status !== 'ok') return { primary: row.name || '', secondary: '' };
+      return {
+        primary: t('confirmAction.mergeRow', {
+          source: row.name ?? '',
+          target: row.mergeTargetName ?? '',
+        }),
+        secondary: [
+          mergeMovesText(row, t).split('\n').join(' · '),
+          row.mergeAddsAlias ? t('confirmAction.mergeRowAlias') : '',
+        ]
+          .filter(Boolean)
+          .join(' · '),
+      };
+    }
     if (isPayee) {
       // The row has two slots, so the category and every optional field share
       // the second one. The address is included and goes last, so the one value
@@ -236,13 +329,51 @@ export function BulkConfirmationCard({
         .map((value) => value || t('confirmAction.none'));
       return {
         primary: row.name || '',
-        secondary: [row.categoryName, ...optional].filter(Boolean).join(' · '),
+        secondary: [row.categoryName, ...optional, ...payeeAliasEditParts(row, t)]
+          .filter(Boolean)
+          .join(' · '),
+      };
+    }
+    if (isTag) {
+      // The tag after the action, and what the action does to it: a rename
+      // names the tag it renames, a colour or icon shows only when set, and a
+      // deletion says how many rows lose the tag.
+      const parts: string[] = [];
+      if (row.previousName)
+        parts.push(t('confirmAction.tagRenamedFrom', { name: row.previousName }));
+      if (row.tagColor !== undefined)
+        parts.push(`${t('confirmAction.tagColor')}: ${row.tagColor || t('confirmAction.none')}`);
+      if (row.tagIcon !== undefined)
+        parts.push(`${t('confirmAction.tagIcon')}: ${row.tagIcon || t('confirmAction.none')}`);
+      if (row.tagCarriedCount !== undefined) parts.push(tagRemovedFromText(row, t));
+      return { primary: row.name || '', secondary: parts.join(' · ') };
+    }
+    if (taxFormOp) {
+      return {
+        primary: row.name || '',
+        secondary: taxFormBulkSecondary(taxFormOp, row, t),
+      };
+    }
+    if (categoryOp) {
+      const text = { t, formatPercent: formatPercentTrimmed };
+      return {
+        primary: row.name || '',
+        secondary: categoryCard.categoryBulkSecondary(categoryOp, row, text),
       };
     }
     if (isSecurity) {
+      const parts = [row.securityName || ''];
+      if (row.isActive !== undefined)
+        parts.push(
+          `${t('confirmAction.activeState')}: ${
+            row.isActive
+              ? t('confirmAction.activeStateActive')
+              : t('confirmAction.activeStateInactive')
+          }`,
+        );
       return {
         primary: row.symbol || '',
-        secondary: row.securityName || '',
+        secondary: parts.filter(Boolean).join(' · '),
       };
     }
     const payee = row.payeeName || row.accountName || '';
@@ -262,11 +393,54 @@ export function BulkConfirmationCard({
               `${split.categoryName ?? t('confirmAction.uncategorized')} ${formatCurrency(
                 split.amount,
                 row.currencyCode,
-              )}`,
+              )}${
+                split.tagNames && split.tagNames.length > 0
+                  ? ` (${t('confirmAction.splitLineTags', { tags: split.tagNames.join(', ') })})`
+                  : ''
+              }`,
           )
           .join(' + '),
       );
     }
+    // Entered in another currency: what was paid and at which rate.
+    const foreignEntry = foreignEntryText(row, row.currencyCode, t, {
+      currency: formatCurrency,
+      rate: (rate) => formatNumber(rate, FX_RATE_DISPLAY_DECIMALS),
+    });
+    if (foreignEntry && 'cleared' in foreignEntry) {
+      parts.push(t('confirmAction.fxClearedBulk'));
+    } else if (foreignEntry) {
+      parts.push(
+        foreignEntry.rate
+          ? t('confirmAction.fxPaidAtBulk', { paid: foreignEntry.paid, rate: foreignEntry.rate })
+          : t('confirmAction.fxPaidBulk', { paid: foreignEntry.paid }),
+      );
+    }
+    // The tags the row adds and removes; its other tags stay.
+    if (row.tagNames && row.tagNames.length > 0) {
+      parts.push(
+        t('confirmAction.bulkTagsAdded', {
+          tags: row.tagNames
+            .map((name) =>
+              row.newTagNames?.includes(name) ? `${name} ${t('confirmAction.newTag')}` : name,
+            )
+            .join(', '),
+        }),
+      );
+    }
+    if (row.removeTagNames && row.removeTagNames.length > 0) {
+      parts.push(
+        t('confirmAction.bulkTagsRemoved', {
+          tags: row.removeTagNames.join(', '),
+        }),
+      );
+    }
+    // The tags the row changes on existing split lines, line by line.
+    row.splitTagChanges?.forEach((line) => {
+      parts.push(
+        splitTagChangeText(line, t, (amount) => formatCurrency(amount, row.currencyCode)),
+      );
+    });
     return { primary, secondary: parts.join(' · ') };
   }
 
@@ -311,6 +485,18 @@ export function BulkConfirmationCard({
               {!isError && secondary && (
                 <div className="text-xs text-gray-500 dark:text-gray-400">
                   {secondary}
+                </div>
+              )}
+              {!isError && row.splitLine && (
+                <div className="text-xs text-amber-700 dark:text-amber-400">
+                  {row.splitLine.payeeName
+                    ? t('confirmAction.splitLineDeleteNote', {
+                        payee: row.splitLine.payeeName,
+                        date: row.splitLine.transactionDate,
+                      })
+                    : t('confirmAction.splitLineDeleteNoteNoPayee', {
+                        date: row.splitLine.transactionDate,
+                      })}
                 </div>
               )}
               {!isError && (

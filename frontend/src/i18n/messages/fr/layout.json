@@ -64,6 +64,7 @@
       "tag": "Étiquette",
       "account": "Compte",
       "scheduled_transaction": "Planifiée",
+      "scheduled_posting": "Planifiée",
       "security": "Titre",
       "budget": "Budget",
       "custom_report": "Rapport"
@@ -86,7 +87,17 @@
       "CAPITAL_GAIN_SHORT": "Plus-value à court terme",
       "CAPITAL_GAIN_LONG": "Plus-value à long terme",
       "REDEEM": "Remboursement CD/obligation",
-      "RETURN_OF_CAPITAL": "Remboursement de capital"
+      "RETURN_OF_CAPITAL": "Remboursement de capital",
+      "SHORT_SELL": "Vente à découvert",
+      "BUY_TO_COVER": "Rachat de couverture",
+      "CAPITAL_GAIN_MEDIUM": "Plus-value à moyen terme",
+      "REINVEST_CAPITAL_GAIN_MEDIUM": "Réinvestissement de plus-value à moyen terme",
+      "MISC_INCOME": "Autres revenus",
+      "MISC_EXPENSE": "Autres dépenses",
+      "OPTION_GRANT": "Attribution d'options",
+      "OPTION_VEST": "Acquisition des droits d'options",
+      "OPTION_EXERCISE": "Exercice d'options",
+      "OPTION_EXPIRE": "Expiration d'options"
     },
     "descriptions": {
       "createdAccount": "Compte \"{name}\" créé",
@@ -114,6 +125,7 @@
       "createdScheduledTransaction": "Transaction planifiée \"{name}\" créée",
       "updatedScheduledTransaction": "Transaction planifiée \"{name}\" mise à jour",
       "deletedScheduledTransaction": "Transaction planifiée \"{name}\" supprimée",
+      "postedScheduledTransaction": "Transaction planifiée \"{name}\" comptabilisée",
       "createdSecurity": "Titre \"{symbol}\" créé",
       "updatedSecurity": "Titre \"{symbol}\" mis à jour",
       "deletedSecurity": "Titre \"{symbol}\" supprimé",
@@ -125,8 +137,12 @@
       "deletedTransaction": "Transaction {payee} {amount} supprimée",
       "convertedToTransfer": "Transaction {payee} {amount} convertie en virement",
       "convertedToTransaction": "Virement {payee} {amount} converti en transaction",
+      "confirmedTransactionAmount": "Montant estimé de {payee} {amount} confirmé",
       "bulkUpdatedTransactions": "Mise à jour groupée de {count, plural, one {# transaction} other {# transactions}}",
       "createdTransfer": "Virement {amount} de {from} vers {to} créé",
+      "editedTransfer": "Virement modifié",
+      "changedTransferStatus": "Statut d'un virement modifié",
+      "deletedTransfer": "Virement supprimé",
       "createdInvestmentTransaction": "Transaction {action} créée",
       "updatedInvestmentTransaction": "Transaction {action} mise à jour",
       "deletedInvestmentTransaction": "Transaction {action} supprimée",
@@ -135,11 +151,13 @@
       "ranTransactionRule": "Règle « {name} » exécutée sur {count, plural, one {# transaction} other {# transactions}}"
     },
     "undonePrefix": "Annulé : {description}",
-    "redonePrefix": "Rétabli : {description}"
+    "redonePrefix": "Rétabli : {description}",
+    "deletedTransactionsLink": "Transactions supprimées"
   },
   "pageHeader": {
-    "helpAriaLabel": "Ouvrir la documentation Monize pour obtenir de l'aide sur cette section",
-    "helpTooltip": "Ouvrir la documentation Monize pour obtenir de l'aide sur cette section"
+    "helpAriaLabel": "Aide pour cette page",
+    "helpTooltip": "Aide pour cette page",
+    "collapsedTitleWithContext": "{title} – {context}"
   },
   "bootSplash": {
     "loading": "Chargement de Monize",

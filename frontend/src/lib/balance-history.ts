@@ -1,3 +1,6 @@
+import { FIAT_MONEY_DECIMALS, moneyDecimalsFor, roundToDecimals, sumMoney } from './format';
+import { localYmd } from './frequency';
+
 /**
  * A single day's balance in a Balance History series. `date` must be an ISO
  * `yyyy-MM-dd` string so points can be ordered by plain string comparison.
@@ -27,11 +30,18 @@ export interface BalanceSummary {
 /**
  * Summarises a daily balance series the way the Balance History chart's
  * footer does, so other surfaces (e.g. the Account Info widget) show the
- * exact same "Current" figure. Balances are rounded to 2 decimals up front
- * to match the chart's plotted points.
+ * exact same "Current" figure. Balances are rounded up front to
+ * `decimalPlaces` to match the chart's plotted points: the series currency's
+ * own places (`getDecimalPlacesForCurrency`, so a 0.00002500 BTC wallet stays
+ * 0.00002500 rather than reading 0.00), the fiat money precision
+ * (`FIAT_MONEY_DECIMALS`) when the currency is not known, or `null` to keep each value as given (a price series
+ * quoted below money precision).
  */
 export function computeBalanceSummary(
   data: ReadonlyArray<DailyBalancePoint>,
+  decimalPlaces: number | null = FIAT_MONEY_DECIMALS,
+  /** The user's `YYYY-MM-DD` today; defaults to the browser's day. */
+  today: string = localYmd(new Date()),
 ): BalanceSummary | null {
   if (data.length === 0) return null;
 
@@ -43,19 +53,20 @@ export function computeBalanceSummary(
 
   const points = data.map((d) => ({
     date: d.date,
-    balance: Math.round((d.balance as number) * 100) / 100,
+    balance:
+      decimalPlaces === null
+        ? (d.balance as number)
+        : roundToDecimals(d.balance as number, decimalPlaces),
   }));
 
   const startBalance = points[0].balance;
   const endBalance = points[points.length - 1].balance;
 
   // Find balance as of today (last data point on or before today)
-  const today = new Date();
-  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
   let currentBalance = endBalance;
   let todayAnchorIdx = -1;
   for (let i = points.length - 1; i >= 0; i--) {
-    if (points[i].date <= todayStr) {
+    if (points[i].date <= today) {
       currentBalance = points[i].balance;
       todayAnchorIdx = i;
       break;
@@ -92,6 +103,33 @@ export function computeBalanceSummary(
     minBalance,
     goesNegative: minBalance < 0,
   };
+}
+
+/**
+ * The mean of a daily balance series, rounded to `decimalPlaces` (the
+ * account currency's own places; the fiat money precision when it is not
+ * known). Summed exactly at that currency's money precision
+ * (`sumMoney(..., moneyDecimalsFor(decimalPlaces))`: four for fiat, a coin's
+ * eight) so a long series does not drift, and divided once.
+ *
+ * `null` when the mean cannot be stated: an empty series, or one with a day
+ * whose balance is unknown. The mean of the days that happen to be known is not
+ * the mean of all of them, so the caller decides what to show instead.
+ */
+export function averageDailyBalance(
+  data: ReadonlyArray<DailyBalancePoint>,
+  decimalPlaces: number = FIAT_MONEY_DECIMALS,
+): number | null {
+  if (data.length === 0) return null;
+  const balances: number[] = [];
+  for (const point of data) {
+    if (point.balance === null) return null;
+    balances.push(point.balance);
+  }
+  return roundToDecimals(
+    sumMoney(balances, moneyDecimalsFor(decimalPlaces)) / balances.length,
+    decimalPlaces,
+  );
 }
 
 /**

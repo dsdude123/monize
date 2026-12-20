@@ -18,13 +18,15 @@ Click **Settings** (the gear icon with your first name, in the top-right corner)
 | **Preferences** | Language, appearance, dates and numbers, investments, transactions, default views, application behaviour (see [Preferences](#preferences)) |
 | **Notifications** | Email, browser push, per-notification delivery and cooldown (see [Notifications](#notifications)) |
 | **Security** | Password, two-factor authentication, backup codes, trusted devices |
+| **Connected Apps** | Apps you allowed on the OAuth consent screen, each with **Revoke** (see [Connected Apps](#connected-apps)) |
 | **Shared Access** | Delegated users (see [Shared Access](shared-access.md)) |
 | **Emergency Access** | Dead-man's switch for trusted contacts (see [Emergency Access](emergency-access.md)) |
 | **API Access** | Personal access tokens and the MCP server URL (see [Personal Access Tokens](#personal-access-tokens-pats)) |
-| **AI Settings** | AI providers, the floating chat bubble, and usage (see [AI](ai.md)) |
+| **AI Settings** | AI providers, the floating chat bubble, AI trivia, and usage (see [AI](ai.md)) |
 | **Bank Sync** | Import booked transactions straight from your bank (see [Bank Sync](#bank-sync)) |
 | **Email Receipts** | A mailbox for order confirmations and the profiles that read them (see [Email Receipts](email-receipts.md)) |
 | **Payee Lookup** | Where a payee's contact details come from (see [Payee Lookup](#payee-lookup)) |
+| **Documents** | Every file you have uploaded, with where it is stored and what it is attached to (see [Documents](#documents)) |
 | **Backup & Restore** | Your own manual export and restore (see [Backup and Restore](backup-and-restore.md)). Scheduled backups are configured by an administrator on [Admin > Backups](#automatic-backups-admin) |
 | **Help & Support** | Documentation links and the support backup (see [Help and Support](#help-and-support)) |
 | **Guided Tours** | Every walkthrough Monize offers (see [Guided Tours](#guided-tours)) |
@@ -61,6 +63,7 @@ Preferences are grouped into seven blocks. **They save as you change them** -- t
 | Setting | Description |
 |---------|-------------|
 | **Theme** | System (follow device setting), Light, or Dark |
+| **UI style** | The shape of the interface: Standard, Folio or Pebble (see [Theme and Colour Theme](#theme-and-colour-theme)) |
 | **Colour theme** | The palette used within your light/dark mode (see [Theme and Colour Theme](#theme-and-colour-theme)) |
 
 #### Dates & Numbers
@@ -71,6 +74,7 @@ Preferences are grouped into seven blocks. **They save as you change them** -- t
 | **Number Format** | Decimal and thousands separators: English (US), English (UK), German, French, or **Use browser locale** to follow the browser |
 | **Timezone** | Preferred timezone, used for backups and for dating downloaded files. **Use browser timezone** follows the device. |
 | **Week starts on** | First day of the week for calendars and weekly views |
+| **Tax year starts on** | The month and day your tax year begins, used by the [Tax Summary](reports.md#tax-summary) report. Keep 1 January for a calendar tax year; a UK tax year starts on 6 April. The day list offers only the days the chosen month has; 29 February counts as 28 February in a year without one |
 | **Show Create Date in transaction forms** | Displays the date and time a transaction was originally created. This is separate from the transaction date and helps you tell when an entry was actually added to Monize. |
 | **Time Format** | 24-hour (14:30) or 12-hour (2:30 PM) |
 
@@ -103,6 +107,12 @@ How tables and pages first look in a browser that has no view settings of its ow
 
 **Use these defaults in this browser** clears the view settings the current browser has saved, so the defaults above take effect there too.
 
+#### Mobile Navigation
+
+The tabs on the bar at the bottom of a phone or tablet. Choose up to three (**Tab 1** to **Tab 3**, Home, Transactions and Accounts by default); set one to **None** to remove it, and the tabs after it move up to fill the gap. The **+** button and **More** are always on the bar, and everything you leave off it stays under **More**. The choice follows your account to every device.
+
+**The + button opens** chooses what the **+** button does where it starts a new transaction: **Quick Add** (the default) or the **New Transaction form**. It applies on the Transactions page, and on any page whose **+** has no action of its own, where it takes you to the Transactions page and opens your choice. A page whose **+** does something else, such as adding a bill, is unchanged. Quick Add has a **Full Form** button for the entries it cannot save. See [Quick Add](transactions.md#quick-add).
+
 #### Application
 
 | Setting | Description |
@@ -131,9 +141,27 @@ Monize is built for multiple languages. Choose your preferred display language f
 
 ### Theme and Colour Theme
 
-Appearance is two independent settings.
+Appearance is three independent settings.
 
 **Theme** decides light or dark: **System** follows your device setting and switches with it, or you can pin **Light** or **Dark**.
+
+**UI style** decides the shape of the interface: its typefaces, the way the dashboard, the transactions register and the entry forms are laid out, and the navigation. It works in both light and dark mode.
+
+| Style | |
+|-------|---|
+| **Standard** | The familiar Monize look |
+| **Folio** | A ledger book: serif headings and figures, the dashboard set out as a statement under ruled headings, the register with Payment and Deposit columns grouped by day and banded on every other row, and the transaction form drawn as a ruled slip |
+| **Pebble** | Colour blocks: bold headings, a dark net-worth block beside a "next up" card for the coming bill, rounded panels and pill buttons, and a register that shows the selected transaction in a side panel |
+
+![The dashboard in the Folio style, set out as a statement](images/ui-style-folio.png)
+
+![The transactions register in the Folio style, grouped by day like a ledger](images/ui-style-folio-register.png)
+
+![The dashboard in the Pebble style, built from colour blocks](images/ui-style-pebble.png)
+
+![The transactions register in the Pebble style, with the selected transaction in a side panel](images/ui-style-pebble-register.png)
+
+Each style offers the colour themes made for it. Standard offers all of them; Folio starts with **Ledger** and keeps the paper and print palettes; Pebble starts with **Studio** and keeps the clean and dark ones. **High contrast** and **Colour-blind safe** are offered with every style. Choosing a style switches you to its own colour theme (Default for Standard, Ledger for Folio, Studio for Pebble), unless you use High contrast or Colour-blind safe, which stay.
 
 **Colour theme** decides the palette used *within* that light or dark mode. The picker shows a swatch preview of each palette rendered in your current mode rather than only naming it.
 
@@ -143,6 +171,8 @@ Appearance is two independent settings.
 | **Latte**, **Burgundy**, **Forest**, **Nord**, **Midnight** | Warm and cool alternatives |
 | **MS Money**, **Newspaper** | Familiar looks for people arriving from Microsoft Money, and a high-legibility print-like palette |
 | **Solarized**, **Gruvbox**, **Dracula**, **Tokyo Night**, **Rosé Pine** | Well-known developer palettes |
+| **Ledger** | Green-bar ledger paper with deep green ink, turning to gold on a dark green-black page at night; the companion of the Folio style |
+| **Studio** | Off-white and ink colour blocks with a lime accent; the companion of the Pebble style |
 | **High contrast** | Maximum separation between foreground and background for low-vision use |
 | **Colour-blind safe** | Tinted so that the red/green pairs Monize uses for gains and losses remain distinguishable |
 
@@ -195,6 +225,13 @@ Critical budget alerts (over budget, income shortfall) are sent immediately rega
 
 > Email is only available when an administrator has configured SMTP on the server. Without it the section reads *"Email notifications are not available. SMTP has not been configured by the administrator."*
 
+> [!NOTE]
+> **Monize for Windows:** email is never available: the Windows app has no SMTP settings. Notifications reach you in the app and as Windows notifications instead.
+
+### Security Notices
+
+Monize tells you when somebody new can reach your account. You get a notice when a new application is granted access through the OAuth consent page, and when a connection answers your AI chat for the first time. Each notice reaches the bell, and by default also reaches you by immediate email and browser push. You can change this in the **Security** row of the delivery matrix. The notice about a new application leads with where that application's authorizations go, because its name is whatever it chose to call itself. If it is not from you, revoke the application in [Connected Apps](#connected-apps). If a notice suggests someone knows your password, change it: that revokes the access of every connected application and every API token.
+
 ### Browser Push
 
 Monize can deliver notifications to a phone or desktop even when the app is closed, using Web Push. No Firebase, Google Play or Apple Developer account is involved -- the instance generates and holds its own key pair.
@@ -236,6 +273,9 @@ A device can stop being reachable on its own. Monize says which of the three hap
 
 The same encrypted push can be delivered to a self-hosted UnifiedPush distributor -- **ntfy**, **NextPush** and similar -- instead of Google's or Apple's infrastructure. It shares the instance's push key pair and its on/off switch.
 
+> [!NOTE]
+> **Monize for Windows:** phones cannot reach the Windows app, so neither UnifiedPush nor browser push on a phone can be set up. Browser push works in a browser on the same PC, opened from the tray menu's **Open in browser**.
+
 To use it, register an endpoint in your UnifiedPush distributor app, then turn on the **UnifiedPush** column for the notification categories you want in the matrix below. Devices delivered this way are labelled **UnifiedPush** in the device list.
 
 ### Notification Diagnostics
@@ -256,7 +296,7 @@ The preference matrix chooses which channel carries each kind of notification, a
 | **Account balances** | Balance thresholds and watched accounts |
 | **Investment value** | Portfolio movement (see below) |
 | **Strategy signals** | Signals from investment strategies |
-| **Bank connections** | A [bank sync](#bank-sync) consent that is about to expire or has expired |
+| **Bank connections** | A [bank sync](#bank-sync) consent that is about to expire or has expired, a daily sync that failed, or possible duplicates a daily sync held back for you |
 | **Bank sync results** | The outcome of each daily bank sync |
 | **Email receipts** | Activity from your [email receipts](email-receipts.md) mailbox |
 | **Bonds** | Government bond events: maturity in 14 days, interest paid, a new rate period, a matured series with no redemption, a rate change |
@@ -377,6 +417,47 @@ Leave `GOOGLE_PLACES_API_KEY` unset and each user configures their own key and t
 
 ---
 
+## Documents
+
+**Settings > Documents** lists every file you have uploaded to Monize, wherever it is attached: receipts on transactions, a warranty's receipt, manual and photos, an account's documents, the files of an account statement, and documents on a shared expense or shared group.
+
+![The Documents page: the summary cards and breakdowns above the list of files](images/settings-documents.png)
+
+### Summary
+
+Above the list, a summary covers all of your documents, not only the page you are looking at:
+
+- **Total items** and **Total size**. The size includes the original photos kept with scanned documents.
+- **Scan originals**: how many original photos are kept beside their scans, and how much space they take.
+- **Largest file**.
+- **By type** (images, PDF, other), **By attached to** (transaction, warranty, account, and so on) and **By storage location**, each a donut sized by storage, with every slice labelled with its number of files and their size. Where a card is too narrow for the labels, they appear as a list under the donut.
+- Where **new uploads are stored** on this server.
+
+### The list
+
+Each row shows the file's name, its size, when it was uploaded, what it is attached to and where it is stored. Filter the list by what files are attached to, search by filename, and sort by name, size or upload date.
+
+The **Path** column says where each file is stored. Only an administrator sees the file's actual location; everyone else sees the kind of storage (**Database**, **Local folder** or **S3 object storage**) without the path. For an administrator, the column depends on how the server stores attachments:
+
+| Storage | What an administrator sees |
+|---------|----------------------------|
+| Database (the default) | *Stored in the database*. The file has no path of its own. |
+| Local folder | The file's path on the host, labelled **Host path**, under the folder named by `ATTACHMENT_HOST_DIR` (shown as written, so a relative folder such as `./monize/attachments` is relative to the folder holding your docker-compose file). If that variable does not reach the backend, the path is labelled **Container path**: the path inside the Monize container, under `ATTACHMENT_CONTAINER_DIR`. |
+| S3 object storage | The object's address, `s3://bucket/key`. |
+
+Files written by Monize versions that kept every file directly in the attachments folder are still found there, not in the two-level subfolders the path shows.
+
+### Actions
+
+Each row's actions sit at its right-hand end. At the Compact and Dense row sizes they are icons, every one shown; at Normal they are labelled buttons, and those that do not fit are under the row's **More actions** menu. On a phone, press and hold a row (or right-click it) for the same actions.
+
+- **Preview** opens the file in the same viewer the register and the warranty page use.
+- **Edit transaction** opens the transaction in its edit window without leaving the page; **View in Transactions** opens the register with the transaction highlighted.
+- **Open warranty**, **Open account** and **Open shared group** take you to the item the file is attached to. A statement's file opens its account.
+- **Delete** removes the file from the item it is attached to, after you confirm. Deleting a scanned document also deletes the original photo kept with it.
+
+---
+
 ## Bank Sync
 
 **Settings > Bank Sync** imports the booked transactions of your bank accounts straight from the bank, so you do not have to download and import statement files. Each bank account is linked to one Monize account, and its transactions arrive there with your import [rules](importing-transactions.md#rules) applied. Access is read-only: Monize can never move money.
@@ -407,6 +488,9 @@ The page walks you through it under **Show setup help**, with every value to pas
 
 ![The Enable Banking credentials dialog](images/bank-sync-credentials-dialog.png)
 
+> [!NOTE]
+> **Monize for Windows:** Enable Banking production applications do not work, because the Windows app's address is `http://127.0.0.1`. Use [SimpleFIN](#simplefin) instead.
+
 The redirect URL does not have to be reachable from the internet -- only your browser opens it -- but the Monize server must be able to reach `api.enablebanking.com` over HTTPS. A Production application accepts only an `https` redirect URL, so `PUBLIC_APP_URL` must be an https address.
 
 ### Connecting a Bank
@@ -431,6 +515,21 @@ After that, **Sync now** on an account, or **Sync all** for the connection, fetc
 
 A row arrives once: a transaction you delete in Monize is not imported again by a later sync.
 
+#### Possible Duplicates
+
+A bank row with exactly the same amount as a transaction already in the account, dated up to 3 days before or after it, is a **possible duplicate**: typically a bill you entered by hand, or posted from its schedule, before the bank booked it. Transactions bank sync brought in itself are not compared. The preview lists these rows under **Possible duplicates**, each beside the transaction it looks like, and opens on that tab. For each one choose:
+
+- **Decide later** (the default) -- nothing is written; the row is shown again next time
+- **Keep mine** -- your transaction stays as it is, and the bank row is linked to it so it never comes back
+- **Merge** -- your transaction keeps its payee, category, splits, tags and memo, and takes the bank's date, reference and **Cleared** status (a transfer or a split keeps its date); the bank row is linked to it
+- **Delete mine and import** -- your transaction is deleted and the bank's row imported in its place
+- **Import anyway** -- both are kept
+- **Add to exceptions** -- the bank row is never imported
+
+A **Reconciled** transaction can only be kept or imported beside, and a transfer or a split cannot be deleted from here.
+
+**Sync now** without the preview, and the daily sync, never import a possible duplicate: they import the other rows, hold the possible duplicates back, and the account then needs its preview again (its card says how many are waiting). The daily sync also sends a **Possible duplicates to review** notification (in the **Bank connections** category).
+
 ### Consent and Disconnecting
 
 Open Banking access expires after the period the bank allows, which the connect dialog states. The connection shows **Access valid until** and **Expires soon**, and Monize notifies you 30, 14, 7, 3, 2, 1 and 0 days before it ends and once after (the **Bank connections** notification category). **Renew consent** sends you back to the bank; the accounts you linked are kept.
@@ -442,6 +541,10 @@ Open Banking access expires after the period the bank allows, which the connect 
 Choose **SimpleFIN** in the **Data provider** picker, connect your banks in SimpleFIN Bridge (**Open SimpleFIN Bridge**), then paste the one-time **Setup token** and click **Connect SimpleFIN**. The card shows how many requests remain and when the next one is available. **Refresh accounts** reads the account list again, **Stop syncing** pauses one institution (**Resume syncing** reconnects it), and **Remove SimpleFIN from Monize** stops all SimpleFIN syncing while keeping your history; revoke the app token in Bridge to end remote access as well.
 
 ![The SimpleFIN card on the Bank Sync page](images/bank-sync-simplefin.png)
+
+SimpleFIN allows about 24 requests a day and disables access for apps that ask more often, so Monize does not download the same data twice for one decision. A **Preview**, and the **Import** that confirms it, use what Monize downloaded from SimpleFIN in the last 24 hours when it covers the account's dates; the preview says when that was. Reviewing the possible duplicates a sync held, or previewing several newly linked accounts one after another, therefore spends no further requests. When the preview shows an earlier download, **Download again** asks SimpleFIN for fresh data (one request). **Sync now**, **Sync all** and the daily sync always download fresh data, including when **Sync now** opens the preview of a newly linked account. The downloads are kept encrypted on your server, never in a backup, and are deleted after 24 hours or when you remove SimpleFIN.
+
+When a request limit stops a preview or a sync, the message says which one: Monize's own limit of 24 SimpleFIN requests in any 24 hours, or SimpleFIN refusing because too many were made. It says when the next request can be made, and quotes SimpleFIN's own error text when SimpleFIN sent one.
 
 > Bank sync is disabled in demo mode. An administrator can set `BANK_SYNC_LOG_RAW=true` to log the raw data the bank sends while diagnosing a problem; the log then contains bank data, so turn it off afterwards.
 
@@ -542,13 +645,15 @@ If you have lost both your authenticator and your backup codes, an administrator
 
 ### Required 2FA
 
-An administrator can make two-factor authentication mandatory for the whole deployment:
+An administrator can make two-factor authentication mandatory for the whole deployment (not on [Monize for Windows](windows.md#what-the-windows-app-cannot-do), which has no server settings):
 
 ```bash
 FORCE_2FA=true
 ```
 
 With this set, a new account must set up 2FA before using Monize, the Security section shows **Required by administrator**, and 2FA cannot be disabled (it can still be reset). For OIDC logins the requirement is pushed up to the identity provider: a sign-in is rejected unless the provider actually asserts that multi-factor authentication happened (via the `amr`/`acr` claims), because app-level 2FA does not apply to an SSO account.
+
+The sign-in screens show a screenshot of the app, labelled **Sample data**, beside the form on wide screens. To hide the whole panel, for example on a shared instance, set `AUTH_BRAND_PANEL=false`; the sign-in screens then show the form alone, in one column.
 
 ---
 
@@ -599,6 +704,9 @@ Monize checks new passwords against the [Have I Been Pwned](https://haveibeenpwn
 
 ### Forgot Password
 
+> [!NOTE]
+> **Monize for Windows:** password reset by email is not available, because the app cannot send email. An administrator can set a new password for another user under **Admin > User Management**; keep your own password in a password manager.
+
 1. On the login page, click **Forgot your password?**
 2. Enter your email address and click **Send reset link**
 3. Check your email for a reset link
@@ -629,14 +737,26 @@ Monize protects against brute-force login attacks with automatic account lockout
 3. The escalation is forgotten 24 hours after a lockout has expired, so the next failure after that counts as a first one again
 4. If email is configured, a lockout notification is sent to the account owner
 5. A successful login resets the failure counter and clears any lockout
+6. The counter belongs to the account, not to a network address, so guesses sent from many addresses count together
 
 Ten wrong two-factor codes in a row also lock the account for 30 minutes.
+
+### Signing in during a lockout from a browser you already use
+
+Anyone who knows your email address can cause a lockout by entering wrong passwords. So that this cannot keep you out, each browser you sign in with remembers your account for 180 days. While your account is locked because of wrong passwords, you can still sign in from such a browser with your correct password. Your sign-in does not clear the lockout for everyone else.
+
+- This browser gets 10 wrong passwords per day during a lockout. After that, it is locked out too, until a full day passes with no sign-in attempt from it.
+- Changing or resetting your password makes every browser forget your account.
+- A lockout caused by wrong two-factor codes applies to every browser.
 
 > **Note:** Login attempts for non-existent accounts return a generic "Invalid credentials" message and do not reveal whether the account exists.
 
 ---
 
 ## Single Sign-On (OIDC)
+
+> [!NOTE]
+> **Monize for Windows:** single sign-on is not available, because it is configured with server settings. Use a password with two-factor authentication.
 
 Monize supports OpenID Connect (OIDC) for single sign-on integration with identity providers.
 
@@ -676,7 +796,7 @@ An administrator can turn an SSO account back into a local one with **Unlink SSO
 
 ## Personal Access Tokens (PATs)
 
-Personal Access Tokens provide API access for external integrations such as MCP clients. Tokens are managed in **Settings > API Access**.
+Personal Access Tokens provide API access for external integrations: MCP clients, and your own scripts calling the Monize REST API. Tokens are managed in **Settings > API Access**.
 
 ![The API Access section, with the MCP server URL](images/settings-api-access.png)
 
@@ -689,13 +809,13 @@ Each token is created with one or more scopes that control what operations it ca
 | **Read** | View accounts, transactions, categories, payees and financial reports |
 | **Write** | Create transactions, payees and categories, and update or delete resources |
 
-Scopes are enforced by the server on every request: a token without the **Write** scope cannot change anything. The same two scopes are used for OAuth/MCP clients, so a token cannot be granted a scope the server does not define.
+Scopes are enforced by the server on every request: a token without the **Write** scope cannot change anything, and the **Write** scope does not include **Read**, so a token that must do both needs both. The same two scopes are used for OAuth/MCP clients, so a token cannot be granted a scope the server does not define.
 
 ### Creating a Token
 
 1. Navigate to **Settings > API Access**
 2. Click **Create Token**
-3. Give it a **Token Name** (for example, *Claude Desktop*), choose at least one scope, and pick an **Expiration**: **30 days**, **90 days**, **1 year**, or **No expiration**
+3. Give it a **Token Name** (for example, *Claude Desktop*), choose at least one scope, and pick an **Expiration**: **30 days**, **90 days** (the default), **1 year**, or **No expiration** (a deliberate choice, since the token then works until you revoke it)
 4. Click **Create Token**. Because a token can reach your account without signing in, Monize first asks you to confirm it is you -- with your password, your authenticator code, or a fresh sign-in at your identity provider.
 5. Copy the token from the **Token Created** dialog -- it is not shown again
 
@@ -708,11 +828,46 @@ The section also displays the **MCP Server URL** for this instance, with a **Cop
 - Tokens are prefixed with `pat_` for easy identification
 - The full token is displayed **only once** at creation time
 - Tokens are stored as SHA-256 hashes in the database
-- Tokens can have an optional expiration date
+- Tokens expire after 90 days unless you choose another expiration; **No expiration** is available but never the default
 - **Revoke** a token at any time from the settings page; it stops working immediately and any MCP connection using it is disconnected
 - Tokens are rejected if the owning user account is locked or disabled
 
+### Using a Token with the REST API
+
+A token also signs a script in to the REST API, with no interactive sign-in. This works the same whether your account uses a password, a password with two-factor authentication, or single sign-on or a passkey. Send the token as a bearer header:
+
+```bash
+curl -H "Authorization: Bearer pat_..." https://monize.example.com/api/v1/portfolio/summary
+```
+
+- A **Read** token can fetch data (GET requests). A **Write** token can create, change and delete (POST, PUT, PATCH, DELETE). A few POST requests only calculate an answer, such as a search or a preview, and work with **Read**.
+- A request the token's scope does not allow, or to an area tokens cannot use, is refused with `403`. A token that is wrong, expired or revoked is refused with `401`.
+- No CSRF header is needed, and a token always acts as you, never as someone you have shared your accounts with.
+- Using a token does not count as you being active, so a script cannot postpone the [emergency access](emergency-access.md) timer.
+- A list that comes back in pages (transactions, investment transactions, deleted transactions, warranties) takes `page` and `limit`. `limit` is the page size, any whole number from 1 to 10,000: leave it out for the usual 50 rows a page, or ask for more to read a long history in fewer requests. A larger `limit` is refused with `400`; for more rows than one page holds, ask for the next `page`. The response's `pagination` block says which page you got, the page size, how many rows match in total and whether there are more.
+
+Tokens cover your financial data: accounts, transactions, categories, payees, tags, securities and investments, budgets, reports, scheduled transactions, currencies, imports, attachments, warranties, notes, rules, notifications and the AI assistant's questions and insights. They do **not** work for sign-in and credentials, your profile and settings, administration, shared access (delegation), emergency access, backup, restore and export, the MCP relay, push subscriptions, AI provider settings and AI action approval, bank sync, mailbox credentials, shared expenses or connecting apps. Those need you signed in. A few single actions inside the covered areas need you signed in too: bulk edits and bulk deletes of transactions, undo and redo, approving an email receipt parser, changing which notifications you receive, dismissing every notification at once, starting a Microsoft Money import, AI contact lookup for a payee, and the administrator-only price and rate backfills.
+
+> **Security Note:** Treat a token like a password. It works without a second factor. Create one token per script or application so you can revoke one without breaking the rest, give it only the scope it needs (**Read** unless the script must change data), keep it out of source control and shared chats, and revoke it when you stop using it.
+
 For MCP integration details, see [AI > MCP Server](ai.md#mcp-server).
+
+## Connected Apps
+
+**Settings > Connected Apps** lists every application you have allowed into your account on Monize's consent screen, such as Claude Desktop or another MCP client added as a connector. Applications register themselves with Monize, so their names are not checked. Each line therefore starts with the address the application's authorizations are sent to, and then the name it calls itself.
+
+![The Connected Apps section, listing one app with its address, name, scopes and Revoke button](images/settings-connected-apps.png)
+
+Each app shows:
+
+- **Address:** where the application receives its authorizations, for example `https://claude.ai`, or `http://127.0.0.1:...` for an application on your own computer. *Registration expired* means the application has been idle long enough that Monize forgot its registration; it registers again the next time it connects.
+- **Calls itself:** the name the application gave when it registered.
+- **Scopes:** **Read**, **Write**, or both.
+- When you connected it, when it was last used, and when its access ends unless you allow it again.
+
+Click **Revoke** and confirm to end an application's access right away. Its tokens stop working immediately, and to use it again you connect it again from the application. Revoking one app leaves the others, your API tokens and your password alone.
+
+> **Not sure about an app?** If you do not recognize the address, revoke it. A link that opens Monize's consent screen when you did not start connecting an application yourself is a phishing attempt, whatever name it shows.
 
 ---
 
@@ -743,9 +898,9 @@ Tours are also offered from the dashboard, from the Getting Started flow, and fr
 | **GitHub** | The source code |
 | **Open an Issue** | Report a bug or request a feature |
 | **Discussions** | Ask questions and share ideas with the community |
-| **Documentation** | These guides |
+| **Documentation** | These guides, opened in the help panel (see [Getting Help in the App](getting-started.md#getting-help-in-the-app)). **Open on monize.net** beside it opens the same guides in a new browser tab |
 
-Most pages also carry a help icon beside their title that opens the matching part of this documentation.
+Most pages also carry a help icon beside their title that opens the matching part of this documentation in the help panel.
 
 ### Support Backup
 
@@ -753,6 +908,7 @@ A **support backup** lets you hand a maintainer a file that reproduces your bug 
 
 - **Names are masked** -- the first and last two characters are kept
 - **Notes, descriptions and account numbers are removed**
+- **The record of deleted transactions is left out**, because it holds free text and a full copy of each row
 - **Every private amount is multiplied by a single hidden factor**, while public values (exchange rates, security prices, interest rates) are left intact so the data still behaves correctly
 - **Dates, frequencies and structure are preserved**, which is what makes bugs still reproduce
 - The file is **always encrypted** with the password shown in the dialog, and restores like any other backup
@@ -827,7 +983,7 @@ Monize implements comprehensive security measures:
 | **TOTP Encryption** | Per-user unique salt (not shared secret) |
 | **2FA Backup Codes** | 12 single-use codes, bcrypt-hashed, generated on 2FA setup |
 | **Trusted Devices** | 14-day device trust, SHA-256 hashed, revocable |
-| **Personal Access Tokens** | Scoped (read/write), SHA-256 hashed, revocable |
+| **Personal Access Tokens** | Scoped (read/write), 90-day default expiry, SHA-256 hashed, revocable; usable on the REST API's data routes but not on sign-in, admin, backup or sharing routes |
 | **Rate Limiting** | 100 req/min global, 3-5 per 15 min on auth endpoints |
 | **Forced 2FA** | `FORCE_2FA=true` makes 2FA mandatory; OIDC logins must assert MFA at the provider |
 | **Step-Up Re-Authentication** | High-sensitivity actions (creating an access token, emergency access) re-prompt for your strongest factor (password, TOTP, or a fresh OIDC sign-in) and issue a short-lived token scoped to that action alone |
@@ -874,6 +1030,9 @@ It also disables the `Secure` flag on authentication cookies so they work over p
 > **Do not use in production with HTTPS.** Only set this when HTTPS is not available at the application level.
 
 ### Encryption Key
+
+> [!NOTE]
+> **Monize for Windows:** the key is created on first start and kept encrypted for your Windows account; you never set it. Save a copy with **Export recovery key...** in the tray menu ([The Recovery Key](windows.md#the-recovery-key)).
 
 Everything Monize stores encrypted at rest -- AI provider API keys, Google Places API keys, bank sync and mailbox credentials, emergency-access credentials, the instance push key pair, and the key that automatic backups are encrypted with -- is protected by a single deployment secret:
 
@@ -942,7 +1101,10 @@ The following data is always removed when you delete data:
 - Tags
 - Import column mapping presets
 - Action history (undo/redo)
+- The record of [deleted transactions](transactions.md#deleted-transactions)
 - AI insights and usage logs
+- Transaction rules
+- Financial institutions
 
 #### Optional Deletions
 
@@ -950,7 +1112,7 @@ You can optionally choose to also delete:
 
 | Option | What It Does |
 |--------|-------------|
-| **Accounts** | Deletes all financial accounts. If unchecked, accounts are kept but their balances are reset to the opening balance. |
+| **Accounts** | Deletes all financial accounts, and the investment reports and Monte Carlo scenarios that name an account (one that names none stays). If unchecked, accounts are kept but their balances are reset to the opening balance, and their reconciliation statements and the statements' files are deleted. Account documents are kept. |
 | **Categories** | Deletes all categories. References to categories on payees and accounts are cleared first. |
 | **Payees** | Deletes all payees and payee aliases. |
 | **Currency preferences** | Deletes saved exchange rate preferences. |
@@ -964,9 +1126,11 @@ You can optionally choose to also delete:
 
 The operation runs inside a database transaction -- if an error occurs, no data is deleted.
 
+Once the data is deleted, this browser also forgets the filters, selected accounts and other choices it remembered for your pages (for example the payee and category filters on **Bills & Deposits**), so every page starts fresh. Your theme, row density, hidden columns, sort order and other display settings are kept. **Start fresh** on an import does the same.
+
 ### Delete Account
 
-**Delete Account** permanently deletes your entire user account and all associated data. After deletion, you are logged out and redirected to the login page.
+**Delete Account** permanently deletes your entire user account and all associated data. After deletion, you are logged out and redirected to the login page. The automatic backups the server holds for your account in its current backup location are deleted too. Copies already sent to an off-machine destination, and backups left in a location the administrator has since moved away from, are not deleted; the administrator removes those.
 
 Navigate to **Settings**, scroll to **Danger Zone**, and click **Delete Account**.
 
@@ -976,6 +1140,8 @@ To confirm:
 3. Click **Confirm Delete**
 
 > **Note:** You cannot delete your account if you are the last admin user. Assign the admin role to another user first.
+
+> **Note:** You cannot delete your account while you own a shared-expense group that other members have joined. Transfer the ownership of the group first.
 
 > **If you are a delegate of another account:** deleting removes your own data, but your login and the shared access others granted you are kept so the delegation keeps working -- you become a delegate-only user. To end that access, ask the owner to remove you from their [Shared Access](shared-access.md) list first.
 

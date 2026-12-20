@@ -1,5 +1,6 @@
 {
   "dashboard": "Dashboard",
+  "home": "Home",
   "transactions": "Transactions",
   "bills": "Bills & Deposits",
   "investments": "Investments",
@@ -23,21 +24,65 @@
   "ai": "AI",
   "tools": "Tools",
   "admin": "Admin",
+  "help": "Help",
   "userManagement": "User Management",
   "notificationSettings": "Notification Settings",
   "backups": "Backups",
   "settings": "Settings",
   "logout": "Logout",
-  "toggleMenu": "Toggle menu",
   "closeMenu": "Close menu",
   "mainMenu": "Main menu",
+  "tabBar": "Tab bar",
+  "more": "More",
   "loggedOut": "Logged out successfully",
   "logoutNotConfirmed": "Signed out on this device only — the server did not confirm. See the notice on the sign-in screen.",
-  "search": {
-    "placeholder": "Search transactions...",
-    "label": "Search transactions",
-    "open": "Open search",
-    "submit": "Search"
+  "sharedExpenses": "Shared Expenses",
+  "commandPalette": {
+    "title": "Command palette",
+    "placeholder": "Search or jump to...",
+    "close": "Close",
+    "groups": {
+      "accounts": "Accounts",
+      "payees": "Payees",
+      "categories": "Categories",
+      "bills": "Bills",
+      "securities": "Securities",
+      "reports": "Reports",
+      "pages": "Go to",
+      "transactions": "Transactions",
+      "help": "Help",
+      "actions": "Actions"
+    },
+    "hint": {
+      "navigate": "navigate",
+      "open": "open",
+      "actions": "actions"
+    },
+    "scope": "Searches accounts, payees, categories, bills, securities, reports and settings",
+    "searching": "Searching...",
+    "noResults": "No results for “{query}”",
+    "loadFailed": "Some results could not be loaded.",
+    "detailPair": "{first} · {second}",
+    "transactionCount": "{count, plural, one {# transaction} other {# transactions}}",
+    "dueIn": "{days, plural, =0 {Due today} =1 {Due tomorrow} other {Due in # days}}",
+    "overdue": "{days, plural, one {# day overdue} other {# days overdue}}",
+    "noPayee": "No payee",
+    "newTransaction": "New transaction",
+    "newTransactionShortcut": "Ctrl/Cmd+Enter",
+    "newTransactionFor": "New transaction for {name}",
+    "transactionsFor": "All transactions for {name}",
+    "searchTransactions": "Search transactions for “{query}”",
+    "searchHelp": "Search help",
+    "keyboardShortcuts": "Keyboard shortcuts",
+    "quickAdd": {
+      "amount": "Quick add: {amount}",
+      "payee": "Quick add: {amount} {payee}",
+      "category": "Quick add: {amount} {category}",
+      "payeeCategory": "Quick add: {amount} {payee}, {category}",
+      "transfer": "Quick add: {amount} {from} to {to}"
+    },
+    "trigger": "Search or jump to"
   },
-  "sharedExpenses": "Shared Expenses"
+  "quickAdd": "Quick Add",
+  "accountButton": "{name}, settings"
 }

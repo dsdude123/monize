@@ -29,7 +29,21 @@ A comprehensive personal finance management application built with NestJS and Ne
 
 ### [**Live Demo**](https://demo.monize.net) | [**Documentation**](https://www.monize.net/docs/) | [**Release Notes**](docs/release-notes/) | [**Screenshots**](#screenshots)
 
+<a href="https://buymeacoffee.com/kenlasko"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-FFDD00?logo=buymeacoffee&logoColor=black" alt="Buy Me a Coffee"/></a>
+
 </div>
+
+### Three looks: Standard, Folio and Pebble
+
+Pick a UI style in **Settings -> Preferences** and the whole app changes shape, not just colour: the dashboard, the register and the forms are laid out anew, each style with its own palettes.
+
+<table>
+<tr>
+<td width="33%" align="center"><a href="docs/images/readme/dashboard.png"><img src="docs/images/readme/dashboard.png" alt="Dashboard in the Standard UI style"/></a><br/><sub><b>Standard</b>: the familiar Monize look</sub></td>
+<td width="33%" align="center"><a href="website/docs/images/ui-style-folio.png"><img src="website/docs/images/ui-style-folio.png" alt="Dashboard in the Folio UI style, set out like a financial statement"/></a><br/><sub><b>Folio</b>: a ledger book, with serif figures and ruled tables</sub></td>
+<td width="33%" align="center"><a href="website/docs/images/ui-style-pebble.png"><img src="website/docs/images/ui-style-pebble.png" alt="Dashboard in the Pebble UI style, built from blocks of colour"/></a><br/><sub><b>Pebble</b>: bold type, colour blocks and pill-shaped controls</sub></td>
+</tr>
+</table>
 
 <p align="center">
   <img src="docs/images/readme/tour.gif" width="800" alt="A short tour: the dashboard, the transaction register, the calendar view and the investments page" />
@@ -71,6 +85,10 @@ Highlights of the recent releases. Every version has full notes in [`docs/releas
 
 | Version | Highlights |
 |---------|------------|
+| 1.23 | Tax reporting: category groups, budget marks, tax forms and lines (a category on several lines, optionally only when tagged), tax-advantaged accounts and a rebuilt Tax Summary. KMyMoney files sync on re-upload. Microsoft Money 2000 import, and every Money investment activity as its own action (short sales, options, medium-term gains). Add Shares with a cost basis. Payee abbreviations and an "all payees except" filter. Accounts grouped by institution |
+| 1.22 | Monize for Windows, the first official release. Folio and Pebble UI styles. Quick Add one-line transaction entry. Bucket budgets and transfers counted as budget income. Transfer categories. Duplicate detection on bank sync and import, and KMyMoney import. Deleted Transactions record. A page for each currency, with exchange rates before 1999. Prices refresh during market hours |
+| 1.21 | Crypto wallet accounts and cryptocurrencies with eight decimal places. The user guide in a side panel inside the app, searchable with `?`. A redesigned dashboard you arrange in place, with a net worth hero. Command palette (Ctrl/Cmd+K) and a mobile tab bar. Bills with a Custom frequency, estimated amounts and mortgage fees. Prices from a web page, US Treasury securities, time-weighted returns and market index comparison. Reports convert past amounts at the exchange rate of their own date |
+| 1.20 | Warranties (Tools > Warranties) with reminders and claims. Shared Expenses for trips and households. Payroll Deductions with yearly caps (Tools > Taxes). SimpleFIN bank sync. Convert a transaction into a transfer and back. Return of Capital. Microsoft Money 97-99 import. The user guide moved to [monize.net/docs](https://www.monize.net/docs/). A UI consistency pass and security and financial-math audits |
 | 1.19 | Government bonds valued from their terms of issue, starting with Polish retail treasury bonds. Email receipts read brokerage trade confirmations and join buy-now-pay-later purchases to their repayments. Advanced transaction search. Hideable table columns and account-wide default views. Cash Flow Forecast dashboard widget, with overdue bills counted. OFX re-imports skip rows already imported. Exchange rates from the ECB via Frankfurter |
 | 1.18 | Bank sync through Open Banking (Enable Banking). Email receipts: order confirmations read from a mailbox and matched to transactions. Mortgage types: annuity, Canadian fixed, linear and interest-only. A bank debit settles a loan installment directly. Rules can split a row or convert it to a transfer. Cash Flow Sankey report |
 | 1.17 | Calendar view for transactions and investments, with day notes. Transaction rules (Tools > Rules) and an AI review inbox. Sort the register by any column. London Stock Exchange and Deutsche Börse price sources. Automatic backups copied off the machine (S3 and email). Several backend replicas with `CLUSTER_MODE=multi` |
@@ -83,16 +101,17 @@ Highlights of the recent releases. Every version has full notes in [`docs/releas
 
 ## Features
 ### Account Management
-- Ten account types: Chequing, Savings, Credit Card, Loan, Mortgage, Line of Credit, Investment, Cash, Asset and Other
+- Eleven account types: Chequing, Savings, Credit Card, Loan, Mortgage, Line of Credit, Investment, Cash, Asset, Crypto and Other
+- Crypto wallets: a Crypto account holds one coin and works like a chequing account (transactions, transfers, bills, imports and rules), with amounts kept to eight decimal places and network fees recorded as a split line
 - A detail page for each account type: balance history, recurring charges (turn one into a scheduled bill with one click) and a 90-day balance forecast for bank accounts; the statement cycle, interest and fees and a payoff calculator for credit cards; value, appreciation and an equity panel against the financing loan for assets
-- Financial institutions: group your accounts by bank or brokerage, with the institution's logo
+- Financial institutions: group your accounts by bank or brokerage, with the institution's logo, and switch the Accounts page between grouping by type and by institution
 - An investment account is shown as one account (the brokerage and its cash), with a reconciliation status on investment transactions
 - Support for multiple currencies per account
 - Track balances, credit limits, and interest rates
 - Exclude an account from net worth
 - Credit card statement dates: configurable due date and settlement date (billing cycle closing date). After you reconcile a card, Monize offers to schedule the payment
 - Favourite accounts on dashboard with credit card date indicators
-- Account reconciliation: edit, sort and group while you reconcile, an optional lock on reconciled transactions, and highlighted overdue unreconciled transactions
+- Account reconciliation: edit, sort and group while you reconcile, an optional lock on reconciled transactions, and highlighted overdue unreconciled transactions. The statement ending balance is pre-filled, and the Accounts page shows when each account was last reconciled and how many rows are unreconciled
 - Export an account to CSV or QIF
 
 ### Transaction Management
@@ -101,6 +120,10 @@ Highlights of the recent releases. Every version has full notes in [`docs/releas
 - Table or Calendar view of the register. Each day shows its transactions and, if you choose, the day's balance or its change. Day notes go on one day or across several
 - Sort the register by any column; the running balance is shown in date order
 - Search from the header on every page, with amounts and dates typed your own way (`1 234,56`, `02.07.2026`)
+- Advanced search syntax: `#10` for cheque 10, `payee:costco -cat:gas`, `amount:50..100`, `date:2026-03` and `has:warranty`, with a line that shows how your search was read
+- Hide the columns you don't need on the register, the holdings table and the brokerage register, and save default views (density, shown columns, chart folding) for every account
+- Convert a transaction into a transfer, or a transfer back into a transaction, keeping its attachments, tags and history
+- Transfers between currencies, including a transfer line inside a split, name each currency and fill in the received amount from that day's rate
 - Date fields take partial dates (`9-14`, `4/1/26`, month names), and "Create & New" enters many transactions in a row
 - Foreign-currency transactions: enter the amount you were charged, see and edit the rate, and see what foreign-currency fees cost you per account
 - Transfers, one-off and scheduled, can carry a category, so they show in category reports without counting as income or expenses
@@ -110,14 +133,21 @@ Highlights of the recent releases. Every version has full notes in [`docs/releas
 - Undo and redo your recent changes from the action history panel
 - Payees with auto-categorization rules, aliases with wildcard patterns, and merge capability, plus Auto-Merge for duplicates. Apply a payee's default category to its past transactions
 - Payee brand icons and category icons that subcategories inherit
+- Payee abbreviations: type a short code (`hd` for Home Depot) to pick the payee in the transaction form and Quick Add
+- Category groups across parents, and budget marks (Necessary, Discretionary, Saving; Regular or Irregular income) that new budget lines start from
 - A page for each payee (statistics, recurrence, seasonality, address, phone and email) and for each category (subcategories, top payees, seasonality). Payee details can be looked up through Google Places or your AI provider, and are shown for confirmation before they are saved
 - Multi-currency transactions with automatic exchange rate tracking
-- Import from CSV (including brokerage exports), OFX/QFX, and QIF (Quicken, including Quicken for Mac .qmtf transfer files, and Microsoft Money) with smart column auto-matching and categories nested to any depth
-- Microsoft Money full-file import: read a `.mny` file directly -- accounts, transfers, splits, investments, price history, exchange rates and scheduled bills -- and reconcile every balance against the file afterwards ([guide](docs/import-ms-money.md))
+- Import from CSV (including brokerage exports), OFX/QFX, and QIF (Quicken, including Quicken for Mac .qmtf transfer files, and Microsoft Money) with smart column auto-matching and categories nested to any depth. Drag files onto the Import page; OFX re-imports skip rows already imported, and a CSV row with a date or amount that can't be read is listed with its line number instead of being dropped
+- Microsoft Money full-file import (Money 97 and later): read a `.mny` file directly -- accounts, transfers, splits, investments, price history, exchange rates and scheduled bills -- and reconcile every balance against the file afterwards ([guide](docs/import-ms-money.md))
+- KMyMoney full-file import: read a `.kmy` or `.xml` file directly -- accounts, the full category tree, transfers, splits, investments, price history, exchange rates and schedules -- and reconcile every balance and holding against figures computed from the file afterwards. Upload the file again and Monize syncs it: new transactions are added, changes you have not touched in Monize are applied, and the rest are listed once ([guide](website/docs/importing-from-kmymoney.md))
 - Quicken full-file import: import all accounts, categories, and tags from a single QIF export
-- Bank sync (Settings -> Bank sync): import booked transactions from your bank through Open Banking (Enable Banking), with a preview before the first import, your `import` rules applied, and a daily or on-demand sync
-- Email receipts (Settings -> Email receipts): Monize reads order confirmations from a dedicated mailbox (Google, Microsoft 365 or IMAP), matches each one to the transaction that paid for it, and proposes a description, a payee and a split by line item for your approval. Built-in parsers for Amazon, Allegro, PayU and Google Play, a parser editor, and parsers drafted by AI
+- Bank sync (Settings -> Bank sync): import booked transactions from your bank through Open Banking (Enable Banking) or SimpleFIN Bridge, with a preview before the first import, your `import` rules applied, and a daily or on-demand sync
+- Email receipts (Settings -> Email receipts): Monize reads order confirmations from a dedicated mailbox (Google, Microsoft 365 or IMAP), matches each one to the transaction that paid for it, and proposes a description, a payee and a split by line item for your approval. Built-in parsers for Amazon, Allegro, PayU and Google Play, a parser editor, and parsers drafted by AI. Brokerage trade confirmations become buys, sells, dividends and reinvestments, and buy-now-pay-later purchases are split into their items when the repayment arrives
 - Warranties (Tools > Warranties): what you bought, when its warranty ends (or that it never does), the receipt, manual and photos, serial and model numbers, and the claims you made. Add one from a transaction in the register, get a reminder 30 and 7 days before it ends and on the day, see what is expiring on a dashboard widget, and import or export the Warracker CSV format
+- Shared Expenses (Tools > Shared Expenses): split the costs of a trip, a shared flat or a club with other people, in any currency, and see the fewest repayments that settle the group. Nobody needs a Monize account, and nothing touches your own balances or reports
+- Taxes (Tools > Taxes): tax forms and lines, with each category on as many lines as it needs (optionally only for transactions with a given tag), tax-advantaged accounts so only contributions count as deductions, and a Tax Summary by treatment, form and line with drill-down, receipt coverage and your own tax year start
+- Payroll Deductions (Tools > Taxes): a yearly maximum on a deduction line of your paycheque (a pension or employment-insurance contribution, for example). Each paycheque is capped to the room left, the cash flow forecast shows the capped amounts ahead of time, and a report covers every year
+- Retirement Accounts (Tools > Taxes): contributions to an RRSP, TFSA, 401(k) or other plan against each year's limit, counted from the transactions you already record and up to the plan's own deadline, such as 1 March of the next year
 - Data reset: wipe financial data and re-import without losing your user account or settings
 - Share into the app: with Monize installed as a PWA (Android and desktop Chromium), share a receipt photo, a PDF or a statement export (CSV, OFX, QFX, QIF) to it from another app and land on a review screen that offers to attach it to a new transaction, open the import wizard or send it to the AI Assistant. Nothing is imported or attached until you choose it, and shared files are kept on the device for an hour
 
@@ -131,16 +161,18 @@ Highlights of the recent releases. Every version has full notes in [`docs/releas
 
 ### Investment Features
 - Track stocks, bonds, ETFs, mutual funds, options, GICs and cryptocurrency
-- Exchange-aware symbol resolution for North American, European and Asian markets (NYSE, NASDAQ, AMEX, ARCA, BATS, TSX, TSX-V, CSE, NEO, LSE, XETRA, Frankfurt, Euronext Paris, Amsterdam, Milan, Stockholm, Tokyo, HKEX, Shanghai, Shenzhen, ASX, Korea, Taiwan, Singapore, BSE and NSE)
-- Daily price updates from Yahoo Finance, MSN, the London Stock Exchange and Deutsche Börse
+- Exchange-aware symbol resolution for North and Latin American, European, Asian, African and Middle Eastern markets (NYSE, NASDAQ, AMEX, ARCA, BATS, TSX, TSX-V, CSE, NEO, B3, Mexico, Buenos Aires, Santiago, LSE, XETRA, Frankfurt, Euronext Paris, Amsterdam, Milan, Stockholm, Switzerland, Madrid, Brussels, Lisbon, Dublin, Oslo, Copenhagen, Helsinki, Vienna, Warsaw, Istanbul, Athens, Prague, Budapest, Tokyo, HKEX, Shanghai, Shenzhen, ASX, Korea, Taiwan, Singapore, BSE, NSE, New Zealand, Indonesia, Malaysia, Thailand, KOSDAQ, Taipei, Ho Chi Minh City, Johannesburg, Tel Aviv, Saudi Arabia, Qatar, Dubai and Egypt)
+- Daily price updates from Yahoo Finance, MSN, the London Stock Exchange and Deutsche Börse, or from a table on a web page you name for quotes they don't carry. Price updates can be turned off for a single security
+- Government bonds valued from their terms of issue rather than a market price: Polish retail treasury bonds and US Treasury bills, notes, bonds, TIPS and FRNs, with accrued interest, suggested redemptions and maturity notifications
 - A page for each security: position, price chart, documents and news
 - Per-security transaction history with a running share balance
 - Portfolio value and performance charts from intraday and month-to-date up to ten years, all time or a custom date range, with a breakdown by security
 - Calendar view of the investment register
-- Investment transactions: buy, sell, dividend, interest, reinvestment, capital gains, splits, share additions and removals, CD and bond redemptions, and transfers between accounts that keep the cost basis
+- Investment transactions: buy, sell, dividend, interest, reinvestment, short-, medium- and long-term capital gains, splits, share additions (with a cost basis when they carry a price) and removals, short sales and covers, employee stock option grants, vests, exercises and expiries, other investment income and expenses, CD and bond redemptions, return of capital (lowers the cost basis instead of counting as income), and transfers between accounts that keep the cost basis
 - Scheduled investment transactions
 - Asset-class and country allocation, with look-through for ETFs and funds
 - Compare securities with each other and against market indexes
+- Time-weighted return chart for the whole portfolio, each account or each security, with market indexes such as the S&P 500 drawn alongside
 - Manual price management: add, edit, and delete individual price entries
 - Price backfill from transaction history (uses buy/sell prices when market data unavailable)
 - Portfolio tracking with real-time valuations
@@ -151,13 +183,15 @@ Highlights of the recent releases. Every version has full notes in [`docs/releas
 - Overpayment simulator: shorten the term or lower the installment, saved scenarios, a goal seek (work backwards from a payoff date), a fixed monthly payment plan and a chart that compares scenarios. Exports to CSV, PNG and PDF
 - Mortgage types: Annuity (Level Payment), Canadian Fixed Rate, Linear (Constant Principal) and Interest Only. Monize can suggest the type from two or three installments on a statement, or from the installments you already posted. A rate-fixed term for every mortgage
 - Settlement from bank debits: an imported monthly debit is split into principal and interest, booked against the loan, and marks the scheduled installment as paid, so no duplicate transaction is created
+- Mortgage fees: insurance, taxes or other fees on a mortgage payment, as a fixed amount or a percentage of the balance, each with its own category and its own line on the scheduled payment
 - All payment frequencies, and Canadian semi-annual compounding
 - Loan Amortization Schedule, Loan Overpayment Simulator and Debt Payoff Timeline reports
 
 ### Multi-Currency Support
 - 44 currencies with built-in symbol and formatting metadata (USD, CAD, EUR, GBP, JPY, CHF, AUD, CNY and more), created on demand rather than pre-seeded
-- Daily exchange rate updates from an ordered chain of providers (Frankfurter, then Yahoo Finance, by default), a rate history for each currency, and a Fill gaps button for missing dates
-- Automatic currency conversion for reporting
+- Daily exchange rate updates from Frankfurter's central-bank rates (with Yahoo Finance as the fallback), a rate history for each currency, and a Fill gaps button for missing dates
+- Cryptocurrencies alongside fiat currencies, priced from a Yahoo pair such as `BTC-EUR` and refreshed on weekends too
+- Automatic currency conversion for reporting: reports, budgets and cost basis convert each amount at the rate for its own date, and name the currency when a rate is missing
 - Per-account currency settings
 
 ### Multi-Language Support
@@ -168,8 +202,9 @@ Highlights of the recent releases. Every version has full notes in [`docs/releas
 - Numbers follow your own convention, on screen and in the fields you type into (for example a decimal comma, or Indian lakh grouping)
 
 ### Scheduled Transactions
-- Recurring bills, deposits and transfers with 13 frequencies: once, daily, weekly, every two weeks, every four weeks, twice a month, monthly, every two months, quarterly, every four months, twice a year, yearly and every two years
-- Zero-amount reminders for bills that change every time
+- Recurring bills, deposits and transfers with 13 fixed frequencies: once, daily, weekly, every two weeks, every four weeks, twice a month, monthly, every two months, quarterly, every four months, twice a year, yearly and every two years
+- A Custom frequency: chosen weekdays, days of the month (including the last day) or dates of the year, every 1-12 weeks, months or years
+- Zero-amount reminders for bills that change every time, or estimated amounts worked out from your payment history to that payee, allowing for seasonal patterns
 - Automatic transaction entry option
 - Skip and override individual occurrences
 - Scheduled transactions in another currency
@@ -177,23 +212,25 @@ Highlights of the recent releases. Every version has full notes in [`docs/releas
 - Bill payment history tracking
 
 ### Dashboard and Appearance
-- 22 widgets that you can hide, reorder and configure (time range, accounts, chart type), among them Favourite Accounts and Securities, Upcoming Bills (a list or a small calendar), Top Movers (gainers or losers, by amount or percent), Portfolio Value, Assets vs Liabilities, Credit Utilization and Favourite Reports
+- 26 widgets that you can add, remove, drag and resize in place on the dashboard, and configure (time range, accounts, chart type), among them Favourite Accounts and Securities, Upcoming Bills (a list or a small calendar), Cash Flow Forecast, Top Movers (gainers or losers, by amount or percent), Portfolio Value, Assets vs Liabilities, Credit Utilization, Warranties expiring soon, Favourite Reports and daily Trivia facts about your finances
+- A hero at the top with your net worth or portfolio value and its chart
 - Each widget title opens its full report
 - Fifteen colour themes for the whole app, each with a light and a dark variant (Settings -> Preferences)
 
 ### Reports
-- **Built-in Reports** -- 47 across ten categories (spending, income, net worth, tax, debt, investment, insights, maintenance, budget, bills), all server-side aggregated. A sample:
+- **Built-in Reports** -- 48 across ten categories (spending, income, net worth, tax, debt, investment, insights, maintenance, budget, bills), all server-side aggregated. A sample:
   - Spending by Category / Payee
   - Income by Source
   - Monthly Spending Trend
-  - Monthly Breakdown
+  - Monthly & Yearly Breakdown
   - Income vs Expenses
   - Cash Flow
   - Cash Flow Sankey (where income went: spending, savings, debt and what was left)
   - Year over Year Comparison
   - Weekend vs Weekday Spending
   - Spending Anomalies
-  - Tax Summary
+  - Tax Summary (by treatment, form, line and category)
+  - Payroll Deductions
   - Recurring Expenses Tracker
   - Account Balances (at any date, with that day's prices and exchange rates)
   - Credit Utilization
@@ -229,8 +266,9 @@ Highlights of the recent releases. Every version has full notes in [`docs/releas
 - **Natural language queries** about your finances ("How much did I spend on dining last month?", "What are my top expense categories?")
 - **Multi-provider support**: Anthropic (Claude), OpenAI (GPT), Ollama (local models), Ollama Cloud, and any OpenAI-compatible endpoint, or your own AI subscription through the MCP relay
 - **Real-time streaming** responses via Server-Sent Events
-- **21 tools**: transactions, accounts, categories, payees, portfolio, capital gains, upcoming bills, budget status, period comparison, reports, transaction rules, a calculator that converts currencies, and charts
-- **Changes on request**: the assistant can add, change or delete transactions (up to 25 in one request), split them, record investment trades, manage payees, securities and rules, set a fund's allocation and attach a receipt to a transaction. Nothing is written until you approve it
+- **31 tools**: transactions, accounts (joint accounts included), categories, tax forms and lines, payees, tags, portfolio, capital gains, upcoming bills, budget status, period comparison, reports, transaction rules, warranties, bond series, a calculator that converts currencies, and charts
+- **Answers from the user guide**: "how do I..." questions are answered from the guide, citing the sections used
+- **Changes on request**: the assistant can add, change or delete transactions (up to 25 in one request), split them, record investment trades, manage payees (aliases and merges included), categories, tax forms, securities and rules, set a fund's allocation and attach a receipt to a transaction. Nothing is written until you approve it
 - **Attachments and a chat bubble**: attach images, PDFs and CSV files to a question, and open the chat from any page
 - **Spending Insights**: AI analysis of your spending patterns and anomalies
 - **Per-user provider configuration** with encrypted API key storage (AES-256-GCM)
@@ -257,12 +295,16 @@ Highlights of the recent releases. Every version has full notes in [`docs/releas
 - Install Monize as a PWA on a phone or a desktop
 - A layout built for the phone: nearly forty tables become cards, the register and the reports catalogue fit the width, and donut charts show their total in the centre
 - A horizontal swipe moves between views; on the register it turns the page
-- A mobile navigation drawer, sorting chips on the register, and a full-screen notification panel
+- A bottom tab bar on phones and tablets, with three tabs you choose, a **+** button that adds whatever the page is about, and **More**
+- Sorting chips on the register, and a full-screen notification panel
 - Scan receipts with the camera, and share files from other apps into Monize
+- A command palette (Ctrl/Cmd+K) that searches accounts, payees, categories, bills, securities, reports, pages, settings, transactions and the guide in one box
+- The [user guide](https://www.monize.net/docs/) inside the app: a side panel from the **?** on each page, screenshots in your current theme, offline, and **Learn more** links on tooltips, empty screens and error messages that open the exact section
 - Guided tours of the main features, and a What's New digest after each update
 
 ### Self-Hosting and Operations
 - Docker Compose files for development, production, demo and several replicas, and a Helm chart for Kubernetes
+- A Windows installer for a single PC, with its own PostgreSQL, tray icon and automatic updates: no Docker needed ([Monize for Windows](https://www.monize.net/docs/windows)). In beta now ([latest beta](https://github.com/kenlasko/monize/releases)); the first official release is 1.22.0
 - Several backend replicas with `CLUSTER_MODE=multi`, with PostgreSQL only and no Redis
 - Attachment storage in the database, on disk or in S3 (`ATTACHMENT_STORAGE_PROVIDER`); existing attachments are copied across when you switch
 - The automatic backup store on disk or in S3 (`BACKUP_STORAGE_PROVIDER`)
@@ -290,7 +332,7 @@ Highlights of the recent releases. Every version has full notes in [`docs/releas
 
 ## Screenshots
 
-Every screenshot comes from the built-in demo data ([Try It with Demo Data](#try-it-with-demo-data)), in the dark theme. Click a picture to open it at full size.
+Every screenshot comes from the built-in demo data ([Try It with Demo Data](#try-it-with-demo-data)), in the dark theme and the Standard UI style unless it says otherwise. Click a picture to open it at full size.
 
 ### Everyday money
 
@@ -364,6 +406,19 @@ Every screenshot comes from the built-in demo data ([Try It with Demo Data](#try
 </tr>
 </table>
 
+### UI styles
+
+<p align="center">
+  <img src="docs/images/readme/styles.gif" width="800" alt="Switching between the Standard, Folio and Pebble UI styles in Settings, and the dashboard and register in each" />
+</p>
+
+<table>
+<tr>
+<td width="50%" align="center"><a href="website/docs/images/ui-style-folio-register.png"><img src="website/docs/images/ui-style-folio-register.png" alt="Transactions register in the Folio UI style, grouped by day like a ledger"/></a><br/><sub><b>Folio register</b>: grouped by day, with Payment and Deposit columns</sub></td>
+<td width="50%" align="center"><a href="website/docs/images/ui-style-pebble-register.png"><img src="website/docs/images/ui-style-pebble-register.png" alt="Transactions register in the Pebble UI style, with the selected transaction in a side panel"/></a><br/><sub><b>Pebble register</b>: day blocks, and the selected transaction beside them</sub></td>
+</tr>
+</table>
+
 ### Settings and themes
 
 <table>
@@ -400,7 +455,7 @@ Every screenshot comes from the built-in demo data ([Try It with Demo Data](#try
 
 ### Backend
 - **Framework**: NestJS (Node.js/TypeScript)
-- **Database**: PostgreSQL 16+ (developed against PG16, daily usage with PG18)
+- **Database**: PostgreSQL 16+ (developed and tested in CI against PG18, the version production runs; 16 and 17 are no longer tested)
 - **Authentication**: Passport.js (Local & OIDC strategies)
 - **API Documentation**: Swagger/OpenAPI (development only)
 - **ORM**: TypeORM
@@ -453,7 +508,7 @@ monize/
 │   │   ├── push/              # Browser push and UnifiedPush
 │   │   ├── delegation/        # Shared access for delegates
 │   │   ├── emergency-access/  # Emergency access for trusted contacts
-│   │   ├── import/            # QIF, CSV, OFX/QFX and Microsoft Money (.mny) file import
+│   │   ├── import/            # QIF, CSV, OFX/QFX, Microsoft Money (.mny) and KMyMoney (.kmy) file import
 │   │   ├── database/          # Seeders, including the demo data (demo-seed-data/)
 │   │   ├── health/            # Health check endpoints
 │   │   └── main.ts            # Application entry point
@@ -511,6 +566,9 @@ cp .env.example .env
    - `JWT_SECRET` - generate with `openssl rand -base64 32`
    - `ENCRYPTION_KEY` - generate with `openssl rand -hex 32`
    - `PUBLIC_APP_URL` - your public frontend URL
+   - `DISABLE_HTTPS_HEADERS=true` - required whenever Monize is reached over
+     plain `http://`, as in the `http://localhost:3001` address below (see
+     [Plain HTTP](#plain-http))
    - OIDC settings (optional) for SSO authentication
 
 4. Start the application:
@@ -524,6 +582,27 @@ docker compose -f docker-compose.dev.yml up -d
 5. Access the application:
    - Frontend: http://localhost:3001
    - Backend API: http://localhost:3000
+
+### Plain HTTP
+
+`DISABLE_HTTPS_HEADERS` is required whenever Monize is reached over plain
+`http://`, including the default `http://localhost:3001`. It defaults to `true`
+in `docker-compose.dev.yml` but to `false` in `docker-compose.prod.yml` and
+`docker-compose.ha.yml`, so for those stacks add it to `.env`:
+
+```bash
+DISABLE_HTTPS_HEADERS=true
+```
+
+Without it, Monize sends HSTS and COOP headers and `Secure` cookies that only
+work over HTTPS: the app shows an "HTTPS Required" banner, and when it is reached
+by anything other than `localhost` the browser will not keep the sign-in
+cookies, so signing in fails. Remove the setting once Monize is served over
+HTTPS.
+
+Running Monize behind a reverse proxy that serves HTTPS, such as
+[Traefik](https://traefik.io/traefik/), is recommended, but setting one up is
+outside the scope of this documentation.
 
 ### Try It with Demo Data
 
@@ -603,10 +682,11 @@ npm run dev
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `INTERNAL_API_URL` | Backend URL for server-side calls | `http://localhost:3000` |
-| `CORS_ORIGIN` | Additional CORS origin | - |
+| `CORS_ORIGIN` | Additional allowed origins beside `PUBLIC_APP_URL`, comma-separated (e.g. `http://umbrel.local:3663,http://192.168.1.20:3663`) for an install reached at more than one address | - |
 | `LOCAL_AUTH_ENABLED` | Enable local auth | `true` |
 | `REGISTRATION_ENABLED` | Allow new user registration | `true` |
 | `FORCE_2FA` | Require 2FA for all local users | `false` |
+| `AUTH_BRAND_PANEL` | Show the brand panel with a sample-data screenshot beside the sign-in screens (`false` hides the panel) | `true` |
 | `OIDC_ISSUER_URL` | OIDC provider URL | - |
 | `OIDC_CLIENT_ID` | OIDC client ID | - |
 | `OIDC_CLIENT_SECRET` | OIDC client secret | - |
@@ -623,14 +703,14 @@ npm run dev
 | `AI_DEFAULT_API_KEY` | System-wide AI API key | - |
 | `AI_DEFAULT_BASE_URL` | Base URL for Ollama or compatible endpoints | - |
 | `AI_PRIVATE_BASE_URL_ALLOWLIST` | Comma-separated `host` or `host:port` private addresses a non-admin user's Ollama or OpenAI-compatible provider may use. Without an entry, only an admin can point a provider at a private or local address | - |
-| `AI_QUERY_MAX_ITERATIONS` | Analysis steps per AI Assistant question, centrally managed provider only | `5` |
-| `AI_QUERY_MAX_TOOL_CALLS` | Data lookups per question, centrally managed provider only | `15` |
+| `AI_QUERY_MAX_ITERATIONS` | Analysis steps per AI Assistant question, centrally managed provider only | `10` |
+| `AI_QUERY_MAX_TOOL_CALLS` | Data lookups per question, centrally managed provider only | `20` |
 | `AI_QUERY_TIMEOUT_MINUTES` | Wall-clock minutes per question, centrally managed provider only | `20` |
 | `AI_QUERY_MAX_INPUT_TOKENS` | Cumulative input tokens per question, centrally managed provider only | `200000` |
 | `AI_QUERY_MAX_TOOL_RESULT_CHARS` | Characters kept from one tool result, centrally managed provider only | `50000` |
 | `JWT_EXPIRATION` | JWT token expiration time | `15m` |
 | `REMEMBER_ME_DAYS` | Duration for "Remember Me" sessions (days) | `30` |
-| `DISABLE_HTTPS_HEADERS` | Disable HSTS and COOP headers for plain HTTP | `false` |
+| `DISABLE_HTTPS_HEADERS` | Disable HSTS and COOP headers and the `Secure` cookie flag. Required (`true`) when Monize is reached over plain HTTP (see [Plain HTTP](#plain-http)) | `false` |
 | `DEMO_MODE` | Enable demo mode with sample data | `false` |
 | `BACKUP_CONTAINER_DIR` | Container folder automatic backups are written to (each user gets a `<ab>/<cd>/<user-id>/` folder underneath it) | `/data/backups` |
 | `BACKUP_HOST_DIR` | Host folder mapped to `BACKUP_CONTAINER_DIR` by docker-compose | `./monize/backups` |
@@ -652,6 +732,7 @@ reach them.
 ```bash
 cp .env.example .env
 # Edit .env: set NODE_ENV=production, strong passwords, your domain, etc.
+# Serving over plain http://? Also set DISABLE_HTTPS_HEADERS=true (see Plain HTTP)
 ```
 
 2. Build and start:
@@ -678,6 +759,40 @@ Example environment for K8s:
 - name: PUBLIC_APP_URL
   value: "https://money.example.com"
 ```
+
+### Windows (single PC)
+
+For one Windows 10/11 x64 PC there is an installer with everything inside:
+the frontend, the backend and PostgreSQL 18 run as one app with a tray icon,
+installed for the current Windows account without administrator rights.
+
+- **Status:** in beta. The first official release of Monize for Windows
+  will be **1.22.0**; releases before it, including 1.21.0, have no Windows
+  installer.
+- **Download:** until 1.22.0, get the latest beta,
+  `Monize-Setup-<version>.exe`, from the one
+  [prerelease](https://github.com/kenlasko/monize/releases) named
+  "Windows beta". From 1.22.0 on, the installer is also on the
+  [latest release](https://github.com/kenlasko/monize/releases/latest). Until SignPath Foundation issues its certificate, the
+  installer is signed with a test certificate Windows does not trust, so
+  SmartScreen asks for confirmation. See the
+  [code signing policy](#code-signing-policy).
+- **Reachable from that PC only.** Everything binds `127.0.0.1`: no phone,
+  no other computer, no email (there are no SMTP settings), no OIDC. The
+  [Windows guide](https://www.monize.net/docs/windows#what-the-windows-app-cannot-do)
+  lists everything this rules out.
+- **Data** lives in `%LOCALAPPDATA%\Monize` (`pgdata`, `attachments`,
+  `backups`, `logs`, `config.json`); the tray's "Move data folder..." moves
+  it. The secrets in `config.json` are generated on first start and
+  encrypted for the Windows account.
+- **Backups:** save the recovery key from the tray ("Export recovery
+  key..."), keep in-app backups off the PC (they restore anywhere), and
+  for a full copy of the instance use
+  [`desktop/scripts/Backup-Monize.ps1`](desktop/scripts/Backup-Monize.ps1),
+  which restores under the same Windows account only. The guide's
+  [Backups and Disaster Recovery](https://www.monize.net/docs/windows#backups-and-disaster-recovery)
+  explains which copy restores where.
+- **Building it yourself:** [`desktop/README.md`](desktop/README.md).
 
 ## API Documentation
 
@@ -733,6 +848,7 @@ Main tables:
 - **ai_provider_configs**: Per-user AI provider settings (encrypted API keys)
 - **ai_usage_logs**: AI query usage tracking (tokens, duration, provider)
 - **ai_insights**: AI-generated spending insights and anomaly detection
+- **dashboard_trivia**: The daily trivia sentences beside the dashboard greeting
 
 ## Security Notes
 
@@ -744,6 +860,27 @@ Main tables:
 - Admin role required for user management operations
 - Always use HTTPS in production
 - Generate strong JWT secrets (`openssl rand -base64 32`)
+
+## Code Signing Policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io),
+certificate by [SignPath Foundation](https://signpath.org).
+
+- **What is signed:** `Monize.exe` and the installer,
+  `Monize-Setup-<version>.exe`, of Monize for Windows. They are built from
+  this repository by its GitHub Actions workflow and signed there through
+  SignPath; nothing built anywhere else is signed. Third-party files in
+  the installer, such as Electron's and PostgreSQL's, keep their own
+  publishers' signatures or none.
+- **Until SignPath Foundation issues the certificate**, builds are signed
+  with a test certificate that Windows does not trust.
+- **Committers and reviewers:** [kenlasko](https://github.com/kenlasko).
+  Changes from anyone else reach `main` only through a pull request that a
+  committer has reviewed.
+- **Approvers:** [kenlasko](https://github.com/kenlasko). Every request to sign
+  with the SignPath Foundation certificate waits for an approver.
+- **Privacy:** [PRIVACY.md](PRIVACY.md) lists every service Monize contacts,
+  when, and what it sends.
 
 ## License
 

@@ -36,6 +36,7 @@
     "income": "Gelir",
     "expense": "Gider",
     "budgetThisMonth": "Bu Ayın Bütçesi",
+    "budgetThisMonthIncludedIn": "Bu Ayın Bütçesi, {name} içinde sayıldı",
     "budgetProgress": "{spent} / {budgeted}",
     "transactions": "İşlemler",
     "averageAmount": "Ortalama Tutar",
@@ -49,7 +50,9 @@
     "editAria": "Kategoriyi düzenle",
     "collapseAria": "Kategori bilgisini gizle",
     "show": "Kategori bilgisini göster",
-    "amountUnavailable": "Kur yok"
+    "amountUnavailable": "Kur yok",
+    "transfer": "Transfer",
+    "totalTransferred": "Toplam aktarılan"
   },
   "accountWidget": {
     "currentBalance": "Mevcut Bakiye",
@@ -73,6 +76,7 @@
     "statementDue": "Ödeme Vadesi",
     "closed": "Kapalı",
     "editAria": "Hesap ayarlarını düzenle",
+    "reconcileAria": "Hesap mutabakatı",
     "collapseAria": "Hesap bilgisini gizle",
     "showAccountNumber": "Hesap numarasını göster",
     "hideAccountNumber": "Hesap numarasını gizle",
@@ -85,6 +89,7 @@
     "title": "İşlemler",
     "subtitle": "Gelir ve giderlerinizi yönetin",
     "newButton": "+ Yeni İşlem",
+    "backToReport": "Rapora dön",
     "editModal": {
       "editTitle": "İşlemi Düzenle",
       "duplicateTitle": "İşlemi Çoğalt",
@@ -124,7 +129,10 @@
       "balance": "Bakiye",
       "attachments": "Ekler",
       "status": "Durum",
-      "actions": "İşlemler"
+      "statusHelp": "Mutabakatsız, Temizlendi veya Mutabakat Sağlandı, banka hesap özetiyle eşleştirme yolundaki adımlardır. Geçersiz bir işlemi iptal eder ama kaydını saklar; artık hesap bakiyesini hareket ettirmez.",
+      "actions": "İşlemler",
+      "payment": "Ödeme",
+      "deposit": "Para Girişi"
     },
     "sort": {
       "balanceHiddenHint": "Yürüyen bakiyeyi görmek için tarihe göre sıralayın",
@@ -149,7 +157,11 @@
       "transferTitle": "Transferi Sil",
       "transactionTitle": "İşlemi Sil",
       "transferMessage": "Bu transferi silmek istediğinizden emin misiniz? Bağlantılı her iki işlem de silinecektir.",
+      "splitLegTitle": "Aktarımı Bölmeden Kaldır",
+      "splitLegMessage": "Bu aktarım, {date} tarihli bölünmüş işlemin {hasPayee, select, true {({payee}) } other {}}bir satırıdır. Silmek yalnızca bu satırı kaldırır ve bölmenin toplamını yeniden hesaplar. Bölme ve diğer satırları kalır.",
       "transactionMessage": "Bu işlemi silmek istediğinizden emin misiniz? Bu işlem geri alınamaz.",
+      "investmentTitle": "Yatırım İşlemini Sil",
+      "investmentMessage": "Bu, bir yatırım işleminin nakit tarafıdır. Silmek, yatırım işlemini ve onun varlıklarınız üzerindeki etkisini de siler. Bu işlem geri alınamaz.",
       "success": "İşlem silindi",
       "transferSuccess": "Transfer silindi",
       "error": "İşlem silinemedi",
@@ -169,7 +181,8 @@
       "voidDense": "G",
       "pendingDense": "○",
       "pending": "Bekliyor",
-      "cycleTitle": "Durumu döndürmek için tıklayın"
+      "cycleTitle": "Durumu döndürmek için tıklayın",
+      "closedAccountTitle": "Bu hesap kapatıldı. Bir işlemin durumunu değiştirmek için hesabı yeniden açın."
     },
     "row": {
       "viewPayeeTitle": "{name} ayrıntılarını görüntüle",
@@ -181,16 +194,53 @@
       "filterByCategory": "{name} kategorisine göre filtrele",
       "filterByTag": "{name} etiketine göre filtrele",
       "transfer": "Transfer",
-      "transferTitle": "{name} {direction} Transfer",
+      "transferTitle": "{direction, select, to {{name} hesabına transfer} other {{name} hesabından transfer}}",
       "split": "Bölünmüş",
       "uncategorized": "Kategorisiz",
       "splitMore": "+{count} daha",
       "filteredAmountTitle": "Filtrelenmiş tutar (tam işlem: {amount})",
       "viewButton": "Görüntüle",
       "editButton": "Düzenle",
-      "deleteButton": "Sil"
+      "deleteButton": "Sil",
+      "viewInAccountTitle": "{name} içinde görüntülemek için tıklayın",
+      "splitWithCount": "Bölünmüş ({count})",
+      "splitTooltipHeading": "{count, plural, one {# bölüm satırı} other {# bölüm satırı}}",
+      "splitTooltipLine": "{label}: {amount}",
+      "splitTooltipLineMemo": "{label}: {amount} ({memo})",
+      "splitAmountUnknown": "tutar bilinmiyor",
+      "overBudgetTitle": "Bütçe aşıldı: {percent} kullanıldı ({spent} / {budgeted})",
+      "approachingLimitTitle": "Limite yaklaşılıyor: {percent} kullanıldı ({remaining} kaldı)",
+      "overBudgetTitleIn": "{name}: Bütçe aşıldı, {percent} kullanıldı ({spent} / {budgeted})",
+      "approachingLimitTitleIn": "{name}: Limite yaklaşılıyor, {percent} kullanıldı ({remaining} kaldı)"
     },
-    "itemNamePlural": "işlemler"
+    "itemNamePlural": "işlemler",
+    "folio": {
+      "entriesShown": "{count, plural, one {# kayıt gösteriliyor} other {# kayıt gösteriliyor}}",
+      "legendCleared": "temizlendi",
+      "legendReconciled": "mutabakat sağlandı",
+      "markCleared": "t",
+      "markReconciled": "M"
+    },
+    "pebble": {
+      "inspectorLabel": "Seçili işlem",
+      "balanceAfter": "Sonraki bakiye",
+      "splits": "Bölümler",
+      "splitTags": "Bölüm etiketleri",
+      "transactionTags": "İşlem etiketleri",
+      "yesterday": "Dün"
+    },
+    "dayHeading": {
+      "closingBalance": "Gün sonu bakiyesi",
+      "continuedPrevious": "Önceki sayfada devam ediyor",
+      "continuedNext": "Sonraki sayfada devam ediyor"
+    },
+    "scheduled": {
+      "badge": "Planlandı",
+      "badgeTitle": "Faturalar ve Mevduatlar üzerinden öngörüldü. Henüz kaydedilmedi.",
+      "overdue": "Gecikmiş",
+      "overdueTitle": "Bu tarihte vadesi gelmişti ve kaydedilmedi ya da atlanmadı. Öngörülen bakiye bunu yarın hesaba katar.",
+      "optionsTitle": "Bu planlı ödemeyi değiştir"
+    }
   },
   "row": {
     "copyOptions": {
@@ -212,6 +262,14 @@
     "duplicate": "Çoğalt",
     "scheduleRecurring": "Tekrarlayan Olarak Zamanla",
     "delete": "Sil"
+  },
+  "provisional": {
+    "label": "Tahmini tutar",
+    "tooltip": "Monize, bu transferin diğer hesaptaki tarafını içe aktarırken bu tutarı geçmiş döviz kuruyla tahmin etti. Bu hesabın kendi dosyası içe aktarılana veya tutarı onaylayana kadar tahmin olarak kalır.",
+    "confirmAction": "Tutarı onayla",
+    "confirmActionTitle": "Bu tutarı gerçekte alınan veya ödenen tutar olarak koru",
+    "confirmed": "Tutar onaylandı",
+    "confirmFailed": "Tutar onaylanamadı"
   },
   "filter": {
     "favourites": "Favoriler:",
@@ -250,6 +308,8 @@
       "yes": "Evet",
       "no": "Hayır"
     },
+    "allPayeesExcept": "{count} hariç tüm alacaklılar",
+    "onlyNoPayee": "Yalnızca alacaklısı olmayan işlemler",
     "placeholders": {
       "accounts": "Tüm hesaplar",
       "payees": "Tüm alacaklılar",
@@ -271,6 +331,8 @@
     "chips": {
       "removeAccount": "{name} filtresini kaldır",
       "removePayee": "{name} filtresini kaldır",
+      "notPayee": "Değil: {name}",
+      "restorePayee": "{name} öğesini yeniden göster",
       "removeCategory": "{name} filtresini kaldır",
       "removeTag": "{name} filtresini kaldır",
       "removeDate": "Tarih filtresini kaldır",
@@ -307,9 +369,22 @@
       "yearToDate": "Yılbaşından Bugüne",
       "lastYear": "Geçen Yıl",
       "custom": "Özel"
+    },
+    "budgetFloat": {
+      "all": "Bütçenin serbest bütçesinin saydıkları",
+      "row": "Bütçenin serbest bütçesinin saydıkları: {name}",
+      "oneRow": "Bütçenin serbest bütçesinin saydıklarından bir kategori"
     }
   },
   "bulk": {
+    "review": {
+      "whole": "Gizli satırlar dahil işlemin tamamına uygulanır: {fields}.",
+      "category": "Kategori yalnızca eşleşen satırlarda değişir.",
+      "tags": "Etiketler yalnızca eşleşen satırlarda değişir.",
+      "match": "Bu raporda",
+      "hidden": "Bu raporda gizli",
+      "exclude": "İşlemi seçimden çıkar"
+    },
     "banner": {
       "selected": "{count, plural, one {# işlem seçildi} other {# işlem seçildi}}",
       "selectAllMatching": "Eşleşen {count} işlemin tümünü seç",
@@ -337,13 +412,17 @@
       },
       "notes": {
         "transfer": "Transfer işlemleri için bağlantılı karşılık da güncellenecektir.",
-        "split": "Bölünmüş işlemler: yeni kategori bölümlerine uygulanır (bir kategori filtresi etkinken yalnızca filtreyle eşleşen bölümlere). Transfer ve yatırım bölümleri değişmez."
+        "split": "Bölünmüş işlemler: yeni kategori bölümlerine uygulanır (bir kategori filtresi etkinken yalnızca filtreyle eşleşen bölümlere). Transfer ve yatırım bölümleri değişmez.",
+        "splitTags": "Bölünmüş işlemler: bir filtre bölümlerinin yalnızca bir kısmını gösterirken (kategori, etiket ya da rapor filtresi veya bir arama), etiketler bu bölümlere uygulanır ve işlem kendi etiketlerini korur. Böyle bir filtre yoksa işlemin tamamı etiketlenir."
       }
     },
     "toasts": {
       "updated": "{count, plural, one {# işlem güncellendi} other {# işlem güncellendi}}",
       "skipped": "{count, plural, one {# işlem atlandı} other {# işlem atlandı}}",
-      "splitLines": "{count, plural, one {# bölümün kategorisi değiştirildi} other {# bölümün kategorisi değiştirildi}}"
+      "splitLines": "{count, plural, one {# bölümün kategorisi değiştirildi} other {# bölümün kategorisi değiştirildi}}",
+      "updateFailed": "İşlemler güncellenemedi",
+      "deleteFailed": "İşlemler silinemedi",
+      "timedOut": "Bu beklenenden uzun sürüyor ve hâlâ tamamlanabilir. Yeniden denemeden önce bir dakika sonra sayfayı yenileyip tamamlanıp tamamlanmadığına bakın."
     }
   },
   "form": {
@@ -373,6 +452,9 @@
       "payeeOptional": "Alacaklı (İsteğe Bağlı)",
       "categoryOptional": "Kategori (İsteğe bağlı)"
     },
+    "fieldHelp": {
+      "referenceNumber": "Sipariş, çek veya onay numarası. Bir mağazanın sipariş numarasını burada tutun: E-posta Makbuzları kargo e-postalarını bu numarayla bu satın almaya eşleştirir, böylece paketin teslimatı bu işlem üzerinde takip edilir."
+    },
     "placeholders": {
       "selectAccount": "Hesap seçin...",
       "selectDestinationAccount": "Hedef hesap seçin...",
@@ -400,6 +482,18 @@
     "submitOptions": "Oluşturduktan sonra ne olacağını seçin",
     "submitUpdate": "{mode} Güncelle",
     "submitConvert": "{mode} olarak dönüştür",
+    "unbalancedSplit": {
+      "title": "Atanmamış bölme tutarı",
+      "message": "İşlem tutarı {total}, ancak bölme satırlarının toplamı {splitsTotal}. Bu durumda {remaining} atanmamış kalıyor.",
+      "question": "Atanmamış {remaining} ne olsun?",
+      "returnToEditor": "Geri dönüp bölme satırlarını düzenle",
+      "changeTotal": "İşlem tutarını {splitsTotal} olarak değiştir",
+      "changeTotalUnavailableForeign": "Tutar başka bir para biriminde girildiği sürece kullanılamaz. Bunun yerine o para birimindeki tutarı değiştirin.",
+      "changeTotalUnavailableZero": "Bölme satırlarının toplamı sıfır olduğu sürece kullanılamaz.",
+      "distribute": "{remaining} tutarını bölme satırlarına tutarlarıyla orantılı dağıt",
+      "distributeUnavailable": "Bir satır yatırım ya da başka bir para birimine transfer olduğu sürece kullanılamaz.",
+      "confirm": "Tamam"
+    },
     "reconciledConfirm": {
       "title": "Mutabakatlı işlem düzenlensin mi?",
       "message": "Bu işlemde mutabakat sağlandı. Değiştirmek, tamamlanmış bir mutabakatı etkiler. Yine de değişiklikleri kaydetmek istiyor musunuz?",
@@ -421,7 +515,7 @@
       "optionLabel": "{name} ({currency}) — {owner}"
     },
     "crossOwnerLockedNote": "Bu transferin diğer tarafı artık sizinle paylaşılmayan bir hesapta. Tutarı, tarihi ve hesapları kilitli, ancak bu işlemin kendi ayrıntılarını yine de düzenleyebilirsiniz.",
-    "transferCategoryNote": "İsteğe bağlı. Transfer yine de gelir veya gider olarak sayılmaz, ancak bu kategori onun aylık kategori dökümünde görünmesini sağlar (ör. aylık yatırım katkıları).",
+    "transferCategoryNote": "İsteğe bağlı. Transfer yine gelir veya gider sayılmaz. Bir transfer kategorisi, transferi aylık kategori dökümünde o kategorinin altında listeler (ör. aylık yatırım katkıları); gelir veya gider kategorisi eskisi gibi sayılmaya devam eder.",
     "amountReceivedNote": "Para birimi dönüşümünden sonra alınan tutar",
     "splitTransaction": "İşlemi Böl",
     "splitDisabledDuringTour": "Rehberli tur sırasında kullanılamaz",
@@ -448,7 +542,9 @@
       "categoryCreateFailed": "Kategori oluşturulamadı",
       "tagCreated": "\"{name}\" etiketi oluşturuldu",
       "fxRateRequired": "Yabancı para birimi işlemini kaydetmeden önce bir döviz kuru veya dönüştürülen tutarı girin.",
-      "jointPayeeCreateNotGranted": "Hesap sahibi size alacaklı oluşturma izni vermedi. Bunun yerine mevcut alacaklılardan birini seçin."
+      "jointPayeeCreateNotGranted": "Hesap sahibi size alacaklı oluşturma izni vermedi. Bunun yerine mevcut alacaklılardan birini seçin.",
+      "jointReferenceDataNotOwners": "Paylaşılan bir hesap, sahibinin alacaklılarını ve kategorilerini kullanır. Alacaklıyı ve kategoriyi bu hesap için gösterilen listelerden yeniden seçin.",
+      "jointMoveHasTags": "Etiketler kişiseldir, bu yüzden etiketli bir işlem paylaşılan hesaba taşınamaz. Kendi hesabınıza geri dönün, etiketleri kaldırıp kaydedin, sonra taşıyın."
     },
     "ariaHistory": "Son işlemleri göster",
     "ariaHistoryForPayee": "Bu alacaklının son işlemlerini göster",
@@ -481,12 +577,36 @@
       "expires": "Bitiş: {date}",
       "loading": "Garantiler yükleniyor",
       "loadError": "Bu işlemin garantileri yüklenemedi.",
-      "empty": "Henüz garanti yok"
+      "empty": "Henüz garanti yok",
+      "linkExisting": "Mevcut Olanı Bağla",
+      "link": {
+        "title": "Garanti Bağla",
+        "help": "Bu işleme bağlamak için mevcut bir garantinizi seçin. Bir garanti tek bir satın alıma bağlanır; başka yere bağlı bir garanti buraya taşınır.",
+        "searchPlaceholder": "Garantilerde ara",
+        "loadFailed": "Garantiler yüklenemedi.",
+        "retry": "Tekrar Dene",
+        "empty": "Bağlanacak başka garanti yok. Bunun yerine yeni bir tane ekleyin.",
+        "emptySearch": "Aramayla eşleşen garanti yok.",
+        "bought": "{date} tarihinde alındı",
+        "boughtFrom": "{date} tarihinde {vendor} üzerinden alındı",
+        "linkedElsewhere": "Başka bir satın alıma bağlı; bağlamak onu buraya taşır.",
+        "linkRow": "{name} bağla",
+        "linkButton": "Bağla",
+        "hasMore": "İlk {count} tanesi gösteriliyor. İstediğinizi bulmak için arayın.",
+        "failed": "Garanti bağlanamadı.",
+        "linked": "Garanti bağlandı",
+        "moveTitle": "Garantiyi Taşı",
+        "moveMessage": "\"{name}\" başka bir satın alıma bağlı. Bunun yerine bu işleme bağlansın mı? Diğer satın alım artık onu listelemez.",
+        "moveConfirm": "Buraya Taşı"
+      }
     },
-    "conversionLockedNote": "Bu transfer bölünmüş bir işleme veya başka bir sahibin hesabına ait olduğundan burada yalnızca transfer olarak kalabilir. Bölmeden değiştirin veya silip istediğiniz kaydı oluşturun."
+    "conversionLockedNote": "Bu transfer bölünmüş bir işleme veya başka bir sahibin hesabına ait olduğundan burada yalnızca transfer olarak kalabilir. Bölmeden değiştirin veya silip istediğiniz kaydı oluşturun.",
+    "modeGroupLabel": "İşlem türü",
+    "entryHint": "Tab alanlar arasında geçiş yapar. Esc kapatır."
   },
   "splitEditor": {
     "header": "Bölüm Ayrıntıları",
+    "headerTooltip": "Her satır bir kategori, başka bir hesaba yapılan transfer veya bir yatırım olabilir. Satırların toplamı işlem tutarına eşit olmalıdır; Eşit Dağıt ve Orantılı Dağıt kalan tutarı sizin için paylaştırır.",
     "distributeProportionally": "Orantılı Dağıt",
     "distributeProportionallyTitle": "Kalan tutarı her bölümün miktarına göre orantılı olarak dağıt",
     "distributeEvenly": "Eşit Dağıt",
@@ -511,6 +631,9 @@
       "ariaAmountsIn": "Bölünmüş tutarları {code} cinsinden göster ve düzenle"
     },
     "splitLabel": "Bölüm {number}",
+    "accountForSplit": "Bölüm {number} hesabı",
+    "transferCategoryForSplit": "{number}. bölünme için kategori",
+    "transferCategoryPlaceholder": "Kategori (isteğe bağlı)",
     "columns": {
       "type": "Tür",
       "categoryAccount": "Kategori / Hesap",
@@ -547,9 +670,11 @@
     "pricePlaceholder": "Fiyat",
     "commissionPlaceholder": "Komisyon",
     "amountOnlyPlaceholder": "Tutar",
+    "grossPlaceholder": "Brüt tutar",
     "ratePlaceholder": "1 {from} için {to}",
     "ariaRate": "Döviz kuru (1 {from} için {to})",
     "rateHint": "Adet, fiyat ve komisyon {from} cinsindendir; bu kur nakit etkisini {to} para birimine çevirir.",
+    "rateHintCharges": "Adet, fiyat, ücretler ve vergiler {from} cinsindendir; bu kur nakit etkisini {to} para birimine çevirir.",
     "rateUnresolved": "{from} → {to} kuru yok. Bir kur girin — onsuz nakit etkisi hesaplanamaz ve iki para birimi eşit değildir."
   },
   "charts": {
@@ -568,7 +693,9 @@
       "message": "Seçili tüm hesapların bakiyesi sıfır olduğundan gösterilecek bakiye grafiği yok."
     },
     "monthlyTotals": {
-      "title": "Aylık Toplamlar",
+      "titleMonthly": "Aylık Toplamlar",
+      "titleQuarterly": "Üç Aylık Toplamlar",
+      "titleYearly": "Yıllık Toplamlar",
       "noData": "İşlem verisi mevcut değil",
       "monthlyAvg": "Aylık Ort.",
       "quarterlyAvg": "Üç Aylık Ort.",
@@ -633,12 +760,16 @@
     "open": "Arama söz dizimi",
     "title": "Arama söz dizimi",
     "fields": "Alanlar: payee, memo, cat, tag, account, ref, amount, date, status, is, has. Arama kutusuna koymak için bir örnek seçin.",
+    "investmentFields": "Alanlar: symbol, action, memo, account, amount, quantity (qty), price, date, status, has (fees, taxes, charges, memo). Arama kutusuna koymak için bir örnek seçin.",
     "examples": {
       "allWords": "Her sözcük bir yerde eşleşir",
       "phrase": "Tam olarak bu ifade",
       "exclude": "refund ile eşleşen her şeyi hariç tut",
       "fieldContains": "Alıcı costco içerir",
       "fieldExact": "Alıcı tam olarak Costco",
+      "groupContains": "Kategori grubu \"sabit giderler\" içerir; boşluklu adı tırnak içine alın",
+      "noGroup": "Grubu olmayan kategori",
+      "groupAnyOf": "Kategori grubu tam olarak Ev veya Seyahat; tırnak içindeki adları | ile birleştirin",
       "reference": "Çek veya referans numarası tam olarak 10",
       "wildcard": "Referans 10 ile başlar",
       "amountOver": "Tutar 100'ün üzerinde",
@@ -647,6 +778,19 @@
       "isSplit": "Bölünmüş işlemler",
       "hasAttachment": "Eki var",
       "hasWarranty": "Garantisi var"
+    },
+    "investmentExamples": {
+      "anywhere": "Sembol, menkul kıymet adı, eylem veya not apple içeriyor",
+      "hasFees": "Ücreti var",
+      "hasTaxes": "Vergisi var",
+      "noCharges": "Ücret veya vergi yok",
+      "symbol": "Sembol veya menkul kıymet adı aapl içeriyor",
+      "action": "Her yeniden yatırım",
+      "quantity": "100 hisse veya daha fazla",
+      "priceRange": "Fiyat 10 ile 20 arası",
+      "amountOver": "Toplam 1000'in üzerinde",
+      "datePeriod": "Mart 2026'nın herhangi bir günü",
+      "memo": "Not year end içeriyor"
     }
   },
   "searchInterpretation": {
@@ -656,10 +800,16 @@
     "empty": "{raw} (boş, yok sayıldı)",
     "status": "Durum {value}",
     "any": "Herhangi bir yerde “{value}”",
+    "listItem": "“{value}”",
+    "anyOf": {
+      "contains": "{field} {values} içerir",
+      "exact": "{field} {values}"
+    },
     "fields": {
       "payee": "Alıcı",
       "memo": "Not",
       "cat": "Kategori",
+      "group": "Kategori grubu",
       "tag": "Etiket",
       "account": "Hesap",
       "ref": "Referans",
@@ -667,7 +817,11 @@
       "date": "Tarih",
       "status": "Durum",
       "is": "Tür",
-      "has": "Var"
+      "has": "Var",
+      "symbol": "Sembol",
+      "action": "Eylem",
+      "quantity": "Miktar",
+      "price": "Fiyat"
     },
     "ops": {
       "contains": "{field} “{value}” içerir",
@@ -684,15 +838,199 @@
       "is": {
         "transfer": "Transferler",
         "split": "Bölünmüş işlemler",
-        "uncategorized": "Kategorisiz"
+        "uncategorized": "Kategorisiz",
+        "provisional": "Tahmini tutarlar"
       },
       "has": {
         "attachment": "Eki var",
         "warranty": "Garantisi var",
         "ref": "Referans numarası var",
         "memo": "Notu var",
-        "tag": "Etiketi var"
+        "tag": "Etiketi var",
+        "fees": "Ücreti var",
+        "taxes": "Vergisi var",
+        "charges": "Ücreti veya vergisi var"
       }
     }
+  },
+  "quickAdd": {
+    "button": "Hızlı Ekle",
+    "title": "Hızlı Ekle",
+    "description": "Ne harcadığınızı, aldığınızı veya taşıdığınızı yazın, örneğin 84.37 Loblaws market. Değiştirmek için okunan sonucun herhangi bir bölümünü seçin.",
+    "inputLabel": "Giriş",
+    "placeholder": "örn. 84.37 Loblaws market",
+    "readAs": "Şöyle Okundu",
+    "memoLabel": "Açıklama:",
+    "reading": "Giriş okunuyor...",
+    "readFailed": "Giriş okunamadı",
+    "tooLong": "Bu satır okunamayacak kadar uzun. Devam etmek için kısaltın.",
+    "tryAgain": "Tekrar Dene",
+    "pinRefused": {
+      "title": "Seçtiğiniz bir öğe artık kullanılamıyor",
+      "description": "Bir çipte seçilen hesap, alacaklı veya kategori o zamandan beri kapatıldı ya da silindi. Girişi yeniden okumak için değişikliklerinizi temizleyin.",
+      "clearChanges": "Değişiklikleri Temizle"
+    },
+    "fullForm": "Tam Form",
+    "save": "Kaydet",
+    "saveAndNew": "Kaydet ve Yeni",
+    "saveAndNewDescription": "Kaydedin ve bir sonraki için satırı temizleyin.",
+    "cannotSave": "Bu giriş olduğu gibi kaydedilemez. Tamamlamak için Tam Form'u kullanın.",
+    "kinds": {
+      "payment": "Ödeme",
+      "deposit": "Para Girişi",
+      "transfer": "Transfer"
+    },
+    "fields": {
+      "kind": "Tür"
+    },
+    "chipName": {
+      "typed": "{field}: {value}",
+      "guessed": "{field}: {value}, tahmin",
+      "assumed": "{field}: {value}, yazılmadı",
+      "missing": "{field}: eksik",
+      "matches": "{field}: {value}, {count, plural, other {# eşleşme}}",
+      "new": "{field}: {value}, yeni alacaklı"
+    },
+    "need": {
+      "missing": "Eksik",
+      "matches": "{count, plural, other {# eşleşme}}",
+      "new": "Yeni"
+    },
+    "cleared": {
+      "payee": "Alacaklı yok",
+      "category": "Kategori yok"
+    },
+    "editor": {
+      "alternatives": "Diğer Eşleşmeler",
+      "done": "Bitti",
+      "categoryPlaceholder": "Kategori seçin..."
+    },
+    "balance": {
+      "after": "{account}: şimdi {current}, kaydedince {after}",
+      "movesOn": "{account}: şimdi {current}. Bakiye {date} tarihinde değişir.",
+      "current": "{account}: şimdi {current}",
+      "nowLabel": "Şimdi",
+      "afterLabel": "Kaydedince",
+      "movesOnNote": "{date} tarihinde değişir"
+    },
+    "blockers": {
+      "missingAmount": "Bir tutar yazın.",
+      "zeroAmount": "Tutar sıfır olamaz.",
+      "amountPrecision": "Tutarın ondalık basamağı, hesabın para biriminin izin verdiğinden fazla.",
+      "missingAccount": "Bir hesap seçin.",
+      "ambiguousAccount": "Birden fazla hesap eşleşiyor. Birini seçin.",
+      "missingToAccount": "Paranın gideceği hesabı seçin.",
+      "sameAccount": "Transfer için iki farklı hesap gerekir.",
+      "amountTooLarge": "Tutar, bir işlemin alabileceğinden büyük.",
+      "foreignCurrency": "Tutar, hesabın para biriminden farklı bir para biriminde. Girmek için Tam Form'u kullanın.",
+      "crossCurrencyTransfer": "İki hesabın para birimi farklı. Bu transfer için Tam Form'u kullanın.",
+      "unknown": "Bu giriş burada kaydedilemez. Tamamlamak için Tam Form'u kullanın."
+    },
+    "assumedNote": "Kesik çizgili alanı siz yazmadınız. Sizin için dolduruldu, bu yüzden kontrol edin.",
+    "hints": {
+      "enter": "Enter kaydeder",
+      "shiftEnter": "Shift Enter kaydeder ve yenisini başlatır",
+      "tab": "Tab alanlar arasında geçiş yapar",
+      "esc": "Esc kapatır"
+    }
+  },
+  "deleted": {
+    "title": "Silinen İşlemler",
+    "subtitle": "Sildiğiniz işlemlerin kaydı. Salt okunurdur.",
+    "columns": {
+      "date": "Tarih",
+      "account": "Hesap",
+      "payee": "Alıcı",
+      "category": "Kategori",
+      "amount": "Tutar",
+      "deletedAt": "Silindi",
+      "deletedBy": "Silen",
+      "via": "Kaynak",
+      "status": "Durum"
+    },
+    "filters": {
+      "searchPlaceholder": "Alıcı, kategori veya açıklamaya göre ara...",
+      "account": "Hesap",
+      "allAccounts": "Tüm hesaplar",
+      "from": "Silinme başlangıcı",
+      "to": "Silinme bitişi",
+      "showReplaced": "Düzenlemeyle değiştirilen satırları göster"
+    },
+    "by": {
+      "self": "Ben",
+      "delegate": "Bir vekil",
+      "other": "Başka bir kullanıcı"
+    },
+    "via": {
+      "app": "Uygulama",
+      "api": "API",
+      "mcp": "MCP",
+      "assistant": "Yapay zeka asistanı",
+      "import": "İçe aktarma",
+      "bank_sync": "Banka eşitleme",
+      "system": "Sistem"
+    },
+    "unknown": "Bilinmiyor",
+    "accountDeleted": "Silinmiş hesap",
+    "restoredAt": "{date} tarihinde geri yüklendi",
+    "replaced": "Bir düzenlemeyle değiştirildi",
+    "deletedCaption": "{date} tarihinde silindi. Silen: {by}. Kaynak: {via}",
+    "forbiddenTitle": "Kullanılamıyor",
+    "forbiddenBody": "Silinen işlemleri yalnızca hesap sahibi görebilir. Görmek için kendi verilerinize dönün.",
+    "loadFailedTitle": "Silinen işlemler yüklenemedi",
+    "loadFailedBody": "Bağlantınızı kontrol edin ve tekrar deneyin.",
+    "tryAgain": "Tekrar Dene",
+    "loading": "Silinen işlemler yükleniyor...",
+    "emptyTitle": "Silinen işlem yok",
+    "emptyBody": "Sildiğiniz işlemler burada görünür.",
+    "itemName": "silinen işlem",
+    "count": "{count, plural, one {# silinen işlem} other {# silinen işlem}}",
+    "filteredEmptyTitle": "Bu filtrelere uyan silinmiş işlem yok",
+    "filteredEmptyBody": "Daha fazlasını görmek için filtreleri değiştirin veya temizleyin.",
+    "dateRangeHint": "\"Silinme başlangıcı\", \"Silinme bitişi\" tarihinden sonra olamaz.",
+    "accountsFailed": "Hesaplar yüklenemedi.",
+    "accountCategoryCaption": "{account} · {category}",
+    "amountWithCode": "{amount} {code}",
+    "viewLink": "Silinen işlemleri görüntüle"
+  },
+  "unsplitCashLeg": {
+    "title": "Nakit İşleminin Bölmesini Kaldır",
+    "question": "Bu yatırım işleminin nakit tarafı satırlara bölünmüş, bu yüzden bölme kaldırılana kadar yatırım işlemi değiştirilemez veya silinemez. Bu satırlar kaldırılsın mı? Tutar, yatırım işleminin tutarı olarak kalır.",
+    "account": "Hesap",
+    "date": "Tarih",
+    "payee": "Alacaklı",
+    "amount": "Miktar",
+    "amountUnchanged": "{amount} (değişmedi)",
+    "linesRemoved": "Kaldırılan Satırlar",
+    "categoryLine": "{category}: {amount}",
+    "transferLine": "{account} ile transfer: {amount}",
+    "lineWithMemo": "{line} ({memo})",
+    "uncategorized": "Kategorisiz",
+    "transferNote": "Bir transfer satırının diğer hesaptaki işlemi de onunla birlikte silinir.",
+    "reconciledNote": "Bu işlemde mutabakat sağlandı. Bölmeyi kaldırmak tamamlanmış bir mutabakatı değiştirir.",
+    "cancel": "İptal",
+    "close": "Kapat",
+    "confirm": "Bölmeyi Kaldır",
+    "loadFailed": "Bölme satırları yüklenemedi",
+    "success": "Nakit işleminin bölmesi kaldırıldı. Değişikliğinizi yeniden yapın.",
+    "failed": "Nakit işleminin bölmesi kaldırılamadı",
+    "changedSincePreview": "Bu işlem, satırları gösterildikten sonra değişti, bu nedenle hiçbir şey kaldırılmadı. Satırları şimdiki hâliyle gözden geçirin ve Bölmeyi Kaldır seçeneğini yeniden seçin.",
+    "otherAccount": "başka bir hesap",
+    "progress": "Nakit işlemi {current}/{total}",
+    "reconciledLegNote": "Transfer satırıyla birlikte silinen {account} içindeki işlem mutabakatı yapılmış durumda. Silmek oradaki tamamlanmış mutabakatı değiştirir."
+  },
+  "unknownAccount": "Bilinmiyor",
+  "scheduledActions": {
+    "title": "Planlandı: {name}",
+    "intro": "Bu, Faturalar ve Mevduatlar sayfasındaki bir planın {date} tarihli tekrarıdır. Henüz kaydedilmedi.",
+    "overdueIntro": "Bu tekrarın vadesi {date} tarihindeydi ve henüz kaydedilmedi ya da atlanmadı.",
+    "occurrence": "Yalnızca bu tekrarı değiştir",
+    "occurrenceHint": "Yalnızca {date} tarihli tekrarı değiştirir; Faturalar ve Mevduatlar sayfasında tek bir tekrarı düzenlemekle aynıdır.",
+    "schedule": "Planın tamamını değiştir",
+    "scheduleHint": "Planın kendisini ve onunla birlikte gelecekteki her tekrarı değiştirir.",
+    "post": "Şimdi kaydet",
+    "skip": "Bu tekrarı atla",
+    "notOwn": "Bu plan hesabın sahibine aittir. Yalnızca hesap sahibi kendi Faturalar ve Mevduatlar sayfasından değiştirebilir.",
+    "loadFailed": "Planlı ödeme açılamadı. Yeniden deneyin."
   }
 }

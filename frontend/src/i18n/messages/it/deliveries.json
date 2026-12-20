@@ -1,0 +1,138 @@
+{
+  "title": "Consegna",
+  "none": "Questo acquisto non è monitorato.",
+  "loadFailed": "Impossibile caricare lo stato della consegna.",
+  "package": "Pacco {number}",
+  "trackingNumber": "Numero di tracciamento {number}",
+  "carrier": "Corriere {carrier}",
+  "noPayee": "—",
+  "status": {
+    "order_received": "Ordine ricevuto",
+    "ready_to_ship": "Pronto per la spedizione",
+    "picked_up": "Ritirato",
+    "in_transit": "In transito",
+    "out_for_delivery": "In consegna",
+    "delivered": "Consegnato"
+  },
+  "badge": {
+    "partial": "{delivered} di {count} consegnati",
+    "ariaLabel": "Consegna: {label}"
+  },
+  "stepper": {
+    "reached": " (raggiunto)",
+    "notReached": " (non raggiunto)"
+  },
+  "duration": {
+    "days": "{days} g {hours} h",
+    "hours": "{hours} h {minutes} min",
+    "minutes": "{minutes} min",
+    "lessThanMinute": "Meno di 1 min"
+  },
+  "source": {
+    "email": "Email",
+    "ai": "Letto dall'IA da un'email",
+    "manual": "Aggiunto manualmente"
+  },
+  "form": {
+    "status": "Stato",
+    "occurredAt": "Data e ora",
+    "occurredAtHelp": "Lascia vuote la data e l'ora per usare il momento attuale.",
+    "trackingNumber": "Numero di tracciamento (facoltativo)",
+    "carrier": "Corriere (facoltativo)",
+    "cancel": "Annulla"
+  },
+  "actions": {
+    "track": "Monitora consegna",
+    "startTracking": "Avvia il monitoraggio",
+    "update": "Aggiorna stato",
+    "saveStatus": "Salva stato",
+    "stop": "Interrompi il monitoraggio"
+  },
+  "events": {
+    "title": "Eventi di consegna",
+    "remove": "Rimuovi l'evento {status}",
+    "removeTitle": "Rimuovi questo evento",
+    "timeIn": "{duration} in {status}"
+  },
+  "stopDialog": {
+    "title": "Interrompere il monitoraggio?",
+    "message": "Questo pacco non è più monitorato. Gli eventi letti dalle email vengono messi da parte e quelli aggiunti manualmente vengono eliminati.",
+    "confirm": "Interrompi il monitoraggio"
+  },
+  "toasts": {
+    "tracking": "Consegna in monitoraggio",
+    "trackFailed": "Impossibile avviare il monitoraggio",
+    "updated": "Stato aggiornato",
+    "updateFailed": "Impossibile aggiornare lo stato",
+    "stopped": "Monitoraggio interrotto",
+    "stopFailed": "Impossibile interrompere il monitoraggio",
+    "eventRemoved": "Evento rimosso",
+    "eventRemoveFailed": "Impossibile rimuovere l'evento"
+  },
+  "tab": {
+    "loadFailed": "Impossibile caricare le consegne.",
+    "packages": {
+      "title": "Pacchi",
+      "tabsLabel": "Pacchi in corso o passati",
+      "current": "In corso",
+      "past": "Passate",
+      "emptyCurrent": "Nessun pacco in arrivo.",
+      "emptyPast": "Nessuna consegna passata."
+    },
+    "empty": {
+      "title": "Nessun pacco ancora monitorato",
+      "description": "Monize monitora un acquisto da solo non appena un'email di spedizione nella tua casella di posta corrisponde. Inserisci il numero d'ordine nel numero di riferimento della transazione, così le email possono trovarla."
+    },
+    "summary": {
+      "label": "Riepilogo delle consegne",
+      "awaitingShipment": "In attesa di spedizione",
+      "inTransit": "In transito",
+      "outForDelivery": "In consegna",
+      "deliveredRecently": "Consegnati, ultimi {days} giorni",
+      "needsAttention": "Da controllare",
+      "needsAttentionHint": "{stale} senza aggiornamenti recenti, {unmatched} non associate",
+      "needsAttentionUnknown": "Impossibile caricare le email non associate.",
+      "atLeast": "{count}+"
+    },
+    "statusChart": {
+      "title": "Pacchi in arrivo per stato",
+      "label": "Pacchi in arrivo, per stato",
+      "total": "In arrivo",
+      "value": "{count, plural, one {# pacco} other {# pacchi}} ({share})",
+      "empty": "Al momento non c'è nulla in arrivo."
+    },
+    "timeChart": {
+      "title": "Tempo medio in ogni stato",
+      "subtitle": "Calcolato {count, plural, one {sul tuo ultimo pacco consegnato} other {sui tuoi ultimi # pacchi consegnati}}.",
+      "toDeliver": "Dall'ordine alla porta: {days} giorni in media",
+      "days": "{days} giorni",
+      "samples": "{count, plural, one {Misurato su # pacco} other {Misurato su # pacchi}}",
+      "empty": "Quando un pacco viene consegnato, qui compare il tempo trascorso in ogni stato."
+    },
+    "totalTime": {
+      "delivered": "Consegnato in {duration}",
+      "onTheWay": "In viaggio da {duration}"
+    },
+    "noRecentUpdate": "Nessun aggiornamento recente",
+    "openTransaction": "Apri la transazione per {payee}",
+    "progressLabel": "Avanzamento del pacco da {payee}",
+    "unmatched": {
+      "title": "Email non associate",
+      "description": "Email di consegna che non è stato possibile associare a un acquisto.",
+      "empty": "Nessuna email di consegna non associata.",
+      "loadFailed": "Impossibile caricare le email non associate.",
+      "from": "Da {sender}",
+      "reads": "Interpretata come {status}",
+      "chooseLabel": "Acquisto da collegare",
+      "choosePlaceholder": "Scegli un acquisto",
+      "candidate": "{payee}, {date}, {amount}",
+      "noCandidates": "Nessun acquisto probabile",
+      "link": "Collega",
+      "dismiss": "Ignora",
+      "linked": "Email collegata all'acquisto",
+      "linkFailed": "Impossibile collegare l'email",
+      "dismissed": "Email ignorata",
+      "dismissFailed": "Impossibile ignorare l'email"
+    }
+  }
+}

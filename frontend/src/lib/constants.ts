@@ -28,6 +28,14 @@ export const SECURITY_PRICE_HISTORY_LIMIT = 9999;
  */
 export const PORTFOLIO_VALUATION_TIMEOUT_MS = 120_000;
 
+/**
+ * The most accounts `investments-twr-series?groupBy=account` accepts: the
+ * backend's `TWR_SERIES_MAX_ACCOUNTS` (net-worth controller). One valuation per
+ * account, so the server bounds the count and answers 400 over it;
+ * `twr-series-limits.contract.test.ts` fails if the two drift apart.
+ */
+export const TWR_SERIES_MAX_ACCOUNTS = 25;
+
 type DateFormatOption = { value: string; label: string };
 
 /**
@@ -63,6 +71,11 @@ export function getExportDateFormatOptions(
   ];
 }
 
+/**
+ * The exchanges the security pickers offer. Mirrors the backend
+ * `SECURITY_EXCHANGES` in `securities/security-enums.ts`, value for value and in
+ * order; `constants.test.ts` fails when the two drift.
+ */
 export const EXCHANGE_OPTIONS = [
   // North America
   { value: 'NYSE', label: 'NYSE', subtitle: 'New York Stock Exchange (US)' },
@@ -74,6 +87,11 @@ export const EXCHANGE_OPTIONS = [
   { value: 'TSX-V', label: 'TSX-V', subtitle: 'TSX Venture Exchange (Canada)' },
   { value: 'CSE', label: 'CSE', subtitle: 'Canadian Securities Exchange (Canada)' },
   { value: 'NEO', label: 'NEO', subtitle: 'NEO Exchange (Canada)' },
+  // Latin America (and Mexico)
+  { value: 'BVMF', label: 'BVMF', subtitle: 'B3 (Brasil Bolsa Balcão) (Brazil)' },
+  { value: 'BMV', label: 'BMV', subtitle: 'Bolsa Mexicana de Valores (Mexico)' },
+  { value: 'BUE', label: 'BUE', subtitle: 'Bolsas y Mercados Argentinos (BYMA) (Argentina)' },
+  { value: 'SGO', label: 'SGO', subtitle: 'Santiago Stock Exchange (Chile)' },
   // Europe
   { value: 'LSE', label: 'LSE', subtitle: 'London Stock Exchange (UK)' },
   { value: 'XETRA', label: 'XETRA', subtitle: 'XETRA (Germany)' },
@@ -82,6 +100,20 @@ export const EXCHANGE_OPTIONS = [
   { value: 'AMS', label: 'AMS', subtitle: 'Euronext Amsterdam (Netherlands)' },
   { value: 'MIL', label: 'MIL', subtitle: 'Borsa Italiana (Italy)' },
   { value: 'STO', label: 'STO', subtitle: 'Stockholm Stock Exchange (Sweden)' },
+  { value: 'SIX', label: 'SIX', subtitle: 'SIX Swiss Exchange (Switzerland)' },
+  { value: 'BME', label: 'BME', subtitle: 'Bolsa de Madrid (Spain)' },
+  { value: 'BRU', label: 'BRU', subtitle: 'Euronext Brussels (Belgium)' },
+  { value: 'LIS', label: 'LIS', subtitle: 'Euronext Lisbon (Portugal)' },
+  { value: 'DUB', label: 'DUB', subtitle: 'Euronext Dublin (Ireland)' },
+  { value: 'OSL', label: 'OSL', subtitle: 'Oslo Børs (Norway)' },
+  { value: 'CPH', label: 'CPH', subtitle: 'Nasdaq Copenhagen (Denmark)' },
+  { value: 'HEL', label: 'HEL', subtitle: 'Nasdaq Helsinki (Finland)' },
+  { value: 'VIE', label: 'VIE', subtitle: 'Wiener Börse (Vienna) (Austria)' },
+  { value: 'WSE', label: 'WSE', subtitle: 'Warsaw Stock Exchange (GPW) (Poland)' },
+  { value: 'IST', label: 'IST', subtitle: 'Borsa Istanbul (Turkey)' },
+  { value: 'ATH', label: 'ATH', subtitle: 'Athens Stock Exchange (Greece)' },
+  { value: 'PRA', label: 'PRA', subtitle: 'Prague Stock Exchange (Czech Republic)' },
+  { value: 'BUD', label: 'BUD', subtitle: 'Budapest Stock Exchange (Hungary)' },
   // Asia-Pacific
   { value: 'Tokyo', label: 'Tokyo', subtitle: 'Tokyo Stock Exchange (Japan)' },
   { value: 'HKEX', label: 'HKEX', subtitle: 'Hong Kong Stock Exchange (Hong Kong)' },
@@ -93,6 +125,22 @@ export const EXCHANGE_OPTIONS = [
   { value: 'SGX', label: 'SGX', subtitle: 'Singapore Exchange (Singapore)' },
   { value: 'BSE', label: 'BSE', subtitle: 'Bombay Stock Exchange (India)' },
   { value: 'NSE', label: 'NSE', subtitle: 'National Stock Exchange (India)' },
+  { value: 'NZX', label: 'NZX', subtitle: 'New Zealand Exchange (New Zealand)' },
+  { value: 'IDX', label: 'IDX', subtitle: 'Indonesia Stock Exchange (Indonesia)' },
+  { value: 'KLS', label: 'KLS', subtitle: 'Bursa Malaysia (Malaysia)' },
+  { value: 'SET', label: 'SET', subtitle: 'Stock Exchange of Thailand (Thailand)' },
+  { value: 'KOSDAQ', label: 'KOSDAQ', subtitle: 'KOSDAQ (South Korea)' },
+  { value: 'TWO', label: 'TWO', subtitle: 'Taipei Exchange (TPEx) (Taiwan)' },
+  { value: 'HOSE', label: 'HOSE', subtitle: 'Ho Chi Minh City Stock Exchange (Vietnam)' },
+  // Africa and the Middle East
+  { value: 'JSE', label: 'JSE', subtitle: 'Johannesburg Stock Exchange (South Africa)' },
+  { value: 'TASE', label: 'TASE', subtitle: 'Tel Aviv Stock Exchange (Israel)' },
+  { value: 'TADAWUL', label: 'TADAWUL', subtitle: 'Saudi Exchange (Tadawul) (Saudi Arabia)' },
+  { value: 'QSE', label: 'QSE', subtitle: 'Qatar Stock Exchange (Qatar)' },
+  { value: 'DFM', label: 'DFM', subtitle: 'Dubai Financial Market (United Arab Emirates)' },
+  { value: 'CAI', label: 'CAI', subtitle: 'Egyptian Exchange (EGX) (Egypt)' },
+  // Cryptocurrency
+  { value: 'CRYPTO', label: 'Crypto', subtitle: 'Cryptocurrency (Yahoo)' },
 ];
 
 /**

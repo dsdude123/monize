@@ -1,9 +1,13 @@
 import { BadRequestException } from "@nestjs/common";
+import { McpServer } from "@modelcontextprotocol/server";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { McpInvestmentsTools } from "./investments.tool";
 import { McpWriteLimiter } from "../mcp-write-limiter";
 import { AuthAttemptCounterService } from "../../auth/auth-attempt-counter.service";
 import { createAuthAttemptCounterMock } from "../../test-helpers/auth-attempt-counter-testing";
 import { mcpTestCtx, McpTestContext } from "../testing/mcp-test-context";
+import { AiActionBuilderService } from "../../ai/actions/ai-action-builder.service";
+import type { AiActionSigningService } from "../../ai/actions/ai-action-signing.service";
 
 describe("McpInvestmentsTools", () => {
   let tool: McpInvestmentsTools;
@@ -33,7 +37,7 @@ describe("McpInvestmentsTools", () => {
       getLlmInvestmentTransactions: jest.fn(),
       getLlmCapitalGains: jest.fn(),
       previewCreateInvestmentTransaction: jest.fn(),
-      previewUpdateInvestmentTransaction: jest.fn(),
+      prepareUpdateInvestmentSingle: jest.fn(),
       previewDeleteInvestmentTransaction: jest.fn(),
       prepareCreateInvestmentSingle: jest.fn(),
       prepareCreateInvestmentBulk: jest.fn(),
@@ -51,6 +55,7 @@ describe("McpInvestmentsTools", () => {
       previewCreateSecurity: jest.fn(),
       lookupSecuritiesForLlm: jest.fn(),
       listSecuritiesInAccount: jest.fn(),
+      listSecuritiesForLlm: jest.fn(),
       create: jest.fn(),
       update: jest.fn(),
       remove: jest.fn().mockResolvedValue(undefined),
@@ -76,13 +81,26 @@ describe("McpInvestmentsTools", () => {
     };
 
     relayService = { emitPendingAction: jest.fn().mockResolvedValue(false) };
+    // The investment cards are the real builder's, so a commit reads the
+    // descriptor it would sign; only the signature is stubbed.
+    const realBuilder = new AiActionBuilderService({
+      sign: () => "sig",
+    } as unknown as AiActionSigningService);
     const actionBuilder = {
-      buildCreateInvestmentTransaction: jest
-        .fn()
-        .mockReturnValue({ type: "create_investment_transaction" }),
-      buildCreateInvestmentTransactions: jest
-        .fn()
-        .mockReturnValue({ type: "create_investment_transactions" }),
+      buildCreateInvestmentTransaction: jest.fn(
+        (
+          ...args: Parameters<
+            AiActionBuilderService["buildCreateInvestmentTransaction"]
+          >
+        ) => realBuilder.buildCreateInvestmentTransaction(...args),
+      ),
+      buildCreateInvestmentTransactions: jest.fn(
+        (
+          ...args: Parameters<
+            AiActionBuilderService["buildCreateInvestmentTransactions"]
+          >
+        ) => realBuilder.buildCreateInvestmentTransactions(...args),
+      ),
       buildCreateSecurity: jest.fn().mockReturnValue({
         type: "create_security",
         preview: { symbol: "AAPL", securityName: "Apple Inc." },
@@ -115,19 +133,29 @@ describe("McpInvestmentsTools", () => {
         preview: { symbol: "AAPL", securityName: "Apple Inc." },
         descriptor: { type: "delete_security", securityId: "sec-1" },
       }),
-      buildBatchActions: jest.fn().mockReturnValue({ type: "batch_actions" }),
-      buildUpdateInvestmentTransaction: jest
-        .fn()
-        .mockReturnValue({ type: "update_investment_transaction" }),
-      buildDeleteInvestmentTransaction: jest
-        .fn()
-        .mockReturnValue({ type: "delete_investment_transaction" }),
-      buildBatchUpdateInvestmentTransactions: jest
-        .fn()
-        .mockReturnValue({ type: "batch_actions" }),
-      buildBatchDeleteInvestmentTransactions: jest
-        .fn()
-        .mockReturnValue({ type: "batch_actions" }),
+      buildBatchActions: jest.fn().mockReturnValue({
+        type: "batch_actions",
+        descriptor: { type: "batch_actions" },
+      }),
+      buildUpdateInvestmentTransaction: jest.fn(
+        (
+          ...args: Parameters<
+            AiActionBuilderService["buildUpdateInvestmentTransaction"]
+          >
+        ) => realBuilder.buildUpdateInvestmentTransaction(...args),
+      ),
+      buildDeleteInvestmentTransaction: jest.fn().mockReturnValue({
+        type: "delete_investment_transaction",
+        descriptor: { type: "delete_investment_transaction" },
+      }),
+      buildBatchUpdateInvestmentTransactions: jest.fn().mockReturnValue({
+        type: "batch_actions",
+        descriptor: { type: "batch_actions" },
+      }),
+      buildBatchDeleteInvestmentTransactions: jest.fn().mockReturnValue({
+        type: "batch_actions",
+        descriptor: { type: "batch_actions" },
+      }),
     };
     actionBuilderRef = actionBuilder;
 
@@ -332,9 +360,11 @@ describe("McpInvestmentsTools", () => {
         ctx,
       );
 
-      expect(accountsService.resolveAccountFilter).toHaveBeenCalledWith("u1", [
-        "RRSP",
-      ]);
+      expect(accountsService.resolveAccountFilter).toHaveBeenCalledWith(
+        "u1",
+        ["RRSP"],
+        "historical",
+      );
       expect(
         investmentTransactionsService.getLlmInvestmentTransactions,
       ).toHaveBeenCalledWith("u1", {
@@ -450,9 +480,11 @@ describe("McpInvestmentsTools", () => {
         ctx,
       );
 
-      expect(accountsService.resolveAccountFilter).toHaveBeenCalledWith("u1", [
-        "RRSP",
-      ]);
+      expect(accountsService.resolveAccountFilter).toHaveBeenCalledWith(
+        "u1",
+        ["RRSP"],
+        "historical",
+      );
       expect(
         investmentTransactionsService.getLlmCapitalGains,
       ).toHaveBeenCalledWith("u1", {
@@ -526,6 +558,82 @@ describe("McpInvestmentsTools", () => {
         { query: "apple", exchange: undefined, provider: undefined },
       );
     });
+
+    describe("exchange (validated, not enumerated: issue #2782)", () => {
+      /**
+       * Calls the real `lookup_securities` schema through the SDK, as a client
+       * would, with a handler that echoes the arguments it was given.
+       */
+      async function callThroughSdk(args: Record<string, unknown>) {
+        const sdkServer = new McpServer(
+          { name: "exchange-test", version: "0.0.0" },
+          { capabilities: { tools: {} } },
+        );
+        const received: Array<Record<string, unknown>> = [];
+        const { outputSchema: _omitted, ...config } =
+          configs["lookup_securities"];
+        sdkServer.registerTool("lookup_securities", config, (parsed: any) => {
+          received.push(parsed);
+          return { content: [{ type: "text" as const, text: "ok" }] };
+        });
+        const client = new Client(
+          { name: "exchange-client", version: "0.0.0" },
+          { capabilities: {} },
+        );
+        const [clientTransport, serverTransport] =
+          InMemoryTransport.createLinkedPair();
+        await sdkServer.connect(serverTransport);
+        await client.connect(clientTransport);
+        try {
+          const listed = await client.listTools();
+          const result = await client.callTool({
+            name: "lookup_securities",
+            arguments: args,
+          });
+          return { listed, result, received };
+        } finally {
+          await client.close();
+          await sdkServer.close();
+        }
+      }
+
+      it("lists no exchange codes in tools/list", async () => {
+        const { listed } = await callThroughSdk({ search: "apple" });
+        const exchange = (listed.tools[0].inputSchema as any).properties
+          .exchange;
+        expect(exchange.type).toBe("string");
+        expect(exchange).not.toHaveProperty("enum");
+      });
+
+      it("refuses an unknown exchange with a tool error naming every valid code", async () => {
+        const { result, received } = await callThroughSdk({
+          search: "apple",
+          exchange: "NYSEE",
+        });
+        expect(result.isError).toBe(true);
+        const text = (result.content as Array<{ text: string }>)[0].text;
+        for (const code of ["NYSE", "TSX", "LSE", "Frankfurt", "JSE"]) {
+          expect(text).toContain(code);
+        }
+        expect(received).toEqual([]);
+      });
+
+      it("passes a canonical code, and canonicalizes one written in another case", async () => {
+        const exact = await callThroughSdk({
+          search: "sap",
+          exchange: "XETRA",
+        });
+        expect(exact.result.isError).toBeFalsy();
+        expect(exact.received[0].exchange).toBe("XETRA");
+
+        const cased = await callThroughSdk({
+          search: "sap",
+          exchange: "frankfurt",
+        });
+        expect(cased.result.isError).toBeFalsy();
+        expect(cased.received[0].exchange).toBe("Frankfurt");
+      });
+    });
   });
 
   describe("manage_securities", () => {
@@ -572,6 +680,27 @@ describe("McpInvestmentsTools", () => {
       });
     });
 
+    it("refuses an unknown exchange on a create item, listing the valid codes", () => {
+      const parsed = configs["manage_securities"].inputSchema.safeParse({
+        operation: "create",
+        items: [{ query: "Shopify", exchange: "TSE" }],
+      });
+      expect(parsed.success).toBe(false);
+      const issue = parsed.error.issues[0];
+      expect(issue.path).toEqual(["items", 0, "exchange"]);
+      expect(issue.message).toContain("NYSE");
+      expect(issue.message).toContain("TSX-V");
+    });
+
+    it("accepts a canonical exchange on a create item", () => {
+      const parsed = configs["manage_securities"].inputSchema.safeParse({
+        operation: "create",
+        items: [{ query: "Shopify", exchange: "tsx" }],
+      });
+      expect(parsed.success).toBe(true);
+      expect(parsed.data.items[0].exchange).toBe("TSX");
+    });
+
     describe("list", () => {
       const held = {
         symbol: "XCNS",
@@ -580,6 +709,7 @@ describe("McpInvestmentsTools", () => {
         exchange: "TSX",
         currencyCode: "CAD",
         isFavourite: false,
+        isActive: true,
         quantity: 3728.63344325,
         averageCost: 25.5808,
       };
@@ -608,13 +738,84 @@ describe("McpInvestmentsTools", () => {
         expect(securitiesService.listSecuritiesInAccount).toHaveBeenCalledWith(
           "u1",
           "acc-1",
+          "all",
         );
         expect(result.structuredContent).toMatchObject({
           operation: "list",
           account: "CA RRSP - Brokerage",
+          status: "all",
           count: 1,
           securities: [held],
         });
+      });
+
+      it("narrows the account's holdings by active state", async () => {
+        ctx.setUser({ userId: "u1", scopes: "read" });
+        accountsService.resolveBrokerageByNameOrId.mockResolvedValue({
+          match: { id: "acc-1", name: "CA RRSP - Brokerage" },
+          candidates: [],
+        });
+        securitiesService.listSecuritiesInAccount.mockResolvedValue([]);
+
+        await handlers["manage_securities"](
+          { operation: "list", accountName: "CA RRSP", status: "inactive" },
+          ctx,
+        );
+
+        expect(securitiesService.listSecuritiesInAccount).toHaveBeenCalledWith(
+          "u1",
+          "acc-1",
+          "inactive",
+        );
+      });
+
+      it("lists every security, by active state, without an accountName", async () => {
+        ctx.setUser({ userId: "u1", scopes: "read" });
+        const retired = {
+          symbol: "OLD",
+          name: "Old Fund",
+          securityType: "MUTUAL_FUND",
+          exchange: null,
+          currencyCode: "CAD",
+          isFavourite: false,
+          isActive: false,
+        };
+        securitiesService.listSecuritiesForLlm.mockResolvedValue({
+          securities: [retired],
+          totalCount: 1,
+          truncated: false,
+        });
+
+        const result = await handlers["manage_securities"](
+          { operation: "list", status: "inactive" },
+          ctx,
+        );
+
+        expect(result.isError).toBeFalsy();
+        expect(securitiesService.listSecuritiesForLlm).toHaveBeenCalledWith(
+          "u1",
+          "inactive",
+        );
+        expect(
+          accountsService.resolveBrokerageByNameOrId,
+        ).not.toHaveBeenCalled();
+        expect(result.structuredContent).toMatchObject({
+          operation: "list",
+          status: "inactive",
+          count: 1,
+          totalCount: 1,
+          truncated: false,
+          securities: [retired],
+        });
+      });
+
+      it("refuses a status outside the enumerated filters", () => {
+        expect(
+          configs["manage_securities"].inputSchema.safeParse({
+            operation: "list",
+            status: "deleted",
+          }).success,
+        ).toBe(false);
       });
 
       it("accepts the schema with an empty items array", () => {
@@ -638,13 +839,22 @@ describe("McpInvestmentsTools", () => {
         ).toBe(true);
       });
 
-      it("errors without an accountName", async () => {
+      it("lists every security, active or not, when given neither", async () => {
         ctx.setUser({ userId: "u1", scopes: "read" });
+        securitiesService.listSecuritiesForLlm.mockResolvedValue({
+          securities: [],
+          totalCount: 0,
+          truncated: false,
+        });
         const result = await handlers["manage_securities"](
-          { operation: "list" },
+          { operation: "list", accountName: "  " },
           ctx,
         );
-        expect(result.isError).toBe(true);
+        expect(result.isError).toBeFalsy();
+        expect(securitiesService.listSecuritiesForLlm).toHaveBeenCalledWith(
+          "u1",
+          "all",
+        );
         expect(
           securitiesService.listSecuritiesInAccount,
         ).not.toHaveBeenCalled();
@@ -756,6 +966,65 @@ describe("McpInvestmentsTools", () => {
       expect(parsed.count).toBe(1);
     });
 
+    it("deactivates a security through the update, naming the state in the confirmation", async () => {
+      server.server.getClientCapabilities.mockReturnValue({
+        elicitation: { form: {} },
+      });
+      elicitInput.mockResolvedValue({ action: "accept" });
+      ctx.setUser({ userId: "u1", scopes: "write" });
+      securityPrepService.prepareUpdateSecuritySingle.mockResolvedValue({
+        securityId: "sec-1",
+        symbol: "AAPL",
+        name: "Apple Inc.",
+        securityType: "STOCK",
+        exchange: "NASDAQ",
+        currencyCode: "USD",
+        isFavourite: false,
+        isActive: false,
+        countryWeightings: null,
+        assetWeightings: null,
+      });
+
+      await handlers["manage_securities"](
+        { operation: "update", items: [{ symbol: "AAPL", isActive: false }] },
+        ctx,
+      );
+
+      expect(String(elicitInput.mock.calls[0][0].message)).toContain(
+        "Status: Inactive",
+      );
+      expect(
+        securityPrepService.prepareUpdateSecuritySingle,
+      ).toHaveBeenCalledWith(
+        "u1",
+        expect.objectContaining({ query: "AAPL", isActive: false }),
+      );
+      expect(securitiesService.update).toHaveBeenCalledWith(
+        "u1",
+        "sec-1",
+        expect.objectContaining({ isActive: false }),
+      );
+    });
+
+    it("leaves the active state alone when the update does not name it", async () => {
+      ctx.setUser({ userId: "u1", scopes: "write" });
+      await handlers["manage_securities"](
+        { operation: "update", items: [{ symbol: "AAPL", isFavourite: true }] },
+        ctx,
+      );
+      const dto = securitiesService.update.mock.calls[0][2];
+      expect(dto).not.toHaveProperty("isActive");
+    });
+
+    it('reads a form client\'s "false" for isActive as a boolean', () => {
+      const parsed = configs["manage_securities"].inputSchema.safeParse({
+        operation: "update",
+        items: [{ symbol: "AAPL", isActive: "false" }],
+      });
+      expect(parsed.success).toBe(true);
+      expect(parsed.data.items[0].isActive).toBe(false);
+    });
+
     it("forwards a manual asset allocation on update", async () => {
       ctx.setUser({ userId: "u1", scopes: "write" });
       securityPrepService.prepareUpdateSecuritySingle.mockResolvedValue({
@@ -816,6 +1085,10 @@ describe("McpInvestmentsTools", () => {
     });
 
     it("deletes a single security on success", async () => {
+      server.server.getClientCapabilities.mockReturnValue({
+        elicitation: { form: {} },
+      });
+      elicitInput.mockResolvedValue({ action: "accept" });
       ctx.setUser({ userId: "u1", scopes: "write" });
       const result = await handlers["manage_securities"](
         { operation: "delete", items: [{ symbol: "AAPL" }] },
@@ -854,6 +1127,10 @@ describe("McpInvestmentsTools", () => {
     });
 
     it("creates multiple securities as one bulk card via confirmation", async () => {
+      server.server.getClientCapabilities.mockReturnValue({
+        elicitation: { form: {} },
+      });
+      elicitInput.mockResolvedValue({ action: "accept" });
       ctx.setUser({ userId: "u1", scopes: "write" });
       securityPrepService.prepareCreateSecurities.mockResolvedValue({
         okPreviews: [securityPreview, { ...securityPreview, symbol: "MSFT" }],
@@ -883,6 +1160,10 @@ describe("McpInvestmentsTools", () => {
     });
 
     it("bulk-updates multiple securities via confirmation", async () => {
+      server.server.getClientCapabilities.mockReturnValue({
+        elicitation: { form: {} },
+      });
+      elicitInput.mockResolvedValue({ action: "accept" });
       ctx.setUser({ userId: "u1", scopes: "write" });
       securityPrepService.prepareUpdateSecurities.mockResolvedValue({
         okPreviews: [
@@ -945,6 +1226,10 @@ describe("McpInvestmentsTools", () => {
     });
 
     it("bulk-deletes multiple securities via confirmation", async () => {
+      server.server.getClientCapabilities.mockReturnValue({
+        elicitation: { form: {} },
+      });
+      elicitInput.mockResolvedValue({ action: "accept" });
       ctx.setUser({ userId: "u1", scopes: "write" });
       securityPrepService.prepareDeleteSecurities.mockResolvedValue({
         okPreviews: [
@@ -973,6 +1258,10 @@ describe("McpInvestmentsTools", () => {
     });
 
     it("individual mode commits one security card per item (non-relay)", async () => {
+      server.server.getClientCapabilities.mockReturnValue({
+        elicitation: { form: {} },
+      });
+      elicitInput.mockResolvedValue({ action: "accept" });
       ctx.setUser({ userId: "u1", scopes: "write" });
       securityPrepService.prepareCreateSecurities.mockResolvedValue({
         okPreviews: [securityPreview, { ...securityPreview, symbol: "MSFT" }],
@@ -999,6 +1288,10 @@ describe("McpInvestmentsTools", () => {
     });
 
     it("individual mode updates each security (non-relay commit)", async () => {
+      server.server.getClientCapabilities.mockReturnValue({
+        elicitation: { form: {} },
+      });
+      elicitInput.mockResolvedValue({ action: "accept" });
       ctx.setUser({ userId: "u1", scopes: "write" });
       securityPrepService.prepareUpdateSecurities.mockResolvedValue({
         okPreviews: [
@@ -1045,6 +1338,10 @@ describe("McpInvestmentsTools", () => {
     });
 
     it("individual mode deletes each security (non-relay commit)", async () => {
+      server.server.getClientCapabilities.mockReturnValue({
+        elicitation: { form: {} },
+      });
+      elicitInput.mockResolvedValue({ action: "accept" });
       ctx.setUser({ userId: "u1", scopes: "write" });
       securityPrepService.prepareDeleteSecurities.mockResolvedValue({
         okPreviews: [
@@ -1427,6 +1724,10 @@ describe("McpInvestmentsTools", () => {
     });
 
     it("creates a bulk batch in one card and maps skip indices back", async () => {
+      server.server.getClientCapabilities.mockReturnValue({
+        elicitation: { form: {} },
+      });
+      elicitInput.mockResolvedValue({ action: "accept" });
       ctx.setUser({ userId: "u1", scopes: "write" });
       investmentTransactionsService.prepareCreateInvestmentBulk.mockResolvedValue(
         {
@@ -1557,6 +1858,242 @@ describe("McpInvestmentsTools", () => {
       expect(parsed.status).toBe("preview_shown");
     });
 
+    describe("charge lines and the income category (docs/specs/investment-charges.md section 7.4)", () => {
+      const twoLines = [
+        { kind: "FEE", amount: 4.95, categoryId: "cat-fee", memo: null },
+        { kind: "TAX", amount: 15, categoryId: null, memo: "FTT" },
+      ];
+      const tradePreview = {
+        ...createPreview,
+        commission: 19.95,
+        totalAmount: 1519.95,
+        cashAmount: -1519.95,
+        grossAmount: null,
+        chargeLines: [
+          { ...twoLines[0], categoryName: "Brokerage" },
+          { ...twoLines[1], categoryName: null },
+        ],
+        incomeCategoryName: null,
+        statedCharges: twoLines,
+      };
+      const dividendPreview = {
+        ...createPreview,
+        action: "DIVIDEND",
+        quantity: null,
+        price: 10,
+        commission: 1.5,
+        totalAmount: 8.5,
+        cashAmount: 8.5,
+        grossAmount: 10,
+        chargeLines: [
+          {
+            kind: "TAX",
+            amount: 1.5,
+            categoryId: "cat-wht",
+            categoryName: "Withholding",
+            memo: null,
+          },
+        ],
+        incomeCategoryName: "Dividends",
+        statedCharges: [
+          { kind: "TAX", amount: 1.5, categoryId: "cat-wht", memo: null },
+        ],
+        statedIncomeCategoryId: "cat-div",
+      };
+      const accept = () => {
+        server.server.getClientCapabilities.mockReturnValue({
+          elicitation: { form: {} },
+        });
+        elicitInput.mockResolvedValue({ action: "accept" });
+        ctx.setUser({ userId: "u1", scopes: "write" });
+      };
+
+      it("takes the lines and the income category in the input schema", () => {
+        const shape =
+          configs["manage_investment_transactions"].inputSchema.shape.items
+            .element.shape;
+        expect(shape.charges).toBeDefined();
+        expect(shape.incomeCategory).toBeDefined();
+        expect(
+          shape.charges.safeParse([{ kind: "LEVY", amount: 1 }]).success,
+        ).toBe(false);
+        expect(
+          shape.charges.safeParse(
+            Array.from({ length: 21 }, () => ({ kind: "FEE", amount: 1 })),
+          ).success,
+        ).toBe(false);
+      });
+
+      it("a trade with two lines: the prep gets the named lines, the dialog lists them, the write stores what the card signed", async () => {
+        accept();
+        investmentTransactionsService.prepareCreateInvestmentSingle.mockResolvedValue(
+          tradePreview,
+        );
+        investmentTransactionsService.create.mockResolvedValue({
+          id: "i1",
+          transactionDate: "2026-01-15",
+        });
+        const charges = [
+          { kind: "FEE", amount: 4.95, category: "Brokerage" },
+          { kind: "TAX", amount: 15, memo: "FTT" },
+        ];
+        await handlers["manage_investment_transactions"](
+          {
+            operation: "create",
+            items: [{ ...createArgs.items[0], charges }],
+          },
+          ctx,
+        );
+        expect(
+          investmentTransactionsService.prepareCreateInvestmentSingle,
+        ).toHaveBeenCalledWith("u1", expect.objectContaining({ charges }));
+        const message = elicitInput.mock.calls[0][0].message as string;
+        expect(message).toContain("Fee: 4.95 (Brokerage)");
+        expect(message).toContain("Tax: 15 (FTT)");
+        expect(investmentTransactionsService.create).toHaveBeenCalledWith(
+          "u1",
+          expect.objectContaining({ commission: 19.95, charges: twoLines }),
+        );
+      });
+
+      it("a dividend with a tax: the dialog shows the gross and the income category, the write gets both", async () => {
+        accept();
+        investmentTransactionsService.prepareCreateInvestmentSingle.mockResolvedValue(
+          dividendPreview,
+        );
+        investmentTransactionsService.create.mockResolvedValue({ id: "i1" });
+        await handlers["manage_investment_transactions"](
+          {
+            operation: "create",
+            items: [
+              {
+                accountName: "Brokerage",
+                action: "DIVIDEND",
+                date: "2026-01-15",
+                security: "AAPL",
+                price: 10,
+                charges: [
+                  { kind: "TAX", amount: 1.5, category: "Withholding" },
+                ],
+                incomeCategory: "Dividends",
+              },
+            ],
+          },
+          ctx,
+        );
+        expect(
+          investmentTransactionsService.prepareCreateInvestmentSingle,
+        ).toHaveBeenCalledWith(
+          "u1",
+          expect.objectContaining({ incomeCategory: "Dividends" }),
+        );
+        const message = elicitInput.mock.calls[0][0].message as string;
+        expect(message).toContain("Gross: 10");
+        expect(message).toContain("Income category: Dividends");
+        expect(investmentTransactionsService.create).toHaveBeenCalledWith(
+          "u1",
+          expect.objectContaining({
+            charges: dividendPreview.statedCharges,
+            incomeCategoryId: "cat-div",
+          }),
+        );
+      });
+
+      it("a refused category writes nothing", async () => {
+        accept();
+        investmentTransactionsService.prepareCreateInvestmentSingle.mockRejectedValue(
+          new BadRequestException(
+            "Dividends is not an Expense category; a fee or a tax takes only an Expense category",
+          ),
+        );
+        const result = await handlers["manage_investment_transactions"](
+          {
+            operation: "create",
+            items: [
+              {
+                ...createArgs.items[0],
+                charges: [{ kind: "FEE", amount: 1, category: "Dividends" }],
+              },
+            ],
+          },
+          ctx,
+        );
+        expect(result.isError).toBe(true);
+        expect(investmentTransactionsService.create).not.toHaveBeenCalled();
+        expect(elicitInput).not.toHaveBeenCalled();
+      });
+
+      it("a bulk create carries every row's lines to createBulk", async () => {
+        accept();
+        investmentTransactionsService.prepareCreateInvestmentBulk.mockResolvedValue(
+          {
+            okPreviews: Array(6).fill(tradePreview),
+            okIndex: [0, 1, 2, 3, 4, 5],
+            previewRows: [],
+            skipped: [],
+          },
+        );
+        investmentTransactionsService.createBulk.mockResolvedValue({
+          created: [],
+          skipped: [],
+        });
+        await handlers["manage_investment_transactions"](
+          {
+            operation: "create",
+            items: Array(6).fill(createArgs.items[0]),
+          },
+          ctx,
+        );
+        expect(investmentTransactionsService.createBulk).toHaveBeenCalledWith(
+          "u1",
+          Array(6).fill(expect.objectContaining({ charges: twoLines })),
+        );
+      });
+
+      it("an edit replaces the lines and clears the income category", async () => {
+        accept();
+        investmentTransactionsService.prepareUpdateInvestmentSingle.mockResolvedValue(
+          {
+            ...dividendPreview,
+            transactionId: "it1",
+            statedIncomeCategoryId: null,
+          },
+        );
+        investmentTransactionsService.update.mockResolvedValue({ id: "it1" });
+        await handlers["manage_investment_transactions"](
+          {
+            operation: "update",
+            items: [
+              {
+                transactionId: "it1",
+                charges: [{ kind: "TAX", amount: 1.5 }],
+                incomeCategory: null,
+              },
+            ],
+          },
+          ctx,
+        );
+        expect(
+          investmentTransactionsService.prepareUpdateInvestmentSingle,
+        ).toHaveBeenCalledWith(
+          "u1",
+          expect.objectContaining({
+            transactionId: "it1",
+            charges: [{ kind: "TAX", amount: 1.5 }],
+            incomeCategory: null,
+          }),
+        );
+        expect(investmentTransactionsService.update).toHaveBeenCalledWith(
+          "u1",
+          "it1",
+          expect.objectContaining({
+            charges: dividendPreview.statedCharges,
+            incomeCategoryId: null,
+          }),
+        );
+      });
+    });
+
     describe("a bond REDEEM (R2-1, R2-3, R2-6)", () => {
       const SERIES = "11111111-1111-5111-8111-111111111111";
       const split = {
@@ -1631,6 +2168,10 @@ describe("McpInvestmentsTools", () => {
       });
 
       it("writes the accrued interest of every row (bulk create)", async () => {
+        server.server.getClientCapabilities.mockReturnValue({
+          elicitation: { form: {} },
+        });
+        elicitInput.mockResolvedValue({ action: "accept" });
         ctx.setUser({ userId: "u1", scopes: "write" });
         investmentTransactionsService.prepareCreateInvestmentBulk.mockResolvedValue(
           {
@@ -1660,8 +2201,12 @@ describe("McpInvestmentsTools", () => {
       });
 
       it("writes the accrued interest of an edit (single and bulk update)", async () => {
+        server.server.getClientCapabilities.mockReturnValue({
+          elicitation: { form: {} },
+        });
+        elicitInput.mockResolvedValue({ action: "accept" });
         ctx.setUser({ userId: "u1", scopes: "write" });
-        investmentTransactionsService.previewUpdateInvestmentTransaction.mockResolvedValue(
+        investmentTransactionsService.prepareUpdateInvestmentSingle.mockResolvedValue(
           { ...redeemPreview, transactionId: "it1" },
         );
         investmentTransactionsService.update.mockResolvedValue({ id: "it1" });
@@ -1737,7 +2282,7 @@ describe("McpInvestmentsTools", () => {
 
     it("updates a single investment transaction", async () => {
       ctx.setUser({ userId: "u1", scopes: "write" });
-      investmentTransactionsService.previewUpdateInvestmentTransaction.mockResolvedValue(
+      investmentTransactionsService.prepareUpdateInvestmentSingle.mockResolvedValue(
         { ...createPreview, transactionId: "it1", action: "SELL" },
       );
       investmentTransactionsService.update.mockResolvedValue({ id: "it1" });
@@ -1751,11 +2296,14 @@ describe("McpInvestmentsTools", () => {
       );
 
       expect(
-        investmentTransactionsService.previewUpdateInvestmentTransaction,
+        investmentTransactionsService.prepareUpdateInvestmentSingle,
       ).toHaveBeenCalledWith(
         "u1",
-        "it1",
-        expect.objectContaining({ action: "SELL", quantity: 5 }),
+        expect.objectContaining({
+          transactionId: "it1",
+          action: "SELL",
+          quantity: 5,
+        }),
       );
       expect(investmentTransactionsService.update).toHaveBeenCalled();
       const parsed = result.structuredContent as any;
@@ -1763,6 +2311,10 @@ describe("McpInvestmentsTools", () => {
     });
 
     it("shows one bulk update card and writes each edit on confirm", async () => {
+      server.server.getClientCapabilities.mockReturnValue({
+        elicitation: { form: {} },
+      });
+      elicitInput.mockResolvedValue({ action: "accept" });
       ctx.setUser({ userId: "u1", scopes: "write" });
       investmentTransactionsService.prepareUpdateInvestmentBulk.mockResolvedValue(
         {
@@ -1812,7 +2364,67 @@ describe("McpInvestmentsTools", () => {
       expect(parsed.skipped).toEqual([{ index: 1, reason: "not found" }]);
     });
 
+    it("a confirmed bulk update skips the row that throws by its item index and commits the others", async () => {
+      server.server.getClientCapabilities.mockReturnValue({
+        elicitation: { form: {} },
+      });
+      elicitInput.mockResolvedValue({ action: "accept" });
+      ctx.setUser({ userId: "u1", scopes: "write" });
+      const row = (transactionId: string) => ({
+        transactionId,
+        accountId: "a1",
+        action: "SELL",
+        transactionDate: "2026-02-01",
+        securityId: "s1",
+        fundingAccountId: null,
+        quantity: 5,
+        price: 160,
+        commission: 0,
+        exchangeRate: 1,
+        description: null,
+      });
+      investmentTransactionsService.prepareUpdateInvestmentBulk.mockResolvedValue(
+        {
+          okRows: [row("it1"), row("it3"), row("it4")],
+          okIndex: [0, 2, 3],
+          previewRows: [{ status: "ok" }, { status: "ok" }, { status: "ok" }],
+          skipped: [],
+        },
+      );
+      investmentTransactionsService.update
+        .mockResolvedValueOnce({ id: "it1" })
+        .mockRejectedValueOnce(
+          new BadRequestException("Holding would go negative"),
+        )
+        .mockResolvedValueOnce({ id: "it4" });
+      const record = jest.spyOn(McpWriteLimiter.prototype, "record");
+
+      const result = await handlers["manage_investment_transactions"](
+        {
+          operation: "update",
+          items: Array.from({ length: 6 }, (_, i) => ({
+            transactionId: `it${i + 1}`,
+            action: "SELL",
+          })),
+        },
+        ctx,
+      );
+
+      expect(result.isError).toBeFalsy();
+      const parsed = result.structuredContent as any;
+      expect(parsed.ids).toEqual(["it1", "it4"]);
+      expect(parsed.skipped).toEqual([
+        { index: 2, reason: expect.stringContaining("negative") },
+      ]);
+      expect(record).toHaveBeenCalledTimes(2);
+      record.mockRestore();
+    });
+
     it("deletes a single investment transaction", async () => {
+      server.server.getClientCapabilities.mockReturnValue({
+        elicitation: { form: {} },
+      });
+      elicitInput.mockResolvedValue({ action: "accept" });
       ctx.setUser({ userId: "u1", scopes: "write" });
       investmentTransactionsService.previewDeleteInvestmentTransaction.mockResolvedValue(
         {
@@ -1845,7 +2457,94 @@ describe("McpInvestmentsTools", () => {
       expect(parsed.deleted).toBe(true);
     });
 
+    it("deletes the row list_investment_transactions named, by the id it listed (#2732)", async () => {
+      ctx.setUser({ userId: "u1", scopes: "read,write" });
+      accountsService.resolveAccountFilter.mockResolvedValue({
+        accountIds: undefined,
+      });
+      investmentTransactionsService.getLlmInvestmentTransactions.mockResolvedValue(
+        {
+          transactionCount: 1,
+          totalAmount: 1500,
+          totalCommission: 0,
+          incomeByCurrency: {},
+          feesByCurrency: {},
+          taxesByCurrency: {},
+          totalQuantity: 10,
+          actionCounts: { BUY: 1 },
+          groupedBy: "security",
+          groups: [],
+          transactions: [
+            {
+              id: "it-listed",
+              transactionDate: "2026-01-15",
+              action: "BUY",
+              accountName: "Brokerage",
+              symbol: "AAPL",
+              securityName: "Apple Inc.",
+              quantity: 10,
+              price: 150,
+              commission: 0,
+              totalAmount: 1500,
+              incomeAmount: 0,
+              incomeCurrency: "USD",
+              currency: "USD",
+              description: null,
+              status: "CLEARED",
+              charges: [],
+              chargeCurrency: "USD",
+              incomeCategoryName: null,
+              grossAmount: null,
+            },
+          ],
+          truncatedTransactionList: false,
+        },
+      );
+      const listed = await handlers["list_investment_transactions"]({}, ctx);
+      const id = (listed.structuredContent as any).transactions[0].id;
+      expect(id).toBe("it-listed");
+
+      server.server.getClientCapabilities.mockReturnValue({
+        elicitation: { form: {} },
+      });
+      elicitInput.mockResolvedValue({ action: "accept" });
+      investmentTransactionsService.previewDeleteInvestmentTransaction.mockImplementation(
+        async (_userId: string, transactionId: string) => ({
+          transactionId,
+          accountName: "Brokerage",
+          action: "BUY",
+          transactionDate: "2026-01-15",
+          symbol: "AAPL",
+          securityName: "Apple Inc.",
+          securityCurrency: "USD",
+          quantity: 10,
+          price: 150,
+          commission: 0,
+          totalAmount: 1500,
+          description: null,
+        }),
+      );
+
+      const result = await handlers["manage_investment_transactions"](
+        { operation: "delete", items: [{ transactionId: id }] },
+        ctx,
+      );
+
+      expect(
+        investmentTransactionsService.previewDeleteInvestmentTransaction,
+      ).toHaveBeenCalledWith("u1", "it-listed");
+      expect(investmentTransactionsService.remove).toHaveBeenCalledWith(
+        "u1",
+        "it-listed",
+      );
+      expect((result.structuredContent as any).id).toBe("it-listed");
+    });
+
     it("shows one bulk delete card and removes each on confirm", async () => {
+      server.server.getClientCapabilities.mockReturnValue({
+        elicitation: { form: {} },
+      });
+      elicitInput.mockResolvedValue({ action: "accept" });
       ctx.setUser({ userId: "u1", scopes: "write" });
       investmentTransactionsService.prepareDeleteInvestmentBulk.mockResolvedValue(
         {

@@ -6,17 +6,20 @@ import { SimplefinClient } from "./providers/simplefin/simplefin.client";
 import { SimplefinTransport } from "./providers/simplefin/simplefin.transport";
 import { SimplefinCredentialsService } from "./simplefin-credentials.service";
 import { SimplefinRequestBudgetService } from "./simplefin-request-budget.service";
+import { SimplefinReadStoreService } from "./simplefin-read-store.service";
 import { Module, type OnModuleInit } from "@nestjs/common";
 import { ConfigModule } from "@nestjs/config";
 import { AccountsModule } from "../accounts/accounts.module";
 import { EncryptionModule } from "../common/encryption/encryption.module";
 import { JobClaimModule } from "../common/jobs/job-claim.module";
 import { NetWorthModule } from "../net-worth/net-worth.module";
+import { CurrenciesModule } from "../currencies/currencies.module";
 import { NotificationsModule } from "../notifications/notifications.module";
 import { PayeesModule } from "../payees/payees.module";
 import { ProviderHealthModule } from "../provider-health/provider-health.module";
 import { TagsModule } from "../tags/tags.module";
 import { TransactionRulesModule } from "../transaction-rules/transaction-rules.module";
+import { TransactionsModule } from "../transactions/transactions.module";
 import { BankSyncConnectionsService } from "./bank-sync-connections.service";
 import { BankSyncController } from "./bank-sync.controller";
 import { BankSyncCredentialsService } from "./bank-sync-credentials.service";
@@ -57,6 +60,13 @@ import { EnableBankingProvider } from "./providers/enable-banking/enable-banking
     // the writer's own manager, inside its transaction.
     TagsModule,
     NetWorthModule,
+    // For RateHistoryCatchUpService: a sync pulls the exchange rate history
+    // its rows reach back to, after the commit, as an import does.
+    CurrenciesModule,
+    // For TransactionsService.remove: "delete mine and import" deletes the
+    // existing transaction a possible duplicate pairs with through the one
+    // delete path, inside the writer's transaction.
+    TransactionsModule,
     // For NotificationDispatchService: the consent reminders and the daily
     // sync's outcomes are written through it so the bank sync categories'
     // matrix channels (immediate email, push) apply. NotificationsModule
@@ -75,6 +85,7 @@ import { EnableBankingProvider } from "./providers/enable-banking/enable-banking
     SimplefinProvider,
     { provide: SimplefinTransport, useFactory: () => new SimplefinTransport() },
     SimplefinRequestBudgetService,
+    SimplefinReadStoreService,
     BankSyncConnectionsService,
     BankSyncWriterService,
     BankSyncPreviewService,

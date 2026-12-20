@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@/test/render';
+import { act, render, screen, fireEvent, waitFor } from '@/test/render';
 import { ScheduledTransactionList } from './ScheduledTransactionList';
 import toast from 'react-hot-toast';
 import { AxiosError, AxiosHeaders } from 'axios';
@@ -28,12 +28,14 @@ vi.mock('@/hooks/useNumberFormat', async () => {
 const mockPost = vi.fn().mockResolvedValue({});
 const mockSkip = vi.fn().mockResolvedValue({});
 const mockDelete = vi.fn().mockResolvedValue({});
+const mockGetLoanOccurrences = vi.fn();
 
 vi.mock('@/lib/scheduled-transactions', () => ({
   scheduledTransactionsApi: {
     post: (...args: any[]) => mockPost(...args),
     skip: (...args: any[]) => mockSkip(...args),
     delete: (...args: any[]) => mockDelete(...args),
+    getLoanOccurrences: (...args: any[]) => mockGetLoanOccurrences(...args),
   },
 }));
 
@@ -41,7 +43,8 @@ vi.mock('@/lib/errors', () => ({
   getErrorMessage: (_error: unknown, fallback: string) => fallback,
 }));
 
-vi.mock('@/lib/utils', () => ({
+vi.mock('@/lib/utils', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/utils')>()),
   parseLocalDate: (d: string) => new Date(d + 'T00:00:00'),
   cn: (...args: any[]) => args.filter(Boolean).join(' '),
 }));
@@ -125,6 +128,79 @@ describe('ScheduledTransactionList', () => {
     expect(screen.getByText('Schedule')).toBeInTheDocument();
     expect(screen.getByText('Auto-Post')).toBeInTheDocument();
     expect(screen.getByText('Actions')).toBeInTheDocument();
+  });
+
+  it('places the Last Paid column between Schedule and Auto-Post', () => {
+    render(<ScheduledTransactionList transactions={[createTransaction()]} />);
+    const headers = screen.getAllByRole('columnheader').map((th) => th.textContent?.replace(/[\u2195\u2191\u2193]/g, '').trim());
+    const lastPaid = headers.indexOf('Last Paid');
+    expect(lastPaid).toBeGreaterThan(-1);
+    expect(headers[lastPaid - 1]).toBe('Schedule');
+    expect(headers[lastPaid + 1]).toBe('Auto-Post');
+  });
+
+  it('shows the date the schedule last posted under Last Paid', () => {
+    const { container } = render(
+      <ScheduledTransactionList transactions={[createTransaction({ lastPostedDate: '2026-11-15' })]} />,
+    );
+    expect(container.querySelector('.ui-sched-last-paid')?.textContent).toBe('2026-11-15');
+  });
+
+  it('sorts from every column header and marks the column in force', () => {
+    const onSortChange = vi.fn();
+    render(
+      <ScheduledTransactionList
+        transactions={[createTransaction()]}
+        sort={{ field: 'lastPaid', direction: 'desc' }}
+        onSortChange={onSortChange}
+      />,
+    );
+    const lastPaid = screen.getByRole('columnheader', { name: /Last Paid/ });
+    expect(lastPaid).toHaveAttribute('aria-sort', 'descending');
+    expect(screen.getByRole('columnheader', { name: /Schedule/ })).toHaveAttribute('aria-sort', 'none');
+    fireEvent.click(lastPaid);
+    expect(onSortChange).toHaveBeenCalledWith('lastPaid');
+    for (const label of ['Name / Payee', 'Account', 'Category', 'Amount', 'Schedule', 'Auto-Post']) {
+      fireEvent.click(screen.getByRole('columnheader', { name: new RegExp(label) }));
+    }
+    expect(onSortChange.mock.calls.map(([field]) => field)).toEqual([
+      'lastPaid',
+      'name',
+      'account',
+      'category',
+      'amount',
+      'schedule',
+      'autoPost',
+    ]);
+  });
+
+  it('draws plain column labels when nothing handles a sort', () => {
+    render(<ScheduledTransactionList transactions={[createTransaction()]} />);
+    for (const header of screen.getAllByRole('columnheader')) {
+      expect(header).not.toHaveAttribute('aria-sort');
+      expect(header).not.toHaveAttribute('tabindex');
+    }
+  });
+
+  it('groups same-day rows only while the list runs in date order', () => {
+    const due = futureDate(5);
+    const rows = [
+      createTransaction({ id: 'a', name: 'A', nextDueDate: due }),
+      createTransaction({ id: 'b', name: 'B', nextDueDate: due }),
+    ];
+    const { container, rerender } = render(<ScheduledTransactionList transactions={rows} />);
+    expect(container.querySelectorAll('[data-same-day]')).toHaveLength(1);
+    rerender(
+      <ScheduledTransactionList transactions={rows} sort={{ field: 'name', direction: 'asc' }} />,
+    );
+    expect(container.querySelectorAll('[data-same-day]')).toHaveLength(0);
+  });
+
+  it('shows a dash under Last Paid for a schedule that has never posted', () => {
+    const { container } = render(
+      <ScheduledTransactionList transactions={[createTransaction({ lastPostedDate: null })]} />,
+    );
+    expect(container.querySelector('.ui-sched-last-paid')?.textContent).toBe('\u2014');
   });
 
   it('renders multiple transactions', () => {
@@ -359,6 +435,37 @@ describe('ScheduledTransactionList', () => {
     expect(screen.getByText('Entertainment')).toBeInTheDocument();
   });
 
+  it('names the whole "Parent: Child" path when the page supplies the label map', () => {
+    const transactions = [createTransaction({
+      category: { id: 'c1', name: 'Groceries', color: '#ff0000' },
+    })];
+    render(
+      <ScheduledTransactionList
+        transactions={transactions}
+        categoryLabelMap={new Map([['c1', 'Food: Groceries']])}
+      />,
+    );
+    expect(screen.getByText('Food: Groceries')).toBeInTheDocument();
+    expect(screen.queryByText('Groceries')).not.toBeInTheDocument();
+  });
+
+  it('falls back to the category own name when the map has no entry for it', () => {
+    const transactions = [createTransaction({
+      category: { id: 'c1', name: 'Groceries', color: '#ff0000' },
+    })];
+    render(<ScheduledTransactionList transactions={transactions} categoryLabelMap={new Map()} />);
+    expect(screen.getByText('Groceries')).toBeInTheDocument();
+  });
+
+  it('draws the account mark ahead of the account name', () => {
+    const transactions = [createTransaction({
+      account: { id: 'a1', name: 'Main Checking', accountType: 'CHEQUING' } as any,
+    })];
+    render(<ScheduledTransactionList transactions={transactions} />);
+    const name = screen.getByText('Main Checking');
+    expect(name.previousElementSibling?.querySelector('svg')).not.toBeNull();
+  });
+
   it('displays Transfer badge for transfer transactions', () => {
     const transactions = [createTransaction({
       isTransfer: true,
@@ -380,6 +487,154 @@ describe('ScheduledTransactionList', () => {
     expect(screen.getByText('Split (2)')).toBeInTheDocument();
   });
 
+  describe('split tooltip', () => {
+    const splitButton = () => screen.getByRole('button', { name: /^Next occurrence:/ });
+
+    it("lists the next occurrence's lines, each with its amount, one per row", () => {
+      const transactions = [createTransaction({
+        isSplit: true,
+        splits: [
+          { categoryId: 'c1', category: { id: 'c1', name: 'Groceries' }, transferAccountId: null, amount: -60, memo: null },
+          { categoryId: null, category: null, transferAccountId: 'a1', transferAccount: { id: 'a1', name: 'Savings' }, amount: -40, memo: 'Rainy day' },
+        ],
+      })];
+      render(
+        <ScheduledTransactionList
+          transactions={transactions}
+          categoryLabelMap={new Map([['c1', 'Food: Groceries']])}
+        />,
+      );
+      expect(splitButton()).toHaveAttribute(
+        'aria-label',
+        'Next occurrence: 2 split lines\nFood: Groceries: $-60.00\n\u2192 Savings: $-40.00 (Rainy day)',
+      );
+      // The browser's own comma-joined title is gone: the tooltip says it.
+      expect(screen.getByText('Split (2)').closest('[title]')).toBeNull();
+    });
+
+    it("lists an override's own lines, naming their accounts from the page", () => {
+      const transactions = [createTransaction({
+        isSplit: true,
+        splits: [
+          { categoryId: 'c1', category: { id: 'c1', name: 'Groceries' }, transferAccountId: null, amount: -60, memo: null },
+          { categoryId: 'c2', category: { id: 'c2', name: 'Dining' }, transferAccountId: null, amount: -40, memo: null },
+        ],
+        nextOverride: {
+          isSplit: true,
+          splits: [
+            { categoryId: 'c1', transferAccountId: null, amount: -70, memo: null },
+            { categoryId: null, transferAccountId: 'a2', amount: -30, memo: null },
+          ],
+        },
+      })];
+      render(
+        <ScheduledTransactionList
+          transactions={transactions}
+          categoryLabelMap={new Map([['c1', 'Food: Groceries']])}
+          accountNameMap={new Map([['a2', 'Vacation']])}
+        />,
+      );
+      expect(splitButton()).toHaveAttribute(
+        'aria-label',
+        'Next occurrence: 2 split lines\nFood: Groceries: $-70.00\n\u2192 Vacation: $-30.00',
+      );
+    });
+
+    it('says when the next occurrence was edited to post unsplit', () => {
+      const transactions = [createTransaction({
+        isSplit: true,
+        splits: [{ categoryId: 'c1', category: { id: 'c1', name: 'Groceries' }, amount: -60, memo: null }],
+        nextOverride: { isSplit: false, splits: null },
+      })];
+      render(<ScheduledTransactionList transactions={transactions} />);
+      expect(
+        screen.getByRole('button', { name: /^The next occurrence is not split/ }),
+      ).toBeInTheDocument();
+    });
+
+    const loanBill = () => createTransaction({
+      amount: -584.59,
+      nextDueDate: '2027-01-03',
+      updatedAt: 'rev-1',
+      isSplit: true,
+      splits: [
+        { categoryId: null, category: null, transferAccountId: 'loan-1', transferAccount: { id: 'loan-1', name: 'Mortgage', accountType: 'MORTGAGE' }, amount: -167.92, memo: 'Principal' },
+        { categoryId: 'ci', category: { id: 'ci', name: 'Interest' }, transferAccountId: null, amount: -416.67, memo: 'Interest' },
+      ],
+    });
+    const pricedProjection = {
+      scheduledTransactionId: 's1',
+      loanAccountId: 'loan-1',
+      status: 'priced',
+      currencyCode: 'CAD',
+      occurrences: [{
+        originalDate: '2027-01-03', dueDate: '2027-01-03', overrideId: null,
+        amount: 584.59, principal: 186.9, interest: 397.69, extraPrincipal: 0,
+        annualRate: 4.5, debtBefore: 99494.13, complete: true, missing: null,
+      }],
+    };
+
+    it("asks for a loan bill's payment when opened, and shows the server's principal and interest", async () => {
+      mockGetLoanOccurrences.mockResolvedValue(pricedProjection);
+      render(<ScheduledTransactionList transactions={[loanBill()]} />);
+      expect(mockGetLoanOccurrences).not.toHaveBeenCalled();
+
+      await act(async () => {
+        fireEvent.pointerEnter(splitButton(), { pointerType: 'mouse' });
+      });
+      expect(mockGetLoanOccurrences).toHaveBeenCalledWith('s1', 1);
+      expect(splitButton()).toHaveAttribute(
+        'aria-label',
+        'Next occurrence: 2 split lines\n\u2192 Mortgage: $-186.90 (Principal)\nInterest: $-397.69 (Interest)\nThis payment: $-584.59',
+      );
+
+      // An answer is kept for its occurrence; opening again asks nothing.
+      await act(async () => {
+        fireEvent.pointerLeave(splitButton(), { pointerType: 'mouse' });
+        fireEvent.pointerEnter(splitButton(), { pointerType: 'mouse' });
+      });
+      expect(mockGetLoanOccurrences).toHaveBeenCalledTimes(1);
+    });
+
+    it("says a failed loan request failed, never shows the template's figures, and asks again", async () => {
+      mockGetLoanOccurrences.mockRejectedValueOnce(new Error('offline'));
+      render(<ScheduledTransactionList transactions={[loanBill()]} />);
+      await act(async () => {
+        fireEvent.pointerEnter(splitButton(), { pointerType: 'mouse' });
+      });
+      const label = splitButton().getAttribute('aria-label') ?? '';
+      expect(label).toContain('could not be loaded');
+      expect(label).not.toContain('-167.92');
+      expect(label).toContain('Mortgage: amount unknown (Principal)');
+
+      mockGetLoanOccurrences.mockResolvedValueOnce(pricedProjection);
+      await act(async () => {
+        fireEvent.pointerLeave(splitButton(), { pointerType: 'mouse' });
+        fireEvent.pointerEnter(splitButton(), { pointerType: 'mouse' });
+      });
+      expect(mockGetLoanOccurrences).toHaveBeenCalledTimes(2);
+      expect(splitButton().getAttribute('aria-label')).toContain('This payment: $-584.59');
+    });
+
+    it('names what is missing when the payment cannot be worked out', async () => {
+      mockGetLoanOccurrences.mockResolvedValue({
+        ...pricedProjection,
+        occurrences: [{
+          ...pricedProjection.occurrences[0],
+          amount: null, principal: null, interest: null,
+          missing: { kind: 'rate', date: '2027-01-03' },
+        }],
+      });
+      render(<ScheduledTransactionList transactions={[loanBill()]} />);
+      await act(async () => {
+        fireEvent.pointerEnter(splitButton(), { pointerType: 'mouse' });
+      });
+      expect(splitButton().getAttribute('aria-label')).toContain(
+        "This payment's principal and interest cannot be worked out. No interest rate is recorded for 2027-01-03.",
+      );
+    });
+  });
+
   it('displays dash when transaction has no category', () => {
     const transactions = [createTransaction({ category: null })];
     render(<ScheduledTransactionList transactions={transactions} />);
@@ -398,6 +653,26 @@ describe('ScheduledTransactionList', () => {
     const transactions = [createTransaction({ frequency: 'WEEKLY' })];
     render(<ScheduledTransactionList transactions={transactions} />);
     expect(screen.getByText('Weekly')).toBeInTheDocument();
+  });
+
+  it('describes a Custom schedule by its rule rather than the word Custom', () => {
+    const transactions = [
+      createTransaction({
+        frequency: 'CUSTOM',
+        customRecurrence: { unit: 'WEEK', interval: 1, weekdays: [1, 3, 5], weekStartsOn: 1 },
+      }),
+    ];
+    render(<ScheduledTransactionList transactions={transactions} />);
+    // The desktop schedule cell and the phone line under the name.
+    expect(screen.getAllByText(/Every week on Mon, Wed, and Fri/).length).toBeGreaterThan(0);
+    expect(screen.queryByText('Custom')).not.toBeInTheDocument();
+  });
+
+  it('falls back to the word Custom for a Custom schedule without a usable rule', () => {
+    const transactions = [createTransaction({ frequency: 'CUSTOM', customRecurrence: null })];
+    render(<ScheduledTransactionList transactions={transactions} />);
+    expect(screen.getAllByText(/Custom/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/frequency\.CUSTOM/)).not.toBeInTheDocument();
   });
 
   it('displays occurrences remaining count', () => {
@@ -442,6 +717,61 @@ describe('ScheduledTransactionList', () => {
   });
 
   // --- Auto-post display ---
+  it("marks a manual bill whose next occurrence posts itself, with the date in its help", () => {
+    const transactions = [
+      createTransaction({ autoPost: false, nextOccurrenceAutoPosts: true, nextDueDate: '2026-12-01' }),
+    ];
+    render(<ScheduledTransactionList transactions={transactions} />);
+    expect(screen.getByText('Next on')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /The occurrence on 2026-12-01 posts automatically/ }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('On')).not.toBeInTheDocument();
+  });
+
+  it('marks an auto-posting bill whose next occurrence is left for a person', () => {
+    const transactions = [
+      createTransaction({ autoPost: true, nextOccurrenceAutoPosts: false, nextDueDate: '2026-12-01' }),
+    ];
+    render(<ScheduledTransactionList transactions={transactions} />);
+    expect(screen.getByText('Next off')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /The occurrence on 2026-12-01 is left for you to post/ }),
+    ).toBeInTheDocument();
+  });
+
+  it('keeps the plain marker when the next occurrence follows the bill', () => {
+    render(
+      <ScheduledTransactionList
+        transactions={[createTransaction({ autoPost: true, nextOccurrenceAutoPosts: true })]}
+      />,
+    );
+    expect(screen.getByText('On')).toBeInTheDocument();
+    expect(screen.queryByText('Next off')).not.toBeInTheDocument();
+  });
+
+  it('shows no auto-post chip for an estimated bill, whatever its legacy flag says', () => {
+    render(
+      <ScheduledTransactionList
+        transactions={[
+          createTransaction({ autoPost: true, amountIsEstimated: true, nextOccurrenceAutoPosts: false }),
+        ]}
+      />,
+    );
+    expect(screen.queryByText('On')).not.toBeInTheDocument();
+    expect(screen.queryByText('Next off')).not.toBeInTheDocument();
+  });
+
+  it("shows an inactive bill's own setting, not a next-occurrence marker", () => {
+    render(
+      <ScheduledTransactionList
+        transactions={[createTransaction({ autoPost: true, isActive: false, nextOccurrenceAutoPosts: false })]}
+      />,
+    );
+    expect(screen.getByText('On')).toBeInTheDocument();
+    expect(screen.queryByText('Next off')).not.toBeInTheDocument();
+  });
+
   it('shows On badge when autoPost is true', () => {
     const transactions = [createTransaction({ autoPost: true })];
     render(<ScheduledTransactionList transactions={transactions} />);
@@ -460,6 +790,157 @@ describe('ScheduledTransactionList', () => {
     render(<ScheduledTransactionList transactions={transactions} />);
     expect(screen.getByRole('button', { name: 'Modified for next occurrence' })).toBeInTheDocument();
     expect(document.querySelector('[title="Modified for next occurrence"]')).toBeNull();
+  });
+
+  // Issue #2096: the next occurrence's estimate is labelled as one, with where
+  // it comes from behind the info button.
+  it('labels an estimated amount and says where it comes from', () => {
+    const transactions = [createTransaction({
+      amount: -999,
+      effectiveAmount: -180,
+      effectiveAmountComplete: true,
+      amountIsEstimated: true,
+      payeeName: 'Gas Co',
+      amountEstimate: {
+        status: 'estimated',
+        currencyCode: 'CAD',
+        months: {},
+        paymentCount: 9,
+        latestPaymentDate: '2025-02-10',
+        growthRate: null,
+        historyMonths: 24,
+        missingPair: null,
+      },
+    })];
+    render(<ScheduledTransactionList transactions={transactions} />);
+    expect(screen.getAllByText('Estimated').length).toBeGreaterThan(0);
+    expect(
+      screen.getAllByRole('button', { name: /Estimated from 9 payments/ }).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it('says only where the estimate comes from when the payment count is withheld', () => {
+    const transactions = [createTransaction({
+      amountIsEstimated: true,
+      effectiveAmount: -180,
+      effectiveAmountComplete: true,
+      amountEstimate: {
+        status: 'estimated',
+        currencyCode: 'CAD',
+        months: {},
+        paymentCount: null,
+        latestPaymentDate: null,
+        growthRate: null,
+        historyMonths: 24,
+        missingPair: null,
+      },
+    })];
+    render(<ScheduledTransactionList transactions={transactions} />);
+    expect(
+      screen.getAllByRole('button', {
+        name: "Estimated from the payee and category's payment history.",
+      }).length,
+    ).toBeGreaterThan(0);
+  });
+
+  // Issue #2164: an estimated transfer names its destination, and says when
+  // what that account owes raised the next payment.
+  it("says an estimated transfer's next payment was raised to what its destination owes", () => {
+    const transactions = [createTransaction({
+      isTransfer: true,
+      transferAccountId: 'card-1',
+      transferAccount: { id: 'card-1', name: 'Visa' } as never,
+      nextDueDate: '2025-02-26',
+      amountIsEstimated: true,
+      effectiveAmount: -2700,
+      effectiveAmountComplete: true,
+      amountEstimate: {
+        status: 'estimated',
+        currencyCode: 'CAD',
+        months: { '2025-02': { amount: -2000, basis: 'recent' } },
+        paymentCount: null,
+        latestPaymentDate: null,
+        growthRate: null,
+        historyMonths: 24,
+        missingPair: null,
+        floors: [
+          {
+            after: '2025-02-05',
+            through: '2025-03-05',
+            months: { '2025-02': { amount: -2700, basis: 'balance' } },
+          },
+        ],
+      },
+    })];
+    render(<ScheduledTransactionList transactions={transactions} />);
+    expect(
+      screen.getAllByRole('button', {
+        name: 'Estimated from the history of transfers to Visa. Raised to cover what Visa owes for this payment.',
+      }).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("says an estimated transfer's payment holds the spending still expected this cycle", () => {
+    const transactions = [createTransaction({
+      isTransfer: true,
+      transferAccountId: 'card-1',
+      transferAccount: { id: 'card-1', name: 'Visa' } as never,
+      nextDueDate: '2025-02-26',
+      amountIsEstimated: true,
+      effectiveAmount: -3400,
+      effectiveAmountComplete: true,
+      amountEstimate: {
+        status: 'estimated',
+        currencyCode: 'CAD',
+        months: { '2025-02': { amount: -2000, basis: 'recent' } },
+        paymentCount: null,
+        latestPaymentDate: null,
+        growthRate: null,
+        historyMonths: 24,
+        missingPair: null,
+        floors: [
+          {
+            after: '2025-02-05',
+            through: '2025-03-05',
+            months: { '2025-02': { amount: -3400, basis: 'projected' } },
+          },
+        ],
+      },
+    })];
+    render(<ScheduledTransactionList transactions={transactions} />);
+    expect(
+      screen.getAllByRole('button', {
+        name: 'Estimated from the history of transfers to Visa. Raised to cover what Visa has charged this cycle plus the spending expected before its statement closes.',
+      }).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it('shows a moved occurrence at its own month estimate, not as modified', () => {
+    const transactions = [createTransaction({
+      amountIsEstimated: true,
+      effectiveAmount: -242,
+      effectiveAmountComplete: true,
+      nextOverride: {
+        amount: null,
+        isSplit: null,
+        overrideDate: '2026-11-28',
+        effectiveAmount: -180,
+        effectiveAmountComplete: true,
+      },
+      amountEstimate: null,
+    })];
+    render(<ScheduledTransactionList transactions={transactions} />);
+    expect(screen.queryByRole('button', { name: 'Modified for next occurrence' })).toBeNull();
+    expect(screen.getAllByText('Estimated').length).toBeGreaterThan(0);
+  });
+
+  it('does not label an amount an override states', () => {
+    const transactions = [createTransaction({
+      amountIsEstimated: true,
+      nextOverride: { amount: -250, overrideDate: null },
+    })];
+    render(<ScheduledTransactionList transactions={transactions} />);
+    expect(screen.queryByText('Estimated')).not.toBeInTheDocument();
   });
 
   it('shows dash when autoPost is false', () => {
@@ -1283,6 +1764,47 @@ describe('ScheduledTransactionList - foreign currency', () => {
     expect(
       screen.getByRole('button', { name: 'The amount the biller charges, in its own currency' }),
     ).toBeInTheDocument();
+  });
+
+  // Issue #2458: an estimated foreign bill's second line is its month's
+  // biller-currency estimate, never the stored snapshot.
+  it("shows an estimated foreign bill's biller-currency estimate, not the snapshot", () => {
+    const estimated = (months: Record<string, unknown>) =>
+      createTransaction({
+        amount: -140,
+        currencyCode: 'CAD',
+        originalAmount: -100,
+        originalCurrencyCode: 'USD',
+        exchangeRate: 1.4,
+        nextDueDate: '2026-12-15',
+        amountIsEstimated: true,
+        effectiveAmount: -154,
+        amountEstimate: {
+          status: Object.keys(months).length > 0 ? 'estimated' : 'no-history',
+          currencyCode: 'CAD',
+          originalCurrencyCode: 'USD',
+          exchangeRate: 1.4,
+          months,
+          paymentCount: 3,
+          latestPaymentDate: '2026-11-01',
+          growthRate: null,
+          historyMonths: 24,
+          missingPair: null,
+        },
+      } as never);
+    const { unmount } = render(
+      <ScheduledTransactionList
+        transactions={[
+          estimated({ '2026-12': { amount: -154, basis: 'recent', originalAmount: -110 } }),
+        ]}
+      />,
+    );
+    expect(screen.getByText('USD 110.00')).toBeInTheDocument();
+    expect(screen.queryByText('USD 100.00')).not.toBeInTheDocument();
+    unmount();
+
+    render(<ScheduledTransactionList transactions={[estimated({})]} />);
+    expect(screen.queryByText(/USD \d/)).not.toBeInTheDocument();
   });
 
   it('shows no second line for an ordinary schedule', () => {

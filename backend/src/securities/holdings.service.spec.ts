@@ -1,5 +1,9 @@
+import { LessThanOrEqual } from "typeorm";
 import { NotFoundException, ForbiddenException } from "@nestjs/common";
-import { HoldingsService } from "./holdings.service";
+import {
+  HoldingsService,
+  MATURED_HOLDINGS_LOOKBACK_DAYS,
+} from "./holdings.service";
 import { Holding } from "./entities/holding.entity";
 import {
   InvestmentTransaction,
@@ -315,6 +319,39 @@ describe("HoldingsService", () => {
       expect(result.averageCost).toBe(10);
     });
 
+    it("keeps a cover's cost out of the long position it leaves (spec 2.1)", async () => {
+      // Short 10, then buy 15 at 10: ten settle the short, and only the five
+      // beyond it, at 50, are the long position's basis.
+      investmentTransactionsRepository.find.mockResolvedValue([
+        {
+          id: "tx-1",
+          action: InvestmentAction.SHORT_SELL,
+          quantity: 10,
+          price: 50,
+          transactionDate: "2025-01-01",
+          createdAt: new Date("2025-01-01"),
+        },
+        {
+          id: "tx-2",
+          action: InvestmentAction.BUY_TO_COVER,
+          quantity: 15,
+          price: 10,
+          transactionDate: "2025-02-01",
+          createdAt: new Date("2025-02-01"),
+        },
+      ]);
+
+      const result = await service.getHoldingAt(
+        "11111111-1111-1111-1111-111111111111",
+        "acc-1",
+        "sec-1",
+        "2025-03-01",
+      );
+
+      expect(result.quantity).toBe(5);
+      expect(result.averageCost).toBe(10);
+    });
+
     it("multiplies by a split ratio rather than adding it", async () => {
       investmentTransactionsRepository.find.mockResolvedValue([
         {
@@ -378,6 +415,39 @@ describe("HoldingsService", () => {
       expect(result.quantity).toBe(25);
       // No cost was supplied for shares booked without a purchase.
       expect(result.averageCost).toBe(0);
+    });
+
+    it("adds a priced ADD_SHARES at its cost, as the full rebuild does (Add Shares example 2)", async () => {
+      investmentTransactionsRepository.find.mockResolvedValue([
+        {
+          id: "tx-add",
+          action: InvestmentAction.ADD_SHARES,
+          quantity: 100,
+          price: 40,
+          totalAmount: 0,
+          transactionDate: "2025-01-01",
+          createdAt: new Date("2025-01-01"),
+        },
+        {
+          id: "tx-buy",
+          action: InvestmentAction.BUY,
+          quantity: 100,
+          price: 50,
+          totalAmount: 5000,
+          transactionDate: "2025-01-05",
+          createdAt: new Date("2025-01-05"),
+        },
+      ]);
+
+      const result = await service.getHoldingAt(
+        "11111111-1111-1111-1111-111111111111",
+        "acc-1",
+        "sec-1",
+        "2025-03-01",
+      );
+
+      // (100 x 40 + 100 x 50) / 200.
+      expect(result).toEqual({ quantity: 200, averageCost: 45 });
     });
 
     it("excludes the supplied transaction id (used by SPLIT edit preview)", async () => {
@@ -1054,6 +1124,35 @@ describe("HoldingsService", () => {
       expect(mockQueryRunner.manager.remove).not.toHaveBeenCalled();
     });
 
+    it("cuts the ledger replay at the user's today, not the server's (#2365 g)", async () => {
+      // 12:00 UTC on 2026-11-27 is already 2026-11-28 in Kiritimati.
+      jest.useFakeTimers({
+        now: new Date("2026-11-27T12:00:00Z"),
+        doNotFake: ["nextTick", "setImmediate", "queueMicrotask"],
+      });
+      try {
+        mockQueryRunner.manager.query.mockResolvedValue([
+          { timezone: "Pacific/Kiritimati", last_client_timezone: null },
+        ]);
+        stubReads([{ ...mockHolding, quantity: 150, averageCost: 15 }], []);
+        const ledgerRead = mockQueryRunner.manager.find.mock;
+
+        await service.findLedgerDiscrepancies(
+          USER,
+          mockQueryRunner.manager as never,
+        );
+
+        const call = ledgerRead.calls.find(
+          (c: unknown[]) => c[0] === InvestmentTransaction,
+        );
+        expect(call![1].where.transactionDate).toEqual(
+          LessThanOrEqual("2026-11-28"),
+        );
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it("reports nothing when the stored row already equals the replay", async () => {
       stubReads(
         [{ ...mockHolding, quantity: 150, averageCost: 2500 / 150 }],
@@ -1115,6 +1214,44 @@ describe("HoldingsService", () => {
       expect(found).toEqual([]);
     });
 
+    it("replays a covered short's long remainder at only the units beyond the short", async () => {
+      const covered = [
+        {
+          id: "tx-short",
+          accountId: "acc-1",
+          securityId: "sec-1",
+          action: InvestmentAction.SHORT_SELL,
+          transactionDate: "2026-01-01",
+          quantity: 10,
+          price: 50,
+          commission: 0,
+          createdAt: new Date("2026-04-01T00:00:00.000Z"),
+        },
+        {
+          id: "tx-cover",
+          accountId: "acc-1",
+          securityId: "sec-1",
+          action: InvestmentAction.BUY_TO_COVER,
+          transactionDate: "2026-02-01",
+          quantity: 15,
+          price: 10,
+          commission: 0,
+          createdAt: new Date("2026-04-01T00:00:00.000Z"),
+        },
+      ];
+      stubReads([{ ...mockHolding, quantity: 5, averageCost: 30 }], covered);
+
+      const found = await service.findLedgerDiscrepancies(
+        USER,
+        mockQueryRunner.manager as never,
+      );
+
+      // The whole 150 blended into five shares read 30 a share.
+      expect(found).toHaveLength(1);
+      expect(found[0].replayedQuantity).toBeCloseTo(5, 8);
+      expect(found[0].replayedAverageCost).toBeCloseTo(10, 8);
+    });
+
     it("still reports a short position whose stored average a rebuild would change", async () => {
       stubReads(
         [{ ...mockHolding, quantity: -10, averageCost: 30 }],
@@ -1158,6 +1295,7 @@ describe("HoldingsService", () => {
         quantity: 100,
         averageCost: 150,
         costBasis: 15000,
+        currencyCode: "USD",
       });
       expect(result.holdings[1]).toEqual({
         id: "hold-2",
@@ -1166,7 +1304,56 @@ describe("HoldingsService", () => {
         quantity: 50,
         averageCost: 300,
         costBasis: 15000,
+        currencyCode: "USD",
       });
+      expect(result.currencyCode).toBe("USD");
+      expect(result.currenciesMixed).toBe(false);
+      expect(result.knownCostBasis).toBe(30000);
+      expect(result.costBasisByCurrency).toEqual([
+        {
+          currencyCode: "USD",
+          costBasis: 30000,
+          knownCostBasis: 30000,
+          complete: true,
+        },
+      ]);
+    });
+
+    it("does not add holdings in different currencies into one total (L-6)", async () => {
+      const usd = { ...mockHolding, quantity: 10, averageCost: 100 };
+      const eur = {
+        ...mockHolding2,
+        quantity: 5,
+        averageCost: 200,
+        security: { ...mockSecurity2, currencyCode: "EUR" },
+      };
+      holdingsRepository.createQueryBuilder.mockReturnValue(
+        createMockQueryBuilder([usd, eur]),
+      );
+
+      const result = await service.getHoldingsSummary(
+        "11111111-1111-1111-1111-111111111111",
+        "acc-1",
+      );
+
+      expect(result.totalCostBasis).toBeNull();
+      expect(result.knownCostBasis).toBeNull();
+      expect(result.currencyCode).toBeNull();
+      expect(result.currenciesMixed).toBe(true);
+      expect(result.costBasisByCurrency).toEqual([
+        {
+          currencyCode: "EUR",
+          costBasis: 1000,
+          knownCostBasis: 1000,
+          complete: true,
+        },
+        {
+          currencyCode: "USD",
+          costBasis: 1000,
+          knownCostBasis: 1000,
+          complete: true,
+        },
+      ]);
     });
 
     it("returns empty summary when no holdings exist", async () => {
@@ -1181,6 +1368,8 @@ describe("HoldingsService", () => {
       expect(result.totalHoldings).toBe(0);
       expect(result.totalQuantity).toBe(0);
       expect(result.totalCostBasis).toBe(0);
+      expect(result.currencyCode).toBeNull();
+      expect(result.costBasisByCurrency).toEqual([]);
       expect(result.holdings).toHaveLength(0);
     });
 
@@ -1309,6 +1498,26 @@ describe("HoldingsService", () => {
         holdingsUpdated: 0,
         holdingsDeleted: 0,
       });
+    });
+
+    it("cuts the ledger off at the user's today, not the server's (#2365)", async () => {
+      // 12:00 UTC on 2026-11-27 is already 2026-11-28 in Kiritimati.
+      jest.useFakeTimers({ now: new Date("2026-11-27T12:00:00Z") });
+      try {
+        mockQueryRunner.manager.query.mockResolvedValue([
+          { timezone: "Pacific/Kiritimati", last_client_timezone: null },
+        ]);
+        accountsRepository.find.mockResolvedValue([mockAccount]);
+
+        await service.rebuildFromTransactions(
+          "11111111-1111-1111-1111-111111111111",
+        );
+
+        const ledgerRead = investmentTransactionsRepository.find.mock.calls[0];
+        expect(ledgerRead[0].where.transactionDate._value).toBe("2026-11-28");
+      } finally {
+        jest.useRealTimers();
+      }
     });
 
     it("deletes existing holdings and rebuilds from buy transactions", async () => {
@@ -1933,6 +2142,69 @@ describe("HoldingsService", () => {
       expect(result.holdingsCreated).toBe(1);
     });
 
+    /**
+     * Invariant: the stored average cost is the one the live replays compute
+     * for a priced ADD_SHARES (INV-HOLDING-002, Add Shares example 2), and an
+     * ADD_SHARES priced 0 is the unpriced one it always was.
+     * Minimal mutation: route a priced ADD_SHARES back through the
+     * quantity-only branch of `computeHoldingsMap`.
+     */
+    it.each([
+      // 100 @ 40 + 100 @ 50 = 9,000 for 200; 100 sold at the 45 average.
+      [40, 45],
+      // No cost joined: 5,000 for 200; 100 sold at 25 leaves 2,500 for 100.
+      [0, 25],
+      [null, 25],
+    ])(
+      "replays an ADD_SHARES priced %p into an average cost of %p",
+      async (price, averageCost) => {
+        accountsRepository.find.mockResolvedValue([mockAccount]);
+        investmentTransactionsRepository.find.mockResolvedValue([
+          {
+            id: "add",
+            accountId: "acc-1",
+            securityId: "sec-1",
+            action: InvestmentAction.ADD_SHARES,
+            quantity: 100,
+            price,
+            totalAmount: 0,
+            transactionDate: "2024-01-01",
+            createdAt: new Date("2024-01-01"),
+          },
+          {
+            id: "buy",
+            accountId: "acc-1",
+            securityId: "sec-1",
+            action: InvestmentAction.BUY,
+            quantity: 100,
+            price: 50,
+            totalAmount: 5000,
+            transactionDate: "2024-01-10",
+            createdAt: new Date("2024-01-10"),
+          },
+          {
+            id: "sell",
+            accountId: "acc-1",
+            securityId: "sec-1",
+            action: InvestmentAction.SELL,
+            quantity: 100,
+            price: 60,
+            totalAmount: 6000,
+            transactionDate: "2024-02-10",
+            createdAt: new Date("2024-02-10"),
+          },
+        ]);
+
+        await service.rebuildFromTransactions(
+          "11111111-1111-1111-1111-111111111111",
+        );
+
+        expect(mockQrRepo.create).toHaveBeenCalledWith(
+          expect.objectContaining({ quantity: 100, averageCost }),
+        );
+      },
+    );
+
     it("skips transactions without securityId", async () => {
       accountsRepository.find.mockResolvedValue([mockAccount]);
       holdingsRepository.find.mockResolvedValue([]);
@@ -2470,6 +2742,115 @@ describe("HoldingsService", () => {
         ),
       ).resolves.toBeUndefined();
     });
+
+    // docs/specs/money-investment-activities.md section 2 (issue #2975).
+    describe("a short position", () => {
+      const USER = "11111111-1111-1111-1111-111111111111";
+      const row = (
+        id: string,
+        action: InvestmentAction,
+        quantity: number,
+        transactionDate: string,
+        extra: Record<string, unknown> = {},
+      ) => ({
+        id,
+        accountId: "acc-1",
+        securityId: "sec-1",
+        action,
+        quantity,
+        transactionDate,
+        security: { symbol: "AAPL" },
+        ...extra,
+      });
+
+      it("lets a short sale take the position below zero, and covers bring it back in steps", async () => {
+        accountsRepository.find.mockResolvedValue([mockAccount]);
+        investmentTransactionsRepository.find.mockResolvedValue([
+          row("a", InvestmentAction.BUY, 2, "2024-01-01"),
+          row("b", InvestmentAction.SHORT_SELL, 6, "2024-02-01"),
+          row("c", InvestmentAction.BUY_TO_COVER, 1, "2024-03-01"),
+          row("d", InvestmentAction.SPLIT, 2, "2024-04-01"),
+          row("e", InvestmentAction.BUY_TO_COVER, 6, "2024-05-01"),
+        ]);
+
+        await expect(
+          service.validateNoNegativeHoldingsHistory(USER),
+        ).resolves.toBeUndefined();
+      });
+
+      it("still refuses a plain SELL that adds to a short", async () => {
+        accountsRepository.find.mockResolvedValue([mockAccount]);
+        investmentTransactionsRepository.find.mockResolvedValue([
+          row("a", InvestmentAction.SHORT_SELL, 4, "2024-02-01"),
+          row("b", InvestmentAction.SELL, 1, "2024-03-01"),
+        ]);
+
+        await expect(
+          service.validateNoNegativeHoldingsHistory(USER),
+        ).rejects.toThrow(/negative/i);
+      });
+
+      it("lets a transfer out move a short in, when its paired leg reduces a short", async () => {
+        const out = row("out", InvestmentAction.TRANSFER_OUT, 4, "2024-03-01", {
+          accountId: "acc-2",
+          linkedTransactionId: "in",
+        });
+        const back = row("in", InvestmentAction.TRANSFER_IN, 4, "2024-03-01", {
+          linkedTransactionId: "out",
+        });
+        const sale = row("s", InvestmentAction.SHORT_SELL, 4, "2024-02-01");
+        accountsRepository.find.mockResolvedValue([mockAccount]);
+        investmentTransactionsRepository.find
+          .mockResolvedValueOnce([sale, out, back])
+          // The paired leg's own account, replayed up to it.
+          .mockResolvedValueOnce([sale, back]);
+
+        await expect(
+          service.validateNoNegativeHoldingsHistory(USER),
+        ).resolves.toBeUndefined();
+      });
+
+      it("refuses one whose paired leg reduces a position only oversold, not short", async () => {
+        // The cost-basis replay reads no short there either: a plain SELL took
+        // it below zero (history from before this check), so there is no
+        // credit to move and the transfer out is an oversell.
+        const out = row("out", InvestmentAction.TRANSFER_OUT, 4, "2024-03-01", {
+          accountId: "acc-2",
+          linkedTransactionId: "in",
+        });
+        const back = row("in", InvestmentAction.TRANSFER_IN, 4, "2024-03-01", {
+          linkedTransactionId: "out",
+        });
+        const oversold = row("s", InvestmentAction.SELL, 4, "2024-02-01");
+        accountsRepository.find.mockResolvedValue([mockAccount]);
+        investmentTransactionsRepository.find
+          .mockResolvedValueOnce([out, back])
+          // The paired leg's own account, replayed up to it.
+          .mockResolvedValueOnce([oversold, back]);
+
+        await expect(
+          service.validateNoNegativeHoldingsHistory(USER),
+        ).rejects.toThrow(/negative/i);
+      });
+
+      it("refuses a transfer out of shares never held whose paired leg is not a short", async () => {
+        const out = row("out", InvestmentAction.TRANSFER_OUT, 4, "2024-03-01", {
+          accountId: "acc-2",
+          linkedTransactionId: "in",
+        });
+        const back = row("in", InvestmentAction.TRANSFER_IN, 4, "2024-03-01", {
+          linkedTransactionId: "out",
+        });
+        accountsRepository.find.mockResolvedValue([mockAccount]);
+        investmentTransactionsRepository.find
+          .mockResolvedValueOnce([out, back])
+          .mockResolvedValueOnce([back]);
+
+        await expect(
+          service.validateNoNegativeHoldingsHistory(USER),
+        ).rejects.toThrow(/negative/i);
+      });
+    });
   });
 
   describe("removeAllForUser", () => {
@@ -2634,6 +3015,64 @@ describe("HoldingsService", () => {
         "11111111-1111-1111-1111-111111111111",
         expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
       );
+    });
+
+    it("keeps rebuilding the later users when one user's rebuild fails", async () => {
+      mockQueryRunner.manager.query.mockResolvedValueOnce([
+        {
+          user_id: "11111111-1111-1111-1111-111111111111",
+          timezone: "UTC",
+          last_client_timezone: null,
+        },
+        {
+          user_id: "22222222-2222-2222-2222-222222222222",
+          timezone: "UTC",
+          last_client_timezone: null,
+        },
+      ]);
+      mockQueryRunner.manager.query.mockResolvedValueOnce([
+        { user_id: "11111111-1111-1111-1111-111111111111" },
+        { user_id: "22222222-2222-2222-2222-222222222222" },
+      ]);
+      const done = {
+        holdingsCreated: 0,
+        holdingsUpdated: 0,
+        holdingsDeleted: 0,
+      };
+      const rebuildSpy = jest
+        .spyOn(service, "rebuildFromTransactions")
+        .mockRejectedValueOnce(new Error("boom"))
+        .mockResolvedValueOnce(done);
+
+      await service.applyMaturedInvestmentHoldings();
+
+      expect(rebuildSpy).toHaveBeenCalledTimes(2);
+      expect(rebuildSpy).toHaveBeenLastCalledWith(
+        "22222222-2222-2222-2222-222222222222",
+        expect.any(String),
+      );
+    });
+
+    it("selects rows dated in the look-back window up to the user's today", async () => {
+      mockQueryRunner.manager.query.mockResolvedValueOnce([
+        {
+          user_id: "11111111-1111-1111-1111-111111111111",
+          timezone: "UTC",
+          last_client_timezone: null,
+        },
+      ]);
+      mockQueryRunner.manager.query.mockResolvedValueOnce([]);
+
+      await service.applyMaturedInvestmentHoldings();
+
+      const [sql, params] = mockQueryRunner.manager.query.mock.calls[1];
+      expect(sql).not.toMatch(/transaction_date\s*=\s*\$2/);
+      expect(params).toEqual([
+        ["11111111-1111-1111-1111-111111111111"],
+        expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+        MATURED_HOLDINGS_LOOKBACK_DAYS,
+      ]);
+      expect(sql).toContain("AT TIME ZONE 'Etc/GMT+12'");
     });
 
     it("does nothing when there are no users", async () => {

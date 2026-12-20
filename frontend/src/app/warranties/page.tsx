@@ -49,7 +49,7 @@ import type {
   WarrantyStatusFilter,
   WarrantySummary,
 } from '@/types/warranty';
-import { docsUrl } from '@/lib/docs-links';
+import { useMobileAddAction } from '@/store/mobileAddActionStore';
 
 const WarrantyForm = dynamic(
   () => import('@/components/warranties/WarrantyForm').then((m) => m.WarrantyForm),
@@ -431,13 +431,17 @@ function WarrantiesContent() {
     );
   }
 
+  // Adding is the owner's, as the header button is.
+  useMobileAddAction(readOnly ? null : t('page.newButton'), openNew);
+
   return (
     <PageLayout>
       <main className="px-4 sm:px-6 lg:px-12 pt-6 pb-8">
         <PageHeader
           title={t('page.title')}
+          eyebrow={t('page.eyebrow')}
           subtitle={t('page.subtitle')}
-          helpUrl={docsUrl('warranties')}
+          help='warranties'
           actions={
             readOnly ? undefined : (
               // The screen's one primary action; adding is the owner's.
@@ -455,6 +459,7 @@ function WarrantiesContent() {
           {...tourAnchor(TOUR_ANCHORS.warrantiesSummary)}
         >
           <SummaryCard
+            lead
             label={t('page.summary.expiring')}
             value={summaryValue(summary?.counts.expiring)}
             hint={summary && !summaryFailed ? t('page.summary.expiringHint', { days: formatNumber(summary.windowDays, 0) }) : undefined}

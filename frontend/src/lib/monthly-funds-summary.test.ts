@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { monthlyFundsSummary } from './monthly-funds-summary';
-import type { IncomeVsExpensesResponse } from '@/types/built-in-reports';
+import { monthlyFundsSummary, spentFromBreakdown } from './monthly-funds-summary';
+import type {
+  IncomeVsExpensesResponse,
+  MonthlyCategoryBreakdownResponse,
+} from '@/types/built-in-reports';
 
 const totals = { income: 3279, expenses: 8486, net: -5207, knownIncome: 3279, knownExpenses: 8486, knownNet: -5207 };
 const item = (period: string, income: number, expenses: number) => ({
@@ -57,6 +60,49 @@ describe('monthlyFundsSummary', () => {
     expect(s.showOutflows).toBe(false);
   });
 
+  it("reads the filtered table's expenses when given them (spec 11.5.1)", () => {
+    // August's server Balance subtracts every expense; the filtered spend is 500.
+    const withServerBalance = response({
+      buckets: [
+        {
+          ...response().buckets![0],
+          data: [flow('2026-07', 0), { ...flow('2026-08', 4516), balance: -691, balancePercent: -8.86 }],
+        },
+      ],
+    });
+    const s = monthlyFundsSummary(withServerBalance, 'household', ['2026-07', '2026-08'], {
+      valuesByMonth: { '2026-07': 0, '2026-08': 500 },
+      missingCurrencies: [],
+      excludedCount: 0,
+    });
+    // 3,279 + 4,516 - 500 = 7,295, over 7,795.
+    expect(s.columns[1]).toMatchObject({ expenses: 500, balance: 7295, balancePercent: 93.59 });
+    // An empty column of the table is a known 0.
+    expect(s.columns[0]).toMatchObject({ known: true, expenses: 0, balance: 3000, balancePercent: 100 });
+    expect(s.complete).toBe(true);
+  });
+
+  it('reads a column the table did not list as unknown, never 0', () => {
+    const s = monthlyFundsSummary(response(), 'household', ['2026-07', '2026-08'], {
+      valuesByMonth: { '2026-08': 500 },
+      missingCurrencies: [],
+      excludedCount: 0,
+    });
+    expect(s.columns[0]).toMatchObject({ expenses: null, balance: null, balancePercent: null });
+    expect(s.columns[1]).toMatchObject({ balance: 7295 });
+  });
+
+  it("makes Balance a subtotal on a gap in the table's expenses", () => {
+    const s = monthlyFundsSummary(response(), 'household', ['2026-08'], {
+      valuesByMonth: { '2026-08': 500 },
+      missingCurrencies: ['EUR'],
+      excludedCount: 1,
+    });
+    expect(s.complete).toBe(false);
+    expect(s.missingCurrencies).toEqual(['EUR']);
+    expect(s.columns[0]).toMatchObject({ balance: 7295, balancePercent: null });
+  });
+
   it('shows the outflows row only when a shown month has some', () => {
     const r = response();
     r.buckets![0].data = [flow('2026-07', 0, 300), flow('2026-08', 4516)];
@@ -108,12 +154,65 @@ describe('monthlyFundsSummary', () => {
     ).toBe(false);
   });
 
+  it("reads each year as the server answered it, the months folded there", () => {
+    const year = (period: string, income: number, expenses: number) => ({
+      ...item(period, income, expenses),
+      periodStart: `${period}-01-01`,
+      periodEnd: `${period}-12-31`,
+    });
+    const r = response({ data: [year('2025', 500, 100), year('2026', 6279, 10486)] });
+    r.buckets![0].data = [{ ...year('2026', 0, 0), taggedInflows: 4516, taggedOutflows: 300 }];
+    const s = monthlyFundsSummary(r, 'household', ['2025', '2026', '2027']);
+    // 2026: 6279 + 4516 - 10486 - 300 = 9.
+    expect(s.columns[1]).toMatchObject({
+      month: '2026',
+      known: true,
+      income: 6279,
+      taggedInflows: 4516,
+      expenses: 10486,
+      taggedOutflows: 300,
+      balance: 9,
+    });
+    // A year in the answer with no tagged row has known-zero flows.
+    expect(s.columns[0]).toMatchObject({ known: true, taggedInflows: 0, balance: 400 });
+    // A year the answer does not cover is unknown, never zero.
+    expect(s.columns[2]).toMatchObject({ known: false, income: null, balance: null });
+    expect(s.showOutflows).toBe(true);
+  });
+
+  // The period's 0.015 of income, 0.005 of tagged inflows, 0.005 of expenses
+  // and 0.004 of outflows read 0.02, 0.01, 0.01 and 0.00: a Balance of the four
+  // readings was 0.02 where the server's, folded first, is 0.01 (issue #2413).
+  it("reads the server's Balance and Balance %, not one of the four readings", () => {
+    const r = response({ data: [item('2026-08', 0.02, 0.01)] });
+    r.buckets![0].data = [{ ...flow('2026-08', 0.01, 0), balance: 0.01, balancePercent: 55 }];
+    expect(monthlyFundsSummary(r, 'household', ['2026-08']).columns[0]).toMatchObject({
+      balance: 0.01,
+      balancePercent: 55,
+    });
+  });
+
   it('withholds the percentage when nothing came in', () => {
     const r = response({ data: [item('2026-08', 0, 100)] });
     r.buckets![0].data = [flow('2026-08', 0)];
     expect(monthlyFundsSummary(r, 'household', ['2026-08']).columns[0]).toMatchObject({
       balance: -100,
       balancePercent: null,
+    });
+  });
+});
+
+describe('spentFromBreakdown', () => {
+  it("reads the table's expenses and its gaps", () => {
+    const response = {
+      summary: { expenses: { valuesByMonth: { '2026-02': 200 } } },
+      missingCurrencies: ['EUR'],
+      excludedCount: 2,
+    } as unknown as MonthlyCategoryBreakdownResponse;
+    expect(spentFromBreakdown(response)).toEqual({
+      valuesByMonth: { '2026-02': 200 },
+      missingCurrencies: ['EUR'],
+      excludedCount: 2,
     });
   });
 });

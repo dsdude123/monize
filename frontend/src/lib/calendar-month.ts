@@ -69,7 +69,8 @@ function pad2(value: number): string {
   return String(value).padStart(2, '0');
 }
 
-function toDateString(year: number, month: number, day: number): string {
+/** `YYYY-MM-DD` of a civil year, month (1-12) and day. */
+export function formatYmd(year: number, month: number, day: number): string {
   return `${String(year).padStart(4, '0')}-${pad2(month)}-${pad2(day)}`;
 }
 
@@ -122,7 +123,7 @@ function previousDay(year: number, month: number, day: number): [number, number,
 export function monthGridDays(month: string, weekStartsOn: WeekStart): string[] {
   const [year, monthNumber] = requireMonth(month, 'month');
 
-  const leading = (dayOfWeek(toDateString(year, monthNumber, 1)) - weekStartsOn + 7) % 7;
+  const leading = (dayOfWeek(formatYmd(year, monthNumber, 1)) - weekStartsOn + 7) % 7;
   const length = leading + daysInMonth(year, monthNumber);
   const total = Math.ceil(length / 7) * 7;
 
@@ -131,7 +132,7 @@ export function monthGridDays(month: string, weekStartsOn: WeekStart): string[] 
 
   const days: string[] = [];
   for (let index = 0; index < total; index++) {
-    days.push(toDateString(...cursor));
+    days.push(formatYmd(...cursor));
     cursor = nextDay(...cursor);
   }
   return days;
@@ -150,7 +151,7 @@ export function shiftDate(date: string, delta: number): string {
   for (let step = 0; step < Math.abs(delta); step++) {
     cursor = delta > 0 ? nextDay(...cursor) : previousDay(...cursor);
   }
-  return toDateString(...cursor);
+  return formatYmd(...cursor);
 }
 
 /**
@@ -232,4 +233,70 @@ export function classifyCalendarDay(date: string, today: string): CalendarDayPos
   if (date < today) return 'past';
   if (date > today) return 'future';
   return 'today';
+}
+
+/** The first and last days of `month`, as a date range a register filter takes. */
+export function monthDateRange(month: string): { startDate: string; endDate: string } {
+  const [year, monthNumber] = requireMonth(month, 'month');
+  return {
+    startDate: formatYmd(year, monthNumber, 1),
+    endDate: formatYmd(year, monthNumber, daysInMonth(year, monthNumber)),
+  };
+}
+
+/**
+ * The month a calendar opens on for a register's date range: today's month,
+ * moved into the range when it falls outside it.
+ *
+ * So a range of one month opens on that month, a range that runs up to today
+ * (Last 30 Days, Year to Date) opens on today's, and a range wholly in the past
+ * or the future opens on the month nearest today. An empty or malformed bound
+ * is no bound, which is what the register makes of it too: no range at all
+ * opens on today's month.
+ */
+export function monthForDateRange(startDate: string, endDate: string, today: string): string {
+  let month = monthOf(today);
+  if (isCalendarDate(endDate) && monthOf(endDate) < month) month = monthOf(endDate);
+  if (isCalendarDate(startDate) && monthOf(startDate) > month) month = monthOf(startDate);
+  return month;
+}
+
+/**
+ * The days of `month` a register's date range lets through, or `null` when the
+ * range excludes the whole month. An empty or malformed bound is no bound, as
+ * in `monthForDateRange`.
+ */
+export function monthWithinDateRange(
+  month: string,
+  startDate: string,
+  endDate: string,
+): { startDate: string; endDate: string } | null {
+  const whole = monthDateRange(month);
+  const start = isCalendarDate(startDate) && startDate > whole.startDate ? startDate : whole.startDate;
+  const end = isCalendarDate(endDate) && endDate < whole.endDate ? endDate : whole.endDate;
+  return start <= end ? { startDate: start, endDate: end } : null;
+}
+
+/**
+ * The month a calendar opens on for a register page whose rows carry `dates`:
+ * today's month, moved into the span of months the page covers, or `null` when
+ * none is a calendar date.
+ *
+ * A page that reaches today opens on today's month; a page wholly in the past
+ * opens on the newest month it reaches, so a register filtered to an account
+ * whose last row is months old opens where that account's rows are (issue
+ * #2927), not on the oldest month the page happens to reach back into; a page
+ * wholly in the future opens on the nearest month it reaches. Either order of
+ * rows gives the same month.
+ */
+export function monthForPageSpan(dates: readonly string[], today: string): string | null {
+  let earliest: string | null = null;
+  let latest: string | null = null;
+  for (const date of dates) {
+    if (!isCalendarDate(date)) continue;
+    if (earliest === null || date < earliest) earliest = date;
+    if (latest === null || date > latest) latest = date;
+  }
+  if (earliest === null || latest === null) return null;
+  return monthForDateRange(earliest, latest, today);
 }

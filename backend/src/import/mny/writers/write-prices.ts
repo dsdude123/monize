@@ -2,7 +2,12 @@ import { EntityManager } from "typeorm";
 import { roundToDecimals } from "../../../common/round.util";
 import { MnyExchangeRate, MnySecurityPrice } from "../model/mny-rows";
 import { chunk } from "./chunk";
-import { canonicalRateRow } from "../../../currencies/canonical-rate.util";
+import {
+  IsCoin,
+  NO_COINS,
+  canonicalRateRow,
+} from "../../../currencies/canonical-rate.util";
+import { loadCoinLookup } from "../../../currencies/coin-lookup";
 import { returnedRows } from "../../../common/db/query-result";
 
 /**
@@ -42,6 +47,12 @@ const RATE_DECIMALS = 10;
 
 /** Marks the rows this import wrote, alongside `yahoo_finance` and friends. */
 export const MNY_PRICE_SOURCE = "mny_import";
+
+/** The same marker for rows a KMyMoney import wrote. */
+export const KMY_PRICE_SOURCE = "kmy_import";
+
+export type ImportPriceSource =
+  typeof MNY_PRICE_SOURCE | typeof KMY_PRICE_SOURCE;
 
 export interface PriceRow {
   readonly securityId: string;
@@ -97,6 +108,13 @@ export async function writeSecurityPrices(
   prices: readonly MnySecurityPrice[],
   securityIdByHandle: ReadonlyMap<number, string>,
   onProgress?: (processed: number, total: number) => Promise<void>,
+  source: ImportPriceSource = MNY_PRICE_SOURCE,
+  /**
+   * Keep a close already stored for a date (`DO NOTHING`) instead of
+   * overwriting it with the file's: a KMyMoney sync, where a provider's close
+   * wins (docs/specs/kmymoney-sync.md 6.5). Default false, the first import.
+   */
+  keepExisting = false,
 ): Promise<number> {
   const rows = dedupePrices(prices, securityIdByHandle);
   let processed = 0;
@@ -112,13 +130,17 @@ export async function writeSecurityPrices(
       `INSERT INTO security_prices (security_id, price_date, close_price, source)
             VALUES ${values}
        ON CONFLICT (security_id, price_date)
-       DO UPDATE SET close_price = EXCLUDED.close_price,
-                     source = EXCLUDED.source`,
+       ${
+         keepExisting
+           ? "DO NOTHING"
+           : `DO UPDATE SET close_price = EXCLUDED.close_price,
+                     source = EXCLUDED.source`
+       }`,
       batch.flatMap((row) => [
         row.securityId,
         row.priceDate,
         row.closePrice,
-        MNY_PRICE_SOURCE,
+        source,
       ]),
     );
     processed += batch.length;
@@ -150,10 +172,16 @@ export interface ExchangeRateRow {
  * rather than becoming two rows that disagree, and the same dedupe that keeps
  * the multi-row `INSERT` free of "cannot affect row a second time" now also
  * keeps the pair from contradicting itself.
+ *
+ * `isCoin` is `currencies.kind` read once for the import: a pair with one coin
+ * side is stored coin -> fiat whichever code sorts first. A rate the column
+ * cannot hold (at or above 1e10 as stored, or nothing at ten decimals) is
+ * dropped like any other unusable row rather than failing the whole insert.
  */
 export function resolveExchangeRates(
   rates: readonly MnyExchangeRate[],
   currencyByHandle: ReadonlyMap<number, string>,
+  isCoin: IsCoin = NO_COINS,
 ): ExchangeRateRow[] {
   const byKey = new Map<string, ExchangeRateRow>();
 
@@ -175,7 +203,7 @@ export function resolveExchangeRates(
 
     // Refuses a self-pair and a non-positive or non-finite rate, so the checks
     // this replaces stay in one place.
-    const row = canonicalRateRow(fromCurrency, toCurrency, value);
+    const row = canonicalRateRow(fromCurrency, toCurrency, value, isCoin);
     if (row === null) {
       continue;
     }
@@ -211,8 +239,13 @@ export async function writeExchangeRates(
   manager: EntityManager,
   rates: readonly MnyExchangeRate[],
   currencyByHandle: ReadonlyMap<number, string>,
+  source: ImportPriceSource = MNY_PRICE_SOURCE,
 ): Promise<number> {
-  const rows = resolveExchangeRates(rates, currencyByHandle);
+  const rows = resolveExchangeRates(
+    rates,
+    currencyByHandle,
+    await loadCoinLookup(manager),
+  );
   let inserted = 0;
 
   for (const batch of chunk(rows, UPSERT_CHUNK_SIZE)) {
@@ -232,7 +265,7 @@ export async function writeExchangeRates(
         row.toCurrency,
         row.rate,
         row.rateDate,
-        MNY_PRICE_SOURCE,
+        source,
       ]),
     );
     // A skipped conflict returns no row, so this counts what was added rather

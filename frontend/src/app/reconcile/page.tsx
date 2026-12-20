@@ -3,6 +3,7 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import dynamic from 'next/dynamic';
+import Link from 'next/link';
 import toast from 'react-hot-toast';
 import { useTranslations } from 'next-intl';
 import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
@@ -11,12 +12,15 @@ import { PageHeader } from '@/components/layout/PageHeader';
 import { Button } from '@/components/ui/Button';
 import { DateInput } from '@/components/ui/DateInput';
 import { CurrencyInput } from '@/components/ui/CurrencyInput';
-import { Select } from '@/components/ui/Select';
 import { Modal } from '@/components/ui/Modal';
+import { transactionModalProps } from '@/components/transactions/transaction-modal';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
 import { UnsavedChangesDialog } from '@/components/ui/UnsavedChangesDialog';
 import { ReconcileTable } from '@/components/reconcile/ReconcileTable';
+import { ReconcileStatementFiles } from '@/components/reconcile/ReconcileStatementFiles';
+import { PreviousStatementBalance } from '@/components/reconcile/PreviousStatementBalance';
+import { usePreviousStatement } from '@/components/reconcile/usePreviousStatement';
 import {
   carryReconcileSelection,
   initialReconcileSelection,
@@ -25,29 +29,41 @@ import {
 } from '@/components/reconcile/reconcile-rows';
 import { transactionsApi } from '@/lib/transactions';
 import { scheduledTransactionsApi } from '@/lib/scheduled-transactions';
-import { getLocalDateString } from '@/lib/utils';
+import { useOnUndoRedo } from '@/hooks/useOnUndoRedo';
+import { useFinancialToday } from '@/hooks/useFinancialToday';
 import { accountsApi } from '@/lib/accounts';
 import { buildAccountDropdownOptions } from '@/lib/account-utils';
-import { Account } from '@/types/account';
+import { Account, isLiabilityAccountType } from '@/types/account';
 import { ScheduledTransaction } from '@/types/scheduled-transaction';
 import { ReconciliationData, Transaction } from '@/types/transaction';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { useDateFormat } from '@/hooks/useDateFormat';
+import { splitTransferParent } from '@/lib/split-transfer-leg';
 import { useSortableTable } from '@/hooks/useSortableTable';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { useFormModal } from '@/hooks/useFormModal';
 import { usePreferencesStore } from '@/store/preferencesStore';
 import { nextCycleStatus } from '@/lib/transaction-status-cycle';
-import { getCurrencySymbol, roundToCents, withCurrencyCode } from '@/lib/format';
+import {
+  entryDecimalPlaces,
+  moneyDecimalsFor,
+  getCurrencySymbol,
+  roundToDecimals,
+  roundToEntryPlaces,
+  withCurrencyCode,
+} from '@/lib/format';
 import { getErrorMessage } from '@/lib/errors';
+import { nextLiabilityEntry } from '@/lib/liability-sign';
 import { notifyReconciliationChanged } from '@/lib/reconciliationSignal';
+import { AccountSelect } from '@/components/accounts/shared/AccountSelect';
+import { TransactionFormPlaceholder } from '@/components/transactions/TransactionFormPlaceholder';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 const TransactionForm = dynamic(
   () => import('@/components/transactions/TransactionForm').then((m) => m.TransactionForm),
-  { ssr: false },
+  { ssr: false, loading: TransactionFormPlaceholder },
 );
 
-const LIABILITY_TYPES = new Set(['CREDIT_CARD', 'LOAN', 'MORTGAGE', 'LINE_OF_CREDIT']);
 
 // Revolving-credit accounts whose balance changes each statement, so the
 // payment that pays them off should track the reconciled balance. Loans and
@@ -77,9 +93,11 @@ function reconciliationKey(
 /**
  * The account's ledger balance at the end of `date`, as a statement would show
  * it: the figure the statement ending balance is pre-filled with. Rounded to
- * cents, because the field compares what is typed against the cents-rounded
- * value it holds, and plain 0 rather than -0. Null when the lookup failed or
- * answered nothing: unknown, not zero, so the field is left for the user.
+ * the places the field holds (`entryDecimalPlaces`: a coin's own, two for
+ * fiat as before), because the field
+ * compares what is typed against the rounded value it holds, and plain 0
+ * rather than -0. Null when the lookup failed or answered nothing: unknown,
+ * not zero, so the field is left for the user.
  */
 async function fetchLedgerBalance(accountId: string, date: string): Promise<number | null> {
   try {
@@ -90,7 +108,7 @@ async function fetchLedgerBalance(accountId: string, date: string): Promise<numb
     });
     const point = points.find((p) => p.accountId === accountId && p.date === date);
     if (!point) return null;
-    const balance = roundToCents(Number(point.balance));
+    const balance = roundToEntryPlaces(Number(point.balance), point.currencyCode);
     return balance === 0 ? 0 : balance;
   } catch {
     return null;
@@ -117,11 +135,14 @@ function ReconcileContent() {
     (s) => s.preferences?.lockReconciledTransactions ?? false,
   );
 
+  const financialToday = useFinancialToday();
   const [step, setStep] = useState<ReconcileStep>('setup');
+  // Bumped when a reconciliation finishes, so the statement files panel re-reads.
+  const [finishCount, setFinishCount] = useState(0);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [selectedAccountId, setSelectedAccountId] = useState<string>(preselectedAccountId || '');
   const [statementDate, setStatementDate] = useState<string>(
-    getLocalDateString()
+    financialToday
   );
   const [statementBalance, setStatementBalance] = useState<number | undefined>(undefined);
   const [reconciliationData, setReconciliationData] = useState<ReconciliationData | null>(null);
@@ -129,6 +150,7 @@ function ReconcileContent() {
   const [isLoading, setIsLoading] = useState(false);
   const [isReconciling, setIsReconciling] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Transaction | null>(null);
+  const deleteSplitParent = deleteTarget ? splitTransferParent(deleteTarget) : null;
   const [isDeleting, setIsDeleting] = useState(false);
   // Post-reconciliation liability-payment prompt: the scheduled bill (if any)
   // that pays down the reconciled liability account.
@@ -146,8 +168,11 @@ function ReconcileContent() {
   // The key the payload on screen was loaded under. A reload adopts its
   // response only while this still matches, so a response for the account the
   // user has left cannot replace the one they are looking at.
-  const activeKey = reconciliationKey(selectedAccountId, statementDate, statementBalance);
-  const activeKeyRef = useRef(activeKey);
+  // Null off the reconcile step, so a reload still in flight when Cancel or
+  // Finish leaves it drops its response.
+  const activeKey =
+    step === 'reconcile' ? reconciliationKey(selectedAccountId, statementDate, statementBalance) : null;
+  const activeKeyRef = useRef<string | null>(activeKey);
   // Synced in an effect rather than assigned during render: a render React
   // discards must not leave the ref describing a selection that never appeared.
   useEffect(() => {
@@ -190,10 +215,11 @@ function ReconcileContent() {
     if (!preselectedAccountId) return;
     const ticket = ++balanceTicketRef.current;
     const prefill = async () => {
-      const balance = await fetchLedgerBalance(preselectedAccountId, getLocalDateString());
+      const balance = await fetchLedgerBalance(preselectedAccountId, financialToday);
       if (balance !== null && balanceTicketRef.current === ticket) setStatementBalance(balance);
     };
     prefill();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- seeds once, at the initial statement date
   }, [preselectedAccountId]);
 
   /** Pre-fill the statement ending balance for a newly chosen account or date. */
@@ -219,7 +245,7 @@ function ReconcileContent() {
     [accounts, selectedAccountId]
   );
 
-  const isLiability = selectedAccount ? LIABILITY_TYPES.has(selectedAccount.accountType) : false;
+  const isLiability = isLiabilityAccountType(selectedAccount?.accountType);
 
   // Only revolving-credit accounts get the post-reconciliation payment prompt.
   const offersPaymentPrompt = selectedAccount
@@ -232,23 +258,7 @@ function ReconcileContent() {
   const handleStatementBalanceChange = (value: number | undefined) => {
     // The user's own figure outranks a ledger balance still on its way.
     balanceTicketRef.current += 1;
-    if (value === undefined || value === 0 || !isLiability) {
-      // A typed "-0" parses to negative zero, and Intl formats -0 with a
-      // leading minus -- an entered zero is stored as plain 0 either way.
-      setStatementBalance(value === 0 ? 0 : value);
-      return;
-    }
-
-    const currentAbs = statementBalance !== undefined ? Math.abs(statementBalance) : 0;
-    const newAbs = Math.abs(value);
-    const isJustSignChange = currentAbs === newAbs && currentAbs !== 0;
-
-    if (isJustSignChange) {
-      setStatementBalance(value);
-      return;
-    }
-
-    setStatementBalance(value > 0 ? -value : value);
+    setStatementBalance(nextLiabilityEntry(statementBalance, value, isLiability));
   };
 
   const handleStartReconciliation = async () => {
@@ -279,16 +289,19 @@ function ReconcileContent() {
    * Refetch the list after a write from inside the reconcile step. Selection
    * is carried across by id (`carryReconcileSelection`).
    */
+  const reloadSeqRef = useRef(0);
   const reloadReconciliationData = useCallback(async () => {
     if (statementBalance === undefined) return;
     const originKey = reconciliationKey(selectedAccountId, statementDate, statementBalance);
+    // Two reloads can overlap (a save, then an undo): only the newest one lands.
+    const seq = ++reloadSeqRef.current;
     try {
       const data = await transactionsApi.getReconciliationData(
         selectedAccountId,
         statementDate,
         statementBalance,
       );
-      if (activeKeyRef.current !== originKey) return;
+      if (activeKeyRef.current !== originKey || seq !== reloadSeqRef.current) return;
       const previouslyListed = new Set(listedIdsRef.current);
       setReconciliationData(data);
       // The header reminder counts outstanding rows across every account, and
@@ -301,11 +314,31 @@ function ReconcileContent() {
       toast.error(getErrorMessage(error, t('toasts.loadDataFailed')));
     }
   }, [selectedAccountId, statementDate, statementBalance, t]);
+  // Only the reconcile step shows the list.
+  const reloadAfterUndoRedo = useCallback(() => {
+    if (step === 'reconcile') void reloadReconciliationData();
+  }, [step, reloadReconciliationData]);
+  useOnUndoRedo(reloadAfterUndoRedo);
 
   const handleFormSuccess = useCallback(async () => {
     closeTransactionModal();
     await reloadReconciliationData();
   }, [closeTransactionModal, reloadReconciliationData]);
+
+  // A transfer is read in full first: the receiving leg of a split transfer
+  // links to its split parent, and deleting it removes only its line from that
+  // split, which the dialog must say. A failed read falls back to the row as listed.
+  const handleDeleteRequest = useCallback(async (transaction: Transaction) => {
+    if (!transaction.isTransfer) {
+      setDeleteTarget(transaction);
+      return;
+    }
+    try {
+      setDeleteTarget(await transactionsApi.getById(transaction.id));
+    } catch {
+      setDeleteTarget(transaction);
+    }
+  }, []);
 
   const handleDeleteConfirm = useCallback(async () => {
     if (!deleteTarget || isDeleting) return;
@@ -378,15 +411,26 @@ function ReconcileContent() {
   // Both sums accumulate in integer units of the storage precision, so a long
   // statement cannot drift a cent away from the figure the user is trying to
   // match.
+  // The account currency's places, and the smallest difference they can show:
+  // at cents a 0.0051 BTC difference read 0.01 and let the reconciliation finish.
+  const reconcileDecimals = entryDecimalPlaces(
+    selectedAccount?.currencyCode || defaultCurrency,
+  );
+  const differenceTolerance = 10 ** -reconcileDecimals;
+  // The sums are exact at the currency's money precision (a coin's eight).
+  const reconcileMoneyDecimals = moneyDecimalsFor(reconcileDecimals);
   const calculatedDifference = useMemo(() => {
     if (!reconciliationData) return 0;
-    const selectedSum = sumAmounts(selectedTransactions);
+    const selectedSum = sumAmounts(selectedTransactions, reconcileMoneyDecimals);
     const newBalance = Number(reconciliationData.reconciledBalance) + selectedSum;
-    return Math.round(((statementBalance ?? 0) - newBalance) * 100) / 100;
-  }, [reconciliationData, selectedTransactions, statementBalance]);
+    return roundToDecimals((statementBalance ?? 0) - newBalance, reconcileDecimals);
+  }, [reconciliationData, selectedTransactions, statementBalance, reconcileDecimals, reconcileMoneyDecimals]);
+
+  // One predicate for the indicator, the Finish guard and the Finish button.
+  const isBalanced = Math.abs(calculatedDifference) < differenceTolerance;
 
   const handleFinishReconciliation = async () => {
-    if (Math.abs(calculatedDifference) > 0.01) {
+    if (!isBalanced) {
       toast.error(t('toasts.differenceRequired', { amount: formatAccountAmount(0) }));
       return;
     }
@@ -401,7 +445,8 @@ function ReconcileContent() {
       const result = await transactionsApi.bulkReconcile(
         selectedAccountId,
         Array.from(selectedTransactionIds),
-        statementDate
+        statementDate,
+        statementBalance
       );
       toast.success(t('toasts.success', { count: result.reconciled }));
       notifyReconciliationChanged();
@@ -422,6 +467,7 @@ function ReconcileContent() {
         }
       }
 
+      setFinishCount((n) => n + 1);
       setStep('complete');
     } catch (error) {
       toast.error(getErrorMessage(error, t('toasts.reconcileFailed')));
@@ -467,10 +513,12 @@ function ReconcileContent() {
   const accountCurrency = selectedAccount?.currencyCode || defaultCurrency;
   const formatAccountAmount = (amount: number) =>
     withCurrencyCode(formatCurrency(amount, accountCurrency), accountCurrency, defaultCurrency);
+  // The statement before this one, re-read when a finished reconciliation records a statement.
+  const previousStatement = usePreviousStatement(selectedAccount, statementDate, finishCount);
 
   const renderSetupStep = () => (
     <div className="max-w-xl mx-auto">
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
+      <div className={`${CARD_CLASS} p-6`}>
         <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-4">
           {t('setup.title')}
         </h2>
@@ -479,7 +527,7 @@ function ReconcileContent() {
         </p>
 
         <div className="space-y-4">
-          <Select
+          <AccountSelect
             label={t('setup.accountLabel')}
             options={[
               { value: '', label: t('setup.accountPlaceholder') },
@@ -514,8 +562,14 @@ function ReconcileContent() {
           <CurrencyInput
             label={t('setup.statementBalanceLabel')}
             prefix={getCurrencySymbol(selectedAccount?.currencyCode || defaultCurrency)}
+            decimalPlaces={reconcileDecimals}
             value={statementBalance}
             onChange={handleStatementBalanceChange}
+          />
+          <PreviousStatementBalance
+            state={previousStatement}
+            formatAmount={formatAccountAmount}
+            variant="setup"
           />
         </div>
 
@@ -551,32 +605,40 @@ function ReconcileContent() {
             user works down a long statement. */}
         <div
           data-testid="reconcile-summary"
-          className="sticky top-[calc(4rem-var(--app-header-offset,0px))] z-20 bg-white dark:bg-gray-800 rounded-lg shadow p-4 mb-6"
+          className={`sticky top-[calc(4rem+env(safe-area-inset-top)-var(--app-header-offset,0px))] z-20 ${CARD_CLASS} p-4 mb-6`}
         >
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <div>
-              <p className="text-xs text-gray-500 dark:text-gray-400 uppercase">{t('summary.statementBalance')}</p>
-              <p className="text-lg font-semibold text-gray-900 dark:text-gray-100">
+          <div className="ui-recon-sheet grid grid-cols-2 md:grid-cols-4 gap-4">
+            <div className="ui-recon-cell">
+              <p className="ui-recon-label text-xs text-gray-500 dark:text-gray-400 uppercase">{t('summary.statementBalance')}</p>
+              <p className="ui-recon-figure text-lg font-semibold text-gray-900 dark:text-gray-100">
                 {formatAccountAmount(statementBalance ?? 0)}
               </p>
+              <PreviousStatementBalance
+                state={previousStatement}
+                formatAmount={formatAccountAmount}
+                variant="summary"
+              />
             </div>
-            <div>
-              <p className="text-xs text-gray-500 dark:text-gray-400 uppercase">{t('summary.reconciledBalance')}</p>
-              <p className="text-lg font-semibold text-gray-900 dark:text-gray-100">
+            <div className="ui-recon-cell">
+              <p className="ui-recon-label text-xs text-gray-500 dark:text-gray-400 uppercase">{t('summary.reconciledBalance')}</p>
+              <p className="ui-recon-figure text-lg font-semibold text-gray-900 dark:text-gray-100">
                 {formatAccountAmount(Number(reconciliationData.reconciledBalance))}
               </p>
             </div>
-            <div>
-              <p className="text-xs text-gray-500 dark:text-gray-400 uppercase">{t('summary.selected', { count: selectedCount })}</p>
-              <p className="text-lg font-semibold text-gray-900 dark:text-gray-100">
-                {formatAccountAmount(sumAmounts(selectedTransactions))}
+            <div className="ui-recon-cell">
+              <p className="ui-recon-label text-xs text-gray-500 dark:text-gray-400 uppercase">{t('summary.selected', { count: selectedCount })}</p>
+              <p className="ui-recon-figure text-lg font-semibold text-gray-900 dark:text-gray-100">
+                {formatAccountAmount(sumAmounts(selectedTransactions, reconcileMoneyDecimals))}
               </p>
             </div>
-            <div>
-              <p className="text-xs text-gray-500 dark:text-gray-400 uppercase">{t('summary.difference')}</p>
+            <div
+              className="ui-recon-cell ui-recon-diff"
+              data-balanced={isBalanced ? 'true' : 'false'}
+            >
+              <p className="ui-recon-label text-xs text-gray-500 dark:text-gray-400 uppercase">{t('summary.difference')}</p>
               <p
-                className={`text-lg font-semibold ${
-                  Math.abs(calculatedDifference) < 0.01
+                className={`ui-recon-figure text-lg font-semibold ${
+                  isBalanced
                     ? 'text-green-600 dark:text-green-400'
                     : 'text-red-600 dark:text-red-400'
                 }`}
@@ -591,7 +653,7 @@ function ReconcileContent() {
             (cancelling <main>'s px-4) so the table gets the full device width;
             the corners square off there because a rounded card flush with the
             viewport reads as a clipping fault. */}
-        <div className="bg-white dark:bg-gray-800 rounded-lg max-sm:-mx-4 max-sm:rounded-none shadow overflow-hidden">
+        <div className={`${CARD_CLASS} max-sm:-mx-4 max-sm:rounded-none max-sm:border-x-0 overflow-hidden`}>
           <div className="p-4 border-b border-gray-200 dark:border-gray-700 flex flex-wrap justify-between items-center gap-3">
             <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100">
               {t('list.heading', { count: totalCount })}
@@ -645,8 +707,9 @@ function ReconcileContent() {
               lastReconciledDate={reconciliationData.lastReconciledDate ?? null}
               overdueBefore={reconciliationData.overdueBefore ?? ''}
               formatCurrency={formatAccountAmount}
+              moneyDecimals={reconcileMoneyDecimals}
               onEdit={transactionModal.openEdit}
-              onDelete={setDeleteTarget}
+              onDelete={handleDeleteRequest}
               onCycleStatus={handleCycleStatus}
               reconciledLocked={reconciledLocked}
             />
@@ -659,7 +722,7 @@ function ReconcileContent() {
             <Button
               onClick={handleFinishReconciliation}
               isLoading={isReconciling}
-              disabled={Math.abs(calculatedDifference) > 0.01 || selectedTransactionIds.size === 0}
+              disabled={!isBalanced || selectedTransactionIds.size === 0}
             >
               {t('list.finish')}
             </Button>
@@ -671,7 +734,7 @@ function ReconcileContent() {
 
   const renderCompleteStep = () => (
     <div className="max-w-xl mx-auto">
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6 text-center">
+      <div className={`${CARD_CLASS} p-6 text-center`}>
         <div className="mx-auto flex items-center justify-center h-12 w-12 rounded-full bg-green-100 dark:bg-green-900 mb-4">
           <svg
             className="h-6 w-6 text-green-600 dark:text-green-400"
@@ -732,6 +795,18 @@ function ReconcileContent() {
           </div>
         )}
 
+        {/* The loaded account's id, never the ?accountId= text, goes into the href. */}
+        {selectedAccount && (
+          <p className="mb-6 text-sm">
+            <Link
+              href={`/accounts/${selectedAccount.id}`}
+              className="text-blue-600 hover:underline dark:text-blue-400"
+            >
+              {t('complete.viewStatements')}
+            </Link>
+          </p>
+        )}
+
         <div className="flex justify-center space-x-4">
           <Button variant="outline" onClick={() => router.push('/accounts')}>
             {t('complete.backToAccounts')}
@@ -750,24 +825,32 @@ function ReconcileContent() {
       <main className="px-4 sm:px-6 lg:px-12 pt-6 pb-8">
         <PageHeader
           title={t('title')}
+          eyebrow={t('eyebrow')}
           subtitle={selectedAccount
             ? t('subtitleActive', { name: selectedAccount.name })
             : t('subtitle')}
+          help="transactionReconcile"
+          // The summary bar below is this page's bar pinned under the header.
+          floatingBar={false}
         />
         {step === 'setup' && renderSetupStep()}
         {step === 'reconcile' && renderReconcileStep()}
         {step === 'complete' && renderCompleteStep()}
 
+        {/* Below the step's own actions, so it never pushes them off screen. */}
+        <ReconcileStatementFiles
+          account={selectedAccount}
+          statementDate={statementDate}
+          reloadCount={finishCount}
+        />
+
         <Modal
           isOpen={transactionModal.showForm}
           onClose={transactionModal.close}
           {...transactionModal.modalProps}
-          maxWidth="6xl"
-          className="p-6 !max-w-[69rem]"
+          {...transactionModalProps}
+          title={transactionModal.isEditing ? t('form.editTitle') : t('form.newTitle')}
         >
-          <h2 className="text-2xl font-bold text-gray-900 dark:text-gray-100 mb-4">
-            {transactionModal.isEditing ? t('form.editTitle') : t('form.newTitle')}
-          </h2>
           <TransactionForm
             key={transactionModal.editingItem?.id || 'new'}
             transaction={transactionModal.editingItem}
@@ -782,8 +865,24 @@ function ReconcileContent() {
 
         <ConfirmDialog
           isOpen={deleteTarget !== null}
-          title={deleteTarget?.isTransfer ? t('delete.transferTitle') : t('delete.title')}
-          message={deleteTarget?.isTransfer ? t('delete.transferMessage') : t('delete.message')}
+          title={
+            deleteSplitParent
+              ? t('delete.splitLegTitle')
+              : deleteTarget?.isTransfer
+                ? t('delete.transferTitle')
+                : t('delete.title')
+          }
+          message={
+            deleteSplitParent
+              ? t('delete.splitLegMessage', {
+                  hasPayee: deleteSplitParent.payeeName ? 'true' : 'false',
+                  payee: deleteSplitParent.payeeName ?? '',
+                  date: formatDate(deleteSplitParent.transactionDate),
+                })
+              : deleteTarget?.isTransfer
+                ? t('delete.transferMessage')
+                : t('delete.message')
+          }
           confirmLabel={tc('actions.delete')}
           cancelLabel={tc('cancel')}
           variant="danger"

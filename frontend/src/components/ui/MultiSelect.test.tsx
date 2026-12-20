@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act } from '@/test/render';
 import { MultiSelect, MultiSelectOption } from '@/components/ui/MultiSelect';
 
@@ -32,6 +32,21 @@ describe('MultiSelect', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it("draws an option's icon between its checkbox and its label", () => {
+    render(
+      <MultiSelect
+        placeholder="Choose"
+        options={[{ value: 'a', label: 'Alpha', icon: <span data-testid="alpha-icon">A</span> }]}
+        value={[]}
+        onChange={onChange}
+      />,
+    );
+    fireEvent.click(screen.getByText('Choose'));
+    const icon = screen.getByTestId('alpha-icon');
+    expect(icon.parentElement).toHaveAttribute('aria-hidden', 'true');
+    expect(icon.closest('label')).toHaveTextContent('Alpha');
   });
 
   it('renders with label and placeholder', () => {
@@ -687,5 +702,371 @@ describe('MultiSelect', () => {
         expect(rowFor(label).className).not.toContain(ruleClass);
       }
     });
+  });
+
+  describe('group', () => {
+    const sectioned: MultiSelectOption[] = [
+      { value: 'a', label: 'Alpha', group: 'Favourites' },
+      { value: 'b', label: 'Beta', group: 'Other accounts' },
+      { value: 'c', label: 'Gamma', group: 'Other accounts' },
+    ];
+
+    it('draws one heading above each run of options sharing a group', () => {
+      render(<MultiSelect options={sectioned} value={[]} onChange={onChange} />);
+      fireEvent.click(screen.getByRole('button'));
+
+      expect(screen.getAllByText('Favourites')).toHaveLength(1);
+      expect(screen.getAllByText('Other accounts')).toHaveLength(1);
+      const text = screen.getByText('Favourites').parentElement!.textContent!;
+      expect(text.indexOf('Favourites')).toBeLessThan(text.indexOf('Alpha'));
+      expect(text.indexOf('Alpha')).toBeLessThan(text.indexOf('Other accounts'));
+      expect(text.indexOf('Other accounts')).toBeLessThan(text.indexOf('Beta'));
+    });
+
+    it('drops the heading of a group a search emptied', () => {
+      render(<MultiSelect options={sectioned} value={[]} onChange={onChange} />);
+      fireEvent.click(screen.getByRole('button'));
+      fireEvent.change(screen.getByPlaceholderText('Search...'), { target: { value: 'gam' } });
+
+      expect(screen.queryByText('Favourites')).not.toBeInTheDocument();
+      expect(screen.getByText('Other accounts')).toBeInTheDocument();
+    });
+
+    it('draws no heading on an ungrouped list', () => {
+      render(<MultiSelect options={flatOptions} value={[]} onChange={onChange} />);
+      fireEvent.click(screen.getByRole('button'));
+
+      expect(document.querySelector('p.uppercase')).toBeNull();
+    });
+  });
+
+  describe('caret variant', () => {
+    it('draws only a named chevron, and opens the same checklist', () => {
+      render(
+        <MultiSelect
+          variant="caret"
+          ariaLabel="Choose accounts"
+          options={flatOptions}
+          value={['a']}
+          onChange={onChange}
+          placeholder="All"
+          showSearch={false}
+        />,
+      );
+      const caret = screen.getByRole('button', { name: 'Choose accounts' });
+      // The selection is named by the text beside it, not by the caret.
+      expect(caret).not.toHaveTextContent('Alpha');
+      expect(caret).toHaveAttribute('aria-expanded', 'false');
+
+      fireEvent.click(caret);
+      expect(caret).toHaveAttribute('aria-expanded', 'true');
+      fireEvent.click(screen.getByLabelText('Beta'));
+      expect(onChange).toHaveBeenCalledWith(['a', 'b']);
+    });
+
+    it('gives the menu a usable width and keeps it inside the viewport', () => {
+      render(
+        <MultiSelect
+          variant="caret"
+          ariaLabel="Choose accounts"
+          options={flatOptions}
+          value={[]}
+          onChange={onChange}
+        />,
+      );
+      const caret = screen.getByRole('button', { name: 'Choose accounts' });
+      vi.spyOn(caret, 'getBoundingClientRect').mockReturnValue({
+        left: window.innerWidth - 30,
+        right: window.innerWidth - 2,
+        top: 10,
+        bottom: 38,
+        width: 28,
+        height: 28,
+        x: window.innerWidth - 30,
+        y: 10,
+        toJSON: () => ({}),
+      });
+      fireEvent.click(caret);
+      const menu = screen.getByText('Alpha').closest('.fixed') as HTMLElement;
+      expect(menu.style.width).toBe('256px');
+      expect(menu.style.left).toBe(`${window.innerWidth - 256 - 8}px`);
+    });
+  });
+
+  describe('menuFitsOptions', () => {
+    const rectOf = (left: number, width: number) =>
+      ({ left, right: left + width, width, top: 10, bottom: 38, height: 28, x: left, y: 10, toJSON: () => ({}) }) as DOMRect;
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    const openWith = (menuWidth: number, triggerLeft: number) => {
+      render(
+        <MultiSelect
+          menuFitsOptions
+          placeholder="Accounts"
+          options={[{ value: 'a', label: 'Joint Tax-Free Savings Account (Questrade)' }]}
+          value={[]}
+          onChange={onChange}
+        />,
+      );
+      const trigger = screen.getByRole('button', { name: /Accounts/ });
+      vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue(rectOf(triggerLeft, 192));
+      const original = HTMLElement.prototype.getBoundingClientRect;
+      // jsdom lays nothing out: the open list measures as `menuWidth` wide
+      // wherever its left edge was put.
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+        if (this.classList.contains('fixed')) return rectOf(parseFloat(this.style.left), menuWidth);
+        return original.call(this);
+      });
+      fireEvent.click(trigger);
+      return screen.getByText('Joint Tax-Free Savings Account (Questrade)');
+    };
+
+    it('lets the list grow past the trigger to the longest name, kept on one line', () => {
+      const label = openWith(320, 100);
+      const menu = label.closest('.fixed') as HTMLElement;
+      expect(label.className).toContain('whitespace-nowrap');
+      // The trigger's width is the floor; the measured width is then fixed, so
+      // a search that hides the longest name does not narrow the list.
+      expect(menu.style.minWidth).toBe('192px');
+      expect(menu.style.width).toBe('320px');
+      expect(menu.style.left).toBe('100px');
+    });
+
+    it('measures again when options arrive while the list is open', () => {
+      let menuWidth = 200;
+      const longName = 'Joint Tax-Free Savings Account (Questrade)';
+      const { rerender } = render(
+        <MultiSelect menuFitsOptions placeholder="Accounts" options={[{ value: 'a', label: 'Cash' }]} value={[]} onChange={onChange} />,
+      );
+      const trigger = screen.getByRole('button', { name: /Accounts/ });
+      vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue(rectOf(100, 192));
+      const original = HTMLElement.prototype.getBoundingClientRect;
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+        if (this.classList.contains('fixed')) return rectOf(parseFloat(this.style.left), menuWidth);
+        return original.call(this);
+      });
+      fireEvent.click(trigger);
+      const menu = screen.getByText('Cash').closest('.fixed') as HTMLElement;
+      expect(menu.style.width).toBe('200px');
+
+      menuWidth = 340;
+      rerender(
+        <MultiSelect
+          menuFitsOptions
+          placeholder="Accounts"
+          options={[{ value: 'a', label: 'Cash' }, { value: 'b', label: longName }]}
+          value={[]}
+          onChange={onChange}
+        />,
+      );
+      expect(menu.style.width).toBe('340px');
+
+      // The same options rebuilt by a parent's render, mid-search, do not
+      // re-measure the narrower filtered list.
+      menuWidth = 150;
+      fireEvent.change(screen.getByPlaceholderText('Search...'), { target: { value: 'Cash' } });
+      rerender(
+        <MultiSelect
+          menuFitsOptions
+          placeholder="Accounts"
+          options={[{ value: 'a', label: 'Cash' }, { value: 'b', label: longName }]}
+          value={['a']}
+          onChange={onChange}
+        />,
+      );
+      expect(menu.style.width).toBe('340px');
+    });
+
+    it('slides the list left to keep it inside the window', () => {
+      const menu = openWith(320, window.innerWidth - 200).closest('.fixed') as HTMLElement;
+      expect(menu.style.left).toBe(`${window.innerWidth - 320 - 8}px`);
+    });
+  });
+
+  it('keeps an ordinary list as wide as its trigger, names wrapping', () => {
+    render(
+      <MultiSelect
+        placeholder="Accounts"
+        options={[{ value: 'a', label: 'Joint Tax-Free Savings Account (Questrade)' }]}
+        value={[]}
+        onChange={onChange}
+      />,
+    );
+    fireEvent.click(screen.getByText('Accounts'));
+    const label = screen.getByText('Joint Tax-Free Savings Account (Questrade)');
+    expect(label.className).not.toContain('whitespace-nowrap');
+  });
+});
+
+describe('MultiSelect "all except" mode', () => {
+  // The trigger is the first button drawn; its text depends on the selection.
+  const open = () => fireEvent.click(screen.getAllByRole('button')[0]);
+
+  it('Select All with no search reports an empty exclude list; Clear reports an empty ticked list', () => {
+    const onSelectionChange = vi.fn();
+    const { rerender } = render(
+      <MultiSelect placeholder="Choose" options={flatOptions} value={['a']} onSelectionChange={onSelectionChange} />,
+    );
+    open();
+    fireEvent.click(screen.getByText('Select All'));
+    expect(onSelectionChange).toHaveBeenLastCalledWith([], true);
+
+    rerender(
+      <MultiSelect placeholder="Choose" options={flatOptions} value={[]} exclude onSelectionChange={onSelectionChange} />,
+    );
+    fireEvent.click(screen.getByText('Clear'));
+    expect(onSelectionChange).toHaveBeenLastCalledWith([], false);
+  });
+
+  it('ticks every option but the ones left out, and the trigger counts them', () => {
+    render(
+      <MultiSelect
+        placeholder="Choose"
+        options={flatOptions}
+        value={['b']}
+        exclude
+        onSelectionChange={vi.fn()}
+        allExceptLabel={(count) => `All payees except ${count}`}
+      />,
+    );
+    open();
+    expect(screen.getByRole('checkbox', { name: 'Alpha' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Beta' })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Gamma' })).toBeChecked();
+    expect(screen.getAllByText('All payees except 1').length).toBeGreaterThan(0);
+  });
+
+  it('with a search typed, Clear leaves out only the matches and Select All frees only them', () => {
+    const onSelectionChange = vi.fn();
+    render(
+      <MultiSelect placeholder="Choose" options={flatOptions} value={['c']} exclude onSelectionChange={onSelectionChange} />,
+    );
+    open();
+    const search = screen.getByPlaceholderText('Search...');
+    fireEvent.change(search, { target: { value: 'alp' } });
+    fireEvent.click(screen.getByText('Clear'));
+    expect(onSelectionChange).toHaveBeenLastCalledWith(['c', 'a'], true);
+
+    fireEvent.change(search, { target: { value: 'gam' } });
+    fireEvent.click(screen.getByText('Select All'));
+    expect(onSelectionChange).toHaveBeenLastCalledWith([], true);
+  });
+
+  it('refuses a ticked list past maxSelected and points at Select All', () => {
+    const onSelectionChange = vi.fn();
+    render(
+      <MultiSelect
+        placeholder="Choose"
+        options={flatOptions}
+        value={['a', 'b']}
+        maxSelected={2}
+        onSelectionChange={onSelectionChange}
+      />,
+    );
+    open();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Gamma' }));
+    expect(onSelectionChange).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent('Use Select All');
+
+    // Shrinking the list is always allowed.
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Alpha' }));
+    expect(onSelectionChange).toHaveBeenLastCalledWith(['b'], false);
+  });
+
+  it('caps the list left out too, in "all except" mode', () => {
+    const onSelectionChange = vi.fn();
+    render(
+      <MultiSelect
+        placeholder="Choose"
+        options={flatOptions}
+        value={['a']}
+        exclude
+        maxSelected={1}
+        onSelectionChange={onSelectionChange}
+      />,
+    );
+    open();
+    // A search then Clear would leave out a second option: refused.
+    fireEvent.change(screen.getByPlaceholderText('Search...'), { target: { value: 'bet' } });
+    fireEvent.click(screen.getByText('Clear'));
+    expect(onSelectionChange).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent('Choose 1 or fewer');
+  });
+
+  it('with a search typed, a Select All past the cap says to clear the search first', () => {
+    const onSelectionChange = vi.fn();
+    render(
+      <MultiSelect
+        placeholder="Choose"
+        options={flatOptions}
+        value={[]}
+        maxSelected={1}
+        onSelectionChange={onSelectionChange}
+      />,
+    );
+    open();
+    fireEvent.change(screen.getByPlaceholderText('Search...'), { target: { value: 'a' } });
+    fireEvent.click(screen.getByText('Select All'));
+    expect(onSelectionChange).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent('Clear the search');
+  });
+
+  it('drops a refusal message once the search changes or the list closes', () => {
+    render(
+      <MultiSelect
+        placeholder="Choose"
+        options={flatOptions}
+        value={[]}
+        maxSelected={1}
+        onSelectionChange={vi.fn()}
+      />,
+    );
+    open();
+    const search = screen.getByPlaceholderText('Search...');
+    fireEvent.change(search, { target: { value: 'a' } });
+    fireEvent.click(screen.getByText('Select All'));
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: 'al' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: 'a' } });
+    fireEvent.click(screen.getByText('Select All'));
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+    open(); // close
+    open(); // reopen
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('names the state where every option is left out', () => {
+    const { rerender } = render(
+      <MultiSelect
+        placeholder="Choose"
+        options={flatOptions}
+        value={['a', 'b', 'c']}
+        exclude
+        onSelectionChange={vi.fn()}
+        allExceptLabel={(count) => `All payees except ${count}`}
+        allExcludedLabel="Only transactions with no payee"
+      />,
+    );
+    expect(screen.getAllByText('Only transactions with no payee').length).toBeGreaterThan(0);
+    expect(screen.queryByText('All payees except 3')).not.toBeInTheDocument();
+
+    rerender(
+      <MultiSelect placeholder="Choose" options={flatOptions} value={['a', 'b', 'c']} exclude onSelectionChange={vi.fn()} />,
+    );
+    expect(screen.getAllByText('None').length).toBeGreaterThan(0);
+  });
+
+  it('keeps the plain onChange contract when no onSelectionChange is given', () => {
+    const onChange = vi.fn();
+    render(<MultiSelect placeholder="Choose" options={flatOptions} value={[]} onChange={onChange} />);
+    open();
+    fireEvent.click(screen.getByText('Select All'));
+    expect(onChange).toHaveBeenLastCalledWith(['a', 'b', 'c']);
   });
 });

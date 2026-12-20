@@ -1035,6 +1035,29 @@ describe("an account picker labels its options through the shared hook", () => {
   });
 });
 
+describe("a picker shows a currency code only outside the default currency", () => {
+  /**
+   * Account and security pickers appended the currency to every option, so a
+   * CAD reader saw "Chequing (CAD)" on every row and the one USD account did
+   * not stand out. `labelWithForeignCurrency` (through `useAccountOptionLabel`
+   * or `useForeignCurrencyLabel`) appends it only for another currency.
+   */
+  const ALWAYS_CODED_LABEL =
+    /\$\{\s*(\w+)\.(?:name|symbol)\s*\}[^`]*\(\$\{\s*\1\.currencyCode\s*\}\)/;
+
+  it("builds no option label that brackets the currency unconditionally", () => {
+    const offenders = productionSources()
+      .filter(([, content]) => ALWAYS_CODED_LABEL.test(content))
+      .map(([path]) => path);
+
+    expect(
+      offenders,
+      "Label the option with useForeignCurrencyLabel() or useAccountOptionLabel() " +
+        "so the currency shows only when it is not the reader's default.",
+    ).toEqual([]);
+  });
+});
+
 describe("a CSV file is written by the shared exporter", () => {
   /** The one file allowed to build a CSV -- it *is* the writer. */
   const WRITER = "/src/lib/csv-export.ts";
@@ -1537,167 +1560,23 @@ describe("a panel card is the shared Card surface", () => {
    * New code takes the primitive from the start.
    */
   const CARD = "/src/components/ui/Card.tsx";
+  // The shared surface's radius is the UI style token (`ui-styles.css`), so
+  // a copy of CARD_CLASS pasted inline is the same offence as the old trio.
   const CARD_FINGERPRINT = (line: string) =>
     line.includes("bg-white dark:bg-gray-800") &&
-    line.includes("rounded-lg") &&
+    (line.includes("rounded-lg") || line.includes("rounded-(--ui-radius-card)")) &&
     line.includes("shadow");
 
   const BASELINE: ReadonlyArray<string> = [
-    "/src/app/accounts/[id]/page.tsx",
-    "/src/app/bills/page.tsx",
-    "/src/app/budgets/[id]/edit/page.tsx",
-    "/src/app/budgets/[id]/page.tsx",
-    "/src/app/budgets/create/page.tsx",
-    "/src/app/budgets/page.tsx",
     "/src/app/dashboard/loading.tsx",
-    "/src/app/investments/page.tsx",
-    "/src/app/reconcile/page.tsx",
-    "/src/app/reports/[reportId]/page.tsx",
-    "/src/app/reports/loading.tsx",
-    "/src/app/reports/page.tsx",
-    "/src/app/settings/emergency-access/page.tsx",
-    "/src/app/settings/loading.tsx",
-    "/src/app/settings/page.tsx",
-    "/src/components/accounts/asset-detail/AssetDetailView.tsx",
-    "/src/components/accounts/asset-detail/EquityPanel.tsx",
-    "/src/components/accounts/banking-detail/BankingDetailView.tsx",
-    "/src/components/accounts/banking-detail/CashFlowMiniReport.tsx",
-    "/src/components/accounts/credit-card-detail/CreditCardDetailView.tsx",
-    "/src/components/accounts/credit-card-detail/InterestAndFeesPanel.tsx",
-    "/src/components/accounts/credit-card-detail/PayoffCalculator.tsx",
-    "/src/components/accounts/credit-card-detail/SpendingBreakdown.tsx",
-    "/src/components/accounts/credit-card-detail/StatementPanel.tsx",
-    "/src/components/accounts/investment-detail/InvestmentIncomePanel.tsx",
-    "/src/components/accounts/loan-detail/AmortizationScheduleTable.tsx",
-    "/src/components/accounts/loan-detail/ComparisonSummaryCards.tsx",
-    "/src/components/accounts/loan-detail/LineOfCreditView.tsx",
-    "/src/components/accounts/loan-detail/OverpaymentSimulator.tsx",
-    "/src/components/accounts/loan-detail/PayoffComparisonChart.tsx",
-    "/src/components/accounts/loan-detail/RateHistorySidebar.tsx",
-    "/src/components/accounts/loan-detail/ScenarioComparisonChart.tsx",
-    "/src/components/accounts/shared/ForeignCurrencyFeeChart.tsx",
-    "/src/components/accounts/shared/ForeignCurrencyFeesSection.tsx",
-    "/src/components/accounts/shared/RecurringChargesPanel.tsx",
-    "/src/components/accounts/shared/SummaryCardGrid.tsx",
-    "/src/components/accounts/shared/TopGroupsPanel.tsx",
-    "/src/components/ai/ResultChart.tsx",
-    "/src/components/bills/CashFlowForecastChart.tsx",
-    "/src/components/budgets/Budget503020Summary.tsx",
     "/src/components/notifications/NotificationList.tsx",
-    "/src/components/budgets/BudgetCategoryList.tsx",
-    "/src/components/budgets/BudgetCategoryTrend.tsx",
-    "/src/components/budgets/BudgetFlexGroupCard.tsx",
-    "/src/components/budgets/BudgetHealthGauge.tsx",
-    "/src/components/budgets/BudgetHeatmap.tsx",
-    "/src/components/budgets/BudgetPeriodDetail.tsx",
-    "/src/components/budgets/BudgetScenarioPlanner.tsx",
-    "/src/components/budgets/BudgetTrendChart.tsx",
-    "/src/components/budgets/BudgetUpcomingBills.tsx",
-    "/src/components/budgets/BudgetVelocityWidget.tsx",
-    "/src/components/budgets/BudgetWizardCategories.tsx",
-    "/src/components/budgets/BudgetWizardReview.tsx",
-    "/src/components/budgets/BudgetWizardStrategy.tsx",
-    "/src/components/budgets/BudgetZeroBasedBar.tsx",
-        "/src/components/dashboard/ExpensesPieChart.tsx",
-            "/src/components/dashboard/IncomeExpensesBarChart.tsx",
-            "/src/components/import/CompleteStep.tsx",
-    "/src/components/import/CsvColumnMappingStep.tsx",
-    "/src/components/import/MapAccountsStep.tsx",
-    "/src/components/import/MapCategoriesStep.tsx",
-    "/src/components/import/MapSecuritiesStep.tsx",
-    "/src/components/import/ReviewStep.tsx",
-    "/src/components/import/SelectAccountStep.tsx",
-    "/src/components/import/UploadStep.tsx",
-    "/src/components/investments/AssetAllocationChart.tsx",
-    "/src/components/investments/GroupedHoldingsList.tsx",
-    "/src/components/investments/HoldingsList.tsx",
-    "/src/components/investments/InvestmentRegisterPanel.tsx",
-    "/src/components/investments/InvestmentTransactionList.tsx",
-    "/src/components/investments/InvestmentValueChart.tsx",
-    "/src/components/investments/PortfolioSummaryCard.tsx",
     "/src/components/layout/ActionHistoryPanel.tsx",
-    "/src/components/payees/detail/PayeeRecurringPanel.tsx",
     "/src/components/reconcile/ReconciliationReminderBadge.tsx",
     // Keeps an inline surface for its chart TOOLTIP -- a floating panel with
     // its own stronger shadow, not the widget card. Its widget surface now
     // comes from CARD_CLASS; the tooltip shape is hand-rolled in ~44 files
     // and is a separate drift from this one.
-    "/src/components/dashboard/NetWorthChart.tsx",
-    "/src/components/reports/AccountBalancesReport.tsx",
-    "/src/components/reports/BillPaymentHistoryReport.tsx",
-    "/src/components/reports/BudgetHealthScoreReport.tsx",
-    "/src/components/reports/BudgetSeasonalPatternsReport.tsx",
-    "/src/components/reports/BudgetTrendReport.tsx",
-    "/src/components/reports/BudgetVsActualReport.tsx",
-    "/src/components/reports/CashFlowReport.tsx",
-    "/src/components/reports/CategoryPerformanceReport.tsx",
     "/src/components/reports/ChartTooltip.tsx",
-    "/src/components/reports/CreditUtilizationReport.tsx",
-    "/src/components/reports/CurrencyExposureReport.tsx",
-    "/src/components/reports/CustomReportForm.tsx",
-    "/src/components/reports/CustomReportViewer.tsx",
-    "/src/components/reports/DebtPayoffTimelineReport.tsx",
-    "/src/components/reports/DividendIncomeReport.tsx",
-    "/src/components/reports/DividendYieldGrowthReport.tsx",
-    "/src/components/reports/DuplicateTransactionReport.tsx",
-    "/src/components/reports/FlexGroupAnalysisReport.tsx",
-    "/src/components/reports/ForeignCurrencyFeesReport.tsx",
-    "/src/components/reports/GeographicAllocationReport.tsx",
-    "/src/components/reports/HealthScoreHistoryReport.tsx",
-    "/src/components/reports/IncomeBySourceReport.tsx",
-    "/src/components/reports/IncomeVsExpensesReport.tsx",
-    "/src/components/reports/InvestmentPerformanceReport.tsx",
-    "/src/components/reports/InvestmentReportForm.tsx",
-    "/src/components/reports/InvestmentReportViewer.tsx",
-    "/src/components/reports/InvestmentTransactionHistoryReport.tsx",
-    "/src/components/reports/LoanAmortizationReport.tsx",
-    "/src/components/reports/LoanOverpaymentSimulatorReport.tsx",
-    "/src/components/reports/MonteCarloChartParts.tsx",
-    "/src/components/reports/MonteCarloReport.tsx",
-    "/src/components/reports/MonteCarloResultsTable.tsx",
-    "/src/components/reports/MonthlyCategoryBreakdownReport.tsx",
-    "/src/components/reports/MonthlyComparisonReport.tsx",
-    "/src/components/reports/MonthlySpendingTrendReport.tsx",
-    "/src/components/reports/NetWorthReport.tsx",
-    "/src/components/reports/PortfolioValueReport.tsx",
-    "/src/components/reports/RealizedGainsReport.tsx",
-    "/src/components/reports/RecurringExpensesReport.tsx",
-    "/src/components/reports/ReportChart.tsx",
-    "/src/components/reports/ReportError.tsx",
-    "/src/components/reports/SavingsRateReport.tsx",
-    "/src/components/reports/SeasonalSpendingMapReport.tsx",
-    "/src/components/reports/SectorWeightingsReport.tsx",
-    "/src/components/reports/SecurityComparisonChart.tsx",
-    "/src/components/reports/SecurityPerformanceReport.tsx",
-    "/src/components/reports/SecurityTypeAllocationReport.tsx",
-    "/src/components/reports/SpendingAnomaliesReport.tsx",
-    "/src/components/reports/SpendingByCategoryReport.tsx",
-    "/src/components/reports/SpendingByPayeeReport.tsx",
-    "/src/components/reports/TaxSummaryReport.tsx",
-    "/src/components/reports/UncategorizedTransactionsReport.tsx",
-    "/src/components/reports/UpcomingBillsReport.tsx",
-    "/src/components/reports/WeekendVsWeekdayReport.tsx",
-    "/src/components/reports/YearOverYearReport.tsx",
-    "/src/components/reports/account-balances/AccountBalancesControls.tsx",
-    "/src/components/reports/monte-carlo/CompareMetricTable.tsx",
-    "/src/components/reports/monte-carlo/CompareScenariosView.tsx",
-    "/src/components/scheduled-transactions/BillsFilterPanel.tsx",
-    "/src/components/settings/AboutSection.tsx",
-    "/src/components/settings/ApiAccessSection.tsx",
-    "/src/components/settings/AutoBackupSection.tsx",
-    "/src/components/settings/BackupRestoreSection.tsx",
-    "/src/components/settings/DangerZoneSection.tsx",
-    "/src/components/settings/HelpSection.tsx",
-    "/src/components/settings/NotificationsSection.tsx",
-    "/src/components/settings/PreferencesSection.tsx",
-    "/src/components/settings/ProfileSection.tsx",
-    "/src/components/settings/SecuritySection.tsx",
-    "/src/components/settings/SettingsNav.tsx",
-    "/src/components/settings/SharedAccessSection.tsx",
-    "/src/components/settings/TourCatalog.tsx",
-    "/src/components/settings/ai/AiBubbleToggle.tsx",
-    "/src/components/settings/ai/ProviderList.tsx",
-    "/src/components/settings/ai/UsageDashboard.tsx",
     "/src/components/transactions/AccountBalancesBarChart.tsx",
     "/src/components/transactions/AccountInfoWidget.tsx",
     "/src/components/transactions/BalanceHistoryChart.tsx",
@@ -1707,7 +1586,6 @@ describe("a panel card is the shared Card surface", () => {
     "/src/components/transactions/TagKeyBreakdownChart.tsx",
     "/src/components/transactions/TransactionFilterPanel.tsx",
     "/src/components/ui/CalendarPopover.tsx",
-    "/src/components/ui/Modal.tsx",
     "/src/components/ui/Pagination.tsx",
   ];
 
@@ -2157,14 +2035,11 @@ describe("a keyboard focus ring is focus-visible, never focus", () => {
     "/src/components/categories/CategoryForm.tsx",
     "/src/components/categories/DeleteCategoryDialog.tsx",
     "/src/components/dashboard/TourBanner.tsx",
-    "/src/components/dashboard/UpcomingBills.tsx",
     "/src/components/dashboard/WidgetCard.tsx",
     "/src/components/import/CategoryMappingRow.tsx",
     "/src/components/investments/InvestmentTransactionList.tsx",
-    "/src/components/layout/AppHeader.tsx",
     "/src/components/layout/DelegationBanner.tsx",
     "/src/components/payees/AutoMergePayeesDialog.tsx",
-    "/src/components/payees/CategoryAutoAssignDialog.tsx",
     "/src/components/payees/MergePayeeDialog.tsx",
     "/src/components/reconcile/ReconcileTable.tsx",
     "/src/components/reports/CustomReportForm.tsx",
@@ -2192,7 +2067,6 @@ describe("a keyboard focus ring is focus-visible, never focus", () => {
     "/src/components/transactions/TransactionRow.tsx",
     "/src/components/ui/ColorPicker.tsx",
     "/src/components/ui/DragHandle.tsx",
-    "/src/components/ui/IconPicker.tsx",
     "/src/components/ui/MultiSelect.tsx",
     "/src/components/ui/Pagination.tsx",
     "/src/components/ui/Select.tsx",
@@ -2268,12 +2142,10 @@ describe("row hover comes from the shared pair, not a hand-picked grey", () => {
   const HOVER_FINGERPRINT = /hover:bg-gray-(50|100)[^"'`]*dark:hover:bg-gray-/;
 
   const BASELINE: ReadonlyArray<string> = [
-    "/src/app/bills/page.tsx",
     "/src/app/budgets/[id]/edit/page.tsx",
     "/src/app/error.tsx",
     "/src/app/not-found.tsx",
     "/src/app/reports/page.tsx",
-    "/src/app/settings/page.tsx",
     "/src/components/accounts/AccountForm.tsx",
     "/src/components/accounts/AccountList.tsx",
     "/src/components/accounts/AccountRow.tsx",
@@ -2296,8 +2168,6 @@ describe("row hover comes from the shared pair, not a hand-picked grey", () => {
     "/src/components/categories/CategoryList.tsx",
     "/src/components/categories/detail/CategorySubcategoriesTab.tsx",
     "/src/components/currencies/CurrencyList.tsx",
-    "/src/components/dashboard/CustomizeDashboardModal.tsx",
-    "/src/components/dashboard/FavouriteAccounts.tsx",
     "/src/components/dashboard/FavouriteReportsWidget.tsx",
     "/src/components/dashboard/FavouriteSecurities.tsx",
     "/src/components/dashboard/GettingStarted.tsx",
@@ -2333,7 +2203,6 @@ describe("row hover comes from the shared pair, not a hand-picked grey", () => {
     "/src/components/reports/DividendYieldGrowthReport.tsx",
     "/src/components/reports/GeographicAllocationReport.tsx",
     "/src/components/reports/IncomeBySourceReport.tsx",
-    "/src/components/reports/InvestmentPerformanceReport.tsx",
     "/src/components/reports/InvestmentReportViewer.tsx",
     "/src/components/reports/InvestmentTransactionHistoryReport.tsx",
     "/src/components/reports/LoanAmortizationReport.tsx",
@@ -2463,26 +2332,16 @@ describe("a dialog is titled through Modal, not by a hand-rolled heading", () =>
 
   const BASELINE: ReadonlyArray<string> = [
     "/src/app/budgets/[id]/edit/page.tsx",
-    "/src/app/categories/[id]/page.tsx",
-    "/src/app/categories/page.tsx",
     "/src/app/institutions/page.tsx",
     "/src/app/payees/[id]/page.tsx",
     "/src/app/payees/page.tsx",
-    "/src/app/reconcile/page.tsx",
-    "/src/app/securities/[id]/page.tsx",
     "/src/app/settings/emergency-access/page.tsx",
     "/src/app/tags/page.tsx",
     "/src/components/accounts/AccountFormModal.tsx",
-    "/src/components/accounts/shared/ForeignCurrencyFeesSection.tsx",
     "/src/components/accounts/shared/RecurringChargesPanel.tsx",
-    "/src/components/categories/detail/CategoryTransactionsTab.tsx",
-    "/src/components/investments/InvestmentTransactionForm.tsx",
     "/src/components/layout/MobileNavDrawer.tsx",
-    "/src/components/payees/detail/PayeeTransactionsTab.tsx",
-    "/src/components/reports/ForeignCurrencyFeesReport.tsx",
     "/src/components/scheduled-transactions/ScheduledTransactionForm.tsx",
     "/src/components/securities/SecurityForm.tsx",
-    "/src/components/securities/SecurityTransactionHistory.tsx",
     "/src/components/settings/ApiAccessSection.tsx",
     "/src/components/settings/BackupRestoreSection.tsx",
     "/src/components/settings/SecuritySection.tsx",
@@ -2564,30 +2423,15 @@ describe("a status pill is Badge, not a hand-rolled rounded-full", () => {
     "/src/lib/account-type-meta.tsx",
     "/src/lib/scheduled-kind.ts",
   ]);
+  // `rounded-(--ui-radius-pill)` is Badge's own spelling of the pill (the UI
+  // style token), so a hand-copied Badge class string is caught too.
   const PILL_FINGERPRINT =
-    /rounded-full[^"'`]*(?:text-xs|text-\[10px\])[^"'`]*font-medium|(?:text-xs|text-\[10px\])[^"'`]*font-medium[^"'`]*rounded-full|rounded-full[^"'`]*font-medium[^"'`]*(?:text-xs|text-\[10px\])/;
+    /(?:rounded-full|rounded-\(--ui-radius-pill\))[^"'`]*(?:text-xs|text-\[10px\])[^"'`]*font-medium|(?:text-xs|text-\[10px\])[^"'`]*font-medium[^"'`]*(?:rounded-full|rounded-\(--ui-radius-pill\))|(?:rounded-full|rounded-\(--ui-radius-pill\))[^"'`]*font-medium[^"'`]*(?:text-xs|text-\[10px\])/;
 
   const BASELINE: ReadonlyArray<string> = [
     "/src/components/budgets/BudgetCategoryTrend.tsx",
     "/src/components/budgets/BudgetPeriodDetail.tsx",
     "/src/components/budgets/BudgetWizard.tsx",
-    "/src/components/categories/detail/CategoryDetailHeader.tsx",
-    "/src/components/payees/AutoMergePayeesDialog.tsx",
-    "/src/components/payees/CategoryAutoAssignDialog.tsx",
-    "/src/components/payees/detail/PayeeDetailHeader.tsx",
-    "/src/components/reconcile/ReconcileTable.tsx",
-    "/src/components/reports/DuplicateTransactionReport.tsx",
-    "/src/components/reports/FilterBuilder.tsx",
-    "/src/components/reports/RecurringExpensesReport.tsx",
-    "/src/components/reports/SpendingAnomaliesReport.tsx",
-    "/src/components/scheduled-transactions/BillsFilterPanel.tsx",
-    "/src/components/scheduled-transactions/ScheduledTransactionList.tsx",
-    "/src/components/securities/detail/SecurityDetailHeader.tsx",
-    "/src/components/securities/detail/SecurityPositionInfoCard.tsx",
-    "/src/components/securities/detail/SecurityPositionState.tsx",
-    "/src/components/settings/BackupRestoreSection.tsx",
-    "/src/components/settings/SecuritySection.tsx",
-    "/src/components/transactions/AccountInfoWidget.tsx",
     "/src/components/transactions/CategoryInfoWidget.tsx",
     "/src/components/transactions/PayeeInfoWidget.tsx",
     "/src/components/transactions/TransactionFilterPanel.tsx",
@@ -2615,7 +2459,7 @@ describe("a status pill is Badge, not a hand-rolled rounded-full", () => {
   it("still finds the primitive, so the rule cannot pass by accident", () => {
     const badge = sources[BADGE];
     expect(badge, `${BADGE} not found -- update BADGE in this test`).toBeTruthy();
-    expect(badge).toContain("rounded-full");
+    expect(badge).toContain("rounded-(--ui-radius-pill)");
     expect(badge).toContain("font-medium");
   });
 
@@ -2650,7 +2494,6 @@ describe("table chrome comes from Table.tsx, not a repeated divide string", () =
 
   const BASELINE: ReadonlyArray<string> = [
     "/src/app/reports/page.tsx",
-    "/src/components/accounts/AccountList.tsx",
     "/src/components/accounts/loan-detail/AmortizationScheduleTable.tsx",
     "/src/components/accounts/loan-detail/SavedScenariosPanel.tsx",
     "/src/components/budgets/BudgetPeriodDetail.tsx",
@@ -2658,14 +2501,12 @@ describe("table chrome comes from Table.tsx, not a repeated divide string", () =
     "/src/components/categories/detail/CategorySubcategoriesTab.tsx",
     "/src/components/currencies/CurrencyList.tsx",
     "/src/components/institutions/InstitutionAccountsManager.tsx",
-    "/src/components/institutions/InstitutionList.tsx",
     "/src/components/investments/GroupedHoldingsList.tsx",
     "/src/components/investments/HoldingsList.tsx",
     "/src/components/investments/InvestmentTransactionList.tsx",
     "/src/components/payees/CategoryAutoAssignDialog.tsx",
     "/src/components/payees/DeactivateUnusedPayeesDialog.tsx",
     "/src/components/payees/PayeeList.tsx",
-    "/src/components/reconcile/ReconcileTable.tsx",
     "/src/components/reconcile/ReconciliationReminderBadge.tsx",
     "/src/components/reports/AccountBalancesReport.tsx",
     "/src/components/reports/BillPaymentHistoryReport.tsx",
@@ -2674,10 +2515,8 @@ describe("table chrome comes from Table.tsx, not a repeated divide string", () =
     "/src/components/reports/CurrencyExposureReport.tsx",
     "/src/components/reports/DividendIncomeReport.tsx",
     "/src/components/reports/DividendYieldGrowthReport.tsx",
-    "/src/components/reports/DuplicateTransactionReport.tsx",
     "/src/components/reports/GeographicAllocationReport.tsx",
     "/src/components/reports/IncomeBySourceReport.tsx",
-    "/src/components/reports/InvestmentPerformanceReport.tsx",
     "/src/components/reports/InvestmentReportColumnChooser.tsx",
     "/src/components/reports/InvestmentReportViewer.tsx",
     "/src/components/reports/InvestmentTransactionHistoryReport.tsx",
@@ -2697,12 +2536,10 @@ describe("table chrome comes from Table.tsx, not a repeated divide string", () =
     "/src/components/reports/SecurityTypeAllocationReport.tsx",
     "/src/components/reports/SpendingByCategoryReport.tsx",
     "/src/components/reports/SpendingByPayeeReport.tsx",
-    "/src/components/reports/TaxSummaryReport.tsx",
     "/src/components/reports/UncategorizedTransactionsReport.tsx",
     "/src/components/reports/UpcomingBillsReport.tsx",
     "/src/components/reports/YearOverYearReport.tsx",
     "/src/components/reports/monte-carlo/CompareMetricTable.tsx",
-    "/src/components/scheduled-transactions/ScheduledTransactionList.tsx",
     "/src/components/securities/SecurityList.tsx",
     "/src/components/securities/SecurityLookupPicker.tsx",
     "/src/components/securities/SecurityPriceHistory.tsx",
@@ -2875,6 +2712,30 @@ describe("a payee contact lookup surface asks whether a lookup can run", () => {
   });
 });
 
+describe("a random id comes from newClientId, never a bare crypto.randomUUID", () => {
+  /**
+   * `crypto.randomUUID()` exists only in a secure context, and Monize is
+   * routinely served over plain HTTP on a LAN address, where a bare call
+   * throws: the split editor's "Add Split" did nothing there (issue #2077).
+   * `newClientId()` (`lib/client-id.ts`) calls it when it exists and builds the
+   * same v4 UUID from `getRandomValues` when it does not. `proxy.ts` runs on
+   * the server, where it is always present.
+   */
+  it("never calls crypto.randomUUID outside lib/client-id.ts and proxy.ts", () => {
+    const offenders = productionSources()
+      .filter(([path]) => !/(^|\/)(lib\/client-id\.ts|proxy\.ts)$/.test(path))
+      .filter(([, source]) => /\brandomUUID\s*\(/.test(withoutComments(source)))
+      .map(([path]) => path);
+
+    expect(offenders).toEqual([]);
+  });
+
+  it("catches the pattern it bans", () => {
+    expect(/\brandomUUID\s*\(/.test(withoutComments("id: `temp-${crypto.randomUUID()}`"))).toBe(true);
+    expect(/\brandomUUID\s*\(/.test(withoutComments("// not crypto.randomUUID()"))).toBe(false);
+  });
+});
+
 describe("a random value comes from the Web Crypto API", () => {
   /**
    * `Math.random()` is not a security primitive, and every use of it in the
@@ -2897,7 +2758,7 @@ describe("a random value comes from the Web Crypto API", () => {
 
   it("still finds the sanctioned helper, so the rule cannot pass by accident", () => {
     const users = productionSources().filter(([, source]) =>
-      /crypto\.randomUUID\(\)/.test(withoutComments(source)),
+      /newClientId\(\)/.test(withoutComments(source)),
     );
     expect(users.length).toBeGreaterThan(0);
   });
@@ -2966,6 +2827,61 @@ describe("a report's export and refresh are one actions row", () => {
     expect(
       RENDERS_ACTION.test(withoutComments("// wired to the <ExportDropdown /> above")),
     ).toBe(false);
+  });
+});
+
+describe("a report's toolbar puts its controls in one order", () => {
+  /**
+   * Issue #3098: the same controls sat in a different place on every report.
+   * `ReportToolbar` is the one layout -- the scope picker then the date
+   * selector at the left of the first row, the chart / table switch then
+   * refresh / export at its right, every other control on a second row (or
+   * after the scope picker when there is no date selector). A report that
+   * renders `ReportToolbarActions` renders it inside `ReportToolbar`.
+   *
+   * The exceptions are not report toolbars, or are labelled-field layouts that
+   * hold the same order by hand. Shrink-only.
+   */
+  const NOT_A_REPORT_TOOLBAR = new Set([
+    // The export row under a custom report's chart; no selectors beside it.
+    "/src/components/reports/ReportChart.tsx",
+    // The export in a simulation's results card heading.
+    "/src/components/reports/MonteCarloReport.tsx",
+    // The export in the uncategorized list's own card heading.
+    "/src/components/reports/UncategorizedTransactionsReport.tsx",
+    // A lone labelled loan picker with the export at its right, the export
+    // kept to the field's height with `LabelSpacer`.
+    "/src/components/reports/LoanAmortizationReport.tsx",
+    // A grid of labelled fields; its own test holds the order.
+    "/src/components/reports/account-balances/AccountBalancesControls.tsx",
+  ]);
+  const RENDERS_ACTIONS = /<ReportToolbarActions\b/;
+  const RENDERS_TOOLBAR = /<ReportToolbar[\s>]/;
+
+  it("has no report laying out its own toolbar around the actions row", () => {
+    const offenders = productionSources()
+      .filter(([path]) => path.startsWith("/src/components/reports/"))
+      .filter(([path]) => !path.endsWith("/ReportToolbarActions.tsx"))
+      .filter(([path]) => !NOT_A_REPORT_TOOLBAR.has(path))
+      .filter(([, source]) => {
+        const code = withoutComments(source);
+        return RENDERS_ACTIONS.test(code) && !RENDERS_TOOLBAR.test(code);
+      })
+      .map(([path]) => path);
+    expect(offenders).toEqual([]);
+  });
+
+  it("lists only exceptions that still render the actions row", () => {
+    for (const path of NOT_A_REPORT_TOOLBAR) {
+      expect(sources[path], path).toBeDefined();
+      expect(RENDERS_ACTIONS.test(withoutComments(sources[path])), path).toBe(true);
+    }
+  });
+
+  it("tells the toolbar from the actions row", () => {
+    expect(RENDERS_TOOLBAR.test("<ReportToolbar\n  account={x}")).toBe(true);
+    expect(RENDERS_TOOLBAR.test("<ReportToolbar>")).toBe(true);
+    expect(RENDERS_TOOLBAR.test("<ReportToolbarActions onExportPdf={x} />")).toBe(false);
   });
 });
 
@@ -3103,32 +3019,146 @@ describe("a dashboard card stretches to its row, never `h-full`", () => {
    *
    * `align-items: stretch` is the grid's default, so the card fills its row
    * with `h-full` deleted rather than in spite of it. The scan keys on the card
-   * shell specifically -- a class list that carries the card surface, the
-   * widget min-height, or WidgetCard's `minHeightClass` -- so an `h-full` on
+   * shell specifically -- a class list that carries the card surface or a
+   * min-height, or a `<Card>` / `<WidgetCard>` tag -- so an `h-full` on
    * something inside a widget, which is not a grid item, is not the subject.
+   *
+   * The card is now the child of `DashboardGridItem`, a one-cell grid that
+   * stretches it the same way, and the item carries the height floor from the
+   * layout. So the item is held to the same rule (no height of any kind), and
+   * a card that brings its own `lg:min-h-` is a second floor that the
+   * reader's height preset cannot lower.
    */
   const CARD_SHELL = /CARD_CLASS|minHeightClass|min-h-\[/;
   const FULL_HEIGHT = /(?<![\w:-])h-full\b/;
+  /**
+   * The card surface itself, for the floor rule, or a floor handed to one (a
+   * `minHeight` prop, the lazy skeleton's argument): `min-h-[` alone is not a
+   * card (a chart's inner `flex-1 min-h-[260px]` is content, not a floor).
+   */
+  const CARD_SURFACE = /CARD_CLASS|<(?:Widget)?Card\b|bg-white dark:bg-gray-800|(?<![A-Za-z])[mM]inHeight|[sS]keleton\(/;
+  /**
+   * A min-height on a card at any breakpoint, or none: `lg:` (the grid item's
+   * floor from there up), `md:`, `xl:` and the rest, and the unprefixed
+   * `min-h-[...]`. `min-h-0` / `min-h-auto` / `min-h-full` are not floors.
+   */
+  const OWN_FLOOR = /(?<![\w-])(?:(?:sm|md|lg|xl|2xl):)?min-h-(?!0(?![\w-])|auto(?![\w-])|full(?![\w-]))/;
+  /**
+   * A self-alignment on a card root: `self-start` and friends stop the card
+   * filling its grid slot by stretch (and the row's height with it).
+   */
+  const OWN_ALIGN = /(?<![\w-])(?:\w+:)?self-(?:start|center|end)(?![\w-])/;
+  /**
+   * A local that holds a card's class list (\`const cardClass = `${CARD_CLASS}
+   * ...`\`), possibly over several lines. Its statement is a card shell, and
+   * so is every line that names it.
+   */
+  const CARD_CONST = /\bconst\s+(\w+)\s*=\s*([`'"])\s*\$\{CARD_CLASS\}[\s\S]*?\2\s*;?/g;
+  /**
+   * A `<Card>` or `<WidgetCard>` opening tag, whose class list is usually on
+   * a later line than the tag name; `=>` inside an attribute is not its end.
+   */
+  const CARD_TAG = /<(?:Widget)?Card\b(?:=>|[^>])*>/g;
+  const GRID_ITEM = "/src/components/dashboard/DashboardGridItem.tsx";
+  /** A height, max-height or `h-full` in any form: utility, arbitrary property or style. */
+  const ITEM_HEIGHT =
+    /(?<![\w-])(?:max-)?h-[\w[\]./%()-]+|\[(?:max-)?height:|style=\{\{[^}]*\b(?:height|maxHeight)\b/;
+
+  function dashboardSources(): [string, string][] {
+    return productionSources()
+      .filter(([path]) => path.startsWith("/src/components/dashboard/"))
+      .map(([path, content]) => [path, withoutComments(content)]);
+  }
+
+  function cardTags(source: string): { line: number; tag: string }[] {
+    return [...source.matchAll(CARD_TAG)].map((m) => ({
+      line: source.slice(0, m.index).split("\n").length,
+      tag: m[0],
+    }));
+  }
 
   function widgetShellsPinningTheirHeight(): string[] {
     const offenders: string[] = [];
-    for (const [path, content] of productionSources()) {
-      if (!path.startsWith("/src/components/dashboard/")) continue;
-      withoutComments(content)
-        .split("\n")
-        .forEach((line, i) => {
-          if (CARD_SHELL.test(line) && FULL_HEIGHT.test(line)) {
-            offenders.push(`${path}:${i + 1}`);
-          }
-        });
+    for (const [path, source] of dashboardSources()) {
+      source.split("\n").forEach((line, i) => {
+        if (CARD_SHELL.test(line) && FULL_HEIGHT.test(line)) {
+          offenders.push(`${path}:${i + 1}`);
+        }
+      });
+      for (const { line, tag } of cardTags(source)) {
+        if (FULL_HEIGHT.test(tag)) offenders.push(`${path}:${line}`);
+      }
     }
-    return offenders;
+    return [...new Set(offenders)];
   }
+
+  /** Lines of a source that are, or belong to, a card shell, with their text. */
+  function cardShellLines(source: string): { line: number; text: string }[] {
+    const lines = source.split("\n");
+    const shell = new Set<number>();
+    lines.forEach((l, i) => {
+      if (CARD_SURFACE.test(l)) shell.add(i);
+    });
+    for (const m of source.matchAll(CARD_CONST)) {
+      const start = source.slice(0, m.index).split("\n").length - 1;
+      const end = start + m[0].split("\n").length - 1;
+      for (let i = start; i <= end; i++) shell.add(i);
+      const uses = new RegExp(`(?<![\\w$])${m[1]}(?![\\w$])`);
+      lines.forEach((l, i) => {
+        if (uses.test(l)) shell.add(i);
+      });
+    }
+    return [...shell].sort((x, y) => x - y).map((i) => ({ line: i + 1, text: lines[i] }));
+  }
+
+  function cardShellsMatching(pattern: RegExp): string[] {
+    const offenders: string[] = [];
+    for (const [path, source] of dashboardSources()) {
+      for (const { line, text } of cardShellLines(source)) {
+        if (pattern.test(text)) offenders.push(`${path}:${line}`);
+      }
+      for (const { line, tag } of cardTags(source)) {
+        if (pattern.test(tag)) offenders.push(`${path}:${line}`);
+      }
+    }
+    return [...new Set(offenders)];
+  }
+
+  const widgetCardsWithTheirOwnFloor = () => cardShellsMatching(OWN_FLOOR);
+  const widgetCardsAligningThemselves = () => cardShellsMatching(OWN_ALIGN);
 
   it("has no widget card shell setting h-full", () => {
     expect(
       widgetShellsPinningTheirHeight(),
       "Delete `h-full`: the grid stretches the card to its row already, and a percentage height there is read from the neighbouring widget on WebKit.",
+    ).toEqual([]);
+  });
+
+  it("has no widget card aligning itself out of its slot", () => {
+    expect(
+      widgetCardsAligningThemselves(),
+      "Delete `self-start` / `self-center` / `self-end` from the card: the grid stretches it to fill its slot, and a self-alignment shrinks it to its content so it no longer fills the row.",
+    ).toEqual([]);
+  });
+
+  it("has no widget card carrying its own min-height floor", () => {
+    expect(
+      widgetCardsWithTheirOwnFloor(),
+      "Delete the card's `min-h-` (at any breakpoint, or none): from `lg` up the floor is the grid item's (`DashboardGridItem`, from the widget's `defaultHeight` in widget-registry.tsx and `HEIGHT_CLASSES` in dashboard-layout.ts). A floor a widget needs below `lg` goes on its content area, not its card.",
+    ).toEqual([]);
+  });
+
+  it("keeps height off the grid item, whose floor is the layout's min-height", () => {
+    const source = withoutComments(sources[GRID_ITEM] ?? "");
+    expect(source.length, `${GRID_ITEM} was not found`).toBeGreaterThan(0);
+    expect(source).toContain("HEIGHT_CLASSES");
+    const pinned = source
+      .split("\n")
+      .map((line, i) => (ITEM_HEIGHT.test(line) ? `${GRID_ITEM}:${i + 1}` : null))
+      .filter((hit): hit is string => hit !== null);
+    expect(
+      pinned,
+      "Remove the height from DashboardGridItem: its floor is the min-height from `HEIGHT_CLASSES` and the card fills it by grid stretch; a height, max-height or `h-full` there clips content or is read from the neighbouring widget on WebKit (DASH-7).",
     ).toEqual([]);
   });
 
@@ -3153,6 +3183,75 @@ describe("a dashboard card stretches to its row, never `h-full`", () => {
     expect(
       FULL_HEIGHT.test(withoutComments("// the shell used to carry h-full")),
     ).toBe(false);
+  });
+
+  it("catches a planted card floor and a pinned item, and passes their legitimate neighbours", () => {
+    const shellLines = (src: string) => cardShellLines(src).map((l) => l.line);
+    const floored = (line: string) => CARD_SURFACE.test(line) && OWN_FLOOR.test(line);
+    expect(floored("<div className={`${CARD_CLASS} p-3 sm:p-6 lg:min-h-[500px]`}>")).toBe(true);
+    expect(floored('<Card padding="md" className="lg:min-h-[540px]" />')).toBe(true);
+    expect(floored('      minHeightClass="lg:min-h-[500px]"')).toBe(true);
+    expect(floored("loading: widgetSkeleton('lg:min-h-[390px]') });")).toBe(true);
+    // Any other breakpoint prefix, or none, is a floor too.
+    expect(floored("<div className={`${CARD_CLASS} xl:min-h-[390px]`}>")).toBe(true);
+    expect(floored("<div className={`${CARD_CLASS} md:min-h-[390px]`}>")).toBe(true);
+    expect(floored("<div className={`${CARD_CLASS} min-h-[390px]`}>")).toBe(true);
+    expect(floored('<Card className="min-h-40" />')).toBe(true);
+    // A chart's inner floor, the layout's own class map, a card that only
+    // lets itself shrink, and the content area's floor are not a card's floor.
+    expect(floored('<div className="flex-1 min-h-[260px]">')).toBe(false);
+    expect(floored("  standard: 'lg:min-h-[540px]',")).toBe(false);
+    expect(floored("<div className={`${CARD_CLASS} min-h-0 flex-col`}>")).toBe(false);
+    expect(OWN_FLOOR.test("lg:min-h-auto")).toBe(false);
+
+    // A card class held in a local is a shell, on its line and where it is used.
+    const held = [
+      "const cardClass = `${CARD_CLASS} p-3 sm:p-6 lg:min-h-[390px]`;",
+      "<div className={cardClass}>",
+    ].join("\n");
+    expect(shellLines(held)).toEqual([1, 2]);
+    const heldOverLines = [
+      "const cardClass = `",
+      "  ${CARD_CLASS}",
+      "`;",
+    ].join("\n");
+    expect(shellLines(heldOverLines)).toEqual([1, 2, 3]);
+    const heldStart = "const cardClass = `${CARD_CLASS} p-3\n  md:min-h-[390px]`;\nconst other = 1;";
+    expect(shellLines(heldStart)).toEqual([1, 2]);
+    // A calendar day cell's floor is not a card's.
+    expect(CARD_SURFACE.test('dayMinHeightClass="min-h-[64px]"')).toBe(false);
+    expect(shellLines("const cardClass = `${CARD_CLASS} p-3`;\n<div className={`${cardClass} self-start`}>")).toEqual([1, 2]);
+    // TriviaWidget's body box: a floor on the content area, not a card.
+    expect(
+      shellLines("const BODY = 'flex flex-1 flex-col min-h-[calc(390px_-_1.5rem)] lg:min-h-auto';"),
+    ).toEqual([]);
+
+    expect(OWN_ALIGN.test("<div className={`${CARD_CLASS} self-start p-3`}>")).toBe(true);
+    expect(OWN_ALIGN.test('<Card className="lg:self-center" />')).toBe(true);
+    expect(OWN_ALIGN.test('<Card className="self-end" />')).toBe(true);
+    expect(OWN_ALIGN.test('<button className="self-start p-1.5">')).toBe(true);
+    expect(OWN_ALIGN.test('<div className="items-start justify-self-start">')).toBe(false);
+
+    const tag = cardTags(
+      '<WidgetCard\n  title={t("x")}\n  onOpen={() => go()}\n  className="lg:min-h-[500px] h-full"\n>',
+    );
+    expect(tag).toHaveLength(1);
+    expect(tag[0].line).toBe(1);
+    expect(OWN_FLOOR.test(tag[0].tag) && FULL_HEIGHT.test(tag[0].tag)).toBe(true);
+    expect(cardTags("<CardHeader className=\"h-full\">")).toEqual([]);
+
+    for (const pinned of [
+      'className="grid h-full"',
+      'className="lg:h-[540px]"',
+      'className="max-h-96"',
+      'className="[height:540px]"',
+      "style={{ maxHeight: 9 }}",
+    ]) {
+      expect(ITEM_HEIGHT.test(pinned), pinned).toBe(true);
+    }
+    for (const fine of ["lg:min-h-[540px]", "grid grid-cols-1 [grid-template-areas:'cell'] *:[grid-area:cell]", "HEIGHT_CLASSES[item.height]"]) {
+      expect(ITEM_HEIGHT.test(fine), fine).toBe(false);
+    }
   });
 });
 
@@ -3182,13 +3281,7 @@ describe("a segmented control wears the chrome in segmented-control.ts", () => {
    * fixing one means DELETING its line, and the third test fails while a listed
    * file no longer offends, so the register cannot outlive its subjects.
    */
-  const INLINE_ACTIVE_BASELINE: ReadonlyArray<{ file: string; reason: string }> = [
-    {
-      file: "/src/components/bills/CashFlowForecastChart.tsx",
-      reason:
-        "predates the shared chrome: a range switcher built before segmented-control.ts existed.",
-    },
-  ];
+  const INLINE_ACTIVE_BASELINE: ReadonlyArray<{ file: string; reason: string }> = [];
 
   const inliningFiles = () => {
     const found = new Set<string>();
@@ -3485,5 +3578,182 @@ describe("a relative time is read through useRelativeTime", () => {
 
   it("has no English-only relative-time helper in lib/format.ts to import", () => {
     expect(sources["/src/lib/format.ts"]).not.toContain("formatRelativeTime");
+  });
+});
+
+describe("a documentation URL is built in one place", () => {
+  /**
+   * `docsUrl` / `DOCS_BASE_URL` (`lib/docs-links.ts`) construct the one
+   * monize.net URL for a `DOCS_LINKS` key. A call site building its own `<a
+   * href={docsUrl(...)}>` reaches the website every time, never the bundled
+   * guide, and the "Learn more" copy and the `onHelpLinkClick` interception
+   * drift with each one hand-rolled. `HelpLink` is the inline link,
+   * `PageHeader`'s `help` prop the page icon, `HelpSection` the settings
+   * tiles -- the only three places a URL built from one is allowed to land in
+   * JSX. `HelpMarkdown` resolves a relative link inside the guide's own
+   * Markdown, a different job (the guide is already open; the link is part
+   * of its content, not an invitation to open it).
+   */
+  const ALLOWED = new Set([
+    "/src/lib/docs-links.ts",
+    "/src/components/help/HelpLink.tsx",
+    "/src/components/layout/PageHeader.tsx",
+    "/src/components/settings/HelpSection.tsx",
+    "/src/components/help/HelpMarkdown.tsx",
+  ]);
+  const DOCS_URL_USE = /\bdocsUrl\s*\(|\bDOCS_BASE_URL\b/;
+
+  it("calls docsUrl or reads DOCS_BASE_URL only from the allowed call sites", () => {
+    const offenders = productionSources()
+      .filter(([path]) => !ALLOWED.has(path))
+      .filter(([, source]) => DOCS_URL_USE.test(withoutComments(source)))
+      .map((
+        [path],
+      ) => `${path}: use HelpLink (components/help/HelpLink.tsx), never docsUrl/DOCS_BASE_URL directly`);
+
+    expect(offenders).toEqual([]);
+  });
+
+  it("still finds every allowed call site, so the allowlist cannot pass by accident", () => {
+    for (const path of ALLOWED) {
+      expect(sources[path], `${path} is gone -- remove it from ALLOWED`).toBeTruthy();
+    }
+  });
+
+  it("still recognises the pattern it bans", () => {
+    expect(DOCS_URL_USE.test("const href = docsUrl('budgets');")).toBe(true);
+    expect(DOCS_URL_USE.test("return `${DOCS_BASE_URL}/${page}`;")).toBe(true);
+    expect(DOCS_URL_USE.test(withoutComments("// never call docsUrl() here"))).toBe(false);
+    expect(DOCS_URL_USE.test("<HelpLink link=\"budgets\">Learn more</HelpLink>")).toBe(false);
+  });
+});
+
+describe("an account, payee or category dropdown draws its icons", () => {
+  /**
+   * A `<Select ...>` or `<select ...>` element's opening tag through its end,
+   * as one string: `/>` for the self-closing `Select`, `</select>` for a raw
+   * one. Braces are counted so a `>` or `/>` inside an expression does not end
+   * it early.
+   */
+  function selectElements(source: string): { text: string; line: number }[] {
+    const found: { text: string; line: number }[] = [];
+    const opening = /<(Select|select)\b/g;
+    let match: RegExpExecArray | null;
+    while ((match = opening.exec(source))) {
+      const raw = match[1] === "select";
+      let depth = 0;
+      let end = source.length;
+      for (let at = match.index + match[0].length; at < source.length; at += 1) {
+        const char = source[at];
+        if (char === "{") depth += 1;
+        else if (char === "}") depth -= 1;
+        else if (depth === 0 && !raw && source.startsWith("/>", at)) {
+          end = at + 2;
+          break;
+        } else if (depth === 0 && raw && source.startsWith("</select>", at)) {
+          end = at + "</select>".length;
+          break;
+        }
+      }
+      found.push({
+        text: source.slice(match.index, end),
+        line: source.slice(0, match.index).split("\n").length,
+      });
+    }
+    return found;
+  }
+
+  /** What an account, payee or category option list is built from or named. */
+  const ACCOUNT_OPTIONS = /buildAccountDropdownOptions|accountSelectOption|\b\w*[aA]ccountOptions\b|\b[aA]ccounts\s*(?:\n\s*)?\.(?:map|slice|filter)\(|getCategorySelectOptions|withCategoryIcons|withPayeeIcons|\b\w*[cC]ategor\w*Options\b|\b\w*[pP]ayee\w*Options\b|\b(?:categories|payees)\s*(?:\n\s*)?\.(?:map|slice|filter)\(/;
+
+  it("has no native select over accounts, payees or categories, which cannot draw their icons", () => {
+    const offenders = productionSources()
+      .filter(([path]) => path !== "/src/components/ui/IconSelect.tsx")
+      .flatMap(([path, content]) =>
+        selectElements(withoutComments(content))
+          .filter(({ text }) => ACCOUNT_OPTIONS.test(text))
+          .map(({ line }) => `${path}:${line}`),
+      );
+
+    // Every account dropdown marks its rows, and the picked account, with the
+    // institution's logo (issue #2288): `AccountSelect` over options from
+    // `buildAccountDropdownOptions` or `accountSelectOption`. A payee or
+    // category dropdown is a `Combobox`, or an `IconSelect` over options from
+    // `withPayeeIcons` / `withCategoryIcons`.
+    expect(offenders).toEqual([]);
+  });
+
+  it("catches the pattern it bans", () => {
+    const sample = `<Select label="Account" options={[...buildAccountDropdownOptions(a, f)]} />
+<select value={id}>{accounts.map((a) => <option key={a.id}>{a.name}</option>)}</select>
+<Select label="Type" options={typeOptions} />
+<Select label="Category" options={categoryOptions} />
+<Select label="Payee" options={payees.map((p) => ({ value: p.id, label: p.name }))} />`;
+    expect(
+      selectElements(sample).filter(({ text }) => ACCOUNT_OPTIONS.test(text)).map(({ line }) => line),
+    ).toEqual([1, 2, 4, 5]);
+  });
+});
+
+describe("a register()-wired IconSelect also passes its value", () => {
+  /** Each `<AccountSelect ...>` / `<IconSelect ...>` element through its `/>`. */
+  function iconSelectElements(source: string): { text: string; line: number }[] {
+    const found: { text: string; line: number }[] = [];
+    const opening = /<(?:AccountSelect|IconSelect)\b/g;
+    let match: RegExpExecArray | null;
+    while ((match = opening.exec(source))) {
+      let depth = 0;
+      let end = source.length;
+      for (let at = match.index + match[0].length; at < source.length; at += 1) {
+        const char = source[at];
+        if (char === "{") depth += 1;
+        else if (char === "}") depth -= 1;
+        else if (depth === 0 && source.startsWith("/>", at)) {
+          end = at + 2;
+          break;
+        }
+      }
+      found.push({
+        text: source.slice(match.index, end),
+        line: source.slice(0, match.index).split("\n").length,
+      });
+    }
+    return found;
+  }
+
+  const unsynced = (text: string) => /\bregister\(/.test(text) && !/\bvalue=/.test(text);
+
+  it("passes the watched value beside every register() spread", () => {
+    // The visible field cannot observe reset() or setValue() on the hidden
+    // select register() attaches to; without `value` it shows the first option,
+    // or the old pick, while the form holds something else.
+    const offenders = productionSources().flatMap(([path, content]) =>
+      iconSelectElements(withoutComments(content))
+        .filter(({ text }) => unsynced(text))
+        .map(({ line }) => `${path}:${line}`),
+    );
+    expect(offenders).toEqual([]);
+  });
+
+  it("names every one, since a combobox button takes no name from its text", () => {
+    // `label`, `aria-label`, or an `id` an outside <label htmlFor> points at.
+    const offenders = productionSources()
+      .filter(([path]) => path !== "/src/components/accounts/shared/AccountSelect.tsx")
+      .flatMap(([path, content]) =>
+        iconSelectElements(withoutComments(content))
+          .filter(({ text }) => !/\b(?:label|aria-label|aria-labelledby|id)=/.test(text))
+          .map(({ line }) => `${path}:${line}`),
+      );
+    expect(offenders).toEqual([]);
+  });
+
+  it("catches the pattern it bans, and finds the fields it checks", () => {
+    const sample = `<AccountSelect label="A" options={o} {...register('accountId')} />
+<AccountSelect label="B" value={watched} options={o} {...register('accountId')} />`;
+    expect(iconSelectElements(sample).filter(({ text }) => unsynced(text)).map(({ line }) => line)).toEqual([1]);
+    const wired = productionSources().flatMap(([, content]) =>
+      iconSelectElements(withoutComments(content)).filter(({ text }) => /\bregister\(/.test(text)),
+    );
+    expect(wired.length).toBeGreaterThan(0);
   });
 });

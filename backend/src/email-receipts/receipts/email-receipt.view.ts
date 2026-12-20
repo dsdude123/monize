@@ -1,6 +1,11 @@
 import type { TradeAction } from "../../ai-review/trade-action";
-import type { EmailReceiptMatchKind } from "../entities/email-receipt.entity";
+import type {
+  EmailReceiptAttachmentsReason,
+  EmailReceiptAttachmentsStatus,
+  EmailReceiptMatchKind,
+} from "../entities/email-receipt.entity";
 import type { EmailReceiptStatus } from "../entities/email-receipt.entity";
+import type { DeliveryStatus } from "../../deliveries/delivery-status";
 import type { SchemaOrgOrder } from "../parsing/schema-org-order";
 
 /**
@@ -27,6 +32,18 @@ export interface EmailReceiptTransactionSummary {
   amount: number;
   currencyCode: string;
   payeeName: string | null;
+}
+
+/**
+ * The delivery a shipping email was matched to (docs/specs/delivery-tracking.md
+ * section 10): its status and the transaction it tracks. The receipts page
+ * shows such an email as Tracking, linked to that transaction, while its own
+ * receipt state is one a person has nothing left to do with.
+ */
+export interface EmailReceiptDeliverySummary {
+  id: string;
+  status: DeliveryStatus;
+  transaction: EmailReceiptTransactionSummary;
 }
 
 /** A candidate of an ambiguous receipt: the summary plus the text that helps choose. */
@@ -66,9 +83,26 @@ export interface EmailReceiptTradeProposal {
   /** Per share, in the security's currency; null only for a cash dividend. */
   price: number | null;
   commission: number;
+  /**
+   * The fees and taxes the approval writes, whose sum is `commission`
+   * (`docs/specs/investment-charges.md` section 7.4: the profile's one
+   * commission becomes one FEE line). Null for a card built before the lines
+   * existed, which shows `commission` alone.
+   */
+  charges: EmailReceiptTradeChargeLine[] | null;
+  /** A cash dividend's gross, `totalAmount + commission`; null for any other action. */
+  grossAmount: number | null;
   /** In the security's currency. */
   totalAmount: number;
   currencyCode: string;
+}
+
+/** One fee or tax of a trade's proposal, as its card shows it. */
+export interface EmailReceiptTradeChargeLine {
+  kind: "FEE" | "TAX";
+  amount: number;
+  categoryName: string | null;
+  memo: string | null;
 }
 
 /** A component a settlement's part joined (linked receipts spec 5). */
@@ -147,6 +181,28 @@ export interface EmailReceiptListItem {
   transaction: EmailReceiptTransactionSummary | null;
   /** A trade email's ledger row: the one its approval booked, a person linked, or already there; else null. */
   investmentTransaction: EmailReceiptInvestmentSummary | null;
+  /**
+   * How many PDF parts the email's manifest records, or null when none was
+   * recorded (an archive import, a mailbox with PDF attachments off, or an email
+   * stored before they existed): such an email is never attached
+   * (docs/specs/email-receipt-attachments.md).
+   */
+  pdfCount: number | null;
+  /** How attaching the PDFs after approval ended; null while it has not run. */
+  attachmentsStatus: EmailReceiptAttachmentsStatus | null;
+  /** Why it ended `partial`, `unavailable` or `failed`; else null. */
+  attachmentsReason: EmailReceiptAttachmentsReason | null;
+  /**
+   * Whether the email's mailbox has "Attach PDF receipts" on. While it is off
+   * no attach step runs, so a due email is not waiting for the next check.
+   */
+  mailboxAttachPdfs: boolean;
+  /**
+   * The delivery the email's delivery event is on, or null when it has none
+   * (no status read, unmatched or dismissed). A receipt link (`transaction`)
+   * is separate: an order confirmation can be both.
+   */
+  delivery: EmailReceiptDeliverySummary | null;
   createdAt: string;
 }
 

@@ -8,7 +8,10 @@ import { transactionsApi } from '@/lib/transactions';
 import { exportForeignTransactionsCsv } from '@/lib/fx-fees-csv';
 import { TOUR_ANCHORS, tourAnchor } from '@/lib/tours/anchors';
 import { createLogger } from '@/lib/logger';
+import { fromMoneyUnits, moneyDecimalsForCurrency, toMoneyUnits } from '@/lib/format';
+import { useCurrencyDecimalsVersion } from '@/hooks/useCurrencyDecimalsVersion';
 import { Modal } from '@/components/ui/Modal';
+import { transactionModalProps } from '@/components/transactions/transaction-modal';
 import { MultiSelect, MultiSelectOption } from '@/components/ui/MultiSelect';
 import { UnsavedChangesDialog } from '@/components/ui/UnsavedChangesDialog';
 import { TransactionForm } from '@/components/transactions/TransactionForm';
@@ -22,13 +25,11 @@ import type {
   PaginationInfo,
   Transaction,
 } from '@/types/transaction';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 const logger = createLogger('ForeignCurrencyFeesSection');
 
 const PAGE_SIZE = 25;
-
-// Integer ten-thousandths, matching the backend's decimal(20,4) money scale.
-const SCALE = 10000;
 
 interface ForeignCurrencyFeesSectionProps {
   account: Account;
@@ -119,14 +120,18 @@ export function ForeignCurrencyFeesSection({ account }: ForeignCurrencyFeesSecti
 
   // Roll the per-currency rows up to one fee total per month, honouring the
   // currency filter (empty selection = all currencies). Sums are accumulated
-  // in integer ten-thousandths to avoid float drift.
+  // in integer units of the account currency's money precision (four for
+  // fiat, a coin's eight) to avoid float drift.
+  const registryVersion = useCurrencyDecimalsVersion();
   const monthlyFees = useMemo<MonthlyTotal[]>(() => {
     const active = selectedCurrencies.length > 0 ? new Set(selectedCurrencies) : null;
-    const byMonth = new Map<string, { cents: number; count: number }>();
+    const decimals = moneyDecimalsForCurrency(account.currencyCode);
+    const byMonth = new Map<string, { units: bigint; count: number }>();
     for (const row of feeSummary) {
       if (active && !active.has(row.currencyCode)) continue;
-      const bucket = byMonth.get(row.month) ?? { cents: 0, count: 0 };
-      bucket.cents += Math.round(row.feeTotal * SCALE);
+      const bucket = byMonth.get(row.month) ?? { units: BigInt(0), count: 0 };
+      const fee = Number(row.feeTotal);
+      if (Number.isFinite(fee)) bucket.units += toMoneyUnits(fee, decimals);
       bucket.count += row.count;
       byMonth.set(row.month, bucket);
     }
@@ -134,10 +139,11 @@ export function ForeignCurrencyFeesSection({ account }: ForeignCurrencyFeesSecti
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([month, bucket]) => ({
         month,
-        total: bucket.cents / SCALE,
+        total: fromMoneyUnits(bucket.units, decimals),
         count: bucket.count,
       }));
-  }, [feeSummary, selectedCurrencies]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the registry version re-runs the read
+  }, [feeSummary, selectedCurrencies, account.currencyCode, registryVersion]);
 
   // The register: foreign-entered transactions in the filtered currencies.
   // Waits for the summary so "no filter" can expand to every paid currency on
@@ -276,7 +282,7 @@ export function ForeignCurrencyFeesSection({ account }: ForeignCurrencyFeesSecti
       </h2>
       <div className="space-y-6">
         {showFees && (
-          <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-3 sm:p-6">
+          <div className={`${CARD_CLASS} p-3 sm:p-6`}>
             <ForeignCurrencyFeeChart
               data={monthlyFees}
               isLoading={isSummaryLoading}
@@ -288,7 +294,7 @@ export function ForeignCurrencyFeesSection({ account }: ForeignCurrencyFeesSecti
           </div>
         )}
 
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 overflow-hidden">
+        <div className={`${CARD_CLASS} overflow-hidden`}>
           {showFees ? (
             <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 px-4 pt-4 sm:px-6 sm:pt-6 pb-2">
               {t('list.title')}
@@ -315,10 +321,7 @@ export function ForeignCurrencyFeesSection({ account }: ForeignCurrencyFeesSecti
         </div>
       </div>
 
-      <Modal isOpen={showForm} onClose={close} {...modalProps} maxWidth="6xl" className="p-6 !max-w-[69rem]">
-        <h2 className="text-2xl font-bold text-gray-900 dark:text-gray-100 mb-4">
-          {t('list.editTitle')}
-        </h2>
+      <Modal isOpen={showForm} onClose={close} {...modalProps} {...transactionModalProps} title={t('list.editTitle')}>
         <TransactionForm
           key={editingTransaction?.id || 'none'}
           transaction={editingTransaction}
@@ -326,6 +329,7 @@ export function ForeignCurrencyFeesSection({ account }: ForeignCurrencyFeesSecti
           onCancel={close}
           onDirtyChange={setFormDirty}
           submitRef={formSubmitRef}
+          onDeliveriesChanged={refresh}
         />
       </Modal>
       <UnsavedChangesDialog {...unsavedChangesDialog} />

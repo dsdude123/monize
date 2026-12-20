@@ -1,7 +1,11 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, act } from '@/test/render';
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
+import { render, screen, fireEvent, waitFor, act, within, cleanup } from '@/test/render';
 import { ScheduledTransactionForm } from './ScheduledTransactionForm';
 import toast from 'react-hot-toast';
+import { useAuthStore } from '@/store/authStore';
+import { usePreferencesStore } from '@/store/preferencesStore';
+import { getLocalDateString } from '@/lib/utils';
+import { getSelectByLabel, nativeSelectOf, querySelectByLabel } from '@/test/icon-select';
 
 vi.mock('react-hot-toast', () => ({
   default: {
@@ -56,8 +60,8 @@ vi.mock('@/lib/exchange-rates', () => ({
 // The picker itself is covered by CurrencyPickerButton.test.tsx; here it stands
 // in as a plain control so the form's conversion behaviour is what is under test.
 vi.mock('@/components/transactions/CurrencyPickerButton', () => ({
-  CurrencyPickerButton: ({ value, accountCurrencyCode, onChange }: any) => (
-    <div data-testid="currency-picker">
+  CurrencyPickerButton: ({ value, accountCurrencyCode, onChange, disabled }: any) => (
+    <div data-testid="currency-picker" data-disabled={disabled ? 'true' : 'false'}>
       <span data-testid="currency-picker-value">{value || accountCurrencyCode}</span>
       <button type="button" data-testid="pick-usd" onClick={() => onChange('USD')}>
         USD
@@ -119,10 +123,13 @@ vi.mock('@/lib/tags', () => ({
   },
 }));
 
+const mockGetAmountEstimate = vi.fn();
+
 vi.mock('@/lib/scheduled-transactions', () => ({
   scheduledTransactionsApi: {
     create: (...args: any[]) => mockCreate(...args),
     update: (...args: any[]) => mockUpdate(...args),
+    getAmountEstimate: (...args: any[]) => mockGetAmountEstimate(...args),
   },
 }));
 
@@ -141,10 +148,25 @@ vi.mock('@/lib/logger', () => ({
 }));
 
 vi.mock('@/lib/categoryUtils', () => ({
+  // The holder-aware builders, as the real ones shape them: "Parent: Child"
+  // labels, Transfer categories only where a transfer holds the category.
+  buildCategoryPickerOptions: (cats: any[], holder: string, toOption: (c: any, label: string) => unknown) =>
+    (cats || [])
+      .filter((c: any) => holder === 'transfer' || c.categoryType !== 'transfer')
+      .map((c: any) => {
+        const p = (cats || []).find((x: any) => x.id === c.parentId);
+        return toOption(c, p ? `${p.name}: ${c.name}` : c.name);
+      }),
+  getCategorySelectOptionsFor: (cats: any[], holder: string) =>
+    (cats || [])
+      .filter((c: any) => holder === 'transfer' || c.categoryType !== 'transfer')
+      .map((c: any) => ({ value: c.id, label: c.name })),
   buildCategoryTree: (cats: any[]) => (cats || []).map((c: any) => ({ category: c })),
 }));
 
 const mockSplitEditorProps = vi.fn();
+const mockToSplitRows = vi.fn((..._args: unknown[]) => [] as unknown[]);
+const mockToCreateSplitData = vi.fn((..._args: unknown[]) => [] as unknown[]);
 
 vi.mock('@/components/transactions/SplitEditor', () => ({
   SplitEditor: (props: Record<string, unknown>) => {
@@ -155,8 +177,8 @@ vi.mock('@/components/transactions/SplitEditor', () => ({
     { id: '1', categoryId: '', amount: amount / 2, memo: '', splitType: 'category' },
     { id: '2', categoryId: '', amount: amount / 2, memo: '', splitType: 'category' },
   ],
-  toSplitRows: () => [],
-  toCreateSplitData: () => [],
+  toSplitRows: (...args: unknown[]) => mockToSplitRows(...args),
+  toCreateSplitData: (...args: unknown[]) => mockToCreateSplitData(...args),
 }));
 
 vi.mock('@/components/ui/Combobox', () => ({
@@ -242,9 +264,9 @@ const mockAccounts = [
 ];
 
 const mockCategories = [
-  { id: 'cat-1', name: 'Rent', parentId: null, isIncome: false, color: null },
-  { id: 'cat-2', name: 'Salary', parentId: null, isIncome: true, color: null },
-  { id: 'cat-3', name: 'Sub Category', parentId: 'cat-1', isIncome: false, color: null },
+  { id: 'cat-1', name: 'Rent', parentId: null, categoryType: 'expense' as const, color: null },
+  { id: 'cat-2', name: 'Salary', parentId: null, categoryType: 'income' as const, color: null },
+  { id: 'cat-3', name: 'Sub Category', parentId: 'cat-1', categoryType: 'expense' as const, color: null },
 ];
 
 const mockPayees = [
@@ -550,6 +572,20 @@ describe('ScheduledTransactionForm', () => {
     });
   });
 
+  it('offers an asset account as a transfer destination', async () => {
+    render(<ScheduledTransactionForm />);
+    await waitFor(() => {
+      expect(mockAccountsGetAll).toHaveBeenCalled();
+    });
+    fireEvent.click(screen.getByText('Transfer'));
+
+    await waitFor(() => {
+      const toAccountSelect = getSelectByLabel('To Account') as HTMLSelectElement;
+      const labels = Array.from(toAccountSelect.querySelectorAll('option')).map((o) => o.label);
+      expect(labels.some((t) => t?.includes('House'))).toBe(true);
+    });
+  });
+
   it('switches back to transaction mode from transfer mode', async () => {
     render(<ScheduledTransactionForm />);
     await waitFor(() => {
@@ -597,7 +633,7 @@ describe('ScheduledTransactionForm', () => {
     await waitFor(() => {
       expect(screen.getByText('From Account')).toBeInTheDocument();
     });
-    const toAccountSelect = screen.getByLabelText('To Account') as HTMLSelectElement;
+    const toAccountSelect = getSelectByLabel('To Account') as HTMLSelectElement;
     expect(toAccountSelect.value).toBe('acc-2');
     const amountInput = screen.getByLabelText('Transfer Amount') as HTMLInputElement;
     expect(Number(amountInput.value)).toBe(250);
@@ -749,7 +785,7 @@ describe('ScheduledTransactionForm', () => {
       expect(screen.getByText('Account')).toBeInTheDocument();
     });
 
-    const accountSelect = screen.getByLabelText('Account');
+    const accountSelect = getSelectByLabel('Account');
     expect(accountSelect).toBeInTheDocument();
   });
 
@@ -864,6 +900,57 @@ describe('ScheduledTransactionForm', () => {
     expectToggle(endDateCheckbox, true);
   });
 
+  it('sends null endDate and occurrencesRemaining when the limits are switched off on edit (issue #2712 M-2)', async () => {
+    const existingSt = {
+      id: 's1', accountId: 'acc-1', name: 'Lease', amount: -2000,
+      currencyCode: 'CAD', frequency: 'MONTHLY' as const,
+      nextDueDate: '2024-03-01T00:00:00Z', endDate: '2025-12-31T00:00:00Z',
+      occurrencesRemaining: null,
+      isActive: true, autoPost: false, reminderDaysBefore: 3,
+      isTransfer: false, isSplit: false,
+    } as any;
+    mockUpdate.mockClear();
+
+    render(<ScheduledTransactionForm scheduledTransaction={existingSt} />);
+    await waitFor(() => {
+      expect(screen.getByLabelText('End by date')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByLabelText('End by date'));
+    await act(async () => {
+      fireEvent.click(screen.getByText('Update'));
+    });
+
+    await waitFor(() => expect(mockUpdate).toHaveBeenCalled());
+    const [, payload] = mockUpdate.mock.calls[0];
+    expect(payload).toHaveProperty('endDate', null);
+    expect(payload).toHaveProperty('occurrencesRemaining', null);
+  });
+
+  it('sends null occurrencesRemaining when the count is emptied with its toggle on (issue #2712 M-2)', async () => {
+    const existingSt = {
+      id: 's1', accountId: 'acc-1', name: 'Installments', amount: -200,
+      currencyCode: 'CAD', frequency: 'MONTHLY' as const,
+      nextDueDate: '2024-03-01T00:00:00Z', endDate: null,
+      occurrencesRemaining: 5,
+      isActive: true, autoPost: false, reminderDaysBefore: 3,
+      isTransfer: false, isSplit: false,
+    } as any;
+    mockUpdate.mockClear();
+
+    render(<ScheduledTransactionForm scheduledTransaction={existingSt} />);
+    await waitFor(() => {
+      expect(screen.getByPlaceholderText('# remaining')).toBeInTheDocument();
+    });
+    fireEvent.change(screen.getByPlaceholderText('# remaining'), { target: { value: '' } });
+    await act(async () => {
+      fireEvent.click(screen.getByText('Update'));
+    });
+
+    await waitFor(() => expect(mockUpdate).toHaveBeenCalled());
+    const [, payload] = mockUpdate.mock.calls[0];
+    expect(payload).toHaveProperty('occurrencesRemaining', null);
+  });
+
   it('pre-fills occurrences remaining from existing scheduled transaction', async () => {
     const existingSt = {
       id: 's1', accountId: 'acc-1', name: 'Installments', amount: -200,
@@ -948,7 +1035,7 @@ describe('ScheduledTransactionForm', () => {
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Test Bill' } });
 
     // Select account
-    const accountSelect = screen.getByLabelText('Account');
+    const accountSelect = getSelectByLabel('Account');
     fireEvent.change(accountSelect, { target: { value: 'acc-1' } });
 
     // Submit form
@@ -1019,7 +1106,7 @@ describe('ScheduledTransactionForm', () => {
     expect(screen.queryByTestId('split-editor')).not.toBeInTheDocument();
   });
 
-  it('filters out closed accounts, brokerage accounts, and asset accounts from account select', async () => {
+  it('filters out closed and brokerage accounts but keeps asset accounts in the account select', async () => {
     render(<ScheduledTransactionForm />);
 
     await waitFor(() => {
@@ -1028,22 +1115,55 @@ describe('ScheduledTransactionForm', () => {
 
     // Wait for accounts to load
     await waitFor(() => {
-      const accountSelect = screen.getByLabelText('Account');
+      const accountSelect = getSelectByLabel('Account');
       expect(accountSelect).toBeInTheDocument();
     });
 
-    const accountSelect = screen.getByLabelText('Account') as HTMLSelectElement;
+    const accountSelect = getSelectByLabel('Account') as HTMLSelectElement;
     const options = Array.from(accountSelect.querySelectorAll('option'));
-    const optionTexts = options.map(o => o.textContent);
+    const optionTexts = options.map(o => o.label);
 
-    // Should include active non-investment non-asset accounts
+    // Should include active non-brokerage accounts, asset accounts among them
     expect(optionTexts.some(t => t?.includes('Chequing'))).toBe(true);
     expect(optionTexts.some(t => t?.includes('Savings'))).toBe(true);
 
-    // Should not include closed, brokerage, or asset
+    expect(optionTexts.some(t => t?.includes('House'))).toBe(true);
+
+    // Should not include closed or brokerage
     expect(optionTexts.some(t => t?.includes('Closed Account'))).toBe(false);
     expect(optionTexts.some(t => t?.includes('Brokerage'))).toBe(false);
-    expect(optionTexts.some(t => t?.includes('House'))).toBe(false);
+  });
+
+  it('offers a crypto wallet as the account and as a transfer destination', async () => {
+    mockAccountsGetAll.mockResolvedValue([
+      ...mockAccounts,
+      {
+        id: 'acc-btc',
+        name: 'Bitcoin Wallet',
+        currencyCode: 'BTC',
+        isClosed: false,
+        accountType: 'CRYPTO',
+        accountSubType: null,
+      },
+    ]);
+    render(<ScheduledTransactionForm />);
+
+    await waitFor(() => {
+      const accountSelect = getSelectByLabel('Account') as HTMLSelectElement;
+      const texts = Array.from(accountSelect.querySelectorAll('option')).map(o => o.label);
+      expect(texts.some(t => t?.includes('Bitcoin Wallet'))).toBe(true);
+    });
+
+    await act(async () => {
+      fireEvent.change(getSelectByLabel('Account'), { target: { value: 'acc-1' } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByText('Transfer'));
+    });
+
+    const toAccountSelect = nativeSelectOf(await screen.findByLabelText('To Account')) as HTMLSelectElement;
+    const toTexts = Array.from(toAccountSelect.querySelectorAll('option')).map(o => o.label);
+    expect(toTexts.some(t => t?.includes('Bitcoin Wallet'))).toBe(true);
   });
 
   it('shows transfer destination accounts filtered correctly in transfer mode', async () => {
@@ -1055,7 +1175,7 @@ describe('ScheduledTransactionForm', () => {
 
     // Select source account in transaction mode first
     await waitFor(() => {
-      const accountSelect = screen.getByLabelText('Account');
+      const accountSelect = getSelectByLabel('Account');
       fireEvent.change(accountSelect, { target: { value: 'acc-1' } });
     });
 
@@ -1063,7 +1183,7 @@ describe('ScheduledTransactionForm', () => {
     fireEvent.click(screen.getByText('Transfer'));
 
     await waitFor(() => {
-      const toAccountSelect = screen.getByLabelText('To Account') as HTMLSelectElement;
+      const toAccountSelect = getSelectByLabel('To Account') as HTMLSelectElement;
       expect(toAccountSelect).toBeInTheDocument();
     });
   });
@@ -1524,6 +1644,128 @@ describe('ScheduledTransactionForm', () => {
     expect(screen.getByText('Cancel Split')).toBeInTheDocument();
   });
 
+  // docs/specs/investment-charges.md 2.4: a split's investment line edits its
+  // template's fees, taxes and income category, opened as the stored row.
+  it("edits a split investment line's template charges and states them on save", async () => {
+    const splitSt = {
+      id: 's1', accountId: 'acc-1', name: 'Split Bill',
+      amount: -100, currencyCode: 'CAD', frequency: 'MONTHLY' as const,
+      nextDueDate: '2024-02-01', isActive: true, autoPost: false,
+      reminderDaysBefore: 3, isTransfer: false, isSplit: true,
+      transferAccountId: null,
+      splits: [
+        { id: 'sp1', categoryId: 'cat-1', amount: -60, memo: null, transferAccountId: null },
+        { id: 'sp2', categoryId: 'cat-2', amount: -40, memo: null, transferAccountId: null },
+      ],
+    } as any;
+    mockToSplitRows.mockClear();
+    mockToCreateSplitData.mockClear();
+    mockToSplitRows.mockImplementation(() => [
+      { id: 'sp1', splitType: 'category', categoryId: 'cat-1', amount: -60, memo: '' },
+      { id: 'sp2', splitType: 'category', categoryId: 'cat-2', amount: -40, memo: '' },
+    ]);
+    onTestFinished(() => {
+      mockToSplitRows.mockImplementation(() => []);
+    });
+
+    const { container } = render(<ScheduledTransactionForm scheduledTransaction={splitSt} />);
+    await waitFor(() => {
+      expect(screen.getByTestId('split-editor')).toBeInTheDocument();
+    });
+    expect(mockSplitEditorProps).toHaveBeenLastCalledWith(
+      expect.objectContaining({ investmentCharges: true }),
+    );
+    expect(mockToSplitRows).toHaveBeenCalledWith(splitSt.splits, { editing: true });
+
+    await act(async () => {
+      fireEvent.click(container.querySelector('button[type="submit"]') as HTMLButtonElement);
+    });
+    await act(async () => {});
+    expect(mockToCreateSplitData).toHaveBeenCalledWith(expect.anything(), {
+      includeSourceIdentity: true,
+      investmentCharges: true,
+      editing: true,
+    });
+  });
+
+  // Issue #3119: split lines that leave part of the amount unassigned ask what
+  // to do with the difference, as the transaction form does.
+  describe('unassigned split amount on save', () => {
+    // Amount -100 against lines of -60 and -20: -20 is unassigned.
+    const unbalancedSchedule = {
+      id: 's1', accountId: 'acc-1', name: 'Split Bill',
+      amount: -100, currencyCode: 'CAD', frequency: 'MONTHLY' as const,
+      nextDueDate: '2024-02-01', isActive: true, autoPost: false,
+      reminderDaysBefore: 3, isTransfer: false, isSplit: true,
+      transferAccountId: null,
+      splits: [
+        { id: 'sp1', categoryId: 'cat-1', amount: -60, memo: null, transferAccountId: null },
+        { id: 'sp2', categoryId: 'cat-2', amount: -20, memo: null, transferAccountId: null },
+      ],
+    } as any;
+
+    const saveUnbalanced = async () => {
+      mockUpdate.mockClear();
+      mockToSplitRows.mockImplementation(() => [
+        { id: 'sp1', splitType: 'category', categoryId: 'cat-1', amount: -60, memo: '' },
+        { id: 'sp2', splitType: 'category', categoryId: 'cat-2', amount: -20, memo: '' },
+      ]);
+      mockToCreateSplitData.mockImplementation((rows: any) =>
+        rows.map((r: any) => ({ categoryId: r.categoryId, amount: r.amount })),
+      );
+      onTestFinished(() => {
+        mockToSplitRows.mockImplementation(() => []);
+        mockToCreateSplitData.mockImplementation(() => []);
+      });
+      const { container } = render(<ScheduledTransactionForm scheduledTransaction={unbalancedSchedule} />);
+      await waitFor(() => expect(screen.getByTestId('split-editor')).toBeInTheDocument());
+      await act(async () => {
+        fireEvent.click(container.querySelector('button[type="submit"]') as HTMLButtonElement);
+      });
+      return screen.findByRole('dialog', { name: 'Unassigned split amount' });
+    };
+
+    const choose = async (dialog: HTMLElement, name: RegExp) => {
+      fireEvent.click(within(dialog).getByRole('radio', { name }));
+      await act(async () => {
+        fireEvent.click(within(dialog).getByRole('button', { name: 'OK' }));
+      });
+    };
+
+    it('asks before saving, defaults to going back, and saves nothing then', async () => {
+      const dialog = await saveUnbalanced();
+      expect(mockUpdate).not.toHaveBeenCalled();
+      expect(toast.error).not.toHaveBeenCalled();
+      expect(within(dialog).getByRole('radio', { name: /Go back/ })).toBeChecked();
+      expect(within(dialog).getAllByRole('radio')).toHaveLength(3);
+      await act(async () => {
+        fireEvent.click(within(dialog).getByRole('button', { name: 'OK' }));
+      });
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog', { name: 'Unassigned split amount' })).not.toBeInTheDocument(),
+      );
+      expect(mockUpdate).not.toHaveBeenCalled();
+    });
+
+    it('changes the amount to the lines\' sum and saves', async () => {
+      const dialog = await saveUnbalanced();
+      await choose(dialog, /Change the transaction amount/);
+      await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1));
+      const payload = mockUpdate.mock.calls[0][1];
+      expect(payload.amount).toBe(-80);
+      expect(payload.splits.map((s: any) => s.amount)).toEqual([-60, -20]);
+    });
+
+    it('spreads the difference over the lines in proportion and saves', async () => {
+      const dialog = await saveUnbalanced();
+      await choose(dialog, /Spread .* across the split lines/);
+      await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1));
+      const payload = mockUpdate.mock.calls[0][1];
+      expect(payload.amount).toBe(-100);
+      expect(payload.splits.map((s: any) => s.amount)).toEqual([-75, -25]);
+    });
+  });
+
   // ============================================================
   // NEW TESTS: submitRef
   // ============================================================
@@ -1645,6 +1887,200 @@ describe('ScheduledTransactionForm', () => {
     const [, payload] = mockUpdate.mock.calls[0];
     expect(payload.investmentAction).toBe('BUY');
     expect(payload.investmentFundingAccountId).toBe('acc-1');
+  });
+
+  // ============================================================
+  // Template fees, taxes and income category (docs/specs/investment-charges.md 2.4)
+  // ============================================================
+
+  describe('template charge lines', () => {
+    const dividendSchedule = (extra: Record<string, unknown> = {}) =>
+      ({
+        id: 's-div',
+        accountId: 'acc-4',
+        name: 'VOO dividend',
+        amount: 7.5,
+        currencyCode: 'CAD',
+        frequency: 'QUARTERLY' as const,
+        nextDueDate: '2026-06-15',
+        isActive: true,
+        autoPost: false,
+        reminderDaysBefore: 3,
+        isTransfer: false,
+        isSplit: false,
+        isInvestment: true,
+        investmentAction: 'DIVIDEND' as const,
+        investmentSecurityId: 'sec-voo',
+        investmentFundingAccountId: null,
+        investmentQuantity: null,
+        investmentPrice: null,
+        investmentTotalAmount: 7.5,
+        investmentCommission: 2.5,
+        investmentCharges: [
+          {
+            id: 'line-1',
+            kind: 'TAX',
+            amount: 2.5,
+            categoryId: 'cat-wht',
+            category: { id: 'cat-wht', name: 'Withholding' },
+            memo: null,
+            sortOrder: 0,
+          },
+        ],
+        investmentIncomeCategoryId: 'cat-div',
+        investmentIncomeCategory: { id: 'cat-div', name: 'Dividends' },
+        ...extra,
+      }) as any;
+
+    const submit = async (container: HTMLElement) => {
+      const submitButton = container.querySelector('button[type="submit"]') as HTMLButtonElement;
+      await act(async () => {
+        fireEvent.click(submitButton);
+      });
+      await act(async () => {});
+    };
+
+    it('opens a dividend on its lines, its gross and its deposit, and an unedited save states neither', async () => {
+      const { container } = render(<ScheduledTransactionForm scheduledTransaction={dividendSchedule()} />);
+      await waitFor(() => {
+        expect(screen.getByTestId('charges-table')).toBeInTheDocument();
+      });
+      const table = within(screen.getByTestId('charges-table'));
+      expect(Number((table.getByLabelText('Amount of fee or tax 1') as HTMLInputElement).value)).toBe(2.5);
+      // The deposit is the schedule's amount; the gross is it plus the tax.
+      expect(Number((screen.getByLabelText('Gross Amount') as HTMLInputElement).value)).toBe(10);
+      expect(Number((screen.getByLabelText('Net deposited') as HTMLInputElement).value)).toBe(7.5);
+      expect(screen.getByTestId('combobox-Income Category')).toBeInTheDocument();
+
+      await submit(container);
+      await waitFor(() => expect(mockUpdate).toHaveBeenCalled());
+      const [, payload] = mockUpdate.mock.calls[0];
+      expect(payload.amount).toBe(7.5);
+      expect(payload.investmentTotalAmount).toBe(7.5);
+      expect(payload).not.toHaveProperty('investmentCharges');
+      expect(payload).not.toHaveProperty('investmentIncomeCategoryId');
+      expect(payload).not.toHaveProperty('investmentCommission');
+    });
+
+    it('holds the deposit when a tax changes, and states every line', async () => {
+      const { container } = render(<ScheduledTransactionForm scheduledTransaction={dividendSchedule()} />);
+      await waitFor(() => {
+        expect(screen.getByTestId('charges-table')).toBeInTheDocument();
+      });
+      const table = within(screen.getByTestId('charges-table'));
+      await act(async () => {
+        fireEvent.change(table.getByLabelText('Amount of fee or tax 1'), { target: { value: '3' } });
+      });
+      expect(Number((screen.getByLabelText('Gross Amount') as HTMLInputElement).value)).toBe(10.5);
+
+      await submit(container);
+      await waitFor(() => expect(mockUpdate).toHaveBeenCalled());
+      const [, payload] = mockUpdate.mock.calls[0];
+      expect(payload.amount).toBe(7.5);
+      expect(payload.investmentCharges).toEqual([
+        { kind: 'TAX', amount: 3, categoryId: 'cat-wht', memo: null },
+      ]);
+      expect(payload).not.toHaveProperty('investmentCommission');
+    });
+
+    it('sets the deposit from a typed gross less the charges', async () => {
+      render(<ScheduledTransactionForm scheduledTransaction={dividendSchedule()} />);
+      await waitFor(() => {
+        expect(screen.getByLabelText('Gross Amount')).toBeInTheDocument();
+      });
+      await act(async () => {
+        fireEvent.change(screen.getByLabelText('Gross Amount'), { target: { value: '12' } });
+      });
+      expect(Number((screen.getByLabelText('Net deposited') as HTMLInputElement).value)).toBe(9.5);
+    });
+
+    it('says when the charges exceed a typed gross, and saves nothing, rather than raising the gross', async () => {
+      const { container } = render(<ScheduledTransactionForm scheduledTransaction={dividendSchedule()} />);
+      await waitFor(() => {
+        expect(screen.getByLabelText('Gross Amount')).toBeInTheDocument();
+      });
+      await act(async () => {
+        fireEvent.change(screen.getByLabelText('Gross Amount'), { target: { value: '1' } });
+      });
+      const message =
+        'The fees and taxes are more than the gross amount. A distribution cannot deposit less than nothing.';
+      expect(screen.getByRole('alert')).toHaveTextContent(message);
+
+      await submit(container);
+      expect(toast.error).toHaveBeenCalledWith(message);
+      expect(mockUpdate).not.toHaveBeenCalled();
+    });
+
+    it('gives up the lines and the income category when the action takes neither', async () => {
+      const { container } = render(
+        <ScheduledTransactionForm
+          scheduledTransaction={dividendSchedule({
+            investmentAction: 'BUY',
+            amount: -505,
+            investmentQuantity: 1,
+            investmentPrice: 500,
+            investmentTotalAmount: null,
+            investmentCommission: 5,
+            investmentCharges: [
+              { id: 'l', kind: 'FEE', amount: 5, categoryId: null, category: null, memo: null, sortOrder: 0 },
+            ],
+            investmentIncomeCategoryId: null,
+            investmentIncomeCategory: null,
+          })}
+        />,
+      );
+      await waitFor(() => {
+        expect(screen.getByLabelText('Action')).toBeInTheDocument();
+      });
+      await act(async () => {
+        fireEvent.change(screen.getByLabelText('Action'), { target: { value: 'ADD_SHARES' } });
+      });
+      expect(screen.queryByTestId('charges-table')).not.toBeInTheDocument();
+
+      await submit(container);
+      await waitFor(() => expect(mockUpdate).toHaveBeenCalled());
+      const [, payload] = mockUpdate.mock.calls[0];
+      expect(payload.investmentCharges).toEqual([]);
+      expect(payload).not.toHaveProperty('investmentIncomeCategoryId');
+    });
+
+    it('folds a BUY schedule\'s lines into its amount', async () => {
+      const { container } = render(
+        <ScheduledTransactionForm
+          scheduledTransaction={dividendSchedule({
+            investmentAction: 'BUY',
+            amount: -500,
+            investmentQuantity: 1,
+            investmentPrice: 500,
+            investmentTotalAmount: null,
+            investmentCommission: 0,
+            investmentCharges: [],
+            investmentIncomeCategoryId: null,
+            investmentIncomeCategory: null,
+          })}
+        />,
+      );
+      await waitFor(() => {
+        expect(screen.getByTestId('charges-table')).toBeInTheDocument();
+      });
+      expect(screen.queryByTestId('combobox-Income Category')).not.toBeInTheDocument();
+      const table = within(screen.getByTestId('charges-table'));
+      await act(async () => {
+        fireEvent.click(table.getByRole('button', { name: 'Add Fee or Tax' }));
+      });
+      await act(async () => {
+        fireEvent.change(table.getByLabelText('Amount of fee or tax 1'), { target: { value: '4.95' } });
+      });
+
+      await submit(container);
+      await waitFor(() => expect(mockUpdate).toHaveBeenCalled());
+      const [, payload] = mockUpdate.mock.calls[0];
+      // 1 x 500 + 4.95, out of the account.
+      expect(payload.amount).toBe(-504.95);
+      expect(payload.investmentCharges).toEqual([
+        { kind: 'FEE', amount: 4.95, categoryId: null, memo: null },
+      ]);
+    });
   });
 
   it('clears the hidden security (and funding) when editing BUY to INTEREST', async () => {
@@ -1878,6 +2314,51 @@ describe('ScheduledTransactionForm', () => {
     expect(screen.getByText('Transfer Amount')).toBeInTheDocument();
   });
 
+  it('defaults Next Due Date to one month after templateTransaction.transactionDate', async () => {
+    const template = {
+      id: 't1',
+      accountId: 'acc-1',
+      payeeId: 'payee-1',
+      payeeName: 'Landlord',
+      categoryId: 'cat-1',
+      amount: -1500,
+      currencyCode: 'CAD',
+      transactionDate: '2026-10-22',
+      isTransfer: false,
+      isSplit: false,
+      tags: [],
+    } as any;
+
+    render(<ScheduledTransactionForm templateTransaction={template} />);
+    await waitFor(() => {
+      expect(screen.getByLabelText('Next Due Date')).toBeInTheDocument();
+    });
+    const dateInput = screen.getByLabelText('Next Due Date') as HTMLInputElement;
+    expect(dateInput.value).toBe('2026-11-22');
+  });
+
+  it('defaults Next Due Date to today when templateTransaction has no transactionDate', async () => {
+    const template = {
+      id: 't1',
+      accountId: 'acc-1',
+      payeeId: 'payee-1',
+      payeeName: 'Landlord',
+      categoryId: 'cat-1',
+      amount: -1500,
+      currencyCode: 'CAD',
+      isTransfer: false,
+      isSplit: false,
+      tags: [],
+    } as any;
+
+    render(<ScheduledTransactionForm templateTransaction={template} />);
+    await waitFor(() => {
+      expect(screen.getByLabelText('Next Due Date')).toBeInTheDocument();
+    });
+    const dateInput = screen.getByLabelText('Next Due Date') as HTMLInputElement;
+    expect(dateInput.value).toBe(getLocalDateString());
+  });
+
   // ============================================================
   // NEW TESTS: Inactive payee fetching
   // ============================================================
@@ -1933,11 +2414,11 @@ describe('ScheduledTransactionForm', () => {
     await act(async () => { fireEvent.click(screen.getByText('Transfer')); });
 
     await waitFor(() => {
-      expect(screen.getByLabelText('From Account')).toBeInTheDocument();
+      expect(getSelectByLabel('From Account')).toBeInTheDocument();
     });
 
     // Fill source account and name but no destination
-    fireEvent.change(screen.getByLabelText('From Account'), { target: { value: 'acc-1' } });
+    fireEvent.change(getSelectByLabel('From Account'), { target: { value: 'acc-1' } });
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'No Destination Transfer' } });
 
     const submitBtn = container.querySelector('button[type="submit"]')!;
@@ -1959,13 +2440,13 @@ describe('ScheduledTransactionForm', () => {
     await act(async () => { fireEvent.click(screen.getByText('Transfer')); });
 
     await waitFor(() => {
-      expect(screen.getByLabelText('From Account')).toBeInTheDocument();
+      expect(getSelectByLabel('From Account')).toBeInTheDocument();
     });
 
     // Set To Account first (before From Account changes the available options),
     // then set From Account to the same value to trigger same-account validation.
-    fireEvent.change(screen.getByLabelText('To Account'), { target: { value: 'acc-1' } });
-    fireEvent.change(screen.getByLabelText('From Account'), { target: { value: 'acc-1' } });
+    fireEvent.change(getSelectByLabel('To Account'), { target: { value: 'acc-1' } });
+    fireEvent.change(getSelectByLabel('From Account'), { target: { value: 'acc-1' } });
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Self Transfer' } });
 
     const submitBtn = container.querySelector('button[type="submit"]')!;
@@ -1988,12 +2469,12 @@ describe('ScheduledTransactionForm', () => {
     await act(async () => { fireEvent.click(screen.getByText('Transfer')); });
 
     await waitFor(() => {
-      expect(screen.getByLabelText('From Account')).toBeInTheDocument();
+      expect(getSelectByLabel('From Account')).toBeInTheDocument();
     });
 
     // Set valid source and destination
-    fireEvent.change(screen.getByLabelText('From Account'), { target: { value: 'acc-1' } });
-    fireEvent.change(screen.getByLabelText('To Account'), { target: { value: 'acc-2' } });
+    fireEvent.change(getSelectByLabel('From Account'), { target: { value: 'acc-1' } });
+    fireEvent.change(getSelectByLabel('To Account'), { target: { value: 'acc-2' } });
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Savings Transfer' } });
 
     const submitBtn = container.querySelector('button[type="submit"]')!;
@@ -2017,11 +2498,11 @@ describe('ScheduledTransactionForm', () => {
     await act(async () => { fireEvent.click(screen.getByText('Transfer')); });
 
     await waitFor(() => {
-      expect(screen.getByLabelText('From Account')).toBeInTheDocument();
+      expect(getSelectByLabel('From Account')).toBeInTheDocument();
     });
 
-    fireEvent.change(screen.getByLabelText('From Account'), { target: { value: 'acc-1' } });
-    fireEvent.change(screen.getByLabelText('To Account'), { target: { value: 'acc-2' } });
+    fireEvent.change(getSelectByLabel('From Account'), { target: { value: 'acc-1' } });
+    fireEvent.change(getSelectByLabel('To Account'), { target: { value: 'acc-2' } });
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Transfer' } });
 
     const submitBtn = container.querySelector('button[type="submit"]')!;
@@ -2077,7 +2558,7 @@ describe('ScheduledTransactionForm', () => {
     });
 
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'New Bill' } });
-    fireEvent.change(screen.getByLabelText('Account'), { target: { value: 'acc-1' } });
+    fireEvent.change(getSelectByLabel('Account'), { target: { value: 'acc-1' } });
 
     const submitBtn = container.querySelector('button[type="submit"]')!;
     await act(async () => { fireEvent.click(submitBtn); });
@@ -2112,6 +2593,103 @@ describe('ScheduledTransactionForm', () => {
     });
     expect(toast.success).toHaveBeenCalledWith('Scheduled transaction updated');
     expect(onSuccess).toHaveBeenCalled();
+  });
+
+  // Issue #1979: a cleared description used to be dropped from the payload, so
+  // the stored one survived the save; the reference number was stripped.
+  it('sends null for a cleared description and reference number on update', async () => {
+    const existingSt = {
+      id: 's1', accountId: 'acc-1', name: 'Monthly Rent', amount: -1500,
+      currencyCode: 'CAD', frequency: 'MONTHLY' as const,
+      nextDueDate: '2024-03-01', isActive: true, autoPost: false,
+      reminderDaysBefore: 3, isTransfer: false, isSplit: false,
+      description: 'Old note', referenceNumber: 'ACCT-42',
+    } as any;
+
+    const { container } = render(<ScheduledTransactionForm scheduledTransaction={existingSt} />);
+    await waitFor(() => expect(mockAccountsGetAll).toHaveBeenCalled());
+
+    fireEvent.change(screen.getByDisplayValue('Old note'), { target: { value: '' } });
+    fireEvent.change(screen.getByDisplayValue('ACCT-42'), { target: { value: '' } });
+
+    await act(async () => { fireEvent.click(container.querySelector('button[type="submit"]')!); });
+
+    await waitFor(() => expect(mockUpdate).toHaveBeenCalled());
+    const [, payload] = mockUpdate.mock.calls[0];
+    expect(payload.description).toBeNull();
+    expect(payload.referenceNumber).toBeNull();
+  });
+
+  it('sends an edited reference number on update', async () => {
+    const existingSt = {
+      id: 's1', accountId: 'acc-1', name: 'Monthly Rent', amount: -1500,
+      currencyCode: 'CAD', frequency: 'MONTHLY' as const,
+      nextDueDate: '2024-03-01', isActive: true, autoPost: false,
+      reminderDaysBefore: 3, isTransfer: false, isSplit: false,
+      referenceNumber: null,
+    } as any;
+
+    const { container } = render(<ScheduledTransactionForm scheduledTransaction={existingSt} />);
+    await waitFor(() => expect(mockAccountsGetAll).toHaveBeenCalled());
+
+    fireEvent.change(screen.getByPlaceholderText('Cheque #, confirmation #...'), { target: { value: 'ACCT-42' } });
+
+    await act(async () => { fireEvent.click(container.querySelector('button[type="submit"]')!); });
+
+    await waitFor(() => expect(mockUpdate).toHaveBeenCalled());
+    const [, payload] = mockUpdate.mock.calls[0];
+    expect(payload.referenceNumber).toBe('ACCT-42');
+  });
+
+  // Issue #2647: the site the bill is paid on, beside Tags.
+  describe('payment website', () => {
+    const existingSt = (paymentWebsite: string | null) => ({
+      id: 's1', accountId: 'acc-1', name: 'Hydro', amount: -120,
+      currencyCode: 'CAD', frequency: 'MONTHLY' as const,
+      nextDueDate: '2024-03-01', isActive: true, autoPost: false,
+      reminderDaysBefore: 3, isTransfer: false, isSplit: false,
+      paymentWebsite,
+    }) as any;
+
+    it('shares the Tags line', async () => {
+      render(<ScheduledTransactionForm />);
+      await waitFor(() => expect(mockAccountsGetAll).toHaveBeenCalled());
+
+      const input = screen.getByLabelText('Payment Website');
+      const row = input.closest('.grid');
+      expect(row).toHaveClass('md:grid-cols-2');
+      expect(within(row as HTMLElement).getByText('Tags')).toBeInTheDocument();
+    });
+
+    it('loads the stored address and sends an edited one, trimmed', async () => {
+      const { container } = render(
+        <ScheduledTransactionForm scheduledTransaction={existingSt('https://hydro.example.com')} />,
+      );
+      await waitFor(() => expect(mockAccountsGetAll).toHaveBeenCalled());
+
+      const input = screen.getByLabelText('Payment Website') as HTMLInputElement;
+      expect(input.value).toBe('https://hydro.example.com');
+      fireEvent.change(input, { target: { value: '  billpay.example.com  ' } });
+
+      await act(async () => { fireEvent.click(container.querySelector('button[type="submit"]')!); });
+
+      await waitFor(() => expect(mockUpdate).toHaveBeenCalled());
+      expect(mockUpdate.mock.calls[0][1].paymentWebsite).toBe('billpay.example.com');
+    });
+
+    it('sends null for a cleared address so the clear sticks', async () => {
+      const { container } = render(
+        <ScheduledTransactionForm scheduledTransaction={existingSt('https://hydro.example.com')} />,
+      );
+      await waitFor(() => expect(mockAccountsGetAll).toHaveBeenCalled());
+
+      fireEvent.change(screen.getByLabelText('Payment Website'), { target: { value: '' } });
+
+      await act(async () => { fireEvent.click(container.querySelector('button[type="submit"]')!); });
+
+      await waitFor(() => expect(mockUpdate).toHaveBeenCalled());
+      expect(mockUpdate.mock.calls[0][1].paymentWebsite).toBeNull();
+    });
   });
 
   it('shows the optional category field in transfer mode (#743)', async () => {
@@ -2190,7 +2768,7 @@ describe('ScheduledTransactionForm', () => {
     });
 
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Test' } });
-    fireEvent.change(screen.getByLabelText('Account'), { target: { value: 'acc-1' } });
+    fireEvent.change(getSelectByLabel('Account'), { target: { value: 'acc-1' } });
 
     const submitBtn = container.querySelector('button[type="submit"]')!;
     await act(async () => { fireEvent.click(submitBtn); });
@@ -2236,7 +2814,7 @@ describe('ScheduledTransactionForm', () => {
 
     // Fill required fields
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Test Bill' } });
-    fireEvent.change(screen.getByLabelText('Account'), { target: { value: 'acc-1' } });
+    fireEvent.change(getSelectByLabel('Account'), { target: { value: 'acc-1' } });
 
     const submitBtn = container.querySelector('button[type="submit"]')!;
     await act(async () => { fireEvent.click(submitBtn); });
@@ -2265,7 +2843,7 @@ describe('ScheduledTransactionForm', () => {
       expect(screen.getByTestId('option-cat-2')).toBeInTheDocument();
     });
 
-    // Select income category (cat-2 = Salary, isIncome: true) - amount is -100
+    // Select income category (cat-2 = Salary, an income category) - amount is -100
     await act(async () => { fireEvent.click(screen.getByTestId('option-cat-2')); });
 
     // Amount should now be adjusted to positive
@@ -2453,7 +3031,7 @@ describe('ScheduledTransactionForm', () => {
       expect(mockAccountsGetAll).toHaveBeenCalled();
     });
 
-    const accountSelect = screen.getByLabelText('Account');
+    const accountSelect = getSelectByLabel('Account');
     fireEvent.change(accountSelect, { target: { value: 'acc-usd' } });
 
     // No crash after currency change
@@ -2491,7 +3069,7 @@ describe('ScheduledTransactionForm', () => {
     });
 
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Tagged Bill' } });
-    fireEvent.change(screen.getByLabelText('Account'), { target: { value: 'acc-1' } });
+    fireEvent.change(getSelectByLabel('Account'), { target: { value: 'acc-1' } });
 
     const submitBtn = container.querySelector('button[type="submit"]')!;
     await act(async () => { fireEvent.click(submitBtn); });
@@ -2519,17 +3097,52 @@ describe('ScheduledTransactionForm', () => {
       });
     }
 
+    /** Adds one fee line in the schedule's Fees and Taxes editor and types its amount. */
+    async function typeFeeLine(amount: string) {
+      const table = within(screen.getByTestId('charges-table'));
+      await act(async () => {
+        fireEvent.click(table.getByRole('button', { name: 'Add Fee or Tax' }));
+      });
+      await act(async () => {
+        fireEvent.change(table.getByLabelText('Amount of fee or tax 1'), {
+          target: { value: amount },
+        });
+      });
+    }
+
+    it('does not offer a crypto wallet as the funding account', async () => {
+      mockAccountsGetAll.mockResolvedValue([
+        ...mockAccounts,
+        {
+          id: 'acc-btc',
+          name: 'Bitcoin Wallet',
+          currencyCode: 'BTC',
+          isClosed: false,
+          accountType: 'CRYPTO',
+          accountSubType: null,
+        },
+      ]);
+      await openInvestmentTab();
+      const funding = getSelectByLabel('Funding Account (optional)') as HTMLSelectElement;
+      const texts = Array.from(funding.querySelectorAll('option')).map(o => o.label);
+      expect(texts.some(t => t?.includes('Chequing'))).toBe(true);
+      expect(texts.some(t => t?.includes('Bitcoin Wallet'))).toBe(false);
+    });
+
     it('renders the Investment tab and an Action selector', async () => {
       await openInvestmentTab();
       expect(screen.getByLabelText('Action')).toBeInTheDocument();
-      expect(screen.getByLabelText('Investment Account')).toBeInTheDocument();
+      expect(getSelectByLabel('Investment Account')).toBeInTheDocument();
     });
 
-    it('shows Quantity / Price / Commission inputs for BUY', async () => {
+    it('shows Quantity / Price inputs and the Fees and Taxes editor for BUY', async () => {
       await openInvestmentTab();
       expect(screen.getByLabelText('Quantity (Shares)')).toBeInTheDocument();
       expect(screen.getByLabelText('Price per Share')).toBeInTheDocument();
-      expect(screen.getByLabelText('Commission')).toBeInTheDocument();
+      // The single Commission figure is the editor's lines now
+      // (docs/specs/investment-charges.md 2.4).
+      expect(screen.queryByLabelText('Commission')).not.toBeInTheDocument();
+      expect(screen.getByTestId('charges-table')).toBeInTheDocument();
       expect(screen.getByLabelText('Total Value')).toBeInTheDocument();
     });
 
@@ -2553,10 +3166,10 @@ describe('ScheduledTransactionForm', () => {
 
     it('shows Funding Account dropdown for BUY only', async () => {
       await openInvestmentTab();
-      expect(screen.getByLabelText('Funding Account (optional)')).toBeInTheDocument();
+      expect(getSelectByLabel('Funding Account (optional)')).toBeInTheDocument();
       fireEvent.change(screen.getByLabelText('Action'), { target: { value: 'DIVIDEND' } });
       await waitFor(() => {
-        expect(screen.queryByLabelText('Funding Account (optional)')).not.toBeInTheDocument();
+        expect(querySelectByLabel('Funding Account (optional)')).not.toBeInTheDocument();
       });
     });
 
@@ -2571,7 +3184,7 @@ describe('ScheduledTransactionForm', () => {
     it('fetches the latest market price when a security is chosen', async () => {
       await openInvestmentTab();
       // Pick a brokerage account to satisfy the form
-      fireEvent.change(screen.getByLabelText('Investment Account'), {
+      fireEvent.change(getSelectByLabel('Investment Account'), {
         target: { value: 'acc-4' },
       });
       fireEvent.change(screen.getByLabelText('Security'), {
@@ -2590,7 +3203,7 @@ describe('ScheduledTransactionForm', () => {
 
     it('back-derives Quantity from Total Value using the effective price', async () => {
       await openInvestmentTab();
-      fireEvent.change(screen.getByLabelText('Investment Account'), {
+      fireEvent.change(getSelectByLabel('Investment Account'), {
         target: { value: 'acc-4' },
       });
       fireEvent.change(screen.getByLabelText('Security'), {
@@ -2612,7 +3225,7 @@ describe('ScheduledTransactionForm', () => {
 
     it('forward-derives Total Value from Quantity', async () => {
       await openInvestmentTab();
-      fireEvent.change(screen.getByLabelText('Investment Account'), {
+      fireEvent.change(getSelectByLabel('Investment Account'), {
         target: { value: 'acc-4' },
       });
       fireEvent.change(screen.getByLabelText('Security'), {
@@ -2647,7 +3260,7 @@ describe('ScheduledTransactionForm', () => {
         }),
       );
       await openInvestmentTab();
-      fireEvent.change(screen.getByLabelText('Investment Account'), {
+      fireEvent.change(getSelectByLabel('Investment Account'), {
         target: { value: 'acc-4' },
       });
       fireEvent.change(screen.getByLabelText('Security'), {
@@ -2673,9 +3286,9 @@ describe('ScheduledTransactionForm', () => {
       expect(Number(qtyInput.value)).toBeCloseTo(950 / 123.45, 6);
     });
 
-    it('recomputes Total Value when the commission changes', async () => {
+    it('recomputes Total Value when a fee line changes', async () => {
       await openInvestmentTab();
-      fireEvent.change(screen.getByLabelText('Investment Account'), {
+      fireEvent.change(getSelectByLabel('Investment Account'), {
         target: { value: 'acc-4' },
       });
       fireEvent.change(screen.getByLabelText('Security'), {
@@ -2698,9 +3311,7 @@ describe('ScheduledTransactionForm', () => {
       });
       // A BUY folds the commission in: 10 * 500 + 25 = 5025. Before the fix the
       // shown total stayed 5000 while submit persisted 5025.
-      fireEvent.change(screen.getByLabelText('Commission'), {
-        target: { value: '25' },
-      });
+      await typeFeeLine('25');
       await waitFor(() => {
         expect(
           Number(
@@ -2712,7 +3323,7 @@ describe('ScheduledTransactionForm', () => {
 
     it('recomputes Total Value when the action flips BUY to SELL', async () => {
       await openInvestmentTab();
-      fireEvent.change(screen.getByLabelText('Investment Account'), {
+      fireEvent.change(getSelectByLabel('Investment Account'), {
         target: { value: 'acc-4' },
       });
       fireEvent.change(screen.getByLabelText('Security'), {
@@ -2726,9 +3337,7 @@ describe('ScheduledTransactionForm', () => {
       fireEvent.change(screen.getByLabelText('Quantity (Shares)'), {
         target: { value: '10' },
       });
-      fireEvent.change(screen.getByLabelText('Commission'), {
-        target: { value: '25' },
-      });
+      await typeFeeLine('25');
       // BUY: 10 * 500 + 25 = 5025.
       await waitFor(() => {
         expect(
@@ -2758,7 +3367,7 @@ describe('ScheduledTransactionForm', () => {
         Promise.resolve([{ closePrice: id === 'sec-voo' ? 100 : 250, priceDate: '2026-05-09' }]),
       );
       await openInvestmentTab();
-      fireEvent.change(screen.getByLabelText('Investment Account'), {
+      fireEvent.change(getSelectByLabel('Investment Account'), {
         target: { value: 'acc-4' },
       });
       fireEvent.change(screen.getByLabelText('Security'), {
@@ -2795,7 +3404,7 @@ describe('ScheduledTransactionForm', () => {
         Promise.resolve([{ closePrice: id === 'sec-voo' ? 100 : 250, priceDate: '2026-05-09' }]),
       );
       await openInvestmentTab();
-      fireEvent.change(screen.getByLabelText('Investment Account'), {
+      fireEvent.change(getSelectByLabel('Investment Account'), {
         target: { value: 'acc-4' },
       });
       fireEvent.change(screen.getByLabelText('Security'), {
@@ -2842,7 +3451,7 @@ describe('ScheduledTransactionForm', () => {
       // stay off, not falsely claim the security has no price history.
       mockGetSecurityPrices.mockRejectedValueOnce(new Error('network'));
       await openInvestmentTab();
-      fireEvent.change(screen.getByLabelText('Investment Account'), {
+      fireEvent.change(getSelectByLabel('Investment Account'), {
         target: { value: 'acc-4' },
       });
       fireEvent.change(screen.getByLabelText('Security'), {
@@ -2857,7 +3466,7 @@ describe('ScheduledTransactionForm', () => {
 
     it('does not re-fetch the close when toggling within quantity-price actions', async () => {
       await openInvestmentTab();
-      fireEvent.change(screen.getByLabelText('Investment Account'), {
+      fireEvent.change(getSelectByLabel('Investment Account'), {
         target: { value: 'acc-4' },
       });
       fireEvent.change(screen.getByLabelText('Security'), {
@@ -2882,7 +3491,7 @@ describe('ScheduledTransactionForm', () => {
         { closePrice: 'not-a-number', priceDate: '2026-05-09' },
       ]);
       await openInvestmentTab();
-      fireEvent.change(screen.getByLabelText('Investment Account'), {
+      fireEvent.change(getSelectByLabel('Investment Account'), {
         target: { value: 'acc-4' },
       });
       fireEvent.change(screen.getByLabelText('Security'), {
@@ -2907,7 +3516,7 @@ describe('ScheduledTransactionForm', () => {
         { closePrice: 0, priceDate: '2026-05-09' },
       ]);
       await openInvestmentTab();
-      fireEvent.change(screen.getByLabelText('Investment Account'), {
+      fireEvent.change(getSelectByLabel('Investment Account'), {
         target: { value: 'acc-4' },
       });
       fireEvent.change(screen.getByLabelText('Security'), {
@@ -2936,7 +3545,7 @@ describe('ScheduledTransactionForm', () => {
       fireEvent.change(screen.getByLabelText('Name'), {
         target: { value: 'VOO Dividend' },
       });
-      fireEvent.change(screen.getByLabelText('Investment Account'), {
+      fireEvent.change(getSelectByLabel('Investment Account'), {
         target: { value: 'acc-4' },
       });
       fireEvent.change(screen.getByLabelText('Action'), { target: { value: 'DIVIDEND' } });
@@ -3001,7 +3610,7 @@ describe('ScheduledTransactionForm', () => {
       fireEvent.change(screen.getByLabelText('Name'), {
         target: { value: 'Missing qty' },
       });
-      fireEvent.change(screen.getByLabelText('Investment Account'), {
+      fireEvent.change(getSelectByLabel('Investment Account'), {
         target: { value: 'acc-4' },
       });
       // Skip security/qty/price entirely
@@ -3029,7 +3638,7 @@ describe('ScheduledTransactionForm', () => {
       fireEvent.change(screen.getByLabelText('Name'), {
         target: { value: 'Monthly VOO DCA' },
       });
-      fireEvent.change(screen.getByLabelText('Investment Account'), {
+      fireEvent.change(getSelectByLabel('Investment Account'), {
         target: { value: 'acc-4' },
       });
       fireEvent.change(screen.getByLabelText('Security'), {
@@ -3090,7 +3699,7 @@ describe('ScheduledTransactionForm', () => {
         expect(mockGetSecurities).toHaveBeenCalled();
       });
       // Investment-only fields are present
-      expect(screen.getByLabelText('Investment Account')).toBeInTheDocument();
+      expect(getSelectByLabel('Investment Account')).toBeInTheDocument();
       expect(screen.getByLabelText('Action')).toBeInTheDocument();
     });
   });
@@ -3136,7 +3745,7 @@ describe('ScheduledTransactionForm - extra coverage', () => {
   it('seeds the split editor when switching to the Split tab', async () => {
     await renderForm();
     await act(async () => {
-      fireEvent.change(screen.getByLabelText('Account'), { target: { value: 'acc-1' } });
+      fireEvent.change(getSelectByLabel('Account'), { target: { value: 'acc-1' } });
     });
     await act(async () => { fireEvent.click(screen.getByText('Split')); });
     expect(screen.getByTestId('split-editor')).toBeInTheDocument();
@@ -3199,8 +3808,8 @@ describe('ScheduledTransactionForm - extra coverage', () => {
   it('shows From/To account selects on the Transfer tab', async () => {
     await renderForm();
     await act(async () => { fireEvent.click(screen.getByText('Transfer')); });
-    expect(screen.getByLabelText('From Account')).toBeInTheDocument();
-    expect(screen.getByLabelText('To Account')).toBeInTheDocument();
+    expect(getSelectByLabel('From Account')).toBeInTheDocument();
+    expect(getSelectByLabel('To Account')).toBeInTheDocument();
   });
 
   it('shows only the quantity field for an ADD_SHARES investment action', async () => {
@@ -3210,7 +3819,7 @@ describe('ScheduledTransactionForm - extra coverage', () => {
       fireEvent.change(screen.getByLabelText('Action'), { target: { value: 'ADD_SHARES' } });
     });
     expect(screen.getByLabelText('Quantity (Shares)')).toBeInTheDocument();
-    expect(screen.queryByLabelText('Funding Account (optional)')).not.toBeInTheDocument();
+    expect(querySelectByLabel('Funding Account (optional)')).not.toBeInTheDocument();
   });
 
   it('recomputes total value from quantity in investment BUY mode', async () => {
@@ -3239,7 +3848,7 @@ describe('ScheduledTransactionForm - extra coverage', () => {
       fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Move money' } });
     });
     await act(async () => {
-      fireEvent.change(screen.getByLabelText('From Account'), { target: { value: 'acc-1' } });
+      fireEvent.change(getSelectByLabel('From Account'), { target: { value: 'acc-1' } });
     });
     await act(async () => { submit(container); });
     await act(async () => {});
@@ -3257,10 +3866,10 @@ describe('ScheduledTransactionForm - extra coverage', () => {
       fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'CC Payment' } });
     });
     await act(async () => {
-      fireEvent.change(screen.getByLabelText('From Account'), { target: { value: 'acc-1' } });
+      fireEvent.change(getSelectByLabel('From Account'), { target: { value: 'acc-1' } });
     });
     await act(async () => {
-      fireEvent.change(screen.getByLabelText('To Account'), { target: { value: 'acc-2' } });
+      fireEvent.change(getSelectByLabel('To Account'), { target: { value: 'acc-2' } });
     });
     await act(async () => {
       fireEvent.change(screen.getByLabelText('Transfer Amount'), { target: { value: '100' } });
@@ -3278,7 +3887,7 @@ describe('ScheduledTransactionForm - extra coverage', () => {
   it('renders the SplitEditor when in split mode after selecting a category', async () => {
     await renderForm();
     await act(async () => {
-      fireEvent.change(screen.getByLabelText('Account'), { target: { value: 'acc-1' } });
+      fireEvent.change(getSelectByLabel('Account'), { target: { value: 'acc-1' } });
     });
     await act(async () => {
       fireEvent.click(screen.getByTestId('option-cat-1'));
@@ -3332,7 +3941,7 @@ describe('ScheduledTransactionForm - extra coverage', () => {
       fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'DCA VOO' } });
     });
     await act(async () => {
-      fireEvent.change(screen.getByLabelText('Investment Account'), { target: { value: 'acc-4' } });
+      fireEvent.change(getSelectByLabel('Investment Account'), { target: { value: 'acc-4' } });
     });
     await act(async () => { submit(container); });
     await act(async () => {});
@@ -3348,7 +3957,7 @@ describe('ScheduledTransactionForm - extra coverage', () => {
       fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'DCA VOO' } });
     });
     await act(async () => {
-      fireEvent.change(screen.getByLabelText('Investment Account'), { target: { value: 'acc-4' } });
+      fireEvent.change(getSelectByLabel('Investment Account'), { target: { value: 'acc-4' } });
     });
     await act(async () => {
       fireEvent.change(screen.getByLabelText('Security'), { target: { value: 'sec-voo' } });
@@ -3373,7 +3982,7 @@ describe('ScheduledTransactionForm - extra coverage', () => {
   it('flips the amount sign when an expense category is chosen', async () => {
     await renderForm();
     await act(async () => {
-      fireEvent.change(screen.getByLabelText('Account'), { target: { value: 'acc-1' } });
+      fireEvent.change(getSelectByLabel('Account'), { target: { value: 'acc-1' } });
     });
     await act(async () => {
       fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '100' } });
@@ -3406,7 +4015,7 @@ describe('ScheduledTransactionForm - foreign currency', () => {
     const result = render(<ScheduledTransactionForm />);
     await waitFor(() => expect(mockAccountsGetAll).toHaveBeenCalled());
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Netflix' } });
-    fireEvent.change(screen.getByLabelText('Account'), { target: { value: 'acc-1' } });
+    fireEvent.change(getSelectByLabel('Account'), { target: { value: 'acc-1' } });
     await act(async () => {
       fireEvent.click(screen.getByTestId('pick-usd'));
     });
@@ -3541,5 +4150,421 @@ describe('ScheduledTransactionForm - foreign currency', () => {
     expect(screen.getByTestId('currency-picker-value')).toHaveTextContent('USD');
     expect(screen.getByLabelText('Amount in USD')).toBeInTheDocument();
     expect((screen.getByLabelText('Amount in USD') as HTMLInputElement).value).toContain('40');
+  });
+});
+
+// Issue #2096: the Estimate toggle between Amount and Reference Number.
+describe('ScheduledTransactionForm: Estimate', () => {
+  const estimate = {
+    status: 'estimated',
+    currencyCode: 'CAD',
+    months: { '2024-03': { amount: -180, basis: 'seasonal' } },
+    paymentCount: 9,
+    latestPaymentDate: '2024-02-10',
+    growthRate: 0.05,
+    historyMonths: 24,
+    missingPair: null,
+  };
+  const estimatedSt = {
+    id: 's1', accountId: 'acc-1', name: 'Heating', amount: -999,
+    currencyCode: 'CAD', frequency: 'MONTHLY' as const,
+    nextDueDate: '2024-03-01', isActive: true, autoPost: false,
+    reminderDaysBefore: 3, isTransfer: false, isSplit: false,
+    payeeId: 'payee-1', categoryId: 'cat-1',
+    amountIsEstimated: true,
+    amountEstimate: estimate,
+  } as any;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockAccountsGetAll.mockResolvedValue(mockAccounts);
+    mockCategoriesGetAll.mockResolvedValue(mockCategories);
+    mockPayeesGetAll.mockResolvedValue(mockPayees);
+    mockGetAmountEstimate.mockResolvedValue(estimate);
+  });
+
+  it('shows the next estimate in a disabled Amount field, and no auto-post', async () => {
+    render(<ScheduledTransactionForm scheduledTransaction={estimatedSt} />);
+    await waitFor(() =>
+      expect(mockGetAmountEstimate).toHaveBeenCalledWith(
+        'acc-1',
+        { payeeId: 'payee-1', categoryId: 'cat-1' },
+        '2024-03-01',
+      ),
+    );
+
+    const amount = screen.getByLabelText('Amount') as HTMLInputElement;
+    expect(amount).toBeDisabled();
+    expect(amount.value).toContain('180');
+    expectToggle(screen.getByRole('switch', { name: 'Estimate' }), true);
+    const autoPost = screen.getByRole('switch', { name: 'Auto-post on due date' });
+    expect(autoPost).toBeDisabled();
+    expect(screen.getByText(/Auto-calculated from payment history/)).toBeInTheDocument();
+  });
+
+  it('saves the flag with the estimate as the amount and auto-post off', async () => {
+    const { container } = render(
+      <ScheduledTransactionForm scheduledTransaction={{ ...estimatedSt, autoPost: true }} />,
+    );
+    await waitFor(() => expect(mockGetAmountEstimate).toHaveBeenCalled());
+
+    const submitBtn = container.querySelector('button[type="submit"]')!;
+    await act(async () => { fireEvent.click(submitBtn); });
+
+    await waitFor(() => {
+      expect(mockUpdate).toHaveBeenCalledWith(
+        's1',
+        expect.objectContaining({ amountIsEstimated: true, autoPost: false, amount: -180 }),
+      );
+    });
+  });
+
+  it('turns auto-post off when the estimate is switched on, and back to an editable amount when off', async () => {
+    render(
+      <ScheduledTransactionForm
+        scheduledTransaction={{ ...estimatedSt, amountIsEstimated: false, amountEstimate: null, autoPost: true }}
+      />,
+    );
+    await waitFor(() => expect(mockAccountsGetAll).toHaveBeenCalled());
+    expectToggle(screen.getByRole('switch', { name: 'Auto-post on due date' }), true);
+
+    await act(async () => { fireEvent.click(screen.getByRole('switch', { name: 'Estimate' })); });
+    expectToggle(screen.getByRole('switch', { name: 'Auto-post on due date' }), false);
+    expect(screen.getByLabelText('Amount')).toBeDisabled();
+
+    await act(async () => { fireEvent.click(screen.getByRole('switch', { name: 'Estimate' })); });
+    expect(screen.getByLabelText('Amount')).not.toBeDisabled();
+  });
+
+  it('asks for the preview once the due date settles, not once per change', async () => {
+    render(<ScheduledTransactionForm scheduledTransaction={estimatedSt} />);
+    await waitFor(() => expect(mockGetAmountEstimate).toHaveBeenCalledTimes(1));
+    const dateInput = screen.getByLabelText('Next Due Date') as HTMLInputElement;
+
+    // Three steps, each its own render, closer together than the debounce.
+    for (const day of ['2024-03-02', '2024-03-03', '2024-03-04']) {
+      await act(async () => {
+        fireEvent.change(dateInput, { target: { value: day } });
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+    }
+    await waitFor(() => expect(mockGetAmountEstimate).toHaveBeenCalledTimes(2));
+    expect(mockGetAmountEstimate).toHaveBeenLastCalledWith(
+      'acc-1',
+      { payeeId: 'payee-1', categoryId: 'cat-1' },
+      '2024-03-04',
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+    expect(mockGetAmountEstimate).toHaveBeenCalledTimes(2);
+  });
+
+  // Issue #2458: an estimate follows the entry currency, so choosing one
+  // while estimating is not a switch that drops the estimate.
+  it('keeps the currency picker enabled while estimating', async () => {
+    render(<ScheduledTransactionForm scheduledTransaction={estimatedSt} />);
+    await waitFor(() => expect(mockGetAmountEstimate).toHaveBeenCalled());
+    expect(screen.getByTestId('currency-picker')).toHaveAttribute('data-disabled', 'false');
+  });
+
+  describe('a bill entered in another currency (issue #2458)', () => {
+    const foreignEstimate = {
+      ...estimate,
+      originalCurrencyCode: 'USD',
+      exchangeRate: 1.4,
+      months: { '2024-03': { amount: -154, basis: 'recent', originalAmount: -110 } },
+    };
+    const foreignSt = {
+      ...estimatedSt,
+      amount: -140,
+      originalAmount: -100,
+      originalCurrencyCode: 'USD',
+      exchangeRate: 1.4,
+      amountEstimate: foreignEstimate,
+    };
+
+    beforeEach(() => {
+      mockGetAmountEstimate.mockResolvedValue(foreignEstimate);
+      mockGetRateForDate.mockResolvedValue(1.35);
+    });
+
+    it('offers the toggle, asks in the entry currency and shows the biller-currency estimate', async () => {
+      render(<ScheduledTransactionForm scheduledTransaction={foreignSt} />);
+      await waitFor(() =>
+        expect(mockGetAmountEstimate).toHaveBeenCalledWith(
+          'acc-1',
+          { payeeId: 'payee-1', categoryId: 'cat-1', originalCurrencyCode: 'USD' },
+          '2024-03-01',
+        ),
+      );
+
+      expectToggle(screen.getByRole('switch', { name: 'Estimate' }), true);
+      const amount = screen.getByLabelText('Amount in USD') as HTMLInputElement;
+      expect(amount).toBeDisabled();
+      expect(amount.value).toContain('110');
+      expect(screen.getByText(/About .*154.* at 1 USD = 1\.4.* CAD/)).toBeInTheDocument();
+    });
+
+    it('saves both figures of the estimate and its rate', async () => {
+      const { container } = render(<ScheduledTransactionForm scheduledTransaction={foreignSt} />);
+      await waitFor(() => expect(mockGetAmountEstimate).toHaveBeenCalled());
+
+      await act(async () => {
+        fireEvent.click(container.querySelector('button[type="submit"]')!);
+      });
+
+      await waitFor(() => {
+        expect(mockUpdate).toHaveBeenCalledWith(
+          's1',
+          expect.objectContaining({
+            amountIsEstimated: true,
+            amount: -154,
+            originalAmount: -110,
+            originalCurrencyCode: 'USD',
+            exchangeRate: 1.4,
+          }),
+        );
+      });
+    });
+
+    it('keeps the foreign amount and the latest rate while the estimate is unknown', async () => {
+      mockGetAmountEstimate.mockResolvedValue({
+        ...foreignEstimate,
+        status: 'no-history',
+        months: {},
+        originalCurrencyCode: null,
+        exchangeRate: null,
+      });
+      const { container } = render(
+        <ScheduledTransactionForm scheduledTransaction={{ ...foreignSt, amountEstimate: null }} />,
+      );
+      await waitFor(() => expect(mockGetAmountEstimate).toHaveBeenCalled());
+      await waitFor(() => expect(mockGetRateForDate).toHaveBeenCalled());
+
+      await act(async () => {
+        fireEvent.click(container.querySelector('button[type="submit"]')!);
+      });
+
+      await waitFor(() => {
+        expect(mockUpdate).toHaveBeenCalledWith(
+          's1',
+          expect.objectContaining({
+            amountIsEstimated: true,
+            originalAmount: -100,
+            originalCurrencyCode: 'USD',
+            exchangeRate: 1.35,
+          }),
+        );
+      });
+    });
+
+    it('turns the estimate on for a foreign bill without asking for a typed amount', async () => {
+      const { container } = render(
+        <ScheduledTransactionForm
+          scheduledTransaction={{ ...foreignSt, amountIsEstimated: false, amountEstimate: null }}
+        />,
+      );
+      await waitFor(() => expect(mockAccountsGetAll).toHaveBeenCalled());
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('switch', { name: 'Estimate' }));
+      });
+      await waitFor(() =>
+        expect(mockGetAmountEstimate).toHaveBeenCalledWith(
+          'acc-1',
+          expect.objectContaining({ originalCurrencyCode: 'USD' }),
+          '2024-03-01',
+        ),
+      );
+      await waitFor(() =>
+        expect((screen.getByLabelText('Amount in USD') as HTMLInputElement).value).toContain('110'),
+      );
+
+      await act(async () => {
+        fireEvent.click(container.querySelector('button[type="submit"]')!);
+      });
+      await waitFor(() => {
+        expect(mockUpdate).toHaveBeenCalledWith(
+          's1',
+          expect.objectContaining({ amountIsEstimated: true, originalAmount: -110, amount: -154 }),
+        );
+      });
+    });
+  });
+
+  it('does not let a delegate turn the estimate on, and asks for no preview', async () => {
+    useAuthStore.setState({ actingAsUserId: 'owner-1' } as never);
+    try {
+      render(
+        <ScheduledTransactionForm
+          scheduledTransaction={{ ...estimatedSt, amountIsEstimated: false, amountEstimate: null }}
+        />,
+      );
+      await waitFor(() => expect(mockAccountsGetAll).toHaveBeenCalled());
+      const toggle = screen.getByRole('switch', { name: 'Estimate' });
+      expect(toggle).toBeDisabled();
+      expect(
+        screen.getByRole('button', { name: /Only the owner can turn the estimate on or off/ }),
+      ).toBeInTheDocument();
+      expect(mockGetAmountEstimate).not.toHaveBeenCalled();
+    } finally {
+      act(() => {
+        useAuthStore.setState({ actingAsUserId: null } as never);
+      });
+    }
+  });
+
+  it('refuses to save an estimate without a category', async () => {
+    const { container } = render(
+      <ScheduledTransactionForm scheduledTransaction={{ ...estimatedSt, categoryId: null }} />,
+    );
+    await waitFor(() => expect(mockAccountsGetAll).toHaveBeenCalled());
+
+    const submitBtn = container.querySelector('button[type="submit"]')!;
+    await act(async () => { fireEvent.click(submitBtn); });
+
+    expect(toast.error).toHaveBeenCalledWith('Choose a payee and a category to estimate the amount from.');
+    expect(mockUpdate).not.toHaveBeenCalled();
+  });
+
+  describe('a transfer (issue #2164)', () => {
+    const estimatedTransfer = {
+      ...estimatedSt,
+      name: 'Card payment',
+      payeeId: null,
+      categoryId: null,
+      isTransfer: true,
+      transferAccountId: 'acc-2',
+      amount: -2000,
+      amountEstimate: {
+        ...estimate,
+        months: { '2024-03': { amount: -2000, basis: 'recent' } },
+        floors: [
+          {
+            after: '2024-02-05',
+            through: '2024-03-05',
+            months: { '2024-03': { amount: -2700, basis: 'balance' } },
+          },
+        ],
+      },
+    } as any;
+
+    beforeEach(() => {
+      mockGetAmountEstimate.mockResolvedValue(estimatedTransfer.amountEstimate);
+    });
+
+    it('previews on the destination and shows the raised estimate in a disabled Transfer Amount', async () => {
+      render(<ScheduledTransactionForm scheduledTransaction={estimatedTransfer} />);
+      await waitFor(() =>
+        expect(mockGetAmountEstimate).toHaveBeenCalledWith(
+          'acc-1',
+          { transferAccountId: 'acc-2', frequency: 'MONTHLY' },
+          '2024-03-01',
+        ),
+      );
+
+      const amount = screen.getByLabelText('Transfer Amount') as HTMLInputElement;
+      expect(amount).toBeDisabled();
+      expect(amount.value).toContain('2,700');
+      expectToggle(screen.getByRole('switch', { name: 'Estimate' }), true);
+      expect(screen.getByRole('switch', { name: 'Auto-post on due date' })).toBeDisabled();
+      // The destination's name comes from the accounts list, which can land
+      // after the estimate on a loaded runner: wait for it, do not race it.
+      expect(
+        await screen.findByText(/Raised to cover what Savings owes for this payment\./),
+      ).toBeInTheDocument();
+    });
+
+    it('saves the transfer estimated, with no payee or category asked for', async () => {
+      const { container } = render(
+        <ScheduledTransactionForm scheduledTransaction={estimatedTransfer} />,
+      );
+      await waitFor(() => expect(mockGetAmountEstimate).toHaveBeenCalled());
+
+      const submitBtn = container.querySelector('button[type="submit"]')!;
+      await act(async () => { fireEvent.click(submitBtn); });
+
+      await waitFor(() => {
+        expect(mockUpdate).toHaveBeenCalledWith(
+          's1',
+          expect.objectContaining({
+            amountIsEstimated: true,
+            autoPost: false,
+            isTransfer: true,
+            transferAccountId: 'acc-2',
+            amount: -2700,
+          }),
+        );
+      });
+      expect(toast.error).not.toHaveBeenCalled();
+    });
+
+    it('says what is missing when no transfer reached the destination', async () => {
+      mockGetAmountEstimate.mockResolvedValue({
+        ...estimate,
+        status: 'no-history',
+        months: {},
+        floors: [],
+      });
+      render(<ScheduledTransactionForm scheduledTransaction={estimatedTransfer} />);
+      await waitFor(() => expect(mockGetAmountEstimate).toHaveBeenCalled());
+
+      expect(
+        await screen.findByText(/No transfers to Savings from this account in the last 24 months/),
+      ).toBeInTheDocument();
+      // CurrencyInput copies its value into the field in an effect, which can
+      // run after the commit that shows the note.
+      await waitFor(() =>
+        expect((screen.getByLabelText('Transfer Amount') as HTMLInputElement).value).toBe(''),
+      );
+    });
+  });
+});
+
+describe('ScheduledTransactionForm: the user day', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockAccountsGetAll.mockResolvedValue(mockAccounts);
+    mockCategoriesGetAll.mockResolvedValue(mockCategories);
+    mockPayeesGetAll.mockResolvedValue(mockPayees);
+    mockGetSecurities.mockResolvedValue([]);
+    mockGetRateForDate.mockResolvedValue(1.365234);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    usePreferencesStore.setState({ preferences: null });
+  });
+
+  const setNow = (timezone: string, instant: string) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(instant));
+    usePreferencesStore.setState({ preferences: { timezone } as never });
+  };
+
+  const cases = [
+    ['Pacific/Auckland', '2026-03-31T20:00:00Z', '2026-04-01'],
+    ['America/Los_Angeles', '2026-04-01T03:00:00Z', '2026-03-31'],
+    ['UTC', '2026-03-31T20:00:00Z', '2026-03-31'],
+  ];
+
+  it.each(cases)('%s defaults a new schedule Next Due Date to the user today', async (timezone, instant, day) => {
+    setNow(timezone, instant);
+    render(<ScheduledTransactionForm />);
+    await waitFor(() => expect(mockAccountsGetAll).toHaveBeenCalled());
+    expect(screen.getByLabelText('Next Due Date')).toHaveValue(day);
+  });
+
+  it.each(cases)('%s asks for the foreign rate on the user today', async (timezone, instant, day) => {
+    setNow(timezone, instant);
+    render(<ScheduledTransactionForm />);
+    await waitFor(() => expect(mockAccountsGetAll).toHaveBeenCalled());
+    fireEvent.change(getSelectByLabel('Account'), { target: { value: 'acc-1' } });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('pick-usd'));
+    });
+    await waitFor(() => expect(mockGetRateForDate).toHaveBeenCalledWith('USD', 'CAD', day));
   });
 });

@@ -4,6 +4,7 @@ import {
   ConflictException,
   Logger,
 } from "@nestjs/common";
+import { assertCategoryTakesCategoryRow } from "../categories/category-fit";
 import { DataSource, EntityManager, In, QueryFailedError } from "typeorm";
 import { tr } from "../i18n/translate";
 import { Payee } from "./entities/payee.entity";
@@ -13,7 +14,9 @@ import { Transaction } from "../transactions/entities/transaction.entity";
 import { ScheduledTransaction } from "../scheduled-transactions/entities/scheduled-transaction.entity";
 import { PayeesService } from "./payees.service";
 import { matchesAliasPattern } from "./alias-match.util";
+import { aliasesConflict } from "./alias-overlap.util";
 import { insertPayeeAliasIgnoringDuplicate } from "./insert-payee-alias.util";
+import { lockMergedPayees, reassignPayeeReferences } from "./payee-references";
 import { COMMON_WORD_SEED } from "./payee-common-words";
 import {
   normalizePayeeName,
@@ -25,6 +28,8 @@ import {
   countUncategorizedTransactionsByPayee,
 } from "./payee-backfill.util";
 import { withScopedDb } from "../common/db/scoped-db";
+import { lockCategoryOwnerShared } from "../common/db/locks";
+import { assertReconciledRowsMatchingMutable } from "../transactions/reconciled-lock.util";
 
 export type CategoryMatchMode = "off" | "category" | "subcategory";
 
@@ -768,6 +773,27 @@ export class PayeeAutoMergeService {
         );
       }
 
+      // The default category below is fitted under the shared category-owner
+      // lock, an advisory lock taken before the row locks of the check below
+      // (`common/db/locks.ts`).
+      if (group.defaultCategoryId) await lockCategoryOwnerShared(m, userId);
+      // The merge rewrites every source's transactions, reconciled ones
+      // included: refused under the strict lock, before the group's first write.
+      await assertReconciledRowsMatchingMutable(
+        m,
+        userId,
+        "payee_id = ANY($2::uuid[])",
+        [sources.map((source) => source.id)],
+      );
+      // Every source before the group's first write, ascending
+      // (`lockMergedPayees`). The canonical takes only non-key updates, which
+      // a key-share lock on it does not block.
+      await lockMergedPayees(
+        m,
+        userId,
+        sources.map((source) => source.id),
+      );
+
       // Optional rename of the canonical payee.
       const canonicalName = await this.maybeRenameCanonical(
         m,
@@ -779,6 +805,11 @@ export class PayeeAutoMergeService {
       // Optionally set the chosen default category on the canonical. Ownership
       // was validated up front in applyAutoMerge.
       if (group.defaultCategoryId) {
+        await assertCategoryTakesCategoryRow(
+          m,
+          userId,
+          group.defaultCategoryId,
+        );
         await m.update(
           Payee,
           { id: canonical.id, userId },
@@ -789,24 +820,12 @@ export class PayeeAutoMergeService {
       // Reassign each source's data to the canonical, then delete the source.
       let transactionsMigrated = 0;
       for (const source of sources) {
-        const txResult = await m.update(
-          Transaction,
-          { payeeId: source.id, userId },
-          { payeeId: canonical.id, payeeName: canonicalName },
-        );
-        transactionsMigrated += txResult.affected || 0;
-
-        await m.update(
-          ScheduledTransaction,
-          { payeeId: source.id, userId },
-          { payeeId: canonical.id, payeeName: canonicalName },
-        );
-
-        await m.update(
-          PayeeAlias,
-          { payeeId: source.id, userId },
-          { payeeId: canonical.id },
-        );
+        const moved = await reassignPayeeReferences(m, {
+          userId,
+          sourcePayeeId: source.id,
+          target: { id: canonical.id, name: canonicalName },
+        });
+        transactionsMigrated += moved["transactions.payee_id"];
 
         await m.remove(Payee, source);
       }
@@ -923,10 +942,7 @@ export class PayeeAutoMergeService {
     // Skip (rather than abort the merge) if the alias overlaps another payee's
     // alias, so the merge itself still succeeds.
     const conflict = allAliases.some(
-      (a) =>
-        a.payeeId !== canonicalId &&
-        (matchesAliasPattern(alias, a.alias) ||
-          matchesAliasPattern(a.alias, alias)),
+      (a) => a.payeeId !== canonicalId && aliasesConflict(alias, a.alias),
     );
     if (conflict) {
       this.logger.warn(

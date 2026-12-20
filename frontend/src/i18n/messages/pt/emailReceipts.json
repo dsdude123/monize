@@ -5,7 +5,8 @@
   },
   "page": {
     "title": "Recibos por e-mail",
-    "subtitle": "Leia confirmações de encomenda a partir de uma caixa de correio e transforme-as em transações detalhadas: o que está ligado, o que aconteceu a cada e-mail e o que aguarda por si"
+    "subtitle": "Leia confirmações de encomenda a partir de uma caixa de correio e transforme-as em transações detalhadas: o que está ligado, o que aconteceu a cada e-mail e o que aguarda por si",
+    "eyebrow": "Caixa de recibos"
   },
   "mailbox": {
     "heading": "Caixa de correio",
@@ -93,9 +94,11 @@
         "automatic": "A consulta pergunta à IA sobre um recibo correspondido que nenhum analisador aprovado conseguiu ler por completo e redige um analisador para um remetente que não tem nenhum."
       },
       "autoApplyLabel": "Aplicar propostas automaticamente",
-      "autoApplyHelp": "Desativado por predefinição. Uma proposta só é aplicada sem perguntar quando todas estas condições se verificam: um perfil aprovado leu o e-mail inteiro, a transação foi encontrada por um número de encomenda, por uma referência ou pelo montante e beneficiário exatos com um único candidato, e a proposta soma ao cêntimo. Uma confirmação de negociação só é registada sem perguntar quando o seu perfil de negociações está aprovado, leu a negociação inteira, o preço bate certo com as unidades e o total (um dividendo em dinheiro que indica apenas o seu montante não tem nada a verificar), e as suas contas ainda não contêm uma negociação igual. Tudo o resto aguarda a sua aprovação.",
+      "autoApplyHelp": "Desativado por predefinição. Uma proposta cujas categorias dos artigos foram escolhidas pela IA aguarda sempre a sua aprovação. Uma proposta só é aplicada sem perguntar quando todas estas condições se verificam: um perfil aprovado leu o e-mail inteiro, a transação foi encontrada por um número de encomenda, por uma referência ou pelo montante e beneficiário exatos com um único candidato, e a proposta soma ao cêntimo. Uma confirmação de negociação só é registada sem perguntar quando o seu perfil de negociações está aprovado, leu a negociação inteira, o preço bate certo com as unidades e o total (um dividendo em dinheiro que indica apenas o seu montante não tem nada a verificar), e as suas contas ainda não contêm uma negociação igual. Tudo o resto aguarda a sua aprovação.",
       "profileLimitLabel": "Contar as propostas dos perfis para o limite diário de IA",
-      "profileLimitHelp": "Ativado por predefinição: uma alteração que um perfil propõe a partir de um e-mail conta para o limite diário de alterações propostas pela IA, como qualquer outra proposta da IA. Desative quando um grande lote de e-mails guardados esgotaria de outro modo o limite. Só as propostas dos perfis estão isentas; todas as propostas continuam a aguardar a sua aprovação."
+      "profileLimitHelp": "Ativado por predefinição: uma alteração que um perfil propõe a partir de um e-mail conta para o limite diário de alterações propostas pela IA, como qualquer outra proposta da IA. Desative quando um grande lote de e-mails guardados esgotaria de outro modo o limite. Só as propostas dos perfis estão isentas; todas as propostas continuam a aguardar a sua aprovação.",
+      "attachPdfsLabel": "Anexar os recibos PDF à transação após a aprovação",
+      "attachPdfsHelp": "Ativado por predefinição: depois de aprovar a proposta de um email, os PDF que este contém (uma fatura, uma confirmação de encomenda) são lidos novamente da caixa de correio e anexados à transação. Só são anexados os emails lidos enquanto isto está ativado; desativá-lo não anexa nada de novo."
     },
     "status": {
       "lastPolled": "Última consulta",
@@ -200,6 +203,7 @@
     "columns": {
       "name": "Analisador",
       "status": "Estado",
+      "type": "Tipo",
       "payee": "Beneficiário",
       "actions": "Ações"
     },
@@ -256,7 +260,8 @@
       "later": "Agora não"
     },
     "reparse": "Voltar a analisar os e-mails ({count})",
-    "kindTrade": "Operações de bolsa",
+    "kindTrade": "Operação de bolsa",
+    "kindOrder": "Recibo de encomenda",
     "discardIgnore": "Ignora os seus e-mails",
     "discardDelete": "Elimina os seus e-mails"
   },
@@ -285,6 +290,17 @@
     "saveFailed": "Não foi possível guardar o analisador",
     "conflict": "Este analisador foi alterado noutro local desde que o abriu. Recarregue-o para ver a versão atual. As suas edições aqui não são guardadas.",
     "conflictReload": "Recarregar o analisador",
+    "required": {
+      "heading": "Ainda não é possível guardar o perfil. Corrija primeiro o seguinte:",
+      "item": "{field}: {problem}",
+      "nameMissing": "Introduza um nome para o perfil.",
+      "domainsMissing": "Introduza pelo menos um domínio de remetente, como shop.example.com.",
+      "domainsInvalid": "Não é um nome de domínio: {values}. Introduza domínios como shop.example.com, um por linha.",
+      "domainsTooMany": "Introduza no máximo {max} domínios de remetente.",
+      "subjectTooMany": "Introduza no máximo {max} palavras do assunto.",
+      "subjectTooLong": "Cada palavra do assunto pode ter no máximo {max} caracteres.",
+      "server": "O servidor recusou este campo. O motivo está abaixo do formulário."
+    },
     "patterns": {
       "sourceLabel": "Origem das linhas",
       "sourceHint": "Com que representação do e-mail os padrões abaixo são comparados. Texto é a parte de texto do e-mail, uma linha por quebra de linha. HTML lê a parte HTML: cada bloco e cada célula de tabela passa a ser uma linha própria, pelo que o nome de um produto que o texto divide por várias linhas fica inteiro. A vista Linhas do e-mail mostra exatamente o que cada origem fornece.",
@@ -391,10 +407,10 @@
         "waitIfLineHint": "Um e-mail com uma destas linhas fica retido e é lido de novo mais tarde, como uma execução parcial."
       },
       "fieldsHeading": "A operação",
-      "fieldsHelp": "O tipo de operação, o símbolo e um total ou um preço são obrigatórios, e também o número de ações, exceto num dividendo em dinheiro. O tipo é lido do seu texto: Dividend ou Distribution é um dividendo em dinheiro, Reinvest ou DRIP um dividendo reinvestido, caso contrário Buy ou Sell. Cada campo aceita padrões, um por linha, tentados por ordem.",
+      "fieldsHelp": "O tipo de operação, o título e um total ou um preço são obrigatórios, e também o número de ações, exceto num dividendo em dinheiro. O tipo é lido do seu texto: Dividend ou Distribution é um dividendo em dinheiro, Reinvest ou DRIP um dividendo reinvestido, caso contrário Buy ou Sell. Cada campo aceita padrões, um por linha, tentados por ordem.",
       "fields": {
         "tradeAction": "Padrões do tipo de operação",
-        "tradeSymbol": "Padrões do símbolo",
+        "tradeSymbol": "Padrões do título",
         "tradeQuantity": "Padrões do número de ações",
         "tradeTotal": "Padrões do total da operação",
         "tradePrice": "Padrões do preço por ação",
@@ -406,7 +422,7 @@
       "amountsHelp": "O total é o montante executado, com a comissão incluída numa compra ou num dividendo reinvestido; num dividendo em dinheiro é o montante pago. O preço (num dividendo, o montante por ação) serve de verificação e, com o número de ações, dá o total quando o e-mail não o indica. Um montante que nomeia a sua moeda (US$, C$, USD, €) fixa também a moeda da operação.",
       "rulesHeading": "Regras de conta",
       "rulesHelp": "Em que conta a operação é registada. As regras são tentadas por ordem sobre o texto da conta que os padrões da conta leem, e ganha a primeira que se aplica; {star} é qualquer texto. Uma regra com moeda só se aplica a uma operação nessa moeda, por isso duas contas que a corretora escreve da mesma forma, como um RRSP em CAD e outro em USD, ambos mostrados como RRSP, são duas regras com o mesmo texto e moedas diferentes. Quando o e-mail não mostra texto de conta, só se pode aplicar uma regra cujo texto seja {star}. A conta predefinida fica com o resto.",
-      "currencyOrder": "A moeda da operação é obtida, por ordem: do próprio montante quando nomeia uma (US$, C$, USD, €), depois do primeiro marcador de moeda abaixo que corresponda a uma linha do e-mail, depois da moeda do seu título para o símbolo. Uma regra com moeda nunca adivinha: quando nenhum dos três indica a moeda, o e-mail fica à sua espera em vez de ser registado numa das contas.",
+      "currencyOrder": "A moeda da operação é obtida, por ordem: do próprio montante quando nomeia uma (US$, C$, USD, €), depois do primeiro marcador de moeda abaixo que corresponda a uma linha do e-mail, depois da moeda do seu título. Uma regra com moeda nunca adivinha: quando nenhum dos três indica a moeda, o e-mail fica à sua espera em vez de ser registado numa das contas.",
       "ruleMatchLabel": "Texto da conta da regra {rule}",
       "ruleMatchPlaceholder": "Texto da conta, como RRSP",
       "ruleCurrencyLabel": "Moeda da regra {rule}",
@@ -449,6 +465,42 @@
       "ignoreHelp": "Cada e-mail que corresponde a este analisador é ignorado quando chega: não propõe nada. Para remetentes cujo correio nunca quer tratar.",
       "deleteHelp": "Cada e-mail que corresponde a este analisador é eliminado do Monize quando chega (fica na sua caixa de correio). Um e-mail eliminado não pode ser recuperado.",
       "noReading": "Este analisador não lê nada, por isso não precisa de padrões, categorias nem correspondência. Os domínios dos remetentes e as palavras do assunto acima decidem que e-mails recebe."
+    },
+    "preview": {
+      "label": "Pré-visualização do e-mail",
+      "show": "Mostrar o e-mail",
+      "hide": "Ocultar o e-mail",
+      "heading": "O e-mail enquanto escreve o analisador",
+      "help": "Escolha um e-mail guardado. O que cada padrão lê é marcado no e-mail à medida que escreve: o campo que está a editar a âmbar, os restantes a azul. Nada é gravado.",
+      "from": "De",
+      "subject": "Assunto",
+      "viewLabel": "Mostrar o e-mail como",
+      "viewHtml": "HTML",
+      "viewText": "Texto",
+      "reading": "A ler o e-mail novamente...",
+      "upToDate": "Atualizado",
+      "upToDateUnfinished": "Atualizado. As partes do perfil que ainda não estão concluídas não são marcadas.",
+      "legend": {
+        "label": "O que o analisador leu. Escolha um para o encontrar no e-mail.",
+        "items": "{count, plural, one {# artigo} other {# artigos}}",
+        "section": "Secção de artigos",
+        "fees": "Taxas"
+      },
+      "refused": "As marcas são de uma versão anterior do analisador: o servidor não consegue lê-lo como está agora.",
+      "failed": "Não foi possível ler o e-mail novamente, por isso as marcas são de uma versão anterior do analisador.",
+      "refusedFirst": "O servidor não consegue ler o analisador como está agora, por isso ainda nada está marcado.",
+      "failedFirst": "Não foi possível ler o e-mail com o analisador, por isso ainda nada está marcado.",
+      "emailFailed": "Não foi possível carregar este e-mail.",
+      "frameTitle": "O e-mail com o que o analisador lê marcado",
+      "missingLines": "{count, plural, one {A linha {lines} está marcada} other {As linhas {lines} estão marcadas}} apenas na vista Texto: o HTML deste e-mail não {count, plural, one {a contém} other {as contém}}.",
+      "noLines": "Este e-mail não tem linhas para ler.",
+      "noHtmlLines": "Este analisador lê a parte HTML e este e-mail não tem nenhuma.",
+      "linesLabel": "As linhas que o analisador lê, numeradas"
+    },
+    "invalidDialog": {
+      "title": "Este perfil ainda não pode ser guardado",
+      "body": "Falta algo de que o perfil precisa, ou não é válido. Está indicado por baixo do formulário. O que as partes concluídas leem continua marcado no e-mail.",
+      "show": "Mostrar o que corrigir"
     }
   },
   "problems": {
@@ -513,7 +565,7 @@
       "aiCategories": "Categorias da IA",
       "trade": "A secção da operação",
       "tradeAction": "Padrões do tipo de operação",
-      "tradeSymbol": "Padrões do símbolo",
+      "tradeSymbol": "Padrões do título",
       "tradeQuantity": "Padrões do número de ações",
       "tradeTotal": "Padrões do total da operação",
       "tradePrice": "Padrões do preço por ação",
@@ -578,7 +630,7 @@
   },
   "test": {
     "heading": "Testar com um e-mail guardado",
-    "help": "Lê um e-mail guardado com os padrões acima, guardados ou não, e mostra o que seria encontrado e com que transação corresponderia. Nada é escrito.",
+    "help": "Lê o e-mail escolhido na pré-visualização com o analisador como está agora, guardado ou não, e mostra o que seria encontrado e com que transação corresponderia. Nada é gravado.",
     "loadFailed": "Não foi possível carregar os e-mails guardados, por isso ainda não há nada com que testar.",
     "noReceipts": "Ainda não há e-mails guardados. Consulte primeiro a caixa de correio.",
     "receiptLabel": "E-mail",
@@ -631,7 +683,7 @@
         "reference": "Referência",
         "linkKey": "Chave de ligação",
         "action": "Tipo de operação",
-        "symbol": "Símbolo",
+        "symbol": "Título",
         "quantity": "Ações",
         "price": "Preço",
         "commission": "Comissão",
@@ -662,7 +714,9 @@
         "amount_payee": "Montante e beneficiário",
         "amount_date": "Montante e data"
       }
-    }
+    },
+    "testing": "A testar {subject} de {sender} ({date})",
+    "chooseInPreview": "Escolha um e-mail na pré-visualização para testar o analisador com ele."
   },
   "parsed": {
     "notFound": "Não encontrado",
@@ -738,7 +792,8 @@
     "expired": "Expirado",
     "pending_ai": "A aguardar a IA",
     "request_missing": "Pedido em falta",
-    "component": "À espera do seu pagamento"
+    "component": "À espera do seu pagamento",
+    "tracking": "Em seguimento"
   },
   "receipts": {
     "loading": "A carregar os e-mails",
@@ -826,6 +881,7 @@
       "approved": "Proposta aprovada",
       "approveFailed": "Não foi possível aprovar a proposta",
       "reprocessed": "E-mail reprocessado",
+      "reprocessedTracking": "Email reprocessado: associado a uma transação, a entrega está agora a ser seguida",
       "reprocessFailed": "Não foi possível reprocessar o e-mail",
       "ignored": "E-mail ignorado",
       "ignoreFailed": "Não foi possível ignorar o e-mail",
@@ -1008,7 +1064,7 @@
       "schema_org": "Não foi preciso nenhum analisador: a encomenda foi lida a partir dos dados estruturados (schema.org) do e-mail.",
       "item_amount_missing": "Um artigo não tem montante, e o e-mail não tem um total único para lhe atribuir.",
       "trade_no_action": "O analisador não encontrou nenhuma compra, venda, dividendo ou reinvestimento neste e-mail.",
-      "trade_no_symbol": "O analisador não encontrou nenhum símbolo neste e-mail.",
+      "trade_no_symbol": "O analisador não encontrou nenhum título neste e-mail.",
       "trade_no_quantity": "O analisador não encontrou nenhuma quantidade de unidades neste e-mail, que uma compra, uma venda ou um dividendo reinvestido exige.",
       "trade_no_amount": "O analisador não encontrou nem um total nem um preço neste e-mail.",
       "trade_no_account": "O analisador não conseguiu perceber a que conta esta negociação diz respeito.",
@@ -1080,11 +1136,33 @@
     "tradeTransactionSummary": "{action, select, BUY {Compra de {quantity} {symbol} por {total} em {date}.} SELL {Venda de {quantity} {symbol} por {total} em {date}.} DIVIDEND {Dividendo de {symbol} de {total} em {date}.} REINVEST {Dividendo reinvestido em {quantity} {symbol} por {total} em {date}.} other {{quantity} {symbol} por {total} em {date}.}}",
     "noTradeTransaction": "Nenhuma ainda: a operação é registada quando aprovar a proposta, ou associada a uma que já esteja no seu registo.",
     "candidateShares": "{quantity} ações",
-    "tradeNoCandidates": "Nenhuma transação de investimento desta conta, tipo de operação e símbolo a menos de uma semana do dia da operação está livre para associar. Se introduziu a operação manualmente, verifique a conta e a data; caso contrário, aprove a proposta na caixa de revisão.",
+    "tradeNoCandidates": "Nenhuma transação de investimento desta conta, tipo de operação e título a menos de uma semana do dia da operação está livre para associar. Se introduziu a operação manualmente, verifique a conta e a data; caso contrário, aprove a proposta na caixa de revisão.",
     "aiTradeHeading": "Operação proposta pelo agente de IA",
     "aiTradeReader": "Nenhum: o agente de IA lê-a como uma operação",
     "noAiTradeTransaction": "Nenhuma ainda: a operação é registada quando aprovar a proposta do agente de IA.",
-    "tradeProposalHeading": "O que a proposta registaria"
+    "tradeProposalHeading": "O que a proposta registaria",
+    "pdfs": {
+      "heading": "Anexos PDF",
+      "beforeApproval": "{count, plural, one {Este email contém # PDF. É anexado à transação quando aprovar a proposta.} other {Este email contém # PDF. São anexados à transação quando aprovar a proposta.}}",
+      "waiting": "{count, plural, one {A aguardar a caixa de correio: o PDF do email é anexado à transação na próxima verificação da caixa de correio.} other {A aguardar a caixa de correio: os # PDF do email são anexados à transação na próxima verificação da caixa de correio.}}",
+      "switchedOff": "Anexar PDF está desativado para esta caixa de correio, pelo que os PDF do email não são anexados. Ative Anexar os recibos PDF à transação após a aprovação no separador Caixa de correio para os anexar.",
+      "attached": "{count, plural, one {O PDF do email está anexado à transação.} other {Os # PDF do email estão anexados à transação.}}",
+      "reasons": {
+        "attachment_cap": "Nem todos os PDF foram anexados: a transação já tem tantos anexos quantos consegue conter. Remova um dos anexos e prima Anexar novamente.",
+        "part_rejected": "Nem todos os PDF foram anexados: um ficheiro tinha mais de 10 MB, não era um PDF ou já não correspondia ao email tal como foi lido da primeira vez. Transfira-o do email e anexe-o manualmente à transação.",
+        "message_gone": "O email já não está na pasta da caixa de correio (eliminado ou movido), pelo que os PDF não puderam ser lidos novamente. Reponha-o na pasta e prima Anexar novamente ou, se ainda o tiver noutro sítio ou o remetente o puder reenviar, anexe os PDF manualmente à transação.",
+        "mailbox_unreachable": "Não foi possível aceder à caixa de correio após várias tentativas, pelo que os PDF não foram anexados. Verifique a ligação da caixa de correio e prima Anexar novamente."
+      },
+      "statusFallback": {
+        "partial": "Nem todos os PDF foram anexados.",
+        "unavailable": "Não foi possível ler novamente os PDF da caixa de correio.",
+        "failed": "Não foi possível anexar os PDF."
+      },
+      "attachAgain": "Anexar novamente",
+      "attachRan": "A caixa de correio foi lida novamente; este email mostra o resultado.",
+      "attachBusy": "A caixa de correio está a ser verificada neste momento; os PDF são anexados quando essa verificação terminar.",
+      "attachFailed": "Não foi possível anexar novamente os PDF."
+    }
   },
   "picker": {
     "heading": "Escolha a transação",
@@ -1142,7 +1220,7 @@
   "recognize": {
     "title": "Reconhecer com IA",
     "tradeTitle": "Reconhecer como negociação com IA",
-    "tradeMessage": "A IA vai ler este e-mail como confirmação de uma negociação de corretora e propor a transação de investimento que reporta (conta, compra, venda, dividendo em dinheiro ou dividendo reinvestido, símbolo, unidades e total). Nada é guardado até aprovar.",
+    "tradeMessage": "A IA vai ler este e-mail como confirmação de uma negociação de corretora e propor a transação de investimento que reporta (conta, compra, venda, dividendo em dinheiro ou dividendo reinvestido, título, unidades e total). Nada é guardado até aprovar.",
     "tradeConfirm": "Reconhecer como negociação",
     "transactionSummary": "{date}, {amount}, {payee}",
     "noPayee": "sem beneficiário",
@@ -1172,7 +1250,8 @@
       "overview": "Visão geral",
       "emails": "E-mails",
       "profiles": "Perfis",
-      "mailbox": "Caixa de correio"
+      "mailbox": "Caixa de correio",
+      "deliveries": "Entregas"
     },
     "demoRestricted": {
       "heading": "Restrito no Modo de Demonstração",
@@ -1202,6 +1281,7 @@
       "body": "O pedido falhou, por isso nada aqui deve ser tido como vazio. Tente novamente.",
       "retry": "Tentar novamente"
     },
+    "emailCount": "{count, plural, one {{formatted} e-mail} other {{formatted} e-mails}}",
     "mailbox": {
       "title": "Caixa de correio",
       "none": "Ainda não está ligada nenhuma caixa de correio.",
@@ -1222,29 +1302,36 @@
       "lastError": "Último erro: {error}"
     },
     "emails": {
-      "title": "E-mails",
-      "stored": "guardados",
-      "processable": "{count, plural, one {# e-mail pode ser processado de novo} other {# e-mails podem ser processados de novo}}.",
+      "title": "E-mails guardados",
       "open": "Abrir os e-mails"
     },
+    "processable": {
+      "title": "Podem ser processados de novo",
+      "help": "E-mails à espera de serem lidos, ou ainda sem um resultado que um novo perfil ou uma nova transação ainda possa alterar."
+    },
     "proposals": {
-      "title": "Propostas",
-      "waiting": "a aguardar a sua aprovação",
+      "title": "Propostas pendentes",
       "review": "Rever as propostas",
       "open": "Abrir a caixa de revisão de IA"
     },
     "profiles": {
-      "title": "Perfis",
-      "approved": "aprovados",
-      "drafts": "{count, plural, one {# rascunho aguarda a sua aprovação} other {# rascunhos aguardam a sua aprovação}}.",
+      "title": "Perfis aprovados",
+      "drafts": "{count, plural, one {{formatted} rascunho aguarda a sua aprovação} other {{formatted} rascunhos aguardam a sua aprovação}}.",
       "manage": "Abrir os perfis"
+    },
+    "status": {
+      "title": "E-mails por estado",
+      "total": "Guardados",
+      "tooltip": "{count} ({share} dos e-mails guardados)",
+      "none": "Ainda não há e-mails guardados.",
+      "noneBody": "Os e-mails aparecem aqui depois de a caixa de correio ser lida ou de serem importados e-mails arquivados."
     },
     "uncovered": {
       "title": "Remetentes sem perfil",
       "help": "Estes remetentes enviaram e-mails que nenhum perfil lê. Crie um perfil para um deles: o guia no separador Perfis acompanha-o ao longo do processo.",
       "none": "Todos os remetentes dos e-mails guardados estão cobertos por um perfil.",
-      "row": "{domain} ({count, plural, one {# e-mail} other {# e-mails}})",
-      "create": "Criar um perfil"
+      "create": "Criar um perfil",
+      "createFor": "Criar um perfil para {domain}"
     }
   },
   "wizard": {
@@ -1428,12 +1515,16 @@
     "proposalPrice": "Preço: {price} por ação",
     "proposalDividendPerShare": "Montante por ação: {price}",
     "proposalCommission": "Comissão: {commission}",
+    "proposalGross": "Dividendo bruto, antes de comissões e impostos: {amount}",
+    "proposalFee": "Comissão: {amount}",
+    "proposalTax": "Imposto: {amount}",
+    "proposalChargeDetail": "{kind, select, TAX {Imposto} other {Comissão}}: {amount} ({detail})",
     "proposalReview": "Nada é registado até aprovar.",
     "proposalReviewLink": "Revê-la na caixa de entrada",
     "aiWaiting": "O agente de IA ainda não propôs a operação. A proposta aparece aqui e na caixa de revisão.",
     "aiBooked": "Registada a partir da proposta do agente de IA: veja a transação acima.",
     "aiNoProposal": "Nenhuma proposta do agente de IA aguarda este email.",
-    "currencyFrom": "Moeda: {currency}, {source, select, amount {nomeada pelo montante} marker {de um marcador de moeda do perfil} other {do seu título para o símbolo}}",
+    "currencyFrom": "Moeda: {currency}, {source, select, amount {nomeada pelo montante} marker {de um marcador de moeda do perfil} other {do seu título}}",
     "bookTo": "Registada em: {account}",
     "bookToNotTradable": "Registada em {account}, que não é uma conta de corretagem aberta, por isso a operação não pode ser registada lá.",
     "bookToUnknown": "Registada numa conta que não está na sua lista, por isso a operação não pode ser registada lá."

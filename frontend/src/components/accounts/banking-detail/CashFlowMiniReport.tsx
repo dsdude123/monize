@@ -5,11 +5,16 @@ import { useTranslations } from 'next-intl';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { useChartDateFormat } from '@/hooks/useChartDateFormat';
 import type { MonthlyTotal } from '@/types/transaction';
+import { ReportError } from '@/components/reports/ReportError';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 interface CashFlowMiniReportProps {
   monthly: MonthlyTotal[];
   currencyCode: string;
   isLoading: boolean;
+  /** The request failed: say so, never the empty label. */
+  loadFailed?: boolean;
+  onRetry?: () => void;
 }
 
 /**
@@ -17,7 +22,7 @@ interface CashFlowMiniReportProps {
  * is drawn from a centre line -- inflows to the right (green), outflows to the
  * left (red).
  */
-export function CashFlowMiniReport({ monthly, currencyCode, isLoading }: CashFlowMiniReportProps) {
+export function CashFlowMiniReport({ monthly, currencyCode, isLoading, loadFailed = false, onRetry }: CashFlowMiniReportProps) {
   const t = useTranslations('accountDetail-banking');
   const { formatCurrency } = useNumberFormat();
   const formatChartDate = useChartDateFormat();
@@ -40,9 +45,11 @@ export function CashFlowMiniReport({ monthly, currencyCode, isLoading }: CashFlo
         {t('cashFlow.title')}
       </h2>
       <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">{t('cashFlow.subtitle')}</p>
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+      <div className={`${CARD_CLASS} p-4`}>
         {isLoading ? (
-          <div className="h-40 rounded bg-gray-100 dark:bg-gray-700 animate-pulse" />
+          <div className="h-40 rounded bg-gray-100 dark:bg-gray-700 animate-pulse skeleton-shimmer" />
+        ) : loadFailed ? (
+          <ReportError inline onRetry={onRetry} />
         ) : rows.length === 0 || max === 0 ? (
           <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-4">
             {t('cashFlow.empty')}

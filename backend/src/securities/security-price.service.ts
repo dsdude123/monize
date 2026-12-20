@@ -1,6 +1,11 @@
-import { Injectable, Logger, NotFoundException } from "@nestjs/common";
+import {
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+} from "@nestjs/common";
 import { tr } from "../i18n/translate";
-import { In, DataSource, EntityManager, Not } from "typeorm";
+import { In, DataSource, EntityManager } from "typeorm";
 import { withScopedDb } from "../common/db/scoped-db";
 import { returnedRows } from "../common/db/query-result";
 import { Cron } from "@nestjs/schedule";
@@ -13,8 +18,15 @@ import {
   FetchSyncJob,
   FetchSyncService,
 } from "../common/jobs/fetch-sync.service";
+import {
+  afterWakeSettles,
+  WakeSettleService,
+} from "../common/jobs/wake-settle.service";
 import { markHoldingAccountsDirty } from "./holding-accounts-dirty.util";
-import { isPricedByQuoteProvider } from "./provider-priced.util";
+import {
+  isPricedByQuoteProvider,
+  isRefreshEligible,
+} from "./provider-priced.util";
 import {
   QuoteProvider,
   QuoteProviderName,
@@ -36,6 +48,8 @@ import { getMarketSessionFromQuote } from "./providers/market-session.util";
 import { isSessionSettled } from "./providers/settled-bar.util";
 import { assertDailySeries } from "./providers/daily-spacing.util";
 import { MARKET_PRICED_TRADE_ACTIONS } from "./investment-replay.util";
+import { tradePriceInSecurityCurrencySql } from "./trade-price-currency.util";
+import { TRANSACTION_SOURCES } from "./latest-price.util";
 import {
   invalidateAllPortfolioSummaries,
   invalidatePortfolioSummary,
@@ -55,24 +69,10 @@ import {
 } from "../common/time-series/history-fill";
 import { daysBetween } from "../common/time-series/price-boundary.util";
 import { BOND_ENGINE_PRICE_SOURCE } from "../bonds/bond-price-source";
+import { assertManualPriceIsCashPrice } from "../bonds/bond-write-guard";
+import { SecurityType } from "./security-enums";
 
 export { SecurityLookupResult } from "./providers/quote-provider.interface";
-
-// Lowercased action names a transaction-derived price row is stored under.
-// Derived from the shared trade list so a new Money-vocabulary action cannot
-// write a source this guard list does not recognize (an unlisted source would
-// never be overwritten or cleaned up again). It is also the whole list of rows
-// a transaction-derived price may replace: another transaction price, and
-// nothing else. A bond-engine row is not among them (INV-BOND-005): a
-// transaction price is one lot's trade price, not the holding's value, so for a
-// linked security the engine's row replaces a transaction-derived one and never
-// the reverse; the engine's own upsert replaces every non-manual row, so the
-// two orders end the same.
-const TRANSACTION_SOURCES = [
-  ...MARKET_PRICED_TRADE_ACTIONS.map((action) => action.toLowerCase()),
-  "transfer_in",
-  "transfer_out",
-];
 
 /**
  * A provider write is re-checked against the link at the moment of the write,
@@ -185,6 +185,8 @@ function sourceFor(provider: QuoteProviderName | undefined): string {
       return "lse";
     case "deutsche_boerse":
       return "deutsche_boerse";
+    case "html_table":
+      return "html_table";
     default:
       return "yahoo_finance";
   }
@@ -204,25 +206,6 @@ function orderProvidersByDefault(
   return [...providers].sort(
     (a, b) => (b.name === primary ? 1 : 0) - (a.name === primary ? 1 : 0),
   );
-}
-
-/**
- * A security linked to a bond instrument is never eligible: the bond engine is
- * its only automatic price source (`isPricedByQuoteProvider`, INV-BOND-005).
- * Otherwise a security is eligible for scheduled price refresh when
- * skipPriceUpdates is false. The flag is the user's own switch (the security
- * form's "disable automatic price updates"), and imports set it on the
- * securities whose symbol they invented. A per-security provider override or
- * MSN Instrument ID does not override it: choosing one clears the flag at
- * write time (`SecuritiesService.update`), so a security that still carries
- * the flag is one the user has asked not to be fetched.
- */
-function isRefreshEligible(s: {
-  skipPriceUpdates: boolean;
-  bondProgramId?: string | null;
-}): boolean {
-  if (!isPricedByQuoteProvider(s)) return false;
-  return !s.skipPriceUpdates;
 }
 
 export interface PriceUpdateResult {
@@ -249,6 +232,24 @@ export interface DailySettlementSummary {
   /** Rows written, counting a security once per settled session. */
   barsSettled: number;
   failed: number;
+}
+
+/**
+ * Narrows the active securities a deployment-wide pass (refresh, settlement)
+ * selects. Omitted, the pass covers every active security.
+ */
+export interface SecurityPassScope {
+  /**
+   * Only securities of this type. Keyed on `securityType`, the discriminator a
+   * person picks and the lookup maps, never on `exchange`: a coin created
+   * before the lookup named `CRYPTO` still carries Yahoo's `CCC`.
+   */
+  readonly securityType?: SecurityType;
+}
+
+/** How a log line names the securities a pass covers. */
+function describePassScope(scope: SecurityPassScope): string {
+  return scope.securityType ?? "all";
 }
 
 export interface HistoricalBackfillResult {
@@ -314,6 +315,7 @@ export class SecurityPriceService {
     private netWorthService: NetWorthService,
     private providers: QuoteProviderRegistry,
     private readonly fetchSync: FetchSyncService,
+    @Optional() private readonly wakeSettle?: WakeSettleService,
   ) {}
 
   /**
@@ -577,6 +579,10 @@ export class SecurityPriceService {
           : undefined,
       currencyCode: security.currencyCode,
       preferredExchanges: ctx.preferredExchanges,
+      quoteUrl:
+        provider.name === "html_table"
+          ? (security.quoteUrl ?? undefined)
+          : undefined,
     };
   }
 
@@ -681,13 +687,36 @@ export class SecurityPriceService {
 
   // ─── Grouping ────────────────────────────────────────────────────────────
 
+  /**
+   * One fetch is made per group and its answer is written to every member, so
+   * two securities may share a group only when they would ask the provider the
+   * same question. A web page's address is part of that question: the symbol of
+   * an `html_table` security is whatever its owner typed, so two users' "ACME"
+   * on different pages must never be priced from one of the pages.
+   */
   private groupKey(security: Security): string {
     return [
       security.symbol,
       security.exchange || "",
       security.quoteProvider || "",
       security.msnInstrumentId || "",
+      security.quoteProvider === "html_table" ? (security.quoteUrl ?? "") : "",
     ].join("|");
+  }
+
+  /**
+   * The active securities a deployment-wide pass reads, narrowed by `scope`.
+   * The refresh and the settlement both select through here, so a scoped run
+   * settles exactly the securities it refreshed. Callers apply
+   * `isRefreshEligible` themselves.
+   */
+  private loadActiveSecurities(scope: SecurityPassScope): Promise<Security[]> {
+    const where = scope.securityType
+      ? { isActive: true, securityType: scope.securityType }
+      : { isActive: true };
+    return withScopedDb(this.dataSource, (m) =>
+      m.getRepository(Security).find({ where }),
+    );
   }
 
   // ─── Refresh (current price) ─────────────────────────────────────────────
@@ -720,19 +749,21 @@ export class SecurityPriceService {
    * for as long as that row existed. A duplicate fetch costs one request; the
    * skip cost a wrong closing price on every day the user watched the market.
    */
-  async refreshAllPrices(): Promise<PriceRefreshSummary> {
-    return withSystemContext(() => this.refreshAllPricesGlobally());
+  async refreshAllPrices(
+    scope: SecurityPassScope = {},
+  ): Promise<PriceRefreshSummary> {
+    return withSystemContext(() => this.refreshAllPricesGlobally(scope));
   }
 
-  private async refreshAllPricesGlobally(): Promise<PriceRefreshSummary> {
+  private async refreshAllPricesGlobally(
+    scope: SecurityPassScope,
+  ): Promise<PriceRefreshSummary> {
     const startTime = Date.now();
-    this.logger.log("Starting price refresh for all securities");
-
-    const allActive = await withScopedDb(this.dataSource, (m) =>
-      m.getRepository(Security).find({
-        where: { isActive: true },
-      }),
+    this.logger.log(
+      `Starting price refresh for ${describePassScope(scope)} securities`,
     );
+
+    const allActive = await this.loadActiveSecurities(scope);
     const securities = allActive.filter((s) => isRefreshEligible(s));
 
     if (securities.length === 0) {
@@ -813,7 +844,9 @@ export class SecurityPriceService {
         }
       }
 
-      const tradingDate = formatDateYMD(getTradingDateFromQuote(quote));
+      const tradingDate = formatDateYMD(
+        getTradingDateFromQuote(quote, group[0]?.exchange),
+      );
       for (const security of group) {
         // Per security, although the quote was fetched once for the group: the
         // group is keyed on symbol and exchange, not on currency, so two users
@@ -955,7 +988,9 @@ export class SecurityPriceService {
       }
 
       try {
-        const tradingDate = formatDateYMD(getTradingDateFromQuote(quote));
+        const tradingDate = formatDateYMD(
+          getTradingDateFromQuote(quote, security.exchange),
+        );
         await this.savePriceData(security, tradingDate, quote);
         await this.persistMarketSession(security, quote);
         results.push({
@@ -1039,7 +1074,8 @@ export class SecurityPriceService {
       const rows: unknown = await m.query(
         `INSERT INTO security_prices
            (security_id, price_date, open_price, high_price, low_price,
-            close_price, adjusted_close, volume, source, quoted_at)
+            close_price, adjusted_close, volume, source, quoted_at,
+            refreshed_at)
          SELECT $1::UUID, $2::DATE, $3::NUMERIC, $4::NUMERIC, $5::NUMERIC,
                 $6::NUMERIC,
                 CASE WHEN EXISTS (
@@ -1047,7 +1083,7 @@ export class SecurityPriceService {
                         WHERE adj.security_id = $1::UUID
                           AND adj.adjusted_close IS NOT NULL
                      ) THEN $6::NUMERIC ELSE NULL END,
-                $7::BIGINT, $8::VARCHAR, $9::TIMESTAMPTZ
+                $7::BIGINT, $8::VARCHAR, $9::TIMESTAMPTZ, NOW()
           WHERE NOT EXISTS (${BOND_LINKED_SQL})
          ON CONFLICT (security_id, price_date) DO UPDATE SET
            close_price    = EXCLUDED.close_price,
@@ -1057,7 +1093,8 @@ export class SecurityPriceService {
            low_price   = COALESCE(EXCLUDED.low_price,   security_prices.low_price),
            volume      = COALESCE(EXCLUDED.volume,      security_prices.volume),
            source      = EXCLUDED.source,
-           quoted_at   = COALESCE(EXCLUDED.quoted_at,   security_prices.quoted_at)
+           quoted_at   = COALESCE(EXCLUDED.quoted_at,   security_prices.quoted_at),
+           refreshed_at = EXCLUDED.refreshed_at
          WHERE ${PROVIDER_MAY_REPLACE_SQL}
          RETURNING id`,
         [
@@ -1247,10 +1284,11 @@ export class SecurityPriceService {
 
   /**
    * Fetch the instrument's authoritative trading currency from a live quote
-   * (provider `meta.currency`, GBX-normalized to GBP). Used at security-create
-   * time to correct the exchange-guessed currency from the lookup, which is
-   * wrong for non-local-currency listings (e.g. a USD ETF on the LSE). Returns
-   * null if no provider reports a currency, so callers keep their fallback.
+   * (provider `meta.currency`, a minor quote unit normalized to its major
+   * currency). Used at security-create time to correct the exchange-guessed
+   * currency from the lookup, which is wrong for non-local-currency listings
+   * (e.g. a USD ETF on the LSE). Returns null if no provider reports a
+   * currency, so callers keep their fallback.
    */
   async fetchAuthoritativeCurrency(
     userId: string,
@@ -1289,13 +1327,23 @@ export class SecurityPriceService {
    * marker: an outage of the quote providers must stay visible.
    */
   async getLastUpdateTime(): Promise<Date | null> {
+    // `refreshed_at`, not `created_at`: a same-day refresh updates the row in
+    // place, so `created_at` stays at the day's first write and the page said
+    // "6 hours ago" after a refresh a minute earlier (#2385). Rows no provider
+    // wrote (manual, transaction-derived, older than the column) still count
+    // by their `created_at`.
     const latest = await withScopedDb(this.dataSource, (m) =>
-      m.getRepository(SecurityPrice).findOne({
-        where: { source: Not(BOND_ENGINE_PRICE_SOURCE) },
-        order: { createdAt: "DESC" },
-      }),
+      m
+        .getRepository(SecurityPrice)
+        .createQueryBuilder("sp")
+        .where("sp.source <> :bondEngine", {
+          bondEngine: BOND_ENGINE_PRICE_SOURCE,
+        })
+        .orderBy("COALESCE(sp.refreshed_at, sp.created_at)", "DESC")
+        .limit(1)
+        .getOne(),
     );
-    return latest?.createdAt ?? null;
+    return latest ? (latest.refreshedAt ?? latest.createdAt) : null;
   }
 
   // ─── Historical backfill ─────────────────────────────────────────────────
@@ -1318,21 +1366,58 @@ export class SecurityPriceService {
     );
   }
 
+  /**
+   * Fetch and store price history for every eligible security, or, with
+   * `scope.securityIds`, for only those securities.
+   *
+   * The scoped form is what an import runs (#2931): the sweep walks its groups
+   * one after another and a symbol no provider knows still tries every
+   * fallback provider and market suffix, so sweeping every security the user
+   * owns after a four-row file cost minutes for securities the file never
+   * named. The scope narrows *which* securities are fetched, never *how*: each
+   * still gets the year and, when its first transaction is older than that,
+   * the full history back to it -- which `backfillSecurity` (a year only)
+   * would not give an import of old trades. An empty scope fetches nothing.
+   */
   async backfillHistoricalPrices(
     range?: BackfillRange,
+    scope?: { readonly securityIds: ReadonlySet<string> },
   ): Promise<HistoricalBackfillSummary> {
     const startTime = Date.now();
-    this.logger.log("Starting historical price backfill");
+    const scopedIds = scope ? [...scope.securityIds] : null;
+    if (scopedIds?.length === 0) {
+      return {
+        totalSecurities: 0,
+        successful: 0,
+        failed: 0,
+        totalPricesLoaded: 0,
+        results: [],
+      };
+    }
+    this.logger.log(
+      scopedIds
+        ? `Starting historical price backfill for ${scopedIds.length} securities`
+        : "Starting historical price backfill",
+    );
 
     const earliestTxRows: Array<{ security_id: string; earliest: string }> =
       await withScopedDb(this.dataSource, (m) =>
-        m.query(
-          `SELECT security_id, MIN(transaction_date)::TEXT as earliest
+        scopedIds
+          ? m.query(
+              `SELECT security_id, MIN(transaction_date)::TEXT as earliest
+         FROM investment_transactions
+         WHERE security_id = ANY($1)
+           AND status != 'VOID'
+         GROUP BY security_id`,
+              [scopedIds],
+            )
+          : m.query(
+              `SELECT security_id, MIN(transaction_date)::TEXT as earliest
          FROM investment_transactions
          WHERE security_id IS NOT NULL
            AND status != 'VOID'
          GROUP BY security_id`,
-        ),
+            ),
       );
     const earliestTxDate = new Map(
       earliestTxRows.map((r) => [r.security_id, r.earliest]),
@@ -1350,7 +1435,9 @@ export class SecurityPriceService {
     // different question and is deliberately left alone: today's quote for
     // something nobody holds buys nothing.
     const allSecurities = await withScopedDb(this.dataSource, (m) =>
-      m.getRepository(Security).find(),
+      scopedIds
+        ? m.getRepository(Security).find({ where: { id: In(scopedIds) } })
+        : m.getRepository(Security).find(),
     );
     const securities = allSecurities.filter(
       (s) => (s.isActive || earliestTxDate.has(s.id)) && isRefreshEligible(s),
@@ -1663,17 +1750,19 @@ export class SecurityPriceService {
    * having to notice and ask. A bar whose session is still open is left alone,
    * because settling it would store the same half-day the quote already did.
    */
-  async settleDailyBars(): Promise<DailySettlementSummary> {
-    return withSystemContext(() => this.settleDailyBarsGlobally());
+  async settleDailyBars(
+    scope: SecurityPassScope = {},
+  ): Promise<DailySettlementSummary> {
+    return withSystemContext(() => this.settleDailyBarsGlobally(scope));
   }
 
-  private async settleDailyBarsGlobally(): Promise<DailySettlementSummary> {
+  private async settleDailyBarsGlobally(
+    scope: SecurityPassScope,
+  ): Promise<DailySettlementSummary> {
     const startTime = Date.now();
     const now = new Date();
 
-    const allActive = await withScopedDb(this.dataSource, (m) =>
-      m.getRepository(Security).find({ where: { isActive: true } }),
-    );
+    const allActive = await this.loadActiveSecurities(scope);
     const securities = allActive.filter((s) => isRefreshEligible(s));
     if (securities.length === 0) {
       return {
@@ -1776,9 +1865,42 @@ export class SecurityPriceService {
     };
   }
 
+  /**
+   * The closing job: every active security, after the US close on a weekday.
+   */
   @Cron("0 17 * * 1-5", { timeZone: "America/New_York" })
   async scheduledPriceRefresh(): Promise<void> {
-    this.logger.log("Running scheduled price refresh");
+    await afterWakeSettles(this.wakeSettle, "Scheduled price refresh", () =>
+      this.runScheduledPriceRefresh({}),
+    );
+  }
+
+  /**
+   * The weekend tick, for cryptocurrency only. A coin trades every day and its
+   * Yahoo session is the UTC day, still open at 17:00 New York, so each run
+   * settles the previous UTC day's bar and stores the current day's quote as
+   * provisional: Saturday's run settles Friday, Sunday's settles Saturday, and
+   * Monday's weekday run settles Sunday. Without it all three waited for
+   * Monday, and no cron stored a weekend quote. Every other security is closed
+   * and is left alone: asking for it would only spend quota on a bar that
+   * cannot have changed.
+   */
+  @Cron("0 17 * * 0,6", { timeZone: "America/New_York" })
+  async scheduledWeekendCryptoRefresh(): Promise<void> {
+    await afterWakeSettles(
+      this.wakeSettle,
+      "Scheduled cryptocurrency price refresh",
+      () => this.runScheduledPriceRefresh({ securityType: "CRYPTO" }),
+    );
+  }
+
+  /** The body both closing crons share, over the securities `scope` selects. */
+  private async runScheduledPriceRefresh(
+    scope: SecurityPassScope,
+  ): Promise<void> {
+    this.logger.log(
+      `Running scheduled price refresh for ${describePassScope(scope)} securities`,
+    );
     try {
       // RLS (task C2): the price refresh groups securities across users by
       // symbol (irreducibly cross-user), and the snapshot recalc fans out over
@@ -1793,13 +1915,13 @@ export class SecurityPriceService {
           FetchSyncJob.SecurityPrices,
           this.FETCH_LEASE_MS,
           async () => {
-            const result = await this.refreshAllPrices();
+            const result = await this.refreshAllPrices(scope);
             // Settlement runs *after* the quote refresh, and its writes are the
             // ones that survive: the quote is what the security is worth right now
             // (and is all a still-open market can offer), the bar is what the
             // finished session actually did. Ordering them the other way round
             // would leave the day holding a 17:00 quote again.
-            const settlement = await this.settleDailyBars();
+            const settlement = await this.settleDailyBars(scope);
             if (result.updated > 0 || settlement.barsSettled > 0) {
               this.logger.log(
                 "Recalculating investment snapshots after price refresh",
@@ -2302,7 +2424,9 @@ export class SecurityPriceService {
 
   /**
    * Upsert a transaction-derived price for a security on a given date.
-   * Computes average price from all price-relevant transactions on that date.
+   * Computes average price from all price-relevant transactions on that date
+   * whose price is in the security's currency (`tradePriceInSecurityCurrencySql`,
+   * INV-PRICE-001); with none, the day's transaction-derived row is removed.
    * Never overwrites provider-sourced (yahoo_finance, msn_finance) or manual
    * prices or bond-engine prices — the ON CONFLICT WHERE clause restricts
    * updates to rows whose existing source is itself a transaction action (the
@@ -2324,25 +2448,30 @@ export class SecurityPriceService {
   ): Promise<void> {
     // Only actual trades (BUY/SELL/REINVEST) imply a market price. TRANSFER_IN/
     // TRANSFER_OUT legs carry the carried cost basis, not the market price on
-    // the transfer date, so they are excluded from the derived price.
+    // the transfer date, so they are excluded from the derived price. And only
+    // a price in the security's currency, the one the stored row is read in
+    // (INV-PRICE-001): a day whose every trade is in another currency keeps no
+    // transaction-derived row.
     const rows: Array<{
       avg_price: string;
       latest_action: string;
     }> = await withScopedDb(this.dataSource, (m) =>
       m.query(
-        `SELECT AVG(price::numeric) as avg_price,
-              (SELECT action FROM investment_transactions
-               WHERE security_id = $1 AND transaction_date = $2
-                 AND action = ANY($3)
-                 AND price IS NOT NULL
-                 AND status != 'VOID'
-               ORDER BY created_at DESC LIMIT 1) as latest_action
-       FROM investment_transactions
-       WHERE security_id = $1
-         AND transaction_date = $2
-         AND action = ANY($3)
-         AND price IS NOT NULL
-         AND status != 'VOID'`,
+        `SELECT AVG(it.price::numeric) as avg_price,
+              (SELECT it2.action FROM investment_transactions it2
+               WHERE it2.security_id = $1 AND it2.transaction_date = $2
+                 AND it2.action = ANY($3)
+                 AND it2.price IS NOT NULL
+                 AND it2.status != 'VOID'
+                 AND ${tradePriceInSecurityCurrencySql("it2")}
+               ORDER BY it2.created_at DESC LIMIT 1) as latest_action
+       FROM investment_transactions it
+       WHERE it.security_id = $1
+         AND it.transaction_date = $2
+         AND it.action = ANY($3)
+         AND it.price IS NOT NULL
+         AND it.status != 'VOID'
+         AND ${tradePriceInSecurityCurrencySql("it")}`,
         [securityId, transactionDate, MARKET_PRICED_TRADE_ACTIONS],
       ),
     );
@@ -2400,12 +2529,14 @@ export class SecurityPriceService {
                  AND it2.action = ANY($1)
                  AND it2.price IS NOT NULL
                  AND it2.status != 'VOID'
+                 AND ${tradePriceInSecurityCurrencySql("it2")}
                ORDER BY it2.created_at DESC LIMIT 1) as latest_action
        FROM investment_transactions it
        WHERE it.security_id IS NOT NULL
          AND it.price IS NOT NULL
          AND it.action = ANY($1)
          AND it.status != 'VOID'
+         AND ${tradePriceInSecurityCurrencySql("it")}
        GROUP BY it.security_id, it.transaction_date`,
         [MARKET_PRICED_TRADE_ACTIONS],
       ),
@@ -2453,13 +2584,43 @@ export class SecurityPriceService {
 
     const skipped = pairs.length - created;
 
+    // A day whose trades are all in another currency than the security's
+    // (INV-PRICE-001) writes nothing above, so a transaction-derived row an
+    // earlier pass stored for it from those trades is removed here, as
+    // upsertTransactionPrice removes it. Only such days: a transaction-derived
+    // row whose day has no trade at all is left alone.
+    const removedRows: unknown = await withScopedDb(this.dataSource, (m) =>
+      m.query(
+        `DELETE FROM security_prices sp
+         WHERE sp.source = ANY($2)
+           AND EXISTS (
+             SELECT 1 FROM investment_transactions it
+              WHERE it.security_id = sp.security_id
+                AND it.transaction_date = sp.price_date
+                AND it.action = ANY($1)
+                AND it.price IS NOT NULL
+                AND it.status != 'VOID')
+           AND NOT EXISTS (
+             SELECT 1 FROM investment_transactions it
+              WHERE it.security_id = sp.security_id
+                AND it.transaction_date = sp.price_date
+                AND it.action = ANY($1)
+                AND it.price IS NOT NULL
+                AND it.status != 'VOID'
+                AND ${tradePriceInSecurityCurrencySql("it")})
+         RETURNING sp.id`,
+        [MARKET_PRICED_TRADE_ACTIONS, TRANSACTION_SOURCES],
+      ),
+    );
+    const removed = returnedRows<{ id: number }>(removedRows).length;
+
     this.logger.log(
-      `Transaction price backfill completed: ${pairs.length} processed, ${created} created/updated, ${skipped} skipped`,
+      `Transaction price backfill completed: ${pairs.length} processed, ${created} created/updated, ${skipped} skipped, ${removed} removed (not in the security's currency)`,
     );
 
     // A maintenance pass over every user's transaction-derived prices; there is
     // no single owner to invalidate, so the whole memo goes.
-    if (created > 0) invalidateAllPortfolioSummaries();
+    if (created > 0 || removed > 0) invalidateAllPortfolioSummaries();
 
     return { processed: pairs.length, created, skipped };
   }
@@ -2532,6 +2693,13 @@ export class SecurityPriceService {
     const { saved, accountIds } = await withScopedDb(
       this.dataSource,
       async (m) => {
+        // Refused before the write, in its transaction (INV-BOND-005).
+        await assertManualPriceIsCashPrice(m, userId, securityId, [
+          dto.closePrice,
+          dto.openPrice,
+          dto.highPrice,
+          dto.lowPrice,
+        ]);
         const rows: unknown = await m.query(
           `INSERT INTO security_prices
            (security_id, price_date, open_price, high_price, low_price,
@@ -2614,6 +2782,14 @@ export class SecurityPriceService {
     const { saved, accountIds } = await withScopedDb(
       this.dataSource,
       async (m) => {
+        // The values this request sets, refused before the write (INV-BOND-005);
+        // a stored value the request leaves alone does not block an unrelated edit.
+        await assertManualPriceIsCashPrice(m, userId, securityId, [
+          dto.closePrice,
+          dto.openPrice,
+          dto.highPrice,
+          dto.lowPrice,
+        ]);
         const saved = await m.getRepository(SecurityPrice).save(price);
         // Stale marker in the same transaction as the price write (see markHoldingAccountsDirty).
         const accountIds = await this.markHoldingAccountsDirty(

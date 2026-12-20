@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import toast from 'react-hot-toast';
@@ -10,31 +10,35 @@ import { PageHeader } from '@/components/layout/PageHeader';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 import { SummaryCard, SummaryIcons } from '@/components/ui/SummaryCard';
 import { Modal } from '@/components/ui/Modal';
+import { securityFormModalProps } from '@/components/securities/security-form-modal';
 import { UnsavedChangesDialog } from '@/components/ui/UnsavedChangesDialog';
 import { Pagination } from '@/components/ui/Pagination';
 import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
 import dynamic from 'next/dynamic';
 import { investmentsApi } from '@/lib/investments';
 import { Security, CreateSecurityData, Holding } from '@/types/investment';
+import { useMobileAddAction } from '@/store/mobileAddActionStore';
 const SecurityForm = dynamic(() => import('@/components/securities/SecurityForm').then(m => m.SecurityForm), { ssr: false });
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { CARD_CLASS } from '@/components/ui/Card';
 import { SecurityList, type SecurityHoldings, type SecurityTransactions, type SecuritySortField, type SortDirection } from '@/components/securities/SecurityList';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { usePriceRefresh } from '@/hooks/usePriceRefresh';
+import { useOnAutoPriceRefresh } from '@/hooks/useOnAutoPriceRefresh';
 import { BondRefreshProgress } from '@/components/securities/BondRefreshProgress';
 import { SEGMENTED_TOOLBAR_GROUP_CLASS, toolbarSegmentClass } from '@/components/ui/segmented-control';
 import { RefreshPricesButton } from '@/components/investments/RefreshPricesButton';
 import { securityPositionValue, compareSecurityValues } from '@/lib/security-value';
 import { createLogger } from '@/lib/logger';
-import { getErrorMessage } from '@/lib/errors';
+import { getErrorMessage, getRecordInUseEntries, type RecordInUseEntry } from '@/lib/errors';
+import { securityInUseHref } from '@/lib/record-in-use-hrefs';
+import { RecordInUseDialog } from '@/components/ui/RecordInUseDialog';
 import { useFormModal } from '@/hooks/useFormModal';
 import { useOnUndoRedo } from '@/hooks/useOnUndoRedo';
 import { useOnAiAction } from '@/hooks/useOnAiAction';
 import { PAGE_SIZE } from '@/lib/constants';
 import { useHighlightParam } from '@/hooks/useHighlightTarget';
 import { useSearchParams } from 'next/navigation';
-import { docsUrl } from '@/lib/docs-links';
 
 const logger = createLogger('Securities');
 
@@ -57,6 +61,7 @@ function SecuritiesContent() {
     isOpen: false,
     security: null,
   });
+  const [inUse, setInUse] = useState<{ security: Security; entries: RecordInUseEntry[] } | null>(null);
   const { showForm, editingItem: editingSecurity, openCreate, openEdit, close, isEditing, modalProps, setFormDirty, unsavedChangesDialog, formSubmitRef } = useFormModal<Security>();
   // Legacy deep link: `?price=<securityId>` used to open a price-history modal
   // on this page. The detail page owns that view now, so the link is honoured by
@@ -72,16 +77,25 @@ function SecuritiesContent() {
   // The program whose post-save refresh is running; null hides the progress bar.
   const [bondRefreshProgramId, setBondRefreshProgramId] = useState<string | null>(null);
 
-  // The mount load: the state already says loading.
-  const fetchData = useCallback(() => {
+  // "Latest load started wins": a background re-read after an automatic price
+  // refresh and a reload after a write can overlap, and the older answer must
+  // not land over the newer one.
+  const loadSeq = useRef(0);
+
+  // The mount load: the state already says loading. `quiet` is the background
+  // re-read after an automatic price refresh, which keeps the list it has when
+  // it fails rather than telling the reader about a read they never asked for.
+  const fetchData = useCallback(({ quiet = false }: { quiet?: boolean } = {}) => {
     // Writes live in `run` so they land after the request, not during the effect.
     const run = async () => {
+      const seq = ++loadSeq.current;
       try {
         const [data, holdingsData, usedIds] = await Promise.all([
           investmentsApi.getSecurities(true),
           investmentsApi.getHoldings(),
           investmentsApi.getUsedSecurityIds(),
         ]);
+        if (seq !== loadSeq.current) return;
         setAllSecurities(data);
         setTransactionSecurityIds(new Set(usedIds));
 
@@ -103,10 +117,11 @@ function SecuritiesContent() {
 
         setHoldings(holdingsMap);
       } catch (error) {
-        toast.error(getErrorMessage(error, t('page.toasts.loadFailed')));
+        if (seq !== loadSeq.current) return;
+        if (!quiet) toast.error(getErrorMessage(error, t('page.toasts.loadFailed')));
         logger.error(error);
       } finally {
-        setIsLoading(false);
+        if (seq === loadSeq.current) setIsLoading(false);
       }
     };
     return run();
@@ -153,6 +168,18 @@ function SecuritiesContent() {
   const handleRefreshPrices = useCallback(() => {
     void triggerManualRefresh();
   }, [triggerManualRefresh]);
+
+  // The automatic refresh (every 15 minutes while the site is open) re-reads
+  // the list in the background: `fetchData`, not `loadData`, so the table
+  // keeps its rows instead of returning to the loading state.
+  useOnAutoPriceRefresh((lastUpdated) => {
+    fetchData({ quiet: true });
+    if (lastUpdated) {
+      setLastPriceUpdate(lastUpdated);
+    } else {
+      loadPriceStatus();
+    }
+  });
 
   // Legacy `?price=<id>` links land on the detail page's Price history tab.
   useEffect(() => {
@@ -250,7 +277,12 @@ function SecuritiesContent() {
       toast.success(t('page.toasts.deleted', { symbol: security.symbol }));
       loadData();
     } catch (error) {
-      toast.error(getErrorMessage(error, t('page.toasts.deleteFailed')));
+      const entries = getRecordInUseEntries(error);
+      if (entries) {
+        setInUse({ security, entries });
+      } else {
+        toast.error(getErrorMessage(error, t('page.toasts.deleteFailed')));
+      }
     }
   };
 
@@ -389,13 +421,15 @@ function SecuritiesContent() {
   const distinctExchanges = useMemo(() => new Set(allSecurities.map(s => s.exchange).filter(Boolean)).size, [allSecurities]);
   const distinctCurrencies = useMemo(() => new Set(allSecurities.map(s => s.currencyCode).filter(Boolean)).size, [allSecurities]);
 
+  useMobileAddAction(t('page.newSecurity'), handleCreateNew);
+
   return (
     <PageLayout>
       <main className="px-4 sm:px-6 lg:px-12 pt-6 pb-8">
         <PageHeader
           title={t('page.title')}
           subtitle={t('page.subtitle')}
-          helpUrl={docsUrl('securities')}
+          help='securities'
           actions={
             <>
               <RefreshPricesButton
@@ -451,8 +485,7 @@ function SecuritiesContent() {
           isOpen={showForm}
           onClose={close}
           {...modalProps}
-          maxWidth="3xl"
-          className="p-6"
+          {...securityFormModalProps}
           title={isEditing ? t('page.modalTitleEdit') : t('page.modalTitleNew')}
         >
           <SecurityForm
@@ -518,6 +551,11 @@ function SecuritiesContent() {
           variant="danger"
           onConfirm={handleDeleteConfirm}
           onCancel={handleDeleteCancel}
+        />
+        <RecordInUseDialog
+          inUse={inUse && { name: inUse.security.symbol, entries: inUse.entries }}
+          hrefFor={(entry) => (inUse ? securityInUseHref(inUse.security.id, entry) : undefined)}
+          onClose={() => setInUse(null)}
         />
       </main>
     </PageLayout>

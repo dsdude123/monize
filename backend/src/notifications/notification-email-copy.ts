@@ -144,6 +144,12 @@ export function composeLocalizedNotificationCopy(
     title: text(title, args),
     message: text(message, args),
   });
+  // A budget line's name as the reader knows it: the float has no category,
+  // so its stored English name is replaced by the reader's language.
+  const budgetLineName = (facts: Record<string, unknown>): string =>
+    facts.isFloat === true
+      ? text("budget.floatLineName")
+      : String(facts.categoryName);
   // Every figure below is addressed to a person, so it follows THAT person's
   // number locale rather than the server's `en-US` (issue #1316) -- and that
   // locale is resolved from `numberFormat` first, because the two preferences
@@ -339,6 +345,20 @@ export function composeLocalizedNotificationCopy(
             imported: number(data.imported, 0),
           });
     }
+    case NotificationType.BANK_SYNC_DUPLICATES_HELD: {
+      if (
+        !strings(data, "institutionName") ||
+        !numbers(data, "held") ||
+        !Number.isInteger(data.held) ||
+        data.held < 1
+      )
+        return null;
+      return pair(
+        "bankSync.duplicatesHeldTitle",
+        "bankSync.duplicatesHeldMessage",
+        { institution: data.institutionName, held: number(data.held, 0) },
+      );
+    }
     case NotificationType.EMAIL_RECEIPTS_ATTENTION: {
       if (
         !numbers(data, "noParser", "parseFailed") ||
@@ -423,6 +443,24 @@ export function composeLocalizedNotificationCopy(
         { name: data.name, date: dateLabel(expires) },
       );
     }
+    case NotificationType.OAUTH_CLIENT_AUTHORIZED: {
+      // The client name is attacker-chosen: it is only ever interpolated here and
+      // escaped once by the HTML template. A notice stored before it carried the
+      // destination keeps the copy it was written with.
+      if (!strings(data, "clientName")) return null;
+      if (strings(data, "destination")) {
+        return pair(
+          "security.oauthConnectedTitle",
+          "security.oauthConnectedMessage",
+          { clientName: data.clientName, destination: data.destination },
+        );
+      }
+      return pair("security.oauthTitle", "security.oauthMessage", {
+        clientName: data.clientName,
+      });
+    }
+    case NotificationType.RELAY_CREDENTIAL_FIRST_USE:
+      return pair("security.relayTitle", "security.relayMessage", {});
     case NotificationType.PAYROLL_DEDUCTION_RESET_DUE: {
       // The names, the reset date and the maximum that applies again: facts
       // only, so a copy composed later says the same thing.
@@ -601,7 +639,7 @@ export function composeLocalizedNotificationCopy(
           ? "budget.overMessage"
           : "budget.thresholdMessage",
         {
-          category: data.categoryName,
+          category: budgetLineName(data),
           amount: money(data.amount, data.currencyCode),
           limit: money(data.limit, data.currencyCode),
           percent: number(data.percent),
@@ -616,7 +654,7 @@ export function composeLocalizedNotificationCopy(
       )
         return null;
       return pair("budget.projectedTitle", "budget.projectedMessage", {
-        category: data.categoryName,
+        category: budgetLineName(data),
         projected: money(data.projectedTotal, data.currencyCode),
         budgeted: money(data.budgeted, data.currencyCode),
       });
@@ -645,12 +683,28 @@ export function composeLocalizedNotificationCopy(
         !hasCurrency(data)
       )
         return null;
+      if (data.actualIncome < 0) {
+        return pair("budget.incomeTitle", "budget.netIncomeMessage", {
+          actual: money(data.actualIncome, data.currencyCode),
+          expected: money(data.expectedIncome, data.currencyCode),
+        });
+      }
       return pair("budget.incomeTitle", "budget.incomeMessage", {
         actual: money(data.actualIncome, data.currencyCode),
         expected: money(data.expectedIncome, data.currencyCode),
         ratio: number(data.ratio, 0),
       });
     case NotificationType.POSITIVE_MILESTONE:
+      if (
+        numbers(data, "totalSpent", "totalBudgeted") &&
+        data.totalSpent < 0 &&
+        hasCurrency(data)
+      ) {
+        return pair("budget.netActivityTitle", "budget.netSpendingMessage", {
+          spent: money(data.totalSpent, data.currencyCode),
+          budgeted: money(data.totalBudgeted, data.currencyCode),
+        });
+      }
       if (!numbers(data, "periodProgress", "percentUsed")) return null;
       return pair("budget.milestoneTitle", "budget.milestoneMessage", {
         progress: number(data.periodProgress, 0),

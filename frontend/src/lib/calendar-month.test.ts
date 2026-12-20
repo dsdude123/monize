@@ -7,6 +7,10 @@ import {
   daysInMonth,
   isCalendarDate,
   isCalendarMonth,
+  monthDateRange,
+  monthForDateRange,
+  monthWithinDateRange,
+  monthForPageSpan,
   monthFromPageNumber,
   monthGridDays,
   monthOf,
@@ -336,5 +340,105 @@ describe('calendarDaysBetween', () => {
   it('reports a backwards range as negative, so a caller cannot read it as one day', () => {
     expect(calendarDaysBetween('2026-06-18', '2026-06-14')).toBe(-5);
     expect(calendarDaysBetween('2026-06-11', '2026-06-10')).toBe(-2);
+  });
+});
+
+describe('monthDateRange', () => {
+  it.each([
+    ['2026-06', '2026-06-01', '2026-06-30'],
+    ['2026-12', '2026-12-01', '2026-12-31'],
+    ['2024-02', '2024-02-01', '2024-02-29'],
+    ['2100-02', '2100-02-01', '2100-02-28'],
+  ])('%s runs from %s to %s', (month, startDate, endDate) => {
+    expect(monthDateRange(month)).toEqual({ startDate, endDate });
+  });
+
+  it('refuses a malformed month', () => {
+    expect(() => monthDateRange('2026-13')).toThrow(/calendar month/);
+  });
+});
+
+describe('monthForDateRange', () => {
+  const today = '2026-11-27';
+
+  it("opens on today's month with no range", () => {
+    expect(monthForDateRange('', '', today)).toBe('2026-11');
+  });
+
+  it('opens on the month of a one-month range', () => {
+    expect(monthForDateRange('2026-06-01', '2026-06-30', today)).toBe('2026-06');
+  });
+
+  it("opens on today's month for a range that runs through it", () => {
+    expect(monthForDateRange('2026-10-29', '2026-11-27', today)).toBe('2026-11');
+    expect(monthForDateRange('2026-01-01', '2026-12-31', today)).toBe('2026-11');
+  });
+
+  it('opens on the month nearest today for a range in the past or the future', () => {
+    expect(monthForDateRange('2025-01-01', '2025-12-31', today)).toBe('2025-12');
+    expect(monthForDateRange('2027-03-01', '2027-05-31', today)).toBe('2027-03');
+  });
+
+  it('treats a missing or malformed bound as no bound', () => {
+    expect(monthForDateRange('', '2025-04-15', today)).toBe('2025-04');
+    expect(monthForDateRange('2027-02-10', '', today)).toBe('2027-02');
+    expect(monthForDateRange('2027-02-30', 'garbage', today)).toBe('2026-11');
+  });
+});
+
+describe('monthWithinDateRange', () => {
+  it('is the whole month with no range', () => {
+    expect(monthWithinDateRange('2026-02', '', '')).toEqual({
+      startDate: '2026-02-01',
+      endDate: '2026-02-28',
+    });
+  });
+
+  it('is clipped to a range that starts or ends inside the month', () => {
+    expect(monthWithinDateRange('2026-03', '2026-03-10', '2026-12-31')).toEqual({
+      startDate: '2026-03-10',
+      endDate: '2026-03-31',
+    });
+    expect(monthWithinDateRange('2026-03', '2025-01-01', '2026-03-15')).toEqual({
+      startDate: '2026-03-01',
+      endDate: '2026-03-15',
+    });
+  });
+
+  it('is null for a month the range excludes', () => {
+    expect(monthWithinDateRange('2026-03', '2026-04-01', '')).toBeNull();
+    expect(monthWithinDateRange('2026-03', '', '2026-02-28')).toBeNull();
+  });
+
+  it('treats a malformed bound as no bound', () => {
+    expect(monthWithinDateRange('2026-03', 'garbage', '2026-02-30')).toEqual({
+      startDate: '2026-03-01',
+      endDate: '2026-03-31',
+    });
+  });
+});
+
+describe('monthForPageSpan', () => {
+  const TODAY = '2026-12-08';
+
+  it("opens on today's month when the page reaches it", () => {
+    expect(monthForPageSpan(['2026-12-01', '2026-11-03'], TODAY)).toBe('2026-12');
+    expect(monthForPageSpan(['2027-01-04', '2026-10-30'], TODAY)).toBe('2026-12');
+  });
+
+  it('opens on the newest month of a page wholly in the past, in either order (#2927)', () => {
+    // An account whose last row is from June: a newest-first page reaching
+    // back to January opens on June, not January.
+    expect(monthForPageSpan(['2026-06-12', '2026-03-02', '2026-01-15'], TODAY)).toBe('2026-06');
+    expect(monthForPageSpan(['2026-01-15', '2026-03-02', '2026-06-12'], TODAY)).toBe('2026-06');
+  });
+
+  it('opens on the nearest month of a page wholly in the future', () => {
+    expect(monthForPageSpan(['2027-03-01', '2027-02-10'], TODAY)).toBe('2027-02');
+  });
+
+  it('is null for no dates, or none that is a calendar date', () => {
+    expect(monthForPageSpan([], TODAY)).toBeNull();
+    expect(monthForPageSpan(['', 'garbage'], TODAY)).toBeNull();
   });
 });

@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { cleanup, renderHook } from '@/test/render';
 import { usePreferencesStore } from '@/store/preferencesStore';
 import { useNotificationCopy } from './useNotificationCopy';
@@ -201,6 +201,21 @@ describe('useNotificationCopy: bond notifications', () => {
     expect(copy.message).toContain('(NEGATIVE_QUANTITY). Correct the ledger.');
   });
 
+  it('BOND_DATA_MISSING names a marketable lot bought on or after its maturity', () => {
+    const copy = copyOf(
+      row('BOND_DATA_MISSING', {
+        ...base,
+        seriesCode: null,
+        causes: [
+          { code: 'PURCHASE_AFTER_MATURITY', instrumentId: 'i1', seriesCode: 'S-1', purchaseDate: '2027-04-02', maturityDate: '2027-04-01' },
+        ],
+      }),
+    );
+    expect(copy.message).toContain('A purchase of S-1 on');
+    expect(copy.message).toContain('is on or after its maturity');
+    expect(copy.message).toContain('Correct the purchase date.');
+  });
+
   describe('BOND_DATA_MISSING names the refused row of underivable lots', () => {
     const lots = (refusalCode: string, extra: Record<string, unknown> = {}) =>
       copyOf(
@@ -328,5 +343,63 @@ describe('useNotificationCopy: warranty notifications', () => {
       expect(copy.title).toBe('stored title');
       expect(copy.message).toBe('stored message');
     }
+  });
+});
+
+describe('useNotificationCopy: security notifications', () => {
+  it('OAUTH_CLIENT_AUTHORIZED names the client, as text', () => {
+    const copy = copyOf(row('OAUTH_CLIENT_AUTHORIZED', { clientId: 'c1', clientName: '<b>Claude</b>' }));
+    expect(copy.title).toBe('New app connected: <b>Claude</b>');
+    expect(copy.message).toContain('The application <b>Claude</b> was just granted access');
+  });
+
+  it('OAUTH_CLIENT_AUTHORIZED leads with the destination when the row carries one', () => {
+    const copy = copyOf(
+      row('OAUTH_CLIENT_AUTHORIZED', {
+        clientId: 'c1',
+        clientName: 'Google SignIn',
+        destination: 'https://attacker-example.test',
+      }),
+    );
+    expect(copy.title).toBe('New app connected to your Monize account');
+    expect(copy.title).not.toContain('Google');
+    expect(copy.message).toContain('calling itself Google SignIn');
+    expect(copy.message).toContain('go to https://attacker-example.test');
+    expect(copy.message).toContain('Connected Apps');
+  });
+
+  it('RELAY_CREDENTIAL_FIRST_USE needs no facts', () => {
+    const copy = copyOf(row('RELAY_CREDENTIAL_FIRST_USE', { credentialKind: 'pat' }));
+    expect(copy.title).toBe('A new connection answered your AI chat');
+    expect(copy.message).toContain('change your password');
+    expect(copy.message).not.toContain('API tokens');
+  });
+
+  it('falls back to the stored English when the client name is missing', () => {
+    for (const data of [{}, { clientName: '' }, { clientName: 7 }]) {
+      const copy = copyOf(row('OAUTH_CLIENT_AUTHORIZED', { ...data }));
+      expect(copy.title).toBe('stored title');
+      expect(copy.message).toBe('stored message');
+    }
+  });
+});
+
+describe('useNotificationCopy: bill due is counted on the user day', () => {
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    usePreferencesStore.setState({ preferences: null });
+  });
+
+  it.each([
+    ['Pacific/Auckland', '2026-03-31T20:00:00Z', 'Rent due today'],
+    ['America/Los_Angeles', '2026-04-01T03:00:00Z', 'Rent due tomorrow'],
+    ['UTC', '2026-03-31T20:00:00Z', 'Rent due tomorrow'],
+  ])('%s', (timezone, instant, title) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(instant));
+    usePreferencesStore.setState({ preferences: { timezone } as never });
+    const copy = copyOf(row('BILL_DUE', { dueDate: '2026-04-01', payeeName: 'Rent' }));
+    expect(copy.title).toBe(title);
   });
 });

@@ -2,6 +2,11 @@ import { Test, TestingModule } from "@nestjs/testing";
 import { DataSource } from "typeorm";
 import { AccountBalancesReportService } from "./account-balances-report.service";
 import { createScopedDbMocks } from "../test-helpers/scoped-db-testing";
+import {
+  ProvisionalLegFixture,
+  isProvisionalCountQuery,
+  provisionalCountRows,
+} from "../test-helpers/provisional-count-testing";
 import { UserPreference } from "../users/entities/user-preference.entity";
 import { ExchangeRateService } from "../currencies/exchange-rate.service";
 import { SecurityPriceService } from "../securities/security-price.service";
@@ -30,7 +35,7 @@ jest.mock("../common/date-utils", () => ({
  */
 interface Fixture {
   accounts?: any[];
-  balances?: Array<{ id: string; balance: string }>;
+  balances?: Array<{ id: string; balance: string; decimal_places?: number }>;
   investmentTransactions?: any[];
   prices?: Array<{
     security_id: string;
@@ -47,6 +52,8 @@ interface Fixture {
     rate_date: string;
     rate: string;
   }>;
+  /** Provisional legs, read through `loadProvisionalCounts`. */
+  provisionalLegs?: ProvisionalLegFixture[];
 }
 
 /**
@@ -102,6 +109,9 @@ describe("AccountBalancesReportService", () => {
 
   const program = (fixture: Fixture) => {
     query.mockImplementation(async (sql: string, params: any[] = []) => {
+      if (isProvisionalCountQuery(sql)) {
+        return provisionalCountRows(fixture.provisionalLegs ?? [], params);
+      }
       if (sql.includes("FROM accounts\n") && sql.includes("account_sub_type")) {
         return fixture.accounts ?? [];
       }
@@ -415,6 +425,72 @@ describe("AccountBalancesReportService", () => {
     expect(ledgerCall[1]).toEqual(["user-1", "2026-03-01", [], null]);
   });
 
+  describe("provisional amounts (design section 6, P5)", () => {
+    const savings = {
+      id: "acc-2",
+      currency_code: "CAD",
+      account_type: "SAVINGS",
+      account_sub_type: null,
+    };
+
+    it("counts each account's provisional legs dated on or before the date", async () => {
+      program({
+        accounts: [cheque, savings],
+        balances: [
+          { id: "acc-1", balance: "80" },
+          { id: "acc-2", balance: "10" },
+        ],
+        provisionalLegs: [
+          { account_id: "acc-1", transaction_date: "2026-02-10" },
+          { account_id: "acc-1", transaction_date: "2026-03-01" },
+          // Dated after the report's day: outside its balance, so uncounted.
+          { account_id: "acc-1", transaction_date: "2026-03-02" },
+        ],
+      });
+      const result = await service.getBalancesAsOf("user-1", "2026-03-01");
+      expect(
+        result.accounts.map((a) => [
+          a.accountId,
+          a.balance,
+          a.provisionalCount,
+        ]),
+      ).toEqual([
+        ["acc-1", 80, 2],
+        ["acc-2", 10, 0],
+      ]);
+    });
+
+    it("asks for exactly the scoped accounts at the report's date", async () => {
+      program({
+        accounts: [cheque],
+        balances: [{ id: "acc-1", balance: "80" }],
+      });
+      await service.getBalancesAsOf("user-1", "2026-03-01", [], ["acc-1"]);
+      const countCall = query.mock.calls.find(([sql]: [string]) =>
+        isProvisionalCountQuery(sql),
+      );
+      expect(countCall[1]).toEqual([["acc-1"], ["2026-03-01"], null]);
+    });
+
+    it("counts nothing before the account existed, as its balance is zero", async () => {
+      program({
+        accounts: [
+          { ...cheque, account_type: "ASSET", date_acquired: "2026-04-01" },
+        ],
+        balances: [{ id: "acc-1", balance: "80" }],
+        provisionalLegs: [
+          { account_id: "acc-1", transaction_date: "2026-02-10" },
+        ],
+      });
+      const result = await service.getBalancesAsOf("user-1", "2026-03-01");
+      expect(result.accounts[0]).toMatchObject({
+        existsAsOf: false,
+        balance: 0,
+        provisionalCount: 0,
+      });
+    });
+  });
+
   it("reports the ledger balance in the account's own currency", async () => {
     program({
       accounts: [cheque],
@@ -426,6 +502,42 @@ describe("AccountBalancesReportService", () => {
       currencyCode: "CAD",
       balance: 175.5,
     });
+  });
+
+  it("reports a BTC wallet's ledger balance at its eight places, before any conversion (INV-MONEY-001)", async () => {
+    program({
+      accounts: [
+        {
+          id: "acc-btc",
+          currency_code: "BTC",
+          account_type: "CRYPTO",
+          account_sub_type: null,
+        },
+      ],
+      balances: [{ id: "acc-btc", balance: "0.01247493", decimal_places: 8 }],
+    });
+    const result = await service.getBalancesAsOf("user-1", "2026-06-30");
+    // At four places this wallet read 0.0125.
+    expect(result.accounts[0]).toMatchObject({
+      accountId: "acc-btc",
+      currencyCode: "BTC",
+      balance: 0.01247493,
+    });
+    const ledgerCall = query.mock.calls.find(([sql]: [string]) =>
+      sql.includes("LEFT JOIN transactions"),
+    );
+    expect(ledgerCall[0]).toContain(
+      "LEFT JOIN currencies c ON c.code = a.currency_code",
+    );
+  });
+
+  it("rounds a fiat ledger balance at four places, as before", async () => {
+    program({
+      accounts: [cheque],
+      balances: [{ id: "acc-1", balance: "175.50004", decimal_places: 2 }],
+    });
+    const result = await service.getBalancesAsOf("user-1", "2026-06-30");
+    expect(result.accounts[0].balance).toBe(175.5);
   });
 
   // A ledger sum over rows the database holds is always known, and an account
@@ -477,8 +589,8 @@ describe("AccountBalancesReportService", () => {
     ): SecurityValueByAccount => ({
       asOf: "2026-03-01",
       accounts: new Map([
-        ["acc-b", { quantity: 10, grossValue: a }],
-        ["acc-b2", { quantity: 10, grossValue: b }],
+        ["acc-b", { quantity: 10, grossValue: a, marketPriceRequired: false }],
+        ["acc-b2", { quantity: 10, grossValue: b, marketPriceRequired: false }],
       ]),
     });
 
@@ -520,6 +632,47 @@ describe("AccountBalancesReportService", () => {
         valuationComplete: false,
       });
       expect(result.accounts[1].marketValue).toBe(1000.8);
+    });
+
+    describe("a marketable coupon security is the person's price (INV-BOND-005)", () => {
+      const marketable = (): SecurityValueByAccount => ({
+        asOf: "2026-03-01",
+        accounts: new Map([
+          [
+            "acc-b",
+            { quantity: 10, grossValue: "1000.00", marketPriceRequired: true },
+          ],
+          [
+            "acc-b2",
+            { quantity: 10, grossValue: "1000.00", marketPriceRequired: true },
+          ],
+        ]),
+      });
+
+      it("values 10 bonds at the stored price 117.74 as 1177.4, not the par 1000.00", async () => {
+        program(fixture());
+        bondValuation.valueByAccount.mockResolvedValue(marketable());
+
+        const result = await service.getBalancesAsOf("user-1", "2026-03-01");
+
+        expect(result.accounts[0]).toMatchObject({
+          marketValue: 1177.4,
+          valuationComplete: true,
+        });
+      });
+
+      it("leaves it unpriced when the security has no price at all", async () => {
+        program({ ...fixture(), prices: [] });
+        bondValuation.valueByAccount.mockResolvedValue(marketable());
+
+        const result = await service.getBalancesAsOf("user-1", "2026-03-01");
+
+        expect(result.accounts[0]).toMatchObject({
+          marketValue: null,
+          unpricedHoldingsCount: 1,
+          valuationComplete: false,
+        });
+      });
     });
 
     it("leaves the positions unpriced when the valuation throws", async () => {

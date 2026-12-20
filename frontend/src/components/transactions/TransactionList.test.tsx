@@ -8,6 +8,7 @@ import { REGISTER_PAYEE_CELL_FLOOR } from './register-columns';
 import { usePreferencesStore } from '@/store/preferencesStore';
 import { useHiddenColumnsStore } from '@/store/hiddenColumnsStore';
 import toast from 'react-hot-toast';
+import { useAuthStore } from '@/store/authStore';
 
 vi.mock('@/lib/transactions', () => ({
   transactionsApi: {
@@ -1531,6 +1532,36 @@ describe('TransactionList', () => {
       });
     });
 
+    it('says a split transfer leg removes only its line from the split', async () => {
+      const tx = createTransaction({
+        isTransfer: true,
+        linkedTransactionId: 'split-parent',
+        linkedTransaction: createTransaction({
+          id: 'split-parent',
+          isSplit: true,
+          payeeName: 'Costco',
+          transactionDate: '2024-01-15',
+        }),
+      });
+
+      render(
+        <TransactionList
+          transactions={[tx]}
+          onEdit={mockOnEdit}
+          onRefresh={mockOnRefresh}
+        />
+      );
+
+      fireEvent.click(screen.getByText('Delete'));
+
+      await waitFor(() => {
+        expect(screen.getByText('Remove Transfer from Split')).toBeInTheDocument();
+        expect(screen.getByText(/removes only this line and re-totals the split/)).toBeInTheDocument();
+        expect(screen.getByText(/with Costco/)).toBeInTheDocument();
+      });
+      expect(screen.queryByText(/Both linked transactions/)).not.toBeInTheDocument();
+    });
+
     it('deletes transaction when confirm is clicked', async () => {
       const { transactionsApi } = await import('@/lib/transactions');
       vi.mocked(transactionsApi.delete).mockResolvedValueOnce(undefined);
@@ -1615,6 +1646,46 @@ describe('TransactionList', () => {
       await waitFor(() => {
         expect(screen.queryByText('Delete Transaction')).not.toBeInTheDocument();
       });
+    });
+
+    async function deleteOneRow() {
+      const { transactionsApi } = await import('@/lib/transactions');
+      vi.mocked(transactionsApi.delete).mockResolvedValueOnce(undefined);
+      render(
+        <TransactionList
+          transactions={[createTransaction()]}
+          onEdit={mockOnEdit}
+          onDeleted={mockOnDelete}
+          onRefresh={mockOnRefresh}
+        />
+      );
+      fireEvent.click(screen.getByText('Delete'));
+      const confirmButtons = screen.getAllByText('Delete');
+      await act(async () => {
+        fireEvent.click(confirmButtons[confirmButtons.length - 1]);
+      });
+    }
+
+    it('links the success toast to the Deleted Transactions record', async () => {
+      vi.mocked(toast.success).mockClear();
+      await deleteOneRow();
+
+      await waitFor(() => {
+        expect(toast.success).toHaveBeenCalledWith(expect.any(Function), { duration: 6000 });
+      });
+    });
+
+    it('leaves the link out for an acting delegate, whom the record refuses', async () => {
+      vi.mocked(toast.success).mockClear();
+      act(() => useAuthStore.setState({ actingAsUserId: 'owner-1' }));
+      try {
+        await deleteOneRow();
+        await waitFor(() => {
+          expect(toast.success).toHaveBeenCalledWith('Transaction deleted');
+        });
+      } finally {
+        act(() => useAuthStore.setState({ actingAsUserId: null }));
+      }
     });
 
     it('calls onDeleted and onRefresh after successful deletion', async () => {
@@ -3281,8 +3352,9 @@ describe('the payee column floor', () => {
 });
 
 describe('the Table / Calendar switch in the register toolbar', () => {
-  it('sits beside the count, with export and density before the pager', () => {
-    // The switch reads with the line saying what the reader is looking at; the
+  it('leads the bar, just left of the count, with export and density before the pager', () => {
+    // The switch stands at the left-hand end, where the calendar's toolbar has
+    // it, with the line saying what the reader is looking at beside it; the
     // buttons that act on the list as drawn keep the right-hand end, in front
     // of the page stepper.
     render(
@@ -3304,8 +3376,8 @@ describe('the Table / Calendar switch in the register toolbar', () => {
     const density = screen.getByTitle('Toggle row density');
     const firstPage = screen.getByTitle('First page');
 
-    expect(count.compareDocumentPosition(toggle)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(toggle.compareDocumentPosition(exportButton)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(toggle.compareDocumentPosition(count)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(count.compareDocumentPosition(exportButton)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(exportButton.compareDocumentPosition(density)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(density.compareDocumentPosition(firstPage)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
@@ -3794,5 +3866,66 @@ describe('TransactionList warranties', () => {
     await waitFor(() => expect(screen.getByRole('dialog')).toBeInTheDocument());
     expect(screen.queryByText('Add warranty')).not.toBeInTheDocument();
     expect(screen.queryByText('View warranties')).not.toBeInTheDocument();
+  });
+});
+
+describe('TransactionList description fit (issue #2992)', () => {
+  // Description is drawn whenever the rows on screen leave it room, not from
+  // a fixed 1536px register. jsdom lays nothing out, so the register's
+  // geometry is stubbed: a table wider than its wrapper is no room.
+  const past = createTransaction({ id: 'past', transactionDate: '2020-01-01' });
+  const future = createTransaction({ id: 'future', transactionDate: '2099-01-01' });
+  const dividerSpan = () => Number(screen.getByText('Today').closest('td')!.getAttribute('colspan'));
+
+  const stubLayout = (overflow: number) => {
+    const spies = [
+      vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200),
+      vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(1200 + overflow),
+      vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList),
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 300 } as DOMRect),
+    ];
+    return () => spies.forEach((spy) => spy.mockRestore());
+  };
+
+  const renderRegister = () =>
+    render(
+      <TransactionList
+        transactions={[future, past]}
+        onEdit={vi.fn()}
+        onRefresh={vi.fn()}
+        sort={{ field: 'date', direction: 'desc' }}
+        onSortChange={vi.fn()}
+      />,
+    );
+
+  afterEach(() => {
+    cleanup();
+    usePreferencesStore.setState({ preferences: null });
+  });
+
+  it('keeps Description where the register has room for it', () => {
+    const restore = stubLayout(0);
+    try {
+      renderRegister();
+      expect(screen.getByRole('columnheader', { name: /description/i })).toBeInTheDocument();
+      expect(screen.getAllByText('Weekly groceries')).toHaveLength(2);
+      expect(dividerSpan()).toBe(11);
+    } finally {
+      restore();
+    }
+  });
+
+  it('leaves Description out, header, cells and span alike, where it would overflow the register', () => {
+    const restore = stubLayout(150);
+    try {
+      renderRegister();
+      expect(screen.queryByRole('columnheader', { name: /description/i })).not.toBeInTheDocument();
+      expect(screen.queryByText('Weekly groceries')).not.toBeInTheDocument();
+      expect(dividerSpan()).toBe(10);
+      // A squeeze is not the reader's choice: the Columns menu counts nothing hidden.
+      expect(screen.getByRole('button', { name: 'Columns' })).toBeInTheDocument();
+    } finally {
+      restore();
+    }
   });
 });

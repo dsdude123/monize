@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@/test/render';
+import { render, screen, fireEvent, waitFor, act } from '@/test/render';
 import { Combobox } from '@/components/ui/Combobox';
 
 // jsdom does not implement scrollIntoView
@@ -27,6 +27,69 @@ describe('Combobox', () => {
     const list = screen.getByText('Apple').closest('[data-option-index]')!.parentElement!;
     expect(Number.parseFloat(list.style.top)).toBeLessThan(700);
     expect(Number.parseFloat(list.style.top) + 240).toBeLessThanOrEqual(window.innerHeight);
+  });
+
+  it("draws an option's icon before its label, and still matches on the label", async () => {
+    render(
+      <Combobox
+        options={[
+          { value: '1', label: 'Apple', icon: <span data-testid="apple-icon">A</span> },
+          { value: '2', label: 'Banana' },
+        ]}
+        onChange={onChange}
+      />,
+    );
+    const input = screen.getByRole('textbox');
+    fireEvent.focus(input);
+    const icon = screen.getByTestId('apple-icon');
+    expect(icon.parentElement).toHaveAttribute('aria-hidden', 'true');
+    expect(icon.closest('[data-option-index]')).toHaveTextContent('Apple');
+
+    // Need a small delay to clear justOpenedRef
+    await new Promise(r => setTimeout(r, 150));
+    fireEvent.change(input, { target: { value: 'App' } });
+    await waitFor(() => expect(screen.queryByText('Banana')).toBeNull());
+    fireEvent.click(screen.getByText('Apple'));
+    expect(onChange).toHaveBeenCalledWith('1', 'Apple');
+  });
+
+  it("shows the picked option's icon in the field, and drops it once the reader types", async () => {
+    render(
+      <Combobox
+        options={[
+          { value: '1', label: 'Apple', icon: <span>A</span> },
+          { value: '2', label: 'Banana' },
+        ]}
+        value="1"
+        onChange={onChange}
+      />,
+    );
+    expect(screen.getByTestId('combobox-picked-icon')).toHaveTextContent('A');
+    const input = screen.getByRole('textbox');
+    fireEvent.focus(input);
+    await new Promise(r => setTimeout(r, 150));
+    fireEvent.change(input, { target: { value: 'Ban' } });
+    await waitFor(() => expect(screen.queryByTestId('combobox-picked-icon')).toBeNull());
+  });
+
+  it('forces the padding that clears the picked icon and the clear button past the global text-input rule', () => {
+    render(
+      <Combobox
+        options={[{ value: '1', label: 'Apple', icon: <span>A</span> }]}
+        value="1"
+        onChange={onChange}
+      />,
+    );
+    const classes = screen.getByRole('textbox').className.split(' ');
+    expect(classes).toContain('pl-9!');
+    expect(classes).toContain('pr-8!');
+    expect(classes).not.toContain('pl-9');
+    expect(classes).not.toContain('pr-8');
+  });
+
+  it('shows no picked icon for an option without one', () => {
+    render(<Combobox options={options} value="2" onChange={onChange} />);
+    expect(screen.queryByTestId('combobox-picked-icon')).toBeNull();
   });
 
   it('renders with label and placeholder', () => {
@@ -78,6 +141,28 @@ describe('Combobox', () => {
       expect(screen.getByText('Banana')).toBeInTheDocument();
       expect(screen.queryByText('Apple')).not.toBeInTheDocument();
       expect(screen.queryByText('Cherry')).not.toBeInTheDocument();
+    });
+  });
+
+  it('matches a label while ignoring its punctuation', async () => {
+    render(
+      <Combobox
+        options={[
+          { value: '1', label: "Zehr's Supermarket" },
+          { value: '2', label: 'Zellers' },
+        ]}
+        onChange={onChange}
+      />,
+    );
+    const input = screen.getByRole('textbox');
+    fireEvent.focus(input);
+    await new Promise(r => setTimeout(r, 150));
+
+    fireEvent.change(input, { target: { value: 'zehrs' } });
+
+    await waitFor(() => {
+      expect(screen.getByText("Zehr's Supermarket")).toBeInTheDocument();
+      expect(screen.queryByText('Zellers')).not.toBeInTheDocument();
     });
   });
 
@@ -980,6 +1065,46 @@ describe('Combobox', () => {
     });
   });
 
+  describe('a mouse pick keeps focus in the input', () => {
+    // The rows are not focusable: a mousedown that moved focus would leave it
+    // on the page body once the list closes, and the next Tab would start
+    // from the top of the page instead of the field after this one (#2009).
+    it('does not let a mousedown on an option take focus, and still selects it', () => {
+      render(<Combobox options={options} onChange={onChange} />);
+      const input = screen.getByRole('textbox');
+      act(() => input.focus());
+
+      const row = screen.getByText('Banana');
+      // fireEvent returns false when the handler called preventDefault().
+      expect(fireEvent.mouseDown(row)).toBe(false);
+      fireEvent.click(row);
+
+      expect(onChange).toHaveBeenCalledWith('2', 'Banana');
+      expect(document.activeElement).toBe(input);
+    });
+
+    it('does the same for the Create row', async () => {
+      const onCreateNew = vi.fn();
+      render(
+        <Combobox options={options} onChange={onChange} onCreateNew={onCreateNew} allowCustomValue />,
+      );
+      const input = screen.getByRole('textbox');
+      act(() => input.focus());
+      // Typing straight after the focus opened the list is ignored for 100ms.
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 150));
+      });
+      fireEvent.change(input, { target: { value: 'Kiwi' } });
+
+      const row = screen.getByText('Create "Kiwi"');
+      expect(fireEvent.mouseDown(row)).toBe(false);
+      fireEvent.click(row);
+
+      expect(onCreateNew).toHaveBeenCalledWith('Kiwi');
+      expect(document.activeElement).toBe(input);
+    });
+  });
+
   describe('create option keyboard navigation', () => {
     it('selects create option via Enter when highlighted at index 0', async () => {
       const onCreateNew = vi.fn();
@@ -1503,6 +1628,87 @@ describe('Combobox', () => {
       expect(
         screen.getByLabelText('Delete asset class: Banana'),
       ).toBeInTheDocument();
+    });
+  });
+
+  describe('abbreviations', () => {
+    const coded = [
+      { value: '1', label: 'Grocery Store' },
+      { value: '2', label: 'Gr', abbreviation: 'gr' },
+      { value: '3', label: 'Utilities', abbreviation: 'GRC' },
+      { value: '4', label: 'Dining' },
+    ];
+    const listed = () =>
+      Array.from(document.querySelectorAll('[data-option-index]')).map((el) => el.textContent ?? '');
+
+    async function typeQuery(value: string) {
+      render(<Combobox options={coded} onChange={onChange} />);
+      const input = screen.getByRole('textbox');
+      fireEvent.focus(input);
+      await new Promise((r) => setTimeout(r, 150));
+      fireEvent.change(input, { target: { value } });
+    }
+
+    it('lists the option whose abbreviation is typed exactly first, ignoring case, even when its label does not match', async () => {
+      await typeQuery('grc');
+      await waitFor(() => expect(listed()[0]).toContain('Utilities'));
+      expect(listed()[0]).toContain('GRC');
+    });
+
+    it('puts an exact abbreviation ahead of label prefix matches, and keeps them listed', async () => {
+      await typeQuery('GR');
+      await waitFor(() => expect(listed()[0]).toBe('Grgr'));
+      expect(listed().some((text) => text.startsWith('Grocery Store'))).toBe(true);
+    });
+
+    it('shows the abbreviation beside the label, and nothing for an option without one', () => {
+      render(<Combobox options={coded} onChange={onChange} />);
+      fireEvent.focus(screen.getByRole('textbox'));
+      const row = (label: string) => screen.getByText(label).closest('[data-option-index]')!;
+      expect(row('Utilities')).toHaveTextContent('UtilitiesGRC');
+      expect(row('Dining')).toHaveTextContent(/^Dining$/);
+    });
+
+    it('does not match a partial abbreviation, and orders as before without abbreviations', async () => {
+      await typeQuery('gro');
+      await waitFor(() => expect(listed()).toEqual(['Grocery Store']));
+    });
+
+    describe('several abbreviations on one option (a payee)', () => {
+      const payees = [
+        { value: 'p1', label: 'Hardware Hut' },
+        { value: 'p2', label: 'Home Depot', abbreviation: ['hd', 'Depot'] },
+        { value: 'p3', label: 'Dining Room', abbreviation: [] },
+      ];
+
+      async function typePayee(value: string) {
+        render(<Combobox options={payees} onChange={onChange} />);
+        const input = screen.getByRole('textbox');
+        fireEvent.focus(input);
+        await new Promise((r) => setTimeout(r, 150));
+        fireEvent.change(input, { target: { value } });
+        return input;
+      }
+
+      it.each(['HD', 'depot'])('lists the option first when its abbreviation %s is typed, ignoring case', async (typed) => {
+        await typePayee(typed);
+        await waitFor(() => expect(listed()[0]).toContain('Home Depot'));
+      });
+
+      it('picks the abbreviated option with Enter', async () => {
+        const input = await typePayee('hd');
+        await waitFor(() => expect(listed()[0]).toContain('Home Depot'));
+        fireEvent.keyDown(input, { key: 'Enter' });
+        expect(onChange).toHaveBeenCalledWith('p2', 'Home Depot');
+      });
+
+      it('shows every abbreviation beside the label, and nothing for an empty list', () => {
+        render(<Combobox options={payees} onChange={onChange} />);
+        fireEvent.focus(screen.getByRole('textbox'));
+        const row = (label: string) => screen.getByText(label).closest('[data-option-index]')!;
+        expect(row('Home Depot')).toHaveTextContent('Home Depothd, Depot');
+        expect(row('Dining Room')).toHaveTextContent(/^Dining Room$/);
+      });
     });
   });
 });

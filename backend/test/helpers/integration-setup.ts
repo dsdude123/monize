@@ -7,6 +7,13 @@ import { I18nService } from "nestjs-i18n";
 import { DataSource } from "typeorm";
 import { POLISH_BOND_ADAPTER } from "@/bonds/adapters/pl/index";
 import { FIXTURE_CATALOG } from "@/bonds/adapters/pl/pl-test-input";
+import { fetchSeries } from "@/bonds/adapters/us/series/fetch-series";
+import {
+  fakeFetch,
+  fixtureJson,
+  fixtureText,
+  treasuryAnswers,
+} from "@/bonds/adapters/us/series/fixture-helpers";
 import type { BondCatalogService } from "@/bonds/bond-catalog.service";
 import { bondProgramId } from "@/bonds/bond-instrument-id";
 import { withScopedDb } from "@/common/db/scoped-db";
@@ -15,6 +22,7 @@ import { User } from "@/users/entities/user.entity";
 import { NetWorthService } from "@/net-worth/net-worth.service";
 import type { TypeOrmModuleOptions } from "@nestjs/typeorm";
 import * as bcrypt from "bcryptjs";
+import { clockStamps } from "./test-factories";
 import {
   applyRlsPolicies,
   TEST_APP_ROLE,
@@ -23,6 +31,8 @@ import {
 import { settlePendingPriceWrites } from "@/securities/security-price.service";
 import { settlePendingHistoryWrites } from "@/action-history/action-history.service";
 import { settlePendingAccountRecalcs } from "@/net-worth/net-worth.service";
+import { settlePendingRateHistoryFills } from "@/currencies/rate-history-catch-up.service";
+import { settlePendingDeliveryRematches } from "@/deliveries/delivery-rematch-scheduler";
 import { DatabaseStorageProvider } from "@/attachments/storage/database-storage.provider";
 import type { AttachmentStorageProvider } from "@/attachments/storage/attachment-storage.interface";
 import { ATTACHMENT_STORAGE_PROVIDER } from "@/attachments/storage/attachment-storage.interface";
@@ -212,10 +222,18 @@ export async function cleanTables(
   // callers, so a history INSERT can be in flight against the `users` row
   // this truncate is about to remove.
   await settlePendingHistoryWrites();
+  // And for the post-import and post-restore rate history fill, which reads
+  // `accounts` and writes `exchange_rates` after the import has returned. Before the account
+  // recomputes: a fill that stored rates starts one more per account.
+  await settlePendingRateHistoryFills();
   // And for account recomputes: the post-import pass starts one per account
   // without awaiting it, and its reads of `transactions` deadlocked against
   // this truncate (ofx-import-fitid, "deadlock detected" in cleanTables).
   await settlePendingAccountRecalcs();
+  // And for the delivery rematch a transaction write schedules on a debounce
+  // timer: it reads `transactions` and writes `deliveries` well after the
+  // write that armed it returned.
+  await settlePendingDeliveryRematches();
   const tables = tableNames.join(", ");
   await dataSource.query(`TRUNCATE ${tables} CASCADE`);
 }
@@ -270,6 +288,69 @@ export async function storeFixtureSeries(
         }
       }
       await catalog.seedBenchmarkSeries([POLISH_BOND_ADAPTER]);
+    }),
+  );
+}
+
+/** The constructed Treasury fixtures of `adapters/us/series/fixtures/`, by product. */
+export const US_FIXTURE_SERIES = {
+  BILL: {
+    seriesCode: "912797WM5261001",
+    cusip: "912797WM5",
+    records: "ta-ws-912797WM5.json",
+    results: { "R_20260929_1.xml": "R_20260929_1.xml" },
+  },
+  NOTE: {
+    seriesCode: "91282CZK0",
+    cusip: "91282CZK0",
+    records: "ta-ws-91282CZK0.json",
+    results: {
+      "R_20260928_1.xml": "R_20260928_1.xml",
+      "R_20261027_1.xml": "R_20260928_1.xml",
+    },
+  },
+  TIPS: {
+    seriesCode: "912810FQ6",
+    cusip: "912810FQ6",
+    records: "ta-ws-912810FQ6.json",
+    results: { "R_20011025_1.xml": "R_20011025_1.xml" },
+  },
+} as const;
+
+/**
+ * Stores one US Treasury fixture series (a bill, a note or a TIPS) as a fetch
+ * would: the adapter's own `fetchSeries` over the saved answers, then the
+ * catalog's `storeEntry`. No network. The currency USD must exist.
+ */
+export async function storeUsFixtureSeries(
+  dataSource: DataSource,
+  catalog: BondCatalogService,
+  product: keyof typeof US_FIXTURE_SERIES,
+): Promise<void> {
+  const fixture = US_FIXTURE_SERIES[product];
+  const answers = treasuryAnswers(
+    fixture.cusip,
+    fixtureJson(fixture.records),
+    Object.fromEntries(
+      Object.entries(fixture.results).map(([served, file]) => [
+        served,
+        fixtureText(file),
+      ]),
+    ),
+  );
+  const { entry } = await fetchSeries(
+    fixture.seriesCode,
+    fakeFetch(answers),
+    () => new Date("2026-11-04T10:00:00.000Z"),
+  );
+  await withSystemContext(() =>
+    withScopedDb(dataSource, async (m) => {
+      const outcome = await catalog.storeEntry(m, entry);
+      if (outcome.kind !== "inserted" && outcome.kind !== "unchanged") {
+        throw new Error(
+          `Fixture series ${fixture.seriesCode} was not stored: ${outcome.kind}`,
+        );
+      }
     }),
   );
 }
@@ -334,6 +415,7 @@ export async function createTestUserDirect(
 ): Promise<User> {
   const passwordHash = await bcrypt.hash("TestPassword123!", 4); // low rounds for speed
   const user = dataSource.manager.create(User, {
+    ...clockStamps(),
     email:
       overrides.email ||
       `test-${Date.now()}-${Math.random().toString(36).slice(2)}@example.com`,

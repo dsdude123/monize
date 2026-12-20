@@ -1,3 +1,4 @@
+import { FxConversion } from "../common/fx-conversion";
 import { SectorWeightingService } from "./sector-weighting.service";
 import { Security } from "./entities/security.entity";
 import { Holding } from "./entities/holding.entity";
@@ -97,9 +98,11 @@ describe("SectorWeightingService", () => {
         standaloneAccounts: [],
         holdingsAccountIds: [],
       }),
-      convertToDefault: jest
+      conversionToDefault: jest
         .fn()
-        .mockImplementation((amount) => Promise.resolve(amount)),
+        .mockImplementation((amount) =>
+          Promise.resolve(FxConversion.identity(amount)),
+        ),
       valueBondHoldings: jest.fn().mockResolvedValue(new Map()),
     };
 
@@ -437,14 +440,18 @@ describe("SectorWeightingService", () => {
       ]);
       prefsRepo.findOne.mockResolvedValue({ defaultCurrency: "EUR" });
       // USD -> EUR at 2: 10,000 USD is 20,000 EUR.
-      calcService.convertToDefault.mockImplementation(
+      calcService.conversionToDefault.mockImplementation(
         (amount: number, from: string, to: string) =>
-          Promise.resolve(from === "USD" && to === "EUR" ? amount * 2 : amount),
+          Promise.resolve(
+            from === "USD" && to === "EUR"
+              ? FxConversion.multiply(amount, 2)
+              : FxConversion.identity(amount),
+          ),
       );
 
       const result = await service.getSectorWeightings("user-1");
 
-      expect(calcService.convertToDefault).toHaveBeenCalledWith(
+      expect(calcService.conversionToDefault).toHaveBeenCalledWith(
         10000,
         "USD",
         "EUR",
@@ -720,6 +727,79 @@ describe("SectorWeightingService", () => {
     });
   });
 
+  // INV-REPORT-005: a weighting folds its holdings exactly, is read once at
+  // the reporting currency's places and divides its shares from the unrounded
+  // sums. Two Technology holdings of 1.00249 each sum to 2.00498, which reads
+  // 2.00; read at four places first it was 2.0050, which reads 2.01. Two
+  // unclassified holdings of 0.00249 are an "Other" of 0.00498, 0.5% of
+  // 1.00498, where the readings 0.00 over 1.00 gave 0%.
+  describe("figures read once from their exact sums", () => {
+    const account = {
+      id: "acct-1",
+      userId: "user-1",
+      accountType: "INVESTMENT",
+      currencyCode: "USD",
+    };
+    const holding = (id: string, security: Partial<Security>) => ({
+      id: `h-${id}`,
+      accountId: "acct-1",
+      securityId: id,
+      quantity: 1,
+      security: { ...security, id },
+    });
+    const priced = (prices: Record<string, string>) =>
+      manager.query.mockResolvedValue(
+        Object.entries(prices).map(([id, close]) => ({
+          security_id: id,
+          close_price: close,
+        })),
+      );
+
+    beforeEach(() => {
+      accountsRepo.find.mockResolvedValue([account]);
+      calcService.categoriseAccounts.mockReturnValue({
+        cashAccounts: [],
+        brokerageAccounts: [],
+        standaloneAccounts: [account],
+        holdingsAccountIds: ["acct-1"],
+      });
+    });
+
+    it("reads a sector's value once at the reporting currency's places", async () => {
+      holdingsRepo.find.mockResolvedValue([
+        holding("s1", mockStockSecurity),
+        holding("s2", mockStockSecurity),
+      ]);
+      priced({ s1: "1.00249", s2: "1.00249" });
+
+      const result = await service.getSectorWeightings("user-1");
+
+      expect(result.items[0]).toMatchObject({
+        sector: "Technology",
+        totalValue: 2,
+        percentage: 100,
+      });
+      expect(result.totalPortfolioValue).toBe(2);
+    });
+
+    it("sends the country view's Other share, divided from the unrounded sums", async () => {
+      holdingsRepo.find.mockResolvedValue([
+        holding("s1", mockStockSecurity),
+        holding("n1", mockNoSectorSecurity),
+        holding("n2", mockNoSectorSecurity),
+      ]);
+      priced({ s1: "1", n1: "0.00249", n2: "0.00249" });
+
+      const result = await service.getCountryWeightings("user-1");
+
+      expect(result.unclassifiedValue).toBe(0);
+      expect(result.unclassifiedPercentage).toBe(
+        Math.round((0.00498 / 1.00498) * 10000) / 100,
+      );
+      expect(result.unclassifiedPercentage).toBe(0.5);
+    });
+  });
+
   describe("a bond-linked holding is its own account's lots", () => {
     const accounts = ["acct-ike", "acct-reg"].map((id) => ({
       id,
@@ -769,6 +849,18 @@ describe("SectorWeightingService", () => {
       expect(result.unclassifiedValue).toBeCloseTo(2354.8, 6);
     });
 
+    it("hands the price map to the bond valuation, so a traded series is the person's price", async () => {
+      calcService.valueBondHoldings.mockResolvedValue(new Map());
+
+      await service.getSectorWeightings("user-1");
+      await service.getAssetClassWeightings("user-1");
+
+      for (const call of calcService.valueBondHoldings.mock.calls) {
+        expect(call[2]).toEqual(new Map([["sec-bond", 117.74]]));
+      }
+      expect(calcService.valueBondHoldings).toHaveBeenCalledTimes(2);
+    });
+
     it("leaves an unpriced account out and never falls back to the blend", async () => {
       calcService.valueBondHoldings.mockResolvedValue(
         new Map([
@@ -814,9 +906,11 @@ describe("SectorWeightingService", () => {
         { security_id: "sec-ok", close_price: "100" },
         { security_id: "sec-jpy", close_price: "5000" },
       ]);
-      calcService.convertToDefault.mockImplementation(
+      calcService.conversionToDefault.mockImplementation(
         (amount: number, from: string) =>
-          Promise.resolve(from === "JPY" ? null : amount),
+          Promise.resolve(
+            from === "JPY" ? null : FxConversion.identity(amount),
+          ),
       );
     });
 
@@ -970,6 +1064,28 @@ describe("SectorWeightingService", () => {
 
       const us = result.items.find((i) => i.country === "United States");
       expect(us?.directValue).toBe(18000);
+      expect(result.unclassifiedValue).toBe(0);
+    });
+
+    it("places a stock stored under an exchange display name by its alias", async () => {
+      withAccount();
+      holdingsRepo.find.mockResolvedValue([
+        {
+          id: "h1",
+          accountId: "acct-1",
+          securityId: "sec-stock-1",
+          quantity: 100,
+          security: { ...mockStockSecurity, exchange: "Tel Aviv" },
+        },
+      ]);
+      manager.query.mockResolvedValue([
+        { security_id: "sec-stock-1", close_price: "180" },
+      ]);
+
+      const result = await service.getCountryWeightings("user-1");
+
+      const il = result.items.find((i) => i.country === "Israel");
+      expect(il?.directValue).toBe(18000);
       expect(result.unclassifiedValue).toBe(0);
     });
 

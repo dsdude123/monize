@@ -14,6 +14,10 @@ import {
 import { chartColors } from '@/lib/chart-colors';
 import { useChartMonthFormat } from '@/hooks/useChartMonthFormat';
 import type { BudgetTrendPoint } from '@/types/budget';
+import { CHART_GRID_PROPS, CHART_TOOLTIP_CLASS } from '@/lib/chart-style';
+import { ChartActiveDot } from '@/components/ui/ChartActiveDot';
+import { BudgetTrendPartialNote } from './PartialTrendFigure';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 interface BudgetTrendChartProps {
   data: BudgetTrendPoint[];
@@ -30,17 +34,24 @@ function CustomTooltip({
   formatChartMonth,
 }: {
   active?: boolean;
-  payload?: Array<{ value: number; dataKey: string; color: string }>;
+  payload?: Array<{
+    value: number;
+    dataKey: string;
+    color: string;
+    payload?: BudgetTrendPoint;
+  }>;
   label?: string;
   formatCurrency: (amount: number) => string;
   budgetedLabel: string;
   actualLabel: string;
   formatChartMonth: (monthKey: string) => string;
 }) {
+  const tReports = useTranslations('reports');
   if (!active || !payload || payload.length === 0) return null;
+  const partialLabel = tReports('partialData.pdfSuffix');
 
   return (
-    <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg p-3">
+    <div className={CHART_TOOLTIP_CLASS}>
       <p className="text-sm font-medium text-gray-900 dark:text-gray-100 mb-1">
         {formatChartMonth(String(label))}
       </p>
@@ -52,6 +63,15 @@ function CustomTooltip({
         >
           {entry.dataKey === 'budgeted' ? budgetedLabel : actualLabel}:{' '}
           {formatCurrency(entry.value)}
+          {/* A partial month's actual is its converted part; the note under
+              the chart says what is missing. */}
+          {entry.dataKey === 'actual' &&
+            entry.payload?.valuationComplete === false && (
+              <span className="text-amber-600 dark:text-amber-400">
+                {' '}
+                {partialLabel}
+              </span>
+            )}
         </p>
       ))}
     </div>
@@ -73,7 +93,7 @@ export function BudgetTrendChart({
 
   if (data.length === 0) {
     return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4 sm:p-6">
+      <div className={`${CARD_CLASS} p-4 sm:p-6`}>
         <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">
           {t('trendChart.title')}
         </h2>
@@ -85,14 +105,14 @@ export function BudgetTrendChart({
   }
 
   return (
-    <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4 sm:p-6">
+    <div className={`${CARD_CLASS} p-4 sm:p-6`}>
       <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">
         {t('trendChart.title')}
       </h2>
       <div className="h-64">
         <ResponsiveContainer width="100%" height="100%" minWidth={0}>
           <LineChart data={data}>
-            <CartesianGrid strokeDasharray="3 3" className="opacity-30" />
+            <CartesianGrid {...CHART_GRID_PROPS} />
             <XAxis
               dataKey="monthKey"
               tick={{ fontSize: 12 }}
@@ -116,6 +136,7 @@ export function BudgetTrendChart({
             />
             <Legend />
             <Line
+              activeDot={ChartActiveDot}
               type="monotone"
               dataKey="budgeted"
               stroke={chartColors.primary}
@@ -125,6 +146,7 @@ export function BudgetTrendChart({
               name={budgetedLabel}
             />
             <Line
+              activeDot={ChartActiveDot}
               type="monotone"
               dataKey="actual"
               stroke={chartColors.income}
@@ -135,6 +157,7 @@ export function BudgetTrendChart({
           </LineChart>
         </ResponsiveContainer>
       </div>
+      <BudgetTrendPartialNote points={data} />
     </div>
   );
 }

@@ -32,7 +32,7 @@
       "spending-by-category": "依類別分析支出",
       "spending-by-payee": "依收款人分析支出",
       "monthly-spending-trend": "每月支出趨勢",
-      "monthly-category-breakdown": "每月明細",
+      "monthly-category-breakdown": "每月與每年明細",
       "income-vs-expenses": "收支比較",
       "income-by-source": "依來源分析收入",
       "net-worth": "資產淨值歷史",
@@ -82,7 +82,7 @@
       "spending-by-category": "透過一段時間內依類別分析的支出明細，了解您的金錢去向。",
       "spending-by-payee": "追蹤您在各商家或供應商的支出金額。",
       "monthly-spending-trend": "逐月查看您的消費模式以識別趨勢。",
-      "monthly-category-breakdown": "按月查看各類別的支出與收入，包含小計、平均值及偏差標示。",
+      "monthly-category-breakdown": "按月或按年查看各類別的支出與收入，包含小計、平均值及偏差標示。",
       "income-vs-expenses": "比較您的收入與支出，並追蹤儲蓄率的變化。",
       "income-by-source": "分析各收入來源，了解資金從何而來。",
       "net-worth": "追蹤包含所有科目、資產及負債的總資產淨值。",
@@ -157,6 +157,7 @@
     "pdfTitle": "科目結餘",
     "colAccount": "科目",
     "colBalance": "結餘",
+    "colCurrency": "貨幣",
     "scopeLabel": "顯示",
     "scopeAll": "資產與負債",
     "scopeAssets": "僅資產",
@@ -209,6 +210,7 @@
       "CREDIT_CARD": "信用卡",
       "LINE_OF_CREDIT": "信用額度",
       "CASH": "現金",
+      "CRYPTO": "加密錢包",
       "INVESTMENT": "投資",
       "LOAN": "貸款",
       "MORTGAGE": "抵押貸款",
@@ -249,6 +251,7 @@
     "finalScore": "最終分數",
     "categoryImpact": "類別影響",
     "noCategories": "無類別可評估。",
+    "nothingBudgeted": "此期間沒有任何預算，因此沒有分數。",
     "colCategory": "類別",
     "colGroup": "群組",
     "colPercentUsed": "使用百分比",
@@ -278,9 +281,6 @@
   "budgetTrend": {
     "noBudgets": "找不到預算。請建立預算以查看此報表。",
     "noData": "此預算尚無可用的趨勢資料。",
-    "months6": "6 個月",
-    "months12": "12 個月",
-    "months24": "24 個月",
     "avgBudgeted": "平均預算",
     "avgActual": "平均實際",
     "avgVariance": "平均差異",
@@ -316,6 +316,35 @@
     "seriesVariance": "差異",
     "tooltipVariance": "差異："
   },
+  "budgetAnnual": {
+    "title": "年度預算與實際",
+    "hint": "每個月的計畫與實際發生額並列顯示，父類別會顯示其子類別的小計。選取一個實際金額可查看其背後的交易。",
+    "yearLabel": "年份",
+    "previousYear": "上一年",
+    "nextYear": "下一年",
+    "showYtd": "年初至今",
+    "expandAll": "全部展開",
+    "collapseAll": "全部收合",
+    "expandRow": "顯示 {name} 的子類別",
+    "collapseRow": "隱藏 {name} 的子類別",
+    "colLine": "類別",
+    "colYear": "全年",
+    "colYtd": "年初至今",
+    "ytdThrough": "年初至今（截至 {month}）",
+    "colBudget": "預算",
+    "colActual": "實際",
+    "colVariance": "差異",
+    "income": "收入",
+    "expenses": "支出",
+    "totalIncome": "收入合計",
+    "totalExpenses": "支出合計",
+    "netCashFlow": "淨現金流",
+    "noLines": "無預算列",
+    "ownLine": "{name}（本類別）",
+    "openTransactions": "{name} 的交易，{period}",
+    "varianceUnknown": "未知：實際金額缺少匯率，詳見表格下方的說明。",
+    "pdfTitle": "年度預算與實際 {year}"
+  },
   "cashFlow": {
     "totalInflows": "總流入",
     "totalOutflows": "總流出",
@@ -323,7 +352,7 @@
     "notAvailable": "不適用",
     "monthlyCashFlow": "每月現金流",
     "inflowsByCategory": "依類別流入",
-    "outflowsByCategory": "依類別流出",
+    "outflowsByCategory": "扣除退款後的各類別支出",
     "noIncome": "此期間無收入",
     "noExpenses": "此期間無支出",
     "seriesInflows": "流入",
@@ -353,6 +382,7 @@
     "notIncome": "非收入",
     "noNetTagged": "此期間該值沒有帶標籤的淨流入。",
     "monthlySummaryTitle": "按月結餘（含帶標籤的轉帳）：{value}",
+    "yearlySummaryTitle": "按年結餘（含帶標籤的轉帳）：{value}",
     "fundsExpenses": "支出",
     "fundsPartialNote": "部分金額無法換算（缺少 {currencies} 的匯率），因此結餘為小計，且不顯示結餘 %。",
     "fundsPartialNoteGeneric": "部分金額無法計入，因此結餘為小計，且不顯示結餘 %。",
@@ -364,9 +394,6 @@
   "categoryPerformance": {
     "noBudgets": "找不到預算。請建立預算以查看類別績效。",
     "noData": "尚無可用的類別資料。",
-    "months3": "3 個月",
-    "months6": "6 個月",
-    "months12": "12 個月",
     "colCategory": "類別",
     "colAvgBudget": "平均預算",
     "colAvgActual": "平均實際",
@@ -421,7 +448,21 @@
     "colHoldings": "持倉",
     "total": "總計",
     "tooltipNative": "原幣：",
-    "tooltipConverted": "換算後："
+    "tooltipConverted": "換算後：",
+    "tooltipShare": "占投資組合的 {percent}（{count} 個持倉）"
+  },
+  "categoryGroupReport": {
+    "viewLabel": "報表群組方式",
+    "byCategory": "依類別",
+    "byGroup": "依群組",
+    "groupsPlaceholder": "群組",
+    "colGroup": "群組",
+    "csvColGroup": "群組",
+    "noGroup": "無群組",
+    "colNet": "淨額",
+    "total": "合計",
+    "noData": "所選群組在此期間內沒有收入或支出。",
+    "groupsNote": "每個群組的數字涵蓋歸屬該群組的類別。沒有自己群組的類別會沿用上層類別的群組。"
   },
   "customReport": {
     "basicInformation": "基本資訊",
@@ -429,6 +470,10 @@
     "tableConfiguration": "表格設定",
     "timePeriod": "時間範圍",
     "filtersOptional": "篩選（選填）",
+    "labelCategoryGroups": "類別群組",
+    "categoryGroupsPlaceholder": "所有類別群組",
+    "categoryGroupNone": "無群組",
+    "categoryGroupsHelp": "僅計算類別屬於所選群組之一的明細。沒有自己群組的類別會沿用上層類別的群組。「無群組」會符合沒有群組或沒有類別的明細。",
     "aggregationOptions": "彙總選項",
     "labelReportName": "報表名稱",
     "labelDescription": "描述（選填）",
@@ -444,6 +489,9 @@
     "labelEndDate": "結束日期",
     "labelMetric": "指標",
     "labelDirection": "方向",
+    "labelCategoryType": "類別類型",
+    "labelTransferMeasure": "轉帳衡量方式",
+    "transferMeasureBudgetVariance": "轉帳衡量方式不能與預算差異同時使用",
     "checkboxTransfers": "包含轉帳",
     "checkboxFavourites": "加入最愛",
     "sortByPlaceholder": "預設",
@@ -454,15 +502,27 @@
     "descriptionPlaceholder": "此報表內容的簡短描述"
   },
   "customReportViewer": {
+    "noGroup": "無群組",
+    "otherSlices": "其他（{count}）",
+    "pieMagnitudeNote": "扇形區塊的大小表示金額的絕對值。合計時保留各筆金額的正負號。",
     "notFound": "找不到報表",
-    "labelTimeframe": "時間範圍",
     "useSavedTimeframe": "使用已儲存的時間範圍",
-    "labelStartDate": "開始日期",
-    "labelEndDate": "結束日期",
     "updating": "更新中...",
     "generating": "產生報表中...",
     "noData": "未找到符合所選條件的資料",
     "transactionCount": "{count, plural, one {# 筆交易} other {# 筆交易}}",
+    "measure": {
+      "netAmount": "淨額",
+      "netCashMovement": "淨現金變動",
+      "unsignedTotal": "類別金額（不計正負）合計",
+      "unsignedAverage": "類別金額（不計正負）平均值",
+      "transfersOutgoing": "轉出",
+      "transfersIncoming": "轉入",
+      "transfersNet": "轉帳淨額"
+    },
+    "unknownKnownPart": "未知（已知 {amount}）",
+    "partialRow": "（部分：缺少匯率）",
+    "drillGroupFilterNote": "由於交易搜尋無法表達此報表的類別群組篩選，列不會開啟交易登記簿：它將「無群組」與其他群組組合、指定了名稱含 * 的群組，或會使搜尋過長。變更篩選即可啟用。",
     "truncatedNotice": "此報表已達到列數上限，僅顯示最早的列，因此數值不完整。請縮小時間範圍或篩選條件以檢視全部。",
     "toasts": {
       "loadFailed": "載入報表失敗",
@@ -588,6 +648,7 @@
     "pdfTitle": "重複交易報表",
     "potentialDuplicates": "潛在重複",
     "groupsFound": "組已找到",
+    "veryHighConfidence": "極度可信",
     "highConfidence": "高度可信",
     "mediumConfidence": "中度可信",
     "potentialImpact": "潛在影響",
@@ -595,23 +656,49 @@
     "sensitivityHigh": "高（±3 天）",
     "sensitivityMedium": "中（±1 天）",
     "sensitivityLow": "低（僅同一天）",
+    "rangeAll": "全部",
     "empty": "未找到潛在重複交易。您的記錄看起來很乾淨！",
-    "confidence": "{level} 可信度",
+    "confidenceVeryHigh": "極度可信",
+    "confidenceHigh": "高度可信",
+    "confidenceMedium": "中度可信",
+    "confidenceLow": "低度可信",
+    "reasonSameDateAmountPayeeCategory": "相同科目、日期、金額、收款人與類別",
+    "reasonSameDateAmountPayee": "相同日期、金額與收款人",
+    "reasonSameDateAmount": "相同日期與金額",
+    "reasonSamePayeeAmountWithinDays": "{days, plural, other {# 天內相同收款人與金額}}",
+    "reasonSameAmountWithinDays": "{days, plural, other {# 天內相同金額}}",
     "transactionCount": "{count} 筆交易",
     "unknownPayee": "未知",
     "unknownAccount": "未知科目",
+    "uncategorized": "未分類",
+    "splitCategory": "分割",
+    "statusReconciled": "已對帳",
+    "statusCleared": "已結清",
+    "selectRow": "選取 {date} 的 {payee}",
+    "selectDuplicatesLabel": "選取重複項目：",
+    "selectLevel": "{level}（{count}）",
+    "selectedCount": "{count, plural, =0 {未選取} other {已選取 # 筆}}",
+    "clearSelection": "清除選取",
+    "deleteSelected": "{count, plural, =0 {刪除所選} other {刪除所選（#）}}",
+    "deleteConfirmTitle": "刪除所選交易？",
+    "deleteConfirmMessage": "{count, plural, other {將永久刪除 # 筆交易。}}",
+    "deleteConfirmMessageAllCopies": "{count, plural, other {將永久刪除 # 筆交易。}}{groups, plural, other {有 # 個群組的所有副本都已選取，因此不會留下原始交易。}}",
+    "deletedToast": "{count, plural, other {已刪除 # 筆重複交易}}",
+    "deleteFailed": "無法刪除所選交易。",
     "colDate": "日期",
     "colPayee": "收款人",
     "colDescription": "描述",
+    "colCategory": "類別",
     "colAccount": "科目",
     "colAmount": "金額",
     "colConfidence": "可信度",
     "colReason": "原因",
     "howDetectedTitle": "重複偵測方式：",
+    "howDetectedVeryHigh": "極度可信：相同科目、日期、金額、收款人與類別",
     "howDetectedHigh": "高：相同日期、金額與收款人",
     "howDetectedMedium": "中：相同日期與金額，或相同收款人與金額相差數天",
     "howDetectedLow": "低：在日期範圍內金額相同",
-    "howDetectedNote": "點擊交易即可在交易頁面查看，您可在該頁刪除重複項目。"
+    "howDetectedNote": "勾選要移除的副本，或使用「選取重複項目」勾選某一可信度下所有多餘的副本，然後按一下「刪除所選」。每個群組會保留一筆未勾選的副本：優先保留已對帳的，其次是已結清的，否則保留最早的。在設定中開啟「鎖定已對帳交易」期間，已對帳的交易無法刪除，因此不會被自動勾選。按一下交易即可在交易頁面中檢視。"
   },
   "filterBuilder": {
     "noFilters": "無篩選條件 — 包含所有交易",
@@ -626,9 +713,39 @@
     "fieldCategory": "類別",
     "fieldPayee": "收款人",
     "fieldTag": "標籤",
+    "fieldTagPattern": "標籤模式",
     "fieldText": "文字",
     "categoryUncategorized": "未分類",
-    "categoryTransfers": "轉帳"
+    "categoryTransfers": "轉帳",
+    "selectPlaceholder": {
+      "account": "選擇帳戶...",
+      "category": "選擇類別...",
+      "payee": "選擇收款人...",
+      "tag": "選擇標籤..."
+    },
+    "allPayees": "所有收款人",
+    "allPayeesExcept": "除 {count} 個外的所有收款人",
+    "onlyNoPayee": "僅無受款人的交易",
+    "tagPattern": {
+      "partLabel": "標籤名稱的部分",
+      "opLabel": "比對方式",
+      "termLabel": "要比對的文字",
+      "partName": "標籤名稱",
+      "partKey": "標籤鍵",
+      "partValue": "標籤值",
+      "opEquals": "等於",
+      "opStartsWith": "開頭為",
+      "opEndsWith": "結尾為",
+      "opContains": "包含",
+      "opWildcard": "符合模式",
+      "termPlaceholder": "要比對的文字...",
+      "wildcardPlaceholder": "例如 */??",
+      "wildcardHint": "在模式中，* 代表任意字元，? 代表恰好一個字元。",
+      "addRule": "新增規則",
+      "removeRule": "移除規則",
+      "matchSummary": "{count, plural, =0 {目前沒有符合的標籤。} other {目前符合 # 個標籤。}} 之後新增的符合標籤會自動納入。",
+      "moreTags": "另外 {count} 個"
+    }
   },
   "flexGroupAnalysis": {
     "pdfTitle": "彈性群組分析",
@@ -670,10 +787,8 @@
     "pdfTitle": "健康分數歷史",
     "noBudgets": "找不到預算。請建立預算以查看健康分數歷史。",
     "noHistory": "尚無可用的健康分數歷史。",
-    "months6": "6 個月",
-    "months12": "12 個月",
-    "months24": "24 個月",
     "currentScore": "目前分數",
+    "latestScore": "期間內最新分數",
     "average": "平均",
     "best": "最佳",
     "worst": "最差",
@@ -715,9 +830,30 @@
     "totalSavings": "總儲蓄",
     "savingsRate": "儲蓄率",
     "savingsRateTooltip": "儲蓄率：{rate}%",
+    "savingsRateWithheld": "儲蓄率無法使用：{currencies} 沒有匯率。請在「貨幣」頁面新增。",
+    "savingsRateWithheldExcluded": "儲蓄率無法使用：{count, plural, other {有 # 筆金額無法計算，已被排除}}。",
+    "colNote": "備註",
     "seriesIncome": "收入",
     "seriesExpenses": "支出",
-    "seriesSavings": "儲蓄"
+    "seriesSavings": "儲蓄",
+    "includeRealizedGains": "包含已實現資本利得與損失",
+    "colOperatingResult": "營運結果",
+    "colRealizedGains": "已實現收益",
+    "colRealizedLosses": "已實現虧損",
+    "colTotalResult": "總結果",
+    "totalOperatingResult": "營運結果",
+    "totalRealizedGains": "已實現資本利得",
+    "totalRealizedLosses": "已實現資本損失",
+    "totalRealizedResult": "已實現總結果",
+    "seriesRealizedGains": "已實現收益",
+    "seriesRealizedLosses": "已實現虧損",
+    "seriesTotalResult": "總結果",
+    "operatingResultTooltip": "營運結果：{amount}",
+    "realizedUnknown": "{count, plural, other {# 筆賣出}}的已實現收益無法計算，因此已排除，已實現合計僅顯示已知部分。已實現收益報表會說明每筆賣出缺少什麼。",
+    "realizedUnknownSecurities": "證券：{securities}。",
+    "realizedMissingRates": "{pairs} 沒有可用匯率。請在貨幣頁面新增。",
+    "realizedUnknownLink": "開啟已實現收益報表",
+    "realizedGroupHint": "賣出不屬於任何類別群組，因此在依類別群組篩選或分組時不包含已實現收益。"
   },
   "columnChooser": {
     "selectedColumns": "已選欄位（{count}）",
@@ -781,25 +917,29 @@
     "toasts": {
       "loadFailed": "載入報表失敗",
       "runFailed": "執行報表失敗"
-    }
+    },
+    "currencyBase": "基準"
   },
   "investmentPerformance": {
     "pdfTitle": "投資績效",
     "allAccounts": "所有科目",
     "noHoldings": "找不到投資持倉。請在投資科目中新增證券以查看績效資料。",
     "unknownAccount": "未知科目",
+    "unknownSecurity": "未知證券",
     "na": "不適用",
     "totalValue": "總值",
     "costBasis": "成本基礎",
-    "totalGainLoss": "總損益",
-    "gainPartialCaption": "僅限有價格的持倉",
+    "periodGainLoss": "損益",
+    "measuredFromClose": "自 {date} 收盤起",
     "return": "報酬率",
     "viewHoldings": "持倉",
     "viewAllocation": "配置",
     "holdingsByMarketValue": "依市值排列持倉",
     "holdingsDetail": "持倉詳情",
+    "holdingsDetailSubtitle": "損益與報酬率依所選期間計算，包含該期間的股利與交易。漲跌幅僅為價格變動。",
     "assetAllocation": "資產配置",
     "accountCount": "（{count} 個科目）",
+    "soldInPeriod": "（本期間已賣出）",
     "tooltipValue": "價值：",
     "tooltipGainLoss": "損益：",
     "colSecurity": "證券",
@@ -809,9 +949,41 @@
     "colMarketValue": "市值",
     "colGainLoss": "損益",
     "colReturn": "報酬率",
+    "colPriceChange": "漲跌幅",
     "chartSubtitle": "所選期間內這些帳戶持有的每種證券的累計報酬率。",
+    "indexOverlayNote": "市場指數以虛線繪製，並在圖表起點歸一為 0%。",
     "chartLimitedNote": "僅顯示依市值排列的前 {shown} 大持倉（共持有 {total} 項）。",
-    "rangeAll": "全部"
+    "chartModeLabel": "圖表",
+    "chartMode": {
+      "portfolio": "投資組合",
+      "account": "依帳戶",
+      "security": "依證券"
+    },
+    "twrTitle": "報酬率走勢",
+    "twrSubtitlePortfolio": "所選期間投資組合的時間加權報酬率。存入與提領不會使曲線移動。",
+    "twrSubtitleAccounts": "所選期間各帳戶的時間加權報酬率。存入與提領不會使曲線移動。",
+    "twrPortfolioLine": "投資組合",
+    "twrError": "無法載入報酬率走勢。",
+    "twrNoData": "此期間沒有可繪製的歷史資料。",
+    "twrWithheldTitle": "未繪製",
+    "twrWithheldRow": "{label}: {reason}",
+    "twrReason": {
+      "noPrice": "此期間的部分時段缺少價格，因此無法計算報酬率。",
+      "displayFx": "此期間的部分時段缺少匯率，因此無法計算報酬率。",
+      "noBaseline": "此期間沒有可用來衡量報酬率的投資。",
+      "noHistory": "此期間沒有歷史記錄。"
+    },
+    "twrAccountsLimitedNote": "共 {total} 個帳戶，僅繪製前 {shown} 個。",
+    "rangeAll": "全部",
+    "unattributedIncome": "不屬於任何證券的收入",
+    "pdfSecurity": "{symbol} - {name}",
+    "periodLoadFailed": "無法載入本期間的數據。請重新整理再試一次。",
+    "periodUnpriced": "{symbols} 的損益與報酬率不適用：本期間有一天沒有其價格。請更新價格，或在證券的價格歷史中新增價格。",
+    "periodNoRate": "{symbols} 的損益與報酬率不適用：本期間需要的匯率不在已儲存的歷史中。請在「貨幣」頁面為該貨幣新增匯率歷史。",
+    "priceChangeSplit": "{symbols} 的漲跌幅不適用：該證券在本期間發生分割，分割前後的價格無法比較。",
+    "priceChangeNoClose": "{symbols} 的漲跌幅不適用：本期間開始或結束時及之前沒有價格。",
+    "returnNoBase": "{symbols} 的報酬率不適用：本期間沒有投入任何資金，因此沒有可用於衡量報酬的金額。",
+    "unattributedNoRate": "不屬於任何證券的收入不適用：本期間需要的匯率不在已儲存的歷史中。請在「貨幣」頁面為該貨幣新增匯率歷史。"
   },
   "investmentTransactions": {
     "totalTransactions": "總交易數",
@@ -851,10 +1023,20 @@
     "actionCapitalGainLong": "長期資本利得",
     "actionRedeem": "贖回定存單/債券",
     "actionReturnOfCapital": "資本返還",
-    "colCommission": "佣金",
+    "actionShortSell": "放空",
+    "actionBuyToCover": "買入回補",
+    "actionCapitalGainMedium": "中期資本利得",
+    "actionReinvestCapitalGainMedium": "中期資本利得再投資",
+    "actionMiscIncome": "其他收入",
+    "actionMiscExpense": "其他支出",
+    "actionOptionGrant": "認股權授予",
+    "actionOptionVest": "認股權既得",
+    "actionOptionExercise": "認股權行使",
+    "actionOptionExpire": "認股權到期",
+    "colCommission": "費用/稅款",
     "colPriceCurrency": "價格幣別",
     "colAmountCurrency": "金額幣別",
-    "colCommissionCurrency": "佣金幣別",
+    "colCommissionCurrency": "費用/稅款幣別",
     "truncatedNotice": "僅列出前 {shown, plural, other {# 列}}。以上數字涵蓋所有相符的交易。",
     "sortWithinCurrency": "金額以各證券自身的幣別計算，因此這些列會先按幣別分組，再依數值排序。",
     "csvSummaryTitle": "摘要（已換算）",
@@ -1076,7 +1258,8 @@
     "tooltipRow10th": "第 10 百分位",
     "tooltipRecurring": "固定 · 第 {startYear}–{endYear} 年",
     "tooltipRecurringOpen": "固定 · 第 {startYear} 年起",
-    "tooltipInflated": "（通膨調整後）"
+    "tooltipInflated": "（通膨調整後）",
+    "cashFlowFallbackName": "現金流量"
   },
   "monteCarloResults": {
     "colYear": "年度",
@@ -1134,6 +1317,7 @@
     "category": "類別",
     "total": "總計",
     "avgPerMonth": "月平均",
+    "avgPerYear": "年平均",
     "otherExpenses": "其他支出",
     "otherIncome": "其他收入",
     "income": "收入",
@@ -1147,8 +1331,16 @@
     "totalTransfers": "轉帳總計",
     "transferFrom": "來自",
     "transferTo": "至",
+    "transferCategoryOut": "{name}，轉出",
+    "transferCategoryIn": "{name}，轉入",
     "overallTotal": "整體總計",
     "includeCurrentMonth": "包含當月",
+    "includeCurrentYear": "包含當年",
+    "periodLabel": "欄",
+    "periodMonthly": "按月",
+    "periodYearly": "按年",
+    "rangeAll": "全部",
+    "summaryOnly": "僅顯示摘要",
     "csvParentColumn": "上層類別"
   },
   "monthlyComparison": {
@@ -1250,6 +1442,7 @@
     "investmentResultTooltip": "你的投資賺取的金額：證券價值的變化，扣除買進、賣出、存入、提出資金與未投資現金，計入股利與利息。",
     "investmentReturnTooltip": "僅針對證券的按時間加權報酬率。某一天存入或提出的資金不會影響它，未投資現金既不計入結果，也不計入用於衡量它的基準。",
     "incompleteTooltip": "此期間內有些天缺少價格、匯率或現金餘額，因此依賴每一天資料的數字不會顯示。",
+    "pointIncomplete": "此時間點缺少價格或匯率，因此無法計算此數字。圖表下方的「所選期間的資料不完整」會列出缺少的內容。",
     "measuredFromClose": "自 {date} 收盤起",
     "notAvailable": "不適用",
     "intradayUnavailableTitle": "此科目組合無法使用盤中檢視",
@@ -1330,7 +1523,21 @@
     "csvUnknownCost": "未知",
     "unknownBasisReason": "無法計算此收益：該持倉包含未記錄成本而新增的股份，因此已賣出股份的成本未知。請開啟新增這些股份的交易並輸入其價格。",
     "knownPart": "已知部分：{amount}",
-    "unknownCostNotice": "{count, plural, one {# 筆賣出} other {# 筆賣出}}的成本未知，因為新增股份時沒有價格。{count, plural, one {該筆} other {這些}}不提供收益，因此收益合計只顯示已知部分。"
+    "unknownCostNotice": "{count, plural, one {# 筆賣出} other {# 筆賣出}}的成本未知，因為新增股份時沒有價格。{count, plural, one {該筆} other {這些}}不提供收益，因此收益合計只顯示已知部分。",
+    "gainerCount": "{count} 筆獲利",
+    "loserCount": "{count} 筆虧損",
+    "byMonthTitle": "按月已實現收益",
+    "byYearTitle": "按年已實現收益",
+    "colPeriod": "期間",
+    "groupByLabel": "分組方式",
+    "groupBySecurity": "證券",
+    "groupByDate": "日期",
+    "periodLabel": "日期分組",
+    "periodMonth": "月",
+    "periodYear": "年",
+    "periodAutoTitle": "依此期間的長度建議",
+    "unknownGainShort": "收益未知",
+    "unknownPeriodsNote": "{periods}未繪製長條：{count, plural, other {其中包含成本未知的賣出}}，因此無法計算收益。指向或輕點某個期間可查看已知部分。"
   },
   "recurringExpenses": {
     "recurringExpenses": "固定支出",
@@ -1372,17 +1579,16 @@
     "pdfSubtitle": "已識別 {count} 個固定收款人"
   },
   "savingsRate": {
+    "rateWithheld": "無法顯示儲蓄率：本月有一種貨幣沒有匯率。請在「貨幣」頁面新增。",
     "noBudgets": "找不到預算。請建立預算以查看您的儲蓄率。",
     "noData": "尚無可用的儲蓄率資料。",
     "targetLabel": "目標：",
     "targetPrefix": "目標 {rate}%",
     "currentRate": "目前利率",
+    "latestRate": "期間內最新比率",
     "averageRate": "平均利率",
     "targetRate": "目標利率",
     "totalSaved": "總儲蓄",
-    "months6": "6 個月",
-    "months12": "12 個月",
-    "months24": "24 個月",
     "monthlyBreakdown": "每月明細",
     "tooltipIncome": "收入：{amount}",
     "tooltipExpenses": "支出：{amount}",
@@ -1523,7 +1729,9 @@
     "indexRegions": {
       "NORTH_AMERICA": "北美",
       "EUROPE": "歐洲",
-      "ASIA_PACIFIC": "亞太"
+      "ASIA_PACIFIC": "亞太",
+      "LATIN_AMERICA": "拉丁美洲",
+      "AFRICA_MIDDLE_EAST": "非洲和中東"
     }
   },
   "securityTypeAllocation": {
@@ -1599,32 +1807,83 @@
   },
   "taxSummary": {
     "taxYear": "稅務年度：",
-    "totalIncome": "總收入",
-    "totalExpenses": "總支出",
-    "potentialDeductions": "潛在扣除項",
+    "manageFormsLink": "管理稅務表單與行",
+    "yearRange": "{start} 至 {end}",
+    "heading": "稅務年度 {label}",
     "forReferenceOnly": "僅供參考",
     "forReferenceOnlyDesc": "此摘要基於自動類別偵測，可能無法涵蓋所有與稅務相關的交易。請諮詢稅務專業人員以進行準確的稅務申報。",
-    "incomeBySource": "依來源分析收入",
-    "noIncome": "{year} 年無收入記錄",
-    "totalIncomeLabel": "總收入",
-    "potentiallyDeductible": "潛在可扣抵稅款支出",
-    "noDeductible": "未偵測到潛在可扣抵支出。含有「medical（醫療）」、「donation（捐贈）」、「education（教育）」、「childcare（托育）」或「RRSP」等關鍵字的類別將顯示在此。",
-    "totalPotentialDeductions": "總潛在扣除金額",
-    "allExpensesByCategory": "所有依類別支出",
-    "totalExpensesLabel": "總支出",
-    "csvColSection": "區段",
+    "tiles": {
+      "taxableIncome": "應稅收入",
+      "nonTaxableIncome": "免稅收入",
+      "deductible": "可申報扣除額",
+      "credit": "可申報稅額抵減",
+      "taxPaid": "已繳稅款",
+      "ofTotal": "佔已記錄的 {amount}",
+      "ofKnownTotal": "佔已記錄的至少 {amount}"
+    },
+    "knownSubtotalOf": "{label}（已知小計）",
+    "treatments": {
+      "TAXABLE_INCOME": "應稅收入",
+      "NON_TAXABLE_INCOME": "免稅收入",
+      "DEDUCTIBLE": "可扣除支出",
+      "CREDIT": "稅額抵減",
+      "TAX_PAID": "已繳稅款",
+      "INFORMATIONAL": "僅供參考"
+    },
+    "colName": "稅表、欄位與類別",
+    "colTotal": "合計",
+    "colClaimable": "可申報",
+    "colReceipts": "收據",
+    "sectionTotal": "合計 {amount}",
+    "sectionKnownTotal": "已知小計 {amount}",
+    "sectionClaimable": "可申報 {amount}",
+    "sectionKnownClaimable": "已知可申報小計 {amount}",
+    "unassignedForm": "未指派",
+    "formWithCopy": "{form}（副本 {copy}）",
+    "lineWithNumber": "{number} {name}",
+    "noLine": "無欄位",
+    "expand": "顯示 {name}",
+    "collapse": "隱藏 {name}",
+    "coverage": "{count} 筆中有 {withAttachment} 筆有收據",
+    "missingReceiptsLink": "{count} 筆中有 {withAttachment} 筆有收據。顯示{missing, plural, other {# 筆}}沒有收據的交易",
+    "noCoverage": "沒有帳冊交易",
+    "partialFigure": "部分資料：沒有 {currencies} 兌 {displayCurrency} 的匯率，因此 {currencies} 的金額未計入。請在「貨幣」頁面新增匯率。",
+    "partialFigureGeneric": "部分資料：部分金額無法轉換為 {displayCurrency}，未計入。",
+    "untrackedHint": "{count, plural, other {# 個在 {label} 有交易的類別}}未納入稅務報表。<link>檢視類別</link>",
+    "uncountedTransfersHint": "{label} 中的 {count, plural, other {# 筆扣除或抵免類轉帳}}未計入，因為錢沒有轉入您標記為稅務優惠的任何帳戶。在您的 RRSP、IRA、HSA 或類似帳戶的設定中開啟「稅務優惠帳戶」，即可計入轉入該帳戶的提撥。<link>開啟帳戶</link>",
+    "requiredTagsBadge": "僅限加上標籤時 {tags}",
+    "payeesBadge": {
+      "only": "僅限 {payees}",
+      "except": "除 {payees} 外的所有受款人"
+    },
+    "mixedRulesBadge": "依多條受款人規則計入",
+    "inPlansBadge": "{count, plural, other {另有 # 筆計入退休計畫}}",
+    "planBadge": "退休計畫",
+    "planWindowName": "{name}（{start} 至 {end}）",
+    "planWindowHint": "退休計畫的數字統計的是計畫自身提撥期內的提撥，而不是稅務年度內的提撥。<link>開啟退休帳戶</link>",
+    "emptyTitle": "在 {label} 沒有已納入稅務的類別有交易",
+    "emptyIncludeHint": "若要將類別加入此報表，請在<categories>類別</categories>頁面開啟該類別，開啟<b>納入稅務報表</b>，並選擇它的<b>稅務處理</b>。",
+    "emptyFormsHint": "若要依報稅表的結構將報表分組，請在<forms>稅表與欄位</forms>頁面建立稅表與欄位。該頁面的<b>建議稅務類別</b>按鈕也能建議要納入的類別。",
+    "emptyCategoriesAction": "開啟類別",
+    "emptyTaxFormsAction": "開啟稅表與欄位",
+    "csvColForm": "稅表",
+    "csvColCopy": "副本",
+    "csvColLineNumber": "欄位編號",
+    "csvColLineName": "欄位名稱",
     "csvColCategory": "類別",
+    "csvColRequiredTags": "僅限加上標籤時",
+    "csvColPayees": "計入的受款人",
+    "csvColTreatment": "處理方式",
+    "csvColPercentage": "百分比",
     "csvColAmount": "金額",
-    "csvSectionIncome": "收入",
-    "csvSectionDeductions": "潛在扣除項",
-    "csvSectionExpenses": "支出",
-    "csvSectionTotals": "總計",
-    "csvTotalIncome": "總收入",
-    "csvTotalExpenses": "總支出",
-    "csvTotalDeductions": "總扣除金額",
-    "pdfTitlePrefix": "稅務摘要 - ",
-    "pdfIncomeExpensesDeductions": "收入：{income} | 支出：{expenses} | 扣除項：{deductions}",
-    "pdfTotalsLabel": "總收入 / 支出 / 扣除項"
+    "csvColClaimable": "可申報",
+    "csvColTransactions": "交易",
+    "csvColWithReceipts": "有收據",
+    "csvColMissingRates": "無匯率的幣別",
+    "csvColWindowStart": "計畫期開始日期",
+    "csvColWindowEnd": "計畫期結束日期",
+    "pdfTitle": "稅務摘要 {label}",
+    "pdfPartialSuffix": "{amount}（部分）"
   },
   "payrollDeductions": {
     "year": "年度",
@@ -1721,6 +1980,7 @@
     },
     "csvColBillName": "帳單名稱",
     "csvColDueDate": "到期日",
+    "csvColKind": "類型",
     "csvColAmount": "金額",
     "csvColCurrency": "貨幣",
     "csvColFrequency": "頻率",
@@ -1729,6 +1989,14 @@
     "csvStatusOverdue": "逾期",
     "csvStatusAuto": "自動",
     "csvStatusManual": "手動",
+    "kind": {
+      "bill": "帳單",
+      "deposit": "存款",
+      "transfer": "轉帳",
+      "investment": "投資",
+      "reminder": "提醒",
+      "unknown": "未知"
+    },
     "amountUnavailable": "不可用",
     "occurrencesUnavailable": "無法載入預計的發生紀錄，因此下方的日曆與金額不可用。您的帳單本身未受影響。",
     "csvAmountUnavailable": "不可用（無目前匯率）",
@@ -1736,7 +2004,8 @@
     "pdfSubtitle": "{month} | {count} 個有效帳單",
     "pdfActiveBills": "有效帳單",
     "pdfOverdue": "逾期",
-    "pdfThisMonth": "本月"
+    "pdfThisMonth": "本月",
+    "estimated": "估算"
   },
   "weekendVsWeekday": {
     "noData": "此期間找不到支出交易。",
@@ -1767,11 +2036,6 @@
     "pdfAvgWeekday": "平日平均交易"
   },
   "yearOverYear": {
-    "compareLabel": "比較：",
-    "years2": "2 年",
-    "years3": "3 年",
-    "years4": "4 年",
-    "years5": "5 年",
     "income": "收入",
     "expenses": "支出",
     "savings": "儲蓄",
@@ -1836,6 +2100,59 @@
     "errors": {
       "loadScenarioFailed": "載入情境失敗。",
       "simulationFailed": "模擬失敗。"
+    },
+    "metricHeader": "指標",
+    "csvGroup": "分組",
+    "cached": "已快取",
+    "rerun": "重新執行",
+    "running": "正在執行…",
+    "scenarioMissing": "該情境已不存在",
+    "retry": "重試",
+    "yes": "是",
+    "no": "否",
+    "truncated": "顯示 {total} 個情境中的前 {max} 個。一次最多可比較 {max} 個。",
+    "groups": {
+      "identity": "識別",
+      "inputs": "輸入",
+      "finalDistribution": "最終分佈",
+      "finalYearBands": "最後一年的百分位區間",
+      "performance": "績效摘要",
+      "outcome": "結果"
+    },
+    "metrics": {
+      "withPercentile": "{label} ({percentile})",
+      "finalYearBand": "{percentile}（最後一年）",
+      "name": "名稱",
+      "lastRunAt": "上次執行",
+      "startingValue": "初始價值",
+      "yearsToRetirement": "距退休年數",
+      "annualContribution": "年度提撥",
+      "contributionGrowthRate": "提撥成長",
+      "yearsInRetirement": "退休年數",
+      "annualWithdrawal": "年度提領",
+      "expectedReturn": "預期報酬",
+      "volatility": "波動率",
+      "inflationRate": "通膨率",
+      "simulationCount": "模擬次數",
+      "accountCount": "帳戶",
+      "showRealValues": "以今日價值顯示",
+      "useHistoricalReturns": "歷史報酬",
+      "targetValue": "目標價值",
+      "mean": "平均值",
+      "median": "中位數",
+      "stdev": "標準差",
+      "depletionRate": "耗盡率",
+      "successRate": "成功率",
+      "twrNominal": "時間加權報酬（名目）",
+      "twrReal": "時間加權報酬（實質）",
+      "endBalanceNominal": "期末餘額（名目）",
+      "endBalanceReal": "期末餘額（實質）",
+      "meanReturnNominal": "年均報酬（名目）",
+      "annualizedVolatility": "年化波動率",
+      "maxDrawdown": "最大回撤",
+      "maxDrawdownExcludingCashflows": "最大回撤（不含現金流）",
+      "safeWithdrawalRate": "安全提領率",
+      "perpetualWithdrawalRate": "永續提領率"
     }
   },
   "editReport": {
@@ -1859,7 +2176,8 @@
       "TABLE": "表格",
       "LINE_CHART": "折線圖",
       "BAR_CHART": "長條圖",
-      "PIE_CHART": "圓餅圖"
+      "PIE_CHART": "圓餅圖",
+      "PIVOT_TABLE": "樞紐分析表"
     },
     "timeframe": {
       "LAST_7_DAYS": "最近 7 天",
@@ -1880,7 +2198,8 @@
       "MONTH": "月份",
       "WEEK": "週",
       "DAY": "日",
-      "TAG": "標籤"
+      "TAG": "標籤",
+      "CATEGORY_GROUP": "類別群組"
     },
     "metric": {
       "NONE": "不彙總",
@@ -1889,10 +2208,24 @@
       "AVERAGE": "平均金額",
       "BUDGET_VARIANCE": "預算差異"
     },
+    "transferMeasure": {
+      "NONE": "無（收入和支出）",
+      "OUTGOING": "轉出",
+      "INCOMING": "轉入",
+      "NET": "轉帳淨額"
+    },
+    "categoryType": {
+      "ALL": "全部",
+      "INCOME": "收入",
+      "EXPENSE": "支出",
+      "UNCATEGORIZED": "未分類"
+    },
     "direction": {
       "INCOME_ONLY": "僅收入",
       "EXPENSES_ONLY": "僅支出",
-      "BOTH": "兩者均包含"
+      "BOTH": "兩者均包含",
+      "INCOMING": "流入",
+      "OUTGOING": "流出"
     },
     "sortDirection": {
       "ASC": "遞增",
@@ -1909,8 +2242,12 @@
       "MEMO": "備註",
       "CATEGORY": "類別",
       "ACCOUNT": "科目",
+      "ACCOUNT_AMOUNT": "金額（帳戶幣別）",
+      "ORIGINAL_AMOUNT": "金額（原始幣別）",
       "TAG": "標籤"
-    }
+    },
+    "accountCurrency": "帳戶幣別",
+    "originalCurrency": "原始幣別"
   },
   "investmentReportLabels": {
     "groupBy": {
@@ -1922,7 +2259,175 @@
     "sortDirection": {
       "ASC": "遞增",
       "DESC": "遞減"
-    }
+    },
+    "columns": {
+      "symbol": {
+        "label": "代號",
+        "description": "公司股票代號。"
+      },
+      "name": {
+        "label": "名稱",
+        "description": "投資的名稱。"
+      },
+      "securityType": {
+        "label": "類型",
+        "description": "投資類型，例如股票、ETF、共同基金或債券。"
+      },
+      "currency": {
+        "label": "幣別",
+        "description": "所顯示資訊所依據的幣別。"
+      },
+      "account": {
+        "label": "帳戶",
+        "description": "持有此證券的投資帳戶。"
+      },
+      "quantity": {
+        "label": "數量",
+        "description": "您持有的某證券股數。"
+      },
+      "averageCost": {
+        "label": "平均成本",
+        "description": "您為此證券支付的每股平均成本（含手續費）。"
+      },
+      "costBasis": {
+        "label": "成本基礎",
+        "description": "某項投資全部股份的總成本（含手續費與費用）。"
+      },
+      "lastPrice": {
+        "label": "最新價格",
+        "description": "此證券最近一次成交的價格。"
+      },
+      "marketValue": {
+        "label": "市值",
+        "description": "以最新價格計算的投資市值。"
+      },
+      "gain": {
+        "label": "損益",
+        "description": "您在此證券上的損益。目前市值加上收入，減去成本基礎。"
+      },
+      "gainPercent": {
+        "label": "報酬率",
+        "description": "以成本計算的投資損益百分比。"
+      },
+      "priceAppreciation": {
+        "label": "價格增值",
+        "description": "因價格波動產生的損益。目前市值減去成本基礎。"
+      },
+      "portfolioPercent": {
+        "label": "占投資組合比例",
+        "description": "依市值計算，您的總投資組合中投資於此證券的百分比。"
+      },
+      "open": {
+        "label": "開盤價",
+        "description": "此證券在交易日的第一筆成交價格。"
+      },
+      "dayHigh": {
+        "label": "最高價（當日最高）",
+        "description": "此證券當日的最高成交價格。"
+      },
+      "dayLow": {
+        "label": "最低價（當日最低）",
+        "description": "此證券當日的最低成交價格。"
+      },
+      "previousClose": {
+        "label": "收盤價",
+        "description": "此證券在前一個交易日的最後成交價格。"
+      },
+      "change": {
+        "label": "漲跌",
+        "description": "前一日收盤價與最新價格之間的每股差額。"
+      },
+      "changePercent": {
+        "label": "漲跌幅",
+        "description": "前一日收盤價與目前價格之間的百分比差異。"
+      },
+      "todaysTotalChange": {
+        "label": "今日總變動",
+        "description": "您今天的損益：自前一收盤價以來的每股變動乘以您的股數。"
+      },
+      "volume": {
+        "label": "成交量",
+        "description": "最近一個交易日此投資的成交總量。"
+      },
+      "lastTransactionDate": {
+        "label": "最後交易日期",
+        "description": "此投資最後一次交易的日期。"
+      },
+      "income": {
+        "label": "收入",
+        "description": "您從某項投資收到的利息、股利及資本利得分配，無論以現金支付或再投資。"
+      },
+      "commissions": {
+        "label": "費用與稅金",
+        "description": "某項投資每筆交易與分配的費用與稅金。交易的費用與稅金包含在其成本基礎或賣出所得中，因此也包含在損益中。"
+      },
+      "purchases": {
+        "label": "買進",
+        "description": "您對此投資的總買進成本（不含再投資收入）。"
+      },
+      "sales": {
+        "label": "賣出",
+        "description": "您對此投資的總賣出金額。"
+      },
+      "reinvestments": {
+        "label": "再投資",
+        "description": "此投資的再投資收入總額：每次再投資所增加股份的成本。也計入收入。"
+      },
+      "realizedGains": {
+        "label": "已實現損益",
+        "description": "實際賣出股份所得的損益。不包括您仍持有股份的價值變動。"
+      },
+      "exchangeRate": {
+        "label": "匯率",
+        "description": "將此投資換算為您基準幣別所使用的匯率。"
+      },
+      "lastUpdated": {
+        "label": "最後更新",
+        "description": "此證券最近一次儲存價格的日期。"
+      },
+      "fiftyTwoWeekHigh": {
+        "label": "52週最高價",
+        "description": "此證券過去52週內的最高成交價格（來自已儲存的價格歷史）。"
+      },
+      "fiftyTwoWeekLow": {
+        "label": "52週最低價",
+        "description": "此證券過去52週內的最低成交價格（來自已儲存的價格歷史）。"
+      },
+      "totalReturn1Week": {
+        "label": "總報酬率 - 1週",
+        "description": "一週報酬率（修正迪茲法）：目前市值加上收入與賣出，減去期初市值與買進，再除以期初市值加買進減賣出，各項皆依投資天數加權。"
+      },
+      "totalReturn4Weeks": {
+        "label": "總報酬率 - 4週",
+        "description": "四週投資報酬率。"
+      },
+      "totalReturn3Month": {
+        "label": "總報酬率 - 3個月",
+        "description": "三個月投資報酬率。"
+      },
+      "totalReturn1Year": {
+        "label": "總報酬率 - 1年",
+        "description": "一年投資報酬率。"
+      },
+      "totalReturn3Year": {
+        "label": "總報酬率 - 3年",
+        "description": "三年投資報酬率。"
+      },
+      "totalReturnYtd": {
+        "label": "總報酬率 - 年初至今",
+        "description": "年初至今的投資報酬率。"
+      },
+      "totalReturnAllDates": {
+        "label": "總報酬率 - 所有日期",
+        "description": "所有持有日期內的投資報酬率。"
+      },
+      "totalAnnualizedReturn": {
+        "label": "年化總報酬率",
+        "description": "推估或平均至一年的年度投資報酬率。"
+      }
+    },
+    "removeColumn": "移除{column}",
+    "addColumn": "新增{column}"
   },
   "monteCarloSaveAs": {
     "nameRequired": "名稱為必填"
@@ -1946,6 +2451,9 @@
     "weightingNoPrice": "{symbols} 沒有價格：請在證券頁面重新整理或新增價格。",
     "weightingNoRate": "{pairs} 沒有匯率：請在「貨幣」頁面新增。"
   },
+  "provisionalData": {
+    "notice": "包含估算金額：這些數字中有 {count, plural, other {# 筆金額}}是 Monize 依歷史匯率為跨幣別轉帳的另一方估算的，在該帳戶自己的檔案匯入或金額經確認之前仍是估算值。在交易中搜尋 is:provisional 即可列出它們。"
+  },
   "sankey": {
     "help": "流入的資金經過中間，流向其被花費的去處、被儲蓄或投資的部分以及用於償還債務的部分。預設情況下，報表涵蓋您未關閉的支票、儲蓄、現金、信用卡和信用額度帳戶，這些帳戶之間的轉帳不會顯示。將某個儲蓄帳戶從帳戶篩選中移除，即可看到您轉入其中的金額。信用卡繳款從不算作債務還款：它結清的消費已計為支出。",
     "depthLabel": "細節",
@@ -1957,6 +2465,8 @@
     "cardOutflows": "轉出",
     "unknown": "未知",
     "knownPartOnly": "僅繪製可以換算的部分。",
+    "roundingNote": "每一側的合計只會四捨五入一次，再分配到各個流向，因此圖表能精確對上。所以，這裡的某個類別可能與「依類別分析支出」或「依來源分析收入」中的同一類別相差一分錢（或您貨幣的最小單位），因為這些報表會分別對每個類別四捨五入。",
+    "expenseRefund": "{category}（支出退款）",
     "netRefund": "淨退款：此子類別收到的金額多於支出。",
     "excludedCount": "{count, plural, other {# 筆金額無法換算，未計入上述數字。}}",
     "noData": "此期間沒有收入、支出或轉帳",
@@ -1997,5 +2507,94 @@
   },
   "pdfExport": {
     "generatedAt": "產生時間：{timestamp}"
+  },
+  "statement": {
+    "item": "項目",
+    "amount": "金額",
+    "share": "佔比"
+  },
+  "reportValidation": {
+    "nameRequired": "名稱為必填",
+    "transferMeasureWithBudgetVariance": "轉帳衡量指標不能與預算差異合併使用",
+    "customStartRequired": "自訂時間範圍需要開始日期",
+    "customEndRequired": "自訂時間範圍需要結束日期"
+  },
+  "securityFallback": {
+    "symbol": "未知",
+    "name": "未知證券"
+  },
+  "pivot": {
+    "total": "總計",
+    "corner": "{rows} / {columns}",
+    "swap": "交換列與欄",
+    "expand": "展開 {name}",
+    "collapse": "收合 {name}",
+    "knownPart": "未知（已知 {amount}）",
+    "partial": "（部分）",
+    "shareColumn": "{name} (%)",
+    "withShare": "{amount}（{share}）",
+    "overlapNote": "符合多個標籤的交易會出現在每個標籤之下，因此這些標題的加總可能大於總計。總計中每筆交易只計算一次。",
+    "ownPostings": "{name}（本身）",
+    "drill": "顯示 {where} 中的交易：{amount}",
+    "drillAll": "顯示報表中的所有交易：{amount}",
+    "special": {
+      "uncategorized": "未分類",
+      "noCategory": "無類別",
+      "noGroup": "無群組",
+      "noPayee": "無收款人",
+      "untagged": "無標籤",
+      "noValue": "無 {key}"
+    },
+    "pivotField": {
+      "CATEGORY": "類別",
+      "CATEGORY_GROUP": "類別群組",
+      "PAYEE": "收款人",
+      "ACCOUNT": "帳戶",
+      "ACCOUNT_TYPE": "帳戶類型",
+      "TAG": "標籤",
+      "TAG_KEY": "標籤鍵",
+      "YEAR": "年",
+      "QUARTER": "季",
+      "MONTH": "月",
+      "WEEK": "週"
+    },
+    "investmentPivotField": {
+      "ACCOUNT": "帳戶",
+      "SECURITY": "證券",
+      "SECURITY_TYPE": "證券類型",
+      "CURRENCY": "幣別"
+    },
+    "sort": {
+      "LABEL_ASC": "名稱，A 到 Z",
+      "LABEL_DESC": "名稱，Z 到 A",
+      "TOTAL_DESC": "總計，由高到低",
+      "TOTAL_ASC": "總計，由低到高"
+    },
+    "percentOf": {
+      "NONE": "不顯示百分比",
+      "ROW": "佔列總計的百分比",
+      "COLUMN": "佔欄總計的百分比",
+      "GRAND": "佔總計的百分比"
+    },
+    "form": {
+      "title": "樞紐分析表版面配置",
+      "rows": "列",
+      "columns": "欄",
+      "tagKey": "標籤鍵",
+      "noTagKeys": "您尚未有名稱為 key:value 形式的標籤。將標籤命名為 Project:旅行 A 這樣的形式，即可比較同一個鍵的各個值。",
+      "sortRows": "列排序依據",
+      "sortColumns": "欄排序依據",
+      "percentOf": "顯示百分比",
+      "sameAxes": "欄請選擇與列不同的欄位。",
+      "incomplete": "列與欄請選擇不同的欄位，需要時還要選擇標籤鍵。",
+      "metric": "樞紐分析表顯示合計、計數或平均值。",
+      "help": "每個儲存格是其所在列與欄的數值。總計中每筆交易只計算一次，含有子類別的類別會顯示可收合的小計。",
+      "layout": "版面配置",
+      "layoutList": "持股清單",
+      "layoutPivot": "樞紐分析表",
+      "measure": "數值",
+      "investmentHelp": "每個儲存格是其所在列與欄中持股的數值加總，以您的預設幣別計算。",
+      "count": "持股數量"
+    }
   }
 }

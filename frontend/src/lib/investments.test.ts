@@ -37,6 +37,23 @@ describe('investmentsApi', () => {
     });
   });
 
+  it('getPortfolioValuation fetches /portfolio/valuation with the long timeout', async () => {
+    vi.mocked(apiClient.get).mockResolvedValue({ data: { totalPortfolioValue: 1000 } });
+    await investmentsApi.getPortfolioValuation(['a1', 'a2']);
+    expect(apiClient.get).toHaveBeenCalledWith('/portfolio/valuation', {
+      params: { accountIds: 'a1,a2' },
+      timeout: PORTFOLIO_VALUATION_TIMEOUT_MS,
+    });
+  });
+
+  it('getPortfolioValuation drops its cached answer when investments are invalidated', async () => {
+    vi.mocked(apiClient.get).mockResolvedValue({ data: { totalPortfolioValue: 1000 } });
+    await investmentsApi.getPortfolioValuation();
+    expect(getCached('investments:valuation:all')).toBeDefined();
+    invalidateCache('investments:');
+    expect(getCached('investments:valuation:all')).toBeUndefined();
+  });
+
   it('getAssetAllocation fetches /portfolio/allocation', async () => {
     vi.mocked(apiClient.get).mockResolvedValue({ data: {} });
     await investmentsApi.getAssetAllocation();
@@ -112,6 +129,23 @@ describe('investmentsApi', () => {
     expect(apiClient.get).toHaveBeenCalledWith('/investment-transactions', {
       params: { page: 1, limit: 20 },
     });
+  });
+
+  it('getTransactions sends several securities as one comma-separated list, and the search', async () => {
+    vi.mocked(apiClient.get).mockResolvedValue({ data: { data: [], pagination: {} } });
+    await investmentsApi.getTransactions({
+      securityIds: ['sec-1', 'sec-2'],
+      search: 'has:fees',
+    });
+    expect(apiClient.get).toHaveBeenCalledWith('/investment-transactions', {
+      params: { securityIds: 'sec-1,sec-2', search: 'has:fees' },
+    });
+  });
+
+  it('getTransactions sends no securityIds for an empty list', async () => {
+    vi.mocked(apiClient.get).mockResolvedValue({ data: { data: [], pagination: {} } });
+    await investmentsApi.getTransactions({ securityIds: [] });
+    expect(apiClient.get).toHaveBeenCalledWith('/investment-transactions', { params: {} });
   });
 
   describe('getAllTransactionPages', () => {
@@ -281,6 +315,20 @@ describe('investmentsApi', () => {
     expect(apiClient.post).toHaveBeenCalledWith('/securities/s-1/activate');
   });
 
+  // The portfolio values only active securities, and an asset class's delete
+  // rewrites every security's weightings (INV-CACHE-001).
+  it.each([
+    ['deactivateSecurity', () => investmentsApi.deactivateSecurity('s-1')],
+    ['activateSecurity', () => investmentsApi.activateSecurity('s-1')],
+    ['deleteAssetOption', () => investmentsApi.deleteAssetOption('Equity')],
+  ])('%s drops the cached portfolio summary', async (_name, write) => {
+    vi.mocked(apiClient.post).mockResolvedValue({ data: { id: 's-1' } });
+    vi.mocked(apiClient.delete).mockResolvedValue({ data: { name: 'Equity', removedFrom: 2 } });
+    setCache('investments:summary:all', { totalValue: 1 });
+    await write();
+    expect(getCached('investments:summary:all')).toBeUndefined();
+  });
+
   it('searchSecurities fetches /securities/search', async () => {
     vi.mocked(apiClient.get).mockResolvedValue({ data: [] });
     await investmentsApi.searchSecurities('AAPL');
@@ -316,6 +364,48 @@ describe('investmentsApi', () => {
       { securityIds: ['s-1', 's-2'] },
       { timeout: 120_000 },
     );
+  });
+
+  it('refreshSelectedPrices sends more ids than the route takes in batches, and adds up the answers', async () => {
+    // The route refuses a list over REFRESH_SELECTED_MAX_IDS outright, so a
+    // catalog of 250 trading securities was never refreshed at all.
+    const ids = Array.from({ length: 250 }, (_, i) => `s-${i}`);
+    vi.mocked(apiClient.post)
+      .mockResolvedValueOnce({ data: { totalSecurities: 100, updated: 100, failed: 0, skipped: 0, results: [], lastUpdated: '2026-11-23T15:00:01Z' } })
+      .mockResolvedValueOnce({ data: { totalSecurities: 100, updated: 98, failed: 2, skipped: 0, results: [{ symbol: 'X', success: false }, { symbol: 'Y', success: false }], lastUpdated: '2026-11-23T15:00:02Z' } })
+      .mockResolvedValueOnce({ data: { totalSecurities: 50, updated: 50, failed: 0, skipped: 0, results: [], lastUpdated: '2026-11-23T15:00:03Z' } });
+
+    const result = await investmentsApi.refreshSelectedPrices(ids);
+
+    const sent = vi.mocked(apiClient.post).mock.calls.map(
+      ([, body]) => (body as { securityIds: string[] }).securityIds,
+    );
+    expect(sent.map((batch) => batch.length)).toEqual([100, 100, 50]);
+    expect(sent.flat()).toEqual(ids);
+    expect(result).toEqual({
+      totalSecurities: 250,
+      updated: 248,
+      failed: 2,
+      skipped: 0,
+      results: [{ symbol: 'X', success: false }, { symbol: 'Y', success: false }],
+      lastUpdated: '2026-11-23T15:00:03Z',
+    });
+  });
+
+  it('refreshSelectedPrices drops the caches a written batch moved when a later batch fails', async () => {
+    vi.mocked(apiClient.get).mockResolvedValue({ data: { totalValue: 1000 } });
+    await investmentsApi.getPortfolioSummary();
+    vi.mocked(apiClient.post)
+      .mockResolvedValueOnce({ data: { totalSecurities: 100, updated: 3, failed: 0, skipped: 0, results: [], lastUpdated: '' } })
+      .mockRejectedValueOnce(new Error('timeout'));
+
+    await expect(
+      investmentsApi.refreshSelectedPrices(Array.from({ length: 101 }, (_, i) => `s-${i}`)),
+    ).rejects.toThrow('timeout');
+
+    vi.mocked(apiClient.get).mockClear();
+    await investmentsApi.getPortfolioSummary();
+    expect(apiClient.get).toHaveBeenCalled();
   });
 
   it('refreshSelectedPrices drops the investments cache when a price was written', async () => {
@@ -432,6 +522,17 @@ describe('investmentsApi', () => {
     expect(result.holdingsUpdated).toBe(2);
   });
 
+  it('rebuildHoldings drops the cached balances, not only the investment reads (INV-CACHE-001)', async () => {
+    setCache('accounts:all:false', [{ id: 'brokerage' }]);
+    setCache('budgets:dashboard', { spent: 1 });
+    vi.mocked(apiClient.post).mockResolvedValue({
+      data: { holdingsCreated: 0, holdingsUpdated: 1, holdingsDeleted: 0 },
+    });
+    await investmentsApi.rebuildHoldings();
+    expect(getCached('accounts:all:false')).toBeUndefined();
+    expect(getCached('budgets:dashboard')).toBeUndefined();
+  });
+
   it('getHoldingAt passes params', async () => {
     vi.mocked(apiClient.get).mockResolvedValue({ data: { quantity: 10, averageCost: 50 } });
     await investmentsApi.getHoldingAt({
@@ -464,6 +565,13 @@ describe('investmentsApi', () => {
     vi.mocked(apiClient.delete).mockResolvedValue({});
     await investmentsApi.deleteSecurity('s-1');
     expect(apiClient.delete).toHaveBeenCalledWith('/securities/s-1');
+  });
+
+  it('deleteSecurity drops the cached favourites and investment views', async () => {
+    vi.mocked(apiClient.delete).mockResolvedValue({});
+    setCache('investments:favouriteSecurities', [{ id: 's-1' }]);
+    await investmentsApi.deleteSecurity('s-1');
+    expect(getCached('investments:favouriteSecurities')).toBeUndefined();
   });
 
   it('getUsedSecurityIds fetches /securities/used', async () => {
@@ -606,6 +714,13 @@ describe('investmentsApi', () => {
         const result = await investmentsApi.recomputeSecurityBondPrices('s-1');
         expect(apiClient.post).toHaveBeenCalledWith('/bonds/securities/s-1/recompute');
         expect(result).toEqual({ written: 0, deleted: 0 });
+      });
+
+      it('drops the cached balances when rows were written, as a stored price does (INV-CACHE-001)', async () => {
+        setCache('accounts:all:false', [{ id: 'brokerage' }]);
+        vi.mocked(apiClient.post).mockResolvedValue({ data: { written: 1, deleted: 0 } });
+        await investmentsApi.recomputeSecurityBondPrices('s-1');
+        expect(getCached('accounts:all:false')).toBeUndefined();
       });
 
       it('drops the cached prices when rows were written', async () => {
@@ -800,6 +915,21 @@ describe('investmentsApi valuation-input writes (INV-CACHE-001)', () => {
   it('createSecurityPrice drops the valuation caches', async () => {
     vi.mocked(apiClient.post).mockResolvedValue({ data: { id: 1 } });
     await investmentsApi.createSecurityPrice('s1', { price: 1 } as any);
+    expectDropped();
+  });
+
+  it('refreshSelectedPrices drops the valuation caches when a price was written', async () => {
+    // A stored quote moves every investment account's market value as well as
+    // the portfolio; the automatic refresh writes some every 15 minutes while
+    // a market is open.
+    vi.mocked(apiClient.post).mockResolvedValue({ data: { updated: 1 } });
+    await investmentsApi.refreshSelectedPrices(['s1']);
+    expectDropped();
+  });
+
+  it('refreshPrices drops the valuation caches', async () => {
+    vi.mocked(apiClient.post).mockResolvedValue({ data: { updated: 1 } });
+    await investmentsApi.refreshPrices();
     expectDropped();
   });
 

@@ -20,6 +20,8 @@
     "typeExpense": "[XX-Expense-XX]",
     "typeUnknown": "[XX-Direction unknown-XX]",
     "amountUnavailable": "[XX-Amount unavailable-XX]",
+    "estimated": "[XX-Estimated-XX]",
+    "estimateUnknown": "[XX-Estimate unknown: enter the amount when you post it-XX]",
     "button": "[XX-View Bills &amp; Deposits-XX]"
   },
   "mortgageReminder": {
@@ -82,7 +84,7 @@
     "labelBudgeted": "[XX-Budgeted-XX]",
     "labelSpent": "[XX-Spent-XX]",
     "labelRemaining": "[XX-Remaining-XX]",
-    "percentUsed": "[XX-{{ percent }}% used-XX]",
+    "percentUsed": "[XX-{{ percent }} used-XX]",
     "topCategories": "[XX-Top Categories-XX]",
     "button": "[XX-View Budget Dashboard-XX]"
   },
@@ -256,6 +258,14 @@
       "todayTitle": "[XX-{{ name }}: warranty expires today-XX]",
       "todayMessage": "[XX-The warranty for {{ name }} expires today, {{ date }}. Open to review its documents or record a claim.-XX]"
     },
+    "security": {
+      "oauthTitle": "[XX-New app connected: {{ clientName }}-XX]",
+      "oauthMessage": "[XX-The application {{ clientName }} was just granted access to your Monize account. If this wasn't you, change your password now: that revokes every connected application's access.-XX]",
+      "oauthConnectedTitle": "[XX-New app connected to your Monize account-XX]",
+      "oauthConnectedMessage": "[XX-An application calling itself {{ clientName }} was granted access, and its authorizations go to {{ destination }}. If this wasn't you, revoke it in Settings under Connected Apps.-XX]",
+      "relayTitle": "[XX-A new connection answered your AI chat-XX]",
+      "relayMessage": "[XX-A connection that has not answered your Monize AI chat before just picked up a prompt. If you did not connect this assistant, change your password.-XX]"
+    },
     "payrollDeduction": {
       "resetTitle": "[XX-{{ category }}: confirm next year's maximum-XX]",
       "resetMessage": "[XX-The {{ category }} deduction on {{ bill }} resets on {{ date }}. Update the yearly maximum if it changes; otherwise {{ amount }} applies again.-XX]"
@@ -309,6 +319,7 @@
       }
     },
     "budget": {
+      "floatLineName": "[XX-Float-XX]",
       "overTitle": "[XX-{{ category }} is over budget-XX]",
       "overMessage": "[XX-You have spent {{ amount }} of your {{ limit }} budget for {{ category }} ({{ percent }}%).-XX]",
       "criticalTitle": "[XX-{{ category }} approaching limit-XX]",
@@ -319,7 +330,10 @@
       "flexTitle": "[XX-Flex group \"{{ group }}\" at {{ percent }}%-XX]",
       "flexMessage": "[XX-The \"{{ group }}\" flex group has used {{ spent }} of its combined {{ budgeted }} budget ({{ percent }}%).-XX]",
       "incomeTitle": "[XX-Income below expected-XX]",
-      "incomeMessage": "[XX-Your actual income ({{ actual }}) is at {{ ratio }}% of expected income ({{ expected }}) at this point in the period.-XX]",
+      "incomeMessage": "[XX-Your total budget funding ({{ actual }}) is at {{ ratio }}% of expected income ({{ expected }}) at this point in the period.-XX]",
+      "netActivityTitle": "[XX-Budget activity-XX]",
+      "netSpendingMessage": "[XX-Net spending: {{ spent }}. Budget: {{ budgeted }}.-XX]",
+      "netIncomeMessage": "[XX-Net budget funding: {{ actual }}. Expected income to date: {{ expected }}.-XX]",
       "milestoneTitle": "[XX-Budget on track-XX]",
       "milestoneMessage": "[XX-You are {{ progress }}% through the period and have only used {{ percent }}% of your total budget. Keep it up!-XX]",
       "seasonalTitle": "[XX-Seasonal spike expected for {{ category }}-XX]",
@@ -343,7 +357,9 @@
       "importedTitle": "[XX-{{ institution }}: new transactions imported-XX]",
       "importedMessage": "[XX-Transactions imported from {{ institution }} by the daily sync: {{ imported }}.-XX]",
       "importedNoneTitle": "[XX-{{ institution }}: no new transactions-XX]",
-      "importedNoneMessage": "[XX-The daily sync of {{ institution }} found no new transactions.-XX]"
+      "importedNoneMessage": "[XX-The daily sync of {{ institution }} found no new transactions.-XX]",
+      "duplicatesHeldTitle": "[XX-{{ institution }}: possible duplicates to review-XX]",
+      "duplicatesHeldMessage": "[XX-The daily sync of {{ institution }} held back transactions that look like ones already in your accounts: {{ held }}. Open bank sync settings to decide what to do with them.-XX]"
     },
     "bond": {
       "maturitySoonTitle": "[XX-{{ series }} matures on {{ date }}-XX]",
@@ -361,6 +377,7 @@
         "RATE_UNKNOWN": "[XX-a rate it depends on is not published yet-XX]",
         "TERMS_INCOMPLETE": "[XX-the terms of the series are incomplete-XX]",
         "PURCHASE_OUTSIDE_SALE_WINDOW": "[XX-a purchase date is outside the sale window of the series-XX]",
+        "PURCHASE_AFTER_MATURITY": "[XX-a purchase date is on or after the maturity of the series-XX]",
         "other": "[XX-it cannot be worked out from the data stored-XX]"
       },
       "benchmarkTitle": "[XX-{{ benchmark }}: new observation {{ observation }}-XX]",
@@ -377,6 +394,7 @@
         "observationNoPublisher": "[XX-the {{ observation }} observation of {{ benchmark }} is not stored: it is not published yet, or the feed has not been fetched since; refresh on the bond page-XX]",
         "terms": "[XX-the terms of {{ series }} are incomplete; refresh the series on the bond page-XX]",
         "purchase": "[XX-a purchase of {{ series }} on {{ date }} is outside its sale window ({{ from }} to {{ to }}); correct the purchase date-XX]",
+        "purchaseAfterMaturity": "[XX-a purchase of {{ series }} on {{ date }} is on or after its maturity ({{ maturity }}); correct the purchase date-XX]",
         "lots": "[XX-the lots cannot be derived from the ledger ({{ code }}); correct the ledger-XX]",
         "lotsRow": "[XX-the {{ action }} dated {{ date }} makes the lots impossible to derive ({{ code }}); correct the transaction-XX]",
         "lotsRowSeries": "[XX-the {{ action }} dated {{ date }} is not placed in a series ({{ code }}); choose the series on that transaction-XX]",

@@ -14,6 +14,19 @@ vi.mock('@hookform/resolvers/zod', () => ({
 }));
 
 vi.mock('@/lib/categoryUtils', () => ({
+  // The holder-aware builders, as the real ones shape them: "Parent: Child"
+  // labels, Transfer categories only where a transfer holds the category.
+  buildCategoryPickerOptions: (cats: any[], holder: string, toOption: (c: any, label: string) => unknown) =>
+    (cats || [])
+      .filter((c: any) => holder === 'transfer' || c.categoryType !== 'transfer')
+      .map((c: any) => {
+        const p = (cats || []).find((x: any) => x.id === c.parentId);
+        return toOption(c, p ? `${p.name}: ${c.name}` : c.name);
+      }),
+  getCategorySelectOptionsFor: (cats: any[], holder: string) =>
+    (cats || [])
+      .filter((c: any) => holder === 'transfer' || c.categoryType !== 'transfer')
+      .map((c: any) => ({ value: c.id, label: c.name })),
   buildCategoryTree: (cats: any[]) => cats.map((c: any) => ({ category: c, level: 0 })),
 }));
 
@@ -119,6 +132,62 @@ describe('PayeeForm', () => {
       expect(submit).toHaveBeenCalledWith(
         expect.objectContaining({ website: 'starbucks.com' }),
       );
+    });
+  });
+
+  describe('abbreviations', () => {
+    it('submits the comma-separated field as a trimmed list without repeats', async () => {
+      const submit = vi.fn().mockResolvedValue(undefined);
+      render(<PayeeForm categories={categories} onSubmit={submit} onCancel={onCancel} />);
+
+      fireEvent.change(screen.getByLabelText('Payee Name'), { target: { value: 'Home Depot' } });
+      fireEvent.change(screen.getByLabelText('Abbreviations (optional)'), {
+        target: { value: ' hd, Depot ,, HD ' },
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByText('Create Payee'));
+      });
+
+      expect(submit).toHaveBeenCalledWith(expect.objectContaining({ abbreviations: ['hd', 'Depot'] }));
+    });
+
+    it('shows the stored list when editing, and sends an emptied field as an empty list', async () => {
+      const submit = vi.fn().mockResolvedValue(undefined);
+      const payee = { id: 'p1', name: 'Home Depot', defaultCategoryId: null, notes: '', abbreviations: ['hd', 'depot'] } as any;
+      await act(async () => {
+        render(<PayeeForm payee={payee} categories={categories} onSubmit={submit} onCancel={onCancel} />);
+      });
+      const field = screen.getByLabelText('Abbreviations (optional)');
+      expect(field).toHaveValue('hd, depot');
+
+      fireEvent.change(field, { target: { value: '' } });
+      await act(async () => {
+        fireEvent.click(screen.getByText('Update Payee'));
+      });
+      expect(submit).toHaveBeenCalledWith(expect.objectContaining({ abbreviations: [] }));
+    });
+
+    it('shows a taken abbreviation on its field, with the server message naming the holder', async () => {
+      const refusal = Object.assign(new Error('409'), {
+        response: {
+          data: {
+            errorCode: 'PAYEE_ABBREVIATION_TAKEN',
+            message: 'The abbreviation "gr" is already used by the category Groceries',
+          },
+        },
+      });
+      const submit = vi.fn().mockRejectedValue(refusal);
+      render(<PayeeForm categories={categories} onSubmit={submit} onCancel={onCancel} />);
+
+      fireEvent.change(screen.getByLabelText('Payee Name'), { target: { value: 'Grocer' } });
+      fireEvent.change(screen.getByLabelText('Abbreviations (optional)'), { target: { value: 'gr' } });
+      await act(async () => {
+        fireEvent.click(screen.getByText('Create Payee'));
+      });
+
+      expect(
+        await screen.findByText('The abbreviation "gr" is already used by the category Groceries'),
+      ).toBeInTheDocument();
     });
   });
 

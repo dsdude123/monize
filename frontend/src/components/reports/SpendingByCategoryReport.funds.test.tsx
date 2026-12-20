@@ -20,8 +20,8 @@ vi.mock("@/hooks/useNumberFormat", async () => {
   };
 });
 
-vi.mock("@/hooks/useDateRange", () => ({
-  useDateRange: () => ({
+vi.mock("@/hooks/useReportPeriod", () => ({
+  useReportPeriod: () => ({
     dateRange: "1y",
     setDateRange: vi.fn(),
     startDate: "",
@@ -71,6 +71,11 @@ vi.mock("@/lib/accounts", () => ({
 const mockGetAllTags = vi.fn();
 vi.mock("@/lib/tags", () => ({
   tagsApi: { getAll: (...args: any[]) => mockGetAllTags(...args) },
+}));
+
+// The category-group filter loads the user's groups; none hides its controls.
+vi.mock("@/lib/category-groups", () => ({
+  categoryGroupsApi: { getAll: () => Promise.resolve([]) },
 }));
 
 vi.mock("@/lib/logger", () => ({

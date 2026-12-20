@@ -1,18 +1,24 @@
+import { exactly } from '@/test/exact-conversion';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act, within, cleanup } from '@/test/render';
 import * as nextNavigation from 'next/navigation';
 import { AccountList } from './AccountList';
 import { Account } from '@/types/account';
+import type { Institution } from '@/types/institution';
 import type { UserPreferences } from '@/types/auth';
 import { usePreferencesStore } from '@/store/preferencesStore';
 import { accountsApi } from '@/lib/accounts';
 import { useDensityStore } from '@/store/densityStore';
+
+/** Where the list keeps a status the reader picked. */
+const STATUS_KEY = 'accounts.filter.statusChoice';
 
 vi.mock('@/lib/accounts', () => ({
   accountsApi: {
     close: vi.fn().mockResolvedValue(undefined),
     reopen: vi.fn().mockResolvedValue(undefined),
     delete: vi.fn().mockResolvedValue(undefined),
+    canDelete: vi.fn().mockResolvedValue({ canDelete: true }),
     update: vi.fn().mockResolvedValue(undefined),
     setDelegateFavourite: vi.fn().mockResolvedValue(undefined),
   },
@@ -67,7 +73,7 @@ function createAccount(overrides: Partial<Account> = {}): Account {
     closedDate: null,
     isFavourite: false,
     favouriteSortOrder: 0,
-    excludeFromNetWorth: false,
+    excludeFromNetWorth: false, isTaxAdvantaged: false,
     paymentAmount: null,
     paymentFrequency: null,
     paymentStartDate: null,
@@ -104,6 +110,9 @@ describe('AccountList', () => {
     exchangeMocks.convertToDefault.mockImplementation((n: number) => n);
     // Clear localStorage to reset persisted filter/sort/density state
     localStorage.clear();
+    // Most cases here are about closed rows, written when the list opened on
+    // All; they choose All. The Active default has its own cases.
+    localStorage.setItem(STATUS_KEY, JSON.stringify(''));
   });
 
   it('renders empty state when no accounts', () => {
@@ -111,7 +120,7 @@ describe('AccountList', () => {
       <AccountList
         accounts={[]}
         onEdit={mockOnEdit}
-        defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh}
+        defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh}
       />
     );
 
@@ -132,7 +141,7 @@ describe('AccountList', () => {
       <AccountList
         accounts={accounts}
         onEdit={mockOnEdit}
-        defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh}
+        defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh}
       />
     );
 
@@ -149,7 +158,7 @@ describe('AccountList', () => {
       <AccountList
         accounts={accounts}
         onEdit={mockOnEdit}
-        defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh}
+        defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh}
       />
     );
 
@@ -170,7 +179,7 @@ describe('AccountList', () => {
       <AccountList
         accounts={[closedAccount]}
         onEdit={mockOnEdit}
-        defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh}
+        defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh}
       />
     );
 
@@ -193,7 +202,7 @@ describe('AccountList', () => {
       <AccountList
         accounts={accounts}
         onEdit={mockOnEdit}
-        defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh}
+        defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh}
       />
     );
 
@@ -212,7 +221,7 @@ describe('AccountList', () => {
       <AccountList
         accounts={accounts}
         onEdit={mockOnEdit}
-        defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh}
+        defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh}
       />
     );
 
@@ -249,7 +258,7 @@ describe('AccountList', () => {
         <AccountList
           accounts={[createAccount()]}
           onEdit={mockOnEdit}
-          defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh}
+          defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh}
         />
       );
       expect(screen.getByRole('button', { name: 'Edit' })).toHaveTextContent('Edit');
@@ -279,7 +288,7 @@ describe('AccountList', () => {
       <AccountList
         accounts={accounts}
         onEdit={mockOnEdit}
-        defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh}
+        defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh}
       />
     );
 
@@ -296,7 +305,7 @@ describe('AccountList', () => {
       <AccountList
         accounts={[deletableAccount]}
         onEdit={mockOnEdit}
-        defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh}
+        defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh}
       />
     );
 
@@ -308,20 +317,20 @@ describe('AccountList', () => {
     expect(screen.getByText(/Are you sure you want to permanently delete/)).toBeInTheDocument();
   });
 
-  it('shows Close button disabled when balance is non-zero', () => {
+  it('offers the Close button when the account still holds a balance', () => {
     const account = createAccount({ currentBalance: 500 });
 
     render(
       <AccountList
         accounts={[account]}
         onEdit={mockOnEdit}
-        defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh}
+        defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh}
       />
     );
 
     // The "Close" button in the actions column (not the filter "Closed" button)
     const closeButton = screen.getByRole('button', { name: 'Close' });
-    expect(closeButton).toBeDisabled();
+    expect(closeButton).not.toBeDisabled();
   });
 
   // --- New tests for improved coverage ---
@@ -336,7 +345,7 @@ describe('AccountList', () => {
     ];
 
     render(
-      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     expect(screen.getByText('Chequing Acct')).toBeInTheDocument();
@@ -362,11 +371,14 @@ describe('AccountList', () => {
     ];
 
     render(
-      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
-    expect(screen.getByText('$2500.50')).toBeInTheDocument();
-    expect(screen.getByText('$-300.00')).toBeInTheDocument();
+    // The account's row and its group's total both read as the figure.
+    const figure = (text: string) =>
+      screen.getAllByText((_, el) => !!el && el.classList.contains('ui-money') && el.textContent === text);
+    expect(figure('$2500.50').length).toBeGreaterThan(0);
+    expect(figure('$-300.00').length).toBeGreaterThan(0);
   });
 
   it('displays currency code for non-default currency accounts', () => {
@@ -375,7 +387,7 @@ describe('AccountList', () => {
     ];
 
     render(
-      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     // Non-default currency appends currency code
@@ -386,7 +398,7 @@ describe('AccountList', () => {
     const account = createAccount({ canDelete: false });
 
     render(
-      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     expect(screen.queryByText('Delete')).not.toBeInTheDocument();
@@ -399,7 +411,7 @@ describe('AccountList', () => {
     ];
 
     render(
-      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     expect(screen.getByText('2 of 2 accounts')).toBeInTheDocument();
@@ -424,7 +436,7 @@ describe('AccountList', () => {
     ];
 
     render(
-      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     // Click the "Closed" status filter button in the segmented control
@@ -446,7 +458,7 @@ describe('AccountList', () => {
     ];
 
     render(
-      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     expect(screen.getByText('2 of 2 accounts')).toBeInTheDocument();
@@ -466,7 +478,7 @@ describe('AccountList', () => {
     ];
 
     render(
-      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     const netWorthFilter = screen.getByDisplayValue('Net Worth: All');
@@ -484,7 +496,7 @@ describe('AccountList', () => {
     ];
 
     render(
-      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     expect(screen.queryByDisplayValue('Net Worth: All')).not.toBeInTheDocument();
@@ -497,7 +509,7 @@ describe('AccountList', () => {
     ];
 
     render(
-      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     fireEvent.change(screen.getByLabelText('Search accounts by name'), {
@@ -516,7 +528,7 @@ describe('AccountList', () => {
     ];
 
     render(
-      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     fireEvent.change(screen.getByLabelText('Search accounts by name'), {
@@ -535,7 +547,7 @@ describe('AccountList', () => {
     ];
 
     render(
-      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     // Open the account-type multi-select. Options render as checkboxes ordered
@@ -563,7 +575,7 @@ describe('AccountList', () => {
 
     it('renders as a slider, not a checkbox', () => {
       render(
-        <AccountList accounts={ownAndJoint()} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={ownAndJoint()} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       const toggle = screen.getByRole('switch', { name: 'Shared with me' });
@@ -577,7 +589,7 @@ describe('AccountList', () => {
 
     it('is hidden when nothing is shared with the caller', () => {
       render(
-        <AccountList accounts={[createAccount({ id: 'a1', name: 'My Chequing' })]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={[createAccount({ id: 'a1', name: 'My Chequing' })]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       expect(
@@ -588,7 +600,7 @@ describe('AccountList', () => {
 
     it('narrows the list to shared accounts when switched on', () => {
       render(
-        <AccountList accounts={ownAndJoint()} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={ownAndJoint()} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       fireEvent.click(screen.getByRole('switch', { name: 'Shared with me' }));
@@ -603,7 +615,7 @@ describe('AccountList', () => {
 
     it('switches back off, restoring the full list', () => {
       render(
-        <AccountList accounts={ownAndJoint()} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={ownAndJoint()} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       const toggle = () => screen.getByRole('switch', { name: 'Shared with me' });
@@ -620,7 +632,7 @@ describe('AccountList', () => {
       localStorage.setItem('accounts.filter.joint', JSON.stringify('joint'));
 
       render(
-        <AccountList accounts={[createAccount({ id: 'a1', name: 'My Chequing' })]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={[createAccount({ id: 'a1', name: 'My Chequing' })]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       expect(
@@ -638,7 +650,7 @@ describe('AccountList', () => {
     ];
 
     render(
-      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Filter by account type' }));
@@ -660,7 +672,7 @@ describe('AccountList', () => {
     ];
 
     render(
-      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     expect(screen.getByText('1 of 2 accounts')).toBeInTheDocument();
@@ -675,7 +687,7 @@ describe('AccountList', () => {
     ];
 
     render(
-      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     // A search matching nothing empties the list and surfaces Clear Filters.
@@ -698,7 +710,7 @@ describe('AccountList', () => {
     ];
 
     render(
-      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     // Filter by closed status when all accounts are active
@@ -719,7 +731,7 @@ describe('AccountList', () => {
     ];
 
     render(
-      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     // Click on Balance header to sort
@@ -746,7 +758,7 @@ describe('AccountList', () => {
     ];
 
     render(
-      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     // Groups are rendered Chequing → Savings regardless of input order.
@@ -766,7 +778,7 @@ describe('AccountList', () => {
     ];
 
     render(
-      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     // Click on Status header to sort by status
@@ -788,7 +800,7 @@ describe('AccountList', () => {
     ];
 
     render(
-      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     fireEvent.click(screen.getByText('Last Reconciled'));
@@ -808,7 +820,7 @@ describe('AccountList', () => {
     ];
 
     render(
-      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     fireEvent.click(screen.getByText('Unreconciled'));
@@ -831,7 +843,7 @@ describe('AccountList', () => {
     const account = createAccount({ currentBalance: 0 });
 
     render(
-      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     const closeButton = screen.getByRole('button', { name: 'Close' });
@@ -842,7 +854,7 @@ describe('AccountList', () => {
     const account = createAccount({ currentBalance: 0 });
 
     render(
-      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     // Click Close to open dialog
@@ -864,11 +876,54 @@ describe('AccountList', () => {
     });
   });
 
+  it('says the balance stays and still counts when closing an account that holds one', async () => {
+    const account = createAccount({ currentBalance: 250, excludeFromNetWorth: false });
+
+    render(
+      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+
+    expect(screen.getByText(/Its balance of .*250.* stays in the account and still counts toward your net worth/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close Account' }));
+    await waitFor(() => {
+      expect(accountsApi.close).toHaveBeenCalledWith(account.id);
+    });
+  });
+
+  it('says an excluded account\'s balance is not counted when closing it', () => {
+    const account = createAccount({ currentBalance: -42.1, excludeFromNetWorth: true });
+
+    render(
+      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+
+    expect(screen.getByText(/The account is excluded from net worth, so the balance is not counted there/)).toBeInTheDocument();
+    expect(screen.queryByText(/still counts toward your net worth/)).not.toBeInTheDocument();
+  });
+
+  it('keeps the plain close message for an empty account', () => {
+    const account = createAccount({ currentBalance: 0 });
+
+    render(
+      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+
+    expect(screen.getByText(/A closed account cannot be changed until you reopen it/)).toBeInTheDocument();
+    expect(screen.queryByText(/Its balance of/)).not.toBeInTheDocument();
+  });
+
   it('cancels close dialog without closing account', () => {
     const account = createAccount({ currentBalance: 0 });
 
     render(
-      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     // Click Close to open dialog
@@ -883,11 +938,39 @@ describe('AccountList', () => {
     expect(accountsApi.close).not.toHaveBeenCalled();
   });
 
+  it('shows what still uses the account, linked, when the delete is refused with 409', async () => {
+    const account = createAccount({ canDelete: true });
+    (accountsApi.delete as ReturnType<typeof vi.fn>).mockRejectedValueOnce({
+      response: {
+        status: 409,
+        data: {
+          errorCode: 'RECORD_IN_USE',
+          errors: [
+            { kind: 'transactions', count: 4 },
+            { kind: 'loanAccounts', count: 1, ids: ['loan-1'] },
+            { kind: 'bankSyncLinks', count: 1 },
+          ],
+        },
+      },
+    });
+
+    render(
+      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
+    );
+    fireEvent.click(screen.getByText('Delete'));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Account' }));
+
+    expect(await screen.findByText(`Cannot delete "${account.name}"`)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '4 transactions' })).toHaveAttribute('href', `/transactions?accountId=${account.id}`);
+    expect(screen.getByRole('link', { name: '1 loan account' })).toHaveAttribute('href', '/accounts/loan-1');
+    expect(mockOnRefresh).not.toHaveBeenCalled();
+  });
+
   it('confirms delete and calls API', async () => {
     const account = createAccount({ canDelete: true });
 
     render(
-      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     // Click Delete to open dialog
@@ -929,7 +1012,7 @@ describe('AccountList', () => {
     ];
 
     render(
-      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     fireEvent.click(screen.getByText('Delete'));
@@ -948,11 +1031,76 @@ describe('AccountList', () => {
     expect(deleteMock.mock.calls[1][0]).toBe('cash-1');
   });
 
+  describe('a pair whose half is refused', () => {
+    const pair = () => [
+      createAccount({
+        id: 'broker-1',
+        name: 'TFSA - Brokerage',
+        accountType: 'INVESTMENT',
+        accountSubType: 'INVESTMENT_BROKERAGE',
+        linkedAccountId: 'cash-1',
+        canDelete: true,
+      }),
+      createAccount({
+        id: 'cash-1',
+        name: 'TFSA - Cash',
+        accountType: 'INVESTMENT',
+        accountSubType: 'INVESTMENT_CASH',
+        linkedAccountId: 'broker-1',
+        canDelete: true,
+      }),
+    ];
+    const refusal = {
+      response: {
+        status: 409,
+        data: { errorCode: 'RECORD_IN_USE', errors: [{ kind: 'transactions', count: 2 }] },
+      },
+    };
+    const deleteAll = () => {
+      render(
+        <AccountList accounts={pair()} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
+      );
+      fireEvent.click(screen.getByText('Delete'));
+      fireEvent.click(screen.getByRole('button', { name: 'Delete Account' }));
+    };
+    const canDeleteMock = () => accountsApi.canDelete as ReturnType<typeof vi.fn>;
+    afterEach(() => canDeleteMock().mockResolvedValue({ canDelete: true }));
+
+    it.each([
+      ['the brokerage', 'broker-1', 'TFSA - Brokerage'],
+      ['the cash half', 'cash-1', 'TFSA - Cash'],
+    ])('deletes neither half when %s cannot be deleted, and names that half', async (_label, blockedId, name) => {
+      canDeleteMock().mockImplementation(async (id: string) => ({ canDelete: id !== blockedId }));
+      (accountsApi.delete as ReturnType<typeof vi.fn>).mockRejectedValueOnce(refusal);
+
+      deleteAll();
+
+      expect(await screen.findByText(`Cannot delete "${name}"`)).toBeInTheDocument();
+      // Only the blocked half is asked to delete, to obtain its entries.
+      expect(accountsApi.delete).toHaveBeenCalledTimes(1);
+      expect(accountsApi.delete).toHaveBeenCalledWith(blockedId);
+      expect(screen.getByRole('link', { name: '2 transactions' })).toHaveAttribute('href', `/transactions?accountId=${blockedId}`);
+    });
+
+    it('refreshes the list and names the second half when its delete is refused after the first succeeded', async () => {
+      canDeleteMock().mockResolvedValue({ canDelete: true });
+      (accountsApi.delete as ReturnType<typeof vi.fn>)
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(refusal);
+
+      deleteAll();
+
+      expect(await screen.findByText('Cannot delete "TFSA - Cash"')).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: '2 transactions' })).toHaveAttribute('href', '/transactions?accountId=cash-1');
+      expect(mockOnRefresh).toHaveBeenCalled();
+    });
+  });
+
   it('deletes only the account itself when it has no linked ledger', async () => {
     const account = createAccount({ canDelete: true });
 
     render(
-      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     fireEvent.click(screen.getByText('Delete'));
@@ -992,7 +1140,7 @@ describe('AccountList', () => {
         brokerageMarketValues={new Map([['broker-1', 0]])}
         unpricedHoldingCounts={new Map([['broker-1', 0]])}
         onEdit={mockOnEdit}
-        defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh}
+        defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh}
       />
     );
 
@@ -1005,11 +1153,49 @@ describe('AccountList', () => {
     expect(accountsApi.close).toHaveBeenCalledWith('broker-1');
   });
 
+  it('reads the net-worth exclusion of the cash half that holds a pair\'s balance', () => {
+    const accounts = [
+      createAccount({
+        id: 'broker-1',
+        name: 'TFSA - Brokerage',
+        accountType: 'INVESTMENT',
+        accountSubType: 'INVESTMENT_BROKERAGE',
+        linkedAccountId: 'cash-1',
+        currentBalance: 0,
+        excludeFromNetWorth: false,
+      }),
+      createAccount({
+        id: 'cash-1',
+        name: 'TFSA - Cash',
+        accountType: 'INVESTMENT',
+        accountSubType: 'INVESTMENT_CASH',
+        linkedAccountId: 'broker-1',
+        currentBalance: 300,
+        excludeFromNetWorth: true,
+      }),
+    ];
+
+    render(
+      <AccountList
+        accounts={accounts}
+        brokerageMarketValues={new Map([['broker-1', 0]])}
+        unpricedHoldingCounts={new Map([['broker-1', 0]])}
+        onEdit={mockOnEdit}
+        defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh}
+      />
+    );
+
+    fireEvent.click(screen.getByText('Close'));
+
+    expect(screen.getByText(/The account is excluded from net worth, so the balance is not counted there/)).toBeInTheDocument();
+    expect(screen.queryByText(/still counts toward your net worth/)).not.toBeInTheDocument();
+  });
+
   it('cancels delete dialog without deleting', () => {
     const account = createAccount({ canDelete: true });
 
     render(
-      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     fireEvent.click(screen.getByText('Delete'));
@@ -1028,7 +1214,7 @@ describe('AccountList', () => {
     });
 
     render(
-      <AccountList accounts={[closedAccount]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={[closedAccount]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     fireEvent.click(screen.getByText('Reopen'));
@@ -1046,7 +1232,7 @@ describe('AccountList', () => {
     const account = createAccount({ accountSubType: null });
 
     render(
-      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     expect(screen.getByText('Reconcile')).toBeInTheDocument();
@@ -1059,7 +1245,7 @@ describe('AccountList', () => {
     });
 
     render(
-      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     expect(screen.queryByText('Reconcile')).not.toBeInTheDocument();
@@ -1082,7 +1268,7 @@ describe('AccountList', () => {
         brokerageMarketValues={brokerageMarketValues}
         unpricedHoldingCounts={new Map([['broker-1', 0]])}
         onEdit={mockOnEdit}
-        defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh}
+        defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh}
       />
     );
 
@@ -1121,7 +1307,7 @@ describe('AccountList', () => {
         brokerageMarketValues={new Map([['broker-1', 12000]])}
         unpricedHoldingCounts={new Map([['broker-1', 0]])}
         onEdit={mockOnEdit}
-        defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh}
+        defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh}
       />
     );
 
@@ -1159,7 +1345,7 @@ describe('AccountList', () => {
         brokerageMarketValues={new Map([['broker-1', 9000]])}
         unpricedHoldingCounts={new Map([['broker-1', 2]])}
         onEdit={mockOnEdit}
-        defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh}
+        defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh}
       />
     );
 
@@ -1199,7 +1385,7 @@ describe('AccountList', () => {
         unpricedHoldingCounts={new Map([['broker-1', 0]])}
         incompleteHoldingAccountIds={new Set(['broker-1'])}
         onEdit={mockOnEdit}
-        defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh}
+        defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh}
       />
     );
 
@@ -1224,7 +1410,7 @@ describe('AccountList', () => {
     });
 
     render(
-      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     expect(screen.getByText(/Limit:/)).toBeInTheDocument();
@@ -1241,7 +1427,7 @@ describe('AccountList', () => {
     ];
 
     render(
-      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     // "Closed" appears both in the status column badge and in the filter bar button
@@ -1257,7 +1443,7 @@ describe('AccountList', () => {
     });
 
     render(
-      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     expect(screen.getByText('Reopen')).toBeInTheDocument();
@@ -1269,7 +1455,7 @@ describe('AccountList', () => {
     const account = createAccount({ currentBalance: 0 });
 
     render(
-      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
@@ -1288,7 +1474,7 @@ describe('AccountList', () => {
     const account = createAccount({ canDelete: true });
 
     render(
-      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     fireEvent.click(screen.getByText('Delete'));
@@ -1309,7 +1495,7 @@ describe('AccountList', () => {
     });
 
     render(
-      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     fireEvent.click(screen.getByText('Reopen'));
@@ -1321,7 +1507,7 @@ describe('AccountList', () => {
     expect(mockOnRefresh).not.toHaveBeenCalled();
   });
 
-  it('puts the search first and counts every status segment', () => {
+  it('puts the status segments first, then the account type, then the search', () => {
     const accounts = [
       createAccount({ id: 'a1', name: 'Open One' }),
       createAccount({ id: 'a2', name: 'Open Two' }),
@@ -1329,7 +1515,7 @@ describe('AccountList', () => {
     ];
 
     render(
-      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     const group = screen.getByRole('group', { name: 'Status' });
@@ -1338,30 +1524,181 @@ describe('AccountList', () => {
       'Active (2)',
       'Closed (1)',
     ]);
+    const type = screen.getByRole('button', { name: 'Filter by account type' });
     const search = screen.getByRole('textbox', { name: 'Search accounts by name' });
-    expect(search.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(group.compareDocumentPosition(type) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(type.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it('shows the "All" segmented button as selected by default', () => {
-    const accounts = [createAccount()];
-
+  it('offers no search box in the short account type list', () => {
     render(
-      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={[createAccount()]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by account type' }));
+    expect(screen.queryByPlaceholderText('Search...')).not.toBeInTheDocument();
+  });
 
-    // The "All" button in the segmented control should have active styling
-    const allButton = screen.getAllByRole('button').find(
-      (btn) => !!btn.textContent?.startsWith('All (') && !!btn.closest('[role="group"]')
-    );
-    expect(allButton).toBeTruthy();
-    expect(allButton).toHaveAttribute('aria-pressed', 'true');
+  describe('filter panel fold', () => {
+    const originalMatchMedia = window.matchMedia;
+    const setPhone = (isPhone: boolean) => {
+      window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+        matches: isPhone && query === '(max-width: 639px)',
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })) as unknown as typeof window.matchMedia;
+    };
+    beforeEach(() => setPhone(true));
+    afterEach(() => {
+      window.matchMedia = originalMatchMedia;
+    });
+
+    it('drops the fold setting kept under the old key', () => {
+      localStorage.setItem('accounts.filter.showFilters', 'false');
+      renderList();
+      expect(localStorage.getItem('accounts.filter.showFilters')).toBeNull();
+    });
+
+    it('offers no fold wider than a phone, even when one was remembered there', () => {
+      setPhone(false);
+      localStorage.setItem('accounts.filter.expanded', JSON.stringify(false));
+      renderList();
+      expect(screen.queryByRole('button', { name: /Show filters|Hide/ })).not.toBeInTheDocument();
+      expect(screen.getByRole('textbox', { name: 'Search accounts by name' })).toBeInTheDocument();
+      expect(screen.getByRole('group', { name: 'Status' })).toBeInTheDocument();
+    });
+
+    const renderList = (accounts = [
+      createAccount({ id: 'a1', name: 'Open One' }),
+      createAccount({ id: 'a2', name: 'Shut', isClosed: true }),
+    ]) =>
+      render(
+        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
+      );
+
+    it('starts open in a browser that never chose, and remembers a fold', () => {
+      const { unmount } = renderList();
+      expect(screen.getByRole('textbox', { name: 'Search accounts by name' })).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: /Hide/ }));
+      expect(screen.queryByRole('textbox', { name: 'Search accounts by name' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('group', { name: 'Status' })).not.toBeInTheDocument();
+      expect(localStorage.getItem('accounts.filter.expanded')).toBe('false');
+
+      unmount();
+      renderList();
+      expect(screen.getByRole('button', { name: /Show filters/ })).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.queryByRole('textbox', { name: 'Search accounts by name' })).not.toBeInTheDocument();
+    });
+
+    it('keeps each active filter on screen as a removable chip while folded', () => {
+      localStorage.setItem(STATUS_KEY, JSON.stringify('closed'));
+      localStorage.setItem('accounts.filter.search', JSON.stringify('Sh'));
+      localStorage.setItem('accounts.filter.expanded', JSON.stringify(false));
+      renderList();
+
+      // The folded header counts both filters.
+      expect(screen.getByRole('button', { name: /Show filters/ })).toHaveTextContent('2');
+      expect(screen.getByText('"Sh"')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Remove filter: Closed' }));
+      expect(screen.queryByRole('button', { name: 'Remove filter: Closed' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Show filters/ })).toHaveTextContent('1');
+      // Removing the status goes back to the default, Active.
+      expect(screen.queryByText('Shut')).not.toBeInTheDocument();
+      expect(screen.queryByText('Open One')).not.toBeInTheDocument();
+    });
+
+    it('clears every filter from the folded header, back to the Active default', () => {
+      localStorage.setItem(STATUS_KEY, JSON.stringify('closed'));
+      localStorage.setItem('accounts.filter.expanded', JSON.stringify(false));
+      renderList();
+
+      expect(screen.queryByText('Open One')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+      expect(screen.getByText('Open One')).toBeInTheDocument();
+      expect(screen.queryByText('Shut')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Remove filter/ })).not.toBeInTheDocument();
+    });
+
+    it('needs no chip or count for the default Active view, but marks All', () => {
+      localStorage.removeItem(STATUS_KEY);
+      localStorage.setItem('accounts.filter.expanded', JSON.stringify(false));
+      const { unmount } = renderList();
+      expect(screen.queryByRole('button', { name: /Remove filter/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Clear' })).not.toBeInTheDocument();
+      unmount();
+
+      localStorage.setItem(STATUS_KEY, JSON.stringify(''));
+      renderList();
+      expect(screen.getByRole('button', { name: 'Remove filter: All' })).toBeInTheDocument();
+    });
+
+    it('gives every expanded control the full width of a phone line', () => {
+      renderList();
+      expect(screen.getByRole('group', { name: 'Status' }).className).toContain('w-full sm:w-auto');
+      expect(
+        screen.getByRole('textbox', { name: 'Search accounts by name' }).parentElement!.className,
+      ).toContain('w-full');
+    });
+  });
+
+  describe('the status the list opens on', () => {
+    const accounts = [
+      createAccount({ id: 'a1', name: 'Open One' }),
+      createAccount({ id: 'a2', name: 'Shut One', isClosed: true, closedDate: '2024-01-01T00:00:00Z' }),
+    ];
+    const renderList = () =>
+      render(
+        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
+      );
+
+    it('shows only the active accounts in a browser that never chose', () => {
+      localStorage.removeItem(STATUS_KEY);
+      renderList();
+      const group = screen.getByRole('group', { name: 'Status' });
+      expect(within(group).getByRole('button', { name: 'Active (1)' })).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByText('Open One')).toBeInTheDocument();
+      expect(screen.queryByText('Shut One')).not.toBeInTheDocument();
+    });
+
+    it('ignores the old status key, which every browser held whether or not the reader chose', () => {
+      localStorage.removeItem(STATUS_KEY);
+      localStorage.setItem('accounts.filter.status', JSON.stringify(''));
+      renderList();
+      expect(screen.queryByText('Shut One')).not.toBeInTheDocument();
+      expect(localStorage.getItem('accounts.filter.status')).toBeNull();
+    });
+
+    it('remembers a status the reader picks', () => {
+      localStorage.removeItem(STATUS_KEY);
+      const { unmount } = renderList();
+      expect(localStorage.getItem(STATUS_KEY)).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'All (2)' }));
+      expect(localStorage.getItem(STATUS_KEY)).toBe(JSON.stringify(''));
+      unmount();
+      renderList();
+      expect(screen.getByText('Shut One')).toBeInTheDocument();
+    });
+
+    it('goes back to Active on Clear Filters', () => {
+      localStorage.setItem(STATUS_KEY, JSON.stringify('closed'));
+      localStorage.setItem('accounts.filter.search', JSON.stringify('nothing matches'));
+      renderList();
+      fireEvent.click(screen.getByRole('button', { name: 'Clear Filters' }));
+      expect(screen.getByText('Open One')).toBeInTheDocument();
+      expect(screen.queryByText('Shut One')).not.toBeInTheDocument();
+    });
   });
 
   it('shows an interactive favourite star for favourite accounts', () => {
     const account = createAccount({ isFavourite: true });
 
     render(
-      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     expect(
@@ -1373,7 +1710,7 @@ describe('AccountList', () => {
     const account = createAccount({ isFavourite: false });
 
     render(
-      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     await act(async () => {
@@ -1398,7 +1735,7 @@ describe('AccountList', () => {
     const account = createAccount({ isFavourite: false });
 
     render(
-      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     await act(async () => {
@@ -1422,7 +1759,7 @@ describe('AccountList', () => {
     const account = createAccount({ isFavourite: false });
 
     render(
-      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     await act(async () => {
@@ -1462,7 +1799,7 @@ describe('AccountList', () => {
       <AccountList
         accounts={[cashAccount, brokerageAccount]}
         onEdit={mockOnEdit}
-        defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh}
+        defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh}
       />
     );
 
@@ -1488,7 +1825,7 @@ describe('AccountList', () => {
       <AccountList
         accounts={[cashAccount]}
         onEdit={mockOnEdit}
-        defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh}
+        defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh}
       />
     );
 
@@ -1516,7 +1853,7 @@ describe('AccountList', () => {
     ];
 
     render(
-      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     fireEvent.change(screen.getByLabelText('Search accounts by name'), {
@@ -1547,7 +1884,7 @@ describe('AccountList', () => {
     ];
 
     render(
-      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     // 1 chequing + 1 logical investment account (the linked pair) = 2
@@ -1573,7 +1910,7 @@ describe('AccountList', () => {
     ];
 
     render(
-      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     const row = screen.getByText('TFSA').closest('tr')!;
@@ -1596,7 +1933,7 @@ describe('AccountList', () => {
     ];
 
     render(
-      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     expect(screen.getByText('Inv. Cash')).toBeInTheDocument();
@@ -1608,7 +1945,7 @@ describe('AccountList', () => {
     });
 
     render(
-      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     expect(screen.getByText('My primary chequing')).toBeInTheDocument();
@@ -1620,7 +1957,7 @@ describe('AccountList', () => {
     ];
 
     render(
-      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     // Filter by closed status when all accounts are active to produce empty results
@@ -1647,7 +1984,7 @@ describe('AccountList', () => {
     });
 
     render(
-      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
     );
 
     // The approximate conversion indicator
@@ -1691,7 +2028,7 @@ describe('AccountList', () => {
       ];
 
       render(
-        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       fireEvent.click(screen.getByText('Reconcile'));
@@ -1711,7 +2048,7 @@ describe('AccountList', () => {
       });
 
       render(
-        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       fireEvent.click(screen.getByText('My Brokerage'));
@@ -1734,7 +2071,7 @@ describe('AccountList', () => {
       });
 
       render(
-        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       fireEvent.click(screen.getByText('Old Brokerage'));
@@ -1763,7 +2100,7 @@ describe('AccountList', () => {
       ];
 
       render(
-        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       fireEvent.click(screen.getByText('RRSP'));
@@ -1779,7 +2116,7 @@ describe('AccountList', () => {
       });
 
       render(
-        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       fireEvent.click(screen.getByText('Main Chequing'));
@@ -1804,7 +2141,7 @@ describe('AccountList', () => {
         const account = createAccount({ id: 'chequing-1', name: 'Main Chequing', accountType: 'CHEQUING' });
 
         render(
-          <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+          <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
         );
 
         fireEvent.click(screen.getByText('Main Chequing'));
@@ -1823,7 +2160,7 @@ describe('AccountList', () => {
       ];
 
       render(
-        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       // Group headers display the account count alongside the type label.
@@ -1855,7 +2192,7 @@ describe('AccountList', () => {
       ];
 
       render(
-        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       // Group total: 1000 CAD + (500 USD * 1.4) = 1700 CAD
@@ -1900,7 +2237,7 @@ describe('AccountList', () => {
           accounts={accounts}
           brokerageMarketValues={brokerageMarketValues}
           onEdit={mockOnEdit}
-          defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh}
+          defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh}
         />
       );
 
@@ -1939,7 +2276,7 @@ describe('AccountList', () => {
       ];
 
       render(
-        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       // CHEQUING group total: 1000 + 500 (future) + 250 = 1750
@@ -1957,6 +2294,26 @@ describe('AccountList', () => {
       expect(creditHeaderRow!.textContent).toContain('$-750.00');
     });
 
+    it('marks a group total that includes an estimated amount, and no other', () => {
+      const accounts = [
+        createAccount({ id: 'c1', name: 'Cheq A', accountType: 'CHEQUING', currencyCode: 'CAD', provisionalCount: 1 }),
+        createAccount({ id: 's1', name: 'Sav A', accountType: 'SAVINGS', currencyCode: 'CAD', provisionalCount: 0 }),
+        createAccount({ id: 'cc1', name: 'Visa', accountType: 'CREDIT_CARD', currencyCode: 'CAD' }),
+      ];
+
+      render(
+        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
+      );
+
+      const headerOf = (label: string) =>
+        Array.from(document.querySelectorAll<HTMLTableRowElement>('tr[aria-expanded]')).find((tr) =>
+          tr.textContent?.includes(label),
+        )!;
+      expect(headerOf('Chequing').querySelector('[data-testid="provisional-mark"]')).not.toBeNull();
+      expect(headerOf('Savings').querySelector('[data-testid="provisional-mark"]')).toBeNull();
+      expect(headerOf('Credit Card').querySelector('[data-testid="provisional-mark"]')).toBeNull();
+    });
+
     it('collapses a group when its header is clicked and hides the rows', () => {
       const accounts = [
         createAccount({ id: 'c1', name: 'Cheq A', accountType: 'CHEQUING' }),
@@ -1964,7 +2321,7 @@ describe('AccountList', () => {
       ];
 
       render(
-        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       expect(screen.getByText('Cheq A')).toBeInTheDocument();
@@ -1989,7 +2346,7 @@ describe('AccountList', () => {
       ];
 
       const { unmount } = render(
-        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       const groupRow = document.querySelector<HTMLTableRowElement>(
@@ -2007,7 +2364,7 @@ describe('AccountList', () => {
 
       // Re-render: persisted state means CHEQUING starts collapsed.
       render(
-        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
       expect(screen.queryByText('Cheq A')).not.toBeInTheDocument();
     });
@@ -2039,7 +2396,7 @@ describe('AccountList', () => {
       ];
 
       render(
-        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       expect(screen.getByText('Pair One')).toBeInTheDocument();
@@ -2088,7 +2445,7 @@ describe('AccountList', () => {
       ];
 
       render(
-        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       // Two linked pairs + one standalone account = 3 logical investment accounts.
@@ -2108,7 +2465,7 @@ describe('AccountList', () => {
       ];
 
       render(
-        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       const typeHeader = screen.getByText('Type');
@@ -2129,7 +2486,7 @@ describe('AccountList', () => {
       ];
 
       render(
-        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       const nameHeader = screen.getByText('Account Name');
@@ -2154,7 +2511,7 @@ describe('AccountList', () => {
       const account = createAccount({ currentBalance: 0 });
 
       render(
-        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       const densityButton = screen.getByTitle('Toggle row density');
@@ -2175,7 +2532,7 @@ describe('AccountList', () => {
       const account = createAccount({ currentBalance: 0 });
 
       render(
-        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       // Cycle to dense
@@ -2191,7 +2548,7 @@ describe('AccountList', () => {
       const account = createAccount({ currentBalance: 0 });
 
       render(
-        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       const densityButton = screen.getByTitle('Toggle row density');
@@ -2202,26 +2559,25 @@ describe('AccountList', () => {
       expect(screen.getByText(/Are you sure you want to close/)).toBeInTheDocument();
     });
 
-    it('shows disabled close button in dense mode when balance is non-zero', () => {
+    it('offers the close button in dense mode when the account still holds a balance', () => {
       const account = createAccount({ currentBalance: 500 });
 
       render(
-        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       const densityButton = screen.getByTitle('Toggle row density');
       fireEvent.click(densityButton);
       fireEvent.click(densityButton);
 
-      const closeIconButton = screen.getByTitle('Account must have zero balance to close');
-      expect(closeIconButton).toBeDisabled();
+      expect(screen.getByTitle('Close account')).not.toBeDisabled();
     });
 
     it('shows reconcile icon button in dense mode for non-brokerage accounts', () => {
       const account = createAccount({ accountSubType: null, currentBalance: 0 });
 
       render(
-        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       const densityButton = screen.getByTitle('Toggle row density');
@@ -2239,7 +2595,7 @@ describe('AccountList', () => {
       });
 
       render(
-        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       const densityButton = screen.getByTitle('Toggle row density');
@@ -2253,7 +2609,7 @@ describe('AccountList', () => {
       const account = createAccount({ canDelete: true, currentBalance: 0 });
 
       render(
-        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       const densityButton = screen.getByTitle('Toggle row density');
@@ -2267,7 +2623,7 @@ describe('AccountList', () => {
       const account = createAccount({ isClosed: true, closedDate: '2024-01-01T00:00:00Z' });
 
       render(
-        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       const densityButton = screen.getByTitle('Toggle row density');
@@ -2292,7 +2648,7 @@ describe('AccountList', () => {
       });
 
       render(
-        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       const densityButton = screen.getByTitle('Toggle row density');
@@ -2313,7 +2669,7 @@ describe('AccountList', () => {
       const brokerageMarketValues = new Map([['broker-1', 5000]]);
 
       render(
-        <AccountList accounts={[account]} brokerageMarketValues={brokerageMarketValues} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={[account]} brokerageMarketValues={brokerageMarketValues} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       const densityButton = screen.getByTitle('Toggle row density');
@@ -2332,7 +2688,7 @@ describe('AccountList', () => {
       });
 
       render(
-        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       const densityButton = screen.getByTitle('Toggle row density');
@@ -2349,7 +2705,7 @@ describe('AccountList', () => {
       });
 
       render(
-        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       const densityButton = screen.getByTitle('Toggle row density');
@@ -2370,7 +2726,7 @@ describe('AccountList', () => {
       const brokerageMarketValues = new Map([['broker-1', 5000]]);
 
       render(
-        <AccountList accounts={[account]} brokerageMarketValues={brokerageMarketValues} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={[account]} brokerageMarketValues={brokerageMarketValues} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       const densityButton = screen.getByTitle('Toggle row density');
@@ -2399,7 +2755,7 @@ describe('AccountList', () => {
       ];
 
       render(
-        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       const densityButton = screen.getByTitle('Toggle row density');
@@ -2427,7 +2783,7 @@ describe('AccountList', () => {
 
     function openContextMenu(account: ReturnType<typeof createAccount>) {
       render(
-        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       // Simulate long press: mouseDown triggers timer, we advance past 750ms
@@ -2527,12 +2883,12 @@ describe('AccountList', () => {
       expect(closeBtn).not.toBeDisabled();
     });
 
-    it('context menu shows Close button disabled when balance is non-zero', () => {
+    it('context menu offers the Close button when the account still holds a balance', () => {
       const account = createAccount({ name: 'Non Zero', currentBalance: 500 });
       openContextMenu(account);
 
       const closeBtn = within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' });
-      expect(closeBtn).toBeDisabled();
+      expect(closeBtn).not.toBeDisabled();
     });
 
     it('context menu Close opens close dialog', () => {
@@ -2615,7 +2971,7 @@ describe('AccountList', () => {
       ];
 
       render(
-        <AccountList accounts={accounts2} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={accounts2} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       const cashRow = screen.getByText('Inv Cash Acct').closest('tr')!;
@@ -2669,7 +3025,7 @@ describe('AccountList', () => {
       const account = createAccount({ name: 'Move Account' });
 
       render(
-        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       const row = screen.getByText('Move Account').closest('tr')!;
@@ -2694,7 +3050,7 @@ describe('AccountList', () => {
       const account = createAccount({ name: 'Touch Account' });
 
       render(
-        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       const row = screen.getByText('Touch Account').closest('tr')!;
@@ -2713,7 +3069,7 @@ describe('AccountList', () => {
       const account = createAccount({ name: 'Cancel Press Account' });
 
       render(
-        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       const row = screen.getByText('Cancel Press Account').closest('tr')!;
@@ -2744,7 +3100,7 @@ describe('AccountList', () => {
       const account = createAccount({ name: 'Mouse Press Account' });
 
       render(
-        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       const row = screen.getByText('Mouse Press Account').closest('tr')!;
@@ -2760,7 +3116,7 @@ describe('AccountList', () => {
       const account = createAccount({ name: 'Small Move Account' });
 
       render(
-        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       const row = screen.getByText('Small Move Account').closest('tr')!;
@@ -2786,7 +3142,7 @@ describe('AccountList', () => {
       const account = createAccount({ id: 'l1', name: 'Car Loan', accountType: 'LOAN' });
 
       render(
-        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       expect(screen.getByText('Car Loan')).toBeInTheDocument();
@@ -2798,7 +3154,7 @@ describe('AccountList', () => {
       const account = createAccount({ id: 'm1', name: 'Home Mortgage', accountType: 'MORTGAGE' });
 
       render(
-        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       expect(screen.getByText('Home Mortgage')).toBeInTheDocument();
@@ -2810,7 +3166,7 @@ describe('AccountList', () => {
       const account = createAccount({ id: 'as1', name: 'My Car', accountType: 'ASSET' });
 
       render(
-        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       expect(screen.getByText('My Car')).toBeInTheDocument();
@@ -2822,7 +3178,7 @@ describe('AccountList', () => {
       const account = createAccount({ id: 'loc1', name: 'HELOC', accountType: 'LINE_OF_CREDIT' });
 
       render(
-        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       expect(screen.getByText('HELOC')).toBeInTheDocument();
@@ -2830,11 +3186,33 @@ describe('AccountList', () => {
       expect(screen.getAllByText('Line of Credit').length).toBeGreaterThanOrEqual(2);
     });
 
+    it('renders a CRYPTO account under its own group, between cash and investments', () => {
+      const accounts = [
+        createAccount({ id: 'i1', name: 'Brokerage', accountType: 'INVESTMENT' }),
+        createAccount({ id: 'w1', name: 'Bitcoin Wallet', accountType: 'CRYPTO', currencyCode: 'BTC' }),
+        createAccount({ id: 'k1', name: 'Petty Cash', accountType: 'CASH' }),
+      ];
+
+      render(
+        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
+      );
+
+      expect(screen.getByText('Bitcoin Wallet')).toBeInTheDocument();
+      // "Crypto Wallet" appears in both group header and type badge
+      expect(screen.getAllByText('Crypto Wallet').length).toBeGreaterThanOrEqual(2);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Filter by account type' }));
+      const optionLabels = screen
+        .getAllByRole('checkbox')
+        .map((box) => box.closest('label')?.textContent?.trim());
+      expect(optionLabels).toEqual(['Cash', 'Crypto Wallet', 'Investment']);
+    });
+
     it('renders OTHER account type group', () => {
       const account = createAccount({ id: 'o1', name: 'Other Account', accountType: 'OTHER' });
 
       render(
-        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       expect(screen.getByText('Other Account')).toBeInTheDocument();
@@ -2854,7 +3232,7 @@ describe('AccountList', () => {
       exchangeMocks.convertToDefault.mockImplementation((n: number) => n * 1.3);
 
       render(
-        <AccountList accounts={[account]} brokerageMarketValues={brokerageMarketValues} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={[account]} brokerageMarketValues={brokerageMarketValues} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       // Compact mode still shows approximate conversion (only dense hides it)
@@ -2874,7 +3252,7 @@ describe('AccountList', () => {
       });
 
       render(
-        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       // The group header total for CREDIT_CARD should be negative
@@ -2889,7 +3267,7 @@ describe('AccountList', () => {
       ];
 
       render(
-        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       const groupRow = document.querySelector<HTMLTableRowElement>('tr[aria-expanded]')!;
@@ -2911,7 +3289,7 @@ describe('AccountList', () => {
       ];
 
       const { rerender } = render(
-        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       // Apply net worth excluded filter
@@ -2926,7 +3304,7 @@ describe('AccountList', () => {
       ];
 
       rerender(
-        <AccountList accounts={noExcludedAccounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={noExcludedAccounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       // Filter should be cleared — both accounts visible
@@ -2942,7 +3320,7 @@ describe('AccountList', () => {
       ];
 
       const { unmount } = render(
-        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       // Click balance header to change sort
@@ -2955,7 +3333,7 @@ describe('AccountList', () => {
 
       // Re-render: should restore sort from localStorage
       render(
-        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       // Balance header sort should be active (reflected in sort icon)
@@ -2964,7 +3342,7 @@ describe('AccountList', () => {
 
     it('initializes from localStorage when stored values exist', () => {
       // Pre-populate localStorage with filter state
-      localStorage.setItem('accounts.filter.status', JSON.stringify('active'));
+      localStorage.setItem(STATUS_KEY, JSON.stringify('active'));
       localStorage.setItem('accounts.filter.sortField', JSON.stringify('balance'));
       localStorage.setItem('accounts.filter.sortDirection', JSON.stringify('desc'));
       // Density is no longer one of this list's own filter keys -- it is the
@@ -2978,7 +3356,7 @@ describe('AccountList', () => {
       ];
 
       render(
-        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       // Should show only active accounts (initialized from stored status filter)
@@ -2994,7 +3372,7 @@ describe('AccountList', () => {
       const accounts = [createAccount()];
 
       render(
-        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       // Should fall back to default sort (name) without crashing
@@ -3008,7 +3386,7 @@ describe('AccountList', () => {
       ];
 
       render(
-        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       // Click Active filter to change filterStatus away from ''
@@ -3036,7 +3414,7 @@ describe('AccountList', () => {
       });
 
       render(
-        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       const densityButton = screen.getByTitle('Toggle row density');
@@ -3057,7 +3435,7 @@ describe('AccountList', () => {
       });
 
       render(
-        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+        <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} conversionToDefault={exactly(exchangeMocks.convertToDefault)} onRefresh={mockOnRefresh} />
       );
 
       const densityButton = screen.getByTitle('Toggle row density');
@@ -3065,6 +3443,170 @@ describe('AccountList', () => {
       fireEvent.click(densityButton); // dense
 
       expect(screen.queryByTitle('Delete')).not.toBeInTheDocument();
+    });
+  });
+  describe('grouping by institution', () => {
+    const institution = (id: string, name: string): Institution => ({
+      id,
+      userId: 'user-1',
+      name,
+      website: '',
+      country: null,
+      hasLogo: false,
+      logoFetchedAt: null,
+      createdAt: '2024-01-01T00:00:00Z',
+      updatedAt: '2024-01-01T00:00:00Z',
+      accountCount: 0,
+    });
+    const institutions = [institution('i-zed', 'Zed Bank'), institution('i-acme', 'Acme Credit Union')];
+    const accounts = [
+      createAccount({ id: 'a1', name: 'Zed Cheq', accountType: 'CHEQUING', institutionId: 'i-zed', currentBalance: 100 }),
+      createAccount({ id: 'a2', name: 'Zed Card', accountType: 'CREDIT_CARD', institutionId: 'i-zed', currentBalance: -40 }),
+      createAccount({ id: 'a3', name: 'Acme Sav', accountType: 'SAVINGS', institutionId: 'i-acme', currentBalance: 50 }),
+      createAccount({ id: 'a4', name: 'Wallet', accountType: 'CASH', institutionId: null, currentBalance: 7 }),
+      // An institution the reader cannot look up (a joint account's owner's):
+      // named from the account's own text, never filed as having none.
+      createAccount({ id: 'a5', name: 'Joint', accountType: 'CHEQUING', institutionId: 'i-other', institution: 'Other Bank', currentBalance: 3 }),
+      createAccount({ id: 'a6', name: 'Mystery', accountType: 'CHEQUING', institutionId: 'i-gone', currentBalance: 2 }),
+    ];
+    const renderList = () =>
+      render(
+        <AccountList
+          accounts={accounts}
+          institutions={institutions}
+          onEdit={mockOnEdit}
+          defaultCurrency="CAD"
+          convertToDefault={exchangeMocks.convertToDefault}
+          conversionToDefault={exactly(exchangeMocks.convertToDefault)}
+          onRefresh={mockOnRefresh}
+        />,
+      );
+    const headerTexts = () =>
+      Array.from(document.querySelectorAll<HTMLTableRowElement>('tr[aria-expanded]')).map((tr) => tr.textContent ?? '');
+
+    it('groups by account type until the reader picks Institution', () => {
+      renderList();
+      const group = screen.getByRole('group', { name: 'Group accounts by' });
+      expect(within(group).getByRole('button', { name: 'By Type' })).toHaveAttribute('aria-pressed', 'true');
+      expect(within(group).getByRole('button', { name: 'By Institution' })).toHaveAttribute('aria-pressed', 'false');
+      expect(headerTexts()).toHaveLength(4); // Chequing, Cash, Savings, Credit Card
+      expect(headerTexts().some((h) => h.includes('Zed Bank'))).toBe(false);
+    });
+
+    it('groups by institution in name order, with no institution last, and totals each group', () => {
+      renderList();
+      fireEvent.click(screen.getByRole('button', { name: 'By Institution' }));
+
+      const headers = headerTexts();
+      expect(headers).toHaveLength(5);
+      expect(headers[0]).toContain('Acme Credit Union');
+      expect(headers[0]).toContain('$50.00');
+      expect(headers[1]).toContain('Institution Not Named');
+      expect(headers[1]).toContain('$2.00');
+      expect(headers[2]).toContain('Other Bank');
+      expect(headers[2]).toContain('$3.00');
+      expect(headers[3]).toContain('Zed Bank');
+      expect(headers[3]).toContain('2 accounts');
+      expect(headers[3]).toContain('$60.00');
+      expect(headers[4]).toContain('No Institution');
+      expect(headers[4]).toContain('1 account');
+      expect(headers[4]).toContain('$7.00');
+      expect(localStorage.getItem('accounts.groupBy')).toBe(JSON.stringify('institution'));
+    });
+
+    it('restores the remembered grouping and folds an institution group on its own', () => {
+      localStorage.setItem('accounts.groupBy', JSON.stringify('institution'));
+      renderList();
+      expect(screen.getByRole('button', { name: 'By Institution' })).toHaveAttribute('aria-pressed', 'true');
+
+      const zedHeader = Array.from(document.querySelectorAll<HTMLTableRowElement>('tr[aria-expanded]')).find((tr) =>
+        tr.textContent?.includes('Zed Bank'),
+      )!;
+      fireEvent.click(zedHeader);
+      expect(screen.queryByText('Zed Cheq')).not.toBeInTheDocument();
+      expect(screen.getByText('Acme Sav')).toBeInTheDocument();
+      expect(JSON.parse(localStorage.getItem('accounts.filter.collapsedGroups')!)).toEqual(['institution:i-zed']);
+
+      // The type grouping does not inherit the institution's fold.
+      fireEvent.click(screen.getByRole('button', { name: 'By Type' }));
+      expect(screen.getByText('Zed Cheq')).toBeInTheDocument();
+    });
+
+    it('files a brokerage pair under its main account\'s institution, once, with both legs in the total', () => {
+      localStorage.setItem('accounts.groupBy', JSON.stringify('institution'));
+      render(
+        <AccountList
+          accounts={[
+            createAccount({ id: 'z1', name: 'Zed Cheq', accountType: 'CHEQUING', institutionId: 'i-zed', currentBalance: 100 }),
+            createAccount({
+              id: 'broker-1',
+              name: 'TFSA - Brokerage',
+              accountType: 'INVESTMENT',
+              accountSubType: 'INVESTMENT_BROKERAGE',
+              linkedAccountId: 'cash-1',
+              institutionId: 'i-zed',
+              currentBalance: 0,
+            }),
+            // The cash half names another institution: the pair still
+            // follows its brokerage, and never forms a group of its own.
+            createAccount({
+              id: 'cash-1',
+              name: 'TFSA - Cash',
+              accountType: 'INVESTMENT',
+              accountSubType: 'INVESTMENT_CASH',
+              linkedAccountId: 'broker-1',
+              institutionId: 'i-acme',
+              currentBalance: 25,
+            }),
+          ]}
+          institutions={institutions}
+          brokerageMarketValues={new Map([['broker-1', 400]])}
+          onEdit={mockOnEdit}
+          defaultCurrency="CAD"
+          convertToDefault={exchangeMocks.convertToDefault}
+          conversionToDefault={exactly(exchangeMocks.convertToDefault)}
+          onRefresh={mockOnRefresh}
+        />,
+      );
+
+      const headers = headerTexts();
+      expect(headers).toHaveLength(1);
+      expect(headers[0]).toContain('Zed Bank');
+      expect(headers[0]).toContain('2 accounts');
+      expect(headers[0]).toContain('$525.00');
+    });
+
+    it('leads an institution header with the institution\'s logo, and no other header', () => {
+      localStorage.setItem('accounts.groupBy', JSON.stringify('institution'));
+      renderList();
+      const zedHeader = Array.from(document.querySelectorAll<HTMLTableRowElement>('tr[aria-expanded]')).find((tr) =>
+        tr.textContent?.includes('Zed Bank'),
+      )!;
+      const noneHeader = Array.from(document.querySelectorAll<HTMLTableRowElement>('tr[aria-expanded]')).find((tr) =>
+        tr.textContent?.includes('No Institution'),
+      )!;
+      // With no cached favicon the logo is its badge: the institution's initial.
+      const badge = zedHeader.querySelector('span.rounded-full[aria-hidden="true"]');
+      expect(badge).toHaveTextContent('Z');
+      expect(noneHeader.querySelector('span.rounded-full')).toBeNull();
+    });
+
+    it('forgets a folded institution group no account can form any more', () => {
+      localStorage.setItem(
+        'accounts.filter.collapsedGroups',
+        JSON.stringify(['SAVINGS', 'institution:i-zed', 'institution:i-deleted']),
+      );
+      renderList();
+      expect(JSON.parse(localStorage.getItem('accounts.filter.collapsedGroups')!)).toEqual([
+        'SAVINGS',
+        'institution:i-zed',
+      ]);
+    });
+
+    it('reads an unrecognised stored grouping as by type', () => {
+      localStorage.setItem('accounts.groupBy', JSON.stringify('payee'));
+      renderList();
+      expect(screen.getByRole('button', { name: 'By Type' })).toHaveAttribute('aria-pressed', 'true');
     });
   });
 });

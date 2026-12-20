@@ -1,5 +1,6 @@
 import { Test, TestingModule } from "@nestjs/testing";
 import {
+  BadRequestException,
   NotFoundException,
   ConflictException,
   ForbiddenException,
@@ -8,6 +9,10 @@ import {
 import { DataSource } from "typeorm";
 import * as bcrypt from "bcryptjs";
 import { UsersService } from "./users.service";
+import {
+  currencyKindRows,
+  isCurrencyKindRead,
+} from "../test-helpers/currency-kind-testing";
 import { User } from "./entities/user.entity";
 import { UserPreference } from "./entities/user-preference.entity";
 import { TrustedDevice } from "./entities/trusted-device.entity";
@@ -15,6 +20,8 @@ import { RefreshToken } from "../auth/entities/refresh-token.entity";
 import { PersonalAccessToken } from "../auth/entities/personal-access-token.entity";
 import { PasswordBreachService } from "../auth/password-breach.service";
 import { ModuleRef } from "@nestjs/core";
+import { AutoBackupService } from "../backup/auto-backup.service";
+import type { BackupStoreLocation } from "../backup/storage/backup-storage.interface";
 import { OAUTH_GRANT_REVOKER } from "../auth/credential-revocation";
 import { I18nContext } from "nestjs-i18n";
 import { ExchangeRateService } from "../currencies/exchange-rate.service";
@@ -67,6 +74,16 @@ describe("UsersService", () => {
     >
   >;
   let backupEncryptionService: { rewrapBackupKey: jest.Mock };
+  let autoBackup: jest.Mocked<
+    Pick<AutoBackupService, "resolveLocationForErasure" | "eraseStoredBackups">
+  >;
+  const backupLocation: BackupStoreLocation = {
+    target: "local",
+    display: "/backups/user-1",
+    // The shape LocalBackupStorageTarget.resolveLocation returns.
+    folder: "/backups/user-1",
+    legacyBase: "/backups",
+  } as BackupStoreLocation;
   let moduleRef: { get: jest.Mock };
   let emailService: { getStatus: jest.Mock; sendMail: jest.Mock };
   let oauthProviderService: { revokeAllForUser: jest.Mock };
@@ -165,8 +182,13 @@ describe("UsersService", () => {
     };
     oauthProviderService = { revokeAllForUser: jest.fn().mockResolvedValue(0) };
 
+    autoBackup = {
+      resolveLocationForErasure: jest.fn().mockResolvedValue(backupLocation),
+      eraseStoredBackups: jest.fn().mockResolvedValue(undefined),
+    };
     moduleRef = {
       get: jest.fn((token) => {
+        if (token === AutoBackupService) return autoBackup;
         if (token === EmailService) return emailService;
         if (token === ExchangeRateService) return exchangeRateService;
         if (token === BackupEncryptionService) return backupEncryptionService;
@@ -820,6 +842,53 @@ describe("UsersService", () => {
       expect(preferencesRow.patches()).toHaveLength(0);
     });
 
+    /**
+     * Decision 11 of `docs/specs/crypto-accounts.md`: every converted figure
+     * is `roundMoney` in the reporting currency at four places, and 0.0001 BTC
+     * is about 14 CAD, so a coin is never the reporting currency. Refused in
+     * the preference write's transaction, before anything is written.
+     */
+    it("refuses a cryptocurrency as the reporting currency, writing nothing", async () => {
+      preferencesRow.seed(mockPreferences);
+      const query = mockQueryRunner.query as jest.Mock;
+      const base = query.getMockImplementation();
+      query.mockImplementation(
+        async (sql: string, params?: unknown[]) =>
+          currencyKindRows(sql, params) ?? base?.(sql, params) ?? [],
+      );
+
+      await expect(
+        service.updatePreferences("user-1", { defaultCurrency: "BTC" }),
+      ).rejects.toThrow(BadRequestException);
+      await expect(
+        service.updatePreferences("user-1", { defaultCurrency: "BTC" }),
+      ).rejects.toThrow("A cryptocurrency cannot be the reporting currency");
+
+      expect(preferencesRow.patches()).toHaveLength(0);
+      expect(currenciesService.ensureCurrencyForUser).not.toHaveBeenCalled();
+      expect(query.mock.calls.some(([sql]) => isCurrencyKindRead(sql))).toBe(
+        true,
+      );
+    });
+
+    it("accepts a fiat reporting currency after reading its kind", async () => {
+      preferencesRow.seed(mockPreferences);
+      const query = mockQueryRunner.query as jest.Mock;
+      const base = query.getMockImplementation();
+      query.mockImplementation(
+        async (sql: string, params?: unknown[]) =>
+          currencyKindRows(sql, params) ?? base?.(sql, params) ?? [],
+      );
+
+      await service.updatePreferences("user-1", { defaultCurrency: "CAD" });
+
+      expect(preferencesRow.row()!.defaultCurrency).toBe("CAD");
+      const kindRead = query.mock.calls.find(([sql]) =>
+        isCurrencyKindRead(sql),
+      );
+      expect(kindRead?.[1]).toEqual(["CAD"]);
+    });
+
     it("does not ensure a currency when the default is unchanged", async () => {
       preferencesRow.seed(mockPreferences);
 
@@ -852,6 +921,16 @@ describe("UsersService", () => {
 
       const savedData = preferencesRow.row()!;
       expect(savedData.showWhatsNew).toBe(false);
+    });
+
+    it("updates the investmentDescriptionAsCashPayee preference", async () => {
+      preferencesRow.seed(mockPreferences);
+
+      await service.updatePreferences("user-1", {
+        investmentDescriptionAsCashPayee: true,
+      });
+
+      expect(preferencesRow.row()!.investmentDescriptionAsCashPayee).toBe(true);
     });
 
     it("updates favouriteReportIds", async () => {
@@ -894,6 +973,60 @@ describe("UsersService", () => {
       const savedData = preferencesRow.row()!;
       expect(savedData.dashboardWidgetConfig).toEqual({
         "spending-by-payee": { range: "6m" },
+      });
+    });
+
+    it("merges dashboardWidgetConfig by widget id, keeping slices it was not sent", async () => {
+      // The dashboard's edit mode stored a size; a widget's own settings save,
+      // sending only its slice, must not drop it.
+      preferencesRow.seed({
+        ...mockPreferences,
+        dashboardWidgetConfig: {
+          "net-worth": { gridWidth: "full" },
+          "spending-by-payee": { range: "3m", displayName: "Payees" },
+        },
+      });
+
+      await service.updatePreferences("user-1", {
+        dashboardWidgetConfig: { "spending-by-payee": { range: "6m" } },
+      });
+
+      // The sent slice replaces its stored one whole: the key it left out is
+      // cleared, which is how a widget removes a custom name.
+      expect(preferencesRow.row()!.dashboardWidgetConfig).toEqual({
+        "net-worth": { gridWidth: "full" },
+        "spending-by-payee": { range: "6m" },
+      });
+    });
+
+    it("removes a dashboardWidgetConfig slice sent as null", async () => {
+      preferencesRow.seed({
+        ...mockPreferences,
+        dashboardWidgetConfig: {
+          "net-worth": { gridWidth: "full" },
+          "top-movers": { gridHeight: "tall" },
+        },
+      });
+
+      await service.updatePreferences("user-1", {
+        dashboardWidgetConfig: { "net-worth": null },
+      });
+
+      expect(preferencesRow.row()!.dashboardWidgetConfig).toEqual({
+        "top-movers": { gridHeight: "tall" },
+      });
+    });
+
+    it("leaves dashboardWidgetConfig untouched when not provided", async () => {
+      preferencesRow.seed({
+        ...mockPreferences,
+        dashboardWidgetConfig: { "net-worth": { gridWidth: "full" } },
+      });
+
+      await service.updatePreferences("user-1", { timeFormat: "24h" });
+
+      expect(preferencesRow.row()!.dashboardWidgetConfig).toEqual({
+        "net-worth": { gridWidth: "full" },
       });
     });
 
@@ -1026,6 +1159,8 @@ describe("UsersService", () => {
       ["numberFormat", "en-CA"],
       ["timezone", "Europe/London"],
       ["weekStartsOn", 1],
+      ["taxYearStartMonth", 4],
+      ["taxYearStartDay", 6],
       ["budgetDigestEnabled", true],
       ["budgetDigestDay", 5],
       ["showCreatedAt", true],
@@ -1035,6 +1170,7 @@ describe("UsersService", () => {
       ["recentTransactionsLimit", 25],
       ["language", "fr"],
       ["colorTheme", "latte"],
+      ["uiStyle", "pebble"],
     ])(
       "updates the %s field when provided",
       async (field: string, value: any) => {
@@ -1057,6 +1193,18 @@ describe("UsersService", () => {
 
       const savedData = preferencesRow.row()!;
       expect(savedData.colorTheme).toBe("nord");
+    });
+
+    it("leaves uiStyle untouched when not provided", async () => {
+      preferencesRow.seed({
+        ...mockPreferences,
+        uiStyle: "folio",
+      });
+
+      await service.updatePreferences("user-1", { theme: "dark" });
+
+      const savedData = preferencesRow.row()!;
+      expect(savedData.uiStyle).toBe("folio");
     });
 
     it("seeds language='en' when creating default preferences", async () => {
@@ -1472,6 +1620,189 @@ describe("UsersService", () => {
       );
     });
 
+    it("erases shared-expense rows in the delete transaction, before the user row", async () => {
+      const hashedPassword = await bcrypt.hash("CorrectPass123!", 10);
+      usersRepository.findOne.mockResolvedValue({
+        ...mockUser,
+        passwordHash: hashedPassword,
+      });
+
+      await service.deleteAccount("user-1", { password: "CorrectPass123!" });
+
+      const sqls = mockQueryRunner.query.mock.calls.map((c) => String(c[0]));
+      const memberships = sqls.findIndex((q) =>
+        q.includes("DELETE FROM shared_memberships WHERE user_id"),
+      );
+      const groups = sqls.findIndex((q) =>
+        q.includes("DELETE FROM shared_groups WHERE owner_user_id"),
+      );
+      expect(memberships).toBeGreaterThanOrEqual(0);
+      expect(groups).toBeGreaterThanOrEqual(0);
+      const erased = mockQueryRunner.query.mock.invocationCallOrder;
+      expect(Math.max(erased[memberships], erased[groups])).toBeLessThan(
+        usersRepository.remove.mock.invocationCallOrder[0],
+      );
+    });
+
+    it("refuses before revoking any token when the user owns a group others joined", async () => {
+      const hashedPassword = await bcrypt.hash("CorrectPass123!", 10);
+      usersRepository.findOne.mockResolvedValue({
+        ...mockUser,
+        passwordHash: hashedPassword,
+      });
+      mockQueryRunner.query.mockImplementation((sql: unknown) =>
+        Promise.resolve(
+          String(sql).includes("FROM shared_groups") ? [{ id: "group-1" }] : [],
+        ),
+      );
+
+      await expect(
+        service.deleteAccount("user-1", { password: "CorrectPass123!" }),
+      ).rejects.toThrow(BadRequestException);
+
+      expect(refreshTokensRepository.update).not.toHaveBeenCalled();
+      expect(patRepository.update).not.toHaveBeenCalled();
+      expect(usersRepository.remove).not.toHaveBeenCalled();
+      expect(oauthProviderService.revokeAllForUser).not.toHaveBeenCalled();
+    });
+
+    it("revokes OAuth grants after a successful delete", async () => {
+      const hashedPassword = await bcrypt.hash("CorrectPass123!", 10);
+      usersRepository.findOne.mockResolvedValue({
+        ...mockUser,
+        passwordHash: hashedPassword,
+      });
+
+      await service.deleteAccount("user-1", { password: "CorrectPass123!" });
+
+      expect(oauthProviderService.revokeAllForUser).toHaveBeenCalledWith(
+        "user-1",
+      );
+      expect(usersRepository.remove.mock.invocationCallOrder[0]).toBeLessThan(
+        oauthProviderService.revokeAllForUser.mock.invocationCallOrder[0],
+      );
+    });
+
+    it("erases the stored backups after the delete commits, resolving the location before the user row goes", async () => {
+      const hashedPassword = await bcrypt.hash("CorrectPass123!", 10);
+      usersRepository.findOne.mockResolvedValue({
+        ...mockUser,
+        passwordHash: hashedPassword,
+      });
+
+      await service.deleteAccount("user-1", { password: "CorrectPass123!" });
+
+      expect(autoBackup.eraseStoredBackups).toHaveBeenCalledWith(
+        "user-1",
+        backupLocation,
+      );
+      expect(
+        autoBackup.resolveLocationForErasure.mock.invocationCallOrder[0],
+      ).toBeLessThan(usersRepository.remove.mock.invocationCallOrder[0]);
+      expect(usersRepository.remove.mock.invocationCallOrder[0]).toBeLessThan(
+        autoBackup.eraseStoredBackups.mock.invocationCallOrder[0],
+      );
+    });
+
+    it("erases nothing when the delete transaction refuses the last admin", async () => {
+      const hashedPassword = await bcrypt.hash("CorrectPass123!", 10);
+      usersRepository.findOne.mockResolvedValue({
+        ...mockUser,
+        role: "admin",
+        passwordHash: hashedPassword,
+      });
+      usersRepository.count.mockResolvedValue(2);
+      mockQueryRunner.query.mockImplementation((sql: unknown) =>
+        Promise.resolve(
+          /FOR UPDATE/.test(String(sql)) ? [{ id: "user-1" }] : [],
+        ),
+      );
+
+      await expect(
+        service.deleteAccount("user-1", { password: "CorrectPass123!" }),
+      ).rejects.toThrow(ForbiddenException);
+      expect(autoBackup.eraseStoredBackups).not.toHaveBeenCalled();
+    });
+
+    it("keeps the stored backups on the downgrade path", async () => {
+      const hashedPassword = await bcrypt.hash("CorrectPass123!", 10);
+      usersRepository.findOne.mockResolvedValue({
+        ...mockUser,
+        passwordHash: hashedPassword,
+      });
+      mockDataSource.query.mockImplementation(async (sql: string) =>
+        sql.includes("FROM account_delegates") &&
+        sql.trimStart().startsWith("SELECT")
+          ? [{ "?column?": 1 }]
+          : [],
+      );
+
+      await expect(
+        service.deleteAccount("user-1", { password: "CorrectPass123!" }),
+      ).resolves.toEqual({ downgraded: true });
+      expect(autoBackup.resolveLocationForErasure).not.toHaveBeenCalled();
+      expect(autoBackup.eraseStoredBackups).not.toHaveBeenCalled();
+    });
+
+    it("deletes the account without erasing when the backup location cannot be resolved", async () => {
+      const hashedPassword = await bcrypt.hash("CorrectPass123!", 10);
+      usersRepository.findOne.mockResolvedValue({
+        ...mockUser,
+        passwordHash: hashedPassword,
+      });
+      autoBackup.resolveLocationForErasure.mockResolvedValue(null);
+
+      await expect(
+        service.deleteAccount("user-1", { password: "CorrectPass123!" }),
+      ).resolves.toEqual({ downgraded: false });
+      expect(usersRepository.remove).toHaveBeenCalled();
+      expect(autoBackup.eraseStoredBackups).not.toHaveBeenCalled();
+    });
+
+    it("still reports success when the OAuth revoke fails after the user row is gone", async () => {
+      const hashedPassword = await bcrypt.hash("CorrectPass123!", 10);
+      usersRepository.findOne.mockResolvedValue({
+        ...mockUser,
+        passwordHash: hashedPassword,
+      });
+      oauthProviderService.revokeAllForUser.mockRejectedValue(
+        new Error("revoke down"),
+      );
+
+      await expect(
+        service.deleteAccount("user-1", { password: "CorrectPass123!" }),
+      ).resolves.toEqual({ downgraded: false });
+      expect(usersRepository.remove).toHaveBeenCalled();
+    });
+
+    it("revokes OAuth grants on the downgrade branch and fails closed when the revoke fails", async () => {
+      const hashedPassword = await bcrypt.hash("CorrectPass123!", 10);
+      usersRepository.findOne.mockResolvedValue({
+        ...mockUser,
+        passwordHash: hashedPassword,
+      });
+      mockDataSource.query.mockImplementation(async (sql: string) =>
+        sql.includes("FROM account_delegates") &&
+        sql.trimStart().startsWith("SELECT")
+          ? [{ "?column?": 1 }]
+          : [],
+      );
+
+      await expect(
+        service.deleteAccount("user-1", { password: "CorrectPass123!" }),
+      ).resolves.toEqual({ downgraded: true });
+      expect(oauthProviderService.revokeAllForUser).toHaveBeenCalledWith(
+        "user-1",
+      );
+
+      oauthProviderService.revokeAllForUser.mockRejectedValue(
+        new Error("revoke down"),
+      );
+      await expect(
+        service.deleteAccount("user-1", { password: "CorrectPass123!" }),
+      ).rejects.toThrow("revoke down");
+    });
+
     it("throws when user not found", async () => {
       usersRepository.findOne.mockResolvedValue(null);
 
@@ -1777,6 +2108,32 @@ describe("UsersService", () => {
       expect(result).toHaveProperty("deleted");
     });
 
+    it("deletes the KMyMoney sync keys and the keyless marker, children first (sync spec 6.5)", async () => {
+      const hashedPassword = await bcrypt.hash("CorrectPass123!", 10);
+      usersRepository.findOne.mockResolvedValue({
+        ...mockUser,
+        passwordHash: hashedPassword,
+      });
+
+      await service.deleteData("user-1", { password: "CorrectPass123!" });
+
+      const queries: string[] = mockQueryRunner.query.mock.calls.map(
+        (c) => c[0] as string,
+      );
+      const at = (table: string) =>
+        queries.findIndex((q) =>
+          q.includes(`DELETE FROM ${table} WHERE user_id`),
+        );
+      const order = [
+        "kmy_sync_transaction_rows",
+        "kmy_sync_transactions",
+        "kmy_sync_entities",
+        "kmy_sync_files",
+      ].map(at);
+      expect(order.every((index) => index >= 0)).toBe(true);
+      expect([...order].sort((a, b) => a - b)).toEqual(order);
+    });
+
     it("deletes optional data when flags are set", async () => {
       const hashedPassword = await bcrypt.hash("CorrectPass123!", 10);
       usersRepository.findOne.mockResolvedValue({
@@ -1799,6 +2156,12 @@ describe("UsersService", () => {
       ).toBe(true);
       expect(
         queries.some((q: string) => q.includes("DELETE FROM categories")),
+      ).toBe(true);
+      // The groups go with the categories they group.
+      expect(
+        queries.some((q: string) =>
+          q.includes("DELETE FROM category_groups WHERE user_id = $1"),
+        ),
       ).toBe(true);
       expect(
         queries.some((q: string) => q.includes("DELETE FROM payees WHERE")),
@@ -1828,6 +2191,59 @@ describe("UsersService", () => {
           q.includes("UPDATE accounts SET current_balance = opening_balance"),
         ),
       ).toBe(true);
+    });
+
+    it("deletes the account statements when the accounts are kept (account documents D11)", async () => {
+      const hashedPassword = await bcrypt.hash("CorrectPass123!", 10);
+      usersRepository.findOne.mockResolvedValue({
+        ...mockUser,
+        passwordHash: hashedPassword,
+      });
+      mockQueryRunner.query.mockImplementation(async (sql: string) =>
+        sql.includes("DELETE FROM account_statements") ? [[], 3] : [[], 0],
+      );
+
+      const result = await service.deleteData("user-1", {
+        password: "CorrectPass123!",
+        deleteAccounts: false,
+      });
+
+      const calls: unknown[][] = mockQueryRunner.query.mock.calls;
+      const statements = calls.find((c) =>
+        String(c[0]).includes("DELETE FROM account_statements"),
+      );
+      expect(statements?.[1]).toEqual(["user-1"]);
+      expect(result.deleted.accountStatements).toBe(3);
+      // The account's own documents stay with it: nothing deletes attachments
+      // by account.
+      expect(
+        calls.some((c) =>
+          String(c[0]).includes("DELETE FROM transaction_attachments"),
+        ),
+      ).toBe(false);
+    });
+
+    it("leaves the statements to the accounts' cascade when the accounts are deleted", async () => {
+      const hashedPassword = await bcrypt.hash("CorrectPass123!", 10);
+      usersRepository.findOne.mockResolvedValue({
+        ...mockUser,
+        passwordHash: hashedPassword,
+      });
+
+      await service.deleteData("user-1", {
+        password: "CorrectPass123!",
+        deleteAccounts: true,
+      });
+
+      const queries = mockQueryRunner.query.mock.calls.map((c) => c[0]);
+      expect(
+        queries.some((q: string) => q.includes("DELETE FROM accounts")),
+      ).toBe(true);
+      expect(
+        queries.some((q: string) =>
+          q.includes("DELETE FROM account_statements"),
+        ),
+      ).toBe(false);
     });
 
     it("rolls back transaction on error", async () => {
@@ -1999,6 +2415,17 @@ describe("UsersService", () => {
       expect(
         queries.some((q: string) => q.includes("DELETE FROM action_history")),
       ).toBe(true);
+      // Left behind, these were untouched by "delete my data" (issue #2231):
+      // a rule still fires on new transactions, and an institution's name and
+      // logo still appear, after the user asked for their data to be gone.
+      expect(
+        queries.some((q: string) =>
+          q.includes("DELETE FROM transaction_rules"),
+        ),
+      ).toBe(true);
+      expect(
+        queries.some((q: string) => q.includes("DELETE FROM institutions")),
+      ).toBe(true);
     });
 
     it("does not delete optional data when flags are false", async () => {
@@ -2067,6 +2494,12 @@ describe("UsersService", () => {
           q.includes("UPDATE accounts SET principal_category_id = NULL"),
         ),
       ).toBe(true);
+      // Tax forms go with the categories; their lines cascade.
+      expect(
+        queries.some((q: string) =>
+          q.includes("DELETE FROM tax_forms WHERE user_id"),
+        ),
+      ).toBe(true);
     });
 
     it("deletes payee_aliases when deleting payees", async () => {
@@ -2109,6 +2542,73 @@ describe("UsersService", () => {
           q.includes("UPDATE accounts SET current_balance = opening_balance"),
         ),
       ).toBe(false);
+    });
+
+    it("deletes investment reports and Monte Carlo scenarios with the accounts they name", async () => {
+      const hashedPassword = await bcrypt.hash("CorrectPass123!", 10);
+      usersRepository.findOne.mockResolvedValue({
+        ...mockUser,
+        passwordHash: hashedPassword,
+      });
+
+      await service.deleteData("user-1", {
+        password: "CorrectPass123!",
+        deleteAccounts: true,
+      });
+      const queries = mockQueryRunner.query.mock.calls.map(
+        (c: unknown[]) => c[0] as string,
+      );
+      const accounts = queries.findIndex((q) =>
+        q.includes("DELETE FROM accounts"),
+      );
+      // Only rows naming an account go; one naming none stays valid.
+      const guards = {
+        investment_reports: "jsonb_array_length(",
+        monte_carlo_scenarios: "cardinality(account_ids) > 0",
+      };
+      for (const [table, guard] of Object.entries(guards)) {
+        const i = queries.findIndex((q) => q.includes(`DELETE FROM ${table}`));
+        expect(i).toBeGreaterThanOrEqual(0);
+        expect(i).toBeLessThan(accounts);
+        expect(queries[i]).toContain(guard);
+        expect(queries[i]).toContain("> 0");
+      }
+
+      mockQueryRunner.query.mockClear();
+      await service.deleteData("user-1", { password: "CorrectPass123!" });
+      const kept = mockQueryRunner.query.mock.calls.map(
+        (c: unknown[]) => c[0] as string,
+      );
+      expect(kept.some((q) => q.includes("monte_carlo_scenarios"))).toBe(false);
+      expect(kept.some((q) => q.includes("investment_reports"))).toBe(false);
+    });
+
+    it("strips the selected account ids from the widget config before deleting the accounts", async () => {
+      const hashedPassword = await bcrypt.hash("CorrectPass123!", 10);
+      usersRepository.findOne.mockResolvedValue({
+        ...mockUser,
+        passwordHash: hashedPassword,
+      });
+      mockQueryRunner.query.mockImplementation(async (q: string) =>
+        q.startsWith("SELECT id FROM accounts")
+          ? [{ id: "a1" }, { id: "a2" }]
+          : [],
+      );
+
+      await service.deleteData("user-1", {
+        password: "CorrectPass123!",
+        deleteAccounts: true,
+      });
+      const calls = mockQueryRunner.query.mock.calls as [string, unknown[]][];
+      const strip = calls.findIndex(
+        ([q]) =>
+          q.includes("FROM user_preferences p") &&
+          q.includes("p.dashboard_widget_config"),
+      );
+      const wipe = calls.findIndex(([q]) => q.includes("DELETE FROM accounts"));
+      expect(strip).toBeGreaterThanOrEqual(0);
+      expect(strip).toBeLessThan(wipe);
+      expect(calls[strip][1]).toEqual(["user-1", ["a1", "a2"]]);
     });
 
     it("passes userId to all deletion queries", async () => {

@@ -28,14 +28,16 @@ const scrollTo = (locator: Locator, gap = 16) => scrollUnderHeader(page, locator
 
 test('dashboard', async () => {
   await open(page, '/dashboard');
-  await expect(page.getByText('Car Insurance').first()).toBeVisible();
+  await expect(page.getByText(/net worth/i).first()).toBeVisible();
   await shoot(page, 'mobile-dashboard');
 });
 
 test('transactions, as cards with their tags', async () => {
   await open(page, '/transactions');
   await expect(page.getByText('Coffee run').first()).toBeVisible();
-  await scrollTo(page.getByText('2026-09-28').first(), 4);
+  // Scroll to the first card that carries a tag, whatever date the seed put it
+  // on. The tag is the card's last line, so leave the card's top room to show.
+  await scrollTo(page.getByText('Coffee run').first(), 72);
   await shoot(page, 'mobile-transactions');
 });
 
@@ -44,6 +46,8 @@ test('transactions, calendar view', async () => {
   await page.getByRole('button', { name: 'Calendar', exact: true }).click();
   const grid = page.getByRole('grid');
   await expect(grid).toBeVisible();
+  // The calendar opens on a month the register's page covers, not always this one.
+  await page.getByRole('button', { name: 'Today', exact: true }).click();
   for (let i = 0; i < showcaseMonth().monthsBack; i++) {
     await page.getByRole('button', { name: 'Previous month' }).click();
   }
@@ -54,7 +58,7 @@ test('transactions, calendar view', async () => {
 
 test('the navigation drawer', async () => {
   await open(page, '/dashboard');
-  await page.getByRole('button', { name: 'Toggle menu' }).click();
+  await page.getByRole('navigation', { name: 'Tab bar' }).getByRole('button', { name: 'More', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Investments', exact: true })).toBeVisible();
   await shoot(page, 'mobile-menu');
 });
@@ -89,7 +93,9 @@ test('the mortgage, with its overpayment scenarios', async () => {
 test('bills and deposits', async () => {
   await open(page, '/bills');
   await expect(page.getByText('Massage therapy').first()).toBeVisible();
-  await scrollTo(page.getByRole('group', { name: 'Schedule type' }), 40);
+  // The schedule type sits inside the folded filter panel, so the picture
+  // starts at the panel's header, just above the list.
+  await scrollTo(page.getByRole('button', { name: /Show filters|Hide/ }), 40);
   await shoot(page, 'mobile-bills');
 });
 

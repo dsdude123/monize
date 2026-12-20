@@ -1,3 +1,4 @@
+import { requestContextStorage } from "../common/request-context";
 import { Test, TestingModule } from "@nestjs/testing";
 import { DataSource } from "typeorm";
 import {
@@ -12,6 +13,7 @@ import { TransactionSplit } from "./entities/transaction-split.entity";
 import { UserPreference } from "../users/entities/user-preference.entity";
 import { AccountsService } from "../accounts/accounts.service";
 import { TransactionSplitService } from "./transaction-split.service";
+import { TransactionTransferService } from "./transaction-transfer.service";
 import { isTransactionInFuture } from "../common/date-utils";
 import {
   createScopedDbMocks,
@@ -22,6 +24,12 @@ import {
   lockedTransactionRow,
   stubLockedTransactions,
 } from "../test-helpers/locks-testing";
+import { Currency } from "../currencies/entities/currency.entity";
+import { currencyPlacesRepoMock } from "../test-helpers/currency-places-testing";
+import {
+  lockStatementAccount,
+  upsertAccountStatement,
+} from "../accounts/account-statement-write";
 
 jest.mock("../common/db/scoped-db", () =>
   jest.requireActual("../test-helpers/scoped-db-testing").scopedDbMockModule(),
@@ -33,6 +41,19 @@ jest.mock("../common/db/scoped-db", () =>
 jest.mock("../common/db/locks", () =>
   jest.requireActual("../test-helpers/locks-testing").locksMockModule(),
 );
+
+// The statement upsert's own SQL is the helper's spec
+// (accounts/account-statement-write.spec.ts); here the question is where it
+// runs: in bulkReconcile's transaction, after the status writes.
+jest.mock("../accounts/account-statement-write", () => ({
+  // The real refusal: it is pure, and the point of the case below is that it
+  // runs before the status write.
+  assertStatementBalancePrecision: jest.requireActual(
+    "../accounts/account-statement-write",
+  ).assertStatementBalancePrecision,
+  lockStatementAccount: jest.fn(),
+  upsertAccountStatement: jest.fn(),
+}));
 
 jest.mock("../common/date-utils", () => ({
   ...jest.requireActual("../common/date-utils"),
@@ -47,6 +68,7 @@ describe("TransactionReconciliationService", () => {
   let transactionsRepository: Record<string, jest.Mock>;
   let accountsService: Record<string, jest.Mock>;
   let splitService: Record<string, jest.Mock>;
+  let transferService: Record<string, jest.Mock>;
   let splitsRepository: Record<string, jest.Mock>;
   let userPreferenceRepository: Record<string, jest.Mock>;
   let managerQuery: jest.Mock;
@@ -123,6 +145,14 @@ describe("TransactionReconciliationService", () => {
 
   beforeEach(async () => {
     mockedIsTransactionInFuture.mockReturnValue(false);
+    (lockStatementAccount as jest.Mock).mockReset().mockResolvedValue({
+      id: accountId,
+      currencyCode: "USD",
+      precision: { code: "USD", decimalPlaces: 2 },
+    });
+    (upsertAccountStatement as jest.Mock)
+      .mockReset()
+      .mockResolvedValue({ id: "st-1", created: true });
 
     transactionsRepository = {
       update: jest.fn().mockResolvedValue(undefined),
@@ -141,6 +171,7 @@ describe("TransactionReconciliationService", () => {
         .mockResolvedValue({ userId, lockReconciledTransactions: false }),
     };
     const tenantMocks = createScopedDbMocks([
+      [Currency, currencyPlacesRepoMock({ BTC: 8 })],
       [Transaction, transactionsRepository],
       [TransactionSplit, splitsRepository],
       // The strict reconciled lock reads the caller's preference whenever a
@@ -184,9 +215,14 @@ describe("TransactionReconciliationService", () => {
       recomputeBondPricesAfterWrite: jest.fn().mockResolvedValue(undefined),
     };
 
+    transferService = {
+      recordTransferChangeHistory: jest.fn().mockResolvedValue(undefined),
+    };
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         TransactionReconciliationService,
+        { provide: TransactionTransferService, useValue: transferService },
         { provide: AccountsService, useValue: accountsService },
         { provide: TransactionSplitService, useValue: splitService },
         { provide: DataSource, useValue: dataSource },
@@ -336,6 +372,218 @@ describe("TransactionReconciliationService", () => {
       expect(mockTriggerNetWorthRecalc).toHaveBeenCalledWith(
         "account-2",
         userId,
+      );
+    });
+
+    describe("transfer history entry", () => {
+      const stageLegs = (status: TransactionStatus, linked: string | null) =>
+        stubLockedTransactions(
+          {
+            lockTransactionRow: lockTransactionRow as jest.Mock,
+            lockTransactionRows: jest.fn(),
+          },
+          [
+            lockedTransactionRow({
+              id: "leg-1",
+              accountId,
+              amount: -100,
+              transactionDate: "2026-01-15",
+              status,
+              linkedTransactionId: linked,
+            }),
+            lockedTransactionRow({
+              id: "leg-2",
+              accountId: "account-2",
+              amount: 100,
+              transactionDate: "2026-01-15",
+              status,
+              linkedTransactionId: "leg-1",
+            }),
+          ],
+        );
+
+      /** The row's own `is_transfer` and whether it is a split's counterpart. */
+      const stageLegKind = (isTransfer: boolean, isSplitLeg = false) =>
+        managerQuery.mockImplementation(async (sql: string) =>
+          String(sql).includes('AS "isSplitLeg"')
+            ? [{ isTransfer, isSplitLeg }]
+            : [],
+        );
+
+      it("records one status entry, for the acting user's own leg, when a transfer leg changes status", async () => {
+        stageLegs(TransactionStatus.UNRECONCILED, "leg-2");
+        stageLegKind(true);
+        mockFindOne.mockResolvedValue(makeTransaction());
+
+        await service.markCleared(
+          userId,
+          "leg-1",
+          true,
+          mockTriggerNetWorthRecalc,
+          mockFindOne,
+        );
+
+        expect(
+          transferService.recordTransferChangeHistory,
+        ).toHaveBeenCalledWith(userId, new Map([[userId, "leg-1"]]), "status");
+      });
+
+      it("records nothing for a split-transfer counterpart leg, whose pairing is the parent's", async () => {
+        stageLegs(TransactionStatus.UNRECONCILED, "leg-2");
+        stageLegKind(true, true);
+        mockFindOne.mockResolvedValue(makeTransaction());
+
+        await service.markCleared(
+          userId,
+          "leg-1",
+          true,
+          mockTriggerNetWorthRecalc,
+          mockFindOne,
+        );
+
+        expect(
+          transferService.recordTransferChangeHistory,
+        ).not.toHaveBeenCalled();
+      });
+
+      it("records nothing for a row that has a link but is not a transfer", async () => {
+        stageLegs(TransactionStatus.UNRECONCILED, "leg-2");
+        stageLegKind(false);
+        mockFindOne.mockResolvedValue(makeTransaction());
+
+        await service.markCleared(
+          userId,
+          "leg-1",
+          true,
+          mockTriggerNetWorthRecalc,
+          mockFindOne,
+        );
+
+        expect(
+          transferService.recordTransferChangeHistory,
+        ).not.toHaveBeenCalled();
+      });
+
+      it("records nothing when the status does not change", async () => {
+        stageLegs(TransactionStatus.CLEARED, "leg-2");
+        mockFindOne.mockResolvedValue(makeTransaction());
+
+        await service.updateStatus(
+          userId,
+          "leg-1",
+          TransactionStatus.CLEARED,
+          mockTriggerNetWorthRecalc,
+          mockFindOne,
+        );
+
+        expect(
+          transferService.recordTransferChangeHistory,
+        ).not.toHaveBeenCalled();
+      });
+
+      it("records nothing for a row that is not a transfer leg", async () => {
+        stageLegs(TransactionStatus.UNRECONCILED, null);
+        mockFindOne.mockResolvedValue(makeTransaction());
+
+        await service.reconcile(
+          userId,
+          "leg-1",
+          mockTriggerNetWorthRecalc,
+          mockFindOne,
+        );
+
+        expect(
+          transferService.recordTransferChangeHistory,
+        ).not.toHaveBeenCalled();
+      });
+
+      it("records an entry when voiding a split moves its transfer lines' counterpart legs", async () => {
+        stubLockedTransactions(
+          {
+            lockTransactionRow: lockTransactionRow as jest.Mock,
+            lockTransactionRows: jest.fn(),
+          },
+          [
+            lockedTransactionRow({
+              id: "leg-1",
+              accountId,
+              amount: -100,
+              status: TransactionStatus.CLEARED,
+              isSplit: true,
+            }),
+          ],
+        );
+        managerQuery.mockImplementation(async (sql: string) =>
+          String(sql).includes("FROM transaction_splits")
+            ? [{ id: "counterpart-1" }]
+            : [],
+        );
+        mockFindOne.mockResolvedValue(makeTransaction());
+
+        await service.updateStatus(
+          userId,
+          "leg-1",
+          TransactionStatus.VOID,
+          mockTriggerNetWorthRecalc,
+          mockFindOne,
+        );
+
+        expect(
+          transferService.recordTransferChangeHistory,
+        ).toHaveBeenCalledWith(userId, new Map([[userId, "leg-1"]]), "status");
+      });
+    });
+
+    it("restores a voided transfer's mirror leg to UNRECONCILED, not the chosen status (#2071)", async () => {
+      // Restoring leg-1 as RECONCILED must not stamp RECONCILED onto leg-2:
+      // reconciliation state is per-ledger (INV-TRANSFER-001), and leg-2's own
+      // account was never checked against a statement. Only VOID-ness is
+      // shared, so leg-2 returns to UNRECONCILED with no reconciled date.
+      stubLockedTransactions(
+        {
+          lockTransactionRow: lockTransactionRow as jest.Mock,
+          lockTransactionRows: jest.fn(),
+        },
+        [
+          lockedTransactionRow({
+            id: "leg-1",
+            accountId,
+            amount: -100,
+            transactionDate: "2026-01-15",
+            status: TransactionStatus.VOID,
+            isSplit: false,
+            linkedTransactionId: "leg-2",
+          }),
+          lockedTransactionRow({
+            id: "leg-2",
+            accountId: "account-2",
+            amount: 100,
+            transactionDate: "2026-01-15",
+            status: TransactionStatus.VOID,
+            isSplit: false,
+            linkedTransactionId: "leg-1",
+          }),
+        ],
+      );
+      mockFindOne.mockResolvedValue(
+        makeTransaction({ status: TransactionStatus.RECONCILED }),
+      );
+
+      await service.updateStatus(
+        userId,
+        "leg-1",
+        TransactionStatus.RECONCILED,
+        mockTriggerNetWorthRecalc,
+        mockFindOne,
+      );
+
+      expect(transactionsRepository.update).toHaveBeenCalledWith("leg-2", {
+        status: TransactionStatus.UNRECONCILED,
+        reconciledDate: null,
+      });
+      expect(transactionsRepository.update).toHaveBeenCalledWith(
+        "leg-1",
+        expect.objectContaining({ status: TransactionStatus.RECONCILED }),
       );
     });
 
@@ -594,6 +842,42 @@ describe("TransactionReconciliationService", () => {
 
       jest.useRealTimers();
     });
+
+    it.each([
+      ["2026-03-31T20:00:00Z", "Pacific/Auckland", "2026-04-01"],
+      ["2026-04-01T03:00:00Z", "America/Los_Angeles", "2026-03-31"],
+      ["2026-03-31T20:00:00Z", "UTC", "2026-03-31"],
+    ])(
+      "dates the reconciliation by the user's day: %s in %s -> %s (#2365)",
+      async (instant, timezone, expected) => {
+        jest.useFakeTimers({ now: new Date(instant) });
+        try {
+          const transaction = stageTransaction({
+            status: TransactionStatus.CLEARED,
+          });
+          mockFindOne.mockResolvedValue(
+            makeTransaction({ status: TransactionStatus.RECONCILED }),
+          );
+
+          await requestContextStorage.run({ userId, timezone }, () =>
+            service.updateStatus(
+              userId,
+              transaction.id,
+              TransactionStatus.RECONCILED,
+              mockTriggerNetWorthRecalc,
+              mockFindOne,
+            ),
+          );
+
+          expect(transactionsRepository.update).toHaveBeenCalledWith("tx-1", {
+            status: TransactionStatus.RECONCILED,
+            reconciledDate: expected,
+          });
+        } finally {
+          jest.useRealTimers();
+        }
+      },
+    );
 
     it("does not set reconciledDate when already RECONCILED", async () => {
       const transaction = stageTransaction({
@@ -1013,6 +1297,51 @@ describe("TransactionReconciliationService", () => {
       expect(accountsService.updateBalance).not.toHaveBeenCalled();
     });
 
+    it("refuses a VOID whose mirror transfer leg is reconciled, writing nothing (#2072)", async () => {
+      // The request names the Chequing leg, but the VOID also writes the
+      // Savings leg and its balance, so that leg answers the lock too.
+      lockOn();
+      stubLockedTransactions(
+        {
+          lockTransactionRow: lockTransactionRow as jest.Mock,
+          lockTransactionRows: jest.fn(),
+        },
+        [
+          lockedTransactionRow({
+            id: "leg-1",
+            accountId,
+            amount: -100,
+            transactionDate: "2026-01-15",
+            status: TransactionStatus.CLEARED,
+            isSplit: false,
+            linkedTransactionId: "leg-2",
+          }),
+          lockedTransactionRow({
+            id: "leg-2",
+            accountId: "account-2",
+            amount: 100,
+            transactionDate: "2026-01-15",
+            status: TransactionStatus.RECONCILED,
+            isSplit: false,
+            linkedTransactionId: "leg-1",
+          }),
+        ],
+      );
+
+      await expect(
+        service.updateStatus(
+          userId,
+          "leg-1",
+          TransactionStatus.VOID,
+          mockTriggerNetWorthRecalc,
+          mockFindOne,
+        ),
+      ).rejects.toThrow(ConflictException);
+      expect(transactionsRepository.update).not.toHaveBeenCalled();
+      expect(accountsService.updateBalance).not.toHaveBeenCalled();
+      expect(accountsService.recalculateCurrentBalance).not.toHaveBeenCalled();
+    });
+
     it("leaves a row that is not reconciled alone", async () => {
       // The lock is about reconciled rows. Clearing an unreconciled one is
       // ordinary work and must not be caught by it.
@@ -1345,6 +1674,53 @@ describe("TransactionReconciliationService", () => {
       expect(result.difference).toBe(150);
     });
 
+    it("reconciles a BTC wallet to the satoshi (INV-MONEY-001)", async () => {
+      accountsService.findOne.mockResolvedValue({
+        id: accountId,
+        currencyCode: "BTC",
+        openingBalance: 0,
+      });
+      mockQueryBuilder.getMany.mockResolvedValue([]);
+      mockQueryBuilder.getRawOne
+        .mockResolvedValueOnce({ sum: "0.01249993" })
+        .mockResolvedValueOnce({ sum: "-0.00002500" });
+
+      const result = await service.getReconciliationData(
+        userId,
+        accountId,
+        "2026-01-31",
+        0.01247493,
+      );
+
+      // At four places the fee vanished and the wallet could never reconcile.
+      expect(result.reconciledBalance).toBe(0.01249993);
+      expect(result.clearedBalance).toBe(0.01247493);
+      expect(result.difference).toBe(0);
+    });
+
+    it("leaves no float residue in a fiat difference", async () => {
+      accountsService.findOne.mockResolvedValue({
+        id: accountId,
+        currencyCode: "CAD",
+        openingBalance: 0.1,
+      });
+      mockQueryBuilder.getMany.mockResolvedValue([]);
+      mockQueryBuilder.getRawOne
+        .mockResolvedValueOnce({ sum: "0.2" })
+        .mockResolvedValueOnce({ sum: null });
+
+      const result = await service.getReconciliationData(
+        userId,
+        accountId,
+        "2026-01-31",
+        0.3,
+      );
+
+      // 0.1 + 0.2 is 0.30000000000000004 in floats; the reader must reach 0.
+      expect(result.clearedBalance).toBe(0.3);
+      expect(result.difference).toBe(0);
+    });
+
     it("handles null sums (no reconciled or cleared transactions)", async () => {
       mockQueryBuilder.getRawOne.mockResolvedValue({ sum: null });
 
@@ -1612,6 +1988,55 @@ describe("TransactionReconciliationService", () => {
       expect(mockQueryBuilder.execute).toHaveBeenCalled();
     });
 
+    describe("history entry", () => {
+      const leg = (overrides: Partial<Transaction> = {}) =>
+        makeTransaction({
+          id: "leg-1",
+          isTransfer: true,
+          linkedTransactionId: "leg-2",
+          ...overrides,
+        });
+
+      it("records one status entry when a transfer leg is reconciled", async () => {
+        mockQueryBuilder.getMany.mockResolvedValue([leg()]);
+        managerQuery.mockResolvedValue([]);
+
+        await service.bulkReconcile(userId, accountId, ["leg-1"], "2026-01-31");
+
+        expect(
+          transferService.recordTransferChangeHistory,
+        ).toHaveBeenCalledWith(userId, new Map([[userId, "leg-1"]]), "status");
+      });
+
+      it("records nothing for a split-transfer counterpart leg", async () => {
+        mockQueryBuilder.getMany.mockResolvedValue([leg()]);
+        // Only the split-line lookup names the leg; the account is open.
+        managerQuery.mockImplementation((sql: string) =>
+          Promise.resolve(
+            sql.includes("transaction_splits") ? [{ id: "leg-1" }] : [],
+          ),
+        );
+
+        await service.bulkReconcile(userId, accountId, ["leg-1"], "2026-01-31");
+
+        expect(
+          transferService.recordTransferChangeHistory,
+        ).not.toHaveBeenCalled();
+      });
+
+      it("records nothing when no transfer leg is among the rows", async () => {
+        mockQueryBuilder.getMany.mockResolvedValue([
+          makeTransaction({ id: "tx-1" }),
+        ]);
+
+        await service.bulkReconcile(userId, accountId, ["tx-1"], "2026-01-31");
+
+        expect(
+          transferService.recordTransferChangeHistory,
+        ).not.toHaveBeenCalled();
+      });
+    });
+
     it("returns zero when transactionIds is empty", async () => {
       const result = await service.bulkReconcile(
         userId,
@@ -1693,6 +2118,141 @@ describe("TransactionReconciliationService", () => {
       expect(mockQueryBuilder.set).toHaveBeenCalledWith({
         status: TransactionStatus.RECONCILED,
         reconciledDate: "2026-03-15",
+      });
+    });
+
+    describe("the statement (INV-STATEMENT-001)", () => {
+      let manager: unknown;
+
+      beforeEach(() => {
+        mockQueryBuilder.getMany.mockResolvedValue([
+          makeTransaction({ id: "tx-1" }),
+        ]);
+        dataSource.transaction.mockImplementation(async (fn) => {
+          manager = dataSource.manager;
+          return fn(dataSource.manager);
+        });
+      });
+
+      it("upserts the statement with the balance in the same transaction, after the status writes", async () => {
+        await service.bulkReconcile(
+          userId,
+          accountId,
+          ["tx-1"],
+          "2026-01-31",
+          -1234.56,
+        );
+
+        expect(lockStatementAccount).toHaveBeenCalledWith(
+          manager,
+          accountId,
+          userId,
+          "keyShare",
+        );
+        expect(upsertAccountStatement).toHaveBeenCalledWith(
+          manager,
+          userId,
+          {
+            id: accountId,
+            currencyCode: "USD",
+            precision: { code: "USD", decimalPlaces: 2 },
+          },
+          "2026-01-31",
+          -1234.56,
+        );
+        const statusWrite =
+          mockQueryBuilder.execute.mock.invocationCallOrder[0];
+        expect(
+          (upsertAccountStatement as jest.Mock).mock.invocationCallOrder[0],
+        ).toBeGreaterThan(statusWrite);
+      });
+
+      it("upserts without a balance when none is given, keeping a stored one", async () => {
+        await service.bulkReconcile(userId, accountId, ["tx-1"], "2026-01-31");
+
+        expect(upsertAccountStatement).toHaveBeenCalledWith(
+          manager,
+          userId,
+          expect.objectContaining({ id: accountId }),
+          "2026-01-31",
+          undefined,
+        );
+      });
+
+      it("locks the account before it locks the transaction rows (accounts before transactions)", async () => {
+        await service.bulkReconcile(userId, accountId, ["tx-1"], "2026-01-31");
+
+        // FOR KEY SHARE, never FOR UPDATE: a transaction edit holding one of
+        // these rows moves the balance with a plain UPDATE (FOR NO KEY
+        // UPDATE), which KEY SHARE does not block, so the two cannot cycle.
+        expect(
+          (lockStatementAccount as jest.Mock).mock.calls.map((c) => c[3]),
+        ).toEqual(["keyShare"]);
+
+        const accountLock = (lockStatementAccount as jest.Mock).mock
+          .invocationCallOrder[0];
+        expect(mockQueryBuilder.setLock).toHaveBeenCalledWith(
+          "pessimistic_write",
+        );
+        expect(accountLock).toBeLessThan(
+          mockQueryBuilder.setLock.mock.invocationCallOrder[0],
+        );
+        expect(accountLock).toBeLessThan(
+          mockQueryBuilder.getMany.mock.invocationCallOrder[0],
+        );
+      });
+
+      it("refuses with 404 when the account is gone under the lock, before any row is locked or written", async () => {
+        (lockStatementAccount as jest.Mock).mockResolvedValue(null);
+
+        await expect(
+          service.bulkReconcile(userId, accountId, ["tx-1"], "2026-01-31", 5),
+        ).rejects.toBeInstanceOf(NotFoundException);
+        expect(mockQueryBuilder.getMany).not.toHaveBeenCalled();
+        expect(mockQueryBuilder.execute).not.toHaveBeenCalled();
+        expect(upsertAccountStatement).not.toHaveBeenCalled();
+      });
+
+      it("refuses a five-place balance on a fiat account before any status write, recording no statement", async () => {
+        await expect(
+          service.bulkReconcile(
+            userId,
+            accountId,
+            ["tx-1"],
+            "2026-01-31",
+            -1234.56789,
+          ),
+        ).rejects.toBeInstanceOf(BadRequestException);
+        await expect(
+          service.bulkReconcile(
+            userId,
+            accountId,
+            ["tx-1"],
+            "2026-01-31",
+            -1234.56789,
+          ),
+        ).rejects.toThrow(/more decimal places than USD carries \(4\)/);
+        expect(mockQueryBuilder.getMany).not.toHaveBeenCalled();
+        expect(mockQueryBuilder.execute).not.toHaveBeenCalled();
+        expect(upsertAccountStatement).not.toHaveBeenCalled();
+      });
+
+      it("records no statement for a refused reconcile", async () => {
+        mockQueryBuilder.getMany.mockResolvedValue([
+          makeTransaction({ id: "tx-1", status: TransactionStatus.VOID }),
+        ]);
+
+        await expect(
+          service.bulkReconcile(userId, accountId, ["tx-1"], "2026-01-31", 5),
+        ).rejects.toBeInstanceOf(BadRequestException);
+        expect(mockQueryBuilder.execute).not.toHaveBeenCalled();
+        expect(upsertAccountStatement).not.toHaveBeenCalled();
+      });
+
+      it("records no statement when no transaction was sent", async () => {
+        await service.bulkReconcile(userId, accountId, [], "2026-01-31", 5);
+
+        expect(upsertAccountStatement).not.toHaveBeenCalled();
       });
     });
 
@@ -1803,6 +2363,134 @@ describe("TransactionReconciliationService", () => {
       });
       expect(accountsService.updateBalance).not.toHaveBeenCalled();
       expect(result).toEqual(updatedTx);
+    });
+  });
+
+  /**
+   * Issue #2681: the register's status cell cycled a closed account's rows
+   * through Unreconciled / Cleared / Reconciled. Every status write refuses a
+   * row in a closed account, under its lock and before anything is written.
+   */
+  describe("closed account", () => {
+    const closedAccountQuery = () =>
+      managerQuery.mockImplementation((sql: string) =>
+        Promise.resolve(
+          sql.includes("FROM accounts") && sql.includes("is_closed = true")
+            ? [{ "?column?": 1 }]
+            : [],
+        ),
+      );
+
+    it.each([
+      [
+        "updateStatus",
+        TransactionStatus.UNRECONCILED,
+        () =>
+          service.updateStatus(
+            userId,
+            "tx-1",
+            TransactionStatus.CLEARED,
+            mockTriggerNetWorthRecalc,
+            mockFindOne,
+          ),
+      ],
+      [
+        "markCleared",
+        TransactionStatus.CLEARED,
+        () =>
+          service.markCleared(
+            userId,
+            "tx-1",
+            false,
+            mockTriggerNetWorthRecalc,
+            mockFindOne,
+          ),
+      ],
+      [
+        "reconcile",
+        TransactionStatus.CLEARED,
+        () =>
+          service.reconcile(
+            userId,
+            "tx-1",
+            mockTriggerNetWorthRecalc,
+            mockFindOne,
+          ),
+      ],
+      [
+        "unreconcile",
+        TransactionStatus.RECONCILED,
+        () => service.unreconcile(userId, "tx-1", mockFindOne),
+      ],
+    ])(
+      "%s refuses a row in a closed account and writes nothing",
+      async (_name, current, call) => {
+        stageTransaction({ status: current });
+        closedAccountQuery();
+
+        await expect(call()).rejects.toThrow(
+          "Cannot change the status of a transaction in a closed account",
+        );
+        expect(transactionsRepository.update).not.toHaveBeenCalled();
+        expect(accountsService.updateBalance).not.toHaveBeenCalled();
+      },
+    );
+
+    it("asks the account of the locked row", async () => {
+      stageTransaction({ status: TransactionStatus.UNRECONCILED });
+      mockFindOne.mockResolvedValue(makeTransaction());
+
+      await service.updateStatus(
+        userId,
+        "tx-1",
+        TransactionStatus.CLEARED,
+        mockTriggerNetWorthRecalc,
+        mockFindOne,
+      );
+
+      expect(managerQuery).toHaveBeenCalledWith(
+        expect.stringContaining("is_closed = true"),
+        [[accountId]],
+      );
+    });
+
+    it("does not ask when the status does not change", async () => {
+      stageTransaction({ status: TransactionStatus.CLEARED });
+      closedAccountQuery();
+      mockFindOne.mockResolvedValue(makeTransaction());
+
+      await service.updateStatus(
+        userId,
+        "tx-1",
+        TransactionStatus.CLEARED,
+        mockTriggerNetWorthRecalc,
+        mockFindOne,
+      );
+
+      expect(managerQuery).not.toHaveBeenCalledWith(
+        expect.stringContaining("is_closed = true"),
+        expect.anything(),
+      );
+    });
+
+    it("bulkReconcile refuses rows in a closed account and writes nothing", async () => {
+      const execute = jest.fn();
+      transactionsRepository.createQueryBuilder.mockReturnValue({
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        update: jest.fn().mockReturnThis(),
+        set: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        setLock: jest.fn().mockReturnThis(),
+        getMany: jest.fn().mockResolvedValue([makeTransaction({ id: "tx-1" })]),
+        execute,
+      });
+      closedAccountQuery();
+
+      await expect(
+        service.bulkReconcile(userId, accountId, ["tx-1"], "2026-01-31"),
+      ).rejects.toThrow(BadRequestException);
+      expect(execute).not.toHaveBeenCalled();
     });
   });
 });

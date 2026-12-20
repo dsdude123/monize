@@ -1,10 +1,13 @@
 import { Category } from "../entities/category.entity";
+import type { EffectiveCategoryValues } from "../category-effective.util";
+import { LargestMissingRates } from "../../built-in-reports/largest-transaction-fx";
 
 /**
  * One account the category's transactions live in. `total` is the signed sum
  * of the category's contributions in that account, in the account's own
- * currency -- accounts are single-currency, so no conversion happens here and
- * none should: display currency is a client concern.
+ * currency; an investment posting in another currency (a reinvestment's, in
+ * its security's) is converted into it at the rate on its own day. Display
+ * currency is a client concern: `convertedTotal` is the reporting currency's.
  */
 export interface CategoryAccountBreakdownRow {
   accountId: string;
@@ -12,8 +15,26 @@ export interface CategoryAccountBreakdownRow {
   accountType: string;
   currencyCode: string;
   transactionCount: number;
-  total: number;
+  /**
+   * In the account's currency. `null` while an investment posting in another
+   * currency (a reinvestment's, in its security's) has no rate into the
+   * account's on its own day: unknown, never the smaller figure
+   * (INV-CHARGE-005).
+   */
+  total: number | null;
   lastTransactionDate: string | null;
+  /** The reader's reporting currency, which `convertedTotal` is in. */
+  convertedCurrency: string;
+  /**
+   * `total` with each part at its own settled rate or the market rate on its
+   * own date (issue #2106); null while a part has no admissible rate.
+   */
+  convertedTotal: number | null;
+  /**
+   * Provisional transfer legs (an imported estimate of what the other account
+   * received or sent) inside `total`; above 0 the panel says so.
+   */
+  provisionalCount: number;
 }
 
 /**
@@ -30,6 +51,12 @@ export interface CategoryLargestTransaction {
   accountName: string;
   description: string | null;
   payeeName: string | null;
+  /**
+   * Set when the largest row is an investment transaction's categorized
+   * charge or distribution (`docs/specs/investment-charges.md` section 9.4):
+   * `id` is then that investment transaction, which a drill-down opens.
+   */
+  investmentTransactionId?: string;
 }
 
 /**
@@ -57,14 +84,18 @@ export interface CategoryDetailStats {
  * `categoryIds=[id]`.
  */
 export interface CategoryDetailDto {
-  category: Category & {
-    effectiveColor: string | null;
-    effectiveIcon: string | null;
-    effectiveAutoSign: boolean;
-  };
+  category: Category &
+    EffectiveCategoryValues & {
+      effectiveColor: string | null;
+      effectiveIcon: string | null;
+      effectiveAutoSign: boolean;
+    };
   stats: CategoryDetailStats;
   accounts: CategoryAccountBreakdownRow[];
+  /** Largest in the reporting currency; null when none, or when a rate is missing. */
   largestTransaction: CategoryLargestTransaction | null;
+  /** The currencies without a rate that made `largestTransaction` unknown. */
+  largestTransactionMissingRates: LargestMissingRates | null;
   /** Payees whose default category is exactly this category (not the subtree). */
   defaultCategoryForPayees: { payeeId: string; payeeName: string }[];
 }

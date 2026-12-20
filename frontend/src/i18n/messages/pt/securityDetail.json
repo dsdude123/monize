@@ -122,7 +122,7 @@
     "totalInvested": "Total investido",
     "totalSold": "Total vendido",
     "dividends": "Dividendos",
-    "fees": "Comissões",
+    "fees": "Comissões e impostos",
     "realizedPl": "G/P realizado",
     "realizedMixed": "Realizado em {currencies}, pelo que não é somado",
     "realizedUnknownReason": "Este ganho não pode ser calculado: a posição contém ações adicionadas sem custo, pelo que o custo das ações vendidas é desconhecido. Abra a transação que as adicionou e introduza o respetivo preço.",
@@ -300,6 +300,7 @@
       "periodValue": "{index}: de {start} a {end}",
       "rate": "Taxa",
       "principal": "Capital por obrigação",
+      "principalIssuePrice": "Nenhum custo introduzido: é usado o preço do leilão",
       "accruedInterest": "Juros corridos",
       "grossValue": "Valor bruto",
       "earlyRedemption": "Reembolso antecipado",
@@ -352,7 +353,8 @@
     "assumptions": {
       "title": "Pressupostos da projeção",
       "latestObservation": "{benchmark} assumido em {value} para todos os períodos seguintes, o último valor publicado ({observation})",
-      "supplied": "{benchmark} assumido em {value} para todos os períodos seguintes"
+      "supplied": "{benchmark} assumido em {value} para todos os períodos seguintes",
+      "suppliedSimpleAnnual": "Assume-se que {benchmark} cresce {value} por ano (crescimento anual simples, sem capitalização) em cada mês seguinte"
     },
     "missing": {
       "title": "Dados ainda necessários",
@@ -371,8 +373,19 @@
         "firstThen": "Período 1: {firstRate}. Depois {benchmark} + {addend}",
         "every": "Cada período: {benchmark} + {addend}",
         "floorZero": "Um valor negativo de {benchmark} conta como 0",
-        "discount": "Desconto sobre o valor nominal"
+        "dailyFloor": "A taxa diária (índice mais spread) nunca é inferior a {floor}",
+        "discount": "Desconto sobre o valor nominal",
+        "daily": "Todos os dias: {benchmark} + {addend}, somado dia a dia",
+        "lockout": "Um leilão a menos de {days, plural, one {# dia útil} other {# dias úteis}} do fim de um período não é usado nesse período",
+        "fixedFor": "Fixa de {rate} durante {periods, plural, one {o primeiro período} other {os primeiros # períodos}}",
+        "afterValidPeriods": "A taxa seguinte é fixada mais tarde pelo emitente; até ser anunciada, o valor não é conhecido",
+        "composite": "Cada período: a taxa fixa {fixedRate} combinada com {benchmark}",
+        "compositeFloor": "Uma taxa combinada abaixo de 0 conta como 0"
       },
+      "daily": "Diário, {benchmark}",
+      "dailyNoIndex": "Diário, {benchmark}: ainda não há índice guardado",
+      "dailyRun": "A partir de {from}: {rate}",
+      "dailyRunUnknown": "A partir de {from}: sem índice guardado",
       "lotHeading": "Lote comprado em {date}",
       "range": "{start} a {end}",
       "current": "Atual",
@@ -394,7 +407,8 @@
     },
     "indexation": {
       "inflation": "Indexada à inflação: a partir de {date} (período 2) a taxa é {benchmark} + {addend}, recalculada em cada período",
-      "floating": "Taxa variável: a partir de {date} (período 2) a taxa é {benchmark} + {addend}, recalculada em cada período"
+      "floating": "Taxa variável: a partir de {date} (período 2) a taxa é {benchmark} + {addend}, recalculada em cada período",
+      "composite": "Indexado à inflação: em cada período a taxa combina a taxa fixa {fixedRate} com {benchmark}, incluindo o primeiro período"
     },
     "interestParts": {
       "fixed": "Juros fixos (1.º período)",
@@ -431,11 +445,16 @@
     },
     "benchmarks": {
       "PL_CPI_GUS_YOY": "IPC, 12 meses (GUS)",
-      "PL_NBP_REFERENCE": "Taxa de referência do NBP"
+      "PL_NBP_REFERENCE": "Taxa de referência do NBP",
+      "US_CPI_U_NSA": "CPI-U, todos os itens, sem ajuste sazonal (BLS)",
+      "US_TBILL_13W_MMY": "Rendibilidade dos bilhetes do Tesouro a 13 semanas",
+      "US_I_BOND_INFLATION": "Taxa de inflação semestral da Série I (Tesouro)"
     },
     "valuationRefusal": {
-      "PURCHASE_OUTSIDE_SALE_WINDOW": "Esta série só pode ser comprada de {from} a {to}. Este lote foi comprado em {purchaseDate}, por isso não é avaliado."
+      "PURCHASE_OUTSIDE_SALE_WINDOW": "Esta série só pode ser comprada de {from} a {to}. Este lote foi comprado em {purchaseDate}, por isso não é avaliado.",
+      "PURCHASE_AFTER_MATURITY": "Esta série venceu em {maturityDate}. Este lote foi comprado em {purchaseDate}, nesse dia ou depois, por isso não é avaliado."
     },
+    "marketPriceRequired": "Este valor mobiliário contém uma série negociada em mercado, pelo que o seu preço não decorre das suas condições. O Monize não escreve nenhum preço para ela: introduza o preço você mesmo. Os valores dos lotes abaixo são calculados a partir das condições e não são valores de mercado.",
     "partial": {
       "title": "Esta avaliação está incompleta; leia os valores como parciais.",
       "terms": "As condições da obrigação estão incompletas (por exemplo, um calendário não está instalado).",
@@ -453,14 +472,17 @@
       "none": "Ainda não há dados de {benchmark} guardados"
     },
     "issuers": {
-      "PL_MF": "Ministério das Finanças (PL)"
+      "PL_MF": "Ministério das Finanças (PL)",
+      "US_TREASURY": "Departamento do Tesouro dos EUA (US)"
     },
     "redemption": {
       "title": "Condições do reembolso antecipado",
       "fixedFee": "Comissão de reembolso antecipado: {amount} por obrigação.",
       "forfeitAccrued": "No reembolso antecipado, perdem-se os juros acumulados no período atual.",
       "floorAllPeriods": "A comissão nunca reduz o montante recebido abaixo do valor nominal, em nenhum período.",
-      "floorFirstPeriod": "Só no primeiro período a comissão não pode reduzir o montante recebido abaixo do valor nominal; nos períodos seguintes não existe esse mínimo."
+      "floorFirstPeriod": "Só no primeiro período a comissão não pode reduzir o montante recebido abaixo do valor nominal; nos períodos seguintes não existe esse mínimo.",
+      "earliestMonths": "Pode ser resgatado a partir de {months, plural, one {# mês} other {# meses}} após a data de emissão.",
+      "forfeitLastMonths": "Se resgatado no prazo de {years, plural, one {# ano} other {# anos}} após a data de emissão, perdem-se os juros {months, plural, one {do último mês} other {dos últimos # meses}}."
     },
     "programs": {
       "OTS": "OTS: obrigações de poupança a 3 meses com taxa fixa",
@@ -470,7 +492,14 @@
       "COI": "COI: obrigações de poupança a 4 anos indexadas à inflação",
       "EDO": "EDO: obrigações de poupança a 10 anos indexadas à inflação",
       "ROS": "ROS: obrigações de poupança familiares a 6 anos indexadas à inflação",
-      "ROD": "ROD: obrigações de poupança familiares a 12 anos indexadas à inflação"
+      "ROD": "ROD: obrigações de poupança familiares a 12 anos indexadas à inflação",
+      "BILL": "BILL: bilhetes do Tesouro, de 4 a 52 semanas, vendidos com desconto",
+      "NOTE": "NOTE: notas do Tesouro, de 2 a 10 anos, cupão fixo semestral",
+      "BOND": "BOND: obrigações do Tesouro, 20 e 30 anos, cupão fixo semestral",
+      "TIPS": "TIPS: títulos do Tesouro protegidos contra a inflação, capital indexado ao CPI-U",
+      "FRN": "FRN: notas do Tesouro de taxa variável, 2 anos, juros trimestrais",
+      "I": "I: obrigações de poupança Série I, 30 anos, taxa fixa mais inflação semestral",
+      "EE": "EE: obrigações de poupança Série EE, 30 anos, taxa fixa, duplicam aos 20 anos"
     },
     "series": {
       "title": "As suas séries",

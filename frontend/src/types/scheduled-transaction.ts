@@ -2,9 +2,21 @@ import { Account } from './account';
 import { Payee } from './payee';
 import { Category } from './category';
 import { Tag } from './tag';
-import { InvestmentAction, Security } from './investment';
+import {
+  CreateInvestmentTransactionData,
+  InvestmentAction,
+  InvestmentTransactionCharge,
+  Security,
+} from './investment';
 import { SplitKind, InvestmentSplitDetails } from './transaction';
 import type { ScheduledPayrollDeduction } from './payroll-deduction';
+import type { CustomRecurrence } from '@/lib/custom-recurrence';
+
+/**
+ * One template fee or tax of a scheduled trade: a posted line's fields
+ * without the review marker, which only the migration of posted rows sets.
+ */
+export type ScheduledInvestmentCharge = Omit<InvestmentTransactionCharge, 'needsReview'>;
 
 /**
  * Every frequency a scheduled transaction can have, ordered shortest period
@@ -29,6 +41,7 @@ export const FREQUENCY_VALUES = [
   'SEMIANNUAL',
   'YEARLY',
   'EVERY2YEARS',
+  'CUSTOM',
 ] as const;
 
 export type FrequencyType = (typeof FREQUENCY_VALUES)[number];
@@ -55,7 +68,95 @@ export interface ScheduledTransactionSplit {
   // Currency pair the stored rate was resolved for (issue #1167), server-derived.
   investmentExchangeRateFromCurrency?: string | null;
   investmentExchangeRateToCurrency?: string | null;
+  /**
+   * An investment line's template charge lines and income category
+   * (docs/specs/investment-charges.md 2.4); `investmentCommission` is the
+   * lines' sum.
+   */
+  investmentCharges?: ScheduledInvestmentCharge[];
+  investmentIncomeCategoryId?: string | null;
+  investmentIncomeCategory?: { id: string; name: string } | null;
   createdAt: string;
+}
+
+/**
+ * Why an estimated schedule's amount is what it is, or unknown
+ * (docs/specs/scheduled-amount-estimate.md section 5).
+ */
+export type ScheduleAmountEstimateStatus =
+  | 'estimated'
+  | 'no-basis'
+  | 'no-history'
+  | 'missing-rate';
+
+/** One month of a schedule's history estimate. */
+export interface EstimatedMonth {
+  amount: number;
+  /**
+   * `seasonal`: the same calendar month's payments; `recent`: the newest
+   * three; `balance`: what a transfer's destination owes raised it (issue #2164);
+   * `projected`: that, plus the spending still expected before the card's
+   * open statement cycle closes.
+   */
+  basis: 'seasonal' | 'recent' | 'balance' | 'projected';
+  /**
+   * A foreign-currency bill's estimate in the biller's currency, the figure
+   * `amount` (in the account's) is converted from (issue #2458); absent
+   * otherwise.
+   */
+  originalAmount?: number;
+}
+
+/**
+ * The occurrences a transfer's balance floor governs (issue #2164): one due
+ * after `after` (exclusive) and on or before `through` reads its month from
+ * `months`, the history estimate already raised to what the destination owes.
+ */
+export interface EstimateFloor {
+  after: string;
+  through: string;
+  months: Record<string, EstimatedMonth>;
+}
+
+/**
+ * The history estimate of an estimated schedule, as the list read sends it
+ * (issue #2096). `months` holds one per-occurrence amount per `YYYY-MM`, from
+ * the month before today for two years; a month it does not hold is unknown.
+ * Read it through `estimatedOccurrenceAmount`, never directly.
+ */
+export interface ScheduleAmountEstimate {
+  status: ScheduleAmountEstimateStatus;
+  currencyCode: string;
+  /**
+   * A foreign-currency bill's currency, each month's `originalAmount`'s
+   * (issue #2458); null otherwise, absent from an older server.
+   */
+  originalCurrencyCode?: string | null;
+  /** The rate `originalAmount` was converted at, account units per biller unit. */
+  exchangeRate?: number | null;
+  months: Record<string, EstimatedMonth>;
+  /** `null` when withheld: a delegate is not told how often the owner paid. */
+  paymentCount: number | null;
+  /**
+   * How many of those payments set the figure; `null` when withheld, absent
+   * from an older server.
+   */
+  levelPaymentCount?: number | null;
+  /**
+   * Which payments set the figure: `year`, every payment of the last 12
+   * months (no season, no trend); `recent`, the newest three. Absent from an
+   * older server, whose text then names only the payment count.
+   */
+  levelRule?: 'year' | 'recent' | null;
+  /** Whether the history varies by season; absent from an older server. */
+  seasonal?: boolean;
+  latestPaymentDate: string | null;
+  /** The year-over-year growth applied, or null when the history shows no trend. */
+  growthRate: number | null;
+  historyMonths: number;
+  missingPair: { from: string; to: string } | null;
+  /** A transfer's balance floors; empty (or absent from an older server) otherwise. */
+  floors?: EstimateFloor[];
 }
 
 export interface ScheduledTransaction {
@@ -79,7 +180,12 @@ export interface ScheduledTransaction {
   originalCurrencyCode: string | null;
   exchangeRate: number;
   description: string | null;
+  referenceNumber: string | null;
+  /** Where the bill is paid: an absolute http(s) address, or null. */
+  paymentWebsite?: string | null;
   frequency: FrequencyType;
+  /** The rule when `frequency` is `CUSTOM`, else null (docs/specs/custom-recurrence.md). */
+  customRecurrence?: CustomRecurrence | null;
   nextDueDate: string;
   startDate: string;
   endDate: string | null;
@@ -87,6 +193,12 @@ export interface ScheduledTransaction {
   totalOccurrences: number | null;
   isActive: boolean;
   autoPost: boolean;
+  // Every occurrence without an amount-stating override is priced from the
+  // payee and category's payment history (issue #2096); `amount` is then only
+  // the server's snapshot and `amountEstimate` the figures. Absent on an older
+  // backend, which never estimates.
+  amountIsEstimated?: boolean;
+  amountEstimate?: ScheduleAmountEstimate | null;
   reminderDaysBefore: number;
   lastPostedDate: string | null;
   isSplit: boolean;
@@ -101,7 +213,16 @@ export interface ScheduledTransaction {
   investmentFundingAccount: Account | null;
   investmentQuantity: number | null;
   investmentPrice: number | null;
+  /** The sum of `investmentCharges` (docs/specs/investment-charges.md 2.4). */
   investmentCommission: number | null;
+  /**
+   * The trade's template fees and taxes, posted as each occurrence's charge
+   * lines. Absent from a backend that predates them.
+   */
+  investmentCharges?: ScheduledInvestmentCharge[];
+  /** The Income category a scheduled distribution's gross is reported under. */
+  investmentIncomeCategoryId?: string | null;
+  investmentIncomeCategory?: { id: string; name: string } | null;
   investmentTotalAmount: number | null;
   investmentExchangeRate: number | null;
   // Currency pair the stored rate was resolved for (issue #1167), server-derived.
@@ -168,6 +289,14 @@ export interface ScheduledTransaction {
   splits?: ScheduledTransactionSplit[];
   overrideCount?: number;
   nextOverride?: ScheduledTransactionOverride | null;
+  // Read-only, server-resolved: the next occurrence is posted automatically
+  // once due, by the schedule's setting or that occurrence's own choice. Read
+  // it through `nextOccurrenceAutoPosts`; absent on an older backend.
+  nextOccurrenceAutoPosts?: boolean;
+  // Read-only, on the single-bill read only: the bill auto-posts, or an
+  // upcoming occurrence's override opts in. Absent elsewhere and on an older
+  // backend: read the bill's `autoPost` then.
+  anyOccurrenceAutoPosts?: boolean;
   futureOverrides?: ScheduledTransactionOverride[];
   createdAt: string;
   updatedAt: string;
@@ -194,14 +323,20 @@ export interface CreateScheduledTransactionData {
   originalAmount?: number | null;
   originalCurrencyCode?: string | null;
   exchangeRate?: number;
-  description?: string;
+  description?: string | null;
+  referenceNumber?: string | null;
+  /** A bare domain is stored with https; "" or null clears it. */
+  paymentWebsite?: string | null;
   frequency: FrequencyType;
+  /** Required when `frequency` is `CUSTOM`; null clears it. */
+  customRecurrence?: CustomRecurrence | null;
   nextDueDate: string;
   startDate?: string;
-  endDate?: string;
-  occurrencesRemaining?: number;
+  endDate?: string | null;
+  occurrencesRemaining?: number | null;
   isActive?: boolean;
   autoPost?: boolean;
+  amountIsEstimated?: boolean;
   reminderDaysBefore?: number;
   isTransfer?: boolean;
   transferAccountId?: string;
@@ -216,7 +351,12 @@ export interface CreateScheduledTransactionData {
   investmentFundingAccountId?: string | null;
   investmentQuantity?: number;
   investmentPrice?: number;
+  /** The legacy single figure; the form sends `investmentCharges` instead. */
   investmentCommission?: number;
+  /** Replaces the template lines, in order; omitted, they are left alone. */
+  investmentCharges?: NonNullable<CreateInvestmentTransactionData['charges']>;
+  /** An Income category for a distribution; null clears it. */
+  investmentIncomeCategoryId?: string | null;
   investmentTotalAmount?: number;
   investmentExchangeRate?: number;
   splits?: CreateScheduledTransactionSplitData[];
@@ -248,6 +388,13 @@ export interface OverrideSplit {
   transferAccountId?: string | null;
   investment?: InvestmentSplitDetails;
   amount: number;
+  // What a cross-currency transfer line is stated to credit its target,
+  // unsigned, in the target's currency. Sent on write; the pair it belongs to
+  // is derived by the server and only ever read back (a request naming it is
+  // refused).
+  transferTargetAmount?: number | null;
+  transferTargetFromCurrency?: string | null;
+  transferTargetToCurrency?: string | null;
   memo?: string | null;
   // Set by the client on write to name the source split this row continues.
   sourceSplitId?: string;
@@ -271,6 +418,10 @@ export interface ScheduledTransactionOverride {
   investmentQuantity: number | null;
   investmentPrice: number | null;
   investmentTotalAmount: number | null;
+  // This occurrence's auto-post choice: null follows the schedule, true posts
+  // it automatically, false leaves it for manual posting. Absent from an
+  // older server's response, which reads as null.
+  autoPost?: boolean | null;
   // Read-only, server-resolved effective total this override would post today
   // when it carries investment splits (issue #1167 F5-2) -- its base splits
   // re-summed at current FX, so the forecast projects what posting would book
@@ -301,6 +452,7 @@ export interface CreateScheduledTransactionOverrideData {
   investmentQuantity?: number | null;
   investmentPrice?: number | null;
   investmentTotalAmount?: number | null;
+  autoPost?: boolean | null;
 }
 
 export interface UpdateScheduledTransactionOverrideData {
@@ -315,6 +467,7 @@ export interface UpdateScheduledTransactionOverrideData {
   investmentQuantity?: number | null;
   investmentPrice?: number | null;
   investmentTotalAmount?: number | null;
+  autoPost?: boolean | null;
 }
 
 export interface OverrideCheckResult {
@@ -355,6 +508,12 @@ export type LoanOccurrenceMissing =
  * (spec 8.1). Money is unsigned and booked in the minor unit; `null` is
  * unknown, never zero, and `missing` says why.
  */
+/** One mortgage fee line of a projected occurrence: unsigned, in the minor unit. */
+export interface LoanOccurrenceFee {
+  categoryId: string;
+  amount: number;
+}
+
 export interface LoanOccurrence {
   /** The recurrence slot: the occurrence's identity. */
   originalDate: string;
@@ -365,6 +524,12 @@ export interface LoanOccurrence {
   principal: number | null;
   interest: number | null;
   extraPrincipal: number | null;
+  /**
+   * The bill's mortgage fee lines (docs/specs/mortgage-fees.md section 6),
+   * one per fee by category; `amount` includes them. Null when unknown;
+   * absent from an older server's answer.
+   */
+  fees?: LoanOccurrenceFee[] | null;
   /**
    * The accrued interest the bill does not cover: capitalized into the debt
    * through a negative `principal`. 0 when covered, null when unknown; absent
@@ -449,6 +614,17 @@ export interface ScheduledOccurrence {
   overrideId: string | null;
   /** True when an override moved this occurrence off its recurrence slot. */
   moved: boolean;
+  /**
+   * `amount` is the schedule's history estimate for this month (issue #2096).
+   * Absent on an older backend, which never estimates.
+   */
+  estimated?: boolean;
+  /**
+   * This occurrence is posted automatically once due, by the schedule's setting
+   * or its own override's choice. Absent on an older backend: read the
+   * schedule's `autoPost` then.
+   */
+  autoPosts?: boolean;
   accountId: string;
   transferAccountId: string | null;
   isTransfer: boolean;

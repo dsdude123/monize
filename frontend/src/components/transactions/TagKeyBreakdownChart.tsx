@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslations } from 'next-intl';
+import { ReportError } from '@/components/reports/ReportError';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
 import { GroupedTotal } from '@/types/transaction';
 import { transactionsApi } from '@/lib/transactions';
@@ -10,12 +11,17 @@ import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { useExchangeRates } from '@/hooks/useExchangeRates';
 import { createLogger } from '@/lib/logger';
 import { aggregateGroupedTotals, DisplayCurrencyStrategy } from './widget-shared';
+import { CHART_TOOLTIP_CLASS } from '@/lib/chart-style';
+import { FIAT_MONEY_DECIMALS, sumMoney } from '@/lib/format';
 
 const logger = createLogger('TagKeyBreakdownChart');
 
 export interface TagKeyBreakdownParams {
   accountIds?: string[];
   categoryIds?: string[];
+  payeeIds?: string[];
+  /** "Every payee but these": rows with no payee are kept. */
+  excludePayeeIds?: string[];
   startDate?: string;
   endDate?: string;
   tagIds?: string[];
@@ -46,7 +52,7 @@ function ChartTooltip({
   if (active && payload && payload.length) {
     const d = payload[0].payload;
     return (
-      <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg p-3">
+      <div className={CHART_TOOLTIP_CLASS}>
         <p className="font-medium text-gray-900 dark:text-gray-100">{d.name}</p>
         <p className="text-gray-600 dark:text-gray-400">
           {fmt(d.value)} ({formatPercent(d.percentage, 1)})
@@ -69,10 +75,13 @@ function ChartTooltip({
 export function TagKeyBreakdownChart({ tagKey, params }: TagKeyBreakdownChartProps) {
   const t = useTranslations('transactions');
   const { formatCurrencyCompact: formatCurrency, formatPercent } = useNumberFormat();
-  const { convertToDefault, defaultCurrency } = useExchangeRates();
+  const { defaultCurrency } = useExchangeRates();
 
   const [rows, setRows] = useState<GroupedTotal[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  // A failed read is not a breakdown with no values.
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
 
   const paramsKey = JSON.stringify({ tagKey, params });
 
@@ -81,12 +90,16 @@ export function TagKeyBreakdownChart({ tagKey, params }: TagKeyBreakdownChartPro
     const { tagKey: key, params: p } = JSON.parse(paramsKey);
     const load = async () => {
       setIsLoading(true);
+      setLoadFailed(false);
       try {
         const res = await transactionsApi.getTagKeyBreakdown({ key, ...p });
         if (!cancelled) setRows(res);
       } catch (error) {
         logger.error(error);
-        if (!cancelled) setRows([]);
+        if (!cancelled) {
+          setRows([]);
+          setLoadFailed(true);
+        }
       } finally {
         if (!cancelled) setIsLoading(false);
       }
@@ -95,20 +108,22 @@ export function TagKeyBreakdownChart({ tagKey, params }: TagKeyBreakdownChartPro
     return () => {
       cancelled = true;
     };
-  }, [paramsKey]);
+  }, [paramsKey, reloadKey]);
 
   const tCommon = useTranslations('common');
   const { chartData, displayCurrency, excludedCount } = useMemo(() => {
     const currencies = new Set(rows.map((r) => r.currencyCode));
+    // Several currencies read the server's conversion of each value, made at
+    // each transaction's own rate or date, never today's (issue #2106).
     const strategy: DisplayCurrencyStrategy =
       currencies.size <= 1
         ? {
             displayCurrency: [...currencies][0] ?? defaultCurrency,
-            toDisplay: (amount) => amount,
+            converted: false,
           }
         : {
-            displayCurrency: defaultCurrency,
-            toDisplay: (amount, from) => convertToDefault(amount, from),
+            displayCurrency: rows[0]?.convertedCurrency ?? defaultCurrency,
+            converted: true,
           };
 
     // No rate, no slice: a bar cannot represent unknown. Count the tags left out
@@ -126,10 +141,10 @@ export function TagKeyBreakdownChart({ tagKey, params }: TagKeyBreakdownChartPro
 
     const top = aggregated.slice(0, TOP_N);
     const rest = aggregated.slice(TOP_N);
-    const otherValue = rest.reduce(
-      (sum, r) => sum + Math.round(r.value * 10000),
-      0,
-    ) / 10000;
+    const otherValue = sumMoney(
+      rest.map((r) => r.value),
+      FIAT_MONEY_DECIMALS,
+    );
     if (otherValue > 0.0001) {
       top.push({ name: t('tagKeyBreakdown.other'), value: otherValue });
     }
@@ -145,7 +160,7 @@ export function TagKeyBreakdownChart({ tagKey, params }: TagKeyBreakdownChartPro
     }));
 
     return { chartData: data, displayCurrency: strategy.displayCurrency, excludedCount };
-  }, [rows, convertToDefault, defaultCurrency, t]);
+  }, [rows, defaultCurrency, t]);
 
   const fmt = (v: number) => formatCurrency(v, displayCurrency);
 
@@ -160,8 +175,17 @@ export function TagKeyBreakdownChart({ tagKey, params }: TagKeyBreakdownChartPro
       <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-3 sm:p-6">
         {heading}
         <div className="h-64 flex items-center justify-center">
-          <div className="animate-pulse w-48 h-48 rounded-full bg-gray-200 dark:bg-gray-700" />
+          <div className="animate-pulse skeleton-shimmer w-48 h-48 rounded-full bg-gray-200 dark:bg-gray-700" />
         </div>
+      </div>
+    );
+  }
+
+  if (loadFailed) {
+    return (
+      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-3 sm:p-6">
+        {heading}
+        <ReportError inline onRetry={() => setReloadKey((k) => k + 1)} />
       </div>
     );
   }

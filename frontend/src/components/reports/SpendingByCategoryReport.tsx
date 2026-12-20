@@ -1,9 +1,13 @@
 'use client';
 
-import { useState, useMemo, useRef } from 'react';
+import { TradingChargesNote } from '@/components/reports/TradingChargesNote';
+import { buildReportRegisterHref } from '@/lib/transactions-href';
+import { ReportStatement, useReportStatement } from '@/components/reports/variants/ReportStatement';
+import { useMemo, useRef } from 'react';
+import { useReportState } from '@/hooks/useReportState';
 import { useTranslations } from 'next-intl';
 import { Skeleton } from '@/components/ui/LoadingSkeleton';
-import { useRouter } from 'next/navigation';
+import { useReportRouter } from '@/hooks/useReportRouter';
 import {
   PieChart,
   Pie,
@@ -17,6 +21,13 @@ import {
   CartesianGrid,
 } from 'recharts';
 import { builtInReportsApi } from '@/lib/built-in-reports';
+import { categoriesApi } from '@/lib/categories';
+import { groupDrillCategoryIds } from '@/lib/category-group-drill';
+import {
+  ReportCategoryGroupSelect,
+  ReportCategoryGroupViewSwitch,
+} from '@/components/reports/ReportCategoryGroupControls';
+import { useReportCategoryGroups } from '@/hooks/useReportCategoryGroups';
 import { ReportAccountMultiSelect } from '@/components/reports/ReportAccountMultiSelect';
 import { TaggedFundsControls } from '@/components/reports/TaggedFundsControls';
 import { TaggedFundsStrip, type FundsFigure } from '@/components/reports/TaggedFundsStrip';
@@ -24,14 +35,14 @@ import { useReportAccountScope, nonInvestmentAccounts } from '@/hooks/useReportA
 import { useTaggedFundsFilter } from '@/hooks/useTaggedFundsFilter';
 import { useTaggedFunding } from '@/hooks/useTaggedFunding';
 import { spendingFunds } from '@/lib/spending-funds';
-import { CategorySpendingItem } from '@/types/built-in-reports';
+import { categorySpendingShare } from '@/lib/category-spending';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { useExchangeRates } from '@/hooks/useExchangeRates';
-import { useDateRange } from '@/hooks/useDateRange';
+import { useReportPeriod } from '@/hooks/useReportPeriod';
+import { REPORT_RANGES_SPENDING } from '@/lib/report-period';
 import { useReportData } from '@/hooks/useReportData';
 import { useSortableTable, compareValues } from '@/hooks/useSortableTable';
 import { CHART_COLOURS } from '@/lib/chart-colours';
-import { chartColors } from '@/lib/chart-colors';
 import { DateRangeSelector } from '@/components/ui/DateRangeSelector';
 import { ChartViewToggle } from '@/components/ui/ChartViewToggle';
 import { DonutCenterTotal } from '@/components/ui/DonutCenterTotal';
@@ -40,6 +51,7 @@ import { PartialTotal } from '@/components/ui/PartialTotal';
 import { usePartialTotalNote } from '@/hooks/usePartialTotalNote';
 import type { ConvertedTotal } from '@/lib/currency-total';
 import { ReportToolbarActions } from '@/components/reports/ReportToolbarActions';
+import { ReportToolbar } from '@/components/reports/ReportToolbar';
 import { SortableHeader } from '@/components/ui/SortableHeader';
 import { CAPTION_CLASS, CellLabel, PHONE_HEADER_CLASS } from '@/components/ui/Table';
 import type {
@@ -50,12 +62,24 @@ import { INTERACTIVE_ROW_FOCUS_CLASS, activateOnKey } from '@/components/ui/inte
 import { ChartTooltipPanel } from '@/components/reports/ChartTooltip';
 import { ReportError } from '@/components/reports/ReportError';
 import { exportToCsv } from '@/lib/csv-export';
+import { partialDataNoticeText } from '@/components/reports/PartialDataNotice';
 import type { ChartDatum } from '@/types/chart';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { CHART_BAR_RADIUS_HORIZONTAL, CHART_GRID_PROPS_HORIZONTAL_BARS } from '@/lib/chart-style';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 type SpendingCategorySortField = 'name' | 'value' | 'percentage';
 
-type ChartDataItem = ChartDatum & { id: string; colour: string };
+type ChartDataItem = ChartDatum & {
+  /** The row's drill key: a category id, or a group's key where its drill is exact. Empty is not clickable. */
+  id: string;
+  colour: string;
+  percentage?: number;
+  /** A group row's member categories, sent to the register when the drill is exact. */
+  drillCategoryIds?: string[];
+  /** A group row's total when some of its lines could not be converted: a subtotal, marked as one. */
+  partial?: ConvertedTotal;
+};
 
 /**
  * One column of the data table, and the record the two header rows are built
@@ -116,22 +140,17 @@ const IDENTITY_CELL =
 
 interface SpendingCategoryTooltipProps {
   active?: boolean;
-  payload?: Array<{ payload: { id: string; name: string; value: number } }>;
-  totalExpenses: number;
-  formatCurrency: (value: number) => string;
-  formatPercent: (value: number, decimals?: number) => string;
+  payload?: Array<{ payload: ChartDataItem }>;
+  formatDetail: (item: ChartDataItem) => string;
 }
 
-function SpendingCategoryTooltip({ active, payload, totalExpenses, formatCurrency, formatPercent }: SpendingCategoryTooltipProps) {
-  if (!active || !payload || !payload.length) return null;
+function SpendingCategoryTooltip({ active, payload, formatDetail }: SpendingCategoryTooltipProps) {
+  if (!active || !payload?.length) return null;
   const data = payload[0].payload;
-  const percentage = totalExpenses > 0 ? (data.value / totalExpenses) * 100 : 0;
   return (
     <ChartTooltipPanel>
       <p className="font-medium text-gray-900 dark:text-gray-100">{data.name}</p>
-      <p className="text-gray-600 dark:text-gray-400">
-        {formatCurrency(data.value)} ({formatPercent(percentage, 1)})
-      </p>
+      <p className="text-gray-600 dark:text-gray-400">{formatDetail(data)}</p>
     </ChartTooltipPanel>
   );
 }
@@ -141,14 +160,15 @@ const INCLUDE_TRANSFERS_STORAGE_KEY = 'monize-reports-spending-by-category-inclu
 
 export function SpendingByCategoryReport() {
   const t = useTranslations('reports');
-  const router = useRouter();
+  const router = useReportRouter();
   const chartRef = useRef<HTMLDivElement>(null);
-  const { formatCurrencyCompact: formatCurrency, formatPercent } = useNumberFormat();
+  const { formatCurrencyCompact, formatPercent } = useNumberFormat();
+  const asStatement = useReportStatement();
   const { defaultCurrency } = useExchangeRates();
-  const [viewType, setViewType] = useState<'pie' | 'bar' | 'table'>('pie');
-  const { dateRange, setDateRange, startDate, setStartDate, endDate, setEndDate, resolvedRange, isValid } =
-    useDateRange({ defaultRange: '3m' });
-  const { sortField, sortDirection, handleSort } = useSortableTable<SpendingCategorySortField>(
+  const [viewType, setViewType] = useReportState<'pie' | 'bar' | 'table'>('view', 'pie');
+  const { dateRange, setDateRange, startDate, setStartDate, endDate, setEndDate, resolvedRange, isValid, periodNav } =
+    useReportPeriod({ defaultRange: '3m' });
+  const { sortField: savedSortField, sortDirection, setSort } = useSortableTable<SpendingCategorySortField>(
     'reports.spending-by-category.table.sort',
     { field: 'value', direction: 'desc' },
   );
@@ -157,6 +177,8 @@ export function SpendingByCategoryReport() {
 
   const scope = useReportAccountScope(ACCOUNTS_STORAGE_KEY);
   const { selectedAccountIds, accountIdsKey } = scope;
+  const groupFilter = useReportCategoryGroups();
+  const { groupIds, groupIdsKey, byGroup } = groupFilter;
   const fundsFilter = useTaggedFundsFilter(INCLUDE_TRANSFERS_STORAGE_KEY);
   // A key AND a value narrow the report itself to that value's rows (spec
   // 11.4); either alone sends nothing, so the request is today's.
@@ -172,9 +194,20 @@ export function SpendingByCategoryReport() {
             endDate: rangeEnd,
             ...(selectedAccountIds.length > 0 ? { accountIds: selectedAccountIds } : {}),
             ...tagFilter,
+            ...(groupIds.length > 0 ? { categoryGroupIds: groupIds } : {}),
+            ...(byGroup ? { groupBy: 'categoryGroup' as const } : {}),
           })
         : Promise.resolve(null),
-    [isValid, rangeStart, rangeEnd, accountIdsKey, fundsFilter.active, fundsFilter.tagKey, fundsFilter.tagValue],
+    [isValid, rangeStart, rangeEnd, accountIdsKey, fundsFilter.active, fundsFilter.tagKey, fundsFilter.tagValue, groupIdsKey, byGroup],
+  );
+
+  // A group row drills into the register by its member categories, which is
+  // exact only when no member has a descendant in another group; the category
+  // tree says. Fetched only in the group view; until it arrives (or if it
+  // fails) the group rows are not clickable rather than possibly wrong.
+  const { data: categoryTree } = useReportData(
+    () => (byGroup ? categoriesApi.getAll() : Promise.resolve(null)),
+    [byGroup],
   );
 
   // The Available funds / Spent / Balance strip: only with the switch on, from
@@ -192,7 +225,27 @@ export function SpendingByCategoryReport() {
   const chartData = useMemo<ChartDataItem[]>(() => {
     if (!response) return [];
     let colourIndex = 0;
-    return response.data.map((item: CategorySpendingItem) => {
+    if (byGroup) {
+      return (response.categoryGroups ?? []).map((group) => {
+        const drillCategoryIds = groupDrillCategoryIds(group, categoryTree) ?? undefined;
+        const key = group.categoryGroupId ?? 'none';
+        // Read defensively: the server names what a group's total leaves out.
+        const { missingCurrencies = [], excludedCount = 0 } = group as {
+          missingCurrencies?: string[];
+          excludedCount?: number;
+        };
+        return {
+          partial: excludedCount > 0 ? { value: group.total, missingCurrencies, excludedCount } : undefined,
+          id: drillCategoryIds ? key : '',
+          drillCategoryIds,
+          name: group.categoryGroupName ?? t('categoryGroupReport.noGroup'),
+          value: group.total,
+          percentage: group.percentage,
+          colour: CHART_COLOURS[colourIndex++ % CHART_COLOURS.length],
+        };
+      });
+    }
+    return response.data.map((item) => {
       let colour = item.color || '';
       if (!colour) {
         colour = CHART_COLOURS[colourIndex % CHART_COLOURS.length];
@@ -202,16 +255,19 @@ export function SpendingByCategoryReport() {
         id: item.categoryId || '',
         name: item.categoryName,
         value: item.total,
+        percentage: categorySpendingShare(item, response),
         colour,
       };
     });
-  }, [response]);
+  }, [response, byGroup, categoryTree, t]);
 
-  // The server withholds `totalSpending` when a row could not be converted, so
-  // what is shown is the part that did convert, marked as a subtotal. It is also
-  // the denominator: percentages are shares of what is on screen, and dividing
-  // by a total that includes rows no slice represents would leave them summing
-  // to less than 100% with nothing saying why.
+  const showShares = chartData.every((item) => item.percentage !== undefined);
+  const sortField = !showShares && savedSortField === 'percentage' ? 'value' : savedSortField;
+  const handleSort = (field: SpendingCategorySortField) => setSort({
+    field,
+    direction: field === sortField && sortDirection === 'asc' ? 'desc' : 'asc',
+  });
+  const displayedView = viewType === 'pie' && !showShares ? 'table' : viewType;
   const spendingTotal: ConvertedTotal = useMemo(
     () => ({
       value: response?.knownSpending ?? 0,
@@ -222,6 +278,11 @@ export function SpendingByCategoryReport() {
   );
   const totalExpenses = spendingTotal.value;
   const reportingCurrency = response?.currency ?? defaultCurrency;
+  const formatAmount = (amount: number) => formatCurrencyCompact(amount, reportingCurrency);
+  const formatDetail = (item: ChartDataItem) =>
+    `${item.percentage === undefined
+      ? formatAmount(item.value)
+      : `${formatAmount(item.value)} (${formatPercent(item.percentage, 1)})`}${item.partial ? ' *' : ''}`;
   // The screen wraps the total in `PartialTotal`; the PDF card carries the same
   // fact as a note, since a document has no hover.
   const { noteFor } = usePartialTotalNote();
@@ -252,17 +313,14 @@ export function SpendingByCategoryReport() {
         case 'value':
           comparison = compareValues(a.value, b.value);
           break;
-        case 'percentage': {
-          const pa = totalExpenses > 0 ? (a.value / totalExpenses) * 100 : 0;
-          const pb = totalExpenses > 0 ? (b.value / totalExpenses) * 100 : 0;
-          comparison = compareValues(pa, pb);
+        case 'percentage':
+          comparison = compareValues(a.percentage, b.percentage);
           break;
-        }
       }
       return sortDirection === 'asc' ? comparison : -comparison;
     });
     return sorted;
-  }, [chartData, sortField, sortDirection, totalExpenses]);
+  }, [chartData, sortField, sortDirection]);
 
   // Exhaustive over the sort field union, so a new field is a compile error
   // rather than a column with no control in either header -- and each entry
@@ -270,7 +328,10 @@ export function SpendingByCategoryReport() {
   // phone captions, so a value reads under exactly the label its column header
   // uses.
   const columns: SortColumnsByField = {
-    name: { field: 'name', label: t('spendingByCategory.colCategory') },
+    name: {
+      field: 'name',
+      label: byGroup ? t('categoryGroupReport.colGroup') : t('spendingByCategory.colCategory'),
+    },
     value: { field: 'value', label: t('spendingByCategory.colAmount'), align: 'right' },
     percentage: { field: 'percentage', label: t('spendingByCategory.colPctOfTotal'), align: 'right' },
   };
@@ -280,25 +341,24 @@ export function SpendingByCategoryReport() {
   // the union cannot ship with no sort control in either header. The record's
   // declaration order IS the column order, and it is today's: category, amount,
   // share.
-  const sortColumns: readonly SortColumn[] = Object.values(columns);
+  const sortColumns: readonly SortColumn[] = Object.values(columns).filter(
+    (column) => showShares || column.field !== 'percentage',
+  );
 
   const handleExportPdf = async () => {
     const { exportToPdf } = await import('@/lib/pdf-export');
 
-    const legendItems = chartData.map((item) => {
-      const percentage = totalExpenses > 0 ? (item.value / totalExpenses) * 100 : 0;
-      return {
-        color: item.colour,
-        label: `${item.name} - ${formatCurrency(item.value)} (${formatPercent(percentage, 1)})`,
-      };
-    });
+    const legendItems = chartData.map((item) => ({
+      color: item.colour,
+      label: `${item.name} - ${formatDetail(item)}`,
+    }));
 
     await exportToPdf({
       title: t('spendingByCategory.pdfTitle'),
       summaryCards: [
-        { label: t('spendingByCategory.totalExpenses'), value: formatCurrency(totalExpenses), color: '#dc2626', note: noteFor(spendingTotal) },
+        { label: t('spendingByCategory.totalExpenses'), value: formatAmount(totalExpenses), color: '#dc2626', note: noteFor(spendingTotal) },
         ...(funds && funds.availableFunds !== null
-          ? [{ label: t('tagBreakdown.fundsAvailable'), value: formatCurrency(funds.availableFunds), color: '#2563eb' }]
+          ? [{ label: t('tagBreakdown.fundsAvailable'), value: formatAmount(funds.availableFunds), color: '#2563eb' }]
           : []),
       ],
       chartContainer: chartRef.current,
@@ -309,59 +369,89 @@ export function SpendingByCategoryReport() {
 
   const handleExportCsv = () => {
     const headers = [
-      t('spendingByCategory.csvColCategory'),
+      byGroup ? t('categoryGroupReport.csvColGroup') : t('spendingByCategory.csvColCategory'),
       t('spendingByCategory.csvColAmount'),
       t('spendingByCategory.csvColPercentage'),
     ];
-    const rows = sortedTableData.map((item) => {
-      const percentage = totalExpenses > 0 ? (item.value / totalExpenses) * 100 : 0;
-      return [item.name, item.value, formatPercent(percentage, 2)];
+    const rows = sortedTableData.map((item) => [
+      item.name,
+      item.value,
+      item.percentage === undefined ? '' : formatPercent(item.percentage, 2),
+    ]);
+    // Shares are over the known subtotal; the file says so, as the screen does.
+    const note = partialDataNoticeText(t, { ...spendingTotal, displayCurrency: reportingCurrency });
+    // A group whose total leaves lines out is a subtotal; its row says so.
+    const groupNotes = sortedTableData.flatMap((item) => {
+      const text = item.partial
+        ? partialDataNoticeText(t, { ...item.partial, displayCurrency: reportingCurrency })
+        : null;
+      return text ? [[`${item.name}: ${text}`]] : [];
     });
-    exportToCsv('spending-by-category', headers, rows);
+    const notes = [...(note ? [[note]] : []), ...groupNotes];
+    exportToCsv('spending-by-category', headers, notes.length > 0 ? [...rows, [], ...notes] : rows);
   };
 
   const handleCategoryClick = (categoryId: string) => {
-    if (categoryId) {
-      const { start, end } = resolvedRange;
-      router.push(`/transactions?categoryId=${categoryId}&startDate=${start}&endDate=${end}`);
+    if (!categoryId) return;
+    const { start, end } = resolvedRange;
+    if (byGroup) {
+      const categoryIds = chartData.find((item) => item.id === categoryId)?.drillCategoryIds;
+      if (categoryIds) {
+        router.push(buildReportRegisterHref(selectedAccountIds, { categoryIds, startDate: start, endDate: end }));
+      }
+      return;
     }
+    router.push(buildReportRegisterHref(selectedAccountIds, { categoryId, startDate: start, endDate: end }));
   };
 
   return (
     <div className="space-y-6">
       {/* Controls -- always rendered so focus inside DateInput survives reloads */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
-        <div className="flex flex-wrap gap-4 items-center justify-between">
-          <ReportAccountMultiSelect
-            accounts={scope.offeredAccounts}
-            value={selectedAccountIds}
-            onChange={scope.setSelectedAccountIds}
-            filter={nonInvestmentAccounts}
-          />
-          <DateRangeSelector
-            ranges={['1m', '3m', '6m', '1y', 'ytd']}
-            value={dateRange}
-            onChange={setDateRange}
-            showCustom
-            customStartDate={startDate}
-            onCustomStartDateChange={setStartDate}
-            customEndDate={endDate}
-            onCustomEndDateChange={setEndDate}
-          />
-          <TaggedFundsControls filter={fundsFilter} />
-          <div className="flex items-center gap-4">
+      <div className={`${CARD_CLASS} p-4`}>
+        <ReportToolbar
+          account={
+            <ReportAccountMultiSelect
+              accounts={scope.offeredAccounts}
+              value={selectedAccountIds}
+              onChange={scope.setSelectedAccountIds}
+              filter={nonInvestmentAccounts}
+            />
+          }
+          dateRange={
+            <DateRangeSelector
+              ranges={REPORT_RANGES_SPENDING}
+              value={dateRange}
+              onChange={setDateRange}
+              periodNav={periodNav}
+              showCustom
+              customStartDate={startDate}
+              onCustomStartDateChange={setStartDate}
+              customEndDate={endDate}
+              onCustomEndDateChange={setEndDate}
+            />
+          }
+          view={
+            /* Pie stays drawn (disabled) when shares are unknown, so the
+               toolbar keeps its width as the data or the grouping changes. */
             <ChartViewToggle
-              value={viewType}
+              value={displayedView}
               onChange={(v) => setViewType(v as 'pie' | 'bar' | 'table')}
               options={['pie', 'bar', 'table']}
+              disabledOptions={showShares ? [] : ['pie']}
             />
-          </div>
-          <ReportToolbarActions
-            onExportPdf={handleExportPdf}
-            onExportCsv={handleExportCsv}
-            disabled={isLoading || !!error || chartData.length === 0}
-          />
-        </div>
+          }
+          actions={
+            <ReportToolbarActions
+              onExportPdf={handleExportPdf}
+              onExportCsv={handleExportCsv}
+              disabled={isLoading || !!error || chartData.length === 0}
+            />
+          }
+        >
+          <ReportCategoryGroupSelect state={groupFilter} />
+          <ReportCategoryGroupViewSwitch state={groupFilter} />
+          <TaggedFundsControls filter={fundsFilter} />
+        </ReportToolbar>
       </div>
 
       {fundsFilter.include && !error && (
@@ -381,7 +471,7 @@ export function SpendingByCategoryReport() {
       {/* Chart -- loading and error render here rather than in place of the
           whole report, so the controls above (and the date field being typed
           into) stay mounted across a reload. */}
-      <div ref={chartRef} className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 px-2 py-4 sm:p-6">
+      <div ref={chartRef} className={`${CARD_CLASS} px-2 py-4 sm:p-6`}>
         {error ? (
           <ReportError onRetry={reload} />
         ) : isLoading ? (
@@ -391,7 +481,7 @@ export function SpendingByCategoryReport() {
           </div>
         ) : chartData.length === 0 ? (
           <EmptyState title={t('spendingByCategory.noData')} />
-        ) : viewType === 'table' ? (
+        ) : displayedView === 'table' ? (
           <>
             {/* Data Table
 
@@ -399,17 +489,16 @@ export function SpendingByCategoryReport() {
                 two-track grid so all three columns fit a phone without a
                 horizontal scroll, on two lines: the category takes line 1 (it
                 is an unbounded name and wraps freely), the amount and the
-                portfolio share share line 2. Nothing is dropped -- the card
-                carries all three columns -- and the row stays what it is today:
-                hovering, and clickable when it names a category. From `sm` up it
+                share (when defined) share line 2. The same available figures
+                are shown at every width. A row remains clickable when it names a category. From `sm` up it
                 is the ordinary table. The sort controls survive as their own
                 phone-only header row, because the column header row that carries
                 them on desktop is hidden there.
 
                 Restyling `display` below `sm` strips the implicit table
                 semantics, so the explicit ARIA roles put them back (inert from
-                `sm` up). Every row exposes all three cells at every width, so no
-                cell leaves the DOM and no `aria-colindex` is owed. The
+                `sm` up). The share header and cells appear together when the
+                report supplies shares. The
                 `CellLabel` captions name each figure's column for a sighted
                 phone reader, who has no column header to look up. */}
             <div className="overflow-x-auto">
@@ -451,7 +540,6 @@ export function SpendingByCategoryReport() {
                 </thead>
                 <tbody role="rowgroup" className="block divide-y divide-gray-200 dark:divide-gray-700 sm:table-row-group">
                   {sortedTableData.map((item) => {
-                    const percentage = totalExpenses > 0 ? (item.value / totalExpenses) * 100 : 0;
                     // The row is the click target where it names a category, so
                     // it is also a KEYBOARD target there (WCAG 2.1.1) --
                     // `tabIndex`, the focus ring and the key handler only when
@@ -486,16 +574,24 @@ export function SpendingByCategoryReport() {
                         {/* The amount is the headline: the left of line 2. */}
                         <td role="cell" className={`${CELL_PLACEMENT.value} text-gray-900 dark:text-gray-100 ${FIGURE_CELL}`}>
                           <CellLabel className={CAPTION_CLASS}>{columns.value.label}</CellLabel>
-                          {formatCurrency(item.value)}
+                          {item.partial ? (
+                            <PartialTotal total={item.partial} displayCurrency={reportingCurrency}>
+                              {formatAmount(item.value)}
+                            </PartialTotal>
+                          ) : (
+                            formatAmount(item.value)
+                          )}
                         </td>
                         {/* The share ends line 2, under the amount it is a share
                             of. Its value is bounded (`100.0%`) but its caption is
                             not, so it takes the same track as the amount rather
                             than an `auto` one sized by the caption. */}
-                        <td role="cell" className={`${CELL_PLACEMENT.percentage} text-gray-600 dark:text-gray-400 ${FIGURE_CELL}`}>
-                          <CellLabel className={CAPTION_CLASS}>{columns.percentage.label}</CellLabel>
-                          {formatPercent(percentage, 1)}
-                        </td>
+                        {item.percentage !== undefined && (
+                          <td role="cell" className={`${CELL_PLACEMENT.percentage} text-gray-600 dark:text-gray-400 ${FIGURE_CELL}`}>
+                            <CellLabel className={CAPTION_CLASS}>{columns.percentage.label}</CellLabel>
+                            {formatPercent(item.percentage, 1)}
+                          </td>
+                        )}
                       </tr>
                     );
                   })}
@@ -505,9 +601,7 @@ export function SpendingByCategoryReport() {
                       row wraps exactly the way a data row does -- the same two
                       tracks and the same placement, each figure captioned --
                       with "Total" standing in for the category in the identity
-                      track. Every column has a total, so no cell leaves the DOM
-                      below `sm` and the footer stays a full three-cell row at
-                      every width. */}
+                      track. The share column only exists for a composition. */}
                   <tr role="row" className={`${ROW_GRID} sm:table-row sm:p-0`}>
                     <td role="cell" className={`${IDENTITY_CELL} font-bold text-gray-900 dark:text-gray-100`}>
                       <span className="min-w-0 break-words sm:break-normal">{t('spendingByCategory.total')}</span>
@@ -515,13 +609,15 @@ export function SpendingByCategoryReport() {
                     <td role="cell" className={`${CELL_PLACEMENT.value} font-bold text-gray-900 dark:text-gray-100 ${FIGURE_CELL}`}>
                       <CellLabel className={CAPTION_CLASS}>{columns.value.label}</CellLabel>
                       <PartialTotal total={spendingTotal} displayCurrency={reportingCurrency}>
-                        {formatCurrency(totalExpenses)}
+                        {formatAmount(totalExpenses)}
                       </PartialTotal>
                     </td>
-                    <td role="cell" className={`${CELL_PLACEMENT.percentage} font-bold text-gray-900 dark:text-gray-100 ${FIGURE_CELL}`}>
-                      <CellLabel className={CAPTION_CLASS}>{columns.percentage.label}</CellLabel>
-                      100%
-                    </td>
+                    {showShares && (
+                      <td role="cell" className={`${CELL_PLACEMENT.percentage} font-bold text-gray-900 dark:text-gray-100 ${FIGURE_CELL}`}>
+                        <CellLabel className={CAPTION_CLASS}>{columns.percentage.label}</CellLabel>
+                        {formatPercent(100, 0)}
+                      </td>
+                    )}
                   </tr>
                 </tfoot>
               </table>
@@ -529,7 +625,7 @@ export function SpendingByCategoryReport() {
           </>
         ) : (
           <>
-            {viewType === 'pie' ? (
+            {displayedView === 'pie' ? (
               <div className="relative h-96">
                 <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                   <PieChart>
@@ -540,7 +636,7 @@ export function SpendingByCategoryReport() {
                       innerRadius={80}
                       outerRadius={140}
                       paddingAngle={2}
-                      dataKey="value"
+                      dataKey="percentage"
                       cursor="pointer"
                       onClick={(data) => {
                         const { id } = data as typeof data & { id?: string };
@@ -551,7 +647,7 @@ export function SpendingByCategoryReport() {
                         <Cell key={`cell-${index}`} fill={entry.colour} />
                       ))}
                     </Pie>
-                    <Tooltip content={<SpendingCategoryTooltip totalExpenses={totalExpenses} formatCurrency={formatCurrency} formatPercent={formatPercent} />} />
+                    <Tooltip content={<SpendingCategoryTooltip formatDetail={formatDetail} />} />
                   </PieChart>
                 </ResponsiveContainer>
                 {/* The aggregate belongs in the donut's hole. */}
@@ -559,7 +655,7 @@ export function SpendingByCategoryReport() {
                   label={t('spendingByCategory.totalExpenses')}
                   value={
                     <PartialTotal total={spendingTotal} displayCurrency={reportingCurrency}>
-                      {formatCurrency(totalExpenses)}
+                      {formatAmount(totalExpenses)}
                     </PartialTotal>
                   }
                 />
@@ -568,11 +664,11 @@ export function SpendingByCategoryReport() {
               <div className="h-96">
                 <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                   <BarChart data={chartData} layout="vertical" margin={{ left: 10 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke={chartColors.grid} />
-                    <XAxis type="number" tickFormatter={(value) => formatCurrency(value)} />
+                    <CartesianGrid {...CHART_GRID_PROPS_HORIZONTAL_BARS} />
+                    <XAxis type="number" tickFormatter={(value) => formatAmount(value)} />
                     <YAxis type="category" dataKey="name" tick={{ fontSize: 12 }} width={80} />
-                    <Tooltip content={<SpendingCategoryTooltip totalExpenses={totalExpenses} formatCurrency={formatCurrency} formatPercent={formatPercent} />} />
-                    <Bar
+                    <Tooltip content={<SpendingCategoryTooltip formatDetail={formatDetail} />} />
+                    <Bar radius={CHART_BAR_RADIUS_HORIZONTAL}
                       dataKey="value"
                       cursor="pointer"
                       onClick={(data) => data.id && handleCategoryClick(data.id)}
@@ -589,35 +685,70 @@ export function SpendingByCategoryReport() {
             {/* Legend -- two columns on a phone (category names are short and
                 a full-width column of them is a long scroll past the chart),
                 denser still from `sm` up. */}
+            {asStatement ? (
+              <div className="mt-6">
+                <ReportStatement
+                  ariaLabel={t('spendingByCategory.totalExpenses')}
+                  showShare={showShares}
+                  lines={chartData.map((item, index) => ({
+                    key: String(index),
+                    label: item.name,
+                    value: formatAmount(item.value),
+                    share: item.percentage === undefined ? undefined : formatPercent(item.percentage, 1),
+                    swatch: item.colour,
+                    onSelect: () => handleCategoryClick(item.id),
+                    disabled: !item.id,
+                  }))}
+                  total={{
+                    label: t('spendingByCategory.totalExpenses'),
+                    value: (
+                      <PartialTotal total={spendingTotal} displayCurrency={reportingCurrency}>
+                        {formatAmount(totalExpenses)}
+                      </PartialTotal>
+                    ),
+                  }}
+                />
+              </div>
+            ) : (
             <ChartLegend
               className="mt-6"
               phoneColumns={2}
               columnsClassName="sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4"
-              items={chartData.map((item, index) => {
-                const percentage = totalExpenses > 0 ? (item.value / totalExpenses) * 100 : 0;
-                return {
-                  key: String(index),
-                  name: item.name,
-                  color: item.colour,
-                  detail: `${formatCurrency(item.value)} (${formatPercent(percentage, 1)})`,
-                  onClick: () => handleCategoryClick(item.id),
-                  disabled: !item.id,
-                };
-              })}
+              items={chartData.map((item, index) => ({
+                key: String(index),
+                name: item.name,
+                color: item.colour,
+                detail: formatDetail(item),
+                onClick: () => handleCategoryClick(item.id),
+                disabled: !item.id,
+              }))}
             />
+            )}
 
             {/* The bar view has no hole to carry the total, so it keeps a total
                 line beneath the legend; the pie view shows it in the donut centre. */}
-            {viewType === 'bar' && (
+            {displayedView === 'bar' && !asStatement && (
               <div className="mt-6 pt-4 border-t border-gray-200 dark:border-gray-700 text-center">
                 <div className="text-sm text-gray-500 dark:text-gray-400">{t('spendingByCategory.totalExpenses')}</div>
                 <div className="text-2xl font-bold text-gray-900 dark:text-gray-100">
                   <PartialTotal total={spendingTotal} displayCurrency={reportingCurrency}>
-                    {formatCurrency(totalExpenses)}
+                    {formatAmount(totalExpenses)}
                   </PartialTotal>
                 </div>
               </div>
             )}
+
+            {/* The double view of a trading charge (docs/specs/investment-charges.md
+                section 10): a categorized fee or tax on a trade is in this figure
+                and also inside the investment's cost basis or realized gain. */}
+            <TradingChargesNote
+              amount={response?.tradingCharges}
+              currency={reportingCurrency}
+              // The report's own formatter, so the note reads in the units of
+              // the figures beside it (whole units here).
+              format={formatAmount}
+              className="mt-4"
+            />
           </>
         )}
       </div>
