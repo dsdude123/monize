@@ -8,7 +8,7 @@ import type { Category, CategoryDetail } from '@/types/category';
 
 const strategy: DisplayCurrencyStrategy = {
   displayCurrency: 'CAD',
-  toDisplay: (amount) => amount,
+  converted: false,
 };
 
 function category(overrides: Partial<Category> = {}): Category {
@@ -26,7 +26,7 @@ function category(overrides: Partial<Category> = {}): Category {
     effectiveIcon: null,
     autoSign: null,
     effectiveAutoSign: true,
-    isIncome: false,
+    categoryType: 'expense',
     isSystem: false,
     createdAt: '2024-01-15T00:00:00.000Z',
     ...overrides,
@@ -45,6 +45,7 @@ function detailFixture(overrides: Partial<CategoryDetail> = {}): CategoryDetail 
     },
     accounts: [],
     largestTransaction: null,
+    largestTransactionMissingRates: null,
     defaultCategoryForPayees: [],
     ...overrides,
   };
@@ -60,6 +61,7 @@ function renderCards(
     lastYear?: CategoryPeriodTotals | null;
     monthlyTotals?: MonthlyTotal[];
     isMultiCurrency?: boolean;
+    thisYearTradingCharges?: { amount: number | null; currency: string } | null;
   } = {},
 ) {
   const onTransactionsClick = vi.fn();
@@ -73,6 +75,7 @@ function renderCards(
       currencyStrategy={strategy}
       isMultiCurrency={options.isMultiCurrency ?? false}
       onTransactionsClick={onTransactionsClick}
+      thisYearTradingCharges={options.thisYearTradingCharges ?? null}
     />,
   );
   return { onTransactionsClick };
@@ -86,10 +89,24 @@ describe('CategorySummaryCards', () => {
     expect(screen.getByText(/900\.00/).className).toContain('text-red-600');
   });
 
+  it("discloses this year's trading charges on the this-year card (INV-CHARGE-006)", () => {
+    renderCards({ thisYearTradingCharges: { amount: 25.25, currency: 'CAD' } });
+    const note = screen.getByTestId('trading-charges-note');
+    expect(note.tagName).toBe('SPAN');
+    expect(note).toHaveTextContent(/Of this, .*25\.25 is investment trading fees and taxes/);
+    // On the lead card, beside the figure "Of this" refers to.
+    expect(note.closest('div')?.parentElement).toHaveTextContent('Spent This Year');
+  });
+
+  it('notes no trading charges at zero or while unknown', () => {
+    renderCards({ thisYearTradingCharges: { amount: null, currency: 'CAD' } });
+    expect(screen.queryByTestId('trading-charges-note')).toBeNull();
+  });
+
   it('headlines an income category as money received, in green', () => {
     const income = { income: 5000, expenses: 0, net: 5000 };
     renderCards({
-      detail: detailFixture({ category: category({ isIncome: true }) }),
+      detail: detailFixture({ category: category({ categoryType: 'income' }) }),
       lifetime: income,
       thisYear: income,
     });
@@ -100,6 +117,25 @@ describe('CategorySummaryCards', () => {
 
   // Issue #1125: a refund filed against an expense category was dropped from
   // the headline, which then disagreed with the register's own balance.
+  // docs/specs/transfer-categories.md section 9: a Transfer category shows
+  // what left, what arrived and their net, never spent or received.
+  it('shows a Transfer category as outgoing, incoming and net', () => {
+    const flows = { income: 200, expenses: 700, net: -500 };
+    renderCards({
+      detail: detailFixture({ category: category({ categoryType: 'transfer' }) }),
+      lifetime: flows,
+      thisYear: flows,
+    });
+    expect(screen.getByText('Outgoing This Year')).toBeInTheDocument();
+    expect(screen.getByText('Incoming This Year')).toBeInTheDocument();
+    expect(screen.getByText('Net This Year')).toBeInTheDocument();
+    expect(screen.queryByText('Spent This Year')).toBeNull();
+    expect(screen.queryByText('Received This Year')).toBeNull();
+    expect(screen.getByText(/700\.00/)).toBeInTheDocument();
+    expect(screen.getByText(/200\.00/)).toBeInTheDocument();
+    expect(screen.getByText(/-.*500\.00/)).toBeInTheDocument();
+  });
+
   it('nets a credit filed against an expense category out of the headline', () => {
     const netted = { income: 6.18, expenses: 23212.25, net: -23206.07 };
     renderCards({ lifetime: netted, thisYear: netted });
@@ -110,7 +146,7 @@ describe('CategorySummaryCards', () => {
   it('nets a debit filed against an income category out of the headline', () => {
     const netted = { income: 5000, expenses: 250, net: 4750 };
     renderCards({
-      detail: detailFixture({ category: category({ isIncome: true }) }),
+      detail: detailFixture({ category: category({ categoryType: 'income' }) }),
       lifetime: netted,
       thisYear: netted,
     });

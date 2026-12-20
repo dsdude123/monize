@@ -2,6 +2,9 @@ import {
   ArrayMaxSize,
   IsArray,
   IsDateString,
+  IsBoolean,
+  IsObject,
+  IsIn,
   IsEnum,
   IsNumber,
   IsOptional,
@@ -9,6 +12,7 @@ import {
   IsUUID,
   Max,
   MaxLength,
+  Matches,
   Min,
   ValidateNested,
   ValidateIf,
@@ -18,11 +22,88 @@ import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { TransactionStatus } from "../entities/transaction.entity";
 import { SanitizeHtml } from "../../common/decorators/sanitize-html.decorator";
 import { TRANSACTION_NOTE_MAX_LENGTH } from "../../common/transaction-note";
+import { TRANSACTION_PAYEE_NAME_MAX_LENGTH } from "./create-transaction.dto";
 
-export class BulkUpdateFilterDto {
+import { IncomeExpenseSide } from "../../common/income-expense-posting";
+import { TAG_KEY_FILTER_OPS, TagKeyFilterOp } from "../tag-key-filter.util";
+
+/**
+ * The register's filters beyond accounts, dates, categories, payees, tags,
+ * amounts and search: entry status, entry currency, attachment presence and
+ * the KEY:VALUE tag filter. Defined once for both selection scopes, the
+ * report's and the ordinary register's select-all, so neither can omit a
+ * filter the register applies; both read them through
+ * `applyRegisterRowNarrowing` (`register-row-narrowing.ts`), the listing's
+ * own predicate.
+ */
+class RegisterNarrowingFiltersDto {
+  @ApiPropertyOptional({ enum: TransactionStatus, isArray: true })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsEnum(TransactionStatus, { each: true })
+  statuses?: TransactionStatus[];
+
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(100)
+  @IsString({ each: true })
+  @MaxLength(10, { each: true })
+  originalCurrencyCodes?: string[];
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  hasAttachments?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  tagKey?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsIn(TAG_KEY_FILTER_OPS)
+  tagKeyOp?: TagKeyFilterOp;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  tagKeyValue?: string;
+}
+
+class ReportCategoryScopeDto extends RegisterNarrowingFiltersDto {
+  @ApiProperty({ enum: IncomeExpenseSide })
+  @IsEnum(IncomeExpenseSide)
+  reportSide: IncomeExpenseSide;
+}
+
+/**
+ * Upper bound on an id list in the bulk filter: the most the register's own
+ * list request can carry, so a select-all accepts exactly what the register
+ * could list and no more. That request sends each list comma-joined in its
+ * query string, inside Node's default 16 KiB request-header limit, at 37 bytes
+ * per UUID with its separator; no id list it can send is longer than this.
+ * The account list it sends is not in the page URL, so it is held to this
+ * and not to the client's stricter page-URL cap (`MAX_FILTER_IDS` in
+ * frontend/src/lib/payee-selection.ts), which every payee list is under.
+ */
+export const MAX_FILTER_IDS = Math.floor((16 * 1024) / 37);
+
+/**
+ * The register's filters for a select-all ("filter" mode) bulk command. Every
+ * filter the register's list request sends belongs here: one it lists by and
+ * this omits widens the command past the rows the person saw and confirmed.
+ */
+export class BulkUpdateFilterDto extends RegisterNarrowingFiltersDto {
+  // With no account filter the register sends every visible account.
   @ApiPropertyOptional({ description: "Filter by account IDs" })
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(MAX_FILTER_IDS)
   @IsUUID("4", { each: true })
   accountIds?: string[];
 
@@ -39,14 +120,27 @@ export class BulkUpdateFilterDto {
   @ApiPropertyOptional({ description: "Filter by category IDs" })
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(MAX_FILTER_IDS)
   @IsString({ each: true })
+  @MaxLength(40, { each: true })
   categoryIds?: string[];
 
   @ApiPropertyOptional({ description: "Filter by payee IDs" })
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(MAX_FILTER_IDS)
   @IsUUID("4", { each: true })
   payeeIds?: string[];
+
+  @ApiPropertyOptional({
+    description:
+      "Hide these payees; transactions with no payee are kept (the register's excludePayeeIds)",
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_FILTER_IDS)
+  @IsUUID("4", { each: true })
+  excludePayeeIds?: string[];
 
   @ApiPropertyOptional({ description: "Search text" })
   @IsOptional()
@@ -71,12 +165,52 @@ export class BulkUpdateFilterDto {
   @ApiPropertyOptional({ description: "Filter by tag IDs" })
   @IsOptional()
   @IsArray()
-  @ArrayMaxSize(100)
+  @ArrayMaxSize(MAX_FILTER_IDS)
   @IsUUID("4", { each: true })
   tagIds?: string[];
+
+  @ApiPropertyOptional({
+    description:
+      "Only what this budget's float counts, as the register's floatBudgetId",
+  })
+  // Required with floatCategoryId: a breakdown row with no budget is refused,
+  // as the register refuses it, never read as no filter.
+  @ValidateIf(
+    (o) => o.floatBudgetId !== undefined || o.floatCategoryId !== undefined,
+  )
+  @IsUUID()
+  floatBudgetId?: string;
+
+  @ApiPropertyOptional({
+    description:
+      "With floatBudgetId: one row of the float's breakdown, a category ID or `uncategorized`",
+  })
+  @ValidateIf((o) => o.floatCategoryId !== undefined)
+  @IsString()
+  @Matches(
+    /^(uncategorized|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$/,
+  )
+  floatCategoryId?: string;
 }
 
-export class BulkUpdateDto {
+// The register already accepts at most 10 MiB of JSON. Each UUID in an
+// array needs 36 characters, two quotes and a separator. This bound keeps
+// every selection that fits in a request, including large lists of exclusions.
+const MAX_SELECTION_IDS = Math.floor((10 * 1024 * 1024) / 39);
+
+export class BulkSelectionDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Matches(/^[a-f0-9]{64}$/)
+  previewDigest?: string;
+
+  @ApiPropertyOptional({ type: ReportCategoryScopeDto })
+  @IsOptional()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => ReportCategoryScopeDto)
+  reportCategoryScope?: ReportCategoryScopeDto;
+
   @ApiProperty({
     description:
       'Selection mode: "ids" for explicit IDs, "filter" for filter-based',
@@ -88,17 +222,20 @@ export class BulkUpdateDto {
   @ApiPropertyOptional({
     description: 'Transaction IDs (required when mode is "ids")',
     type: [String],
+    maxItems: MAX_SELECTION_IDS,
   })
   @ValidateIf((o) => o.mode === "ids")
   @IsArray()
+  @ArrayMaxSize(MAX_SELECTION_IDS)
   @IsUUID("4", { each: true })
   transactionIds?: string[];
 
   @ApiPropertyOptional({
     description: 'Filters (used when mode is "filter")',
   })
-  @ValidateIf((o) => o.mode === "filter")
+  @ValidateIf((o) => o.mode === "filter" || o.reportCategoryScope != null)
   @IsOptional()
+  @IsObject()
   @ValidateNested()
   @Type(() => BulkUpdateFilterDto)
   filters?: BulkUpdateFilterDto;
@@ -107,13 +244,35 @@ export class BulkUpdateDto {
     description:
       'Transaction IDs to exclude (used when mode is "filter" to deselect specific items)',
     type: [String],
+    maxItems: MAX_SELECTION_IDS,
   })
   @ValidateIf((o) => o.mode === "filter")
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(MAX_SELECTION_IDS)
   @IsUUID("4", { each: true })
   excludedIds?: string[];
+}
 
+/** The register's budget float filter, as a bulk update carries it. */
+export class BulkFloatFilterDto {
+  @ApiProperty({ description: "The budget whose float the register showed" })
+  @IsUUID()
+  floatBudgetId: string;
+
+  @ApiPropertyOptional({
+    description:
+      "One row of the float's breakdown: a category ID or `uncategorized`",
+  })
+  @ValidateIf((o) => o.floatCategoryId !== undefined)
+  @IsString()
+  @Matches(
+    /^(uncategorized|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$/,
+  )
+  floatCategoryId?: string;
+}
+
+export class BulkUpdateDto extends BulkSelectionDto {
   @ApiPropertyOptional({ description: "Set payee ID (null to clear)" })
   @IsOptional()
   @IsUUID("4")
@@ -122,7 +281,7 @@ export class BulkUpdateDto {
   @ApiPropertyOptional({ description: "Set payee name (null to clear)" })
   @IsOptional()
   @IsString()
-  @MaxLength(100)
+  @MaxLength(TRANSACTION_PAYEE_NAME_MAX_LENGTH)
   @SanitizeHtml()
   payeeName?: string | null;
 
@@ -152,6 +311,7 @@ export class BulkUpdateDto {
   })
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(100)
   @IsUUID("4", { each: true })
   tagIds?: string[];
 
@@ -166,47 +326,71 @@ export class BulkUpdateDto {
   })
   @IsOptional()
   @IsArray()
-  @ArrayMaxSize(100)
+  @ArrayMaxSize(MAX_FILTER_IDS)
   @IsString({ each: true })
   @MaxLength(40, { each: true })
   categoryFilterIds?: string[];
-}
-
-export class BulkDeleteDto {
-  @ApiProperty({
-    description:
-      'Selection mode: "ids" for explicit IDs, "filter" for filter-based',
-    enum: ["ids", "filter"],
-  })
-  @IsEnum(["ids", "filter"])
-  mode: "ids" | "filter";
 
   @ApiPropertyOptional({
-    description: 'Transaction IDs (required when mode is "ids")',
+    description:
+      "Search text active in the UI when the bulk update was issued, in " +
+      "either selection mode. Like categoryFilterIds it selects nothing: an " +
+      "is:transfer term means a split was listed by its transfer line, so " +
+      "none of its category lines is recategorized.",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  searchFilter?: string;
+
+  @ApiPropertyOptional({
+    description:
+      "Amount range active in the UI when the bulk update was issued, in " +
+      "either selection mode. It selects nothing: under a category or tag " +
+      "filter the register shows a split's in-range lines only, and only " +
+      "those are recategorized.",
+  })
+  @IsOptional()
+  @IsNumber()
+  @Min(-999999999999)
+  @Max(999999999999)
+  amountFilterFrom?: number;
+
+  @ApiPropertyOptional({
+    description: "Upper bound of amountFilterFrom's range.",
+  })
+  @IsOptional()
+  @IsNumber()
+  @Min(-999999999999)
+  @Max(999999999999)
+  amountFilterTo?: number;
+
+  @ApiPropertyOptional({
+    description:
+      "Tag filter active in the UI, in either selection mode. It selects " +
+      "nothing: with an amount range it makes the register show a split's " +
+      "in-range lines only, and only those are recategorized.",
     type: [String],
   })
-  @ValidateIf((o) => o.mode === "ids")
+  @IsOptional()
   @IsArray()
+  @ArrayMaxSize(MAX_FILTER_IDS)
   @IsUUID("4", { each: true })
-  transactionIds?: string[];
+  tagFilterIds?: string[];
 
   @ApiPropertyOptional({
-    description: 'Filters (used when mode is "filter")',
+    description:
+      "The budget float filter active in the UI (Where the Float Went): " +
+      "restricts split-line recategorization to the lines the float counts, " +
+      "regardless of selection mode; does not affect which transactions are " +
+      "selected.",
+    type: BulkFloatFilterDto,
   })
-  @ValidateIf((o) => o.mode === "filter")
   @IsOptional()
+  @IsObject()
   @ValidateNested()
-  @Type(() => BulkUpdateFilterDto)
-  filters?: BulkUpdateFilterDto;
-
-  @ApiPropertyOptional({
-    description:
-      'Transaction IDs to exclude (used when mode is "filter" to deselect specific items)',
-    type: [String],
-  })
-  @ValidateIf((o) => o.mode === "filter")
-  @IsOptional()
-  @IsArray()
-  @IsUUID("4", { each: true })
-  excludedIds?: string[];
+  @Type(() => BulkFloatFilterDto)
+  floatFilter?: BulkFloatFilterDto;
 }
+
+export class BulkDeleteDto extends BulkSelectionDto {}

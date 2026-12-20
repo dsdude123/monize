@@ -6,6 +6,8 @@ import {
   autoMatchInvestmentColumns,
   looksLikeInvestmentCsv,
   classifyCsvActionValue,
+  remapCsvMappingByHeaders,
+  type CsvColumnMappingConfig,
 } from './import';
 import { setCache, getCached, clearAllCache } from './apiCache';
 
@@ -33,6 +35,18 @@ describe('importApi', () => {
     const result = await importApi.importQif(data);
     expect(api.post).toHaveBeenCalledWith('/import/qif', data, { timeout: 300000 });
     expect(result.imported).toBe(5);
+  });
+
+  it.each([
+    ['importQif', () => importApi.importQif({} as any)],
+    ['importQifMultiAccount', () => importApi.importQifMultiAccount({} as any)],
+    ['importOfx', () => importApi.importOfx({} as any)],
+    ['importCsv', () => importApi.importCsv({} as any)],
+  ])('%s empties the cache when the answer is lost, since it may have committed', async (_name, run) => {
+    setCache('accounts:all:false', [{ id: 'a-1' }]);
+    vi.mocked(api.post).mockRejectedValue(new Error('timeout'));
+    await expect(run()).rejects.toThrow('timeout');
+    expect(getCached('accounts:all:false')).toBeUndefined();
   });
 
   it('parseQifMultiAccount posts to /import/qif/multi-account/parse', async () => {
@@ -131,54 +145,6 @@ describe('importApi column mappings', () => {
     vi.mocked(api.delete).mockResolvedValue({});
     await importApi.deleteColumnMapping('m-1');
     expect(api.delete).toHaveBeenCalledWith('/import/column-mappings/m-1');
-  });
-});
-
-describe('detectCsvDateFormat', () => {
-  it('detects YYYY-MM-DD', async () => {
-    const { detectCsvDateFormat } = await import('./import');
-    expect(detectCsvDateFormat(['2025-01-15'])).toBe('YYYY-MM-DD');
-  });
-
-  it('detects YYYY-DD-MM when middle part is greater than 12', async () => {
-    const { detectCsvDateFormat } = await import('./import');
-    expect(detectCsvDateFormat(['2025-15-01'])).toBe('YYYY-DD-MM');
-  });
-
-  it('defaults YYYY-prefixed to YYYY-MM-DD when ambiguous', async () => {
-    const { detectCsvDateFormat } = await import('./import');
-    expect(detectCsvDateFormat(['2025-05-06'])).toBe('YYYY-MM-DD');
-  });
-
-  it('detects MM/DD/YYYY when first part is <= 12', async () => {
-    const { detectCsvDateFormat } = await import('./import');
-    expect(detectCsvDateFormat(['12/31/2025'])).toBe('MM/DD/YYYY');
-  });
-
-  it('detects DD/MM/YYYY when first part > 12', async () => {
-    const { detectCsvDateFormat } = await import('./import');
-    expect(detectCsvDateFormat(['31/12/2025'])).toBe('DD/MM/YYYY');
-  });
-
-  it('returns null for empty input', async () => {
-    const { detectCsvDateFormat } = await import('./import');
-    expect(detectCsvDateFormat([])).toBeNull();
-    expect(detectCsvDateFormat([''])).toBeNull();
-  });
-
-  it('returns null for unrecognized date pattern', async () => {
-    const { detectCsvDateFormat } = await import('./import');
-    expect(detectCsvDateFormat(['Q1 2025'])).toBeNull();
-  });
-
-  it('strips ISO time components', async () => {
-    const { detectCsvDateFormat } = await import('./import');
-    expect(detectCsvDateFormat(['2025-01-15T12:00:00Z'])).toBe('YYYY-MM-DD');
-  });
-
-  it('strips space-separated time components', async () => {
-    const { detectCsvDateFormat } = await import('./import');
-    expect(detectCsvDateFormat(['01/15/2025 14:30'])).toBe('MM/DD/YYYY');
   });
 });
 
@@ -305,6 +271,17 @@ describe('autoMatchInvestmentColumns', () => {
     expect(result.commissionColumn).toBe(5);
   });
 
+  it('matches a tax or withholding column, beside the commission', () => {
+    const result = autoMatchInvestmentColumns(['Action', 'Symbol', 'Quantity', 'Commission', 'Tax Withheld']);
+    expect(result.commissionColumn).toBe(3);
+    expect(result.taxColumn).toBe(4);
+  });
+
+  it('matches the tax column on the whole header only, never inside another', () => {
+    const result = autoMatchInvestmentColumns(['Action', 'Symbol', 'Quantity', 'Amount after tax', 'Taxable']);
+    expect(result.taxColumn).toBeUndefined();
+  });
+
   it('matches case-insensitively and via substrings', () => {
     const result = autoMatchInvestmentColumns(['ACTIVITY', 'Ticker Symbol', 'No. of Shares']);
     expect(result.actionColumn).toBe(0);
@@ -403,5 +380,30 @@ describe('importApi creates reference data (INV-CACHE-001)', () => {
     await (importApi[method] as (d: any) => Promise<unknown>)({} as any);
     expect(getCached('categories:all')).toBeUndefined();
     expect(getCached('payees:all')).toBeUndefined();
+  });
+});
+
+describe('remapCsvMappingByHeaders', () => {
+  const mapping: CsvColumnMappingConfig = {
+    date: 0, amount: 1, payee: 2, dateFormat: 'YYYY-MM-DD', hasHeader: true, delimiter: ',',
+  };
+  const from = ['Date', 'Amount', 'Description', 'Balance'];
+
+  it('follows reordered headers, trimmed and case-insensitive', () => {
+    expect(remapCsvMappingByHeaders(mapping, from, ['date', ' DESCRIPTION', 'Balance', 'amount'])).toEqual({
+      ...mapping, date: 0, amount: 3, payee: 1,
+    });
+  });
+
+  it('returns null when a mapped header is missing', () => {
+    expect(remapCsvMappingByHeaders(mapping, from, ['Date', 'Description', 'Balance'])).toBeNull();
+  });
+
+  it('returns null when a mapped header appears twice', () => {
+    expect(remapCsvMappingByHeaders(mapping, from, ['Date', 'Amount', 'Amount', 'Description'])).toBeNull();
+  });
+
+  it('returns null without a header row', () => {
+    expect(remapCsvMappingByHeaders({ ...mapping, hasHeader: false }, from, from)).toBeNull();
   });
 });

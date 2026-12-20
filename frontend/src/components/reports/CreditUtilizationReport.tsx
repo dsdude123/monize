@@ -30,6 +30,7 @@ import { useReportData } from '@/hooks/useReportData';
 import { usePersistedAccountFilter } from '@/hooks/usePersistedAccountFilter';
 import { ReportAccountMultiSelect } from '@/components/reports/ReportAccountMultiSelect';
 import { ReportToolbarActions } from '@/components/reports/ReportToolbarActions';
+import { ReportToolbar } from '@/components/reports/ReportToolbar';
 import { SortableHeader } from '@/components/ui/SortableHeader';
 import { CAPTION_CLASS, CellLabel, PHONE_HEADER_CLASS } from '@/components/ui/Table';
 import type {
@@ -41,6 +42,8 @@ import { useSortableTable, compareValues } from '@/hooks/useSortableTable';
 import { ReportError } from '@/components/reports/ReportError';
 import { useTranslations } from 'next-intl';
 import { chartColors } from '@/lib/chart-colors';
+import { CHART_GRID_PROPS_HORIZONTAL_BARS, CHART_TOOLTIP_CLASS } from '@/lib/chart-style';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 type CreditUtilizationSortField =
   | 'name'
@@ -151,7 +154,7 @@ export function CreditUtilizationReport() {
     error,
     reload,
   } = useReportData(
-    () => accountsApi.getAll().then((all) => all.filter(isCreditAccount)),
+    () => accountsApi.getAll(true).then((all) => all.filter(isCreditAccount)),
     [],
   );
 
@@ -295,7 +298,7 @@ export function CreditUtilizationReport() {
   if (isLoading && accountsData === null) {
     return (
       <div className="space-y-6">
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
+        <div className={`${CARD_CLASS} p-6`}>
           <div className="space-y-4">
             <Skeleton className="h-8 w-1/3" />
             <Skeleton className="h-64 w-full" />
@@ -307,7 +310,7 @@ export function CreditUtilizationReport() {
 
   if (creditAccounts.length === 0) {
     return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-8 text-center">
+      <div className={`${CARD_CLASS} p-8 text-center`}>
         <p className="text-gray-500 dark:text-gray-400">
           {t('creditUtilization.empty')}
         </p>
@@ -344,23 +347,27 @@ export function CreditUtilizationReport() {
   return (
     <div className="space-y-6">
       {/* Account Filter */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
-        <div className="flex flex-wrap gap-3 items-stretch justify-between">
-          <ReportAccountMultiSelect
-            accounts={creditAccounts}
-            value={selectedAccountIds}
-            onChange={setSelectedAccountIds}
-            filter={() => true}
-          />
-          <ReportToolbarActions onExportPdf={handleExportPdf} />
-        </div>
+      <div className={`${CARD_CLASS} p-4`}>
+        <ReportToolbar
+          account={
+            <ReportAccountMultiSelect
+              accounts={creditAccounts}
+              value={selectedAccountIds}
+              onChange={setSelectedAccountIds}
+              filter={() => true}
+            />
+          }
+          actions={
+            <ReportToolbarActions onExportPdf={handleExportPdf} />
+          }
+        />
       </div>
 
       {/* Summary Cards. A card with no rate is excluded from the money totals
           and the utilisation ratio, so the figures are marked partial rather
           than reporting an improved ratio the excluded card would have worsened. */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2 sm:gap-4">
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-3 sm:p-4">
+        <div className={`${CARD_CLASS} ui-rep-tile p-3 sm:p-4`}>
           <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400">{t('creditUtilization.totalLimit')}</p>
           <p className="text-lg sm:text-xl font-bold text-gray-900 dark:text-gray-100">
             <PartialTotal total={{ value: totals.limit, ...totalsMarker }} displayCurrency={displayCurrency}>
@@ -368,7 +375,7 @@ export function CreditUtilizationReport() {
             </PartialTotal>
           </p>
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-3 sm:p-4">
+        <div className={`${CARD_CLASS} ui-rep-tile p-3 sm:p-4`}>
           <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400">{t('creditUtilization.totalUsed')}</p>
           <p className="text-lg sm:text-xl font-bold text-red-600 dark:text-red-400">
             <PartialTotal total={{ value: totals.used, ...totalsMarker }} displayCurrency={displayCurrency}>
@@ -376,7 +383,7 @@ export function CreditUtilizationReport() {
             </PartialTotal>
           </p>
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-3 sm:p-4">
+        <div className={`${CARD_CLASS} ui-rep-tile p-3 sm:p-4`}>
           <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400">{t('creditUtilization.totalAvailable')}</p>
           <p className="text-lg sm:text-xl font-bold text-green-600 dark:text-green-400">
             <PartialTotal total={{ value: totals.available, ...totalsMarker }} displayCurrency={displayCurrency}>
@@ -384,7 +391,7 @@ export function CreditUtilizationReport() {
             </PartialTotal>
           </p>
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-3 sm:p-4">
+        <div className={`${CARD_CLASS} ui-rep-tile p-3 sm:p-4`}>
           <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400">{t('creditUtilization.overallUtilization')}</p>
           <p className="text-lg sm:text-xl font-bold text-gray-900 dark:text-gray-100">
             {/* The ratio of two subtotals is a subtotal, so it wears the same
@@ -420,7 +427,7 @@ export function CreditUtilizationReport() {
       )}
 
       {/* Utilization Charts */}
-      <div ref={chartRef} className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 px-2 py-4 sm:p-6">
+      <div ref={chartRef} className={`${CARD_CLASS} px-2 py-4 sm:p-6`}>
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="min-w-0 lg:col-span-2 flex flex-col">
             <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">
@@ -432,7 +439,7 @@ export function CreditUtilizationReport() {
               <div className="absolute inset-0">
                 <ResponsiveContainer minWidth={0}>
                   <BarChart data={sortedRows} layout="vertical" margin={{ left: 8, right: 24 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke={chartColors.grid} horizontal={false} />
+                    <CartesianGrid {...CHART_GRID_PROPS_HORIZONTAL_BARS} />
                     <XAxis
                       type="number"
                       domain={[0, 100]}
@@ -450,7 +457,7 @@ export function CreditUtilizationReport() {
                         if (!active || !payload?.length) return null;
                         const row = payload[0].payload as CreditUtilizationRow;
                         return (
-                          <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg p-3">
+                          <div className={CHART_TOOLTIP_CLASS}>
                             <p className="font-medium text-gray-900 dark:text-gray-100">{row.name}</p>
                             <p className="text-sm text-gray-600 dark:text-gray-400">
                               {t('creditUtilization.tooltipUtilization')}: {formatPercent(row.utilizationPercent, 1)}
@@ -503,7 +510,7 @@ export function CreditUtilizationReport() {
                       if (!active || !payload?.length) return null;
                       const slice = payload[0].payload as TotalUtilizationSlice;
                       return (
-                        <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg p-3">
+                        <div className={CHART_TOOLTIP_CLASS}>
                           <p className="font-medium text-gray-900 dark:text-gray-100">{slice.name}</p>
                           <p className="text-sm text-gray-600 dark:text-gray-400">
                             {formatCurrency(slice.value, displayCurrency)} ({formatPercent(slice.percent, 1)})
@@ -582,7 +589,7 @@ export function CreditUtilizationReport() {
           carries. What limits the cost is the captions: every value names its
           own column, so each one is self-describing in whatever order it is
           heard. Both are properties of the mechanism, not of this table. */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 overflow-hidden">
+      <div className={`${CARD_CLASS} overflow-hidden`}>
         <div className="overflow-x-auto">
           {/* Explicit roles: restyling `display` below `sm` strips the implicit
               table semantics, and these put them back (inert from `sm` up). */}

@@ -8,6 +8,7 @@ import {
   JoinColumn,
 } from "typeorm";
 import { User } from "../../users/entities/user.entity";
+import type { TagMatchRule } from "../../tags/tag-name-match.util";
 
 // Enum definitions
 export enum ReportViewType {
@@ -15,6 +16,8 @@ export enum ReportViewType {
   LINE_CHART = "LINE_CHART",
   BAR_CHART = "BAR_CHART",
   PIE_CHART = "PIE_CHART",
+  /** Rows and columns each grouped by a field of its own (`config.pivot`). */
+  PIVOT_TABLE = "PIVOT_TABLE",
 }
 
 export enum TimeframeType {
@@ -38,6 +41,12 @@ export enum GroupByType {
   WEEK = "WEEK",
   DAY = "DAY",
   TAG = "TAG",
+  /**
+   * By the category's EFFECTIVE group (its own, else its nearest ancestor's),
+   * a split line by its own category, with a "No group" row
+   * (docs/specs/category-tax-groups.md section 8.4).
+   */
+  CATEGORY_GROUP = "CATEGORY_GROUP",
 }
 
 export enum MetricType {
@@ -49,9 +58,19 @@ export enum MetricType {
 }
 
 export enum DirectionFilter {
+  INCOMING = "INCOMING",
+  OUTGOING = "OUTGOING",
+  // Earlier clients and backups used these two combined movement/category filters.
   INCOME_ONLY = "INCOME_ONLY",
   EXPENSES_ONLY = "EXPENSES_ONLY",
   BOTH = "BOTH",
+}
+
+export enum ReportCategoryType {
+  ALL = "ALL",
+  INCOME = "INCOME",
+  EXPENSE = "EXPENSE",
+  UNCATEGORIZED = "UNCATEGORIZED",
 }
 
 // Table column options - aggregation columns
@@ -67,6 +86,9 @@ export enum TableColumn {
   MEMO = "MEMO",
   CATEGORY = "CATEGORY",
   ACCOUNT = "ACCOUNT",
+  ACCOUNT_AMOUNT = "ACCOUNT_AMOUNT",
+  ORIGINAL_AMOUNT = "ORIGINAL_AMOUNT",
+  TAG = "TAG",
 }
 
 // Sort direction
@@ -76,11 +98,24 @@ export enum SortDirection {
 }
 
 // Filter group types
-export type FilterField = "account" | "category" | "payee" | "tag" | "text";
+export type FilterField =
+  "account" | "category" | "payee" | "tag" | "tagPattern" | "text";
 
 export interface FilterCondition {
   field: FilterField;
   value: string | string[];
+  /**
+   * Payee only: every payee except the ones in `value`, transactions with no
+   * payee included. An empty `value` with `exclude` matches every row.
+   */
+  exclude?: boolean;
+  /**
+   * `tagPattern` only (and always there): the tags the condition matches,
+   * chosen by name each time the report runs rather than by id, so a tag
+   * created later that fits is included (`tags/tag-name-match.util.ts`).
+   * `value` is unused and empty on such a condition.
+   */
+  tagRules?: TagMatchRule[];
 }
 
 export interface FilterGroup {
@@ -94,17 +129,90 @@ export interface ReportFilters {
   payeeIds?: string[];
   searchText?: string;
   filterGroups?: FilterGroup[];
+  /**
+   * Effective category group ids, or `"none"` for "No group"
+   * (`NO_CATEGORY_GROUP`): only lines whose category's effective group is
+   * named. ANDed with the other filters, filter groups included.
+   */
+  categoryGroupIds?: string[];
+}
+
+/**
+ * A custom report's transfer measure (docs/specs/transfer-categories.md
+ * section 8.2): the report reads transfer legs only, a category's legs net
+ * within it, and the figure is what left (a magnitude), what arrived, or their
+ * signed net. Absent on every report saved before it, which reads as before.
+ */
+export enum TransferMeasure {
+  OUTGOING = "OUTGOING",
+  INCOMING = "INCOMING",
+  NET = "NET",
+}
+
+/**
+ * A pivot table axis's field (docs/specs/custom-report-pivot.md section 2).
+ * TAG and TAG_KEY overlap: a line under two tags sits under both headers,
+ * and every total counts it once.
+ */
+export enum PivotField {
+  CATEGORY = "CATEGORY",
+  CATEGORY_GROUP = "CATEGORY_GROUP",
+  PAYEE = "PAYEE",
+  ACCOUNT = "ACCOUNT",
+  ACCOUNT_TYPE = "ACCOUNT_TYPE",
+  TAG = "TAG",
+  TAG_KEY = "TAG_KEY",
+  YEAR = "YEAR",
+  QUARTER = "QUARTER",
+  MONTH = "MONTH",
+  WEEK = "WEEK",
+}
+
+/** How an axis's headers are ordered: by their label or by their total. */
+export enum PivotSortBy {
+  LABEL = "LABEL",
+  TOTAL = "TOTAL",
+}
+
+/** What a pivot cell's percentage is a share of; NONE shows none. */
+export enum PivotPercentOf {
+  NONE = "NONE",
+  ROW = "ROW",
+  COLUMN = "COLUMN",
+  GRAND = "GRAND",
+}
+
+export interface PivotAxisConfig {
+  field: PivotField;
+  /** TAG_KEY only: the key whose values are the headers (`project`). */
+  tagKey?: string;
+  sortBy?: PivotSortBy;
+  sortDirection?: SortDirection;
+}
+
+export interface PivotConfig {
+  rows: PivotAxisConfig;
+  columns: PivotAxisConfig;
+  percentOf?: PivotPercentOf;
 }
 
 export interface ReportConfig {
   metric: MetricType;
   includeTransfers: boolean;
   direction: DirectionFilter;
+  /** Absent: the report reads as it always has; null on a request clears it. */
+  transferMeasure?: TransferMeasure | null;
+  categoryType?: ReportCategoryType;
   customStartDate?: string;
   customEndDate?: string;
   tableColumns?: TableColumn[];
   sortBy?: TableColumn;
   sortDirection?: SortDirection;
+  /**
+   * The pivot table's layout, read only under `ReportViewType.PIVOT_TABLE`.
+   * Absent on every report saved before it; null on a request clears it.
+   */
+  pivot?: PivotConfig | null;
 }
 
 @Entity("custom_reports")

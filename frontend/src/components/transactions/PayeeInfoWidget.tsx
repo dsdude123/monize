@@ -1,6 +1,9 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { format, subDays } from 'date-fns';
+import { useFinancialToday } from '@/hooks/useFinancialToday';
+import { rangeAnchor } from '@/lib/date-range';
 import { useTranslations } from 'next-intl';
 import { useRouter } from 'next/navigation';
 import {
@@ -22,6 +25,7 @@ import { useDateFormat } from '@/hooks/useDateFormat';
 import { useExchangeRates } from '@/hooks/useExchangeRates';
 import { InfoTooltip } from '@/components/ui/InfoTooltip';
 import { PartialTotal } from '@/components/ui/PartialTotal';
+import { ProvisionalDataNotice } from '@/components/reports/ProvisionalDataNotice';
 import { PayeeLogo } from '@/components/payees/PayeeLogo';
 import { createLogger } from '@/lib/logger';
 import {
@@ -72,17 +76,22 @@ export function PayeeInfoWidget({
   const router = useRouter();
   const { formatCurrency } = useNumberFormat();
   const { formatDate } = useDateFormat();
-  const { convertToDefault, defaultCurrency } = useExchangeRates();
+  const { defaultCurrency } = useExchangeRates();
 
   const [summary, setSummary] = useState<TransactionSummary | null>(null);
   const [topCategories, setTopCategories] = useState<GroupedTotal[]>([]);
-  const [recurring, setRecurring] = useState<{ cadence: string; amount: number } | null>(null);
+  const [recurring, setRecurring] = useState<{
+    cadence: string;
+    amount: number;
+    currencyCode: string;
+  } | null>(null);
   const [aliases, setAliases] = useState<PayeeAlias[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
   // Refetch when the payee or any surrounding filter changes; the params
   // object is rebuilt every render, so key the effect on its serialization.
   const filterKey = JSON.stringify(filterParams);
+  const today = useFinancialToday();
 
   useEffect(() => {
     let cancelled = false;
@@ -90,10 +99,7 @@ export function PayeeInfoWidget({
 
     // Cadence detection needs a long enough window to see repeats, so fall
     // back to the trailing 12 months when no date filter is active.
-    const today = new Date().toISOString().split('T')[0];
-    const yearAgo = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000)
-      .toISOString()
-      .split('T')[0];
+    const yearAgo = format(subDays(rangeAnchor({ today }), 365), 'yyyy-MM-dd');
 
     const load = async () => {
       setIsLoading(true);
@@ -127,7 +133,11 @@ export function PayeeInfoWidget({
       const best = [...recurringResult]
         .filter((r) => CADENCE_KEYS.has(r.frequency))
         .sort((a, b) => b.dates.length - a.dates.length)[0];
-      setRecurring(best ? { cadence: best.frequency, amount: best.currentAmount } : null);
+      setRecurring(
+        best
+          ? { cadence: best.frequency, amount: best.currentAmount, currencyCode: best.currencyCode }
+          : null,
+      );
       setAliases(aliasesResult);
       setIsLoading(false);
     };
@@ -135,7 +145,7 @@ export function PayeeInfoWidget({
     return () => {
       cancelled = true;
     };
-  }, [payee.id, filterKey, refreshKey]);
+  }, [payee.id, filterKey, refreshKey, today]);
 
   const nextBill = useMemo(
     () =>
@@ -147,8 +157,8 @@ export function PayeeInfoWidget({
   );
 
   const currencyStrategy = useMemo(
-    () => buildDisplayCurrencyStrategy(summary, defaultCurrency, convertToDefault),
-    [summary, defaultCurrency, convertToDefault],
+    () => buildDisplayCurrencyStrategy(summary, defaultCurrency),
+    [summary, defaultCurrency],
   );
 
   const totals = useMemo(
@@ -247,7 +257,8 @@ export function PayeeInfoWidget({
           <p className="mt-1 text-sm text-gray-500 dark:text-gray-400 flex items-center">
             {t('payeeWidget.recurring', {
               cadence: t(`payeeWidget.cadence.${recurring.cadence}`),
-              amount: formatCurrency(recurring.amount, currencyStrategy.displayCurrency),
+              // Billed in the charge's own currency, not converted.
+              amount: formatCurrency(recurring.amount, recurring.currencyCode),
             })}
             <InfoTooltip text={t('payeeWidget.recurringTooltip')} usePortal />
           </p>
@@ -347,6 +358,9 @@ export function PayeeInfoWidget({
           </div>
         )}
       </dl>
+      {/* One count covers every figure above (it does not say whether the
+          estimate is in income or expenses), so it is a note, not a mark. */}
+      <ProvisionalDataNotice count={totals?.provisionalCount} className="-mt-2 mb-4" />
 
       {!isLoading && transactionCount === 0 && (
         <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">

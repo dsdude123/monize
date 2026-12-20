@@ -15,6 +15,7 @@ import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 import { Modal } from '@/components/ui/Modal';
+import { transactionModalProps } from '@/components/transactions/transaction-modal';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { SharedFileList } from '@/components/share/SharedFileList';
 import { ShareDestinations } from '@/components/share/ShareDestinations';
@@ -29,13 +30,14 @@ import { isShareBundleId } from '@/lib/share-target';
 import { assistantAcceptsFiles } from '@/lib/ai-attachments';
 import { useAiConfigured } from '@/hooks/useAiConfigured';
 import { createLogger } from '@/lib/logger';
+import { TransactionFormPlaceholder } from '@/components/transactions/TransactionFormPlaceholder';
 
 const TransactionForm = dynamic(
   () =>
     import('@/components/transactions/TransactionForm').then(
       (m) => m.TransactionForm,
     ),
-  { ssr: false },
+  { ssr: false, loading: TransactionFormPlaceholder },
 );
 
 const logger = createLogger('Share');
@@ -227,7 +229,7 @@ function ShareContent() {
 
   return (
     <PageLayout>
-      <PageHeader title={t('title')} subtitle={t('subtitle')} />
+      <PageHeader title={t('title')} eyebrow={t('eyebrow')} subtitle={t('subtitle')} />
 
       {state === 'loading' && (
         <div className="flex justify-center py-12">
@@ -350,8 +352,7 @@ function ShareContent() {
         isOpen={showForm}
         onClose={() => setShowForm(false)}
         title={t('newTransactionTitle')}
-        maxWidth="6xl"
-        className="p-6 !max-w-[69rem]"
+        {...transactionModalProps}
         pushHistory
       >
         <TransactionForm

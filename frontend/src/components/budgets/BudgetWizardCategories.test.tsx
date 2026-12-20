@@ -1,12 +1,16 @@
+import { useState } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@/test/render';
+import { render, screen, fireEvent, act, within } from '@/test/render';
 import { BudgetWizardCategories } from './BudgetWizardCategories';
 import { usePreferencesStore } from '@/store/preferencesStore';
 import type { WizardState } from './BudgetWizard';
 import type { GenerateBudgetResponse, ApplyBudgetCategoryData } from '@/types/budget';
+import type { BudgetBucketEditorRow } from './utils/budget-bucket-presets';
 
 // Mock format
 vi.mock('@/lib/format', async (importOriginal) => ({
+  // The bucket editor and tally need the rest of the module (moneyDecimalsForCurrency).
+  ...(await importOriginal<typeof import('@/lib/format')>()),
   roundMoney: (await importOriginal<typeof import('@/lib/format')>()).roundMoney,
   sumMoney: (await importOriginal<typeof import('@/lib/format')>()).sumMoney,
   formatCurrency: vi.fn((amount: number) => `$${amount.toFixed(2)}`),
@@ -74,6 +78,7 @@ describe('BudgetWizardCategories', () => {
         suggested: 200,
       },
     ],
+    incomeTransfers: [],
     estimatedMonthlyIncome: 5000,
     totalBudgeted: 600,
     projectedMonthlySavings: 4400,
@@ -95,8 +100,12 @@ describe('BudgetWizardCategories', () => {
     profile: 'ON_TRACK',
     strategy: 'FIXED',
     analysisResult: mockAnalysisResult,
+    analysisSkipped: false,
     selectedCategories: makeSelectedCategories(),
     selectedTransfers: new Map(),
+    selectedIncomeTransfers: new Map(),
+    buckets: [],
+    bucketsPresetApplied: false,
     budgetName: 'Test Budget',
     budgetType: 'MONTHLY',
     periodStart: '2026-02-01',
@@ -107,6 +116,7 @@ describe('BudgetWizardCategories', () => {
     alertWarnPercent: 80,
     alertCriticalPercent: 95,
     excludedAccountIds: [],
+    transfersInAsIncome: false,
     isSubmitting: false,
   };
 
@@ -173,9 +183,47 @@ describe('BudgetWizardCategories', () => {
       />,
     );
 
-    expect(screen.getByText('Total Income')).toBeInTheDocument();
+    expect(screen.getByText('Total Budget Funding')).toBeInTheDocument();
     expect(screen.getByText('Total Expenses')).toBeInTheDocument();
     expect(screen.getByText('Remaining')).toBeInTheDocument();
+  });
+
+  it('lists a Transfer category\'s outgoing line with the transfers, never the expenses (transfer categories, 6.1)', () => {
+    const savings = {
+      ...mockAnalysisResult.categories[1],
+      categoryId: 'cat-savings',
+      categoryName: 'Savings contributions',
+      categoryType: 'transfer' as const,
+      median: 500,
+      suggested: 500,
+    };
+    const categories = makeSelectedCategories();
+    categories.set('cat-savings', { categoryId: 'cat-savings', amount: 500, isIncome: false });
+
+    render(
+      <BudgetWizardCategories
+        state={{
+          ...defaultState,
+          analysisResult: {
+            ...mockAnalysisResult,
+            categories: [...mockAnalysisResult.categories, savings],
+          },
+          selectedCategories: categories,
+        }}
+        updateState={mockUpdateState}
+        onNext={mockOnNext}
+        onBack={mockOnBack}
+      />,
+    );
+
+    const transferTable = screen.getByText('Transfer Categories').closest('table')!;
+    expect(within(transferTable).getByText('Savings contributions')).toBeInTheDocument();
+    const expenseTable = screen.getByText('Expenses').closest('table')!;
+    expect(within(expenseTable).queryByText('Savings contributions')).not.toBeInTheDocument();
+    // Expenses stay 600; the 500 sits with the transfers.
+    expect(screen.getByText('Total Expenses').nextElementSibling!.textContent).toContain('600.00');
+    expect(screen.getByText('Transfers').nextElementSibling!.textContent).toContain('500.00');
+    expect(screen.getByText('Remaining').nextElementSibling!.textContent).toContain('3,900.00');
   });
 
   it('treats income equal to expenses as zero remaining, not a float-noise deficit', () => {
@@ -480,6 +528,64 @@ describe('BudgetWizardCategories', () => {
       expect(groceriesEntry?.categoryGroup).toBe('NEED');
     });
 
+    it('starts a category that carries a mark on Inherit: no categoryGroup is sent', () => {
+      const markedAnalysis: GenerateBudgetResponse = {
+        ...mockAnalysisResult,
+        categories: mockAnalysisResult.categories.map((c) =>
+          c.categoryId === 'cat-groceries' ? { ...c, effectiveCategoryGroup: 'WANT' as const } : c,
+        ),
+      };
+      render(
+        <BudgetWizardCategories
+          state={{
+            ...state503020,
+            analysisResult: markedAnalysis,
+            selectedCategories: new Map([
+              ['cat-salary', { categoryId: 'cat-salary', amount: 5000, isIncome: true }],
+            ]),
+          }}
+          updateState={mockUpdateState}
+          onNext={mockOnNext}
+          onBack={mockOnBack}
+        />,
+      );
+      const groceries = Array.from(document.querySelectorAll('input[type="checkbox"]')).find((cb) =>
+        cb.closest('label')?.textContent?.includes('Groceries'),
+      );
+      fireEvent.click(groceries!);
+      const entry = mockUpdateState.mock.calls[0][0].selectedCategories.get('cat-groceries');
+      expect(entry).not.toHaveProperty('categoryGroup');
+    });
+
+    it('counts an inheriting line under its inherited group and sends a click explicitly', () => {
+      const markedAnalysis: GenerateBudgetResponse = {
+        ...mockAnalysisResult,
+        categories: mockAnalysisResult.categories.map((c) =>
+          c.categoryId === 'cat-groceries' ? { ...c, effectiveCategoryGroup: 'SAVING' as const } : c,
+        ),
+      };
+      render(
+        <BudgetWizardCategories
+          state={{
+            ...state503020,
+            analysisResult: markedAnalysis,
+            selectedCategories: new Map([
+              ['cat-salary', { categoryId: 'cat-salary', amount: 5000, isIncome: true }],
+              ['cat-groceries', { categoryId: 'cat-groceries', amount: 400, isIncome: false }],
+            ]),
+          }}
+          updateState={mockUpdateState}
+          onNext={mockOnNext}
+          onBack={mockOnBack}
+        />,
+      );
+      // 400 of 5000 income is 8%, counted under Savings.
+      expect(screen.getByText(/Savings/).parentElement?.textContent).toContain('400');
+      fireEvent.click(screen.getAllByTitle('Want')[0]);
+      const entry = mockUpdateState.mock.calls[0][0].selectedCategories.get('cat-groceries');
+      expect(entry.categoryGroup).toBe('WANT');
+    });
+
     it('shows target percentages in allocation summary', () => {
       render(
         <BudgetWizardCategories
@@ -648,7 +754,10 @@ describe('BudgetWizardCategories', () => {
           onBack={mockOnBack}
         />,
       );
-      expect(screen.getByText('Savings')).toBeInTheDocument();
+      // The account is named "Savings" and its SAVINGS type badge is
+      // localized to the same word, not shown as the raw enum.
+      expect(screen.getAllByText('Savings')).toHaveLength(2);
+      expect(screen.queryByText('SAVINGS')).not.toBeInTheDocument();
     });
 
     it('toggles a transfer on/off', () => {
@@ -768,6 +877,306 @@ describe('BudgetWizardCategories', () => {
       const call = mockUpdateState.mock.calls[mockUpdateState.mock.calls.length - 1][0];
       const t = call.selectedTransfers.get('acc-savings');
       expect(t?.categoryGroup).toBe('NEED');
+    });
+  });
+
+  describe('Bucket strategy', () => {
+    const buckets: BudgetBucketEditorRow[] = [
+      { key: 'k-fixed', name: 'Fixed costs', targetType: 'PERCENT', targetValue: 50, carryOver: false, carryCap: null },
+      { key: 'k-save', name: 'Savings pot', targetType: 'PERCENT', targetValue: 20, carryOver: true, carryCap: null },
+    ];
+    const transferAnalysis = {
+      accountId: 'acc-savings',
+      accountName: 'Savings account',
+      accountType: 'SAVINGS',
+      average: 200,
+      median: 200,
+      p25: 100,
+      p75: 300,
+      min: 100,
+      max: 300,
+      stdDev: 80,
+      monthlyAmounts: [100, 200, 300],
+      monthlyOccurrences: 3,
+      isFixed: false,
+      seasonalMonths: [],
+      suggested: 200,
+    } as any;
+
+    const bucketState = (overrides: Partial<WizardState> = {}): WizardState => {
+      const categories = new Map<string, ApplyBudgetCategoryData>([
+        ['cat-salary', { categoryId: 'cat-salary', amount: 5000, isIncome: true }],
+        ['cat-groceries', { categoryId: 'cat-groceries', amount: 400, isIncome: false, bucketKey: 'k-fixed' }],
+      ]);
+      return {
+        ...defaultState,
+        strategy: 'BUCKET',
+        buckets,
+        analysisResult: { ...mockAnalysisResult, transfers: [transferAnalysis] },
+        selectedCategories: categories,
+        selectedTransfers: new Map([
+          ['acc-savings', { transferAccountId: 'acc-savings', isTransfer: true, amount: 200 }],
+        ]),
+        ...overrides,
+      };
+    };
+
+    /** The host owns the state, as `BudgetWizard` does; `spy` sees every update. */
+    function Host({ initial, spy }: { initial: WizardState; spy: (u: Partial<WizardState>) => void }) {
+      const [state, setState] = useState(initial);
+      return (
+        <BudgetWizardCategories
+          state={state}
+          updateState={(u) => {
+            spy(u);
+            setState((prev) => ({ ...prev, ...u }));
+          }}
+          onNext={mockOnNext}
+          onBack={mockOnBack}
+        />
+      );
+    }
+
+    const renderBucket = (state: WizardState = bucketState()) =>
+      render(
+        <BudgetWizardCategories state={state} updateState={mockUpdateState} onNext={mockOnNext} onBack={mockOnBack} />,
+      );
+
+    it('shows the Buckets panel with the editor above the categories', () => {
+      renderBucket();
+      const panel = screen.getByRole('region', { name: 'Buckets' });
+      expect(within(panel).getByRole('button', { name: 'Three Buckets' })).toBeInTheDocument();
+      expect(within(panel).getByText('Fixed costs')).toBeInTheDocument();
+      expect(within(panel).getByText('Savings pot')).toBeInTheDocument();
+    });
+
+    it('gives each selected expense and transfer row a bucket select, and income rows none', () => {
+      renderBucket();
+      const groceries = screen.getByRole('combobox', { name: 'Bucket for Groceries' }) as HTMLSelectElement;
+      expect(groceries.value).toBe('k-fixed');
+      expect(Array.from(groceries.options).map((o) => o.textContent)).toEqual(['Unassigned', 'Fixed costs', 'Savings pot']);
+      expect((screen.getByRole('combobox', { name: 'Bucket for Savings account' }) as HTMLSelectElement).value).toBe('');
+      expect(screen.queryByRole('combobox', { name: 'Bucket for Salary' })).not.toBeInTheDocument();
+      // Dining is not selected.
+      expect(screen.queryByRole('combobox', { name: 'Bucket for Dining' })).not.toBeInTheDocument();
+    });
+
+    it('shows no bucket select and no panel for the other strategies', () => {
+      for (const strategy of ['FIXED', 'ROLLOVER', 'ZERO_BASED', 'FIFTY_THIRTY_TWENTY'] as const) {
+        const { unmount } = renderBucket(bucketState({ strategy }));
+        expect(screen.queryByRole('combobox', { name: /^Bucket for/ })).not.toBeInTheDocument();
+        expect(screen.queryByRole('region', { name: 'Buckets' })).not.toBeInTheDocument();
+        expect(screen.queryByTestId('wizard-bucket-tally')).not.toBeInTheDocument();
+        unmount();
+      }
+    });
+
+    it('shows a stale key as Unassigned', () => {
+      const state = bucketState();
+      state.selectedCategories.set('cat-groceries', { categoryId: 'cat-groceries', amount: 400, bucketKey: 'gone' });
+      renderBucket(state);
+      expect((screen.getByRole('combobox', { name: 'Bucket for Groceries' }) as HTMLSelectElement).value).toBe('');
+    });
+
+    it('stores the choice as the line bucketKey, and Unassigned removes it', () => {
+      renderBucket();
+      fireEvent.change(screen.getByRole('combobox', { name: 'Bucket for Savings account' }), { target: { value: 'k-save' } });
+      const transfers = mockUpdateState.mock.calls[0][0].selectedTransfers as Map<string, ApplyBudgetCategoryData>;
+      expect(transfers.get('acc-savings')).toEqual({ transferAccountId: 'acc-savings', isTransfer: true, amount: 200, bucketKey: 'k-save' });
+
+      fireEvent.change(screen.getByRole('combobox', { name: 'Bucket for Groceries' }), { target: { value: '' } });
+      const categories = mockUpdateState.mock.calls[1][0].selectedCategories as Map<string, ApplyBudgetCategoryData>;
+      expect(categories.get('cat-groceries')).toEqual({ categoryId: 'cat-groceries', amount: 400, isIncome: false });
+      expect(categories.get('cat-groceries')).not.toHaveProperty('bucketKey');
+    });
+
+    it('tallies selected lines per bucket and the unassigned ones', () => {
+      renderBucket();
+      const tally = screen.getByTestId('wizard-bucket-tally');
+      const items = within(tally).getAllByRole('listitem').map((li) => li.textContent);
+      expect(items).toEqual([
+        expect.stringMatching(/^Fixed costs1 line · \$400\.00$/),
+        expect.stringMatching(/^Savings pot0 lines · \$0\.00$/),
+        expect.stringMatching(/^Unassigned1 line · \$200\.00$/),
+      ]);
+    });
+
+    it('unassigns the rows of a removed bucket and keeps them on a rename', async () => {
+      const spy = vi.fn();
+      render(<Host initial={bucketState()} spy={spy} />);
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Edit Fixed costs' }));
+      });
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Bills' } });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+      });
+      const renamed = spy.mock.calls.at(-1)![0] as Partial<WizardState>;
+      expect(renamed.buckets?.[0]).toMatchObject({ key: 'k-fixed', name: 'Bills' });
+      expect(renamed).not.toHaveProperty('selectedCategories');
+      expect((screen.getByRole('combobox', { name: 'Bucket for Groceries' }) as HTMLSelectElement).value).toBe('k-fixed');
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Delete Bills' }));
+      });
+      const dialog = screen.getByText('Delete Bucket').closest('[role="dialog"]') as HTMLElement;
+      await act(async () => {
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+      });
+      const removed = spy.mock.calls.at(-1)![0] as Partial<WizardState>;
+      expect(removed.buckets?.map((b) => b.key)).toEqual(['k-save']);
+      expect(removed.selectedCategories?.get('cat-groceries')).not.toHaveProperty('bucketKey');
+      expect((screen.getByRole('combobox', { name: 'Bucket for Groceries' }) as HTMLSelectElement).value).toBe('');
+    });
+  });
+
+  describe('lines that include their subcategories (issue #2910)', () => {
+    const child = (categoryId: string, categoryName: string, amount: number) => ({
+      ...mockAnalysisResult.categories[1],
+      categoryId,
+      categoryName,
+      parentId: 'cat-gifts',
+      median: amount,
+      suggested: amount,
+      monthlyAmounts: [amount],
+    });
+    const analysis: GenerateBudgetResponse = {
+      ...mockAnalysisResult,
+      categories: [
+        ...mockAnalysisResult.categories,
+        child('cat-charity', 'Gifts: Charity', 50),
+        child('cat-birthdays', 'Gifts: Birthdays', 120),
+      ],
+      rollups: [
+        {
+          ...child('cat-gifts', 'Gifts', 170),
+          parentId: null,
+          subcategoryIds: ['cat-charity', 'cat-birthdays'],
+        },
+      ],
+    };
+
+    function Harness({ onState }: { onState: (s: WizardState) => void }) {
+      const [state, setState] = useState<WizardState>(() => {
+        const selected = makeSelectedCategories();
+        selected.set('cat-charity', { categoryId: 'cat-charity', amount: 50, isIncome: false });
+        selected.set('cat-birthdays', { categoryId: 'cat-birthdays', amount: 120, isIncome: false });
+        return { ...defaultState, analysisResult: analysis, selectedCategories: selected };
+      });
+      onState(state);
+      return (
+        <BudgetWizardCategories
+          state={state}
+          updateState={(u) => setState((prev) => ({ ...prev, ...u }))}
+          onNext={mockOnNext}
+          onBack={mockOnBack}
+        />
+      );
+    }
+
+    it('folds the subcategories into one parent line, and back', async () => {
+      let current = defaultState;
+      render(<Harness onState={(s) => { current = s; }} />);
+
+      expect(screen.getAllByRole('button', { name: 'Combine into Gifts' })).toHaveLength(2);
+      await act(async () => {
+        fireEvent.click(screen.getAllByRole('button', { name: 'Combine into Gifts' })[0]);
+      });
+
+      expect(screen.queryByText('Gifts: Charity')).not.toBeInTheDocument();
+      expect(screen.queryByText('Gifts: Birthdays')).not.toBeInTheDocument();
+      expect(screen.getByText('Gifts')).toBeInTheDocument();
+      const toggle = screen.getByRole('switch', { name: 'Include the subcategories of Gifts' });
+      expect(toggle).toHaveAttribute('aria-checked', 'true');
+      expect(current.selectedCategories.get('cat-gifts')).toMatchObject({
+        amount: 170,
+        includeSubcategories: true,
+      });
+      expect(current.selectedCategories.has('cat-charity')).toBe(false);
+      expect(current.selectedCategories.has('cat-birthdays')).toBe(false);
+
+      await act(async () => {
+        fireEvent.click(toggle);
+      });
+
+      expect(screen.getByText('Gifts: Charity')).toBeInTheDocument();
+      expect(screen.queryByText('Gifts')).not.toBeInTheDocument();
+      expect(current.selectedCategories.has('cat-gifts')).toBe(false);
+      expect(current.selectedCategories.get('cat-birthdays')).toMatchObject({ amount: 120 });
+    });
+
+    it('reprices a folded line from its roll-up when the profile changes', async () => {
+      let current = defaultState;
+      render(<Harness onState={(s) => { current = s; }} />);
+      await act(async () => {
+        fireEvent.click(screen.getAllByRole('button', { name: 'Combine into Gifts' })[0]);
+      });
+
+      await act(async () => {
+        fireEvent.click(screen.getByText('Comfortable'));
+      });
+
+      // The roll-up's p75, never a subcategory's.
+      expect(current.selectedCategories.get('cat-gifts')).toMatchObject({
+        amount: analysis.rollups![0].p75,
+        includeSubcategories: true,
+      });
+    });
+  });
+
+  describe('without an analysis (issue #2911)', () => {
+    const blank: GenerateBudgetResponse = {
+      categories: [
+        { ...mockAnalysisResult.categories[1], categoryName: 'Groceries', isFixed: false, median: 0, p25: 0, p75: 0, average: 0, monthlyAmounts: [], suggested: 0 },
+      ],
+      transfers: [],
+      incomeTransfers: [],
+      estimatedMonthlyIncome: 0,
+      totalBudgeted: 0,
+      totalTransfers: 0,
+      projectedMonthlySavings: 0,
+      analysisWindow: { startDate: '2026-02-01', endDate: '2026-02-01', months: 0 },
+    };
+    const skippedState: WizardState = {
+      ...defaultState,
+      analysisResult: blank,
+      analysisSkipped: true,
+      selectedCategories: new Map(),
+    };
+
+    it('shows no history and no profile switch, only the lines to fill in', () => {
+      render(
+        <BudgetWizardCategories
+          state={skippedState}
+          updateState={mockUpdateState}
+          onNext={mockOnNext}
+          onBack={mockOnBack}
+        />,
+      );
+
+      expect(screen.getByText('Groceries')).toBeInTheDocument();
+      expect(screen.queryByText('Trend / Median')).not.toBeInTheDocument();
+      expect(screen.queryByText('On Track')).not.toBeInTheDocument();
+      expect(
+        screen.getByText('No spending was analyzed. Tick each line you want in the budget and enter its amount.'),
+      ).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Next: Configure' })).toBeDisabled();
+    });
+
+    it('starts a ticked line at zero for the person to type over', () => {
+      render(
+        <BudgetWizardCategories
+          state={skippedState}
+          updateState={mockUpdateState}
+          onNext={mockOnNext}
+          onBack={mockOnBack}
+        />,
+      );
+
+      fireEvent.click(screen.getByRole('checkbox'));
+      const update = mockUpdateState.mock.calls.at(-1)?.[0] as Partial<WizardState>;
+      expect(update.selectedCategories?.get(blank.categories[0].categoryId)).toMatchObject({ amount: 0, isIncome: false });
     });
   });
 });

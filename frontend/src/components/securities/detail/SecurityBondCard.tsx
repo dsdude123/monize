@@ -22,7 +22,12 @@ import type {
   BondProjectionMissing,
   SecurityBondValuation,
 } from '@/types/bond';
-import { ACTION_LABEL_KEYS, benchmarkLabel } from './bond-labels';
+import {
+  ACTION_LABEL_KEYS,
+  benchmarkLabel,
+  fixedPartEveryPeriod,
+  readsInflation,
+} from './bond-labels';
 import { SecurityBondProgramCard } from './SecurityBondProgramCard';
 import { SecurityBondScenarioPanel } from './SecurityBondScenarioPanel';
 import { SecurityBondSeriesTable } from './SecurityBondSeriesTable';
@@ -268,6 +273,15 @@ export function SecurityBondCard({
           </div>
         )}
 
+        {valuation.marketPriceRequired === true && (
+          <div
+            role="note"
+            className="rounded-md bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-900/20 dark:text-amber-200"
+          >
+            {t('bond.marketPriceRequired')}
+          </div>
+        )}
+
         {refusal && (
           <div
             role="alert"
@@ -317,10 +331,15 @@ export function SecurityBondCard({
                         value: formatPercentTrimmed(Number(a.value) * 100),
                         observation: observationLabel(a.observation),
                       })
-                    : t('bond.assumptions.supplied', {
-                        benchmark: benchmarkName(a.benchmarkId),
-                        value: formatPercentTrimmed(Number(a.value) * 100),
-                      })}
+                    : t(
+                        a.growth === 'SIMPLE_ANNUAL'
+                          ? 'bond.assumptions.suppliedSimpleAnnual'
+                          : 'bond.assumptions.supplied',
+                        {
+                          benchmark: benchmarkName(a.benchmarkId),
+                          value: formatPercentTrimmed(Number(a.value) * 100),
+                        },
+                      )}
                 </li>
               ))}
             </ul>
@@ -444,7 +463,8 @@ export function SecurityBondCard({
           <SecurityBondScenarioPanel
             securityId={security.id}
             benchmarkId={scenarioBenchmark}
-            inflation={rule.type === 'INFLATION_PLUS_MARGIN_AS_RATE'}
+            inflation={readsInflation(rule)}
+            fixedThroughout={fixedPartEveryPeriod(rule)}
             currency={currency}
             asOf={asOf}
             selected={assume ? assume.value : null}

@@ -134,10 +134,13 @@
       "investments": "Investasi",
       "transactions": "Transaksi",
       "application": "Aplikasi",
-      "defaultViews": "Tampilan default"
+      "defaultViews": "Tampilan default",
+      "mobileNavigation": "Navigasi seluler"
     },
     "themeLabel": "Tema",
     "defaultCurrencyLabel": "Mata Uang Bawaan",
+    "defaultCurrencyHelp": "Digunakan untuk menjumlahkan akun, kekayaan bersih, dan laporan Anda, dan merupakan mata uang yang menjadi tujuan konversi kolom Kurs di halaman Mata Uang.",
+    "defaultCurrencyNoCrypto": "Mata uang kripto tidak ditawarkan di sini: total dan laporan selalu ditampilkan dalam mata uang fiat.",
     "preferredExchangesLabel": "Bursa Pilihan (untuk pencarian keamanan dokumen)",
     "preferredExchangesHelp": "Pilih hingga 3 bursa dalam urutan prioritas. Ini akan diprioritaskan saat mencari keamanan dokumen.",
     "exchangePriorityPlaceholder": "Prioritas {n}",
@@ -150,12 +153,18 @@
     "timezoneLabel": "Zona Waktu",
     "timezonePlaceholder": "Cari zona waktu...",
     "weekStartsOnLabel": "Minggu dimulai pada",
+    "taxYearStartLabel": "Tahun pajak dimulai pada",
+    "taxYearStartMonthLabel": "Bulan mulai tahun pajak",
+    "taxYearStartDayLabel": "Tanggal mulai tahun pajak",
+    "taxYearStartHelp": "Laporan Ringkasan Pajak mencakup satu tahun pajak mulai dari tanggal ini. Biarkan 1 Januari untuk tahun pajak kalender.",
     "showCreatedAtLabel": "Tampilkan Tanggal Dibuat di formulir transaksi",
     "showCreatedAtTooltip": "Menampilkan tanggal dan waktu transaksi pertama kali dibuat pada formulir transaksi. Ini terpisah dari tanggal transaksi dan dapat membantu Anda mengetahui kapan entri sebenarnya ditambahkan ke Monize.",
     "showWhatsNewLabel": "Tampilkan Yang Baru setelah pembaruan",
     "showWhatsNewTooltip": "Menampilkan ringkasan catatan rilis saat pertama kali Anda masuk setelah Monize diperbarui ke versi baru. Anda selalu dapat membukanya kembali dengan mengeklik nomor versi di bagian bawah halaman ini atau di layar masuk.",
     "lockReconciledLabel": "Kunci transaksi yang direkonsiliasi",
     "lockReconciledTooltip": "Saat ini nonaktif, Monize memperingatkan Anda sebelum perubahan yang akan menggeser tanggal atau jumlah transaksi yang direkonsiliasi, lalu mengizinkannya. Saat aktif, transaksi yang direkonsiliasi sama sekali tidak dapat diedit, dihapus, atau dibatalkan rekonsiliasinya. Nonaktifkan lagi untuk melakukan koreksi.",
+    "investmentDescriptionAsCashPayeeLabel": "Tampilkan deskripsi investasi sebagai penerima baris kas",
+    "investmentDescriptionAsCashPayeeTooltip": "Jika aktif, baris kas yang terhubung dengan transaksi investasi menampilkan deskripsi transaksi sebagai penerima (misalnya nama sekuritas), dan teks yang dihasilkan seperti \"Dividend: ABC 10.00\" pindah ke deskripsi baris kas. Transaksi tanpa deskripsi tetap memakai penerima yang dihasilkan. Berlaku untuk transaksi yang Anda simpan setelah opsi ini diaktifkan; baris kas yang sudah ada tidak diubah.",
     "timeFormatLabel": "Format Waktu",
     "timeFormatOptions": {
       "h24": "24 jam (14:30)",
@@ -177,7 +186,8 @@
       "saved": "Preferensi disimpan",
       "saveFailed": "Gagal menyimpan preferensi",
       "themeSaveFailed": "Gagal menyimpan tema",
-      "colorThemeSaveFailed": "Gagal menyimpan tema warna"
+      "colorThemeSaveFailed": "Gagal menyimpan tema warna",
+      "uiStyleSaveFailed": "Gagal menyimpan gaya antarmuka"
     },
     "browserLocale": "Gunakan lokal browser (deteksi otomatis)",
     "numberFormatOptions": {
@@ -201,8 +211,25 @@
       "light": "Terang",
       "dark": "Gelap"
     },
+    "uiStyleLabel": "Gaya antarmuka",
+    "uiStyleHint": "Mengubah tipografi, bentuk, dan gaya tabel. Berfungsi dengan tema warna apa pun.",
+    "uiStyleOptions": {
+      "standard": {
+        "name": "Standar",
+        "description": "Tampilan Monize yang sudah dikenal."
+      },
+      "folio": {
+        "name": "Folio",
+        "description": "Terinspirasi buku besar: judul serif, tabel bergaris, sudut persegi."
+      },
+      "pebble": {
+        "name": "Kerikil",
+        "description": "Huruf tebal, blok warna membulat, dan kontrol berbentuk pil."
+      }
+    },
     "colorThemeLabel": "Tema warna",
     "colorThemeHint": "Pratinjau menggunakan mode terang atau gelap Anda saat ini.",
+    "colorThemeStyleHint": "Menampilkan tema warna yang dibuat untuk gaya {style}.",
     "colorThemeOptions": {
       "default": "Bawaan",
       "latte": "Latte",
@@ -216,6 +243,8 @@
       "dracula": "Dracula",
       "tokyonight": "Tokyo Night",
       "rosepine": "Rosé Pine",
+      "ledger": "Buku besar",
+      "studio": "Studio",
       "midnight": "Tengah Malam",
       "highcontrast": "Kontras tinggi",
       "colorblind": "Aman untuk buta warna"
@@ -238,11 +267,23 @@
       "columnTables": {
         "transactions": "Transaksi",
         "investmentHoldings": "Kepemilikan investasi",
-        "investmentRegister": "Transaksi investasi"
+        "investmentRegister": "Transaksi investasi",
+        "categories": "Kategori"
       },
       "applyHere": "Gunakan default ini di browser ini",
       "applyHereHelp": "Menghapus pengaturan tampilan yang disimpan browser ini, sehingga default di atas juga berlaku di sini.",
       "appliedHere": "Browser ini sekarang menggunakan tampilan default Anda"
+    },
+    "mobileTabs": {
+      "intro": "Pilih hingga tiga tab untuk bilah di bagian bawah ponsel atau tablet. Tombol tambah dan Lainnya selalu ada.",
+      "slotLabel": "Tab {number}",
+      "none": "Tidak ada",
+      "addOpensLabel": "Tombol + membuka",
+      "addOpensOptions": {
+        "quickAdd": "Tambah Cepat",
+        "fullForm": "Formulir Transaksi Baru"
+      },
+      "addOpensHelp": "Berlaku di tempat tombol + memulai transaksi baru: di halaman Transaksi, dan di halaman yang tidak punya sesuatu sendiri untuk ditambahkan. Tambah Cepat memiliki tombol Formulir Lengkap untuk sisanya."
     }
   },
   "notifications": {
@@ -322,8 +363,13 @@
       "unsupported": {
         "unsupported": "Peramban ini tidak dapat menerima notifikasi push.",
         "denied": "Notifikasi diblokir untuk Monize di peramban ini. Izinkan di pengaturan situs peramban, lalu muat ulang halaman ini.",
-        "ios-browser": "Di iPhone dan iPad, notifikasi push hanya berfungsi setelah Monize dipasang ke Layar Utama. Gunakan Bagikan, lalu Tambahkan ke Layar Utama, dan buka Monize dari sana."
+        "ios-browser": "Di iPhone dan iPad, notifikasi push hanya berfungsi setelah Monize dipasang ke Layar Utama. Gunakan Bagikan, lalu Tambahkan ke Layar Utama, dan buka Monize dari sana.",
+        "shell": {
+          "electron": "Notifikasi tidak tersedia di jendela desktop Monize. Buka Monize di browser dari menu baki (\"Open in browser\"), dan notifikasi push tetap berfungsi di sana.",
+          "capacitor": "Notifikasi push belum tersedia di aplikasi Monize untuk Android. Buka Monize di browser untuk menerimanya."
+        }
       },
+      "native": "Aplikasi desktop Monize menampilkan notifikasi Anda di PC ini selama aplikasi berjalan, juga saat jendelanya ditutup ke baki, jadi tidak ada yang perlu diaktifkan di sini. Pengaturan notifikasi Windows menentukan cara notifikasi tersebut muncul.",
       "disabledReason": {
         "GONE": "Tidak dapat dijangkau lagi. Aktifkan kembali push di peramban tersebut.",
         "KEY_ROTATED": "Dinonaktifkan saat instans ini merotasi pasangan kunci push. Aktifkan kembali push di peramban tersebut.",
@@ -393,6 +439,7 @@
         "BONDS": "Obligasi",
         "AI_REVIEW": "Usulan tinjauan AI",
         "WARRANTIES": "Pengingat garansi",
+        "SECURITY": "Keamanan",
         "SHARED_EXPENSES": "Pengeluaran bersama"
       },
       "channelNotApplicable": "Tidak berlaku untuk jenis notifikasi ini",
@@ -437,7 +484,8 @@
     },
     "docs": {
       "label": "Dokumentasi",
-      "description": "Jelajahi panduan pengguna."
+      "description": "Jelajahi panduan pengguna.",
+      "openOnline": "Buka di monize.net"
     },
     "supportBackup": {
       "label": "Buat cadangan dukungan",
@@ -538,10 +586,14 @@
         "budgets": "Semua anggaran dan peringatan anggaran",
         "monthlySummaries": "Ringkasan saldo akun bulanan",
         "customReports": "Laporan khusus, tag, dan pemetaan impor",
-        "actionHistory": "Riwayat tindakan (batalkan/ulangi)"
+        "actionHistory": "Riwayat tindakan (batalkan/ulangi)",
+        "rules": "Semua aturan transaksi",
+        "institutions": "Institusi keuangan",
+        "deletedTransactions": "Catatan transaksi yang dihapus"
       },
       "optionalHeading": "Opsional juga hapus:",
       "accountsOption": "Akun",
+      "accountsOptionDetail": "Juga menghapus laporan investasi dan skenario Monte Carlo yang menyebut sebuah akun.",
       "categoriesOption": "Kategori",
       "payeesOption": "Penerima",
       "currencyPreferencesOption": "Preferensi mata uang",
@@ -585,7 +637,8 @@
   },
   "apiAccess": {
     "heading": "Akses API",
-    "description": "Buat token akses pribadi untuk menghubungkan alat AI eksternal seperti Claude Desktop melalui MCP.",
+    "description": "Buat token akses pribadi untuk menghubungkan alat AI eksternal seperti Claude Desktop melalui MCP, atau untuk memanggil REST API di /api/v1.",
+    "restrictedNote": "Token baca hanya dapat membaca. Endpoint masuk, keamanan, admin, berbagi, dan pencadangan tidak tersedia untuk token.",
     "createTokenButton": "Buat Token",
     "mcpServerUrlLabel": "URL Server MCP",
     "mcpServerUrlHelp": "Gunakan URL ini saat mengonfigurasi klien MCP seperti Claude Code atau Claude Desktop.",
@@ -599,7 +652,7 @@
     "revokeButton": "Cabut",
     "revokeModal": {
       "title": "Cabut Token",
-      "message": "Token ini akan segera berhenti berfungsi. Koneksi MCP mana pun yang menggunakannya akan terputus.",
+      "message": "Token ini akan segera berhenti berfungsi. Koneksi MCP atau klien API mana pun yang menggunakannya akan terputus.",
       "confirmLabel": "Cabut"
     },
     "createModal": {
@@ -653,6 +706,39 @@
     },
     "relative": {
       "never": "Tidak pernah"
+    }
+  },
+  "connectedApps": {
+    "heading": "Aplikasi Terhubung",
+    "description": "Aplikasi yang Anda izinkan masuk ke akun Monize Anda dari layar persetujuannya, seperti asisten AI yang terhubung melalui MCP. Setiap baris diawali dengan tujuan otorisasi aplikasi, karena nama aplikasi adalah apa pun yang dipilihnya sendiri. Cabut aplikasi apa pun yang tidak Anda kenali.",
+    "emptyTitle": "Tidak ada aplikasi terhubung",
+    "emptyDescription": "Saat Anda mengizinkan aplikasi di layar persetujuan Monize, aplikasi itu muncul di sini.",
+    "loadError": "Aplikasi terhubung tidak dapat dimuat, sehingga daftar ini mungkin tidak lengkap.",
+    "retryButton": "Coba lagi",
+    "callsItself": "Menyebut dirinya “{name}”",
+    "destinationUnknown": "Tujuan tidak diketahui",
+    "registrationExpired": "Pendaftaran kedaluwarsa; aplikasi mendaftar lagi saat terhubung kembali",
+    "scopes": {
+      "read": "Baca",
+      "write": "Tulis"
+    },
+    "connectedOn": "Terhubung pada {date}",
+    "lastUsed": "Terakhir digunakan {time}",
+    "notUsedYet": "Belum pernah digunakan",
+    "expiresOn": "Akses berakhir pada {date}",
+    "separator": " · ",
+    "revokeButton": "Cabut",
+    "revokeAriaLabel": "Cabut {name}",
+    "revokeModal": {
+      "title": "Cabut aplikasi ini?",
+      "message": "“{name}” langsung kehilangan akses ke akun Monize Anda. Untuk menggunakannya lagi, hubungkan kembali dari aplikasinya.",
+      "confirmLabel": "Cabut",
+      "revoking": "Mencabut..."
+    },
+    "toasts": {
+      "loadFailed": "Tidak dapat memuat aplikasi terhubung",
+      "revoked": "Aplikasi dicabut",
+      "revokeFailed": "Tidak dapat mencabut aplikasi"
     }
   },
   "autoBackup": {
@@ -804,14 +890,24 @@
       "oidcRestoreButton": "Autentikasi Ulang dan Pulihkan",
       "restoringButton": "Memulihkan...",
       "confirmRestoreButton": "Konfirmasi Pemulihan",
+      "running": {
+        "title": "Pemulihan sedang berlangsung",
+        "description": "Server sedang mengganti data Anda dengan cadangan. Hasilnya akan muncul di sini setelah selesai. Anda dapat meninggalkan halaman ini; pemulihan tetap berjalan, dan halaman ini akan menampilkannya lagi saat Anda kembali."
+      },
       "toasts": {
         "pleaseSelectFile": "Silakan pilih berkas cadangan",
         "pleaseEnterPassword": "Silakan masukkan kata sandi Anda untuk mengonfirmasi",
         "encryptedNeedsPassword": "Cadangan ini dienkripsi. Masukkan kata sandi yang digunakan saat membuatnya di kolom \"Kata sandi cadangan\", lalu coba lagi.",
         "failed": "Gagal memulihkan cadangan",
-        "interrupted": "Pemulihan terputus sebelum server merespons. Pemulihan berlaku seluruhnya atau tidak sama sekali, jadi data Anda sudah dipulihkan sepenuhnya atau tidak berubah. Muat ulang halaman untuk memeriksanya sebelum mencoba lagi.",
+        "checkingStatus": "Koneksi terputus, memeriksa status...",
+        "notStarted": "Koneksi terputus sebelum server memulai pemulihan. Data Anda tidak diganti, dan Anda dapat mencoba lagi.",
+        "statusUnreachable": "Koneksi ke server terputus dan server belum menjawab sejak itu. Pemulihan mungkin masih berjalan di sana, jadi jangan memulai yang lain. Muat ulang halaman dalam beberapa menit untuk melihat statusnya.",
+        "statusLost": "Server tidak lagi memiliki status pemulihan ini. Muat ulang halaman untuk melihat data mana yang ada.",
+        "stalled": "Pemulihan berhenti sebelum selesai, kemungkinan besar karena server dimulai ulang. Pemulihan dibatalkan dan data Anda tidak diganti. Anda dapat memulainya lagi.",
         "reauthRedirect": "Anda akan diarahkan ke penyedia identitas untuk memastikan ini benar Anda. Pilih kembali berkas cadangan setelah Anda kembali."
       },
+      "keepOriginalUuids": "Pertahankan UUID asli",
+      "keepOriginalUuidsHelp": "Pertahankan UUID catatan yang dipulihkan. Konflik dengan data yang ada akan menghentikan pemulihan.",
       "selectedFile": "Dipilih: {filename}"
     },
     "restoreResult": {
@@ -837,6 +933,12 @@
       "doneButton": "Selesai",
       "unlinkedBondSecuritiesList": "Sekuritas terdampak: {symbols}.",
       "unlinkedBondSecuritiesMore": "dan {count} lagi",
+      "currencyKindMismatchAccounts": "{count, plural, other {# akun dipulihkan dengan mata uang yang jenisnya tidak cocok dengan tipe akunnya}}: akun kripto memerlukan mata uang kripto, dan akun lainnya memerlukan mata uang fiat. Di server ini mata uang tersebut berjenis sebaliknya. Ubah mata uang akun, atau jenis mata uang di halaman Mata Uang.",
+      "currencyKindMismatchAccountsList": "Akun terdampak: {names}.",
+      "currencyKindMismatchSecurities": "{count, plural, other {# sekuritas dihargai dalam mata uang kripto}} di server ini, padahal sekuritas memerlukan mata uang fiat. Ubah mata uang sekuritas, atau jenis mata uang di halaman Mata Uang.",
+      "currencyKindMismatchSecuritiesList": "Sekuritas terdampak: {symbols}.",
+      "currencyKindMismatchMore": "dan {count} lagi",
+      "currencyKindMismatchDefaultCurrency": "Mata uang bawaan Anda, {code}, adalah mata uang kripto di server ini, padahal total dan laporan selalu ditampilkan dalam mata uang fiat. Pilih Mata Uang Bawaan fiat di Pengaturan → Preferensi.",
       "counts": {
         "sharedGroups": "Grup pengeluaran bersama",
         "sharedParticipants": "Peserta grup",
@@ -847,7 +949,34 @@
         "sharedPersonLinks": "Kontak tertaut",
         "sharedIntegrations": "Koneksi ke keuangan pribadi",
         "sharedPostings": "Pencatatan pribadi pengeluaran bersama",
-        "sharedLedgerLinks": "Transaksi pribadi tertaut"
+        "sharedLedgerLinks": "Transaksi pribadi tertaut",
+        "retirementPlans": "Rencana pensiun",
+        "retirementPlanAccounts": "Akun rencana pensiun",
+        "retirementPlanLimits": "Batas rencana pensiun",
+        "retirementPlanKinds": "Jenis kontribusi rencana pensiun",
+        "retirementPlanYears": "Tahun rencana pensiun",
+        "retirementPlanLimitYears": "Nilai batas rencana pensiun",
+        "budgetBuckets": "Kantong anggaran",
+        "budgetPeriodBuckets": "Kantong periode anggaran",
+        "budgetCategoryMonths": "Jumlah bulanan anggaran",
+        "investmentTransactionCharges": "Biaya dan pajak investasi",
+        "scheduledInvestmentCharges": "Biaya dan pajak investasi terjadwal",
+        "deletedTransactions": "Transaksi yang dihapus",
+        "kmySyncFiles": "File KMyMoney yang disinkronkan",
+        "kmySyncEntities": "Tautan sinkronisasi KMyMoney",
+        "kmySyncTransactions": "Transaksi KMyMoney yang disinkronkan",
+        "kmySyncTransactionRows": "Baris KMyMoney yang disinkronkan",
+        "deliveries": "Pengiriman paket",
+        "deliveryEvents": "Pembaruan status pengiriman"
+      },
+      "delegationRowsLost": "Entri akses bersama yang tidak dapat dipulihkan: {count}. Entri ini adalah izin, atau favorit atau pengecualian kekayaan bersih yang diatur pengguna lain pada salah satu akun Anda. Akun tidak ada di cadangan, atau berbagi telah dihapus. Bagikan lagi akun itu kepada pengguna tersebut.",
+      "delegationRowsKept": "Entri akses bersama yang dipertahankan: {count}. Orang yang berbagi akun dengan Anda tetap memiliki akses, favorit, dan pengecualian kekayaan bersih pada akun yang dipulihkan.",
+      "severedReferences": "Beberapa baris menunjuk ke data yang tidak ada di cadangan. Baris itu dipulihkan tanpa tautan tersebut:",
+      "severedReferenceKind": {
+        "transactions_linked_transaction_id": "Transfer dari atau ke pengguna lain yang kehilangan transaksi pasangannya: {count}. Sisi pengguna lain tidak ada di cadangan Anda.",
+        "accounts_institution_id": "Akun yang kehilangan institusinya: {count}. Cadangan tidak memuatnya. Pilih lagi institusi pada akun.",
+        "budget_categories_bucket_id": "Kategori anggaran yang kehilangan bucket-nya: {count}. Kategori ini dihitung sebagai belum ditetapkan.",
+        "other": "Baris yang kehilangan tautan ({name}): {count}."
       }
     },
     "storedBackups": {
@@ -1062,6 +1191,7 @@
     "sharedAccess": "Akses Bersama",
     "emergencyAccess": "Akses Darurat",
     "apiAccess": "Akses API",
+    "connectedApps": "Aplikasi Terhubung",
     "aiSettings": "Pengaturan AI",
     "emailReceipts": "Struk Surel",
     "backupRestore": "Cadangkan & Pulihkan",
@@ -1069,6 +1199,7 @@
     "dangerZone": "Zona Berbahaya",
     "about": "Tentang",
     "payeeLookup": "Pencarian penerima",
+    "documents": "Dokumen",
     "bankSync": "Sinkronisasi Bank"
   },
   "page": {
@@ -1101,6 +1232,10 @@
       "title": "Sinkronisasi Bank",
       "description": "Hubungkan bank Anda melalui Open Banking dan impor transaksi yang sudah dibukukan ke akun Anda."
     },
+    "documentsCard": {
+      "title": "Dokumen",
+      "description": "Semua struk, manual, hasil pindai, dan rekening koran yang Anda unggah, beserta tempat penyimpanannya dan item tempat dokumen dilampirkan."
+    },
     "delegateSecurityError": "Tidak dapat memuat pengaturan keamanan Anda.",
     "toasts": {
       "securityLoadFailed": "Gagal memuat pengaturan keamanan",
@@ -1118,6 +1253,14 @@
       "enabled": "Gelembung obrolan mengambang diaktifkan",
       "disabled": "Gelembung obrolan mengambang dinonaktifkan",
       "saveFailed": "Tidak dapat memperbarui pengaturan gelembung obrolan"
+    },
+    "trivia": {
+      "title": "Trivia AI",
+      "subtitle": "Mengisi widget Trivia di dasbor Anda dengan fakta tentang kekayaan bersih dan investasi Anda, dibuat ulang setiap pagi dan dirangkai oleh AI jika Anda telah menyiapkan penyedia. Tambahkan widget lewat Sesuaikan di dasbor. Jika dimatikan, widget tidak menampilkan fakta dan tidak ada penyedia yang dihubungi.",
+      "toggleLabel": "Isi widget Trivia di dasbor dengan trivia AI",
+      "enabled": "Trivia AI diaktifkan",
+      "disabled": "Trivia AI dinonaktifkan",
+      "saveFailed": "Tidak dapat memperbarui pengaturan trivia AI"
     },
     "demoRestricted": {
       "heading": "Dibatasi dalam Mode Demo",
@@ -1167,8 +1310,8 @@
     },
     "alreadyGranted": {
       "heading": "Akses darurat sudah diberikan",
-      "description": "kontak yang Anda tentukan menerima tautan ajaib untuk mengambil alih akun. Jika ini tidak disengaja, hapus status yang diberikan di bawah ini untuk membatalkan tautan yang beredar.",
-      "clearButton": "Hapus status yang diberikan"
+      "clearButton": "Hapus status yang diberikan",
+      "descriptionWithDate": "Pada {date}, kontak yang Anda tentukan menerima tautan ajaib untuk mengambil alih akun. Jika ini tidak disengaja, hapus status yang diberikan di bawah ini untuk membatalkan tautan yang beredar."
     },
     "loadError": "Tidak dapat memuat pengaturan akses darurat.",
     "settings": {
@@ -1703,7 +1846,8 @@
       "createdLinked": "Akun dibuat dan ditautkan",
       "createdLinkFailed": "Akun dibuat, tetapi tidak dapat ditautkan",
       "preview": "Pratinjau",
-      "firstSyncPreview": "Impor pertama dikonfirmasi dari pratinjau transaksi."
+      "firstSyncPreview": "Impor pertama dikonfirmasi dari pratinjau transaksi.",
+      "heldDuplicates": "{count, plural, other {# kemungkinan duplikat menunggu keputusan Anda di pratinjau.}}"
     },
     "link": {
       "title": "Tautkan ke {account}",
@@ -1741,7 +1885,9 @@
         "missing_identity": "ID transaksi bank tidak ada: {count, number}"
       },
       "needsPreview": "Buka pratinjau untuk {accounts} dan konfirmasikan impor pertama",
-      "withNeedsPreview": "{message}. {needsPreview}"
+      "withNeedsPreview": "{message}. {needsPreview}",
+      "heldDuplicates": "{count, plural, other {# kemungkinan duplikat menunggu keputusan Anda di pratinjau}}",
+      "withHeldDuplicates": "{message}. {held}"
     },
     "callback": {
       "title": "Menghubungkan bank Anda",
@@ -1795,7 +1941,8 @@
         "pending": "Tertunda",
         "before_cutoff": "Sebelum tanggal mulai",
         "withCount": "{label} ({count})",
-        "excluded": "Pengecualian"
+        "excluded": "Pengecualian",
+        "possible_duplicate": "Kemungkinan duplikat"
       },
       "outcome": {
         "new": "Baru",
@@ -1803,7 +1950,8 @@
         "refused": "Ditolak",
         "pending": "Tertunda",
         "before_cutoff": "Sebelum tanggal mulai",
-        "excluded": "Pengecualian"
+        "excluded": "Pengecualian",
+        "possible_duplicate": "Kemungkinan duplikat"
       },
       "refusal": {
         "missing_date": "Tanpa tanggal",
@@ -1850,8 +1998,18 @@
           "tag": "Tag dari jenis operasi bank: {tag}"
         }
       },
+      "download": {
+        "fresh": "Diunduh dari SimpleFIN pada {time}.",
+        "reused": "Menampilkan data yang diunduh dari SimpleFIN pada {time}; tidak ada yang diunduh ulang. Transaksi yang dibukukan bank sejak saat itu tidak tercantum. Mengunduh ulang menggunakan salah satu permintaan harian SimpleFIN.",
+        "again": "Unduh ulang"
+      },
       "historyBatch": "Kelompok riwayat: {from} hingga {to}.",
-      "historyBatchRemaining": "Kelompok riwayat: {from} hingga {to}. Masih ada riwayat lainnya. Setelah impor ini, buka pratinjau kelompok berikutnya."
+      "historyBatchRemaining": "Kelompok riwayat: {from} hingga {to}. Masih ada riwayat lainnya. Setelah impor ini, buka pratinjau kelompok berikutnya.",
+      "applyDecisions": "Terapkan keputusan",
+      "duplicates": {
+        "intro": "Transaksi ini mirip dengan transaksi yang sudah ada di akun. Tidak ada yang disimpan untuk transaksi ini sampai Anda memutuskan apa yang dilakukan dengan masing-masing.",
+        "summary": "Kemungkinan duplikat: {later} ditunda, {merge} digabungkan, {keep} dipertahankan, {replace} diganti, {import} diimpor, {except} ditambahkan ke pengecualian"
+      }
     },
     "simplefin": {
       "provider": "Penyedia data",
@@ -1890,6 +2048,108 @@
       },
       "resume": "Lanjutkan sinkronisasi",
       "lastKnownConnected": "SimpleFIN terhubung saat pemeriksaan terakhir yang berhasil."
+    }
+  },
+  "documents": {
+    "backLink": "Kembali ke Pengaturan",
+    "title": "Dokumen",
+    "subtitle": "Setiap file yang Anda unggah, di mana pun dilampirkan.",
+    "loadFailed": "Dokumen Anda tidak dapat dimuat. Tidak ada yang hilang; coba lagi.",
+    "summaryFailed": "Total tidak dapat dimuat. Tidak ada yang hilang; coba lagi.",
+    "retry": "Coba lagi",
+    "sortLabel": "Urutkan menurut",
+    "empty": {
+      "title": "Belum ada dokumen",
+      "description": "File yang Anda lampirkan ke transaksi, garansi, akun, rekening koran, dan pengeluaran bersama muncul di sini."
+    },
+    "emptyFiltered": {
+      "title": "Tidak ada dokumen yang cocok",
+      "description": "Ubah filter atau pencarian untuk melihat lebih banyak."
+    },
+    "summary": {
+      "heading": "Ringkasan",
+      "totalItems": "Total item",
+      "totalSize": "Ukuran total",
+      "totalSizeHint": "Termasuk foto asli yang disimpan bersama hasil pindai.",
+      "scanOriginals": "Asli hasil pindai",
+      "scanOriginalsValue": "{count, plural, other {# file}}, {size}",
+      "largest": "File terbesar",
+      "largestNone": "Tidak ada",
+      "largestValue": "{filename} ({size})",
+      "activeProvider": "Unggahan baru disimpan di",
+      "byType": "Menurut jenis",
+      "byKind": "Menurut lampiran pada",
+      "byLocation": "Menurut lokasi penyimpanan",
+      "byLocationHint": "Menghitung setiap file yang tersimpan, termasuk asli hasil pindai.",
+      "countAndSize": "{count, plural, other {# file}}, {size}",
+      "none": "Tidak ada yang tersimpan"
+    },
+    "typeGroups": {
+      "images": "Gambar",
+      "pdf": "PDF",
+      "other": "Lainnya"
+    },
+    "providers": {
+      "database": "Basis data",
+      "local": "Folder lokal",
+      "s3": "Penyimpanan objek S3"
+    },
+    "kinds": {
+      "transaction": "Transaksi",
+      "warranty": "Garansi",
+      "account": "Akun",
+      "account-statement": "Rekening koran akun",
+      "shared-group": "Grup bersama",
+      "shared-entry": "Pengeluaran bersama"
+    },
+    "toolbar": {
+      "kindLabel": "Dilampirkan pada",
+      "kindAll": "Semua",
+      "searchLabel": "Cari berdasarkan nama file",
+      "searchPlaceholder": "Cari berdasarkan nama file"
+    },
+    "columns": {
+      "filename": "Nama file",
+      "path": "Jalur",
+      "attachedTo": "Dilampirkan pada",
+      "size": "Ukuran",
+      "uploaded": "Diunggah",
+      "actions": "Tindakan"
+    },
+    "location": {
+      "database": "Disimpan di basis data",
+      "noPath": "Tidak ada jalur untuk file ini",
+      "withheld": "Hanya administrator yang dapat melihat tempat file disimpan di server.",
+      "host": "Jalur host",
+      "container": "Jalur kontainer",
+      "object": "Alamat penyimpanan objek"
+    },
+    "attached": {
+      "unknown": "Tidak diketahui",
+      "unavailable": "Tidak tersedia: item tempat file ini dilampirkan tidak dapat dibaca",
+      "transaction": "{payee}",
+      "transactionDetail": "{date} · {amount} · {account}",
+      "statement": "{account}",
+      "statementDetail": "Rekening koran bertanggal {date}",
+      "sharedEntry": "{title}",
+      "sharedEntryDetail": "Di {group}"
+    },
+    "size": {
+      "original": "Foto asli: {size}"
+    },
+    "actions": {
+      "preview": "Pratinjau",
+      "editTransaction": "Edit transaksi",
+      "viewInTransactions": "Lihat di Transaksi",
+      "openWarranty": "Buka garansi",
+      "openAccount": "Buka akun",
+      "openSharedGroup": "Buka grup bersama",
+      "delete": "Hapus"
+    },
+    "transactionLoadFailed": "Transaksi tidak dapat dimuat. Coba lagi.",
+    "pagination": {
+      "itemName": "dokumen",
+      "total": "{count, plural, other {# dokumen}}"
     }
   }
 }

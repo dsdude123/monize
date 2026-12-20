@@ -3,32 +3,37 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useTranslations } from 'next-intl';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useLocalStorage } from '@/hooks/useLocalStorage';
 import toast from 'react-hot-toast';
-import { addMonths, subMonths } from 'date-fns';
-import { ChevronLeftIcon, ChevronRightIcon } from '@heroicons/react/24/outline';
+import { format } from 'date-fns';
+import { DocumentArrowDownIcon } from '@heroicons/react/24/outline';
 import { Button } from '@/components/ui/Button';
 import { ScheduledTransactionForm } from '@/components/scheduled-transactions/ScheduledTransactionForm';
 import { CashFlowForecastChart } from '@/components/bills/CashFlowForecastChart';
 import { ScheduledCalendarGrid } from '@/components/bills/ScheduledCalendarGrid';
+import { CalendarMonthNav } from '@/components/calendar/CalendarMonthNav';
 import { ScheduledTransactionList } from '@/components/scheduled-transactions/ScheduledTransactionList';
 import { BillsFilterPanel } from '@/components/scheduled-transactions/BillsFilterPanel';
 import { OverrideEditorDialog } from '@/components/scheduled-transactions/OverrideEditorDialog';
 import { OccurrenceDatePicker } from '@/components/scheduled-transactions/OccurrenceDatePicker';
 import { PostTransactionDialog } from '@/components/scheduled-transactions/PostTransactionDialog';
-import { DensityToggle } from '@/components/ui/DensityToggle';
 import { ViewModeToggle } from '@/components/ui/ViewModeToggle';
-import { SEGMENTED_GROUP_CLASS, segmentClass } from '@/components/ui/segmented-control';
+import { ListTopToolbar, LIST_TOOLBAR_BUTTON_CLASS } from '@/components/ui/ListTopToolbar';
 import { useViewMode } from '@/store/viewModeStore';
-import { useChartDateFormat } from '@/hooks/useChartDateFormat';
+import { useFinancialToday } from '@/hooks/useFinancialToday';
+import { rangeAnchor } from '@/lib/date-range';
 import { PageLayout } from '@/components/layout/PageLayout';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 import { SummaryCard, SummaryIcons } from '@/components/ui/SummaryCard';
+import { Card, CARD_CLASS } from '@/components/ui/Card';
+import { MoneyFigure } from '@/components/ui/MoneyFigure';
+import { BillsOutlook } from '@/components/scheduled-transactions/variants/BillsOutlook';
+import { useBillsOutlook } from '@/components/scheduled-transactions/useBillsOutlook';
 import { scheduledTransactionsApi } from '@/lib/scheduled-transactions';
 import { categoriesApi } from '@/lib/categories';
 import { createCategoryFromInput } from '@/lib/category-create';
-import { buildCategoryColorMap } from '@/lib/categoryUtils';
+import type { CategoryHolder } from '@/lib/category-type';
+import { buildCategoryColorMap, buildCategoryLabelMap } from '@/lib/categoryUtils';
 import { accountsApi } from '@/lib/accounts';
 import { SelectedLoanOccurrence, ScheduledTransaction, ScheduledTransactionOverride } from '@/types/scheduled-transaction';
 import { Category } from '@/types/category';
@@ -39,16 +44,24 @@ import {
   derivePayeesFromScheduledTransactions,
   deriveAccountsFromScheduledTransactions,
 } from '@/lib/bills-filters';
+import { BILLS_CSV_HEADERS, buildBillsCsvRows } from '@/lib/bills-export';
+import { exportToCsv } from '@/lib/csv-export';
 import { parseLocalDate } from '@/lib/utils';
 import { buildScheduledCalendarDays } from '@/lib/scheduled-calendar';
 import { occurrenceKind } from '@/lib/scheduled-kind';
-import { scheduleEffectiveAmount, nextOccurrenceDueDate } from '@/lib/scheduled-effective-amount';
+import {
+  estimatedTypicalAmount,
+  nextOccurrenceDueDate,
+  scheduleEffectiveAmount,
+} from '@/lib/scheduled-effective-amount';
 import { monthlyEquivalent } from '@/lib/frequency';
 import { projectPayrollOccurrence, type FutureTransaction } from '@/lib/forecast';
 import { loadFutureTransactions } from '@/lib/future-transactions';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { useExchangeRates } from '@/hooks/useExchangeRates';
+import { useBillsSort } from '@/hooks/useBillsSort';
 import { combineTotals, isComplete, sumConverted } from '@/lib/currency-total';
+import { getDecimalPlacesForCurrency } from '@/lib/format';
 import { Modal } from '@/components/ui/Modal';
 import { UnsavedChangesDialog } from '@/components/ui/UnsavedChangesDialog';
 import { useFormModal } from '@/hooks/useFormModal';
@@ -60,9 +73,20 @@ import { getErrorMessage } from '@/lib/errors';
 import { useOnUndoRedo } from '@/hooks/useOnUndoRedo';
 import { useOnAiAction } from '@/hooks/useOnAiAction';
 import { useHighlightParam } from '@/hooks/useHighlightTarget';
-import { docsUrl } from '@/lib/docs-links';
+import { useMobileAddAction } from '@/store/mobileAddActionStore';
+import { readPageSnapshot, writePageSnapshot } from '@/lib/page-snapshot';
+import { useRetainScrollPosition } from '@/hooks/useRetainScrollPosition';
 
 const logger = createLogger('Bills');
+
+/** What the page last drew, so a return draws it at once (`page-snapshot.ts`). */
+const BILLS_SNAPSHOT_KEY = 'bills';
+interface BillsSnapshot {
+  scheduledTransactions: ScheduledTransaction[];
+  categories: Category[];
+  accounts: Account[];
+  futureTransactions: FutureTransaction[];
+}
 
 interface OverrideEditorState {
   isOpen: boolean;
@@ -119,19 +143,26 @@ function BillsContent() {
   // Passive deep-link target (e.g. the AI chat "view this bill" link): flash and
   // scroll to the row without opening the post flow that ?postBillId triggers.
   const highlightId = useHighlightParam();
-  const { formatCurrency } = useNumberFormat();
-  const formatChartDate = useChartDateFormat();
+  const linkedBillId = searchParams.get('highlight');
+  const { formatNumber } = useNumberFormat();
+  const financialToday = useFinancialToday();
   // The reader's reporting currency and the converter into it. The monthly net
   // spans one currency or none (issue #1247).
-  const { convertToDefault, defaultCurrency, ratesUnavailable } =
+  const { conversionToDefault, convertToDefault, defaultCurrency, ratesUnavailable } =
     useExchangeRates();
-  const [scheduledTransactions, setScheduledTransactions] = useState<ScheduledTransaction[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [accounts, setAccounts] = useState<Account[]>([]);
-  const [futureTransactions, setFutureTransactions] = useState<FutureTransaction[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  // The page's last successful answer, read once: drawn at once on a return
+  // while the mount load below replaces it with the current one.
+  const [snapshot] = useState(() => readPageSnapshot<BillsSnapshot>(BILLS_SNAPSHOT_KEY));
+  const [scheduledTransactions, setScheduledTransactions] = useState<ScheduledTransaction[]>(
+    snapshot?.scheduledTransactions ?? [],
+  );
+  const [categories, setCategories] = useState<Category[]>(snapshot?.categories ?? []);
+  const [accounts, setAccounts] = useState<Account[]>(snapshot?.accounts ?? []);
+  const [futureTransactions, setFutureTransactions] = useState<FutureTransaction[]>(
+    snapshot?.futureTransactions ?? [],
+  );
+  const [isLoading, setIsLoading] = useState(snapshot === undefined);
   const { showForm, editingItem: editingTransaction, openCreate, openEdit, close, isEditing, modalProps, setFormDirty, unsavedChangesDialog, formSubmitRef } = useFormModal<ScheduledTransaction>();
-  const [filterType, setFilterType] = useLocalStorage<'all' | 'bills' | 'deposits'>('monize-bills-filter-type', 'all');
   // The list ("table") or the month calendar: remembered per screen in the
   // shared view-mode store, as Transactions and Investments remember theirs.
   const { view: viewMode, setView: setViewMode } = useViewMode('bills');
@@ -142,7 +173,8 @@ function BillsContent() {
     if (highlightId) setViewMode('table');
   }, [highlightId, setViewMode]);
   const filters = useBillsFilters();
-  const [calendarMonth, setCalendarMonth] = useState(new Date());
+  const { filterType } = filters;
+  const [calendarMonth, setCalendarMonth] = useState(() => rangeAnchor({ today: financialToday }));
   const [overrideEditor, setOverrideEditor] = useState<OverrideEditorState>({
     isOpen: false,
     transaction: null,
@@ -184,8 +216,13 @@ function BillsContent() {
   // wins".
   const loadGenerationRef = useRef(0);
 
-  // The mount load: the state already says loading.
-  const fetchData = useCallback(() => {
+  // Loads the page's data. The mount load shows the spinner (isLoading starts
+  // true unless a return drew the last answer); a refresh after a write (create, edit, delete, post, skip, an
+  // override, an undo or an AI action) leaves isLoading alone, so the rows and
+  // the forecast stay on screen and the new data swaps in when it arrives.
+  // Setting isLoading on a refresh unmounted the list and the chart and drew
+  // the whole page again for every change.
+  const refreshData = useCallback(() => {
     // Writes live in `run` so they land after the request, not during the effect.
     const run = async () => {
       const generation = ++loadGenerationRef.current;
@@ -203,6 +240,12 @@ function BillsContent() {
         setCategories(categoriesData);
         setAccounts(accountsData);
         setFutureTransactions(futureData);
+        writePageSnapshot<BillsSnapshot>(BILLS_SNAPSHOT_KEY, {
+          scheduledTransactions: transactionsData,
+          categories: categoriesData,
+          accounts: accountsData,
+          futureTransactions: futureData,
+        });
       } catch (error) {
         // A superseded request must not surface an obsolete failure over a newer
         // load that has already succeeded.
@@ -218,18 +261,14 @@ function BillsContent() {
     return run();
   }, [t]);
 
-  const loadData = useCallback(() => {
-    setIsLoading(true);
-    return fetchData();
-  }, [fetchData]);
 
   useEffect(() => {
-    fetchData();
-  }, [fetchData]);
+    refreshData();
+  }, [refreshData]);
 
-  useOnUndoRedo(loadData);
+  useOnUndoRedo(refreshData);
   // Refresh on AI chat-bubble writes (the forecast depends on transactions).
-  useOnAiAction(loadData);
+  useOnAiAction(refreshData);
 
   const handleCreateNew = () => {
     // Clear any stale reconcile prefill so a manual create starts blank.
@@ -307,7 +346,7 @@ function BillsContent() {
       setCreatePrefill(null);
       clearReconcileParams();
     }
-    loadData();
+    refreshData();
   };
 
   // Open the override editor directly on a schedule's next instance, optionally
@@ -393,7 +432,7 @@ function BillsContent() {
         existingOverride,
         prefillAmount: null,
         loanOccurrence: loanOccurrence ?? null,
-        payrollDeductions: projectPayrollOccurrence(scheduledTransactions, transaction.id, date),
+        payrollDeductions: projectPayrollOccurrence(scheduledTransactions, transaction.id, date, financialToday),
       });
     } catch (error) {
       logger.error('Failed to check for existing override:', error);
@@ -405,7 +444,7 @@ function BillsContent() {
         existingOverride: null,
         prefillAmount: null,
         loanOccurrence: loanOccurrence ?? null,
-        payrollDeductions: projectPayrollOccurrence(scheduledTransactions, transaction.id, date),
+        payrollDeductions: projectPayrollOccurrence(scheduledTransactions, transaction.id, date, financialToday),
       });
     }
   };
@@ -420,9 +459,15 @@ function BillsContent() {
   // row is returned so the dialog can select it, and appended here so it
   // appears in the picker.
   const createCategoryFromTypedName = useCallback(
-    async (name: string): Promise<Category | null> => {
+    async (name: string, holder: CategoryHolder = 'category'): Promise<Category | null> => {
       try {
-        const result = await createCategoryFromInput(name, categories);
+        // Typed on a transfer (a scheduled transfer's occurrence, or a split's
+        // transfer line), the new category is a Transfer one (INV-CATEGORY-001).
+        const result = await createCategoryFromInput(
+          name,
+          categories,
+          holder === 'transfer' ? { type: 'transfer' } : {},
+        );
         if (!result) return null;
         setCategories((prev) => [...prev, ...result.created]);
         toast.success(tsched('form.toasts.categoryCreated', { name: result.displayName }));
@@ -453,7 +498,7 @@ function BillsContent() {
   };
 
   const handleOverrideEditorSave = () => {
-    loadData();
+    refreshData();
   };
 
   const handlePost = (transaction: ScheduledTransaction) => {
@@ -468,7 +513,7 @@ function BillsContent() {
   };
 
   const handlePostDialogPosted = () => {
-    loadData();
+    refreshData();
   };
 
   // Auto-open the Post dialog when arriving from the dashboard widget
@@ -518,21 +563,24 @@ function BillsContent() {
     [scheduledTransactions, accounts]
   );
 
-  // Filter by type and the Name/Payee/Account/Category filters, then sort by
-  // effective date (considering overrides)
-  const filteredTransactions = useMemo(() => {
+  // Filter by type and the Name/Payee/Account/Category filters; the order is
+  // the list's sort, below.
+  const shownTransactions = useMemo(() => {
     const byType = scheduledTransactions.filter((t) => {
       if (filterType === 'bills') return billKind(t) === 'bill';
       if (filterType === 'deposits') return billKind(t) === 'deposit';
       return true;
     });
 
-    return filterScheduledTransactions(byType, filters.filterState).sort((a, b) => {
-      const dateA = a.nextOverride?.overrideDate || a.nextDueDate || '';
-      const dateB = b.nextOverride?.overrideDate || b.nextDueDate || '';
-      return dateA.localeCompare(dateB);
-    });
-  }, [scheduledTransactions, filterType, filters.filterState]);
+    const shown = filterScheduledTransactions(byType, filters.filterState);
+    // A link names one row, so the remembered filters must not hide it. Kept
+    // while the URL names it, without touching what the reader has saved.
+    const linked = shown.some((t) => t.id === linkedBillId)
+      ? []
+      : scheduledTransactions.filter((t) => t.id === linkedBillId);
+
+    return [...shown, ...linked];
+  }, [scheduledTransactions, filterType, filters.filterState, linkedBillId]);
 
   // How many schedules each type segment would show, for its label. The same
   // `billKind` the filter above uses, so a count never disagrees with its list.
@@ -546,11 +594,36 @@ function BillsContent() {
   );
 
   const categoryColorMap = useMemo(() => buildCategoryColorMap(categories), [categories]);
+  const categoryLabelMap = useMemo(() => buildCategoryLabelMap(categories), [categories]);
+  const accountNameMap = useMemo(
+    () => new Map(accounts.map((account) => [account.id, account.name])),
+    [accounts],
+  );
+
+  // The list's order, any column, remembered in this browser; next due first
+  // by default.
+  const {
+    sorted: filteredTransactions,
+    sort: listSort,
+    changeSort: changeListSort,
+  } = useBillsSort(shownTransactions, convertToDefault, categoryLabelMap);
+
+  // The list as drawn -- its filters and its order -- written to CSV. The rows
+  // are already loaded, so there is no request to wait on.
+  const handleExport = useCallback(() => {
+    const stamp = format(new Date(), 'yyyy-MM-dd_HHmmss');
+    exportToCsv(
+      `Monize_Bills_${stamp}.csv`,
+      BILLS_CSV_HEADERS,
+      buildBillsCsvRows(filteredTransactions),
+    );
+    toast.success(t('toolbar.exported', { count: filteredTransactions.length }));
+  }, [filteredTransactions, t]);
+
 
   // Calculate summary stats in a single pass (exclude transfers from bills/deposits)
   const summary = useMemo(() => {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const today = parseLocalDate(financialToday);
 
     let totalBills = 0;
     let totalDeposits = 0;
@@ -571,7 +644,10 @@ function BillsContent() {
       // The amount this schedule would post today, not the persisted snapshot:
       // for an FX-sensitive schedule that scalar was calculated at an older rate.
       const effectiveAmount = scheduleEffectiveAmount(t);
-      const effective = effectiveAmount.amount;
+      // An estimated bill's monthly equivalent is its typical month over the
+      // year ahead, not the next month's seasonal figure (issue #2096).
+      const typical = estimatedTypicalAmount(t, financialToday);
+      const effective = typical !== undefined ? typical : effectiveAmount.amount;
       const amount = effective ?? Number(t.amount);
       // The kind comes from the SAME occurrence the magnitude does. Reading the
       // stored sign here put a re-priced inflow of 20 into `monthlyBills` and
@@ -594,7 +670,7 @@ function BillsContent() {
         if (effective === null) amountsResolved = false;
         else
           billComponents.push({
-            monthly: monthlyEquivalent(Math.abs(amount), t.frequency),
+            monthly: monthlyEquivalent(Math.abs(amount), t.frequency, t.customRecurrence),
             currencyCode: effectiveAmount.currencyCode,
           });
       } else if (kind === 'deposit') {
@@ -602,7 +678,7 @@ function BillsContent() {
         if (effective === null) amountsResolved = false;
         else
           depositComponents.push({
-            monthly: monthlyEquivalent(amount, t.frequency),
+            monthly: monthlyEquivalent(amount, t.frequency, t.customRecurrence),
             currencyCode: effectiveAmount.currencyCode,
           });
       }
@@ -620,24 +696,25 @@ function BillsContent() {
     // Converted into ONE currency -- the reader's default, which is also what
     // the card's `formatCurrency` labels a bare amount with -- and a pair with
     // no rate withholds the net rather than shrinking it.
+    // Each rounded once, at the places the card shows the reader's currency in.
+    const places = getDecimalPlacesForCurrency(defaultCurrency);
     const bills = sumConverted(
       billComponents,
       (c) => c.monthly,
       (c) => c.currencyCode,
-      convertToDefault,
+      conversionToDefault,
+      places,
     );
     const deposits = sumConverted(
       depositComponents,
       (c) => c.monthly,
       (c) => c.currencyCode,
-      convertToDefault,
+      conversionToDefault,
+      places,
     );
     // Incompleteness is the union: a complete deposits total beside a partial
     // bills total makes the net partial.
-    const monthlyNet = combineTotals(
-      [deposits, bills],
-      ([depositTotal, billTotal]) => depositTotal - billTotal,
-    );
+    const monthlyNet = combineTotals([deposits, bills], [1, -1]);
 
     return {
       totalBills,
@@ -653,7 +730,7 @@ function BillsContent() {
       monthlyHasUnpriceable: !amountsResolved,
       dueCount,
     };
-  }, [scheduledTransactions, convertToDefault]);
+  }, [scheduledTransactions, conversionToDefault, defaultCurrency, financialToday]);
 
   /**
    * Why the Monthly Net is withheld, or `undefined` when it is not.
@@ -689,6 +766,14 @@ function BillsContent() {
     [calendarMonth, scheduledTransactions],
   );
 
+  const outlook = useBillsOutlook(scheduledTransactions, accounts, financialToday);
+
+  useRetainScrollPosition(!isLoading);
+
+  useMobileAddAction(t('page.newButton'), handleCreateNew, {
+    tourAnchor: TOUR_ANCHORS.billsNewButton,
+  });
+
   return (
     <PageLayout>
 
@@ -696,8 +781,9 @@ function BillsContent() {
         <PageHeader
           title={t('page.title')}
           subtitle={t('page.subtitle')}
-          helpUrl={docsUrl('bills')}
-          actions={
+          eyebrow={t('page.eyebrow')}
+          help='bills'
+          primaryAction={
             <Button onClick={handleCreateNew} {...tourAnchor(TOUR_ANCHORS.billsNewButton)}>
               {t('page.newButton')}
             </Button>
@@ -709,10 +795,13 @@ function BillsContent() {
           <SummaryCard label={t('page.summaryActiveDeposits')} value={summary.totalDeposits} icon={SummaryIcons.plus} />
           <SummaryCard
             label={t('page.summaryMonthlyNet')}
+            lead
             value={
-              summary.monthlyAmountsComplete
-                ? formatCurrency(summary.monthlyNet.value, defaultCurrency)
-                : t('page.summaryAmountUnavailable')
+              summary.monthlyAmountsComplete ? (
+                <MoneyFigure amount={summary.monthlyNet.value} currencyCode={defaultCurrency} display />
+              ) : (
+                t('page.summaryAmountUnavailable')
+              )
             }
             // A withheld figure names its cause, so the reader knows whether to
             // look at a schedule or add a rate (issue #1247 re-audit).
@@ -734,12 +823,15 @@ function BillsContent() {
           />
         </div>
 
+        {/* The fourteen days ahead: Folio's in / out strip, Pebble's next-up block */}
+        <BillsOutlook strip={outlook.strip} next={outlook.next} onPost={handlePost} />
+
         {/* Cash Flow Forecast Chart */}
         <div {...tourAnchor(TOUR_ANCHORS.billsCashFlowForecast)}>
           <ErrorBoundary fallback={
-            <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6 mb-6">
+            <Card padding="md" className="mb-6">
               <p className="text-gray-500 dark:text-gray-400">{t('page.chartUnavailable')}</p>
-            </div>
+            </Card>
           }>
             <CashFlowForecastChart
               scheduledTransactions={scheduledTransactions}
@@ -773,120 +865,104 @@ function BillsContent() {
         </Modal>
         <UnsavedChangesDialog {...unsavedChangesDialog} />
 
-        {viewMode === 'table' && (
-          <div className="mb-6">
-            <BillsFilterPanel
-              filtersExpanded={filters.filtersExpanded}
-              setFiltersExpanded={filters.setFiltersExpanded}
-              nameSearch={filters.nameSearch}
-              setNameSearch={filters.setNameSearch}
-              selectedPayeeIds={filters.selectedPayeeIds}
-              setSelectedPayeeIds={filters.setSelectedPayeeIds}
-              selectedAccountIds={filters.selectedAccountIds}
-              setSelectedAccountIds={filters.setSelectedAccountIds}
-              selectedCategoryIds={filters.selectedCategoryIds}
-              setSelectedCategoryIds={filters.setSelectedCategoryIds}
-              accounts={billsAccounts}
-              categories={categories}
-              payees={payees}
-              activeFilterCount={filters.activeFilterCount}
-              onClearFilters={filters.clearFilters}
-            />
-          </div>
-        )}
-
-        {/* Toolbar. In the list: the type filter (a segmented control with
-            counts, visible at every width and wrapping on a phone) and the
-            row density. In the calendar: the month navigation. The Table /
-            Calendar switch is `ViewModeToggle` at the right-hand end in both,
-            as on Transactions and Investments. */}
-        <div className="bg-white dark:bg-gray-800 shadow dark:shadow-gray-700/50 rounded-lg mb-6">
-          <div className="flex flex-wrap items-center gap-2 px-4 py-3">
-            {viewMode === 'table' ? (
-              <div
-                role="group"
-                aria-label={t('viewTabs.filterLabel')}
-                className={`${SEGMENTED_GROUP_CLASS} flex-wrap`}
-              >
-                {(['all', 'bills', 'deposits'] as const).map((type) => (
-                  <button
-                    key={type}
-                    type="button"
-                    onClick={() => setFilterType(type)}
-                    aria-pressed={filterType === type}
-                    className={segmentClass(filterType === type)}
-                  >
-                    {type === 'all'
-                      ? t('viewTabs.filterAll', { count: typeCounts.all })
-                      : type === 'bills'
-                        ? t('viewTabs.filterBills', { count: typeCounts.bills })
-                        : t('viewTabs.filterDeposits', { count: typeCounts.deposits })}
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setCalendarMonth(subMonths(calendarMonth, 1))}
-                  aria-label={t('viewTabs.previousMonth')}
-                  className="p-1.5 rounded-md hover:bg-gray-100 dark:hover:bg-gray-700"
-                >
-                  <ChevronLeftIcon className="h-5 w-5 text-gray-600 dark:text-gray-400" aria-hidden="true" />
-                </button>
-                <span className="text-sm font-semibold text-gray-900 dark:text-gray-100 min-w-[130px] text-center">
-                  {formatChartDate(calendarMonth, 'MMMM yyyy')}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setCalendarMonth(addMonths(calendarMonth, 1))}
-                  aria-label={t('viewTabs.nextMonth')}
-                  className="p-1.5 rounded-md hover:bg-gray-100 dark:hover:bg-gray-700"
-                >
-                  <ChevronRightIcon className="h-5 w-5 text-gray-600 dark:text-gray-400" aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCalendarMonth(new Date())}
-                  className="ml-1 px-3 py-1 text-sm text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded-md"
-                >
-                  {t('viewTabs.todayButton')}
-                </button>
-              </div>
-            )}
-            {/* Density belongs to the list, so it is absent from the calendar.
-                `sm` -- the plain borderless button every other table's toggle
-                is, not a filled segment: it is not a fourth filter beside
-                All/Bills/Deposits and must not read as one. */}
-            <div className="flex items-center gap-2 sm:ml-auto">
-              {viewMode === 'table' && <DensityToggle view="bills" />}
-              <ViewModeToggle value={viewMode} onChange={setViewMode} />
-            </div>
-          </div>
-        </div>
-
         {viewMode === 'table' ? (
-          /* Scheduled Transactions List */
-          <div className="bg-white dark:bg-gray-800 shadow dark:shadow-gray-700/50 rounded-lg overflow-hidden">
-            {isLoading ? (
-              <LoadingSpinner text={t('page.loadingText')} />
-            ) : (
-              <ScheduledTransactionList
-                transactions={filteredTransactions}
-                onEdit={handleEdit}
-                onEditOccurrence={handleEditOccurrence}
-                onPost={handlePost}
-                onRefresh={loadData}
-                categoryColorMap={categoryColorMap}
-                highlightId={highlightId}
+          <>
+            <div className="mb-6">
+              <BillsFilterPanel
+                filterType={filters.filterType}
+                setFilterType={filters.setFilterType}
+                typeCounts={typeCounts}
+                filtersExpanded={filters.filtersExpanded}
+                setFiltersExpanded={filters.setFiltersExpanded}
+                nameSearch={filters.nameSearch}
+                setNameSearch={filters.setNameSearch}
+                selectedPayeeIds={filters.selectedPayeeIds}
+                setSelectedPayeeIds={filters.setSelectedPayeeIds}
+                selectedAccountIds={filters.selectedAccountIds}
+                setSelectedAccountIds={filters.setSelectedAccountIds}
+                selectedCategoryIds={filters.selectedCategoryIds}
+                setSelectedCategoryIds={filters.setSelectedCategoryIds}
+                accounts={billsAccounts}
+                categories={categories}
+                payees={payees}
+                activeFilterCount={filters.activeFilterCount}
+                onClearFilters={filters.clearFilters}
               />
-            )}
-          </div>
+            </div>
+
+            {/* Scheduled Transactions List. The bar above the rows is the
+                register's: the Table / Calendar switch and the count on the
+                left, Export and the density toggle on the right, directly
+                over the column headers. The list is drawn whole, so the bar
+                carries no pager. */}
+            <div className={`${CARD_CLASS} overflow-hidden`}>
+              <ListTopToolbar
+                densityView="bills"
+                viewToggle={<ViewModeToggle value={viewMode} onChange={setViewMode} />}
+                summary={
+                  isLoading
+                    ? null
+                    : t.rich('toolbar.showing', {
+                        shown: formatNumber(filteredTransactions.length, 0),
+                        total: formatNumber(scheduledTransactions.length, 0),
+                        b: (chunks) => <span className="font-medium">{chunks}</span>,
+                      })
+                }
+                actions={
+                  <button
+                    type="button"
+                    onClick={handleExport}
+                    disabled={isLoading || filteredTransactions.length === 0}
+                    className={`${LIST_TOOLBAR_BUTTON_CLASS} gap-1`}
+                    title={t('toolbar.exportTitle')}
+                  >
+                    <DocumentArrowDownIcon className="w-4 h-4" aria-hidden="true" />
+                    <span className="hidden sm:inline">{t('toolbar.exportButton')}</span>
+                  </button>
+                }
+              />
+              {isLoading ? (
+                <LoadingSpinner text={t('page.loadingText')} />
+              ) : (
+                <ScheduledTransactionList
+                  transactions={filteredTransactions}
+                  onEdit={handleEdit}
+                  onEditOccurrence={handleEditOccurrence}
+                  onPost={handlePost}
+                  onRefresh={refreshData}
+                  categoryColorMap={categoryColorMap}
+                  categoryLabelMap={categoryLabelMap}
+                  accountNameMap={accountNameMap}
+                  highlightId={highlightId}
+                  sort={listSort}
+                  onSortChange={changeListSort}
+                />
+              )}
+            </div>
+          </>
         ) : (
-          /* Calendar View */
-          <div className="bg-white dark:bg-gray-800 shadow dark:shadow-gray-700/50 rounded-lg overflow-hidden">
+          <>
+            {/* Calendar toolbar: the Table / Calendar switch at the
+                left-hand end, where the table's bar has it, and the month
+                navigation centred in the row from `sm` up. It sits on the
+                page rather than in a card, as the Transactions calendar's
+                toolbar does. */}
+            <div className="mb-3 flex flex-wrap items-center gap-2 sm:grid sm:grid-cols-[1fr_auto_1fr]">
+              <div className="flex items-center gap-2 sm:justify-self-start">
+                <ViewModeToggle value={viewMode} onChange={setViewMode} />
+              </div>
+              <CalendarMonthNav
+                month={format(calendarMonth, 'yyyy-MM')}
+                onMonthChange={(next) => setCalendarMonth(parseLocalDate(`${next}-01`))}
+                today={financialToday}
+              />
+            </div>
+
+            {/* Calendar View: the grid sits on the page, not in a card, so
+                its weekday row carries no fill, as the Transactions calendar's
+                does. */}
             <ScheduledCalendarGrid days={calendarDays} onSelect={handleEdit} />
-          </div>
+          </>
         )}
       </main>
 

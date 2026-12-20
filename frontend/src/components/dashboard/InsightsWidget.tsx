@@ -46,11 +46,11 @@ export function InsightsWidget({ isLoading: parentLoading }: InsightsWidgetProps
 
   if (isLoading || parentLoading) {
     return (
-      <div className={`${CARD_CLASS} p-3 sm:p-6 lg:min-h-[390px]`}>
+      <div className={`${CARD_CLASS} p-3 sm:p-6`}>
         <WidgetHeading id="insights" href="/insights" className="mb-4">
           {sectionTitle}
         </WidgetHeading>
-        <div className="animate-pulse space-y-3">
+        <div className="animate-pulse skeleton-shimmer space-y-3">
           {[1, 2, 3].map((i) => (
             <div key={i} className="h-16 bg-gray-200 dark:bg-gray-700 rounded" />
           ))}
@@ -61,7 +61,7 @@ export function InsightsWidget({ isLoading: parentLoading }: InsightsWidgetProps
 
   if (insights.length === 0) {
     return (
-      <div className={`${CARD_CLASS} p-3 sm:p-6 lg:min-h-[390px]`}>
+      <div className={`${CARD_CLASS} p-3 sm:p-6`}>
         <WidgetHeading id="insights" href="/insights" className="mb-4">
           {sectionTitle}
         </WidgetHeading>
@@ -79,8 +79,8 @@ export function InsightsWidget({ isLoading: parentLoading }: InsightsWidgetProps
   }
 
   return (
-    <div className={`${CARD_CLASS} p-3 sm:p-6 lg:min-h-[390px]`}>
-      <div className="flex items-center justify-between mb-4">
+    <div className={`${CARD_CLASS} p-3 sm:p-6`}>
+      <div className="ui-widget-head flex items-center justify-between mb-4">
         <WidgetHeading id="insights" href="/insights">
           {sectionTitle}
         </WidgetHeading>

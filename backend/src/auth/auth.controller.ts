@@ -73,6 +73,7 @@ import { DemoRestricted } from "../common/decorators/demo-restricted.decorator";
 import { DemoModeService } from "../common/demo-mode.service";
 import { generateCsrfToken, getCsrfCookieOptions } from "../common/csrf.util";
 import { encrypt, decrypt, derivePurposeKey } from "./crypto.util";
+import { LOGIN_DEVICE_MAX_AGE_MS } from "./login-device";
 import { withSystemContext } from "../common/db/with-context";
 import { tr } from "../i18n/translate";
 import { toDelegatedUserProfile, toUserProfile } from "../users/user-profile";
@@ -85,6 +86,7 @@ export class AuthController {
   private localAuthEnabled: boolean;
   private registrationEnabled: boolean;
   private force2fa: boolean;
+  private brandPanel: boolean;
   private useSecureCookies: boolean;
   private trustedDeviceCookieKey: string;
 
@@ -112,6 +114,11 @@ export class AuthController {
       "false",
     );
     this.force2fa = force2faSetting.toLowerCase() === "true";
+    // Default to true if not explicitly set to 'false'
+    this.brandPanel =
+      this.configService
+        .get<string>("AUTH_BRAND_PANEL", "true")
+        .toLowerCase() !== "false";
     const disableHttpsHeaders =
       this.configService
         .get<string>("DISABLE_HTTPS_HEADERS", "false")
@@ -236,6 +243,29 @@ export class AuthController {
     );
   }
 
+  /**
+   * Mark this browser as known for the account (`./login-device`, #2181). The
+   * sign-in has already succeeded, so a failure here is logged, not thrown.
+   */
+  private async setLoginDeviceCookie(res: Response, userId: string) {
+    try {
+      const cookie = await this.authService.issueLoginDeviceCookie(userId);
+      if (!cookie) return;
+      res.cookie(cookie.name, cookie.value, {
+        httpOnly: true,
+        secure: this.useSecureCookies,
+        sameSite: "strict" as const,
+        maxAge: LOGIN_DEVICE_MAX_AGE_MS,
+        // Only the sign-in routes read it; no other request carries it.
+        path: "/api/v1/auth",
+      });
+    } catch (err) {
+      this.logger.warn(
+        `Could not issue the login device cookie for user ${userId}: ${(err as Error).message}`,
+      );
+    }
+  }
+
   private clearAuthCookies(res: Response) {
     res.clearCookie("auth_token", {
       httpOnly: true,
@@ -309,6 +339,7 @@ export class AuthController {
       result.refreshToken!,
       result.user!.id,
     );
+    await this.setLoginDeviceCookie(res, result.user!.id);
     res.json({ user: result.user });
   }
 
@@ -381,6 +412,7 @@ export class AuthController {
       loginDto,
       trustedDeviceRef,
       userAgent,
+      req.cookies,
     );
 
     // If 2FA is required, return temp token without setting cookie.
@@ -410,6 +442,7 @@ export class AuthController {
       result.user!.id,
       result.rememberMe,
     );
+    await this.setLoginDeviceCookie(res, result.user!.id);
     res.json({ user: result.user });
   }
 
@@ -634,6 +667,9 @@ export class AuthController {
       );
 
       this.setAuthCookies(res, accessToken, refreshToken, result.user.id);
+      // An SSO account allowed a password fallback (OIDC_ALLOW_PASSWORD_LOGIN)
+      // becomes known here too; issueLoginDeviceCookie refuses any other.
+      await this.setLoginDeviceCookie(res, result.user.id);
 
       // A re-authentication round trip ends here too: the code exchange above
       // verified state, nonce, issuer, audience and signature, and the account
@@ -758,6 +794,7 @@ export class AuthController {
       smtp: this.emailService.getStatus().configured,
       force2fa: this.demoModeService.isDemo ? false : this.force2fa,
       demo: this.demoModeService.isDemo,
+      brandPanel: this.brandPanel,
     };
   }
 
@@ -926,9 +963,29 @@ export class AuthController {
       };
     }
 
-    const result = await this.authService.generateResetToken(dto.email);
+    // Issuing the token and sending the email run after the response, so its
+    // timing does not depend on whether the address has an account or on how
+    // long SMTP takes (#2885). `deliverPasswordReset` handles its own errors.
+    void this.deliverPasswordReset(dto.email);
 
-    if (result && this.emailService.getStatus().configured) {
+    // SECURITY: Always return success to prevent account enumeration
+    return {
+      message:
+        "If an account exists with that email, a password reset link has been sent.",
+    };
+  }
+
+  /**
+   * Issue a reset token for `email` and mail its link, when the address belongs
+   * to an account that can sign in with a password and SMTP is configured.
+   * Detached from the forgot-password request: nothing awaits it, so every
+   * failure is logged here and never reaches the caller.
+   */
+  private async deliverPasswordReset(email: string): Promise<void> {
+    try {
+      const result = await this.authService.generateResetToken(email);
+      if (!result || !this.emailService.getStatus().configured) return;
+
       const frontendUrl = this.configService.get<string>(
         "PUBLIC_APP_URL",
         "http://localhost:3000",
@@ -949,26 +1006,17 @@ export class AuthController {
         resetUrl,
         t,
       );
-
-      try {
-        await this.emailService.sendMail(
-          result.user.email!,
-          t("emails.passwordReset.subject", "Monize Password Reset"),
-          html,
-        );
-      } catch (error) {
-        this.logger.error(
-          "Failed to send password reset email",
-          error instanceof Error ? error.stack : error,
-        );
-      }
+      await this.emailService.sendMail(
+        result.user.email!,
+        t("emails.passwordReset.subject", "Monize Password Reset"),
+        html,
+      );
+    } catch (error) {
+      this.logger.error(
+        "Failed to send password reset email",
+        error instanceof Error ? error.stack : error,
+      );
     }
-
-    // SECURITY: Always return success to prevent account enumeration
-    return {
-      message:
-        "If an account exists with that email, a password reset link has been sent.",
-    };
   }
 
   @Post("reset-password")
@@ -1083,6 +1131,7 @@ export class AuthController {
       result.user.id,
       result.rememberMe,
     );
+    await this.setLoginDeviceCookie(res, result.user.id);
 
     if (result.trustedDeviceRef) {
       // The trusted-device reference is a 64-byte random opaque identifier

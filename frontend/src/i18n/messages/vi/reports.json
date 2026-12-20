@@ -32,7 +32,7 @@
       "spending-by-category": "Chi tiêu theo danh mục",
       "spending-by-payee": "Chi tiêu theo người nhận",
       "monthly-spending-trend": "Xu hướng chi tiêu hàng tháng",
-      "monthly-category-breakdown": "Phân tích hàng tháng",
+      "monthly-category-breakdown": "Phân tích hàng tháng và hàng năm",
       "income-vs-expenses": "Thu nhập so với chi phí",
       "income-by-source": "Thu nhập theo nguồn",
       "net-worth": "Giá trị ròng theo thời gian",
@@ -82,7 +82,7 @@
       "spending-by-category": "Xem tiền của bạn đi đâu với bảng phân tích chi phí theo danh mục theo thời gian.",
       "spending-by-payee": "Theo dõi số tiền bạn chi tiêu với từng người bán hoặc nhà cung cấp theo thời gian.",
       "monthly-spending-trend": "Xem mô hình chi tiêu của bạn từ tháng này sang tháng khác để xác định xu hướng.",
-      "monthly-category-breakdown": "Xem chi phí và thu nhập theo danh mục được phân tích theo từng tháng, với tổng phụ, trung bình và điểm nổi bật về độ lệch.",
+      "monthly-category-breakdown": "Xem chi phí và thu nhập theo danh mục được phân tích theo từng tháng hoặc từng năm, với tổng phụ, trung bình và điểm nổi bật về độ lệch.",
       "income-vs-expenses": "So sánh thu nhập với chi phí và theo dõi tỷ lệ tiết kiệm của bạn theo thời gian.",
       "income-by-source": "Phân tích các nguồn thu nhập để hiểu tiền của bạn đến từ đâu.",
       "net-worth": "Theo dõi tổng giá trị ròng của bạn bao gồm tất cả tài khoản, tài sản và nợ.",
@@ -157,6 +157,7 @@
     "pdfTitle": "Số dư tài khoản",
     "colAccount": "Tài khoản",
     "colBalance": "Số dư",
+    "colCurrency": "Tiền tệ",
     "scopeLabel": "Hiển thị",
     "scopeAll": "Tài sản và nợ phải trả",
     "scopeAssets": "Chỉ tài sản",
@@ -209,6 +210,7 @@
       "CREDIT_CARD": "Thẻ tín dụng",
       "LINE_OF_CREDIT": "Hạn mức tín dụng",
       "CASH": "Tiền mặt",
+      "CRYPTO": "Ví tiền mã hóa",
       "INVESTMENT": "Đầu tư",
       "LOAN": "Vay",
       "MORTGAGE": "Thế chấp",
@@ -249,6 +251,7 @@
     "finalScore": "Điểm cuối cùng",
     "categoryImpact": "Tác động danh mục",
     "noCategories": "Không có danh mục nào để đánh giá.",
+    "nothingBudgeted": "Không có khoản nào được lập ngân sách trong kỳ này, nên không có điểm.",
     "colCategory": "Danh mục",
     "colGroup": "Nhóm",
     "colPercentUsed": "% Đã dùng",
@@ -278,9 +281,6 @@
   "budgetTrend": {
     "noBudgets": "Không tìm thấy ngân sách. Tạo ngân sách để xem báo cáo này.",
     "noData": "Chưa có dữ liệu xu hướng cho ngân sách này.",
-    "months6": "6 tháng",
-    "months12": "12 tháng",
-    "months24": "24 tháng",
     "avgBudgeted": "Trung bình ngân sách",
     "avgActual": "Trung bình thực tế",
     "avgVariance": "Trung bình phương sai",
@@ -316,6 +316,35 @@
     "seriesVariance": "Phương sai",
     "tooltipVariance": "Phương sai:"
   },
+  "budgetAnnual": {
+    "title": "Ngân sách năm so với thực tế",
+    "hint": "Kế hoạch của từng tháng bên cạnh số thực tế đã phát sinh, kèm tổng phụ của danh mục cha trên các danh mục con. Chọn một số thực tế để xem các giao tác tạo nên số đó.",
+    "yearLabel": "Năm",
+    "previousYear": "Năm trước",
+    "nextYear": "Năm sau",
+    "showYtd": "Từ đầu năm đến nay",
+    "expandAll": "Mở rộng tất cả",
+    "collapseAll": "Thu gọn tất cả",
+    "expandRow": "Hiện các danh mục con của {name}",
+    "collapseRow": "Ẩn các danh mục con của {name}",
+    "colLine": "Danh mục",
+    "colYear": "Năm",
+    "colYtd": "Lũy kế năm",
+    "ytdThrough": "Từ đầu năm đến hết {month}",
+    "colBudget": "Ngân sách",
+    "colActual": "Thực tế",
+    "colVariance": "Phương sai",
+    "income": "Thu nhập",
+    "expenses": "Chi tiêu",
+    "totalIncome": "Tổng thu nhập",
+    "totalExpenses": "Tổng chi tiêu",
+    "netCashFlow": "Lưu chuyển tiền thuần",
+    "noLines": "Không có dòng nào",
+    "ownLine": "{name} (danh mục này)",
+    "openTransactions": "Giao tác của {name}, {period}",
+    "varianceUnknown": "Không rõ: số thực tế thiếu tỷ giá, được nêu trong ghi chú bên dưới bảng.",
+    "pdfTitle": "Ngân sách năm so với thực tế {year}"
+  },
   "cashFlow": {
     "totalInflows": "Tổng dòng tiền vào",
     "totalOutflows": "Tổng dòng tiền ra",
@@ -323,7 +352,7 @@
     "notAvailable": "N/A",
     "monthlyCashFlow": "Lưu chuyển tiền hàng tháng",
     "inflowsByCategory": "Dòng tiền vào theo danh mục",
-    "outflowsByCategory": "Dòng tiền ra theo danh mục",
+    "outflowsByCategory": "Chi tiêu theo danh mục sau khi trừ tiền hoàn",
     "noIncome": "Không có thu nhập trong kỳ này",
     "noExpenses": "Không có chi phí trong kỳ này",
     "seriesInflows": "Dòng vào",
@@ -353,6 +382,7 @@
     "notIncome": "Không phải thu nhập",
     "noNetTagged": "Không có dòng vào ròng có gắn thẻ cho giá trị này trong kỳ này.",
     "monthlySummaryTitle": "Số dư theo tháng, gồm chuyển khoản có gắn thẻ: {value}",
+    "yearlySummaryTitle": "Số dư theo năm, gồm chuyển khoản có gắn thẻ: {value}",
     "fundsExpenses": "Chi phí",
     "fundsPartialNote": "Một số khoản không thể quy đổi (không có tỷ giá cho {currencies}), nên số dư là tổng phụ và Số dư % không được hiển thị.",
     "fundsPartialNoteGeneric": "Một số khoản không thể đưa vào, nên số dư là tổng phụ và Số dư % không được hiển thị.",
@@ -364,9 +394,6 @@
   "categoryPerformance": {
     "noBudgets": "Không tìm thấy ngân sách. Tạo ngân sách để xem hiệu suất danh mục.",
     "noData": "Chưa có dữ liệu danh mục.",
-    "months3": "3 tháng",
-    "months6": "6 tháng",
-    "months12": "12 tháng",
     "colCategory": "Danh mục",
     "colAvgBudget": "Ngân sách TB",
     "colAvgActual": "Thực tế TB",
@@ -421,7 +448,21 @@
     "colHoldings": "Vị thế",
     "total": "Tổng",
     "tooltipNative": "Nguyên bản:",
-    "tooltipConverted": "Đã quy đổi:"
+    "tooltipConverted": "Đã quy đổi:",
+    "tooltipShare": "{percent} danh mục đầu tư ({count} vị thế)"
+  },
+  "categoryGroupReport": {
+    "viewLabel": "Nhóm báo cáo",
+    "byCategory": "Theo danh mục",
+    "byGroup": "Theo nhóm",
+    "groupsPlaceholder": "Nhóm",
+    "colGroup": "Nhóm",
+    "csvColGroup": "Nhóm",
+    "noGroup": "Không có nhóm",
+    "colNet": "Ròng",
+    "total": "Tổng",
+    "noData": "Không có thu nhập hay chi tiêu nào trong khoảng thời gian này cho các nhóm đã chọn.",
+    "groupsNote": "Số liệu của mỗi nhóm bao gồm các danh mục thuộc nhóm đó. Danh mục không có nhóm riêng sẽ dùng nhóm của danh mục cha."
   },
   "customReport": {
     "basicInformation": "Thông tin cơ bản",
@@ -429,6 +470,10 @@
     "tableConfiguration": "Cấu hình bảng",
     "timePeriod": "Khoảng thời gian",
     "filtersOptional": "Bộ lọc (tùy chọn)",
+    "labelCategoryGroups": "Nhóm danh mục",
+    "categoryGroupsPlaceholder": "Tất cả nhóm danh mục",
+    "categoryGroupNone": "Không có nhóm",
+    "categoryGroupsHelp": "Chỉ tính các dòng có danh mục thuộc một trong các nhóm đã chọn. Danh mục không có nhóm riêng sẽ dùng nhóm của danh mục cha. Không có nhóm khớp với các dòng không có nhóm hoặc không có danh mục.",
     "aggregationOptions": "Tùy chọn tổng hợp",
     "labelReportName": "Tên báo cáo",
     "labelDescription": "Mô tả (tùy chọn)",
@@ -444,6 +489,9 @@
     "labelEndDate": "Ngày kết thúc",
     "labelMetric": "Chỉ số",
     "labelDirection": "Hướng",
+    "labelCategoryType": "Loại danh mục",
+    "labelTransferMeasure": "Thước đo chuyển khoản",
+    "transferMeasureBudgetVariance": "Không thể kết hợp thước đo chuyển khoản với chênh lệch ngân sách",
     "checkboxTransfers": "Bao gồm chuyển tiền",
     "checkboxFavourites": "Thêm vào mục yêu thích",
     "sortByPlaceholder": "Mặc định",
@@ -454,15 +502,27 @@
     "descriptionPlaceholder": "Mô tả ngắn về nội dung báo cáo này"
   },
   "customReportViewer": {
+    "noGroup": "Không có nhóm",
+    "otherSlices": "Khác ({count})",
+    "pieMagnitudeNote": "Kích thước mỗi lát biểu thị giá trị tuyệt đối. Tổng có tính đến dấu của từng số tiền.",
     "notFound": "Không tìm thấy báo cáo",
-    "labelTimeframe": "Khung thời gian",
     "useSavedTimeframe": "Sử dụng khung thời gian đã lưu",
-    "labelStartDate": "Ngày bắt đầu",
-    "labelEndDate": "Ngày kết thúc",
     "updating": "Đang cập nhật...",
     "generating": "Đang tạo báo cáo...",
     "noData": "Không tìm thấy dữ liệu cho tiêu chí đã chọn",
     "transactionCount": "{count, plural, one {# giao tác} other {# giao tác}}",
+    "measure": {
+      "netAmount": "Số tiền thuần",
+      "netCashMovement": "Biến động tiền thuần",
+      "unsignedTotal": "Tổng số tiền danh mục không tính dấu",
+      "unsignedAverage": "Trung bình số tiền danh mục không tính dấu",
+      "transfersOutgoing": "Chuyển khoản đi",
+      "transfersIncoming": "Chuyển khoản đến",
+      "transfersNet": "Chuyển khoản ròng"
+    },
+    "unknownKnownPart": "Không rõ (đã biết {amount})",
+    "partialRow": "(một phần: thiếu tỷ giá)",
+    "drillGroupFilterNote": "Các dòng không mở sổ giao dịch vì tìm kiếm giao dịch không thể diễn đạt bộ lọc nhóm danh mục của báo cáo này: bộ lọc kết hợp Không có nhóm với các nhóm khác, nêu một nhóm có * trong tên, hoặc sẽ làm tìm kiếm quá dài. Hãy đổi bộ lọc để bật chúng.",
     "truncatedNotice": "Báo cáo này đã chạm giới hạn số dòng và chỉ hiển thị các dòng cũ nhất, nên số liệu chưa đầy đủ. Hãy thu hẹp khoảng thời gian hoặc bộ lọc để xem tất cả.",
     "toasts": {
       "loadFailed": "Không thể tải báo cáo",
@@ -588,6 +648,7 @@
     "pdfTitle": "Báo cáo giao tác trùng lặp",
     "potentialDuplicates": "Có thể trùng lặp",
     "groupsFound": "nhóm được tìm thấy",
+    "veryHighConfidence": "Độ tin cậy rất cao",
     "highConfidence": "Độ tin cậy cao",
     "mediumConfidence": "Độ tin cậy trung bình",
     "potentialImpact": "Tác động tiềm năng",
@@ -595,23 +656,49 @@
     "sensitivityHigh": "Cao (±3 ngày)",
     "sensitivityMedium": "Trung bình (±1 ngày)",
     "sensitivityLow": "Thấp (chỉ cùng ngày)",
+    "rangeAll": "Tất cả",
     "empty": "Không tìm thấy giao tác trùng lặp tiềm năng. Hồ sơ của bạn có vẻ sạch!",
-    "confidence": "Độ tin cậy {level}",
+    "confidenceVeryHigh": "Độ tin cậy rất cao",
+    "confidenceHigh": "Độ tin cậy cao",
+    "confidenceMedium": "Độ tin cậy trung bình",
+    "confidenceLow": "Độ tin cậy thấp",
+    "reasonSameDateAmountPayeeCategory": "Cùng tài khoản, ngày, số tiền, người nhận và danh mục",
+    "reasonSameDateAmountPayee": "Cùng ngày, số tiền và người nhận",
+    "reasonSameDateAmount": "Cùng ngày và số tiền",
+    "reasonSamePayeeAmountWithinDays": "{days, plural, other {Cùng người nhận và số tiền trong vòng # ngày}}",
+    "reasonSameAmountWithinDays": "{days, plural, other {Cùng số tiền trong vòng # ngày}}",
     "transactionCount": "{count} giao tác",
     "unknownPayee": "Không xác định",
     "unknownAccount": "Tài khoản không xác định",
+    "uncategorized": "Chưa phân loại",
+    "splitCategory": "Phần chia",
+    "statusReconciled": "Đã điều hoà",
+    "statusCleared": "Đã xong",
+    "selectRow": "Chọn {payee} ngày {date}",
+    "selectDuplicatesLabel": "Chọn bản trùng:",
+    "selectLevel": "{level} ({count})",
+    "selectedCount": "{count, plural, =0 {Chưa chọn} other {Đã chọn #}}",
+    "clearSelection": "Xóa lựa chọn",
+    "deleteSelected": "{count, plural, =0 {Xóa mục đã chọn} other {Xóa mục đã chọn (#)}}",
+    "deleteConfirmTitle": "Xóa các giao tác đã chọn?",
+    "deleteConfirmMessage": "{count, plural, other {# giao tác sẽ bị xóa vĩnh viễn.}}",
+    "deleteConfirmMessageAllCopies": "{count, plural, other {# giao tác sẽ bị xóa vĩnh viễn.}} {groups, plural, other {Trong # nhóm, mọi bản sao đều được chọn nên sẽ không còn bản gốc nào.}}",
+    "deletedToast": "{count, plural, other {Đã xóa # giao tác trùng lặp}}",
+    "deleteFailed": "Không thể xóa các giao tác đã chọn.",
     "colDate": "Ngày",
     "colPayee": "Người nhận",
     "colDescription": "Mô tả",
+    "colCategory": "Danh mục",
     "colAccount": "Tài khoản",
     "colAmount": "Số tiền",
     "colConfidence": "Độ tin cậy",
     "colReason": "Lý do",
     "howDetectedTitle": "Cách phát hiện trùng lặp:",
+    "howDetectedVeryHigh": "Rất cao: Cùng tài khoản, ngày, số tiền, người nhận và danh mục",
     "howDetectedHigh": "Cao: Cùng ngày, số tiền và người nhận",
     "howDetectedMedium": "Trung bình: Cùng ngày và số tiền, hoặc cùng người nhận và số tiền trong vài ngày",
     "howDetectedLow": "Thấp: Cùng số tiền trong phạm vi ngày",
-    "howDetectedNote": "Nhấp vào giao tác để xem trong trang giao tác, nơi bạn có thể xóa các bản sao."
+    "howDetectedNote": "Đánh dấu các bản sao cần xóa, hoặc dùng Chọn bản trùng để đánh dấu mọi bản sao thừa ở một mức tin cậy, rồi nhấp Xóa mục đã chọn. Mỗi nhóm giữ lại một bản sao không đánh dấu: bản đã điều hoà, rồi bản đã xong, nếu không thì bản sớm nhất. Khi Khóa giao dịch đã đối soát đang bật trong Cài đặt, giao tác đã điều hoà không được tự động đánh dấu vì không thể xoá. Nhấp vào một giao tác để xem trên trang Giao tác."
   },
   "filterBuilder": {
     "noFilters": "Không có bộ lọc — bao gồm tất cả giao tác",
@@ -626,9 +713,39 @@
     "fieldCategory": "Danh mục",
     "fieldPayee": "Người nhận",
     "fieldTag": "Thẻ",
+    "fieldTagPattern": "Mẫu thẻ",
     "fieldText": "Văn bản",
     "categoryUncategorized": "Chưa phân loại",
-    "categoryTransfers": "Chuyển tiền"
+    "categoryTransfers": "Chuyển tiền",
+    "selectPlaceholder": {
+      "account": "Chọn tài khoản...",
+      "category": "Chọn danh mục...",
+      "payee": "Chọn người nhận...",
+      "tag": "Chọn thẻ..."
+    },
+    "allPayees": "Tất cả người nhận",
+    "allPayeesExcept": "Tất cả người nhận trừ {count}",
+    "onlyNoPayee": "Chỉ các giao dịch không có người nhận",
+    "tagPattern": {
+      "partLabel": "Phần của tên thẻ",
+      "opLabel": "Cách so khớp",
+      "termLabel": "Văn bản để so khớp",
+      "partName": "Tên thẻ",
+      "partKey": "Khóa thẻ",
+      "partValue": "Giá trị thẻ",
+      "opEquals": "là",
+      "opStartsWith": "bắt đầu bằng",
+      "opEndsWith": "kết thúc bằng",
+      "opContains": "chứa",
+      "opWildcard": "khớp mẫu",
+      "termPlaceholder": "Văn bản để so khớp...",
+      "wildcardPlaceholder": "vd. */??",
+      "wildcardHint": "Trong mẫu, * thay cho bất kỳ ký tự nào và ? thay cho đúng một ký tự.",
+      "addRule": "Thêm quy tắc",
+      "removeRule": "Xóa quy tắc",
+      "matchSummary": "{count, plural, =0 {Chưa có thẻ nào khớp.} other {Hôm nay khớp # thẻ.}} Các thẻ được thêm sau này nếu khớp sẽ tự động được đưa vào.",
+      "moreTags": "+{count} thẻ khác"
+    }
   },
   "flexGroupAnalysis": {
     "pdfTitle": "Phân tích nhóm linh hoạt",
@@ -670,10 +787,8 @@
     "pdfTitle": "Lịch sử điểm sức khỏe",
     "noBudgets": "Không tìm thấy ngân sách. Tạo ngân sách để xem lịch sử điểm sức khỏe.",
     "noHistory": "Chưa có lịch sử điểm sức khỏe.",
-    "months6": "6 tháng",
-    "months12": "12 tháng",
-    "months24": "24 tháng",
     "currentScore": "Điểm hiện tại",
+    "latestScore": "Điểm cuối cùng trong kỳ",
     "average": "Trung bình",
     "best": "Tốt nhất",
     "worst": "Tệ nhất",
@@ -715,9 +830,30 @@
     "totalSavings": "Tổng tiết kiệm",
     "savingsRate": "Tỷ lệ tiết kiệm",
     "savingsRateTooltip": "Tỷ lệ tiết kiệm: {rate}%",
+    "savingsRateWithheld": "Tỷ lệ tiết kiệm không khả dụng: không có tỷ giá cho {currencies}. Hãy thêm một tỷ giá ở trang Tiền tệ.",
+    "savingsRateWithheldExcluded": "Tỷ lệ tiết kiệm không khả dụng: {count, plural, other {# khoản không thể tính và đã bị loại bỏ}}.",
+    "colNote": "Ghi chú",
     "seriesIncome": "Thu nhập",
     "seriesExpenses": "Chi phí",
-    "seriesSavings": "Tiết kiệm"
+    "seriesSavings": "Tiết kiệm",
+    "includeRealizedGains": "Bao gồm lãi và lỗ vốn đã thực hiện",
+    "colOperatingResult": "Kết quả hoạt động",
+    "colRealizedGains": "Lãi đã thực hiện",
+    "colRealizedLosses": "Lỗ đã thực hiện",
+    "colTotalResult": "Kết quả tổng",
+    "totalOperatingResult": "Kết quả hoạt động",
+    "totalRealizedGains": "Lãi vốn đã thực hiện",
+    "totalRealizedLosses": "Lỗ vốn đã thực hiện",
+    "totalRealizedResult": "Tổng kết quả đã thực hiện",
+    "seriesRealizedGains": "Lãi đã thực hiện",
+    "seriesRealizedLosses": "Lỗ đã thực hiện",
+    "seriesTotalResult": "Kết quả tổng",
+    "operatingResultTooltip": "Kết quả hoạt động: {amount}",
+    "realizedUnknown": "Không thể tính lãi đã thực hiện của {count, plural, other {# giao dịch bán}}, nên khoản này bị loại ra và các tổng đã thực hiện chỉ hiển thị phần đã biết. Báo cáo Lãi đã thực hiện cho biết mỗi giao dịch bán còn thiếu gì.",
+    "realizedUnknownSecurities": "Chứng khoán: {securities}.",
+    "realizedMissingRates": "Không có tỷ giá cho {pairs}. Hãy thêm trên trang Tiền tệ.",
+    "realizedUnknownLink": "Mở báo cáo Lãi đã thực hiện",
+    "realizedGroupHint": "Giao dịch bán không thuộc nhóm danh mục nào, nên lãi đã thực hiện bị loại ra khi đang lọc hoặc nhóm theo nhóm danh mục."
   },
   "columnChooser": {
     "selectedColumns": "Cột đã chọn ({count})",
@@ -781,25 +917,29 @@
     "toasts": {
       "loadFailed": "Không thể tải báo cáo",
       "runFailed": "Không thể chạy báo cáo"
-    }
+    },
+    "currencyBase": "Cơ sở"
   },
   "investmentPerformance": {
     "pdfTitle": "Hiệu suất đầu tư",
     "allAccounts": "Tất cả tài khoản",
     "noHoldings": "Không tìm thấy vị thế đầu tư. Thêm chứng khoán vào tài khoản đầu tư để xem dữ liệu hiệu suất.",
     "unknownAccount": "Tài khoản không xác định",
+    "unknownSecurity": "Chứng khoán không xác định",
     "na": "N/A",
     "totalValue": "Tổng giá trị",
     "costBasis": "Cơ sở chi phí",
-    "totalGainLoss": "Tổng lãi/lỗ",
-    "gainPartialCaption": "Chỉ tính trên các khoản nắm giữ có giá",
+    "periodGainLoss": "Lãi/Lỗ",
+    "measuredFromClose": "Kể từ khi đóng cửa phiên giao dịch ngày {date}",
     "return": "Lợi nhuận",
     "viewHoldings": "Vị thế",
     "viewAllocation": "Phân bổ",
     "holdingsByMarketValue": "Vị thế theo giá trị thị trường",
     "holdingsDetail": "Chi tiết vị thế",
+    "holdingsDetailSubtitle": "Lãi/Lỗ và Lợi nhuận tính cho kỳ đã chọn, gồm cả cổ tức và giao dịch trong kỳ. % Thay đổi chỉ là biến động giá.",
     "assetAllocation": "Phân bổ tài sản",
     "accountCount": "({count} tài khoản)",
+    "soldInPeriod": "(đã bán trong kỳ này)",
     "tooltipValue": "Giá trị:",
     "tooltipGainLoss": "Lãi/Lỗ:",
     "colSecurity": "Chứng khoán",
@@ -809,9 +949,41 @@
     "colMarketValue": "Giá trị thị trường",
     "colGainLoss": "Lãi/Lỗ",
     "colReturn": "Lợi nhuận",
+    "colPriceChange": "% Thay đổi",
     "chartSubtitle": "Lợi nhuận tích lũy của mọi chứng khoán mà các tài khoản này nắm giữ trong khoảng thời gian đã chọn.",
+    "indexOverlayNote": "Các chỉ số thị trường được vẽ bằng nét đứt, quy về 0% tại thời điểm bắt đầu biểu đồ.",
     "chartLimitedNote": "Chỉ hiển thị {shown} vị thế lớn nhất theo giá trị thị trường (trong tổng số {total} đang nắm giữ).",
-    "rangeAll": "Tất cả"
+    "chartModeLabel": "Biểu đồ",
+    "chartMode": {
+      "portfolio": "Danh mục",
+      "account": "Theo tài khoản",
+      "security": "Theo chứng khoán"
+    },
+    "twrTitle": "Lợi suất theo thời gian",
+    "twrSubtitlePortfolio": "Lợi suất có trọng số thời gian của danh mục trong kỳ đã chọn. Nạp và rút tiền không làm dịch chuyển đường.",
+    "twrSubtitleAccounts": "Lợi suất có trọng số thời gian của từng tài khoản trong kỳ đã chọn. Nạp và rút tiền không làm dịch chuyển các đường.",
+    "twrPortfolioLine": "Danh mục",
+    "twrError": "Không thể tải lợi suất theo thời gian.",
+    "twrNoData": "Không có lịch sử để vẽ biểu đồ cho kỳ này.",
+    "twrWithheldTitle": "Không được vẽ",
+    "twrWithheldRow": "{label}: {reason}",
+    "twrReason": {
+      "noPrice": "thiếu giá trong một phần của kỳ này nên không thể tính lợi suất.",
+      "displayFx": "thiếu tỷ giá trong một phần của kỳ này nên không thể tính lợi suất.",
+      "noBaseline": "trong kỳ này không có khoản đầu tư nào để đo lợi suất.",
+      "noHistory": "không có lịch sử cho kỳ này."
+    },
+    "twrAccountsLimitedNote": "Chỉ vẽ {shown} tài khoản đầu tiên trong tổng số {total}.",
+    "rangeAll": "Tất cả",
+    "unattributedIncome": "Thu nhập không gắn với chứng khoán",
+    "pdfSecurity": "{symbol} - {name}",
+    "periodLoadFailed": "Không thể tải số liệu cho kỳ này. Hãy làm mới để thử lại.",
+    "periodUnpriced": "Lãi/Lỗ và Lợi nhuận là N/A cho {symbols}: có một ngày trong kỳ này không có giá. Hãy làm mới giá hoặc thêm giá trong lịch sử giá của chứng khoán.",
+    "periodNoRate": "Lãi/Lỗ và Lợi nhuận là N/A cho {symbols}: kỳ này cần một tỷ giá không có trong lịch sử đã lưu. Hãy thêm lịch sử tỷ giá cho loại tiền đó trên trang Tiền tệ.",
+    "priceChangeSplit": "% Thay đổi là N/A cho {symbols}: chứng khoán đã chia tách trong kỳ này nên giá trước và sau khi chia tách không so sánh được.",
+    "priceChangeNoClose": "% Thay đổi là N/A cho {symbols}: không có giá vào hoặc trước thời điểm đầu hay cuối kỳ này.",
+    "returnNoBase": "Lợi nhuận là N/A cho {symbols}: không có khoản nào được đầu tư vào chúng trong kỳ này, nên không có số tiền để đo lợi nhuận.",
+    "unattributedNoRate": "Thu nhập không gắn với chứng khoán là N/A: kỳ này cần một tỷ giá không có trong lịch sử đã lưu. Hãy thêm lịch sử tỷ giá cho loại tiền đó trên trang Tiền tệ."
   },
   "investmentTransactions": {
     "totalTransactions": "Tổng giao tác",
@@ -851,10 +1023,20 @@
     "actionCapitalGainLong": "Lãi vốn dài hạn",
     "actionRedeem": "Đáo hạn CD/trái phiếu",
     "actionReturnOfCapital": "Hoàn vốn",
-    "colCommission": "Hoa Hồng",
+    "actionShortSell": "Bán khống",
+    "actionBuyToCover": "Mua bù bán khống",
+    "actionCapitalGainMedium": "Lãi vốn trung hạn",
+    "actionReinvestCapitalGainMedium": "Tái đầu tư lãi vốn trung hạn",
+    "actionMiscIncome": "Thu nhập khác",
+    "actionMiscExpense": "Chi phí khác",
+    "actionOptionGrant": "Cấp quyền chọn",
+    "actionOptionVest": "Thụ hưởng quyền chọn",
+    "actionOptionExercise": "Thực hiện quyền chọn",
+    "actionOptionExpire": "Hết hạn quyền chọn",
+    "colCommission": "Phí/Thuế",
     "colPriceCurrency": "Đơn Vị Tiền Tệ Giá",
     "colAmountCurrency": "Đơn Vị Tiền Tệ Số Tiền",
-    "colCommissionCurrency": "Đơn Vị Tiền Tệ Hoa Hồng",
+    "colCommissionCurrency": "Đơn Vị Tiền Tệ Phí/Thuế",
     "truncatedNotice": "Chỉ liệt kê {shown, plural, other {# dòng}} đầu tiên. Các số liệu ở trên bao gồm mọi giao tác phù hợp.",
     "sortWithinCurrency": "Số tiền tính theo đơn vị tiền tệ riêng của từng chứng khoán, nên các dòng này được nhóm theo đơn vị tiền tệ trước khi sắp xếp theo giá trị.",
     "csvSummaryTitle": "Tóm tắt, đã quy đổi",
@@ -1076,7 +1258,8 @@
     "tooltipRow10th": "Phân vị 10",
     "tooltipRecurring": "Định kỳ · năm {startYear}–{endYear}",
     "tooltipRecurringOpen": "Định kỳ · năm {startYear}+",
-    "tooltipInflated": " (đã điều chỉnh lạm phát)"
+    "tooltipInflated": " (đã điều chỉnh lạm phát)",
+    "cashFlowFallbackName": "Dòng tiền"
   },
   "monteCarloResults": {
     "colYear": "Năm",
@@ -1134,6 +1317,7 @@
     "category": "Danh mục",
     "total": "Tổng",
     "avgPerMonth": "TB/tháng",
+    "avgPerYear": "TB/năm",
     "otherExpenses": "Chi phí khác",
     "otherIncome": "Thu nhập khác",
     "income": "Thu nhập",
@@ -1147,8 +1331,16 @@
     "totalTransfers": "Tổng chuyển tiền",
     "transferFrom": "Từ",
     "transferTo": "Đến",
+    "transferCategoryOut": "{name}, đi",
+    "transferCategoryIn": "{name}, đến",
     "overallTotal": "Tổng tổng cộng",
     "includeCurrentMonth": "Bao gồm tháng hiện tại",
+    "includeCurrentYear": "Bao gồm năm hiện tại",
+    "periodLabel": "Cột",
+    "periodMonthly": "Hàng tháng",
+    "periodYearly": "Hàng năm",
+    "rangeAll": "Tất cả",
+    "summaryOnly": "Chỉ tóm tắt",
     "csvParentColumn": "Danh mục cha"
   },
   "monthlyComparison": {
@@ -1250,6 +1442,7 @@
     "investmentResultTooltip": "Số tiền khoản đầu tư của bạn kiếm được: thay đổi giá trị của chứng khoán, đã trừ đi mua, bán, nạp, rút và tiền mặt chưa đầu tư, và cộng thêm cổ tức cùng lãi.",
     "investmentReturnTooltip": "Lợi nhuận tính theo trọng số thời gian chỉ tính trên chứng khoán. Tiền nạp vào hoặc rút ra trong một ngày không làm thay đổi con số này, và tiền mặt chưa đầu tư không nằm trong kết quả cũng như trong giá trị dùng để đo lường nó.",
     "incompleteTooltip": "Một số ngày trong khoảng thời gian này thiếu giá, tỷ giá hối đoái hoặc số dư tiền mặt, nên các số liệu phụ thuộc vào từng ngày sẽ không được hiển thị.",
+    "pointIncomplete": "Điểm này thiếu giá hoặc tỷ giá hối đoái, nên không thể tính được số liệu này. Mục Dữ liệu không đầy đủ trong khoảng thời gian đã chọn, bên dưới biểu đồ, cho biết những gì còn thiếu.",
     "measuredFromClose": "Kể từ khi đóng cửa phiên giao dịch ngày {date}",
     "notAvailable": "N/A",
     "intradayUnavailableTitle": "Chế độ xem nội ngày không khả dụng cho kết hợp tài khoản này",
@@ -1330,7 +1523,21 @@
     "csvUnknownCost": "Không rõ",
     "unknownBasisReason": "Không thể tính khoản lãi/lỗ này: vị thế có cổ phiếu được thêm vào mà không có chi phí, nên không biết chi phí của số cổ phiếu đã bán. Hãy mở giao dịch đã thêm chúng và nhập giá.",
     "knownPart": "Phần đã biết: {amount}",
-    "unknownCostNotice": "{count, plural, one {# giao dịch bán} other {# giao dịch bán}} có chi phí không rõ, vì cổ phiếu được thêm vào mà không có giá. Không có lãi/lỗ nào được đưa ra cho {count, plural, one {giao dịch đó} other {các giao dịch đó}}, nên tổng lãi/lỗ chỉ hiển thị phần đã biết."
+    "unknownCostNotice": "{count, plural, one {# giao dịch bán} other {# giao dịch bán}} có chi phí không rõ, vì cổ phiếu được thêm vào mà không có giá. Không có lãi/lỗ nào được đưa ra cho {count, plural, one {giao dịch đó} other {các giao dịch đó}}, nên tổng lãi/lỗ chỉ hiển thị phần đã biết.",
+    "gainerCount": "{count} khoản lãi",
+    "loserCount": "{count} khoản lỗ",
+    "byMonthTitle": "Lãi đã thực hiện theo tháng",
+    "byYearTitle": "Lãi đã thực hiện theo năm",
+    "colPeriod": "Kỳ",
+    "groupByLabel": "Nhóm theo",
+    "groupBySecurity": "Chứng khoán",
+    "groupByDate": "Ngày",
+    "periodLabel": "Nhóm theo ngày",
+    "periodMonth": "Tháng",
+    "periodYear": "Năm",
+    "periodAutoTitle": "Được gợi ý theo độ dài của khoảng thời gian này",
+    "unknownGainShort": "Không rõ lãi",
+    "unknownPeriodsNote": "Không vẽ cột cho {periods}: {count, plural, other {kỳ này có giao dịch bán}} với giá vốn không rõ, nên không thể tính lãi. Trỏ vào hoặc chạm vào một kỳ để xem phần đã biết."
   },
   "recurringExpenses": {
     "recurringExpenses": "Chi phí định kỳ",
@@ -1372,17 +1579,16 @@
     "pdfSubtitle": "Đã xác định {count} người nhận định kỳ"
   },
   "savingsRate": {
+    "rateWithheld": "Không có tỷ lệ tiết kiệm: một loại tiền tệ chưa có tỷ giá cho tháng này. Hãy thêm tỷ giá ở trang Tiền tệ.",
     "noBudgets": "Không tìm thấy ngân sách. Tạo ngân sách để xem tỷ lệ tiết kiệm của bạn.",
     "noData": "Chưa có dữ liệu tỷ lệ tiết kiệm.",
     "targetLabel": "Mục tiêu:",
     "targetPrefix": "Mục tiêu {rate}%",
     "currentRate": "Tỷ lệ hiện tại",
+    "latestRate": "Tỷ lệ cuối cùng trong kỳ",
     "averageRate": "Tỷ lệ trung bình",
     "targetRate": "Tỷ lệ mục tiêu",
     "totalSaved": "Tổng đã tiết kiệm",
-    "months6": "6 tháng",
-    "months12": "12 tháng",
-    "months24": "24 tháng",
     "monthlyBreakdown": "Phân tích hàng tháng",
     "tooltipIncome": "Thu nhập: {amount}",
     "tooltipExpenses": "Chi phí: {amount}",
@@ -1523,7 +1729,9 @@
     "indexRegions": {
       "NORTH_AMERICA": "Bắc Mỹ",
       "EUROPE": "Châu Âu",
-      "ASIA_PACIFIC": "Châu Á - Thái Bình Dương"
+      "ASIA_PACIFIC": "Châu Á - Thái Bình Dương",
+      "LATIN_AMERICA": "Mỹ Latinh",
+      "AFRICA_MIDDLE_EAST": "Châu Phi và Trung Đông"
     }
   },
   "securityTypeAllocation": {
@@ -1599,32 +1807,83 @@
   },
   "taxSummary": {
     "taxYear": "Năm thuế:",
-    "totalIncome": "Tổng thu nhập",
-    "totalExpenses": "Tổng chi phí",
-    "potentialDeductions": "Khấu trừ tiềm năng",
+    "manageFormsLink": "Quản lý biểu mẫu và dòng thuế",
+    "yearRange": "{start} đến {end}",
+    "heading": "Năm tính thuế {label}",
     "forReferenceOnly": "Chỉ để tham khảo",
     "forReferenceOnlyDesc": "Tóm tắt này dựa trên việc phát hiện danh mục tự động và có thể không bao gồm tất cả giao tác liên quan đến thuế. Tham khảo chuyên gia thuế để chuẩn bị thuế chính xác.",
-    "incomeBySource": "Thu nhập theo nguồn",
-    "noIncome": "Không có thu nhập nào được ghi lại cho năm {year}",
-    "totalIncomeLabel": "Tổng thu nhập",
-    "potentiallyDeductible": "Chi phí có thể khấu trừ thuế",
-    "noDeductible": "Không phát hiện chi phí có thể khấu trừ. Các danh mục chứa từ khóa như \"y tế\", \"từ thiện\", \"giáo dục\", \"chăm sóc trẻ em\" hoặc \"RRSP\" sẽ xuất hiện ở đây.",
-    "totalPotentialDeductions": "Tổng khấu trừ tiềm năng",
-    "allExpensesByCategory": "Tất cả chi phí theo danh mục",
-    "totalExpensesLabel": "Tổng chi phí",
-    "csvColSection": "Phần",
+    "tiles": {
+      "taxableIncome": "Thu nhập chịu thuế",
+      "nonTaxableIncome": "Thu nhập không chịu thuế",
+      "deductible": "Khoản khấu trừ có thể yêu cầu",
+      "credit": "Tín dụng thuế có thể yêu cầu",
+      "taxPaid": "Thuế đã nộp",
+      "ofTotal": "trên tổng {amount} đã ghi",
+      "ofKnownTotal": "trên ít nhất {amount} đã ghi"
+    },
+    "knownSubtotalOf": "{label} (tổng phụ đã biết)",
+    "treatments": {
+      "TAXABLE_INCOME": "Thu nhập chịu thuế",
+      "NON_TAXABLE_INCOME": "Thu nhập không chịu thuế",
+      "DEDUCTIBLE": "Chi phí được khấu trừ",
+      "CREDIT": "Tín dụng thuế",
+      "TAX_PAID": "Thuế đã nộp",
+      "INFORMATIONAL": "Chỉ để tham khảo"
+    },
+    "colName": "Biểu mẫu, dòng và danh mục",
+    "colTotal": "Tổng",
+    "colClaimable": "Có thể yêu cầu",
+    "colReceipts": "Biên lai",
+    "sectionTotal": "Tổng {amount}",
+    "sectionKnownTotal": "Tổng phụ đã biết {amount}",
+    "sectionClaimable": "Có thể yêu cầu {amount}",
+    "sectionKnownClaimable": "Tổng phụ có thể yêu cầu đã biết {amount}",
+    "unassignedForm": "Chưa gán",
+    "formWithCopy": "{form} (bản sao {copy})",
+    "lineWithNumber": "{number} {name}",
+    "noLine": "Không có dòng",
+    "expand": "Hiện {name}",
+    "collapse": "Ẩn {name}",
+    "coverage": "{withAttachment} trên {count} có biên lai",
+    "missingReceiptsLink": "{withAttachment} trên {count} có biên lai. Hiện {missing, plural, other {# giao dịch}} không có biên lai",
+    "noCoverage": "Không có giao dịch trong sổ cái",
+    "partialFigure": "Một phần: không có tỷ giá sang {displayCurrency} cho {currencies}, nên các khoản bằng {currencies} bị bỏ qua. Hãy thêm tỷ giá trên trang Tiền tệ.",
+    "partialFigureGeneric": "Một phần: một số khoản không thể quy đổi sang {displayCurrency} và bị bỏ qua.",
+    "untrackedHint": "{count, plural, other {# danh mục có giao dịch trong {label}}} không được đưa vào báo cáo thuế. <link>Xem lại danh mục</link>",
+    "uncountedTransfersHint": "{count, plural, other {# khoản chuyển tiền được khấu trừ hoặc tín dụng thuế trong {label}}} không được tính vì tiền không đi vào tài khoản nào của bạn được đánh dấu ưu đãi thuế. Bật Ưu đãi thuế trong cài đặt của tài khoản RRSP, IRA, HSA hoặc tài khoản tương tự để tính các khoản đóng góp vào đó. <link>Mở tài khoản</link>",
+    "requiredTagsBadge": "Chỉ khi có thẻ {tags}",
+    "payeesBadge": {
+      "only": "Chỉ cho {payees}",
+      "except": "Tất cả người nhận trừ {payees}"
+    },
+    "mixedRulesBadge": "Được tính theo nhiều quy tắc người nhận",
+    "inPlansBadge": "{count, plural, other {# giao dịch khác được tính trong kế hoạch hưu trí}}",
+    "planBadge": "Kế hoạch hưu trí",
+    "planWindowName": "{name} ({start} đến {end})",
+    "planWindowHint": "Số liệu kế hoạch hưu trí tính các khoản đóng góp trong kỳ đóng góp riêng của kế hoạch, không phải năm thuế. <link>Mở tài khoản hưu trí</link>",
+    "emptyTitle": "Không có danh mục nào được đưa vào thuế có giao dịch trong {label}",
+    "emptyIncludeHint": "Để thêm một danh mục vào báo cáo này, hãy mở danh mục trên trang <categories>Danh mục</categories>, bật <b>Đưa vào báo cáo thuế</b> và chọn <b>Cách xử lý thuế</b>.",
+    "emptyFormsHint": "Để nhóm báo cáo theo tờ khai thuế của bạn, hãy tạo biểu mẫu và dòng trên trang <forms>Biểu mẫu và dòng thuế</forms>. Nút <b>Gợi ý danh mục thuế</b> ở đó cũng có thể đề xuất các danh mục nên đưa vào.",
+    "emptyCategoriesAction": "Mở Danh mục",
+    "emptyTaxFormsAction": "Mở Biểu mẫu và dòng thuế",
+    "csvColForm": "Biểu mẫu",
+    "csvColCopy": "Bản sao",
+    "csvColLineNumber": "Số dòng",
+    "csvColLineName": "Tên dòng",
     "csvColCategory": "Danh mục",
+    "csvColRequiredTags": "Chỉ khi có thẻ",
+    "csvColPayees": "Người nhận được tính",
+    "csvColTreatment": "Cách xử lý",
+    "csvColPercentage": "Tỷ lệ phần trăm",
     "csvColAmount": "Số tiền",
-    "csvSectionIncome": "Thu nhập",
-    "csvSectionDeductions": "Khấu trừ tiềm năng",
-    "csvSectionExpenses": "Chi phí",
-    "csvSectionTotals": "Tổng cộng",
-    "csvTotalIncome": "Tổng thu nhập",
-    "csvTotalExpenses": "Tổng chi phí",
-    "csvTotalDeductions": "Tổng khấu trừ",
-    "pdfTitlePrefix": "Tóm tắt thuế - ",
-    "pdfIncomeExpensesDeductions": "Thu nhập: {income} | Chi phí: {expenses} | Khấu trừ: {deductions}",
-    "pdfTotalsLabel": "Tổng thu nhập / Chi phí / Khấu trừ"
+    "csvColClaimable": "Có thể yêu cầu",
+    "csvColTransactions": "Giao dịch",
+    "csvColWithReceipts": "Có biên lai",
+    "csvColMissingRates": "Không có tỷ giá cho",
+    "csvColWindowStart": "Ngày bắt đầu kỳ kế hoạch",
+    "csvColWindowEnd": "Ngày kết thúc kỳ kế hoạch",
+    "pdfTitle": "Tóm tắt thuế {label}",
+    "pdfPartialSuffix": "{amount} (một phần)"
   },
   "payrollDeductions": {
     "year": "Năm",
@@ -1721,6 +1980,7 @@
     },
     "csvColBillName": "Tên hóa đơn",
     "csvColDueDate": "Ngày đến hạn",
+    "csvColKind": "Loại",
     "csvColAmount": "Số tiền",
     "csvColCurrency": "Tiền tệ",
     "csvColFrequency": "Tần suất",
@@ -1729,6 +1989,14 @@
     "csvStatusOverdue": "Quá hạn",
     "csvStatusAuto": "Tự động",
     "csvStatusManual": "Thủ công",
+    "kind": {
+      "bill": "Hóa đơn",
+      "deposit": "Tiền gửi",
+      "transfer": "Chuyển khoản",
+      "investment": "Đầu tư",
+      "reminder": "Nhắc nhở",
+      "unknown": "Không rõ"
+    },
     "amountUnavailable": "Không có",
     "occurrencesUnavailable": "Không thể tải các lần phát sinh dự kiến, vì vậy lịch và số tiền bên dưới không khả dụng. Các hóa đơn của bạn không bị ảnh hưởng.",
     "csvAmountUnavailable": "Không có (không có tỷ giá hiện tại)",
@@ -1736,7 +2004,8 @@
     "pdfSubtitle": "{month} | {count} hóa đơn đang hoạt động",
     "pdfActiveBills": "Hóa đơn đang hoạt động",
     "pdfOverdue": "Quá hạn",
-    "pdfThisMonth": "Tháng này"
+    "pdfThisMonth": "Tháng này",
+    "estimated": "Ước tính"
   },
   "weekendVsWeekday": {
     "noData": "Không tìm thấy giao tác chi phí nào trong kỳ này.",
@@ -1767,11 +2036,6 @@
     "pdfAvgWeekday": "Giao tác TB ngày thường"
   },
   "yearOverYear": {
-    "compareLabel": "So sánh:",
-    "years2": "2 năm",
-    "years3": "3 năm",
-    "years4": "4 năm",
-    "years5": "5 năm",
     "income": "Thu nhập",
     "expenses": "Chi phí",
     "savings": "Tiết kiệm",
@@ -1836,6 +2100,59 @@
     "errors": {
       "loadScenarioFailed": "Không thể tải kịch bản.",
       "simulationFailed": "Mô phỏng thất bại."
+    },
+    "metricHeader": "Chỉ số",
+    "csvGroup": "Nhóm",
+    "cached": "đã lưu đệm",
+    "rerun": "Chạy lại",
+    "running": "Đang chạy…",
+    "scenarioMissing": "Kịch bản không còn tồn tại",
+    "retry": "Thử lại",
+    "yes": "Có",
+    "no": "Không",
+    "truncated": "Đang hiển thị {max} kịch bản đầu tiên trong số {total}. Bạn có thể so sánh tối đa {max} kịch bản cùng lúc.",
+    "groups": {
+      "identity": "Nhận dạng",
+      "inputs": "Đầu vào",
+      "finalDistribution": "Phân phối cuối cùng",
+      "finalYearBands": "Dải phân vị năm cuối",
+      "performance": "Tóm tắt hiệu suất",
+      "outcome": "Kết quả"
+    },
+    "metrics": {
+      "withPercentile": "{label} ({percentile})",
+      "finalYearBand": "{percentile} (năm cuối)",
+      "name": "Tên",
+      "lastRunAt": "Lần chạy gần nhất",
+      "startingValue": "Giá trị ban đầu",
+      "yearsToRetirement": "Số năm đến khi nghỉ hưu",
+      "annualContribution": "Đóng góp hằng năm",
+      "contributionGrowthRate": "Tăng trưởng đóng góp",
+      "yearsInRetirement": "Số năm nghỉ hưu",
+      "annualWithdrawal": "Rút tiền hằng năm",
+      "expectedReturn": "Lợi nhuận kỳ vọng",
+      "volatility": "Biến động",
+      "inflationRate": "Tỷ lệ lạm phát",
+      "simulationCount": "Số lần mô phỏng",
+      "accountCount": "Tài khoản",
+      "showRealValues": "Hiển thị theo giá trị hiện tại",
+      "useHistoricalReturns": "Lợi nhuận lịch sử",
+      "targetValue": "Giá trị mục tiêu",
+      "mean": "Trung bình",
+      "median": "Trung vị",
+      "stdev": "Độ lệch chuẩn",
+      "depletionRate": "Tỷ lệ cạn vốn",
+      "successRate": "Tỷ lệ thành công",
+      "twrNominal": "Lợi nhuận theo thời gian (danh nghĩa)",
+      "twrReal": "Lợi nhuận theo thời gian (thực)",
+      "endBalanceNominal": "Số dư cuối kỳ (danh nghĩa)",
+      "endBalanceReal": "Số dư cuối kỳ (thực)",
+      "meanReturnNominal": "Lợi nhuận bình quân năm (danh nghĩa)",
+      "annualizedVolatility": "Biến động quy năm",
+      "maxDrawdown": "Mức sụt giảm tối đa",
+      "maxDrawdownExcludingCashflows": "Sụt giảm tối đa (trừ dòng tiền)",
+      "safeWithdrawalRate": "Tỷ lệ rút tiền an toàn",
+      "perpetualWithdrawalRate": "Tỷ lệ rút tiền vĩnh viễn"
     }
   },
   "editReport": {
@@ -1859,7 +2176,8 @@
       "TABLE": "Bảng",
       "LINE_CHART": "Biểu đồ đường",
       "BAR_CHART": "Biểu đồ cột",
-      "PIE_CHART": "Biểu đồ tròn"
+      "PIE_CHART": "Biểu đồ tròn",
+      "PIVOT_TABLE": "Bảng tổng hợp (Pivot)"
     },
     "timeframe": {
       "LAST_7_DAYS": "7 ngày qua",
@@ -1880,7 +2198,8 @@
       "MONTH": "Tháng",
       "WEEK": "Tuần",
       "DAY": "Ngày",
-      "TAG": "Thẻ"
+      "TAG": "Thẻ",
+      "CATEGORY_GROUP": "Nhóm danh mục"
     },
     "metric": {
       "NONE": "Không tổng hợp",
@@ -1889,10 +2208,24 @@
       "AVERAGE": "Số tiền trung bình",
       "BUDGET_VARIANCE": "Phương sai ngân sách"
     },
+    "transferMeasure": {
+      "NONE": "Không có (thu nhập và chi phí)",
+      "OUTGOING": "Chuyển khoản đi",
+      "INCOMING": "Chuyển khoản đến",
+      "NET": "Chuyển khoản ròng"
+    },
+    "categoryType": {
+      "ALL": "Tất cả",
+      "INCOME": "Thu nhập",
+      "EXPENSE": "Chi phí",
+      "UNCATEGORIZED": "Chưa phân loại"
+    },
     "direction": {
       "INCOME_ONLY": "Chỉ thu nhập",
       "EXPENSES_ONLY": "Chỉ chi phí",
-      "BOTH": "Cả hai"
+      "BOTH": "Cả hai",
+      "INCOMING": "Tiền vào",
+      "OUTGOING": "Tiền ra"
     },
     "sortDirection": {
       "ASC": "Tăng dần",
@@ -1909,8 +2242,12 @@
       "MEMO": "Ghi nhớ",
       "CATEGORY": "Danh mục",
       "ACCOUNT": "Tài khoản",
+      "ACCOUNT_AMOUNT": "Số tiền (tiền tệ tài khoản)",
+      "ORIGINAL_AMOUNT": "Số tiền (tiền tệ gốc)",
       "TAG": "Thẻ"
-    }
+    },
+    "accountCurrency": "Tiền tệ tài khoản",
+    "originalCurrency": "Tiền tệ gốc"
   },
   "investmentReportLabels": {
     "groupBy": {
@@ -1922,7 +2259,175 @@
     "sortDirection": {
       "ASC": "Tăng dần",
       "DESC": "Giảm dần"
-    }
+    },
+    "columns": {
+      "symbol": {
+        "label": "Mã",
+        "description": "Mã chứng khoán của công ty."
+      },
+      "name": {
+        "label": "Tên",
+        "description": "Tên của khoản đầu tư."
+      },
+      "securityType": {
+        "label": "Loại",
+        "description": "Loại đầu tư, chẳng hạn như cổ phiếu, ETF, quỹ tương hỗ hoặc trái phiếu."
+      },
+      "currency": {
+        "label": "Tiền tệ",
+        "description": "Loại tiền tệ làm cơ sở cho thông tin được hiển thị."
+      },
+      "account": {
+        "label": "Tài khoản",
+        "description": "Tài khoản đầu tư nắm giữ chứng khoán này."
+      },
+      "quantity": {
+        "label": "Số lượng",
+        "description": "Số cổ phần bạn nắm giữ của một chứng khoán."
+      },
+      "averageCost": {
+        "label": "Giá vốn bình quân",
+        "description": "Giá vốn bình quân trên mỗi cổ phần, bao gồm hoa hồng, mà bạn đã trả cho chứng khoán này."
+      },
+      "costBasis": {
+        "label": "Cơ sở chi phí",
+        "description": "Tổng chi phí, bao gồm hoa hồng và phí, của tất cả cổ phần của một khoản đầu tư."
+      },
+      "lastPrice": {
+        "label": "Giá gần nhất",
+        "description": "Giá giao dịch gần nhất của chứng khoán."
+      },
+      "marketValue": {
+        "label": "Giá trị thị trường",
+        "description": "Giá trị thị trường của khoản đầu tư theo giá gần nhất."
+      },
+      "gain": {
+        "label": "Lãi/lỗ",
+        "description": "Lãi hoặc lỗ của bạn đối với chứng khoán này. Giá trị thị trường hiện tại cộng thu nhập, trừ cơ sở chi phí."
+      },
+      "gainPercent": {
+        "label": "%Lãi/lỗ",
+        "description": "Tỷ lệ phần trăm lãi hoặc lỗ của khoản đầu tư dựa trên chi phí."
+      },
+      "priceAppreciation": {
+        "label": "Tăng giá",
+        "description": "Lãi hoặc lỗ của bạn do biến động giá. Giá trị thị trường hiện tại trừ cơ sở chi phí."
+      },
+      "portfolioPercent": {
+        "label": "% danh mục đầu tư",
+        "description": "Tỷ lệ phần trăm tổng danh mục đầu tư của bạn được đầu tư vào chứng khoán này theo giá trị thị trường."
+      },
+      "open": {
+        "label": "Mở cửa",
+        "description": "Giá giao dịch đầu tiên của chứng khoán trong ngày giao dịch."
+      },
+      "dayHigh": {
+        "label": "Cao nhất (Cao nhất ngày)",
+        "description": "Giá giao dịch cao nhất của chứng khoán trong ngày."
+      },
+      "dayLow": {
+        "label": "Thấp nhất (Thấp nhất ngày)",
+        "description": "Giá giao dịch thấp nhất của chứng khoán trong ngày."
+      },
+      "previousClose": {
+        "label": "Đóng cửa",
+        "description": "Giá giao dịch cuối cùng của chứng khoán trong ngày giao dịch trước đó."
+      },
+      "change": {
+        "label": "Thay đổi",
+        "description": "Chênh lệch trên mỗi cổ phần giữa giá đóng cửa ngày trước và giá gần nhất."
+      },
+      "changePercent": {
+        "label": "%Thay đổi",
+        "description": "Chênh lệch phần trăm giữa giá đóng cửa ngày trước và giá hiện tại."
+      },
+      "todaysTotalChange": {
+        "label": "Tổng thay đổi hôm nay",
+        "description": "Lãi hoặc lỗ của bạn hôm nay: thay đổi trên mỗi cổ phần kể từ lần đóng cửa trước nhân với số cổ phần của bạn."
+      },
+      "volume": {
+        "label": "Khối lượng",
+        "description": "Tổng số đơn vị của khoản đầu tư được giao dịch trong ngày giao dịch gần nhất."
+      },
+      "lastTransactionDate": {
+        "label": "Ngày giao dịch gần nhất",
+        "description": "Ngày gần nhất khoản đầu tư được giao dịch."
+      },
+      "income": {
+        "label": "Thu nhập",
+        "description": "Tiền lãi, cổ tức và phân phối lãi vốn bạn đã nhận từ một khoản đầu tư, dù được trả bằng tiền mặt hay tái đầu tư."
+      },
+      "commissions": {
+        "label": "Phí và thuế",
+        "description": "Phí và thuế của mọi giao dịch và phân phối của một khoản đầu tư. Phí và thuế của một giao dịch nằm trong cơ sở chi phí hoặc tiền bán của giao dịch đó, nên cũng nằm trong lãi/lỗ."
+      },
+      "purchases": {
+        "label": "Mua vào",
+        "description": "Tổng chi phí mua vào (không bao gồm thu nhập tái đầu tư) của khoản đầu tư này."
+      },
+      "sales": {
+        "label": "Bán ra",
+        "description": "Tổng số tiền bán ra của khoản đầu tư này."
+      },
+      "reinvestments": {
+        "label": "Tái đầu tư",
+        "description": "Tổng thu nhập tái đầu tư của khoản đầu tư này: chi phí của số cổ phần mà mỗi lần tái đầu tư đã thêm vào. Cũng được tính vào Thu nhập."
+      },
+      "realizedGains": {
+        "label": "Lãi đã thực hiện",
+        "description": "Lãi từ các cổ phần đã thực sự bán. Không bao gồm thay đổi giá trị của các cổ phần bạn vẫn nắm giữ."
+      },
+      "exchangeRate": {
+        "label": "Tỷ giá",
+        "description": "Tỷ giá dùng để quy đổi khoản đầu tư này sang tiền tệ cơ sở của bạn."
+      },
+      "lastUpdated": {
+        "label": "Cập nhật lần cuối",
+        "description": "Ngày của giá được lưu gần nhất cho chứng khoán này."
+      },
+      "fiftyTwoWeekHigh": {
+        "label": "Cao nhất 52 tuần",
+        "description": "Giá giao dịch cao nhất của chứng khoán trong 52 tuần qua (từ lịch sử giá đã lưu)."
+      },
+      "fiftyTwoWeekLow": {
+        "label": "Thấp nhất 52 tuần",
+        "description": "Giá giao dịch thấp nhất của chứng khoán trong 52 tuần qua (từ lịch sử giá đã lưu)."
+      },
+      "totalReturn1Week": {
+        "label": "Tổng lợi nhuận - 1 tuần",
+        "description": "Tỷ suất lợi nhuận một tuần (Modified Dietz): giá trị thị trường hiện tại cộng thu nhập và tiền bán, trừ giá trị thị trường đầu kỳ và tiền mua, chia cho giá trị thị trường đầu kỳ cộng tiền mua và trừ tiền bán, mỗi khoản được gia quyền theo số ngày đã đầu tư."
+      },
+      "totalReturn4Weeks": {
+        "label": "Tổng lợi nhuận - 4 tuần",
+        "description": "Tỷ suất lợi nhuận đầu tư bốn tuần."
+      },
+      "totalReturn3Month": {
+        "label": "Tổng lợi nhuận - 3 tháng",
+        "description": "Tỷ suất lợi nhuận đầu tư ba tháng."
+      },
+      "totalReturn1Year": {
+        "label": "Tổng lợi nhuận - 1 năm",
+        "description": "Tỷ suất lợi nhuận đầu tư một năm."
+      },
+      "totalReturn3Year": {
+        "label": "Tổng lợi nhuận - 3 năm",
+        "description": "Tỷ suất lợi nhuận đầu tư ba năm."
+      },
+      "totalReturnYtd": {
+        "label": "Tổng lợi nhuận - Từ đầu năm",
+        "description": "Tỷ suất lợi nhuận đầu tư từ đầu năm đến nay."
+      },
+      "totalReturnAllDates": {
+        "label": "Tổng lợi nhuận - Mọi ngày",
+        "description": "Tỷ suất lợi nhuận đầu tư trong toàn bộ thời gian nắm giữ."
+      },
+      "totalAnnualizedReturn": {
+        "label": "Tổng lợi nhuận hằng năm",
+        "description": "Tỷ suất lợi nhuận đầu tư hằng năm, được dự phóng hoặc tính bình quân cho một năm."
+      }
+    },
+    "removeColumn": "Xóa {column}",
+    "addColumn": "Thêm {column}"
   },
   "monteCarloSaveAs": {
     "nameRequired": "Tên là bắt buộc"
@@ -1946,6 +2451,9 @@
     "weightingNoPrice": "Không có giá cho {symbols}: làm mới hoặc thêm giá trên trang chứng khoán.",
     "weightingNoRate": "Không có tỷ giá cho {pairs}: thêm tỷ giá trên trang Tiền tệ."
   },
+  "provisionalData": {
+    "notice": "Bao gồm số tiền ước tính: {count, plural, other {# số tiền trong các con số này là ước tính}} do Monize tính theo tỷ giá lịch sử cho phía bên kia của một giao dịch chuyển tiền giữa các loại tiền tệ, cho đến khi tệp riêng của tài khoản đó được nhập hoặc số tiền được xác nhận. Tìm is:provisional trong giao dịch để liệt kê chúng."
+  },
   "sankey": {
     "help": "Tiền vào chảy qua phần giữa tới những gì đã chi tiêu, phần đã tiết kiệm hoặc đầu tư và phần đã trả nợ. Theo mặc định, báo cáo bao gồm các tài khoản thanh toán, tiết kiệm, tiền mặt, thẻ tín dụng và hạn mức tín dụng đang mở của bạn, và chuyển khoản giữa hai tài khoản trong số đó không được hiển thị. Hãy bỏ một tài khoản tiết kiệm khỏi bộ lọc tài khoản để xem bạn đã chuyển bao nhiêu vào đó. Thanh toán thẻ tín dụng không bao giờ là trả nợ: các giao dịch mua mà nó tất toán đã được tính là chi tiêu.",
     "depthLabel": "Mức chi tiết",
@@ -1957,6 +2465,8 @@
     "cardOutflows": "Chuyển khoản đi",
     "unknown": "Không xác định",
     "knownPartOnly": "Chỉ phần quy đổi được mới được vẽ.",
+    "roundingNote": "Tổng của mỗi phía được làm tròn một lần rồi chia cho các dòng tiền của nó, nên biểu đồ khớp chính xác. Vì vậy, một danh mục ở đây có thể chênh một xu, hoặc đơn vị nhỏ nhất của tiền tệ của bạn, so với cùng danh mục đó trong Chi tiêu theo danh mục hoặc Thu nhập theo nguồn, nơi mỗi danh mục được làm tròn riêng.",
+    "expenseRefund": "{category} (hoàn tiền chi tiêu)",
     "netRefund": "Hoàn tiền ròng: danh mục con này nhận về nhiều hơn số đã chi.",
     "excludedCount": "{count, plural, other {# khoản tiền không thể quy đổi và bị loại khỏi các số liệu ở trên.}}",
     "noData": "Không có thu nhập, chi tiêu hoặc chuyển khoản trong kỳ này",
@@ -1997,5 +2507,94 @@
   },
   "pdfExport": {
     "generatedAt": "Đã tạo: {timestamp}"
+  },
+  "statement": {
+    "item": "Khoản mục",
+    "amount": "Số tiền",
+    "share": "Tỷ trọng"
+  },
+  "reportValidation": {
+    "nameRequired": "Tên là bắt buộc",
+    "transferMeasureWithBudgetVariance": "Không thể kết hợp thước đo chuyển khoản với chênh lệch ngân sách",
+    "customStartRequired": "Ngày bắt đầu là bắt buộc cho khung thời gian tùy chỉnh",
+    "customEndRequired": "Ngày kết thúc là bắt buộc cho khung thời gian tùy chỉnh"
+  },
+  "securityFallback": {
+    "symbol": "Không xác định",
+    "name": "Chứng khoán không xác định"
+  },
+  "pivot": {
+    "total": "Tổng",
+    "corner": "{rows} / {columns}",
+    "swap": "Hoán đổi hàng và cột",
+    "expand": "Mở rộng {name}",
+    "collapse": "Thu gọn {name}",
+    "knownPart": "Không xác định ({amount} đã biết)",
+    "partial": "(một phần)",
+    "shareColumn": "{name} (%)",
+    "withShare": "{amount} ({share})",
+    "overlapNote": "Một giao dịch có nhiều thẻ khớp sẽ xuất hiện dưới từng thẻ, nên tổng của các tiêu đề này có thể lớn hơn tổng cộng. Tổng cộng chỉ tính mỗi giao dịch một lần.",
+    "ownPostings": "{name} (riêng)",
+    "drill": "Hiển thị các giao dịch trong {where}: {amount}",
+    "drillAll": "Hiển thị mọi giao dịch trong báo cáo: {amount}",
+    "special": {
+      "uncategorized": "Chưa phân loại",
+      "noCategory": "Không có danh mục",
+      "noGroup": "Không có nhóm",
+      "noPayee": "Không có người nhận",
+      "untagged": "Chưa gắn thẻ",
+      "noValue": "Không có {key}"
+    },
+    "pivotField": {
+      "CATEGORY": "Danh mục",
+      "CATEGORY_GROUP": "Nhóm danh mục",
+      "PAYEE": "Người nhận",
+      "ACCOUNT": "Tài khoản",
+      "ACCOUNT_TYPE": "Loại tài khoản",
+      "TAG": "Thẻ",
+      "TAG_KEY": "Khóa thẻ",
+      "YEAR": "Năm",
+      "QUARTER": "Quý",
+      "MONTH": "Tháng",
+      "WEEK": "Tuần"
+    },
+    "investmentPivotField": {
+      "ACCOUNT": "Tài khoản",
+      "SECURITY": "Chứng khoán",
+      "SECURITY_TYPE": "Loại chứng khoán",
+      "CURRENCY": "Tiền tệ"
+    },
+    "sort": {
+      "LABEL_ASC": "Tên, A đến Z",
+      "LABEL_DESC": "Tên, Z đến A",
+      "TOTAL_DESC": "Tổng, cao nhất trước",
+      "TOTAL_ASC": "Tổng, thấp nhất trước"
+    },
+    "percentOf": {
+      "NONE": "Không hiển thị phần trăm",
+      "ROW": "Phần trăm của tổng hàng",
+      "COLUMN": "Phần trăm của tổng cột",
+      "GRAND": "Phần trăm của tổng cộng"
+    },
+    "form": {
+      "title": "Bố cục bảng tổng hợp",
+      "rows": "Hàng",
+      "columns": "Cột",
+      "tagKey": "Khóa thẻ",
+      "noTagKeys": "Chưa có thẻ nào của bạn được đặt tên theo dạng key:value. Hãy đặt tên thẻ như Project:Chuyến đi A để so sánh các giá trị của một khóa.",
+      "sortRows": "Sắp xếp hàng theo",
+      "sortColumns": "Sắp xếp cột theo",
+      "percentOf": "Hiển thị phần trăm",
+      "sameAxes": "Hãy chọn trường cho cột khác với trường cho hàng.",
+      "incomplete": "Hãy chọn trường khác nhau cho hàng và cột, và chọn khóa thẻ khi cần.",
+      "metric": "Bảng tổng hợp hiển thị tổng, số lượng hoặc giá trị trung bình.",
+      "help": "Mỗi ô là số liệu của hàng và cột tương ứng. Tổng chỉ tính mỗi giao dịch một lần, và danh mục có danh mục con sẽ hiển thị một tổng phụ mà bạn có thể thu gọn.",
+      "layout": "Bố cục",
+      "layoutList": "Danh sách khoản nắm giữ",
+      "layoutPivot": "Bảng tổng hợp",
+      "measure": "Số liệu",
+      "investmentHelp": "Mỗi ô cộng số liệu của các khoản nắm giữ trong hàng và cột tương ứng, theo đơn vị tiền tệ mặc định của bạn.",
+      "count": "Số khoản nắm giữ"
+    }
   }
 }

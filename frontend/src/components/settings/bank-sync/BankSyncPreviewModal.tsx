@@ -9,10 +9,17 @@ import { useDateFormat } from '@/hooks/useDateFormat';
 import { Button } from '@/components/ui/Button';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 import { Modal } from '@/components/ui/Modal';
+import { useDuplicateChoices } from '@/hooks/useDuplicateChoices';
 import { useImportPreviewSelection } from '@/hooks/useImportPreviewSelection';
 import { bankSyncApi } from '@/lib/bank-sync';
 import { isUnknownSyncOutcome } from '@/lib/bank-sync-outcome';
-import { initialPreviewFilter, selectableKeys, type PreviewFilter } from '@/lib/bank-sync-preview';
+import {
+  duplicateRowsOf,
+  initialPreviewFilter,
+  selectableKeys,
+  type PreviewFilter,
+} from '@/lib/bank-sync-preview';
+import { bankDuplicateLists } from '@/lib/import-duplicates';
 import { getErrorMessage } from '@/lib/errors';
 import type { BankSyncPreview, BankSyncResult } from '@/types/bank-sync';
 import { BankSyncPreviewList } from './BankSyncPreviewList';
@@ -22,6 +29,11 @@ interface BankSyncPreviewModalProps {
   bankAccountId: string;
   /** The Monize account the rows would go into, by name. */
   accountName: string;
+  /**
+   * Download from the bank rather than reuse the last day's SimpleFIN
+   * download: a manual "Sync now" is always fresh. Its retries are too.
+   */
+  refresh?: boolean;
   onClose: () => void;
   /** The sync that confirmed the preview finished; the modal has closed its own business. */
   onImported: (result: BankSyncResult) => void;
@@ -51,6 +63,11 @@ type Loaded =
  * fingerprint of the whole plan together with both lists of keys, and the
  * server refuses a key that is not a new row of that plan.
  *
+ * **A possible duplicate waits for a decision**
+ * (docs/specs/import-duplicate-review.md): it is left for later until the
+ * person picks what to do with it beside the transaction it looks like, and the
+ * fingerprint the import sends pins that transaction.
+ *
  * **A figure the bank did not give is unknown, not zero**: a missing bank
  * balance says so, and the difference is shown only when both balances are
  * known in one currency. An amount the bank sent unreadable reads "Unknown".
@@ -59,12 +76,13 @@ export function BankSyncPreviewModal({
   isOpen,
   bankAccountId,
   accountName,
+  refresh = false,
   onClose,
   onImported,
   onOutcomeUnknown,
 }: BankSyncPreviewModalProps) {
   const t = useTranslations('settings.bankSync.preview');
-  const { formatDate } = useDateFormat();
+  const { formatDate, formatDateTime } = useDateFormat();
   const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' });
   const [filter, setFilter] = useState<PreviewFilter>('all');
   const [importing, setImporting] = useState(false);
@@ -72,6 +90,8 @@ export function BankSyncPreviewModal({
   // The person's choices about the new rows, and the exceptions picked for removal.
   const selection = useImportPreviewSelection();
   const { prune } = selection;
+  const duplicates = useDuplicateChoices();
+  const { prune: pruneDuplicates } = duplicates;
   const [removeKeys, setRemoveKeys] = useState<ReadonlySet<string>>(new Set());
   // The read the modal is waiting for; an answer to an older one is dropped.
   const latestRequest = useRef(0);
@@ -80,47 +100,61 @@ export function BankSyncPreviewModal({
   // one when React runs it twice in development.
   const startedFor = useRef<string | null>(null);
 
-  const fetchPreview = useCallback(async () => {
+  const fetchPreview = useCallback(async (refresh = false) => {
     const request = ++latestRequest.current;
     try {
-      const preview = await bankSyncApi.previewAccount(bankAccountId);
+      const preview = await bankSyncApi.previewAccount(bankAccountId, { refresh });
       if (request !== latestRequest.current) return;
       setFilter(initialPreviewFilter(preview));
       // A choice about a row the bank still lists as new stands; one about a row
       // that is gone (or already imported) has nothing to apply to.
       prune(selectableKeys(preview.rows));
+      pruneDuplicates(duplicateRowsOf(preview.rows).map(({ key }) => key));
       setRemoveKeys(new Set());
       setLoaded({ state: 'ready', preview });
     } catch (error) {
       if (request !== latestRequest.current) return;
       setLoaded({ state: 'failed', error });
     }
-  }, [bankAccountId, prune]);
+  }, [bankAccountId, prune, pruneDuplicates]);
 
-  const reload = useCallback(() => {
-    setLoaded({ state: 'loading' });
-    return fetchPreview();
-  }, [fetchPreview]);
+  const reload = useCallback(
+    (refresh = false) => {
+      setLoaded({ state: 'loading' });
+      return fetchPreview(refresh);
+    },
+    [fetchPreview],
+  );
 
   // The modal is mounted when it is opened, and this is the one read it starts.
   useEffect(() => {
     if (startedFor.current === bankAccountId) return;
     startedFor.current = bankAccountId;
-    void fetchPreview();
-  }, [bankAccountId, fetchPreview]);
+    void fetchPreview(refresh);
+  }, [bankAccountId, fetchPreview, refresh]);
 
   const ready = loaded.state === 'ready' ? loaded.preview : null;
   const chosen = ready ? selection.selectionFor(selectableKeys(ready.rows)) : null;
+  const decided = ready ? bankDuplicateLists(duplicateRowsOf(ready.rows), duplicates.choices) : null;
   const newCount = ready?.summary.new ?? 0;
-  const importCount = chosen?.importKeys.length ?? 0;
+  const duplicateCount = ready?.summary.possibleDuplicate ?? 0;
+  // A replaced transaction's row is imported too.
+  const importCount =
+    (chosen?.importKeys.length ?? 0) +
+    (decided?.importKeys.length ?? 0) +
+    (decided?.replaceKeys.length ?? 0);
+  const linkCount = (decided?.mergeKeys.length ?? 0) + (decided?.keepKeys.length ?? 0);
 
   const handleImport = async () => {
-    if (!ready || !chosen) return;
+    if (!ready || !chosen || !decided) return;
     setImporting(true);
     try {
       const result = await bankSyncApi.syncAccount(bankAccountId, ready.planFingerprint, {
-        importKeys: chosen.importKeys,
-        excludeKeys: chosen.excludeKeys,
+        importKeys: [...chosen.importKeys, ...decided.importKeys],
+        excludeKeys: [...chosen.excludeKeys, ...decided.excludeKeys],
+        mergeKeys: decided.mergeKeys,
+        keepKeys: decided.keepKeys,
+        replaceKeys: decided.replaceKeys,
       });
       onImported(result);
     } catch (error) {
@@ -156,9 +190,11 @@ export function BankSyncPreviewModal({
   const busy = importing || removing;
   const importLabel = importing
     ? t('importing')
-    : newCount > 0 && importCount === 0
-      ? t('importNothing')
-      : t('import', { count: importCount });
+    : importCount === 0 && linkCount > 0
+      ? t('applyDecisions')
+      : (newCount > 0 || duplicateCount > 0) && importCount === 0
+        ? t('importNothing')
+        : t('import', { count: importCount });
 
   return (
     <Modal
@@ -173,17 +209,33 @@ export function BankSyncPreviewModal({
       pushHistory
       footer={
         <>
-          {chosen && newCount > 0 && (
-            <p
-              className="w-full text-sm text-gray-600 sm:mr-auto sm:w-auto dark:text-gray-300"
+          {chosen && decided && (newCount > 0 || duplicateCount > 0) && (
+            <div
+              className="w-full space-y-0.5 text-sm text-gray-600 sm:mr-auto sm:w-auto dark:text-gray-300"
               aria-live="polite"
             >
-              {t('summary', {
-                import: chosen.importKeys.length,
-                skip: chosen.skipCount,
-                except: chosen.excludeKeys.length,
-              })}
-            </p>
+              {newCount > 0 && (
+                <p>
+                  {t('summary', {
+                    import: chosen.importKeys.length,
+                    skip: chosen.skipCount,
+                    except: chosen.excludeKeys.length,
+                  })}
+                </p>
+              )}
+              {duplicateCount > 0 && (
+                <p>
+                  {t('duplicates.summary', {
+                    later: decided.laterCount,
+                    merge: decided.mergeKeys.length,
+                    keep: decided.keepKeys.length,
+                    replace: decided.replaceKeys.length,
+                    import: decided.importKeys.length,
+                    except: decided.excludeKeys.length,
+                  })}
+                </p>
+              )}
+            </div>
           )}
           <Button type="button" variant="outline" onClick={onClose} disabled={busy}>
             {t('close')}
@@ -205,13 +257,34 @@ export function BankSyncPreviewModal({
           <p role="alert" className="text-sm text-red-600 dark:text-red-400">
             {getErrorMessage(loaded.error, t('loadFailed'))}
           </p>
-          <Button type="button" variant="outline" size="sm" onClick={() => void reload()}>
+          <Button type="button" variant="outline" size="sm" onClick={() => void reload(refresh)}>
             {t('retry')}
           </Button>
         </div>
       )}
       {ready && (
         <ImportPreviewRuleTestProvider scope={ready}>
+          {ready.download && (
+            <div className="mb-3 flex flex-wrap items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
+              <p role="status">
+                {t(ready.download.reused ? 'download.reused' : 'download.fresh', {
+                  time: formatDateTime(ready.download.fetchedAt),
+                })}
+              </p>
+              {/* A download seconds old is not worth another of the day's requests. */}
+              {ready.download.reused && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void reload(true)}
+                  disabled={busy}
+                >
+                  {t('download.again')}
+                </Button>
+              )}
+            </div>
+          )}
           {ready.history && (
             <p role="status" className="mb-3 text-sm">
               {t(ready.history.remaining ? 'historyBatchRemaining' : 'historyBatch', {
@@ -225,6 +298,7 @@ export function BankSyncPreviewModal({
             filter={filter}
             onFilterChange={setFilter}
             selection={selection}
+            duplicates={duplicates}
             removeKeys={removeKeys}
             onRemoveKeysChange={setRemoveKeys}
             onRemove={() => void handleRemove()}

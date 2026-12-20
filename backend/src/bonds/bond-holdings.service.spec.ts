@@ -31,6 +31,7 @@ type Row = {
   account_id?: string;
   bond_instrument_id: string | null;
   counterpart_account_id?: string | null;
+  total_amount?: string | null;
 };
 
 const row = (over: Partial<Row> & { id: string }): Row => ({
@@ -40,6 +41,7 @@ const row = (over: Partial<Row> & { id: string }): Row => ({
   account_id: ACC,
   bond_instrument_id: EDO,
   counterpart_account_id: null,
+  total_amount: null,
   ...over,
 });
 
@@ -411,6 +413,36 @@ describe("BondHoldingsService.redemptionSplit", () => {
     });
   });
 
+  it("takes the exact cost of the lot it removes from when two lots of one day cost differently", async () => {
+    // 5 bonds for 500.0000 and 5 bonds for 600.0000 on the same day. First in
+    // first out takes 3 of the first: 3 / 5 of 500.0000 = 300.0000. A removal
+    // rebuilt from the difference of two folds charged the pooled cost of the
+    // day, 1100 / 10 x 3 = 330 and then a share of the remainder: 371.4286.
+    const { service, valuation } = setup({
+      ledger: [
+        row({
+          id: "c1",
+          quantity: "5",
+          tx_date: "2026-01-10",
+          total_amount: "500.0000",
+        }),
+        row({
+          id: "c2",
+          quantity: "5",
+          tx_date: "2026-01-10",
+          total_amount: "600.0000",
+        }),
+      ],
+    });
+    await service.redemptionSplit(USER, SEC, ACC, EDO, "2026-02-09", 3);
+    expect(
+      valuation.redemptionSplitFrom.mock.calls.map(([, lot]) => [
+        lot.quantity,
+        (lot as { cost?: string | null }).cost,
+      ]),
+    ).toEqual([[3, "300.0000"]]);
+  });
+
   it("leaves a lot the edited row already took available when it is excluded", async () => {
     const { service, valuation } = setup({
       ledger: [
@@ -466,6 +498,30 @@ describe("BondHoldingsService.redemptionSplit", () => {
       errorCode: "REMOVAL_EXCEEDS_SERIES",
     });
   });
+
+  it.each([
+    0,
+    -1,
+    1.5,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    2 ** 53,
+    1_000_000_001,
+  ])(
+    "refuses a quantity of %p with QUANTITY_INVALID before reading the ledger, never an all-zero split",
+    async (quantity) => {
+      const { service, manager } = setup({ ledger });
+      const error = await service
+        .redemptionSplit(USER, SEC, ACC, EDO, "2026-02-09", quantity)
+        .catch((e) => e);
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect(error.getResponse()).toMatchObject({
+        errorCode: "QUANTITY_INVALID",
+        message: `The quantity must be a positive whole number of bonds: ${String(quantity)}`,
+      });
+      expect(manager.query).not.toHaveBeenCalled();
+    },
+  );
 
   it("takes only the lots acquired on or before the date", async () => {
     const { service } = setup({ ledger });

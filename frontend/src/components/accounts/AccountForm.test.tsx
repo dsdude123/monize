@@ -1,12 +1,15 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import { act } from '@testing-library/react';
-import { render, screen, fireEvent, waitFor } from '@/test/render';
+import { render, screen, fireEvent, waitFor, within } from '@/test/render';
 import { AccountForm } from './AccountForm';
 import { Account } from '@/types/account';
 import { exchangeRatesApi } from '@/lib/exchange-rates';
 import { accountsApi } from '@/lib/accounts';
 import { categoriesApi } from '@/lib/categories';
 import { institutionsApi } from '@/lib/institutions';
+import { clearCurrencyDecimals, registerCurrencyDecimals } from '@/lib/currency-decimals';
+import { getSelectByLabel } from '@/test/icon-select';
+import { loadIconTags } from '@/lib/icons/icon-search';
 
 vi.mock('@/lib/accounts', () => ({
   accountsApi: {
@@ -66,23 +69,36 @@ vi.mock('@/hooks/useExchangeRates', () => ({
   }),
 }));
 
-vi.mock('@/lib/format', () => ({
-  getCurrencySymbol: () => '$',
-  getDecimalPlacesForCurrency: () => 2,
-  roundToCents: (v: number) => Math.round(v * 100) / 100,
-  roundToDecimals: (v: number, d: number) => { const f = Math.pow(10, d); return Math.round(v * f) / f; },
-  formatAmount: (v: number | undefined | null) => (v === undefined || v === null || isNaN(v)) ? '' : (Math.round(v * 100) / 100).toFixed(2),
-  formatAmountWithCommas: (v: number | undefined | null) => (v === undefined || v === null || isNaN(v)) ? '' : (Math.round(v * 100) / 100).toFixed(2),
-  parseAmount: (input: string) => { const n = parseFloat(input.replace(/[^0-9.-]/g, '')); return isNaN(n) ? undefined : Math.round(n * 100) / 100; },
-  filterCurrencyInput: (input: string) => input.replace(/[^0-9.-]/g, ''),
-  filterCalculatorInput: (input: string) => input.replace(/[^0-9.+\-*/() ]/g, ''),
-  hasCalculatorOperators: (input: string) => /[+*/()]/.test(input.replace(/^-/, '')) || /(?!^)-/.test(input),
-  evaluateExpression: vi.fn().mockImplementation(() => undefined),
-  formatCurrency: (amount: number) => `$${amount.toFixed(2)}`,
-}));
+vi.mock('@/lib/format', async (importOriginal) => {
+  // The opening balance loads and is entered at its currency's entry places,
+  // through the registry, exactly as the app rounds it.
+  const { entryDecimalPlaces, roundToEntryPlaces, roundMoney, loadedEntryAmount } =
+    await importOriginal<typeof import('@/lib/format')>();
+  return {
+    entryDecimalPlaces,
+    roundToEntryPlaces,
+    roundMoney,
+    loadedEntryAmount,
+    getCurrencySymbol: () => '$',
+    getDecimalPlacesForCurrency: () => 2,
+    roundToCents: (v: number) => Math.round(v * 100) / 100,
+    roundToDecimals: (v: number, d: number) => { const f = Math.pow(10, d); return Math.round(v * f) / f; },
+    formatAmount: (v: number | undefined | null) => (v === undefined || v === null || isNaN(v)) ? '' : (Math.round(v * 100) / 100).toFixed(2),
+    // At the places the input asks for, so a coin's field shows its four.
+    formatAmountWithCommas: (v: number | undefined | null, d: number = 2) => (v === undefined || v === null || isNaN(v)) ? '' : (Math.round(v * 10 ** d) / 10 ** d).toFixed(d),
+    parseAmount: (input: string) => { const n = parseFloat(input.replace(/[^0-9.-]/g, '')); return isNaN(n) ? undefined : Math.round(n * 100) / 100; },
+    filterCurrencyInput: (input: string) => input.replace(/[^0-9.-]/g, ''),
+    filterCalculatorInput: (input: string) => input.replace(/[^0-9.+\-*/() ]/g, ''),
+    hasCalculatorOperators: (input: string) => /[+*/()]/.test(input.replace(/^-/, '')) || /(?!^)-/.test(input),
+    evaluateExpression: vi.fn().mockImplementation(() => undefined),
+    formatCurrency: (amount: number) => `$${amount.toFixed(2)}`,
+  };
+});
 
-vi.mock('@/lib/categoryUtils', () => ({
+vi.mock('@/lib/categoryUtils', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/categoryUtils')>()),
   buildCategoryTree: (cats: any[]) => cats.map((c: any) => ({ category: c, children: [] })),
+  buildCategoryLabelMap: (cats: any[]) => new Map((cats || []).map((c: any) => [c.id, c.name])),
   getCategorySelectOptions: (cats: any[]) => (cats || []).map((c: any) => ({ value: c.id, label: c.name })),
   buildCategoryColorMap: () => new Map(),
 }));
@@ -192,6 +208,31 @@ vi.mock('./AccountExportModal', () => ({
   },
 }));
 
+// The Documents area lists and uploads on its own (AccountFormDocuments.test);
+// here only what the form hands it.
+vi.mock('./AccountFormDocuments', () => ({
+  AccountFormDocuments: (props: any) => (
+    <div
+      data-testid="account-form-documents"
+      data-account-id={props.account?.id ?? ''}
+      data-staged-count={props.stagedFiles ? props.stagedFiles.length : 'none'}
+    >
+      {props.onStagedFilesChange && (
+        <button
+          type="button"
+          onClick={() =>
+            props.onStagedFilesChange([
+              { file: new File(['x'], 'terms.pdf', { type: 'application/pdf' }) },
+            ])
+          }
+        >
+          stage-document
+        </button>
+      )}
+    </div>
+  ),
+}));
+
 function createExistingAccount(overrides: Partial<Account> = {}): Account {
   return {
     id: '123e4567-e89b-12d3-a456-426614174000',
@@ -213,6 +254,7 @@ function createExistingAccount(overrides: Partial<Account> = {}): Account {
     isFavourite: false,
     favouriteSortOrder: 0,
     excludeFromNetWorth: false,
+    isTaxAdvantaged: false,
     statementDueDay: null,
     statementSettlementDay: null,
     paymentAmount: null,
@@ -807,8 +849,8 @@ describe('AccountForm', () => {
     ['MORTGAGE', 'Home Mortgage', 'Mortgage Details'],
   ])('blocks new %s submit until an interest category is chosen, with no default picked', async (type, name, heading) => {
     (categoriesApi.getAll as any).mockResolvedValue([
-      { id: 'loan-parent', userId: 'u1', name: 'Loan', parentId: null, parent: null, children: [], description: null, icon: null, color: null, effectiveColor: null, isIncome: false, isSystem: true, createdAt: '' },
-      { id: 'loan-int', userId: 'u1', name: 'Loan Interest', parentId: 'loan-parent', parent: null, children: [], description: null, icon: null, color: null, effectiveColor: null, isIncome: false, isSystem: true, createdAt: '' },
+      { id: 'loan-parent', userId: 'u1', name: 'Loan', parentId: null, parent: null, children: [], description: null, icon: null, color: null, effectiveColor: null, categoryType: 'expense' as const, isSystem: true, createdAt: '' },
+      { id: 'loan-int', userId: 'u1', name: 'Loan Interest', parentId: 'loan-parent', parent: null, children: [], description: null, icon: null, color: null, effectiveColor: null, categoryType: 'expense' as const, isSystem: true, createdAt: '' },
     ]);
     render(<AccountForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
 
@@ -950,7 +992,7 @@ describe('AccountForm', () => {
       );
     });
 
-    const select = screen.getByLabelText(/^Payment From Account/) as HTMLSelectElement;
+    const select = getSelectByLabel(/^Payment From Account/);
     await waitFor(() => {
       expect(select.value).toBe('chq-2');
     });
@@ -1332,6 +1374,58 @@ describe('AccountForm', () => {
     });
     expect(screen.getByText('Credit Limit (optional)')).toBeInTheDocument();
     expect(screen.getByText('Interest Rate % (optional)')).toBeInTheDocument();
+  });
+
+  describe('Documents', () => {
+    it("shows the saved account's documents when editing", async () => {
+      render(
+        <AccountForm
+          account={createExistingAccount()}
+          onSubmit={mockOnSubmit}
+          onCancel={mockOnCancel}
+        />,
+      );
+      const area = await screen.findByTestId('account-form-documents');
+      expect(area).toHaveAttribute('data-account-id', '123e4567-e89b-12d3-a456-426614174000');
+      // Sits above the form's actions.
+      expect(
+        area.compareDocumentPosition(screen.getByRole('button', { name: /Update Account/i })) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    });
+
+    it('stages documents on a create, through the handler the modal gives it', async () => {
+      const onStagedDocumentsChange = vi.fn();
+      render(
+        <AccountForm
+          onSubmit={mockOnSubmit}
+          onCancel={mockOnCancel}
+          stagedDocuments={[]}
+          onStagedDocumentsChange={onStagedDocumentsChange}
+        />,
+      );
+      const area = await screen.findByTestId('account-form-documents');
+      expect(area).toHaveAttribute('data-account-id', '');
+      expect(area).toHaveAttribute('data-staged-count', '0');
+      fireEvent.click(screen.getByRole('button', { name: 'stage-document' }));
+      expect(onStagedDocumentsChange).toHaveBeenCalledWith([
+        { file: expect.any(File) },
+      ]);
+    });
+
+    it('counts a staged document as an unsaved change', async () => {
+      const onDirtyChange = vi.fn();
+      render(
+        <AccountForm
+          onSubmit={mockOnSubmit}
+          onCancel={mockOnCancel}
+          onDirtyChange={onDirtyChange}
+          stagedDocuments={[{ file: new File(['x'], 'terms.pdf') }]}
+          onStagedDocumentsChange={vi.fn()}
+        />,
+      );
+      await waitFor(() => expect(onDirtyChange).toHaveBeenCalledWith(true));
+    });
   });
 
   it('calls onDirtyChange when form becomes dirty', async () => {
@@ -1730,6 +1824,70 @@ describe('AccountForm', () => {
     });
   });
 
+  describe('tax-advantaged setting', () => {
+    const submitEdit = async () => {
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /Update Account/i }));
+      });
+      await waitFor(() => {
+        expect(mockOnSubmit).toHaveBeenCalled();
+      });
+      return mockOnSubmit.mock.calls[0][0];
+    };
+
+    it('loads a flagged account switched on, and sends it cleared when switched off', async () => {
+      const account = createExistingAccount({ accountType: 'SAVINGS', isTaxAdvantaged: true });
+      render(<AccountForm account={account} onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
+      const toggle = await screen.findByRole('switch', { name: /Tax-advantaged/i });
+      expect(toggle).toHaveAttribute('aria-checked', 'true');
+      expect(
+        screen.getByText(/counts a deductible transfer only when it moves money into a tax-advantaged account/),
+      ).toBeInTheDocument();
+
+      await act(async () => {
+        fireEvent.click(toggle);
+      });
+
+      expect((await submitEdit()).isTaxAdvantaged).toBe(false);
+    });
+
+    it('sends the flag set when switched on', async () => {
+      const account = createExistingAccount();
+      render(<AccountForm account={account} onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
+      const toggle = await screen.findByRole('switch', { name: /Tax-advantaged/i });
+      expect(toggle).toHaveAttribute('aria-checked', 'false');
+
+      await act(async () => {
+        fireEvent.click(toggle);
+      });
+
+      expect((await submitEdit()).isTaxAdvantaged).toBe(true);
+    });
+
+    it('sends an unedited flag back as loaded', async () => {
+      const account = createExistingAccount({ isTaxAdvantaged: true });
+      render(<AccountForm account={account} onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
+      await screen.findByRole('switch', { name: /Tax-advantaged/i });
+
+      expect((await submitEdit()).isTaxAdvantaged).toBe(true);
+    });
+
+    it('is offered on a new account, whose type select starts on Chequing', async () => {
+      render(<AccountForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
+      const toggle = await screen.findByRole('switch', { name: /Tax-advantaged/i });
+      expect(toggle).toHaveAttribute('aria-checked', 'false');
+    });
+
+    it('is not offered on a credit card, which sends it cleared', async () => {
+      const account = createExistingAccount({ accountType: 'CREDIT_CARD', isTaxAdvantaged: true });
+      render(<AccountForm account={account} onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
+      await screen.findByRole('button', { name: /Update Account/i });
+      expect(screen.queryByRole('switch', { name: /Tax-advantaged/i })).not.toBeInTheDocument();
+
+      expect((await submitEdit()).isTaxAdvantaged).toBe(false);
+    });
+  });
+
   it('handles creditLimit with value when editing', async () => {
     const account = createExistingAccount({
       accountType: 'CHEQUING',
@@ -1741,10 +1899,31 @@ describe('AccountForm', () => {
     });
   });
 
+  it('submits the credit limit key when the field is emptied, so the modal can clear it (issue #2712 M-2)', async () => {
+    const account = createExistingAccount({ accountType: 'CREDIT_CARD', creditLimit: 5000 });
+    render(<AccountForm account={account} onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
+    await waitFor(() => {
+      expect(screen.getByLabelText('Credit Limit (optional)')).toBeInTheDocument();
+    });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Credit Limit (optional)'), { target: { value: '' } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Update Account/i }));
+    });
+
+    await waitFor(() => {
+      expect(mockOnSubmit).toHaveBeenCalled();
+    });
+    const payload = mockOnSubmit.mock.calls[0][0];
+    expect('creditLimit' in payload).toBe(true);
+    expect(payload.creditLimit ?? null).toBeNull();
+  });
+
   it('auto-selects existing loan interest category when already set', async () => {
     (categoriesApi.getAll as any).mockResolvedValue([
-      { id: 'loan-parent', userId: 'u1', name: 'Loan', parentId: null, parent: null, children: [], description: null, icon: null, color: null, effectiveColor: null, isIncome: false, isSystem: true, createdAt: '' },
-      { id: 'loan-int', userId: 'u1', name: 'Loan Interest', parentId: 'loan-parent', parent: null, children: [], description: null, icon: null, color: null, effectiveColor: null, isIncome: false, isSystem: true, createdAt: '' },
+      { id: 'loan-parent', userId: 'u1', name: 'Loan', parentId: null, parent: null, children: [], description: null, icon: null, color: null, effectiveColor: null, categoryType: 'expense' as const, isSystem: true, createdAt: '' },
+      { id: 'loan-int', userId: 'u1', name: 'Loan Interest', parentId: 'loan-parent', parent: null, children: [], description: null, icon: null, color: null, effectiveColor: null, categoryType: 'expense' as const, isSystem: true, createdAt: '' },
     ]);
     // Use an existing loan account where interestCategoryId is already set
     const existingLoan = createExistingAccount({
@@ -1941,7 +2120,7 @@ describe('AccountForm', () => {
 
     it('handleAssetCategoryCreate creates parent:child category when parent exists', async () => {
       (categoriesApi.getAll as any).mockResolvedValue([
-        { id: 'assets-parent', userId: 'u1', name: 'Assets', parentId: null, parent: null, children: [], description: null, icon: null, color: null, effectiveColor: null, isIncome: false, isSystem: false, createdAt: '' },
+        { id: 'assets-parent', userId: 'u1', name: 'Assets', parentId: null, parent: null, children: [], description: null, icon: null, color: null, effectiveColor: null, categoryType: 'expense' as const, isSystem: false, createdAt: '' },
       ]);
       (categoriesApi.create as any).mockResolvedValue({
         id: 'new-child-id',
@@ -2260,7 +2439,7 @@ describe('AccountForm', () => {
     it('creates child under existing parent category via capturedHandleAssetCategoryCreate', async () => {
       // Load a parent category so it's in state when ASSET is selected
       (categoriesApi.getAll as any).mockResolvedValue([
-        { id: 'assets-parent', userId: 'u1', name: 'Assets', parentId: null, parent: null, children: [], description: null, icon: null, color: null, effectiveColor: null, isIncome: false, isSystem: false, createdAt: '' },
+        { id: 'assets-parent', userId: 'u1', name: 'Assets', parentId: null, parent: null, children: [], description: null, icon: null, color: null, effectiveColor: null, categoryType: 'expense' as const, isSystem: false, createdAt: '' },
       ]);
       (categoriesApi.create as any).mockResolvedValue({
         id: 'new-child-id',
@@ -2448,5 +2627,437 @@ describe('AccountForm', () => {
       screen.getByRole("button", { name: "Save Changes" }),
     ).toHaveAttribute("type", "submit");
     expect(screen.queryByLabelText("Account Type")).not.toBeInTheDocument();
+  });
+});
+
+describe('AccountForm: a crypto wallet (docs/specs/crypto-accounts.md)', () => {
+  const mockOnSubmit = vi.fn().mockResolvedValue(undefined);
+  const mockOnCancel = vi.fn();
+  const fiat = [
+    { code: 'CAD', name: 'Canadian Dollar', symbol: 'CA$', decimalPlaces: 2, isActive: true, kind: 'FIAT' },
+    // No kind: an older API, read as fiat.
+    { code: 'USD', name: 'US Dollar', symbol: '$', decimalPlaces: 2, isActive: true },
+  ];
+  const btc = { code: 'BTC', name: 'Bitcoin', symbol: 'B', decimalPlaces: 8, isActive: true, kind: 'CRYPTO', quoteSymbol: 'BTC-CAD' };
+  const getCurrencies = () => exchangeRatesApi.getCurrencies as ReturnType<typeof vi.fn>;
+
+  async function renderForm(props: Partial<Parameters<typeof AccountForm>[0]> = {}) {
+    await act(async () => {
+      render(<AccountForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} {...props} />);
+    });
+  }
+
+  const currencySelect = () => screen.getByLabelText('Currency') as HTMLSelectElement;
+  const currencyValues = () => Array.from(currencySelect().querySelectorAll('option')).map((o) => o.value);
+
+  async function chooseType(value: string) {
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Account Type'), { target: { value } });
+    });
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    getCurrencies().mockResolvedValue([...fiat, btc]);
+    // An earlier suite leaves the lookup rejecting; an unanswered lock holds
+    // the saved kind, so these start from an account without transactions.
+    (accountsApi.canDelete as ReturnType<typeof vi.fn>).mockResolvedValue({
+      transactionCount: 0,
+      investmentTransactionCount: 0,
+      canDelete: true,
+    });
+  });
+
+  afterEach(() => {
+    // The form subscribes to the registry, so emptying it re-renders a mounted form.
+    act(() => clearCurrencyDecimals());
+    getCurrencies().mockResolvedValue(fiat);
+  });
+
+  it('offers Crypto Wallet as an account type', async () => {
+    await renderForm();
+    const option = Array.from(
+      (screen.getByLabelText('Account Type') as HTMLSelectElement).querySelectorAll('option'),
+    ).find((o) => o.value === 'CRYPTO');
+    expect(option?.textContent).toBe('Crypto Wallet');
+  });
+
+  it('lists only fiat currencies for a bank account and only crypto currencies for a wallet', async () => {
+    await renderForm();
+    await waitFor(() => expect(currencyValues()).toContain('CAD'));
+    expect(currencyValues()).toEqual(['CAD', 'USD']);
+
+    await chooseType('CRYPTO');
+    // CAD no longer fits, so it is cleared and the placeholder shows.
+    expect(currencySelect().value).toBe('');
+    expect(currencyValues()).toEqual(['', 'BTC']);
+  });
+
+  it('clears a currency of the other kind on a type switch, and keeps one that still fits', async () => {
+    await renderForm();
+    await waitFor(() => expect(currencyValues()).toContain('CAD'));
+
+    await chooseType('SAVINGS');
+    expect(currencySelect().value).toBe('CAD');
+
+    await chooseType('CRYPTO');
+    await act(async () => {
+      fireEvent.change(currencySelect(), { target: { value: 'BTC' } });
+    });
+    expect(currencySelect().value).toBe('BTC');
+
+    await chooseType('CHEQUING');
+    expect(currencySelect().value).toBe('');
+    expect(currencyValues()).toEqual(['', 'CAD', 'USD']);
+  });
+
+  it('refuses to submit a wallet without a currency, with its own message', async () => {
+    await renderForm();
+    await waitFor(() => expect(currencyValues()).toContain('CAD'));
+    await chooseType('CRYPTO');
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Account Name'), { target: { value: 'Wallet' } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Create Account/i }));
+    });
+    expect(await screen.findByText('Select a currency')).toBeInTheDocument();
+    expect(mockOnSubmit).not.toHaveBeenCalled();
+  });
+
+  it('says where to add a cryptocurrency when none exists', async () => {
+    getCurrencies().mockResolvedValue(fiat);
+    await renderForm();
+    await waitFor(() => expect(currencyValues()).toContain('CAD'));
+    expect(screen.queryByRole('note')).not.toBeInTheDocument();
+
+    await chooseType('CRYPTO');
+    expect(currencyValues()).toEqual(['']);
+    const note = screen.getByRole('note');
+    expect(note).toHaveTextContent(/none is set up yet/);
+    expect(screen.getByRole('link', { name: 'Currencies page' })).toHaveAttribute('href', '/currencies');
+    expect(screen.getByRole('link', { name: 'How to add a cryptocurrency' }).getAttribute('href')).toMatch(
+      /currency-management.*#cryptocurrencies$/,
+    );
+  });
+
+  it('does not claim no cryptocurrency exists when the currency list failed to load', async () => {
+    getCurrencies().mockRejectedValue(new Error('offline'));
+    await renderForm();
+    await chooseType('CRYPTO');
+    expect(screen.queryByRole('note')).not.toBeInTheDocument();
+  });
+
+  it('asks for no credit limit, interest rate or institution, and takes a positive opening balance', async () => {
+    await renderForm();
+    await chooseType('CRYPTO');
+    expect(screen.queryByText('Credit Limit (optional)')).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Interest Rate/)).not.toBeInTheDocument();
+    expect(screen.getByText('Institution (optional)')).toBeInTheDocument();
+    expect(screen.queryByText('Lender/Institution')).not.toBeInTheDocument();
+    expect(screen.getByText('Opening Balance')).toBeInTheDocument();
+    expect(screen.queryByText('Statement Dates (optional)')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('asset-fields')).not.toBeInTheDocument();
+  });
+
+  it('enters a new wallet\'s opening balance at the coin\'s eight places', async () => {
+    registerCurrencyDecimals([btc]);
+    await renderForm();
+    await waitFor(() => expect(currencyValues()).toContain('CAD'));
+    await chooseType('CRYPTO');
+    await act(async () => {
+      fireEvent.change(currencySelect(), { target: { value: 'BTC' } });
+      fireEvent.change(screen.getByLabelText('Account Name'), { target: { value: 'Bitcoin Wallet' } });
+    });
+    const balance = screen.getByLabelText('Opening Balance') as HTMLInputElement;
+    await act(async () => {
+      fireEvent.focus(balance);
+      fireEvent.change(balance, { target: { value: '0.01249993' } });
+      fireEvent.blur(balance);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Create Account/i }));
+    });
+
+    await waitFor(() => expect(mockOnSubmit).toHaveBeenCalled());
+    const payload = mockOnSubmit.mock.calls[0][0];
+    expect(payload).toMatchObject({ accountType: 'CRYPTO', currencyCode: 'BTC', openingBalance: 0.01249993 });
+  });
+
+  it('keeps a bank account\'s opening balance at two places', async () => {
+    registerCurrencyDecimals([btc]);
+    await renderForm();
+    await waitFor(() => expect(currencyValues()).toContain('CAD'));
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Account Name'), { target: { value: 'Chequing' } });
+    });
+    const balance = screen.getByLabelText('Opening Balance') as HTMLInputElement;
+    await act(async () => {
+      fireEvent.focus(balance);
+      fireEvent.change(balance, { target: { value: '0.0125' } });
+      fireEvent.blur(balance);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Create Account/i }));
+    });
+
+    await waitFor(() => expect(mockOnSubmit).toHaveBeenCalled());
+    expect(mockOnSubmit.mock.calls[0][0].openingBalance).toBe(0.01);
+  });
+
+  it.each([
+    ['with the registry loaded', true],
+    ['before the registry has loaded', false],
+  ])('round-trips a 0.01249993 BTC opening balance on an unedited save, %s', async (_label, registered) => {
+    if (registered) registerCurrencyDecimals([btc]);
+    const wallet = createExistingAccount({
+      accountType: 'CRYPTO',
+      name: 'Bitcoin Wallet',
+      currencyCode: 'BTC',
+      openingBalance: 0.01249993,
+      currentBalance: 0.01249993,
+    });
+    await renderForm({ account: wallet });
+    await waitFor(() => expect(currencyValues()).toEqual(['BTC']));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Update Account/i }));
+    });
+
+    await waitFor(() => expect(mockOnSubmit).toHaveBeenCalled());
+    expect(mockOnSubmit.mock.calls[0][0]).toMatchObject({
+      accountType: 'CRYPTO',
+      currencyCode: 'BTC',
+      openingBalance: 0.01249993,
+    });
+  });
+
+  it('redraws an edited wallet\'s opening balance at the coin\'s places when the registry loads late', async () => {
+    const wallet = createExistingAccount({
+      accountType: 'CRYPTO',
+      name: 'Bitcoin Wallet',
+      currencyCode: 'BTC',
+      openingBalance: 0.01249993,
+      currentBalance: 0.01249993,
+    });
+    await renderForm({ account: wallet });
+    await waitFor(() => expect(currencyValues()).toEqual(['BTC']));
+    const balance = screen.getByLabelText('Opening Balance') as HTMLInputElement;
+    // Before `GET /currencies` answers the coin is drawn at the column scale,
+    // never rounded to cents...
+    expect(balance.value).toBe('0.01249993');
+
+    // ...and a late load redraws it at the coin's registered places.
+    act(() => registerCurrencyDecimals([{ ...btc, decimalPlaces: 3 }]));
+    await waitFor(() => expect(balance.value).toBe('0.012'));
+  });
+
+  it.each([
+    ['with the registry loaded', true],
+    ['before the registry has loaded', false],
+  ])('saves a 0.00002500 BTC balance alert threshold at the coin\'s places, %s', async (_label, registered) => {
+    if (registered) registerCurrencyDecimals([btc]);
+    const wallet = createExistingAccount({
+      accountType: 'CRYPTO',
+      name: 'Bitcoin Wallet',
+      currencyCode: 'BTC',
+      openingBalance: 0.01249993,
+      currentBalance: 0.01249993,
+    });
+    await renderForm({ account: wallet });
+    await waitFor(() => expect(currencyValues()).toEqual(['BTC']));
+    const low = screen.getByLabelText('Notify below (optional)') as HTMLInputElement;
+    await act(async () => {
+      fireEvent.focus(low);
+      fireEvent.change(low, { target: { value: '0.00002500' } });
+      fireEvent.blur(low);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Update Account/i }));
+    });
+
+    await waitFor(() => expect(mockOnSubmit).toHaveBeenCalled());
+    expect(mockOnSubmit.mock.calls[0][0].lowBalanceThreshold).toBe(0.000025);
+  });
+
+  describe('a currency locked by the account\'s transactions', () => {
+    const typeSelect = () => screen.getByLabelText('Account Type') as HTMLSelectElement;
+    const disabledTypes = () =>
+      Array.from(typeSelect().querySelectorAll('option'))
+        .filter((o) => o.disabled)
+        .map((o) => o.value);
+    const lockHint = /lock its currency, so it cannot switch between a Crypto Wallet and a fiat account type/;
+
+    function lockCurrency() {
+      (accountsApi.canDelete as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+        transactionCount: 4,
+        investmentTransactionCount: 0,
+        canDelete: false,
+      });
+    }
+
+    it('keeps a fiat account from becoming a Crypto Wallet, and keeps its currency', async () => {
+      lockCurrency();
+      await renderForm({ account: createExistingAccount() });
+      await waitFor(() => expect(currencySelect().disabled).toBe(true));
+
+      expect(disabledTypes()).toEqual(['CRYPTO']);
+      expect(screen.getByLabelText(lockHint)).toBeInTheDocument();
+
+      await chooseType('SAVINGS');
+      expect(currencySelect().value).toBe('CAD');
+      expect(screen.queryByText('Select a currency')).not.toBeInTheDocument();
+    });
+
+    it('keeps a wallet from becoming a fiat type, and keeps its coin', async () => {
+      lockCurrency();
+      await renderForm({
+        account: createExistingAccount({
+          accountType: 'CRYPTO',
+          name: 'Bitcoin Wallet',
+          currencyCode: 'BTC',
+          openingBalance: 0.0125,
+          currentBalance: 0.0125,
+        }),
+      });
+      await waitFor(() => expect(currencySelect().disabled).toBe(true));
+
+      const types = Array.from(typeSelect().querySelectorAll('option')).map((o) => o.value);
+      expect(disabledTypes()).toEqual(types.filter((v) => v !== 'CRYPTO'));
+      expect(screen.getByLabelText(lockHint)).toBeInTheDocument();
+      expect(currencySelect().value).toBe('BTC');
+    });
+
+    it('never clears a locked currency on a type switch', async () => {
+      lockCurrency();
+      await renderForm({ account: createExistingAccount() });
+      await waitFor(() => expect(currencySelect().disabled).toBe(true));
+
+      // The option is disabled in the picker; a change that reaches the
+      // handler anyway must still leave the currency alone.
+      await chooseType('CRYPTO');
+      await chooseType('CHEQUING');
+      expect(currencySelect().value).toBe('CAD');
+    });
+
+    it('keeps the saved kind, with no hint, while the lock lookup has not answered', async () => {
+      let answer: (value: unknown) => void = () => {};
+      (accountsApi.canDelete as ReturnType<typeof vi.fn>).mockReturnValueOnce(
+        new Promise((resolve) => { answer = resolve; }),
+      );
+      await renderForm({ account: createExistingAccount() });
+      await waitFor(() => expect(currencyValues()).toContain('CAD'));
+
+      expect(disabledTypes()).toEqual(['CRYPTO']);
+      expect(screen.queryByLabelText(lockHint)).not.toBeInTheDocument();
+      // A switch that reaches the handler before the answer keeps the currency.
+      await chooseType('CRYPTO');
+      await chooseType('CHEQUING');
+      expect(currencySelect().value).toBe('CAD');
+
+      // Unlocked once it answers: every type is offered again.
+      await act(async () => {
+        answer({ transactionCount: 0, investmentTransactionCount: 0, canDelete: true });
+      });
+      expect(disabledTypes()).toEqual([]);
+    });
+
+    it('offers every type, with no hint, while the currency is unlocked', async () => {
+      await renderForm({ account: createExistingAccount() });
+      await waitFor(() => expect(accountsApi.canDelete).toHaveBeenCalled());
+      await waitFor(() => expect(currencyValues()).toContain('CAD'));
+
+      expect(disabledTypes()).toEqual([]);
+      expect(screen.queryByLabelText(lockHint)).not.toBeInTheDocument();
+    });
+  });
+});
+
+describe('AccountForm: the account icon (issue #2843)', () => {
+  const mockOnSubmit = vi.fn().mockResolvedValue(undefined);
+  const mockOnCancel = vi.fn();
+
+  beforeAll(async () => {
+    // The picker's panel reads the search tags; loaded up front so an open
+    // panel renders once (the drawings are preloaded by src/test/setup.ts).
+    await loadIconTags();
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const iconTrigger = () => screen.getByRole('button', { name: 'Icon' });
+  const submitEdit = async () => {
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Update Account/i }));
+    });
+    await waitFor(() => expect(mockOnSubmit).toHaveBeenCalled());
+    return mockOnSubmit.mock.calls[0][0];
+  };
+
+  it('sits on the Account Type row', async () => {
+    await act(async () => {
+      render(<AccountForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
+    });
+    const typeCell = screen.getByLabelText('Account Type').closest('div.grid');
+    expect(typeCell).not.toBeNull();
+    expect(typeCell).toContainElement(iconTrigger());
+  });
+
+  it('sends back a stored icon on an untouched save', async () => {
+    await act(async () => {
+      render(
+        <AccountForm
+          account={createExistingAccount({ icon: 'piggy-bank' })}
+          onSubmit={mockOnSubmit}
+          onCancel={mockOnCancel}
+        />,
+      );
+    });
+    expect((await submitEdit()).icon).toBe('piggy-bank');
+  });
+
+  it('sends the picked icon', async () => {
+    await act(async () => {
+      render(
+        <AccountForm account={createExistingAccount()} onSubmit={mockOnSubmit} onCancel={mockOnCancel} />,
+      );
+    });
+    await act(async () => { fireEvent.click(iconTrigger()); });
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'house' }));
+    });
+    expect((await submitEdit()).icon).toBe('house');
+  });
+
+  it('sends null when the stored icon is cleared, so the institution logo returns', async () => {
+    await act(async () => {
+      render(
+        <AccountForm
+          account={createExistingAccount({ icon: 'piggy-bank' })}
+          onSubmit={mockOnSubmit}
+          onCancel={mockOnCancel}
+        />,
+      );
+    });
+    await act(async () => { fireEvent.click(iconTrigger()); });
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'No icon' }));
+    });
+    expect((await submitEdit()).icon).toBeNull();
+  });
+
+  it('omits the icon on a new account that has none', async () => {
+    await act(async () => {
+      render(<AccountForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
+    });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Account Name'), { target: { value: 'Everyday' } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Create Account/i }));
+    });
+    await waitFor(() => expect(mockOnSubmit).toHaveBeenCalled());
+    expect(mockOnSubmit.mock.calls[0][0].icon).toBeUndefined();
   });
 });

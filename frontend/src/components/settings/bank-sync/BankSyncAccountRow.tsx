@@ -7,7 +7,6 @@ import { AccountFormModal } from "@/components/accounts/AccountFormModal";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
-import { Select } from "@/components/ui/Select";
 import { useDateFormat } from "@/hooks/useDateFormat";
 import { useFormModal } from "@/hooks/useFormModal";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
@@ -18,12 +17,13 @@ import {
 } from "@/lib/account-utils";
 import { bankSyncApi } from "@/lib/bank-sync";
 import {
+  isBankSyncEligibleAccountType,
   normalizeBankAccountType,
   suggestedAccountType,
 } from "@/lib/bank-sync-account-type";
 import { isUnknownSyncOutcome } from "@/lib/bank-sync-outcome";
 import { getErrorMessage } from "@/lib/errors";
-import { sumMoney } from "@/lib/format";
+import { moneyDecimalsForCurrency, sumMoney } from "@/lib/format";
 import type { Account } from "@/types/account";
 import type { BankSyncAccount } from "@/types/bank-sync";
 import { BankSyncLinkDialog } from "./BankSyncLinkDialog";
@@ -31,6 +31,8 @@ import { BankSyncPreviewModal } from "./BankSyncPreviewModal";
 import { useAccountTypeMismatchMessage } from "./useAccountTypeMismatchMessage";
 import { useBankAccountTypeLabel } from "./useBankAccountTypeLabel";
 import { useBankSyncToast } from "./useBankSyncToast";
+import { AccountSelect } from '@/components/accounts/shared/AccountSelect';
+import { useForeignCurrencyLabel } from "@/hooks/useMainAccountName";
 
 /** The picker's "Create a new account" entry; no account id can equal it. */
 const CREATE_NEW_VALUE = "__create_new__";
@@ -93,6 +95,7 @@ export function BankSyncAccountRow({
   const t = useTranslations("settings.bankSync.account");
   const tLink = useTranslations("settings.bankSync.link");
   const tSync = useTranslations("settings.bankSync.sync");
+  const foreignCurrencyLabel = useForeignCurrencyLabel();
   const { formatCurrency, formatNumber } = useNumberFormat();
   const { formatDate, formatDateTime } = useDateFormat();
   const relativeTime = useRelativeTime();
@@ -102,6 +105,12 @@ export function BankSyncAccountRow({
   const accountModal = useFormModal<Account>();
   const [dialog, setDialog] = useState<LinkDialogState | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
+  // "Sync now" opens the preview on a fresh download; "Preview" may reuse one.
+  const [previewFresh, setPreviewFresh] = useState(false);
+  const openPreview = (fresh: boolean) => {
+    setPreviewFresh(fresh);
+    setPreviewOpen(true);
+  };
   const [busy, setBusy] = useState(false);
   const [syncing, setSyncing] = useState(false);
 
@@ -115,6 +124,7 @@ export function BankSyncAccountRow({
       !account.isJoint &&
       !account.isClosed &&
       !isInvestmentBrokerageAccount(account) &&
+      isBankSyncEligibleAccountType(account.accountType) &&
       !linkedElsewhere.has(account.id) &&
       (!bankAccount.currencyCode ||
         account.currencyCode === bankAccount.currencyCode)
@@ -123,7 +133,7 @@ export function BankSyncAccountRow({
   const accountOptions = buildAccountDropdownOptions(
     accounts,
     isEligible,
-    (account) => `${account.name} (${account.currencyCode})`,
+    (account) => foreignCurrencyLabel(account.name, account.currencyCode),
   );
   const hasChoice = accountOptions.length > 0;
 
@@ -198,7 +208,7 @@ export function BankSyncAccountRow({
 
   const handleSync = async () => {
     if (bankAccount.needsPreview) {
-      setPreviewOpen(true);
+      openPreview(true);
       return;
     }
     setSyncing(true);
@@ -236,7 +246,7 @@ export function BankSyncAccountRow({
     bankCurrency !== linkedAccount.currencyCode;
   const difference =
     bankAmount !== null && monizeAmount !== null && sameCurrency
-      ? sumMoney([bankAmount, -monizeAmount])
+      ? sumMoney([bankAmount, -monizeAmount], moneyDecimalsForCurrency(bankCurrency))
       : null;
 
   const formatBank = (amount: number) =>
@@ -369,7 +379,7 @@ export function BankSyncAccountRow({
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => setPreviewOpen(true)}
+                onClick={() => openPreview(false)}
                 disabled={controlsDisabled}
               >
                 {t("preview")}
@@ -390,7 +400,7 @@ export function BankSyncAccountRow({
       </div>
 
       <div className="mt-3 max-w-md">
-        <Select
+        <AccountSelect
           label={t("linkLabel")}
           id={`bank-sync-link-${bankAccount.id}`}
           value={bankAccount.accountId ?? ""}
@@ -427,7 +437,9 @@ export function BankSyncAccountRow({
         bankAccount.needsPreview &&
         connectionActive && (
           <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-            {t("firstSyncPreview")}
+            {(bankAccount.heldDuplicateCount ?? 0) > 0
+              ? t("heldDuplicates", { count: bankAccount.heldDuplicateCount ?? 0 })
+              : t("firstSyncPreview")}
           </p>
         )}
 
@@ -524,6 +536,7 @@ export function BankSyncAccountRow({
           isOpen
           bankAccountId={bankAccount.id}
           accountName={linkedAccount?.name ?? name}
+          refresh={previewFresh}
           onClose={() => {
             setPreviewOpen(false);
             // A failed preview can have recorded a lapsed consent on the connection.

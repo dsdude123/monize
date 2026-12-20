@@ -1,17 +1,73 @@
+import { anniversaryInYear } from '@/lib/payroll-period';
 import { ScheduledTransaction } from '@/types/scheduled-transaction';
 import { Account } from '@/types/account';
 import { parseLocalDate } from '@/lib/utils';
-import { advanceByFrequency, anchorDayOf } from '@/lib/frequency';
-import { occurrenceSettlementAccountId } from '@/lib/scheduled-effective-amount';
-import { roundMoney, roundToCents } from '@/lib/format';
+import { LOAN_LIKE_ACCOUNT_TYPES } from '@/lib/minor-unit-booking';
+import { loanLineCredit, serverPricesAsLoanBill, type LoanProjections } from '@/lib/forecast-loan-credit';
+import { advanceSchedule, isOneTime } from '@/lib/frequency';
+import {
+  estimatedOccurrenceAmount,
+  occurrenceFollowsEstimate,
+  occurrenceSettlementAccountId,
+} from '@/lib/scheduled-effective-amount';
+import {
+  FIAT_MONEY_DECIMALS,
+  fromMoneyUnits,
+  moneyDecimalsForCurrency,
+  roundMoney,
+  roundToEntryPlaces,
+  sumMoney,
+  toMoneyUnits,
+} from '@/lib/format';
 
 /**
- * A running balance is accumulated in integer units of 1/10000 (the storage
- * precision) so a long series of 0.1-sized amounts cannot drift, and is rounded
- * once, half away from zero, for display.
+ * A running balance is accumulated in integer units of `10^-decimals`, the
+ * money precision of the currency it is in (four for fiat and for a balance
+ * converted into the reporting currency, a coin's own eight), held in `BigInt`
+ * so a long series of 0.1-sized amounts cannot drift and eight places stay
+ * exact above 2^53 units. It is rounded once, half away from zero, for
+ * display: at the places of the currency the balance is in (a coin wallet's
+ * 0.00002500 BTC read 0.00 at cents), two for fiat and for a currency the
+ * caller does not name. An unreadable amount contributes nothing.
  */
-const toUnits = (amount: number): number => Math.round(Number(amount) * 10000);
-const unitsToCents = (units: number): number => roundToCents(units / 10000);
+const toUnits = (amount: number, decimals: number): bigint => {
+  const value = Number(amount);
+  return Number.isFinite(value) ? toMoneyUnits(value, decimals) : BigInt(0);
+};
+const unitsToPlaces = (units: bigint, decimals: number, currencyCode?: string): number =>
+  roundToEntryPlaces(fromMoneyUnits(units, decimals), currencyCode);
+
+/**
+ * The precision of a figure converted into the reporting currency: a coin is
+ * never the reporting currency (`docs/specs/money-precision.md` decision 3).
+ */
+const REPORTING_MONEY_DECIMALS = FIAT_MONEY_DECIMALS;
+const NO_LOAN_PROJECTIONS: LoanProjections = new Map();
+
+/**
+ * The money precision a set of unconverted balances accumulates at: the widest
+ * of their currencies', so no account's amounts are rounded below their own.
+ */
+function widestMoneyDecimals(accounts: readonly Account[]): number {
+  return accounts.reduce(
+    (widest, account) => Math.max(widest, moneyDecimalsForCurrency(account.currencyCode)),
+    FIAT_MONEY_DECIMALS,
+  );
+}
+
+/**
+ * The one currency a set of balances is drawn in without conversion, or
+ * `undefined` when they are converted (into the reader's fiat default) or do
+ * not share one.
+ */
+function unconvertedCurrency(
+  accounts: readonly Account[],
+  converted: boolean,
+): string | undefined {
+  if (converted) return undefined;
+  const codes = new Set(accounts.map(a => a.currencyCode));
+  return codes.size === 1 ? [...codes][0] : undefined;
+}
 
 export interface FutureTransaction {
   id: string;
@@ -40,6 +96,11 @@ export interface ForecastTransaction {
    * occurrence's identity. Absent on everything dated inside the window.
    */
   overdueOriginalDate?: string;
+  /**
+   * The amount is the schedule's history estimate for this month (issue
+   * #2096), not an entered figure; the tooltip says so.
+   */
+  estimated?: true;
 }
 
 export interface ForecastDataPoint {
@@ -70,6 +131,12 @@ export interface MultiAccountForecastResult {
   points: MultiAccountForecastPoint[];
   series: ForecastAccountSeries[];
   missingCurrencies: string[];
+  /** See `ForecastResult.unknownEstimates`. */
+  unknownEstimates?: string[];
+  /** See `ForecastResult.unknownLoanCredits`. */
+  unknownLoanCredits?: string[];
+  /** See `ForecastResult.crossCurrencyCredits`. */
+  crossCurrencyCredits?: string[];
 }
 
 /**
@@ -82,6 +149,28 @@ export interface MultiAccountForecastResult {
 export interface ForecastResult {
   points: ForecastDataPoint[];
   missingCurrencies: string[];
+  /**
+   * The ids of estimated schedules with an occurrence in the window whose
+   * estimate is unknown (no payment history, or no rate to convert it): a
+   * different gap from a missing display rate, with a different repair, so it
+   * is reported apart. `points` is empty when it is not, for the same reason.
+   * Absent means none.
+   */
+  unknownEstimates?: string[];
+  /**
+   * The ids of loan bills whose credit to the loan account is unknown after
+   * the next occurrence: the principal is priced per occurrence by the server
+   * (`loanProjections`), and its projection is missing or cannot state it.
+   * `points` is empty when it is not. Absent means none.
+   */
+  unknownLoanCredits?: string[];
+  /**
+   * The ids of schedules with a transfer line into an account in another
+   * currency: the amount that lands is fixed when the payment posts, so no rate
+   * the reader can add makes it known. `points` is empty when it is not. Absent
+   * means none.
+   */
+  crossCurrencyCredits?: string[];
 }
 
 export const FORECAST_PERIOD_DAYS: Record<ForecastPeriod, number> = {
@@ -133,6 +222,20 @@ interface Occurrence {
    * override can be unknown while the base schedule is not, and vice versa.
    */
   unknown: boolean;
+  /**
+   * The recurrence slot this occurrence came from (before any override moved
+   * it or an overdue carry placed it on the first day): the cursor occurrence is
+   * the one whose slot is the schedule's `nextDueDate`.
+   */
+  slotDate?: string;
+  /**
+   * The transfer lines of this occurrence's split (an override's own when it
+   * replaces them). Each credits its target account by the negated amount; the
+   * all-accounts view counts only `amount` minus these.
+   */
+  transferLines?: TransferLine[];
+  /** An override states this occurrence's own split lines, so they stand as stated. */
+  ownLines?: boolean;
   /** See `ForecastTransaction.overdueOriginalDate`. */
   overdueOriginalDate?: string;
   /**
@@ -144,6 +247,12 @@ interface Occurrence {
   stated?: boolean;
   /** What each ruled category deducts on this occurrence, once the room is spent. */
   deductions?: { categoryId: string; deducted: number }[];
+  /**
+   * Priced from the schedule's history estimate (issue #2096). With `unknown`,
+   * the estimate itself is unknown, which the builders report as an unknown
+   * estimate rather than a missing rate.
+   */
+  estimated?: boolean;
 }
 
 /**
@@ -181,19 +290,89 @@ function overrideHasInvestmentSplits(
 interface OverrideLookup {
   overrideDate: string;
   amount: number | null;
+  isSplit?: boolean | null;
   hasInvestmentSplits: boolean;
   investmentForecastAmount?: number | null;
+  /** The override's own transfer lines when it replaces the split; `null` otherwise. */
+  transferLines: TransferLine[] | null;
 }
 
-/** `ymd` one year on, the day clamped to the month (a leap day becomes the 28th). */
-function advanceOneYear(ymd: string): string {
-  const [y, m, d] = ymd.split('-').map(Number);
-  const lastDay = new Date(y + 1, m, 0).getDate();
-  return `${y + 1}-${String(m).padStart(2, '0')}-${String(Math.min(d, lastDay)).padStart(2, '0')}`;
+/** A split line that moves money into another of the user's accounts. */
+interface TransferLine {
+  accountId: string;
+  amount: number;
+  /**
+   * What an override line states the target receives, unsigned, with the
+   * currency pair the server stored it for (INV-SCHEDSPLITFX-002). A
+   * template line has none.
+   */
+  received?: { amount: number; from: string; to: string };
+}
+
+function transferLinesOf(
+  lines:
+    | {
+        transferAccountId?: string | null;
+        amount: number | string;
+        transferTargetAmount?: number | string | null;
+        transferTargetFromCurrency?: string | null;
+        transferTargetToCurrency?: string | null;
+      }[]
+    | null
+    | undefined,
+): TransferLine[] {
+  return (lines ?? []).flatMap(l =>
+    l.transferAccountId
+      ? [
+          {
+            accountId: l.transferAccountId,
+            amount: Number(l.amount),
+            ...(l.transferTargetAmount !== undefined &&
+            l.transferTargetAmount !== null &&
+            l.transferTargetFromCurrency &&
+            l.transferTargetToCurrency
+              ? {
+                  received: {
+                    amount: Number(l.transferTargetAmount),
+                    from: l.transferTargetFromCurrency,
+                    to: l.transferTargetToCurrency,
+                  },
+                }
+              : {}),
+          },
+        ]
+      : [],
+  );
+}
+
+/**
+ * What the transfer lines of one occurrence credit `target`, in ITS currency,
+ * when every one of them states a received amount that still applies: the
+ * figure's pair is the schedule's currency and the target's (the rule the
+ * server posts by, INV-SCHEDSPLITFX-002). `null` when any line states none,
+ * so the caller withholds the credit as it always has; never a conversion of
+ * the line amount, which is in the source's currency.
+ */
+function statedLineCredit(
+  tx: ScheduledTransaction,
+  target: Account,
+  lines: readonly TransferLine[],
+): number | null {
+  const into = lines.filter(l => l.accountId === target.id);
+  if (into.length === 0) return null;
+  const credits: number[] = [];
+  for (const line of into) {
+    const stated = line.received;
+    if (!stated || stated.from !== tx.currencyCode || stated.to !== target.currencyCode) return null;
+    // Unsigned: it arrives when the line takes money out of the source.
+    credits.push(line.amount < 0 ? stated.amount : -stated.amount);
+  }
+  return sumMoney(credits, moneyDecimalsForCurrency(target.currencyCode));
 }
 
 interface DeductionPool {
-  maximum: number;
+  /** The maximum the pool refills to at the next reset, and every one after it. */
+  nextMaximum: number;
   remaining: number;
   nextResetOn: string;
   /** The current period's first day: an occurrence before it belongs to a closed period. */
@@ -204,30 +383,48 @@ interface DeductionPool {
 
 /**
  * The anniversary of `resetDate`'s month and day in the year after `after`,
- * the day clamped to the month, so a leap-day anchor returns to the 29th in
- * a leap year as the server's `anniversaryInYear` does. Without the anchor
- * the previous reset is stepped one year, which keeps a clamped day clamped.
+ * the day clamped to the month (`anniversaryInYear`), so a leap-day anchor
+ * returns to the 29th in a leap year as the server's does. Without the
+ * anchor the previous reset is stepped one year, which keeps a clamped day
+ * clamped.
  */
 function nextAnniversary(resetDate: string | undefined, after: string): string {
-  if (!resetDate) return advanceOneYear(after);
-  const [, m, d] = resetDate.split('-').map(Number);
-  const year = Number(after.slice(0, 4)) + 1;
-  const lastDay = new Date(year, m, 0).getDate();
-  return `${year}-${String(m).padStart(2, '0')}-${String(Math.min(d, lastDay)).padStart(2, '0')}`;
+  return anniversaryInYear(resetDate ?? after, Number(after.slice(0, 4)) + 1);
 }
 
-/** A bill's rules the projection can spend: those with a positive expected figure. */
+/** A positive expected figure, else `null`. */
+const positiveFigure = (value: number | null | undefined) =>
+  value != null && Number(value) > 0 ? Number(value) : null;
+
+/**
+ * A bill's rules the projection can spend: those with a positive expected
+ * figure this period or next (spec section 11), so a deduction that starts
+ * only at the reset is still projected from it.
+ */
 function spendableRules(transaction: ScheduledTransaction) {
   return (transaction.payrollDeductions ?? [])
-    .filter(r => r.expectedPerPaycheque != null && Number(r.expectedPerPaycheque) > 0)
+    .filter(
+      r =>
+        positiveFigure(r.expectedPerPaycheque) !== null ||
+        positiveFigure(r.nextPeriod?.expectedPerPaycheque) !== null,
+    )
     .map(r => ({
       key: `${r.categoryId}|${r.currencyCode}`,
+      // The rule's money precision: its currency's (a payroll bill is fiat,
+      // so four, as it has always been).
+      decimals: moneyDecimalsForCurrency(r.currencyCode),
       categoryId: r.categoryId,
-      expected: Number(r.expectedPerPaycheque),
+      expected: positiveFigure(r.expectedPerPaycheque) ?? 0,
+      // From the reset on, the next period's figure (spec section 11); an
+      // older read model kept one figure for every period.
+      nextExpected:
+        r.nextPeriod?.expectedPerPaycheque != null
+          ? Number(r.nextPeriod.expectedPerPaycheque)
+          : (positiveFigure(r.expectedPerPaycheque) ?? 0),
       // What the template already deducts for the category: its own line, or
       // nothing when the figure was entered because the line is absent or zero.
-      lineAmount: r.expectedSource === 'line' ? Number(r.expectedPerPaycheque) : 0,
-      maximum: Number(r.yearlyMaximum),
+      lineAmount: r.expectedSource === 'line' ? (positiveFigure(r.expectedPerPaycheque) ?? 0) : 0,
+      nextMaximum: Number(r.nextPeriod?.yearlyMaximum ?? r.yearlyMaximum),
       remaining: Number(r.remaining),
       nextResetOn: r.nextResetOn,
       periodStart: r.periodStart,
@@ -251,14 +448,14 @@ function buildDeductionPools(transactions: ScheduledTransaction[]): Map<string, 
       const pool = pools.get(rule.key);
       if (!pool) {
         pools.set(rule.key, {
-          maximum: rule.maximum,
+          nextMaximum: rule.nextMaximum,
           remaining: rule.remaining,
           nextResetOn: rule.nextResetOn,
           periodStart: rule.periodStart,
           resetDate: rule.resetDate,
         });
       } else {
-        pool.maximum = Math.min(pool.maximum, rule.maximum);
+        pool.nextMaximum = Math.min(pool.nextMaximum, rule.nextMaximum);
         pool.remaining = Math.min(pool.remaining, rule.remaining);
         if (rule.periodStart < pool.periodStart) pool.periodStart = rule.periodStart;
         if (rule.nextResetOn < pool.nextResetOn) {
@@ -285,8 +482,9 @@ function buildDeductionPools(transactions: ScheduledTransaction[]): Map<string, 
  * reset and drops by the deduction from the first paycheque after it, and a
  * bill whose line still deducts rises by what the room cannot cover. An
  * override that states its amount is projected as stated and still spends.
- * An occurrence on or after the reset date refills the pool to the maximum
- * first; one dated inside a closed period (an overdue paycheque from before
+ * An occurrence on or after the reset date refills the pool to the next
+ * period's maximum first, and spends the next period's expected figure
+ * (spec section 11); one dated inside a closed period (an overdue paycheque from before
  * the current period) neither spends the pool nor changes. A rule with no
  * expected figure projects nothing, and a bill without rules walks
  * unchanged. Mutates the occurrences in place.
@@ -297,7 +495,11 @@ function spendPayrollDeductions(
 ): void {
   const pools = buildDeductionPools(transactions);
   if (pools.size === 0) return;
-  const walk: { occurrence: Occurrence; rules: ReturnType<typeof spendableRules> }[] = [];
+  const walk: {
+    occurrence: Occurrence;
+    rules: ReturnType<typeof spendableRules>;
+    decimals: number;
+  }[] = [];
   const seen = new Set<string>();
   for (const tx of transactions) {
     if (seen.has(tx.id)) continue;
@@ -305,12 +507,14 @@ function spendPayrollDeductions(
     const rules = spendableRules(tx);
     if (rules.length === 0) continue;
     for (const occurrence of occurrencesById.get(tx.id) ?? []) {
-      if (occurrence.spendDate !== undefined) walk.push({ occurrence, rules });
+      if (occurrence.spendDate !== undefined) {
+        walk.push({ occurrence, rules, decimals: moneyDecimalsForCurrency(tx.currencyCode) });
+      }
     }
   }
   // Stable: two bills on one day spend in the order they were given.
   walk.sort((a, b) => (a.occurrence.spendDate as string).localeCompare(b.occurrence.spendDate as string));
-  for (const { occurrence, rules } of walk) {
+  for (const { occurrence, rules, decimals } of walk) {
     const dateKey = occurrence.spendDate as string;
     let delta = 0;
     const deductions: { categoryId: string; deducted: number }[] = [];
@@ -321,17 +525,25 @@ function spendPayrollDeductions(
         continue;
       }
       while (dateKey >= pool.nextResetOn) {
-        pool.remaining = pool.maximum;
+        pool.remaining = pool.nextMaximum;
         pool.nextResetOn = nextAnniversary(pool.resetDate, pool.nextResetOn);
       }
-      const applied = Math.min(rule.expected, Math.max(0, pool.remaining));
-      pool.remaining = roundMoney(pool.remaining - applied);
-      deductions.push({ categoryId: rule.categoryId, deducted: roundMoney(applied) });
+      const expected = dateKey >= rule.nextResetOn ? rule.nextExpected : rule.expected;
+      const applied = Math.min(expected, Math.max(0, pool.remaining));
+      pool.remaining = roundMoney(pool.remaining - applied, rule.decimals);
+      deductions.push({ categoryId: rule.categoryId, deducted: roundMoney(applied, rule.decimals) });
       if (!occurrence.stated) delta += rule.lineAmount - applied;
     }
     occurrence.deductions = deductions;
-    occurrence.amount = roundMoney(occurrence.amount + roundMoney(delta));
+    occurrence.amount = roundMoney(occurrence.amount + roundMoney(delta, decimals), decimals);
   }
+}
+
+/** Local midnight of the user's day (`todayYmd`); the browser's day when omitted. */
+function startOfUserDay(todayYmd?: string): Date {
+  const day = todayYmd ? parseLocalDate(todayYmd) : new Date();
+  day.setHours(0, 0, 0, 0);
+  return day;
 }
 
 /**
@@ -345,11 +557,11 @@ export function projectPayrollOccurrence(
   transactions: ScheduledTransaction[],
   billId: string,
   dateKey: string,
+  todayYmd?: string,
 ): Record<string, number> | null {
   const bill = transactions.find(t => t.id === billId);
   if (!bill || spendableRules(bill).length === 0) return null;
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const today = startOfUserDay(todayYmd);
   const endDate = parseLocalDate(dateKey);
   endDate.setHours(0, 0, 0, 0);
   const occurrences = generateAllOccurrences(transactions, today, endDate, { carryOverdue: true });
@@ -376,6 +588,23 @@ function generateAllOccurrences(
   }
   spendPayrollDeductions(transactions, byId);
   return byId;
+}
+
+/**
+ * Every occurrence of one schedule in the window, as the day it falls on (an
+ * override's date when it moved it) and the recurrence slot it came from (the
+ * key of its override). Occurrences before `startDate` are left out, not
+ * carried. For a surface that prices each occurrence itself.
+ */
+export function scheduleOccurrenceSlots(
+  transaction: ScheduledTransaction,
+  startDate: Date,
+  endDate: Date,
+): { date: string; slotDate: string }[] {
+  return generateOccurrences(transaction, startDate, endDate).map((o) => ({
+    date: o.date,
+    slotDate: o.slotDate as string,
+  }));
 }
 
 /**
@@ -438,13 +667,32 @@ function generateOccurrences(
   const toLookup = (o: {
     overrideDate?: string;
     amount: number | null;
-    splits?: { splitKind?: string; investment?: unknown }[] | null;
+    isSplit?: boolean | null;
+    splits?:
+      | {
+          splitKind?: string;
+          investment?: unknown;
+          transferAccountId?: string | null;
+          amount: number;
+          transferTargetAmount?: number | null;
+          transferTargetFromCurrency?: string | null;
+          transferTargetToCurrency?: string | null;
+        }[]
+      | null;
     investmentForecastAmount?: number | null;
   }): OverrideLookup => ({
+    // An override that does not restate the lines inherits the template's.
+    transferLines:
+      o.isSplit === true && o.splits?.length
+        ? transferLinesOf(o.splits)
+        : o.isSplit === false
+          ? []
+          : null,
     // `overrideDate` may be absent on a fallback nextOverride fixture; downstream
     // treats an absent date as "same date" (uses the occurrence's own date).
     overrideDate: o.overrideDate ? o.overrideDate.split('T')[0] : '',
     amount: o.amount,
+    isSplit: o.isSplit,
     hasInvestmentSplits: overrideHasInvestmentSplits(o),
     investmentForecastAmount: o.investmentForecastAmount,
   });
@@ -466,9 +714,27 @@ function generateOccurrences(
   // its server-resolved effective total; a non-investment override uses its stored
   // scalar; a base occurrence uses the base amount.
   const baseIsInvestment = transaction.isInvestment === true;
+  const baseLines = transaction.isSplit ? transferLinesOf(transaction.splits) : [];
+  const linesFor = (override: OverrideLookup | undefined): TransferLine[] =>
+    override?.transferLines ?? baseLines;
   const resolveOccurrence = (
     override: OverrideLookup | undefined,
-  ): { amount: number; unknown: boolean; stated: boolean } => {
+    dateKey: string,
+  ): { amount: number; unknown: boolean; stated: boolean; estimated?: boolean } => {
+    // An estimated schedule (issue #2096) prices each occurrence the override
+    // does not state at the estimate for the month it falls in; an unknown
+    // estimate is unknown, never the stored snapshot.
+    if (
+      occurrenceFollowsEstimate(
+        transaction,
+        override ? { amount: override.amount, isSplit: override.isSplit ?? null } : null,
+      )
+    ) {
+      const estimate = estimatedOccurrenceAmount(transaction, dateKey);
+      return estimate == null
+        ? { amount: 0, unknown: true, stated: false, estimated: true }
+        : { amount: estimate, unknown: false, stated: false, estimated: true };
+    }
     if (override && (baseIsInvestment || override.hasInvestmentSplits)) {
       if (override.investmentForecastAmount == null) {
         return { amount: 0, unknown: true, stated: true };
@@ -486,17 +752,19 @@ function generateOccurrences(
   // the occurrence records the day it falls on and whether an override stated
   // its amount, which is projected as stated and still spends.
   const withDeductions = (
-    resolved: { amount: number; unknown: boolean; stated: boolean },
+    resolved: { amount: number; unknown: boolean; stated: boolean; estimated?: boolean },
     dateKey: string,
-  ): Pick<Occurrence, 'amount' | 'unknown' | 'spendDate' | 'stated'> => ({
+  ): Pick<Occurrence, 'amount' | 'unknown' | 'spendDate' | 'stated' | 'estimated'> => ({
     amount: resolved.amount,
     unknown: resolved.unknown,
     spendDate: dateKey,
     stated: resolved.stated,
+    ...(resolved.estimated && { estimated: true }),
   });
 
-  // For ONCE frequency, just check if it's in range
-  if (transaction.frequency === 'ONCE') {
+  // A one-time schedule (ONCE, or a Custom row without a rule that can step):
+  // just check whether its one date is in range.
+  if (isOneTime(transaction)) {
     const slotKey = formatDateKey(currentDate);
     const override = overrideMap.get(slotKey);
     const effectiveDate = override?.overrideDate ? parseLocalDate(override.overrideDate) : currentDate;
@@ -504,7 +772,13 @@ function generateOccurrences(
     const effectiveKey = formatDateKey(effectiveDate);
     const placed = place(effectiveTime, effectiveKey, slotKey);
     if (placed && (!txEndTime || effectiveTime <= txEndTime)) {
-      occurrences.push({ ...placed, ...withDeductions(resolveOccurrence(override), effectiveKey) });
+      occurrences.push({
+        ...placed,
+        ...withDeductions(resolveOccurrence(override, effectiveKey), effectiveKey),
+        slotDate: slotKey,
+        transferLines: linesFor(override),
+        ownLines: override?.transferLines != null,
+      });
     }
     return occurrences;
   }
@@ -538,7 +812,13 @@ function generateOccurrences(
     // carrying, before it)
     const placed = place(effectiveTime, effectiveDateKey, currentDateKey);
     if (placed) {
-      occurrences.push({ ...placed, ...withDeductions(resolveOccurrence(override), effectiveDateKey) });
+      occurrences.push({
+        ...placed,
+        ...withDeductions(resolveOccurrence(override, effectiveDateKey), effectiveDateKey),
+        slotDate: currentDateKey,
+        transferLines: linesFor(override),
+        ownLines: override?.transferLines != null,
+      });
     }
 
     // Every slot walked is one occurrence of the count, wherever it falls --
@@ -550,7 +830,7 @@ function generateOccurrences(
     }
 
     // Calculate next date based on frequency
-    currentDate = advanceByFrequency(currentDate, transaction.frequency, anchorDayOf(transaction.startDate, currentDate));
+    currentDate = advanceSchedule(currentDate, transaction);
   }
 
   return occurrences;
@@ -560,13 +840,79 @@ function generateOccurrences(
  * Check if a scheduled transaction is a transfer (affects two accounts, net zero for "all accounts" view)
  */
 function isTransfer(transaction: ScheduledTransaction): boolean {
-  // Check direct transfer field first
-  if (transaction.isTransfer && transaction.transferAccountId) {
-    return true;
+  // A split with a transfer line is NOT one: its category lines are real
+  // income/expense, and only its transfer lines are internal (`transferLines`).
+  return !!(transaction.isTransfer && transaction.transferAccountId);
+}
+
+/**
+ * Why the credit of a split's transfer line into `target` cannot be stated, or
+ * `null` when it can (the backend reports the same cases).
+ *  - `crossCurrency`: the line is in the SOURCE's currency and arrives in the
+ *    target's at a rate fixed when it posts (`crossCurrencyTransfer`).
+ *  - `loan`: the server prices a managed loan bill's principal per occurrence,
+ *    so only the cursor occurrence carries the template's or the override's
+ *    line; every later one is read from the server's projection
+ *    (`loanLineCredit`). A schedule the server does not re-price (an
+ *    investment, or a foreign-currency one it declines) keeps its lines.
+ */
+function unpricedLineCredit(
+  tx: ScheduledTransaction,
+  target: Account,
+  occ: Pick<Occurrence, 'slotDate'>,
+): 'crossCurrency' | 'loan' | null {
+  if (tx.currencyCode && tx.currencyCode !== target.currencyCode) return 'crossCurrency';
+  const repricedByServer =
+    !tx.isInvestment && !(tx.originalCurrencyCode && tx.originalAmount != null);
+  // The cursor is the occurrence whose slot is `nextDueDate` (what the server's
+  // `projected()` keys on), not the first in the list: an overdue carry or a
+  // window without carry shifts the index.
+  const isCursor =
+    occ.slotDate === undefined || occ.slotDate === (tx.nextDueDate ?? '').split('T')[0];
+  if (!isCursor && repricedByServer && LOAN_LIKE_ACCOUNT_TYPES.has(target.accountType)) {
+    return 'loan';
   }
-  // Fallback: check for split-based transfers (legacy)
-  return transaction.isSplit &&
-    (transaction.splits?.some(split => split.transferAccountId != null) ?? false);
+  return null;
+}
+
+// Use the same moved dates and overdue carry as both forecast builders.
+export function loanBillIdsForForecast(
+  bills: readonly ScheduledTransaction[],
+  accounts: readonly Account[],
+  accountIds: readonly string[],
+  period: ForecastPeriod,
+  todayYmd: string,
+): string[] {
+  const targets = accounts.filter((a) =>
+    accountIds.includes(a.id) && LOAN_LIKE_ACCOUNT_TYPES.has(a.accountType),
+  );
+  if (!targets.length) return [];
+  const start = startOfUserDay(todayYmd);
+  const end = new Date(start);
+  end.setDate(end.getDate() + FORECAST_PERIOD_DAYS[period]);
+  return bills
+    .filter((tx) => tx.isActive && serverPricesAsLoanBill(tx) && targets.some((a) => hasLineInto(tx, a.id)))
+    .filter((tx) =>
+      generateOccurrences(tx, start, end, { carryOverdue: true }).some((occ) =>
+        targets.some((target) =>
+          occ.transferLines?.some((line) => line.accountId === target.id) &&
+          unpricedLineCredit(tx, target, occ) === 'loan',
+        ),
+      ),
+    )
+    .map((tx) => tx.id)
+    .sort();
+}
+
+/** Whether a split schedule's template or any override sends a transfer line to `accountId`. */
+function hasLineInto(transaction: ScheduledTransaction, accountId: string): boolean {
+  const into = (lines: { transferAccountId?: string | null; amount: number | string }[] | null | undefined) =>
+    transferLinesOf(lines).some(l => l.accountId === accountId);
+  return (
+    (transaction.isSplit && into(transaction.splits)) ||
+    [...(transaction.futureOverrides ?? []), ...(transaction.nextOverride ? [transaction.nextOverride] : [])]
+      .some(o => o.isSplit === true && into(o.splits))
+  );
 }
 
 /**
@@ -722,14 +1068,21 @@ function normalizeInvestmentForForecast(
     // KNOWN, so stamp it so the projection is not withheld.
     return { ...remapped, investmentForecastExchangeRate: rate };
   }
+  // Converted into the cash account's currency, at that currency's precision.
+  const cashDecimals = moneyDecimalsForCurrency(
+    accountsById.get(cashAccountId)?.currencyCode ??
+      (transaction.investmentFundingAccountId === cashAccountId
+        ? transaction.investmentFundingAccount?.currencyCode
+        : undefined),
+  );
   const convertOverride = <T extends { amount: number | null }>(o: T): T => ({
     ...o,
-    amount: o.amount != null ? roundMoney(Number(o.amount) * rate) : o.amount,
+    amount: o.amount != null ? roundMoney(Number(o.amount) * rate, cashDecimals) : o.amount,
   });
   return {
     ...transaction,
     accountId: cashAccountId,
-    amount: roundMoney(Number(transaction.amount) * rate),
+    amount: roundMoney(Number(transaction.amount) * rate, cashDecimals),
     investmentForecastExchangeRate: rate,
     futureOverrides: transaction.futureOverrides?.map(convertOverride),
     nextOverride: transaction.nextOverride
@@ -781,12 +1134,14 @@ function hasUnknownForecastRate(transaction: ScheduledTransaction): boolean {
 function scheduledFlowsForAccount(
   transactions: ScheduledTransaction[],
   accountId: string,
-): Array<{ transaction: ScheduledTransaction; isInbound: boolean }> {
+): Array<{ transaction: ScheduledTransaction; isInbound: boolean; lineInbound: boolean }> {
   return transactions
     .filter(
       t =>
         t.isActive &&
-        (t.accountId === accountId || (isTransfer(t) && t.transferAccountId === accountId)),
+        (t.accountId === accountId ||
+          (isTransfer(t) && t.transferAccountId === accountId) ||
+          hasLineInto(t, accountId)),
     )
     .map(transaction => ({
       transaction,
@@ -794,6 +1149,8 @@ function scheduledFlowsForAccount(
         isTransfer(transaction) &&
         transaction.transferAccountId === accountId &&
         transaction.accountId !== accountId,
+      // A split whose only tie to this account is a transfer line into it.
+      lineInbound: transaction.accountId !== accountId && !isTransfer(transaction),
     }));
 }
 
@@ -822,14 +1179,20 @@ export function buildForecast(
    * unconverted amount would project a balance in a currency it was never in.
    */
   convertAmount?: (amount: number, currencyCode: string) => number | null,
+  todayYmd?: string,
+  /**
+   * The server's projection of each loan bill whose later occurrences credit
+   * the forecast account (`loanBillIdsForForecast`). A bill missing from it
+   * leaves those credits unknown, which withholds the series.
+   */
+  loanProjections: LoanProjections = NO_LOAN_PROJECTIONS,
 ): ForecastResult {
   // Remap scheduled investment transactions onto their funding cash account so
   // BUY/SELL/etc. show up in the cash flow forecast for INVESTMENT_CASH accounts.
   const accountsById = new Map(accounts.map(a => [a.id, a]));
   transactions = transactions.map(t => normalizeInvestmentForForecast(t, accountsById));
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const today = startOfUserDay(todayYmd);
   const todayKey = formatDateKey(today);
 
   const days = FORECAST_PERIOD_DAYS[period];
@@ -857,11 +1220,18 @@ export function buildForecast(
 
   // Build account currency lookup for converting transaction amounts
   const accountCurrencyMap = new Map(targetAccounts.map(a => [a.id, a.currencyCode]));
+  const lineCurrency = unconvertedCurrency(targetAccounts, !!convertAmount);
+  // Converted into the reporting currency at four; unconverted, at the
+  // account currency's own precision (a coin wallet's eight).
+  const unitDecimals = convertAmount ? REPORTING_MONEY_DECIMALS : widestMoneyDecimals(targetAccounts);
   // A forecast is a running balance: one unconvertible amount makes every
   // subsequent day wrong, so an unknown conversion is recorded once and the whole
   // series is reported as unavailable rather than silently drifting. `conv`
   // therefore contributes nothing and sets the flag.
   const missingRateCurrencies = new Set<string>();
+  const unknownEstimates = new Set<string>();
+  const unknownLoanCredits = new Set<string>();
+  const crossCurrencyCredits = new Set<string>();
   const conv = (amount: number, acctId: string): number => {
     if (!convertAmount) return amount;
     const currency = accountCurrencyMap.get(acctId);
@@ -874,18 +1244,18 @@ export function buildForecast(
       missingRateCurrencies.add(currency);
       return 0;
     }
-    return roundMoney(converted);
+    return roundMoney(converted, REPORTING_MONEY_DECIMALS);
   };
 
   const startingUnits = targetAccounts.reduce((sum, acc) => {
-    if (!convertAmount) return sum + toUnits(Number(acc.currentBalance));
+    if (!convertAmount) return sum + toUnits(Number(acc.currentBalance), unitDecimals);
     const converted = convertAmount(Number(acc.currentBalance), acc.currencyCode);
     if (converted === null) {
       missingRateCurrencies.add(acc.currencyCode);
       return sum;
     }
-    return sum + toUnits(converted);
-  }, 0);
+    return sum + toUnits(converted, unitDecimals);
+  }, BigInt(0));
 
   // Filter scheduled transactions by account
   // For a specific account, include transfers where this account is the destination
@@ -898,7 +1268,7 @@ export function buildForecast(
       // it would add an unconverted foreign amount to the running balance.
       transactions
         .filter(t => t.isActive && !isTransfer(t) && targetAccountIds.has(t.accountId))
-        .map(transaction => ({ transaction, isInbound: false }))
+        .map(transaction => ({ transaction, isInbound: false, lineInbound: false }))
     : scheduledFlowsForAccount(transactions, accountId);
 
   // Every active schedule, not only the relevant ones: a paycheque on another
@@ -919,34 +1289,79 @@ export function buildForecast(
     transactionsByDate.set(ft.date, existing);
   }
 
-  for (const { transaction: tx, isInbound } of relevantFlows) {
+  for (const { transaction: tx, isInbound, lineInbound } of relevantFlows) {
     // An unposted occurrence due before today lands on today: the bill is
     // still owed (discussion #1784).
     const occurrences = occurrencesById.get(tx.id) ?? [];
     const txAccountId = isInbound ? (tx.transferAccountId ?? tx.accountId) : tx.accountId;
     for (const occ of occurrences) {
+      // Split transfer lines: the target gets the negated line amount; in the
+      // all-accounts view the lines are internal and cancel, so only the rest counts.
+      const lines = occ.transferLines ?? [];
+      // Lines and the amount they come out of are in the SOURCE's currency:
+      // net them at its precision, then convert.
+      const sourceDecimals = moneyDecimalsForCurrency(tx.currencyCode ?? accountCurrencyMap.get(tx.accountId));
+      const lineSum = (to?: string) =>
+        sumMoney(lines.filter(l => to === undefined || l.accountId === to).map(l => l.amount), sourceDecimals);
+      // An occurrence whose lines do not reach this account (an override
+      // restated them) touches it not at all, so it must not withhold its series.
+      if (lineInbound && !lines.some(l => l.accountId === accountId)) continue;
       const existing = transactionsByDate.get(occ.date) || [];
       // An investment occurrence with an unresolved current FX rate makes the
       // running balance unknown from here on (issue #1167): record the missing
       // currency and contribute nothing, which withholds the whole series below.
       // The flag is per-occurrence (F5-2): a base occurrence and an override on
       // the same schedule can differ.
-      if (occ.unknown) {
+      // An unknown history estimate (issue #2096) withholds the series too,
+      // but is reported apart: it is not a rate the reader can add.
+      // A target that only receives a stated line is not affected by the
+      // source total being unknown: only its own line can be.
+      const sourceUnknown = occ.unknown && !lineInbound;
+      if (sourceUnknown && occ.estimated) {
+        unknownEstimates.add(tx.id);
+      } else if (sourceUnknown) {
         missingRateCurrencies.add(
           tx.investmentSecurity?.currencyCode ??
             accountCurrencyMap.get(txAccountId) ??
             tx.currencyCode,
         );
       }
+      // A line is in the SOURCE's currency and arrives in the target's at a
+      // rate fixed when it posts, which is not known here (the backend reports
+      // the same case as `crossCurrencyTransfer`): withhold, never relabel it.
+      const targetAccount = accountsById.get(accountId as string);
+      const unpriced = lineInbound && targetAccount ? unpricedLineCredit(tx, targetAccount, occ) : null;
+      // A line stating what this account receives needs no rate: the figure
+      // is already in the account's currency (INV-SCHEDSPLITFX-003).
+      const stated =
+        unpriced === 'crossCurrency' && targetAccount ? statedLineCredit(tx, targetAccount, lines) : null;
+      if (unpriced === 'crossCurrency' && stated === null) crossCurrencyCredits.add(tx.id);
+      // A later occurrence's credit to a loan is the principal the server
+      // projects for it (INV-LOAN-009), never the template's line.
+      const loan =
+        unpriced === 'loan' && targetAccount
+          ? loanLineCredit(tx, targetAccount.id, occ.slotDate ?? '', occ.ownLines === true, loanProjections)
+          : null;
+      // Paid off before this slot: the occurrence never posts.
+      if (loan?.kind === 'settled') continue;
+      if (loan?.kind === 'unknown') unknownLoanCredits.add(tx.id);
+      const signed = lineInbound
+        ? (loan?.kind === 'priced' ? loan.credit : (stated ?? -lineSum(accountId as string)))
+        : accountId === 'all' && lines.length > 0
+          ? sumMoney([occ.amount, -lineSum()], sourceDecimals)
+          : isInbound
+            ? -occ.amount
+            : occ.amount;
       existing.push({
         name: tx.name,
-        amount: occ.unknown
+        amount: sourceUnknown
           ? 0
-          : conv(isInbound ? -occ.amount : occ.amount, txAccountId),
+          : conv(signed, lineInbound ? (accountId as string) : txAccountId),
         scheduledTransactionId: tx.id,
         ...(occ.overdueOriginalDate !== undefined && {
           overdueOriginalDate: occ.overdueOriginalDate,
         }),
+        ...(occ.estimated && { estimated: true as const }),
       });
       transactionsByDate.set(occ.date, existing);
     }
@@ -968,7 +1383,7 @@ export function buildForecast(
 
     // Apply transactions for this day
     for (const tx of dayTransactions) {
-      currentUnits += toUnits(tx.amount);
+      currentUnits += toUnits(tx.amount, unitDecimals);
     }
 
     // Check if we should add a data point (based on granularity)
@@ -983,7 +1398,7 @@ export function buildForecast(
     if (shouldAddPoint || dayTransactions.length > 0 || isLastDay) {
       dataPoints.push({
         date: dateKey,
-        balance: unitsToCents(currentUnits),
+        balance: unitsToPlaces(currentUnits, unitDecimals, lineCurrency),
         transactions: dayTransactions,
       });
       lastAddedTime = currentTime;
@@ -991,11 +1406,18 @@ export function buildForecast(
   }
 
   // A running balance cannot be partially right: report the whole series as
-  // unavailable when any leg of it needed a rate we do not have.
-  if (missingRateCurrencies.size > 0) {
-    return { points: [], missingCurrencies: [...missingRateCurrencies] };
+  // unavailable when any leg of it needed a rate we do not have, or an
+  // estimate nobody can work out yet.
+  if (missingRateCurrencies.size > 0 || unknownEstimates.size > 0 || unknownLoanCredits.size > 0 || crossCurrencyCredits.size > 0) {
+    return {
+      points: [],
+      missingCurrencies: [...missingRateCurrencies],
+      unknownEstimates: [...unknownEstimates],
+      ...(unknownLoanCredits.size > 0 && { unknownLoanCredits: [...unknownLoanCredits] }),
+      ...(crossCurrencyCredits.size > 0 && { crossCurrencyCredits: [...crossCurrencyCredits] }),
+    };
   }
-  return { points: dataPoints, missingCurrencies: [] };
+  return { points: dataPoints, missingCurrencies: [], unknownEstimates: [] };
 }
 
 /**
@@ -1026,12 +1448,14 @@ export function buildMultiAccountForecast(
   accountIds: string[],
   futureTransactions: FutureTransaction[] = [],
   convertAmount?: (amount: number, currencyCode: string) => number | null,
+  todayYmd?: string,
+  /** See `buildForecast`. */
+  loanProjections: LoanProjections = NO_LOAN_PROJECTIONS,
 ): MultiAccountForecastResult {
   const accountsById = new Map(accounts.map(a => [a.id, a]));
   const normalized = transactions.map(t => normalizeInvestmentForForecast(t, accountsById));
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const today = startOfUserDay(todayYmd);
   const todayKey = formatDateKey(today);
 
   const days = FORECAST_PERIOD_DAYS[period];
@@ -1050,6 +1474,9 @@ export function buildMultiAccountForecast(
   // An unknown rate contributes nothing and sets the flag; the whole result is
   // withheld below rather than reported as a shorter, wrong series.
   const missingRateCurrencies = new Set<string>();
+  const unknownEstimates = new Set<string>();
+  const unknownLoanCredits = new Set<string>();
+  const crossCurrencyCredits = new Set<string>();
   const conv = (amount: number, currencyCode: string): number => {
     if (!convertAmount) return amount;
     const converted = convertAmount(amount, currencyCode);
@@ -1057,11 +1484,16 @@ export function buildMultiAccountForecast(
       missingRateCurrencies.add(currencyCode);
       return 0;
     }
-    return roundMoney(converted);
+    return roundMoney(converted, REPORTING_MONEY_DECIMALS);
   };
+  // Each line's precision: the reporting currency's four when converted, else
+  // its account currency's own (a coin wallet's eight).
+  const lineDecimals = (account: Account): number =>
+    convertAmount ? REPORTING_MONEY_DECIMALS : moneyDecimalsForCurrency(account.currencyCode);
+  const totalDecimals = convertAmount ? REPORTING_MONEY_DECIMALS : widestMoneyDecimals(targetAccounts);
 
-  // Integer units of 1/10000, like the running balance below.
-  const startingBalances = new Map<string, number>();
+  // Integer units of each line's precision, like the running balance below.
+  const startingBalances = new Map<string, bigint>();
   const flowsByAccount = new Map<string, Map<string, ForecastTransaction[]>>();
 
   // Across every schedule, so bills on different accounts share one room.
@@ -1070,7 +1502,7 @@ export function buildMultiAccountForecast(
   for (const account of targetAccounts) {
     startingBalances.set(
       account.id,
-      toUnits(conv(Number(account.currentBalance), account.currencyCode)),
+      toUnits(conv(Number(account.currentBalance), account.currencyCode), lineDecimals(account)),
     );
 
     const byDate = new Map<string, ForecastTransaction[]>();
@@ -1090,26 +1522,59 @@ export function buildMultiAccountForecast(
       });
     }
 
-    for (const { transaction, isInbound } of scheduledFlowsForAccount(normalized, account.id)) {
+    for (const { transaction, isInbound, lineInbound } of scheduledFlowsForAccount(normalized, account.id)) {
       for (const occ of occurrencesById.get(transaction.id) ?? []) {
+        const lineTotal = lineInbound
+          ? sumMoney(
+              (occ.transferLines ?? []).filter(l => l.accountId === account.id).map(l => l.amount),
+              moneyDecimalsForCurrency(transaction.currencyCode ?? account.currencyCode),
+            )
+          : 0;
+        // Lines that do not reach this account (an override restated them) leave it alone.
+        if (lineInbound && !(occ.transferLines ?? []).some(l => l.accountId === account.id)) continue;
+        const unpriced = lineInbound ? unpricedLineCredit(transaction, account, occ) : null;
+        const stated =
+          unpriced === 'crossCurrency'
+            ? statedLineCredit(transaction, account, occ.transferLines ?? [])
+            : null;
+        if (unpriced === 'crossCurrency' && stated === null) crossCurrencyCredits.add(transaction.id);
+        const loan =
+          unpriced === 'loan'
+            ? loanLineCredit(transaction, account.id, occ.slotDate ?? '', occ.ownLines === true, loanProjections)
+            : null;
+        if (loan?.kind === 'settled') continue;
+        if (loan?.kind === 'unknown') unknownLoanCredits.add(transaction.id);
         // Unresolved current FX for an investment occurrence withholds the whole
         // result (issue #1167), the same as a missing display-currency rate. The
         // flag is per-occurrence (F5-2).
-        if (occ.unknown) {
+        // A target that only receives a stated line is not affected by the
+        // source total being unknown.
+        const sourceUnknown = occ.unknown && !lineInbound;
+        if (sourceUnknown && occ.estimated) {
+          unknownEstimates.add(transaction.id);
+        } else if (sourceUnknown) {
           missingRateCurrencies.add(
             transaction.investmentSecurity?.currencyCode ?? account.currencyCode,
           );
         }
         add(occ.date, {
           name: transaction.name,
-          amount: occ.unknown
+          amount: sourceUnknown
             ? 0
-            : conv(isInbound ? -occ.amount : occ.amount, account.currencyCode),
+            : conv(
+                lineInbound
+                  ? (loan?.kind === 'priced' ? loan.credit : (stated ?? -lineTotal))
+                  : isInbound
+                    ? -occ.amount
+                    : occ.amount,
+                account.currencyCode,
+              ),
           scheduledTransactionId: transaction.id,
           accountId: account.id,
           ...(occ.overdueOriginalDate !== undefined && {
             overdueOriginalDate: occ.overdueOriginalDate,
           }),
+          ...(occ.estimated && { estimated: true as const }),
         });
       }
     }
@@ -1117,7 +1582,7 @@ export function buildMultiAccountForecast(
     flowsByAccount.set(account.id, byDate);
   }
 
-  const running = new Map<string, number>(startingBalances);
+  const running = new Map<string, bigint>(startingBalances);
   const points: MultiAccountForecastPoint[] = [];
   let lastAddedTime: number | null = null;
 
@@ -1131,9 +1596,13 @@ export function buildMultiAccountForecast(
     for (const account of targetAccounts) {
       const dayFlows = flowsByAccount.get(account.id)?.get(dateKey);
       if (!dayFlows) continue;
+      const decimals = lineDecimals(account);
       running.set(
         account.id,
-        dayFlows.reduce((sum, tx) => sum + toUnits(tx.amount), running.get(account.id) ?? 0),
+        dayFlows.reduce(
+          (sum, tx) => sum + toUnits(tx.amount, decimals),
+          running.get(account.id) ?? BigInt(0),
+        ),
       );
       dayTransactions.push(...dayFlows);
     }
@@ -1145,19 +1614,20 @@ export function buildMultiAccountForecast(
     const isLastDay = dayOffset === days;
 
     if (shouldAddPoint || dayTransactions.length > 0 || isLastDay) {
-      // Integer cents: the total is summed from the same rounded per-account
+      // Integer units: the total is summed from the same rounded per-account
       // figures the lines are drawn from, so the total on screen is exactly the
       // total of the lines on screen.
       const balances: Record<string, number> = {};
-      let totalCents = 0;
       for (const account of targetAccounts) {
-        const line = unitsToCents(running.get(account.id) ?? 0);
-        balances[account.id] = line;
-        totalCents += Math.round(line * 100);
+        balances[account.id] = unitsToPlaces(
+          running.get(account.id) ?? BigInt(0),
+          lineDecimals(account),
+          convertAmount ? undefined : account.currencyCode,
+        );
       }
       points.push({
         date: dateKey,
-        balance: totalCents / 100,
+        balance: sumMoney(Object.values(balances), totalDecimals),
         balances,
         transactions: dayTransactions,
       });
@@ -1165,14 +1635,22 @@ export function buildMultiAccountForecast(
     }
   }
 
-  if (missingRateCurrencies.size > 0) {
-    return { points: [], series: [], missingCurrencies: [...missingRateCurrencies] };
+  if (missingRateCurrencies.size > 0 || unknownEstimates.size > 0 || unknownLoanCredits.size > 0 || crossCurrencyCredits.size > 0) {
+    return {
+      points: [],
+      series: [],
+      missingCurrencies: [...missingRateCurrencies],
+      unknownEstimates: [...unknownEstimates],
+      ...(unknownLoanCredits.size > 0 && { unknownLoanCredits: [...unknownLoanCredits] }),
+      ...(crossCurrencyCredits.size > 0 && { crossCurrencyCredits: [...crossCurrencyCredits] }),
+    };
   }
 
   return {
     points,
     series: targetAccounts.map(a => ({ accountId: a.id, name: a.name })),
     missingCurrencies: [],
+    unknownEstimates: [],
   };
 }
 
@@ -1197,6 +1675,7 @@ export function getProjectedBalanceAtDate(
   futureTransactions: FutureTransaction[] = [],
   excludeScheduledId?: string,
   allAccounts?: Account[],
+  todayYmd?: string,
 ): number | null {
   const accountsById = new Map<string, Account>();
   accountsById.set(account.id, account);
@@ -1207,19 +1686,19 @@ export function getProjectedBalanceAtDate(
     normalizeInvestmentForForecast(t, accountsById),
   );
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const today = startOfUserDay(todayYmd);
   const todayKey = formatDateKey(today);
 
   const endDate = parseLocalDate(targetDate);
   endDate.setHours(0, 0, 0, 0);
 
-  let units = toUnits(Number(account.currentBalance));
+  const decimals = moneyDecimalsForCurrency(account.currencyCode);
+  let units = toUnits(Number(account.currentBalance), decimals);
 
   // Add future-dated posted transactions for this account up to targetDate
   for (const ft of futureTransactions) {
     if (ft.accountId === account.id && ft.date > todayKey && ft.date <= targetDate) {
-      units += toUnits(ft.amount);
+      units += toUnits(ft.amount, decimals);
     }
   }
 
@@ -1230,7 +1709,8 @@ export function getProjectedBalanceAtDate(
     if (t.accountId === account.id) return true;
     // Inbound transfer: this account is the destination
     if (isTransfer(t) && t.transferAccountId === account.id && t.accountId !== account.id) return true;
-    return false;
+    // A split with a transfer line into this account
+    return hasLineInto(t, account.id);
   });
 
   const inboundTransferIds = new Set(
@@ -1247,18 +1727,34 @@ export function getProjectedBalanceAtDate(
   for (const tx of relevant) {
     const occurrences = occurrencesById.get(tx.id) ?? [];
     const isInbound = inboundTransferIds.has(tx.id);
+    const lineInbound = tx.accountId !== account.id && !isInbound;
     for (const occ of occurrences) {
+      if (lineInbound) {
+        const lines = (occ.transferLines ?? []).filter(l => l.accountId === account.id);
+        if (lines.length === 0) continue;
+        // Arrives at a rate fixed when it posts: unknown, as in `buildForecast`,
+        // unless every line states what arrives.
+        const unpriced = unpricedLineCredit(tx, account, occ);
+        const stated = unpriced === 'crossCurrency' ? statedLineCredit(tx, account, lines) : null;
+        if (stated !== null) {
+          units += toUnits(stated, decimals);
+          continue;
+        }
+        if (unpriced !== null) return null;
+        units += toUnits(-sumMoney(lines.map(l => l.amount), decimals), decimals);
+        continue;
+      }
       // An investment occurrence whose current FX rate is unknown (issue #1167)
       // makes the balance at/after its date unknowable, exactly as it withholds
       // the whole series in `buildForecast`. Return null rather than folding a
       // stale/raw security-currency amount (or 0) into a projected balance the
       // user approves a posting against.
       if (occ.unknown) return null;
-      units += toUnits(isInbound ? -occ.amount : occ.amount);
+      units += toUnits(isInbound ? -occ.amount : occ.amount, decimals);
     }
   }
 
-  return unitsToCents(units);
+  return unitsToPlaces(units, decimals, account.currencyCode);
 }
 
 /**
@@ -1278,18 +1774,18 @@ export function countOverdueOccurrences(transactions: ForecastTransaction[]): nu
   return keys.size;
 }
 
-/** The net of the overdue occurrences a forecast point carries, in 1/10000 units. */
-function overdueNetUnits(transactions: ForecastTransaction[]): number {
+/** The net of the overdue occurrences a forecast point carries, in `10^-decimals` units. */
+function overdueNetUnits(transactions: ForecastTransaction[], decimals: number): bigint {
   return transactions.reduce(
-    (sum, tx) => (tx.overdueOriginalDate !== undefined ? sum + toUnits(tx.amount) : sum),
-    0,
+    (sum, tx) => (tx.overdueOriginalDate !== undefined ? sum + toUnits(tx.amount, decimals) : sum),
+    BigInt(0),
   );
 }
 
 /**
  * Get summary statistics from forecast data
  */
-export function getForecastSummary(dataPoints: ForecastDataPoint[]) {
+export function getForecastSummary(dataPoints: ForecastDataPoint[], currencyCode?: string) {
   if (dataPoints.length === 0) {
     return {
       startingBalance: 0,
@@ -1304,8 +1800,11 @@ export function getForecastSummary(dataPoints: ForecastDataPoint[]) {
   // "Starting" is where the forecast starts from, before the overdue occurrences
   // it applies on its first day (discussion #1784): those are a projection, and
   // the figure has to match the balance the account shows.
-  const startingBalance = unitsToCents(
-    toUnits(balances[0]) - overdueNetUnits(dataPoints[0].transactions),
+  const decimals = moneyDecimalsForCurrency(currencyCode);
+  const startingBalance = unitsToPlaces(
+    toUnits(balances[0], decimals) - overdueNetUnits(dataPoints[0].transactions, decimals),
+    decimals,
+    currencyCode,
   );
   const endingBalance = balances[balances.length - 1];
   const minBalance = Math.min(...balances);

@@ -1,4 +1,10 @@
 import { Injectable, Logger } from "@nestjs/common";
+import { todayYMD } from "../../common/date-utils";
+import type {
+  ImportSourceFormat,
+  KmyFileSummary,
+  KmySyncSource,
+} from "./model/import-source";
 import {
   MnyDatabase,
   openDecryptedMnyFile,
@@ -12,6 +18,7 @@ import {
 } from "./tables/read-mny-tables";
 import {
   cashKeyByAccountKey,
+  categoryRootHandles,
   currencyCodesByHandle,
   mapAccounts,
   mapCategories,
@@ -20,6 +27,7 @@ import {
 import { mapTransactions } from "./map/map-transactions";
 import { mapClassificationTags } from "./map/map-classifications";
 import { mapSecurities, tradedSecurityHandles } from "./map/map-securities";
+import { securityTypesFor } from "./model/mny-actions";
 import { mapInvestments } from "./map/map-investments";
 import { resolveExchangeRates } from "./writers/write-prices";
 import {
@@ -32,8 +40,17 @@ import {
 } from "./map/investment-cash";
 import { billReferences, mapBills, selectedBills } from "./map/map-bills";
 import { mapLoans } from "./map/map-loans";
+import {
+  MappedCategoryAttributeSet,
+  mapCategoryAttributes,
+} from "./map/map-category-attributes";
+import { MoneyTextTranslator } from "./model/money-category-groups";
 import { crossCheckHoldings } from "./map/check-holdings";
-import { MONEY99_ABSENT_FIELDS } from "./model/mny-money99";
+import {
+  MONEY2000_ABSENT_FIELDS,
+  MONEY99_ABSENT_FIELDS,
+} from "./model/mny-money99";
+import { keepsSeriesInTransactions } from "./tables/template-bills";
 import {
   MappedAccounts,
   MappedBills,
@@ -46,6 +63,7 @@ import {
   MappedTransactions,
   MnyHoldingCheck,
   MnyMarketRates,
+  MnyNameFixes,
 } from "./model/mny-import-model";
 import {
   MnyImportOptions,
@@ -58,7 +76,11 @@ import {
   isCurrencyPseudoSecurity,
 } from "./model/mny-model";
 import { TransactionStatus } from "../../transactions/entities/transaction.entity";
-import { roundMoney } from "../../common/round.util";
+import {
+  FIAT_MONEY_DECIMALS,
+  fromScaledUnits,
+  toScaledUnits,
+} from "../../common/round.util";
 
 /**
  * Decrypt -> read -> map, in one place.
@@ -107,6 +129,13 @@ export interface MnyParseInput {
    * every account holding a post-dated cheque.
    */
   readonly asOf?: string;
+  /**
+   * The importing user's language, for the names the import writes from
+   * Money's built-in text: category groups and neutral tax lines. Defaults to
+   * the English source. The preview and the job resolve it the same way
+   * (`MnyImportService.categoryTextTranslator`).
+   */
+  readonly translate?: MoneyTextTranslator;
 }
 
 export interface MnyParsedFile {
@@ -123,6 +152,12 @@ export interface MnyParsedFile {
   readonly accounts: MappedAccounts;
   readonly transactions: MappedTransactions;
   readonly categories: MappedCategories;
+  /**
+   * The category dialog's other settings for every mapped category -- group,
+   * Mark as, abbreviation, comment and tax settings -- with the groups, forms
+   * and lines they use. Absent for a KMyMoney file.
+   */
+  readonly categoryAttributes?: MappedCategoryAttributeSet;
   readonly payees: MappedPayees;
   /** Money's classification items, as the tags imported rows carry. */
   readonly tags: MappedTags;
@@ -162,6 +197,36 @@ export interface MnyParsedFile {
   readonly missingTables: readonly string[];
   readonly missingFields: readonly string[];
   readonly warnings: readonly MnyWarning[];
+  /** Absent means a Money file ("mny"). */
+  readonly sourceFormat?: ImportSourceFormat;
+  /**
+   * Account key -> the file's own final balance (KMyMoney). Absent means
+   * `expectedBalances` is the file's figure.
+   */
+  readonly fileBalances?: ReadonlyMap<string, number>;
+  /**
+   * Account key -> the places its balance is compared at and the exact
+   * allowance per-row rounding at those places accounts for (KMyMoney). Absent
+   * means the Money comparison: four places within `BALANCE_TOLERANCE`.
+   */
+  readonly balancePrecision?: ReadonlyMap<string, MnyBalancePrecision>;
+  /**
+   * Currency code -> the places its amounts are written at (KMyMoney, where a
+   * coin keeps up to eight). Absent means every writer rounds at four.
+   */
+  readonly moneyPlaces?: ReadonlyMap<string, number>;
+  /** KMyMoney container facts; absent for a Money file. */
+  readonly kmyFile?: KmyFileSummary;
+  /** KMyMoney sync identity and source hashes; absent for a Money file. */
+  readonly kmySync?: KmySyncSource;
+  /** Names too long for their column (KMyMoney); absent for a Money file. */
+  readonly nameFixes?: MnyNameFixes;
+}
+
+export interface MnyBalancePrecision {
+  readonly places: number;
+  /** The largest |imported - file| that rounding each row at `places` explains. */
+  readonly tolerance: number;
 }
 
 export interface MnyFileCounts {
@@ -176,14 +241,6 @@ export interface MnyFileCounts {
   readonly transactions: number;
 }
 
-/** Today in the local calendar, as the repository's `YYYY-MM-DD` DATE strings. */
-export function todayIsoDate(now: Date = new Date()): string {
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
 /**
  * Which Money release wrote this file, from what the reader could resolve.
  *
@@ -192,7 +249,9 @@ export function todayIsoDate(now: Date = new Date()): string {
  * four vintages the fixtures cover.
  */
 export function detectEra(tables: MnyTables, db: MnyDatabase): MnyEra {
-  const transactionTable = tables.availability.find(
+  // The transactions reader's own entry: the bills reader also reads `TRN`
+  // (its templates) through a spec with no payee column.
+  const transactionTable = tables.transactions.availability.find(
     (entry) => entry.table === "TRN",
   );
   if (!transactionTable?.present) {
@@ -207,6 +266,16 @@ export function detectEra(tables: MnyTables, db: MnyDatabase): MnyEra {
   return db.hasTable("BILL") ? "money2002" : "money2001";
 }
 
+const NO_FIELDS: ReadonlySet<string> = new Set();
+
+/** The columns this file's Money version never wrote, so their absence is not reported. */
+export function versionNeverWrote(db: MnyDatabase): ReadonlySet<string> {
+  if (db.format === "jet3") {
+    return MONEY99_ABSENT_FIELDS;
+  }
+  return keepsSeriesInTransactions(db) ? MONEY2000_ABSENT_FIELDS : NO_FIELDS;
+}
+
 /**
  * Per-account final balances, computed from the file the same way Monize
  * computes `current_balance`: opening balance plus every non-void transaction
@@ -219,15 +288,28 @@ export function computeExpectedBalances(
   transactions: MappedTransactions,
   asOf: string,
   investments?: MappedInvestments,
+  /**
+   * Account key -> the decimal places its amounts are kept at. A source whose
+   * accounts can be coins (KMyMoney) passes it; absent, every account sums at
+   * the fiat four places, which is the Money behaviour.
+   */
+  placesByKey?: ReadonlyMap<string, number>,
 ): Map<string, number> {
-  const totals = new Map<string, number>(
+  const placesOf = (key: string): number =>
+    placesByKey?.get(key) ?? FIAT_MONEY_DECIMALS;
+  // Each amount shifted on its decimal digits, never `Math.round(x * 10 **
+  // places)`, which misreads a large amount (Discussion #2343).
+  const unitsOf = (key: string, amount: number): bigint =>
+    toScaledUnits(amount, placesOf(key));
+  const totals = new Map<string, bigint>(
     accounts.accounts.map((account) => [
       account.key,
-      Math.round(account.openingBalance * 10000),
+      unitsOf(account.key, account.openingBalance),
     ]),
   );
 
-  // Integer minor units throughout: 37,000 float additions drift.
+  // Integer minor units throughout, in a BigInt: 37,000 float additions drift,
+  // and a coin's eight places pass 2^53 above 90 million.
   const add = (key: string | null, amount: number, date: string): void => {
     if (key === null || date > asOf) {
       return;
@@ -236,7 +318,7 @@ export function computeExpectedBalances(
     if (current === undefined) {
       return;
     }
-    totals.set(key, current + Math.round(amount * 10000));
+    totals.set(key, current + unitsOf(key, amount));
   };
 
   for (const transaction of transactions.transactions) {
@@ -272,7 +354,7 @@ export function computeExpectedBalances(
   return new Map(
     [...totals].map(([key, minorUnits]) => [
       key,
-      roundMoney(minorUnits / 10000),
+      fromScaledUnits(minorUnits, placesOf(key)),
     ]),
   );
 }
@@ -410,6 +492,7 @@ export class MnyParserService {
         tables.transactions.transactions,
         tables.investments.lots,
       ),
+      securityTypes: securityTypesFor(tables.transactions.actionCodes),
     });
     // Investments first, then banking, then the cash sources banking found fed
     // back into the trades. A banking row Money paired with a trade is that
@@ -429,6 +512,7 @@ export class MnyParserService {
         currencyByHandle,
       ),
       marketRates: input.marketRates,
+      categoryRoots: categoryRootHandles(tables.reference.categories),
     });
     const transactions = mapTransactions({
       transactions: tables.transactions,
@@ -454,7 +538,7 @@ export class MnyParserService {
       securities,
     });
 
-    const asOf = input.asOf ?? todayIsoDate();
+    const asOf = input.asOf ?? todayYMD();
     const bills = mapBills({
       bills: tables.bills,
       transactions: tables.transactions,
@@ -497,6 +581,13 @@ export class MnyParserService {
           )
         : null,
     );
+    // Group, Mark as, abbreviation, comment and tax settings of exactly the
+    // categories this import writes.
+    const categoryAttributes = mapCategoryAttributes({
+      reference: tables.reference,
+      categories,
+      ...(input.translate ? { translate: input.translate } : {}),
+    });
     const payees = mapPayees(
       tables.reference.payees,
       options.referencedOnlyPayees
@@ -546,6 +637,7 @@ export class MnyParserService {
       accounts,
       transactions,
       categories,
+      categoryAttributes,
       payees,
       tags,
       securities,
@@ -572,13 +664,10 @@ export class MnyParserService {
           code: "missingTable" as const,
           subject: table,
         })),
-        // A column Money 99 never had is not news to its user; the field list
-        // above still names it for `mny:inspect`.
+        // A column Money 97-2001 never had is not news to its user; the
+        // field list above still names it for `mny:inspect`.
         ...defaultedFields
-          .filter(
-            (field) =>
-              db.format !== "jet3" || !MONEY99_ABSENT_FIELDS.has(field),
-          )
+          .filter((field) => !versionNeverWrote(db).has(field))
           .map((field) => ({
             code: "missingField" as const,
             subject: field,
@@ -591,6 +680,7 @@ export class MnyParserService {
         ...bills.warnings,
         ...loans.warnings,
         ...categories.warnings,
+        ...categoryAttributes.warnings,
         ...payees.warnings,
         ...tags.warnings,
       ],

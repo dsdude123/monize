@@ -5,7 +5,8 @@
   },
   "page": {
     "title": "Email Receipts",
-    "subtitle": "Read order confirmations from a mailbox and turn them into itemized transactions: what is connected, what became of each email, and what waits for you"
+    "subtitle": "Read order confirmations from a mailbox and turn them into itemized transactions: what is connected, what became of each email, and what waits for you",
+    "eyebrow": "Receipts inbox"
   },
   "mailbox": {
     "heading": "Mailbox",
@@ -93,9 +94,11 @@
         "automatic": "The poll asks the AI about a matched receipt that no approved profile could read completely, and drafts a profile for a sender that has none."
       },
       "autoApplyLabel": "Apply proposals automatically",
-      "autoApplyHelp": "Off by default. A proposal is applied without asking only when all of these hold: an approved profile read the whole email, the transaction was found by an order number or a reference, or by exact amount and payee, with a single candidate, and the proposal adds up to the cent. A trade confirmation is booked without asking only when its trade profile is approved, it read the whole trade, the price agrees with the shares and the total (a cash dividend that states only its amount has nothing to check), and your ledger does not already hold a matching trade. Everything else waits for your approval.",
+      "autoApplyHelp": "Off by default. A proposal whose item categories the AI chose always waits for your approval. A proposal is applied without asking only when all of these hold: an approved profile read the whole email, the transaction was found by an order number or a reference, or by exact amount and payee, with a single candidate, and the proposal adds up to the cent. A trade confirmation is booked without asking only when its trade profile is approved, it read the whole trade, the price agrees with the shares and the total (a cash dividend that states only its amount has nothing to check), and your ledger does not already hold a matching trade. Everything else waits for your approval.",
       "profileLimitLabel": "Count profile proposals toward the daily AI limit",
-      "profileLimitHelp": "On by default: an edit a profile proposes from an email is counted in the daily limit of AI-proposed changes, like any other AI proposal. Turn it off when a large batch of stored emails would otherwise use the limit up. Only proposals from profiles are exempt; every proposal still waits for your approval."
+      "profileLimitHelp": "On by default: an edit a profile proposes from an email is counted in the daily limit of AI-proposed changes, like any other AI proposal. Turn it off when a large batch of stored emails would otherwise use the limit up. Only proposals from profiles are exempt; every proposal still waits for your approval.",
+      "attachPdfsLabel": "Attach PDF receipts to the transaction after approval",
+      "attachPdfsHelp": "On by default: once you approve an email's proposal, the PDFs it carries (an invoice, an order confirmation) are read again from the mailbox and attached to the transaction. Only emails read while this is on are attached; turning it off attaches nothing new."
     },
     "status": {
       "lastPolled": "Last poll",
@@ -200,6 +203,7 @@
     "columns": {
       "name": "Profile",
       "status": "Status",
+      "type": "Type",
       "payee": "Payee",
       "actions": "Actions"
     },
@@ -256,7 +260,8 @@
       "later": "Not now"
     },
     "reparse": "Re-parse emails ({count})",
-    "kindTrade": "Brokerage trades",
+    "kindTrade": "Brokerage Trade",
+    "kindOrder": "Order Receipt",
     "discardIgnore": "Ignores its emails",
     "discardDelete": "Deletes its emails"
   },
@@ -285,6 +290,17 @@
     "saveFailed": "Could not save the profile",
     "conflict": "This profile was changed elsewhere since you opened it. Reload it to see the current version. Your edits here are not saved.",
     "conflictReload": "Reload the profile",
+    "required": {
+      "heading": "The profile cannot be saved yet. Fix these first:",
+      "item": "{field}: {problem}",
+      "nameMissing": "Enter a name for the profile.",
+      "domainsMissing": "Enter at least one sender domain, such as shop.example.com.",
+      "domainsInvalid": "Not a domain name: {values}. Enter domains such as shop.example.com, one per line.",
+      "domainsTooMany": "Enter at most {max} sender domains.",
+      "subjectTooMany": "Enter at most {max} subject words.",
+      "subjectTooLong": "Each subject word can be at most {max} characters long.",
+      "server": "The server refused this field. The reason is under the form."
+    },
     "patterns": {
       "sourceLabel": "Lines source",
       "sourceHint": "Which rendering of the email the patterns below are matched against. Text is the text part of the email, one line per line break. HTML reads the HTML part: every block and every table cell becomes its own line, so a product name that the text splits over several lines stays whole. The email's Lines view shows exactly what each source gives.",
@@ -391,10 +407,10 @@
         "waitIfLineHint": "An email with one of these lines is held and read again later, such as a partial fill."
       },
       "fieldsHeading": "The trade",
-      "fieldsHelp": "The action, the ticker and a total or a price are required, and so is the share count except for a cash dividend. The action is read from its text: Dividend or Distribution is a cash dividend, Reinvest or DRIP a reinvested dividend, otherwise Buy or Sell. Each field takes patterns one per line, tried in order.",
+      "fieldsHelp": "The action, the security and a total or a price are required, and so is the share count except for a cash dividend. The action is read from its text: Dividend or Distribution is a cash dividend, Reinvest or DRIP a reinvested dividend, otherwise Buy or Sell. Each field takes patterns one per line, tried in order.",
       "fields": {
         "tradeAction": "Action patterns",
-        "tradeSymbol": "Ticker patterns",
+        "tradeSymbol": "Security patterns",
         "tradeQuantity": "Share count patterns",
         "tradeTotal": "Trade total patterns",
         "tradePrice": "Price per share patterns",
@@ -406,7 +422,7 @@
       "amountsHelp": "The total is the executed amount, commission included for a buy or a reinvested dividend; for a cash dividend it is the amount paid. The price (for a dividend, the amount per share) is a cross-check, and with the share count gives the total when the email states none. An amount that names its currency (US$, C$, USD, €) also sets the currency of the trade.",
       "rulesHeading": "Account rules",
       "rulesHelp": "Which account the trade is booked to. The rules are tried in order against the account text the Account patterns read, and the first that applies wins; {star} is any text. A rule with a currency applies only to a trade in that currency, so two accounts the broker prints the same way, such as a CAD and a USD RRSP both shown as RRSP, are two rules with the same text and different currencies. When the email prints no account text, only a rule whose text is {star} can apply. The default account takes the rest.",
-      "currencyOrder": "The currency of the trade is taken from, in order: the amount itself when it names one (US$, C$, USD, €), then the first currency marker below that matches a line of the email, then the currency of your security for the ticker. A rule with a currency never guesses: when none of the three tells the currency, the email waits for you instead of being booked to either account.",
+      "currencyOrder": "The currency of the trade is taken from, in order: the amount itself when it names one (US$, C$, USD, €), then the first currency marker below that matches a line of the email, then the currency of your security. A rule with a currency never guesses: when none of the three tells the currency, the email waits for you instead of being booked to either account.",
       "ruleMatchLabel": "Account text of rule {rule}",
       "ruleMatchPlaceholder": "Account text, such as RRSP",
       "ruleCurrencyLabel": "Currency of rule {rule}",
@@ -449,6 +465,42 @@
       "ignoreHelp": "Every email this profile matches is ignored as it arrives: it proposes nothing. For senders whose mail you never want to deal with.",
       "deleteHelp": "Every email this profile matches is deleted from Monize as it arrives (it stays in your mailbox). A deleted email cannot be brought back.",
       "noReading": "This profile reads nothing, so it needs no patterns, categories or matching. The sender domains and subject words above decide which emails it takes."
+    },
+    "preview": {
+      "label": "Email preview",
+      "show": "Show the email",
+      "hide": "Hide the email",
+      "heading": "The email as you write the profile",
+      "help": "Choose a stored email. What each pattern reads is marked in it as you type: the field you are editing in amber, the others in blue. Nothing is written.",
+      "from": "From",
+      "subject": "Subject",
+      "viewLabel": "Show the email as",
+      "viewHtml": "HTML",
+      "viewText": "Text",
+      "reading": "Reading the email again...",
+      "upToDate": "Up to date",
+      "upToDateUnfinished": "Up to date. Parts of the profile that are not finished yet are not marked.",
+      "legend": {
+        "label": "What the profile read. Choose one to find it in the email.",
+        "items": "{count, plural, one {# item} other {# items}}",
+        "section": "Item section",
+        "fees": "Fees"
+      },
+      "refused": "The marks are from an earlier version of the profile: the server cannot read it as it is now.",
+      "failed": "The email could not be read again, so the marks are from an earlier version of the profile.",
+      "refusedFirst": "The server cannot read the profile as it is now, so nothing is marked yet.",
+      "failedFirst": "The email could not be read with the profile, so nothing is marked yet.",
+      "emailFailed": "This email could not be loaded.",
+      "frameTitle": "The email with what the profile reads marked",
+      "missingLines": "{count, plural, one {Line {lines} is} other {Lines {lines} are}} marked in the Text view only: the HTML of this email does not hold {count, plural, one {it} other {them}}.",
+      "noLines": "This email has no lines to read.",
+      "noHtmlLines": "This profile reads the HTML part, and this email has none.",
+      "linesLabel": "The lines the profile reads, numbered"
+    },
+    "invalidDialog": {
+      "title": "This profile cannot be saved yet",
+      "body": "Some of what the profile needs is missing or not valid. It is listed under the form. What the finished parts read is still marked in the email.",
+      "show": "Show what to fix"
     }
   },
   "problems": {
@@ -513,7 +565,7 @@
       "aiCategories": "AI categories",
       "trade": "The trade section",
       "tradeAction": "Action patterns",
-      "tradeSymbol": "Ticker patterns",
+      "tradeSymbol": "Security patterns",
       "tradeQuantity": "Share count patterns",
       "tradeTotal": "Trade total patterns",
       "tradePrice": "Price per share patterns",
@@ -578,7 +630,7 @@
   },
   "test": {
     "heading": "Test against a stored email",
-    "help": "Reads a stored email with the patterns above, saved or not, and shows what would be found and which transaction it would match. Nothing is written.",
+    "help": "Reads the email chosen in the preview with the profile as it is now, saved or not, and shows what would be found and which transaction it would match. Nothing is written.",
     "loadFailed": "The stored emails could not be loaded, so there is nothing to test against yet.",
     "noReceipts": "No emails are stored yet. Poll the mailbox first.",
     "receiptLabel": "Email",
@@ -631,7 +683,7 @@
         "reference": "Reference",
         "linkKey": "Link key",
         "action": "Action",
-        "symbol": "Ticker",
+        "symbol": "Security",
         "quantity": "Shares",
         "price": "Price",
         "commission": "Commission",
@@ -662,7 +714,9 @@
         "amount_payee": "Amount and payee",
         "amount_date": "Amount and date"
       }
-    }
+    },
+    "testing": "Testing {subject} from {sender} ({date})",
+    "chooseInPreview": "Choose an email in the preview to test the profile on it."
   },
   "parsed": {
     "notFound": "Not found",
@@ -738,7 +792,8 @@
     "expired": "Expired",
     "pending_ai": "Waiting for the AI",
     "request_missing": "Request missing",
-    "component": "Waiting for its repayment"
+    "component": "Waiting for its repayment",
+    "tracking": "Tracking"
   },
   "receipts": {
     "loading": "Loading emails",
@@ -826,6 +881,7 @@
       "approved": "Proposal approved",
       "approveFailed": "Could not approve the proposal",
       "reprocessed": "Email reprocessed",
+      "reprocessedTracking": "Email reprocessed: matched to a transaction, now tracking its delivery",
       "reprocessFailed": "Could not reprocess the email",
       "ignored": "Email ignored",
       "ignoreFailed": "Could not ignore the email",
@@ -1008,7 +1064,7 @@
       "schema_org": "No profile was needed: the order was read from the structured data (schema.org) in the email.",
       "item_amount_missing": "An item has no amount, and the email has no single total to give it.",
       "trade_no_action": "The profile found no buy, sell, dividend or reinvestment in this email.",
-      "trade_no_symbol": "The profile found no ticker symbol in this email.",
+      "trade_no_symbol": "The profile found no security in this email.",
       "trade_no_quantity": "The profile found no number of shares in this email, which a buy, a sell or a reinvested dividend needs.",
       "trade_no_amount": "The profile found neither a total nor a price in this email.",
       "trade_no_account": "The profile could not tell which account this trade is for.",
@@ -1080,11 +1136,33 @@
     "tradeTransactionSummary": "{action, select, BUY {Bought {quantity} {symbol} for {total} on {date}.} SELL {Sold {quantity} {symbol} for {total} on {date}.} DIVIDEND {Dividend from {symbol} of {total} on {date}.} REINVEST {Reinvested a dividend in {quantity} {symbol} for {total} on {date}.} other {{quantity} {symbol} for {total} on {date}.}}",
     "noTradeTransaction": "None yet: the trade is booked when you approve its proposal, or linked to one already in your ledger.",
     "candidateShares": "{quantity} shares",
-    "tradeNoCandidates": "No investment transaction of this account, action and ticker within a week of the trade's day is free to link. If you entered the trade yourself, check its account and date; otherwise approve the proposal in the review inbox.",
+    "tradeNoCandidates": "No investment transaction of this account, action and security within a week of the trade's day is free to link. If you entered the trade yourself, check its account and date; otherwise approve the proposal in the review inbox.",
     "aiTradeHeading": "Trade the AI agent proposes",
     "aiTradeReader": "None: the AI agent reads it as a trade",
     "noAiTradeTransaction": "None yet: the trade is booked when you approve the AI agent's proposal.",
-    "tradeProposalHeading": "What its proposal would book"
+    "tradeProposalHeading": "What its proposal would book",
+    "pdfs": {
+      "heading": "PDF attachments",
+      "beforeApproval": "{count, plural, one {This email carries # PDF. It is attached to the transaction once you approve the proposal.} other {This email carries # PDFs. They are attached to the transaction once you approve the proposal.}}",
+      "waiting": "{count, plural, one {Waiting for the mailbox: the email's PDF is attached to the transaction at the next mailbox check.} other {Waiting for the mailbox: the email's # PDFs are attached to the transaction at the next mailbox check.}}",
+      "switchedOff": "Attaching PDFs is off for this mailbox, so the email's PDFs are not attached. Turn on Attach PDF receipts to the transaction after approval on the Mailbox tab to attach them.",
+      "attached": "{count, plural, one {The email's PDF is attached to the transaction.} other {The email's # PDFs are attached to the transaction.}}",
+      "reasons": {
+        "attachment_cap": "Not every PDF was attached: the transaction already holds as many attachments as it can. Remove one of its attachments, then press Attach again.",
+        "part_rejected": "Not every PDF was attached: a file was over 10 MB, was not a PDF, or no longer matched the email as it was first read. Download it from the email and attach it to the transaction by hand.",
+        "message_gone": "The email is no longer in the mailbox folder (deleted or moved), so its PDFs could not be read again. Put it back in the folder and press Attach again, or, if you still have it elsewhere or the sender can resend it, attach its PDFs to the transaction by hand.",
+        "mailbox_unreachable": "The mailbox could not be reached after several attempts, so the PDFs were not attached. Check the mailbox's connection, then press Attach again."
+      },
+      "statusFallback": {
+        "partial": "Not every PDF was attached.",
+        "unavailable": "The PDFs could not be read again from the mailbox.",
+        "failed": "The PDFs could not be attached."
+      },
+      "attachAgain": "Attach again",
+      "attachRan": "The mailbox was read again; this email shows the outcome.",
+      "attachBusy": "The mailbox is being checked right now; the PDFs are attached when that check finishes.",
+      "attachFailed": "The PDFs could not be attached again."
+    }
   },
   "picker": {
     "heading": "Choose the transaction",
@@ -1142,7 +1220,7 @@
   "recognize": {
     "title": "Recognize with AI",
     "tradeTitle": "Recognize as a trade with AI",
-    "tradeMessage": "The AI will read this email as a brokerage trade confirmation and propose the investment transaction it reports (account, buy, sell, cash dividend or reinvested dividend, ticker, shares and total). Nothing is saved until you approve it.",
+    "tradeMessage": "The AI will read this email as a brokerage trade confirmation and propose the investment transaction it reports (account, buy, sell, cash dividend or reinvested dividend, security, shares and total). Nothing is saved until you approve it.",
     "tradeConfirm": "Recognize as a trade",
     "transactionSummary": "{date}, {amount}, {payee}",
     "noPayee": "no payee",
@@ -1172,7 +1250,8 @@
       "overview": "Overview",
       "emails": "Emails",
       "profiles": "Profiles",
-      "mailbox": "Mailbox"
+      "mailbox": "Mailbox",
+      "deliveries": "Deliveries"
     },
     "demoRestricted": {
       "heading": "Restricted in Demo Mode",
@@ -1202,6 +1281,7 @@
       "body": "The request failed, so nothing here may be taken as empty. Try again.",
       "retry": "Try again"
     },
+    "emailCount": "{count, plural, one {{formatted} email} other {{formatted} emails}}",
     "mailbox": {
       "title": "Mailbox",
       "none": "No mailbox is connected yet.",
@@ -1222,29 +1302,36 @@
       "lastError": "Last error: {error}"
     },
     "emails": {
-      "title": "Emails",
-      "stored": "stored",
-      "processable": "{count, plural, one {# email can be processed again} other {# emails can be processed again}}.",
+      "title": "Stored emails",
       "open": "Open the emails"
     },
+    "processable": {
+      "title": "Can be processed again",
+      "help": "Emails waiting to be read, or without a result yet that a new profile or transaction can still change."
+    },
     "proposals": {
-      "title": "Proposals",
-      "waiting": "waiting for your approval",
+      "title": "Proposals waiting",
       "review": "Review the proposals",
       "open": "Open the review inbox"
     },
     "profiles": {
-      "title": "Profiles",
-      "approved": "approved",
-      "drafts": "{count, plural, one {# draft waits for your approval} other {# drafts wait for your approval}}.",
+      "title": "Approved profiles",
+      "drafts": "{count, plural, one {{formatted} draft waits for your approval} other {{formatted} drafts wait for your approval}}.",
       "manage": "Open the profiles"
+    },
+    "status": {
+      "title": "Emails by status",
+      "total": "Stored",
+      "tooltip": "{count} ({share} of the stored emails)",
+      "none": "No emails are stored yet.",
+      "noneBody": "Emails appear here once the mailbox has been read or archived emails are imported."
     },
     "uncovered": {
       "title": "Senders without a profile",
       "help": "These senders sent emails no profile reads. Create a profile for one: the wizard on the Profiles tab walks you through it.",
       "none": "Every sender of the stored emails is covered by a profile.",
-      "row": "{domain} ({count, plural, one {# email} other {# emails}})",
-      "create": "Create a profile"
+      "create": "Create a profile",
+      "createFor": "Create a profile for {domain}"
     }
   },
   "wizard": {
@@ -1428,12 +1515,16 @@
     "proposalPrice": "Price: {price} a share",
     "proposalDividendPerShare": "Amount per share: {price}",
     "proposalCommission": "Commission: {commission}",
+    "proposalGross": "Gross dividend, before fees and taxes: {amount}",
+    "proposalFee": "Fee: {amount}",
+    "proposalTax": "Tax: {amount}",
+    "proposalChargeDetail": "{kind, select, TAX {Tax} other {Fee}}: {amount} ({detail})",
     "proposalReview": "Nothing is booked until you approve it.",
     "proposalReviewLink": "Review it in the inbox",
     "aiWaiting": "The AI agent has not proposed the trade yet. Its proposal appears here and in the review inbox.",
     "aiBooked": "Booked from the AI agent's proposal: see the transaction above.",
     "aiNoProposal": "No proposal from the AI agent is waiting for this email.",
-    "currencyFrom": "Currency: {currency}, {source, select, amount {named by the amount} marker {from a currency marker of the profile} other {from your security for the ticker}}",
+    "currencyFrom": "Currency: {currency}, {source, select, amount {named by the amount} marker {from a currency marker of the profile} other {from your security}}",
     "bookTo": "Books to: {account}",
     "bookToNotTradable": "Books to {account}, which is not an open brokerage account, so the trade cannot be booked there.",
     "bookToUnknown": "Books to an account that is not in your list, so the trade cannot be booked there."

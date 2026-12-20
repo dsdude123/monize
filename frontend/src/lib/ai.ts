@@ -1,6 +1,6 @@
 import Cookies from 'js-cookie';
 import apiClient, { attemptTokenRefresh } from './api';
-import { dedupe, invalidateCache } from './apiCache';
+import { clearAllCache, dedupe, invalidateCache } from './apiCache';
 import type {
   AiProviderConfig,
   CreateAiProviderConfig,
@@ -226,11 +226,19 @@ export const aiApi = {
     signature: string;
     descriptor: Record<string, unknown>;
   }): Promise<ConfirmActionResponse> => {
-    const response = await apiClient.post<ConfirmActionResponse>(
-      '/ai/actions/confirm',
-      body,
-    );
-    return response.data;
+    // The assistant can write any entity, money included: every caller (the
+    // chat, the review inbox) is covered here, not only the ones that clear
+    // the cache themselves. In `finally`, because a request that fails on the
+    // way back may still have committed.
+    try {
+      const response = await apiClient.post<ConfirmActionResponse>(
+        '/ai/actions/confirm',
+        body,
+      );
+      return response.data;
+    } finally {
+      clearAllCache();
+    }
   },
 
   // Reverse MCP relay: pick up a late answer the agent posted after the SSE

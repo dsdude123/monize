@@ -1,9 +1,11 @@
 'use client';
 
-import { useState, useMemo, useRef } from 'react';
+import { amountWithShare, reportBreakdownShare } from '@/lib/report-breakdown-share';
+import { useMemo, useRef } from 'react';
+import { useReportState } from '@/hooks/useReportState';
 import { useTranslations } from 'next-intl';
 import { Skeleton } from '@/components/ui/LoadingSkeleton';
-import { useRouter } from 'next/navigation';
+import { useReportRouter } from '@/hooks/useReportRouter';
 import {
   BarChart,
   Bar,
@@ -17,29 +19,34 @@ import {
 import { builtInReportsApi } from '@/lib/built-in-reports';
 import { PayeeSpendingItem } from '@/types/built-in-reports';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
-import { useDateRange } from '@/hooks/useDateRange';
+import { useReportPeriod } from '@/hooks/useReportPeriod';
+import { REPORT_RANGES_SPENDING } from '@/lib/report-period';
 import { useReportData } from '@/hooks/useReportData';
 import { useSortableTable, compareValues } from '@/hooks/useSortableTable';
 import { DateRangeSelector } from '@/components/ui/DateRangeSelector';
 import { ChartViewToggle } from '@/components/ui/ChartViewToggle';
-import { chartColors, chartSeriesColor } from '@/lib/chart-colors';
+import { chartSeriesColor } from '@/lib/chart-colors';
 import { ReportToolbarActions } from '@/components/reports/ReportToolbarActions';
+import { ReportToolbar } from '@/components/reports/ReportToolbar';
 import { SortableHeader } from '@/components/ui/SortableHeader';
 import { ChartTooltipPanel } from '@/components/reports/ChartTooltip';
 import { ReportError } from '@/components/reports/ReportError';
 import { PartialTotal } from '@/components/ui/PartialTotal';
-import { reportTotal } from '@/lib/currency-total';
+import { isComplete, reportTotal } from '@/lib/currency-total';
 import { exportToCsv } from '@/lib/csv-export';
+import { partialDataNoticeText } from '@/components/reports/PartialDataNotice';
 import type { ChartDatum } from '@/types/chart';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { CHART_GRID_PROPS_HORIZONTAL_BARS } from '@/lib/chart-style';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 type SpendingPayeeSortField = 'name' | 'value' | 'percentage';
 
-type ChartDataItem = ChartDatum & { id: string };
+type ChartDataItem = ChartDatum & { id: string; percentage?: number | null };
 
 interface SpendingPayeeTooltipProps {
   active?: boolean;
-  payload?: Array<{ payload: { name: string; value: number } }>;
+  payload?: Array<{ payload: { name: string; value: number; percentage?: number | null } }>;
   totalExpenses: number;
   formatCurrency: (value: number) => string;
   formatPercent: (value: number, decimals?: number) => string;
@@ -48,12 +55,12 @@ interface SpendingPayeeTooltipProps {
 function SpendingPayeeTooltip({ active, payload, totalExpenses, formatCurrency, formatPercent }: SpendingPayeeTooltipProps) {
   if (!active || !payload || !payload.length) return null;
   const data = payload[0].payload;
-  const percentage = totalExpenses > 0 ? (data.value / totalExpenses) * 100 : 0;
+  const percentage = reportBreakdownShare(data, totalExpenses);
   return (
     <ChartTooltipPanel>
       <p className="font-medium text-gray-900 dark:text-gray-100">{data.name}</p>
       <p className="text-gray-600 dark:text-gray-400">
-        {formatCurrency(data.value)} ({formatPercent(percentage, 1)})
+        {amountWithShare(formatCurrency(data.value), percentage, formatPercent)}
       </p>
     </ChartTooltipPanel>
   );
@@ -61,12 +68,13 @@ function SpendingPayeeTooltip({ active, payload, totalExpenses, formatCurrency, 
 
 export function SpendingByPayeeReport() {
   const t = useTranslations('reports');
-  const router = useRouter();
+  const tCommon = useTranslations('common');
+  const router = useReportRouter();
   const chartRef = useRef<HTMLDivElement>(null);
   const { formatCurrencyCompact: formatCurrency, formatCurrencyAxis, formatPercent, defaultCurrency } = useNumberFormat();
-  const [viewType, setViewType] = useState<'bar' | 'table'>('bar');
-  const { dateRange, setDateRange, startDate, setStartDate, endDate, setEndDate, resolvedRange, isValid } =
-    useDateRange({ defaultRange: '3m' });
+  const [viewType, setViewType] = useReportState<'bar' | 'table'>('view', 'bar');
+  const { dateRange, setDateRange, startDate, setStartDate, endDate, setEndDate, resolvedRange, isValid, periodNav } =
+    useReportPeriod({ defaultRange: '3m' });
   const { sortField, sortDirection, handleSort } = useSortableTable<SpendingPayeeSortField>(
     'reports.spending-by-payee.table.sort',
     { field: 'value', direction: 'desc' },
@@ -91,6 +99,7 @@ export function SpendingByPayeeReport() {
         id: item.payeeId || '',
         name: item.payeeName,
         value: item.total,
+        percentage: item.percentage,
       })),
     [response],
   );
@@ -114,9 +123,9 @@ export function SpendingByPayeeReport() {
           comparison = compareValues(a.value, b.value);
           break;
         case 'percentage': {
-          const pa = totalExpenses > 0 ? (a.value / totalExpenses) * 100 : 0;
-          const pb = totalExpenses > 0 ? (b.value / totalExpenses) * 100 : 0;
-          comparison = compareValues(pa, pb);
+          const pa = reportBreakdownShare(a, totalExpenses);
+          const pb = reportBreakdownShare(b, totalExpenses);
+          comparison = compareValues(pa ?? a.value, pb ?? b.value);
           break;
         }
       }
@@ -125,26 +134,37 @@ export function SpendingByPayeeReport() {
     return sorted;
   }, [chartData, sortField, sortDirection, totalExpenses]);
 
+  const exportTable = (amount: (value: number) => string | number) => ({
+    headers: [t('spendingByPayee.csvColPayee'), t('spendingByPayee.csvColAmount'), t('spendingByPayee.csvColPercentage')],
+    rows: sortedTableData.map((item) => {
+      const percentage = reportBreakdownShare(item, totalExpenses);
+      return [item.name, amount(item.value), percentage === null ? '' : formatPercent(percentage, 2)];
+    }),
+  });
+
   const handleExportPdf = async () => {
     const { exportToPdf } = await import('@/lib/pdf-export');
+    const totalLabel = t('incomeBySource.total');
     await exportToPdf({
       title: t('spendingByPayee.pdfTitle'),
       chartContainer: chartRef.current,
+      tableData: {
+        ...exportTable(formatCurrency),
+        totalRow: [
+          isComplete(spendingTotal) ? totalLabel : `${totalLabel} ${tCommon('partialTotal.srSuffix')}`,
+          formatCurrency(totalExpenses),
+          '',
+        ],
+      },
       filename: 'spending-by-payee',
     });
   };
 
   const handleExportCsv = () => {
-    const headers = [
-      t('spendingByPayee.csvColPayee'),
-      t('spendingByPayee.csvColAmount'),
-      t('spendingByPayee.csvColPercentage'),
-    ];
-    const rows = sortedTableData.map((item) => {
-      const percentage = totalExpenses > 0 ? (item.value / totalExpenses) * 100 : 0;
-      return [item.name, item.value, formatPercent(percentage, 2)];
-    });
-    exportToCsv('spending-by-payee', headers, rows);
+    const { headers, rows } = exportTable((value) => value);
+    // Shares are over the known subtotal; the file says so, as the screen does.
+    const note = partialDataNoticeText(t, { ...spendingTotal, displayCurrency: reportingCurrency });
+    exportToCsv('spending-by-payee', headers, note ? [...rows, [], [note]] : rows);
   };
 
   const handlePayeeClick = (payeeId: string) => {
@@ -157,37 +177,42 @@ export function SpendingByPayeeReport() {
   return (
     <div className="space-y-6">
       {/* Controls -- always rendered so focus inside DateInput survives reloads */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
-        <div className="flex flex-wrap gap-4 items-center justify-between">
-          <DateRangeSelector
-            ranges={['1m', '3m', '6m', '1y', 'ytd']}
-            value={dateRange}
-            onChange={setDateRange}
-            showCustom
-            customStartDate={startDate}
-            onCustomStartDateChange={setStartDate}
-            customEndDate={endDate}
-            onCustomEndDateChange={setEndDate}
-          />
-          <div className="flex items-center gap-4">
+      <div className={`${CARD_CLASS} p-4`}>
+        <ReportToolbar
+          dateRange={
+            <DateRangeSelector
+              ranges={REPORT_RANGES_SPENDING}
+              value={dateRange}
+              onChange={setDateRange}
+              periodNav={periodNav}
+              showCustom
+              customStartDate={startDate}
+              onCustomStartDateChange={setStartDate}
+              customEndDate={endDate}
+              onCustomEndDateChange={setEndDate}
+            />
+          }
+          view={
             <ChartViewToggle
               value={viewType}
               onChange={(v) => setViewType(v as 'bar' | 'table')}
               options={['bar', 'table']}
             />
-          </div>
-          <ReportToolbarActions
-            onExportPdf={handleExportPdf}
-            onExportCsv={handleExportCsv}
-            disabled={isLoading || !!error || chartData.length === 0}
-          />
-        </div>
+          }
+          actions={
+            <ReportToolbarActions
+              onExportPdf={handleExportPdf}
+              onExportCsv={handleExportCsv}
+              disabled={isLoading || !!error || chartData.length === 0}
+            />
+          }
+        />
       </div>
 
       {/* Chart -- loading and error render here rather than in place of the
           whole report, so the controls above (and the date field being typed
           into) stay mounted across a reload. */}
-      <div ref={chartRef} className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 px-2 py-4 sm:p-6">
+      <div ref={chartRef} className={`${CARD_CLASS} px-2 py-4 sm:p-6`}>
         {error ? (
           <ReportError onRetry={reload} />
         ) : isLoading ? (
@@ -236,7 +261,7 @@ export function SpendingByPayeeReport() {
                 </thead>
                 <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
                   {sortedTableData.map((item, idx) => {
-                    const percentage = totalExpenses > 0 ? (item.value / totalExpenses) * 100 : 0;
+                    const percentage = reportBreakdownShare(item, totalExpenses);
                     return (
                       <tr
                         key={item.id || item.name}
@@ -256,7 +281,7 @@ export function SpendingByPayeeReport() {
                           {formatCurrency(item.value)}
                         </td>
                         <td className="px-4 py-3 text-right text-sm text-gray-600 dark:text-gray-400">
-                          {formatPercent(percentage, 1)}
+                          {percentage === null ? '—' : formatPercent(percentage, 1)}
                         </td>
                       </tr>
                     );
@@ -265,14 +290,14 @@ export function SpendingByPayeeReport() {
                 <tfoot className="bg-gray-50 dark:bg-gray-900/50">
                   <tr>
                     <td className="px-4 py-3 text-sm font-bold text-gray-900 dark:text-gray-100">
-                      {t('spendingByPayee.totalTopPayees', { count: chartData.length })}
+                      {t('incomeBySource.total')}
                     </td>
                     <td className="px-4 py-3 text-right text-sm font-bold text-gray-900 dark:text-gray-100">
                       <PartialTotal total={spendingTotal} displayCurrency={reportingCurrency}>
                         {formatCurrency(totalExpenses)}
                       </PartialTotal>
                     </td>
-                    <td className="px-4 py-3 text-right text-sm font-bold text-gray-900 dark:text-gray-100">100%</td>
+                    <td className="px-4 py-3 text-right text-sm font-bold text-gray-900 dark:text-gray-100">{chartData.every((item) => item.percentage !== null) ? formatPercent(100, 0) : '—'}</td>
                   </tr>
                 </tfoot>
               </table>
@@ -283,7 +308,7 @@ export function SpendingByPayeeReport() {
             <div className="h-[500px]">
               <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                 <BarChart data={chartData} layout="vertical" margin={{ left: 10, right: 10 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke={chartColors.grid} />
+                  <CartesianGrid {...CHART_GRID_PROPS_HORIZONTAL_BARS} />
                   <XAxis
                     type="number"
                     tickFormatter={formatCurrencyAxis}
@@ -307,7 +332,7 @@ export function SpendingByPayeeReport() {
             {/* Total */}
             <div className="mt-6 pt-4 border-t border-gray-200 dark:border-gray-700 text-center">
               <div className="text-sm text-gray-500 dark:text-gray-400">
-                {t('spendingByPayee.totalTopPayees', { count: chartData.length })}
+                {t('incomeBySource.total')}
               </div>
               <div className="text-2xl font-bold text-gray-900 dark:text-gray-100">
                 <PartialTotal total={spendingTotal} displayCurrency={reportingCurrency}>

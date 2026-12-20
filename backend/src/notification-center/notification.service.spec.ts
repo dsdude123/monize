@@ -187,6 +187,7 @@ describe("NotificationService", () => {
     });
 
     it("defaults the period to today and leaves the optional columns null", async () => {
+      jest.useFakeTimers().setSystemTime(new Date("2026-02-15T12:00:00Z"));
       notifications.findOne.mockResolvedValue(row({ id: "n-new" }));
 
       await service.create("user-1", {
@@ -197,12 +198,64 @@ describe("NotificationService", () => {
       });
 
       const written = inserted();
-      expect(written.period_start).toBe(new Date().toISOString().slice(0, 10));
+      expect(written.period_start).toBe("2026-02-15");
+      jest.useRealTimers();
       expect(written.budget_id).toBeNull();
       expect(written.budget_category_id).toBeNull();
       expect(written.target).toBeNull();
       expect(written.dedupe_key).toBeNull();
       expect(written.data).toBe("{}");
+    });
+
+    describe("default period_start is the recipient's day", () => {
+      const create = async (
+        zone: string | null,
+        at: string,
+        lastClient: string | null = null,
+      ) => {
+        jest.useFakeTimers().setSystemTime(new Date(at));
+        manager.query.mockImplementation(async (sql: string) =>
+          String(sql).includes("FROM user_preferences")
+            ? [{ timezone: zone, last_client_timezone: lastClient }]
+            : [{ id: "n-new" }],
+        );
+        notifications.findOne.mockResolvedValue(row({ id: "n-new" }));
+        await service.create("user-1", {
+          type: NotificationType.SMTP_FAILURE,
+          severity: NotificationSeverity.CRITICAL,
+          title: "t",
+          message: "m",
+        });
+        return inserted().period_start;
+      };
+      afterEach(() => jest.useRealTimers());
+
+      it.each([
+        ["Pacific/Auckland", "2026-03-31T20:00:00Z", "2026-04-01"],
+        ["America/Los_Angeles", "2026-03-31T03:00:00Z", "2026-03-30"],
+        ["UTC", "2026-03-31T20:00:00Z", "2026-03-31"],
+        [null, "2026-03-31T20:00:00Z", "2026-03-31"],
+      ])("%s at %s -> %s", async (zone, at, expected) => {
+        expect(await create(zone, at)).toBe(expected);
+      });
+
+      it("reads last_client_timezone when the preference is browser", async () => {
+        expect(
+          await create("browser", "2026-03-31T20:00:00Z", "Pacific/Auckland"),
+        ).toBe("2026-04-01");
+      });
+
+      it("an explicit periodStart skips the lookup", async () => {
+        manager.query.mockClear();
+        await service.create("user-1", {
+          type: NotificationType.SMTP_FAILURE,
+          severity: NotificationSeverity.CRITICAL,
+          title: "t",
+          message: "m",
+          periodStart: "2026-01-01",
+        });
+        expect(manager.query).toHaveBeenCalledTimes(1);
+      });
     });
 
     describe("column bounds", () => {
@@ -564,13 +617,23 @@ describe("NotificationService", () => {
       expect(String(dismissed)).not.toContain("LIKE");
       // `gem:` too: the GEM signal-change row is the only memory that a
       // period's change was announced, and the period outlives the window
-      // (A26-L24).
+      // (A26-L24). `relay:cred:` is the memory that a credential was announced.
+      // `pdr:reset:` is the payroll reset reminder, whose two-month window
+      // outlasts the retention (#2715).
       expect(dismissedArgs[1]).toEqual([
         "bond:unbooked:",
         "bond:missing:",
         "gem:",
+        "relay:cred:",
+        "pdr:reset:",
       ]);
-      expect(readArgs[1]).toEqual(["bond:unbooked:", "bond:missing:", "gem:"]);
+      expect(readArgs[1]).toEqual([
+        "bond:unbooked:",
+        "bond:missing:",
+        "gem:",
+        "relay:cred:",
+        "pdr:reset:",
+      ]);
     });
 
     it("forgets a dismissed state-keyed row only after the long window", async () => {
@@ -582,7 +645,12 @@ describe("NotificationService", () => {
       const [[dismissed, args]] = manager.query.mock.calls.filter(([sql]) =>
         String(sql).includes("DELETE FROM notifications"),
       );
-      expect(String(dismissed)).toContain("OR dismissed_at < $3");
+      expect(String(dismissed)).toContain("OR (dismissed_at < $3");
+      // A relay credential row is the memory it was announced: never forgotten.
+      expect(String(dismissed)).toContain(
+        "NOT starts_with(COALESCE(dedupe_key, ''), $4)",
+      );
+      expect(args[3]).toBe("relay:cred:");
       const expected = before - STATE_KEYED_FORGET_DAYS * 24 * 60 * 60 * 1000;
       expect(Math.abs((args[2] as Date).getTime() - expected)).toBeLessThan(
         60_000,

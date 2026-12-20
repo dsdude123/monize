@@ -1,6 +1,7 @@
 import { Test, TestingModule } from "@nestjs/testing";
 import { ConfigService } from "@nestjs/config";
 import { MsnFinanceService, msnInternals } from "./msn-finance.service";
+import { EXCHANGE_TO_COUNTRY } from "./security-enums";
 import { ProviderHealthService } from "../provider-health/provider-health.service";
 import { createTestProviderHealth } from "../test-helpers/provider-health-testing";
 
@@ -357,6 +358,44 @@ describe("MsnFinanceService", () => {
       expect(quote!.regularMarketOpen).toBeCloseTo(120, 2);
     });
 
+    it.each(["LSE", "JSE", "TASE"])(
+      "refuses a %s answer that names no currency (issue #2800)",
+      async (exchange) => {
+        global.fetch = jest
+          .fn()
+          .mockReturnValueOnce(
+            createResponse([{ SecId: "tick1", price: 12050 }]),
+          )
+          .mockReturnValueOnce(createResponse({ series: [] }));
+        const quote = await service.fetchQuote("TICK", exchange, {
+          instrumentId: "tick1",
+          currencyCode: "ILS",
+        });
+        expect(quote).toBeNull();
+      },
+    );
+
+    it("converts ZAc cents to ZAR when MSN reports JSE cents (issue #2745)", async () => {
+      global.fetch = jest.fn().mockReturnValueOnce(
+        createResponse([
+          {
+            SecId: "nedza1",
+            price: 26600, // cents
+            priceDayOpen: 26500,
+            currency: "ZAc",
+          },
+        ]),
+      );
+
+      const quote = await service.fetchQuote("NED", "JSE", {
+        instrumentId: "nedza1",
+      });
+
+      expect(quote!.regularMarketPrice).toBe(266);
+      expect(quote!.regularMarketOpen).toBe(265);
+      expect(quote!.currencyCode).toBe("ZAR");
+    });
+
     it("re-resolves to SecId via autosuggest when stored ID is the FullInstrument form", async () => {
       // Existing user data may carry FullInstrument-style IDs (e.g.
       // "F0CAN05MQP") because earlier versions extracted that field. The
@@ -525,6 +564,19 @@ describe("MsnFinanceService", () => {
       expect(prices![0].high).toBeCloseTo(101, 2);
     });
 
+    it("refuses a TASE series that names no currency (issue #2800)", async () => {
+      global.fetch = jest.fn().mockReturnValueOnce(
+        createResponse({
+          series: [{ Time: "2024-06-15", Close: 10000 }],
+        }),
+      );
+      const prices = await service.fetchHistorical("TICK", "TASE", "1y", {
+        instrumentId: "tick-tase",
+        currencyCode: "ILS",
+      });
+      expect(prices).toBeNull();
+    });
+
     it("returns null when MSN has no series", async () => {
       global.fetch = jest
         .fn()
@@ -567,6 +619,160 @@ describe("MsnFinanceService", () => {
       expect(result).not.toBeNull();
       expect(result!.exchange).toBe("TSX");
       expect(result!.currencyCode).toBe("CAD");
+    });
+
+    // Issue #2745: a JSE listing is found through its MIC, and MSN's cents
+    // quote unit is never offered as the currency to record it in.
+    it("prefers a JSE listing through XJSE and names its currency ZAR, not ZAc", async () => {
+      global.fetch = jest.fn().mockReturnValueOnce(
+        createResponse({
+          data: {
+            stocks: [
+              {
+                Symbol: "NED",
+                SecId: "us-ned",
+                Exchange: "XNYS",
+                Name: "Another NED",
+                Currency: "USD",
+              },
+              {
+                Symbol: "NED",
+                SecId: "za-ned",
+                Exchange: "XJSE",
+                Name: "Nedbank Group Ltd",
+                Currency: "ZAc",
+              },
+            ],
+          },
+        }),
+      );
+
+      const result = await service.lookupSecurity("NED", ["JSE"]);
+      expect(result).toEqual(
+        expect.objectContaining({
+          name: "Nedbank Group Ltd",
+          exchange: "JSE",
+          currencyCode: "ZAR",
+        }),
+      );
+    });
+
+    // Issue #2750: each listed Preferred Exchange reaches its own MIC, comes
+    // back under its canonical code, and takes the exchange's currency when
+    // MSN names none, rather than the USD default of a US listing.
+    it.each([
+      ["AMS", "XAMS", "EUR"],
+      ["MIL", "XMIL", "EUR"],
+      ["STO", "XSTO", "SEK"],
+      ["SHA", "XSHG", "CNY"],
+      ["SHE", "XSHE", "CNY"],
+      ["KRX", "XKRX", "KRW"],
+      ["TAI", "XTAI", "TWD"],
+      ["SGX", "XSES", "SGD"],
+      ["BSE", "XBOM", "INR"],
+      ["NSE", "XNSE", "INR"],
+    ])(
+      "prefers a %s listing through %s and names its currency %s",
+      async (exchange, mic, currency) => {
+        global.fetch = jest.fn().mockReturnValueOnce(
+          createResponse({
+            data: {
+              stocks: [
+                {
+                  Symbol: "TICK",
+                  SecId: "us-tick",
+                  Exchange: "XNAS",
+                  Name: "US listing",
+                  Currency: "USD",
+                },
+                {
+                  Symbol: "TICK",
+                  SecId: "local-tick",
+                  Exchange: mic,
+                  Name: "Local listing",
+                },
+              ],
+            },
+          }),
+        );
+
+        const result = await service.lookupSecurity("TICK", [exchange]);
+        expect(result).toEqual(
+          expect.objectContaining({
+            name: "Local listing",
+            exchange,
+            currencyCode: currency,
+          }),
+        );
+      },
+    );
+
+    // Issue #2791: the mixed-case canonical codes come back as such, so the
+    // security lands in EXCHANGE_TO_COUNTRY rather than under "FRANKFURT".
+    it.each([
+      ["XFRA", "Frankfurt", "EUR"],
+      ["XPAR", "Paris", "EUR"],
+      ["XTKS", "Tokyo", "JPY"],
+    ])(
+      "returns the canonical code for a listing on %s",
+      async (mic, canonical, currency) => {
+        global.fetch = jest.fn().mockReturnValueOnce(
+          createResponse({
+            data: {
+              stocks: [
+                {
+                  Symbol: "TICK",
+                  SecId: "local-tick",
+                  Exchange: mic,
+                  Name: "Local listing",
+                },
+              ],
+            },
+          }),
+        );
+
+        const result = await service.lookupSecurity("TICK");
+        expect(result!.exchange).toBe(canonical);
+        expect(result!.exchange! in EXCHANGE_TO_COUNTRY).toBe(true);
+        expect(result!.currencyCode).toBe(currency);
+      },
+    );
+
+    it("names GBP for a listing MSN reports in pence", async () => {
+      global.fetch = jest.fn().mockReturnValueOnce(
+        createResponse({
+          data: {
+            stocks: [
+              {
+                Symbol: "VOD",
+                SecId: "uk-vod",
+                Exchange: "XLON",
+                Name: "Vodafone Group",
+                Currency: "GBp",
+              },
+            ],
+          },
+        }),
+      );
+
+      const result = await service.lookupSecurity("VOD");
+      expect(result!.exchange).toBe("LSE");
+      expect(result!.currencyCode).toBe("GBP");
+    });
+
+    it("infers ZAR from a South African country code when no currency is given", async () => {
+      const stockBlob = JSON.stringify({
+        OS001: "STX40",
+        OS01W: "Satrix 40 ETF",
+        RT0EC: "ZA",
+      });
+      global.fetch = jest
+        .fn()
+        .mockReturnValueOnce(createResponse({ data: { stocks: [stockBlob] } }));
+
+      const result = await service.lookupSecurity("Satrix 40");
+      expect(result!.symbol).toBe("STX40");
+      expect(result!.currencyCode).toBe("ZAR");
     });
 
     it("returns null when MSN has no results", async () => {
@@ -685,6 +891,87 @@ describe("MsnFinanceService", () => {
         currencyCode: "CAD",
         provider: "msn",
         msnInstrumentId: "xeqt-mic",
+      });
+    });
+  });
+
+  /**
+   * Issue #379, the MSN half: a coin MSN types as a cryptocurrency fell back to
+   * the exchange guess, which reads anything off a known exchange as USD, so a
+   * EUR pair was looked up as USD and every one of its prices was refused. The
+   * rule is Yahoo's, from the same `cryptoLookupFields`.
+   */
+  describe("lookupSecurity for a cryptocurrency", () => {
+    const answer = (item: Record<string, string>) => {
+      global.fetch = jest
+        .fn()
+        .mockReturnValueOnce(createResponse({ data: { stocks: [item] } }));
+    };
+
+    it("takes the fiat leg of the symbol when MSN reports no currency", async () => {
+      answer({
+        Symbol: "BTC-EUR",
+        SecId: "btc-eur",
+        Name: "Bitcoin Euro",
+        Exchange: "XNAS",
+        SecurityType: "CRYPTOCURRENCY",
+        locale: "en-us",
+      });
+
+      const r = await service.lookupSecurity("BTC-EUR");
+
+      expect(r).toMatchObject({
+        symbol: "BTC-EUR",
+        exchange: "CRYPTO",
+        securityType: "CRYPTO",
+        currencyCode: "EUR",
+      });
+    });
+
+    it("keeps a currency MSN reported", async () => {
+      answer({
+        Symbol: "BTC-EUR",
+        SecId: "btc-eur",
+        Name: "Bitcoin Euro",
+        SecurityType: "DIGITAL CURRENCY",
+        Currency: "USD",
+      });
+
+      const r = await service.lookupSecurity("BTC-EUR");
+
+      expect(r).toMatchObject({ exchange: "CRYPTO", currencyCode: "USD" });
+    });
+
+    // Unknown is null, never USD.
+    it("reports no currency when neither MSN nor the symbol names one", async () => {
+      answer({
+        Symbol: "BTC",
+        SecId: "btc",
+        Name: "Bitcoin",
+        SecurityType: "CRYPTOCURRENCY",
+      });
+
+      const r = await service.lookupSecurity("BTC");
+
+      expect(r).toMatchObject({ exchange: "CRYPTO", currencyCode: null });
+    });
+
+    it("leaves a result of another type to the exchange guess", async () => {
+      answer({
+        Symbol: "ENB-PFU",
+        SecId: "enb-pfu",
+        Name: "Enbridge Pref",
+        Exchange: "XTSE",
+        SecurityType: "PS",
+      });
+
+      const r = await service.lookupSecurity("ENB-PFU");
+
+      expect(r).toMatchObject({
+        symbol: "ENB-PFU",
+        exchange: "TSX",
+        securityType: "STOCK",
+        currencyCode: "CAD",
       });
     });
   });

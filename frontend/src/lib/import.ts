@@ -1,5 +1,6 @@
 import apiClient from './api';
 import { clearAllCache } from './apiCache';
+import type { ImportDuplicateAction, ImportDuplicateExisting } from '@/types/import-preview';
 
 export type DateFormat = 'MM/DD/YYYY' | 'DD/MM/YYYY' | 'YYYY-MM-DD' | 'YYYY-DD-MM';
 
@@ -12,63 +13,16 @@ export const DATE_FORMAT_OPTIONS: { value: string; label: string }[] = [
 ];
 
 /**
- * Auto-detect the date format from an array of sample date strings.
- * Examines the values to determine which of the built-in formats best matches.
- * Returns null if no format can be confidently detected.
+ * The CSV importer's built-in date formats: the four above plus the two that
+ * write the month as a word ("15-Jan-2026", "Jan 15, 2026"), which the server
+ * reads in every app language. The server detects which one a file uses over
+ * every row (`CsvHeadersResponse.columnDateFormats`).
  */
-/**
- * Strip trailing time components from a date string for format detection.
- * Handles "01/15/2026 14:30:00", "2026-01-15T12:00:00Z", "01/15/2026 2:30 PM", etc.
- */
-function stripTimeForDetection(dateStr: string): string {
-  const tIndex = dateStr.indexOf('T');
-  if (tIndex > 0) return dateStr.substring(0, tIndex);
-  const spaceMatch = dateStr.match(/^(\S+)\s+\d{1,2}:\d{2}/);
-  if (spaceMatch) return spaceMatch[1];
-  return dateStr;
-}
-
-export function detectCsvDateFormat(samples: string[]): string | null {
-  const dates = samples.filter((s) => s && s.trim());
-  if (dates.length === 0) return null;
-
-  const first = stripTimeForDetection(dates[0].trim());
-
-  // Check for ISO-like (YYYY prefix)
-  if (first.match(/^\d{4}[-/.]/)) {
-    // Disambiguate YYYY-MM-DD vs YYYY-DD-MM
-    for (const date of dates) {
-      const m = stripTimeForDetection(date.trim()).match(/^\d{4}[-/.](\d{1,2})[-/.](\d{1,2})$/);
-      if (m) {
-        const p2 = parseInt(m[1]);
-        const p3 = parseInt(m[2]);
-        if (p2 > 12) return 'YYYY-DD-MM';
-        if (p3 > 12) return 'YYYY-MM-DD';
-      }
-    }
-    return 'YYYY-MM-DD';
-  }
-
-  // Check for numeric date with separators (- / .)
-  const numericMatch = first.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})$/);
-  if (numericMatch) {
-    // Disambiguate MM/DD/YYYY vs DD/MM/YYYY
-    for (const date of dates) {
-      const m = stripTimeForDetection(date.trim()).match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})$/);
-      if (m) {
-        const p1 = parseInt(m[1]);
-        const p2 = parseInt(m[2]);
-        if (p1 > 12) return 'DD/MM/YYYY';
-        if (p2 > 12) return 'MM/DD/YYYY';
-      }
-    }
-    // Ambiguous (both parts <= 12) -- default to MM/DD/YYYY
-    return 'MM/DD/YYYY';
-  }
-
-  // No recognizable date pattern
-  return null;
-}
+export const CSV_DATE_FORMAT_OPTIONS: { value: string; label: string }[] = [
+  ...DATE_FORMAT_OPTIONS,
+  { value: 'DD-MMM-YYYY', label: 'DD-MMM-YYYY' },
+  { value: 'MMM DD, YYYY', label: 'MMM DD, YYYY' },
+];
 
 export type CanonicalInvestmentAction =
   | 'buy'
@@ -207,8 +161,42 @@ export interface ParsedQifResponse {
     end: string;
   };
   detectedDateFormat: DateFormat;
+  /** QIF: the file's dates prove `detectedDateFormat` (a part above 12 or an ISO shape); false means the month-first default. */
+  dateFormatConclusive?: boolean;
   sampleDates: string[];
   investmentSummary?: CsvInvestmentSummary;
+  /** The rows (CSV), QIF records (by line) and OFX transactions (by position) the import will leave out because their date cannot be read. */
+  unreadableDates?: CsvUnreadableDates;
+  /** The rows (CSV), records (QIF) or transactions (OFX) the import will leave out because their amount cannot be read. */
+  unreadableAmounts?: CsvUnreadableAmounts;
+}
+
+/** A CSV row, QIF record (by its line) or OFX transaction (by its position) whose date cannot be read. */
+export interface CsvUnreadableDateRow {
+  rowNumber: number;
+  /** The date field as the file gave it, empty when it has none. */
+  rawDate: string;
+}
+
+export interface CsvUnreadableDates {
+  count: number;
+  /** The first of them in file order. */
+  rows: CsvUnreadableDateRow[];
+}
+
+/** A CSV row whose amount (or debit or credit) field cannot be read, by its line in the file. */
+export interface CsvUnreadableAmountRow {
+  rowNumber: number;
+  /** The cell named by `field`, as the file gave it. */
+  rawAmount: string;
+  /** CSV only: the column the text is in (an investment import also reads quantity, price and commission). */
+  field?: 'amount' | 'quantity' | 'price' | 'commission' | 'tax';
+}
+
+export interface CsvUnreadableAmounts {
+  count: number;
+  /** The first of them in file order. */
+  rows: CsvUnreadableAmountRow[];
 }
 
 export interface CategoryMapping {
@@ -244,7 +232,40 @@ export interface SecurityMapping {
   currencyCode?: string;
 }
 
+/**
+ * What the person decided about one possible duplicate of a file import
+ * (docs/specs/import-duplicate-review.md section 5): the row's position in the
+ * parsed file, the transaction it pairs with, and the action. A pair without a
+ * decision is kept.
+ */
+export interface ImportDuplicateDecision {
+  row: number;
+  transactionId: string;
+  action: ImportDuplicateAction;
+}
+
+/** One row of a file that looks like a transaction already in the account. */
+export interface ImportDuplicateRow {
+  /** The row's position in the parsed file, 0-based. */
+  row: number;
+  transactionDate: string;
+  amount: number;
+  payee: string | null;
+  memo: string | null;
+  referenceNumber: string | null;
+  existingTransaction: ImportDuplicateExisting;
+  duplicateActions: ImportDuplicateAction[];
+}
+
+/** `POST /import/{qif,ofx,csv}/duplicates`: nothing in it was written. */
+export interface ImportDuplicatesResponse {
+  accountId: string;
+  currencyCode: string;
+  rows: ImportDuplicateRow[];
+}
+
 export interface ImportQifRequest {
+  duplicateDecisions?: ImportDuplicateDecision[];
   content: string;
   accountId: string;
   categoryMappings: CategoryMapping[];
@@ -281,7 +302,41 @@ export interface CsvColumnMappingConfig {
   quantityColumn?: number;
   priceColumn?: number;
   commissionColumn?: number;
+  taxColumn?: number;
   actionKeywords?: CsvActionKeywords;
+}
+
+const CSV_INDEX_FIELDS = [
+  'date', 'amount', 'debit', 'credit', 'payee', 'category', 'subcategory', 'memo',
+  'referenceNumber', 'tags', 'reconciliationStatus', 'amountTypeColumn',
+  'transferAccountColumn', 'actionColumn', 'securityColumn', 'quantityColumn',
+  'priceColumn', 'commissionColumn', 'taxColumn',
+] as const;
+
+/**
+ * Re-point a column mapping made for `fromHeaders` at a file whose columns are
+ * `toHeaders`, matching each mapped column by its header name (trimmed, case
+ * insensitive). Null when the mapping has no header row to match by, or a
+ * mapped header is missing or appears more than once in the other file.
+ */
+export function remapCsvMappingByHeaders(
+  mapping: CsvColumnMappingConfig,
+  fromHeaders: string[],
+  toHeaders: string[],
+): CsvColumnMappingConfig | null {
+  if (!mapping.hasHeader) return null;
+  const norm = (h: string | undefined) => (h ?? '').trim().toLowerCase();
+  const target = toHeaders.map(norm);
+  const next = { ...mapping };
+  for (const field of CSV_INDEX_FIELDS) {
+    const idx = mapping[field];
+    if (idx === undefined || idx === null) continue;
+    const name = norm(fromHeaders[idx]);
+    const matches = target.reduce<number[]>((acc, h, i) => (h === name ? [...acc, i] : acc), []);
+    if (matches.length !== 1) return null;
+    next[field] = matches[0];
+  }
+  return next;
 }
 
 /**
@@ -340,7 +395,15 @@ const INVESTMENT_COLUMN_PATTERNS: Record<string, string[]> = {
   quantityColumn: ['quantity', 'shares', 'units', 'qty', 'no. of shares'],
   priceColumn: ['price', 'share price', 'unit price', 'price per share'],
   commissionColumn: ['commission', 'fees', 'fee', 'commission & fees'],
+  taxColumn: ['tax', 'taxes', 'withholding', 'withholding tax', 'tax withheld', 'taxes withheld'],
 };
+
+/**
+ * Fields matched on the whole header only. "Tax" is inside too many other
+ * headers ("Amount after tax", "Taxable", "Tax lot") for a substring match:
+ * the amount column taken as the tax would double a dividend's gross.
+ */
+const EXACT_ONLY_INVESTMENT_COLUMNS: ReadonlySet<string> = new Set(['taxColumn']);
 
 /**
  * Auto-detect the investment-specific column mappings from CSV headers.
@@ -354,7 +417,7 @@ export function autoMatchInvestmentColumns(headers: string[]): Partial<CsvColumn
 
   for (const [field, keywords] of Object.entries(INVESTMENT_COLUMN_PATTERNS)) {
     let matchIndex = normalized.findIndex((h, i) => !used.has(i) && keywords.includes(h));
-    if (matchIndex === -1) {
+    if (matchIndex === -1 && !EXACT_ONLY_INVESTMENT_COLUMNS.has(field)) {
       matchIndex = normalized.findIndex((h, i) => !used.has(i) && keywords.some((k) => h.includes(k)));
     }
     if (matchIndex !== -1) {
@@ -390,6 +453,11 @@ export interface CsvHeadersResponse {
   headers: string[];
   sampleRows: string[][];
   rowCount: number;
+  /**
+   * Per column, the date format that reads the most of its values over the
+   * whole file, or null where none reads any.
+   */
+  columnDateFormats: (string | null)[];
 }
 
 export interface SavedColumnMapping {
@@ -402,6 +470,7 @@ export interface SavedColumnMapping {
 }
 
 export interface ImportOfxRequest {
+  duplicateDecisions?: ImportDuplicateDecision[];
   content: string;
   accountId: string;
   categoryMappings: CategoryMapping[];
@@ -410,6 +479,7 @@ export interface ImportOfxRequest {
 }
 
 export interface ImportCsvRequest {
+  duplicateDecisions?: ImportDuplicateDecision[];
   content: string;
   accountId: string;
   columnMapping: CsvColumnMappingConfig;
@@ -421,16 +491,40 @@ export interface ImportCsvRequest {
 }
 
 /** Why the import left a row of the file out (`ImportSkipReason` on the server). */
-export type ImportSkipReason = 'alreadyImported' | 'duplicateTransfer';
+export type ImportSkipReason =
+  | 'alreadyImported'
+  | 'duplicateTransfer'
+  // A possible duplicate: the person kept the existing transaction, or did not decide.
+  | 'keptExisting'
+  | 'possibleDuplicate'
+  | 'unreadableDate'
+  | 'unreadableAmount'
+  | 'unreadableAmountTransfer'
+  | 'unreadableDateTransfer'
+  // An investment-mode CSV row whose action needs data it does not carry.
+  | 'missingSecurity'
+  | 'missingQuantity'
+  | 'missingAmount'
+  | 'missingProceeds'
+  | 'missingSplitRatio';
 
 /** One row counted in `skipped`, as the file gave it. */
 export interface ImportSkippedRow {
+  /** YYYY-MM-DD; empty for `unreadableDate`, whose `rawDate` is the file's text. */
   date: string;
   amount: number;
   /** The currency of the account the row was imported into. */
   currencyCode: string;
   payee: string;
   reason: ImportSkipReason;
+  /** The line of the file the row starts on (with the header); set for a CSV row the parse left out. */
+  rowNumber?: number;
+  /** The date field as the file gave it, empty when it has none; set for `unreadableDate`. */
+  rawDate?: string;
+  /** The cell named by `field` (the amount when `field` is absent), as the file gave it; set for `unreadableAmount`, and for an `unreadableDate` whose amount cannot be read either; `amount` is then 0. */
+  rawAmount?: string;
+  /** CSV only: the column `rawAmount` is in. */
+  field?: 'amount' | 'quantity' | 'price' | 'commission' | 'tax';
 }
 
 export interface ImportResult {
@@ -450,6 +544,36 @@ export interface ImportResult {
    * lots report such a row until its series is chosen. Absent when zero.
    */
   bondRowsWithoutSeries?: number;
+  /**
+   * Rows and split lines imported uncategorized because the category the file
+   * named maps to a Transfer category, which goes only on a transfer. Absent when zero.
+   */
+  categoriesNotFitting?: number;
+  /**
+   * Dividend, interest, capital-gain and reinvestment rows imported without an
+   * income category: the category the file named maps to one that is not an
+   * Income category. Absent when zero.
+   */
+  incomeCategoriesNotFitting?: number;
+  /**
+   * QIF categories whose tax schedule (`R`) neither the US nor the Canadian
+   * catalogue knows, so the import gave them a neutral line instead of
+   * guessing. Absent when zero.
+   */
+  neutralTaxLines?: number;
+  /**
+   * Employee stock option events imported as a record that moves no cash and
+   * no shares although the file stated an amount for them. Absent when zero.
+   */
+  optionEventsWithAmount?: number;
+  /** Quicken merged split transfers the import removed; they are counted in `imported`. Absent when zero. */
+  mergedTransfersDeleted?: number;
+  /** Server texts for rows the import took but not whole (e.g. a trade whose cash leg was not posted). */
+  warnings?: string[];
+  /** Possible duplicates merged into the transaction each pairs with. Absent when zero. */
+  duplicatesMerged?: number;
+  /** Possible duplicates imported after the transaction each pairs with was deleted. Absent when zero. */
+  duplicatesReplaced?: number;
   createdMappings?: {
     categories: Record<string, string>;
     accounts: Record<string, string>;
@@ -486,6 +610,10 @@ export interface ParsedQifMultiAccountResponse {
   securities: string[];
   detectedDateFormat: DateFormat;
   sampleDates: string[];
+  /** The QIF records, across all accounts, the import will leave out because an amount cannot be read. */
+  unreadableAmounts?: CsvUnreadableAmounts;
+  /** The QIF records, across all accounts, the import will leave out because a date cannot be read. */
+  unreadableDates?: CsvUnreadableDates;
 }
 
 export interface ImportQifMultiAccountRequest {
@@ -504,13 +632,38 @@ export const importApi = {
     return response.data;
   },
 
+  /**
+   * The rows an import of this file would hold for a decision
+   * (docs/specs/import-duplicate-review.md section 5). The body is the
+   * import's own; nothing is written.
+   */
+  findQifDuplicates: async (data: ImportQifRequest): Promise<ImportDuplicatesResponse> => {
+    const response = await apiClient.post('/import/qif/duplicates', data, { timeout: 120000 });
+    return response.data;
+  },
+
+  findOfxDuplicates: async (data: ImportOfxRequest): Promise<ImportDuplicatesResponse> => {
+    const response = await apiClient.post('/import/ofx/duplicates', data, { timeout: 120000 });
+    return response.data;
+  },
+
+  findCsvDuplicates: async (data: ImportCsvRequest): Promise<ImportDuplicatesResponse> => {
+    const response = await apiClient.post('/import/csv/duplicates', data, { timeout: 120000 });
+    return response.data;
+  },
+
   importQif: async (data: ImportQifRequest): Promise<ImportResult> => {
     // Longer timeout for large imports (5 minutes)
-    const response = await apiClient.post('/import/qif', data, { timeout: 300000 });
     // The import creates categories, payees, accounts and securities as well as
     // transactions, so no prefix is narrow enough.
-    clearAllCache();
-    return response.data;
+    // In `finally`, because a request that fails on the way back may still have
+    // committed.
+    try {
+      const response = await apiClient.post('/import/qif', data, { timeout: 300000 });
+      return response.data;
+    } finally {
+      clearAllCache();
+    }
   },
 
   // Multi-account QIF
@@ -520,11 +673,16 @@ export const importApi = {
   },
 
   importQifMultiAccount: async (data: ImportQifMultiAccountRequest): Promise<ImportResult> => {
-    const response = await apiClient.post('/import/qif/multi-account', data, { timeout: 300000 });
     // The import creates categories, payees, accounts and securities as well as
     // transactions, so no prefix is narrow enough.
-    clearAllCache();
-    return response.data;
+    // In `finally`, because a request that fails on the way back may still have
+    // committed.
+    try {
+      const response = await apiClient.post('/import/qif/multi-account', data, { timeout: 300000 });
+      return response.data;
+    } finally {
+      clearAllCache();
+    }
   },
 
   // OFX
@@ -534,11 +692,16 @@ export const importApi = {
   },
 
   importOfx: async (data: ImportOfxRequest): Promise<ImportResult> => {
-    const response = await apiClient.post('/import/ofx', data, { timeout: 300000 });
     // The import creates categories, payees, accounts and securities as well as
     // transactions, so no prefix is narrow enough.
-    clearAllCache();
-    return response.data;
+    // In `finally`, because a request that fails on the way back may still have
+    // committed.
+    try {
+      const response = await apiClient.post('/import/ofx', data, { timeout: 300000 });
+      return response.data;
+    } finally {
+      clearAllCache();
+    }
   },
 
   // CSV
@@ -553,11 +716,16 @@ export const importApi = {
   },
 
   importCsv: async (data: ImportCsvRequest): Promise<ImportResult> => {
-    const response = await apiClient.post('/import/csv', data, { timeout: 300000 });
     // The import creates categories, payees, accounts and securities as well as
     // transactions, so no prefix is narrow enough.
-    clearAllCache();
-    return response.data;
+    // In `finally`, because a request that fails on the way back may still have
+    // committed.
+    try {
+      const response = await apiClient.post('/import/csv', data, { timeout: 300000 });
+      return response.data;
+    } finally {
+      clearAllCache();
+    }
   },
 
   // Column Mappings

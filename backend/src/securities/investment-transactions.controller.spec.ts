@@ -1,9 +1,35 @@
+import {
+  PAGINATION_MAX_LIMIT,
+  PAGINATION_MAX_PAGE,
+} from "../common/dto/pagination-query.dto";
 import { Test, TestingModule } from "@nestjs/testing";
 import { BadRequestException } from "@nestjs/common";
-import { InvestmentTransactionsController } from "./investment-transactions.controller";
+import {
+  InvestmentTransactionsController,
+  MAX_REGISTER_SECURITY_IDS,
+} from "./investment-transactions.controller";
 import { InvestmentTransactionsService } from "./investment-transactions.service";
 import { DelegationService } from "../delegation/delegation.service";
 import { TransferPairLinkService } from "./transfer-pair-link.service";
+import { MAX_SEARCH_LENGTH } from "../transactions/transaction-search-query.util";
+
+/**
+ * The eleven positional query values before `securityIds` (the nine filters,
+ * then sortBy and sortDirection), all unset.
+ */
+const UNSET_BEFORE_SECURITY_IDS = [
+  undefined,
+  undefined,
+  undefined,
+  undefined,
+  undefined,
+  undefined,
+  undefined,
+  undefined,
+  undefined,
+  undefined,
+  undefined,
+] as const;
 
 describe("InvestmentTransactionsController", () => {
   let controller: InvestmentTransactionsController;
@@ -183,6 +209,159 @@ describe("InvestmentTransactionsController", () => {
   });
 
   describe("findAll", () => {
+    it("passes a security filter through to the service", async () => {
+      service.findAll.mockResolvedValue({ data: [], total: 0 });
+
+      await controller.findAll(
+        req,
+        UUID1,
+        undefined,
+        undefined,
+        undefined,
+        "5",
+        undefined,
+        undefined,
+        UUID2,
+      );
+
+      expect(service.findAll).toHaveBeenCalledWith(
+        "user-1",
+        [UUID1],
+        undefined,
+        undefined,
+        undefined,
+        5,
+        undefined,
+        undefined,
+        UUID2,
+        undefined,
+        { field: "date", direction: "DESC" },
+        { securityIds: undefined, search: undefined },
+      );
+    });
+
+    it("passes several securities and the search string through to the service", async () => {
+      service.findAll.mockResolvedValue({ data: [], total: 0 });
+
+      await controller.findAll(
+        req,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        `${UUID1},${UUID2}`,
+        "has:fees",
+      );
+
+      expect(service.findAll).toHaveBeenCalledWith(
+        "user-1",
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { field: "date", direction: "DESC" },
+        { securityIds: [UUID1, UUID2], search: "has:fees" },
+      );
+    });
+
+    it("cuts the search string at the parser's length cap", async () => {
+      service.findAll.mockResolvedValue({ data: [], total: 0 });
+      const long = "x".repeat(MAX_SEARCH_LENGTH + 50);
+
+      await controller.findAll(
+        req,
+        ...UNSET_BEFORE_SECURITY_IDS,
+        undefined,
+        long,
+      );
+
+      const narrowing = service.findAll.mock.calls[0][11];
+      expect(narrowing.search).toHaveLength(MAX_SEARCH_LENGTH);
+    });
+
+    it("refuses a repeated search key and a non-UUID security", async () => {
+      await expect(
+        controller.findAll(req, ...UNSET_BEFORE_SECURITY_IDS, undefined, [
+          "a",
+          "b",
+        ]),
+      ).rejects.toThrow(BadRequestException);
+      await expect(
+        controller.findAll(
+          req,
+          ...UNSET_BEFORE_SECURITY_IDS,
+          `${UUID1},not-a-uuid`,
+        ),
+      ).rejects.toThrow(BadRequestException);
+      expect(service.findAll).not.toHaveBeenCalled();
+    });
+
+    it("trims the security ids and refuses more than the cap", async () => {
+      service.findAll.mockResolvedValue({ data: [], total: 0 });
+
+      await controller.findAll(
+        req,
+        ...UNSET_BEFORE_SECURITY_IDS,
+        ` ${UUID1} , ${UUID2},`,
+      );
+      expect(service.findAll.mock.calls[0][11].securityIds).toEqual([
+        UUID1,
+        UUID2,
+      ]);
+
+      const tooMany = Array(MAX_REGISTER_SECURITY_IDS + 1)
+        .fill(UUID1)
+        .join(",");
+      await expect(
+        controller.findAll(req, ...UNSET_BEFORE_SECURITY_IDS, tooMany),
+      ).rejects.toThrow(BadRequestException);
+      expect(service.findAll).toHaveBeenCalledTimes(1);
+    });
+
+    it("passes the charge review filter through to the service", async () => {
+      service.findAll.mockResolvedValue({ data: [], total: 0 });
+
+      await controller.findAll(
+        req,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        "1",
+        undefined,
+        undefined,
+        undefined,
+        true,
+      );
+
+      expect(service.findAll).toHaveBeenCalledWith(
+        "user-1",
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        1,
+        undefined,
+        undefined,
+        undefined,
+        true,
+        { field: "date", direction: "DESC" },
+        { securityIds: undefined, search: undefined },
+      );
+    });
+
     it("returns paginated transactions with default params", async () => {
       const response = {
         data: [mockTransaction],
@@ -203,8 +382,69 @@ describe("InvestmentTransactionsController", () => {
         undefined,
         undefined,
         undefined,
+        undefined,
+        undefined,
+        { field: "date", direction: "DESC" },
+        { securityIds: undefined, search: undefined },
       );
       expect(result).toEqual(response);
+    });
+
+    it("passes the column the register is sorted by to the service", async () => {
+      service.findAll.mockResolvedValue({ data: [], total: 0 });
+
+      await controller.findAll(
+        req,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        "symbol",
+        "asc",
+      );
+
+      expect(service.findAll).toHaveBeenCalledWith(
+        "user-1",
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { field: "symbol", direction: "ASC" },
+        { securityIds: undefined, search: undefined },
+      );
+    });
+
+    it.each([
+      ["an unknown column", "payee", undefined],
+      ["an unknown direction", "total", "sideways"],
+    ])("refuses %s before reading anything", async (_label, sortBy, dir) => {
+      await expect(
+        controller.findAll(
+          req,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          sortBy,
+          dir,
+        ),
+      ).rejects.toThrow(BadRequestException);
+      expect(service.findAll).not.toHaveBeenCalled();
     });
 
     it("parses accountIds CSV into array", async () => {
@@ -221,6 +461,10 @@ describe("InvestmentTransactionsController", () => {
         undefined,
         undefined,
         undefined,
+        undefined,
+        undefined,
+        { field: "date", direction: "DESC" },
+        { securityIds: undefined, search: undefined },
       );
     });
 
@@ -242,7 +486,23 @@ describe("InvestmentTransactionsController", () => {
       ).rejects.toThrow(BadRequestException);
     });
 
-    it("rejects limit exceeding 200", async () => {
+    it("accepts a page size of the caller's choosing past the old 200 cap (#2993)", async () => {
+      service.findAll.mockResolvedValue({ data: [], total: 0 });
+
+      await controller.findAll(
+        req,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        "5000",
+      );
+
+      // The sixth service argument is the page size.
+      expect(service.findAll.mock.calls[0][5]).toBe(5000);
+    });
+
+    it("refuses a page size past PAGINATION_MAX_LIMIT before reading anything", async () => {
       await expect(
         controller.findAll(
           req,
@@ -250,7 +510,34 @@ describe("InvestmentTransactionsController", () => {
           undefined,
           undefined,
           undefined,
-          "500",
+          String(PAGINATION_MAX_LIMIT + 1),
+        ),
+      ).rejects.toThrow(BadRequestException);
+      expect(service.findAll).not.toHaveBeenCalled();
+    });
+
+    it("refuses a page past PAGINATION_MAX_PAGE before reading anything", async () => {
+      await expect(
+        controller.findAll(
+          req,
+          undefined,
+          undefined,
+          undefined,
+          String(PAGINATION_MAX_PAGE + 1),
+        ),
+      ).rejects.toThrow(BadRequestException);
+      expect(service.findAll).not.toHaveBeenCalled();
+    });
+
+    it("still rejects a page size below one", async () => {
+      await expect(
+        controller.findAll(
+          req,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          "0",
         ),
       ).rejects.toThrow(BadRequestException);
     });
@@ -278,6 +565,10 @@ describe("InvestmentTransactionsController", () => {
         25,
         "AAPL",
         "BUY",
+        undefined,
+        undefined,
+        { field: "date", direction: "DESC" },
+        { securityIds: undefined, search: undefined },
       );
     });
 
@@ -299,6 +590,10 @@ describe("InvestmentTransactionsController", () => {
         undefined,
         undefined,
         undefined,
+        undefined,
+        undefined,
+        { field: "date", direction: "DESC" },
+        { securityIds: undefined, search: undefined },
       );
     });
 
@@ -320,6 +615,10 @@ describe("InvestmentTransactionsController", () => {
         undefined,
         undefined,
         undefined,
+        undefined,
+        undefined,
+        { field: "date", direction: "DESC" },
+        { securityIds: undefined, search: undefined },
       );
     });
   });

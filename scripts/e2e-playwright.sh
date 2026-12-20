@@ -27,7 +27,7 @@ set -euo pipefail
 # The tag is informational -- Docker resolves the digest. Keep both in step
 # with docs/container-images.md; the version must equal @playwright/test in
 # e2e/package-lock.json (checked below).
-IMAGE="mcr.microsoft.com/playwright:v1.64.1-noble@sha256:47b510dd9230bf0b9bfc9b20102241e577ea7a99334ab4c3ca19f19770e9b8ea"
+IMAGE="mcr.microsoft.com/playwright:v1.65.2-noble@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5"
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 

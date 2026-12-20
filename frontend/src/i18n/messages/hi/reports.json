@@ -32,7 +32,7 @@
       "spending-by-category": "श्रेणी के अनुसार व्यय",
       "spending-by-payee": "भुगतानकर्ता के अनुसार व्यय",
       "monthly-spending-trend": "मासिक व्यय प्रवृत्ति",
-      "monthly-category-breakdown": "मासिक विवरण",
+      "monthly-category-breakdown": "मासिक और वार्षिक विवरण",
       "income-vs-expenses": "आय बनाम व्यय",
       "income-by-source": "स्रोत के अनुसार आय",
       "net-worth": "समय के साथ निवल मूल्य",
@@ -82,7 +82,7 @@
       "spending-by-category": "समय के साथ श्रेणी के अनुसार व्यय के विवरण के साथ देखें कि आपका पैसा कहाँ जाता है।",
       "spending-by-payee": "समय के साथ प्रत्येक व्यापारी या विक्रेता के साथ आप कितना खर्च करते हैं, उसे ट्रैक करें।",
       "monthly-spending-trend": "प्रवृत्तियों की पहचान करने के लिए महीने-दर-महीने अपने व्यय पैटर्न देखें।",
-      "monthly-category-breakdown": "उपयोग, औसत और विचलन हाइलाइटिंग के साथ महीने-दर-महीने श्रेणी के अनुसार व्यय और आय देखें।",
+      "monthly-category-breakdown": "उप-योग, औसत और विचलन हाइलाइटिंग के साथ महीने-दर-महीने या साल-दर-साल श्रेणी के अनुसार व्यय और आय देखें।",
       "income-vs-expenses": "अपनी आय की व्यय से तुलना करें और समय के साथ अपनी बचत दर ट्रैक करें।",
       "income-by-source": "यह समझने के लिए अपनी आय धाराओं को विभाजित करें कि आपका पैसा कहाँ से आता है।",
       "net-worth": "सभी खातों, संपत्तियों और देनदारियों सहित अपना कुल निवल मूल्य ट्रैक करें।",
@@ -157,6 +157,7 @@
     "pdfTitle": "खाता शेष",
     "colAccount": "खाता",
     "colBalance": "शेष",
+    "colCurrency": "मुद्रा",
     "scopeLabel": "दिखाएँ",
     "scopeAll": "संपत्तियाँ और देनदारियाँ",
     "scopeAssets": "केवल संपत्तियाँ",
@@ -209,6 +210,7 @@
       "CREDIT_CARD": "क्रेडिट कार्ड",
       "LINE_OF_CREDIT": "ऋण-सीमा",
       "CASH": "नकद",
+      "CRYPTO": "क्रिप्टो वॉलेट",
       "INVESTMENT": "निवेश",
       "LOAN": "ऋण",
       "MORTGAGE": "बंधक",
@@ -249,6 +251,7 @@
     "finalScore": "अंतिम स्कोर",
     "categoryImpact": "श्रेणी प्रभाव",
     "noCategories": "मूल्यांकन के लिए कोई श्रेणी नहीं।",
+    "nothingBudgeted": "इस अवधि में कुछ भी बजट नहीं किया गया था, इसलिए कोई स्कोर नहीं है।",
     "colCategory": "श्रेणी",
     "colGroup": "समूह",
     "colPercentUsed": "% उपयोग",
@@ -278,9 +281,6 @@
   "budgetTrend": {
     "noBudgets": "कोई बजट नहीं मिला। इस रिपोर्ट को देखने के लिए एक बजट बनाएँ।",
     "noData": "इस बजट के लिए अभी तक कोई प्रवृत्ति डेटा उपलब्ध नहीं है।",
-    "months6": "6 महीने",
-    "months12": "12 महीने",
-    "months24": "24 महीने",
     "avgBudgeted": "औसत बजटित",
     "avgActual": "औसत वास्तविक",
     "avgVariance": "औसत विचरण",
@@ -316,6 +316,35 @@
     "seriesVariance": "विचरण",
     "tooltipVariance": "विचरण:"
   },
+  "budgetAnnual": {
+    "title": "वार्षिक बजट बनाम वास्तविक",
+    "hint": "हर महीने की योजना उसके साथ जो वास्तव में हुआ, और मूल श्रेणी का उप-योग उसकी उपश्रेणियों पर। किसी वास्तविक राशि के पीछे के लेन-देन देखने के लिए उसे चुनें।",
+    "yearLabel": "वर्ष",
+    "previousYear": "पिछला वर्ष",
+    "nextYear": "अगला वर्ष",
+    "showYtd": "वर्ष की शुरुआत से",
+    "expandAll": "सभी विस्तृत करें",
+    "collapseAll": "सभी संक्षिप्त करें",
+    "expandRow": "{name} की उपश्रेणियाँ दिखाएँ",
+    "collapseRow": "{name} की उपश्रेणियाँ छिपाएँ",
+    "colLine": "श्रेणी",
+    "colYear": "वर्ष",
+    "colYtd": "वर्ष अब तक",
+    "ytdThrough": "वर्ष की शुरुआत से {month} तक",
+    "colBudget": "बजट",
+    "colActual": "वास्तविक",
+    "colVariance": "विचरण",
+    "income": "आय",
+    "expenses": "व्यय",
+    "totalIncome": "कुल आय",
+    "totalExpenses": "कुल व्यय",
+    "netCashFlow": "निवल नकद प्रवाह",
+    "noLines": "कोई पंक्ति नहीं",
+    "ownLine": "{name} (यह श्रेणी)",
+    "openTransactions": "{name} के लेन-देन, {period}",
+    "varianceUnknown": "अज्ञात: वास्तविक राशि के लिए एक विनिमय दर उपलब्ध नहीं है, जिसका नाम तालिका के नीचे दी गई टिप्पणी में है।",
+    "pdfTitle": "वार्षिक बजट बनाम वास्तविक {year}"
+  },
   "cashFlow": {
     "totalInflows": "कुल अंतर्प्रवाह",
     "totalOutflows": "कुल बहिर्प्रवाह",
@@ -323,7 +352,7 @@
     "notAvailable": "N/A",
     "monthlyCashFlow": "मासिक नकद प्रवाह",
     "inflowsByCategory": "श्रेणी के अनुसार अंतर्प्रवाह",
-    "outflowsByCategory": "श्रेणी के अनुसार बहिर्प्रवाह",
+    "outflowsByCategory": "रिफ़ंड के बाद श्रेणीवार खर्च",
     "noIncome": "इस अवधि में कोई आय नहीं",
     "noExpenses": "इस अवधि में कोई व्यय नहीं",
     "seriesInflows": "अंतर्प्रवाह",
@@ -353,6 +382,7 @@
     "notIncome": "आय नहीं",
     "noNetTagged": "इस अवधि में इस मान के लिए कोई शुद्ध टैग किया गया अंतर्प्रवाह नहीं है।",
     "monthlySummaryTitle": "मासिक शेष, टैग किए गए ट्रांसफ़र सहित: {value}",
+    "yearlySummaryTitle": "वार्षिक शेष, टैग किए गए ट्रांसफ़र सहित: {value}",
     "fundsExpenses": "व्यय",
     "fundsPartialNote": "कुछ राशियाँ परिवर्तित नहीं की जा सकीं ({currencies} के लिए कोई विनिमय दर नहीं), इसलिए शेष एक उप-योग है और शेष % नहीं दिखाया गया है।",
     "fundsPartialNoteGeneric": "कुछ राशियाँ शामिल नहीं की जा सकीं, इसलिए शेष एक उप-योग है और शेष % नहीं दिखाया गया है।",
@@ -364,9 +394,6 @@
   "categoryPerformance": {
     "noBudgets": "कोई बजट नहीं मिला। श्रेणी प्रदर्शन देखने के लिए एक बजट बनाएँ।",
     "noData": "अभी तक कोई श्रेणी डेटा उपलब्ध नहीं है।",
-    "months3": "3 महीने",
-    "months6": "6 महीने",
-    "months12": "12 महीने",
     "colCategory": "श्रेणी",
     "colAvgBudget": "औसत बजट",
     "colAvgActual": "औसत वास्तविक",
@@ -421,7 +448,21 @@
     "colHoldings": "होल्डिंग",
     "total": "कुल",
     "tooltipNative": "मूल:",
-    "tooltipConverted": "परिवर्तित:"
+    "tooltipConverted": "परिवर्तित:",
+    "tooltipShare": "पोर्टफ़ोलियो का {percent} ({count, plural, one {# होल्डिंग} other {# होल्डिंग}})"
+  },
+  "categoryGroupReport": {
+    "viewLabel": "रिपोर्ट को समूहित करें",
+    "byCategory": "श्रेणी के अनुसार",
+    "byGroup": "समूह के अनुसार",
+    "groupsPlaceholder": "समूह",
+    "colGroup": "समूह",
+    "csvColGroup": "समूह",
+    "noGroup": "कोई समूह नहीं",
+    "colNet": "शुद्ध",
+    "total": "कुल",
+    "noData": "चुने गए समूहों के लिए इस अवधि में कोई आय या व्यय नहीं।",
+    "groupsNote": "हर समूह के आँकड़ों में वे श्रेणियाँ शामिल हैं जिनका वह समूह है। जिस श्रेणी का अपना समूह नहीं है, वह अपनी मूल श्रेणी का समूह लेती है।"
   },
   "customReport": {
     "basicInformation": "मूल जानकारी",
@@ -429,6 +470,10 @@
     "tableConfiguration": "तालिका कॉन्फ़िगरेशन",
     "timePeriod": "समय अवधि",
     "filtersOptional": "फ़िल्टर (वैकल्पिक)",
+    "labelCategoryGroups": "श्रेणी समूह",
+    "categoryGroupsPlaceholder": "सभी श्रेणी समूह",
+    "categoryGroupNone": "कोई समूह नहीं",
+    "categoryGroupsHelp": "केवल वही पंक्तियाँ गिनी जाती हैं जिनकी श्रेणी चुने गए समूहों में से किसी एक में है। जिस श्रेणी का अपना समूह नहीं है, वह अपनी मूल श्रेणी का समूह लेती है। \"कोई समूह नहीं\" उन पंक्तियों से मेल खाता है जिनका कोई समूह या कोई श्रेणी नहीं है।",
     "aggregationOptions": "एकत्रीकरण विकल्प",
     "labelReportName": "रिपोर्ट का नाम",
     "labelDescription": "विवरण (वैकल्पिक)",
@@ -444,6 +489,9 @@
     "labelEndDate": "समाप्ति तिथि",
     "labelMetric": "मेट्रिक",
     "labelDirection": "दिशा",
+    "labelCategoryType": "श्रेणी का प्रकार",
+    "labelTransferMeasure": "ट्रांसफर माप",
+    "transferMeasureBudgetVariance": "ट्रांसफर माप को बजट विचलन के साथ जोड़ा नहीं जा सकता",
     "checkboxTransfers": "स्थानांतरण शामिल करें",
     "checkboxFavourites": "पसंदीदा में जोड़ें",
     "sortByPlaceholder": "डिफ़ॉल्ट",
@@ -454,15 +502,27 @@
     "descriptionPlaceholder": "इस रिपोर्ट में क्या दिखाया गया है इसका संक्षिप्त विवरण"
   },
   "customReportViewer": {
+    "noGroup": "कोई समूह नहीं",
+    "otherSlices": "अन्य ({count})",
+    "pieMagnitudeNote": "हर खंड का आकार राशि के निरपेक्ष मान से तय होता है। कुल की गणना में राशियों के धन या ऋण चिह्न शामिल होते हैं।",
     "notFound": "रिपोर्ट नहीं मिली",
-    "labelTimeframe": "समय-सीमा",
     "useSavedTimeframe": "सहेजी गई समय-सीमा उपयोग करें",
-    "labelStartDate": "प्रारंभ तिथि",
-    "labelEndDate": "समाप्ति तिथि",
     "updating": "अपडेट हो रहा है...",
     "generating": "रिपोर्ट उत्पन्न हो रही है...",
     "noData": "चयनित मानदंड के लिए कोई डेटा नहीं मिला",
     "transactionCount": "{count, plural, one {# लेनदेन} other {# लेनदेन}}",
+    "measure": {
+      "netAmount": "निवल राशि",
+      "netCashMovement": "निवल नकद संचलन",
+      "unsignedTotal": "बिना चिह्न वाली श्रेणी राशियों का योग",
+      "unsignedAverage": "बिना चिह्न वाली श्रेणी राशियों का औसत",
+      "transfersOutgoing": "जाने वाले ट्रांसफर",
+      "transfersIncoming": "आने वाले ट्रांसफर",
+      "transfersNet": "शुद्ध ट्रांसफर"
+    },
+    "unknownKnownPart": "अज्ञात ({amount} ज्ञात)",
+    "partialRow": "(आंशिक: एक विनिमय दर उपलब्ध नहीं है)",
+    "drillGroupFilterNote": "पंक्तियाँ रजिस्टर नहीं खोलतीं, क्योंकि लेनदेन खोज इस रिपोर्ट के श्रेणी समूह फ़िल्टर को व्यक्त नहीं कर सकती: यह कोई समूह नहीं को अन्य समूहों के साथ जोड़ता है, नाम में * वाले समूह का नाम लेता है, या खोज को बहुत लंबा बना देगा। उन्हें सक्षम करने के लिए फ़िल्टर बदलें।",
     "truncatedNotice": "यह रिपोर्ट पंक्ति सीमा तक पहुँच गई है और केवल सबसे पुरानी पंक्तियाँ दिखाती है, इसलिए इसके आँकड़े अधूरे हैं। सभी देखने के लिए समय-सीमा या फ़िल्टर सीमित करें।",
     "toasts": {
       "loadFailed": "रिपोर्ट लोड करने में विफल",
@@ -588,6 +648,7 @@
     "pdfTitle": "डुप्लिकेट लेनदेन रिपोर्ट",
     "potentialDuplicates": "संभावित डुप्लिकेट",
     "groupsFound": "समूह मिले",
+    "veryHighConfidence": "बहुत उच्च विश्वास",
     "highConfidence": "उच्च विश्वास",
     "mediumConfidence": "मध्यम विश्वास",
     "potentialImpact": "संभावित प्रभाव",
@@ -595,23 +656,49 @@
     "sensitivityHigh": "उच्च (±3 दिन)",
     "sensitivityMedium": "मध्यम (±1 दिन)",
     "sensitivityLow": "कम (केवल उसी दिन)",
+    "rangeAll": "सभी",
     "empty": "कोई संभावित डुप्लिकेट लेनदेन नहीं मिला। आपके अभिलेख साफ दिखते हैं!",
-    "confidence": "{level} विश्वास",
+    "confidenceVeryHigh": "बहुत उच्च विश्वास",
+    "confidenceHigh": "उच्च विश्वास",
+    "confidenceMedium": "मध्यम विश्वास",
+    "confidenceLow": "कम विश्वास",
+    "reasonSameDateAmountPayeeCategory": "समान खाता, तिथि, राशि, भुगतानकर्ता और श्रेणी",
+    "reasonSameDateAmountPayee": "समान तिथि, राशि और भुगतानकर्ता",
+    "reasonSameDateAmount": "समान तिथि और राशि",
+    "reasonSamePayeeAmountWithinDays": "{days, plural, one {# दिन के भीतर समान भुगतानकर्ता और राशि} other {# दिनों के भीतर समान भुगतानकर्ता और राशि}}",
+    "reasonSameAmountWithinDays": "{days, plural, one {# दिन के भीतर समान राशि} other {# दिनों के भीतर समान राशि}}",
     "transactionCount": "{count} लेनदेन",
     "unknownPayee": "अज्ञात",
     "unknownAccount": "अज्ञात खाता",
+    "uncategorized": "अवर्गीकृत",
+    "splitCategory": "विभाजन",
+    "statusReconciled": "समाधानित",
+    "statusCleared": "समाशोधित",
+    "selectRow": "{date} का {payee} चुनें",
+    "selectDuplicatesLabel": "डुप्लिकेट चुनें:",
+    "selectLevel": "{level} ({count})",
+    "selectedCount": "{count, plural, =0 {कुछ नहीं चुना गया} other {# चुने गए}}",
+    "clearSelection": "चयन साफ करें",
+    "deleteSelected": "{count, plural, =0 {चुने गए हटाएँ} other {चुने गए हटाएँ (#)}}",
+    "deleteConfirmTitle": "चुने गए लेनदेन हटाएँ?",
+    "deleteConfirmMessage": "{count, plural, one {# लेनदेन स्थायी रूप से हटा दिया जाएगा।} other {# लेनदेन स्थायी रूप से हटा दिए जाएँगे।}}",
+    "deleteConfirmMessageAllCopies": "{count, plural, one {# लेनदेन स्थायी रूप से हटा दिया जाएगा।} other {# लेनदेन स्थायी रूप से हटा दिए जाएँगे।}} {groups, plural, one {# समूह में हर प्रति चुनी गई है, इसलिए कोई मूल नहीं बचेगा।} other {# समूहों में हर प्रति चुनी गई है, इसलिए कोई मूल नहीं बचेगा।}}",
+    "deletedToast": "{count, plural, one {# डुप्लिकेट लेनदेन हटाया गया} other {# डुप्लिकेट लेनदेन हटाए गए}}",
+    "deleteFailed": "चुने गए लेनदेन हटाए नहीं जा सके।",
     "colDate": "तिथि",
     "colPayee": "भुगतानकर्ता",
     "colDescription": "विवरण",
+    "colCategory": "श्रेणी",
     "colAccount": "खाता",
     "colAmount": "राशि",
     "colConfidence": "विश्वास",
     "colReason": "कारण",
     "howDetectedTitle": "डुप्लिकेट कैसे पाए जाते हैं:",
+    "howDetectedVeryHigh": "बहुत उच्च: समान खाता, तिथि, राशि, भुगतानकर्ता और श्रेणी",
     "howDetectedHigh": "उच्च: समान तिथि, राशि और भुगतानकर्ता",
     "howDetectedMedium": "मध्यम: समान तिथि और राशि, या कुछ दिनों के भीतर समान भुगतानकर्ता और राशि",
     "howDetectedLow": "कम: दिनांक सीमा के भीतर समान राशि",
-    "howDetectedNote": "लेनदेन पर क्लिक करें उसे लेनदेन पृष्ठ में देखने के लिए जहाँ आप डुप्लिकेट हटा सकते हैं।"
+    "howDetectedNote": "हटाने वाली प्रतियों पर टिक करें, या किसी विश्वास स्तर की हर अतिरिक्त प्रति पर टिक करने के लिए डुप्लिकेट चुनें का उपयोग करें, फिर चुने गए हटाएँ पर क्लिक करें। हर समूह में एक प्रति बिना टिक के रहती है: पहले समाधानित, फिर समाशोधित, अन्यथा सबसे पुरानी। जब तक सेटिंग्स में समाधानित लेनदेन लॉक करें चालू है, समाधानित लेनदेन पर अपने आप टिक नहीं लगता, क्योंकि उसे हटाया नहीं जा सकता। किसी लेनदेन को लेनदेन पृष्ठ पर देखने के लिए उस पर क्लिक करें।"
   },
   "filterBuilder": {
     "noFilters": "कोई फ़िल्टर नहीं — सभी लेनदेन शामिल हैं",
@@ -626,9 +713,39 @@
     "fieldCategory": "श्रेणी",
     "fieldPayee": "भुगतानकर्ता",
     "fieldTag": "टैग",
+    "fieldTagPattern": "टैग पैटर्न",
     "fieldText": "पाठ",
     "categoryUncategorized": "अवर्गीकृत",
-    "categoryTransfers": "स्थानांतरण"
+    "categoryTransfers": "स्थानांतरण",
+    "selectPlaceholder": {
+      "account": "खाता चुनें...",
+      "category": "श्रेणी चुनें...",
+      "payee": "भुगतानकर्ता चुनें...",
+      "tag": "टैग चुनें..."
+    },
+    "allPayees": "सभी प्राप्तकर्ता",
+    "allPayeesExcept": "{count} को छोड़कर सभी प्राप्तकर्ता",
+    "onlyNoPayee": "केवल बिना प्राप्तकर्ता वाले लेन-देन",
+    "tagPattern": {
+      "partLabel": "टैग नाम का भाग",
+      "opLabel": "मिलान कैसे करें",
+      "termLabel": "मिलान करने के लिए टेक्स्ट",
+      "partName": "टैग नाम",
+      "partKey": "टैग कुंजी",
+      "partValue": "टैग मान",
+      "opEquals": "है",
+      "opStartsWith": "से शुरू होता है",
+      "opEndsWith": "पर समाप्त होता है",
+      "opContains": "में शामिल है",
+      "opWildcard": "पैटर्न से मेल खाता है",
+      "termPlaceholder": "मिलान करने के लिए टेक्स्ट...",
+      "wildcardPlaceholder": "उदा. */??",
+      "wildcardHint": "पैटर्न में * कोई भी अक्षर दर्शाता है और ? ठीक एक अक्षर।",
+      "addRule": "नियम जोड़ें",
+      "removeRule": "नियम हटाएँ",
+      "matchSummary": "{count, plural, =0 {अभी तक कोई टैग मेल नहीं खाता।} one {आज # टैग से मेल खाता है।} other {आज # टैग से मेल खाता है।}} बाद में जोड़े गए मेल खाने वाले टैग अपने-आप शामिल हो जाते हैं।",
+      "moreTags": "+{count} और"
+    }
   },
   "flexGroupAnalysis": {
     "pdfTitle": "लचीले समूह विश्लेषण",
@@ -670,10 +787,8 @@
     "pdfTitle": "स्वास्थ्य स्कोर इतिहास",
     "noBudgets": "कोई बजट नहीं मिला। अपना स्वास्थ्य स्कोर इतिहास देखने के लिए एक बजट बनाएँ।",
     "noHistory": "अभी तक कोई स्वास्थ्य स्कोर इतिहास उपलब्ध नहीं है।",
-    "months6": "6 महीने",
-    "months12": "12 महीने",
-    "months24": "24 महीने",
     "currentScore": "वर्तमान स्कोर",
+    "latestScore": "अवधि का अंतिम स्कोर",
     "average": "औसत",
     "best": "सर्वश्रेष्ठ",
     "worst": "सबसे खराब",
@@ -715,9 +830,30 @@
     "totalSavings": "कुल बचत",
     "savingsRate": "बचत दर",
     "savingsRateTooltip": "बचत दर: {rate}%",
+    "savingsRateWithheld": "बचत दर उपलब्ध नहीं है: {currencies} के लिए कोई विनिमय दर नहीं है। मुद्राएँ पृष्ठ पर एक जोड़ें।",
+    "savingsRateWithheldExcluded": "बचत दर उपलब्ध नहीं है: {count, plural, one {# राशि की गणना नहीं हो सकी और उसे छोड़ दिया गया} other {# राशियों की गणना नहीं हो सकी और उन्हें छोड़ दिया गया}}।",
+    "colNote": "टिप्पणी",
     "seriesIncome": "आय",
     "seriesExpenses": "व्यय",
-    "seriesSavings": "बचत"
+    "seriesSavings": "बचत",
+    "includeRealizedGains": "प्राप्त पूंजीगत लाभ और हानि शामिल करें",
+    "colOperatingResult": "परिचालन परिणाम",
+    "colRealizedGains": "प्राप्त लाभ",
+    "colRealizedLosses": "प्राप्त हानि",
+    "colTotalResult": "कुल परिणाम",
+    "totalOperatingResult": "परिचालन परिणाम",
+    "totalRealizedGains": "प्राप्त पूंजीगत लाभ",
+    "totalRealizedLosses": "प्राप्त पूंजीगत हानि",
+    "totalRealizedResult": "कुल प्राप्त परिणाम",
+    "seriesRealizedGains": "प्राप्त लाभ",
+    "seriesRealizedLosses": "प्राप्त हानि",
+    "seriesTotalResult": "कुल परिणाम",
+    "operatingResultTooltip": "परिचालन परिणाम: {amount}",
+    "realizedUnknown": "{count, plural, one {# बिक्री} other {# बिक्रियों}} का प्राप्त लाभ नहीं निकाला जा सकता, इसलिए उसे छोड़ दिया गया है और प्राप्त योग केवल ज्ञात भाग दिखाते हैं। प्राप्त लाभ रिपोर्ट दिखाती है कि हर बिक्री में क्या कमी है।",
+    "realizedUnknownSecurities": "प्रतिभूतियाँ: {securities}।",
+    "realizedMissingRates": "{pairs} के लिए कोई विनिमय दर उपलब्ध नहीं है। मुद्राएँ पेज पर एक जोड़ें।",
+    "realizedUnknownLink": "प्राप्त लाभ रिपोर्ट खोलें",
+    "realizedGroupHint": "कोई बिक्री किसी श्रेणी समूह में नहीं आती, इसलिए जब श्रेणी समूह फ़िल्टर या समूहित हों तब प्राप्त लाभ शामिल नहीं किए जाते।"
   },
   "columnChooser": {
     "selectedColumns": "चयनित कॉलम ({count})",
@@ -781,25 +917,29 @@
     "toasts": {
       "loadFailed": "रिपोर्ट लोड करने में विफल",
       "runFailed": "रिपोर्ट चलाने में विफल"
-    }
+    },
+    "currencyBase": "आधार"
   },
   "investmentPerformance": {
     "pdfTitle": "निवेश प्रदर्शन",
     "allAccounts": "सभी खाते",
     "noHoldings": "कोई निवेश होल्डिंग नहीं मिली। प्रदर्शन डेटा देखने के लिए अपने निवेश खातों में प्रतिभूतियाँ जोड़ें।",
     "unknownAccount": "अज्ञात खाता",
+    "unknownSecurity": "अज्ञात सिक्योरिटी",
     "na": "N/A",
     "totalValue": "कुल मूल्य",
     "costBasis": "लागत आधार",
-    "totalGainLoss": "कुल लाभ/हानि",
-    "gainPartialCaption": "केवल मूल्य वाली होल्डिंग्स पर",
+    "periodGainLoss": "लाभ/हानि",
+    "measuredFromClose": "{date} के कारोबारी समापन से",
     "return": "रिटर्न",
     "viewHoldings": "होल्डिंग",
     "viewAllocation": "आवंटन",
     "holdingsByMarketValue": "बाजार मूल्य के अनुसार होल्डिंग",
     "holdingsDetail": "होल्डिंग विवरण",
+    "holdingsDetailSubtitle": "लाभ/हानि और रिटर्न चुनी गई अवधि के हैं, और इसमें उस अवधि के लाभांश और लेन-देन शामिल हैं। % परिवर्तन केवल कीमत में बदलाव है।",
     "assetAllocation": "संपत्ति आवंटन",
     "accountCount": "({count} खाते)",
+    "soldInPeriod": "(इस अवधि में बेचा गया)",
     "tooltipValue": "मूल्य:",
     "tooltipGainLoss": "लाभ/हानि:",
     "colSecurity": "प्रतिभूति",
@@ -809,9 +949,41 @@
     "colMarketValue": "बाजार मूल्य",
     "colGainLoss": "लाभ/हानि",
     "colReturn": "रिटर्न",
+    "colPriceChange": "% परिवर्तन",
     "chartSubtitle": "चयनित अवधि के दौरान इन खातों में मौजूद प्रत्येक प्रतिभूति का संचयी रिटर्न।",
+    "indexOverlayNote": "बाज़ार सूचकांक धराशायी रेखाओं के रूप में दिखाए जाते हैं, चार्ट की शुरुआत में 0% पर पुनर्आधारित।",
     "chartLimitedNote": "बाजार मूल्य के अनुसार केवल {shown} सबसे बड़ी होल्डिंग दिखाई गई हैं ({total} में से)।",
-    "rangeAll": "सभी"
+    "chartModeLabel": "चार्ट",
+    "chartMode": {
+      "portfolio": "पोर्टफ़ोलियो",
+      "account": "खाते के अनुसार",
+      "security": "सिक्योरिटी के अनुसार"
+    },
+    "twrTitle": "समय के साथ रिटर्न",
+    "twrSubtitlePortfolio": "चुनी गई अवधि में पोर्टफ़ोलियो का समय-भारित रिटर्न। जमा और निकासी से रेखा नहीं हिलती।",
+    "twrSubtitleAccounts": "चुनी गई अवधि में हर खाते का समय-भारित रिटर्न। जमा और निकासी से रेखाएँ नहीं हिलतीं।",
+    "twrPortfolioLine": "पोर्टफ़ोलियो",
+    "twrError": "समय के साथ रिटर्न लोड नहीं हो सका।",
+    "twrNoData": "इस अवधि के लिए चार्ट बनाने लायक कोई इतिहास नहीं है।",
+    "twrWithheldTitle": "चित्रित नहीं",
+    "twrWithheldRow": "{label}: {reason}",
+    "twrReason": {
+      "noPrice": "इस अवधि के कुछ हिस्से के लिए कीमत उपलब्ध नहीं है, इसलिए रिटर्न की गणना नहीं हो सकती।",
+      "displayFx": "इस अवधि के कुछ हिस्से के लिए विनिमय दर उपलब्ध नहीं है, इसलिए रिटर्न की गणना नहीं हो सकती।",
+      "noBaseline": "इस अवधि में रिटर्न मापने के लिए कुछ भी निवेशित नहीं था।",
+      "noHistory": "इस अवधि के लिए कोई इतिहास नहीं है।"
+    },
+    "twrAccountsLimitedNote": "{total} में से केवल पहले {shown} खाते दिखाए गए हैं।",
+    "rangeAll": "सभी",
+    "unattributedIncome": "किसी सिक्योरिटी से न जुड़ी आय",
+    "pdfSecurity": "{symbol} - {name}",
+    "periodLoadFailed": "इस अवधि के आंकड़े लोड नहीं हो सके। फिर से कोशिश करने के लिए रीफ़्रेश करें।",
+    "periodUnpriced": "{symbols} के लिए लाभ/हानि और रिटर्न N/A हैं: इस अवधि के एक दिन उनकी कोई कीमत नहीं है। कीमतें रीफ़्रेश करें, या सिक्योरिटी के मूल्य इतिहास में एक कीमत जोड़ें।",
+    "periodNoRate": "{symbols} के लिए लाभ/हानि और रिटर्न N/A हैं: इस अवधि के लिए ऐसी विनिमय दर चाहिए जो सहेजे गए इतिहास में नहीं है। मुद्राएँ पेज पर उस मुद्रा का दर इतिहास जोड़ें।",
+    "priceChangeSplit": "{symbols} के लिए % परिवर्तन N/A है: इस अवधि में सिक्योरिटी का विभाजन हुआ, इसलिए विभाजन से पहले और बाद की कीमतें तुलनीय नहीं हैं।",
+    "priceChangeNoClose": "{symbols} के लिए % परिवर्तन N/A है: इस अवधि की शुरुआत या अंत में, या उससे पहले, कोई कीमत नहीं है।",
+    "returnNoBase": "{symbols} के लिए रिटर्न N/A है: इस अवधि में उनमें कुछ भी निवेश नहीं था, इसलिए रिटर्न मापने के लिए कोई राशि नहीं है।",
+    "unattributedNoRate": "किसी सिक्योरिटी से न जुड़ी आय N/A है: इस अवधि के लिए ऐसी विनिमय दर चाहिए जो सहेजे गए इतिहास में नहीं है। मुद्राएँ पेज पर उस मुद्रा का दर इतिहास जोड़ें।"
   },
   "investmentTransactions": {
     "totalTransactions": "कुल लेनदेन",
@@ -851,10 +1023,20 @@
     "actionCapitalGainLong": "दीर्घकालिक पूंजी लाभ",
     "actionRedeem": "सीडी/बॉन्ड रिडीम करें",
     "actionReturnOfCapital": "पूंजी की वापसी",
-    "colCommission": "कमीशन",
+    "actionShortSell": "शॉर्ट बेचें",
+    "actionBuyToCover": "शॉर्ट कवर के लिए खरीदें",
+    "actionCapitalGainMedium": "मध्यमकालिक पूंजी लाभ",
+    "actionReinvestCapitalGainMedium": "मध्यमकालिक पूंजी लाभ का पुनर्निवेश",
+    "actionMiscIncome": "अन्य आय",
+    "actionMiscExpense": "अन्य व्यय",
+    "actionOptionGrant": "ऑप्शन आवंटन",
+    "actionOptionVest": "ऑप्शन वेस्टिंग",
+    "actionOptionExercise": "ऑप्शन का प्रयोग",
+    "actionOptionExpire": "ऑप्शन की समाप्ति",
+    "colCommission": "शुल्क/कर",
     "colPriceCurrency": "मूल्य मुद्रा",
     "colAmountCurrency": "राशि मुद्रा",
-    "colCommissionCurrency": "कमीशन मुद्रा",
+    "colCommissionCurrency": "शुल्क/कर मुद्रा",
     "truncatedNotice": "केवल पहली {shown, plural, one {# पंक्ति} other {# पंक्तियाँ}} दिखाई गई हैं। ऊपर दिए आँकड़े हर मिलान वाले लेनदेन को शामिल करते हैं।",
     "sortWithinCurrency": "राशियाँ हर प्रतिभूति की अपनी मुद्रा में हैं, इसलिए इन पंक्तियों को मूल्य के अनुसार क्रमबद्ध करने से पहले मुद्रा के अनुसार समूहित किया गया है।",
     "csvSummaryTitle": "सारांश, परिवर्तित",
@@ -1076,7 +1258,8 @@
     "tooltipRow10th": "10वाँ प्रतिशतक",
     "tooltipRecurring": "आवर्ती · वर्ष {startYear}–{endYear}",
     "tooltipRecurringOpen": "आवर्ती · वर्ष {startYear}+",
-    "tooltipInflated": " (मुद्रास्फीति-समायोजित)"
+    "tooltipInflated": " (मुद्रास्फीति-समायोजित)",
+    "cashFlowFallbackName": "नकदी प्रवाह"
   },
   "monteCarloResults": {
     "colYear": "वर्ष",
@@ -1134,6 +1317,7 @@
     "category": "श्रेणी",
     "total": "कुल",
     "avgPerMonth": "औसत/माह",
+    "avgPerYear": "औसत/वर्ष",
     "otherExpenses": "अन्य व्यय",
     "otherIncome": "अन्य आय",
     "income": "आय",
@@ -1147,8 +1331,16 @@
     "totalTransfers": "कुल स्थानांतरण",
     "transferFrom": "से",
     "transferTo": "तक",
+    "transferCategoryOut": "{name}, जाने वाले",
+    "transferCategoryIn": "{name}, आने वाले",
     "overallTotal": "समग्र कुल",
     "includeCurrentMonth": "वर्तमान महीना शामिल करें",
+    "includeCurrentYear": "वर्तमान वर्ष शामिल करें",
+    "periodLabel": "कॉलम",
+    "periodMonthly": "मासिक",
+    "periodYearly": "वार्षिक",
+    "rangeAll": "सभी",
+    "summaryOnly": "केवल सारांश",
     "csvParentColumn": "मूल श्रेणी"
   },
   "monthlyComparison": {
@@ -1250,6 +1442,7 @@
     "investmentResultTooltip": "आपके निवेश ने क्या कमाया: प्रतिभूतियों के मूल्य में परिवर्तन, जिसमें से खरीद, बिक्री, जमा, निकासी और अनिवेशित नकद हटाए गए हैं, और लाभांश तथा ब्याज जोड़े गए हैं।",
     "investmentReturnTooltip": "केवल प्रतिभूतियों पर एक समय-भारित रिटर्न। किसी दिन जमा या निकाली गई राशि इसे नहीं बदलती, और अनिवेशित नकद न तो परिणाम में शामिल है और न ही उस आधार में जिसके मुकाबले इसे मापा जाता है।",
     "incompleteTooltip": "इस अवधि के कुछ दिनों में मूल्य, विनिमय दर या नकद शेष उपलब्ध नहीं है, इसलिए हर दिन पर निर्भर आँकड़े नहीं दिखाए गए हैं।",
+    "pointIncomplete": "इस बिंदु पर मूल्य या विनिमय दर उपलब्ध नहीं है, इसलिए यह आँकड़ा निकाला नहीं जा सकता। चार्ट के नीचे चयनित अवधि में अपूर्ण डेटा बताता है कि क्या कमी है।",
     "measuredFromClose": "{date} के कारोबारी समापन से",
     "notAvailable": "N/A",
     "intradayUnavailableTitle": "इस खाता मिश्रण के लिए इंट्राडे दृश्य अनुपलब्ध",
@@ -1330,7 +1523,21 @@
     "csvUnknownCost": "अज्ञात",
     "unknownBasisReason": "यह लाभ निकाला नहीं जा सकता: इस पोज़िशन में ऐसे शेयर हैं जो बिना लागत के जोड़े गए थे, इसलिए बेचे गए शेयरों की लागत अज्ञात है। उन्हें जोड़ने वाला लेनदेन खोलें और उनकी कीमत दर्ज करें।",
     "knownPart": "ज्ञात हिस्सा: {amount}",
-    "unknownCostNotice": "{count, plural, one {# बिक्री की} other {# बिक्रियों की}} लागत अज्ञात है, क्योंकि शेयर बिना कीमत के जोड़े गए थे। {count, plural, one {इसके} other {इनके}} लिए कोई लाभ नहीं दिया गया है, इसलिए लाभ के कुल योग केवल ज्ञात हिस्सा दिखाते हैं।"
+    "unknownCostNotice": "{count, plural, one {# बिक्री की} other {# बिक्रियों की}} लागत अज्ञात है, क्योंकि शेयर बिना कीमत के जोड़े गए थे। {count, plural, one {इसके} other {इनके}} लिए कोई लाभ नहीं दिया गया है, इसलिए लाभ के कुल योग केवल ज्ञात हिस्सा दिखाते हैं।",
+    "gainerCount": "{count, plural, one {# लाभ} other {# लाभ}}",
+    "loserCount": "{count, plural, one {# हानि} other {# हानियाँ}}",
+    "byMonthTitle": "माह के अनुसार प्राप्त लाभ",
+    "byYearTitle": "वर्ष के अनुसार प्राप्त लाभ",
+    "colPeriod": "अवधि",
+    "groupByLabel": "इसके अनुसार समूह बनाएँ",
+    "groupBySecurity": "प्रतिभूति",
+    "groupByDate": "तारीख",
+    "periodLabel": "तारीख समूहीकरण",
+    "periodMonth": "माह",
+    "periodYear": "वर्ष",
+    "periodAutoTitle": "इस अवधि की लंबाई के लिए सुझाया गया",
+    "unknownGainShort": "लाभ अज्ञात",
+    "unknownPeriodsNote": "{periods} के लिए कोई बार नहीं बनाया गया: {count, plural, one {इसमें अज्ञात लागत वाली एक बिक्री है} other {इनमें अज्ञात लागत वाली बिक्रियाँ हैं}}, इसलिए लाभ की गणना नहीं की जा सकती। ज्ञात भाग देखने के लिए किसी अवधि पर पॉइंटर रखें या टैप करें।"
   },
   "recurringExpenses": {
     "recurringExpenses": "आवर्ती व्यय",
@@ -1372,17 +1579,16 @@
     "pdfSubtitle": "{count} आवर्ती भुगतानकर्ता पहचाने गए"
   },
   "savingsRate": {
+    "rateWithheld": "बचत दर उपलब्ध नहीं है: इस महीने के लिए एक मुद्रा की विनिमय दर नहीं है। मुद्राएँ पेज पर एक जोड़ें।",
     "noBudgets": "कोई बजट नहीं मिला। अपनी बचत दर देखने के लिए एक बजट बनाएँ।",
     "noData": "अभी तक कोई बचत दर डेटा उपलब्ध नहीं है।",
     "targetLabel": "लक्ष्य:",
     "targetPrefix": "लक्ष्य {rate}%",
     "currentRate": "वर्तमान दर",
+    "latestRate": "अवधि की अंतिम दर",
     "averageRate": "औसत दर",
     "targetRate": "लक्ष्य दर",
     "totalSaved": "कुल बचत",
-    "months6": "6 महीने",
-    "months12": "12 महीने",
-    "months24": "24 महीने",
     "monthlyBreakdown": "मासिक विवरण",
     "tooltipIncome": "आय: {amount}",
     "tooltipExpenses": "व्यय: {amount}",
@@ -1523,7 +1729,9 @@
     "indexRegions": {
       "NORTH_AMERICA": "उत्तरी अमेरिका",
       "EUROPE": "यूरोप",
-      "ASIA_PACIFIC": "एशिया-प्रशांत"
+      "ASIA_PACIFIC": "एशिया-प्रशांत",
+      "LATIN_AMERICA": "लैटिन अमेरिका",
+      "AFRICA_MIDDLE_EAST": "अफ़्रीका और मध्य पूर्व"
     }
   },
   "securityTypeAllocation": {
@@ -1599,32 +1807,83 @@
   },
   "taxSummary": {
     "taxYear": "कर वर्ष:",
-    "totalIncome": "कुल आय",
-    "totalExpenses": "कुल व्यय",
-    "potentialDeductions": "संभावित कटौती",
+    "manageFormsLink": "कर फ़ॉर्म और पंक्तियाँ प्रबंधित करें",
+    "yearRange": "{start} से {end}",
+    "heading": "कर वर्ष {label}",
     "forReferenceOnly": "केवल संदर्भ के लिए",
     "forReferenceOnlyDesc": "यह सारांश स्वचालित श्रेणी पहचान पर आधारित है और इसमें सभी कर-प्रासंगिक लेनदेन शामिल नहीं हो सकते। सटीक कर तैयारी के लिए एक कर पेशेवर से परामर्श करें।",
-    "incomeBySource": "स्रोत के अनुसार आय",
-    "noIncome": "{year} के लिए कोई आय दर्ज नहीं",
-    "totalIncomeLabel": "कुल आय",
-    "potentiallyDeductible": "संभावित कर-कटौती योग्य व्यय",
-    "noDeductible": "कोई संभावित कटौती योग्य व्यय नहीं पाए गए। \"medical\", \"donation\", \"education\", \"childcare\" या \"RRSP\" जैसे कीवर्ड वाली श्रेणियाँ यहाँ दिखाई देंगी।",
-    "totalPotentialDeductions": "कुल संभावित कटौती",
-    "allExpensesByCategory": "श्रेणी के अनुसार सभी व्यय",
-    "totalExpensesLabel": "कुल व्यय",
-    "csvColSection": "अनुभाग",
+    "tiles": {
+      "taxableIncome": "कर योग्य आय",
+      "nonTaxableIncome": "गैर-कर योग्य आय",
+      "deductible": "दावा योग्य कटौतियाँ",
+      "credit": "दावा योग्य कर क्रेडिट",
+      "taxPaid": "चुकाया गया कर",
+      "ofTotal": "दर्ज {amount} में से",
+      "ofKnownTotal": "दर्ज कम से कम {amount} में से"
+    },
+    "knownSubtotalOf": "{label} (ज्ञात उप-योग)",
+    "treatments": {
+      "TAXABLE_INCOME": "कर योग्य आय",
+      "NON_TAXABLE_INCOME": "गैर-कर योग्य आय",
+      "DEDUCTIBLE": "कटौती योग्य व्यय",
+      "CREDIT": "कर क्रेडिट",
+      "TAX_PAID": "चुकाया गया कर",
+      "INFORMATIONAL": "सूचनात्मक"
+    },
+    "colName": "फ़ॉर्म, पंक्ति और श्रेणी",
+    "colTotal": "कुल",
+    "colClaimable": "दावा योग्य",
+    "colReceipts": "रसीदें",
+    "sectionTotal": "कुल {amount}",
+    "sectionKnownTotal": "ज्ञात उप-योग {amount}",
+    "sectionClaimable": "दावा योग्य {amount}",
+    "sectionKnownClaimable": "दावा योग्य ज्ञात उप-योग {amount}",
+    "unassignedForm": "असाइन नहीं",
+    "formWithCopy": "{form} (प्रति {copy})",
+    "lineWithNumber": "{number} {name}",
+    "noLine": "कोई पंक्ति नहीं",
+    "expand": "{name} दिखाएँ",
+    "collapse": "{name} छिपाएँ",
+    "coverage": "{count} में से {withAttachment} रसीद सहित",
+    "missingReceiptsLink": "{count} में से {withAttachment} रसीद सहित। रसीद के बिना {missing, plural, one {# लेनदेन} other {# लेनदेन}} दिखाएँ",
+    "noCoverage": "कोई रजिस्टर लेनदेन नहीं",
+    "partialFigure": "आंशिक: {currencies} के लिए {displayCurrency} की विनिमय दर उपलब्ध नहीं है, इसलिए {currencies} की राशियाँ छोड़ दी गई हैं। मुद्राएँ पेज पर एक दर जोड़ें।",
+    "partialFigureGeneric": "आंशिक: कुछ राशियाँ {displayCurrency} में बदली नहीं जा सकीं और छोड़ दी गई हैं।",
+    "untrackedHint": "{label} में लेनदेन वाली {count, plural, one {# श्रेणी} other {# श्रेणियाँ}} कर रिपोर्ट में शामिल नहीं {count, plural, one {है} other {हैं}}। <link>श्रेणियों की समीक्षा करें</link>",
+    "uncountedTransfersHint": "{label} में {count, plural, one {# कटौती योग्य या क्रेडिट ट्रांसफ़र} other {# कटौती योग्य या क्रेडिट ट्रांसफ़र}} नहीं {count, plural, one {गिना गया} other {गिने गए}} क्योंकि पैसा कर-लाभ वाले के रूप में चिह्नित आपके किसी खाते में नहीं गया। उसमें योगदान गिनने के लिए अपने RRSP, IRA, HSA या इसी तरह के खाते की सेटिंग में कर-लाभ वाला चालू करें। <link>खाते खोलें</link>",
+    "requiredTagsBadge": "केवल टैग होने पर {tags}",
+    "payeesBadge": {
+      "only": "केवल {payees} के लिए",
+      "except": "{payees} को छोड़कर सभी प्राप्तकर्ता"
+    },
+    "mixedRulesBadge": "एक से अधिक प्राप्तकर्ता नियमों से गिना गया",
+    "inPlansBadge": "{count, plural, one {# और रिटायरमेंट प्लान में गिना गया} other {# और रिटायरमेंट प्लान में गिने गए}}",
+    "planBadge": "रिटायरमेंट प्लान",
+    "planWindowName": "{name} ({start} से {end})",
+    "planWindowHint": "रिटायरमेंट प्लान के आँकड़े कर वर्ष के नहीं, बल्कि प्लान की अपनी योगदान अवधि के योगदान गिनते हैं। <link>रिटायरमेंट खाते खोलें</link>",
+    "emptyTitle": "{label} में किसी कर-शामिल श्रेणी में लेनदेन नहीं हैं",
+    "emptyIncludeHint": "इस रिपोर्ट में कोई श्रेणी जोड़ने के लिए, उसे <categories>श्रेणियां</categories> पेज पर खोलें, <b>कर रिपोर्ट में शामिल करें</b> चालू करें और उसका <b>कर उपचार</b> चुनें।",
+    "emptyFormsHint": "रिपोर्ट को अपने कर रिटर्न की तरह समूहित करने के लिए, <forms>कर फ़ॉर्म और पंक्तियाँ</forms> पेज पर फ़ॉर्म और पंक्तियाँ बनाएँ। वहाँ का <b>कर श्रेणियाँ सुझाएँ</b> बटन शामिल करने के लिए श्रेणियाँ भी सुझा सकता है।",
+    "emptyCategoriesAction": "श्रेणियाँ खोलें",
+    "emptyTaxFormsAction": "कर फ़ॉर्म और पंक्तियाँ खोलें",
+    "csvColForm": "फ़ॉर्म",
+    "csvColCopy": "प्रति",
+    "csvColLineNumber": "पंक्ति क्रमांक",
+    "csvColLineName": "पंक्ति का नाम",
     "csvColCategory": "श्रेणी",
+    "csvColRequiredTags": "केवल टैग होने पर",
+    "csvColPayees": "गिने जाने वाले प्राप्तकर्ता",
+    "csvColTreatment": "उपचार",
+    "csvColPercentage": "प्रतिशत",
     "csvColAmount": "राशि",
-    "csvSectionIncome": "आय",
-    "csvSectionDeductions": "संभावित कटौती",
-    "csvSectionExpenses": "व्यय",
-    "csvSectionTotals": "कुल",
-    "csvTotalIncome": "कुल आय",
-    "csvTotalExpenses": "कुल व्यय",
-    "csvTotalDeductions": "कुल कटौती",
-    "pdfTitlePrefix": "कर सारांश - ",
-    "pdfIncomeExpensesDeductions": "आय: {income} | व्यय: {expenses} | कटौती: {deductions}",
-    "pdfTotalsLabel": "कुल आय / व्यय / कटौती"
+    "csvColClaimable": "दावा योग्य",
+    "csvColTransactions": "लेनदेन",
+    "csvColWithReceipts": "रसीद सहित",
+    "csvColMissingRates": "इसकी दर नहीं",
+    "csvColWindowStart": "प्लान अवधि का आरंभ",
+    "csvColWindowEnd": "प्लान अवधि का अंत",
+    "pdfTitle": "कर सारांश {label}",
+    "pdfPartialSuffix": "{amount} (आंशिक)"
   },
   "payrollDeductions": {
     "year": "वर्ष",
@@ -1721,6 +1980,7 @@
     },
     "csvColBillName": "बिल नाम",
     "csvColDueDate": "देय तिथि",
+    "csvColKind": "प्रकार",
     "csvColAmount": "राशि",
     "csvColCurrency": "मुद्रा",
     "csvColFrequency": "आवृत्ति",
@@ -1729,6 +1989,14 @@
     "csvStatusOverdue": "अतिदेय",
     "csvStatusAuto": "स्वतः",
     "csvStatusManual": "मैन्युअल",
+    "kind": {
+      "bill": "बिल",
+      "deposit": "जमा",
+      "transfer": "स्थानांतरण",
+      "investment": "निवेश",
+      "reminder": "अनुस्मारक",
+      "unknown": "अज्ञात"
+    },
     "amountUnavailable": "उपलब्ध नहीं",
     "occurrencesUnavailable": "अनुमानित घटनाएं लोड नहीं हो सकीं, इसलिए नीचे कैलेंडर और राशियां उपलब्ध नहीं हैं। आपके बिल स्वयं प्रभावित नहीं हुए हैं।",
     "csvAmountUnavailable": "उपलब्ध नहीं (कोई वर्तमान विनिमय दर नहीं)",
@@ -1736,7 +2004,8 @@
     "pdfSubtitle": "{month} | {count} सक्रिय बिल",
     "pdfActiveBills": "सक्रिय बिल",
     "pdfOverdue": "अतिदेय",
-    "pdfThisMonth": "इस महीने"
+    "pdfThisMonth": "इस महीने",
+    "estimated": "अनुमानित"
   },
   "weekendVsWeekday": {
     "noData": "इस अवधि के लिए कोई व्यय लेनदेन नहीं मिला।",
@@ -1767,11 +2036,6 @@
     "pdfAvgWeekday": "औसत कार्यदिवस लेनदेन"
   },
   "yearOverYear": {
-    "compareLabel": "तुलना करें:",
-    "years2": "2 वर्ष",
-    "years3": "3 वर्ष",
-    "years4": "4 वर्ष",
-    "years5": "5 वर्ष",
     "income": "आय",
     "expenses": "व्यय",
     "savings": "बचत",
@@ -1836,6 +2100,59 @@
     "errors": {
       "loadScenarioFailed": "परिदृश्य लोड करने में विफल।",
       "simulationFailed": "सिमुलेशन विफल।"
+    },
+    "metricHeader": "मीट्रिक",
+    "csvGroup": "समूह",
+    "cached": "कैश्ड",
+    "rerun": "फिर से चलाएँ",
+    "running": "चल रहा है…",
+    "scenarioMissing": "परिदृश्य अब मौजूद नहीं है",
+    "retry": "पुनः प्रयास करें",
+    "yes": "हाँ",
+    "no": "नहीं",
+    "truncated": "{total} में से पहले {max} परिदृश्य दिखाए जा रहे हैं। आप एक बार में {max} तक की तुलना कर सकते हैं।",
+    "groups": {
+      "identity": "पहचान",
+      "inputs": "इनपुट",
+      "finalDistribution": "अंतिम वितरण",
+      "finalYearBands": "अंतिम वर्ष के प्रतिशतक बैंड",
+      "performance": "प्रदर्शन सारांश",
+      "outcome": "परिणाम"
+    },
+    "metrics": {
+      "withPercentile": "{label} ({percentile})",
+      "finalYearBand": "{percentile} (अंतिम वर्ष)",
+      "name": "नाम",
+      "lastRunAt": "अंतिम रन",
+      "startingValue": "प्रारंभिक मूल्य",
+      "yearsToRetirement": "सेवानिवृत्ति तक वर्ष",
+      "annualContribution": "वार्षिक योगदान",
+      "contributionGrowthRate": "योगदान वृद्धि",
+      "yearsInRetirement": "सेवानिवृत्ति के वर्ष",
+      "annualWithdrawal": "वार्षिक निकासी",
+      "expectedReturn": "अपेक्षित रिटर्न",
+      "volatility": "अस्थिरता",
+      "inflationRate": "मुद्रास्फीति दर",
+      "simulationCount": "सिमुलेशन",
+      "accountCount": "खाते",
+      "showRealValues": "आज के मूल्य में दिखाएँ",
+      "useHistoricalReturns": "ऐतिहासिक रिटर्न",
+      "targetValue": "लक्ष्य मूल्य",
+      "mean": "माध्य",
+      "median": "माध्यिका",
+      "stdev": "मानक विचलन",
+      "depletionRate": "समाप्ति दर",
+      "successRate": "सफलता दर",
+      "twrNominal": "समय-भारित रिटर्न (नाममात्र)",
+      "twrReal": "समय-भारित रिटर्न (वास्तविक)",
+      "endBalanceNominal": "अंतिम शेष (नाममात्र)",
+      "endBalanceReal": "अंतिम शेष (वास्तविक)",
+      "meanReturnNominal": "वार्षिक औसत रिटर्न (नाममात्र)",
+      "annualizedVolatility": "वार्षिकीकृत अस्थिरता",
+      "maxDrawdown": "अधिकतम गिरावट",
+      "maxDrawdownExcludingCashflows": "अधिकतम गिरावट (नकदी प्रवाह को छोड़कर)",
+      "safeWithdrawalRate": "सुरक्षित निकासी दर",
+      "perpetualWithdrawalRate": "स्थायी निकासी दर"
     }
   },
   "editReport": {
@@ -1859,7 +2176,8 @@
       "TABLE": "तालिका",
       "LINE_CHART": "रेखा चित्र",
       "BAR_CHART": "बार चित्र",
-      "PIE_CHART": "पाई चित्र"
+      "PIE_CHART": "पाई चित्र",
+      "PIVOT_TABLE": "पिवट तालिका"
     },
     "timeframe": {
       "LAST_7_DAYS": "पिछले 7 दिन",
@@ -1880,7 +2198,8 @@
       "MONTH": "महीना",
       "WEEK": "सप्ताह",
       "DAY": "दिन",
-      "TAG": "टैग"
+      "TAG": "टैग",
+      "CATEGORY_GROUP": "श्रेणी समूह"
     },
     "metric": {
       "NONE": "कोई एकत्रीकरण नहीं",
@@ -1889,10 +2208,24 @@
       "AVERAGE": "औसत राशि",
       "BUDGET_VARIANCE": "बजट विचरण"
     },
+    "transferMeasure": {
+      "NONE": "कोई नहीं (आय और खर्च)",
+      "OUTGOING": "जाने वाले ट्रांसफर",
+      "INCOMING": "आने वाले ट्रांसफर",
+      "NET": "शुद्ध ट्रांसफर"
+    },
+    "categoryType": {
+      "ALL": "सभी",
+      "INCOME": "आय",
+      "EXPENSE": "व्यय",
+      "UNCATEGORIZED": "बिना श्रेणी"
+    },
     "direction": {
       "INCOME_ONLY": "केवल आय",
       "EXPENSES_ONLY": "केवल व्यय",
-      "BOTH": "दोनों"
+      "BOTH": "दोनों",
+      "INCOMING": "आने वाली राशि",
+      "OUTGOING": "जाने वाली राशि"
     },
     "sortDirection": {
       "ASC": "आरोही",
@@ -1909,8 +2242,12 @@
       "MEMO": "मेमो",
       "CATEGORY": "श्रेणी",
       "ACCOUNT": "खाता",
+      "ACCOUNT_AMOUNT": "राशि (खाता मुद्रा)",
+      "ORIGINAL_AMOUNT": "राशि (मूल मुद्रा)",
       "TAG": "टैग"
-    }
+    },
+    "accountCurrency": "खाता मुद्रा",
+    "originalCurrency": "मूल मुद्रा"
   },
   "investmentReportLabels": {
     "groupBy": {
@@ -1922,7 +2259,175 @@
     "sortDirection": {
       "ASC": "आरोही",
       "DESC": "अवरोही"
-    }
+    },
+    "columns": {
+      "symbol": {
+        "label": "प्रतीक",
+        "description": "कंपनी का टिकर प्रतीक।"
+      },
+      "name": {
+        "label": "नाम",
+        "description": "निवेश का नाम।"
+      },
+      "securityType": {
+        "label": "प्रकार",
+        "description": "निवेश का प्रकार, जैसे स्टॉक, ETF, म्यूचुअल फ़ंड या बॉन्ड।"
+      },
+      "currency": {
+        "label": "मुद्रा",
+        "description": "वह मुद्रा जिस पर प्रदर्शित जानकारी आधारित है।"
+      },
+      "account": {
+        "label": "खाता",
+        "description": "वह निवेश खाता जिसमें यह प्रतिभूति है।"
+      },
+      "quantity": {
+        "label": "मात्रा",
+        "description": "किसी प्रतिभूति के आपके पास मौजूद शेयरों की संख्या।"
+      },
+      "averageCost": {
+        "label": "औसत लागत",
+        "description": "इस प्रतिभूति के लिए आपके द्वारा चुकाई गई प्रति शेयर औसत लागत, कमीशन सहित।"
+      },
+      "costBasis": {
+        "label": "लागत आधार",
+        "description": "किसी निवेश के सभी शेयरों की कुल लागत, कमीशन और शुल्क सहित।"
+      },
+      "lastPrice": {
+        "label": "अंतिम मूल्य",
+        "description": "वह सबसे हालिया मूल्य जिस पर प्रतिभूति का कारोबार हुआ।"
+      },
+      "marketValue": {
+        "label": "बाजार मूल्य",
+        "description": "अंतिम मूल्य पर आपके निवेश का बाजार मूल्य।"
+      },
+      "gain": {
+        "label": "लाभ",
+        "description": "इस प्रतिभूति पर आपका लाभ या हानि। वर्तमान बाजार मूल्य और आय का योग, घटा लागत आधार।"
+      },
+      "gainPercent": {
+        "label": "%लाभ",
+        "description": "लागत के आधार पर किसी निवेश पर लाभ या हानि का प्रतिशत।"
+      },
+      "priceAppreciation": {
+        "label": "मूल्य वृद्धि",
+        "description": "मूल्य में उतार-चढ़ाव के कारण आपका लाभ या हानि। वर्तमान बाजार मूल्य घटा लागत आधार।"
+      },
+      "portfolioPercent": {
+        "label": "पोर्टफ़ोलियो का %",
+        "description": "बाजार मूल्य के अनुसार आपके कुल पोर्टफ़ोलियो का वह प्रतिशत जो इस प्रतिभूति में निवेशित है।"
+      },
+      "open": {
+        "label": "शुरुआती भाव",
+        "description": "कारोबारी दिन में किसी प्रतिभूति का पहला कारोबारी मूल्य।"
+      },
+      "dayHigh": {
+        "label": "उच्च (दिन का उच्च)",
+        "description": "दिन के दौरान किसी प्रतिभूति का उच्चतम कारोबारी मूल्य।"
+      },
+      "dayLow": {
+        "label": "निम्न (दिन का निम्न)",
+        "description": "दिन के दौरान किसी प्रतिभूति का निम्नतम कारोबारी मूल्य।"
+      },
+      "previousClose": {
+        "label": "बंद भाव",
+        "description": "पिछले कारोबारी दिन में किसी प्रतिभूति का अंतिम कारोबारी मूल्य।"
+      },
+      "change": {
+        "label": "परिवर्तन",
+        "description": "पिछले दिन के बंद भाव और सबसे हालिया मूल्य के बीच प्रति शेयर अंतर।"
+      },
+      "changePercent": {
+        "label": "%परिवर्तन",
+        "description": "पिछले दिन के बंद भाव और वर्तमान मूल्य के बीच प्रतिशत अंतर।"
+      },
+      "todaysTotalChange": {
+        "label": "आज का कुल परिवर्तन",
+        "description": "आज आपका लाभ या हानि: पिछले बंद भाव से प्रति शेयर परिवर्तन को आपके शेयरों की संख्या से गुणा करके।"
+      },
+      "volume": {
+        "label": "वॉल्यूम",
+        "description": "सबसे हालिया कारोबारी दिन में किसी निवेश की कारोबार की गई कुल इकाइयाँ।"
+      },
+      "lastTransactionDate": {
+        "label": "अंतिम लेन-देन तिथि",
+        "description": "वह अंतिम तिथि जब निवेश का कारोबार हुआ।"
+      },
+      "income": {
+        "label": "आय",
+        "description": "किसी निवेश पर आपको प्राप्त ब्याज, लाभांश और पूंजीगत लाभ वितरण, चाहे नकद में भुगतान किया गया हो या पुनर्निवेश किया गया हो।"
+      },
+      "commissions": {
+        "label": "शुल्क और कर",
+        "description": "किसी निवेश के हर कारोबार और वितरण के शुल्क और कर। किसी कारोबार के शुल्क और कर उसके लागत आधार या बिक्री आय में शामिल होते हैं, इसलिए वे लाभ में भी शामिल होते हैं।"
+      },
+      "purchases": {
+        "label": "खरीद",
+        "description": "इस निवेश की आपकी कुल खरीद (पुनर्निवेशित आय को छोड़कर) की लागत।"
+      },
+      "sales": {
+        "label": "बिक्री",
+        "description": "इस निवेश की आपकी कुल बिक्री।"
+      },
+      "reinvestments": {
+        "label": "पुनर्निवेश",
+        "description": "इस निवेश की कुल पुनर्निवेशित आय: प्रत्येक पुनर्निवेश द्वारा जोड़े गए शेयरों की लागत। आय में भी गिनी जाती है।"
+      },
+      "realizedGains": {
+        "label": "वसूल किया गया लाभ",
+        "description": "वास्तव में बेचे गए शेयरों से हुआ लाभ। इसमें उन शेयरों के मूल्य में परिवर्तन शामिल नहीं है जो अभी भी आपके पास हैं।"
+      },
+      "exchangeRate": {
+        "label": "विनिमय दर",
+        "description": "इस निवेश को आपकी आधार मुद्रा में बदलने के लिए उपयोग की गई विनिमय दर।"
+      },
+      "lastUpdated": {
+        "label": "अंतिम अपडेट",
+        "description": "इस प्रतिभूति के सबसे हालिया संग्रहीत मूल्य की तिथि।"
+      },
+      "fiftyTwoWeekHigh": {
+        "label": "52-सप्ताह उच्च",
+        "description": "पिछले 52 सप्ताहों में किसी प्रतिभूति का उच्चतम कारोबारी मूल्य (संग्रहीत मूल्य इतिहास से)।"
+      },
+      "fiftyTwoWeekLow": {
+        "label": "52-सप्ताह निम्न",
+        "description": "पिछले 52 सप्ताहों में किसी प्रतिभूति का निम्नतम कारोबारी मूल्य (संग्रहीत मूल्य इतिहास से)।"
+      },
+      "totalReturn1Week": {
+        "label": "कुल रिटर्न - 1 सप्ताह",
+        "description": "एक सप्ताह का प्रतिशत रिटर्न (Modified Dietz): वर्तमान बाजार मूल्य में आय और बिक्री जोड़कर तथा प्रारंभिक बाजार मूल्य और खरीद घटाकर, प्रारंभिक बाजार मूल्य में खरीद जोड़कर और बिक्री घटाकर प्राप्त राशि से भाग दिया जाता है; प्रत्येक को निवेशित दिनों के अनुसार भारित किया जाता है।"
+      },
+      "totalReturn4Weeks": {
+        "label": "कुल रिटर्न - 4 सप्ताह",
+        "description": "निवेश पर चार सप्ताह का प्रतिशत रिटर्न।"
+      },
+      "totalReturn3Month": {
+        "label": "कुल रिटर्न - 3 महीने",
+        "description": "निवेश पर तीन महीने का प्रतिशत रिटर्न।"
+      },
+      "totalReturn1Year": {
+        "label": "कुल रिटर्न - 1 वर्ष",
+        "description": "निवेश पर एक वर्ष का प्रतिशत रिटर्न।"
+      },
+      "totalReturn3Year": {
+        "label": "कुल रिटर्न - 3 वर्ष",
+        "description": "निवेश पर तीन वर्ष का प्रतिशत रिटर्न।"
+      },
+      "totalReturnYtd": {
+        "label": "कुल रिटर्न - वर्ष की शुरुआत से",
+        "description": "निवेश पर वर्ष की शुरुआत से अब तक का प्रतिशत रिटर्न।"
+      },
+      "totalReturnAllDates": {
+        "label": "कुल रिटर्न - सभी तिथियाँ",
+        "description": "निवेश रखे जाने की सभी तिथियों में प्रतिशत रिटर्न।"
+      },
+      "totalAnnualizedReturn": {
+        "label": "कुल वार्षिक रिटर्न",
+        "description": "निवेश पर वार्षिक प्रतिशत रिटर्न, एक वर्ष के लिए अनुमानित या औसत।"
+      }
+    },
+    "removeColumn": "{column} हटाएं",
+    "addColumn": "{column} जोड़ें"
   },
   "monteCarloSaveAs": {
     "nameRequired": "नाम आवश्यक है"
@@ -1946,6 +2451,9 @@
     "weightingNoPrice": "{symbols} के लिए कीमत नहीं है: सिक्योरिटी के पेज पर कीमत रीफ़्रेश करें या जोड़ें।",
     "weightingNoRate": "{pairs} के लिए विनिमय दर नहीं है: मुद्राएँ पेज पर जोड़ें।"
   },
+  "provisionalData": {
+    "notice": "अनुमानित राशियाँ शामिल हैं: इन आँकड़ों में {count, plural, one {# राशि एक अनुमान है} other {# राशियाँ अनुमान हैं}}, जो Monize ने किसी अंतर-मुद्रा ट्रांसफ़र के दूसरे पक्ष के लिए ऐतिहासिक विनिमय दर पर लगाया, जब तक उस खाते की अपनी फ़ाइल आयात नहीं होती या राशि की पुष्टि नहीं होती। उन्हें देखने के लिए लेनदेन में is:provisional खोजें।"
+  },
   "sankey": {
     "help": "आया हुआ पैसा बीच से होकर उन चीज़ों में जाता है जिन पर खर्च हुआ, जो बचाया या निवेश किया गया, और जिससे कर्ज़ चुकाया गया। डिफ़ॉल्ट रूप से रिपोर्ट आपके खुले चेकिंग, बचत, नकद, क्रेडिट कार्ड और लाइन ऑफ़ क्रेडिट खातों को शामिल करती है, और इनमें से दो खातों के बीच का ट्रांसफ़र नहीं दिखाया जाता। किसी बचत खाते में आपने कितना भेजा, यह देखने के लिए उसे खाता फ़िल्टर से हटा दें। क्रेडिट कार्ड का भुगतान कभी कर्ज़ का भुगतान नहीं होता: जिन खरीदारियों का वह निपटान करता है, वे पहले ही खर्च में गिनी जा चुकी हैं।",
     "depthLabel": "विवरण",
@@ -1957,6 +2465,8 @@
     "cardOutflows": "जाने वाले ट्रांसफ़र",
     "unknown": "अज्ञात",
     "knownPartOnly": "केवल वही हिस्सा दिखाया गया है जिसे बदला जा सका।",
+    "roundingNote": "हर ओर का कुल योग एक बार राउंड किया जाता है और उसके प्रवाहों में बाँटा जाता है, ताकि आरेख ठीक-ठीक जुड़ जाए। इसलिए यहाँ कोई श्रेणी “श्रेणी के अनुसार व्यय” या “स्रोत के अनुसार आय” में उसी श्रेणी से एक सेंट, या आपकी मुद्रा की सबसे छोटी इकाई, अलग हो सकती है, क्योंकि वहाँ हर श्रेणी अलग से राउंड की जाती है।",
+    "expenseRefund": "{category} (खर्च की वापसी)",
     "netRefund": "शुद्ध रिफ़ंड: इस उप-श्रेणी में खर्च से ज़्यादा पैसा आया।",
     "excludedCount": "{count, plural, one {# राशि को बदला नहीं जा सका और वह ऊपर के आँकड़ों में शामिल नहीं है।} other {# राशियों को बदला नहीं जा सका और वे ऊपर के आँकड़ों में शामिल नहीं हैं।}}",
     "noData": "इस अवधि में कोई आय, खर्च या ट्रांसफ़र नहीं",
@@ -1997,5 +2507,94 @@
   },
   "pdfExport": {
     "generatedAt": "बनाया गया: {timestamp}"
+  },
+  "statement": {
+    "item": "मद",
+    "amount": "राशि",
+    "share": "हिस्सा"
+  },
+  "reportValidation": {
+    "nameRequired": "नाम आवश्यक है",
+    "transferMeasureWithBudgetVariance": "ट्रांसफ़र माप को बजट अंतर के साथ नहीं जोड़ा जा सकता",
+    "customStartRequired": "कस्टम समय-सीमा के लिए प्रारंभ तिथि आवश्यक है",
+    "customEndRequired": "कस्टम समय-सीमा के लिए समाप्ति तिथि आवश्यक है"
+  },
+  "securityFallback": {
+    "symbol": "अज्ञात",
+    "name": "अज्ञात प्रतिभूति"
+  },
+  "pivot": {
+    "total": "कुल",
+    "corner": "{rows} / {columns}",
+    "swap": "पंक्तियाँ और स्तंभ आपस में बदलें",
+    "expand": "{name} को विस्तृत करें",
+    "collapse": "{name} को संक्षिप्त करें",
+    "knownPart": "अज्ञात ({amount} ज्ञात)",
+    "partial": "(आंशिक)",
+    "shareColumn": "{name} (%)",
+    "withShare": "{amount} ({share})",
+    "overlapNote": "एक से अधिक मिलते-जुलते टैग वाला लेन-देन हर टैग के अंतर्गत दिखता है, इसलिए इन शीर्षकों का जोड़ कुल से अधिक हो सकता है। कुल में हर लेन-देन केवल एक बार गिना जाता है।",
+    "ownPostings": "{name} (स्वयं)",
+    "drill": "{where} के लेन-देन दिखाएँ: {amount}",
+    "drillAll": "रिपोर्ट के सभी लेन-देन दिखाएँ: {amount}",
+    "special": {
+      "uncategorized": "अवर्गीकृत",
+      "noCategory": "कोई श्रेणी नहीं",
+      "noGroup": "कोई समूह नहीं",
+      "noPayee": "कोई प्राप्तकर्ता नहीं",
+      "untagged": "बिना टैग",
+      "noValue": "कोई {key} नहीं"
+    },
+    "pivotField": {
+      "CATEGORY": "श्रेणी",
+      "CATEGORY_GROUP": "श्रेणी समूह",
+      "PAYEE": "प्राप्तकर्ता",
+      "ACCOUNT": "खाता",
+      "ACCOUNT_TYPE": "खाते का प्रकार",
+      "TAG": "टैग",
+      "TAG_KEY": "टैग कुंजी",
+      "YEAR": "वर्ष",
+      "QUARTER": "तिमाही",
+      "MONTH": "माह",
+      "WEEK": "सप्ताह"
+    },
+    "investmentPivotField": {
+      "ACCOUNT": "खाता",
+      "SECURITY": "सिक्योरिटी",
+      "SECURITY_TYPE": "सिक्योरिटी का प्रकार",
+      "CURRENCY": "मुद्रा"
+    },
+    "sort": {
+      "LABEL_ASC": "नाम, A से Z",
+      "LABEL_DESC": "नाम, Z से A",
+      "TOTAL_DESC": "कुल, अधिकतम पहले",
+      "TOTAL_ASC": "कुल, न्यूनतम पहले"
+    },
+    "percentOf": {
+      "NONE": "कोई प्रतिशत नहीं",
+      "ROW": "पंक्ति के कुल का प्रतिशत",
+      "COLUMN": "स्तंभ के कुल का प्रतिशत",
+      "GRAND": "महायोग का प्रतिशत"
+    },
+    "form": {
+      "title": "पिवट तालिका का लेआउट",
+      "rows": "पंक्तियाँ",
+      "columns": "स्तंभ",
+      "tagKey": "टैग कुंजी",
+      "noTagKeys": "आपका कोई भी टैग अभी key:value रूप में नामित नहीं है। किसी कुंजी के मानों की तुलना करने के लिए टैग को Project:यात्रा A जैसे नाम दें।",
+      "sortRows": "पंक्तियों का क्रम",
+      "sortColumns": "स्तंभों का क्रम",
+      "percentOf": "प्रतिशत दिखाएँ",
+      "sameAxes": "स्तंभों के लिए पंक्तियों से अलग फ़ील्ड चुनें।",
+      "incomplete": "पंक्तियों और स्तंभों के लिए अलग-अलग फ़ील्ड चुनें, और जहाँ ज़रूरी हो वहाँ टैग कुंजी चुनें।",
+      "metric": "पिवट तालिका कुल, गिनती या औसत दिखाती है।",
+      "help": "हर सेल अपनी पंक्ति और स्तंभ का आँकड़ा है। कुल में हर लेन-देन एक बार गिना जाता है, और उप-श्रेणियों वाली श्रेणी एक उप-योग दिखाती है जिसे आप समेट सकते हैं।",
+      "layout": "लेआउट",
+      "layoutList": "होल्डिंग सूची",
+      "layoutPivot": "पिवट तालिका",
+      "measure": "आँकड़ा",
+      "investmentHelp": "हर सेल अपनी पंक्ति और स्तंभ की होल्डिंग का आँकड़ा आपकी डिफ़ॉल्ट मुद्रा में जोड़कर दिखाता है।",
+      "count": "होल्डिंग की संख्या"
+    }
   }
 }

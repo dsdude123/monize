@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, act, fireEvent, waitFor, within } from '@/test/render';
 import SecurityDetailPage from './page';
+import { notifyAutoPriceRefresh } from '@/lib/autoPriceRefreshSignal';
 import type { Security, SecurityDetail } from '@/types/investment';
 
 const mockPush = vi.fn();
@@ -393,6 +394,22 @@ describe('SecurityDetailPage', () => {
     });
   });
 
+  it('re-reads the quote in place after an automatic refresh', async () => {
+    await renderPage();
+    mockGetSecurityDetail.mockClear();
+    mockGetSecurityPrices.mockClear();
+
+    await act(async () => {
+      notifyAutoPriceRefresh('2026-07-30T15:00:00.000Z');
+    });
+
+    expect(mockGetSecurityDetail).toHaveBeenCalledWith('sec-1');
+    expect(mockGetSecurityPrices).toHaveBeenCalled();
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Apple Inc.' }),
+    ).toBeInTheDocument();
+  });
+
   it('leaves the page up when the post-refresh re-read fails', async () => {
     await renderPage();
     mockGetSecurityDetail.mockRejectedValueOnce(new Error('network'));
@@ -452,6 +469,45 @@ describe('SecurityDetailPage', () => {
       screen.getByRole('heading', { level: 1, name: 'Apple Inc.' }),
     ).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  const LOAD_FAILED = 'Failed to load report data. Please try again.';
+
+  it('says the price history failed rather than claiming there is none', async () => {
+    mockGetSecurityPrices.mockRejectedValueOnce(new Error('no prices'));
+    await renderPage();
+
+    // The chart and the performance card both read the prices.
+    expect(screen.getAllByText(LOAD_FAILED)).toHaveLength(2);
+    expect(
+      screen.queryByText('Not enough price history to measure a return yet.'),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId('chart')).not.toBeInTheDocument();
+
+    // Retry re-reads, and the data replaces the error.
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: 'Try Again' })[0]);
+    });
+    expect(screen.queryByText(LOAD_FAILED)).not.toBeInTheDocument();
+    expect(screen.getByTestId('chart')).toBeInTheDocument();
+  });
+
+  it('says the trades failed rather than drawing a chart with no markers', async () => {
+    mockGetSecurityTransactionHistory.mockRejectedValueOnce(new Error('no trades'));
+    await renderPage();
+
+    expect(screen.getByText(LOAD_FAILED)).toBeInTheDocument();
+    expect(screen.queryByTestId('chart')).not.toBeInTheDocument();
+    // The prices were fine, so the performance card still answers.
+    expect(
+      screen.getByRole('heading', { name: 'Security performance' }),
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Try Again' }));
+    });
+    expect(screen.queryByText(LOAD_FAILED)).not.toBeInTheDocument();
+    expect(screen.getByTestId('chart')).toBeInTheDocument();
   });
 
   it('goes back to the securities list', async () => {

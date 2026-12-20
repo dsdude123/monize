@@ -4,10 +4,14 @@ import { ConfigModule } from "@nestjs/config";
 import { TypeOrmModule } from "@nestjs/typeorm";
 import { DataSource, EntityManager } from "typeorm";
 
-import { Account } from "@/accounts/entities/account.entity";
+import { Account, AccountType } from "@/accounts/entities/account.entity";
 import { Category } from "@/categories/entities/category.entity";
 import { Payee } from "@/payees/entities/payee.entity";
-import { Transaction } from "@/transactions/entities/transaction.entity";
+import {
+  Transaction,
+  TransactionStatus,
+} from "@/transactions/entities/transaction.entity";
+import { FrequencyType } from "@/scheduled-transactions/dto/create-scheduled-transaction.dto";
 import { TransactionSplit } from "@/transactions/entities/transaction-split.entity";
 import { SplitKind } from "@/transactions/entities/split-kind.enum";
 import { UserPreference } from "@/users/entities/user-preference.entity";
@@ -21,6 +25,7 @@ import { Security } from "@/securities/entities/security.entity";
 import { SecurityPrice } from "@/securities/entities/security-price.entity";
 import { Holding } from "@/securities/entities/holding.entity";
 import { InvestmentTransaction } from "@/securities/entities/investment-transaction.entity";
+import { INVESTMENT_REPLAY_ORDER } from "@/securities/investment-replay.util";
 import { HoldingsService } from "@/securities/holdings.service";
 import { TransactionRulesApplierService } from "@/transaction-rules/transaction-rules-applier.service";
 import { ExchangeRate } from "@/currencies/entities/exchange-rate.entity";
@@ -30,6 +35,7 @@ import { TransactionSplitTag } from "@/tags/entities/transaction-split-tag.entit
 import { TagsService } from "@/tags/tags.service";
 import { ActionHistoryService } from "@/action-history/action-history.service";
 import { ImportPostProcessingService } from "@/import/import-post-processing.service";
+import { RateHistoryCatchUpService } from "@/currencies/rate-history-catch-up.service";
 import { ImportJob } from "@/import/mny/entities/import-job.entity";
 import { ImportStagedFile } from "@/import/mny/entities/import-staged-file.entity";
 import { MnyImportJobService } from "@/import/mny/mny-import-job.service";
@@ -108,6 +114,7 @@ import {
   cleanTables,
   createTestUserDirect,
 } from "../helpers/integration-setup";
+import { applyRlsPolicies } from "../helpers/rls-setup";
 
 /**
  * The writers against a real database.
@@ -217,6 +224,11 @@ describe("mny writers (integration)", () => {
             fillRateWindow: async () => ({ stored: 0, answered: true }),
           },
         },
+        {
+          // Stubbed: the post-import gap fill reaches the FX provider.
+          provide: RateHistoryCatchUpService,
+          useValue: { start: () => undefined },
+        },
         { provide: UsersService, useValue: { deleteData: jest.fn() } },
         // No rules: the rules pass is covered against the real applier in
         // transaction-rules-import.integration.spec.ts.
@@ -249,6 +261,13 @@ describe("mny writers (integration)", () => {
     }).compile();
 
     dataSource = module.get(DataSource);
+    // The schema's SQL functions, triggers and constraints, which
+    // `synchronize` does not build: the investment writer calls
+    // move_investment_cash_row_income_categories. This suite builds its own
+    // module rather than using createIntegrationModule, so it has to install
+    // them itself; it used to pass only when an earlier suite in the same run
+    // had left them behind.
+    await applyRlsPolicies(dataSource);
     userId = (await createTestUserDirect(dataSource)).id;
     await ensureCurrency("USD");
     await ensureCurrency("GBP");
@@ -416,9 +435,10 @@ describe("mny writers (integration)", () => {
       const bonus = rows.find((row) => row.name === "Bonus")!;
       const rent = rows.find((row) => row.name === "Rent")!;
       expect(bonus.parentId).toBe(salary.id);
-      expect(salary.isIncome).toBe(true);
-      // The QIF entity creator hardcodes isIncome false; this pipeline must not.
-      expect(rent.isIncome).toBe(false);
+      // The type is what the writer stores; the legacy flag is the trigger's.
+      expect(salary.categoryType).toBe("income");
+      // The QIF entity creator hardcodes expense; this pipeline must not.
+      expect(rent.categoryType).toBe("expense");
     });
 
     it("reuses an existing category with the same name and parent", async () => {
@@ -627,7 +647,7 @@ describe("mny writers (integration)", () => {
         relations: { payee: true, category: true },
       });
       expect(row).toMatchObject({
-        amount: "-42.5000",
+        amount: "-42.50000000",
         transactionDate: "2024-03-04",
         description: "Weekly shop",
         referenceNumber: "1042",
@@ -687,7 +707,7 @@ describe("mny writers (integration)", () => {
         .getRepository(TransactionTag)
         .find({ where: { tagId: tag.id }, relations: { transaction: true } });
       expect(rowLinks.map((link) => link.transaction.amount)).toEqual([
-        "-100.0000",
+        "-100.00000000",
       ]);
       const legLinks = await dataSource
         .getRepository(TransactionSplitTag)
@@ -696,7 +716,7 @@ describe("mny writers (integration)", () => {
           relations: { transactionSplit: true },
         });
       expect(legLinks.map((link) => link.transactionSplit.amount)).toEqual([
-        "-70.0000",
+        "-70.00000000",
       ]);
       // The item itself is never a category.
       expect(
@@ -1012,6 +1032,7 @@ describe("mny writers (integration)", () => {
         securities,
         bills: [],
         exchangeRates: overrides.exchangeRates ?? [],
+        categoryRoots: new Set(),
       });
       const transactions = mapTransactions({
         transactions: rows,
@@ -1091,7 +1112,7 @@ describe("mny writers (integration)", () => {
       const chequing = await rowsIn(accountIdByKey.get("acct-1")!);
       expect(chequing).toHaveLength(1);
       expect(chequing[0]).toMatchObject({
-        amount: "-2400.0000",
+        amount: "-2400.00000000",
         isTransfer: false,
         linkedTransactionId: null,
       });
@@ -1148,7 +1169,7 @@ describe("mny writers (integration)", () => {
         categoryId: null,
         transferAccountId: null,
         linkedTransactionId: null,
-        amount: "-2400.0000",
+        amount: "-2400.00000000",
       });
 
       const trade = await dataSource
@@ -1223,12 +1244,12 @@ describe("mny writers (integration)", () => {
         const sleeve = await rowsIn(accountIdByKey.get("acct-6")!);
         expect(bank).toHaveLength(1);
         expect(bank[0]).toMatchObject({
-          amount: "-2400.0000",
+          amount: "-2400.00000000",
           currencyCode: "EUR",
         });
         expect(sleeve).toHaveLength(1);
         expect(sleeve[0]).toMatchObject({
-          amount: "2640.0000",
+          amount: "2640.00000000",
           currencyCode: "USD",
           linkedTransactionId: bank[0].id,
         });
@@ -1288,7 +1309,7 @@ describe("mny writers (integration)", () => {
         const cash = await rowsIn(accountIdByKey.get("acct-6")!);
         expect(cash).toHaveLength(1);
         expect(cash[0]).toMatchObject({
-          amount: "-1250.0000",
+          amount: "-1250.00000000",
           currencyCode: "CAD",
         });
         expect(trade.transactionId).toBe(cash[0].id);
@@ -1600,14 +1621,16 @@ describe("mny writers (integration)", () => {
     it("does not re-create the schedule on a second import of the same file", async () => {
       const { mappedBills, billInput } = await setup("2026-08-01");
 
-      await inTransaction((manager) =>
+      const first = await inTransaction((manager) =>
         writeBills(manager, userId, { ...billInput, bills: mappedBills.bills }),
       );
       const second = await inTransaction((manager) =>
         writeBills(manager, userId, { ...billInput, bills: mappedBills.bills }),
       );
 
-      expect(second).toEqual({ created: 0, reused: 1 });
+      expect(second).toMatchObject({ created: 0, reused: 1 });
+      // The reused bill resolves to the schedule the first import created.
+      expect([...second.idByHandle]).toEqual([...first.idByHandle]);
       await expect(
         dataSource
           .getRepository(ScheduledTransaction)
@@ -1650,7 +1673,11 @@ describe("mny writers (integration)", () => {
     }
 
     async function runImport(
-      fixture: "money2002" | "money2008" | "sampleCdRedemption",
+      fixture:
+        | "money2002"
+        | "money2008"
+        | "sampleCdRedemption"
+        | "money2000DeInvestments",
       options?: Parameters<typeof importService.start>[1]["options"],
     ) {
       const staged = await withUserContext(userId, () =>
@@ -2158,6 +2185,138 @@ describe("mny writers (integration)", () => {
         expect(Number(cashRow.amount)).toBe(5061);
       });
 
+      // Issue #2975: a German Money 2000 file numbers its actions as Money 99
+      // does, and read as Money Plus every sale imported as a purchase. Ground
+      // truth is the file author's reference sheet and Money's account list.
+      it("imports German Money 2000 investments to Money's own balances and holdings", async () => {
+        const job = await runImport("money2000DeInvestments");
+
+        expect(job.status).toBe("completed");
+        for (const line of job.result!.verification) {
+          expect(line.matches).toBe(true);
+        }
+        for (const line of job.result!.holdings) {
+          expect(line.matches).toBe(true);
+        }
+
+        const accounts = await dataSource
+          .getRepository(Account)
+          .find({ where: { userId } });
+        const balanceOf = (name: string) =>
+          Number(
+            accounts.find((account) => account.name === name)?.currentBalance,
+          );
+        expect(balanceOf("Test-Girokonto")).toBe(9754.7);
+        expect(balanceOf("Test-Depot-A - Cash")).toBe(0);
+        expect(balanceOf("Test-Depot-B - Cash")).toBe(0);
+
+        const securities = await dataSource
+          .getRepository(Security)
+          .find({ where: { userId } });
+        const nameOf = new Map(
+          securities.map((security) => [security.id, security.name]),
+        );
+        const accountNameOf = new Map(
+          accounts.map((account) => [account.id, account.name]),
+        );
+        const held = (await dataSource.getRepository(Holding).find())
+          .filter((holding) => Number(holding.quantity) !== 0)
+          .map((holding) => [
+            accountNameOf.get(holding.accountId),
+            nameOf.get(holding.securityId),
+            Number(holding.quantity),
+          ])
+          .sort((a, b) => String(a[1]).localeCompare(String(b[1])));
+        // Depot-A: 7 fund units at 16.00 and the renewed 206.00 certificate
+        // (318.00); Depot-B and every other position end empty.
+        expect(held).toEqual([
+          ["Test-Depot-A - Brokerage", "Fictional Fractional Fund", 7],
+          ["Test-Depot-A - Brokerage", "Fictional Savings Certificate #2", 206],
+        ]);
+
+        const rows = await dataSource
+          .getRepository(InvestmentTransaction)
+          .find({
+            where: { userId },
+            // Replay order: an import writes the rows in one statement, so
+            // the id (handed out in Money's journal order) is what orders a day.
+            order: INVESTMENT_REPLAY_ORDER,
+          });
+        const actionsOf = (name: string) =>
+          rows
+            .filter((row) => nameOf.get(row.securityId!) === name)
+            .map((row) => row.action);
+        expect(actionsOf("Fictional Round Trip Equity")).toEqual([
+          "BUY",
+          "SELL",
+        ]);
+        expect(actionsOf("Fictional Coupon Bond")).toEqual(
+          expect.arrayContaining(["BUY", "INTEREST", "REINVEST_INTEREST"]),
+        );
+        const redemption = rows.find(
+          (row) =>
+            nameOf.get(row.securityId!) === "Fictional Coupon Bond" &&
+            row.action === "REDEEM",
+        );
+        expect(redemption).toMatchObject({ quantity: 1010, price: 1 });
+        expect(Number(redemption!.totalAmount)).toBe(1010);
+        expect(
+          job
+            .result!.warnings.map((warning) => warning.code)
+            .filter((code) => code === "unknownInvestmentAction"),
+        ).toEqual([]);
+
+        // One Monize action per Money activity (issue #2975,
+        // docs/specs/money-investment-activities.md), none collapsed into
+        // another and none left out.
+        expect(new Set(rows.map((row) => row.action))).toEqual(
+          new Set([
+            "BUY",
+            "SELL",
+            "INTEREST",
+            "DIVIDEND",
+            "REINVEST",
+            "CAPITAL_GAIN_SHORT",
+            "CAPITAL_GAIN_MEDIUM",
+            "CAPITAL_GAIN_LONG",
+            "REINVEST_CAPITAL_GAIN_SHORT",
+            "REINVEST_CAPITAL_GAIN_LONG",
+            "MISC_INCOME",
+            "MISC_EXPENSE",
+            "RETURN_OF_CAPITAL",
+            "REINVEST_INTEREST",
+            "REDEEM",
+            "ADD_SHARES",
+            "REMOVE_SHARES",
+            "TRANSFER_OUT",
+            "TRANSFER_IN",
+            "SHORT_SELL",
+            "BUY_TO_COVER",
+            "OPTION_GRANT",
+            "OPTION_VEST",
+            "OPTION_EXERCISE",
+            "OPTION_EXPIRE",
+          ]),
+        );
+        // The short sold in Depot-B, moved to Depot-A and covered there:
+        // both positions end at zero, and the options moved no shares.
+        expect(actionsOf("Fictional Short Equity")).toEqual([
+          "SHORT_SELL",
+          "TRANSFER_IN",
+          "TRANSFER_OUT",
+          "BUY_TO_COVER",
+        ]);
+        expect(actionsOf("Fictional Employee Option")).toEqual([
+          "OPTION_GRANT",
+          "OPTION_VEST",
+          "OPTION_EXERCISE",
+          "OPTION_EXPIRE",
+        ]);
+        const expense = rows.find((row) => row.action === "MISC_EXPENSE");
+        expect(Number(expense!.totalAmount)).toBe(0.6);
+        expect(Number(expense!.commission)).toBe(0.6);
+      });
+
       it("creates the securities the file shows activity for", async () => {
         const job = await runImport("money2002");
 
@@ -2259,6 +2418,152 @@ describe("mny writers (integration)", () => {
         // Securities and investment rows are not price history and still land.
         expect(job.result!.securitiesCreated).toBe(30);
       });
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Fields a second source format supplies (WP3a): each is optional and the
+  // Money path leaves it off, so these write them by hand and read them back.
+  // -------------------------------------------------------------------------
+
+  describe("optional source-format fields", () => {
+    it("persists exchangeRate, reconciledDate, institutionName, securityType and customRecurrence", async () => {
+      const written = await inTransaction(async (manager) => {
+        const accounts = await writeAccounts(manager, userId, [
+          {
+            key: "acct-1",
+            handle: 1,
+            name: "Chequing",
+            moneyName: "Chequing",
+            accountType: AccountType.CHEQUING,
+            accountSubType: null,
+            currencyCode: "USD",
+            openingBalance: 0,
+            creditLimit: null,
+            closed: false,
+            closedDate: null,
+            favourite: false,
+            excludeFromNetWorth: false,
+            description: null,
+            linkedKey: null,
+            institutionName: "Royal Bank",
+          },
+        ]);
+        const securities = await writeSecurities(manager, userId, [
+          {
+            handle: 1,
+            symbol: "VOO",
+            moneySymbol: "VOO",
+            name: "Vanguard S&P 500",
+            currencyCode: "USD",
+            skipPriceUpdates: false,
+            securityType: "ETF",
+          },
+        ]);
+        await writeTransactions(manager, userId, {
+          transactions: [
+            {
+              id: "11111111-1111-4111-8111-111111111111",
+              handle: 1,
+              accountKey: "acct-1",
+              transactionDate: "2024-03-01",
+              amount: -25.5,
+              currencyCode: "USD",
+              status: TransactionStatus.RECONCILED,
+              payeeHandle: null,
+              categoryHandle: null,
+              description: null,
+              referenceNumber: null,
+              isTransfer: false,
+              linkedTransactionId: null,
+              splits: [],
+              collapsedTradeHandle: null,
+              tagHandles: [],
+              exchangeRate: 0.7412345678,
+              reconciledDate: "2024-03-05",
+            },
+          ],
+          accountIdByKey: accounts.idByKey,
+          categoryIdByHandle: new Map(),
+          payeeIdByHandle: new Map(),
+          payeeNameByHandle: new Map(),
+          tagIdByHandle: new Map(),
+        });
+        await writeBills(manager, userId, {
+          bills: [
+            {
+              handle: 7,
+              seriesKey: 7,
+              status: 0,
+              name: "Rent",
+              accountKey: "acct-1",
+              payeeHandle: null,
+              categoryHandle: null,
+              amount: -900,
+              currencyCode: "USD",
+              frequency: FrequencyType.CUSTOM,
+              approximate: false,
+              nextDueDate: "2026-08-02",
+              endDate: null,
+              description: null,
+              isTransfer: false,
+              transferAccountKey: null,
+              investment: null,
+              splits: [],
+              tagHandles: [],
+              customRecurrence: { unit: "MONTH", interval: 2 },
+            },
+          ],
+          accountIdByKey: accounts.idByKey,
+          payeeIdByHandle: new Map(),
+          payeeNameByHandle: new Map(),
+          tagIdByHandle: new Map(),
+          categoryIdByHandle: new Map(),
+          securityIdByHandle: securities.idByHandle,
+          linkedKeyByKey: new Map(),
+        });
+        return accounts;
+      });
+
+      const account = await dataSource
+        .getRepository(Account)
+        .findOneOrFail({ where: { id: written.idByKey.get("acct-1")! } });
+      expect(account.institution).toBe("Royal Bank");
+      const transaction = await dataSource
+        .getRepository(Transaction)
+        .findOneOrFail({ where: { userId } });
+      expect(Number(transaction.exchangeRate)).toBe(0.7412345678);
+      expect(transaction.reconciledDate).toBe("2024-03-05");
+      const security = await dataSource
+        .getRepository(Security)
+        .findOneOrFail({ where: { userId } });
+      expect(security.securityType).toBe("ETF");
+      const bill = await dataSource
+        .getRepository(ScheduledTransaction)
+        .findOneOrFail({ where: { userId } });
+      expect(bill.customRecurrence).toEqual({ unit: "MONTH", interval: 2 });
+    });
+
+    it("stores source_format = 'kmy' when a job is created for a KMyMoney file", async () => {
+      const staging = module.get(MnyStagingService);
+      const jobs = module.get(MnyImportJobService);
+      const staged = await withUserContext(userId, () =>
+        staging.stage(userId, {
+          filename: "Home.kmy",
+          data: Buffer.from("kmy bytes"),
+          sourceFormat: "kmy",
+        }),
+      );
+
+      const job = await withUserContext(userId, () =>
+        jobs.create(userId, staged.id, DEFAULT_MNY_IMPORT_OPTIONS, "kmy"),
+      );
+
+      const rows: { source_format: string }[] = await dataSource.query(
+        "SELECT source_format FROM import_jobs WHERE id = $1",
+        [job.id],
+      );
+      expect(rows).toEqual([{ source_format: "kmy" }]);
     });
   });
 });

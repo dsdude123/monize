@@ -86,12 +86,6 @@ const ENFORCEMENT_SITES: {
     beforeWrite: "removeLockedTransactionLeg(",
   },
   {
-    file: "transaction-transfer.service.ts",
-    fn: "private async removeTransferFromSplitInTransaction(",
-    why: "DELETE .../transfer on a split-transfer leg: the parent and every leg",
-    beforeWrite: "removeLockedTransactionLeg(",
-  },
-  {
     file: "transaction-bulk-update.service.ts",
     fn: "async bulkUpdate(",
     why: "POST /transactions/bulk-update, the route a single-row refusal is walked around by",
@@ -116,6 +110,15 @@ const ENFORCEMENT_SITES: {
     fn: "async removeSplit(",
     why: "DELETE /transactions/:id/splits/:splitId",
   },
+  // The legs in other accounts that a split parent's replacement, edit with
+  // splits, delete and conversion all remove through this cleanup; asked
+  // before its first write, the reversal of an embedded row (issue #2039).
+  {
+    file: "transaction-split.service.ts",
+    fn: "async deleteSplitSideEffects(",
+    why: "the transfer legs every whole-set writer and delete of a split parent removes",
+    beforeWrite: "reverseAndRemoveEmbedded(",
+  },
   {
     file: "../action-history/action-history.service.ts",
     fn: "private async undoTransactionUpdate(",
@@ -129,14 +132,53 @@ const ENFORCEMENT_SITES: {
     beforeWrite: "manager.update(Transaction",
   },
   {
+    file: "../action-history/action-history.service.ts",
+    fn: "private async undoTransferCreate(",
+    why: "undo of a transfer create deletes both legs",
+    beforeWrite: "DELETE FROM transaction_tags",
+  },
+  {
+    file: "../action-history/action-history.service.ts",
+    fn: "private async undoInvestmentCreate(",
+    why: "undo of an investment create deletes the cash row it carries",
+    beforeWrite: "DELETE FROM transaction_tags",
+  },
+  {
     file: "../securities/investment-transactions.service.ts",
     fn: "private async updateEmbeddedSplitParent(",
     why: "editing an embedded investment rewrites the split amount and the parent's total",
     beforeWrite: "manager.update(TransactionSplit",
   },
+  {
+    file: "../securities/investment-transactions.service.ts",
+    fn: "private async deleteCashTransactionInTransaction(",
+    why: "editing or deleting an investment row removes the cash row it carries",
+    beforeWrite: "manager.delete(Transaction",
+  },
+  {
+    file: "../securities/investment-transactions.service.ts",
+    fn: "async removeAll(",
+    why: "DELETE /investment-transactions removes every linked cash row",
+  },
+  {
+    file: "../categories/categories.service.ts",
+    fn: "private async reassignCategoryRows(",
+    why: "a category delete with reassign, and the reassign route, rewrite every row holding it",
+    beforeWrite: "UPDATE transactions SET category_id",
+  },
+  {
+    file: "../payees/payees.service.ts",
+    fn: "async mergePayees(",
+    why: "a payee merge rewrites every row of the source payee",
+  },
+  {
+    file: "../payees/payee-auto-merge.service.ts",
+    fn: "private async applyGroup(",
+    why: "an auto-merge group rewrites every row of each source payee",
+  },
 ];
 
-const ASSERTION = /assertReconciled(?:Rows|Ids)Mutable\s*\(/;
+const ASSERTION = /assertReconciled(?:Rows|Ids|RowsMatching)Mutable\s*\(/;
 
 /**
  * The text of `fn` in `source`, from its signature to the start of the next
@@ -186,6 +228,9 @@ describe("the strict reconciled lock is asked on every write path", () => {
       "export async function assertReconciledRowsMutable(",
     );
     expect(util).toContain("export async function assertReconciledIdsMutable(");
+    expect(util).toContain(
+      "export async function assertReconciledRowsMatchingMutable(",
+    );
   });
 
   /**

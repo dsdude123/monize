@@ -1,19 +1,27 @@
 'use client';
 
+import type { FxConversion } from '@/lib/fx-conversion';
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { sumConverted, type ConvertedTotal } from '@/lib/currency-total';
 import { PartialTotal } from '@/components/ui/PartialTotal';
+import { sumProvisionalCounts } from '@/lib/provisional-amount';
+import { MoneyFigure } from '@/components/ui/MoneyFigure';
+import { TABLE_CLASS, TABLE_BODY_CLASS } from '@/components/ui/Table';
 import { useRouter } from 'next/navigation';
-import { useTranslations } from 'next-intl';
+import { useLocale, useTranslations } from 'next-intl';
 import { Account, AccountType } from '@/types/account';
 import { Institution } from '@/types/institution';
+import { InstitutionLogo } from '@/components/institutions/InstitutionLogo';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { accountsApi } from '@/lib/accounts';
 import { invalidateBalanceCaches } from '@/lib/apiCache';
+import { moneyDecimalsForCurrency, roundMoney } from '@/lib/format';
 import { useAuthStore } from '@/store/authStore';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import toast from 'react-hot-toast';
-import { getErrorMessage } from '@/lib/errors';
+import { getErrorMessage, getRecordInUseEntries, type RecordInUseEntry } from '@/lib/errors';
+import { accountInUseHref } from '@/lib/record-in-use-hrefs';
+import { RecordInUseDialog } from '@/components/ui/RecordInUseDialog';
 import {
   AccountRow,
   buildAccountActions,
@@ -27,19 +35,29 @@ import { RowActionSheet } from '@/components/ui/row-actions/RowActionSheet';
 import { useTableDensity } from '@/hooks/useTableDensity';
 import { useDensityPreference } from '@/store/densityStore';
 import { SortIcon } from '@/components/ui/SortIcon';
-import { MultiSelect, MultiSelectOption } from '@/components/ui/MultiSelect';
-import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
+import { MultiSelectOption } from '@/components/ui/MultiSelect';
+import { useLocalStorage } from '@/hooks/useLocalStorage';
+import { AccountFilterPanel, type AccountJointFilter, type AccountNetWorthFilter, type AccountStatusFilter } from './AccountFilterPanel';
 import { formatAccountType } from '@/lib/account-utils';
-import { buildLogicalAccounts, holdingsValuationIncomplete, type LogicalAccount } from '@/lib/logical-accounts';
+import { buildLogicalAccounts, holdingsValuationIncomplete, ownBalance, type LogicalAccount } from '@/lib/logical-accounts';
 import { useMainAccountName } from '@/hooks/useMainAccountName';
 import { DensityToggleBar } from '@/components/ui/DensityToggle';
+import { AccountGroupBySelector } from './AccountGroupBySelector';
+import {
+  DEFAULT_ACCOUNT_GROUP_BY,
+  institutionGroupKey,
+  institutionGroupLabel,
+  normalizeAccountGroupBy,
+  orderInstitutionGroupKeys,
+  pruneCollapsedInstitutionGroups,
+  type AccountGroupBy,
+} from './account-grouping';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useViewDefault } from '@/hooks/useViewDefault';
 import { opensAccountDashboard } from '@/lib/account-detail-views';
 import { BUILT_IN_VIEW_DEFAULTS } from '@/lib/view-defaults';
-import { ChevronDownIcon, XMarkIcon } from '@heroicons/react/24/outline';
-import { SEGMENTED_GROUP_CLASS, segmentClass } from '@/components/ui/segmented-control';
+import { ChevronDownIcon } from '@heroicons/react/24/outline';
 
 type SortField = 'name' | 'type' | 'balance' | 'status' | 'lastReconciled' | 'unreconciled';
 type SortDirection = 'asc' | 'desc';
@@ -62,8 +80,10 @@ const SORT_FIELD_LABEL_KEYS = [
 
 // LocalStorage keys for filter persistence
 const STORAGE_KEYS = {
-  showFilters: 'accounts.filter.showFilters',
-  status: 'accounts.filter.status',
+  filtersExpanded: 'accounts.filter.expanded',
+  // Written only when the reader picks a status, so a browser that never
+  // chose gets the default (Active).
+  status: 'accounts.filter.statusChoice',
   netWorth: 'accounts.filter.netWorth',
   joint: 'accounts.filter.joint',
   types: 'accounts.filter.types',
@@ -71,7 +91,18 @@ const STORAGE_KEYS = {
   sortField: 'accounts.filter.sortField',
   sortDirection: 'accounts.filter.sortDirection',
   collapsedGroups: 'accounts.filter.collapsedGroups',
+  groupBy: 'accounts.groupBy',
 };
+
+/**
+ * Superseded keys, removed on mount. `accounts.filter.status` was written on
+ * every mount, so it cannot tell "chose All" from "never chose", and keeping it
+ * would hold every existing browser on All instead of the Active default.
+ */
+const LEGACY_KEYS = ['accounts.filter.showFilters', 'accounts.filter.status'];
+
+/** The status the list opens on: closed accounts stay out of the way. */
+export const DEFAULT_ACCOUNT_STATUS_FILTER = 'active' as const;
 
 type AccountGroupType = AccountType | "SHARED_SETTLEMENT";
 const accountGroup = (account: Account): AccountGroupType =>
@@ -84,6 +115,7 @@ const ACCOUNT_TYPE_ORDER: AccountGroupType[] = [
   'CHEQUING',
   'SAVINGS',
   'CASH',
+  'CRYPTO',
   'INVESTMENT',
   'ASSET',
   'CREDIT_CARD',
@@ -122,6 +154,8 @@ interface AccountListProps {
    * account's row shows no total, like an unpriced one.
    */
   incompleteHoldingAccountIds?: ReadonlySet<string>;
+  /** Holdings account id -> how many of its holdings have a non-zero quantity. */
+  heldPositionCounts?: ReadonlyMap<string, number>;
   /**
    * True when the portfolio-summary request failed, so every brokerage market
    * value is unknown rather than a real zero. Group totals exclude and mark
@@ -131,6 +165,8 @@ interface AccountListProps {
   defaultCurrency: string;
   /** Returns `null` when no rate for the pair is known. */
   convertToDefault: (value: number, fromCurrency: string) => number | null;
+  /** The same conversion held exactly, for the group totals (INV-REPORT-005). */
+  conversionToDefault: (value: number, fromCurrency: string) => FxConversion | null;
   onEdit: (account: Account) => void;
   onRefresh: () => void;
 }
@@ -172,16 +208,20 @@ function GroupHeaderLabel({
   label,
   count,
   isCollapsed,
+  institution,
   labelClassName = '',
 }: {
   label: string;
   count: string;
   isCollapsed: boolean;
+  /** An institution group's institution, whose logo leads the name. */
+  institution?: Institution;
   labelClassName?: string;
 }) {
   return (
     <>
       <ChevronDownIcon className={`w-4 h-4 text-gray-500 dark:text-gray-400 transition-transform ${isCollapsed ? '-rotate-90' : ''}`} aria-hidden="true" />
+      {institution && <InstitutionLogo institution={institution} size={16} className="shrink-0" />}
       <span className={`font-semibold text-gray-700 dark:text-gray-200 ${labelClassName}`}>{label}</span>
       <span className="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">{count}</span>
     </>
@@ -192,11 +232,12 @@ function GroupHeaderLabel({
 function GroupHeaderTotal({
   total,
   displayCurrency,
-  format,
+  provisionalCount,
 }: {
   total: ConvertedTotal;
   displayCurrency: string;
-  format: (value: number, currencyCode?: string) => string;
+  /** The estimates inside the group's balances, marked beside the total. */
+  provisionalCount: number;
 }) {
   return (
     <span
@@ -206,8 +247,8 @@ function GroupHeaderTotal({
           : 'text-red-600 dark:text-red-400'
       }`}
     >
-      <PartialTotal total={total} displayCurrency={displayCurrency}>
-        {format(total.value, displayCurrency)}
+      <PartialTotal total={total} displayCurrency={displayCurrency} provisionalCount={provisionalCount}>
+        <MoneyFigure amount={total.value} currencyCode={displayCurrency} />
       </PartialTotal>
     </span>
   );
@@ -220,7 +261,7 @@ const EMPTY_CONVERTED_TOTAL: ConvertedTotal = {
   excludedCount: 0,
 };
 
-export function AccountList({ accounts, institutions, brokerageMarketValues, unpricedHoldingCounts, incompleteHoldingAccountIds, portfolioFailed, defaultCurrency, convertToDefault, onEdit, onRefresh }: AccountListProps) {
+export function AccountList({ accounts, institutions, brokerageMarketValues, unpricedHoldingCounts, incompleteHoldingAccountIds, heldPositionCounts, portfolioFailed, defaultCurrency, convertToDefault, conversionToDefault, onEdit, onRefresh }: AccountListProps) {
   const t = useTranslations('accounts');
   const ts = useTranslations("sharedExpenses");
   const tc = useTranslations('common');
@@ -238,6 +279,7 @@ export function AccountList({ accounts, institutions, brokerageMarketValues, unp
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [accountToClose, setAccountToClose] = useState<Account | null>(null);
   const [accountToDelete, setAccountToDelete] = useState<Account | null>(null);
+  const [inUse, setInUse] = useState<{ account: Account; entries: RecordInUseEntry[] } | null>(null);
   const [isClosing, setIsClosing] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   // Optimistic favourite state so toggling the star does not trigger a full
@@ -256,21 +298,34 @@ export function AccountList({ accounts, institutions, brokerageMarketValues, unp
     getStoredValue<SortDirection>(STORAGE_KEYS.sortDirection, 'asc')
   );
 
+  // Whether the filter panel is unfolded. Written only when the reader folds
+  // or unfolds it, so a browser that never chose starts with it open.
+  const [filtersExpanded, setFiltersExpanded] = useLocalStorage<boolean>(
+    STORAGE_KEYS.filtersExpanded,
+    true,
+  );
+
+  // Settings once kept under keys that nothing reads now.
+  useEffect(() => {
+    for (const key of LEGACY_KEYS) localStorage.removeItem(key);
+  }, []);
+
   // Filter state - initialize from localStorage
-  const [showFilters, _setShowFilters] = useState(() =>
-    getStoredValue<boolean>(STORAGE_KEYS.showFilters, false)
+  const [filterStatus, setFilterStatus] = useState<AccountStatusFilter>(() =>
+    getStoredValue<AccountStatusFilter>(STORAGE_KEYS.status, DEFAULT_ACCOUNT_STATUS_FILTER)
   );
-  const [filterStatus, setFilterStatus] = useState<'active' | 'closed' | ''>(() =>
-    getStoredValue<'active' | 'closed' | ''>(STORAGE_KEYS.status, '')
-  );
-  const [filterNetWorth, setFilterNetWorth] = useState<'included' | 'excluded' | ''>(() =>
-    getStoredValue<'included' | 'excluded' | ''>(STORAGE_KEYS.netWorth, '')
+  const chooseStatus = useCallback((status: AccountStatusFilter) => {
+    setFilterStatus(status);
+    localStorage.setItem(STORAGE_KEYS.status, JSON.stringify(status));
+  }, []);
+  const [filterNetWorth, setFilterNetWorth] = useState<AccountNetWorthFilter>(() =>
+    getStoredValue<AccountNetWorthFilter>(STORAGE_KEYS.netWorth, '')
   );
   // Joint filter: '' = all, 'joint' = only accounts shared TO the caller.
   // Only offered when at least one joint row is present (conditional-filter
   // precedent: the net-worth filter below).
-  const [filterJoint, setFilterJoint] = useState<'joint' | ''>(() =>
-    getStoredValue<'joint' | ''>(STORAGE_KEYS.joint, '')
+  const [filterJoint, setFilterJoint] = useState<AccountJointFilter>(() =>
+    getStoredValue<AccountJointFilter>(STORAGE_KEYS.joint, '')
   );
   // Account-type filter: an empty list means "all types". Persisted so the
   // chosen types survive navigating away and back to the page.
@@ -282,33 +337,34 @@ export function AccountList({ accounts, institutions, brokerageMarketValues, unp
     getStoredValue<string>(STORAGE_KEYS.search, '')
   );
 
-  // Collapsed account-type groups - initialize from localStorage
-  const [collapsedGroups, setCollapsedGroups] = useState<Set<AccountGroupType>>(() => {
-    const stored = getStoredValue<AccountGroupType[]>(STORAGE_KEYS.collapsedGroups, [],);
+  // What the group headers are: account type (the default) or institution.
+  // A view setting, not a filter, so Clear leaves it alone.
+  const [storedGroupBy, setGroupBy] = useLocalStorage<AccountGroupBy>(
+    STORAGE_KEYS.groupBy,
+    DEFAULT_ACCOUNT_GROUP_BY,
+  );
+  const groupBy = normalizeAccountGroupBy(storedGroupBy);
+
+  // Collapsed groups, initialized from localStorage. Holds both account-type keys and `institution:<id>` keys, so each grouping
+  // remembers its own folded headers.
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => {
+    const stored = getStoredValue<string[]>(STORAGE_KEYS.collapsedGroups, [],);
     return new Set(stored);
   },);
 
-  const toggleGroup = useCallback((type: AccountGroupType) => {
+  const toggleGroup = useCallback((key: string) => {
     setCollapsedGroups((prev) => {
       const next = new Set(prev);
-      if (next.has(type)) {
-        next.delete(type);
+      if (next.has(key)) {
+        next.delete(key);
       } else {
-        next.add(type);
+        next.add(key);
       }
       return next;
     });
   }, []);
 
   // Persist filter/sort changes to localStorage
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.showFilters, JSON.stringify(showFilters));
-  }, [showFilters]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.status, JSON.stringify(filterStatus));
-  }, [filterStatus]);
-
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.netWorth, JSON.stringify(filterNetWorth));
   }, [filterNetWorth]);
@@ -333,12 +389,21 @@ export function AccountList({ accounts, institutions, brokerageMarketValues, unp
     localStorage.setItem(STORAGE_KEYS.sortDirection, JSON.stringify(sortDirection));
   }, [sortDirection]);
 
+  // The institution groups the reader's accounts can form, for pruning folded
+  // groups that no longer exist (an institution deleted, or its accounts moved).
+  const liveInstitutionGroupKeys = useMemo(
+    () => new Set(accounts.map(institutionGroupKey)),
+    [accounts],
+  );
+
   useEffect(() => {
     localStorage.setItem(
       STORAGE_KEYS.collapsedGroups,
-      JSON.stringify(Array.from(collapsedGroups)),
+      JSON.stringify(
+        pruneCollapsedInstitutionGroups(Array.from(collapsedGroups), liveInstitutionGroupKeys),
+      ),
     );
-  }, [collapsedGroups]);
+  }, [collapsedGroups, liveInstitutionGroupKeys]);
 
   // Long-press opens a per-row action sheet on mobile (and via right-click).
   const [contextAccount, setContextAccount] = useState<Account | null>(null);
@@ -419,8 +484,9 @@ export function AccountList({ accounts, institutions, brokerageMarketValues, unp
       marketValues: brokerageMarketValues ?? new Map(),
       unpricedCounts: unpricedHoldingCounts ?? new Map(),
       incompleteAccountIds: incompleteHoldingAccountIds,
+      positionCounts: heldPositionCounts,
     });
-  }, [accounts, favOverrides, stripAccountName, brokerageMarketValues, unpricedHoldingCounts, incompleteHoldingAccountIds]);
+  }, [accounts, favOverrides, stripAccountName, brokerageMarketValues, unpricedHoldingCounts, incompleteHoldingAccountIds, heldPositionCounts]);
 
   // The segments' counts are over every account, as on Currencies, so a
   // segment says how many it holds before any other filter narrows it.
@@ -531,33 +597,60 @@ export function AccountList({ accounts, institutions, brokerageMarketValues, unp
     return map;
   }, [institutions]);
 
-  // Group logical accounts by account type. A pair no longer needs adjacency
-  // ordering -- it is one entry.
+  const locale = useLocale();
+
+  // Group logical accounts by account type or by institution. A pair no longer
+  // needs adjacency ordering -- it is one entry, grouped by its primary. Each
+  // group carries the name its header shows.
   const groupedAccounts = useMemo(() => {
-    const groups = new Map<AccountGroupType, LogicalAccount[]>();
+    const institutionFallbacks = {
+      none: t('list.groupBy.noInstitution'),
+      unnamed: t('list.groupBy.unnamedInstitution'),
+    };
+    const groups = new Map<string, { label: string; institution?: Institution; accounts: LogicalAccount[] }>();
     for (const logical of filteredAndSortedAccounts) {
-      const existing = groups.get(accountGroup(logical.primary));
+      const account = logical.primary;
+      const key = groupBy === 'institution' ? institutionGroupKey(account) : accountGroup(account);
+      const existing = groups.get(key);
       if (existing) {
-        existing.push(logical);
+        existing.accounts.push(logical);
       } else {
-        groups.set(accountGroup(logical.primary), [logical]);
+        groups.set(key, {
+          label:
+            groupBy === 'institution'
+              ? institutionGroupLabel(account, institutionsById, institutionFallbacks)
+              : groupLabel(accountGroup(account)),
+          institution:
+            groupBy === 'institution' && account.institutionId
+              ? institutionsById.get(account.institutionId)
+              : undefined,
+          accounts: [logical],
+        });
       }
     }
 
-    const result: { type: AccountGroupType; accounts: LogicalAccount[] }[] = [];
+    const result: { key: string; label: string; institution?: Institution; accounts: LogicalAccount[] }[] = [];
+    if (groupBy === 'institution') {
+      const labelOf = (key: string) => groups.get(key)?.label ?? '';
+      for (const key of orderInstitutionGroupKeys(groups.keys(), labelOf, locale)) {
+        const group = groups.get(key);
+        if (group) result.push({ key, ...group });
+      }
+      return result;
+    }
     for (const type of ACCOUNT_TYPE_ORDER) {
-      const list = groups.get(type);
-      if (list && list.length > 0) {
-        result.push({ type, accounts: list });
+      const group = groups.get(type);
+      if (group) {
+        result.push({ key: type, ...group });
         groups.delete(type);
       }
     }
     // Append any unrecognised types last (defensive against new enum values).
-    for (const [type, list] of groups) {
-      if (list.length > 0) result.push({ type, accounts: list });
+    for (const [key, group] of groups) {
+      result.push({ key, ...group });
     }
     return result;
-  }, [filteredAndSortedAccounts]);
+  }, [filteredAndSortedAccounts, groupBy, institutionsById, groupLabel, locale, t]);
 
   // Per-group total balance, converted into the user's default currency.
   // Brokerage accounts use their portfolio market value (matching the page
@@ -572,8 +665,8 @@ export function AccountList({ accounts, institutions, brokerageMarketValues, unp
     // A group total is partial when one of its accounts has no rate to the
     // display currency; `sumConverted` keeps the subtotal and the missing pairs
     // together so the header can mark it instead of quietly under-reporting.
-    const totals = new Map<AccountGroupType, ConvertedTotal>();
-    for (const { type, accounts: groupAccounts } of groupedAccounts) {
+    const totals = new Map<string, ConvertedTotal & { provisionalCount: number }>();
+    for (const { key, accounts: groupAccounts } of groupedAccounts) {
       // Sum over each entity's underlying ledgers (a brokerage pair is primary
       // plus its cash sub-account) so the arithmetic is exactly what it was
       // when the pair was two rows. An unpriced holding is already excluded
@@ -603,33 +696,38 @@ export function AccountList({ accounts, institutions, brokerageMarketValues, unp
             : (Number(account.currentBalance) || 0) +
               (Number(account.futureTransactionsSum) || 0),
         (account) => account.currencyCode,
-        convertToDefault,
+        conversionToDefault,
       );
-      totals.set(type, {
+      totals.set(key, {
         ...converted,
         excludedCount: converted.excludedCount + unknownCount,
+        // Every member's balance is in the total, so every member's estimates.
+        provisionalCount: sumProvisionalCounts(members),
       });
     }
     return totals;
-  }, [groupedAccounts, brokerageMarketValues, unpricedHoldingCounts, incompleteHoldingAccountIds, portfolioFailed, convertToDefault]);
+  }, [groupedAccounts, brokerageMarketValues, unpricedHoldingCounts, incompleteHoldingAccountIds, portfolioFailed, conversionToDefault]);
 
   // Flatten groups into a sequence of header / row entries with stable striping
   // indices so AccountRow alternation continues to look right across groups.
   const renderItems = useMemo(() => {
     type Item =
-      | { kind: 'header'; type: AccountGroupType; count: number; total: ConvertedTotal; isCollapsed: boolean }
+      | { kind: 'header'; key: string; label: string; institution?: Institution; count: number; total: ConvertedTotal; provisionalCount: number; isCollapsed: boolean }
       | { kind: 'row'; logical: LogicalAccount; index: number };
     const items: Item[] = [];
     let rowIndex = 0;
-    for (const { type, accounts: groupAccounts } of groupedAccounts) {
-      const isCollapsed = collapsedGroups.has(type);
+    for (const { key, label, institution, accounts: groupAccounts } of groupedAccounts) {
+      const isCollapsed = collapsedGroups.has(key);
       items.push({
         kind: 'header',
-        type,
+        key,
+        label,
+        institution,
         // One entry per account the user has -- a pair counts once, which is
         // what `countLogicalAccounts` counted when these were two rows.
         count: groupAccounts.length,
-        total: groupTotals.get(type) ?? EMPTY_CONVERTED_TOTAL,
+        total: groupTotals.get(key) ?? EMPTY_CONVERTED_TOTAL,
+        provisionalCount: groupTotals.get(key)?.provisionalCount ?? 0,
         isCollapsed,
       });
       if (!isCollapsed) {
@@ -673,7 +771,7 @@ export function AccountList({ accounts, institutions, brokerageMarketValues, unp
   };
 
   const clearFilters = () => {
-    setFilterStatus('');
+    setFilterStatus(DEFAULT_ACCOUNT_STATUS_FILTER);
     setFilterNetWorth('');
     setFilterJoint('');
     setFilterTypes([]);
@@ -718,15 +816,35 @@ export function AccountList({ accounts, institutions, brokerageMarketValues, unp
     if (!accountToDelete) return;
 
     setIsDeleting(true);
+    // The half a refusal names, so the dialog and its links use that id.
+    let current = accountToDelete;
+    let deletedAny = false;
     try {
       // Both ledgers of a pair go, brokerage first. The server unlinks the
-      // partner rather than cascading, so if the second call fails the
-      // survivor is an ordinary cash account -- the least bad failure shape,
-      // and one every surface already handles.
+      // partner rather than cascading, so a failure of the second call leaves
+      // an ordinary cash account.
+      let halves = [accountToDelete];
       const cashHalf = logicalById.get(accountToDelete.id)?.cash;
-      await accountsApi.delete(accountToDelete.id);
       if (cashHalf) {
-        await accountsApi.delete(cashHalf.id);
+        halves = [accountToDelete, cashHalf];
+        // Ask about both before deleting either, so a refusal leaves the pair
+        // whole. The DELETE of the blocked half writes nothing; it only
+        // returns the entries the dialog shows.
+        const checks = await Promise.all(halves.map((h) => accountsApi.canDelete(h.id)));
+        const blockedAt = checks.findIndex((c) => !c.canDelete);
+        if (blockedAt >= 0) {
+          current = halves[blockedAt];
+          await accountsApi.delete(current.id);
+          // It was deletable after all (a change since the check): carry on
+          // with the other half.
+          deletedAny = true;
+          halves = halves.filter((_, i) => i !== blockedAt);
+        }
+      }
+      for (const half of halves) {
+        current = half;
+        await accountsApi.delete(half.id);
+        deletedAny = true;
       }
       // Deleting a brokerage removes its holdings from the portfolio, so the
       // account list is not the only cached view that just went stale.
@@ -736,7 +854,22 @@ export function AccountList({ accounts, institutions, brokerageMarketValues, unp
       setAccountToDelete(null);
       onRefresh();
     } catch (error) {
-      toast.error(getErrorMessage(error, t('toast.deleteFailed')));
+      // A half may already be gone: the list must not keep showing it, nor
+      // the dialog keep offering to delete it again.
+      if (deletedAny) {
+        invalidateBalanceCaches();
+        onRefresh();
+      }
+      const entries = getRecordInUseEntries(error);
+      if (entries || deletedAny) {
+        setDeleteDialogOpen(false);
+        setAccountToDelete(null);
+      }
+      if (entries) {
+        setInUse({ account: current, entries });
+      } else {
+        toast.error(getErrorMessage(error, t('toast.deleteFailed')));
+      }
     } finally {
       setIsDeleting(false);
     }
@@ -820,111 +953,32 @@ export function AccountList({ accounts, institutions, brokerageMarketValues, unp
 
   if (accounts.length === 0) {
     return (
-      <EmptyState title={t('list.empty')} />
+      <EmptyState title={t('list.empty')} help="accounts" />
     );
   }
 
   return (
     <div>
-      {/* Status segmented control */}
-      <div className="px-3 sm:px-6 py-3 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800">
-        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-          <div className="flex items-center gap-4">
-            {/* Search first, then the status segments with their counts, then
-                the narrower filters: the list page's toolbar order. */}
-            <div className="flex flex-col sm:flex-row sm:flex-wrap items-start sm:items-center gap-2 sm:gap-3">
-              {/* Free-text name filter */}
-              <div className="relative w-full sm:w-52">
-                <input
-                  type="text"
-                  value={filterSearch}
-                  onChange={(e) => setFilterSearch(e.target.value)}
-                  placeholder={t('list.filter.searchPlaceholder')}
-                  aria-label={t('list.filter.searchAriaLabel')}
-                  className="w-full text-sm font-sans border border-gray-300 dark:border-gray-600 rounded-md pl-3 pr-8 py-1.5 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 dark:placeholder-gray-400"
-                />
-                {filterSearch && (
-                  <button
-                    type="button"
-                    onClick={() => setFilterSearch('')}
-                    aria-label={t('list.filter.searchClear')}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
-                  >
-                    <XMarkIcon className="w-4 h-4" aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-
-              {/* Status segmented control */}
-              <div role="group" aria-label={t('list.filter.statusLabel')} className={SEGMENTED_GROUP_CLASS}>
-                {(
-                  [
-                    ['', t('list.filter.allCount', { count: statusCounts.all })],
-                    ['active', t('list.filter.activeCount', { count: statusCounts.active })],
-                    ['closed', t('list.filter.closedCount', { count: statusCounts.closed })],
-                  ] as const
-                ).map(([status, label]) => (
-                  <button
-                    key={status || 'all'}
-                    type="button"
-                    onClick={() => setFilterStatus(status)}
-                    aria-pressed={filterStatus === status}
-                    className={segmentClass(filterStatus === status)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-
-              {/* Account-type filter (multi-select) */}
-              <div className="w-full sm:w-52">
-                <MultiSelect
-                  ariaLabel={t('list.filter.typeAriaLabel')}
-                  options={typeOptions}
-                  value={filterTypes}
-                  onChange={(vals) => setFilterTypes(vals as AccountGroupType[])}
-                  placeholder={t('list.filter.typePlaceholder')}
-                />
-              </div>
-
-              {/* Net Worth filter -- only shown when at least one account is excluded */}
-              {hasExcludedAccounts && (
-                <select
-                  value={filterNetWorth}
-                  onChange={(e) => setFilterNetWorth(e.target.value as 'included' | 'excluded' | '')}
-                  className="text-sm font-sans border border-gray-300 dark:border-gray-600 rounded-md px-3 py-1.5 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 min-w-[16rem]"
-                >
-                  <option value="">{t('list.filter.netWorthAll')}</option>
-                  <option value="included">
-                    {t('list.filter.inNetWorth')}
-                  </option>
-                  <option value="excluded">
-                    {t('list.filter.excludedFromNetWorth')}
-                  </option>
-                </select>
-              )}
-
-              {/* Joint filter -- only shown when something is shared to the
-                  caller. The switch and its text are siblings, not nested:
-                  ToggleSwitch is a <button>, which a <label> cannot label. */}
-              {hasJointAccounts && (
-                <div className="inline-flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300 whitespace-nowrap">
-                  <ToggleSwitch
-                    size="sm"
-                    checked={filterJoint === 'joint'}
-                    onChange={(v) => setFilterJoint(v ? 'joint' : '')}
-                    label={t('list.filterJoint')}
-                  />
-                  <span>{t('list.filterJoint')}</span>
-                </div>
-              )}
-            </div>
-          </div>
-          <span className="text-sm text-gray-500 dark:text-gray-400">
-            {t('list.accountCount', { filtered: filteredAndSortedAccounts.length, total: logicalAccounts.length })}
-          </span>
-        </div>
-      </div>
+      <AccountFilterPanel
+        expanded={filtersExpanded}
+        setExpanded={setFiltersExpanded}
+        search={filterSearch}
+        setSearch={setFilterSearch}
+        status={filterStatus}
+        setStatus={chooseStatus}
+        statusCounts={statusCounts}
+        types={filterTypes}
+        setTypes={(vals) => setFilterTypes(vals as AccountGroupType[])}
+        typeOptions={typeOptions}
+        netWorth={filterNetWorth}
+        setNetWorth={setFilterNetWorth}
+        showNetWorth={hasExcludedAccounts}
+        joint={filterJoint}
+        setJoint={setFilterJoint}
+        showJoint={hasJointAccounts}
+        countLabel={t('list.accountCount', { filtered: filteredAndSortedAccounts.length, total: logicalAccounts.length })}
+        onClear={clearFilters}
+      />
 
       {filteredAndSortedAccounts.length === 0 ? (
         <EmptyState
@@ -951,9 +1005,13 @@ export function AccountList({ accounts, institutions, brokerageMarketValues, unp
               type, status, last reconciled and the unreconciled count at once, so naming this header after any one of
               them would misdescribe the column to a screen reader. Each button
               names itself with the label of the field it sorts by. */}
-        <DensityToggleBar view="accounts" />
+        <DensityToggleBar
+          view="accounts"
+          alignWithFilters
+          start={<AccountGroupBySelector value={groupBy} onChange={setGroupBy} />}
+        />
         <div ref={setTableWrapper} className={`overflow-x-auto ${ACCOUNT_TABLE_CONTAINER}`}>
-        <table className="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+        <table className={TABLE_CLASS}>
           {/* The one column is always sorted by something, and `aria-sort`
                   is the only place that direction is announced -- the arrow in
                   each button's label is a glyph, not a state. */}
@@ -1062,13 +1120,13 @@ export function AccountList({ accounts, institutions, brokerageMarketValues, unp
             </tr>
             )}
           </thead>
-          <tbody className="bg-white dark:bg-gray-900 divide-y divide-gray-200 dark:divide-gray-700">
+          <tbody className={`bg-white dark:bg-gray-900 ${TABLE_BODY_CLASS}`}>
             {renderItems.map((item) =>
               item.kind === 'header' ? (
                 <tr
-                  key={`group-${item.type}`}
-                  className="group bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 cursor-pointer select-none"
-                  onClick={() => toggleGroup(item.type)}
+                  key={`group-${item.key}`}
+                  className="ui-ledger-group group bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 cursor-pointer select-none"
+                  onClick={() => toggleGroup(item.key)}
                   aria-expanded={!item.isCollapsed}
                 >
                   {/* A grid, not a flex row, and for the reason the card
@@ -1092,7 +1150,8 @@ export function AccountList({ accounts, institutions, brokerageMarketValues, unp
                       <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 text-sm">
                         <div className="flex items-center gap-2 min-w-0">
                           <GroupHeaderLabel
-                            label={groupLabel(item.type)}
+                            label={item.label}
+                            institution={item.institution}
                             count={t('list.groupCount', { count: item.count })}
                             isCollapsed={item.isCollapsed}
                             labelClassName="truncate"
@@ -1102,7 +1161,7 @@ export function AccountList({ accounts, institutions, brokerageMarketValues, unp
                           <GroupHeaderTotal
                             total={item.total}
                             displayCurrency={defaultCurrency}
-                            format={formatCurrencyBase}
+                            provisionalCount={item.provisionalCount}
                           />
                         </span>
                       </div>
@@ -1112,7 +1171,8 @@ export function AccountList({ accounts, institutions, brokerageMarketValues, unp
                   <td className={cellPadding}>
                     <div className="flex items-center gap-2 min-w-0 text-sm">
                       <GroupHeaderLabel
-                        label={groupLabel(item.type)}
+                        label={item.label}
+                        institution={item.institution}
                         count={t('list.groupCount', { count: item.count })}
                         isCollapsed={item.isCollapsed}
                       />
@@ -1126,7 +1186,7 @@ export function AccountList({ accounts, institutions, brokerageMarketValues, unp
                     <GroupHeaderTotal
                       total={item.total}
                       displayCurrency={defaultCurrency}
-                      format={formatCurrencyBase}
+                      provisionalCount={item.provisionalCount}
                     />
                   </td>
                   <td
@@ -1209,14 +1269,24 @@ export function AccountList({ accounts, institutions, brokerageMarketValues, unp
       <ConfirmDialog
         isOpen={closeDialogOpen}
         title={t('confirmDialog.closeTitle')}
-        message={accountToClose
-          ? t('confirmDialog.closeMessage', {
-              name:
-                logicalById.get(accountToClose.id)?.displayName ??
-                accountToClose.name,
-            })
-          : ''
-        }
+        message={(() => {
+          if (!accountToClose) return '';
+          const logical = logicalById.get(accountToClose.id);
+          const name = logical?.displayName ?? accountToClose.name;
+          // The cash a close leaves behind stays in the account, frozen, and
+          // keeps counting unless the account is excluded from net worth --
+          // which cannot be changed once it is closed, so the dialog says so
+          // while it still can be.
+          // The balance and its exclusion flag are the cash ledger's: the two
+          // halves of a pair carry their own flags.
+          const cashLedger = logical?.cash ?? accountToClose;
+          const rounded = roundMoney(ownBalance(cashLedger), moneyDecimalsForCurrency(cashLedger.currencyCode));
+          if (rounded === 0) return t('confirmDialog.closeMessage', { name });
+          const balance = formatCurrencyBase(rounded, cashLedger.currencyCode);
+          return cashLedger.excludeFromNetWorth
+            ? t('confirmDialog.closeMessageWithBalanceExcluded', { name, balance })
+            : t('confirmDialog.closeMessageWithBalance', { name, balance });
+        })()}
         confirmLabel={isClosing ? t('confirmDialog.closeConfirmLoading') : t('confirmDialog.closeConfirm')}
         cancelLabel={tc('cancel')}
         variant="warning"
@@ -1246,6 +1316,12 @@ export function AccountList({ accounts, institutions, brokerageMarketValues, unp
         variant="danger"
         onConfirm={handleDeleteConfirm}
         onCancel={handleDeleteCancel}
+      />
+
+      <RecordInUseDialog
+        inUse={inUse && { name: inUse.account.name, entries: inUse.entries }}
+        hrefFor={(entry) => (inUse ? accountInUseHref(inUse.account.id, entry) : undefined)}
+        onClose={() => setInUse(null)}
       />
     </div>
   );

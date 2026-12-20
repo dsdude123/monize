@@ -27,7 +27,7 @@ You can download a full backup of your data at any time.
 
 If your backups are not encrypted (an SSO account that has set no backup password), there is no dialog and the file is named `monize-backup-YYYY-MM-DD.json.gz` instead.
 
-The backup contains all of your financial data, including the files attached to your transactions, as gzip-compressed JSON, wrapped in an encrypted envelope when encryption is on. It is streamed from the server, so a large dataset does not have to fit in memory.
+The backup contains all of your financial data, including the files attached to your transactions, accounts and statements, as gzip-compressed JSON, wrapped in an encrypted envelope when encryption is on. It is streamed from the server, so a large dataset does not have to fit in memory.
 
 If some attachment files could not be read intact, the download still completes but you are told the backup is **incomplete** and how many attachments are missing or failed their integrity check. Do not treat such a file as a full backup: fix the attachment storage and export again.
 
@@ -45,11 +45,14 @@ Restoring replaces **all** of your existing data with the contents of the backup
 1. Open **Settings > Backup & Restore**
 2. Under **Restore from Backup**, click **Restore from Backup...**
 3. Read the warning, then use **Select backup file** to pick a backup (`.mzbe`, `.json.gz`, `.gz` or `.json`)
-4. If the file is encrypted, a **Backup password** field appears: enter the password the backup was created with. You can leave it empty to try your current password first.
-5. Enter your account password to confirm (SSO accounts click **Re-authenticate and Restore** instead, sign in again with their identity provider, and pick the file again when they come back)
-6. Click **Confirm Restore**
+4. Select **Keep original UUIDs** if integrations or saved links rely on the IDs in this backup.
+5. If the file is encrypted, a **Backup password** field appears: enter the password the backup was created with. You can leave it empty to try your current password first.
+6. Enter your account password to confirm (SSO accounts click **Re-authenticate and Restore** instead, sign in again with their identity provider, and pick the file again when they come back. The UUID choice carries over.)
+7. Click **Confirm Restore**
 
 ![The restore form holding an encrypted backup: the warning, the backup password field and the account password confirmation](images/backup-restore-form.png)
+
+By default, an in-app restore assigns new UUIDs. **Keep original UUIDs** retains the UUIDs of records restored from the file, including investments, transactions and attachments. The restore stops if those UUIDs conflict with existing records, such as a live shared expense group that still exists on this installation. A detached group from an earlier restore can be replaced if it belongs to you and has no other members or uploaders. It also stops if an attachment cannot be restored. Your current data stays in place in either case. The signed-in user and rebuilt caches follow the usual restore rules.
 
 You can also restore one of the [automatic backups the server keeps for you](#automatic-backups-kept-for-you): its **Restore** button puts that file into this same form.
 
@@ -69,7 +72,9 @@ A restore is all-or-nothing:
 2. **Replace.** In one database transaction, all of your existing data is removed and the backup's data is inserted in dependency order, with links between records (parent categories, linked accounts, transfers and so on) reconnected at the end.
 3. **Commit.** If any step fails, the entire transaction is rolled back and no data is changed.
 
-If the connection drops before the server answers, Monize tells you so: reload the page to see whether the restore applied before trying again. A restore that was interrupted by a server restart can be retried after about 15 minutes, and the message says how long to wait.
+A large backup can take several minutes to restore. Once the file is checked and your password confirmed, the restore runs on the server and the page shows **Restore in progress** until it finishes, then the **Restore Complete** dialog or the reason it failed. You can leave the page: the restore keeps running, and the page shows it again when you come back. Only one restore runs at a time; starting a second one while the first is running is refused.
+
+If the connection drops while the backup is uploading or being checked (for example because a proxy in front of Monize closes long requests), Monize shows **Lost connection, checking status...** and asks the server whether the restore started. If it did, the page follows it to the end; if it did not, your data was not replaced and you can try again. A restore cut short by a server restart is rolled back, and Monize says so a few minutes later. A new restore can start once the server has released the interrupted one, about 15 minutes after the restart; until then the message says how long to wait.
 
 The largest backup a server accepts for restore depends on how much memory the server has; an administrator can adjust the limits. A file over the limit is refused before anything changes.
 
@@ -108,6 +113,9 @@ written** -- not your current one.
 > the old one.
 
 ### 2. `ENCRYPTION_KEY` (whoever runs the server)
+
+> [!NOTE]
+> **Monize for Windows:** the key is created on first start and kept encrypted for your Windows account, and backups are always encrypted. The tray menu's **Export recovery key...** gives you a copy; see [The Recovery Key](windows.md#the-recovery-key).
 
 `ENCRYPTION_KEY` is a server setting, not something you type. It encrypts what
 the *database* holds: your AI provider API keys, your Google Places API key for
@@ -282,6 +290,9 @@ If the configured storage cannot be written to, the page says *"This deployment 
 > [!NOTE]
 > The folder must be writable by the backend process. In Docker deployments, you must map a host directory to the container path using a volume mount.
 
+> [!NOTE]
+> **Monize for Windows:** backups can only go into the `backups` folder inside the data folder (`%LOCALAPPDATA%\Monize\backups` unless you moved it), on the same disk as the database, and there is no server S3 storage. Keep a copy elsewhere: an off-site S3 copy below, your own backup tool, or the [full backup script](windows.md#full-backup-script).
+
 ### Frequency and Timing
 
 | Frequency | Description |
@@ -366,7 +377,7 @@ The list is absent on a server that runs no automatic backups. It stays while a 
 A backup that lives only on the server is lost with the server. Under **Off-site destinations** inside the Automatic Backups list, you can have an encrypted copy of each complete automatic backup sent elsewhere -- three copies, two kinds of storage, one of them off the machine:
 
 - **S3 storage** -- set **Copy Destination** to **Off**, **This server's bucket** (when the administrator has configured one) or **My own bucket**. For your own bucket, enter the **Bucket**, **Region**, an optional **Key prefix**, an **Endpoint** for an S3-compatible service such as MinIO, R2 or B2 (with **Use path-style addressing** where it needs it), and an **Access key ID** and **Secret access key**. The keys are stored encrypted and never shown again; **Remove Stored Credentials** forgets them.
-- **Email** -- turn on **Email me a copy of each completed automatic backup** and enter the address in **Send copies to**. A backup larger than the server's email size limit is not attached; you receive a notice naming the file instead.
+- **Email** (not on [Monize for Windows](windows.md#what-the-windows-app-cannot-do), which cannot send email) -- turn on **Email me a copy of each completed automatic backup** and enter the address in **Send copies to**. A backup larger than the server's email size limit is not attached; you receive a notice naming the file instead.
 
 Click **Save Destinations** to keep the settings.
 
@@ -383,10 +394,11 @@ A backup includes all of your own data:
 | Category | Data Included |
 |----------|---------------|
 | **Preferences** | User preferences, currency preferences, notification preferences, reminders and notifications |
-| **Accounts** | All account types and their settings, and financial institutions |
-| **Transactions** | Transactions, splits, tags, and attachments **including the files themselves** |
+| **Accounts** | All account types and their settings, financial institutions, reconciliation statements, and account documents **including the files themselves** |
+| **Transactions** | Transactions, splits, tags, and attachments **including the files themselves**, and the record of deleted transactions |
 | **Scheduled Transactions** | Recurring bills/deposits, splits, overrides, postings and payroll deduction rules |
 | **Categories & Payees** | Category hierarchy, payees, and payee aliases |
+| **Taxes** | Tax forms and their lines, and retirement plans with their accounts, limits and yearly figures |
 | **Tags** | All tags and tag assignments |
 | **Rules** | Transaction rules |
 | **Calendar** | Day notes |
@@ -404,7 +416,7 @@ A backup includes all of your own data:
 
 API keys are stored encrypted with the server's `ENCRYPTION_KEY`, which cannot travel with the file, so a backup carries them decrypted and the restoring server encrypts them again under its own key. That is one more reason to keep backups encrypted.
 
-**Not included:** your login itself (password, two-factor secrets, trusted devices, sessions and personal access tokens), the people you [share with](shared-access.md) and your [emergency access](emergency-access.md) settings, connected mailboxes and the emails received from them, bank sync connections, the shared market exchange rates, the undo history, and caches Monize can rebuild. After restoring on a new server, sign in with your existing credentials and set those up again.
+**Not included:** your login itself (password, two-factor secrets, trusted devices, sessions and personal access tokens), the people you [share with](shared-access.md) and your [emergency access](emergency-access.md) settings, connected mailboxes and the emails received from them, bank sync connections, the shared market exchange rates (after a restore, Monize fetches the rate history your restored accounts need in the background; see [Currency Management](currency-management.md)), the undo history, and caches Monize can rebuild. After restoring on a new server, sign in with your existing credentials and set those up again.
 
 ---
 
@@ -467,6 +479,9 @@ A backup restores onto the same or a newer version of Monize. A backup taken und
 ---
 
 ## Docker Volume Configuration
+
+> [!NOTE]
+> **Monize for Windows:** there is nothing to configure here; see [Backups and Disaster Recovery](windows.md#backups-and-disaster-recovery) for what to back up and how.
 
 When running Monize in Docker, the backend container runs with a read-only filesystem for security, so automatic backups need a host directory mapped into the container. The supplied `docker-compose` files already do this: `BACKUP_HOST_DIR` (default `./monize/backups`) is mapped to `BACKUP_CONTAINER_DIR` (default `/data/backups`) inside the backend container:
 

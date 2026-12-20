@@ -6,7 +6,8 @@ import {
   forwardRef,
   Logger,
 } from "@nestjs/common";
-import { DataSource, EntityManager, In, Not } from "typeorm";
+import { assertCategoryTakesCategoryRow } from "../categories/category-fit";
+import { DataSource, EntityManager, In, IsNull, Not } from "typeorm";
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -21,10 +22,12 @@ import {
 } from "../transactions/entities/transaction.entity";
 import { ScheduledTransaction } from "../scheduled-transactions/entities/scheduled-transaction.entity";
 import { InvestmentTransaction } from "../securities/entities/investment-transaction.entity";
-import { Holding } from "../securities/entities/holding.entity";
+import { AccountStatement } from "./entities/account-statement.entity";
+import { HELD_QUANTITY_THRESHOLD } from "../securities/investment-replay.util";
 import { Institution } from "../institutions/entities/institution.entity";
 import { CreateAccountDto } from "./dto/create-account.dto";
 import { UpdateAccountDto } from "./dto/update-account.dto";
+import { accountCarriesBalance } from "./account-carries-balance";
 import { ScheduledTransactionsService } from "../scheduled-transactions/scheduled-transactions.service";
 import { NetWorthService } from "../net-worth/net-worth.service";
 import {
@@ -34,6 +37,9 @@ import {
 import { ExchangeRateService } from "../currencies/exchange-rate.service";
 import { resolveUserDefaultCurrency } from "../common/default-currency.util";
 import { memoizedRateResolver } from "../common/converting-total";
+import { FxConversion } from "../common/fx-conversion";
+import { FxAggregate } from "../common/fx-aggregate";
+import { reportPlacesOf } from "../common/report-figure";
 import {
   DetectMortgageTypeDto,
   MortgageTypeHistoryDetectionResponseDto,
@@ -50,7 +56,19 @@ import {
   MortgageAmortizationResult,
 } from "./mortgage-amortization.util";
 import { Cron } from "@nestjs/schedule";
-import { roundMoney, sumMoney } from "../common/round.util";
+import {
+  FIAT_MONEY_DECIMALS,
+  MONEY_SCALE,
+  moneyDecimalsFor,
+  roundMoney,
+} from "../common/round.util";
+import { assertAmountPrecision } from "../common/amount-precision.util";
+import {
+  loadCurrencyPlaces,
+  loadCurrencyPlacesForRead,
+  moneyDecimalsForCode,
+  precisionCurrencyFor,
+} from "../common/currency-places.util";
 import { tr } from "../i18n/translate";
 import {
   brokerageSuffix,
@@ -59,18 +77,31 @@ import {
   stripBrokerageSuffix,
   stripPairSuffix,
 } from "./account-name.util";
-import { formatDateYMD, todayInTimezone, todayYMD } from "../common/date-utils";
+import { todayInTimezone, todayYMD } from "../common/date-utils";
+import { addMonthsClamped, ensureYMD } from "../common/recurrence";
 import { getUsersByEffectiveTimezone } from "../common/users-by-timezone.util";
+import { stripAccountIdsFromWidgetConfig } from "../users/widget-config-merge";
 import { didYouMean } from "../common/name-suggestions.util";
 import { ActionHistoryService } from "../action-history/action-history.service";
 import { withSystemContext } from "../common/db/with-context";
 import { withScopedDb } from "../common/db/scoped-db";
+import { isActingForAnotherUser } from "../common/request-context";
+import {
+  JointAccountRow,
+  JointAccountsService,
+  JointPermissions,
+} from "../delegation/joint-accounts.service";
+import {
+  assertCategoryOwned,
+  assertPayeeOwned,
+} from "../common/owned-references.util";
 import { lockAccountsForBalanceWrite } from "../common/db/locks";
 import { affectedRowCount } from "../common/db/query-result";
 import {
   LEDGER_MOVEMENT_PREDICATE,
   ledgerMovementPredicate,
 } from "../common/ledger-balance.sql";
+import { loadProvisionalCounts } from "../common/provisional-count.util";
 import {
   MortgageType,
   PrepaymentMode,
@@ -80,7 +111,15 @@ import {
   storesConstantPayment,
 } from "./mortgage-type.util";
 import { assertMortgageMethodTerms } from "./mortgage-installment.util";
+import { assertAccountCurrencyKindIn } from "./account-currency-kind.util";
+import { lockAccountPlanMemberships } from "./account-plan-memberships";
 import { applyMortgageMethodColumns } from "./mortgage-method-columns.util";
+import { countSchedulesReferencingAccounts } from "./account-schedule-references";
+import { findAccountReferences } from "./account-references";
+import {
+  recordInUseException,
+  recordInUseSummary,
+} from "../common/helpers/record-in-use";
 import {
   assertLoanSourceAccount,
   reassignLoanSourceAccount,
@@ -121,6 +160,16 @@ export interface NetWorthTotals {
   /** The securities behind `pricesComplete: false`. */
   unpricedSecurityIds: string[];
   unpricedSymbols: string[];
+  /**
+   * How many provisional transfer amounts (Monize's estimates, awaiting the
+   * other account's own import) are inside `netWorth`, `totalAssets` and
+   * `totalLiabilities`: the sum over their accounts, as of the latest month's
+   * end or today. None of the figures changes or is withheld because of them
+   * (`docs/specs/provisional-amounts.md` section 6, P5).
+   */
+  provisionalCount: number;
+  assetsProvisionalCount: number;
+  liabilitiesProvisionalCount: number;
 }
 
 /**
@@ -140,6 +189,13 @@ export interface LlmAccountRow {
   balance: number | null;
   /** Equal to `balance` when `valuationComplete`; otherwise the partial sum. */
   knownBalanceSubtotal: number;
+  /**
+   * How many provisional transfer amounts (estimates awaiting the other
+   * account's import) are inside `currentBalance`: rows dated on or before
+   * today. A future-dated leg is in `balance` but not counted (design
+   * section 10): the count speaks for the balance as of today.
+   */
+  provisionalCount: number;
   /** False when a held position had no price or no rate into the account's currency. */
   valuationComplete: boolean;
   currentBalance: number;
@@ -159,6 +215,8 @@ export interface LlmAccountRow {
   exchangeRate: number | null;
   isClosed: boolean;
   excludeFromNetWorth: boolean;
+  /** An RRSP, IRA, HSA or similar (the Tax Summary's CT-7 rule). */
+  isTaxAdvantaged: boolean;
   institutionName: string | null;
   accountNumber: string | null;
   // Loan/mortgage fields, so an assistant can reason about a loan's
@@ -189,6 +247,65 @@ export interface LlmAccountRow {
    * would otherwise hide. Null on every other account.
    */
   bullet: { dueDate: string; amount: number } | null;
+  /**
+   * Present, and true, only on an account another user owns and shares with
+   * this one as joint: it belongs to `ownerName`, its transactions are written
+   * on the owner's ledger with the owner's categories and payees, and
+   * `jointPermissions` says which writes the grant allows (all false for a
+   * type shared read-only). Absent on the user's own accounts.
+   */
+  isJoint?: true;
+  ownerName?: string;
+  jointPermissions?: JointPermissions;
+  /**
+   * `false` on a joint row: its balance is not inside `totalAssets`,
+   * `totalLiabilities` or `netWorth`, which are the user's own. Said on the
+   * row because the MCP description is at its byte budget.
+   */
+  inTotals?: false;
+}
+
+/** The joint fields of an LLM account row; nothing for the user's own. */
+function jointFieldsOf(
+  joint: JointAccountRow | undefined,
+): Pick<
+  LlmAccountRow,
+  "isJoint" | "ownerName" | "jointPermissions" | "inTotals"
+> {
+  if (!joint) return {};
+  return {
+    isJoint: true,
+    ownerName: joint.ownerLabel,
+    jointPermissions: { ...joint.jointPermissions },
+    inTotals: false,
+  };
+}
+
+/**
+ * Refuse an account amount (an opening balance, a balance threshold) with more
+ * places than `currencyCode` carries (INV-MONEY-001), inside the caller's write
+ * transaction and before it writes, and return that currency's money
+ * precision for the arithmetic that follows. The currency row is read once.
+ */
+async function assertAccountAmountsPrecision(
+  m: EntityManager,
+  currencyCode: string,
+  amounts: Readonly<Record<string, number | string | null | undefined>>,
+): Promise<number> {
+  const places = await loadCurrencyPlaces(m, [currencyCode]);
+  const currency = precisionCurrencyFor(places, currencyCode);
+  for (const [field, amount] of Object.entries(amounts)) {
+    if (amount === undefined || amount === null) continue;
+    assertAmountPrecision(amount, currency, field);
+  }
+  return moneyDecimalsForCode(places, currencyCode);
+}
+
+/** A raw `decimal_places` column value as `moneyDecimalsFor` reads it. */
+function placesOrNull(
+  value: number | string | null | undefined,
+): number | null {
+  return value === null || value === undefined ? null : Number(value);
 }
 
 /**
@@ -210,15 +327,30 @@ export async function applyAccountBalanceDelta(
   m: EntityManager,
   accountId: string,
   delta: number,
-  options: { openOnly: boolean },
+  options: {
+    openOnly: boolean;
+    /**
+     * The money precision of the account's currency
+     * (`moneyDecimalsFor(currency.decimalPlaces)`). Omitted, the delta is
+     * normalized at the column scale, `MONEY_SCALE`: exact for a delta its
+     * caller already rounded at the account's precision, which every balance
+     * writer does (AGENTS.md "Financial math": round every result, a delta
+     * included).
+     */
+    decimals?: number;
+  },
 ): Promise<number> {
   const closedPredicate = options.openOnly ? " AND is_closed = false" : "";
+  // The delta is rounded at the account currency's precision here and the
+  // stored balance is already at it, so the sum is exact at that precision
+  // and the statement rounds nothing: a coin's -0.00002500 lands exactly,
+  // where the old ROUND(..., 4) left it at zero.
   const updated: unknown = await m.query(
     `UPDATE accounts
-        SET current_balance = ROUND(CAST(current_balance AS numeric) + $1, 4)
+        SET current_balance = CAST(current_balance AS numeric) + $1
       WHERE id = $2${closedPredicate}
       RETURNING id`,
-    [delta, accountId],
+    [roundMoney(delta, options.decimals ?? MONEY_SCALE), accountId],
   );
   return affectedRowCount(updated);
 }
@@ -244,15 +376,18 @@ export async function recalculateUserCurrentBalances(
     accounts.map((a) => a.id),
     userId,
   );
+  // A sum of amounts each stored at the account currency's precision is
+  // exact at it, so the recompute writes it unrounded: rounding at four would
+  // drop a coin's satoshis.
   await manager.query(
     `UPDATE accounts a
-        SET current_balance = ROUND(CAST(COALESCE(a.opening_balance, 0) + COALESCE((
+        SET current_balance = CAST(COALESCE(a.opening_balance, 0) + COALESCE((
               SELECT SUM(t.amount)
                 FROM transactions t
                WHERE t.account_id = a.id
                  AND ${LEDGER_MOVEMENT_PREDICATE}
                  AND t.transaction_date <= $2
-            ), 0) AS numeric), 4)
+            ), 0) AS numeric)
       WHERE a.user_id = $1`,
     [userId, today],
   );
@@ -282,6 +417,9 @@ export class AccountsService {
     private actionHistoryService: ActionHistoryService,
     @Inject(forwardRef(() => ScheduledOccurrenceService))
     private scheduledOccurrenceService: ScheduledOccurrenceService,
+    // AccountsModule reaches DelegationModule through a forwardRef.
+    @Inject(forwardRef(() => JointAccountsService))
+    private jointAccounts: JointAccountsService,
   ) {}
 
   /**
@@ -319,10 +457,28 @@ export class AccountsService {
       openingBalance = 0,
       createInvestmentPair,
       paymentMatching,
+      loanFees,
       ...accountData
     } = createAccountDto;
 
     await this.assertInstitutionOwned(userId, accountData.institutionId);
+
+    // Fees ride on a mortgage's scheduled payment (docs/specs/mortgage-fees.md
+    // section 7); refused before any write on every other path.
+    const isMortgageWithSchedule =
+      accountData.accountType === AccountType.MORTGAGE &&
+      !!createAccountDto.mortgagePaymentFrequency &&
+      !!createAccountDto.paymentStartDate &&
+      !!createAccountDto.sourceAccountId &&
+      !!createAccountDto.amortizationMonths;
+    if (loanFees && loanFees.length > 0 && !isMortgageWithSchedule) {
+      throw new BadRequestException(
+        tr(
+          "errors.loanFees.mortgageScheduleOnly",
+          "Fees can only be added to a mortgage with its scheduled payment.",
+        ),
+      );
+    }
 
     // Payment matching settles mortgages and loans only (docs/specs/
     // loan-installment-settlement.md decision 4); refused before any write.
@@ -345,6 +501,21 @@ export class AccountsService {
       accountData.accountType === AccountType.INVESTMENT
     ) {
       return this.createInvestmentAccountPair(userId, createAccountDto);
+    }
+
+    // A loan or a mortgage is fiat (INV-CRYPTO-001, refused by kind on its
+    // own path), so its opening balance carries at most the fiat four places.
+    // A pure check of the request: it reads nothing, so it refuses before the
+    // delegated path opens its transaction.
+    if (
+      accountData.accountType === AccountType.LOAN ||
+      accountData.accountType === AccountType.MORTGAGE
+    ) {
+      assertAmountPrecision(
+        openingBalance,
+        { code: accountData.currencyCode, decimalPlaces: FIAT_MONEY_DECIMALS },
+        "openingBalance",
+      );
     }
 
     // If creating a loan account with payment details, delegate to loan creation method
@@ -427,7 +598,25 @@ export class AccountsService {
     delete accountData.mortgageType;
     delete accountData.prepaymentMode;
 
-    const saved = await withScopedDb(this.dataSource, (m) => {
+    const saved = await withScopedDb(this.dataSource, async (m) => {
+      // INV-CRYPTO-001, in the transaction that writes the row.
+      await assertAccountCurrencyKindIn(
+        m,
+        accountData.accountType,
+        accountData.currencyCode,
+      );
+      // INV-MONEY-001: the opening balance at the currency's precision.
+      await assertAccountAmountsPrecision(m, accountData.currencyCode, {
+        openingBalance,
+      });
+      // The importers write the asset category on this account's ordinary rows,
+      // which refuse a Transfer category (INV-CATEGORY-001).
+      await assertCategoryTakesCategoryRow(
+        m,
+        userId,
+        accountData.assetCategoryId,
+      );
+      await this.assertCreatedReferencesOwned(m, userId, accountData);
       const repo = m.getRepository(Account);
       const account = repo.create({
         ...accountData,
@@ -453,6 +642,27 @@ export class AccountsService {
   }
 
   /**
+   * The loan reference ids a create stores from the request: the foreign key
+   * accepts another user's id, so each is checked to be the user's own in the
+   * writing transaction, before the write.
+   */
+  private async assertCreatedReferencesOwned(
+    m: EntityManager,
+    userId: string,
+    data: {
+      interestCategoryId?: string | null;
+      overpaymentCategoryId?: string | null;
+      overpaymentPayeeId?: string | null;
+    },
+  ): Promise<void> {
+    if (data.interestCategoryId) {
+      await assertLoanInterestCategory(m, userId, data.interestCategoryId);
+    }
+    await assertCategoryOwned(m, userId, data.overpaymentCategoryId);
+    await assertPayeeOwned(m, userId, data.overpaymentPayeeId);
+  }
+
+  /**
    * Create a linked investment account pair (cash + brokerage).
    * Wrapped in a QueryRunner transaction for atomicity.
    */
@@ -470,6 +680,17 @@ export class AccountsService {
     } = createAccountDto;
 
     return withScopedDb(this.dataSource, async (m) => {
+      // Both halves are INVESTMENT, so the currency is FIAT (INV-CRYPTO-001).
+      await assertAccountCurrencyKindIn(
+        m,
+        AccountType.INVESTMENT,
+        accountData.currencyCode,
+      );
+      await assertAccountAmountsPrecision(m, accountData.currencyCode, {
+        openingBalance,
+      });
+      // Both halves are built from the same request fields.
+      await this.assertCreatedReferencesOwned(m, userId, accountData);
       const repo = m.getRepository(Account);
 
       // Suffixes are localized to the requester's language so the generated
@@ -523,6 +744,7 @@ export class AccountsService {
       futureTransactionsSum?: number;
       lastReconciledDate?: string | null;
       unreconciledCount?: number;
+      provisionalCount?: number;
     })[]
   > {
     return withScopedDb(this.dataSource, async (m) => {
@@ -542,7 +764,8 @@ export class AccountsService {
 
       if (accounts.length === 0) return [];
 
-      // Batch check deletability: count transactions + investment transactions per account in 2 queries
+      // Batch check deletability: count transactions, investment transactions
+      // and the schedules naming each account, one query each
       const accountIds = accounts.map((a) => a.id);
 
       const today = todayYMD();
@@ -564,6 +787,10 @@ export class AccountsService {
         .where("it.accountId IN (:...accountIds)", { accountIds })
         .groupBy("it.accountId")
         .getRawMany();
+      const scheduleCountMap = await countSchedulesReferencingAccounts(
+        m,
+        accountIds,
+      );
       const futureSums: Array<{ accountId: string; futureSum: string }> =
         await m.query(
           `SELECT t.account_id as "accountId",
@@ -633,6 +860,22 @@ export class AccountsService {
         ],
       );
 
+      // The provisional legs inside each `currentBalance` above: its rows,
+      // so dated on or before today. A future-dated leg is in
+      // `futureTransactionsSum`, not in the balance this counts for.
+      const provisional = await loadProvisionalCounts(m, accountIds, [today]);
+
+      // Each account's sums are in its own currency, rounded at its precision.
+      const places = await loadCurrencyPlacesForRead(
+        m,
+        accounts.map((a) => a.currencyCode),
+      );
+      const decimalsOf = new Map(
+        accounts.map((a) => [
+          a.id,
+          moneyDecimalsForCode(places, a.currencyCode),
+        ]),
+      );
       const txCountMap = new Map<string, number>();
       for (const row of txCounts)
         txCountMap.set(row.accountId, parseInt(row.cnt, 10));
@@ -641,7 +884,10 @@ export class AccountsService {
         invTxCountMap.set(row.accountId, parseInt(row.cnt, 10));
       const futureSumMap = new Map<string, number>();
       for (const row of futureSums)
-        futureSumMap.set(row.accountId, roundMoney(Number(row.futureSum)));
+        futureSumMap.set(
+          row.accountId,
+          roundMoney(Number(row.futureSum), decimalsOf.get(row.accountId)),
+        );
       const lastReconciledMap = new Map<string, string>();
       for (const row of lastReconciled)
         lastReconciledMap.set(row.accountId, row.lastReconciledDate);
@@ -655,7 +901,7 @@ export class AccountsService {
       for (const row of currentSums)
         currentBalanceMap.set(
           row.accountId,
-          roundMoney(Number(row.currentBalance)),
+          roundMoney(Number(row.currentBalance), decimalsOf.get(row.accountId)),
         );
 
       return accounts.map((account) => ({
@@ -664,10 +910,12 @@ export class AccountsService {
           currentBalanceMap.get(account.id) ?? account.currentBalance,
         canDelete:
           !(txCountMap.get(account.id) || 0) &&
-          !(invTxCountMap.get(account.id) || 0),
+          !(invTxCountMap.get(account.id) || 0) &&
+          !(scheduleCountMap.get(account.id) || 0),
         futureTransactionsSum: futureSumMap.get(account.id) ?? 0,
         lastReconciledDate: lastReconciledMap.get(account.id) ?? null,
         unreconciledCount: unreconciledCountMap.get(account.id) ?? 0,
+        provisionalCount: provisional.of(account.id, today),
       }));
     });
   }
@@ -691,8 +939,103 @@ export class AccountsService {
   }
 
   /**
+   * `resolveAccountFilter` for a read of transactions that may name an
+   * account another user shares with this one as joint (issue #2953). The
+   * user's own accounts resolve as before. A single name that is none of
+   * them but names a joint account (by name, or by the id `list_accounts`
+   * gave) is read as its OWNER, filtered to that account: the scope the
+   * register takes for a query filtered to exactly one joint account
+   * (`TransactionsController.resolveOwnContextJointScope`), so its categories,
+   * payees and totals are the owner's view of it. A joint account named
+   * beside others is refused rather than mixed into the user's own ledger,
+   * and nothing joint is read while a delegate acts for the user.
+   */
+  async resolveLedgerReadScope(
+    userId: string,
+    names?: string[],
+    scope: "open" | "historical" = "historical",
+  ): Promise<{
+    /** Whose ledger the read runs as: the user, or a joint account's owner. */
+    readAsUserId: string;
+    accountIds?: string[];
+    /** The owner's label when the read is of a joint account. */
+    jointOwnerName?: string;
+    error?: string;
+  }> {
+    const own = await this.resolveAccountFilter(userId, names, scope);
+    if (!own.error || !names?.length || isActingForAnotherUser(userId)) {
+      return { readAsUserId: userId, ...own };
+    }
+    // The grants alone, then the granted account rows (readable in the
+    // grantee's own session, the migration-134 read arm): no balances.
+    const grants = await this.jointAccounts.jointGrantsFor(userId);
+    const joint =
+      grants.size === 0
+        ? []
+        : (
+            await withScopedDb(this.dataSource, (m) =>
+              m.getRepository(Account).find({
+                where: { id: In([...grants.keys()]) },
+                select: ["id", "name", "isClosed"],
+                order: { name: "ASC", id: "ASC" },
+              }),
+            )
+          )
+            .filter((a) => scope === "historical" || !a.isClosed)
+            .flatMap((a) => {
+              const grant = grants.get(a.id);
+              return grant
+                ? [
+                    {
+                      id: a.id,
+                      name: a.name,
+                      ownerLabel: grant.ownerLabel,
+                    },
+                  ]
+                : [];
+            });
+    const matchesFor = (name: string) =>
+      joint.filter(
+        (a) => a.id === name || a.name.toLowerCase() === name.toLowerCase(),
+      );
+    const named = names.filter((name) => matchesFor(name).length > 0);
+    if (named.length === 0) return { readAsUserId: userId, ...own };
+    if (names.length > 1) {
+      return {
+        readAsUserId: userId,
+        error: `"${named[0]}" is an account another user shares with the user as joint, which is read on its own: ask about it with no other account named.`,
+      };
+    }
+    const matches = matchesFor(names[0]);
+    if (matches.length > 1) {
+      return {
+        readAsUserId: userId,
+        error: `More than one account shared with the user is named "${names[0]}": ${matches
+          .map((a) => `${a.ownerLabel}'s (id ${a.id})`)
+          .join(
+            ", ",
+          )}. Ask the user which one, and send its id as the account name.`,
+      };
+    }
+    const [account] = matches;
+    // The register's own decision for a read of one joint account
+    // (`resolveOwnContextJointScope`), so the two never disagree on a refusal.
+    const access = await this.jointAccounts.jointAccessFor(
+      userId,
+      account.id,
+      "read",
+    );
+    return {
+      readAsUserId: access.ownerUserId,
+      accountIds: [account.id],
+      jointOwnerName: account.ownerLabel,
+    };
+  }
+
+  /**
    * Resolve a list of account names to an account-id filter. Case-insensitive
-   * exact match over the user's OPEN accounts. Returns:
+   * exact match over open accounts by default. Historical reads include closed
+   * accounts and accept an ID to disambiguate a reused name. Returns:
    * - `{ accountIds: undefined }` when no names are supplied (treat as "all
    *   accounts");
    * - `{ accountIds }` when every name resolves;
@@ -707,17 +1050,48 @@ export class AccountsService {
   async resolveAccountFilter(
     userId: string,
     names?: string[],
+    scope: "open" | "historical" = "open",
   ): Promise<{ accountIds?: string[]; error?: string }> {
-    if (!names || names.length === 0) return { accountIds: undefined };
+    if (!names?.length) return { accountIds: undefined };
 
-    const accounts = await this.findAll(userId, false);
-    const nameMap = new Map(accounts.map((a) => [a.name.toLowerCase(), a.id]));
-
+    const historical = scope === "historical";
+    const accounts = await this.findAll(userId, historical);
+    const accountsById = new Map(accounts.map((a) => [a.id, a]));
+    const accountsByName = new Map<string, typeof accounts>();
+    for (const account of accounts) {
+      const key = account.name.toLowerCase();
+      const group = accountsByName.get(key);
+      if (group) group.push(account);
+      else accountsByName.set(key, [account]);
+    }
     const accountIds: string[] = [];
     const unresolved: string[] = [];
     for (const name of names) {
-      const id = nameMap.get(name.toLowerCase());
-      if (id) accountIds.push(id);
+      const key = name.toLowerCase();
+      const byId = historical && accountsById.get(key);
+      if (byId) {
+        accountIds.push(byId.id);
+        continue;
+      }
+      const matches = accountsByName.get(key) ?? [];
+      if (historical && matches.length > 1) {
+        const idsFor = (closed: boolean) =>
+          matches
+            .filter((a) => a.isClosed === closed)
+            .map((a) => a.id)
+            .join(", ") || "—";
+        const openIds = idsFor(false);
+        const closedIds = idsFor(true);
+        return {
+          error: tr(
+            "errors.accounts.historicalNameAmbiguous",
+            `Choose an account ID for "${name}". Open: ${openIds}. Closed: ${closedIds}.`,
+            { name, openIds, closedIds },
+          ),
+        };
+      }
+      const match = matches[matches.length - 1];
+      if (match) accountIds.push(match.id);
       else unresolved.push(name);
     }
 
@@ -1021,6 +1395,19 @@ export class AccountsService {
           );
         }
 
+        // An opening balance or a threshold is in the account's (next)
+        // currency: refused, before any write, when it carries more places
+        // than that currency does (INV-MONEY-001).
+        const moneyDecimals = await assertAccountAmountsPrecision(
+          m,
+          updateAccountDto.currencyCode ?? account.currencyCode,
+          {
+            openingBalance: updateAccountDto.openingBalance,
+            lowBalanceThreshold: updateAccountDto.lowBalanceThreshold,
+            highBalanceThreshold: updateAccountDto.highBalanceThreshold,
+          },
+        );
+
         // Currency is locked once the account has transactions. Allowing it to
         // change after that would silently re-denominate existing balances.
         if (
@@ -1058,8 +1445,10 @@ export class AccountsService {
           // difference is a balance chosen for the new currency.
           const replacesOpeningBalance =
             updateAccountDto.openingBalance !== undefined &&
-            roundMoney(Number(updateAccountDto.openingBalance)) !==
-              roundMoney(Number(account.openingBalance));
+            roundMoney(
+              Number(updateAccountDto.openingBalance),
+              moneyDecimals,
+            ) !== roundMoney(Number(account.openingBalance), moneyDecimals);
           const keepsOldOpeningBalance =
             !replacesOpeningBalance && Number(account.openingBalance) !== 0;
           if (keepsOldOpeningBalance || scheduleCount > 0) {
@@ -1070,6 +1459,55 @@ export class AccountsService {
               ),
             );
           }
+
+          // A statement balance is denominated in the account's currency too
+          // (INV-STATEMENT-001). A statement without one, and an account
+          // document, carry no amount to relabel. Every statement writer
+          // locks this account row first in a mode the FOR UPDATE above
+          // excludes, so none can record a balance before this commits.
+          const balancedStatementCount = await m.count(AccountStatement, {
+            where: { accountId: id, statementBalance: Not(IsNull()) },
+          });
+          if (balancedStatementCount > 0) {
+            throw new BadRequestException(
+              tr(
+                "errors.accounts.changeCurrencyWithStatementBalances",
+                "This account has statements with a recorded balance. Clear those balances or delete the statements before changing its currency.",
+              ),
+            );
+          }
+        }
+
+        // INV-CRYPTO-001: the type and the currency's kind agree after the
+        // update. Checked only when either moves, before any write.
+        const nextAccountType =
+          updateAccountDto.accountType ?? account.accountType;
+        const nextCurrencyCode =
+          updateAccountDto.currencyCode ?? account.currencyCode;
+        if (
+          nextAccountType !== account.accountType ||
+          nextCurrencyCode !== account.currencyCode
+        ) {
+          await assertAccountCurrencyKindIn(
+            m,
+            nextAccountType,
+            nextCurrencyCode,
+          );
+        }
+        // The linked-half mirror below copies a new currency to the partner,
+        // and a pair's halves are both INVESTMENT: the partner must agree too,
+        // so a pair half is never re-typed into a CRYPTO account beside a
+        // coin-denominated INVESTMENT partner (a CRYPTO account is never
+        // paired).
+        if (
+          account.linkedAccountId &&
+          nextCurrencyCode !== account.currencyCode
+        ) {
+          await assertAccountCurrencyKindIn(
+            m,
+            AccountType.INVESTMENT,
+            nextCurrencyCode,
+          );
         }
 
         const before = { ...account };
@@ -1088,6 +1526,7 @@ export class AccountsService {
           // Adjust currentBalance by the difference
           account.currentBalance = roundMoney(
             Number(account.currentBalance) + difference,
+            moneyDecimals,
           );
         }
 
@@ -1116,6 +1555,8 @@ export class AccountsService {
           // rather than re-deriving it from a stale relation object.
           account.institutionRef = null;
         }
+        if (updateAccountDto.icon !== undefined)
+          account.icon = updateAccountDto.icon || null;
         if (updateAccountDto.creditLimit !== undefined)
           account.creditLimit = updateAccountDto.creditLimit;
         if (updateAccountDto.interestRate !== undefined)
@@ -1141,6 +1582,8 @@ export class AccountsService {
           account.isFavourite = updateAccountDto.isFavourite;
         if (updateAccountDto.excludeFromNetWorth !== undefined)
           account.excludeFromNetWorth = updateAccountDto.excludeFromNetWorth;
+        if (updateAccountDto.isTaxAdvantaged !== undefined)
+          account.isTaxAdvantaged = updateAccountDto.isTaxAdvantaged;
         if (updateAccountDto.favouriteSortOrder !== undefined)
           account.favouriteSortOrder = updateAccountDto.favouriteSortOrder;
         // Credit card statement fields (only for credit card accounts)
@@ -1163,7 +1606,7 @@ export class AccountsService {
           account.paymentFrequency = updateAccountDto.paymentFrequency;
         if (updateAccountDto.paymentStartDate !== undefined)
           account.paymentStartDate = updateAccountDto.paymentStartDate
-            ? new Date(updateAccountDto.paymentStartDate)
+            ? ensureYMD(updateAccountDto.paymentStartDate)
             : null;
         // A value difference, not the field being sent: the form resends it.
         // The schedule and the settlement rules follow it after the save.
@@ -1189,6 +1632,39 @@ export class AccountsService {
             account.currencyCode,
           );
           account.sourceAccountId = nextSourceId;
+        }
+        // Ownership of an id this write stores, checked only when it differs
+        // from the stored one (the form resends it) and before the save.
+        if (
+          updateAccountDto.principalCategoryId &&
+          updateAccountDto.principalCategoryId !== account.principalCategoryId
+        ) {
+          await assertCategoryOwned(
+            m,
+            userId,
+            updateAccountDto.principalCategoryId,
+          );
+        }
+        if (
+          updateAccountDto.overpaymentCategoryId &&
+          updateAccountDto.overpaymentCategoryId !==
+            account.overpaymentCategoryId
+        ) {
+          await assertCategoryOwned(
+            m,
+            userId,
+            updateAccountDto.overpaymentCategoryId,
+          );
+        }
+        if (
+          updateAccountDto.overpaymentPayeeId &&
+          updateAccountDto.overpaymentPayeeId !== account.overpaymentPayeeId
+        ) {
+          await assertPayeeOwned(
+            m,
+            userId,
+            updateAccountDto.overpaymentPayeeId,
+          );
         }
         if (updateAccountDto.principalCategoryId !== undefined)
           account.principalCategoryId = updateAccountDto.principalCategoryId;
@@ -1227,11 +1703,23 @@ export class AccountsService {
           account.overpaymentPayeeId = updateAccountDto.overpaymentPayeeId;
         if (updateAccountDto.fxFeePercent !== undefined)
           account.fxFeePercent = updateAccountDto.fxFeePercent;
-        if (updateAccountDto.assetCategoryId !== undefined)
+        if (updateAccountDto.assetCategoryId !== undefined) {
+          // A value difference: a form resends the category the account holds.
+          if (
+            updateAccountDto.assetCategoryId !==
+            (account.assetCategoryId ?? undefined)
+          ) {
+            await assertCategoryTakesCategoryRow(
+              m,
+              userId,
+              updateAccountDto.assetCategoryId,
+            );
+          }
           account.assetCategoryId = updateAccountDto.assetCategoryId;
+        }
         if (updateAccountDto.dateAcquired !== undefined)
           account.dateAcquired = updateAccountDto.dateAcquired
-            ? new Date(updateAccountDto.dateAcquired)
+            ? ensureYMD(updateAccountDto.dateAcquired)
             : null;
         if (updateAccountDto.linkedLoanAccountId !== undefined)
           account.linkedLoanAccountId = updateAccountDto.linkedLoanAccountId;
@@ -1249,15 +1737,26 @@ export class AccountsService {
         }
         if (updateAccountDto.termMonths !== undefined) {
           account.termMonths = updateAccountDto.termMonths || null;
-          // Recalculate termEndDate when termMonths changes
-          if (updateAccountDto.termMonths > 0 && account.paymentStartDate) {
-            account.termEndDate = mortgageTermEndDate(
-              new Date(account.paymentStartDate),
-              updateAccountDto.termMonths,
-            );
-          } else {
-            account.termEndDate = null;
-          }
+        }
+        // The term ends `termMonths` after the first payment, so a change of
+        // either moves it. A start date resent unchanged is not a change, and
+        // an account that states no term keeps the end date it holds.
+        const paymentStartMoved =
+          (account.paymentStartDate
+            ? ensureYMD(account.paymentStartDate)
+            : null) !==
+          (before.paymentStartDate ? ensureYMD(before.paymentStartDate) : null);
+        if (
+          updateAccountDto.termMonths !== undefined ||
+          (paymentStartMoved && account.termMonths)
+        ) {
+          account.termEndDate =
+            account.termMonths && account.paymentStartDate
+              ? mortgageTermEndDate(
+                  account.paymentStartDate,
+                  account.termMonths,
+                )
+              : null;
         }
         if (updateAccountDto.amortizationMonths !== undefined)
           account.amortizationMonths = updateAccountDto.amortizationMonths;
@@ -1265,7 +1764,8 @@ export class AccountsService {
         // (docs/specs/loan-installment-settlement.md section 14.3). A value
         // difference, not the field being sent: the form resends it.
         const amountOrNull = (value: number | string | null | undefined) =>
-          value == null ? null : roundMoney(Number(value));
+          // A loan's or mortgage's principal: fiat (INV-CRYPTO-001).
+          value == null ? null : roundMoney(Number(value), FIAT_MONEY_DECIMALS);
         const originalPrincipalChanged =
           updateAccountDto.originalPrincipal !== undefined &&
           amountOrNull(updateAccountDto.originalPrincipal) !==
@@ -1298,12 +1798,20 @@ export class AccountsService {
 
         // Keep a linked investment pair (cash <-> brokerage) in sync. Both halves
         // represent one real-world account, so shared attributes -- currency,
-        // institution and the name -- propagate to the partner automatically.
+        // institution, icon, the tax-advantaged flag and the name -- propagate
+        // to the partner automatically.
         const currencyChanged = updateAccountDto.currencyCode !== undefined;
         const institutionChanged = updateAccountDto.institutionId !== undefined;
+        const iconChanged = updateAccountDto.icon !== undefined;
+        const taxAdvantagedChanged =
+          updateAccountDto.isTaxAdvantaged !== undefined;
         const nameChanged = updateAccountDto.name !== undefined;
         const linkedAccount =
-          (currencyChanged || institutionChanged || nameChanged) &&
+          (currencyChanged ||
+            institutionChanged ||
+            iconChanged ||
+            taxAdvantagedChanged ||
+            nameChanged) &&
           account.linkedAccountId &&
           account.accountType === AccountType.INVESTMENT
             ? await m.findOne(Account, {
@@ -1363,6 +1871,14 @@ export class AccountsService {
             linkedAccount.institutionId = updateAccountDto.institutionId;
             linkedChanged = true;
           }
+          if (iconChanged) {
+            linkedAccount.icon = account.icon;
+            linkedChanged = true;
+          }
+          if (taxAdvantagedChanged) {
+            linkedAccount.isTaxAdvantaged = account.isTaxAdvantaged;
+            linkedChanged = true;
+          }
           if (linkedChanged) {
             // The changed columns only. The other half was read without a lock,
             // and `save` writes every column that differs from a fresh read --
@@ -1373,6 +1889,8 @@ export class AccountsService {
               name: linkedAccount.name,
               currencyCode: linkedAccount.currencyCode,
               institutionId: linkedAccount.institutionId,
+              icon: linkedAccount.icon,
+              isTaxAdvantaged: linkedAccount.isTaxAdvantaged,
             });
           }
         }
@@ -1409,38 +1927,62 @@ export class AccountsService {
     return savedAccount;
   }
 
-  /** Refuses the delete of an account that holds any ledger row. */
-  private async assertAccountEmpty(
+  /**
+   * The ledger rows and schedules naming the account, as counts. A cheap
+   * pre-check for the account list; the delete itself refuses on every kind
+   * `findAccountReferences` finds, so `canDelete` from the list can say true
+   * where the delete's 409 lists more (`getTransactionCount` asks the finder).
+   */
+  private async countDeletionBlockers(
     m: EntityManager,
     accountId: string,
-  ): Promise<void> {
+  ): Promise<{
+    transactionCount: number;
+    investmentTransactionCount: number;
+    scheduledTransactionCount: number;
+  }> {
     const transactionCount = await m.getRepository(Transaction).count({
       where: { accountId },
     });
-    if (transactionCount > 0) {
-      throw new BadRequestException(
-        tr(
-          "errors.accounts.deleteWithTransactions",
-          `Cannot delete account with ${transactionCount} transaction(s). Close the account instead.`,
-          { transactionCount },
-        ),
-      );
-    }
-
     // includes VOID rows: records read -- a VOID row is still a row the
     // delete would destroy.
     const investmentTransactionCount = await m
       .getRepository(InvestmentTransaction)
       .count({ where: { accountId } });
-    if (investmentTransactionCount > 0) {
-      throw new BadRequestException(
-        tr(
-          "errors.accounts.deleteWithInvestmentTransactions",
-          `Cannot delete account with ${investmentTransactionCount} investment transaction(s). Close the account instead.`,
-          { investmentTransactionCount },
-        ),
-      );
-    }
+    // The schema takes these with the account (issue #2028): refused like the
+    // ledger rows, never destroyed without a word.
+    const scheduledTransactionCount =
+      (await countSchedulesReferencingAccounts(m, [accountId])).get(
+        accountId,
+      ) ?? 0;
+    return {
+      transactionCount,
+      investmentTransactionCount,
+      scheduledTransactionCount,
+    };
+  }
+
+  /**
+   * Refuses (409 RECORD_IN_USE, with the counts) the delete of an account that
+   * any other row still uses. The loan's own payment schedule is not counted:
+   * `delete` removes it.
+   */
+  private async assertAccountUnreferenced(
+    m: EntityManager,
+    userId: string,
+    account: { id: string; name: string },
+  ): Promise<void> {
+    const references = await findAccountReferences(m, userId, account.id);
+    if (references.length === 0) return;
+    const summary = recordInUseSummary(references);
+    throw recordInUseException(
+      tr(
+        "errors.accounts.inUse",
+        `Account "${account.name}" cannot be deleted: it is still used by ${summary}. Remove these first, or close the account instead.`,
+        { name: account.name, summary },
+      ),
+      references,
+    );
   }
 
   /**
@@ -1501,30 +2043,22 @@ export class AccountsService {
         userId,
         account,
       );
-      // The pair closes as one, so both ledgers have to be empty -- checking
-      // only the addressed half would let a brokerage close over a cash
-      // balance the user still has.
+      // The pair closes as one, so the checks below run over both halves.
       const halves = linkedHalf ? [account, linkedHalf] : [account];
 
-      // Check if balance is not zero (under lock, so no race)
-      for (const half of halves) {
-        if (Number(half.currentBalance) !== 0) {
-          throw new BadRequestException(
-            tr(
-              "errors.accounts.closeNonZeroBalance",
-              `Cannot close account with non-zero balance. Current balance: ${half.currentBalance}`,
-              { currentBalance: half.currentBalance },
-            ),
-          );
-        }
-      }
-
-      // A row dated after today is not in `current_balance` yet, so "zero now"
-      // is not "zero including what is already booked": an empty account with
-      // a -25.00 row dated next week closed, and on that date the due-balance
-      // pass moved the closed account to -25.00, a balance the user cannot
-      // touch without reopening it (A26-M12). Checked under the row lock
-      // above, over both halves of a pair; a VOID row moves nothing.
+      // A non-zero balance does not stop a close. A closed account is frozen:
+      // its balance stays as it was and keeps counting towards net worth and
+      // the other balance totals (unless the account is excluded from net
+      // worth), and changing it means reopening the account. What a close
+      // must not allow is a balance that moves *after* it, which is what the
+      // two checks below refuse.
+      //
+      // A row dated after today is not in `current_balance` yet, so closing
+      // over it would let the due-balance pass move the closed account on that
+      // date (an empty account with a -25.00 row dated next week closed, and
+      // then sat at -25.00, a balance the user cannot touch without reopening
+      // it: A26-M12). Checked under the row lock above, over both halves of a
+      // pair; a VOID row moves nothing.
       const [pending]: { n: number }[] = await m.query(
         `SELECT count(*)::int AS n
            FROM transactions
@@ -1545,28 +2079,36 @@ export class AccountsService {
       }
 
       // A brokerage's `current_balance` is deliberately kept at 0 and its worth
-      // lives in its holdings, so the balance check above says nothing about
-      // whether it still holds securities. Without this, closing an account
-      // full of positions succeeded silently.
+      // lives in its holdings, so the balance says nothing about whether it
+      // still holds securities. Without this, closing an account full of
+      // positions succeeded silently. "Holds" is the portfolio's own predicate
+      // (`HELD_QUANTITY_THRESHOLD`): a residue below it is not shown on the
+      // Investments page, and refusing over it left a user with an account
+      // reading 0 holdings that could not be closed (#2271). The refusal names
+      // the securities, so the reader knows what to sell or transfer.
       if (account.accountType === AccountType.INVESTMENT) {
-        const openPositions = await m.count(Holding, {
-          where: {
-            accountId: In(halves.map((half) => half.id)),
-            quantity: Not(0),
-          },
-        });
-        if (openPositions > 0) {
+        const held: { symbol: string }[] = await m.query(
+          `SELECT DISTINCT s.symbol AS symbol
+             FROM holdings h
+             JOIN securities s ON s.id = h.security_id
+            WHERE h.account_id = ANY($1)
+              AND ABS(h.quantity) >= $2
+            ORDER BY s.symbol`,
+          [halves.map((half) => half.id), HELD_QUANTITY_THRESHOLD],
+        );
+        if (held.length > 0) {
+          const symbols = held.map((row) => row.symbol).join(", ");
           throw new BadRequestException(
             tr(
               "errors.accounts.closeWithHoldings",
-              `Cannot close an investment account that still holds securities. It has ${openPositions} holding(s) with a non-zero quantity; sell or transfer them first.`,
-              { holdingCount: openPositions },
+              `Cannot close an investment account that still holds securities (${symbols}); sell or transfer them first.`,
+              { symbols },
             ),
           );
         }
       }
 
-      const closedDate = new Date();
+      const closedDate = todayYMD();
       account.isClosed = true;
       account.closedDate = closedDate;
 
@@ -1657,11 +2199,21 @@ export class AccountsService {
    *   a throw rather than reporting success. The ledger mutation shares this
    *   transaction, so the throw rolls it back too.
    */
-  async updateBalance(accountId: string, amount: number): Promise<Account> {
+  async updateBalance(
+    accountId: string,
+    amount: number,
+    /**
+     * The money precision of the account's currency, when the caller holds it
+     * (`moneyDecimalsFor(currency.decimalPlaces)`); the delta is rounded at
+     * it (see `applyAccountBalanceDelta`).
+     */
+    decimals?: number,
+  ): Promise<Account> {
     // One statement: lock, re-check `is_closed`, apply the delta, report back.
     return withScopedDb(this.dataSource, async (m) => {
       const affected = await applyAccountBalanceDelta(m, accountId, amount, {
         openOnly: true,
+        decimals,
       });
       if (affected === 0) {
         // No row matched: either the account is gone or it is closed. Tell those
@@ -1735,18 +2287,30 @@ export class AccountsService {
    * loaded before the transaction would also write back every other column from
    * that snapshot, so a concurrent rename or opening-balance edit would be
    * reverted by a balance recalculation.
+   *
+   * `openOnly` is `updateBalance`'s refusal for the future-dated form of the
+   * same write: a write that puts a row into the account passes it, and a
+   * closed account is refused under the lock above, before the recompute, so
+   * a close that committed while the write waited is seen here (the write's
+   * own open check read the account before it). A recompute that only
+   * repairs or removes (a delete, an undo, the nightly fold) leaves it off.
    */
   async recalculateCurrentBalance(
     userId: string,
     accountId: string,
+    options: { openOnly?: boolean } = {},
   ): Promise<Account> {
-    const balanceSql = `SELECT COALESCE(a.opening_balance, 0) + COALESCE(SUM(t.amount), 0) as balance
+    // The currency's places ride along, so the recompute rounds at the
+    // account's own precision without a second read.
+    const balanceSql = `SELECT COALESCE(a.opening_balance, 0) + COALESCE(SUM(t.amount), 0) as balance,
+            c.decimal_places as "decimalPlaces", a.is_closed AS "isClosed"
        FROM accounts a
+       LEFT JOIN currencies c ON c.code = a.currency_code
        LEFT JOIN transactions t ON t.account_id = a.id
          AND ${LEDGER_MOVEMENT_PREDICATE}
          AND t.transaction_date <= $2
       WHERE a.id = $1
-      GROUP BY a.id, a.opening_balance`;
+      GROUP BY a.id, a.opening_balance, c.decimal_places, a.is_closed`;
 
     const today = todayYMD();
 
@@ -1754,10 +2318,11 @@ export class AccountsService {
       // First statement of the transaction, before the ledger is read.
       await lockAccountsForBalanceWrite(m, [accountId], userId);
 
-      const result: { balance: string }[] = await m.query(balanceSql, [
-        accountId,
-        today,
-      ]);
+      const result: {
+        balance: string;
+        decimalPlaces?: number | string | null;
+        isClosed?: boolean;
+      }[] = await m.query(balanceSql, [accountId, today]);
       if (result.length === 0) {
         throw new NotFoundException(
           tr(
@@ -1767,8 +2332,19 @@ export class AccountsService {
           ),
         );
       }
+      if (options.openOnly && result[0].isClosed === true) {
+        throw new BadRequestException(
+          tr(
+            "errors.accounts.modifyBalanceClosed",
+            "Cannot modify balance of a closed account",
+          ),
+        );
+      }
 
-      const newBalance = roundMoney(Number(result[0].balance));
+      const newBalance = roundMoney(
+        Number(result[0].balance),
+        moneyDecimalsFor(placesOrNull(result[0].decimalPlaces)),
+      );
       await m.query(`UPDATE accounts SET current_balance = $1 WHERE id = $2`, [
         newBalance,
         accountId,
@@ -1790,21 +2366,27 @@ export class AccountsService {
     userId: string,
     accountId: string,
   ): Promise<number> {
-    const result: { balance: string }[] = await withScopedDb(
-      this.dataSource,
-      (m) =>
-        m.query(
-          `SELECT COALESCE(a.opening_balance, 0) + COALESCE(SUM(t.amount), 0) AS balance
+    const result: {
+      balance: string;
+      decimalPlaces?: number | string | null;
+    }[] = await withScopedDb(this.dataSource, (m) =>
+      m.query(
+        `SELECT COALESCE(a.opening_balance, 0) + COALESCE(SUM(t.amount), 0) AS balance,
+                c.decimal_places AS "decimalPlaces"
          FROM accounts a
+         LEFT JOIN currencies c ON c.code = a.currency_code
          LEFT JOIN transactions t ON t.account_id = a.id
            AND t.user_id = $2
            AND ${LEDGER_MOVEMENT_PREDICATE}
         WHERE a.id = $1 AND a.user_id = $2
-        GROUP BY a.id, a.opening_balance`,
-          [accountId, userId],
-        ),
+        GROUP BY a.id, a.opening_balance, c.decimal_places`,
+        [accountId, userId],
+      ),
     );
-    return roundMoney(Number(result?.[0]?.balance ?? 0));
+    return roundMoney(
+      Number(result?.[0]?.balance ?? 0),
+      moneyDecimalsFor(placesOrNull(result?.[0]?.decimalPlaces)),
+    );
   }
 
   /**
@@ -1833,6 +2415,9 @@ export class AccountsService {
       missingRatePairs: [],
       assetsFxComplete: true,
       liabilitiesFxComplete: true,
+      provisionalCount: 0,
+      assetsProvisionalCount: 0,
+      liabilitiesProvisionalCount: 0,
     };
 
     const pairs = new Set(month.missingRatePairs);
@@ -1856,9 +2441,16 @@ export class AccountsService {
       month.assetsFxComplete && accountsFxComplete && pricesComplete;
     const liabilitiesComplete = month.liabilitiesFxComplete;
     const fxComplete = month.fxComplete && accountsFxComplete;
-    const knownAssetsSubtotal = roundMoney(month.assets);
-    const knownLiabilitiesSubtotal = roundMoney(month.liabilities);
-    const knownNetWorthSubtotal = roundMoney(month.netWorth);
+    // Reporting-currency figures: a coin is never the reporting currency.
+    const knownAssetsSubtotal = roundMoney(month.assets, FIAT_MONEY_DECIMALS);
+    const knownLiabilitiesSubtotal = roundMoney(
+      month.liabilities,
+      FIAT_MONEY_DECIMALS,
+    );
+    const knownNetWorthSubtotal = roundMoney(
+      month.netWorth,
+      FIAT_MONEY_DECIMALS,
+    );
 
     return {
       totalAssets: assetsComplete ? knownAssetsSubtotal : null,
@@ -1874,30 +2466,96 @@ export class AccountsService {
       missingRatePairs: [...pairs].sort(),
       unpricedSecurityIds: [...unpriced.keys()].sort(),
       unpricedSymbols: [...unpriced.values()].sort(),
+      provisionalCount: month.provisionalCount,
+      assetsProvisionalCount: month.assetsProvisionalCount,
+      liabilitiesProvisionalCount: month.liabilitiesProvisionalCount,
     };
   }
 
   /**
    * Get account summary statistics for a user
    */
-  async getSummary(
-    userId: string,
-  ): Promise<{ totalAccounts: number; totalBalance: number } & NetWorthTotals> {
-    // Closed accounts are not counted or summed below, but their snapshots
-    // still count towards net worth, so their positions qualify it too.
+  async getSummary(userId: string): Promise<
+    {
+      totalAccounts: number;
+      /** Book balances converted into the default currency; `null` unless every one converted. */
+      totalBalance: number | null;
+      /** What converted, in the default currency; beside a `null` `totalBalance`. */
+      knownTotalBalanceSubtotal: number;
+      /** The currency `totalBalance` is in: the default currency. */
+      totalBalanceCurrency: string;
+      /** False when `totalBalance` is `null`; the response's `fxComplete` is the net-worth snapshot's. */
+      totalBalanceFxComplete: boolean;
+      /** `"CAD->USD"` for each pair `totalBalance` lacks; the snapshot's are `missingRatePairs`. */
+      totalBalanceMissingRatePairs: string[];
+      /** The provisional legs inside `knownTotalBalanceSubtotal`: the sum over the accounts that converted. */
+      totalBalanceProvisionalCount: number;
+    } & NetWorthTotals
+  > {
+    // totalAccounts counts open accounts. totalBalance also sums a closed
+    // account that still holds a balance (`accountCarriesBalance`), which net
+    // worth counts too; a closed account at zero adds nothing to either. Every
+    // account's snapshot feeds the net-worth totals, so a closed account's
+    // positions qualify them as well.
     const allAccounts = await this.findAll(userId, true);
     const accounts = allAccounts.filter((account) => !account.isClosed);
+    const balanceAccounts = allAccounts.filter(accountCarriesBalance);
 
-    // totalBalance is the raw book-balance sum across accounts. Assets,
+    // totalBalance is the book-balance sum across accounts, converted into the
+    // default currency (null when a rate is missing). Assets,
     // liabilities and net worth are derived from the same canonical source as
     // the dashboard Net Worth widget and the `get_account_balances` tool
     // (the latest monthly net-worth snapshot) so every surface reports an
     // identical net worth. The previous naive currentBalance classification
     // here ignored brokerage market value and futureTransactionsSum, producing
     // a different number than the rest of the app.
-    const totalBalance = sumMoney(
-      accounts.map((account) => Number(account.currentBalance)),
+    //
+    const defaultCurrency = await resolveUserDefaultCurrency(
+      this.dataSource,
+      userId,
     );
+    // A summary read is not a licence to wait on a provider fetch: a missing
+    // rate is a null total naming its pair (`fetchMissing: false`). The
+    // resolver always has a date, so the dateless slot is answered for today
+    // through the same door rather than with a newest-rate read.
+    const asOf = todayYMD();
+    const rateForDate = (from: string, to: string, date: string) =>
+      this.exchangeRateService.getRateForDate(from, to, date, {
+        fetchMissing: false,
+      });
+    const rateFor = memoizedRateResolver(
+      {
+        getRateForDate: rateForDate,
+        getLatestRate: (from, to) => rateForDate(from, to, asOf),
+      },
+      defaultCurrency,
+      asOf,
+    );
+    const balanceTotal = new FxAggregate();
+    // An account whose balance did not convert is outside the subtotal and
+    // outside its provisional count (docs/specs/provisional-amounts.md s.8).
+    let convertedProvisional = 0;
+    for (const account of balanceAccounts) {
+      const amount = Number(account.currentBalance);
+      if (account.currencyCode === defaultCurrency) {
+        balanceTotal.addConverted(amount);
+      } else if (amount !== 0) {
+        // Zero is zero at any rate; only a real balance needs one.
+        const rate = await rateFor(account.currencyCode);
+        // Held as the amount and the rate, folded exactly (INV-REPORT-005).
+        balanceTotal.add(
+          rate === null ? null : FxConversion.multiply(amount, rate),
+          account.currencyCode,
+          defaultCurrency,
+        );
+        if (rate === null) continue;
+      }
+      // Each balance's count is over the rows inside its `currentBalance`
+      // (`findAll`), so the total's is their sum.
+      convertedProvisional += account.provisionalCount ?? 0;
+    }
+    // Read at the default currency's own places, as the reports read theirs.
+    const places = await reportPlacesOf(this.dataSource, defaultCurrency);
 
     const marketValues =
       await this.portfolioService.getAccountMarketValues(userId);
@@ -1909,7 +2567,12 @@ export class AccountsService {
 
     return {
       totalAccounts: accounts.length,
-      totalBalance,
+      totalBalance: balanceTotal.totalAt(places),
+      knownTotalBalanceSubtotal: balanceTotal.knownSubtotalAt(places),
+      totalBalanceCurrency: defaultCurrency,
+      totalBalanceFxComplete: balanceTotal.isComplete,
+      totalBalanceMissingRatePairs: balanceTotal.missingPairs,
+      totalBalanceProvisionalCount: convertedProvisional,
       ...totals,
     };
   }
@@ -1974,8 +2637,19 @@ export class AccountsService {
     const allAccounts = await this.findAll(userId, true);
     const marketValues =
       await this.portfolioService.getAccountMarketValues(userId);
+    // The accounts other users share with this one as joint, listed beside
+    // the user's own as `GET /accounts` lists them (issue #2953), and passed
+    // through the same filters. Not while a delegate acts for the user: the
+    // grant is the person's, not the session's.
+    const jointRows: JointAccountRow[] = isActingForAnotherUser(userId)
+      ? []
+      : await this.jointAccounts.jointAccountsFor(userId);
+    const jointById = new Map(jointRows.map((a) => [a.id, a]));
 
-    let accounts = allAccounts;
+    let accounts: Array<(typeof allAccounts)[number] | JointAccountRow> = [
+      ...allAccounts,
+      ...jointRows,
+    ];
     if (status === "open") {
       accounts = accounts.filter((a) => !a.isClosed);
     } else if (status === "closed") {
@@ -2005,9 +2679,13 @@ export class AccountsService {
     // Resolve institution names for the filtered set in a single batch query
     // rather than relying on a relation findAll does not load. Skip the query
     // entirely when none of the remaining accounts reference an institution.
+    // A joint account's institution is the owner's, outside this lookup.
     const institutionIds = Array.from(
       new Set(
-        accounts.map((a) => a.institutionId).filter((id): id is string => !!id),
+        accounts
+          .filter((a) => !jointById.has(a.id))
+          .map((a) => a.institutionId)
+          .filter((id): id is string => !!id),
       ),
     );
     const institutionNameMap = new Map<string, string>();
@@ -2050,12 +2728,30 @@ export class AccountsService {
         missingPairs.add(`${currency}->${defaultCurrency}`);
         return null;
       }
-      return roundMoney(amount * rate);
+      return roundMoney(amount * rate, FIAT_MONEY_DECIMALS);
     };
+
+    // Each account's own figures round at its currency's precision, read once.
+    const places = await withScopedDb(this.dataSource, (m) =>
+      loadCurrencyPlacesForRead(
+        m,
+        accounts.map((a) => a.currencyCode),
+      ),
+    );
+    const decimalsOf = (a: (typeof accounts)[number]): number =>
+      moneyDecimalsForCode(places, a.currencyCode);
 
     // A brokerage's figure is its market value. An account absent from the map
     // holds no position, which is zero rather than an unpriced holding; one
     // present with a null `marketValue` is unknown, and its balance is null.
+    //
+    // The market values are the user's own positions: a jointly shared
+    // brokerage's holdings are the owner's and are not valued here, so its
+    // market value is unknown (null, `valuationComplete` false), never the
+    // zero an absent entry would otherwise read as.
+    const isJointBrokerage = (a: (typeof accounts)[number]): boolean =>
+      jointById.has(a.id) &&
+      a.accountSubType === AccountSubType.INVESTMENT_BROKERAGE;
     const marketValueOf = (
       a: (typeof accounts)[number],
     ): AccountMarketValue | undefined =>
@@ -2067,33 +2763,46 @@ export class AccountsService {
     const ledgerBalance = (a: (typeof accounts)[number]): number =>
       roundMoney(
         Number(a.currentBalance) + Number(a.futureTransactionsSum ?? 0),
+        decimalsOf(a),
       );
     const balanceOf = (a: (typeof accounts)[number]): number | null => {
       if (!isBrokerage(a)) return ledgerBalance(a);
+      if (isJointBrokerage(a)) return null;
       const value = marketValueOf(a);
       if (!value) return 0;
-      return value.marketValue === null ? null : roundMoney(value.marketValue);
+      // A brokerage's market value is investment money: fiat.
+      return value.marketValue === null
+        ? null
+        : roundMoney(value.marketValue, FIAT_MONEY_DECIMALS);
     };
     const knownBalanceOf = (a: (typeof accounts)[number]): number => {
       if (!isBrokerage(a)) return ledgerBalance(a);
-      return roundMoney(marketValueOf(a)?.knownMarketValueSubtotal ?? 0);
+      return roundMoney(
+        marketValueOf(a)?.knownMarketValueSubtotal ?? 0,
+        FIAT_MONEY_DECIMALS,
+      );
     };
     // LINEAR and INTEREST_ONLY mortgages carry a dated installment in place of
     // the payment they do not store (spec section 5.6). Only loan balances feed
     // it, and a loan is never a brokerage, so the known value is the balance.
+    // The user's own loans only: a joint loan's schedule is the owner's.
+    const ownAccounts = accounts.filter((a) => !jointById.has(a.id));
     const installmentFacts = await derivedInstallmentFacts(
       this.dataSource,
       this.scheduledOccurrenceService,
       userId,
-      accounts,
-      new Map(accounts.map((a) => [a.id, -knownBalanceOf(a)])),
+      ownAccounts,
+      new Map(ownAccounts.map((a) => [a.id, -knownBalanceOf(a)])),
     );
 
     const accountList: LlmAccountRow[] = [];
     for (const a of accounts) {
       const balance = balanceOf(a);
       const knownBalanceSubtotal = knownBalanceOf(a);
-      const currentBalance = roundMoney(Number(a.currentBalance));
+      const currentBalance = roundMoney(
+        Number(a.currentBalance),
+        decimalsOf(a),
+      );
       // Same currency is 1:1 by definition and asks the rate table nothing.
       const exchangeRate =
         a.currencyCode === defaultCurrency ? 1 : await rateFor(a.currencyCode);
@@ -2104,7 +2813,10 @@ export class AccountsService {
         subType: a.accountSubType ?? null,
         balance,
         knownBalanceSubtotal,
-        valuationComplete: marketValueOf(a)?.valuationComplete ?? true,
+        provisionalCount: a.provisionalCount ?? 0,
+        valuationComplete: isJointBrokerage(a)
+          ? false
+          : (marketValueOf(a)?.valuationComplete ?? true),
         currentBalance,
         creditLimit: a.creditLimit ?? null,
         interestRate: a.interestRate ?? null,
@@ -2123,6 +2835,7 @@ export class AccountsService {
         exchangeRate,
         isClosed: a.isClosed,
         excludeFromNetWorth: a.excludeFromNetWorth,
+        isTaxAdvantaged: a.isTaxAdvantaged === true,
         institutionName: a.institutionId
           ? (institutionNameMap.get(a.institutionId) ?? null)
           : null,
@@ -2145,10 +2858,13 @@ export class AccountsService {
             : null,
         nextInstallment: installmentFacts.get(a.id)?.nextInstallment ?? null,
         bullet: installmentFacts.get(a.id)?.bullet ?? null,
+        ...jointFieldsOf(jointById.get(a.id)),
       });
     }
 
     // The totals are global: every account counts, whatever the filters kept.
+    // They are the user's own (`JointNetWorthScope` is a page's, never an AI
+    // tool's), so a joint account is listed but outside them.
     const totals = await this.latestNetWorthTotals(
       userId,
       allAccounts,
@@ -2175,79 +2891,85 @@ export class AccountsService {
   ): Promise<{
     transactionCount: number;
     investmentTransactionCount: number;
+    scheduledTransactionCount: number;
     canDelete: boolean;
   }> {
     // Verify account belongs to user
     await this.findOne(userId, accountId);
 
     return withScopedDb(this.dataSource, async (m) => {
-      const transactionCount = await m.getRepository(Transaction).count({
-        where: { accountId },
-      });
-
-      // includes VOID rows: records read -- a VOID row is still a row the
-      // delete would destroy.
-      const investmentTransactionCount = await m
-        .getRepository(InvestmentTransaction)
-        .count({
-          where: { accountId },
-        });
-
-      return {
-        transactionCount,
-        investmentTransactionCount,
-        canDelete: transactionCount === 0 && investmentTransactionCount === 0,
-      };
+      const counts = await this.countDeletionBlockers(m, accountId);
+      // The same finder the delete refuses on, so the answer cannot disagree.
+      const references = await findAccountReferences(m, userId, accountId);
+      return { ...counts, canDelete: references.length === 0 };
     });
   }
 
   /**
-   * Permanently delete an account (only if it has no transactions)
+   * Permanently delete an account (only if it has no transactions and no
+   * scheduled transaction names it)
    */
   async delete(userId: string, id: string): Promise<void> {
     const account = await this.findOne(userId, id);
+    // Copied now: `m.remove` below clears the entity's id.
+    const snapshot = { ...account };
 
-    // Answered once up front, so a refusal comes before the loan schedule
-    // below is removed; asked again, under the account lock, in the deleting
-    // transaction itself.
-    await withScopedDb(this.dataSource, (m) => this.assertAccountEmpty(m, id));
-
-    // If this is a loan or mortgage account with an associated scheduled
-    // transaction, delete it first. This runs in the scheduled-transactions
-    // service's own transaction and is best-effort, so it stays outside the
-    // account-deletion transaction below.
-    if (
-      (account.accountType === AccountType.LOAN ||
-        account.accountType === AccountType.MORTGAGE) &&
-      account.scheduledTransactionId
-    ) {
-      try {
-        await this.scheduledTransactionsService.remove(
-          userId,
-          account.scheduledTransactionId,
-        );
-      } catch (error) {
-        // Scheduled transaction may have already been deleted, continue with account deletion
-        this.logger.warn(
-          `Could not delete scheduled transaction ${account.scheduledTransactionId}: ${error.message}`,
-        );
-      }
-    }
-
-    const beforeData = { ...account };
-
-    // Unlink the paired account and remove this account atomically, so a
-    // failure cannot leave a dangling link pointing at a deleted account.
-    await withScopedDb(this.dataSource, async (m) => {
-      // The check above ran in another transaction, so a bank sync or import
-      // that wrote into the account since was cascaded away with it, leaving
-      // its transfer legs in other accounts one-sided (A26-M19). The account
-      // row lock is the one every writer of its balance takes, and a row
-      // insert's foreign-key lock conflicts with it, so after it no row can
-      // land before the removal: a writer either committed (and the count
+    // One transaction for the check and every removal, so a refused delete
+    // has written nothing. The loan's own payment schedule used to be removed
+    // first, in its own transaction: a refusal after it left the loan without
+    // its schedule, and a failure to remove it went on to delete the account
+    // anyway, which set the schedule's transfer to NULL (an uncategorized
+    // payment from then on) and dropped any split line into the loan.
+    const {
+      removedSchedule,
+      unlinkedSchedule,
+      widgetConfigRefs,
+      planMemberships,
+    } = await withScopedDb(this.dataSource, async (m) => {
+      // A bank sync or import that wrote into the account after an unlocked
+      // count would be cascaded away with it, leaving its transfer legs in
+      // other accounts one-sided (A26-M19). The account row lock is the one
+      // every writer of its balance takes, and a row insert's foreign-key
+      // lock conflicts with it (an override's transfer line takes it
+      // explicitly, see `lockOverrideTransferAccounts`), so after it no row
+      // can land before the removal: a writer either committed (and the count
       // sees it) or waits for this delete.
       await lockAccountsForBalanceWrite(m, [id], userId);
-      await this.assertAccountEmpty(m, id);
+      await this.assertAccountUnreferenced(m, userId, account);
+
+      // The loan's own schedule as it stands under the lock, the one the
+      // count just left out: a concurrent edit may have replaced the schedule
+      // the unlocked read above named.
+      const locked = await m
+        .getRepository(Account)
+        .findOne({ where: { id, userId } });
+      const ownSchedule =
+        locked &&
+        (locked.accountType === AccountType.LOAN ||
+          locked.accountType === AccountType.MORTGAGE)
+          ? locked.scheduledTransactionId
+          : null;
+
+      let removed: ScheduledTransaction | null = null;
+      if (ownSchedule) {
+        // Cleared first, so removing the schedule does not lean on the
+        // column's ON DELETE SET NULL.
+        await m.update(
+          Account,
+          { id, userId },
+          { scheduledTransactionId: null },
+        );
+        try {
+          removed =
+            await this.scheduledTransactionsService.removeWithoutHistory(
+              userId,
+              ownSchedule,
+            );
+        } catch (error) {
+          // Already gone: nothing of it is left for the delete to take.
+          if (!(error instanceof NotFoundException)) throw error;
+        }
+      }
 
       if (account.linkedAccountId) {
         // One column, by a targeted update: a `save` of the unlocked read
@@ -2259,9 +2981,47 @@ export class AccountsService {
         );
       }
 
+      // Widget settings name accounts in JSONB with no foreign key.
+      const refs = await stripAccountIdsFromWidgetConfig(m, userId, [id]);
+      // Its retirement plan memberships go with it (ON DELETE CASCADE):
+      // read now, under the account lock, so undo can put them back.
+      const memberships = await lockAccountPlanMemberships(m, userId, id);
       await m.remove(account);
+      return {
+        removedSchedule: removed,
+        unlinkedSchedule: !!ownSchedule,
+        widgetConfigRefs: refs,
+        planMemberships: memberships,
+      };
     });
 
+    // The account as it was, less the pointer to the schedule this delete
+    // removed: undo restores the account first, and a pointer to a schedule
+    // not yet restored would fail its foreign key and the whole undo.
+    // The widget settings that named it, so undo can put the id back, and
+    // the retirement plan memberships the delete cascaded away.
+    const withWidgetRefs =
+      widgetConfigRefs.length > 0
+        ? { ...snapshot, widgetConfigRefs }
+        : snapshot;
+    const withRefs =
+      planMemberships.length > 0
+        ? { ...withWidgetRefs, retirementPlanAccounts: planMemberships }
+        : withWidgetRefs;
+    const beforeData = unlinkedSchedule
+      ? { ...withRefs, scheduledTransactionId: null }
+      : withRefs;
+
+    // After the commit, in the order an undo has to reverse them: the
+    // account's entry is the newer, so undo restores the loan before the
+    // schedule that transfers into it. Awaited, since two un-awaited writes
+    // can commit in either order.
+    if (removedSchedule) {
+      await this.scheduledTransactionsService.recordRemoved(
+        userId,
+        removedSchedule,
+      );
+    }
     this.actionHistoryService.record(userId, {
       entityType: "account",
       entityId: beforeData.id,
@@ -2342,11 +3102,7 @@ export class AccountsService {
       }
     }
 
-    const oneYearAgo = () => {
-      const d = new Date();
-      d.setFullYear(d.getFullYear() - 1);
-      return formatDateYMD(d);
-    };
+    const oneYearAgo = () => addMonthsClamped(todayYMD(), -12);
 
     let start: string;
     if (startDate) {
@@ -2529,18 +3285,29 @@ export class AccountsService {
 
           if (accountRows.length === 0) return 0;
 
+          // Each account's currency places ride along, so every comparison
+          // and write rounds at that account's own precision.
           const balancesSql = `SELECT a.id as account_id,
                     a.current_balance,
-                    COALESCE(a.opening_balance, 0) + COALESCE(SUM(t.amount), 0) as balance
+                    COALESCE(a.opening_balance, 0) + COALESCE(SUM(t.amount), 0) as balance,
+                    c.decimal_places
                FROM accounts a
+               LEFT JOIN currencies c ON c.code = a.currency_code
                LEFT JOIN transactions t ON t.account_id = a.id
                  AND ${LEDGER_MOVEMENT_PREDICATE}
                  AND t.transaction_date <= $2
                WHERE a.id = ANY($1)
-               GROUP BY a.id, a.opening_balance, a.current_balance`;
-          const differs = (r: { balance: string; current_balance: string }) =>
-            roundMoney(Number(r.balance)) !==
-            roundMoney(Number(r.current_balance));
+               GROUP BY a.id, a.opening_balance, a.current_balance, c.decimal_places`;
+          const decimalsOf = (r: {
+            decimal_places?: number | string | null;
+          }): number => moneyDecimalsFor(placesOrNull(r.decimal_places));
+          const differs = (r: {
+            balance: string;
+            current_balance: string;
+            decimal_places?: number | string | null;
+          }) =>
+            roundMoney(Number(r.balance), decimalsOf(r)) !==
+            roundMoney(Number(r.current_balance), decimalsOf(r));
 
           // Read-only first: the catch-up window reaches every account with a
           // ledger row in the last days, and almost all are already right.
@@ -2550,6 +3317,7 @@ export class AccountsService {
             account_id: string;
             balance: string;
             current_balance: string;
+            decimal_places?: number | string | null;
           }[] = await m.query(balancesSql, [candidateIds, today]);
           const accountIds = candidateBalances
             .filter(differs)
@@ -2560,8 +3328,11 @@ export class AccountsService {
 
           // Re-read under the lock: the first read saw no lock, so a delta that
           // committed since is in this figure, not in the one above.
-          const balances: { account_id: string; balance: string }[] =
-            await m.query(balancesSql, [accountIds, today]);
+          const balances: {
+            account_id: string;
+            balance: string;
+            decimal_places?: number | string | null;
+          }[] = await m.query(balancesSql, [accountIds, today]);
 
           if (balances.length > 0) {
             // Apply all recomputed balances in a single statement instead of
@@ -2571,7 +3342,7 @@ export class AccountsService {
               .join(", ");
             const params = balances.flatMap((row) => [
               row.account_id,
-              roundMoney(Number(row.balance)),
+              roundMoney(Number(row.balance), decimalsOf(row)),
             ]);
             await m.query(
               `UPDATE accounts SET current_balance = v.balance
@@ -2652,17 +3423,30 @@ export async function applyOpeningBalanceChange(
   openingBalance: number,
 ): Promise<void> {
   await lockAccountsForBalanceWrite(m, [accountId], userId);
-  const rows: { opening_balance: string | null }[] = await m.query(
-    `SELECT opening_balance FROM accounts WHERE id = $1 AND user_id = $2`,
+  const rows: {
+    opening_balance: string | null;
+    decimal_places?: number | string | null;
+  }[] = await m.query(
+    `SELECT a.opening_balance, c.decimal_places
+       FROM accounts a
+       LEFT JOIN currencies c ON c.code = a.currency_code
+      WHERE a.id = $1 AND a.user_id = $2`,
     [accountId, userId],
   );
   if (rows.length === 0) return;
-  const newOpening = roundMoney(openingBalance);
-  const delta = roundMoney(newOpening - Number(rows[0].opening_balance ?? 0));
+  // The opening balance and the move it makes are in the account's currency,
+  // rounded at its precision; the stored balance is already at it, so the
+  // sum needs no rounding of its own.
+  const decimals = moneyDecimalsFor(placesOrNull(rows[0].decimal_places));
+  const newOpening = roundMoney(openingBalance, decimals);
+  const delta = roundMoney(
+    newOpening - Number(rows[0].opening_balance ?? 0),
+    decimals,
+  );
   await m.query(
     `UPDATE accounts
         SET opening_balance = $3,
-            current_balance = ROUND(CAST(current_balance AS numeric) + $4, 4)
+            current_balance = CAST(current_balance AS numeric) + $4
       WHERE id = $1 AND user_id = $2`,
     [accountId, userId, newOpening, delta],
   );

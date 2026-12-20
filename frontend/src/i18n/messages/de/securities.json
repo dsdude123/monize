@@ -116,6 +116,8 @@
     "exchangeLabel": "Börse",
     "currencyLabel": "Währung",
     "currencyNotConfigured": "{code} — nicht in Ihren Währungen",
+    "currencyPlaceholder": "Währung auswählen...",
+    "currencyNotReported": "Der Anbieter hat die Währung dieser Kryptowährung nicht gemeldet. Wählen Sie die Fiat-Währung, in der sie notiert wird.",
     "quoteProviderLabel": "Kursanbieter",
     "skipPriceUpdatesLabel": "Automatische Kursaktualisierungen deaktivieren",
     "skipPriceUpdatesHelp": "Monize ruft für dieses Wertpapier keine Kurse ab. Verwenden Sie dies für ein Wertpapier, für das kein Anbieter Kurse liefert; selbst eingegebene Kurse zählen weiterhin. Die Wahl eines anderen Kursanbieters oder einer MSN-Instrument-ID schaltet die Aktualisierungen wieder ein.",
@@ -145,7 +147,8 @@
       "msn": "MSN",
       "lse": "LSE",
       "deutsche_boerse": "Deutsche Börse",
-      "bond_engine": "Anleihen-Engine"
+      "bond_engine": "Anleihen-Engine",
+      "html_table": "Tabelle auf Webseite"
     },
     "types": {
       "select": "Typ auswählen...",
@@ -211,7 +214,26 @@
     "bondAutoFetchHelp": "Wenn aktiviert, liest Monize jeden Tag neue Serien dieser Anleiheart aus der offiziellen Quelle, sodass Sie einen Kauf erfassen können, ohne die Serie zuvor abzurufen.",
     "bondCountryLabel": "Land",
     "bondCountryOther": "Andere",
-    "bondCountryOtherInfo": "Die Unterstützung für Anleihen anderer Länder kann auf dem <link>GitHub des Projekts</link> angefragt werden."
+    "bondCountryOtherInfo": "Die Unterstützung für Anleihen anderer Länder kann auf dem <link>GitHub des Projekts</link> angefragt werden.",
+    "quoteTable": {
+      "urlLabel": "Webseite mit Kurstabelle",
+      "urlHelp": "Die Seite braucht eine Tabelle, deren Kopfzeile eine Datums- und eine Schlusskursspalte hat.",
+      "test": "Testen",
+      "previewFailed": "Die Seite konnte nicht gelesen werden.",
+      "summary": "{count, plural, one {# Tag} other {# Tage}} vom {first} bis {last}",
+      "columns": "Verwendete Spalten: {columns}",
+      "currency": "Auf der Seite angegebene Währung: {currency}",
+      "noCurrency": "Die Seite nennt keine Währung; Kurse werden in der Währung des Wertpapiers gespeichert.",
+      "skipped": "{count, plural, one {# Zeile konnte nicht gelesen werden und wurde übersprungen} other {# Zeilen konnten nicht gelesen werden und wurden übersprungen}}",
+      "headers": {
+        "date": "Datum",
+        "open": "Eröffnung",
+        "high": "Hoch",
+        "low": "Tief",
+        "close": "Schluss",
+        "volume": "Volumen"
+      }
+    }
   },
   "priceForm": {
     "dateLabel": "Datum",
@@ -276,6 +298,7 @@
     "allAccounts": "Alle Konten ({shares})",
     "accountClosed": "{name} (geschlossen)",
     "addTransaction": "+ Buchung hinzufügen",
+    "inactiveLocked": "{symbol} ist deaktiviert, daher können seine Transaktionen nicht hinzugefügt, geändert oder gelöscht werden. Aktivieren Sie es zuerst auf der Seite Wertpapiere.",
     "loading": "Buchungen werden geladen...",
     "emptyAll": "Keine Buchungen für dieses Wertpapier.",
     "emptyAccount": "Keine Buchungen für dieses Wertpapier im ausgewählten Konto.",
@@ -308,7 +331,17 @@
       "CAPITAL_GAIN_SHORT": "Kurzfristiger Kapitalertrag",
       "CAPITAL_GAIN_LONG": "Langfristiger Kapitalertrag",
       "REDEEM": "CD/Anleihe einlösen",
-      "RETURN_OF_CAPITAL": "Kapitalrückzahlung"
+      "RETURN_OF_CAPITAL": "Kapitalrückzahlung",
+      "SHORT_SELL": "Leerverkauf",
+      "BUY_TO_COVER": "Deckungskauf",
+      "CAPITAL_GAIN_MEDIUM": "Mittelfristiger Kapitalertrag",
+      "REINVEST_CAPITAL_GAIN_MEDIUM": "Wiederanlage mittelfristiger Kapitalerträge",
+      "MISC_INCOME": "Sonstige Einkünfte",
+      "MISC_EXPENSE": "Sonstige Ausgaben",
+      "OPTION_GRANT": "Optionszuteilung",
+      "OPTION_VEST": "Unverfallbarkeit von Optionen",
+      "OPTION_EXERCISE": "Optionsausübung",
+      "OPTION_EXPIRE": "Optionsverfall"
     },
     "toasts": {
       "loadHistoryFailed": "Verlauf konnte nicht geladen werden",
@@ -358,7 +391,9 @@
     "nameMax": "Name darf maximal 255 Zeichen lang sein",
     "currencyRequired": "Währung ist erforderlich",
     "bondProgramRequired": "Anleiheart ist erforderlich",
-    "descriptionMax": "Die Beschreibung darf höchstens 5000 Zeichen lang sein"
+    "descriptionMax": "Die Beschreibung darf höchstens 5000 Zeichen lang sein",
+    "quoteUrlRequired": "Gib die Seite mit der Kurstabelle ein.",
+    "quoteUrlInvalid": "Gib eine vollständige Adresse ein, die mit http:// oder https:// beginnt."
   },
   "priceValidation": {
     "dateRequired": "Datum ist erforderlich",

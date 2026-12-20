@@ -2,6 +2,13 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@/test/render';
 import { useInvestmentData } from './useInvestmentData';
 import { transactionsApi } from '@/lib/transactions';
+import { notifyAutoPriceRefresh } from '@/lib/autoPriceRefreshSignal';
+import { readPageSnapshot } from '@/lib/page-snapshot';
+import { useHiddenColumnsStore } from '@/store/hiddenColumnsStore';
+import { payeesApi } from '@/lib/payees';
+import { categoriesApi } from '@/lib/categories';
+import toast from 'react-hot-toast';
+import { useUnsplitCashLegStore } from '@/store/unsplitCashLegStore';
 
 // --- API mocks ---
 const mockDeleteTransaction = vi.fn();
@@ -9,6 +16,7 @@ const mockGetPortfolioSummary = vi.fn();
 const mockGetTransactions = vi.fn();
 const mockGetInvestmentAccounts = vi.fn();
 const mockGetAllAccounts = vi.fn();
+const mockGetSecurities = vi.fn();
 
 vi.mock('@/lib/investments', () => ({
   investmentsApi: {
@@ -17,6 +25,7 @@ vi.mock('@/lib/investments', () => ({
     getTransactions: (...args: unknown[]) => mockGetTransactions(...args),
     getInvestmentAccounts: (...args: unknown[]) => mockGetInvestmentAccounts(...args),
     getPriceStatus: vi.fn().mockResolvedValue({ lastUpdated: null }),
+    getSecurities: (...args: unknown[]) => mockGetSecurities(...args),
   },
 }));
 
@@ -45,17 +54,35 @@ vi.mock('@/lib/payees', () => ({
 // What localStorage already holds for the selection when the page mounts.
 let mockStoredSelection: string[] | undefined;
 
+// What localStorage holds under every other key (the registers' filters), and
+// what the hook writes back there.
+let mockStoredValues: Record<string, unknown> = {};
+
 vi.mock('@/hooks/useLocalStorage', () => ({
-  useLocalStorage: (_key: string, initialValue: unknown) => {
-    const { useState } = require('react');
-    return useState(mockStoredSelection ?? initialValue);
+  useLocalStorage: (key: string, initialValue: unknown) => {
+    const { useState, useCallback } = require('react');
+    const [value, setValue] = useState(() => {
+      if (key === 'monize-investments-accounts') return mockStoredSelection ?? initialValue;
+      return key in mockStoredValues ? mockStoredValues[key] : initialValue;
+    });
+    const set = useCallback((next: unknown) => {
+      setValue((prev: unknown) => {
+        const resolved = typeof next === 'function' ? (next as (p: unknown) => unknown)(prev) : next;
+        if (key !== 'monize-investments-accounts') mockStoredValues[key] = resolved;
+        return resolved;
+      });
+    }, [key]);
+    return [value, set];
   },
 }));
 
 const mockTriggerAutoRefresh = vi.fn();
+let mockPriceRefreshOptions: { holdAutomaticRefresh?: boolean } = {};
 vi.mock('@/hooks/usePriceRefresh', () => ({
-  usePriceRefresh: () => ({ triggerAutoRefresh: mockTriggerAutoRefresh }),
-  setRefreshInProgress: vi.fn(),
+  usePriceRefresh: (options: { holdAutomaticRefresh?: boolean }) => {
+    mockPriceRefreshOptions = options;
+    return { triggerAutoRefresh: mockTriggerAutoRefresh };
+  },
 }));
 
 vi.mock('@/hooks/useFormModal', () => ({
@@ -124,6 +151,173 @@ const defaultSetup = () => {
   mockGetTransactions.mockResolvedValue({ data: [makeTx('t1'), makeTx('t2')], pagination: null });
   mockGetPortfolioSummary.mockResolvedValue(mockSummary);
 };
+
+beforeEach(() => {
+  mockStoredValues = {};
+});
+
+describe('useInvestmentData – remembered filters (#2737)', () => {
+  const settle = () =>
+    act(async () => {
+      await new Promise((res) => setTimeout(res, 0));
+    });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockSearchParamsGet = () => null;
+    mockStoredSelection = undefined;
+    defaultSetup();
+  });
+
+  it('writes a brokerage filter change to localStorage', async () => {
+    const { result } = renderHook(() => useInvestmentData());
+    await settle();
+    await act(async () => {
+      result.current.handleFiltersChange({ action: 'BUY', search: 'aapl' });
+    });
+    expect(mockStoredValues['monize-investments-brokerage-filters']).toEqual({
+      action: 'BUY',
+      search: 'aapl',
+    });
+  });
+
+  it('restores the brokerage filters and asks the server with them on mount', async () => {
+    mockStoredValues['monize-investments-brokerage-filters'] = {
+      action: 'SELL',
+      startDate: '2024-01-01',
+    };
+    const { result } = renderHook(() => useInvestmentData());
+    await settle();
+    expect(result.current.transactionFilters).toEqual({ action: 'SELL', startDate: '2024-01-01' });
+    expect(mockGetTransactions).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'SELL', startDate: '2024-01-01', page: 1 }),
+    );
+  });
+
+  it('does not draw the unfiltered landing snapshot under a remembered filter', async () => {
+    const first = renderHook(() => useInvestmentData());
+    await settle();
+    first.unmount();
+
+    mockStoredValues['monize-investments-brokerage-filters'] = { action: 'SELL' };
+    mockGetTransactions.mockReturnValue(new Promise(() => {}));
+    const { result } = renderHook(() => useInvestmentData());
+    expect(result.current.isLoading).toBe(true);
+    expect(result.current.transactions).toEqual([]);
+    // The summary snapshot is unaffected by the register's filters.
+    expect(result.current.portfolioSummary).toEqual(mockSummary);
+    await settle();
+  });
+
+  it('writes a cash filter change to localStorage and restores it on the next mount', async () => {
+    const values = {
+      payeeIds: ['p1'],
+      categoryIds: [],
+      startDate: '2024-01-01',
+      endDate: '',
+      search: 'rent',
+    };
+    const first = renderHook(() => useInvestmentData());
+    await settle();
+    await act(async () => {
+      first.result.current.setCashFilters(values);
+    });
+    expect(mockStoredValues['monize-investments-cash-filters']).toEqual(values);
+    first.unmount();
+
+    vi.mocked(payeesApi.getAll).mockResolvedValueOnce([{ id: 'p1' }] as never);
+    const { result } = renderHook(() => useInvestmentData());
+    await settle();
+    expect(result.current.cashFilters).toEqual(values);
+    expect(result.current.activeCashFilterCount).toBe(3);
+  });
+
+  it('reads a corrupted stored value as no filter', async () => {
+    mockStoredValues['monize-investments-brokerage-filters'] = null;
+    mockStoredValues['monize-investments-cash-filters'] = null;
+    const { result } = renderHook(() => useInvestmentData());
+    await settle();
+    expect(result.current.transactionFilters).toEqual({});
+    expect(result.current.activeCashFilterCount).toBe(0);
+  });
+
+  it('drops a remembered security that no longer exists, keeping the rest', async () => {
+    mockStoredValues['monize-investments-brokerage-filters'] = {
+      securityIds: ['gone', 's1'],
+      action: 'BUY',
+    };
+    mockGetSecurities.mockResolvedValue([{ id: 's1' }]);
+    const { result } = renderHook(() => useInvestmentData());
+    await settle();
+    // Inactive securities count as existing.
+    expect(mockGetSecurities).toHaveBeenCalledWith(true);
+    expect(result.current.transactionFilters).toEqual({ securityIds: ['s1'], action: 'BUY' });
+    expect(mockStoredValues['monize-investments-brokerage-filters']).toEqual({
+      securityIds: ['s1'],
+      action: 'BUY',
+    });
+  });
+
+  it('clears the security filter when every remembered security is gone', async () => {
+    mockStoredValues['monize-investments-brokerage-filters'] = { securityIds: ['gone'] };
+    mockGetSecurities.mockResolvedValue([{ id: 's1' }]);
+    const { result } = renderHook(() => useInvestmentData());
+    await settle();
+    expect(result.current.transactionFilters.securityIds).toBeUndefined();
+    expect(mockGetTransactions).toHaveBeenLastCalledWith(
+      expect.objectContaining({ securityIds: undefined }),
+    );
+  });
+
+  it('drops remembered payees and categories that no longer exist', async () => {
+    mockStoredValues['monize-investments-cash-filters'] = {
+      payeeIds: ['deleted-payee'],
+      categoryIds: ['deleted-cat', 'cat-1', 'uncategorized'],
+      startDate: '',
+      endDate: '',
+      search: '',
+    };
+    vi.mocked(payeesApi.getAll).mockResolvedValueOnce([{ id: 'payee-1' }] as never);
+    vi.mocked(categoriesApi.getAll).mockResolvedValueOnce([{ id: 'cat-1' }] as never);
+    const { result } = renderHook(() => useInvestmentData());
+    await settle();
+    // Inactive payees count as existing.
+    expect(payeesApi.getAll).toHaveBeenCalledWith('all');
+    expect(result.current.cashFilters.payeeIds).toEqual([]);
+    expect(result.current.cashFilters.categoryIds).toEqual(['cat-1', 'uncategorized']);
+    expect(result.current.activeCashFilterCount).toBe(1);
+  });
+
+  it('keeps the remembered ids when the lookup fails', async () => {
+    mockStoredValues['monize-investments-brokerage-filters'] = { securityIds: ['s1'] };
+    mockGetSecurities.mockRejectedValue(new Error('offline'));
+    const { result } = renderHook(() => useInvestmentData());
+    await settle();
+    expect(result.current.transactionFilters).toEqual({ securityIds: ['s1'] });
+  });
+
+  it('asks for no catalog when no remembered filter names an id', async () => {
+    mockStoredValues['monize-investments-brokerage-filters'] = { action: 'BUY' };
+    renderHook(() => useInvestmentData());
+    await settle();
+    expect(mockGetSecurities).not.toHaveBeenCalled();
+    expect(payeesApi.getAll).not.toHaveBeenCalled();
+    expect(categoriesApi.getAll).not.toHaveBeenCalled();
+  });
+
+  it('fills the fields a stored cash filter value lacks', async () => {
+    mockStoredValues['monize-investments-cash-filters'] = { search: 'rent' };
+    const { result } = renderHook(() => useInvestmentData());
+    await settle();
+    expect(result.current.cashFilters).toEqual({
+      payeeIds: [],
+      categoryIds: [],
+      startDate: '',
+      endDate: '',
+      search: 'rent',
+    });
+  });
+});
 
 describe('useInvestmentData – handleDeleteTransaction', () => {
   beforeEach(() => {
@@ -504,10 +698,11 @@ describe('useInvestmentData – pagination, filters, handlers', () => {
         categoryIds: ['c1'],
         startDate: '2024-01-01',
         endDate: '2024-12-31',
+        search: 'has:memo',
       });
     });
     expect(result.current.hasActiveCashFilters).toBe(true);
-    expect(result.current.activeCashFilterCount).toBe(4);
+    expect(result.current.activeCashFilterCount).toBe(5);
 
     await act(async () => { result.current.clearCashFilters(); });
     expect(result.current.hasActiveCashFilters).toBe(false);
@@ -795,6 +990,39 @@ describe('useInvestmentData – delete error toast', () => {
     });
     expect(result.current.pagination?.total).toBe(0);
   });
+
+  it('offers to un-split a split cash side instead of the error toast', async () => {
+    mockDeleteTransaction.mockRejectedValue({
+      response: {
+        status: 400,
+        data: { message: 'split', errorCode: 'INVESTMENT_CASH_LEG_SPLIT', cashTransactionId: 'leg-1' },
+      },
+    });
+    const { result } = renderHook(() => useInvestmentData());
+    await act(async () => { await new Promise(res => setTimeout(res, 0)); });
+    await act(async () => {
+      await result.current.handleDeleteTransaction('t1');
+    });
+    expect(useUnsplitCashLegStore.getState().request).toMatchObject({
+      cashTransactionIds: ['leg-1'],
+      onDone: expect.any(Function),
+    });
+    expect(toast.error).not.toHaveBeenCalled();
+    act(() => useUnsplitCashLegStore.getState().close());
+  });
+
+  it('still toasts any other refusal', async () => {
+    mockDeleteTransaction.mockRejectedValue({
+      response: { status: 400, data: { message: 'would cause holdings to go negative' } },
+    });
+    const { result } = renderHook(() => useInvestmentData());
+    await act(async () => { await new Promise(res => setTimeout(res, 0)); });
+    await act(async () => {
+      await result.current.handleDeleteTransaction('t1');
+    });
+    expect(toast.error).toHaveBeenCalledWith('would cause holdings to go negative');
+    expect(useUnsplitCashLegStore.getState().request).toBeNull();
+  });
 });
 
 describe('useInvestmentData – out-of-order responses', () => {
@@ -976,6 +1204,57 @@ describe('useInvestmentData – automatic price refresh', () => {
 
     expect(mockTriggerAutoRefresh).toHaveBeenCalledTimes(1);
   });
+
+  it('re-values the page in the background when an automatic refresh wrote prices', async () => {
+    // The page's own refresh on load, then the open site's every 15 minutes,
+    // report through the signal: the summary is asked again and every surface
+    // keyed on writeRefreshKey re-asks, without returning to a skeleton.
+    const { result } = renderHook(() => useInvestmentData());
+    await act(async () => { await new Promise(res => setTimeout(res, 0)); });
+    const keyBefore = result.current.writeRefreshKey;
+    mockGetPortfolioSummary.mockClear();
+
+    await act(async () => {
+      notifyAutoPriceRefresh('2026-11-23T15:00:00Z');
+      await new Promise(res => setTimeout(res, 0));
+    });
+
+    expect(mockGetPortfolioSummary).toHaveBeenCalledTimes(1);
+    expect(result.current.writeRefreshKey).toBeGreaterThan(keyBefore);
+    expect(result.current.lastPriceUpdate).toBe('2026-11-23T15:00:00Z');
+    expect(result.current.isSummaryLoading).toBe(false);
+  });
+
+  it('holds the automatic refresh until the first summary is in', async () => {
+    let answer: (value: unknown) => void = () => {};
+    mockGetPortfolioSummary.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    renderHook(() => useInvestmentData());
+    await act(async () => { await new Promise(res => setTimeout(res, 0)); });
+    expect(mockPriceRefreshOptions.holdAutomaticRefresh).toBe(true);
+
+    await act(async () => { answer(mockSummary); });
+
+    expect(mockPriceRefreshOptions.holdAutomaticRefresh).toBe(false);
+  });
+
+  it('keeps the figures and the register when the reload after an automatic refresh fails', async () => {
+    // Nobody asked for this reload, and what is on screen is still a valuation,
+    // an older one: "No data" and an empty register would be invented.
+    mockGetTransactions.mockResolvedValue({ data: [makeTx('t1')], pagination: null });
+    const { result } = renderHook(() => useInvestmentData());
+    await act(async () => { await new Promise(res => setTimeout(res, 0)); });
+    expect(result.current.portfolioSummary).toEqual(mockSummary);
+    mockGetPortfolioSummary.mockRejectedValueOnce(new Error('timeout'));
+
+    await act(async () => {
+      notifyAutoPriceRefresh('2026-11-23T15:00:00Z');
+      await new Promise(res => setTimeout(res, 0));
+    });
+
+    expect(result.current.portfolioSummary).toEqual(mockSummary);
+    expect(result.current.transactions.map((tx) => tx.id)).toEqual(['t1']);
+    expect(result.current.isSummaryLoading).toBe(false);
+  });
 });
 
 /**
@@ -1049,5 +1328,250 @@ describe('useInvestmentData – section loading flags', () => {
 
     expect(result.current.isSummaryLoading).toBe(false);
     expect(result.current.portfolioSummary).toEqual(mockSummary);
+  });
+});
+
+describe('useInvestmentData – returning to the page', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockSearchParamsGet = () => null;
+    mockStoredSelection = undefined;
+    defaultSetup();
+  });
+
+  const settle = () =>
+    act(async () => {
+      await new Promise((res) => setTimeout(res, 0));
+    });
+
+  it('draws the last summary and register at once while it refetches them', async () => {
+    const first = renderHook(() => useInvestmentData());
+    await settle();
+    expect(first.result.current.portfolioSummary).toEqual(mockSummary);
+    first.unmount();
+
+    mockGetPortfolioSummary.mockReturnValue(new Promise(() => {}));
+    mockGetTransactions.mockReturnValue(new Promise(() => {}));
+    const { result } = renderHook(() => useInvestmentData());
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.isSummaryLoading).toBe(false);
+    expect(result.current.portfolioSummary).toEqual(mockSummary);
+    expect(result.current.transactions.map((tx) => tx.id)).toEqual(['t1', 't2']);
+    // The mount loads still ran, to replace what is on screen.
+    expect(mockGetPortfolioSummary).toHaveBeenCalledTimes(2);
+  });
+
+  it('waits for its own answer under another selection', async () => {
+    const first = renderHook(() => useInvestmentData());
+    await settle();
+    first.unmount();
+
+    mockStoredSelection = ['acc-2'];
+    mockGetPortfolioSummary.mockReturnValue(new Promise(() => {}));
+    mockGetTransactions.mockReturnValue(new Promise(() => {}));
+    const { result } = renderHook(() => useInvestmentData());
+    expect(result.current.isLoading).toBe(true);
+    expect(result.current.isSummaryLoading).toBe(true);
+    expect(result.current.portfolioSummary).toBeNull();
+  });
+
+  it('returns to the skeletons when the reader picks other accounts before the summary answers', async () => {
+    const first = renderHook(() => useInvestmentData());
+    await settle();
+    first.unmount();
+
+    mockGetPortfolioSummary.mockReturnValue(new Promise(() => {}));
+    mockGetTransactions.mockReturnValue(new Promise(() => {}));
+    const { result } = renderHook(() => useInvestmentData());
+    await settle();
+    expect(result.current.isSummaryLoading).toBe(false);
+    await act(async () => result.current.handleAccountChange(['acc-2']));
+    await settle();
+    expect(result.current.isSummaryLoading).toBe(true);
+  });
+
+  it('keeps one summary snapshot, for the latest selection, however many were visited', async () => {
+    const first = renderHook(() => useInvestmentData());
+    await settle();
+    first.unmount();
+
+    mockStoredSelection = ['acc-2'];
+    const second = renderHook(() => useInvestmentData());
+    await settle();
+    second.unmount();
+
+    expect(readPageSnapshot('investments:summary')).toEqual({
+      selection: 'acc-2',
+      value: mockSummary,
+    });
+    expect(readPageSnapshot('investments:summary:acc-2')).toBeUndefined();
+  });
+
+  it('draws nothing from a snapshot when a link names the account to show', async () => {
+    const first = renderHook(() => useInvestmentData());
+    await settle();
+    first.unmount();
+
+    mockSearchParamsGet = (key) => (key === 'accountId' ? 'acc-9' : null);
+    mockGetPortfolioSummary.mockReturnValue(new Promise(() => {}));
+    mockGetTransactions.mockReturnValue(new Promise(() => {}));
+    const { result } = renderHook(() => useInvestmentData());
+    expect(result.current.isLoading).toBe(true);
+    expect(result.current.portfolioSummary).toBeNull();
+  });
+
+  it('keeps nothing from a failed summary', async () => {
+    mockGetPortfolioSummary.mockRejectedValue(new Error('down'));
+    const first = renderHook(() => useInvestmentData());
+    await settle();
+    first.unmount();
+
+    mockGetPortfolioSummary.mockReturnValue(new Promise(() => {}));
+    const { result } = renderHook(() => useInvestmentData());
+    expect(result.current.isSummaryLoading).toBe(true);
+  });
+
+  it('starts the automatic price refresh only once the fresh summary answers', async () => {
+    const first = renderHook(() => useInvestmentData());
+    await settle();
+    first.unmount();
+    mockTriggerAutoRefresh.mockClear();
+
+    mockGetPortfolioSummary.mockReturnValue(new Promise(() => {}));
+    renderHook(() => useInvestmentData());
+    await settle();
+    expect(mockTriggerAutoRefresh).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * Both registers sort by a column (issue #2723). The sort is part of the
+ * request, so a header click re-asks the server from page 1, and the order
+ * the rows came back in travels with them.
+ */
+describe('useInvestmentData – sorting the registers', () => {
+  const broker = {
+    id: 'b1', name: 'Brk', accountType: 'INVESTMENT', accountSubType: 'INVESTMENT_BROKERAGE',
+    linkedAccountId: 'c1', currencyCode: 'USD', currentBalance: 0,
+  };
+  const settle = () =>
+    act(async () => {
+      await new Promise((res) => setTimeout(res, 0));
+    });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockSearchParamsGet = () => null;
+    mockStoredSelection = undefined;
+    defaultSetup();
+    mockGetInvestmentAccounts.mockResolvedValue([broker]);
+    mockGetTransactions.mockResolvedValue({
+      data: [makeTx('t1')],
+      pagination: { page: 1, limit: 25, total: 60, totalPages: 3, hasMore: true },
+    });
+  });
+
+  it('asks for the brokerage register newest first until a column is chosen', async () => {
+    const { result } = renderHook(() => useInvestmentData());
+    await settle();
+    expect(mockGetTransactions).toHaveBeenLastCalledWith(
+      expect.objectContaining({ sortBy: 'date', sortDirection: 'desc' }),
+    );
+    expect(result.current.brokerageSort).toEqual({ field: 'date', direction: 'desc' });
+    expect(result.current.transactionsSort).toEqual({ field: 'date', direction: 'desc' });
+  });
+
+  it('re-asks from page 1 in the new order when a brokerage header is clicked', async () => {
+    const { result } = renderHook(() => useInvestmentData());
+    await settle();
+    await act(async () => { result.current.goToPage(3); });
+    await settle();
+    expect(mockGetTransactions).toHaveBeenLastCalledWith(expect.objectContaining({ page: 3 }));
+
+    await act(async () => { result.current.handleBrokerageSortChange('symbol'); });
+    await settle();
+
+    expect(result.current.currentPage).toBe(1);
+    expect(mockGetTransactions).toHaveBeenLastCalledWith(
+      expect.objectContaining({ page: 1, sortBy: 'symbol', sortDirection: 'asc' }),
+    );
+    expect(result.current.brokerageSort).toEqual({ field: 'symbol', direction: 'asc' });
+    expect(result.current.transactionsSort).toEqual({ field: 'symbol', direction: 'asc' });
+
+    // The same header again reverses it.
+    await act(async () => { result.current.handleBrokerageSortChange('symbol'); });
+    await settle();
+    expect(mockGetTransactions).toHaveBeenLastCalledWith(
+      expect.objectContaining({ sortBy: 'symbol', sortDirection: 'desc' }),
+    );
+  });
+
+  it('keeps the rows\' order until the reload in the new one lands', async () => {
+    const { result } = renderHook(() => useInvestmentData());
+    await settle();
+    mockGetTransactions.mockReturnValue(new Promise(() => {}));
+    await act(async () => { result.current.handleBrokerageSortChange('total'); });
+    await settle();
+    expect(result.current.brokerageSort).toEqual({ field: 'total', direction: 'desc' });
+    expect(result.current.transactionsSort).toEqual({ field: 'date', direction: 'desc' });
+  });
+
+  it('sends the cash register\'s sort and adopts the rows, the order and the withheld balance together', async () => {
+    const getAll = vi.mocked(transactionsApi.getAll);
+    getAll.mockResolvedValue({
+      data: [{ id: 'c-row' }],
+      startingBalance: undefined,
+      startingBalanceWithheld: 'sort',
+      pagination: { page: 1, totalPages: 1, total: 1 },
+    } as never);
+    const { result } = renderHook(() => useInvestmentData());
+    await settle();
+    await act(async () => { result.current.loadCashTransactionsIfNeeded('cash'); });
+    expect(getAll).toHaveBeenLastCalledWith(
+      expect.objectContaining({ accountIds: ['c1'], sortBy: 'date', sortDirection: 'desc' }),
+    );
+
+    await act(async () => { result.current.handleCashSortChange('payee'); });
+    expect(result.current.cashSort).toEqual({ field: 'payee', direction: 'asc' });
+    expect(result.current.cashCurrentPage).toBe(1);
+    await act(async () => { result.current.loadCashTransactionsIfNeeded('cash'); });
+    expect(getAll).toHaveBeenLastCalledWith(
+      expect.objectContaining({ sortBy: 'payee', sortDirection: 'asc' }),
+    );
+    expect(result.current.cashRowsSort).toEqual({ field: 'payee', direction: 'asc' });
+    expect(result.current.cashStartingBalanceWithheld).toBe('sort');
+  });
+
+  it('returns to page 1 when hiding the sorted column changes the order with no click', async () => {
+    const { result } = renderHook(() => useInvestmentData());
+    await settle();
+    await act(async () => { result.current.handleBrokerageSortChange('price'); });
+    await settle();
+    await act(async () => { result.current.goToPage(3); });
+    await settle();
+    expect(result.current.currentPage).toBe(3);
+
+    await act(async () => {
+      useHiddenColumnsStore.getState().setHidden('investmentRegister', ['price']);
+    });
+    await settle();
+
+    expect(result.current.brokerageSort).toEqual({ field: 'date', direction: 'desc' });
+    expect(result.current.currentPage).toBe(1);
+    expect(mockGetTransactions).toHaveBeenLastCalledWith(
+      expect.objectContaining({ page: 1, sortBy: 'date', sortDirection: 'desc' }),
+    );
+    await act(async () => {
+      useHiddenColumnsStore.getState().setHidden('investmentRegister', []);
+    });
+  });
+
+  it('sorts the cash register by account only where it lists several accounts', async () => {
+    const { result } = renderHook(() => useInvestmentData());
+    await settle();
+    // One brokerage account, so one cash account: the Account column is not
+    // drawn, and a sort on it falls back to the date.
+    await act(async () => { result.current.handleCashSortChange('account'); });
+    expect(result.current.cashSort).toEqual({ field: 'date', direction: 'desc' });
   });
 });

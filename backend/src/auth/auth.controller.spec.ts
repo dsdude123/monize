@@ -39,6 +39,14 @@ const TRUSTED_DEVICE_COOKIE_KEY = derivePurposeKey(
   TEST_JWT_SECRET,
   "trusted-device-cookie",
 );
+/**
+ * Let the work `forgotPassword` detached from its response (token issue, email)
+ * run out against the resolved mocks before asserting on it.
+ */
+function flushDetachedWork(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
 function encryptTrustedDeviceCookieForTest(plaintext: string): string {
   return encrypt(plaintext, TRUSTED_DEVICE_COOKIE_KEY);
 }
@@ -110,6 +118,9 @@ describe("AuthController", () => {
       generateBackupCodes: jest.fn(),
       confirmOidcLink: jest.fn(),
       getCsrfKey: jest.fn().mockReturnValue("test-csrf-key"),
+      issueLoginDeviceCookie: jest
+        .fn()
+        .mockResolvedValue({ name: "login_device_x", value: "iat.nonce.mac" }),
       // No sanitizeUser mock: the profile endpoints call the real
       // toUserProfile/toDelegatedUserProfile allowlist directly, so these
       // tests exercise the actual serializer rather than a re-implementation.
@@ -577,7 +588,35 @@ describe("AuthController", () => {
         smtp: true,
         force2fa: false,
         demo: false,
+        brandPanel: true,
       });
+    });
+
+    it("turns the brand panel off only for a literal false, any case", async () => {
+      const get = configService.get.getMockImplementation()!;
+      for (const [value, expected] of [
+        ["FALSE", false],
+        ["false", false],
+        ["0", true],
+        ["", true],
+      ] as const) {
+        configService.get.mockImplementation((key: string, d?: string) =>
+          key === "AUTH_BRAND_PANEL" ? value : get(key, d),
+        );
+        const c = new AuthController(
+          authService as never,
+          oidcService as never,
+          undefined as never,
+          configService as never,
+          emailService as never,
+          demoModeService as never,
+          undefined as never,
+          undefined as never,
+          undefined as never,
+          undefined as never,
+        );
+        expect((await c.getAuthMethods()).brandPanel).toBe(expected);
+      }
     });
 
     it("reports oidcPasswordLogin only when the flag is true", async () => {
@@ -763,6 +802,76 @@ describe("AuthController", () => {
       } as any);
 
       expect(result.message).toContain("If an account exists");
+      await flushDetachedWork();
+      expect(emailService.sendMail).not.toHaveBeenCalled();
+    });
+
+    // #2885: the response must not wait on the token write or on SMTP, or its
+    // timing tells an eligible account from any other address.
+    it("answers before the reset token is issued or the email is delivered", async () => {
+      let issue!: (v: unknown) => void;
+      authService.generateResetToken.mockReturnValue(
+        new Promise((resolve) => {
+          issue = resolve;
+        }),
+      );
+      let deliver!: () => void;
+      emailService.sendMail.mockReturnValue(
+        new Promise<void>((resolve) => {
+          deliver = resolve;
+        }),
+      );
+
+      const result = await controller.forgotPassword({
+        email: "test@example.com",
+      } as any);
+
+      expect(result.message).toContain("If an account exists");
+      expect(authService.generateResetToken).toHaveBeenCalledWith(
+        "test@example.com",
+      );
+      expect(emailService.sendMail).not.toHaveBeenCalled();
+
+      // The detached delivery still runs to completion once the token is in.
+      issue({
+        token: "reset-token-123",
+        user: { id: "user-1", email: "test@example.com", firstName: "Test" },
+      });
+      await flushDetachedWork();
+      expect(emailService.sendMail).toHaveBeenCalledWith(
+        "test@example.com",
+        "Monize Password Reset",
+        expect.stringContaining("reset-password?token=reset-token-123"),
+      );
+      deliver();
+    });
+
+    it("answers identically for an eligible account and an unknown address", async () => {
+      authService.generateResetToken.mockResolvedValueOnce({
+        token: "reset-token-123",
+        user: { id: "user-1", email: "test@example.com", firstName: "Test" },
+      });
+      const eligible = await controller.forgotPassword({
+        email: "test@example.com",
+      } as any);
+      authService.generateResetToken.mockResolvedValueOnce(null);
+      const unknown = await controller.forgotPassword({
+        email: "nobody@example.com",
+      } as any);
+
+      expect(eligible).toEqual(unknown);
+    });
+
+    it("logs, and does not reject, when issuing the reset token fails", async () => {
+      authService.generateResetToken.mockRejectedValue(new Error("db down"));
+
+      const result = await controller.forgotPassword({
+        email: "test@example.com",
+      } as any);
+      await flushDetachedWork();
+
+      expect(result.message).toContain("If an account exists");
+      expect(emailService.sendMail).not.toHaveBeenCalled();
     });
 
     it("sends email when user exists and smtp is configured", async () => {
@@ -774,6 +883,8 @@ describe("AuthController", () => {
       const result = await controller.forgotPassword({
         email: "test@example.com",
       } as any);
+
+      await flushDetachedWork();
 
       expect(emailService.sendMail).toHaveBeenCalledWith(
         "test@example.com",
@@ -793,6 +904,8 @@ describe("AuthController", () => {
       const result = await controller.forgotPassword({
         email: "test@example.com",
       } as any);
+
+      await flushDetachedWork();
 
       expect(result.message).toContain("If an account exists");
     });
@@ -2065,6 +2178,7 @@ describe("AuthController", () => {
         dto,
         "my-trusted-token",
         "TestBrowser/1.0",
+        expressReq.cookies,
       );
     });
 
@@ -2088,6 +2202,7 @@ describe("AuthController", () => {
         dto,
         undefined,
         "TestBrowser/1.0",
+        expressReq.cookies,
       );
     });
 
@@ -2111,7 +2226,121 @@ describe("AuthController", () => {
         dto,
         undefined,
         "TestBrowser/1.0",
+        expressReq.cookies,
       );
+    });
+  });
+
+  describe("login_device cookie (#2181)", () => {
+    const cookieNames = (res: any) =>
+      res.cookie.mock.calls.map((c: unknown[]) => c[0]);
+    const signedIn = {
+      accessToken: "access-token",
+      refreshToken: "refresh-token",
+      user: { id: "user-1", realUserId: "user-1", email: "test@example.com" },
+    };
+
+    it("hands the request's cookies to authService.login", async () => {
+      authService.login.mockResolvedValue(signedIn);
+      const expressReq = {
+        cookies: { login_device_x: "iat.nonce.mac" },
+        headers: { "user-agent": "TestBrowser/1.0" },
+      } as any;
+      const dto = { email: "test@example.com", password: "password" };
+
+      await controller.login(dto as any, expressReq, mockRes() as any);
+
+      expect(authService.login).toHaveBeenCalledWith(
+        dto,
+        undefined,
+        "TestBrowser/1.0",
+        { login_device_x: "iat.nonce.mac" },
+      );
+    });
+
+    it("marks the browser as known after a completed sign-in", async () => {
+      authService.login.mockResolvedValue(signedIn);
+      const res = mockRes();
+
+      await controller.login(
+        { email: "test@example.com", password: "password" } as any,
+        { cookies: {}, headers: {} } as any,
+        res as any,
+      );
+
+      expect(authService.issueLoginDeviceCookie).toHaveBeenCalledWith("user-1");
+      expect(res.cookie).toHaveBeenCalledWith(
+        "login_device_x",
+        "iat.nonce.mac",
+        expect.objectContaining({
+          httpOnly: true,
+          sameSite: "strict",
+          path: "/api/v1/auth",
+        }),
+      );
+      expect(res.json).toHaveBeenCalledWith({ user: signedIn.user });
+    });
+
+    it("sets nothing for an account without a password", async () => {
+      authService.login.mockResolvedValue(signedIn);
+      authService.issueLoginDeviceCookie.mockResolvedValueOnce(null);
+      const res = mockRes();
+
+      await controller.login(
+        { email: "test@example.com", password: "password" } as any,
+        { cookies: {}, headers: {} } as any,
+        res as any,
+      );
+
+      expect(cookieNames(res)).not.toContain("login_device_x");
+    });
+
+    it("still completes the sign-in when the cookie cannot be issued", async () => {
+      authService.login.mockResolvedValue(signedIn);
+      authService.issueLoginDeviceCookie.mockRejectedValueOnce(
+        new Error("db down"),
+      );
+      const res = mockRes();
+
+      await controller.login(
+        { email: "test@example.com", password: "password" } as any,
+        { cookies: {}, headers: {} } as any,
+        res as any,
+      );
+
+      expect(res.json).toHaveBeenCalledWith({ user: signedIn.user });
+      expect(cookieNames(res)).not.toContain("login_device_x");
+    });
+
+    it("does not mark the browser while the second factor is still owed", async () => {
+      authService.login.mockResolvedValue({
+        requires2FA: true,
+        tempToken: "temp",
+      });
+      const res = mockRes();
+
+      await controller.login(
+        { email: "test@example.com", password: "password" } as any,
+        { cookies: {}, headers: {} } as any,
+        res as any,
+      );
+
+      expect(authService.issueLoginDeviceCookie).not.toHaveBeenCalled();
+      expect(cookieNames(res)).not.toContain("login_device_x");
+    });
+
+    it("marks the browser once the second factor completes the sign-in", async () => {
+      authService.verify2FA.mockResolvedValue(signedIn);
+      const res = mockRes();
+
+      await controller.verify2FA(
+        { tempToken: "temp", code: "123456" } as any,
+        { headers: {}, cookies: {} } as any,
+        res as any,
+      );
+
+      expect(authService.issueLoginDeviceCookie).toHaveBeenCalledWith("user-1");
+      expect(cookieNames(res)).toContain("login_device_x");
     });
   });
 
@@ -3281,6 +3510,7 @@ describe("AuthController", () => {
       const r = await controller.forgotPassword({
         email: "x@y.z",
       } as never);
+      await flushDetachedWork();
       expect(r.message).toContain("If an account exists");
       expect(authService.generateResetToken).not.toHaveBeenCalled();
     });
@@ -3292,6 +3522,7 @@ describe("AuthController", () => {
       });
       emailService.getStatus.mockReturnValue({ configured: false });
       await controller.forgotPassword({ email: "x@y.z" } as never);
+      await flushDetachedWork();
       expect(emailService.sendMail).not.toHaveBeenCalled();
     });
 
@@ -3304,6 +3535,7 @@ describe("AuthController", () => {
       const r = await controller.forgotPassword({
         email: "x@y.z",
       } as never);
+      await flushDetachedWork();
       expect(r.message).toContain("If an account exists");
     });
 
@@ -3316,6 +3548,7 @@ describe("AuthController", () => {
       const r = await controller.forgotPassword({
         email: "x@y.z",
       } as never);
+      await flushDetachedWork();
       expect(r.message).toContain("If an account exists");
     });
 
@@ -3325,6 +3558,7 @@ describe("AuthController", () => {
         user: { email: "x@y.z" },
       });
       await controller.forgotPassword({ email: "x@y.z" } as never);
+      await flushDetachedWork();
       expect(emailService.sendMail).toHaveBeenCalled();
     });
 
@@ -3333,6 +3567,7 @@ describe("AuthController", () => {
       const r = await controller.forgotPassword({
         email: "x@y.z",
       } as never);
+      await flushDetachedWork();
       expect(r.message).toContain("If an account exists");
       expect(emailService.sendMail).not.toHaveBeenCalled();
     });

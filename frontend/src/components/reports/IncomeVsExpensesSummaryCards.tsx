@@ -1,7 +1,9 @@
 'use client';
 
+import { ReportStatement, useReportStatement } from '@/components/reports/variants/ReportStatement';
 import { useTranslations } from 'next-intl';
 import { PartialTotal } from '@/components/ui/PartialTotal';
+import { SavingsRateFigure } from '@/components/reports/SavingsRateFigure';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import type { IncomeExpenseTagBucket } from '@/types/built-in-reports';
 import type { TaggedBalanceWindow } from '@/lib/tagged-balance';
@@ -10,7 +12,7 @@ export interface IncomeVsExpensesTotals {
   totalIncome: number;
   totalExpenses: number;
   totalSavings: number;
-  savingsRate: number;
+  savingsRate: number | null;
 }
 
 interface IncomeVsExpensesSummaryCardsProps {
@@ -63,7 +65,7 @@ interface SummaryCardProps {
 
 function SummaryCard({ tone, label, children }: SummaryCardProps) {
   return (
-    <div className={`rounded-lg p-4 text-center ${tone.box}`}>
+    <div className={`ui-rep-tile rounded-lg p-4 text-center ${tone.box}`}>
       <div className={`text-sm ${tone.label}`}>{label}</div>
       <div className={`text-xl font-bold ${tone.value}`}>{children}</div>
     </div>
@@ -78,6 +80,7 @@ export function IncomeVsExpensesSummaryCards({
 }: IncomeVsExpensesSummaryCardsProps) {
   const t = useTranslations('reports');
   const { formatCurrencyCompact: formatCurrency, formatPercent } = useNumberFormat();
+  const asStatement = useReportStatement();
 
   const income = (
     <SummaryCard tone={GREEN} label={t('incomeVsExpenses.totalIncome')}>
@@ -131,8 +134,48 @@ export function IncomeVsExpensesSummaryCards({
     );
   }
 
+  const rate = (
+    <SavingsRateFigure
+      rate={totals.savingsRate}
+      completeness={completeness}
+      format={(r) => formatPercent(r, 1)}
+    />
+  );
+
+  if (asStatement) {
+    const partial = (value: number) => (
+      <PartialTotal total={{ value, ...completeness }} displayCurrency={reportingCurrency}>
+        {formatCurrency(value)}
+      </PartialTotal>
+    );
+    return (
+      <div className="mt-6">
+        <ReportStatement
+          ariaLabel={t('page.names.income-vs-expenses')}
+          lines={[
+            { key: 'income', label: t('incomeVsExpenses.totalIncome'), value: partial(totals.totalIncome), tone: 'gain' },
+            { key: 'expenses', label: t('incomeVsExpenses.totalExpenses'), value: partial(totals.totalExpenses), tone: 'loss' },
+          ]}
+          total={{
+            label: t('incomeVsExpenses.totalSavings'),
+            value: partial(totals.totalSavings),
+            tone: totals.totalSavings >= 0 ? 'plain' : 'loss',
+          }}
+          memo={[
+            {
+              key: 'rate',
+              label: t('incomeVsExpenses.savingsRate'),
+              value: rate,
+              tone: (totals.savingsRate ?? 0) >= 0 ? 'plain' : 'loss',
+            },
+          ]}
+        />
+      </div>
+    );
+  }
+
   const savingsTone = totals.totalSavings >= 0 ? POSITIVE_BLUE : NEGATIVE;
-  const rateTone = totals.savingsRate >= 0 ? POSITIVE_PURPLE : NEGATIVE;
+  const rateTone = (totals.savingsRate ?? 0) >= 0 ? POSITIVE_PURPLE : NEGATIVE;
   return (
     <div className="mt-6 pt-4 border-t border-gray-200 dark:border-gray-700 grid grid-cols-2 md:grid-cols-4 gap-4">
       {income}
@@ -143,7 +186,7 @@ export function IncomeVsExpensesSummaryCards({
         </PartialTotal>
       </SummaryCard>
       <SummaryCard tone={rateTone} label={t('incomeVsExpenses.savingsRate')}>
-        {formatPercent(totals.savingsRate, 1)}
+        {rate}
       </SummaryCard>
     </div>
   );

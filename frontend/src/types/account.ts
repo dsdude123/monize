@@ -1,3 +1,4 @@
+import type { LoanFeeInput } from './loan-fee';
 import type { BalanceForecastGap } from './banking-detail';
 import type { PrepaymentMode } from '@/lib/mortgage-type';
 import type {
@@ -15,6 +16,7 @@ export type AccountType =
   | 'CASH'
   | 'LINE_OF_CREDIT'
   | 'ASSET'
+  | 'CRYPTO'
   | 'OTHER';
 
 export type AccountSubType = 'INVESTMENT_CASH' | 'INVESTMENT_BROKERAGE' | null;
@@ -34,6 +36,21 @@ export const LIABILITY_ACCOUNT_TYPES: ReadonlySet<AccountType> = new Set<Account
 /** True when the account type is a liability (credit card, loan, mortgage, line of credit). */
 export function isLiabilityAccountType(type: AccountType | undefined | null): boolean {
   return type != null && LIABILITY_ACCOUNT_TYPES.has(type);
+}
+
+/**
+ * Whether an account's balance is owed, the side of net worth it is summed on:
+ * a liability type's, unless it is in credit. An overpaid loan or a card
+ * refunded past zero holds that credit, so it counts with the assets, as the
+ * server's net worth series counts it (issue #2955); summing it as owed read
+ * net worth twice the credit low. An unknown balance (`null`) stays with its
+ * type.
+ */
+export function isOwedBalance(
+  type: AccountType | undefined | null,
+  balance: number | null,
+): boolean {
+  return isLiabilityAccountType(type) && !(balance !== null && balance > 0);
 }
 
 /** How a loan/mortgage's interest is recorded, for rate detection. */
@@ -133,6 +150,8 @@ export interface Account {
   accountNumber: string | null;
   institution: string | null;
   institutionId: string | null;
+  /** A Lucide icon name picked for the account; drawn instead of the institution's logo. */
+  icon?: string | null;
   openingBalance: number;
   currentBalance: number;
   creditLimit: number | null;
@@ -144,6 +163,8 @@ export interface Account {
   isFavourite: boolean;
   favouriteSortOrder: number;
   excludeFromNetWorth: boolean;
+  /** An RRSP, IRA, HSA or similar: the Tax Summary counts a deductible transfer only into one. */
+  isTaxAdvantaged: boolean;
   // Credit card statement fields
   statementDueDay: number | null;
   statementSettlementDay: number | null;
@@ -180,10 +201,9 @@ export interface Account {
   linkedLoanAccountId: string | null;
   // Mortgage-specific fields
   // The stored type, read only on a mortgage; every other account carries the
-  // column default, `ANNUITY`, the engine a plain loan uses. Null only on a row
-  // a 1.19.x rollback wrote, until the contract migration. Read it through
+  // column default, `ANNUITY`, the engine a plain loan uses. Read it through
   // `mortgageTypeOf` (`lib/mortgage-type.ts`).
-  mortgageType: MortgageType | null;
+  mortgageType: MortgageType;
   // What an extra repayment does to a LINEAR mortgage's principal; null on
   // every other type. Read it through `prepaymentModeOf`, which reads a null
   // on a LINEAR mortgage as `SHORTEN_TERM`.
@@ -210,6 +230,10 @@ export interface Account {
   // How many top-level rows are UNRECONCILED or CLEARED, whatever their date:
   // what the reconcile screen lists. Absent means no information, as above.
   unreconciledCount?: number;
+  // How many provisional transfer amounts (Monize's estimates, awaiting the
+  // other account's own import) are inside `currentBalance`. Absent means no
+  // information; read with `provisionalCountOf` (`lib/provisional-amount.ts`).
+  provisionalCount?: number;
   // ── Joint accounts ──
   // Present on rows shared TO the current user (grantee view): the account
   // belongs to another user but appears natively in this user's lists.
@@ -228,6 +252,16 @@ export interface Account {
   jointGranteeCount?: number;
   createdAt: string;
   updatedAt: string;
+}
+
+// GET /accounts/:id/can-delete: what stops the account's permanent delete.
+export interface AccountDeletability {
+  transactionCount: number;
+  investmentTransactionCount: number;
+  // The bills and deposits that name the account (paid from it, transferring
+  // or funding into it, or with a line that transfers into it).
+  scheduledTransactionCount: number;
+  canDelete: boolean;
 }
 
 /**
@@ -275,15 +309,17 @@ export interface CreateAccountData {
   accountNumber?: string;
   institution?: string;
   institutionId?: string | null;
+  icon?: string | null;
   openingBalance?: number;
-  creditLimit?: number;
-  interestRate?: number;
+  creditLimit?: number | null;
+  interestRate?: number | null;
   isFavourite?: boolean;
   excludeFromNetWorth?: boolean;
+  isTaxAdvantaged?: boolean;
   createInvestmentPair?: boolean;
   // Credit card statement fields
-  statementDueDay?: number;
-  statementSettlementDay?: number;
+  statementDueDay?: number | null;
+  statementSettlementDay?: number | null;
   // Loan-specific fields
   paymentAmount?: number;
   paymentFrequency?: PaymentFrequency;
@@ -314,6 +350,9 @@ export interface CreateAccountData {
   // Loans and mortgages created with their scheduled payment: create the
   // "Payment matching" rule and turn the bill's auto-post off.
   paymentMatching?: PaymentMatching;
+  // Mortgages created with their scheduled payment: fees collected with each
+  // payment (docs/specs/mortgage-fees.md). Create only.
+  loanFees?: LoanFeeInput[];
 }
 
 export interface InvestmentAccountPair {
@@ -331,7 +370,16 @@ export interface UpdateAccountData extends Partial<CreateAccountData> {}
  */
 export interface AccountSummary {
   totalAccounts: number;
-  totalBalance: number;
+  /** Book balances converted into the default currency; `null` when one could not be converted. */
+  totalBalance: number | null;
+  /** The part of `totalBalance` that converted. */
+  knownTotalBalanceSubtotal?: number;
+  /** The currency `totalBalance` is in. */
+  totalBalanceCurrency?: string;
+  /** False when `totalBalance` is `null`; `fxComplete` below is the net-worth snapshot's. Read as `=== false`. */
+  totalBalanceFxComplete?: boolean;
+  /** `"ZZZ->USD"` for each pair `totalBalance` lacks. */
+  totalBalanceMissingRatePairs?: string[];
   totalAssets: number | null;
   totalLiabilities: number | null;
   netWorth: number | null;
@@ -347,6 +395,14 @@ export interface AccountSummary {
   missingRatePairs?: string[];
   unpricedSecurityIds?: string[];
   unpricedSymbols?: string[];
+  /**
+   * The provisional amounts inside `netWorth`, `totalAssets`,
+   * `totalLiabilities` and `totalBalance`. Absent means no information.
+   */
+  provisionalCount?: number;
+  assetsProvisionalCount?: number;
+  liabilitiesProvisionalCount?: number;
+  totalBalanceProvisionalCount?: number;
 }
 
 /**
@@ -665,6 +721,22 @@ export interface AccountBalancesAsOfResponse {
    */
   approximatedDisplayRates: Record<string, string>;
   accounts: AccountBalanceAsOf[];
+}
+
+/**
+ * One account's end-of-day balance (`GET /accounts/daily-balances`), in its own
+ * currency, with the server's conversion into the reader's reporting currency
+ * at that day's rate (today's for a future day) beside it. A reader totalling
+ * several currencies sums `convertedBalance`, never the balance converted at
+ * today's rate (issue #2106); `null` is a day with no admissible rate.
+ */
+export interface DailyAccountBalance {
+  date: string;
+  balance: number;
+  accountId: string;
+  currencyCode: string;
+  convertedCurrency?: string;
+  convertedBalance?: number | null;
 }
 
 /** One day of GET /accounts/daily-balance-totals. */

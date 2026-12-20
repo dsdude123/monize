@@ -1,7 +1,12 @@
 import { DataSource } from "typeorm";
 import { InternalServerErrorException } from "@nestjs/common";
 import { Test, TestingModule } from "@nestjs/testing";
-import { CashFlowSankeyService } from "./cash-flow-sankey.service";
+import {
+  CashFlowSankeyService,
+  splitTransferLegsQuery,
+  wholeTransferLegsQuery,
+} from "./cash-flow-sankey.service";
+import { requestContextStorage } from "../common/request-context";
 import { ReportCurrencyService } from "./report-currency.service";
 import { Category } from "../categories/entities/category.entity";
 import { UserPreference } from "../users/entities/user-preference.entity";
@@ -18,6 +23,7 @@ import {
   DataSourceMock,
   ManagerMock,
 } from "../test-helpers/scoped-db-testing";
+import { CATEGORY_TAX_DEFAULTS } from "../test-helpers/category-testing";
 
 jest.mock("../common/db/scoped-db", () =>
   jest.requireActual("../test-helpers/scoped-db-testing").scopedDbMockModule(),
@@ -44,15 +50,16 @@ function category(
     description: null,
     icon: null,
     color: null,
-    isIncome: false,
+    categoryType: "expense",
     autoSign: null,
     isSystem: false,
+    ...CATEGORY_TAX_DEFAULTS,
     createdAt: new Date("2026-01-01"),
     ...overrides,
   };
 }
 
-const SALARY = category("cat-salary", "Salary", { isIncome: true });
+const SALARY = category("cat-salary", "Salary", { categoryType: "income" });
 const GROCERIES = category("cat-groceries", "Groceries", { color: "#00aa00" });
 const INTEREST = category("cat-interest", "Interest");
 const DINING = category("cat-dining", "Dining");
@@ -64,6 +71,7 @@ interface CategorizedFixture {
   own_rate?: string | null;
   positive?: string;
   negative?: string;
+  trading_charges?: string | null;
 }
 
 interface TransferFixture {
@@ -76,6 +84,8 @@ interface TransferFixture {
   own_rate?: string | null;
   inflow?: string;
   outflow?: string;
+  provisional_inflow_count?: string;
+  provisional_outflow_count?: string;
 }
 
 interface RateFixture {
@@ -326,6 +336,46 @@ describe("CashFlowSankeyService", () => {
       expect(result.currency).toBe("CAD");
     });
 
+    it("reports the trading charges inside the expenses, and none while they are unknown (spec 10)", async () => {
+      const withCharges: Ledger = {
+        ...EXAMPLE,
+        categorized: [
+          ...(EXAMPLE.categorized ?? []),
+          {
+            category_id: GROCERIES.id,
+            negative: "-20.3000",
+            trading_charges: "20.3000",
+          },
+        ],
+      };
+      useLedger({
+        ...withCharges,
+        rates: [
+          {
+            from_currency: "USD",
+            to_currency: "CAD",
+            rate: "1.3500000000",
+            rate_date: "2026-09-01",
+          },
+        ],
+      });
+      const result = await service.getCashFlowSankey(
+        USER,
+        "2026-09-01",
+        "2026-09-30",
+      );
+      expect(result.tradingCharges).toBe(20.3);
+
+      useLedger({ ...withCharges, rates: [] });
+      const unknown = await service.getCashFlowSankey(
+        USER,
+        "2026-09-01",
+        "2026-09-30",
+      );
+      expect(unknown.totals.expenses).toBeNull();
+      expect(unknown.tradingCharges).toBeNull();
+    });
+
     it("nulls the Dining link, the expenses total and the residual without the USD rate (SANKEY-004)", async () => {
       useLedger({ ...EXAMPLE, rates: [] });
 
@@ -478,6 +528,8 @@ describe("CashFlowSankeyService", () => {
       ["LINE_OF_CREDIT", "debt"],
       ["CHEQUING", "other_accounts"],
       ["CASH", "other_accounts"],
+      // A wallet is classified with CASH (crypto-accounts spec decision 7).
+      ["CRYPTO", "other_accounts"],
       // Decision 5 / K2: a card payment is never a debt flow.
       ["CREDIT_CARD", "other_accounts"],
       [null, "other_accounts"],
@@ -604,8 +656,8 @@ describe("CashFlowSankeyService", () => {
           // An expense category whose refunds beat its spending.
           {
             category_id: GROCERIES.id,
-            positive: "80.0000",
-            negative: "-30.0000",
+            positive: "150.0000",
+            negative: "-100.0000",
           },
           // An income category whose clawbacks beat its income.
           { category_id: SALARY.id, positive: "10.0000", negative: "-40.0000" },
@@ -618,9 +670,32 @@ describe("CashFlowSankeyService", () => {
         "2026-09-30",
       );
 
-      expect(node(result, `income:${GROCERIES.id}`)?.total).toBe(50);
+      expect(node(result, `income:${GROCERIES.id}`)).toMatchObject({
+        total: 50,
+        expenseRefund: true,
+      });
+      expect(link(result, `income:${GROCERIES.id}`, "hub")?.amount).toBe(50);
       expect(node(result, `expense:${SALARY.id}`)?.total).toBe(30);
       expect(node(result, `expense:${GROCERIES.id}`)).toBeUndefined();
+    });
+
+    it("leaves an inflow from an untyped category unlabelled as a refund", async () => {
+      categoriesRepository.find.mockResolvedValue([
+        { ...GROCERIES, categoryType: null },
+      ]);
+      useLedger({
+        categorized: [
+          { category_id: GROCERIES.id, positive: "150", negative: "-100" },
+        ],
+      });
+      const result = await service.getCashFlowSankey(
+        USER,
+        "2026-09-01",
+        "2026-09-30",
+      );
+      const inflow = node(result, `income:${GROCERIES.id}`);
+      expect(inflow?.total).toBe(50);
+      expect(inflow?.expenseRefund).toBeUndefined();
     });
 
     it("keeps uncategorized income and spending on their own sides", async () => {
@@ -645,8 +720,8 @@ describe("CashFlowSankeyService", () => {
         categorized: [
           {
             category_id: GROCERIES.id,
-            positive: "20.0000",
-            negative: "-20.0000",
+            positive: "100.0000",
+            negative: "-100.0000",
           },
         ],
       });
@@ -673,7 +748,7 @@ describe("CashFlowSankeyService", () => {
       });
       const rebates = category("cat-rebates", "Rebates", {
         parentId: "cat-food",
-        isIncome: true,
+        categoryType: "income",
       });
       const groceries = category("cat-food-groc", "Groceries", {
         parentId: "cat-food",
@@ -780,7 +855,14 @@ describe("CashFlowSankeyService", () => {
       expect(sql).toContain("account_sub_type IS NULL");
       expect(params).toEqual([
         USER,
-        ["CHEQUING", "SAVINGS", "CASH", "CREDIT_CARD", "LINE_OF_CREDIT"],
+        [
+          "CHEQUING",
+          "SAVINGS",
+          "CASH",
+          "CREDIT_CARD",
+          "LINE_OF_CREDIT",
+          "CRYPTO",
+        ],
       ]);
       expect(result.scopeAccountIds).toEqual([CHEQUING, SAVINGS]);
     });
@@ -866,6 +948,242 @@ describe("CashFlowSankeyService", () => {
     });
   });
 
+  describe("rounds each figure once, in cents (issues #2384, #2410)", () => {
+    // Two 1.00 EUR rows at 1.2474 are 1.2474 CAD each: 1.25 alone, 2.4948
+    // together, which reads 2.49. Rounding each node on its own read the
+    // parent as 2.49 and its children as 2.50, so the diagram did not close
+    // and the report answered a 500. The diagram closes in the reporting
+    // currency's minor unit, cents here (section 6 of
+    // docs/specs/report-rounding-and-aggregation.md).
+    const EUR_RATE: RateFixture = {
+      from_currency: "EUR",
+      to_currency: "CAD",
+      rate: "1.2474",
+      rate_date: "2026-09-01",
+    };
+    const eur = (row: CategorizedFixture): CategorizedFixture => ({
+      currency_code: "EUR",
+      ...row,
+    });
+
+    it("splits a parent's single rounding between its subcategories at depth 2", async () => {
+      const food = category("cat-food", "Food");
+      const restaurants = category("cat-rest", "Restaurants", {
+        parentId: "cat-food",
+      });
+      const groceries = category("cat-food-groc", "Groceries", {
+        parentId: "cat-food",
+      });
+      categoriesRepository.find.mockResolvedValue([
+        food,
+        restaurants,
+        groceries,
+      ]);
+      const ledger: Ledger = {
+        categorized: [
+          eur({ category_id: groceries.id, negative: "-1.0000" }),
+          eur({ category_id: restaurants.id, negative: "-1.0000" }),
+        ],
+        rates: [EUR_RATE],
+      };
+
+      useLedger(ledger);
+      const shallow = await service.getCashFlowSankey(
+        USER,
+        "2026-09-01",
+        "2026-09-30",
+      );
+      useLedger(ledger);
+      const deep = await service.getCashFlowSankey(
+        USER,
+        "2026-09-01",
+        "2026-09-30",
+        { depth: 2 },
+      );
+
+      for (const result of [shallow, deep]) {
+        expect(node(result, "expense:cat-food")?.total).toBe(2.49);
+        expect(result.totals.expenses).toBe(2.49);
+        expect(result.totals.deficit).toBe(2.49);
+      }
+      // Each child is 1.2474, which reads 1.25 on its own: one gives up its
+      // cent so the parent passes through what it got (rule 6).
+      const children = [
+        link(deep, "expense:cat-food", "child:cat-food-groc")?.amount,
+        link(deep, "expense:cat-food", "child:cat-rest")?.amount,
+      ];
+      expect(children).toEqual([1.25, 1.24]);
+    });
+
+    it("splits a class's single rounding between its accounts at depth 2", async () => {
+      useLedger({
+        whole: [
+          {
+            counterpart_account_id: SAVINGS,
+            counterpart_type: "SAVINGS",
+            counterpart_name: "Savings",
+            currency_code: "EUR",
+            outflow: "-1.0000",
+          },
+          {
+            counterpart_account_id: "tfsa",
+            counterpart_type: "INVESTMENT",
+            counterpart_name: "TFSA",
+            currency_code: "EUR",
+            outflow: "-1.0000",
+          },
+        ],
+        rates: [EUR_RATE],
+      });
+
+      const result = await service.getCashFlowSankey(
+        USER,
+        "2026-09-01",
+        "2026-09-30",
+        { depth: 2 },
+      );
+
+      expect(link(result, "hub", "class:savings")?.amount).toBe(2.49);
+      expect(result.totals.outflows).toBe(2.49);
+      expect([
+        link(result, "class:savings", `account:${SAVINGS}`)?.amount,
+        link(result, "class:savings", "account:tfsa")?.amount,
+      ]).toEqual([1.25, 1.24]);
+    });
+
+    it("rounds a side's total once, not as a sum of its rounded categories", async () => {
+      useLedger({
+        categorized: [
+          eur({ category_id: GROCERIES.id, negative: "-1.0000" }),
+          eur({ category_id: DINING.id, negative: "-1.0000" }),
+          { category_id: SALARY.id, positive: "1000.0000" },
+        ],
+        rates: [EUR_RATE],
+      });
+
+      const result = await service.getCashFlowSankey(
+        USER,
+        "2026-09-01",
+        "2026-09-30",
+      );
+
+      expect(result.totals.expenses).toBe(2.49);
+      expect(result.totals.unspent).toBe(997.51);
+      expect(
+        [
+          node(result, `expense:${GROCERIES.id}`)?.total,
+          node(result, `expense:${DINING.id}`)?.total,
+        ].sort(),
+      ).toEqual([1.24, 1.25]);
+    });
+
+    it("keeps a category whose net is under a cent on the side it nets to", async () => {
+      // 100.00 EUR out on one rate and back in on another nets 0.00003 CAD:
+      // money in, though it reads 0.00 at two places.
+      useLedger({
+        categorized: [
+          eur({
+            category_id: GROCERIES.id,
+            tx_date: "2026-09-05",
+            negative: "-100.0000",
+          }),
+          eur({
+            category_id: GROCERIES.id,
+            tx_date: "2026-09-20",
+            positive: "100.0000",
+          }),
+        ],
+        rates: [
+          { ...EUR_RATE, rate: "1.2", rate_date: "2026-09-01" },
+          { ...EUR_RATE, rate: "1.2000003", rate_date: "2026-09-15" },
+        ],
+      });
+
+      const result = await service.getCashFlowSankey(
+        USER,
+        "2026-09-01",
+        "2026-09-30",
+      );
+
+      expect(node(result, `income:${GROCERIES.id}`)?.total).toBe(0);
+      expect(node(result, `expense:${GROCERIES.id}`)).toBeUndefined();
+    });
+
+    it("reads a figure of 2.50498 as 2.50, not through 2.5050 as 2.51", async () => {
+      useLedger({
+        categorized: [eur({ category_id: GROCERIES.id, negative: "-1.0000" })],
+        rates: [{ ...EUR_RATE, rate: "2.50498" }],
+      });
+
+      const result = await service.getCashFlowSankey(
+        USER,
+        "2026-09-01",
+        "2026-09-30",
+      );
+
+      expect(node(result, `expense:${GROCERIES.id}`)?.total).toBe(2.5);
+      expect(link(result, "hub", `expense:${GROCERIES.id}`)?.amount).toBe(2.5);
+      expect(result.totals.expenses).toBe(2.5);
+      expect(result.totals.deficit).toBe(2.5);
+    });
+
+    it("closes in whole yen for a JPY reader", async () => {
+      // Two 1.00 EUR rows at 162.3456 are 162.3456 JPY each: 162 alone, 324.6912
+      // together, which reads 325, so one child takes the yen the floors
+      // leave short.
+      userPreferenceRepository.findOne.mockResolvedValue({
+        defaultCurrency: "JPY",
+      });
+      const food = category("cat-food", "Food");
+      const restaurants = category("cat-rest", "Restaurants", {
+        parentId: "cat-food",
+      });
+      const groceries = category("cat-food-groc", "Groceries", {
+        parentId: "cat-food",
+      });
+      categoriesRepository.find.mockResolvedValue([
+        food,
+        restaurants,
+        groceries,
+        SALARY,
+      ]);
+      useLedger({
+        categorized: [
+          eur({ category_id: groceries.id, negative: "-1.0000" }),
+          eur({ category_id: restaurants.id, negative: "-1.0000" }),
+          {
+            category_id: SALARY.id,
+            currency_code: "JPY",
+            positive: "1000.0000",
+          },
+        ],
+        rates: [{ ...EUR_RATE, to_currency: "JPY", rate: "162.3456" }],
+      });
+
+      const result = await service.getCashFlowSankey(
+        USER,
+        "2026-09-01",
+        "2026-09-30",
+        { depth: 2 },
+      );
+
+      expect(result.currency).toBe("JPY");
+      expect(result.totals.expenses).toBe(325);
+      expect(result.totals.income).toBe(1000);
+      expect(result.totals.unspent).toBe(675);
+      expect([
+        link(result, "expense:cat-food", "child:cat-food-groc")?.amount,
+        link(result, "expense:cat-food", "child:cat-rest")?.amount,
+      ]).toEqual([163, 162]);
+      for (const figure of [
+        ...result.nodes.map((n) => n.total),
+        ...result.links.map((l) => l.amount),
+      ]) {
+        expect(Number.isInteger(figure)).toBe(true);
+      }
+    });
+  });
+
   describe("the closing identity (SANKEY-001)", () => {
     it("refuses links that do not close", () => {
       expect(() =>
@@ -892,6 +1210,7 @@ describe("CashFlowSankeyService", () => {
             unspent: 0,
             deficit: 0,
           },
+          2,
         ),
       ).toThrow(SankeyIdentityError);
     });
@@ -927,6 +1246,7 @@ describe("CashFlowSankeyService", () => {
             unspent: 0,
             deficit: 0,
           },
+          2,
         ),
       ).toThrow(/does not balance/);
     });
@@ -953,5 +1273,107 @@ describe("CashFlowSankeyService", () => {
         service.getCashFlowSankey(USER, "2026-09-01", "2026-09-30"),
       ).rejects.toBe(boom);
     });
+  });
+
+  describe("provisional count (design section 6, P5)", () => {
+    it("counts the estimates inside the transfer flows that converted", async () => {
+      useLedger({
+        scope: [CHEQUING, US_CHEQUING],
+        whole: [
+          // One estimate on each side of a CAD flow.
+          {
+            counterpart_account_id: "acct-savings",
+            counterpart_type: "SAVINGS",
+            inflow: "300",
+            outflow: "-500",
+            provisional_inflow_count: "1",
+            provisional_outflow_count: "1",
+          },
+          // A USD estimate with no rate is in no figure, so counts nowhere.
+          {
+            counterpart_account_id: "acct-savings",
+            counterpart_type: "SAVINGS",
+            currency_code: "USD",
+            outflow: "-100",
+            provisional_outflow_count: "1",
+          },
+        ],
+        // A split's transfer line is never provisional.
+        split: [
+          {
+            counterpart_account_id: "acct-loan",
+            counterpart_type: "LOAN",
+            outflow: "-200",
+          },
+        ],
+        rates: [],
+      });
+
+      const result = await service.getCashFlowSankey(
+        USER,
+        "2026-09-01",
+        "2026-09-30",
+      );
+
+      expect(result.provisionalCount).toBe(2);
+      expect(result.excludedCount).toBe(1);
+      // The estimates stay in the figures: nothing is withheld for them.
+      expect(node(result, "class:debt")?.total).toBe(200);
+    });
+
+    it("counts nothing without a provisional leg", async () => {
+      useLedger({ ...EXAMPLE });
+
+      const result = await service.getCashFlowSankey(
+        USER,
+        "2026-09-01",
+        "2026-09-30",
+      );
+
+      expect(result.provisionalCount).toBe(0);
+    });
+  });
+});
+
+describe("the Sankey's transfer reads (issue #2153)", () => {
+  const OWNER = "00000000-0000-4000-8000-000000000001";
+  const scope = {
+    userId: OWNER,
+    scopeAccountIds: [],
+    startDate: undefined,
+    endDate: "2026-03-31",
+    currency: "EUR",
+  };
+
+  it("converts the reader's own legs at the amounts their transfer moved", () => {
+    requestContextStorage.run({ userId: OWNER }, () => {
+      expect(wholeTransferLegsQuery(scope).sql).toContain('"t".is_transfer');
+      expect(splitTransferLegsQuery(scope).sql).toContain(
+        '"ts".transfer_account_id IS NOT NULL',
+      );
+    });
+  });
+
+  it("counts each whole leg's estimate on its own side", () => {
+    const { sql } = wholeTransferLegsQuery(scope);
+    expect(sql).toContain(
+      "COUNT(*) FILTER (WHERE t.amount_is_provisional = true AND t.amount > 0) AS provisional_inflow_count",
+    );
+    expect(sql).toContain(
+      "COUNT(*) FILTER (WHERE t.amount_is_provisional = true AND t.amount < 0) AS provisional_outflow_count",
+    );
+    expect(splitTransferLegsQuery(scope).sql).not.toContain(
+      "amount_is_provisional",
+    );
+  });
+
+  it("keeps the market rate on a ledger the reader does not own", () => {
+    requestContextStorage.run(
+      { userId: OWNER, realUserId: "00000000-0000-4000-8000-000000000002" },
+      () => {
+        expect(wholeTransferLegsQuery(scope).sql).not.toContain("fx_leg");
+        expect(splitTransferLegsQuery(scope).sql).not.toContain("fx_cp");
+      },
+    );
   });
 });

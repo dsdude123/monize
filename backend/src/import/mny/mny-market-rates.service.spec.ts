@@ -1,3 +1,4 @@
+import { InvestmentAction } from "../../securities/entities/investment-transaction.entity";
 import { ExchangeRateService } from "../../currencies/exchange-rate.service";
 import { FxRateResolution } from "../../common/time-series/fx-rate-resolver";
 import { readMnyFixture } from "./__fixtures__/mny-fixtures";
@@ -117,6 +118,30 @@ describe("MnyMarketRateService", () => {
       expect(parse).toHaveBeenCalledTimes(1);
     });
 
+    it("dates both parses by one day, the caller's or today's", async () => {
+      const gaps = [{ from: "USD", to: "EUR", date: "2012-02-16" }];
+      const first = {
+        investments: { rateGaps: gaps },
+      } as unknown as MnyParsedFile;
+      const parser = { parse: jest.fn().mockReturnValue(first) };
+      rates.resolveStoredRate.mockResolvedValue(resolution(0.75));
+
+      await service(parser as unknown as MnyParserService).parse({
+        buffer: Buffer.from("x"),
+        userDefaultCurrency: "USD",
+        asOf: "2026-04-01",
+      });
+      await service(parser as unknown as MnyParserService).parse({
+        buffer: Buffer.from("x"),
+        userDefaultCurrency: "USD",
+      });
+
+      const days = parser.parse.mock.calls.map((call) => call[0].asOf);
+      expect(days.slice(0, 2)).toEqual(["2026-04-01", "2026-04-01"]);
+      expect(days[2]).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(days[3]).toBe(days[2]);
+    });
+
     it("parses again with the rates, on the bytes the first parse decrypted", async () => {
       const gaps = [{ from: "USD", to: "EUR", date: "2012-02-16" }];
       const first = {
@@ -159,13 +184,26 @@ describe("MnyMarketRateService", () => {
       expect(codes).not.toContain("crossCurrencyTradeUnconverted");
       expect(
         codes.filter((code) => code === "crossCurrencyTradeMarketRate"),
-      ).toHaveLength(9);
+        // Nine trades, the other income and the other expense (issue #2975).
+      ).toHaveLength(11);
       expect(parsed.investments.rateGaps).toEqual([]);
       const amazon = parsed.investments.transactions.filter(
         (trade) => trade.securityCurrencyCode === "USD",
       );
       expect(amazon.length).toBeGreaterThan(0);
-      expect(amazon.every((trade) => trade.exchangeRate === 0.92)).toBe(true);
+      // Every one that moves money takes the market rate, but for the other
+      // income and expense the file records in EUR, which carry the file's own
+      // rate (0.0089, the inverse of the typo of 112 the fixture README notes).
+      // An option event moves no money to convert.
+      const offMarket = amazon
+        .filter((trade) => trade.exchangeRate !== 0.92)
+        .filter((trade) => !trade.action.startsWith("OPTION_"));
+      expect(
+        offMarket.map((trade) => [trade.action, trade.exchangeRate]),
+      ).toEqual([
+        [InvestmentAction.MISC_INCOME, expect.closeTo(0.0089, 6)],
+        [InvestmentAction.MISC_EXPENSE, expect.closeTo(0.0089, 6)],
+      ]);
     });
   });
 });

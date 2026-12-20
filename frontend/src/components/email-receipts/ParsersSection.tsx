@@ -231,7 +231,14 @@ export function ParsersSection({ wizardDomain = null, onWizardDomainChange, onOp
   } else if (parsers === null) {
     body = <LoadingSpinner text={t('loading')} />;
   } else if (parsers.length === 0) {
-    body = <EmptyState icon={<DocumentTextIcon />} title={t('empty.title')} description={t('empty.body')} />;
+    body = (
+      <EmptyState
+        icon={<DocumentTextIcon />}
+        title={t('empty.title')}
+        description={t('empty.body')}
+        help="emailReceipts"
+      />
+    );
   } else {
     body = (
       <div className="overflow-x-auto">
@@ -239,6 +246,7 @@ export function ParsersSection({ wizardDomain = null, onWizardDomainChange, onOp
           <thead>
             <tr>
               <Th className="px-2 sm:px-4">{t('columns.name')}</Th>
+              <Th className="px-2 sm:px-4">{t('columns.type')}</Th>
               <Th className="px-2 sm:px-4">{t('columns.status')}</Th>
               <Th className="hidden px-2 sm:table-cell sm:px-4">{t('columns.payee')}</Th>
               <Th align="right" className="px-2 sm:px-4">
@@ -265,13 +273,19 @@ export function ParsersSection({ wizardDomain = null, onWizardDomainChange, onOp
                   )}
                 </Td>
                 <Td className="px-2 align-top sm:px-4">
+                  {/* A trade profile books investment transactions, not bank-transaction splits. */}
+                  {isTradeDefinition(parser.definition) ? (
+                    <Badge variant="blue">{t('kindTrade')}</Badge>
+                  ) : (
+                    <Badge variant="gray">{t('kindOrder')}</Badge>
+                  )}
+                </Td>
+                <Td className="px-2 align-top sm:px-4">
                   <div className="flex flex-wrap items-center gap-1">
                     <Badge variant={parser.status === 'approved' ? 'green' : 'amber'}>
                       {t(`status.${parser.status}`)}
                     </Badge>
                     <Badge variant={parser.source === 'ai' ? 'purple' : 'gray'}>{t(`source.${parser.source}`)}</Badge>
-                    {/* A trade profile books investment transactions, not bank-transaction splits. */}
-                    {isTradeDefinition(parser.definition) && <Badge variant="blue">{t('kindTrade')}</Badge>}
                     {/* A profile for mail that is never wanted: it ignores or deletes what it matches. */}
                     {discardModeOf(parser.definition) === 'ignore' && <Badge variant="gray">{t('discardIgnore')}</Badge>}
                     {discardModeOf(parser.definition) === 'delete' && <Badge variant="red">{t('discardDelete')}</Badge>}

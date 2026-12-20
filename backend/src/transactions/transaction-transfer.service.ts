@@ -8,8 +8,11 @@ import {
   Logger,
 } from "@nestjs/common";
 import { DataSource, EntityManager } from "typeorm";
+import { assertNoInvestmentCashLeg } from "./void-status-transition.util";
+import { assertStatusChangeAccountsOpen } from "./closed-account-status.util";
 import { Transaction, TransactionStatus } from "./entities/transaction.entity";
 import { TransactionSplit } from "./entities/transaction-split.entity";
+import { fitCategory } from "../categories/category-fit";
 import { Category } from "../categories/entities/category.entity";
 import { CreateTransferDto } from "./dto/create-transfer.dto";
 import { UpdateTransferDto } from "./dto/update-transfer.dto";
@@ -22,12 +25,20 @@ import { ActionHistoryService } from "../action-history/action-history.service";
 import { CrossOwnerAccessService } from "../delegation/cross-owner-access.service";
 import { ExchangeRateService } from "../currencies/exchange-rate.service";
 import { formatCurrency } from "../common/format-currency.util";
-import { roundMoney } from "../common/round.util";
+import { roundMoney, sumMoney } from "../common/round.util";
 import {
+  applyFxConversion,
   assertTransactionCurrencyMatchesAccount,
   roundFxRate,
   resolveFxRateOrNull,
 } from "../common/fx-entry.util";
+import { assertAmountPrecision } from "../common/amount-precision.util";
+import {
+  loadCurrencyPlaces,
+  loadCurrencyPlacesForRead,
+  moneyDecimalsForCode,
+  precisionCurrencyFor,
+} from "../common/currency-places.util";
 import { stripHtml } from "../common/sanitization.util";
 import { tr } from "../i18n/translate";
 import { getActiveScopedManager, withScopedDb } from "../common/db/scoped-db";
@@ -39,6 +50,7 @@ import {
 } from "../common/db/locks";
 import { assertReconciledRowsMutable } from "./reconciled-lock.util";
 import { removeLockedTransactionLeg } from "./remove-transaction-leg";
+import { retotalSplitParent } from "./split-parent-total";
 import { transferLegColumns } from "./transfer-leg-columns";
 import { autoTransferPayeeName } from "./transfer-payee-label.util";
 import { withSystemContext } from "../common/db/with-context";
@@ -46,6 +58,12 @@ import {
   RuleEffectsPreview,
   TransactionRulesApplierService,
 } from "../transaction-rules/transaction-rules-applier.service";
+
+/** One transfer leg's owner and its comparable columns (`snapshotTransferLegs`). */
+export interface TransferLegSnapshot {
+  readonly userId: string;
+  readonly snapshot: string;
+}
 
 export interface TransferResult {
   fromTransaction: Transaction;
@@ -111,6 +129,12 @@ export interface PreparedTransfer {
   destinationCurrency: string;
   effectiveExchangeRate: number;
   /**
+   * `decimal_places` of both currencies (`loadCurrencyPlaces`), read once when
+   * the transfer was prepared: the amounts were held to them there, and the
+   * write holds them to the same before its first insert (INV-MONEY-001).
+   */
+  currencyPlaces: ReadonlyMap<string, number>;
+  /**
    * The caller's custom payee label, or null. A blank payee is PERSISTED blank
    * (issue #1214): the display label ("Transfer to Savings") is resolved at
    * read time from the counterpart account's current name, never stamped into
@@ -167,7 +191,14 @@ export interface UpdateTransferPreview {
   toCurrencyCode: string;
   amount: number;
   toAmount: number;
-  exchangeRate: number;
+  /**
+   * The settlement rate the transfer holds after the edit (`heldTransferRate`).
+   * `null` for a cross-currency transfer that holds no rate and keeps it (an
+   * import whose amounts implied none): never shown as 1, and carried to the
+   * commit as "no rate given", which `resolveTransferFxForUpdate` reads as
+   * unchanged, so neither leg's amount moves.
+   */
+  exchangeRate: number | null;
   transactionDate: string;
   description: string | null;
   payeeId: string | null;
@@ -177,6 +208,80 @@ export interface UpdateTransferPreview {
   /** Spending category applied to both legs after the edit (null = none). */
   categoryId: string | null;
   categoryName: string | null;
+  /**
+   * The tag change the edit makes on both legs (`TransactionsService.previewTagChange`
+   * over the edited leg): names added, the new ones among them, and the
+   * carried tags removed. Set by the AI tools' prep, never by this service.
+   */
+  tagNames?: string[];
+  newTagNames?: string[];
+  removeTagIds?: string[];
+  removeTagNames?: string[];
+  /** True when the edit changes the tags and nothing else (see UpdateTransactionPreview). */
+  tagsOnly?: true;
+  /** Whether any of the fields above differs from what the transfer holds now. */
+  changesFields?: boolean;
+}
+
+/**
+ * A write that must commit with a transfer edit (the AI tools' tag change):
+ * run inside the edit's own transaction, after its rows are written, with the
+ * legs that are the user's and the split a split-transfer leg belongs to. A
+ * throw refuses the whole edit with nothing written.
+ */
+export type TransferEditHook = (
+  m: EntityManager,
+  target: { legIds: string[]; parentSplitId: string | null },
+) => Promise<void>;
+
+/**
+ * A transfer leg's category: the person's, and of any type, since a transfer
+ * row takes Income, Expense and Transfer categories alike (INV-CATEGORY-001).
+ * The transfer routes answer a category that is not the person's with 400.
+ */
+export async function fitTransferCategory(
+  m: EntityManager,
+  userId: string,
+  categoryId: string | null | undefined,
+): Promise<void> {
+  await fitCategory(m, userId, categoryId, "transfer", {
+    notFound: () =>
+      new BadRequestException(
+        tr("errors.transactions.categoryNotFound", "Category not found"),
+      ),
+  });
+}
+
+/**
+ * The write that confirms a provisional leg through a transfer edit: the
+ * request supplied an amount for THAT leg (`amount` for the source, `toAmount`
+ * for the destination) and it differs from the stored one. A reprice the
+ * server computed from the other side is still an estimate, and a form
+ * resending the stored figure changed nothing, so both leave the flag
+ * (docs/specs/provisional-amounts.md, decision 4 and section 6).
+ *
+ * `next` is the pair the edit leaves behind, where an account can move (the
+ * same-owner path). An amount is compared with its currency: a figure
+ * supplied for a leg that now sits in another currency is a different amount
+ * even when the number is the same. And a pair left in one currency has no
+ * estimate in it at all -- the two legs conserve -- so the leg is confirmed
+ * whatever was supplied.
+ */
+export function confirmedBySuppliedAmount(
+  leg: Pick<Transaction, "amount" | "amountIsProvisional" | "currencyCode">,
+  suppliedAmount: number | undefined,
+  /** The leg currency's money precision, which the amounts compare at. */
+  decimals: number,
+  next?: { currencyCode: string; pairIsSameCurrency: boolean },
+): Partial<Transaction> {
+  if (!leg.amountIsProvisional) return {};
+  if (next?.pairIsSameCurrency) return { amountIsProvisional: false };
+  if (suppliedAmount === undefined) return {};
+  const differs =
+    (next !== undefined && next.currencyCode !== leg.currencyCode) ||
+    roundMoney(Math.abs(Number(suppliedAmount)), decimals) !==
+      roundMoney(Math.abs(Number(leg.amount)), decimals);
+  return differs ? { amountIsProvisional: false } : {};
 }
 
 @Injectable()
@@ -229,12 +334,21 @@ export class TransactionTransferService {
    *   than posted at 1:1.
    *
    * Direction is destination-currency units per one source-currency unit.
+   *
+   * Each side is in its own account's currency and is held to that currency's
+   * money precision (`places`, `loadCurrencyPlaces`): an amount or a stated
+   * `toAmount` with more places is refused, never rounded; a stated `toAmount`
+   * is otherwise stored as given; a converted one rounds at the destination's
+   * precision (`applyFxConversion` `toDecimals`), so 1,700 CAD into a BTC
+   * wallet keeps its eighth place (INV-MONEY-001). The implied rate of a stated
+   * amount is still `roundFxRate(toAmount / amount)`.
    */
   private async resolveTransferFx(input: {
     fromAccount: Account;
     toAccount: Account;
     amount: number;
     transactionDate: string;
+    places: ReadonlyMap<string, number>;
     suppliedFromCurrencyCode?: string;
     suppliedToCurrencyCode?: string;
     suppliedExchangeRate?: number;
@@ -254,17 +368,32 @@ export class TransactionTransferService {
       input.toAccount.currencyCode,
     );
 
-    const amount = roundMoney(input.amount);
+    assertAmountPrecision(
+      input.amount,
+      precisionCurrencyFor(input.places, fromCurrencyCode),
+      "amount",
+    );
+    if (input.suppliedToAmount !== undefined) {
+      assertAmountPrecision(
+        input.suppliedToAmount,
+        precisionCurrencyFor(input.places, toCurrencyCode),
+        "toAmount",
+      );
+    }
+    const fromDecimals = moneyDecimalsForCode(input.places, fromCurrencyCode);
+    const toDecimals = moneyDecimalsForCode(input.places, toCurrencyCode);
+
+    const amount = roundMoney(input.amount, fromDecimals);
 
     if (fromCurrencyCode === toCurrencyCode) {
       if (
         input.suppliedToAmount !== undefined &&
-        roundMoney(input.suppliedToAmount) !== amount
+        roundMoney(input.suppliedToAmount, toDecimals) !== amount
       ) {
         throw new BadRequestException(
           tr(
             "errors.transactions.transferSameCurrencyMustConserve",
-            `A transfer between two ${toCurrencyCode} accounts must move the same amount on both sides (received ${roundMoney(input.suppliedToAmount)} against ${amount})`,
+            `A transfer between two ${toCurrencyCode} accounts must move the same amount on both sides (received ${roundMoney(input.suppliedToAmount, toDecimals)} against ${amount})`,
             { currency: toCurrencyCode, amount },
           ),
         );
@@ -292,7 +421,7 @@ export class TransactionTransferService {
     // Cross-currency. An explicit settlement amount wins, and its implied rate
     // is stored so the destination row still records how the two sides relate.
     if (input.suppliedToAmount !== undefined) {
-      const toAmount = roundMoney(input.suppliedToAmount);
+      const toAmount = roundMoney(input.suppliedToAmount, toDecimals);
 
       // A settlement amount still has to settle *this* transfer. Both DTO
       // fields allow zero and this branch used to return before checking
@@ -382,7 +511,8 @@ export class TransactionTransferService {
       fromCurrencyCode,
       toCurrencyCode,
       exchangeRate,
-      toAmount: roundMoney(amount * exchangeRate),
+      toAmount: applyFxConversion(amount, exchangeRate, null, { toDecimals })
+        .amount,
     };
   }
 
@@ -428,14 +558,40 @@ export class TransactionTransferService {
     existingToAmount: number;
     existingExchangeRate: number | null;
     updateDto: Partial<UpdateTransferDto>;
+    /** `decimal_places` of both accounts' currencies (`loadCurrencyPlaces`). */
+    places: ReadonlyMap<string, number>;
   }): Promise<{
     fromCurrencyCode: string;
     toCurrencyCode: string;
-    exchangeRate: number;
+    /** Always a number when `repriced`; `heldTransferRate` otherwise. */
+    exchangeRate: number | null;
     toAmount: number;
     repriced: boolean;
   }> {
-    const { updateDto } = input;
+    const { updateDto, places } = input;
+    const fromCode = input.fromAccount.currencyCode;
+    const toCode = input.toAccount.currencyCode;
+    // Refused before anything is compared: an amount with more places than
+    // its currency carries would otherwise compare equal to the stored one at
+    // that precision and be silently dropped (INV-MONEY-001). The amount the
+    // source leg will hold, not the field: a leg moved to an account in
+    // another currency without a new amount carries its stored one there, and
+    // a 0.12345678 BTC leg in a USD account is that same refusal. The write
+    // asserts it again under its lock (`assertLegAmountsFit`).
+    assertAmountPrecision(
+      input.amount,
+      precisionCurrencyFor(places, fromCode),
+      "amount",
+    );
+    if (updateDto.toAmount !== undefined) {
+      assertAmountPrecision(
+        updateDto.toAmount,
+        precisionCurrencyFor(places, toCode),
+        "toAmount",
+      );
+    }
+    const fromDecimals = moneyDecimalsForCode(places, fromCode);
+    const toDecimals = moneyDecimalsForCode(places, toCode);
 
     // A *value* difference, not the presence of a field. The transfer form
     // resends the current accounts, amount and rate on every save -- the frozen
@@ -445,19 +601,36 @@ export class TransactionTransferService {
     // changed a description re-resolved today's rate, restated a 90 EUR
     // destination as 80, and moved the balance with it. Presence is what the
     // client happened to send; a difference is what the user changed.
-    const differs = (supplied: number | undefined, existing: number): boolean =>
-      supplied !== undefined && roundMoney(supplied) !== roundMoney(existing);
+    const differs = (
+      supplied: number | undefined,
+      existing: number,
+      decimals: number,
+    ): boolean =>
+      supplied !== undefined &&
+      roundMoney(supplied, decimals) !== roundMoney(existing, decimals);
+
+    // The same for the rate, against the rate the row holds, never against a
+    // stand-in. A transfer that holds no rate (null: an import whose amounts
+    // implied none) is unchanged by a payload that gives none either -- its
+    // preview carries null, and reading null as 1 or as "resolve one" would
+    // re-price a transfer whose rate the edit did not touch. Any rate supplied
+    // against it is a new value, so it re-prices at that rate.
+    const rateDiffers = (): boolean => {
+      const supplied: number | null | undefined = updateDto.exchangeRate;
+      if (supplied === undefined) return false;
+      const held = input.existingExchangeRate;
+      if (held === null || held === undefined) return supplied !== null;
+      return roundFxRate(Number(supplied)) !== roundFxRate(Number(held));
+    };
 
     const financialStructureChanged =
       (updateDto.fromAccountId !== undefined &&
         updateDto.fromAccountId !== input.existingFromAccountId) ||
       (updateDto.toAccountId !== undefined &&
         updateDto.toAccountId !== input.existingToAccountId) ||
-      differs(updateDto.amount, input.existingFromAmount) ||
-      differs(updateDto.toAmount, input.existingToAmount) ||
-      (updateDto.exchangeRate !== undefined &&
-        roundFxRate(Number(updateDto.exchangeRate)) !==
-          roundFxRate(Number(input.existingExchangeRate ?? 1)));
+      differs(updateDto.amount, input.existingFromAmount, fromDecimals) ||
+      differs(updateDto.toAmount, input.existingToAmount, toDecimals) ||
+      rateDiffers();
 
     if (financialStructureChanged) {
       // An echoed untrusted stored rate (1 on a zero-amount cross-currency
@@ -481,7 +654,8 @@ export class TransactionTransferService {
       const suppliedToAmount =
         untrusted &&
         updateDto.toAmount !== undefined &&
-        roundMoney(updateDto.toAmount) === roundMoney(input.existingToAmount)
+        roundMoney(updateDto.toAmount, toDecimals) ===
+          roundMoney(input.existingToAmount, toDecimals)
           ? undefined
           : updateDto.toAmount;
       const fx = await this.resolveTransferFx({
@@ -489,6 +663,7 @@ export class TransactionTransferService {
         toAccount: input.toAccount,
         amount: input.amount,
         transactionDate: input.transactionDate,
+        places,
         suppliedFromCurrencyCode: updateDto.fromCurrencyCode,
         suppliedToCurrencyCode: updateDto.toCurrencyCode,
         suppliedExchangeRate: suppliedRate,
@@ -499,7 +674,6 @@ export class TransactionTransferService {
 
     // Nothing financial changed: keep the settlement the transfer already has.
     // The currencies are still derived from the accounts and still validated.
-    const storedRate = Number(input.existingExchangeRate);
     return {
       fromCurrencyCode: assertTransactionCurrencyMatchesAccount(
         updateDto.fromCurrencyCode,
@@ -509,11 +683,34 @@ export class TransactionTransferService {
         updateDto.toCurrencyCode,
         input.toAccount.currencyCode,
       ),
-      exchangeRate:
-        Number.isFinite(storedRate) && storedRate > 0 ? storedRate : 1,
+      exchangeRate: this.heldTransferRate(
+        fromCode,
+        toCode,
+        input.existingExchangeRate,
+      ),
       toAmount: input.existingToAmount,
       repriced: false,
     };
+  }
+
+  /**
+   * The settlement rate a transfer's destination leg holds: its stored rate
+   * when that is a positive number, 1 between two accounts in one currency
+   * (rate 1 means "same currency"), and `null` for a cross-currency leg that
+   * holds none -- a KMyMoney import with one empty side leaves the rate null
+   * rather than invent one. Never 1 for a pair whose rate is unknown.
+   */
+  private heldTransferRate(
+    fromCurrencyCode: string,
+    toCurrencyCode: string,
+    storedRate: number | null | undefined,
+  ): number | null {
+    const rate = Number(storedRate);
+    if (storedRate !== null && storedRate !== undefined) {
+      if (Number.isFinite(rate) && rate > 0) return rate;
+    }
+    if (fromCurrencyCode === toCurrencyCode) return 1;
+    return null;
   }
 
   private assertAccountsOpen(...accounts: Account[]): void {
@@ -539,30 +736,78 @@ export class TransactionTransferService {
     return existingFromAmount === 0 || !Number.isFinite(rate) || rate <= 0;
   }
 
+  /**
+   * `decimal_places` of `codes`, read once per operation (`loadCurrencyPlaces`,
+   * `FOR KEY SHARE`) and threaded to every helper that rounds or refuses an
+   * amount in them. Joins the caller's transaction when there is one; read
+   * outside the write's transaction it still waits out a lowering in flight,
+   * and the write re-reads it under the lock where it refuses
+   * (`assertLegAmountsFit`).
+   */
+  private readCurrencyPlaces(
+    codes: readonly (string | null | undefined)[],
+  ): Promise<ReadonlyMap<string, number>> {
+    return withScopedDb(this.dataSource, (m) => loadCurrencyPlaces(m, codes));
+  }
+
+  /**
+   * Refuse, inside the write's transaction and before its first write, a leg
+   * amount with more places than the currency of the account it will sit in
+   * carries (INV-MONEY-001). The places are read on the write's manager
+   * (`loadCurrencyPlaces`, `FOR KEY SHARE`), so a lowering of `decimal_places`
+   * in flight is waited out and one arriving later sees this write in its
+   * scan; the pre-transaction check in `resolveTransferFxForUpdate` read them
+   * in a transaction of its own.
+   */
+  private async assertLegAmountsFit(
+    m: EntityManager,
+    legs: readonly { amount: number; currencyCode: string; field: string }[],
+  ): Promise<void> {
+    const places = await loadCurrencyPlaces(
+      m,
+      legs.map((leg) => leg.currencyCode),
+    );
+    for (const leg of legs) {
+      assertAmountPrecision(
+        leg.amount,
+        precisionCurrencyFor(places, leg.currencyCode),
+        leg.field,
+      );
+    }
+  }
+
+  /**
+   * {@link readCurrencyPlaces} for a preview, which writes nothing: an
+   * unlocked read (`loadCurrencyPlacesForRead`), the same places the commit
+   * then re-reads under its lock.
+   */
+  private readCurrencyPlacesForPreview(
+    codes: readonly (string | null | undefined)[],
+  ): Promise<ReadonlyMap<string, number>> {
+    return withScopedDb(this.dataSource, (m) =>
+      loadCurrencyPlacesForRead(m, codes),
+    );
+  }
+
   private triggerNetWorthRecalc(accountId: string, userId: string): void {
     this.netWorthService.triggerDebouncedRecalc(accountId, userId);
   }
 
   /**
-   * Ensure a category belongs to the user before it is stored on a transfer
-   * leg. Mirrors the check in transactions.service.create(). A null/undefined
-   * id is allowed (no category / clearing it).
+   * The early answer of `prepareTransfer`, before any transaction opens: the
+   * category belongs to the user. A transfer leg takes a category of any type
+   * (INV-CATEGORY-001), so ownership is all a transfer's category is refused
+   * for. Each write asks `fitTransferCategory` again inside its own
+   * transaction. A null/undefined id is allowed (no category / clearing it).
    */
   private async assertCategoryOwned(
     userId: string,
     categoryId: string | null | undefined,
   ): Promise<void> {
     if (!categoryId) return;
-    const category = await withScopedDb(this.dataSource, (m) =>
-      m.getRepository(Category).findOne({
-        where: { id: categoryId, userId },
-      }),
+    await withScopedDb(this.dataSource, (m) =>
+      fitTransferCategory(m, userId, categoryId),
     );
-    if (!category) {
-      throw new BadRequestException(
-        tr("errors.transactions.categoryNotFound", "Category not found"),
-      );
-    }
   }
 
   async createTransfer(
@@ -761,12 +1006,18 @@ export class TransactionTransferService {
     // is fully decided above, before the bypass window opens.
     const hasForeignLeg = fromOwnerId !== userId || toOwnerId !== userId;
 
-    // Currencies, rate and destination amount all derived from the accounts.
+    // Currencies, rate and destination amount all derived from the accounts,
+    // each amount held to its own currency's money precision.
+    const currencyPlaces = await this.readCurrencyPlaces([
+      fromAccount.currencyCode,
+      toAccount.currencyCode,
+    ]);
     const fx = await this.resolveTransferFx({
       fromAccount,
       toAccount,
       amount,
       transactionDate,
+      places: currencyPlaces,
       suppliedFromCurrencyCode: fromCurrencyCode,
       suppliedToCurrencyCode: toCurrencyCode,
       suppliedExchangeRate: createTransferDto.exchangeRate,
@@ -796,6 +1047,7 @@ export class TransactionTransferService {
       sourceCurrency,
       destinationCurrency,
       effectiveExchangeRate,
+      currencyPlaces,
       fromPayeeName,
       toPayeeName,
     };
@@ -850,6 +1102,24 @@ export class TransactionTransferService {
       // A future-dated leg skips `updateBalance` and its `openOnly` refusal, so
       // a closed account would take the leg and move on the day it falls due.
       this.assertAccountsOpen(prepared.fromAccount, prepared.toAccount);
+      // Both legs at their currency's precision, before the first insert, in
+      // the write's own transaction (INV-MONEY-001).
+      assertAmountPrecision(
+        amount,
+        precisionCurrencyFor(prepared.currencyPlaces, prepared.sourceCurrency),
+        "amount",
+      );
+      assertAmountPrecision(
+        prepared.toAmount,
+        precisionCurrencyFor(
+          prepared.currencyPlaces,
+          prepared.destinationCurrency,
+        ),
+        "toAmount",
+      );
+      // The category is the effective user's, read in the write's own
+      // transaction; a transfer takes one of any type (INV-CATEGORY-001).
+      await fitTransferCategory(m, prepared.effectiveUserId, dto.categoryId);
       // Advisory, in the write's own transaction and identity: the unique
       // index refuses a second leg holding the key (caught below).
       if (externalId) {
@@ -909,13 +1179,18 @@ export class TransactionTransferService {
         // Each leg's account is owned by ITS account's owner, which for a
         // cross-owner transfer differs from the acting user -- scope each lock
         // to that owner, never to the caller (maintainer review, PR #1095).
+        // Each is checked open under its lock, as updateBalance checks a
+        // past-dated leg: assertAccountsOpen read both before the locks, so a
+        // close committed since is refused here (INV-BALANCE-001).
         await this.accountsService.recalculateCurrentBalance(
           fromOwnerId,
           fromAccountId,
+          { openOnly: true },
         );
         await this.accountsService.recalculateCurrentBalance(
           toOwnerId,
           toAccountId,
+          { openOnly: true },
         );
       } else {
         await this.accountsService.updateBalance(fromAccountId, -amount);
@@ -986,6 +1261,7 @@ export class TransactionTransferService {
     savedFromId: string,
     savedToId: string,
     findOne: (userId: string, id: string) => Promise<Transaction>,
+    options: { recordHistory?: boolean } = {},
   ): Promise<TransferResult> {
     const {
       effectiveUserId,
@@ -1004,6 +1280,10 @@ export class TransactionTransferService {
       fromTransaction: await findOne(fromOwnerId, savedFromId),
       toTransaction: await findOne(toOwnerId, savedToId),
     };
+
+    // A scheduled posting records its own entry, which also rewinds the
+    // schedule (issue #2165): one user action, one entry.
+    if (options.recordHistory === false) return result;
 
     await this.recordCreateTransferHistory({
       effectiveUserId,
@@ -1060,8 +1340,8 @@ export class TransactionTransferService {
       fromAccount.userId === effectiveUserId &&
       toAccount.userId === effectiveUserId
     ) {
-      // Same-owner: fire-and-forget, exactly today's behavior.
-      void this.actionHistoryService.record(effectiveUserId, {
+      // Same-owner: awaited, so a fast edit is never recorded before the create.
+      await this.actionHistoryService.record(effectiveUserId, {
         entityType: "transfer",
         entityId: savedFromId,
         action: "create",
@@ -1110,6 +1390,106 @@ export class TransactionTransferService {
       } else {
         // The counterpart owner's history row carries THEIR user_id; writing
         // it from this request's identity needs the audited bypass under RLS.
+        await withSystemContext(record);
+      }
+    }
+  }
+
+  /**
+   * Each leg's owner and the columns an edit can change, as one comparable
+   * string, read under the audited system context: a counterpart owner's row
+   * is not readable from the actor's scope. Taken before a write and again
+   * after it, the two reads say which legs the write actually changed or
+   * removed (`writtenLegOwners`), whoever owns them.
+   */
+  async snapshotTransferLegs(
+    legIds: readonly string[],
+  ): Promise<ReadonlyMap<string, TransferLegSnapshot>> {
+    const rows: Record<string, unknown>[] = await withSystemContext(() =>
+      withScopedDb(this.dataSource, (m) =>
+        m.query(
+          // Every column UpdateTransferDto can write to a leg (tagIds is not a
+          // leg column): a column missing here is an edit that records nothing.
+          `SELECT id, user_id, account_id, amount, currency_code, exchange_rate,
+                  TO_CHAR(transaction_date, 'YYYY-MM-DD') AS transaction_date,
+                  status, payee_id, payee_name, category_id, description,
+                  reference_number, created_at
+             FROM transactions WHERE id = ANY($1::uuid[])`,
+          [[...legIds]],
+        ),
+      ),
+    );
+    const snapshots = new Map<string, TransferLegSnapshot>();
+    for (const row of rows) {
+      const { id, user_id: userId, amount, exchange_rate: rate, ...rest } = row;
+      snapshots.set(id as string, {
+        userId: userId as string,
+        snapshot: JSON.stringify([
+          Number(amount),
+          rate === null ? null : Number(rate),
+          ...Object.values(rest),
+        ]),
+      });
+    }
+    return snapshots;
+  }
+
+  /**
+   * The owner of every leg a write changed (`changed`) or removed (`deleted`)
+   * since `before`, each with one such leg. An owner whose leg was not written
+   * is absent: recording for them would wipe their redo stack and block their
+   * Undo for a change they did not make (a frozen cross-owner delete or edit
+   * writes the actor's leg only).
+   */
+  async writtenLegOwners(
+    before: ReadonlyMap<string, TransferLegSnapshot>,
+    mode: "changed" | "deleted",
+  ): Promise<ReadonlyMap<string, string>> {
+    const after = await this.snapshotTransferLegs([...before.keys()]);
+    const owners = new Map<string, string>();
+    for (const [legId, was] of before) {
+      const now = after.get(legId);
+      const written =
+        mode === "deleted" ? !now : !!now && now.snapshot !== was.snapshot;
+      if (written && !owners.has(was.userId)) owners.set(was.userId, legId);
+    }
+    return owners;
+  }
+
+  /**
+   * Records a transfer edit, status change or delete for every owner of its
+   * legs, as the create does, so Undo stops at it for each of them. Awaited:
+   * an entry still in flight when the user presses Undo would let it reach the
+   * transfer's creation and delete both legs. Its undo is refused
+   * (`UNDO_TRANSFER_CHANGE_NOT_SUPPORTED`); it carries no snapshot.
+   */
+  async recordTransferChangeHistory(
+    actingUserId: string,
+    legOwners: ReadonlyMap<string, string>,
+    change: "update" | "status" | "delete",
+  ): Promise<void> {
+    const text = {
+      update: "Edited a transfer",
+      status: "Changed the status of a transfer",
+      delete: "Deleted a transfer",
+    }[change];
+    const descriptionKey = {
+      update: "editedTransfer",
+      status: "changedTransferStatus",
+      delete: "deletedTransfer",
+    }[change];
+    for (const [ownerId, legId] of legOwners) {
+      const record = () =>
+        this.actionHistoryService.record(ownerId, {
+          entityType: "transfer",
+          entityId: legId,
+          action: change === "delete" ? "delete" : "update",
+          description: text,
+          descriptionKey,
+        });
+      if (ownerId === actingUserId) {
+        await record();
+      } else {
         await withSystemContext(record);
       }
     }
@@ -1221,6 +1601,13 @@ export class TransactionTransferService {
       exchangeRate?: number;
       toAmount?: number;
       description?: string;
+      /**
+       * The payee the commit will link, already decided by the caller (Quick
+       * Add's reading): an id is checked as the caller's and used as given,
+       * null is no linked payee, and `payeeName` is not resolved again.
+       * Absent (every other caller) resolves `payeeName` as before.
+       */
+      payeeId?: string | null;
       payeeName?: string;
       /** Auto-create a payee for an unmatched custom label. Defaults to true. */
       createPayeeIfMissing?: boolean;
@@ -1263,11 +1650,16 @@ export class TransactionTransferService {
     // the commit then posts at a real rate -- the user approving one number and
     // receiving another, which is the divergence audit P5-005 describes for
     // investment previews.
+    const previewPlaces = await this.readCurrencyPlacesForPreview([
+      fromAccount.currencyCode,
+      toAccount.currencyCode,
+    ]);
     const previewFx = await this.resolveTransferFx({
       fromAccount,
       toAccount,
       amount: input.amount,
       transactionDate: input.transactionDate,
+      places: previewPlaces,
       suppliedExchangeRate: input.exchangeRate,
       suppliedToAmount: input.toAmount,
     });
@@ -1283,19 +1675,31 @@ export class TransactionTransferService {
     let payeeId: string | null = null;
     let payeeName: string | null = inputPayeeName;
     let payeeMatched = false;
-    if (inputPayeeName) {
-      const payee = await this.payeesService.resolveByName(
-        userId,
-        inputPayeeName,
-      );
-      if (payee) {
-        payeeId = payee.id;
-        payeeMatched = true;
-        payeeName = payee.name;
-      }
+    // A decided id is the one the commit links: checked as the caller's
+    // (`PayeesService.findOne`, 404 otherwise), never looked up by name.
+    const decided =
+      input.payeeId === undefined
+        ? undefined
+        : input.payeeId === null
+          ? null
+          : await this.payeesService.findOne(userId, input.payeeId);
+    const payee =
+      decided !== undefined
+        ? decided
+        : inputPayeeName
+          ? await this.payeesService.resolveByName(userId, inputPayeeName)
+          : null;
+    if (payee) {
+      payeeId = payee.id;
+      payeeMatched = true;
+      payeeName = payee.name;
     }
+    // A caller that decided the payee itself has nothing for the confirm to create.
     const payeeWillBeCreated =
-      !!payeeName && !payeeMatched && input.createPayeeIfMissing !== false;
+      decided === undefined &&
+      !!payeeName &&
+      !payeeMatched &&
+      input.createPayeeIfMissing !== false;
 
     // Resolve an optional spending category to apply to both legs, validating
     // ownership so the confirm step re-applies the same id (mirrors
@@ -1353,7 +1757,10 @@ export class TransactionTransferService {
       toAccountId: toAccount.id,
       toAccountName: toAccount.name,
       toCurrencyCode: toAccount.currencyCode,
-      amount: roundMoney(input.amount),
+      amount: roundMoney(
+        input.amount,
+        moneyDecimalsForCode(previewPlaces, fromAccount.currencyCode),
+      ),
       toAmount,
       exchangeRate: previewFx.exchangeRate,
       transactionDate: input.transactionDate,
@@ -1406,29 +1813,85 @@ export class TransactionTransferService {
     );
 
     const isFromTransaction = Number(transaction.amount) < 0;
-    const fromTransaction = isFromTransaction ? transaction : linkedTransaction;
+    // The receiving leg of a split transfer links to the split PARENT, whose
+    // amount is the total of every line. The source figure of THIS transfer is
+    // its line's: taking the parent's total as "from" priced the transfer at the
+    // whole split, and the commit sent it back as the leg's amount.
+    const splitLine =
+      !isFromTransaction && linkedTransaction.isSplit
+        ? linkedTransaction.splits?.find(
+            (line) => line.linkedTransactionId === transaction.id,
+          )
+        : undefined;
+    const fromTransaction = isFromTransaction
+      ? transaction
+      : splitLine
+        ? ({ ...linkedTransaction, amount: splitLine.amount } as Transaction)
+        : linkedTransaction;
     const toTransaction = isFromTransaction ? linkedTransaction : transaction;
 
     const oldFromAmount = Math.abs(Number(fromTransaction.amount));
     const oldToAmount = Number(toTransaction.amount);
-    let exchangeRate = Number(toTransaction.exchangeRate) || 1;
+    // What the commit keeps when the edit leaves the money alone
+    // (`resolveTransferFxForUpdate`): null for a cross-currency transfer that
+    // holds no rate, never a 1 that would claim the two currencies trade 1:1.
+    let exchangeRate = this.heldTransferRate(
+      fromTransaction.currencyCode,
+      toTransaction.currencyCode,
+      toTransaction.exchangeRate,
+    );
+
+    const places = await this.readCurrencyPlacesForPreview([
+      fromTransaction.currencyCode,
+      toTransaction.currencyCode,
+    ]);
+    if (input.amount !== undefined) {
+      assertAmountPrecision(
+        input.amount,
+        precisionCurrencyFor(places, fromTransaction.currencyCode),
+        "amount",
+      );
+    }
+    const fromDecimals = moneyDecimalsForCode(
+      places,
+      fromTransaction.currencyCode,
+    );
+    const toDecimals = moneyDecimalsForCode(places, toTransaction.currencyCode);
 
     const newAmount =
-      input.amount !== undefined ? roundMoney(input.amount) : oldFromAmount;
+      input.amount !== undefined
+        ? roundMoney(input.amount, fromDecimals)
+        : oldFromAmount;
     const newDate = input.transactionDate ?? fromTransaction.transactionDate;
     // When only the amount changes, scale the destination leg by the stored
     // exchange rate; when nothing money-related changes, keep the stored toAmount.
+    // A transfer that holds no rate has nothing to scale by: it keeps its
+    // stored toAmount here and resolves a rate below only if the amount moved.
     let newToAmount =
-      input.amount !== undefined
-        ? roundMoney(newAmount * exchangeRate)
-        : roundMoney(oldToAmount);
+      input.amount !== undefined && exchangeRate !== null
+        ? applyFxConversion(newAmount, exchangeRate, null, {
+            toDecimals,
+          }).amount
+        : roundMoney(oldToAmount, toDecimals);
 
     // A zero-amount cross-currency transfer is stored at rate 1 because zero
     // needs no rate; that 1 is not a settlement rate, so scaling a new amount
     // by it posts 500 USD as 500 EUR. Resolve the rate the way creation does,
-    // so the preview and the commit agree.
+    // so the preview and the commit agree. A transfer holding no rate at all
+    // resolves only on a new amount (a value difference): a resent amount
+    // leaves the commit's settlement alone, so the preview does too.
+    const amountChanged =
+      input.amount !== undefined && newAmount !== oldFromAmount;
+    // A split transfer line's leg re-totals its parent on a new amount, which
+    // updateSplitTransferLeg refuses when the parent is an investment's cash
+    // leg; the card refuses it through the same check.
+    if (amountChanged && linkedTransaction.isSplit) {
+      await withScopedDb(this.dataSource, (m) =>
+        assertNoInvestmentCashLeg(m, [linkedTransaction.id]),
+      );
+    }
     if (
-      input.amount !== undefined &&
+      (exchangeRate === null ? amountChanged : input.amount !== undefined) &&
       fromTransaction.currencyCode !== toTransaction.currencyCode &&
       this.isStoredRateUntrusted(oldFromAmount, toTransaction.exchangeRate)
     ) {
@@ -1443,6 +1906,7 @@ export class TransactionTransferService {
         ),
         amount: newAmount,
         transactionDate: String(newDate),
+        places,
       });
       exchangeRate = fx.exchangeRate;
       newToAmount = fx.toAmount;
@@ -1525,6 +1989,15 @@ export class TransactionTransferService {
       payeeWillBeCreated,
       categoryId,
       categoryName,
+      // A value difference, not a field being present: a form or a model
+      // resends fields it does not change.
+      changesFields:
+        newAmount !== oldFromAmount ||
+        String(newDate) !== String(fromTransaction.transactionDate) ||
+        description !== (fromTransaction.description ?? null) ||
+        payeeName !== (fromTransaction.payeeName ?? null) ||
+        payeeId !== (fromTransaction.payeeId ?? null) ||
+        categoryId !== (fromTransaction.categoryId ?? null),
     };
   }
 
@@ -1533,7 +2006,7 @@ export class TransactionTransferService {
     transactionId: string,
     findOne: (userId: string, id: string) => Promise<Transaction>,
     actor?: TransferActor,
-  ): Promise<void> {
+  ): Promise<string[]> {
     const realUserId = actor?.realUserId ?? userId;
     const transaction = await findOne(userId, transactionId);
 
@@ -1543,16 +2016,13 @@ export class TransactionTransferService {
       );
     }
 
-    const parentSplit = await withScopedDb(this.dataSource, (m) =>
-      m.getRepository(TransactionSplit).findOne({
-        where: { linkedTransactionId: transactionId },
-      }),
-    );
+    // A split-transfer leg never reaches here: `TransactionsService.removeTransfer`
+    // routes it to `removeSplit`, which removes that one line only.
 
     // Cross-owner pair: the owner-scoped read of the linked leg misses. Route
     // to connected (delete both) / frozen (own leg only) / 403 before any
     // deletion; the same-owner path below is untouched.
-    if (!parentSplit && transaction.linkedTransactionId) {
+    if (transaction.linkedTransactionId) {
       let scopedLinked: Transaction | null = null;
       try {
         scopedLinked = await findOne(userId, transaction.linkedTransactionId);
@@ -1565,67 +2035,61 @@ export class TransactionTransferService {
     }
 
     const affectedAccountIds = new Set<string>();
+    // The rows this call removed, from each conditional DELETE under its lock.
+    const removedIds: string[] = [];
 
-    // Both legs (or the whole split parent) and their balance adjustments are
-    // removed atomically.
+    // Both legs and their balance adjustments are removed atomically.
     await withScopedDb(this.dataSource, async (m) => {
-      if (parentSplit) {
-        await this.removeTransferFromSplitInTransaction(
-          m,
-          parentSplit,
-          transaction,
-          transactionId,
-          affectedAccountIds,
+      // Both legs are locked here, in ascending id order, and their amounts
+      // re-read: the delta each leg reverses must be the version the delete
+      // actually removes, and a fixed lock order is what keeps two concurrent
+      // transfer deletions from holding one another's second leg. A snapshot
+      // taken before the transaction let two deletions each reverse the same
+      // pair of amounts while only one pair of rows went away (P4-003).
+      const legIds = [transactionId];
+      if (transaction.linkedTransactionId) {
+        legIds.push(transaction.linkedTransactionId);
+      }
+      const locked = await lockTransactionRows(m, legIds, userId);
+
+      const ownLeg = locked.get(transactionId);
+      if (!ownLeg) {
+        throw new NotFoundException(
+          tr(
+            "errors.transactions.notFoundById",
+            `Transaction with ID ${transactionId} not found`,
+            { id: transactionId },
+          ),
         );
-      } else {
-        // Both legs are locked here, in ascending id order, and their amounts
-        // re-read: the delta each leg reverses must be the version the delete
-        // actually removes, and a fixed lock order is what keeps two concurrent
-        // transfer deletions from holding one another's second leg. A snapshot
-        // taken before the transaction let two deletions each reverse the same
-        // pair of amounts while only one pair of rows went away (P4-003).
-        const legIds = [transactionId];
-        if (transaction.linkedTransactionId) {
-          legIds.push(transaction.linkedTransactionId);
-        }
-        const locked = await lockTransactionRows(m, legIds, userId);
+      }
+      const linkedLeg = transaction.linkedTransactionId
+        ? locked.get(transaction.linkedTransactionId)
+        : undefined;
 
-        const ownLeg = locked.get(transactionId);
-        if (!ownLeg) {
-          throw new NotFoundException(
-            tr(
-              "errors.transactions.notFoundById",
-              `Transaction with ID ${transactionId} not found`,
-              { id: transactionId },
-            ),
-          );
-        }
-        const linkedLeg = transaction.linkedTransactionId
-          ? locked.get(transaction.linkedTransactionId)
-          : undefined;
+      // An investment cash leg belongs to its trade: refuse the pair, as the
+      // single and bulk deletes do (before anything is written).
+      await assertNoInvestmentCashLeg(m, [...locked.keys()]);
 
-        // Strict reconciled lock. Both legs are one movement of money, so a
-        // reconciled leg refuses the deletion of the pair -- deleting only the
-        // unreconciled half is the divergent state the transfer routes exist
-        // to prevent.
-        await assertReconciledRowsMutable(
-          m,
-          userId,
-          [linkedLeg, ownLeg].filter((leg) => leg !== undefined),
-        );
+      // Strict reconciled lock. Both legs are one movement of money, so a
+      // reconciled leg refuses the deletion of the pair -- deleting only the
+      // unreconciled half is the divergent state the transfer routes exist
+      // to prevent.
+      await assertReconciledRowsMutable(
+        m,
+        userId,
+        [linkedLeg, ownLeg].filter((leg) => leg !== undefined),
+      );
 
-        for (const leg of [linkedLeg, ownLeg]) {
-          if (!leg) continue;
-          affectedAccountIds.add(leg.accountId);
-          // Conditional delete, reverse only what this call removed, VOID rows
-          // reverse nothing, future-dated rows recompute. Shared with split
-          // removal so the sequence exists once (see remove-transaction-leg.ts).
-          await removeLockedTransactionLeg(
-            m,
-            leg,
-            userId,
-            this.accountsService,
-          );
+      for (const leg of [linkedLeg, ownLeg]) {
+        if (!leg) continue;
+        affectedAccountIds.add(leg.accountId);
+        // Conditional delete, reverse only what this call removed, VOID rows
+        // reverse nothing, future-dated rows recompute. Shared with split
+        // removal so the sequence exists once (see remove-transaction-leg.ts).
+        if (
+          await removeLockedTransactionLeg(m, leg, userId, this.accountsService)
+        ) {
+          removedIds.push(leg.id);
         }
       }
     });
@@ -1633,6 +2097,7 @@ export class TransactionTransferService {
     for (const accId of affectedAccountIds) {
       this.triggerNetWorthRecalc(accId, userId);
     }
+    return removedIds;
   }
 
   /**
@@ -1647,7 +2112,7 @@ export class TransactionTransferService {
   private async removeCrossOwnerTransfer(
     realUserId: string,
     ownLeg: Transaction,
-  ): Promise<void> {
+  ): Promise<string[]> {
     const counterpart = ownLeg.linkedTransactionId
       ? await this.loadLegById(ownLeg.linkedTransactionId)
       : null;
@@ -1658,21 +2123,31 @@ export class TransactionTransferService {
     // Both legs were loaded before this transaction opened, so the amount each
     // reversal subtracts is re-read under the row's own lock and the reversal is
     // gated on this call being the one that removed the row (audit FV4-002).
-    const removeLeg = async (m: EntityManager, leg: Transaction) => {
+    const removeLeg = async (
+      m: EntityManager,
+      leg: Transaction,
+    ): Promise<boolean> => {
       const locked = await lockTransactionRow(m, leg.id, leg.userId);
-      if (!locked) return;
+      if (!locked) return false;
+      // An investment cash leg belongs to its trade, on either side of the
+      // pair: refuse under this leg's lock, before any write (both legs share
+      // one transaction, so a refusal on the second rolls back the first).
+      await assertNoInvestmentCashLeg(m, [leg.id]);
       // Strict reconciled lock, under the leg's own owner's setting: a
       // reconciled leg refuses the deletion of the pair, as on the same-owner
       // path (A26-M11). Both legs run in one transaction, so a refusal on the
       // second rolls back the first.
       await assertReconciledRowsMutable(m, leg.userId, [locked]);
-      await removeLockedTransactionLeg(
+      return removeLockedTransactionLeg(
         m,
         locked,
         leg.userId,
         this.accountsService,
       );
     };
+    // Only the caller's own leg is reported: the other owner's row is not
+    // theirs to be told about, and a frozen counterpart is only detached.
+    let ownRemoved = false;
 
     if (access === "connected" && counterpart) {
       // Ascending id order, not "counterpart then mine".
@@ -1698,89 +2173,19 @@ export class TransactionTransferService {
             );
           }
           for (const leg of ordered) {
-            await removeLeg(m, leg);
+            const removed = await removeLeg(m, leg);
+            if (leg.id === ownLeg.id) ownRemoved = removed;
           }
         }),
       );
       this.triggerNetWorthRecalc(counterpart.accountId, counterpart.userId);
     } else {
-      await withScopedDb(this.dataSource, (m) => removeLeg(m, ownLeg));
+      ownRemoved = await withScopedDb(this.dataSource, (m) =>
+        removeLeg(m, ownLeg),
+      );
     }
     this.triggerNetWorthRecalc(ownLeg.accountId, ownLeg.userId);
-  }
-
-  private async removeTransferFromSplitInTransaction(
-    m: EntityManager,
-    parentSplit: TransactionSplit,
-    transaction: Transaction,
-    transactionId: string,
-    affectedAccountIds: Set<string>,
-  ): Promise<void> {
-    const userId = transaction.userId;
-    const parentTransactionId = parentSplit.transactionId;
-
-    // The split parent first, on its own, and only then its legs.
-    //
-    // A single sorted batch over parent-plus-legs looks tidier and deadlocks:
-    // `TransactionSplitService.removeSplit` cannot know a leg id before it has
-    // read the split, so it necessarily locks the parent and *then* the leg. A
-    // batch that sorts the two together takes them in id order instead, which is
-    // the opposite order whenever the leg's UUID sorts first -- and two requests
-    // in opposite orders is a PostgreSQL 40P01 for both (audit RV4-005).
-    //
-    // So the ordering rule is by *role*, not by id: parent before legs, legs
-    // among themselves ascending. The parent lock is then the serialization
-    // point -- any two paths touching the same parent's legs have already
-    // queued behind it, so their leg order cannot matter. See common/db/locks.ts.
-    const parent = await lockTransactionRow(m, parentTransactionId, userId);
-
-    const allSplits = await m.find(TransactionSplit, {
-      where: { transactionId: parentTransactionId },
-    });
-    const siblingLegIds = allSplits
-      .map((split) => split.linkedTransactionId)
-      .filter((id): id is string => Boolean(id) && id !== transactionId);
-
-    // Now the legs, in one ascending batch. Locking each as it is reached is what
-    // let two removals interleave and each reverse the same amount; every reversal
-    // below derives its amount from the locked row and only fires when this call
-    // is the one that removed it (audit FV4-002).
-    const locked = await lockTransactionRows(
-      m,
-      [...siblingLegIds, transaction.id],
-      userId,
-    );
-
-    // Strict reconciled lock over everything this deletion removes: the
-    // parent, its category lines with it, and every leg (A26-M11). The
-    // same-owner pair path asserts its two legs; this branch asserted nothing.
-    await assertReconciledRowsMutable(
-      m,
-      userId,
-      [parent, ...locked.values()].filter(
-        (row): row is LockedTransactionRow => row !== null,
-      ),
-    );
-
-    if (parent) {
-      for (const legId of siblingLegIds) {
-        const leg = locked.get(legId);
-        if (!leg) continue;
-        affectedAccountIds.add(leg.accountId);
-        await removeLockedTransactionLeg(m, leg, userId, this.accountsService);
-      }
-
-      await m.remove(allSplits);
-
-      affectedAccountIds.add(parent.accountId);
-      await removeLockedTransactionLeg(m, parent, userId, this.accountsService);
-    }
-
-    affectedAccountIds.add(transaction.accountId);
-    const ownLeg = locked.get(transaction.id);
-    if (ownLeg) {
-      await removeLockedTransactionLeg(m, ownLeg, userId, this.accountsService);
-    }
+    return ownRemoved ? [ownLeg.id] : [];
   }
 
   async updateTransfer(
@@ -1789,6 +2194,7 @@ export class TransactionTransferService {
     updateDto: Partial<UpdateTransferDto>,
     findOne: (userId: string, id: string) => Promise<Transaction>,
     actor?: TransferActor,
+    withinWrite?: TransferEditHook,
   ): Promise<TransferResult> {
     const realUserId = actor?.realUserId ?? userId;
     const transaction = await findOne(userId, transactionId);
@@ -1816,6 +2222,7 @@ export class TransactionTransferService {
         parentSplit,
         updateDto,
         findOne,
+        withinWrite,
       );
     }
 
@@ -1827,6 +2234,16 @@ export class TransactionTransferService {
       );
     } catch (err) {
       if (!(err instanceof NotFoundException)) throw err;
+      // The AI tools refuse a cross-owner transfer before they build a card;
+      // the hook is never silently dropped on this path.
+      if (withinWrite) {
+        throw new BadRequestException(
+          tr(
+            "errors.ai.crossOwnerTransferUnsupported",
+            "This transfer involves another user's account, which the assistant can't edit or delete yet. Use the Transactions screen instead.",
+          ),
+        );
+      }
       // Cross-owner pair: the counterpart is not the effective user's row.
       return this.updateCrossOwnerTransfer(
         userId,
@@ -1896,6 +2313,10 @@ export class TransactionTransferService {
     // conserve, and a cross-currency pair with no supplied rate resolves one
     // rather than posting 1:1 (audit P5-002) -- but only when this edit actually
     // changes the financial structure. See `resolveTransferFxForUpdate`.
+    const places = await this.readCurrencyPlaces([
+      newFromAccount.currencyCode,
+      newToAccount.currencyCode,
+    ]);
     const updateFx = await this.resolveTransferFxForUpdate({
       fromAccount: newFromAccount as Account,
       toAccount: newToAccount as Account,
@@ -1907,6 +2328,7 @@ export class TransactionTransferService {
       existingToAmount: oldToAmount,
       existingExchangeRate: toTransaction.exchangeRate,
       updateDto,
+      places,
     });
     const newExchangeRate = updateFx.exchangeRate;
     const newToAmount = updateFx.toAmount;
@@ -1914,8 +2336,6 @@ export class TransactionTransferService {
     const newIsFuture = isTransactionInFuture(newDate);
     const dateChanged = oldDate !== newDate;
     const anyFuture = oldIsFuture || newIsFuture;
-
-    await this.assertCategoryOwned(userId, updateDto.categoryId);
 
     const fromUpdateData = this.buildFromUpdateData(
       updateDto,
@@ -1928,6 +2348,20 @@ export class TransactionTransferService {
       updateFx.fromCurrencyCode,
       fromTransaction.currencyCode,
       oldFromAmount,
+      moneyDecimalsForCode(places, updateFx.fromCurrencyCode),
+    );
+    Object.assign(
+      fromUpdateData,
+      confirmedBySuppliedAmount(
+        fromTransaction,
+        updateDto.amount,
+        moneyDecimalsForCode(places, updateFx.fromCurrencyCode),
+        {
+          currencyCode: updateFx.fromCurrencyCode,
+          pairIsSameCurrency:
+            updateFx.fromCurrencyCode === updateFx.toCurrencyCode,
+        },
+      ),
     );
 
     const toUpdateData = this.buildToUpdateData(
@@ -1944,6 +2378,19 @@ export class TransactionTransferService {
       toTransaction.exchangeRate,
       updateFx.repriced,
       oldToAmount,
+    );
+    Object.assign(
+      toUpdateData,
+      confirmedBySuppliedAmount(
+        toTransaction,
+        updateDto.toAmount,
+        moneyDecimalsForCode(places, updateFx.toCurrencyCode),
+        {
+          currencyCode: updateFx.toCurrencyCode,
+          pairIsSameCurrency:
+            updateFx.fromCurrencyCode === updateFx.toCurrencyCode,
+        },
+      ),
     );
 
     // Both legs' field updates and the four possible balance adjustments
@@ -1979,6 +2426,9 @@ export class TransactionTransferService {
       // Strict reconciled lock, before the concurrency check and before any
       // write: either leg being reconciled refuses the edit of the pair.
       await assertReconciledRowsMutable(m, userId, [lockedFrom, lockedTo]);
+      // The category both legs take: the user's, of any type
+      // (INV-CATEGORY-001), checked before the first write.
+      await fitTransferCategory(m, userId, updateDto.categoryId);
 
       const unchanged =
         Math.abs(lockedFrom.amount) === oldFromAmount &&
@@ -1994,6 +2444,21 @@ export class TransactionTransferService {
           ),
         );
       }
+      // Each leg's amount, the one it will hold, against the currency of the
+      // account it will sit in, read under the currency row lock inside this
+      // write and before its first write (INV-MONEY-001).
+      await this.assertLegAmountsFit(m, [
+        {
+          amount: newAmount,
+          currencyCode: updateFx.fromCurrencyCode,
+          field: "amount",
+        },
+        {
+          amount: newToAmount,
+          currencyCode: updateFx.toCurrencyCode,
+          field: "toAmount",
+        },
+      ]);
 
       // Whether each leg is included in its account's current balance, read from
       // the LOCKED row. A status change alone flips inclusion, and it used not to
@@ -2010,6 +2475,20 @@ export class TransactionTransferService {
           ? updateDto.status === TransactionStatus.VOID
           : wasVoid;
       const voidChanged = wasVoid !== isVoid;
+      // A closed account's rows keep their status (issue #2681): the edited
+      // leg's own status, and both legs' when the change crosses VOID.
+      const editedLeg = isFromTransaction ? lockedFrom : lockedTo;
+      if (
+        updateDto.status !== undefined &&
+        updateDto.status !== editedLeg.status
+      ) {
+        await assertStatusChangeAccountsOpen(
+          m,
+          voidChanged
+            ? [lockedFrom.accountId, lockedTo.accountId]
+            : [editedLeg.accountId],
+        );
+      }
 
       // Reverse the old pair only if it was actually included in the balances.
       // A transfer that was already VOID contributed nothing to reverse, and
@@ -2041,24 +2520,34 @@ export class TransactionTransferService {
       // there (audit P6-RECHECK-004). So for a non-VOID edit the status stays on
       // the leg the user opened and is stripped from the counterpart.
       //
-      // A VOID crossing is the exception, and it PAIRS the status onto both
+      // A VOID crossing is the exception, and it PAIRS VOID-ness onto both
       // legs: VOID decides balance inclusion, and a same-owner pair must be VOID
       // on both legs or neither or its balances diverge. This matches the bulk
       // path exactly -- `expandTransferCounterparts` drags the counterpart in on
-      // a VOID crossing only, and the same UPDATE stamps the submitted status
-      // onto it -- so the same action reads the same way whether done in the
-      // register or in bulk. Keeping the two surfaces in step is deliberate; the
-      // un-void sub-status question (a reactivated counterpart inheriting the
-      // opened leg's CLEARED/RECONCILED) is a platform-wide decision that must
-      // move both surfaces together, not something for one edit path to answer
-      // alone. `voidChanged` is read from the locked row above, so the
-      // strip-versus-pair choice here is made on the committed status rather
-      // than a stale snapshot -- this scopes only that choice, not the wider
-      // concurrency guard, which compares amount/account/date.
+      // a VOID crossing only -- so the same action reads the same way whether
+      // done in the register or in bulk. `voidChanged` is read from the locked
+      // row above, so the strip-versus-pair choice here is made on the
+      // committed status rather than a stale snapshot -- this scopes only that
+      // choice, not the wider concurrency guard, which compares
+      // amount/account/date.
+      //
+      // Only VOID-ness itself is shared (INV-TRANSFER-001). Entering VOID
+      // stamps the submitted VOID onto both legs; leaving VOID returns the
+      // counterpart to UNRECONCILED, never the status chosen for the leg the
+      // user opened -- CLEARED and RECONCILED are per-ledger, and copying one
+      // across used to remove the counterpart's account from reconciliation
+      // candidates its own statement never touched, with no reconciled date
+      // behind it.
       if (!voidChanged) {
         // `isFromTransaction` already names which leg the user opened, so the
         // counterpart is the other one.
         delete (isFromTransaction ? toUpdateData : fromUpdateData).status;
+      } else if (!isVoid) {
+        const counterpartData = isFromTransaction
+          ? toUpdateData
+          : fromUpdateData;
+        counterpartData.status = TransactionStatus.UNRECONCILED;
+        counterpartData.reconciledDate = null;
       }
 
       if (Object.keys(fromUpdateData).length > 0) {
@@ -2097,8 +2586,23 @@ export class TransactionTransferService {
               newToAccountId,
             ]),
           ].sort();
+          // An account a leg moves INTO is checked open under its lock, as
+          // updateBalance checks it on a past-dated pair: assertAccountsOpen
+          // read it before (INV-BALANCE-001).
+          const movedInto = new Set(
+            [
+              newFromAccountId !== oldFromAccountId ? newFromAccountId : null,
+              newToAccountId !== oldToAccountId ? newToAccountId : null,
+            ].filter((id): id is string => id !== null),
+          );
           for (const accId of allAccounts) {
-            await this.accountsService.recalculateCurrentBalance(userId, accId);
+            await this.accountsService.recalculateCurrentBalance(
+              userId,
+              accId,
+              {
+                openOnly: movedInto.has(accId),
+              },
+            );
           }
         } else if (!isVoid) {
           // Re-apply only when the pair is included after the update. Becoming
@@ -2109,6 +2613,13 @@ export class TransactionTransferService {
           );
           await this.accountsService.updateBalance(newToAccountId, newToAmount);
         }
+      }
+      if (withinWrite) {
+        // Both legs are the user's: the locks above are taken by owner.
+        await withinWrite(m, {
+          legIds: [fromTransaction.id, toTransaction.id],
+          parentSplitId: null,
+        });
       }
     });
 
@@ -2193,13 +2704,36 @@ export class TransactionTransferService {
     const fromLeg = isFromLeg ? ownLeg : counterpart;
     const toLeg = isFromLeg ? counterpart : ownLeg;
 
-    // The form resends current values on every edit; only a genuine change is
+    // Each amount is held to its own leg's currency, then compared at it: the
+    // form resends current values on every edit, and only a genuine change is
     // structural.
+    const places = await this.readCurrencyPlaces([
+      fromLeg.currencyCode,
+      toLeg.currencyCode,
+    ]);
+    if (updateDto.amount !== undefined) {
+      assertAmountPrecision(
+        updateDto.amount,
+        precisionCurrencyFor(places, fromLeg.currencyCode),
+        "amount",
+      );
+    }
+    if (updateDto.toAmount !== undefined) {
+      assertAmountPrecision(
+        updateDto.toAmount,
+        precisionCurrencyFor(places, toLeg.currencyCode),
+        "toAmount",
+      );
+    }
+    const fromDecimals = moneyDecimalsForCode(places, fromLeg.currencyCode);
+    const toDecimals = moneyDecimalsForCode(places, toLeg.currencyCode);
     const structuralChange =
       (updateDto.amount !== undefined &&
-        roundMoney(updateDto.amount) !== Math.abs(Number(fromLeg.amount))) ||
+        roundMoney(updateDto.amount, fromDecimals) !==
+          roundMoney(Math.abs(Number(fromLeg.amount)), fromDecimals)) ||
       (updateDto.toAmount !== undefined &&
-        roundMoney(updateDto.toAmount) !== roundMoney(Number(toLeg.amount))) ||
+        roundMoney(updateDto.toAmount, toDecimals) !==
+          roundMoney(Number(toLeg.amount), toDecimals)) ||
       (updateDto.exchangeRate !== undefined &&
         Number(updateDto.exchangeRate) !== Number(toLeg.exchangeRate)) ||
       (!!updateDto.transactionDate &&
@@ -2216,14 +2750,14 @@ export class TransactionTransferService {
       );
     }
 
-    await this.assertCategoryOwned(effectiveUserId, updateDto.categoryId);
-
     const legData: Partial<Transaction> = {};
     if (updateDto.description !== undefined)
       legData.description = updateDto.description ?? null;
     if (updateDto.referenceNumber !== undefined)
       legData.referenceNumber = updateDto.referenceNumber ?? null;
     if (updateDto.status !== undefined) legData.status = updateDto.status;
+    // Across two owners the writer's leg only: a category is one person's
+    // (INV-CATEGORY-002). Fitted in the write below.
     if (updateDto.categoryId !== undefined)
       legData.categoryId = updateDto.categoryId || null;
     if (updateDto.payeeId !== undefined)
@@ -2262,6 +2796,13 @@ export class TransactionTransferService {
         }
         // Strict reconciled lock on the one row this path writes (A26-M11).
         await assertReconciledRowsMutable(m, effectiveUserId, [lockedLeg]);
+        await fitTransferCategory(m, effectiveUserId, updateDto.categoryId);
+        if (
+          updateDto.status !== undefined &&
+          updateDto.status !== lockedLeg.status
+        ) {
+          await assertStatusChangeAccountsOpen(m, [lockedLeg.accountId]);
+        }
         const wasVoid = lockedLeg.status === TransactionStatus.VOID;
         const isVoid =
           updateDto.status !== undefined
@@ -2339,8 +2880,6 @@ export class TransactionTransferService {
       );
     }
 
-    await this.assertCategoryOwned(effectiveUserId, updateDto.categoryId);
-
     const oldFromAmount = Math.abs(Number(fromTransaction.amount));
     const oldToAmount = Number(toTransaction.amount);
     const newAmount = updateDto.amount ?? oldFromAmount;
@@ -2358,6 +2897,15 @@ export class TransactionTransferService {
     // same-currency accounts could move 100 out and 80 in, and a cross-currency
     // pair could post at a stale or absent rate. Authorization stays separate
     // from arithmetic; only the arithmetic moves here.
+    const places = await this.readCurrencyPlaces([
+      fromTransaction.currencyCode,
+      toTransaction.currencyCode,
+    ]);
+    const fromDecimals = moneyDecimalsForCode(
+      places,
+      fromTransaction.currencyCode,
+    );
+    const toDecimals = moneyDecimalsForCode(places, toTransaction.currencyCode);
     const updateFx = await this.resolveTransferFxForUpdate({
       fromAccount: fromTransaction.account as Account,
       toAccount: toTransaction.account as Account,
@@ -2369,6 +2917,7 @@ export class TransactionTransferService {
       existingToAmount: oldToAmount,
       existingExchangeRate: toTransaction.exchangeRate,
       updateDto,
+      places,
     });
     const newExchangeRate = updateFx.exchangeRate;
     const newToAmount = updateFx.toAmount;
@@ -2384,6 +2933,7 @@ export class TransactionTransferService {
       updateFx.fromCurrencyCode,
       fromTransaction.currencyCode,
       oldFromAmount,
+      fromDecimals,
     );
     const toUpdateData = this.buildToUpdateData(
       updateDto,
@@ -2399,6 +2949,20 @@ export class TransactionTransferService {
       toTransaction.exchangeRate,
       updateFx.repriced,
       oldToAmount,
+    );
+    // The flag is a fact about the amount, which this path mirrors across the
+    // ownership boundary, so it is cleared on whichever leg was restated.
+    Object.assign(
+      fromUpdateData,
+      confirmedBySuppliedAmount(
+        fromTransaction,
+        updateDto.amount,
+        fromDecimals,
+      ),
+    );
+    Object.assign(
+      toUpdateData,
+      confirmedBySuppliedAmount(toTransaction, updateDto.toAmount, toDecimals),
     );
 
     // Per-user reference data and per-ledger reconciliation state never cross
@@ -2494,9 +3058,10 @@ export class TransactionTransferService {
         const lockedFrom = lockedById.get(fromTransaction.id)!;
         const lockedTo = lockedById.get(toTransaction.id)!;
         const unchanged =
-          roundMoney(Math.abs(lockedFrom.amount)) ===
-            roundMoney(oldFromAmount) &&
-          roundMoney(lockedTo.amount) === roundMoney(oldToAmount) &&
+          roundMoney(Math.abs(lockedFrom.amount), fromDecimals) ===
+            roundMoney(oldFromAmount, fromDecimals) &&
+          roundMoney(lockedTo.amount, toDecimals) ===
+            roundMoney(oldToAmount, toDecimals) &&
           lockedFrom.accountId === fromTransaction.accountId &&
           lockedTo.accountId === toTransaction.accountId &&
           lockedFrom.transactionDate === oldDate &&
@@ -2511,12 +3076,22 @@ export class TransactionTransferService {
             ),
           );
         }
+        // The category goes on the effective user's leg only (the foreign
+        // leg's is stripped above): the user's, of any type
+        // (INV-CATEGORY-001), checked before the first write.
+        await fitTransferCategory(m, effectiveUserId, updateDto.categoryId);
         // The VOID transition for the status-only branch below is decided from
         // the row THIS write replaces, read under its lock BEFORE the status
         // write -- two concurrent voids each deriving wasVoid from their
         // pre-transaction snapshots both saw ACTIVE and each moved the
         // balance, an idempotent status write beside a doubled move.
         const lockedOwn = lockedById.get(ownLeg.id)!;
+        if (
+          updateDto.status !== undefined &&
+          updateDto.status !== lockedOwn.status
+        ) {
+          await assertStatusChangeAccountsOpen(m, [lockedOwn.accountId]);
+        }
         const lockedOwnLegVoidState =
           updateDto.status !== undefined
             ? {
@@ -2661,6 +3236,8 @@ export class TransactionTransferService {
     parentTransaction: Transaction,
     newCounterpartAmount: number,
     transactionDate: string,
+    /** The money precision of the split row's (the parent's) currency. */
+    parentDecimals: number,
   ): Promise<{ amount: number; exchangeRate: number }> {
     const legCurrencyCode =
       counterpart.account?.currencyCode ?? counterpart.currencyCode;
@@ -2672,7 +3249,10 @@ export class TransactionTransferService {
       !parentCurrencyCode ||
       legCurrencyCode === parentCurrencyCode
     ) {
-      return { amount: roundMoney(-newCounterpartAmount), exchangeRate: 1 };
+      return {
+        amount: roundMoney(-newCounterpartAmount, parentDecimals),
+        exchangeRate: 1,
+      };
     }
 
     const storedRate = Number(counterpart.exchangeRate);
@@ -2701,7 +3281,7 @@ export class TransactionTransferService {
 
     const exchangeRate = rate;
     return {
-      amount: roundMoney(-newCounterpartAmount / exchangeRate),
+      amount: roundMoney(-newCounterpartAmount / exchangeRate, parentDecimals),
       exchangeRate,
     };
   }
@@ -2712,6 +3292,7 @@ export class TransactionTransferService {
     parentSplit: TransactionSplit,
     updateDto: Partial<UpdateTransferDto>,
     findOne: (userId: string, id: string) => Promise<Transaction>,
+    withinWrite?: TransferEditHook,
   ): Promise<TransferResult> {
     const parentTransaction = await findOne(userId, parentSplit.transactionId);
 
@@ -2761,15 +3342,104 @@ export class TransactionTransferService {
       );
     }
 
-    await this.assertCategoryOwned(userId, updateDto.categoryId);
+    // The leg's amount is in its own account's currency, the split row's and
+    // the parent's in the parent's: each is held to and rounded at its own
+    // currency's money precision (INV-MONEY-001).
+    const legCurrencyCode =
+      counterpart.account?.currencyCode ?? counterpart.currencyCode;
+    const parentCurrencyCode =
+      parentTransaction.account?.currencyCode ?? parentTransaction.currencyCode;
+    const places = await this.readCurrencyPlaces([
+      legCurrencyCode,
+      parentCurrencyCode,
+    ]);
+    const legDecimals = moneyDecimalsForCode(places, legCurrencyCode);
+    const parentDecimals = moneyDecimalsForCode(places, parentCurrencyCode);
+    // Cross-currency pair: the transfer form sends `amount` in the SOURCE (the
+    // split parent's) currency and `toAmount` in this leg's. Reading `amount` as
+    // the leg's own figure turned 50 EUR into 50 BTC and re-totalled the parent
+    // at 50 / rate. Same-currency pairs keep the original reading of `amount`.
+    const crossCurrency =
+      !!legCurrencyCode &&
+      !!parentCurrencyCode &&
+      legCurrencyCode !== parentCurrencyCode;
+    const legAmountInput =
+      crossCurrency && updateDto.toAmount !== undefined
+        ? updateDto.toAmount
+        : updateDto.amount;
+    // The form loads "Transfer Amount" from the split PARENT, whose amount is the
+    // total of every line. That figure is this line's only when the parent has
+    // one line; on a multi-line parent it is an echo of the total and must not
+    // overwrite the line (the source then follows the stored rate).
+    const parentHasOneLine =
+      roundMoney(Math.abs(Number(parentTransaction.amount)), parentDecimals) ===
+      roundMoney(Math.abs(Number(parentSplit.amount)), parentDecimals);
+    // Same currency: `amount` is this leg's own figure, so the parent's total
+    // arriving as `amount` on a multi-line parent is the echo the old form sent
+    // (`transferSourceLeg` read the parent). It would re-price this line to the
+    // whole split and move both balances, so it is refused, not applied.
+    // A value equal to the leg's current amount is no change and passes.
+    if (
+      !crossCurrency &&
+      !parentHasOneLine &&
+      updateDto.amount !== undefined &&
+      roundMoney(Math.abs(updateDto.amount), legDecimals) ===
+        roundMoney(
+          Math.abs(Number(parentTransaction.amount)),
+          parentDecimals,
+        ) &&
+      roundMoney(Math.abs(updateDto.amount), legDecimals) !==
+        roundMoney(Math.abs(Number(counterpart.amount)), legDecimals)
+    ) {
+      throw new BadRequestException(
+        tr(
+          "errors.transactions.splitTransferLegAmountIsParentTotal",
+          "This amount is the total of the whole split, not of this transfer line. Edit the split on the source transaction to change the line's amount.",
+        ),
+      );
+    }
+    const explicitSourceAmount =
+      crossCurrency &&
+      parentHasOneLine &&
+      updateDto.toAmount !== undefined &&
+      updateDto.amount !== undefined
+        ? updateDto.amount
+        : undefined;
+    if (legAmountInput !== undefined) {
+      assertAmountPrecision(
+        legAmountInput,
+        precisionCurrencyFor(places, legCurrencyCode),
+        updateDto.toAmount !== undefined && crossCurrency
+          ? "toAmount"
+          : "amount",
+      );
+    }
+    if (explicitSourceAmount !== undefined) {
+      assertAmountPrecision(
+        explicitSourceAmount,
+        precisionCurrencyFor(places, parentCurrencyCode),
+        "amount",
+      );
+    }
 
     const oldCounterpartAmount = Number(counterpart.amount);
     const sign = oldCounterpartAmount < 0 ? -1 : 1;
     const newCounterpartAmount =
-      updateDto.amount !== undefined
-        ? roundMoney(sign * Math.abs(updateDto.amount))
+      legAmountInput !== undefined
+        ? roundMoney(sign * Math.abs(legAmountInput), legDecimals)
         : oldCounterpartAmount;
-    const amountChanged = newCounterpartAmount !== oldCounterpartAmount;
+    const legChanged = newCounterpartAmount !== oldCounterpartAmount;
+    // The split row (parent currency) can also change on its own when the
+    // source amount is stated explicitly.
+    const newExplicitSplitAmount =
+      explicitSourceAmount !== undefined && explicitSourceAmount > 0
+        ? roundMoney(-Math.abs(explicitSourceAmount), parentDecimals)
+        : undefined;
+    const sourceChanged =
+      newExplicitSplitAmount !== undefined &&
+      newExplicitSplitAmount !==
+        roundMoney(Number(parentSplit.amount), parentDecimals);
+    const amountChanged = legChanged || sourceChanged;
 
     const oldDate = counterpart.transactionDate;
     const newDate = updateDto.transactionDate ?? oldDate;
@@ -2792,22 +3462,50 @@ export class TransactionTransferService {
       legData.payeeId = updateDto.payeeId || null;
     if (updateDto.payeeName !== undefined)
       legData.payeeName = updateDto.payeeName || null;
-    if (amountChanged) legData.amount = newCounterpartAmount;
+    if (legChanged) legData.amount = newCounterpartAmount;
+    // The request stated a different amount for this leg, so the row no
+    // longer holds the importer's estimate. `legChanged` is exactly that: the
+    // figure this path reads as the leg's own (`toAmount` on a cross-currency
+    // pair, else `amount` -- which, sent alone, this path has always written
+    // onto the leg) differs from the stored one. The same figure resent, or a
+    // source amount restated beside an unchanged `toAmount`, leaves the flag
+    // (design decision 4).
+    if (legChanged && counterpart.amountIsProvisional) {
+      legData.amountIsProvisional = false;
+    }
 
     // The split row on the source transaction is kept in step with the leg: its
     // memo mirrors the leg's description (they are seeded from each other on
     // create), and its amount is the leg's amount converted back into the
     // parent's currency -- which is the leg's negated amount only when the two
-    // accounts share a currency.
+    // accounts share a currency. An explicit source amount (cross-currency
+    // form) wins over the stored rate, and the pair's implied rate is stored.
     const resolvedSource = amountChanged
-      ? await this.resolveSplitLegSourceAmount(
-          counterpart,
-          parentTransaction,
-          newCounterpartAmount,
-          newDate,
-        )
+      ? newExplicitSplitAmount !== undefined
+        ? {
+            amount: newExplicitSplitAmount,
+            exchangeRate: roundFxRate(
+              Math.abs(newCounterpartAmount) / Math.abs(newExplicitSplitAmount),
+            ),
+          }
+        : await this.resolveSplitLegSourceAmount(
+            counterpart,
+            parentTransaction,
+            newCounterpartAmount,
+            newDate,
+            parentDecimals,
+          )
       : undefined;
     const newSplitAmount = resolvedSource?.amount;
+    if (
+      newExplicitSplitAmount !== undefined &&
+      resolvedSource !== undefined &&
+      Number.isFinite(resolvedSource.exchangeRate) &&
+      resolvedSource.exchangeRate > 0 &&
+      Number(counterpart.exchangeRate) !== resolvedSource.exchangeRate
+    ) {
+      legData.exchangeRate = resolvedSource.exchangeRate;
+    }
 
     // A leg whose stored rate was missing forced the fallback lookup above, so
     // record what the pair was actually converted at rather than leaving the row
@@ -2824,6 +3522,13 @@ export class TransactionTransferService {
     if (updateDto.description !== undefined)
       splitData.memo = updateDto.description ?? null;
     if (newSplitAmount !== undefined) splitData.amount = newSplitAmount as any;
+    // One category per transfer: the line follows the row it links, when it
+    // holds another (INV-CATEGORY-002). Fitted with the leg's below.
+    if (
+      updateDto.categoryId !== undefined &&
+      (updateDto.categoryId || null) !== (parentSplit.categoryId ?? null)
+    )
+      splitData.categoryId = updateDto.categoryId || null;
 
     // The leg edit, split-row mirror, parent re-total, and balance updates
     // commit atomically.
@@ -2859,13 +3564,27 @@ export class TransactionTransferService {
         userId,
         writesParent ? [lockedParent, lockedLeg] : [lockedLeg],
       );
+      // A new amount re-totals the parent: when the parent is an
+      // investment's cash leg (a split set written on it before the split
+      // routes refused one), that would move the leg away from the trade's
+      // total. Refused before any write.
+      if (amountChanged) {
+        await assertNoInvestmentCashLeg(m, [lockedParent.id]);
+      }
+      if (
+        updateDto.status !== undefined &&
+        updateDto.status !== lockedLeg.status
+      ) {
+        await assertStatusChangeAccountsOpen(m, [lockedLeg.accountId]);
+      }
       const unchanged =
-        roundMoney(lockedLeg.amount) === roundMoney(oldCounterpartAmount) &&
+        roundMoney(lockedLeg.amount, legDecimals) ===
+          roundMoney(oldCounterpartAmount, legDecimals) &&
         lockedLeg.accountId === counterpart.accountId &&
         lockedLeg.transactionDate === oldDate &&
         (lockedLeg.status === TransactionStatus.VOID) === counterpartIsVoid &&
-        roundMoney(lockedParent.amount) ===
-          roundMoney(Number(parentTransaction.amount)) &&
+        roundMoney(lockedParent.amount, parentDecimals) ===
+          roundMoney(Number(parentTransaction.amount), parentDecimals) &&
         lockedParent.accountId === parentTransaction.accountId &&
         (lockedParent.status === TransactionStatus.VOID) === parentIsVoid;
       if (!unchanged) {
@@ -2876,6 +3595,9 @@ export class TransactionTransferService {
           ),
         );
       }
+      // The row and its line take the category, of any type
+      // (INV-CATEGORY-001), before the first write.
+      await fitTransferCategory(m, userId, updateDto.categoryId);
 
       if (Object.keys(legData).length > 0) {
         await m.update(Transaction, counterpart.id, legData);
@@ -2893,10 +3615,13 @@ export class TransactionTransferService {
         } else {
           await this.accountsService.updateBalance(
             counterpart.accountId,
-            // Rounded: the difference of two 4dp decimals is not itself a 4dp
-            // decimal in binary floating point, and this value is the amount a
-            // balance moves by.
-            roundMoney(newCounterpartAmount - oldCounterpartAmount),
+            // Rounded at the leg currency's precision: the difference of two
+            // stored decimals is not itself one in binary floating point, and
+            // this value is the amount a balance moves by.
+            roundMoney(
+              newCounterpartAmount - oldCounterpartAmount,
+              legDecimals,
+            ),
           );
         }
       }
@@ -2906,39 +3631,36 @@ export class TransactionTransferService {
         await m.update(TransactionSplit, parentSplit.id, splitData);
       }
 
-      // When the amount changed, re-total the parent and rebalance the source.
+      // When the amount changed, re-total the parent and rebalance the source,
+      // through the helper `removeSplit` shares (issue #2039): a VOID parent
+      // is excluded from its account's balance, so re-totalling it moves the
+      // record and not the money.
       if (amountChanged && newSplitAmount !== undefined) {
         const siblingSplits = await m.find(TransactionSplit, {
           where: { transactionId: parentTransaction.id },
         });
-        const sumCents = siblingSplits.reduce((acc, s) => {
-          const amt =
-            s.id === parentSplit.id ? newSplitAmount : Number(s.amount);
-          return acc + Math.round(amt * 10000);
-        }, 0);
-        const newParentAmount = sumCents / 10000;
-        const oldParentAmount = Number(parentTransaction.amount);
-
-        await m.update(Transaction, parentTransaction.id, {
-          amount: newParentAmount,
+        // Exact, at the parent currency's precision: a coin parent keeps the
+        // satoshis of every line (INV-MONEY-001).
+        const newParentAmount = sumMoney(
+          siblingSplits.map((s) =>
+            s.id === parentSplit.id ? newSplitAmount : Number(s.amount),
+          ),
+          parentDecimals,
+        );
+        await retotalSplitParent(
+          m,
+          userId,
+          lockedParent,
+          newParentAmount,
+          parentDecimals,
+          this.accountsService,
+        );
+      }
+      if (withinWrite) {
+        await withinWrite(m, {
+          legIds: [counterpart.id],
+          parentSplitId: parentSplit.id,
         });
-
-        // Same rule on the source side: a VOID parent is excluded from its
-        // account's balance, so re-totalling it moves the record and not the
-        // money.
-        if (!parentIsVoid) {
-          if (isTransactionInFuture(parentTransaction.transactionDate)) {
-            await this.accountsService.recalculateCurrentBalance(
-              userId,
-              parentTransaction.accountId,
-            );
-          } else {
-            await this.accountsService.updateBalance(
-              parentTransaction.accountId,
-              roundMoney(newParentAmount - oldParentAmount),
-            );
-          }
-        }
       }
     });
 
@@ -2985,6 +3707,8 @@ export class TransactionTransferService {
      * row on an edit that changed nothing financial (recheck RR3-002).
      */
     existingFromAmount?: number,
+    /** The source currency's money precision, which the amounts compare at. */
+    fromDecimals?: number,
   ): Partial<Transaction> {
     const data: Partial<Transaction> = {};
     if (updateDto.transactionDate)
@@ -2992,7 +3716,8 @@ export class TransactionTransferService {
     if (
       updateDto.amount !== undefined &&
       (existingFromAmount === undefined ||
-        roundMoney(newAmount) !== roundMoney(existingFromAmount))
+        roundMoney(newAmount, fromDecimals) !==
+          roundMoney(existingFromAmount, fromDecimals))
     )
       data.amount = -newAmount;
     if (updateDto.description !== undefined)
@@ -3001,6 +3726,7 @@ export class TransactionTransferService {
       data.referenceNumber = updateDto.referenceNumber ?? null;
     if (updateDto.status !== undefined) data.status = updateDto.status;
     if (updateDto.categoryId !== undefined)
+      // category-fit-ok: a column bag; each caller fits it in its write
       data.categoryId = updateDto.categoryId || null;
     // Only the derived code ever reaches the row: a supplied code either
     // matched the account (so it equals derivedCurrencyCode) or already threw
@@ -3046,7 +3772,7 @@ export class TransactionTransferService {
   private buildToUpdateData(
     updateDto: Partial<UpdateTransferDto>,
     newToAmount: number,
-    newExchangeRate: number,
+    newExchangeRate: number | null,
     oldFromAccountId: string,
     oldToAccountId: string,
     oldFromAccountName: string,
@@ -3081,6 +3807,7 @@ export class TransactionTransferService {
       data.referenceNumber = updateDto.referenceNumber ?? null;
     if (updateDto.status !== undefined) data.status = updateDto.status;
     if (updateDto.categoryId !== undefined)
+      // category-fit-ok: a column bag; each caller fits it in its write
       data.categoryId = updateDto.categoryId || null;
     // Same as the from-side: derived only, no client fallback.
     if (derivedCurrencyCode && derivedCurrencyCode !== existingCurrencyCode)
@@ -3091,7 +3818,7 @@ export class TransactionTransferService {
     // presentation-only edit cannot rewrite the settlement it did not touch.
     if (
       repriced &&
-      newExchangeRate !== undefined &&
+      newExchangeRate !== null &&
       Number(newExchangeRate) !== Number(existingExchangeRate)
     )
       data.exchangeRate = newExchangeRate;

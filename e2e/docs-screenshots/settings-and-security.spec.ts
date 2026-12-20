@@ -14,7 +14,7 @@ import {
 } from "../readme/session";
 import { DESKTOP_CONTEXT, DESKTOP_VIEWPORT } from "../readme/settings";
 import { loginUser } from "../helpers/auth";
-import { rawApiRequest } from "../helpers/api";
+import { csrfToken, rawApiRequest } from "../helpers/api";
 import { E2E_DEFAULT_PASSWORD } from "../helpers/credentials";
 import { generateTotp } from "../helpers/totp";
 import {
@@ -131,6 +131,42 @@ test("settings-api-access", async () => {
   await docShot(page, "settings-api-access", await settingsCard("API Access"));
 });
 
+/**
+ * Connected Apps lists OAuth grants, which only a real consent flow creates;
+ * the list is drawn from a fixture so the picture shows what a row holds.
+ */
+test("settings-connected-apps", async () => {
+  await page.route(/\/api\/v1\/oauth-connections$/, async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const day = 24 * 60 * 60 * 1000;
+    const now = Date.now();
+    await route.fulfill({
+      json: [
+        {
+          id: "docs-grant-claude",
+          clientId: "docs-client-claude",
+          clientName: "Claude",
+          clientKnown: true,
+          destinations: ["https://claude.ai"],
+          scopes: ["read", "write"],
+          grantedAt: new Date(now - 3 * day).toISOString(),
+          expiresAt: new Date(now + 11 * day).toISOString(),
+          lastUsedAt: new Date(now - 2 * 60 * 60 * 1000).toISOString(),
+        },
+      ],
+    });
+  });
+  try {
+    await docShot(
+      page,
+      "settings-connected-apps",
+      await settingsCard("Connected Apps"),
+    );
+  } finally {
+    await page.unrouteAll({ behavior: "wait" });
+  }
+});
+
 test("settings-api-token-dialog", async () => {
   const card = await settingsCard("API Access");
   await card.getByRole("button", { name: "Create Token" }).click();
@@ -150,6 +186,68 @@ test("settings-payee-lookup", async () => {
     "settings-payee-lookup",
     await settingsCard("Payee Lookup"),
   );
+});
+
+interface AccountRow {
+  id: string;
+  name: string;
+}
+
+/** A statement PDF on the chequing account, beside the showcase seed's hotel receipt, unless one is there. */
+async function seedAccountDocument(browser: Browser): Promise<void> {
+  const accounts = await apiFor(page).get<AccountRow[]>("/accounts");
+  const chequing =
+    accounts.find((a) => /chequing/i.test(a.name)) ?? accounts[0];
+  if (!chequing) throw new Error("The demo data has no account");
+  const list = await page.request.get(
+    `/api/v1/accounts/${chequing.id}/attachments`,
+  );
+  if (!list.ok())
+    throw new Error(`Listing attachments failed (${list.status()})`);
+  if (((await list.json()) as unknown[]).length > 0) return;
+
+  const ctx = await browser.newContext();
+  let pdf: Buffer;
+  try {
+    const p = await ctx.newPage();
+    await p.setContent(
+      '<!doctype html><html><body style="font-family: sans-serif; padding: 48px;"><h1>Account agreement</h1><p>Personal chequing account terms and fee schedule.</p></body></html>',
+    );
+    pdf = await p.pdf({ format: "A4" });
+  } finally {
+    await ctx.close();
+  }
+  const token = await csrfToken(page.request);
+  const res = await page.request.post(
+    `/api/v1/accounts/${chequing.id}/attachments`,
+    {
+      headers: token ? { "X-CSRF-Token": token } : {},
+      multipart: {
+        file: {
+          name: "chequing-account-agreement.pdf",
+          mimeType: "application/pdf",
+          buffer: pdf,
+        },
+      },
+    },
+  );
+  if (!res.ok())
+    throw new Error(
+      `Uploading the account document failed (${res.status()}): ${await res.text()}`,
+    );
+}
+
+test("settings-documents", async ({ browser }) => {
+  await seedAccountDocument(browser);
+  await open(page, "/settings/documents");
+  await expect(
+    page.getByRole("heading", { name: "Documents", level: 1 }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("cell", { name: "chequing-account-agreement.pdf" }),
+  ).toBeVisible();
+  await waitForReady(page);
+  await docShot(page, "settings-documents");
 });
 
 test("payee-lookup-google-places", async () => {

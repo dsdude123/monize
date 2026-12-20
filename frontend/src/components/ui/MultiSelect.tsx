@@ -1,11 +1,12 @@
 'use client';
 
-import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
+import { Fragment, useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
 import { useClickOutside } from '@/hooks/useClickOutside';
 import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
 import { ChevronDownIcon, PlusIcon, XMarkIcon } from '@heroicons/react/24/outline';
+import { searchIncludes } from '@/lib/helpers/search-match';
 
 export interface MultiSelectOption {
   value: string;
@@ -19,14 +20,37 @@ export interface MultiSelectOption {
    * nothing when this option is the last one left.
    */
   separatorAfter?: boolean;
+  /**
+   * Heading this option sits under, drawn the way the account switcher draws
+   * its "Favourites" / "Other accounts" sections. A heading opens wherever the
+   * group changes between consecutive visible options, so the caller decides
+   * the order by ordering `options`; a group whose every option a search hid
+   * takes its heading with it. Omit on every option for a flat list.
+   */
+  group?: string;
+  /** A mark drawn between the checkbox and the label: an account's institution logo. */
+  icon?: ReactNode;
 }
 
-interface MultiSelectProps {
+interface MultiSelectBaseProps {
   label?: string;
   ariaLabel?: string;
   options: MultiSelectOption[];
   value: string[];
-  onChange: (values: string[]) => void;
+  /** Whether `value` is the options unticked (see `onSelectionChange`). */
+  exclude?: boolean;
+  /** The trigger's text with every option ticked in "all except" mode. */
+  allLabel?: string;
+  /** The trigger's text with `count` options unticked in "all except" mode. */
+  allExceptLabel?: (count: number) => string;
+  /** The trigger's text with every option unticked in "all except" mode. */
+  allExcludedLabel?: string;
+  /**
+   * The most options the list may name, ticked or (in "all except" mode)
+   * left out. A change that would pass it is refused with a message saying
+   * how to get there another way.
+   */
+  maxSelected?: number;
   placeholder?: string;
   showSearch?: boolean;
   error?: string;
@@ -43,7 +67,47 @@ interface MultiSelectProps {
    * measurement pass and tracks the real font.
    */
   sizeToLongestOption?: boolean;
+  /**
+   * `caret` draws the trigger as a bare chevron, for a control that sits
+   * beside text already naming the selection (the Investments pinned bar's
+   * "Investments - <accounts>"). `ariaLabel` names it. The menu is at least
+   * 16rem wide, since the caret is far narrower than its options, and is
+   * kept inside the viewport.
+   */
+  variant?: 'field' | 'caret';
+  /**
+   * Let the open list grow past the trigger to its longest option, each on one
+   * line, rather than wrapping a long name under a narrow trigger (the report
+   * account pickers). The trigger's width stays the minimum, the window less a
+   * margin the maximum, and the list is slid left to stay inside it.
+   */
+  menuFitsOptions?: boolean;
 }
+
+/**
+ * Every MultiSelect reports its changes: through `onChange`, through
+ * `onSelectionChange`, or both. The type refuses one with neither.
+ */
+type MultiSelectHandlers =
+  | {
+      onChange: (values: string[]) => void;
+      onSelectionChange?: (values: string[], exclude: boolean) => void;
+    }
+  | {
+      onChange?: (values: string[]) => void;
+      /**
+       * Offer the "all except" mode (a flat list of options only): Select all
+       * with no search typed ticks every option and from then on `value` holds
+       * the options UNticked, so "every payee but these" is a short list. Every
+       * change arrives here with the mode it is in; `exclude` is the current one.
+       */
+      onSelectionChange: (values: string[], exclude: boolean) => void;
+    };
+
+type MultiSelectProps = MultiSelectBaseProps & MultiSelectHandlers;
+
+/** The caret variant's menu: wide enough for an account name and its checkbox. */
+const CARET_MENU_MIN_WIDTH = 256;
 
 export function MultiSelect({
   label,
@@ -51,6 +115,12 @@ export function MultiSelect({
   options,
   value,
   onChange,
+  onSelectionChange,
+  exclude = false,
+  allLabel,
+  allExceptLabel,
+  allExcludedLabel,
+  maxSelected,
   placeholder = 'Select...',
   showSearch = true,
   error,
@@ -58,10 +128,54 @@ export function MultiSelect({
   onCreateNew,
   createNewLabel = 'Create new...',
   sizeToLongestOption = false,
+  variant = 'field',
+  menuFitsOptions = false,
 }: MultiSelectProps) {
+  const isCaret = variant === 'caret';
   const t = useTranslations('common');
   const [isOpen, setIsOpen] = useState(false);
   const [searchText, setSearchText] = useState('');
+  const [limitHit, setLimitHit] = useState<null | 'tick' | 'search' | 'exclude'>(null);
+  // A refused change's message belongs to the list it was refused on: it goes
+  // when the search changes or the dropdown closes.
+  const changeSearch = (text: string) => {
+    setSearchText(text);
+    setLimitHit(null);
+  };
+  const close = () => {
+    setIsOpen(false);
+    setSearchText('');
+    setLimitHit(null);
+  };
+  const toggleOpen = () => {
+    setIsOpen((open) => !open);
+    setLimitHit(null);
+  };
+  const excludable = onSelectionChange !== undefined;
+  const excluding = excludable && exclude;
+  // Membership is asked once per drawn row; a Set keeps a list of thousands
+  // from scanning the whole selection for every one of them.
+  const valueSet = useMemo(() => new Set(value), [value]);
+
+  /**
+   * Report a change. A list longer than `maxSelected` that grows is refused,
+   * in either mode: the request it would become cannot be sent (the
+   * register's URL). The message says what to do instead: with a search
+   * typed, clear it so Select All leaves nothing out; ticking by hand, use
+   * Select All; leaving out too many, there is no shorter way to say it.
+   */
+  const emit = (next: string[], nextExclude: boolean = excluding) => {
+    const grows = nextExclude !== excluding || next.length > value.length;
+    if (maxSelected !== undefined && next.length > maxSelected && grows) {
+      setLimitHit(
+        nextExclude ? 'exclude' : !excludable ? 'tick' : searchText ? 'search' : 'tick',
+      );
+      return;
+    }
+    setLimitHit(null);
+    if (onSelectionChange) onSelectionChange(next, nextExclude);
+    else onChange?.(next);
+  };
   const [dropdownPos, setDropdownPos] = useState<{
     top?: number;
     bottom?: number;
@@ -117,17 +231,20 @@ export function MultiSelect({
 
   // Check selection state for a parent option
   const getSelectionState = (optionValue: string, hasChildren: boolean): 'none' | 'some' | 'all' => {
+    if (excluding) {
+      return valueSet.has(optionValue) ? 'none' : 'all';
+    }
     if (!hasChildren) {
-      return value.includes(optionValue) ? 'all' : 'none';
+      return valueSet.has(optionValue) ? 'all' : 'none';
     }
 
     const descendantIds = getDescendantIds(optionValue);
     if (descendantIds.length === 0) {
-      return value.includes(optionValue) ? 'all' : 'none';
+      return valueSet.has(optionValue) ? 'all' : 'none';
     }
 
-    const selectedCount = descendantIds.filter(id => value.includes(id)).length;
-    const parentSelected = value.includes(optionValue);
+    const selectedCount = descendantIds.filter(id => valueSet.has(id)).length;
+    const parentSelected = valueSet.has(optionValue);
 
     if (selectedCount === 0 && !parentSelected) return 'none';
     if (selectedCount === descendantIds.length && parentSelected) return 'all';
@@ -136,7 +253,16 @@ export function MultiSelect({
 
   // Handle option toggle
   const handleToggle = (optionValue: string, hasChildren: boolean) => {
-    const currentlySelected = value.includes(optionValue);
+    if (excluding) {
+      // `value` is the options left out: unticking adds one, ticking frees it.
+      emit(
+        valueSet.has(optionValue)
+          ? value.filter(v => v !== optionValue)
+          : [...value, optionValue],
+      );
+      return;
+    }
+    const currentlySelected = valueSet.has(optionValue);
     let newValue: string[];
 
     if (hasChildren) {
@@ -177,31 +303,47 @@ export function MultiSelect({
       }
     }
 
-    onChange(newValue);
+    emit(newValue);
   };
 
   // Filter options by search
   const filteredOptions = useMemo(() => {
     if (!searchText) return flatOptions;
-    const searchLower = searchText.toLowerCase();
-    return flatOptions.filter(opt =>
-      opt.label.toLowerCase().includes(searchLower)
-    );
+    return flatOptions.filter(opt => searchIncludes(opt.label, searchText));
   }, [flatOptions, searchText]);
 
-  // Select all / clear all - only affects visible (filtered) options
+  // Select all / clear all - only affects visible (filtered) options. With
+  // no search typed and the "all except" mode on offer, they switch modes
+  // instead: every option ticked is the empty exclude list, none is the empty
+  // ticked list.
   const handleSelectAll = () => {
+    if (excludable && !searchText) {
+      emit([], true);
+      return;
+    }
     const visibleValues = filteredOptions.map(o => o.value);
+    if (excluding) {
+      const visible = new Set(visibleValues);
+      emit(value.filter(v => !visible.has(v)));
+      return;
+    }
     // Add all visible options to current selection
-    const newValue = [...new Set([...value, ...visibleValues])];
-    onChange(newValue);
+    emit([...new Set([...value, ...visibleValues])]);
   };
 
   const handleClearAll = () => {
-    const visibleValues = new Set(filteredOptions.map(o => o.value));
+    if (excludable && !searchText) {
+      emit([], false);
+      return;
+    }
+    const visibleValues = filteredOptions.map(o => o.value);
+    if (excluding) {
+      emit([...new Set([...value, ...visibleValues])]);
+      return;
+    }
     // Remove only visible options from current selection
-    const newValue = value.filter(v => !visibleValues.has(v));
-    onChange(newValue);
+    const visible = new Set(visibleValues);
+    emit(value.filter(v => !visible.has(v)));
   };
 
   // Calculate dropdown position from trigger button. Opens downward by
@@ -219,15 +361,43 @@ export function MultiSelect({
     // Prefer below; flip up only when below is cramped and above has more room.
     const openUp = spaceBelow < 240 && spaceAbove > spaceBelow;
     const maxHeight = Math.max(160, openUp ? spaceAbove : spaceBelow);
+    const width = isCaret ? Math.max(rect.width, CARET_MENU_MIN_WIDTH) : rect.width;
+    const left = isCaret
+      ? Math.max(margin, Math.min(rect.left, window.innerWidth - width - margin))
+      : rect.left;
     setDropdownPos({
-      left: rect.left,
-      width: rect.width,
+      left,
+      width,
       maxHeight,
       ...(openUp
         ? { bottom: window.innerHeight - rect.top + gap }
         : { top: rect.bottom + gap }),
     });
-  }, []);
+  }, [isCaret]);
+
+  // What the list's width depends on, as a value: a caller that rebuilds its
+  // options array on every render must not re-measure (and so narrow) a list
+  // the reader is searching.
+  const optionLabelsKey = useMemo(() => options.map((o) => o.label).join('\n'), [options]);
+
+  // A list sized to its options only knows its width once it is drawn. Before
+  // it paints, fix that width (so a search that hides the longest name does not
+  // narrow it under the reader's cursor) and keep it inside the window by
+  // sliding it left. Options that arrive while it is open (accounts still
+  // loading) are measured again from the list's natural size and place.
+  useLayoutEffect(() => {
+    const dropdown = dropdownRef.current;
+    if (!menuFitsOptions || !isOpen || !dropdown || !dropdownPos) return;
+    const margin = 8;
+    dropdown.style.width = 'max-content';
+    dropdown.style.left = `${dropdownPos.left}px`;
+    const rect = dropdown.getBoundingClientRect();
+    if (rect.width > 0) dropdown.style.width = `${rect.width}px`;
+    const overflow = rect.right - (window.innerWidth - margin);
+    if (overflow > 0) {
+      dropdown.style.left = `${Math.max(margin, dropdownPos.left - overflow)}px`;
+    }
+  }, [menuFitsOptions, isOpen, dropdownPos, optionLabelsKey]);
 
   // Update position when opening
   useEffect(() => {
@@ -241,6 +411,7 @@ export function MultiSelect({
       if (dropdownRef.current?.contains(event.target as Node)) return;
       setIsOpen(false);
       setSearchText('');
+      setLimitHit(null);
     };
     window.addEventListener('scroll', handleScrollOrResize, true);
     window.addEventListener('resize', handleScrollOrResize);
@@ -251,10 +422,7 @@ export function MultiSelect({
   }, [isOpen]);
 
   // Close on click outside
-  useClickOutside([wrapperRef, dropdownRef], () => {
-    setIsOpen(false);
-    setSearchText('');
-  });
+  useClickOutside([wrapperRef, dropdownRef], close);
 
   // Focus search input when opening
   useEffect(() => {
@@ -277,16 +445,23 @@ export function MultiSelect({
 
   // Display text
   const displayText = useMemo(() => {
+    if (excluding) {
+      if (value.length === 0) return allLabel ?? t('multiSelect.all');
+      if (flatOptions.length > 0 && flatOptions.every(o => valueSet.has(o.value))) {
+        return allExcludedLabel ?? t('multiSelect.allExcluded');
+      }
+      return allExceptLabel?.(value.length) ?? t('multiSelect.allExcept', { count: value.length });
+    }
     if (value.length === 0) return placeholder;
     if (value.length === 1) {
       const opt = flatOptions.find(o => o.value === value[0]);
       return opt?.label || t('multiSelect.selectedCount', { count: 1 });
     }
     return t('multiSelect.selectedCount', { count: value.length });
-  }, [value, flatOptions, placeholder, t]);
+  }, [excluding, allLabel, allExceptLabel, allExcludedLabel, value, valueSet, flatOptions, placeholder, t]);
 
   return (
-    <div ref={wrapperRef} className="w-full relative">
+    <div ref={wrapperRef} className={isCaret ? 'relative inline-block' : 'w-full relative'}>
       {label && (
         <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
           {label}
@@ -294,10 +469,32 @@ export function MultiSelect({
       )}
 
       {/* Trigger button */}
+      {isCaret ? (
+        <button
+          ref={triggerRef}
+          type="button"
+          onClick={() => !disabled && toggleOpen()}
+          disabled={disabled}
+          aria-label={ariaLabel}
+          title={ariaLabel}
+          aria-expanded={isOpen}
+          className={cn(
+            'inline-flex items-center rounded p-1 text-gray-400 transition-colors motion-reduce:transition-none',
+            'hover:bg-gray-100 hover:text-gray-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500',
+            'dark:hover:bg-gray-700 dark:hover:text-gray-200',
+            'disabled:cursor-not-allowed disabled:opacity-50',
+          )}
+        >
+          <ChevronDownIcon
+            className={cn('h-5 w-5 transition-transform', isOpen && 'rotate-180')}
+            aria-hidden="true"
+          />
+        </button>
+      ) : (
       <button
         ref={triggerRef}
         type="button"
-        onClick={() => !disabled && setIsOpen(!isOpen)}
+        onClick={() => !disabled && toggleOpen()}
         disabled={disabled}
         aria-label={ariaLabel}
         className={cn(
@@ -307,13 +504,14 @@ export function MultiSelect({
           'dark:bg-gray-800 dark:border-gray-600 dark:text-gray-100',
           'dark:focus:border-blue-400 dark:focus:ring-blue-400',
           'dark:disabled:bg-gray-700 dark:disabled:text-gray-400',
-          error && 'border-red-300 focus:border-red-500 focus:ring-red-500 dark:border-red-500'
+          error && 'border-red-300 focus:border-red-500 focus:ring-red-500 dark:border-red-500',
+          'ui-ms-field'
         )}
       >
         <div className="flex items-center justify-between">
           <span className={cn(
             'truncate',
-            value.length === 0 && 'text-gray-400 dark:text-gray-400'
+            !excluding && value.length === 0 && 'text-gray-400 dark:text-gray-400'
           )}>
             {displayText}
           </span>
@@ -354,6 +552,7 @@ export function MultiSelect({
           </div>
         )}
       </button>
+      )}
 
       {/* Dropdown (portal-rendered to avoid overflow clipping) */}
       {isOpen && dropdownPos && createPortal(
@@ -364,7 +563,13 @@ export function MultiSelect({
             top: dropdownPos.top,
             bottom: dropdownPos.bottom,
             left: dropdownPos.left,
-            width: dropdownPos.width,
+            ...(menuFitsOptions
+              ? {
+                  width: 'max-content',
+                  minWidth: dropdownPos.width,
+                  maxWidth: 'calc(100vw - 1rem)',
+                }
+              : { width: dropdownPos.width }),
             maxHeight: dropdownPos.maxHeight,
           }}
         >
@@ -376,7 +581,7 @@ export function MultiSelect({
                   ref={searchInputRef}
                   type="text"
                   value={searchText}
-                  onChange={(e) => setSearchText(e.target.value)}
+                  onChange={(e) => changeSearch(e.target.value)}
                   placeholder={t('multiSelect.search')}
                   className={cn(
                     'block w-full rounded-md border-gray-300 shadow-sm text-sm pr-8',
@@ -388,7 +593,7 @@ export function MultiSelect({
                   <button
                     type="button"
                     onClick={() => {
-                      setSearchText('');
+                      changeSearch('');
                       searchInputRef.current?.focus();
                     }}
                     aria-label={t('multiSelect.clearSearch')}
@@ -418,6 +623,15 @@ export function MultiSelect({
               {t('multiSelect.clear')}
             </button>
           </div>
+          {limitHit && (
+            <p role="alert" className="px-3 py-2 text-xs text-amber-700 dark:text-amber-400 border-b border-gray-200 dark:border-gray-700">
+              {limitHit === 'search'
+                ? t('multiSelect.tooManyClearSearch', { max: maxSelected ?? 0 })
+                : limitHit === 'tick' && excludable
+                  ? t('multiSelect.tooManyUseSelectAll', { max: maxSelected ?? 0 })
+                  : t('multiSelect.tooMany', { max: maxSelected ?? 0 })}
+            </p>
+          )}
 
           {/* Options list */}
           <div className="flex-1 min-h-0 overflow-auto py-1">
@@ -433,6 +647,12 @@ export function MultiSelect({
                   </div>
                 )}
                 {filteredOptions.map((option, index) => {
+                  // A heading opens each run of options sharing a group, and
+                  // stays while searching (unlike the rule) because it names
+                  // what the matches under it are, not a boundary between rows.
+                  const opensSection =
+                    option.group !== undefined &&
+                    filteredOptions[index - 1]?.group !== option.group;
                   const selectionState = getSelectionState(option.value, option.hasChildren);
                   const isChecked = selectionState === 'all';
                   const isIndeterminate = selectionState === 'some';
@@ -447,7 +667,7 @@ export function MultiSelect({
                   const startsGroup =
                     !isSearching && filteredOptions[index - 1]?.separatorAfter === true;
 
-                  return (
+                  const row = (
                     <label
                       key={option.value}
                       className={cn(
@@ -471,9 +691,15 @@ export function MultiSelect({
                           'dark:border-gray-500 dark:bg-gray-700 dark:focus:ring-blue-400'
                         )}
                       />
+                      {option.icon != null && (
+                        <span aria-hidden="true" className="ml-2 flex shrink-0">
+                          {option.icon}
+                        </span>
+                      )}
                       <span className={cn(
                         'ml-2 text-sm text-gray-900 dark:text-gray-100',
-                        option.hasChildren && 'font-medium'
+                        option.hasChildren && 'font-medium',
+                        menuFitsOptions && 'whitespace-nowrap'
                       )}>
                         {isSearching && parentLabel && (
                           <span className="text-gray-500 dark:text-gray-400">
@@ -483,6 +709,20 @@ export function MultiSelect({
                         {option.label}
                       </span>
                     </label>
+                  );
+                  if (!opensSection) return row;
+                  return (
+                    <Fragment key={option.value}>
+                      <p
+                        className={cn(
+                          'px-3 pt-2 pb-1 text-xs font-semibold uppercase tracking-wide text-gray-400 dark:text-gray-500',
+                          index > 0 && 'mt-1 border-t border-gray-200 dark:border-gray-700'
+                        )}
+                      >
+                        {option.group}
+                      </p>
+                      {row}
+                    </Fragment>
                   );
                 })}
               </>
@@ -496,8 +736,7 @@ export function MultiSelect({
                 type="button"
                 onClick={() => {
                   onCreateNew();
-                  setIsOpen(false);
-                  setSearchText('');
+                  close();
                 }}
                 className={cn(
                   'flex items-center gap-2 w-full px-3 py-2 text-sm',

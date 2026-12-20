@@ -14,6 +14,7 @@
   },
   "page": {
     "title": "科目",
+    "eyebrow": "帳戶對帳單",
     "subtitle": "管理您的銀行科目、信用卡及投資",
     "newAccount": "+ 新增科目",
     "newAccountModal": "新增科目",
@@ -23,7 +24,10 @@
       "totalActiveAccounts": "有效科目總數",
       "netWorth": "資產淨值",
       "totalAssets": "資產總額",
-      "totalLiabilities": "負債總額"
+      "totalLiabilities": "負債總額",
+      "title": "摘要",
+      "show": "顯示摘要",
+      "hide": "隱藏摘要"
     }
   },
   "list": {
@@ -40,12 +44,23 @@
       "searchPlaceholder": "搜尋帳戶...",
       "searchAriaLabel": "依名稱搜尋帳戶",
       "searchClear": "清除搜尋",
+      "chipSearch": "「{term}」",
+      "chipAll": "全部",
+      "chipClosed": "已關閉",
+      "removeChip": "移除篩選：{label}",
       "activeCount": "有效 ({count})",
       "closedCount": "已關閉 ({count})",
       "statusLabel": "狀態"
     },
     "accountCount": "{filtered} / {total} 個科目",
     "groupCount": "{count, plural, one {# 個科目} other {# 個科目}}",
+    "groupBy": {
+      "label": "帳戶分組方式",
+      "type": "依類型",
+      "institution": "依機構",
+      "noInstitution": "無機構",
+      "unnamedInstitution": "未命名機構"
+    },
     "columns": {
       "accountName": "科目名稱",
       "type": "類型",
@@ -87,9 +102,9 @@
       "reopenAccount": "重新開啟科目",
       "deleteAccount": "刪除科目",
       "deleteTitle": "永久刪除科目（無交易記錄）",
-      "closeTitleDisabled": "科目結餘必須為零才能關閉",
+      "closeTitleDisabled": "關閉前請先賣出或轉出此帳戶中的證券",
       "closeTitleEnabled": "關閉科目",
-      "closeTitleUnknownValue": "無法計算此帳戶的總額，因此無法確認帳戶已清空",
+      "closeTitleUnknownValue": "無法計算此帳戶中證券的價值，因此無法確認帳戶已不持有證券",
       "details": "詳情"
     },
     "jointBadge": "聯名",
@@ -109,7 +124,9 @@
   },
   "confirmDialog": {
     "closeTitle": "關閉科目",
-    "closeMessage": "確定要關閉「{name}」嗎？科目結餘必須為零才能關閉。",
+    "closeMessage": "確定要關閉「{name}」嗎？已關閉的帳戶在重新開啟之前無法變更。",
+    "closeMessageWithBalance": "確定要關閉「{name}」嗎？其餘額 {balance} 會保留在帳戶中，並繼續計入您的淨資產。已關閉的帳戶在重新開啟之前無法變更，因此如要將其排除在淨資產之外，請在關閉前編輯帳戶並將其排除。",
+    "closeMessageWithBalanceExcluded": "確定要關閉「{name}」嗎？其餘額 {balance} 會保留在帳戶中。此帳戶已從淨資產中排除，因此餘額不會計入淨資產。已關閉的帳戶在重新開啟之前無法變更。",
     "closeConfirm": "關閉科目",
     "closeConfirmLoading": "關閉中...",
     "deleteTitle": "刪除科目",
@@ -134,8 +151,13 @@
   "form": {
     "accountName": "科目名稱",
     "accountType": "科目類型",
+    "icon": "圖示",
+    "iconNone": "無圖示",
     "currency": "貨幣",
     "currencyLocked": "貨幣已鎖定，因為此科目已有交易記錄。變更貨幣將會靜默重新計算現有結餘的幣值。",
+    "accountTypeKindLocked": "此科目的交易已鎖定貨幣，因此無法在加密錢包與法定貨幣科目類型之間切換。",
+    "currencyPlaceholder": "選擇貨幣...",
+    "noCryptoCurrencies": "加密錢包持有一種加密貨幣，目前尚未設定任何加密貨幣。請在<currencies>貨幣頁面</currencies>新增一種，然後在此選擇。<guide>如何新增加密貨幣</guide>",
     "openingBalance": "初始餘額",
     "loanAmount": "貸款金額",
     "mortgageAmount": "抵押貸款金額",
@@ -152,6 +174,8 @@
     "interestRateRequired": "利率 %",
     "description": "說明（選填）",
     "excludeFromNetWorth": "排除於資產淨值外",
+    "taxAdvantaged": "稅務優惠帳戶（RRSP、IRA、HSA 等）",
+    "taxAdvantagedHint": "稅務摘要只在扣除類轉帳把錢轉入稅務優惠帳戶時計入，從稅務優惠帳戶轉出時絕不計入。",
     "favourite": "我的最愛",
     "addToFavourites": "加入我的最愛",
     "removeFromFavourites": "從我的最愛中移除",
@@ -179,6 +203,7 @@
       "mortgage": "抵押貸款",
       "asset": "資產",
       "cash": "現金",
+      "crypto": "加密錢包",
       "other": "其他"
     },
     "statementDueDayPlaceholder": "例如 15",
@@ -282,7 +307,8 @@
       "yearly": "每年"
     },
     "toasts": {
-      "setupComplete": "已為 {account} 設定排程付款"
+      "setupComplete": "已為 {account} 設定排程付款",
+      "setupFailed": "設定付款失敗"
     },
     "firstInstallment": "首期還款",
     "firstInstallmentHelp": "此房貸沒有固定還款額：每期還款依餘額、利率與攤還期間計算。這是 {date} 到期的一期，包含任何額外本金。",
@@ -292,6 +318,11 @@
     "paymentMatching": {
       "autoPostDisabled": "已自動關閉：付款比對會根據銀行自身的扣款結清此帳單，因此該帳單不應再自行記帳。",
       "payeePatternRequired": "請輸入包含 * 萬用字元的收款人模式"
+    },
+    "confidenceLevels": {
+      "high": "高",
+      "medium": "中",
+      "low": "低"
     }
   },
   "mortgageFields": {
@@ -457,6 +488,7 @@
   "validation": {
     "nameRequired": "科目名稱為必填",
     "currencyCodeLength": "貨幣代碼必須為 3 個字元",
+    "currencyRequired": "請選擇貨幣",
     "institutionRequired": "請選擇或建立機構",
     "interestRateRequired": "利率為必填",
     "paymentAmountRequired": "還款金額為必填",
@@ -680,7 +712,8 @@
       "retry": "重試",
       "autoPost": {
         "title": "排程還款仍會自動記帳",
-        "body": "此貸款的帳單已開啟自動過帳，因此規則依據銀行扣款結算的每期還款也會被帳單再次記帳。請在「帳單與存款」中關閉該帳單的自動過帳。"
+        "body": "此貸款的帳單已開啟自動過帳，因此規則依據銀行扣款結算的每期還款也會被帳單再次記帳。請在「帳單與存款」中關閉該帳單的自動過帳。",
+        "bodyOccurrence": "此貸款帳單即將到來的某一期已設為自動過帳，因此帳單與規則結算的銀行扣款可能都會支付這一期。請在「帳單與存款」的「編輯付款」中關閉該期的自動過帳。"
       },
       "preconditions": {
         "openingBalance": "貸款的初始餘額必須是所處理歷史開始時的欠款；每期還款的利息都以此計算。",
@@ -738,7 +771,9 @@
       "peakBalance": "最高餘額",
       "utilization": "使用率",
       "balanceHistory": "餘額歷史",
-      "noHistory": "沒有可用的餘額歷史。"
+      "noHistory": "沒有可用的餘額歷史。",
+      "historyLoadFailed": "無法載入餘額歷史。",
+      "peakUnknownDay": "無法計算最高餘額：歷史中至少有一天的餘額未知。"
     },
     "rateHistory": {
       "scheduledUpdateTitle": "更新排定的付款？",
@@ -817,6 +852,47 @@
       "title": "這筆貸款無法還清，因此預估還清日期與剩餘利息未知。",
       "paymentBelowInterest": "分期（{payment}）低於 {rate}% 的每月利息（約 {interest}），因此餘額永遠不會減少。請記錄真實的分期（利率歷史項目或帳戶的還款金額），使其能涵蓋利息。",
       "beyondHorizon": "分期可涵蓋利息，但期限超出預測範圍，因此不顯示還清日期與剩餘利息。"
+    }
+  },
+  "loanFees": {
+    "title": "抵押貸款費用",
+    "help": "隨每期抵押貸款還款一併收取的保險、稅金或其他費用。每項費用都會成為排程還款中獨立的一行，記入您選擇的類別。費用可以是固定金額、目前餘額的百分比（每次還款時重新計算）或原始餘額的百分比，按每期還款或按年收取。",
+    "panelDescription": "隨每期排程抵押貸款還款一併收取的費用。儲存後會更新下一期還款的各行。",
+    "none": "此抵押貸款的還款不收取任何費用。",
+    "name": "費用名稱",
+    "category": "類別",
+    "calculation": "計算方式",
+    "basis": "數值適用於",
+    "amount": "金額",
+    "rate": "費率",
+    "add": "新增費用",
+    "remove": "移除費用",
+    "edit": "編輯費用",
+    "editTitle": "抵押貸款費用",
+    "save": "儲存費用",
+    "cancel": "取消",
+    "saved": "抵押貸款費用已儲存。",
+    "saveFailed": "無法儲存抵押貸款費用。",
+    "loading": "載入費用中...",
+    "loadFailed": "無法載入抵押貸款費用。",
+    "retry": "重試",
+    "unknownCategory": "未知類別",
+    "unknownValue": "未知",
+    "summaryPerPayment": "每期還款 {value}，{calculation}",
+    "summaryAnnual": "每年 {value}，{calculation}",
+    "calculations": {
+      "fixed": "固定金額",
+      "percentCurrentBalance": "目前餘額的百分比",
+      "percentOriginalBalance": "原始餘額的百分比"
+    },
+    "bases": {
+      "perPayment": "每期還款",
+      "annual": "每年"
+    },
+    "errors": {
+      "required": "必填",
+      "duplicate": "每項費用都需要獨立的類別，且不能是利息類別",
+      "range": "請輸入不超過 100% 的費率"
     }
   }
 }

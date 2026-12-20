@@ -134,10 +134,13 @@
       "investments": "Investitionen",
       "transactions": "Buchungen",
       "application": "Anwendung",
-      "defaultViews": "Standardansichten"
+      "defaultViews": "Standardansichten",
+      "mobileNavigation": "Mobile Navigation"
     },
     "themeLabel": "Design",
     "defaultCurrencyLabel": "Standardwährung",
+    "defaultCurrencyHelp": "Wird verwendet, um Ihre Konten, Ihr Nettovermögen und Berichte zu summieren, und ist die Währung, in die die Spalte „Kurs“ auf der Währungsseite umrechnet.",
+    "defaultCurrencyNoCrypto": "Kryptowährungen werden hier nicht angeboten: Summen und Berichte werden immer in einer Fiat-Währung angezeigt.",
     "preferredExchangesLabel": "Bevorzugte Börsen (für Wertpapiersuchen)",
     "preferredExchangesHelp": "Wählen Sie bis zu 3 Börsen in Prioritätsreihenfolge. Diese werden bei der Suche nach Wertpapieren bevorzugt.",
     "exchangePriorityPlaceholder": "Priorität {n}",
@@ -150,12 +153,18 @@
     "timezoneLabel": "Zeitzone",
     "timezonePlaceholder": "Zeitzonen suchen...",
     "weekStartsOnLabel": "Woche beginnt am",
+    "taxYearStartLabel": "Steuerjahr beginnt am",
+    "taxYearStartMonthLabel": "Startmonat des Steuerjahrs",
+    "taxYearStartDayLabel": "Starttag des Steuerjahrs",
+    "taxYearStartHelp": "Die Steuerübersicht umfasst ein Steuerjahr ab diesem Datum. Behalten Sie den 1. Januar für ein Kalender-Steuerjahr bei; ein britisches Steuerjahr beginnt am 6. April.",
     "showCreatedAtLabel": "Erstellungsdatum in Buchungsformularen anzeigen",
     "showCreatedAtTooltip": "Zeigt in Buchungsformularen das Datum und die Uhrzeit an, zu der eine Buchung ursprünglich erstellt wurde. Dies ist unabhängig vom Buchungsdatum und kann helfen nachzuvollziehen, wann ein Eintrag tatsächlich zu Monize hinzugefügt wurde.",
     "showWhatsNewLabel": "Neuigkeiten nach einem Update anzeigen",
     "showWhatsNewTooltip": "Zeigt eine Zusammenfassung der Versionshinweise an, wenn Sie sich zum ersten Mal anmelden, nachdem Monize auf eine neue Version aktualisiert wurde. Sie können sie jederzeit erneut öffnen, indem Sie auf die Versionsnummer unten auf dieser Seite oder auf dem Anmeldebildschirm klicken.",
     "lockReconciledLabel": "Abgeglichene Buchungen sperren",
     "lockReconciledTooltip": "Solange dies deaktiviert ist, warnt Monize vor einer Änderung, die das Datum oder den Betrag einer abgeglichenen Buchung verschieben würde, und lässt sie dann zu. Solange es aktiviert ist, können abgeglichene Buchungen überhaupt nicht bearbeitet, gelöscht oder wieder geöffnet werden. Deaktivieren Sie es erneut, um eine Korrektur vorzunehmen.",
+    "investmentDescriptionAsCashPayeeLabel": "Anlagebeschreibung als Zahlungsempfänger des Verrechnungskontos anzeigen",
+    "investmentDescriptionAsCashPayeeTooltip": "Wenn aktiviert, zeigt die verknüpfte Geldbuchung einer Anlagetransaktion die Beschreibung der Transaktion als Zahlungsempfänger an (zum Beispiel den Namen des Wertpapiers); der erzeugte Text wie „Dividend: ABC 10.00“ wechselt in die Beschreibung der Geldbuchung. Transaktionen ohne Beschreibung behalten den erzeugten Zahlungsempfänger. Dies gilt für Transaktionen, die Sie nach dem Aktivieren speichern; bestehende Geldbuchungen werden nicht geändert.",
     "timeFormatLabel": "Zeitformat",
     "timeFormatOptions": {
       "h24": "24-Stunden (14:30)",
@@ -177,7 +186,8 @@
       "saved": "Einstellungen gespeichert",
       "saveFailed": "Einstellungen konnten nicht gespeichert werden",
       "themeSaveFailed": "Design konnte nicht gespeichert werden",
-      "colorThemeSaveFailed": "Farbdesign konnte nicht gespeichert werden"
+      "colorThemeSaveFailed": "Farbdesign konnte nicht gespeichert werden",
+      "uiStyleSaveFailed": "UI-Stil konnte nicht gespeichert werden"
     },
     "browserLocale": "Browser-Gebietsschema verwenden (automatisch erkennen)",
     "numberFormatOptions": {
@@ -201,8 +211,25 @@
       "light": "Hell",
       "dark": "Dunkel"
     },
+    "uiStyleLabel": "UI-Stil",
+    "uiStyleHint": "Ändert Typografie, Formen und Tabellenstil. Funktioniert mit jedem Farbthema.",
+    "uiStyleOptions": {
+      "standard": {
+        "name": "Standard",
+        "description": "Das vertraute Monize-Aussehen."
+      },
+      "folio": {
+        "name": "Folio",
+        "description": "Von Kontobüchern inspiriert: Serifenüberschriften, Tabellen mit Linien, eckige Ecken."
+      },
+      "pebble": {
+        "name": "Kiesel",
+        "description": "Kräftige Schrift, abgerundete Farbflächen und pillenförmige Bedienelemente."
+      }
+    },
     "colorThemeLabel": "Farbdesign",
     "colorThemeHint": "Vorschauen verwenden Ihren aktuellen hellen oder dunklen Modus.",
+    "colorThemeStyleHint": "Es werden die Farbdesigns für den Stil {style} angezeigt.",
     "colorThemeOptions": {
       "default": "Standard",
       "latte": "Latte",
@@ -216,6 +243,8 @@
       "dracula": "Dracula",
       "tokyonight": "Tokyo Night",
       "rosepine": "Rosé Pine",
+      "ledger": "Hauptbuch",
+      "studio": "Studio",
       "midnight": "Midnight",
       "highcontrast": "Hoher Kontrast",
       "colorblind": "Farbenblind-sicher"
@@ -238,11 +267,23 @@
       "columnTables": {
         "transactions": "Buchungen",
         "investmentHoldings": "Wertpapierbestände",
-        "investmentRegister": "Wertpapierbuchungen"
+        "investmentRegister": "Wertpapierbuchungen",
+        "categories": "Kategorien"
       },
       "applyHere": "Diese Standards in diesem Browser verwenden",
       "applyHereHelp": "Löscht die Ansichtseinstellungen, die dieser Browser gespeichert hat, damit die obigen Standards auch hier gelten.",
       "appliedHere": "Dieser Browser verwendet jetzt Ihre Standardansichten"
+    },
+    "mobileTabs": {
+      "intro": "Wählen Sie bis zu drei Tabs für die Leiste am unteren Rand von Smartphone oder Tablet. Die Schaltfläche zum Hinzufügen und „Mehr“ sind immer vorhanden.",
+      "slotLabel": "Tab {number}",
+      "none": "Keiner",
+      "addOpensLabel": "Die Schaltfläche + öffnet",
+      "addOpensOptions": {
+        "quickAdd": "Schnellerfassung",
+        "fullForm": "Formular „Neue Buchung“"
+      },
+      "addOpensHelp": "Gilt dort, wo die Schaltfläche + eine neue Buchung beginnt: auf der Seite „Buchungen“ und auf Seiten, die selbst nichts hinzuzufügen haben. Die Schnellerfassung hat eine Schaltfläche „Vollständiges Formular“ für alles Weitere."
     }
   },
   "notifications": {
@@ -322,8 +363,13 @@
       "unsupported": {
         "unsupported": "Dieser Browser kann keine Push-Benachrichtigungen empfangen.",
         "denied": "Benachrichtigungen sind für Monize in diesem Browser blockiert. Erlauben Sie sie in den Website-Einstellungen des Browsers und laden Sie diese Seite neu.",
-        "ios-browser": "Auf iPhone und iPad funktionieren Push-Benachrichtigungen erst, wenn Monize zum Home-Bildschirm hinzugefügt wurde. Nutzen Sie „Teilen“, dann „Zum Home-Bildschirm“, und öffnen Sie Monize von dort."
+        "ios-browser": "Auf iPhone und iPad funktionieren Push-Benachrichtigungen erst, wenn Monize zum Home-Bildschirm hinzugefügt wurde. Nutzen Sie „Teilen“, dann „Zum Home-Bildschirm“, und öffnen Sie Monize von dort.",
+        "shell": {
+          "electron": "Benachrichtigungen sind im Monize-Desktopfenster nicht verfügbar. Öffnen Sie Monize über das Tray-Menü im Browser („Open in browser“); dort funktionieren Push-Benachrichtigungen weiterhin.",
+          "capacitor": "Push-Benachrichtigungen sind in der Monize-Android-App noch nicht verfügbar. Öffnen Sie Monize im Browser, um sie zu erhalten."
+        }
       },
+      "native": "Die Monize-Desktop-App zeigt Ihre Benachrichtigungen auf diesem PC an, solange sie läuft, auch wenn ihr Fenster in den Infobereich geschlossen ist. Hier muss also nichts aktiviert werden. Wie sie erscheinen, legen die Benachrichtigungseinstellungen von Windows fest.",
       "disabledReason": {
         "GONE": "Nicht mehr erreichbar. Aktivieren Sie Push in jenem Browser erneut.",
         "KEY_ROTATED": "Stillgelegt, als diese Instanz ihr Push-Schlüsselpaar erneuert hat. Aktivieren Sie Push in jenem Browser erneut.",
@@ -393,6 +439,7 @@
         "BONDS": "Anleihen",
         "AI_REVIEW": "KI-Prüfvorschläge",
         "WARRANTIES": "Garantie-Erinnerungen",
+        "SECURITY": "Sicherheit",
         "SHARED_EXPENSES": "Gemeinsame Ausgaben"
       },
       "channelNotApplicable": "Für diese Benachrichtigungsart nicht zutreffend",
@@ -437,7 +484,8 @@
     },
     "docs": {
       "label": "Dokumentation",
-      "description": "Das Benutzerhandbuch durchsuchen."
+      "description": "Das Benutzerhandbuch durchsuchen.",
+      "openOnline": "Auf monize.net öffnen"
     },
     "supportBackup": {
       "label": "Support-Backup erstellen",
@@ -538,10 +586,14 @@
         "budgets": "Alle Budgets und Budgetwarnungen",
         "monthlySummaries": "Monatliche Kontosaldo-Zusammenfassungen",
         "customReports": "Benutzerdefinierte Berichte, Tags und Importzuordnungen",
-        "actionHistory": "Aktionsverlauf (Rückgängig/Wiederholen)"
+        "actionHistory": "Aktionsverlauf (Rückgängig/Wiederholen)",
+        "rules": "Alle Transaktionsregeln",
+        "institutions": "Finanzinstitute",
+        "deletedTransactions": "Die Aufzeichnung gelöschter Transaktionen"
       },
       "optionalHeading": "Optional auch löschen:",
       "accountsOption": "Konten",
+      "accountsOptionDetail": "Löscht auch die Anlageberichte und Monte-Carlo-Szenarien, die ein Konto nennen.",
       "categoriesOption": "Kategorien",
       "payeesOption": "Zahlungsempfänger",
       "currencyPreferencesOption": "Währungseinstellungen",
@@ -585,7 +637,8 @@
   },
   "apiAccess": {
     "heading": "API-Zugang",
-    "description": "Erstellen Sie persönliche Zugriffstoken, um externe KI-Tools wie Claude Desktop über MCP zu verbinden.",
+    "description": "Erstellen Sie persönliche Zugriffstoken, um externe KI-Tools wie Claude Desktop über MCP zu verbinden oder die REST API unter /api/v1 aufzurufen.",
+    "restrictedNote": "Lese-Token können nur lesen. Endpunkte für Anmeldung, Sicherheit, Administration, Freigabe und Backups stehen für Token nicht zur Verfügung.",
     "createTokenButton": "Token erstellen",
     "mcpServerUrlLabel": "MCP-Server-URL",
     "mcpServerUrlHelp": "Verwenden Sie diese URL bei der Konfiguration von MCP-Clients wie Claude Code oder Claude Desktop.",
@@ -599,7 +652,7 @@
     "revokeButton": "Widerrufen",
     "revokeModal": {
       "title": "Token widerrufen",
-      "message": "Dieser Token wird sofort ungültig. Alle MCP-Verbindungen, die ihn verwenden, werden getrennt.",
+      "message": "Dieser Token wird sofort ungültig. Alle MCP-Verbindungen oder API-Clients, die ihn verwenden, werden getrennt.",
       "confirmLabel": "Widerrufen"
     },
     "createModal": {
@@ -653,6 +706,39 @@
     },
     "relative": {
       "never": "Nie"
+    }
+  },
+  "connectedApps": {
+    "heading": "Verbundene Apps",
+    "description": "Apps, denen Sie über den Zustimmungsbildschirm Zugriff auf Ihr Monize-Konto erlaubt haben, etwa über MCP verbundene KI-Assistenten. Jede Zeile beginnt mit dem Ziel, an das die Autorisierungen der App gehen, denn der Name einer App ist nur das, was sie sich selbst gegeben hat. Widerrufen Sie jede App, die Sie nicht kennen.",
+    "emptyTitle": "Keine verbundenen Apps",
+    "emptyDescription": "Wenn Sie auf dem Zustimmungsbildschirm von Monize eine App zulassen, erscheint sie hier.",
+    "loadError": "Verbundene Apps konnten nicht geladen werden, daher ist diese Liste möglicherweise unvollständig.",
+    "retryButton": "Erneut versuchen",
+    "callsItself": "Nennt sich „{name}“",
+    "destinationUnknown": "Ziel unbekannt",
+    "registrationExpired": "Registrierung abgelaufen; die App registriert sich beim erneuten Verbinden neu",
+    "scopes": {
+      "read": "Lesen",
+      "write": "Schreiben"
+    },
+    "connectedOn": "Verbunden am {date}",
+    "lastUsed": "Zuletzt verwendet {time}",
+    "notUsedYet": "Noch nicht verwendet",
+    "expiresOn": "Zugriff endet am {date}",
+    "separator": " · ",
+    "revokeButton": "Widerrufen",
+    "revokeAriaLabel": "{name} widerrufen",
+    "revokeModal": {
+      "title": "Diese App widerrufen?",
+      "message": "„{name}“ verliert sofort den Zugriff auf Ihr Monize-Konto. Um sie erneut zu nutzen, verbinden Sie sie erneut über die App.",
+      "confirmLabel": "Widerrufen",
+      "revoking": "Wird widerrufen..."
+    },
+    "toasts": {
+      "loadFailed": "Verbundene Apps konnten nicht geladen werden",
+      "revoked": "App widerrufen",
+      "revokeFailed": "App konnte nicht widerrufen werden"
     }
   },
   "autoBackup": {
@@ -804,14 +890,24 @@
       "oidcRestoreButton": "Erneut authentifizieren und wiederherstellen",
       "restoringButton": "Wird wiederhergestellt...",
       "confirmRestoreButton": "Wiederherstellung bestätigen",
+      "running": {
+        "title": "Wiederherstellung läuft",
+        "description": "Der Server ersetzt Ihre Daten durch die Sicherung. Das Ergebnis erscheint hier, sobald sie abgeschlossen ist. Sie können diese Seite verlassen; die Wiederherstellung läuft weiter, und diese Seite zeigt sie wieder an, wenn Sie zurückkehren."
+      },
       "toasts": {
         "pleaseSelectFile": "Bitte wählen Sie eine Backup-Datei aus",
         "pleaseEnterPassword": "Bitte geben Sie Ihr Passwort zur Bestätigung ein",
         "encryptedNeedsPassword": "Dieses Backup ist verschlüsselt. Geben Sie das Passwort, mit dem es erstellt wurde, im Feld \"Backup-Passwort\" ein und versuchen Sie es erneut.",
         "failed": "Backup konnte nicht wiederhergestellt werden",
-        "interrupted": "Die Wiederherstellung wurde unterbrochen, bevor der Server geantwortet hat. Eine Wiederherstellung erfolgt ganz oder gar nicht, Ihre Daten sind also entweder vollständig wiederhergestellt oder unverändert. Laden Sie die Seite neu, um zu prüfen, welcher Fall vorliegt, bevor Sie es erneut versuchen.",
+        "checkingStatus": "Verbindung verloren, Status wird geprüft...",
+        "notStarted": "Die Verbindung ging verloren, bevor der Server die Wiederherstellung gestartet hat. Ihre Daten wurden nicht ersetzt, und Sie können es erneut versuchen.",
+        "statusUnreachable": "Die Verbindung zum Server ging verloren, und er hat seitdem nicht geantwortet. Die Wiederherstellung läuft dort möglicherweise noch, starten Sie also keine weitere. Laden Sie die Seite in ein paar Minuten neu, um ihren Status zu sehen.",
+        "statusLost": "Der Server hat den Status dieser Wiederherstellung nicht mehr. Laden Sie die Seite neu, um zu sehen, welche Daten vorhanden sind.",
+        "stalled": "Die Wiederherstellung wurde vor dem Abschluss beendet, höchstwahrscheinlich weil der Server neu gestartet wurde. Sie wurde zurückgesetzt, und Ihre Daten wurden nicht ersetzt. Sie können sie erneut starten.",
         "reauthRedirect": "Sie werden zu Ihrem Identitätsanbieter weitergeleitet, um Ihre Identität zu bestätigen. Wählen Sie die Backup-Datei nach Ihrer Rückkehr erneut aus."
       },
+      "keepOriginalUuids": "Ursprüngliche UUIDs beibehalten",
+      "keepOriginalUuidsHelp": "Behält die UUIDs wiederhergestellter Datensätze bei. Ein Konflikt mit vorhandenen Daten stoppt die Wiederherstellung.",
       "selectedFile": "Ausgewählt: {filename}"
     },
     "restoreResult": {
@@ -837,6 +933,12 @@
       "doneButton": "Fertig",
       "unlinkedBondSecuritiesList": "Betroffene Wertpapiere: {symbols}.",
       "unlinkedBondSecuritiesMore": "und {count} weitere",
+      "currencyKindMismatchAccounts": "{count, plural, one {# Konto wurde mit einer Währung wiederhergestellt, deren Art nicht zu seinem Typ passt} other {# Konten wurden mit einer Währung wiederhergestellt, deren Art nicht zu ihrem Typ passt}}: Ein Kryptowährungskonto braucht eine Kryptowährung, jedes andere Konto eine Fiat-Währung. Auf diesem Server ist die Währung von der anderen Art. Ändern Sie die Währung des Kontos oder die Art der Währung auf der Seite Währungen.",
+      "currencyKindMismatchAccountsList": "Betroffene Konten: {names}.",
+      "currencyKindMismatchSecurities": "{count, plural, one {# Wertpapier ist auf diesem Server in einer Kryptowährung notiert} other {# Wertpapiere sind auf diesem Server in einer Kryptowährung notiert}}, ein Wertpapier braucht aber eine Fiat-Währung. Ändern Sie die Währung des Wertpapiers oder die Art der Währung auf der Seite Währungen.",
+      "currencyKindMismatchSecuritiesList": "Betroffene Wertpapiere: {symbols}.",
+      "currencyKindMismatchMore": "und {count} weitere",
+      "currencyKindMismatchDefaultCurrency": "Ihre Standardwährung {code} ist auf diesem Server eine Kryptowährung, Summen und Berichte werden aber immer in einer Fiat-Währung angezeigt. Wählen Sie unter Einstellungen eine Fiat-Währung als Standardwährung.",
       "counts": {
         "sharedGroups": "Ausgabengruppen",
         "sharedParticipants": "Gruppenteilnehmer",
@@ -847,7 +949,34 @@
         "sharedPersonLinks": "Verknüpfte Kontakte",
         "sharedIntegrations": "Verbindungen zu persönlichen Finanzen",
         "sharedPostings": "Persönliche Buchungen gemeinsamer Ausgaben",
-        "sharedLedgerLinks": "Verknüpfte persönliche Transaktionen"
+        "sharedLedgerLinks": "Verknüpfte persönliche Transaktionen",
+        "retirementPlans": "Altersvorsorgepläne",
+        "retirementPlanAccounts": "Konten von Altersvorsorgeplänen",
+        "retirementPlanLimits": "Limits von Altersvorsorgeplänen",
+        "retirementPlanKinds": "Beitragsarten von Altersvorsorgeplänen",
+        "retirementPlanYears": "Jahre von Altersvorsorgeplänen",
+        "retirementPlanLimitYears": "Jahreswerte der Limits von Altersvorsorgeplänen",
+        "budgetBuckets": "Budget-Töpfe",
+        "budgetPeriodBuckets": "Budget-Periodentöpfe",
+        "budgetCategoryMonths": "Monatsbeträge des Budgets",
+        "investmentTransactionCharges": "Anlagegebühren und -steuern",
+        "scheduledInvestmentCharges": "Geplante Anlagegebühren und -steuern",
+        "deletedTransactions": "Gelöschte Transaktionen",
+        "kmySyncFiles": "Synchronisierte KMyMoney-Dateien",
+        "kmySyncEntities": "KMyMoney-Synchronisierungszuordnungen",
+        "kmySyncTransactions": "Synchronisierte KMyMoney-Buchungen",
+        "kmySyncTransactionRows": "Synchronisierte KMyMoney-Zeilen",
+        "deliveries": "Paketlieferungen",
+        "deliveryEvents": "Lieferstatus-Aktualisierungen"
+      },
+      "delegationRowsLost": "Einträge für geteilten Zugriff, die nicht wiederhergestellt werden konnten: {count}. Es sind Freigaben oder Favoriten bzw. Nettovermögen-Ausschlüsse, die ein anderer Nutzer für eines Ihrer Konten gesetzt hat. Das Konto ist nicht in der Sicherung, oder die Freigabe wurde entfernt. Geben Sie das Konto für diesen Nutzer erneut frei.",
+      "delegationRowsKept": "Einträge für geteilten Zugriff, die erhalten blieben: {count}. Personen, für die Sie Konten freigeben, behalten Zugriff, Favoriten und Nettovermögen-Ausschlüsse auf den wiederhergestellten Konten.",
+      "severedReferences": "Einige Zeilen verwiesen auf Daten, die nicht in der Sicherung sind. Sie wurden ohne diese Verknüpfung wiederhergestellt:",
+      "severedReferenceKind": {
+        "transactions_linked_transaction_id": "Überweisungen von oder zu einem anderen Nutzer, die ihre Gegenbuchung verloren haben: {count}. Die Seite des anderen Nutzers ist nicht in Ihrer Sicherung.",
+        "accounts_institution_id": "Konten, die ihr Institut verloren haben: {count}. Die Sicherung enthält es nicht. Wählen Sie das Institut am Konto erneut aus.",
+        "budget_categories_bucket_id": "Budgetkategorien, die ihren Bucket verloren haben: {count}. Sie gelten als nicht zugeordnet.",
+        "other": "Zeilen, die eine Verknüpfung verloren haben ({name}): {count}."
       }
     },
     "storedBackups": {
@@ -1062,6 +1191,7 @@
     "sharedAccess": "Gemeinsamer Zugriff",
     "emergencyAccess": "Notfallzugang",
     "apiAccess": "API-Zugang",
+    "connectedApps": "Verbundene Apps",
     "aiSettings": "KI-Einstellungen",
     "emailReceipts": "E-Mail-Belege",
     "backupRestore": "Backup & Wiederherstellung",
@@ -1069,6 +1199,7 @@
     "dangerZone": "Gefahrenbereich",
     "about": "Über",
     "payeeLookup": "Zahlungsempfänger-Suche",
+    "documents": "Dokumente",
     "bankSync": "Bank-Synchronisierung"
   },
   "page": {
@@ -1101,6 +1232,10 @@
       "title": "Bank-Synchronisierung",
       "description": "Verbinde deine Bank über Open Banking und importiere ihre gebuchten Umsätze in deine Konten."
     },
+    "documentsCard": {
+      "title": "Dokumente",
+      "description": "Alle Belege, Anleitungen, Scans und Kontoauszüge, die Sie hochgeladen haben, mit Speicherort und Zuordnung."
+    },
     "delegateSecurityError": "Ihre Sicherheitseinstellungen konnten nicht geladen werden.",
     "toasts": {
       "securityLoadFailed": "Sicherheitseinstellungen konnten nicht geladen werden",
@@ -1118,6 +1253,14 @@
       "enabled": "Schwebende Chat-Blase aktiviert",
       "disabled": "Schwebende Chat-Blase deaktiviert",
       "saveFailed": "Die Chat-Blasen-Einstellung konnte nicht aktualisiert werden"
+    },
+    "trivia": {
+      "title": "KI-Wissenswertes",
+      "subtitle": "Füllt das Widget „Wissenswertes“ in deinem Dashboard mit Fakten zu deinem Nettovermögen und deinen Anlagen. Sie werden jeden Morgen neu erstellt und von der KI formuliert, wenn ein Anbieter eingerichtet ist. Füge das Widget im Dashboard über „Anpassen“ hinzu. Ist die Funktion ausgeschaltet, zeigt das Widget keine Fakten und es wird kein Anbieter angefragt.",
+      "toggleLabel": "Das Widget „Wissenswertes“ im Dashboard mit KI-Wissenswertem füllen",
+      "enabled": "KI-Wissenswertes aktiviert",
+      "disabled": "KI-Wissenswertes deaktiviert",
+      "saveFailed": "Die Einstellung für KI-Wissenswertes konnte nicht aktualisiert werden"
     },
     "demoRestricted": {
       "heading": "Im Demo-Modus eingeschränkt",
@@ -1167,8 +1310,8 @@
     },
     "alreadyGranted": {
       "heading": "Notfallzugang bereits gewährt",
-      "description": "Ihre festgelegten Kontakte haben Magic Links erhalten, um das Konto zu übernehmen. Falls dies unbeabsichtigt war, löschen Sie den gewährten Status unten, um ausstehende Links ungültig zu machen.",
-      "clearButton": "Gewährten Status löschen"
+      "clearButton": "Gewährten Status löschen",
+      "descriptionWithDate": "Am {date} haben Ihre festgelegten Kontakte Magic Links erhalten, um das Konto zu übernehmen. Falls dies unbeabsichtigt war, löschen Sie den gewährten Status unten, um ausstehende Links ungültig zu machen."
     },
     "loadError": "Einstellungen für den Notfallzugang konnten nicht geladen werden.",
     "settings": {
@@ -1344,14 +1487,14 @@
         "testFailed": "Modelltest fehlgeschlagen"
       },
       "costCurrencies": {
-        "USD": "USD - US Dollar",
+        "USD": "USD - US-Dollar",
         "EUR": "EUR - Euro",
-        "GBP": "GBP - British Pound",
-        "CAD": "CAD - Canadian Dollar",
-        "AUD": "AUD - Australian Dollar",
-        "JPY": "JPY - Japanese Yen",
-        "CNY": "CNY - Chinese Yuan",
-        "INR": "INR - Indian Rupee"
+        "GBP": "GBP - Britisches Pfund",
+        "CAD": "CAD - Kanadischer Dollar",
+        "AUD": "AUD - Australischer Dollar",
+        "JPY": "JPY - Japanischer Yen",
+        "CNY": "CNY - Chinesischer Yuan",
+        "INR": "INR - Indische Rupie"
       },
       "validation": {
         "displayNameMax": "Der Anzeigename darf höchstens 100 Zeichen lang sein",
@@ -1703,7 +1846,8 @@
       "createdLinked": "Konto erstellt und verknüpft",
       "createdLinkFailed": "Das Konto wurde erstellt, konnte aber nicht verknüpft werden",
       "preview": "Vorschau",
-      "firstSyncPreview": "Der erste Import wird anhand einer Vorschau der Buchungen bestätigt."
+      "firstSyncPreview": "Der erste Import wird anhand einer Vorschau der Buchungen bestätigt.",
+      "heldDuplicates": "{count, plural, one {# mögliches Duplikat wartet in der Vorschau auf Ihre Entscheidung.} other {# mögliche Duplikate warten in der Vorschau auf Ihre Entscheidung.}}"
     },
     "link": {
       "title": "Mit {account} verknüpfen",
@@ -1741,7 +1885,9 @@
         "missing_identity": "Banktransaktions-ID fehlt: {count, number}"
       },
       "needsPreview": "Öffne die Vorschau für {accounts} und bestätige den ersten Import",
-      "withNeedsPreview": "{message}. {needsPreview}"
+      "withNeedsPreview": "{message}. {needsPreview}",
+      "heldDuplicates": "{count, plural, one {# mögliches Duplikat wartet in der Vorschau auf Ihre Entscheidung} other {# mögliche Duplikate warten in der Vorschau auf Ihre Entscheidung}}",
+      "withHeldDuplicates": "{message}. {held}"
     },
     "callback": {
       "title": "Deine Bank wird verbunden",
@@ -1795,7 +1941,8 @@
         "pending": "Ausstehend",
         "before_cutoff": "Vor dem Startdatum",
         "withCount": "{label} ({count})",
-        "excluded": "Ausnahmen"
+        "excluded": "Ausnahmen",
+        "possible_duplicate": "Mögliche Duplikate"
       },
       "outcome": {
         "new": "Neu",
@@ -1803,7 +1950,8 @@
         "refused": "Abgelehnt",
         "pending": "Ausstehend",
         "before_cutoff": "Vor dem Startdatum",
-        "excluded": "Ausnahme"
+        "excluded": "Ausnahme",
+        "possible_duplicate": "Mögliches Duplikat"
       },
       "refusal": {
         "missing_date": "Kein Datum",
@@ -1850,8 +1998,18 @@
           "tag": "Tag aus der Vorgangsart der Bank: {tag}"
         }
       },
+      "download": {
+        "fresh": "Von SimpleFIN heruntergeladen am {time}.",
+        "reused": "Angezeigt wird, was am {time} von SimpleFIN heruntergeladen wurde; es wurde nichts erneut heruntergeladen. Buchungen, die die Bank seitdem verbucht hat, sind nicht aufgeführt. Ein erneuter Download verbraucht eine der täglichen SimpleFIN-Anfragen.",
+        "again": "Erneut herunterladen"
+      },
       "historyBatch": "Verlaufsabschnitt: {from} bis {to}.",
-      "historyBatchRemaining": "Verlaufsabschnitt: {from} bis {to}. Weiterer Verlauf ist vorhanden. Öffnen Sie nach diesem Import die Vorschau des nächsten Abschnitts."
+      "historyBatchRemaining": "Verlaufsabschnitt: {from} bis {to}. Weiterer Verlauf ist vorhanden. Öffnen Sie nach diesem Import die Vorschau des nächsten Abschnitts.",
+      "applyDecisions": "Entscheidungen anwenden",
+      "duplicates": {
+        "intro": "Diese Buchungen ähneln solchen, die bereits im Konto sind. Für sie wird nichts gespeichert, bis Sie für jede entschieden haben, was geschehen soll.",
+        "summary": "Mögliche Duplikate: {later} auf später verschoben, {merge} zusammengeführt, {keep} beibehalten, {replace} ersetzt, {import} importiert, {except} zu den Ausnahmen hinzugefügt"
+      }
     },
     "simplefin": {
       "provider": "Datenanbieter",
@@ -1890,6 +2048,108 @@
       },
       "resume": "Synchronisierung fortsetzen",
       "lastKnownConnected": "Bei der letzten erfolgreichen Prüfung war SimpleFIN verbunden."
+    }
+  },
+  "documents": {
+    "backLink": "Zurück zu den Einstellungen",
+    "title": "Dokumente",
+    "subtitle": "Alle hochgeladenen Dateien, egal wo sie angehängt sind.",
+    "loadFailed": "Ihre Dokumente konnten nicht geladen werden. Es ist nichts verloren gegangen; versuchen Sie es erneut.",
+    "summaryFailed": "Die Summen konnten nicht geladen werden. Es ist nichts verloren gegangen; versuchen Sie es erneut.",
+    "retry": "Erneut versuchen",
+    "sortLabel": "Sortieren nach",
+    "empty": {
+      "title": "Noch keine Dokumente",
+      "description": "Dateien, die Sie an Transaktionen, Garantien, Konten, Kontoauszüge und gemeinsame Ausgaben anhängen, erscheinen hier."
+    },
+    "emptyFiltered": {
+      "title": "Keine passenden Dokumente",
+      "description": "Ändern Sie den Filter oder die Suche, um mehr zu sehen."
+    },
+    "summary": {
+      "heading": "Zusammenfassung",
+      "totalItems": "Elemente insgesamt",
+      "totalSize": "Gesamtgröße",
+      "totalSizeHint": "Enthält die Originalfotos, die zu Scans aufbewahrt werden.",
+      "scanOriginals": "Scan-Originale",
+      "scanOriginalsValue": "{count, plural, one {# Datei} other {# Dateien}}, {size}",
+      "largest": "Größte Datei",
+      "largestNone": "Keine",
+      "largestValue": "{filename} ({size})",
+      "activeProvider": "Neue Uploads werden gespeichert in",
+      "byType": "Nach Typ",
+      "byKind": "Nach Zuordnung",
+      "byLocation": "Nach Speicherort",
+      "byLocationHint": "Zählt jede gespeicherte Datei, einschließlich der Scan-Originale.",
+      "countAndSize": "{count, plural, one {# Datei} other {# Dateien}}, {size}",
+      "none": "Nichts gespeichert"
+    },
+    "typeGroups": {
+      "images": "Bilder",
+      "pdf": "PDF",
+      "other": "Sonstige"
+    },
+    "providers": {
+      "database": "Datenbank",
+      "local": "Lokaler Ordner",
+      "s3": "S3-Objektspeicher"
+    },
+    "kinds": {
+      "transaction": "Transaktion",
+      "warranty": "Garantie",
+      "account": "Konto",
+      "account-statement": "Kontoauszug",
+      "shared-group": "Gemeinsame Gruppe",
+      "shared-entry": "Gemeinsame Ausgabe"
+    },
+    "toolbar": {
+      "kindLabel": "Angehängt an",
+      "kindAll": "Alle",
+      "searchLabel": "Nach Dateinamen suchen",
+      "searchPlaceholder": "Nach Dateinamen suchen"
+    },
+    "columns": {
+      "filename": "Dateiname",
+      "path": "Pfad",
+      "attachedTo": "Angehängt an",
+      "size": "Größe",
+      "uploaded": "Hochgeladen",
+      "actions": "Aktionen"
+    },
+    "location": {
+      "database": "In der Datenbank gespeichert",
+      "noPath": "Für diese Datei ist kein Pfad verfügbar",
+      "withheld": "Nur ein Administrator kann sehen, wo Dateien auf dem Server gespeichert sind.",
+      "host": "Host-Pfad",
+      "container": "Container-Pfad",
+      "object": "Adresse im Objektspeicher"
+    },
+    "attached": {
+      "unknown": "Unbekannt",
+      "unavailable": "Nicht verfügbar: Das Element, an das diese Datei angehängt ist, konnte nicht gelesen werden",
+      "transaction": "{payee}",
+      "transactionDetail": "{date} · {amount} · {account}",
+      "statement": "{account}",
+      "statementDetail": "Kontoauszug vom {date}",
+      "sharedEntry": "{title}",
+      "sharedEntryDetail": "In {group}"
+    },
+    "size": {
+      "original": "Originalfoto: {size}"
+    },
+    "actions": {
+      "preview": "Vorschau",
+      "editTransaction": "Transaktion bearbeiten",
+      "viewInTransactions": "In Transaktionen anzeigen",
+      "openWarranty": "Garantie öffnen",
+      "openAccount": "Konto öffnen",
+      "openSharedGroup": "Gemeinsame Gruppe öffnen",
+      "delete": "Löschen"
+    },
+    "transactionLoadFailed": "Die Transaktion konnte nicht geladen werden. Versuchen Sie es erneut.",
+    "pagination": {
+      "itemName": "Dokumente",
+      "total": "{count, plural, one {# Dokument} other {# Dokumente}}"
     }
   }
 }

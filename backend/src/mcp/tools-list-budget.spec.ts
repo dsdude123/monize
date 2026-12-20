@@ -104,22 +104,65 @@ import { McpServerService } from "./mcp-server.service";
 // `today`, the rows and `total` out). Total 63,460 -> 64,595 = exactly the
 // new tool's measured bytes (64,586 measured, the previous 9-byte margin
 // kept); no existing cap moved.
+//
+// Added, as a reviewed decision (in-app help plan 6,
+// docs/specs/in-app-help.md section 9; the owner chose to make
+// room rather than raise the total): the read-only `search_help` (1,082
+// bytes: a question and a limit in, `available` and the cited sections out).
+// The room came from trimming nine descriptions of restated wording and of
+// facts the server instructions already give every tool (names resolve
+// internally), keeping every rule they state: list_upcoming_bills -316,
+// manage_transactions -195, list_payees -119, manage_payees -94,
+// report_progress -68, list_accounts -49, get_portfolio_summary -47,
+// get_next_prompt -23, manage_securities -19. Their caps came down with them.
+// Total unchanged at 64,595 (64,580 measured).
+//
+// Raised, as a reviewed decision (MCP tag tools, issue #2094; the owner chose
+// to raise the total by the measured bytes, as for list_warranties):
+// `manage_transactions` takes `addTagNames` and `removeTagNames` on an update
+// and a `splitId` on a split line, whose tags it keeps, with one sentence in
+// the description. 5,592 -> 6,102 bytes measured (+510); cap 5,600 -> 6,110;
+// total 64,595 -> 65,105 (65,090 measured, the 15-byte margin kept).
+//
+// Added, as the same reviewed decision (issue #2094): the read-only
+// `list_tags` (986 bytes: a search and a limit in, the tags with their use
+// out) and `manage_tags` (2,367 bytes: create, rename, recolour or delete tags
+// by name, on the shared manage_* envelope). Total 65,105 -> 68,458 = exactly
+// the two tools' measured bytes (68,443 measured, the 15-byte margin kept); no
+// existing cap moved.
+//
+// Raised, as the follow-up the #2094 decision left open (tags on split
+// lines), by the measured bytes as before: `manage_transactions` takes
+// `splitTags` on an update (per existing line: a splitId and the names to add
+// and remove), with one clause in the description. 6,102 -> 6,626 bytes
+// measured (+524); cap 6,110 -> 6,634; total 68,458 -> 68,982 (68,966
+// measured, the margin kept).
+//
+// Raised, by the measured bytes as for #2094 (issue #2132, foreign-currency
+// entries): `manage_transactions` takes `originalAmount` and
+// `originalCurrencyCode` on a non-transfer create or update, and
+// `exchangeRate`'s description now covers them too, its ceiling raised to what
+// the NUMERIC(20,10) column holds; no description sentence was added. 6,626 ->
+// 7,023 bytes measured (+397); cap 6,634 -> 7,031. `list_transactions` no
+// longer calls those fields read-only (-10 bytes). Total 68,982 -> 69,369
+// (69,353 measured, the margin kept).
 const TOOL_BYTE_BUDGET: Record<string, number> = {
-  list_accounts: 2500,
-  list_transactions: 3550,
+  list_accounts: 2360,
+  list_transactions: 3571,
   compare_periods: 1900,
-  manage_transactions: 5950,
+  manage_transactions: 7031,
   list_categories: 1200,
-  list_payees: 2150,
-  manage_payees: 3000,
-  generate_report: 2800,
-  get_portfolio_summary: 3100,
-  list_investment_transactions: 2450,
+  manage_categories: 4030,
+  list_payees: 2010,
+  manage_payees: 3582,
+  generate_report: 3172,
+  get_portfolio_summary: 2880,
+  list_investment_transactions: 2890,
   list_capital_gains: 2050,
-  lookup_securities: 1550,
-  manage_securities: 4200,
-  manage_investment_transactions: 4500,
-  list_upcoming_bills: 3000,
+  lookup_securities: 1340,
+  manage_securities: 3912,
+  manage_investment_transactions: 5090,
+  list_upcoming_bills: 2510,
   calculate: 2000,
   get_budget_status: 2550,
   manage_transaction_rules: 4910,
@@ -128,12 +171,128 @@ const TOOL_BYTE_BUDGET: Record<string, number> = {
   fetch_bond_series: 1000,
   enter_bond_series_manually: 1690,
   list_warranties: 1140,
-  get_next_prompt: 1400,
+  search_help: 1090,
+  list_tags: 990,
+  manage_tags: 2370,
+  manage_tax_forms: 2940,
+  manage_category_tax_lines: 2670,
+  get_next_prompt: 1360,
   post_response: 1050,
-  report_progress: 1250,
+  report_progress: 1140,
 };
 
-const TOTAL_BYTE_BUDGET = 64_595;
+// Investment charges (issue #2657, agreed on the issue): generate_report says
+// `tradingCharges` is also inside the gains, so a model never adds a category
+// expense to a realized gain (docs/specs/investment-charges.md section 10).
+// +37 bytes; total 69,369 -> 69,409 (69,393 measured, the margin kept).
+//
+// Investment charges (issue #2662, phase 8): raised by the measured bytes, as
+// for #2132, because the issue adds tool inputs and declared totals and no
+// sentence of prose. manage_investment_transactions takes `charges` (kind,
+// amount, category, memo, each bounded) and `incomeCategory`: 4,361 -> 4,909
+// bytes measured; cap 4,500 -> 4,917. list_investment_transactions declares
+// `feesByCurrency` and `taxesByCurrency` beside `totalCommission` in its
+// output schema, as docs/backend/mcp.md asks of a total a model reasons
+// about, keyed by currency as `incomeByCurrency` is (a sum across currencies
+// would be in no currency): 2,437 -> 2,711 bytes; cap 2,450 -> 2,720. Total
+// 69,409 -> 70,231 (70,215 measured, the margin kept).
+//
+// Lowered, as a reviewed decision approved by the maintainer on 2026-12-04
+// (issue #2782, option B): a security's `exchange` is no longer a `z.enum` of
+// every canonical code but `securityExchangeArg()`, a plain string validated
+// against `SECURITY_EXCHANGES` on the server, which refuses an unknown code
+// with the valid ones listed. The list was about to double (#2751 to #2780),
+// so the caps were NOT raised for it; adding an exchange now costs no bytes
+// here. lookup_securities 1,503 -> 1,340 bytes measured, cap 1,550 -> 1,340;
+// manage_securities 4,075 -> 3,912, cap 4,080 -> 3,912. Total 70,231 ->
+// 69,905 (69,896 measured; 70,222 was measured before the change, so the
+// 9-byte margin is kept).
+//
+// Raised, as a reviewed decision approved by the owner on 2026-12-11
+// (category groups, docs/specs/category-tax-groups.md): generate_report
+// takes `categoryGroups` (a bounded list of group names) and
+// `groupBy: "categoryGroup"` for the two category reports, and
+// list_transactions' search syntax names the `group` field. Trimming could not
+// fit them without dropping one input. generate_report stays under its own
+// cap. Total 69,905 -> 70,257 (70,248 measured, the 9-byte margin kept).
+//
+// Raised, as a reviewed decision approved by the owner on 2026-12-11
+// (category tax/groups: the Tax Summary in MCP): generate_report takes
+// `type: "tax_summary"` and a bounded `year`, and its output schema declares
+// what a model must reason about in a withheld tax total (`fxComplete`,
+// `knownSubtotals`, `missingCurrencies`) and `truncated` for the capped
+// category rows. The type's description was cut to one clause first.
+// 2,777 -> 3,149 bytes measured (+372); cap 2,800 -> 3,172; total 70,257 ->
+// 70,629 (70,620 measured, the 9-byte margin kept).
+//
+// Raised, under the owner's standing approval of 2026-12-11 for this feature
+// (category groups: a report drill over several groups): the search syntax
+// names the value list, `f:="a"|"b"`, so a model can ask for any of several
+// groups. list_transactions 3,550 -> 3,571 (measured); total 70,629 ->
+// 70,652 (70,643 measured, the 9-byte margin kept).
+//
+// Raised by the measured bytes, as for #2662 (issue #2975, the owner asked for
+// a 1:1 match of Microsoft Money's investment activities): the action enum
+// both investment tools carry gained the ten actions Monize lacked (short sale
+// and cover, the medium-term gain and its reinvestment, other income and
+// expense, four stock option events), and no sentence of prose was added to
+// either tool. list_investment_transactions 2,720 -> 2,884 bytes measured, cap
+// 2,720 -> 2,890; manage_investment_transactions 4,917 -> 5,082, cap 4,917 ->
+// 5,090. Total 69,905 -> 70,260 (70,251 measured, the 9-byte margin kept).
+//
+// Both raises above were measured from 69,905 on their own branches; merged,
+// the total is 69,905 + 747 (category tax/groups) + 355 (#2975) = 71,007, the
+// 9-byte margin kept.
+//
+// Raised by the measured bytes, as for #2662 and #2975, because issue #3008
+// adds tool inputs the issue itself proposed (payee aliases and merge, so a
+// model groups a bank's name variants under one payee instead of writing a
+// transaction rule): manage_payees takes `operation: "merge"` with `into` and
+// `addAsAlias`, and on an update `addAliases`, `removeAliases` and
+// `applyCategoryToUncategorized`, with one sentence in the description
+// steering name variants away from rules. 2,860 -> 3,582 bytes measured
+// (+722); cap 2,860 -> 3,582; total 71,007 -> 71,729 (71,711 measured, the
+// margin kept). Pending the owner's review on the PR.
+//
+// Added by the measured bytes, as for list_tags and manage_tags (issue #3014,
+// the owner asked for one tool that creates, edits and deletes tax forms and
+// their lines): `manage_tax_forms` (2,937 bytes: list, create, update or delete
+// forms by name and their lines by name or number, a form created with its
+// lines, on the shared manage_* envelope). Total 71,729 -> 74,666 = exactly the
+// tool's measured bytes (74,648 measured, the 18-byte margin kept); no existing
+// cap moved. Pending the owner's review on the PR.
+//
+// Added by the measured bytes, as for manage_tax_forms (issue #3015, the owner
+// asked for one tool that performs every category function: tax form lines,
+// category group, Mark as, abbreviation): `manage_categories` (3,772 bytes:
+// create, update or delete categories by name with every setting the
+// Categories page has, the tax form lines added and removed by name, on the
+// shared manage_* envelope; no enum is restated in prose). Total 74,666 ->
+// 78,438 = exactly the tool's measured bytes (78,420 measured, the 18-byte
+// margin kept); no existing cap moved. Pending the owner's review on the PR.
+//
+// Raised by the measured bytes, in the same PR (review of #3015): the tool's
+// `taxPercentage` says "At most 2 decimals.", the DTO's rule, which the server
+// checks with a float-tolerant refine rather than publishing `multipleOf:
+// 0.01` (a client's float arithmetic refuses 0.07 under that). 3,772 ->
+// 3,808 bytes measured (+36); cap 3,780 -> 3,810; total 78,438 -> 78,474
+// (78,456 measured, the margin kept).
+//
+// Added by the measured bytes, as for manage_tax_forms (issue #3021, the owner
+// approved a new tool of about 2 to 3 KB on the issue): `manage_category_tax_lines`
+// (2,384 bytes: read a category's tax form lines, add one, edit its copy or the
+// tags it requires, or remove it, as one confirmation card). Merged after
+// manage_categories: total 78,474 -> 80,858 = exactly the tool's measured
+// bytes; no existing cap moved.
+//
+// Raised by the measured bytes (issue #3047, the owner approved each tax form
+// line carrying its own treatment and percentage, settable from both tools):
+// `manage_categories`' addTaxLines items take `taxTreatment` (the treatment
+// enum) and `taxPercentage`, 3,808 -> 4,028 bytes, cap 3,810 -> 4,030; and
+// `manage_category_tax_lines` takes both on add and update, 2,384 -> 2,662
+// bytes, cap 2,384 -> 2,670. Total 80,858 -> 81,354 (81,338 measured).
+// Pending the owner's review on the PR.
+const TOTAL_BYTE_BUDGET = 81_354;
 const INSTRUCTIONS_BYTE_BUDGET = 2_600;
 
 /**
@@ -148,6 +307,7 @@ const EXPECTED_TOOL_ORDER = [
   "compare_periods",
   "manage_transactions",
   "list_categories",
+  "manage_categories",
   "list_payees",
   "manage_payees",
   "generate_report",
@@ -166,6 +326,11 @@ const EXPECTED_TOOL_ORDER = [
   "fetch_bond_series",
   "enter_bond_series_manually",
   "list_warranties",
+  "search_help",
+  "list_tags",
+  "manage_tags",
+  "manage_tax_forms",
+  "manage_category_tax_lines",
   "get_next_prompt",
   "post_response",
   "report_progress",
@@ -392,7 +557,11 @@ describe("tools/list payload budget", () => {
       noopProvider,
       noopProvider,
       noopProvider,
+      noopProvider,
       {} as any,
+      noopProvider,
+      noopProvider,
+      noopProvider,
       noopProvider,
       noopProvider,
       noopProvider,

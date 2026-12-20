@@ -32,7 +32,7 @@
       "spending-by-category": "カテゴリ別支出",
       "spending-by-payee": "支払先別支出",
       "monthly-spending-trend": "月次支出トレンド",
-      "monthly-category-breakdown": "月次内訳",
+      "monthly-category-breakdown": "月次・年次内訳",
       "income-vs-expenses": "収入 vs 支出",
       "income-by-source": "収入源別収入",
       "net-worth": "純資産の推移",
@@ -82,7 +82,7 @@
       "spending-by-category": "カテゴリ別の支出内訳で、お金の流れを把握します。",
       "spending-by-payee": "各商店や仕入先への支出を時系列で追跡します。",
       "monthly-spending-trend": "月次の支出パターンを確認してトレンドを把握します。",
-      "monthly-category-breakdown": "月ごとのカテゴリ別収入と支出を小計、平均、偏差ハイライト付きで確認します。",
+      "monthly-category-breakdown": "月ごとまたは年ごとのカテゴリ別収入と支出を小計、平均、偏差ハイライト付きで確認します。",
       "income-vs-expenses": "収入と支出を比較して、時系列での貯蓄率を追跡します。",
       "income-by-source": "収入源の内訳でお金の出所を把握します。",
       "net-worth": "すべての口座、資産、負債を含む純資産の合計を追跡します。",
@@ -157,6 +157,7 @@
     "pdfTitle": "口座残高",
     "colAccount": "口座",
     "colBalance": "残高",
+    "colCurrency": "通貨",
     "scopeLabel": "表示",
     "scopeAll": "資産と負債",
     "scopeAssets": "資産のみ",
@@ -209,6 +210,7 @@
       "CREDIT_CARD": "クレジットカード",
       "LINE_OF_CREDIT": "当座貸越",
       "CASH": "現金",
+      "CRYPTO": "暗号資産ウォレット",
       "INVESTMENT": "投資",
       "LOAN": "ローン",
       "MORTGAGE": "住宅ローン",
@@ -249,6 +251,7 @@
     "finalScore": "最終スコア",
     "categoryImpact": "カテゴリの影響",
     "noCategories": "評価するカテゴリがありません。",
+    "nothingBudgeted": "この期間には予算が設定されていないため、スコアはありません。",
     "colCategory": "カテゴリ",
     "colGroup": "グループ",
     "colPercentUsed": "使用率",
@@ -278,9 +281,6 @@
   "budgetTrend": {
     "noBudgets": "予算が見つかりません。このレポートを確認するには予算を作成してください。",
     "noData": "この予算のトレンドデータがまだありません。",
-    "months6": "6ヶ月",
-    "months12": "12ヶ月",
-    "months24": "24ヶ月",
     "avgBudgeted": "平均予算",
     "avgActual": "平均実績",
     "avgVariance": "平均差異",
@@ -316,6 +316,35 @@
     "seriesVariance": "差異",
     "tooltipVariance": "差異："
   },
+  "budgetAnnual": {
+    "title": "年間予算 vs 実績",
+    "hint": "各月の計画を実際の結果と並べて表示し、親カテゴリにはサブカテゴリを合計した小計を表示します。実績を選択すると、その内訳となる取引を確認できます。",
+    "yearLabel": "年",
+    "previousYear": "前の年",
+    "nextYear": "次の年",
+    "showYtd": "年初来",
+    "expandAll": "すべて展開",
+    "collapseAll": "すべて折りたたむ",
+    "expandRow": "{name} のサブカテゴリを表示",
+    "collapseRow": "{name} のサブカテゴリを非表示",
+    "colLine": "カテゴリ",
+    "colYear": "年間",
+    "colYtd": "年初来",
+    "ytdThrough": "{month}までの年初来",
+    "colBudget": "予算",
+    "colActual": "実績",
+    "colVariance": "差異",
+    "income": "収入",
+    "expenses": "支出",
+    "totalIncome": "収入合計",
+    "totalExpenses": "支出合計",
+    "netCashFlow": "純キャッシュフロー",
+    "noLines": "項目なし",
+    "ownLine": "{name}（このカテゴリ）",
+    "openTransactions": "{name} の取引、{period}",
+    "varianceUnknown": "不明：実績に必要な為替レートがありません。不足しているレートは表の下の注記に記載されています。",
+    "pdfTitle": "年間予算 vs 実績 {year}"
+  },
   "cashFlow": {
     "totalInflows": "総流入",
     "totalOutflows": "総流出",
@@ -323,7 +352,7 @@
     "notAvailable": "N/A",
     "monthlyCashFlow": "月次キャッシュフロー",
     "inflowsByCategory": "カテゴリ別流入",
-    "outflowsByCategory": "カテゴリ別流出",
+    "outflowsByCategory": "カテゴリ別の返金差引後の支出",
     "noIncome": "この期間に収入がありません",
     "noExpenses": "この期間に支出がありません",
     "seriesInflows": "流入",
@@ -353,6 +382,7 @@
     "notIncome": "収入ではありません",
     "noNetTagged": "この期間、この値のタグ付き純流入はありません。",
     "monthlySummaryTitle": "月別の収支（タグ付き振替を含む）：{value}",
+    "yearlySummaryTitle": "年別の収支（タグ付き振替を含む）：{value}",
     "fundsExpenses": "支出",
     "fundsPartialNote": "一部の金額を換算できなかったため（{currencies}の為替レートがありません）、収支は小計となり、収支 %は表示されません。",
     "fundsPartialNoteGeneric": "一部の金額を含められなかったため、収支は小計となり、収支 %は表示されません。",
@@ -364,9 +394,6 @@
   "categoryPerformance": {
     "noBudgets": "予算が見つかりません。カテゴリパフォーマンスを確認するには予算を作成してください。",
     "noData": "カテゴリデータがまだありません。",
-    "months3": "3ヶ月",
-    "months6": "6ヶ月",
-    "months12": "12ヶ月",
     "colCategory": "カテゴリ",
     "colAvgBudget": "平均予算",
     "colAvgActual": "平均実績",
@@ -421,7 +448,21 @@
     "colHoldings": "保有銘柄",
     "total": "合計",
     "tooltipNative": "現地通貨：",
-    "tooltipConverted": "換算後："
+    "tooltipConverted": "換算後：",
+    "tooltipShare": "ポートフォリオの {percent}（{count} 銘柄）"
+  },
+  "categoryGroupReport": {
+    "viewLabel": "レポートのグループ化",
+    "byCategory": "カテゴリ別",
+    "byGroup": "グループ別",
+    "groupsPlaceholder": "グループ",
+    "colGroup": "グループ",
+    "csvColGroup": "グループ",
+    "noGroup": "グループなし",
+    "colNet": "純額",
+    "total": "合計",
+    "noData": "選択したグループには、この期間の収入も支出もありません。",
+    "groupsNote": "各グループの数値は、そのグループに属するカテゴリが対象です。独自のグループがないカテゴリは親のグループになります。"
   },
   "customReport": {
     "basicInformation": "基本情報",
@@ -429,6 +470,10 @@
     "tableConfiguration": "表の設定",
     "timePeriod": "期間",
     "filtersOptional": "フィルタ（任意）",
+    "labelCategoryGroups": "カテゴリグループ",
+    "categoryGroupsPlaceholder": "すべてのカテゴリグループ",
+    "categoryGroupNone": "グループなし",
+    "categoryGroupsHelp": "選択したグループのいずれかに属するカテゴリの明細のみが集計されます。独自のグループがないカテゴリは親のグループになります。「グループなし」は、グループがない、またはカテゴリがない明細に一致します。",
     "aggregationOptions": "集計オプション",
     "labelReportName": "レポート名",
     "labelDescription": "説明（任意）",
@@ -444,6 +489,9 @@
     "labelEndDate": "終了日",
     "labelMetric": "指標",
     "labelDirection": "方向",
+    "labelCategoryType": "カテゴリの種類",
+    "labelTransferMeasure": "振替の集計方法",
+    "transferMeasureBudgetVariance": "振替の集計方法は予算差異と併用できません",
     "checkboxTransfers": "振替を含める",
     "checkboxFavourites": "お気に入りに追加",
     "sortByPlaceholder": "デフォルト",
@@ -454,15 +502,27 @@
     "descriptionPlaceholder": "このレポートが表示する内容の簡単な説明"
   },
   "customReportViewer": {
+    "noGroup": "グループなし",
+    "otherSlices": "その他 ({count})",
+    "pieMagnitudeNote": "各扇形の大きさは金額の絶対値を表します。合計には金額の正負が反映されます。",
     "notFound": "レポートが見つかりません",
-    "labelTimeframe": "期間",
     "useSavedTimeframe": "保存した期間を使用",
-    "labelStartDate": "開始日",
-    "labelEndDate": "終了日",
     "updating": "更新中...",
     "generating": "レポートを生成中...",
     "noData": "選択した条件に一致するデータがありません",
     "transactionCount": "{count, plural, one {# 件の取引} other {# 件の取引}}",
+    "measure": {
+      "netAmount": "純額",
+      "netCashMovement": "純資金移動額",
+      "unsignedTotal": "カテゴリ金額（符号なし）の合計",
+      "unsignedAverage": "カテゴリ金額（符号なし）の平均",
+      "transfersOutgoing": "出金の振替",
+      "transfersIncoming": "入金の振替",
+      "transfersNet": "振替の純額"
+    },
+    "unknownKnownPart": "不明（{amount} は判明）",
+    "partialRow": "（一部のみ：為替レートがありません）",
+    "drillGroupFilterNote": "取引検索ではこのレポートのカテゴリグループ絞り込みを表現できないため、行から取引一覧は開きません。「グループなし」と他のグループを組み合わせている、名前に * を含むグループを指定している、または検索が長くなりすぎることが原因です。有効にするには絞り込みを変更してください。",
     "truncatedNotice": "このレポートは行数の上限に達したため、最も古い行のみを表示しています。数値は一部のみです。すべて表示するには期間またはフィルターを絞り込んでください。",
     "toasts": {
       "loadFailed": "レポートの読み込みに失敗しました",
@@ -588,6 +648,7 @@
     "pdfTitle": "重複取引レポート",
     "potentialDuplicates": "重複の可能性",
     "groupsFound": "グループが見つかりました",
+    "veryHighConfidence": "非常に高い信頼度",
     "highConfidence": "高信頼度",
     "mediumConfidence": "中信頼度",
     "potentialImpact": "潜在的な影響",
@@ -595,23 +656,49 @@
     "sensitivityHigh": "高（±3日）",
     "sensitivityMedium": "中（±1日）",
     "sensitivityLow": "低（同日のみ）",
+    "rangeAll": "全期間",
     "empty": "重複の可能性がある取引が見つかりません。記録は整然としています！",
-    "confidence": "{level} 信頼度",
+    "confidenceVeryHigh": "非常に高い信頼度",
+    "confidenceHigh": "高信頼度",
+    "confidenceMedium": "中信頼度",
+    "confidenceLow": "低信頼度",
+    "reasonSameDateAmountPayeeCategory": "同口座、同日、同金額、同支払先、同カテゴリ",
+    "reasonSameDateAmountPayee": "同日、同金額、同支払先",
+    "reasonSameDateAmount": "同日、同金額",
+    "reasonSamePayeeAmountWithinDays": "{days, plural, other {# 日以内の同支払先・同金額}}",
+    "reasonSameAmountWithinDays": "{days, plural, other {# 日以内の同金額}}",
     "transactionCount": "{count} 件の取引",
     "unknownPayee": "不明",
     "unknownAccount": "不明な口座",
+    "uncategorized": "未分類",
+    "splitCategory": "分割",
+    "statusReconciled": "照合済み",
+    "statusCleared": "決済済み",
+    "selectRow": "{date} の {payee} を選択",
+    "selectDuplicatesLabel": "重複を選択：",
+    "selectLevel": "{level}（{count}）",
+    "selectedCount": "{count, plural, =0 {未選択} other {# 件選択中}}",
+    "clearSelection": "選択をクリア",
+    "deleteSelected": "{count, plural, =0 {選択項目を削除} other {選択項目を削除（#）}}",
+    "deleteConfirmTitle": "選択した取引を削除しますか？",
+    "deleteConfirmMessage": "{count, plural, other {# 件の取引が完全に削除されます。}}",
+    "deleteConfirmMessageAllCopies": "{count, plural, other {# 件の取引が完全に削除されます。}}{groups, plural, other {# 個のグループですべてのコピーが選択されているため、元の取引は残りません。}}",
+    "deletedToast": "{count, plural, other {重複取引を # 件削除しました}}",
+    "deleteFailed": "選択した取引を削除できませんでした。",
     "colDate": "日付",
     "colPayee": "支払先",
     "colDescription": "説明",
+    "colCategory": "カテゴリ",
     "colAccount": "口座",
     "colAmount": "金額",
     "colConfidence": "信頼度",
     "colReason": "理由",
     "howDetectedTitle": "重複の検出方法：",
+    "howDetectedVeryHigh": "非常に高い：同口座、同日、同金額、同支払先、同カテゴリ",
     "howDetectedHigh": "高：同日、同金額、同支払先",
     "howDetectedMedium": "中：同日・同金額、または数日以内の同支払先・同金額",
     "howDetectedLow": "低：日付範囲内の同金額",
-    "howDetectedNote": "取引をクリックして取引ページで確認し、重複を削除できます。"
+    "howDetectedNote": "削除するコピーにチェックを入れるか、「重複を選択」で信頼度ごとに余分なコピーをすべてチェックしてから、「選択項目を削除」をクリックします。各グループでは 1 件がチェックされずに残ります。照合済みのもの、次に決済済みのもの、どちらもなければ最も古いものです。設定で「照合済み取引をロックする」がオンの間は、照合済みの取引は削除できないため自動でチェックされません。取引をクリックすると取引ページで表示できます。"
   },
   "filterBuilder": {
     "noFilters": "フィルタなし — すべての取引を含む",
@@ -626,9 +713,39 @@
     "fieldCategory": "カテゴリ",
     "fieldPayee": "支払先",
     "fieldTag": "タグ",
+    "fieldTagPattern": "タグパターン",
     "fieldText": "テキスト",
     "categoryUncategorized": "未分類",
-    "categoryTransfers": "振替"
+    "categoryTransfers": "振替",
+    "selectPlaceholder": {
+      "account": "口座を選択...",
+      "category": "カテゴリを選択...",
+      "payee": "支払先を選択...",
+      "tag": "タグを選択..."
+    },
+    "allPayees": "すべての支払先",
+    "allPayeesExcept": "{count} 件を除くすべての支払先",
+    "onlyNoPayee": "受取人のない取引のみ",
+    "tagPattern": {
+      "partLabel": "タグ名の部分",
+      "opLabel": "一致方法",
+      "termLabel": "照合するテキスト",
+      "partName": "タグ名",
+      "partKey": "タグのキー",
+      "partValue": "タグの値",
+      "opEquals": "と一致",
+      "opStartsWith": "で始まる",
+      "opEndsWith": "で終わる",
+      "opContains": "を含む",
+      "opWildcard": "パターンに一致",
+      "termPlaceholder": "照合するテキスト...",
+      "wildcardPlaceholder": "例: */??",
+      "wildcardHint": "パターンでは、* は任意の文字列、? はちょうど 1 文字を表します。",
+      "addRule": "ルールを追加",
+      "removeRule": "ルールを削除",
+      "matchSummary": "{count, plural, =0 {一致するタグはまだありません。} other {現在 # 件のタグに一致します。}} 後から追加された一致するタグも自動的に含まれます。",
+      "moreTags": "他 {count} 件"
+    }
   },
   "flexGroupAnalysis": {
     "pdfTitle": "フレックスグループ分析",
@@ -670,10 +787,8 @@
     "pdfTitle": "健全性スコア履歴",
     "noBudgets": "予算が見つかりません。健全性スコア履歴を確認するには予算を作成してください。",
     "noHistory": "健全性スコアの履歴がまだありません。",
-    "months6": "6ヶ月",
-    "months12": "12ヶ月",
-    "months24": "24ヶ月",
     "currentScore": "現在のスコア",
+    "latestScore": "期間内の最新スコア",
     "average": "平均",
     "best": "最高",
     "worst": "最低",
@@ -715,9 +830,30 @@
     "totalSavings": "総貯蓄",
     "savingsRate": "貯蓄率",
     "savingsRateTooltip": "貯蓄率：{rate}%",
+    "savingsRateWithheld": "貯蓄率は利用できません：{currencies} の為替レートがありません。通貨ページで追加してください。",
+    "savingsRateWithheldExcluded": "貯蓄率は利用できません：{count, plural, other {# 件の金額を算出できず、除外されています}}。",
+    "colNote": "備考",
     "seriesIncome": "収入",
     "seriesExpenses": "支出",
-    "seriesSavings": "貯蓄"
+    "seriesSavings": "貯蓄",
+    "includeRealizedGains": "実現キャピタルゲイン・ロスを含める",
+    "colOperatingResult": "営業損益",
+    "colRealizedGains": "実現利益",
+    "colRealizedLosses": "実現損失",
+    "colTotalResult": "総損益",
+    "totalOperatingResult": "営業損益",
+    "totalRealizedGains": "実現キャピタルゲイン",
+    "totalRealizedLosses": "実現キャピタルロス",
+    "totalRealizedResult": "実現総損益",
+    "seriesRealizedGains": "実現利益",
+    "seriesRealizedLosses": "実現損失",
+    "seriesTotalResult": "総損益",
+    "operatingResultTooltip": "営業損益：{amount}",
+    "realizedUnknown": "{count, plural, other {# 件の売却}}の実現損益を算出できないため除外され、実現の合計には判明している部分のみが表示されます。各売却に何が不足しているかは実現損益レポートで確認できます。",
+    "realizedUnknownSecurities": "銘柄：{securities}。",
+    "realizedMissingRates": "{pairs} の為替レートがありません。通貨ページで追加してください。",
+    "realizedUnknownLink": "実現損益レポートを開く",
+    "realizedGroupHint": "売却はどのカテゴリグループにも属さないため、カテゴリグループで絞り込みまたはグループ化している間は実現損益が除外されます。"
   },
   "columnChooser": {
     "selectedColumns": "選択した列（{count}）",
@@ -781,25 +917,29 @@
     "toasts": {
       "loadFailed": "レポートの読み込みに失敗しました",
       "runFailed": "レポートの実行に失敗しました"
-    }
+    },
+    "currencyBase": "基準"
   },
   "investmentPerformance": {
     "pdfTitle": "投資パフォーマンス",
     "allAccounts": "すべての口座",
     "noHoldings": "投資保有銘柄が見つかりません。パフォーマンスデータを確認するには投資口座に有価証券を追加してください。",
     "unknownAccount": "不明な口座",
+    "unknownSecurity": "不明な銘柄",
     "na": "N/A",
     "totalValue": "総価値",
     "costBasis": "取得原価",
-    "totalGainLoss": "総損益",
-    "gainPartialCaption": "価格のある保有銘柄のみ",
+    "periodGainLoss": "損益",
+    "measuredFromClose": "{date} の取引終了時点から",
     "return": "リターン",
     "viewHoldings": "保有銘柄",
     "viewAllocation": "配分",
     "holdingsByMarketValue": "市場価値別保有銘柄",
     "holdingsDetail": "保有銘柄の詳細",
+    "holdingsDetailSubtitle": "損益とリターンは選択した期間のもので、その期間の配当と売買を含みます。変化率は価格の動きのみです。",
     "assetAllocation": "資産配分",
     "accountCount": "（{count} 口座）",
+    "soldInPeriod": "(この期間に売却)",
     "tooltipValue": "価値：",
     "tooltipGainLoss": "損益：",
     "colSecurity": "有価証券",
@@ -809,9 +949,41 @@
     "colMarketValue": "市場価値",
     "colGainLoss": "損益",
     "colReturn": "リターン",
+    "colPriceChange": "変化率",
     "chartSubtitle": "選択した期間における、これらの口座が保有する全銘柄の累積リターン。",
+    "indexOverlayNote": "市場指数は破線で表示され、チャートの開始時点で0%に基準化されます。",
     "chartLimitedNote": "市場価値上位{shown}件の保有銘柄のみを表示しています（保有{total}件中）。",
-    "rangeAll": "全期間"
+    "chartModeLabel": "チャート",
+    "chartMode": {
+      "portfolio": "ポートフォリオ",
+      "account": "口座別",
+      "security": "銘柄別"
+    },
+    "twrTitle": "時間経過によるリターン",
+    "twrSubtitlePortfolio": "選択期間におけるポートフォリオの時間加重リターン。入金や出金では線は動きません。",
+    "twrSubtitleAccounts": "選択期間における各口座の時間加重リターン。入金や出金では線は動きません。",
+    "twrPortfolioLine": "ポートフォリオ",
+    "twrError": "時間経過によるリターンを読み込めませんでした。",
+    "twrNoData": "この期間にはグラフ化できる履歴がありません。",
+    "twrWithheldTitle": "描画されていません",
+    "twrWithheldRow": "{label}: {reason}",
+    "twrReason": {
+      "noPrice": "この期間の一部で価格がないため、リターンを計算できません。",
+      "displayFx": "この期間の一部で為替レートがないため、リターンを計算できません。",
+      "noBaseline": "この期間にはリターンを測定できる投資がありませんでした。",
+      "noHistory": "この期間の履歴がありません。"
+    },
+    "twrAccountsLimitedNote": "{total} 件中、最初の {shown} 件の口座のみ描画しています。",
+    "rangeAll": "全期間",
+    "unattributedIncome": "銘柄に紐付かない収入",
+    "pdfSecurity": "{symbol} - {name}",
+    "periodLoadFailed": "この期間の数値を読み込めませんでした。更新してもう一度お試しください。",
+    "periodUnpriced": "{symbols} の損益とリターンは N/A です: この期間に価格のない日があります。価格を更新するか、銘柄の価格履歴に価格を追加してください。",
+    "periodNoRate": "{symbols} の損益とリターンは N/A です: この期間には保存された履歴にない為替レートが必要です。通貨ページでその通貨のレート履歴を追加してください。",
+    "priceChangeSplit": "{symbols} の変化率は N/A です: この期間に株式分割があったため、分割前後の価格を比較できません。",
+    "priceChangeNoClose": "{symbols} の変化率は N/A です: この期間の開始時点または終了時点以前の価格がありません。",
+    "returnNoBase": "{symbols} のリターンは N/A です: この期間に投資額がなかったため、リターンを測る基準となる金額がありません。",
+    "unattributedNoRate": "銘柄に紐付かない収入は N/A です: この期間には保存された履歴にない為替レートが必要です。通貨ページでその通貨のレート履歴を追加してください。"
   },
   "investmentTransactions": {
     "totalTransactions": "取引合計",
@@ -851,10 +1023,20 @@
     "actionCapitalGainLong": "長期キャピタルゲイン",
     "actionRedeem": "CD・債券の償還",
     "actionReturnOfCapital": "資本の払い戻し",
-    "colCommission": "手数料",
+    "actionShortSell": "空売り",
+    "actionBuyToCover": "買い戻し",
+    "actionCapitalGainMedium": "中期キャピタルゲイン",
+    "actionReinvestCapitalGainMedium": "中期キャピタルゲインの再投資",
+    "actionMiscIncome": "その他の収入",
+    "actionMiscExpense": "その他の支出",
+    "actionOptionGrant": "オプション付与",
+    "actionOptionVest": "オプション権利確定",
+    "actionOptionExercise": "オプション行使",
+    "actionOptionExpire": "オプション失効",
+    "colCommission": "手数料/税金",
     "colPriceCurrency": "価格通貨",
     "colAmountCurrency": "金額通貨",
-    "colCommissionCurrency": "手数料通貨",
+    "colCommissionCurrency": "手数料/税金の通貨",
     "truncatedNotice": "最初の{shown, plural, other {#件}}のみ表示しています。上記の数値はすべての一致する取引を反映しています。",
     "sortWithinCurrency": "金額は各有価証券固有の通貨で表示されるため、これらの行は値で並べ替える前に通貨ごとにグループ化されています。",
     "csvSummaryTitle": "サマリー（換算後）",
@@ -1076,7 +1258,8 @@
     "tooltipRow10th": "10パーセンタイル",
     "tooltipRecurring": "定期 · {startYear}〜{endYear}年",
     "tooltipRecurringOpen": "定期 · {startYear}年以降",
-    "tooltipInflated": "（インフレ調整済み）"
+    "tooltipInflated": "（インフレ調整済み）",
+    "cashFlowFallbackName": "キャッシュフロー"
   },
   "monteCarloResults": {
     "colYear": "年",
@@ -1134,6 +1317,7 @@
     "category": "カテゴリ",
     "total": "合計",
     "avgPerMonth": "月次平均",
+    "avgPerYear": "年平均",
     "otherExpenses": "その他の支出",
     "otherIncome": "その他の収入",
     "income": "収入",
@@ -1147,8 +1331,16 @@
     "totalTransfers": "総振替",
     "transferFrom": "から",
     "transferTo": "へ",
+    "transferCategoryOut": "{name}、出金",
+    "transferCategoryIn": "{name}、入金",
     "overallTotal": "全体合計",
     "includeCurrentMonth": "今月を含める",
+    "includeCurrentYear": "今年を含める",
+    "periodLabel": "列",
+    "periodMonthly": "月次",
+    "periodYearly": "年次",
+    "rangeAll": "すべて",
+    "summaryOnly": "概要のみ",
     "csvParentColumn": "親カテゴリ"
   },
   "monthlyComparison": {
@@ -1250,6 +1442,7 @@
     "investmentResultTooltip": "投資が生み出した金額です。有価証券の価値の変化から、売買、入金、出金、未投資の現金を除き、配当と利息を含めています。",
     "investmentReturnTooltip": "有価証券のみを対象とした時間加重リターンです。ある日に入金または出金した金額はこれを動かさず、未投資の現金は成果にも、その比較対象にも含まれません。",
     "incompleteTooltip": "この期間の一部の日に価格、為替レート、または現金残高が欠けているため、すべての日に依存する数値は表示されません。",
+    "pointIncomplete": "この時点には価格または為替レートが欠けているため、この数値は算出できません。グラフの下にある「選択した期間のデータが不完全です」に不足しているものが表示されます。",
     "measuredFromClose": "{date} の取引終了時点から",
     "notAvailable": "N/A",
     "intradayUnavailableTitle": "この口座の組み合わせでは日中ビューが利用できません",
@@ -1330,7 +1523,21 @@
     "csvUnknownCost": "不明",
     "unknownBasisReason": "この損益は算出できません。このポジションには取得原価なしで追加された株式があるため、売却した株式の原価が不明です。それらを追加した取引を開いて、価格を入力してください。",
     "knownPart": "判明分: {amount}",
-    "unknownCostNotice": "{count, plural, one {# 件の売却} other {# 件の売却}}は原価が不明です。価格なしで株式が追加されたためです。{count, plural, one {これら} other {これら}}には損益が表示されないため、損益の合計には判明分のみが表示されます。"
+    "unknownCostNotice": "{count, plural, one {# 件の売却} other {# 件の売却}}は原価が不明です。価格なしで株式が追加されたためです。{count, plural, one {これら} other {これら}}には損益が表示されないため、損益の合計には判明分のみが表示されます。",
+    "gainerCount": "{count} 件の利益",
+    "loserCount": "{count} 件の損失",
+    "byMonthTitle": "月別の実現損益",
+    "byYearTitle": "年別の実現損益",
+    "colPeriod": "期間",
+    "groupByLabel": "グループ化",
+    "groupBySecurity": "銘柄",
+    "groupByDate": "日付",
+    "periodLabel": "日付のグループ化",
+    "periodMonth": "月",
+    "periodYear": "年",
+    "periodAutoTitle": "この期間の長さに合わせた推奨",
+    "unknownGainShort": "損益不明",
+    "unknownPeriodsNote": "{periods}にはバーを表示していません。取得原価が不明な売却が{count, plural, other {含まれる}}ため、損益を計算できません。期間をポイントまたはタップすると、判明している部分が表示されます。"
   },
   "recurringExpenses": {
     "recurringExpenses": "定期費用",
@@ -1372,17 +1579,16 @@
     "pdfSubtitle": "{count} 件の定期支払先を特定しました"
   },
   "savingsRate": {
+    "rateWithheld": "貯蓄率は表示できません。この月のある通貨に為替レートがありません。通貨ページで追加してください。",
     "noBudgets": "予算が見つかりません。貯蓄率を確認するには予算を作成してください。",
     "noData": "貯蓄率データがまだありません。",
     "targetLabel": "目標：",
     "targetPrefix": "目標 {rate}%",
     "currentRate": "現在の率",
+    "latestRate": "期間内の最新率",
     "averageRate": "平均率",
     "targetRate": "目標率",
     "totalSaved": "総貯蓄",
-    "months6": "6ヶ月",
-    "months12": "12ヶ月",
-    "months24": "24ヶ月",
     "monthlyBreakdown": "月次内訳",
     "tooltipIncome": "収入：{amount}",
     "tooltipExpenses": "支出：{amount}",
@@ -1523,7 +1729,9 @@
     "indexRegions": {
       "NORTH_AMERICA": "北米",
       "EUROPE": "欧州",
-      "ASIA_PACIFIC": "アジア太平洋"
+      "ASIA_PACIFIC": "アジア太平洋",
+      "LATIN_AMERICA": "中南米",
+      "AFRICA_MIDDLE_EAST": "アフリカ・中東"
     }
   },
   "securityTypeAllocation": {
@@ -1599,32 +1807,83 @@
   },
   "taxSummary": {
     "taxYear": "課税年度：",
-    "totalIncome": "総収入",
-    "totalExpenses": "総支出",
-    "potentialDeductions": "控除対象候補",
+    "manageFormsLink": "税務フォームと行を管理",
+    "yearRange": "{start}から{end}",
+    "heading": "課税年度 {label}",
     "forReferenceOnly": "参考情報のみ",
     "forReferenceOnlyDesc": "このサマリーは自動カテゴリ検出に基づいており、すべての税務関連取引を含まない場合があります。正確な税務申告には税務専門家にご相談ください。",
-    "incomeBySource": "収入源別収入",
-    "noIncome": "{year}年に記録された収入がありません",
-    "totalIncomeLabel": "総収入",
-    "potentiallyDeductible": "税控除対象候補の支出",
-    "noDeductible": "控除対象候補の支出は検出されませんでした。「医療」、「寄付」、「教育」、「保育」などのキーワードを含むカテゴリがここに表示されます。",
-    "totalPotentialDeductions": "総控除対象候補",
-    "allExpensesByCategory": "カテゴリ別すべての支出",
-    "totalExpensesLabel": "総支出",
-    "csvColSection": "セクション",
+    "tiles": {
+      "taxableIncome": "課税所得",
+      "nonTaxableIncome": "非課税所得",
+      "deductible": "控除可能額",
+      "credit": "控除可能な税額控除",
+      "taxPaid": "納税済み",
+      "ofTotal": "記録額{amount}のうち",
+      "ofKnownTotal": "記録額 {amount} 以上のうち"
+    },
+    "knownSubtotalOf": "{label}（判明分の小計）",
+    "treatments": {
+      "TAXABLE_INCOME": "課税所得",
+      "NON_TAXABLE_INCOME": "非課税所得",
+      "DEDUCTIBLE": "控除対象の費用",
+      "CREDIT": "税額控除",
+      "TAX_PAID": "納税済み",
+      "INFORMATIONAL": "参考情報"
+    },
+    "colName": "フォーム、行、カテゴリ",
+    "colTotal": "合計",
+    "colClaimable": "申告可能額",
+    "colReceipts": "領収書",
+    "sectionTotal": "合計 {amount}",
+    "sectionKnownTotal": "判明分の小計 {amount}",
+    "sectionClaimable": "申告可能額 {amount}",
+    "sectionKnownClaimable": "判明分の申告可能額小計 {amount}",
+    "unassignedForm": "未割り当て",
+    "formWithCopy": "{form}（写し {copy}）",
+    "lineWithNumber": "{number} {name}",
+    "noLine": "行なし",
+    "expand": "{name}を表示",
+    "collapse": "{name}を非表示",
+    "coverage": "{count}件中{withAttachment}件に領収書あり",
+    "missingReceiptsLink": "{count}件中{withAttachment}件に領収書あり。領収書のない{missing, plural, other {#件の取引}}を表示",
+    "noCoverage": "登録簿の取引なし",
+    "partialFigure": "一部のみ：{displayCurrency}への為替レートがない{currencies}の金額は含まれていません。通貨ページでレートを追加してください。",
+    "partialFigureGeneric": "一部のみ：{displayCurrency}に換算できなかった金額は含まれていません。",
+    "untrackedHint": "{label}に取引がある{count, plural, other {#件のカテゴリ}}は税金レポートに含まれていません。<link>カテゴリを確認</link>",
+    "uncountedTransfersHint": "{label}の{count, plural, other {#件の控除対象または税額控除の振替}}は、税制優遇としてマークされた口座のいずれにもお金が入っていないため集計されていません。RRSP、IRA、HSA などの口座の設定で「税制優遇口座」をオンにすると、その口座への拠出が集計されます。<link>口座を開く</link>",
+    "requiredTagsBadge": "タグ付きの場合のみ {tags}",
+    "payeesBadge": {
+      "only": "{payees} のみ",
+      "except": "{payees} を除くすべての支払先"
+    },
+    "mixedRulesBadge": "複数の支払先ルールで集計",
+    "inPlansBadge": "{count, plural, other {ほか # 件は退職プランで集計}}",
+    "planBadge": "退職プラン",
+    "planWindowName": "{name}（{start} から {end}）",
+    "planWindowHint": "退職プランの金額は、課税年度ではなく、プラン独自の拠出期間の拠出を集計したものです。<link>退職口座を開く</link>",
+    "emptyTitle": "{label}に取引がある税金対象のカテゴリはありません",
+    "emptyIncludeHint": "このレポートにカテゴリを追加するには、<categories>カテゴリ</categories>ページでカテゴリを開き、<b>税金レポートに含める</b>をオンにして<b>税務上の扱い</b>を選んでください。",
+    "emptyFormsHint": "レポートを確定申告書と同じ構成にまとめるには、<forms>税務フォームと行</forms>ページでフォームと行を作成してください。そのページの<b>税金カテゴリを提案</b>ボタンで、含めるカテゴリを提案させることもできます。",
+    "emptyCategoriesAction": "カテゴリを開く",
+    "emptyTaxFormsAction": "税務フォームと行を開く",
+    "csvColForm": "フォーム",
+    "csvColCopy": "写し",
+    "csvColLineNumber": "行番号",
+    "csvColLineName": "行名",
     "csvColCategory": "カテゴリ",
+    "csvColRequiredTags": "タグ付きの場合のみ",
+    "csvColPayees": "集計する支払先",
+    "csvColTreatment": "扱い",
+    "csvColPercentage": "割合",
     "csvColAmount": "金額",
-    "csvSectionIncome": "収入",
-    "csvSectionDeductions": "控除対象候補",
-    "csvSectionExpenses": "支出",
-    "csvSectionTotals": "合計",
-    "csvTotalIncome": "総収入",
-    "csvTotalExpenses": "総支出",
-    "csvTotalDeductions": "総控除額",
-    "pdfTitlePrefix": "税務サマリー - ",
-    "pdfIncomeExpensesDeductions": "収入：{income} | 支出：{expenses} | 控除：{deductions}",
-    "pdfTotalsLabel": "総収入 / 支出 / 控除"
+    "csvColClaimable": "申告可能額",
+    "csvColTransactions": "取引",
+    "csvColWithReceipts": "領収書あり",
+    "csvColMissingRates": "レートなし",
+    "csvColWindowStart": "プラン期間の開始日",
+    "csvColWindowEnd": "プラン期間の終了日",
+    "pdfTitle": "税務サマリー {label}",
+    "pdfPartialSuffix": "{amount}（一部）"
   },
   "payrollDeductions": {
     "year": "年",
@@ -1721,6 +1980,7 @@
     },
     "csvColBillName": "請求書名",
     "csvColDueDate": "支払期日",
+    "csvColKind": "タイプ",
     "csvColAmount": "金額",
     "csvColCurrency": "通貨",
     "csvColFrequency": "頻度",
@@ -1729,6 +1989,14 @@
     "csvStatusOverdue": "期限超過",
     "csvStatusAuto": "自動",
     "csvStatusManual": "手動",
+    "kind": {
+      "bill": "請求書",
+      "deposit": "入金",
+      "transfer": "振替",
+      "investment": "投資",
+      "reminder": "リマインダー",
+      "unknown": "不明"
+    },
     "amountUnavailable": "取得できません",
     "occurrencesUnavailable": "予定されている発生分を読み込めなかったため、以下のカレンダーと金額は利用できません。登録済みの請求そのものには影響ありません。",
     "csvAmountUnavailable": "取得できません（現在の為替レートなし）",
@@ -1736,7 +2004,8 @@
     "pdfSubtitle": "{month} | {count} 件の有効な請求書",
     "pdfActiveBills": "有効な請求書",
     "pdfOverdue": "期限超過",
-    "pdfThisMonth": "今月"
+    "pdfThisMonth": "今月",
+    "estimated": "見積もり"
   },
   "weekendVsWeekday": {
     "noData": "この期間に支出取引が見つかりません。",
@@ -1767,11 +2036,6 @@
     "pdfAvgWeekday": "平均平日取引"
   },
   "yearOverYear": {
-    "compareLabel": "比較：",
-    "years2": "2年",
-    "years3": "3年",
-    "years4": "4年",
-    "years5": "5年",
     "income": "収入",
     "expenses": "支出",
     "savings": "貯蓄",
@@ -1836,6 +2100,59 @@
     "errors": {
       "loadScenarioFailed": "シナリオの読み込みに失敗しました。",
       "simulationFailed": "シミュレーションが失敗しました。"
+    },
+    "metricHeader": "指標",
+    "csvGroup": "グループ",
+    "cached": "キャッシュ済み",
+    "rerun": "再実行",
+    "running": "実行中…",
+    "scenarioMissing": "シナリオは存在しません",
+    "retry": "再試行",
+    "yes": "はい",
+    "no": "いいえ",
+    "truncated": "{total} 件中最初の {max} 件のシナリオを表示しています。一度に比較できるのは {max} 件までです。",
+    "groups": {
+      "identity": "識別",
+      "inputs": "入力",
+      "finalDistribution": "最終分布",
+      "finalYearBands": "最終年のパーセンタイル帯",
+      "performance": "パフォーマンス概要",
+      "outcome": "結果"
+    },
+    "metrics": {
+      "withPercentile": "{label} ({percentile})",
+      "finalYearBand": "{percentile}（最終年）",
+      "name": "名前",
+      "lastRunAt": "最終実行",
+      "startingValue": "開始時の評価額",
+      "yearsToRetirement": "退職までの年数",
+      "annualContribution": "年間拠出額",
+      "contributionGrowthRate": "拠出額の伸び率",
+      "yearsInRetirement": "退職後の年数",
+      "annualWithdrawal": "年間引き出し額",
+      "expectedReturn": "期待リターン",
+      "volatility": "ボラティリティ",
+      "inflationRate": "インフレ率",
+      "simulationCount": "シミュレーション数",
+      "accountCount": "口座",
+      "showRealValues": "現在価値で表示",
+      "useHistoricalReturns": "過去のリターン",
+      "targetValue": "目標額",
+      "mean": "平均",
+      "median": "中央値",
+      "stdev": "標準偏差",
+      "depletionRate": "資金枯渇率",
+      "successRate": "成功率",
+      "twrNominal": "時間加重リターン（名目）",
+      "twrReal": "時間加重リターン（実質）",
+      "endBalanceNominal": "期末残高（名目）",
+      "endBalanceReal": "期末残高（実質）",
+      "meanReturnNominal": "年平均リターン（名目）",
+      "annualizedVolatility": "年率ボラティリティ",
+      "maxDrawdown": "最大ドローダウン",
+      "maxDrawdownExcludingCashflows": "最大ドローダウン（キャッシュフロー除く）",
+      "safeWithdrawalRate": "安全引き出し率",
+      "perpetualWithdrawalRate": "永続引き出し率"
     }
   },
   "editReport": {
@@ -1859,7 +2176,8 @@
       "TABLE": "表",
       "LINE_CHART": "折れ線グラフ",
       "BAR_CHART": "棒グラフ",
-      "PIE_CHART": "円グラフ"
+      "PIE_CHART": "円グラフ",
+      "PIVOT_TABLE": "ピボットテーブル"
     },
     "timeframe": {
       "LAST_7_DAYS": "過去7日間",
@@ -1880,7 +2198,8 @@
       "MONTH": "月",
       "WEEK": "週",
       "DAY": "日",
-      "TAG": "タグ"
+      "TAG": "タグ",
+      "CATEGORY_GROUP": "カテゴリグループ"
     },
     "metric": {
       "NONE": "集計なし",
@@ -1889,10 +2208,24 @@
       "AVERAGE": "平均金額",
       "BUDGET_VARIANCE": "予算差異"
     },
+    "transferMeasure": {
+      "NONE": "なし（収入と支出）",
+      "OUTGOING": "出金の振替",
+      "INCOMING": "入金の振替",
+      "NET": "振替の純額"
+    },
+    "categoryType": {
+      "ALL": "すべて",
+      "INCOME": "収入",
+      "EXPENSE": "支出",
+      "UNCATEGORIZED": "未分類"
+    },
     "direction": {
       "INCOME_ONLY": "収入のみ",
       "EXPENSES_ONLY": "支出のみ",
-      "BOTH": "両方"
+      "BOTH": "両方",
+      "INCOMING": "入金",
+      "OUTGOING": "出金"
     },
     "sortDirection": {
       "ASC": "昇順",
@@ -1909,8 +2242,12 @@
       "MEMO": "摘要",
       "CATEGORY": "カテゴリ",
       "ACCOUNT": "口座",
+      "ACCOUNT_AMOUNT": "金額（口座通貨）",
+      "ORIGINAL_AMOUNT": "金額（元の通貨）",
       "TAG": "タグ"
-    }
+    },
+    "accountCurrency": "口座通貨",
+    "originalCurrency": "元の通貨"
   },
   "investmentReportLabels": {
     "groupBy": {
@@ -1922,7 +2259,175 @@
     "sortDirection": {
       "ASC": "昇順",
       "DESC": "降順"
-    }
+    },
+    "columns": {
+      "symbol": {
+        "label": "シンボル",
+        "description": "企業のティッカーシンボル。"
+      },
+      "name": {
+        "label": "名前",
+        "description": "投資の名称。"
+      },
+      "securityType": {
+        "label": "種類",
+        "description": "株式、ETF、投資信託、債券などの投資の種類。"
+      },
+      "currency": {
+        "label": "通貨",
+        "description": "表示される情報の基準となる通貨。"
+      },
+      "account": {
+        "label": "口座",
+        "description": "この証券を保有している投資口座。"
+      },
+      "quantity": {
+        "label": "数量",
+        "description": "特定の証券の保有株数。"
+      },
+      "averageCost": {
+        "label": "平均取得単価",
+        "description": "この証券に支払った手数料込みの1株あたりの平均取得単価。"
+      },
+      "costBasis": {
+        "label": "取得原価",
+        "description": "投資の全株式について、手数料と費用を含めた総取得原価。"
+      },
+      "lastPrice": {
+        "label": "最新価格",
+        "description": "証券が取引された直近の価格。"
+      },
+      "marketValue": {
+        "label": "市場価値",
+        "description": "最新価格での投資の市場価値。"
+      },
+      "gain": {
+        "label": "損益",
+        "description": "この証券の損益。現在の市場価値に収入を加え、取得原価を差し引いた額。"
+      },
+      "gainPercent": {
+        "label": "損益率",
+        "description": "取得原価に基づく投資の損益の割合。"
+      },
+      "priceAppreciation": {
+        "label": "値上がり益",
+        "description": "価格変動による損益。現在の市場価値から取得原価を差し引いた額。"
+      },
+      "portfolioPercent": {
+        "label": "ポートフォリオ比率",
+        "description": "ポートフォリオ全体のうち、市場価値ベースでこの証券に投資されている割合。"
+      },
+      "open": {
+        "label": "始値",
+        "description": "取引日に証券が最初に取引された価格。"
+      },
+      "dayHigh": {
+        "label": "高値（当日高値）",
+        "description": "当日に証券が取引された最高価格。"
+      },
+      "dayLow": {
+        "label": "安値（当日安値）",
+        "description": "当日に証券が取引された最低価格。"
+      },
+      "previousClose": {
+        "label": "終値",
+        "description": "前営業日に証券が最後に取引された価格。"
+      },
+      "change": {
+        "label": "前日比",
+        "description": "前日の終値と最新価格との1株あたりの差額。"
+      },
+      "changePercent": {
+        "label": "前日比（%）",
+        "description": "前日の終値と現在価格との差の割合。"
+      },
+      "todaysTotalChange": {
+        "label": "本日の合計変動",
+        "description": "本日の損益：前日終値からの1株あたりの変動に保有株数を掛けた額。"
+      },
+      "volume": {
+        "label": "出来高",
+        "description": "直近の取引日に取引された投資の総数量。"
+      },
+      "lastTransactionDate": {
+        "label": "最終取引日",
+        "description": "投資が最後に取引された日付。"
+      },
+      "income": {
+        "label": "収入",
+        "description": "現金で受け取ったか再投資したかを問わず、投資から受け取った利息、配当、キャピタルゲイン分配金。"
+      },
+      "commissions": {
+        "label": "手数料と税金",
+        "description": "投資のすべての取引と分配にかかった手数料と税金。取引の手数料と税金は取得原価または売却代金に含まれるため、損益にも含まれます。"
+      },
+      "purchases": {
+        "label": "購入額",
+        "description": "この投資の購入総額（再投資された収入を除く）。"
+      },
+      "sales": {
+        "label": "売却額",
+        "description": "この投資の売却総額。"
+      },
+      "reinvestments": {
+        "label": "再投資",
+        "description": "この投資の再投資された収入の合計：各再投資で追加された株式の取得原価。収入にも計上されます。"
+      },
+      "realizedGains": {
+        "label": "実現損益",
+        "description": "実際に売却した株式から得た損益。まだ保有している株式の価値の変動は含みません。"
+      },
+      "exchangeRate": {
+        "label": "為替レート",
+        "description": "この投資を基準通貨に換算するために使用される為替レート。"
+      },
+      "lastUpdated": {
+        "label": "最終更新",
+        "description": "この証券の保存されている最新価格の日付。"
+      },
+      "fiftyTwoWeekHigh": {
+        "label": "52週高値",
+        "description": "過去52週間に証券が取引された最高価格（保存された価格履歴から算出）。"
+      },
+      "fiftyTwoWeekLow": {
+        "label": "52週安値",
+        "description": "過去52週間に証券が取引された最低価格（保存された価格履歴から算出）。"
+      },
+      "totalReturn1Week": {
+        "label": "トータルリターン - 1週間",
+        "description": "1週間のリターン率（修正ディーツ法）：現在の市場価値に収入と売却額を加え、期首の市場価値と購入額を差し引いた額を、期首の市場価値に購入額を加え売却額を差し引いた額で割ったもの。各金額は投資されていた日数で加重されます。"
+      },
+      "totalReturn4Weeks": {
+        "label": "トータルリターン - 4週間",
+        "description": "4週間の投資リターン率。"
+      },
+      "totalReturn3Month": {
+        "label": "トータルリターン - 3か月",
+        "description": "3か月の投資リターン率。"
+      },
+      "totalReturn1Year": {
+        "label": "トータルリターン - 1年",
+        "description": "1年間の投資リターン率。"
+      },
+      "totalReturn3Year": {
+        "label": "トータルリターン - 3年",
+        "description": "3年間の投資リターン率。"
+      },
+      "totalReturnYtd": {
+        "label": "トータルリターン - 年初来",
+        "description": "年初来の投資リターン率。"
+      },
+      "totalReturnAllDates": {
+        "label": "トータルリターン - 全期間",
+        "description": "保有した全期間にわたる投資リターン率。"
+      },
+      "totalAnnualizedReturn": {
+        "label": "年率換算トータルリターン",
+        "description": "1年あたりに換算または平均した投資リターン率。"
+      }
+    },
+    "removeColumn": "{column}を削除",
+    "addColumn": "{column}を追加"
   },
   "monteCarloSaveAs": {
     "nameRequired": "名前は必須です"
@@ -1946,6 +2451,9 @@
     "weightingNoPrice": "{symbols} の価格がありません。銘柄のページで価格を更新または追加してください。",
     "weightingNoRate": "{pairs} の為替レートがありません。通貨ページで追加してください。"
   },
+  "provisionalData": {
+    "notice": "推定金額を含みます: これらの数値のうち {count, plural, other {# 件の金額}}は、外貨間の振替の相手側について Monize が過去の為替レートで推定したもので、その口座自身のファイルがインポートされるか金額が確定されるまで推定のままです。一覧するには取引で is:provisional を検索してください。"
+  },
   "sankey": {
     "help": "入ってきたお金は中央を通って、支出、貯蓄や投資、借入の返済へと流れます。既定では、開いている当座、普通預金、現金、クレジットカード、信用枠の口座が対象で、これらの間の振替は表示されません。貯蓄口座へ移した金額を見るには、その口座を口座フィルターから外してください。クレジットカードの支払いは借入の返済にはなりません。精算される購入は、すでに支出として計上されています。",
     "depthLabel": "詳細度",
@@ -1957,6 +2465,8 @@
     "cardOutflows": "出金振替",
     "unknown": "不明",
     "knownPartOnly": "換算できた部分のみを表示しています。",
+    "roundingNote": "各側の合計は一度だけ丸められてフローに配分されるため、図の数字はぴったり合います。そのため、ここでのカテゴリは、カテゴリごとに個別に丸める「カテゴリ別支出」や「収入源別収入」の同じカテゴリと、1セント（または通貨の最小単位）異なることがあります。",
+    "expenseRefund": "{category}（支出の返金）",
     "netRefund": "純返金: このサブカテゴリは支出より受け取った金額のほうが多くなっています。",
     "excludedCount": "{count, plural, other {# 件の金額を換算できなかったため、上記の数値から除外しています。}}",
     "noData": "この期間の収入、支出、振替はありません",
@@ -1997,5 +2507,94 @@
   },
   "pdfExport": {
     "generatedAt": "作成日時: {timestamp}"
+  },
+  "statement": {
+    "item": "項目",
+    "amount": "金額",
+    "share": "構成比"
+  },
+  "reportValidation": {
+    "nameRequired": "名前は必須です",
+    "transferMeasureWithBudgetVariance": "振替の指標は予算差異と組み合わせることはできません",
+    "customStartRequired": "カスタム期間には開始日が必要です",
+    "customEndRequired": "カスタム期間には終了日が必要です"
+  },
+  "securityFallback": {
+    "symbol": "不明",
+    "name": "不明な証券"
+  },
+  "pivot": {
+    "total": "合計",
+    "corner": "{rows} / {columns}",
+    "swap": "行と列を入れ替える",
+    "expand": "{name} を展開",
+    "collapse": "{name} を折りたたむ",
+    "knownPart": "不明（{amount} は確定分）",
+    "partial": "（一部）",
+    "shareColumn": "{name} (%)",
+    "withShare": "{amount}（{share}）",
+    "overlapNote": "複数のタグに一致する取引は、それぞれのタグの下に表示されるため、これらの見出しの合計は総計を上回ることがあります。総計では各取引を 1 回だけ数えます。",
+    "ownPostings": "{name}（自身）",
+    "drill": "{where} の取引を表示: {amount}",
+    "drillAll": "レポート内のすべての取引を表示: {amount}",
+    "special": {
+      "uncategorized": "未分類",
+      "noCategory": "カテゴリなし",
+      "noGroup": "グループなし",
+      "noPayee": "支払先なし",
+      "untagged": "タグなし",
+      "noValue": "{key} なし"
+    },
+    "pivotField": {
+      "CATEGORY": "カテゴリ",
+      "CATEGORY_GROUP": "カテゴリグループ",
+      "PAYEE": "支払先",
+      "ACCOUNT": "口座",
+      "ACCOUNT_TYPE": "口座の種類",
+      "TAG": "タグ",
+      "TAG_KEY": "タグのキー",
+      "YEAR": "年",
+      "QUARTER": "四半期",
+      "MONTH": "月",
+      "WEEK": "週"
+    },
+    "investmentPivotField": {
+      "ACCOUNT": "口座",
+      "SECURITY": "銘柄",
+      "SECURITY_TYPE": "銘柄の種類",
+      "CURRENCY": "通貨"
+    },
+    "sort": {
+      "LABEL_ASC": "名前（A から Z）",
+      "LABEL_DESC": "名前（Z から A）",
+      "TOTAL_DESC": "合計（高い順）",
+      "TOTAL_ASC": "合計（低い順）"
+    },
+    "percentOf": {
+      "NONE": "割合なし",
+      "ROW": "行の合計に対する割合",
+      "COLUMN": "列の合計に対する割合",
+      "GRAND": "総計に対する割合"
+    },
+    "form": {
+      "title": "ピボットテーブルのレイアウト",
+      "rows": "行",
+      "columns": "列",
+      "tagKey": "タグのキー",
+      "noTagKeys": "key:value の形式で名前を付けたタグがまだありません。Project:出張A のようにタグに名前を付けると、キーごとの値を比較できます。",
+      "sortRows": "行の並び順",
+      "sortColumns": "列の並び順",
+      "percentOf": "割合を表示",
+      "sameAxes": "列には行とは別のフィールドを選択してください。",
+      "incomplete": "行と列に別々のフィールドを選択してください。必要な場合はタグのキーも選択してください。",
+      "metric": "ピボットテーブルには合計、件数、平均のいずれかが表示されます。",
+      "help": "各セルは、その行と列に該当する数値です。合計では各取引を 1 回だけ数えます。サブカテゴリを持つカテゴリには、折りたためる小計が表示されます。",
+      "layout": "レイアウト",
+      "layoutList": "保有銘柄一覧",
+      "layoutPivot": "ピボットテーブル",
+      "measure": "数値",
+      "investmentHelp": "各セルには、その行と列の保有銘柄の数値を、デフォルト通貨で合計した値が表示されます。",
+      "count": "保有銘柄数"
+    }
   }
 }

@@ -6,6 +6,8 @@ import { Transaction } from "../transactions/entities/transaction.entity";
 import { Category } from "../categories/entities/category.entity";
 import { Payee } from "../payees/entities/payee.entity";
 import { UserPreference } from "../users/entities/user-preference.entity";
+import { RetirementPlan } from "../retirement-plans/entities/retirement-plan.entity";
+import { requestContextStorage } from "../common/request-context";
 import { ExchangeRateService } from "../currencies/exchange-rate.service";
 import { ReportCurrencyService } from "./report-currency.service";
 import { SpendingReportsService } from "./spending-reports.service";
@@ -17,11 +19,23 @@ import { DataQualityReportsService } from "./data-quality-reports.service";
 import { MonthlyComparisonService } from "./monthly-comparison.service";
 import { MonthlyCategoryBreakdownService } from "./monthly-category-breakdown.service";
 import { CashFlowSankeyService } from "./cash-flow-sankey.service";
+import { InvestmentTransactionsService } from "../securities/investment-transactions.service";
 import {
   createScopedDbMocks,
   DataSourceMock,
   ManagerMock,
 } from "../test-helpers/scoped-db-testing";
+import {
+  FIXTURE_TX_DATE,
+  rateIndexOf,
+} from "../test-helpers/report-rate-testing";
+import { CATEGORY_TAX_DEFAULTS } from "../test-helpers/category-testing";
+
+/** The window `yearsToCompare` years ending this year, as the controller resolves it. */
+const lastYears = (years: number) => {
+  const endYear = new Date().getFullYear();
+  return { startYear: endYear - years + 1, endYear };
+};
 
 jest.mock("../common/db/scoped-db", () =>
   jest.requireActual("../test-helpers/scoped-db-testing").scopedDbMockModule(),
@@ -36,6 +50,7 @@ describe("BuiltInReportsService", () => {
   let payeesRepository: Record<string, jest.Mock>;
   let userPreferenceRepository: Record<string, jest.Mock>;
   let exchangeRateService: Record<string, jest.Mock>;
+  let investmentTransactions: { getRealizedGains: jest.Mock };
 
   const mockUserId = "user-1";
 
@@ -49,9 +64,10 @@ describe("BuiltInReportsService", () => {
     description: null,
     icon: null,
     color: "#FF5733",
-    isIncome: false,
+    categoryType: "expense",
     autoSign: null,
     isSystem: false,
+    ...CATEGORY_TAX_DEFAULTS,
     createdAt: new Date("2025-01-01"),
   };
 
@@ -65,9 +81,10 @@ describe("BuiltInReportsService", () => {
     description: null,
     icon: null,
     color: "#33FF57",
-    isIncome: false,
+    categoryType: "expense",
     autoSign: null,
     isSystem: false,
+    ...CATEGORY_TAX_DEFAULTS,
     createdAt: new Date("2025-01-02"),
   };
 
@@ -81,9 +98,10 @@ describe("BuiltInReportsService", () => {
     description: null,
     icon: null,
     color: "#5733FF",
-    isIncome: true,
+    categoryType: "income",
     autoSign: null,
     isSystem: false,
+    ...CATEGORY_TAX_DEFAULTS,
     createdAt: new Date("2025-01-03"),
   };
 
@@ -97,9 +115,10 @@ describe("BuiltInReportsService", () => {
     description: null,
     icon: null,
     color: "#FF0000",
-    isIncome: false,
+    categoryType: "expense",
     autoSign: null,
     isSystem: false,
+    ...CATEGORY_TAX_DEFAULTS,
     createdAt: new Date("2025-01-04"),
   };
 
@@ -131,13 +150,17 @@ describe("BuiltInReportsService", () => {
       findOne: jest.fn().mockResolvedValue(mockUserPreference),
     };
 
+    investmentTransactions = {
+      getRealizedGains: jest.fn().mockResolvedValue([]),
+    };
     exchangeRateService = {
-      getLatestRates: jest.fn().mockResolvedValue(mockExchangeRates),
+      getRateIndex: jest.fn().mockResolvedValue(rateIndexOf(mockExchangeRates)),
     };
 
     ({ manager: scopedManager, dataSource: scopedDataSource } =
       createScopedDbMocks([
         [Transaction, transactionsRepository as never],
+        [RetirementPlan, { find: jest.fn().mockResolvedValue([]) }],
         [Category, categoriesRepository as never],
         [Payee, payeesRepository as never],
         [UserPreference, userPreferenceRepository as never],
@@ -179,6 +202,10 @@ describe("BuiltInReportsService", () => {
         },
         MonthlyCategoryBreakdownService,
         CashFlowSankeyService,
+        {
+          provide: InvestmentTransactionsService,
+          useValue: investmentTransactions,
+        },
         { provide: DataSource, useValue: scopedDataSource },
       ],
     }).compile();
@@ -206,8 +233,18 @@ describe("BuiltInReportsService", () => {
 
     it("aggregates spending by parent category with rollup", async () => {
       scopedManager.query.mockResolvedValue([
-        { category_id: "cat-child", currency_code: "USD", total: "150.00" },
-        { category_id: "cat-parent", currency_code: "USD", total: "50.00" },
+        {
+          category_id: "cat-child",
+          currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
+          total: "150.00",
+        },
+        {
+          category_id: "cat-parent",
+          currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
+          total: "50.00",
+        },
       ]);
       categoriesRepository.find.mockResolvedValue([
         mockParentCategory,
@@ -229,7 +266,12 @@ describe("BuiltInReportsService", () => {
 
     it("handles uncategorized transactions (null category_id)", async () => {
       scopedManager.query.mockResolvedValue([
-        { category_id: null, currency_code: "USD", total: "75.50" },
+        {
+          category_id: null,
+          currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
+          total: "75.50",
+        },
       ]);
       categoriesRepository.find.mockResolvedValue([]);
 
@@ -247,7 +289,12 @@ describe("BuiltInReportsService", () => {
 
     it("treats unknown category_id as uncategorized", async () => {
       scopedManager.query.mockResolvedValue([
-        { category_id: "unknown-cat", currency_code: "USD", total: "30.00" },
+        {
+          category_id: "unknown-cat",
+          currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
+          total: "30.00",
+        },
       ]);
       categoriesRepository.find.mockResolvedValue([mockParentCategory]);
 
@@ -264,7 +311,12 @@ describe("BuiltInReportsService", () => {
 
     it("converts foreign currency amounts to default currency", async () => {
       scopedManager.query.mockResolvedValue([
-        { category_id: "cat-parent", currency_code: "EUR", total: "100.00" },
+        {
+          category_id: "cat-parent",
+          currency_code: "EUR",
+          tx_date: FIXTURE_TX_DATE,
+          total: "100.00",
+        },
       ]);
       categoriesRepository.find.mockResolvedValue([mockParentCategory]);
 
@@ -282,6 +334,7 @@ describe("BuiltInReportsService", () => {
       const rawResults = Array.from({ length: 20 }, (_, i) => ({
         category_id: `cat-gen-${i}`,
         currency_code: "USD",
+        tx_date: FIXTURE_TX_DATE,
         total: `${(20 - i) * 10}.00`,
       }));
       const categories: Category[] = Array.from({ length: 20 }, (_, i) => ({
@@ -294,9 +347,10 @@ describe("BuiltInReportsService", () => {
         description: null,
         icon: null,
         color: null,
-        isIncome: false,
+        categoryType: "expense",
         autoSign: null,
         isSystem: false,
+        ...CATEGORY_TAX_DEFAULTS,
         createdAt: new Date(),
       }));
       scopedManager.query.mockResolvedValue(rawResults);
@@ -316,7 +370,12 @@ describe("BuiltInReportsService", () => {
     it("uses default currency USD when user preference not found", async () => {
       userPreferenceRepository.findOne.mockResolvedValue(null);
       scopedManager.query.mockResolvedValue([
-        { category_id: "cat-parent", currency_code: "USD", total: "100.00" },
+        {
+          category_id: "cat-parent",
+          currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
+          total: "100.00",
+        },
       ]);
       categoriesRepository.find.mockResolvedValue([mockParentCategory]);
 
@@ -341,7 +400,12 @@ describe("BuiltInReportsService", () => {
       );
 
       const queryCall = scopedManager.query.mock.calls[0];
-      expect(queryCall[1]).toEqual([mockUserId, "2025-12-31", "2025-01-01"]);
+      expect(queryCall[1]).toEqual([
+        mockUserId,
+        "2025-12-31",
+        "USD",
+        "2025-01-01",
+      ]);
     });
 
     it("omits startDate filter when startDate is undefined", async () => {
@@ -351,13 +415,18 @@ describe("BuiltInReportsService", () => {
       await service.getSpendingByCategory(mockUserId, undefined, "2025-12-31");
 
       const queryCall = scopedManager.query.mock.calls[0];
-      expect(queryCall[1]).toEqual([mockUserId, "2025-12-31"]);
-      expect(queryCall[0]).not.toContain("$3");
+      expect(queryCall[1]).toEqual([mockUserId, "2025-12-31", "USD"]);
+      expect(queryCall[0]).not.toContain("transaction_date >= $");
     });
 
     it("returns color from parent category in response", async () => {
       scopedManager.query.mockResolvedValue([
-        { category_id: "cat-child", currency_code: "USD", total: "100.00" },
+        {
+          category_id: "cat-child",
+          currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
+          total: "100.00",
+        },
       ]);
       categoriesRepository.find.mockResolvedValue([
         mockParentCategory,
@@ -398,12 +467,14 @@ describe("BuiltInReportsService", () => {
           payee_id: "payee-1",
           payee_name: "Starbucks",
           currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
           total: "50.00",
         },
         {
           payee_id: "payee-1",
           payee_name: "Starbucks",
           currency_code: "EUR",
+          tx_date: FIXTURE_TX_DATE,
           total: "20.00",
         },
       ]);
@@ -429,6 +500,7 @@ describe("BuiltInReportsService", () => {
           payee_id: null,
           payee_name: "Corner Store",
           currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
           total: "25.00",
         },
       ]);
@@ -445,11 +517,12 @@ describe("BuiltInReportsService", () => {
       expect(result.data[0].total).toBe(25);
     });
 
-    it("sorts by total descending and limits to top 20", async () => {
+    it("sorts all payees by total descending", async () => {
       const rawResults = Array.from({ length: 25 }, (_, i) => ({
         payee_id: `payee-${i}`,
         payee_name: `Payee ${i}`,
         currency_code: "USD",
+        tx_date: FIXTURE_TX_DATE,
         total: `${(25 - i) * 10}.00`,
       }));
       payeesRepository.findByIds.mockResolvedValue(
@@ -466,7 +539,8 @@ describe("BuiltInReportsService", () => {
         "2025-12-31",
       );
 
-      expect(result.data).toHaveLength(20);
+      expect(result.data).toHaveLength(25);
+      expect(result.totalSpending).toBe(3250);
       expect(result.data[0].total).toBeGreaterThanOrEqual(result.data[1].total);
     });
 
@@ -476,6 +550,7 @@ describe("BuiltInReportsService", () => {
           payee_id: null,
           payee_name: "Cash Payment",
           currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
           total: "10.00",
         },
       ]);
@@ -506,7 +581,12 @@ describe("BuiltInReportsService", () => {
 
     it("aggregates income by parent category with rollup", async () => {
       scopedManager.query.mockResolvedValue([
-        { category_id: "cat-income", currency_code: "USD", total: "5000.00" },
+        {
+          category_id: "cat-income",
+          currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
+          total: "5000.00",
+        },
       ]);
       categoriesRepository.find.mockResolvedValue([mockIncomeCategory]);
 
@@ -524,7 +604,12 @@ describe("BuiltInReportsService", () => {
 
     it("skips uncategorized income (SQL is_income filter excludes them)", async () => {
       scopedManager.query.mockResolvedValue([
-        { category_id: null, currency_code: "USD", total: "200.00" },
+        {
+          category_id: null,
+          currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
+          total: "200.00",
+        },
       ]);
       categoriesRepository.find.mockResolvedValue([]);
 
@@ -540,7 +625,12 @@ describe("BuiltInReportsService", () => {
 
     it("converts income amounts from foreign currencies", async () => {
       scopedManager.query.mockResolvedValue([
-        { category_id: "cat-income", currency_code: "GBP", total: "1000.00" },
+        {
+          category_id: "cat-income",
+          currency_code: "GBP",
+          tx_date: FIXTURE_TX_DATE,
+          total: "1000.00",
+        },
       ]);
       categoriesRepository.find.mockResolvedValue([mockIncomeCategory]);
 
@@ -554,10 +644,11 @@ describe("BuiltInReportsService", () => {
       expect(result.data[0].total).toBe(1270);
     });
 
-    it("limits results to top 15 sources", async () => {
+    it("returns every source and totals all of them", async () => {
       const rawResults = Array.from({ length: 20 }, (_, i) => ({
         category_id: `cat-inc-${i}`,
         currency_code: "USD",
+        tx_date: FIXTURE_TX_DATE,
         total: `${(20 - i) * 100}.00`,
       }));
       const categories: Category[] = Array.from({ length: 20 }, (_, i) => ({
@@ -570,9 +661,10 @@ describe("BuiltInReportsService", () => {
         description: null,
         icon: null,
         color: null,
-        isIncome: true,
+        categoryType: "income",
         autoSign: null,
         isSystem: false,
+        ...CATEGORY_TAX_DEFAULTS,
         createdAt: new Date(),
       }));
       scopedManager.query.mockResolvedValue(rawResults);
@@ -584,7 +676,8 @@ describe("BuiltInReportsService", () => {
         "2025-12-31",
       );
 
-      expect(result.data).toHaveLength(15);
+      expect(result.data).toHaveLength(20);
+      expect(result.totalIncome).toBe(21000);
     });
   });
 
@@ -600,8 +693,278 @@ describe("BuiltInReportsService", () => {
     ) => ({
       period_start: periodStart,
       currency_code: currency,
+      tx_date: FIXTURE_TX_DATE,
       income,
       expenses,
+    });
+
+    describe("includeRealizedGains (issue #3076)", () => {
+      const sale = (
+        transactionDate: string,
+        realizedGain: number | null,
+        symbol = "XYZ",
+      ) => ({
+        transactionDate,
+        symbol,
+        inReportingCurrency: {
+          currency: "USD",
+          proceeds: 1000,
+          costBasis: realizedGain === null ? null : 1000 - realizedGain,
+          realizedGain,
+          missingRatePairs: [],
+        },
+      });
+
+      it("reads no sales and adds nothing when not asked", async () => {
+        scopedManager.query.mockResolvedValue([
+          row("2025-01-01", "5000.00", "4500.00"),
+        ]);
+
+        const result = await service.getIncomeVsExpenses(
+          mockUserId,
+          "2025-01-01",
+          "2025-01-31",
+        );
+
+        expect(investmentTransactions.getRealizedGains).not.toHaveBeenCalled();
+        expect(result.realized).toBeUndefined();
+        expect(result.data[0]).not.toHaveProperty("totalResult");
+      });
+
+      it("adds the issue's example: 5,000 operating + 8,000 - 2,000 = 11,000", async () => {
+        scopedManager.query.mockResolvedValue([
+          row("2025-01-01", "50000.00", "45000.00"),
+        ]);
+        investmentTransactions.getRealizedGains.mockResolvedValue([
+          sale("2025-01-10", 8000),
+          sale("2025-01-20", -2000, "ABC"),
+        ]);
+
+        const result = await service.getIncomeVsExpenses(
+          mockUserId,
+          "2025-01-01",
+          "2025-01-31",
+          { accountIds: ["acc-1"], includeRealizedGains: true },
+        );
+
+        expect(investmentTransactions.getRealizedGains).toHaveBeenCalledWith(
+          mockUserId,
+          {
+            accountIds: ["acc-1"],
+            startDate: "2025-01-01",
+            endDate: "2025-01-31",
+          },
+        );
+        // The operating figures are exactly what they were.
+        expect(result.totals).toMatchObject({
+          income: 50000,
+          expenses: 45000,
+          net: 5000,
+        });
+        expect(result.data[0]).toMatchObject({
+          net: 5000,
+          realizedGains: 8000,
+          realizedLosses: -2000,
+          totalResult: 11000,
+        });
+        expect(result.realized).toEqual({
+          gains: 8000,
+          losses: -2000,
+          net: 6000,
+          totalResult: 11000,
+          knownGains: 8000,
+          knownLosses: -2000,
+          knownNet: 6000,
+          knownTotalResult: 11000,
+          unknownCount: 0,
+          unknownSecurities: [],
+          missingRatePairs: [],
+        });
+      });
+
+      it("reads every account's sales when no account is chosen", async () => {
+        scopedManager.query.mockResolvedValue([]);
+
+        await service.getIncomeVsExpenses(mockUserId, undefined, "2025-03-31", {
+          accountIds: [],
+          includeRealizedGains: true,
+        });
+
+        expect(investmentTransactions.getRealizedGains).toHaveBeenCalledWith(
+          mockUserId,
+          {
+            accountIds: undefined,
+            startDate: undefined,
+            endDate: "2025-03-31",
+          },
+        );
+      });
+
+      it("keeps a month only a sale touched as a bar when there is no start date", async () => {
+        scopedManager.query.mockResolvedValue([
+          row("2025-01-01", "100.00", "50.00"),
+        ]);
+        investmentTransactions.getRealizedGains.mockResolvedValue([
+          sale("2025-03-15", 300),
+        ]);
+
+        const result = await service.getIncomeVsExpenses(
+          mockUserId,
+          undefined,
+          "2025-03-31",
+          { includeRealizedGains: true },
+        );
+
+        expect(result.data.map((d) => d.period)).toEqual([
+          "2025-01",
+          "2025-03",
+        ]);
+        expect(result.data[1]).toMatchObject({
+          income: 0,
+          realizedGains: 300,
+          totalResult: 300,
+        });
+      });
+
+      it("puts a sale in the week it fell in on a weekly bucket", async () => {
+        scopedManager.query.mockResolvedValue([]);
+        investmentTransactions.getRealizedGains.mockResolvedValue([
+          // A Wednesday; the week starts on Sunday 2025-01-05.
+          sale("2025-01-08", 50),
+        ]);
+
+        const result = await service.getIncomeVsExpenses(
+          mockUserId,
+          "2025-01-05",
+          "2025-01-18",
+          { bucket: "week", weekStartsOn: 0, includeRealizedGains: true },
+        );
+
+        expect(result.data.map((d) => [d.period, d.realizedGains])).toEqual([
+          ["2025-01-05", 50],
+          ["2025-01-12", 0],
+        ]);
+      });
+
+      it("withholds the realized totals while a sale's gain is unknown, and names it", async () => {
+        scopedManager.query.mockResolvedValue([
+          row("2025-01-01", "1000.00", "400.00"),
+        ]);
+        investmentTransactions.getRealizedGains.mockResolvedValue([
+          sale("2025-01-10", 100),
+          sale("2025-01-11", null, "NOBASIS"),
+          {
+            ...sale("2025-01-12", null, "FOREIGN"),
+            inReportingCurrency: {
+              currency: "USD",
+              proceeds: null,
+              costBasis: null,
+              realizedGain: null,
+              missingRatePairs: ["GBP->USD"],
+            },
+          },
+        ]);
+
+        const result = await service.getIncomeVsExpenses(
+          mockUserId,
+          "2025-01-01",
+          "2025-01-31",
+          { includeRealizedGains: true },
+        );
+
+        expect(result.realized).toMatchObject({
+          gains: null,
+          losses: null,
+          net: null,
+          totalResult: null,
+          knownGains: 100,
+          knownTotalResult: 700,
+          unknownCount: 2,
+          unknownSecurities: ["FOREIGN", "NOBASIS"],
+          missingRatePairs: ["GBP->USD"],
+        });
+        // The operating totals are not touched by a realized gap.
+        expect(result.totals.net).toBe(600);
+      });
+
+      it.each([
+        ["a category group filter", { categoryGroupIds: ["none"] }],
+        ["the category group breakdown", { groupBy: "categoryGroup" as const }],
+      ])(
+        "reads no sales and adds no realized figures under %s",
+        async (_name, groupOptions) => {
+          scopedManager.query.mockResolvedValue([]);
+          categoriesRepository.find.mockResolvedValue([]);
+
+          const result = await service.getIncomeVsExpenses(
+            mockUserId,
+            "2025-01-01",
+            "2025-01-31",
+            { ...groupOptions, includeRealizedGains: true },
+          );
+
+          expect(
+            investmentTransactions.getRealizedGains,
+          ).not.toHaveBeenCalled();
+          expect(result.realized).toBeUndefined();
+          expect(result.data[0]).not.toHaveProperty("totalResult");
+        },
+      );
+
+      it("counts a gain stated in another currency as unknown", async () => {
+        scopedManager.query.mockResolvedValue([]);
+        investmentTransactions.getRealizedGains.mockResolvedValue([
+          {
+            ...sale("2025-01-10", 100),
+            inReportingCurrency: {
+              currency: "CAD",
+              proceeds: 1000,
+              costBasis: 900,
+              realizedGain: 100,
+              missingRatePairs: [],
+            },
+          },
+        ]);
+
+        const result = await service.getIncomeVsExpenses(
+          mockUserId,
+          "2025-01-01",
+          "2025-01-31",
+          { includeRealizedGains: true },
+        );
+
+        expect(result.data[0].realizedGains).toBe(0);
+        expect(result.realized).toMatchObject({
+          gains: null,
+          knownGains: 0,
+          unknownCount: 1,
+        });
+      });
+
+      it("withholds the total result while an operating row could not be converted", async () => {
+        scopedManager.query.mockResolvedValue([
+          row("2025-01-01", "1000.00", "400.00"),
+          row("2025-01-01", "10.00", "0.00", "XXX"),
+        ]);
+        investmentTransactions.getRealizedGains.mockResolvedValue([
+          sale("2025-01-10", 100),
+        ]);
+
+        const result = await service.getIncomeVsExpenses(
+          mockUserId,
+          "2025-01-01",
+          "2025-01-31",
+          { includeRealizedGains: true },
+        );
+
+        expect(result.totals.net).toBeNull();
+        expect(result.realized).toMatchObject({
+          gains: 100,
+          net: 100,
+          totalResult: null,
+          knownTotalResult: 700,
+        });
+      });
     });
 
     it("draws a zero bar for a month nothing happened in", async () => {
@@ -707,18 +1070,21 @@ describe("BuiltInReportsService", () => {
           month: "2025-01",
           category_id: "cat-child",
           currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
           total: "100.00",
         },
         {
           month: "2025-01",
           category_id: "cat-parent",
           currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
           total: "50.00",
         },
         {
           month: "2025-02",
           category_id: "cat-child",
           currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
           total: "120.00",
         },
       ]);
@@ -752,9 +1118,10 @@ describe("BuiltInReportsService", () => {
         description: null,
         icon: null,
         color: null,
-        isIncome: false,
+        categoryType: "expense",
         autoSign: null,
         isSystem: false,
+        ...CATEGORY_TAX_DEFAULTS,
         createdAt: new Date(),
       }));
 
@@ -762,6 +1129,7 @@ describe("BuiltInReportsService", () => {
         month: "2025-01",
         category_id: c.id,
         currency_code: "USD",
+        tx_date: FIXTURE_TX_DATE,
         total: `${(12 - i) * 10}.00`,
       }));
 
@@ -783,12 +1151,14 @@ describe("BuiltInReportsService", () => {
           month: "2025-03",
           category_id: "cat-parent",
           currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
           total: "100.00",
         },
         {
           month: "2025-01",
           category_id: "cat-parent",
           currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
           total: "200.00",
         },
       ]);
@@ -812,7 +1182,7 @@ describe("BuiltInReportsService", () => {
     it("returns data for the requested number of years with zero-filled months", async () => {
       scopedManager.query.mockResolvedValue([]);
 
-      const result = await service.getYearOverYear(mockUserId, 3);
+      const result = await service.getYearOverYear(mockUserId, lastYears(3));
 
       expect(result.data).toHaveLength(3);
       result.data.forEach((yearData) => {
@@ -840,6 +1210,7 @@ describe("BuiltInReportsService", () => {
           year: currentYear,
           month: 1,
           currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
           income: "5000.00",
           expenses: "3000.00",
         },
@@ -847,12 +1218,13 @@ describe("BuiltInReportsService", () => {
           year: currentYear,
           month: 6,
           currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
           income: "5500.00",
           expenses: "2500.00",
         },
       ]);
 
-      const result = await service.getYearOverYear(mockUserId, 1);
+      const result = await service.getYearOverYear(mockUserId, lastYears(1));
 
       expect(result.data).toHaveLength(1);
       const yearData = result.data[0];
@@ -879,6 +1251,7 @@ describe("BuiltInReportsService", () => {
           year: currentYear,
           month: 3,
           currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
           income: "1000.00",
           expenses: "500.00",
         },
@@ -886,12 +1259,13 @@ describe("BuiltInReportsService", () => {
           year: currentYear,
           month: 3,
           currency_code: "EUR",
+          tx_date: FIXTURE_TX_DATE,
           income: "1000.00",
           expenses: "200.00",
         },
       ]);
 
-      const result = await service.getYearOverYear(mockUserId, 1);
+      const result = await service.getYearOverYear(mockUserId, lastYears(1));
 
       const march = result.data[0].months[2];
       // USD: 1000 income, 500 expenses
@@ -908,21 +1282,22 @@ describe("BuiltInReportsService", () => {
           year: currentYear,
           month: 1,
           currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
           income: "100.333",
           expenses: "50.666",
         },
       ]);
 
-      const result = await service.getYearOverYear(mockUserId, 1);
+      const result = await service.getYearOverYear(mockUserId, lastYears(1));
 
-      expect(yearData(result, currentYear).totals.income).toBe(100.333);
-      expect(yearData(result, currentYear).totals.expenses).toBe(50.666);
+      expect(yearData(result, currentYear).totals.income).toBe(100.33);
+      expect(yearData(result, currentYear).totals.expenses).toBe(50.67);
     });
 
     it("sorts year data in ascending order", async () => {
       scopedManager.query.mockResolvedValue([]);
 
-      const result = await service.getYearOverYear(mockUserId, 3);
+      const result = await service.getYearOverYear(mockUserId, lastYears(3));
 
       for (let i = 1; i < result.data.length; i++) {
         expect(result.data[i].year).toBeGreaterThan(result.data[i - 1].year);
@@ -933,10 +1308,15 @@ describe("BuiltInReportsService", () => {
       scopedManager.query.mockResolvedValue([]);
       const currentYear = new Date().getFullYear();
 
-      await service.getYearOverYear(mockUserId, 3);
+      await service.getYearOverYear(mockUserId, lastYears(3));
 
       const queryCall = scopedManager.query.mock.calls[0];
-      expect(queryCall[1]).toEqual([mockUserId, currentYear - 2, currentYear]);
+      expect(queryCall[1]).toEqual([
+        mockUserId,
+        currentYear - 2,
+        currentYear,
+        "USD",
+      ]);
     });
   });
 
@@ -968,6 +1348,7 @@ describe("BuiltInReportsService", () => {
           day_of_week: 0,
           category_id: "cat-parent",
           currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
           tx_count: 3,
           total: "150.00",
         },
@@ -975,6 +1356,7 @@ describe("BuiltInReportsService", () => {
           day_of_week: 6,
           category_id: "cat-parent",
           currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
           tx_count: 2,
           total: "100.00",
         },
@@ -982,6 +1364,7 @@ describe("BuiltInReportsService", () => {
           day_of_week: 1,
           category_id: "cat-parent",
           currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
           tx_count: 5,
           total: "200.00",
         },
@@ -989,6 +1372,7 @@ describe("BuiltInReportsService", () => {
           day_of_week: 3,
           category_id: "cat-parent",
           currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
           tx_count: 4,
           total: "180.00",
         },
@@ -1013,6 +1397,7 @@ describe("BuiltInReportsService", () => {
           day_of_week: 2,
           category_id: null,
           currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
           tx_count: 1,
           total: "50.00",
         },
@@ -1042,9 +1427,10 @@ describe("BuiltInReportsService", () => {
         description: null,
         icon: null,
         color: null,
-        isIncome: false,
+        categoryType: "expense",
         autoSign: null,
         isSystem: false,
+        ...CATEGORY_TAX_DEFAULTS,
         createdAt: new Date(),
       }));
 
@@ -1052,6 +1438,7 @@ describe("BuiltInReportsService", () => {
         day_of_week: i % 7,
         category_id: c.id,
         currency_code: "USD",
+        tx_date: FIXTURE_TX_DATE,
         tx_count: 1,
         total: `${(12 - i) * 10}.00`,
       }));
@@ -1081,6 +1468,7 @@ describe("BuiltInReportsService", () => {
           payee_id: null,
           payee_name: "Store",
           currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
           category_id: null,
           amount: "50.00",
         })),
@@ -1106,6 +1494,7 @@ describe("BuiltInReportsService", () => {
         payee_id: null,
         payee_name: "Normal Store",
         currency_code: "USD",
+        tx_date: FIXTURE_TX_DATE,
         category_id: null,
         amount: "50.00",
       }));
@@ -1119,6 +1508,7 @@ describe("BuiltInReportsService", () => {
         payee_id: null,
         payee_name: "Big Purchase",
         currency_code: "USD",
+        tx_date: FIXTURE_TX_DATE,
         category_id: null,
         amount: "5000.00",
       };
@@ -1148,6 +1538,7 @@ describe("BuiltInReportsService", () => {
         payee_id: null,
         payee_name: "Store",
         currency_code: "USD",
+        tx_date: FIXTURE_TX_DATE,
         category_id: null,
         amount: "100.00",
       }));
@@ -1174,6 +1565,7 @@ describe("BuiltInReportsService", () => {
         payee_id: null,
         payee_name: "Normal Store",
         currency_code: "USD",
+        tx_date: FIXTURE_TX_DATE,
         category_id: null,
         amount: "10.00",
       }));
@@ -1188,6 +1580,7 @@ describe("BuiltInReportsService", () => {
         payee_id: null,
         payee_name: "Outlier 1",
         currency_code: "USD",
+        tx_date: FIXTURE_TX_DATE,
         category_id: null,
         amount: "500.00",
       });
@@ -1201,6 +1594,7 @@ describe("BuiltInReportsService", () => {
         payee_id: null,
         payee_name: "Outlier 2",
         currency_code: "USD",
+        tx_date: FIXTURE_TX_DATE,
         category_id: null,
         amount: "1000.00",
       });
@@ -1229,114 +1623,159 @@ describe("BuiltInReportsService", () => {
   // getTaxSummary
   // ---------------------------------------------------------------------------
   describe("getTaxSummary", () => {
-    it("returns zero totals when no transactions exist", async () => {
+    it("returns no sections and zero totals when no transactions exist", async () => {
       scopedManager.query.mockResolvedValue([]);
       categoriesRepository.find.mockResolvedValue([]);
 
       const result = await service.getTaxSummary(mockUserId, 2025);
 
+      const zero = { headline: 0, known: 0 };
       expect(result.totals).toEqual({
-        income: 0,
-        expenses: 0,
-        deductible: 0,
-        knownIncome: 0,
-        knownExpenses: 0,
-        knownDeductible: 0,
+        taxableIncome: zero,
+        nonTaxableIncome: zero,
+        deductible: zero,
+        deductibleClaimable: zero,
+        credit: zero,
+        creditClaimable: zero,
+        taxPaid: zero,
       });
-      expect(result.incomeBySource).toEqual([]);
-      expect(result.deductibleExpenses).toEqual([]);
-      expect(result.allExpenses).toEqual([]);
+      expect(result.sections).toEqual([]);
+      expect(result.untrackedCategoryCount).toBe(0);
     });
 
-    it("separates income and expenses by category", async () => {
+    it("counts the income and expense categories that moved without being tax-included", async () => {
       scopedManager.query.mockResolvedValue([
         {
           category_id: "cat-income",
           currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
           amount: "5000.00",
         },
         {
-          category_id: "cat-parent",
+          category_id: "cat-medical",
           currency_code: "USD",
-          amount: "-1200.00",
+          tx_date: FIXTURE_TX_DATE,
+          amount: "-500.00",
+        },
+        {
+          category_id: null,
+          currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
+          amount: "-40.00",
         },
       ]);
       categoriesRepository.find.mockResolvedValue([
         mockIncomeCategory,
-        mockParentCategory,
-      ]);
-
-      const result = await service.getTaxSummary(mockUserId, 2025);
-
-      expect(result.totals.income).toBe(5000);
-      expect(result.totals.expenses).toBe(1200);
-      expect(result.incomeBySource).toHaveLength(1);
-      expect(result.incomeBySource[0].name).toBe("Salary");
-      expect(result.allExpenses).toHaveLength(1);
-      expect(result.allExpenses[0].name).toBe("Food & Dining");
-    });
-
-    it("identifies tax-deductible expenses based on category name keywords", async () => {
-      scopedManager.query.mockResolvedValue([
-        {
-          category_id: "cat-medical",
-          currency_code: "USD",
-          amount: "-500.00",
-        },
-        {
-          category_id: "cat-parent",
-          currency_code: "USD",
-          amount: "-300.00",
-        },
-      ]);
-      categoriesRepository.find.mockResolvedValue([
         mockMedicalCategory,
-        mockParentCategory,
       ]);
 
       const result = await service.getTaxSummary(mockUserId, 2025);
 
-      expect(result.deductibleExpenses).toHaveLength(1);
-      expect(result.deductibleExpenses[0].name).toBe("Medical Expenses");
-      expect(result.deductibleExpenses[0].total).toBe(500);
-      expect(result.totals.deductible).toBe(500);
+      // A category's name no longer makes it deductible: nothing is shown
+      // until a category is included on tax reports.
+      expect(result.sections).toEqual([]);
+      expect(result.totals.deductible).toEqual({ headline: 0, known: 0 });
+      expect(result.untrackedCategoryCount).toBe(2);
     });
 
-    it("does not cancel an income child against an expense child under one parent", async () => {
-      const parent = { ...mockParentCategory, id: "p", name: "Employment" };
-      scopedManager.query.mockResolvedValue([
-        { category_id: "c-sal", currency_code: "USD", amount: "50000.00" },
-        { category_id: "c-union", currency_code: "USD", amount: "-500.00" },
-      ]);
-      categoriesRepository.find.mockResolvedValue([
-        parent,
-        { ...mockIncomeCategory, id: "c-sal", name: "Salary", parentId: "p" },
-        {
-          ...mockParentCategory,
-          id: "c-union",
-          name: "Union dues",
-          parentId: "p",
-        },
-      ]);
-
-      const result = await service.getTaxSummary(mockUserId, 2025);
-
-      expect(result.totals.income).toBe(50000);
-      expect(result.totals.expenses).toBe(500);
-      expect(result.totals.deductible).toBe(500);
-    });
-
-    it("does not cancel uncategorized income against uncategorized spending", async () => {
-      scopedManager.query.mockResolvedValue([
-        { category_id: null, currency_code: "USD", amount: "1000.00" },
-        { category_id: null, currency_code: "USD", amount: "-400.00" },
-      ]);
+    it("answers the model's shape for the tax year the user's day falls in", async () => {
+      scopedManager.query.mockResolvedValue([]);
       categoriesRepository.find.mockResolvedValue([]);
 
-      const result = await service.getTaxSummary(mockUserId, 2025);
+      const result = await service.getLlmTaxSummary(
+        mockUserId,
+        undefined,
+        "2026-03-01",
+      );
 
-      expect(result.totals.income).toBe(1000);
-      expect(result.totals.expenses).toBe(400);
+      expect(result).toMatchObject({
+        taxYear: { year: 2026, label: "2026" },
+        currency: "USD",
+        fxComplete: true,
+        sections: [],
+        categoryCount: 0,
+        truncated: false,
+      });
+      expect(result.totals.deductible).toBe(0);
+      expect(scopedManager.query.mock.calls[0][1].slice(1, 3)).toEqual([
+        "2026-01-01",
+        "2026-12-31",
+      ]);
+    });
+
+    it("names a retirement plan to its owner and not to a delegate acting for them", async () => {
+      const figures = {
+        total: 600,
+        knownTotal: 600,
+        claimable: 600,
+        knownClaimable: 600,
+      };
+      scopedManager.query.mockResolvedValue([]);
+      categoriesRepository.find.mockResolvedValue([]);
+      const response = await service.getTaxSummary(mockUserId, 2026);
+      const spy = jest
+        .spyOn(TaxRecurringReportsService.prototype, "getTaxSummary")
+        .mockResolvedValue({
+          ...response,
+          sections: [
+            {
+              treatment: "DEDUCTIBLE",
+              ...figures,
+              forms: [
+                {
+                  formId: null,
+                  formName: null,
+                  copy: null,
+                  ...figures,
+                  lines: [
+                    {
+                      lineId: null,
+                      lineNumber: null,
+                      lineName: null,
+                      ...figures,
+                      transactionCount: 1,
+                      withAttachmentCount: 0,
+                      categories: [],
+                      plans: [
+                        {
+                          planId: "plan-1",
+                          kindId: "kind-1",
+                          name: "Ken's RRSP: Contribution",
+                          startDate: "2026-03-03",
+                          endDate: "2027-03-01",
+                          aligned: false,
+                          ...figures,
+                          transactionCount: 1,
+                          withAttachmentCount: 0,
+                          missingCurrencies: [],
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        });
+      const planAs = (realUserId: string) =>
+        requestContextStorage.run({ userId: mockUserId, realUserId }, () =>
+          service
+            .getLlmTaxSummary(mockUserId, 2026, "2026-06-01")
+            .then((s) => s.sections[0].forms[0].lines[0].plans?.[0]),
+        );
+
+      expect(await planAs(mockUserId)).toMatchObject({
+        name: "Ken's RRSP: Contribution",
+        total: 600,
+      });
+      const delegated = await planAs("delegate-1");
+      expect(delegated).toMatchObject({
+        name: "Retirement plan contribution",
+        total: 600,
+        startDate: "2026-03-03",
+      });
+      expect(JSON.stringify(delegated)).not.toContain("RRSP");
+      spy.mockRestore();
     });
 
     it("passes correct year date range to the query", async () => {
@@ -1346,41 +1785,12 @@ describe("BuiltInReportsService", () => {
       await service.getTaxSummary(mockUserId, 2025);
 
       const queryCall = scopedManager.query.mock.calls[0];
-      expect(queryCall[1]).toEqual([mockUserId, "2025-01-01", "2025-12-31"]);
-    });
-
-    it("converts foreign currency amounts for tax calculations", async () => {
-      scopedManager.query.mockResolvedValue([
-        {
-          category_id: "cat-income",
-          currency_code: "EUR",
-          amount: "1000.00",
-        },
+      expect(queryCall[1]).toEqual([
+        mockUserId,
+        "2025-01-01",
+        "2025-12-31",
+        "USD",
       ]);
-      categoriesRepository.find.mockResolvedValue([mockIncomeCategory]);
-
-      const result = await service.getTaxSummary(mockUserId, 2025);
-
-      // EUR->USD rate is 1.1
-      expect(result.totals.income).toBe(1100);
-    });
-
-    it("uses parent category name for display when child has a parent", async () => {
-      scopedManager.query.mockResolvedValue([
-        {
-          category_id: "cat-child",
-          currency_code: "USD",
-          amount: "-100.00",
-        },
-      ]);
-      categoriesRepository.find.mockResolvedValue([
-        mockParentCategory,
-        mockChildCategory,
-      ]);
-
-      const result = await service.getTaxSummary(mockUserId, 2025);
-
-      expect(result.allExpenses[0].name).toBe("Food & Dining");
     });
   });
 
@@ -1412,6 +1822,7 @@ describe("BuiltInReportsService", () => {
           payee_name: "Netflix",
           category_name: "Entertainment",
           currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
           occurrences: 6,
           total_amount: "90.00",
           last_transaction_date: new Date("2025-06-15"),
@@ -1436,6 +1847,7 @@ describe("BuiltInReportsService", () => {
           payee_name: "Weekly Sub",
           category_name: null,
           currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
           occurrences: 24,
           total_amount: "120.00",
           last_transaction_date: new Date("2025-06-01"),
@@ -1446,6 +1858,7 @@ describe("BuiltInReportsService", () => {
           payee_name: "Biweekly",
           category_name: null,
           currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
           occurrences: 12,
           total_amount: "240.00",
           last_transaction_date: new Date("2025-06-01"),
@@ -1456,6 +1869,7 @@ describe("BuiltInReportsService", () => {
           payee_name: "Occasional",
           category_name: null,
           currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
           occurrences: 3,
           total_amount: "150.00",
           last_transaction_date: new Date("2025-06-01"),
@@ -1481,6 +1895,7 @@ describe("BuiltInReportsService", () => {
           payee_name: "Global Shop",
           category_name: "Shopping",
           currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
           occurrences: 3,
           total_amount: "100.00",
           last_transaction_date: new Date("2025-05-01"),
@@ -1491,6 +1906,7 @@ describe("BuiltInReportsService", () => {
           payee_name: "Global Shop",
           category_name: "Shopping",
           currency_code: "EUR",
+          tx_date: FIXTURE_TX_DATE,
           occurrences: 3,
           total_amount: "50.00",
           last_transaction_date: new Date("2025-06-01"),
@@ -1503,8 +1919,8 @@ describe("BuiltInReportsService", () => {
       // USD: 100 + EUR: 50 * 1.1 = 155
       expect(result.data[0].totalAmount).toBe(155);
       expect(result.data[0].occurrences).toBe(6);
-      // Average: 155 / 6 = 25.8333 (4dp storage precision)
-      expect(result.data[0].averageAmount).toBe(25.8333);
+      // Average: 155 / 6 = 25.8333..., rounded once at USD's two places
+      expect(result.data[0].averageAmount).toBe(25.83);
     });
 
     it("calculates summary correctly", async () => {
@@ -1515,6 +1931,7 @@ describe("BuiltInReportsService", () => {
           payee_name: "Sub1",
           category_name: null,
           currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
           occurrences: 6,
           total_amount: "600.00",
           last_transaction_date: new Date("2025-06-01"),
@@ -1525,6 +1942,7 @@ describe("BuiltInReportsService", () => {
           payee_name: "Sub2",
           category_name: null,
           currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
           occurrences: 6,
           total_amount: "300.00",
           last_transaction_date: new Date("2025-06-01"),
@@ -1592,6 +2010,7 @@ describe("BuiltInReportsService", () => {
           id: "tx-1",
           transaction_date: new Date("2025-01-15"),
           currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
           amount: "1480.00",
           payee_name_normalized: "landlord llc",
         },
@@ -1599,6 +2018,7 @@ describe("BuiltInReportsService", () => {
           id: "tx-2",
           transaction_date: new Date("2025-02-15"),
           currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
           amount: "1500.00",
           payee_name_normalized: "landlord llc",
         },
@@ -1632,6 +2052,7 @@ describe("BuiltInReportsService", () => {
           id: "tx-1",
           transaction_date: new Date("2025-01-15"),
           currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
           amount: "50.00", // 50% of expected, outside 20% tolerance
           payee_name_normalized: "isp corp",
         },
@@ -1644,6 +2065,81 @@ describe("BuiltInReportsService", () => {
       );
 
       expect(result.billPayments).toHaveLength(0);
+    });
+
+    it("matches an estimated bill's payments by category and direction, whatever their amount (issue #2096)", async () => {
+      scopedManager.query.mockResolvedValueOnce([
+        {
+          id: "sched-1",
+          name: "Heating",
+          amount: "-100.00",
+          amount_is_estimated: true,
+          category_id: "cat-heat",
+          payee_name: "Gas Co",
+        },
+      ]);
+
+      scopedManager.query.mockResolvedValueOnce([
+        {
+          id: "tx-1",
+          transaction_date: new Date("2025-01-15"),
+          currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
+          // A winter bill, far outside the snapshot's 20% band.
+          amount: "260.00",
+          amount_sign: "-1",
+          category_id: "cat-heat",
+          payee_name_normalized: "gas co",
+        },
+        {
+          // A refund from the biller is not a payment of the bill.
+          id: "tx-2",
+          transaction_date: new Date("2025-02-15"),
+          currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
+          amount: "80.00",
+          amount_sign: "1",
+          category_id: "cat-heat",
+          payee_name_normalized: "gas co",
+        },
+        {
+          // Nor is another purchase from the same payee.
+          id: "tx-3",
+          transaction_date: new Date("2025-03-15"),
+          currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
+          amount: "400.00",
+          amount_sign: "-1",
+          category_id: "cat-household",
+          payee_name_normalized: "gas co",
+        },
+        {
+          // A split payment counts its heating line, as the estimate does.
+          id: "tx-4",
+          transaction_date: new Date("2025-04-15"),
+          currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
+          amount: "205.00",
+          amount_sign: "-1",
+          category_id: null,
+          split_lines: [
+            { categoryId: "cat-heat", amount: "-200.00" },
+            { categoryId: "cat-fees", amount: "-5.00" },
+          ],
+          payee_name_normalized: "gas co",
+        },
+      ]);
+
+      const result = await service.getBillPaymentHistory(
+        mockUserId,
+        "2025-01-01",
+        "2025-12-31",
+      );
+
+      expect(result.billPayments).toHaveLength(1);
+      expect(result.billPayments[0].paymentCount).toBe(2);
+      // 260 plus the 200 heating line, not the 205 parent.
+      expect(result.billPayments[0].totalPaid).toBe(460);
     });
 
     it("calculates summary statistics correctly", async () => {
@@ -1667,6 +2163,7 @@ describe("BuiltInReportsService", () => {
           id: "tx-1",
           transaction_date: new Date("2025-01-15"),
           currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
           amount: "1500.00",
           payee_name_normalized: "landlord",
         },
@@ -1674,6 +2171,7 @@ describe("BuiltInReportsService", () => {
           id: "tx-2",
           transaction_date: new Date("2025-02-15"),
           currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
           amount: "1500.00",
           payee_name_normalized: "landlord",
         },
@@ -1681,6 +2179,7 @@ describe("BuiltInReportsService", () => {
           id: "tx-3",
           transaction_date: new Date("2025-01-20"),
           currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
           amount: "100.00",
           payee_name_normalized: "isp",
         },
@@ -1723,6 +2222,7 @@ describe("BuiltInReportsService", () => {
             id: "tx-1",
             transaction_date: "2025-06-15",
             currency_code: "EUR",
+            tx_date: FIXTURE_TX_DATE,
             amount: "-50.00",
             payee_name: "Unknown Shop",
             description: "Misc purchase",
@@ -1733,6 +2233,7 @@ describe("BuiltInReportsService", () => {
         .mockResolvedValueOnce([
           {
             currency_code: "EUR",
+            tx_date: FIXTURE_TX_DATE,
             total_count: "1",
             expense_count: "1",
             expense_total: "50.00",
@@ -1758,6 +2259,7 @@ describe("BuiltInReportsService", () => {
       scopedManager.query.mockResolvedValueOnce([]).mockResolvedValueOnce([
         {
           currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
           total_count: "5",
           expense_count: "3",
           expense_total: "300.00",
@@ -1766,6 +2268,7 @@ describe("BuiltInReportsService", () => {
         },
         {
           currency_code: "EUR",
+          tx_date: FIXTURE_TX_DATE,
           total_count: "2",
           expense_count: "1",
           expense_total: "100.00",
@@ -1814,7 +2317,7 @@ describe("BuiltInReportsService", () => {
 
       // First query params should only have userId, endDate, and limit
       const firstQueryParams = scopedManager.query.mock.calls[0][1];
-      expect(firstQueryParams).toEqual([mockUserId, "2025-12-31", 500]);
+      expect(firstQueryParams).toEqual([mockUserId, "2025-12-31", "USD", 500]);
     });
   });
 
@@ -1845,6 +2348,7 @@ describe("BuiltInReportsService", () => {
           payee_name: "Starbucks",
           description: "Coffee",
           account_name: "Checking",
+          account_id: "acct-checking",
         },
         {
           id: "tx-2",
@@ -1853,6 +2357,7 @@ describe("BuiltInReportsService", () => {
           payee_name: "Starbucks",
           description: "Coffee",
           account_name: "Credit Card",
+          account_id: "acct-credit",
         },
       ]);
 
@@ -1977,6 +2482,7 @@ describe("BuiltInReportsService", () => {
           id: "tx-1",
           transaction_date: "2025-06-15",
           amount: "-100.00",
+          currency_code: "USD",
           payee_name: "Store",
           description: null,
           account_name: "Checking",
@@ -1985,6 +2491,7 @@ describe("BuiltInReportsService", () => {
           id: "tx-2",
           transaction_date: "2025-06-15",
           amount: "-100.00",
+          currency_code: "USD",
           payee_name: "Store",
           description: null,
           account_name: "Credit Card",
@@ -1993,6 +2500,7 @@ describe("BuiltInReportsService", () => {
           id: "tx-3",
           transaction_date: "2025-06-15",
           amount: "-100.00",
+          currency_code: "USD",
           payee_name: "Store",
           description: null,
           account_name: "Other",
@@ -2019,6 +2527,7 @@ describe("BuiltInReportsService", () => {
           payee_name: "Store A",
           description: null,
           account_name: "Checking",
+          account_id: "acct-checking",
         },
         {
           id: "tx-a2",
@@ -2027,6 +2536,7 @@ describe("BuiltInReportsService", () => {
           payee_name: "Store A",
           description: null,
           account_name: "Credit",
+          account_id: "acct-credit",
         },
         // Medium confidence pair (same date, amount, one payee missing)
         {
@@ -2036,6 +2546,7 @@ describe("BuiltInReportsService", () => {
           payee_name: "Store X",
           description: null,
           account_name: "Checking",
+          account_id: "acct-checking",
         },
         {
           id: "tx-b2",
@@ -2044,6 +2555,7 @@ describe("BuiltInReportsService", () => {
           payee_name: null,
           description: null,
           account_name: "Credit",
+          account_id: "acct-credit",
         },
       ]);
 
@@ -2066,7 +2578,12 @@ describe("BuiltInReportsService", () => {
     it("uses inverse rate when direct rate is not available", async () => {
       // CAD->USD: no direct rate exists, but USD->CAD = 1.36 does
       scopedManager.query.mockResolvedValue([
-        { category_id: "cat-parent", currency_code: "CAD", total: "136.00" },
+        {
+          category_id: "cat-parent",
+          currency_code: "CAD",
+          tx_date: FIXTURE_TX_DATE,
+          total: "136.00",
+        },
       ]);
       categoriesRepository.find.mockResolvedValue([mockParentCategory]);
 
@@ -2084,7 +2601,12 @@ describe("BuiltInReportsService", () => {
       // JPY has no rate in our mock rates. The report used to add the raw yen
       // to a dollar total, which is a wrong number rather than a missing one.
       scopedManager.query.mockResolvedValue([
-        { category_id: "cat-parent", currency_code: "JPY", total: "1000.00" },
+        {
+          category_id: "cat-parent",
+          currency_code: "JPY",
+          tx_date: FIXTURE_TX_DATE,
+          total: "1000.00",
+        },
       ]);
       categoriesRepository.find.mockResolvedValue([mockParentCategory]);
 
@@ -2103,7 +2625,12 @@ describe("BuiltInReportsService", () => {
 
     it("does not convert when currency matches default", async () => {
       scopedManager.query.mockResolvedValue([
-        { category_id: "cat-parent", currency_code: "USD", total: "250.00" },
+        {
+          category_id: "cat-parent",
+          currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
+          total: "250.00",
+        },
       ]);
       categoriesRepository.find.mockResolvedValue([mockParentCategory]);
 
@@ -2142,6 +2669,7 @@ describe("BuiltInReportsService", () => {
           month: "2025-01",
           category_id: "cat-child",
           currency_code: "USD",
+          tx_date: FIXTURE_TX_DATE,
           deposits: "0.00",
           withdrawals: "100.00",
         },

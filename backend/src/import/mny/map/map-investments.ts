@@ -1,7 +1,14 @@
-import { randomUUID } from "node:crypto";
+import {
+  actionTakesIncomeCategory,
+  isCashDistribution,
+} from "../../../securities/investment-charges.util";
 import { AccountSubType } from "../../../accounts/entities/account.entity";
 import { InvestmentAction } from "../../../securities/entities/investment-transaction.entity";
-import { baseInvestmentAction } from "../../../securities/investment-replay.util";
+import { InvestmentChargeKind } from "../../../securities/entities/investment-transaction-charge.entity";
+import {
+  baseInvestmentAction,
+  OPTION_EVENT_ACTIONS,
+} from "../../../securities/investment-replay.util";
 import {
   disposalCashAmount,
   proceedsExcludingAccruedInterest,
@@ -32,13 +39,11 @@ import {
 } from "../model/mny-model";
 import {
   hasInvestmentDetail,
+  MNY_ACTION,
   isUnconfirmedInvestmentAction,
   mapInvestmentAction,
 } from "../model/mny-actions";
-import {
-  MONEY99_STOCK_OPTION_ACTIONS,
-  MnyFileFormat,
-} from "../model/mny-money99";
+import { MnyFileFormat } from "../model/mny-money99";
 import { MnyBill, MnyTransaction } from "../model/mny-rows";
 import { MnyWarning, MnyWarningRow } from "../model/mny-warnings";
 import { MnyInvestmentData } from "../tables/read-investments";
@@ -46,6 +51,7 @@ import { cashKeyByAccountKey } from "./map-reference";
 import { transactionTagHandles } from "./map-classifications";
 import { MnyTransactionData } from "../tables/read-transactions";
 import { ExchangeRateRow } from "../writers/write-prices";
+import { JournalIds, moneyJournalIds, orderForReplay } from "./replay-order";
 
 /**
  * `TRN` rows carrying a security, mapped onto Monize investment transactions.
@@ -86,7 +92,13 @@ const ZERO_TOTAL_ACTIONS: ReadonlySet<InvestmentAction> = new Set([
   InvestmentAction.TRANSFER_IN,
   InvestmentAction.TRANSFER_OUT,
   InvestmentAction.SPLIT,
+  // An option event records history and moves neither cash nor shares.
+  ...OPTION_EVENT_ACTIONS,
 ]);
+
+const ZERO_CASH_OPTION_EVENTS: ReadonlySet<InvestmentAction> = new Set(
+  OPTION_EVENT_ACTIONS,
+);
 
 /**
  * Actions that never touch the cash sleeve. A reinvested distribution has a
@@ -101,6 +113,7 @@ const NO_CASH_ACTIONS: ReadonlySet<InvestmentAction> = new Set([
 /** Cash leaves the sleeve; every other cash-moving action pays into it. */
 const CASH_OUT_ACTIONS: ReadonlySet<InvestmentAction> = new Set([
   InvestmentAction.BUY,
+  InvestmentAction.MISC_EXPENSE,
 ]);
 
 export interface MapInvestmentsInput {
@@ -120,6 +133,11 @@ export interface MapInvestmentsInput {
    * file. Absent on a first read, which reports what it needs as `rateGaps`.
    */
   readonly marketRates?: MnyMarketRates;
+  /**
+   * Money's category roots (`categoryRootHandles`). A trade filed under one
+   * has no category to lose, so it is not reported as losing one.
+   */
+  readonly categoryRoots: ReadonlySet<number>;
 }
 
 interface Context {
@@ -136,6 +154,8 @@ interface Context {
   readonly marketRateByKey: ReadonlyMap<string, number>;
   readonly rateGaps: MnyRateGap[];
   readonly warnings: MnyWarning[];
+  /** `TRN.htrn` -> the ids its rows take, handed out in journal order (S1). */
+  readonly journalIds: ReadonlyMap<number, JournalIds>;
 }
 
 function rateKey(from: string, to: string, date: string): string {
@@ -170,24 +190,6 @@ interface MnyInvestmentDetailValues {
   readonly commission: number;
   /** `TRN_INV.amtInt`: accrued interest, paid out with a redemption. */
   readonly interest: number;
-}
-
-/**
- * Replay order: by date, and by file order within a date. The holdings rebuild
- * orders the same way -- by date and then by insertion, since rows inserted in
- * one statement share a `created_at` -- so this is the order the positions will
- * be folded in after the write.
- */
-function orderForReplay(
-  transactions: readonly MappedInvestmentTransaction[],
-): MappedInvestmentTransaction[] {
-  return [...transactions].sort((a, b) =>
-    a.transactionDate === b.transactionDate
-      ? 0
-      : a.transactionDate < b.transactionDate
-        ? -1
-        : 1,
-  );
 }
 
 function indexDetails(
@@ -245,8 +247,14 @@ function totalAmountOf(
     return 0;
   }
   const gross = quantity * price;
+  // A cash distribution is on the disposal side: its total is the net that
+  // arrived, the gross less its commission (INV-CHARGE-002). Adding it, as an
+  // acquisition does, stored a total every income reader would then add the
+  // commission to a second time.
   return roundMoney(
-    base === InvestmentAction.SELL ? gross - commission : gross + commission,
+    base === InvestmentAction.SELL || isCashDistribution(action)
+      ? gross - commission
+      : gross + commission,
   );
 }
 
@@ -263,6 +271,51 @@ function cashAmountOf(
   // The interest arrives with the proceeds, in one movement of money.
   const magnitude = disposalCashAmount(totalAmount, accruedInterest);
   return CASH_OUT_ACTIONS.has(base) ? -magnitude : magnitude;
+}
+
+/**
+ * `act` 12 is Money's Add Shares: its stated value is the cost basis of the
+ * units, so the price is `|amt| / qty`. A zero `amt` (a true-up or sub-account
+ * transfer, which also carries a zero `dPrice`) stays unpriced rather than
+ * inventing a basis.
+ */
+function contributionPrice(
+  row: MnyTransaction,
+  quantity: number | null,
+): number | null {
+  if (row.amount === 0 || quantity === null) {
+    return null;
+  }
+  return positiveOrNull(Math.abs(row.amount) / quantity, PRICE_DECIMALS);
+}
+
+/**
+ * The price of a sale or redemption Money stored without one, from its total
+ * (INV-TRADE-001: the executed total is the fact, the price derives from it).
+ * Money 2000 redeems a bond at par with `TRN_INV.dPrice` empty and the units
+ * and the cash both stated; without this the row would show no price at all.
+ * Null for any other action, or when the row has no units or no total.
+ */
+function disposalPrice(
+  action: InvestmentAction,
+  totalAmount: number,
+  quantity: number | null,
+  commission: number,
+): number | null {
+  if (
+    baseInvestmentAction(action) !== InvestmentAction.SELL ||
+    quantity === null ||
+    totalAmount <= 0
+  ) {
+    return null;
+  }
+  const derived = derivePriceFromTotal({
+    action,
+    totalAmount,
+    quantity,
+    commission,
+  });
+  return derived === null ? null : positiveOrNull(derived, PRICE_DECIMALS);
 }
 
 function positiveOrNull(value: number, decimals: number): number | null {
@@ -452,16 +505,29 @@ function mapOne(
 ): MappedInvestmentTransaction[] {
   const handle = row.handle as number;
   const detail = context.detailByHandle.get(handle);
-  const format = context.input.transactions.format;
+  const { format, actionCodes } = context.input.transactions;
 
   const quantity = detail
     ? positiveOrNull(detail.quantity, QUANTITY_DECIMALS)
     : null;
-  const price = detail ? positiveOrNull(detail.price, PRICE_DECIMALS) : null;
+  const price =
+    action === InvestmentAction.ADD_SHARES &&
+    actionCodes === "moneyPlus" &&
+    row.action === MNY_ACTION.CONTRIBUTION
+      ? contributionPrice(row, quantity)
+      : detail
+        ? positiveOrNull(detail.price, PRICE_DECIMALS)
+        : null;
   const commission = detail ? roundMoney(Math.abs(detail.commission)) : 0;
   const byAmount = isPurchaseByAmount(row, action, quantity, price, format);
 
-  if (!detail && !byAmount && hasInvestmentDetail(row.action, format)) {
+  if (
+    !detail &&
+    !byAmount &&
+    hasInvestmentDetail(row.action, actionCodes) &&
+    // An option event moves nothing a missing detail could lose.
+    !ZERO_CASH_OPTION_EVENTS.has(action)
+  ) {
     // The cash figure on the TRN row is still real, so the row imports without
     // a share movement rather than being dropped or having one invented.
     context.warnings.push({
@@ -491,19 +557,38 @@ function mapOne(
     accruedInterest,
     supportsAccruedInterest(action),
   );
+  // A distribution the row gives no amount for, whose commission is above
+  // the shares times the price, would deposit a negative net: charges above
+  // what it paid, which no write accepts (INV-CHARGE-002, spec 7.3). The row
+  // is skipped and named rather than imported as money leaving the account.
+  if (isCashDistribution(mappedAction) && totalAmount < 0) {
+    context.warnings.push({
+      code: "chargesExceedGross",
+      subject: `htrn=${handle}`,
+      detail: `commission=${commission}`,
+      row: warningRow(row, context.input),
+    });
+    return [];
+  }
   // The cash leg settles in the account's currency, so it is worked out from
   // the account-currency total before any conversion into the security's.
   const cashAmount = cashAmountOf(mappedAction, totalAmount, accruedInterest);
-  const id = randomUUID();
+  const tradePrice =
+    price ?? disposalPrice(mappedAction, totalAmount, quantity, commission);
+  const ids = context.journalIds.get(handle) as JournalIds;
+  const id = ids.id;
   const currencyCode =
     context.input.accounts.currencyByHandle.get(row.account as number) ?? "";
+  // An other expense is its charges: the whole amount is one fee line,
+  // under the row's category (`docs/specs/money-investment-activities.md`).
+  const isExpense = mappedAction === InvestmentAction.MISC_EXPENSE;
   const converted = convertToSecurityCurrency(
     row,
     {
       action: mappedAction,
       quantity,
-      price,
-      commission,
+      price: tradePrice,
+      commission: isExpense ? totalAmount : commission,
       accruedInterest,
       totalAmount,
     },
@@ -511,10 +596,31 @@ function mapOne(
     context,
   );
   const status = mapTransactionStatus(row.clearedStatus, row.flags);
-  const companionId = accruedInterest > 0 ? randomUUID() : null;
+  const companionId = accruedInterest > 0 ? ids.companionId : null;
   const units = byAmount
     ? unitsBoughtByAmount(converted.totalAmount, converted.commission)
     : null;
+
+  // The row's category is its income category where the action takes one
+  // (`docs/specs/investment-charges.md` 7.4). On a row that moves cash it
+  // sat on the cash row, which holds none from now on (11.4): the row cannot
+  // hold it, and it is reported. One on a row that moves no cash (an added
+  // share) was never held anywhere, and still is not.
+  const takesIncomeCategory = actionTakesIncomeCategory(mappedAction);
+  if (
+    row.category !== null &&
+    !context.input.categoryRoots.has(row.category) &&
+    !takesIncomeCategory &&
+    !isExpense &&
+    cashAmount !== 0
+  ) {
+    context.warnings.push({
+      code: "investmentCategoryNotHeld",
+      subject: `htrn=${handle}`,
+      detail: mappedAction,
+      row: warningRow(row, context.input),
+    });
+  }
 
   const redemption: MappedInvestmentTransaction = {
     id,
@@ -548,7 +654,19 @@ function mapOne(
     cashAmount,
     status,
     payeeHandle: row.payee,
-    categoryHandle: row.category,
+    incomeCategoryHandle: takesIncomeCategory ? row.category : null,
+    ...(isExpense
+      ? {
+          charges: [
+            {
+              kind: InvestmentChargeKind.FEE,
+              amount: converted.commission,
+              categoryHandle: row.category,
+              memo: null,
+            },
+          ],
+        }
+      : {}),
     description: row.memo,
     linkedInvestmentId: companionId,
     tagHandles: transactionTagHandles(row),
@@ -570,6 +688,8 @@ function mapOne(
       quantity: null,
       price: converted.accruedInterest,
       commission: 0,
+      // Accrued interest takes no income category (spec section 16).
+      incomeCategoryHandle: null,
       accruedInterest: 0,
       totalAmount: converted.accruedInterest,
       // The redemption's own cash row carries the interest already.
@@ -595,7 +715,7 @@ function mapOne(
  * ordinary case, not an anomaly -- `money2002.mny` alone has 60 of them, which
  * is 60 lines of noise burying the warnings that do mean something.
  */
-function pairShareTransfers(
+export function pairShareTransfers(
   transactions: readonly MappedInvestmentTransaction[],
 ): { transactions: MappedInvestmentTransaction[]; paired: number } {
   const key = (transaction: MappedInvestmentTransaction): string =>
@@ -689,16 +809,19 @@ function pairShareTransfers(
  * mattered: a ratio of exactly 1 changes no position, and a security the import
  * left behind has no position to change.
  *
- * A Money 97-99 file is not surfaced at all, because there the reason is
+ * A Money 97-2001 file is not surfaced at all, because there the reason is
  * measured rather than inferred: recording a split rewrites the trades before
  * it. Two copies of the same Money 99 file, before and after a 1:2 AMZN split
  * was recorded, differ by exactly that -- every AMZN `TRN_INV.qty` and
  * `LOT.qty` doubled, every `TRN_INV.dPrice` and quote halved, the other
- * securities untouched. The positions read from the file already include the
- * split, so a warning would only send the user to check a correct number.
+ * securities untouched. Money 2000 does the same (issue #2975): its author's
+ * copy from before a 2:1 split holds the fund purchase as 3.125 at 32.00, the
+ * later file as 6.25 at 16.00, with the date, fee and cash unchanged. The
+ * positions read from the file already include the split, so a warning would
+ * only send the user to check a correct number.
  */
 function reportUnappliedSplits(context: Context): void {
-  if (context.input.transactions.format === "jet3") {
+  if (context.input.transactions.actionCodes !== "moneyPlus") {
     return;
   }
   const { securitySplits, splitSecurities } = context.input.investments;
@@ -775,6 +898,7 @@ function buildContext(input: MapInvestmentsInput): Context {
     ),
     rateGaps: [],
     warnings: [],
+    journalIds: moneyJournalIds(input.transactions.transactions),
   };
 }
 
@@ -849,21 +973,8 @@ export function mapInvestments(input: MapInvestmentsInput): MappedInvestments {
       continue;
     }
 
-    const format = input.transactions.format;
-    if (format === "jet3" && MONEY99_STOCK_OPTION_ACTIONS.has(row.action)) {
-      // An option grant, vesting or expiry moves no cash and no shares, and
-      // Monize has no model for an unexercised option.
-      skipped += 1;
-      warnings.push({
-        code: "stockOptionNotImported",
-        subject: `htrn=${row.handle}`,
-        detail: `act=${row.action}`,
-        row: warningRow(row, input),
-      });
-      continue;
-    }
-
-    const action = mapInvestmentAction(row.action, format);
+    const codes = input.transactions.actionCodes;
+    const action = mapInvestmentAction(row.action, codes);
     if (action === null) {
       skipped += 1;
       warnings.push({
@@ -875,7 +986,7 @@ export function mapInvestments(input: MapInvestmentsInput): MappedInvestments {
       continue;
     }
 
-    if (isUnconfirmedInvestmentAction(row.action, format)) {
+    if (isUnconfirmedInvestmentAction(row.action, codes)) {
       warnings.push({
         code: "unconfirmedInvestmentAction",
         subject: `htrn=${row.handle}`,
@@ -884,7 +995,10 @@ export function mapInvestments(input: MapInvestmentsInput): MappedInvestments {
       });
     }
 
-    mapped.push(...mapOne(row, accountKey, action, context));
+    const one = mapOne(row, accountKey, action, context);
+    // Only a row mapOne refused maps to nothing; it named the reason.
+    if (one.length === 0) skipped += 1;
+    mapped.push(...one);
   }
 
   const paired = pairShareTransfers(mapped);
@@ -901,10 +1015,16 @@ export function mapInvestments(input: MapInvestmentsInput): MappedInvestments {
         .map((transaction) => transaction.payeeHandle)
         .filter((handle): handle is number => handle !== null),
     ),
+    // An income category, and the Expense category an other expense's
+    // charge line carries: with "referenced categories only" a category no
+    // row names is not created.
     referencedCategories: new Set(
       transactions
-        .map((transaction) => transaction.categoryHandle)
-        .filter((handle): handle is number => handle !== null),
+        .flatMap((transaction) => [
+          transaction.incomeCategoryHandle,
+          ...(transaction.charges ?? []).map((line) => line.categoryHandle),
+        ])
+        .filter((handle): handle is number => handle != null),
     ),
     transfersPaired: paired.paired,
     skipped,

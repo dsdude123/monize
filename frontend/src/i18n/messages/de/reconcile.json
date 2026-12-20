@@ -1,5 +1,6 @@
 {
   "title": "Konto abgleichen",
+  "eyebrow": "Abstimmungsblatt",
   "subtitle": "Gleichen Sie Ihre Aufzeichnungen mit Ihrem Kontoauszug ab",
   "subtitleActive": "Abgleich: {name}",
   "setup": {
@@ -10,6 +11,15 @@
     "statementDateLabel": "Kontoauszugsdatum",
     "statementBalanceLabel": "Abschlusssaldo des Kontoauszugs",
     "start": "Abgleich starten"
+  },
+  "previousStatement": {
+    "balance": "Vorheriger Kontoauszug ({date}) endete mit {amount}. Dieser Kontoauszug sollte mit diesem Saldo beginnen.",
+    "balanceShort": "Vorher: {amount} am {date}",
+    "noBalance": "Der vorherige Kontoauszug ({date}) wurde ohne Abschlusssaldo erfasst.",
+    "noBalanceShort": "Vorher ({date}): kein Saldo erfasst",
+    "none": "Für dieses Konto ist kein früherer Kontoauszug erfasst.",
+    "loadFailed": "Der vorherige Kontoauszug konnte nicht geladen werden.",
+    "retry": "Erneut versuchen"
   },
   "summary": {
     "statementBalance": "Kontoauszugssaldo",
@@ -52,7 +62,13 @@
     "noPayment": "Für dieses Konto wurde keine terminierte Zahlung gefunden. Möchten Sie eine für den abgeglichenen Saldo von <b>{amount}</b> erstellen?",
     "createPayment": "Terminierte Zahlung erstellen",
     "backToAccounts": "Zurück zu den Konten",
-    "reconcileAnother": "Weiteres Konto abgleichen"
+    "reconcileAnother": "Weiteres Konto abgleichen",
+    "viewStatements": "Kontoauszüge dieses Kontos anzeigen"
+  },
+  "statementFiles": {
+    "hint": "Bewahren Sie den Kontoauszug vom {date} bei diesem Konto auf. Beim Hinzufügen einer Datei wird der Kontoauszug erfasst.",
+    "add": "Kontoauszugsdateien hinzufügen",
+    "ensureFailed": "Kontoauszug konnte nicht erfasst werden"
   },
   "toasts": {
     "loadAccountsFailed": "Konten konnten nicht geladen werden",
@@ -76,6 +92,8 @@
     "title": "Buchung löschen",
     "message": "Diese Buchung löschen? Sie wird aus dem Konto und aus diesem Abgleich entfernt.",
     "transferTitle": "Überweisung löschen",
+    "splitLegTitle": "Überweisung aus Aufteilung entfernen",
+    "splitLegMessage": "Diese Überweisung ist eine Zeile einer aufgeteilten Transaktion {hasPayee, select, true {mit {payee} } other {}}vom {date}. Beim Löschen wird nur diese Zeile entfernt und die Aufteilung neu summiert. Die Aufteilung und ihre anderen Zeilen bleiben bestehen. Sie wird auch aus diesem Abgleich entfernt.",
     "transferMessage": "Diese Überweisung löschen? Beide Seiten werden entfernt, in diesem Konto und im anderen."
   },
   "stale": {

@@ -9,7 +9,8 @@
     "stepCounter": "{current} de {total}",
     "skippedTitle": "Recorrido finalizado",
     "skippedBody": "Se omitieron algunos pasos porque su pantalla o control no estaba disponible. Puedes repetir el recorrido en cualquier momento desde Ajustes.",
-    "move": "Mover esta tarjeta — arrástrela o desplácela con las teclas de flecha"
+    "move": "Mover esta tarjeta — arrástrela o desplácela con las teclas de flecha",
+    "readGuide": "Leer la guía completa"
   },
   "offer": {
     "heading": "Haz un recorrido rápido",
@@ -68,7 +69,7 @@
         },
         "dashboard": {
           "title": "Tu panel",
-          "body": "Este es tu panel. Usa el botón **Personalizar** en la esquina superior derecha para reorganizar u ocultar widgets, de modo que los resúmenes que te interesan queden arriba."
+          "body": "Este es tu panel. Elige el engranaje **Personalizar** junto al saludo para organizarlo: mueve o quita widgets donde están, elige **Añadir widget** para tener más y **Listo** para conservar el diseño."
         },
         "tools": {
           "title": "El menú Herramientas",
@@ -470,7 +471,7 @@
           },
           "dashboardWidget": {
             "title": "Mira qué vence en el panel de control",
-            "body": "Elige **Personalizar** y activa **Garantías que vencen pronto**. Muestra las próximas garantías en vencer, y su título abre la página Garantías."
+            "body": "Elige **Personalizar**, luego **Añadir widget**, selecciona **Garantías que vencen pronto** y elige **Listo**. Muestra las próximas garantías en vencer, y su título abre la página Garantías."
           },
           "reminders": {
             "title": "Recordatorios antes de que termine la cobertura",
@@ -552,6 +553,259 @@
           }
         }
       }
+    },
+    "v1_21_0": {
+      "commandPalette": {
+        "title": "Paleta de comandos",
+        "steps": {
+          "welcome": {
+            "title": "Encuentra cualquier cosa desde un solo cuadro",
+            "body": "La paleta de comandos busca a la vez en tus cuentas, beneficiarios, categorías, facturas, valores, informes, ajustes, transacciones y la guía del usuario, desde cualquier pantalla. Funciona con el teclado, así que este recorrido es para un ordenador."
+          },
+          "openPalette": {
+            "title": "Abre la paleta",
+            "body": "Pulsa **Ctrl+K** (**Cmd+K** en un Mac). El recorrido continúa cuando se abre la paleta."
+          },
+          "searchBox": {
+            "title": "Escribe lo que buscas",
+            "body": "Prueba con un beneficiario, una cuenta, un informe como **Patrimonio neto** o un ajuste como **Divisas**. Los resultados se actualizan mientras escribes, y también se buscan transacciones y secciones de la guía."
+          },
+          "results": {
+            "title": "Muévete y abre",
+            "body": "Usa las flechas **Arriba** y **Abajo** para moverte y **Enter** para abrir un resultado. **Tab** salta a las acciones, y **Ctrl+Enter** (**Cmd+Enter** en un Mac) inicia una nueva transacción para el beneficiario que mejor coincide."
+          },
+          "closePalette": {
+            "title": "Cierra la paleta",
+            "body": "Haz clic en **esc** para cerrarla por ahora. Fuera de este recorrido, la tecla **Esc** hace lo mismo."
+          },
+          "done": {
+            "title": "Un atajo para recordar",
+            "body": "Pulsa **Ctrl+K** siempre que quieras ir a algún sitio. Sobre un cuadro de diálogo abierto, busca en la guía. En un teléfono, usa la búsqueda del encabezado. Repite este recorrido cuando quieras desde **Ajustes**, en **Recorridos guiados**."
+          }
+        }
+      },
+      "inAppHelp": {
+        "title": "Ayuda dentro de la aplicación",
+        "steps": {
+          "welcome": {
+            "title": "La guía del usuario, junto a tu trabajo",
+            "body": "La guía del usuario de Monize ahora se abre dentro de la aplicación, junto a la página en la que estás, con capturas de pantalla en tu tema. Viene incluida con tu Monize, así que funciona sin conexión. Este recorrido muestra dónde encontrarla."
+          },
+          "pageHelp": {
+            "title": "Abre la ayuda de esta página",
+            "body": "Haz clic en el **?** junto al título de la página. La guía se abre en la sección sobre esta página."
+          },
+          "panel": {
+            "title": "Lee junto a la página",
+            "body": "El panel se queda junto a la página en la que estabas. **En esta página** muestra las secciones, y los enlaces a otras páginas de la guía se abren aquí. En un ordenador, arrastra el borde izquierdo del panel para ensancharlo o estrecharlo."
+          },
+          "panelControls": {
+            "title": "Controles del panel",
+            "body": "Retrocede con **Atrás** y avanza con **Adelante** por las páginas que abriste, usa **Buscar** en la guía, usa **Fijar** para que el panel siga abierto en otras páginas, o abre la página en monize.net. Haz clic en **Cerrar** (la **X**) para continuar."
+          },
+          "helpMenu": {
+            "title": "El menú Ayuda",
+            "body": "El **?** del encabezado ofrece la ayuda de la página actual, la búsqueda en la guía, los atajos de teclado, el recorrido de esta página y las novedades. También puedes pulsar **?** en cualquier sitio donde no estés escribiendo para buscar en la guía."
+          },
+          "learnMore": {
+            "title": "Más información, donde la necesitas",
+            "body": "Busca **Más información** en los cuadros de ayuda, en las pantallas vacías y junto a algunos mensajes de error. Cada uno abre la sección de la guía que lo explica."
+          },
+          "done": {
+            "title": "Pregunta con tus propias palabras",
+            "body": "El asistente de IA también puede responder preguntas del tipo «cómo hago...» a partir de la guía e indicarte qué secciones usó. Repite este recorrido cuando quieras desde **Ajustes**, en **Recorridos guiados**."
+          }
+        }
+      },
+      "dashboardEdit": {
+        "title": "Organizar el panel",
+        "steps": {
+          "welcome": {
+            "title": "Organiza tu panel en el sitio",
+            "body": "Ahora mueves, redimensionas, añades y quitas widgets directamente en el panel, y no se guarda nada hasta que lo indiques. Este recorrido explica el modo de edición."
+          },
+          "enterEdit": {
+            "title": "Entra en el modo de edición",
+            "body": "Haz clic en el engranaje junto al saludo. El recorrido continúa cuando se abre el modo de edición."
+          },
+          "editBar": {
+            "title": "La barra de edición",
+            "body": "**Añadir widget** muestra los widgets que no están en tu panel. **Ajustes de la cabecera** elige lo que muestra la cabecera de arriba, y **Restablecer valores predeterminados** recupera el diseño estándar."
+          },
+          "arrange": {
+            "title": "Mover, redimensionar y quitar",
+            "body": "Arrastra un widget por su tirador (los seis puntos) o usa sus flechas. En una pantalla ancha, **Ancho** y **Altura** cambian su tamaño, o arrastra su esquina inferior derecha. La **X** lo quita, y el recuadro discontinuo **Añadir widget** añade uno. Anímate a probar."
+          },
+          "finish": {
+            "title": "Conservarlo o dejarlo como estaba",
+            "body": "Haz clic en **Listo** para guardar el diseño, o en **Cancelar** para dejarlo como estaba. Tu diseño se sincroniza entre tus dispositivos."
+          },
+          "done": {
+            "title": "Hazlo tuyo",
+            "body": "¿Buscas algo nuevo para añadir? El widget **Datos curiosos** muestra un dato diario sobre tu dinero. Repite este recorrido cuando quieras desde **Ajustes**, en **Recorridos guiados**."
+          }
+        }
+      }
+    },
+    "v1_23_0": {
+      "taxReporting": {
+        "title": "Informes de impuestos",
+        "steps": {
+          "welcome": {
+            "title": "Informes de impuestos, a tu manera",
+            "body": "Indica a Monize qué categorías van en tus impuestos, en qué formulario y línea va cada una y qué cuentas tienen ventajas fiscales. El informe **Resumen de impuestos** lo suma todo para tu año fiscal. Este recorrido te muestra dónde está cada ajuste."
+          },
+          "taxFormsCard": {
+            "title": "Formularios y líneas fiscales",
+            "body": "En **Herramientas**, **Impuestos**, esta tarjeta contiene los formularios fiscales que declaras. Monize no incluye formularios propios, así que añades los que presentas."
+          },
+          "formsAndLines": {
+            "title": "Formularios y sus líneas",
+            "body": "Añade un formulario a la izquierda, como **T1 General** o **Schedule A**, y luego elígelo para añadir sus líneas a la derecha, con un número de línea si el formulario lo tiene. Cada formulario y línea muestra cuántas categorías lo usan. Eliminar uno nunca elimina una categoría; la categoría solo pierde el vínculo."
+          },
+          "suggest": {
+            "title": "Empieza con ventaja",
+            "body": "**Sugerir categorías fiscales** muestra las categorías de gastos cuyos nombres parecen relacionados con impuestos, como gastos médicos o donativos, que aún no están en los informes de impuestos. No cambia nada hasta que marques las que quieras y elijas **Incluir**."
+          },
+          "openCategory": {
+            "title": "Abre una categoría",
+            "body": "Haz clic en **+ Nueva categoría** o elige **Editar** en una categoría existente. El recorrido continúa cuando se abre el formulario."
+          },
+          "categoryTax": {
+            "title": "La sección de impuestos",
+            "body": "Marca **Incluir en los informes de impuestos** y elige el **Tratamiento fiscal**: ingreso gravable o no gravable, deducible, crédito, impuesto pagado o informativo. Una categoría deducible o de crédito puede aplicar solo una parte de su importe mediante **Porcentaje**. Pulse **Añadir una línea de formulario fiscal** por cada línea de formulario en la que se declara la categoría y elija en esa fila el **Formulario fiscal** y la **Línea del formulario** (puede crear cualquiera de los dos aquí mismo); use **Copia del formulario** para separar copias distintas, por ejemplo una por inmueble en alquiler. En una categoría principal, **Aplicar a subcategorías** copia estos ajustes hacia abajo."
+          },
+          "closeCategory": {
+            "title": "Guarda o cancela",
+            "body": "Haz clic en **Crear categoría** o **Actualizar categoría** para conservar los cambios, o en **Cancelar** para dejar la categoría como estaba."
+          },
+          "openAccount": {
+            "title": "Marca tus cuentas con ventajas fiscales",
+            "body": "Elige **Editar** en una cuenta de jubilación o de ahorro, como una RRSP, IRA o HSA. El interruptor aparece en las cuentas que guardan dinero, no en tarjetas de crédito ni préstamos. El recorrido continúa cuando aparece en pantalla."
+          },
+          "taxAdvantaged": {
+            "title": "Con ventajas fiscales",
+            "body": "Actívalo en las cuentas que reciben un tratamiento fiscal especial. Una transferencia deducible o de crédito, como una aportación a una RRSP, solo se cuenta cuando el dinero entra **en** una de estas cuentas, así que una retirada nunca se cuenta como deducción."
+          },
+          "closeAccount": {
+            "title": "Guarda o cancela",
+            "body": "Haz clic en **Actualizar Cuenta** para conservar el cambio, o en **Cancelar** para dejar la cuenta como estaba."
+          },
+          "taxYearStart": {
+            "title": "Cuándo empieza tu año fiscal",
+            "body": "Deja **1 de enero** para un año fiscal natural, o elige otra fecha de inicio, como el 6 de abril para un año fiscal del Reino Unido. El Resumen de impuestos sigue esta fecha."
+          },
+          "summaryToolbar": {
+            "title": "El Resumen de impuestos",
+            "body": "En **Informes**, **Resumen de impuestos** abarca un año fiscal cada vez. Elige el año aquí y expórtalo como CSV o PDF para entregarlo a tu asesor fiscal."
+          },
+          "summaryBody": {
+            "title": "Qué muestra el informe",
+            "body": "Los totales por tratamiento están arriba. Debajo, cada sección agrupa tus categorías por formulario fiscal y línea, con un **Total**, el importe **Aplicable** tras cualquier porcentaje y, en **Recibos**, cuántas transacciones tienen un recibo adjunto. Haz clic en una línea o categoría para ver sus transacciones, o en el número de recibos para encontrar las que aún no tienen recibo."
+          },
+          "done": {
+            "title": "Listo para la temporada de impuestos",
+            "body": "El Resumen de impuestos es solo de referencia, así que compruébalo con tus formularios oficiales. Repite este recorrido cuando quieras desde **Ajustes**, en **Recorridos guiados**."
+          }
+        }
+      }
+    },
+    "v1_24_0": {
+      "retirementAccounts": {
+        "title": "Cuentas de jubilación",
+        "steps": {
+          "welcome": {
+            "title": "Sigue tus aportaciones de jubilación",
+            "body": "Un RRSP, una TFSA o un 401(k) limita lo que puedes aportar cada año, a menudo con un plazo que vence después de que termina el año. Un plan de jubilación en Monize lee las transacciones que ya registras y muestra cuánto has aportado y cuánto margen queda. Este recorrido muestra cómo crear uno."
+          },
+          "retirementCard": {
+            "title": "Cuentas de jubilación",
+            "body": "En **Herramientas**, **Impuestos**, esta tarjeta abre tus planes. Cada plan es un RRSP, una TFSA u otro tipo de cuenta de una persona."
+          },
+          "openPlan": {
+            "title": "Abre un plan nuevo",
+            "body": "Haz clic en **+ Nuevo plan**. Si ya tienes planes, puedes cancelar el formulario sin guardar. El recorrido continúa cuando se abre el formulario."
+          },
+          "accounts": {
+            "title": "Cuentas",
+            "body": "Añade las cuentas donde llegan tus aportaciones, con fechas si una cuenta pertenece al plan solo durante un tiempo. El nombre y la **Divisa** de arriba fijan cómo se llama el plan y la divisa de sus límites. Las transferencias entre dos cuentas del mismo plan nunca cuentan."
+          },
+          "deadline": {
+            "title": "Plazo de aportación",
+            "body": "El último día en que una aportación cuenta para un año fiscal, como el 1 de marzo para un RRSP. El día siguiente empieza el periodo del año siguiente. Un año con un plazo distinto recibe el suyo cuando introduces las cifras de ese año."
+          },
+          "limits": {
+            "title": "Límites",
+            "body": "Ponle nombre al máximo anual, como **RRSP deduction limit**, y elige cómo se cuenta el margen: la cifra de cada año es todo el margen, o el margen no usado se arrastra. Las cifras de cada año se introducen en la página después de guardar."
+          },
+          "kinds": {
+            "title": "Tipos de aportación",
+            "body": "Indica a Monize qué transacciones son aportaciones: una categoría, un beneficiario, las transferencias al plan o una combinación. Añade un segundo tipo para separar, por ejemplo, las aportaciones de tu empleador de las tuyas. Un **Tratamiento fiscal** pone el tipo en una línea del **Resumen de impuestos**."
+          },
+          "closePlan": {
+            "title": "Guardar o cancelar",
+            "body": "Haz clic en **Guardar** para crear el plan o en **Cancelar** para salir sin crearlo. El recorrido continúa cuando se cierra el formulario."
+          },
+          "planCards": {
+            "title": "Las tarjetas de tus planes",
+            "body": "Cada plan tiene una tarjeta para el año del plan en curso: una barra por límite con lo usado y lo que queda, y las aportaciones por tipo con un enlace al registro. Un triángulo de aviso indica que algo requiere atención. Usa el botón para introducir las cifras de un año para añadir su límite, y **Mostrar otros años** para comparar años anteriores."
+          },
+          "taxSummary": {
+            "title": "En el Resumen de impuestos",
+            "body": "Un tipo con tratamiento fiscal aparece aquí como una fila **Plan de jubilación** en su línea fiscal, contado en el periodo propio del plan. Una aportación a un RRSP hecha en febrero aparece en el resumen del año anterior."
+          },
+          "done": {
+            "title": "Todo listo",
+            "body": "Crea un plan cuando quieras e introduce el límite de cada año cuando lo conozcas. La guía explica el margen acumulado, las aportaciones del empleador y más."
+          }
+        }
+      },
+      "packageDeliveries": {
+        "title": "Entregas de paquetes",
+        "steps": {
+          "welcome": {
+            "title": "Sigue tus paquetes",
+            "body": "Monize puede mostrar dónde están las cosas que compraste. Lee los correos de envío que llegan a tu buzón de **Recibos por correo**, como «tu pedido ha sido enviado» o «entregado», asocia cada uno a la compra a la que pertenece y sigue el paquete hasta tu puerta. Una entrega nunca mueve dinero ni cambia la transacción. Este recorrido muestra dónde está todo."
+          },
+          "dashboardWidget": {
+            "title": "Entregas en el panel de control",
+            "body": "Elige **Personalizar**, luego **Añadir widget**, selecciona **Entregas** y elige **Listo**. El widget muestra los paquetes en camino y después los entregados más recientemente, y su título abre la pestaña Entregas."
+          },
+          "tab": {
+            "title": "La pestaña Entregas",
+            "body": "Cada paquete seguido está en la pestaña **Entregas** de **Herramientas**, **Recibos por correo**. Monize encuentra la compra de un correo por un número de seguimiento que ya conoce, por el recibo vinculado a la transacción, por el número de pedido en la **Ref. #** de la transacción o por el sitio web de la tienda en el beneficiario."
+          },
+          "summary": {
+            "title": "Dónde están tus paquetes",
+            "body": "Las tarjetas cuentan los paquetes pendientes de envío, en tránsito, en reparto y entregados en los últimos 30 días. **Requieren atención** suma los paquetes sin novedades recientes y los correos que no coincidieron con nada. Debajo, un gráfico de anillo muestra los paquetes en camino por estado, y otro gráfico muestra cuánto tiempo pasaron tus paquetes entregados en cada estado.",
+            "fallbackBody": "Todavía no se sigue nada. Cuando Monize asocie un correo de envío a una compra, aquí las tarjetas contarán tus paquetes pendientes de envío, en tránsito, en reparto y entregados recientemente, y **Requieren atención** contará los que no tienen novedades recientes y los correos que no coincidieron con nada. Debajo, un gráfico de anillo muestra los paquetes en camino por estado, y otro gráfico muestra cuánto duró cada estado."
+          },
+          "packages": {
+            "title": "Tus paquetes",
+            "body": "**Actuales** muestra los paquetes en camino, y **Pasadas** los entregados junto con los que llevan 30 días sin un correo nuevo. Cada tarjeta muestra la compra, un indicador de pasos desde pedido recibido hasta entregado, y los correos detrás de cada paso. Haz clic en el beneficiario para abrir la transacción. Mientras no se siga nada, esta sección lo indica."
+          },
+          "unmatched": {
+            "title": "Correos sin asociar",
+            "body": "Aquí espera un correo de entrega del que Monize leyó un estado pero que no pudo asociar a una compra. Elige la compra a la que pertenece y haz clic en **Vincular**, o haz clic en **Descartar** si el correo no trata de nada tuyo."
+          },
+          "newTransaction": {
+            "title": "El número de pedido es la clave",
+            "body": "La forma más segura de que un correo de envío encuentre su compra es el número de pedido de la tienda en la transacción. Elige **+ Nueva transacción** para ver dónde va."
+          },
+          "referenceNumber": {
+            "title": "Número de referencia",
+            "body": "Pon el número de pedido de la tienda en **Número de referencia** (**Ref. #**). Cuando un correo de envío menciona ese número, Monize vincula el paquete a esta compra. Necesita al menos cuatro caracteres. El lector de recibos lo rellena cuando puede, y el **?** junto a la etiqueta lo explica en cualquier momento."
+          },
+          "closeForm": {
+            "title": "Cierra el formulario",
+            "body": "Elige **Cancelar** para cerrarlo sin guardar, o guarda la transacción si introdujiste una real. Cuando una compra guardada tiene un paquete, su formulario se abre con una sección **Entrega** arriba: un indicador de pasos para cada paquete y los eventos que lo respaldan, con **Actualizar estado** y **Detener seguimiento**."
+          },
+          "done": {
+            "title": "Todo listo",
+            "body": "Conecta tu buzón en **Recibos por correo** si aún no lo has hecho, y guarda los números de pedido en **Ref. #**. Monize hace el resto a medida que llegan los correos de envío. La guía explica cómo funciona la asociación, los pedidos con varios paquetes y más."
+          }
+        }
+      }
     }
   },
   "emailReceipts": {
@@ -587,6 +841,72 @@
         "reviews": {
           "title": "Apruebe las propuestas",
           "body": "Cada correo que coincide con una transacción se convierte en una propuesta en la **Bandeja de revisión de IA**, en el menú **AI**. Una propuesta muestra, por ejemplo, las líneas de un pedido con una categoría para cada línea. Nada cambia en sus transacciones hasta que apruebe la propuesta allí."
+        }
+      }
+    }
+  },
+  "deletedTransactions": {
+    "basics": {
+      "title": "Transacciones eliminadas",
+      "steps": {
+        "welcome": {
+          "title": "Un registro de lo que elimina",
+          "body": "Monize guarda un registro de cada transacción que elimina. El registro es de solo lectura. Muestra qué se eliminó, cuándo, quién lo eliminó y cómo."
+        },
+        "link": {
+          "title": "Abrir el registro",
+          "body": "El registro está al final del panel **Historial de acciones**, que se abre con el botón del reloj en la cabecera. Seleccione **Transacciones eliminadas** para abrirlo."
+        },
+        "filters": {
+          "title": "Encontrar una transacción eliminada",
+          "body": "Busque por beneficiario, categoría o descripción. También puede filtrar por cuenta y por las fechas de eliminación."
+        },
+        "replaced": {
+          "title": "Las ediciones están ocultas por defecto",
+          "body": "Una edición puede reemplazar una transacción por una nueva. La antigua se oculta. Active **Mostrar filas reemplazadas por ediciones** para ver estas filas."
+        },
+        "table": {
+          "title": "Leer cada fila",
+          "body": "Cada fila muestra la transacción, cuándo se eliminó, quién la eliminó (usted, un delegado u otro usuario) y cómo (la aplicación, la API, una importación y más). **Restaurada** significa que recuperó la transacción con Deshacer."
+        },
+        "done": {
+          "title": "Qué no se registra",
+          "body": "No se registran dos cosas: el restablecimiento con **Eliminar datos** y la restauración de una copia de seguridad. Aún no puede restaurar una transacción desde esta lista. Para recuperar una eliminación reciente, use **Deshacer**."
+        }
+      }
+    }
+  },
+  "quickAdd": {
+    "basics": {
+      "title": "Añadir rápido",
+      "steps": {
+        "welcome": {
+          "title": "Registra una transacción en una línea",
+          "body": "Añadir rápido convierte una línea como **84.37 Loblaws supermercado** en una transacción. Escribe lo que gastaste, recibiste o moviste, revisa lo que se interpretó y guárdala."
+        },
+        "open": {
+          "title": "Abre Añadir rápido",
+          "body": "Selecciona **Añadir rápido**. En un teléfono o tableta, toca el botón **+**."
+        },
+        "type": {
+          "title": "Escribe una línea",
+          "body": "Escribe un importe y todo lo demás que quieras, en cualquier orden: un beneficiario, una categoría, una cuenta o una fecha como **ayer**. Prueba **12.50 café ayer**, o **500 corriente a ahorros** para una transferencia."
+        },
+        "chips": {
+          "title": "Revisa lo que se interpretó",
+          "body": "Cada chip es una parte de la entrada. Un chip sólido es lo que escribiste, un chip con contorno y un punto ámbar es una suposición a partir de tu historial, y un chip discontinuo es un valor predeterminado, como la fecha de hoy. Un chip con borde ámbar necesita que elijas. Selecciona cualquier chip para cambiarlo."
+        },
+        "save": {
+          "title": "Guárdala o termínala en el formulario completo",
+          "body": "La tarjeta muestra el saldo de la cuenta ahora y después de guardar. **Guardar** (o Intro) registra la entrada, y **Guardar y nueva** (Mayús+Intro) vacía la línea para la siguiente. Cuando termine el recorrido, **Formulario completo** abre el formulario de nueva transacción con todo ya rellenado, para una división o un importe en otra moneda. Guarda la entrada, o elige **Cancelar** si solo la estabas probando, y el recorrido continuará."
+        },
+        "plusButton": {
+          "title": "Elige qué abre el botón +",
+          "body": "En un teléfono o tableta, el botón **+** de la página Transacciones abre Añadir rápido o el formulario de nueva transacción. Elige cuál aquí. Añadir rápido es la opción predeterminada, y tu elección se guarda en cuanto la seleccionas."
+        },
+        "done": {
+          "title": "Añadir rápido desde cualquier lugar",
+          "body": "También puedes escribir una línea con un importe en la paleta de comandos y elegir **Añadir rápido**. Monize abre la página Transacciones con Añadir rápido leyendo tu línea."
         }
       }
     }

@@ -20,6 +20,8 @@
     "typeExpense": "Pengeluaran",
     "typeUnknown": "Arah tidak diketahui",
     "amountUnavailable": "Jumlah tidak tersedia",
+    "estimated": "Perkiraan",
+    "estimateUnknown": "Perkiraan tidak diketahui: masukkan jumlahnya saat memposting",
     "button": "Lihat Tagihan &amp; Setoran"
   },
   "mortgageReminder": {
@@ -82,7 +84,7 @@
     "labelBudgeted": "Dianggarkan",
     "labelSpent": "Dibelanjakan",
     "labelRemaining": "Sisa",
-    "percentUsed": "{{ percent }}% digunakan",
+    "percentUsed": "{{ percent }} digunakan",
     "topCategories": "Kategori Teratas",
     "button": "Lihat Dasbor Anggaran"
   },
@@ -300,10 +302,14 @@
       "flexMessage": "Grup fleksibel “{{ group }}” telah menggunakan {{ spent }} dari anggaran gabungan {{ budgeted }} ({{ percent }}%).",
       "incomeTitle": "Pendapatan di bawah perkiraan",
       "incomeMessage": "Pendapatan aktual Anda ({{ actual }}) adalah {{ ratio }}% dari pendapatan yang diharapkan ({{ expected }}) pada tahap periode ini.",
+      "netActivityTitle": "Aktivitas anggaran",
+      "netSpendingMessage": "Pengeluaran bersih: {{ spent }}. Anggaran: {{ budgeted }}.",
+      "netIncomeMessage": "Pendapatan bersih: {{ actual }}. Perkiraan pendapatan hingga saat ini: {{ expected }}.",
       "milestoneTitle": "Anggaran sesuai rencana",
       "milestoneMessage": "{{ progress }}% periode telah berlalu dan Anda baru menggunakan {{ percent }}% dari total anggaran. Pertahankan!",
       "seasonalTitle": "Lonjakan musiman diperkirakan untuk {{ category }}",
-      "seasonalMessage": "Pada bulan {{ month }} yang lalu, pengeluaran Anda untuk {{ category }} adalah {{ increase }} kali dari biasanya. Pertimbangkan untuk menyesuaikan anggaran."
+      "seasonalMessage": "Pada bulan {{ month }} yang lalu, pengeluaran Anda untuk {{ category }} adalah {{ increase }} kali dari biasanya. Pertimbangkan untuk menyesuaikan anggaran.",
+      "floatLineName": "Dana fleksibel"
     },
     "priceMovement": {
       "title": "Peringatan perubahan harga: {{ symbol }} ({{ percent }}%)",
@@ -323,7 +329,9 @@
       "importedTitle": "{{ institution }}: transaksi baru diimpor",
       "importedMessage": "Transaksi yang diimpor dari {{ institution }} oleh sinkronisasi harian: {{ imported }}.",
       "importedNoneTitle": "{{ institution }}: tidak ada transaksi baru",
-      "importedNoneMessage": "Sinkronisasi harian {{ institution }} tidak menemukan transaksi baru."
+      "importedNoneMessage": "Sinkronisasi harian {{ institution }} tidak menemukan transaksi baru.",
+      "duplicatesHeldTitle": "{{ institution }}: kemungkinan duplikat untuk ditinjau",
+      "duplicatesHeldMessage": "Sinkronisasi harian {{ institution }} menahan transaksi yang mirip dengan transaksi yang sudah ada di akun Anda: {{ held }}. Buka pengaturan sinkronisasi bank untuk memutuskan apa yang dilakukan dengan transaksi tersebut."
     },
     "bond": {
       "maturitySoonTitle": "{{ series }} jatuh tempo pada {{ date }}",
@@ -341,6 +349,7 @@
         "RATE_UNKNOWN": "suku bunga yang menjadi acuannya belum dipublikasikan",
         "TERMS_INCOMPLETE": "ketentuan seri belum lengkap",
         "PURCHASE_OUTSIDE_SALE_WINDOW": "tanggal pembelian berada di luar masa penjualan seri",
+        "PURCHASE_AFTER_MATURITY": "tanggal pembelian jatuh pada atau setelah jatuh tempo seri",
         "other": "tidak dapat dihitung dari data yang tersimpan"
       },
       "benchmarkTitle": "{{ benchmark }}: observasi baru {{ observation }}",
@@ -357,6 +366,7 @@
         "observationNoPublisher": "observasi {{ observation }} untuk {{ benchmark }} belum tersimpan: belum dipublikasikan, atau feed belum diambil sejak itu; segarkan di halaman obligasi",
         "terms": "ketentuan {{ series }} belum lengkap; segarkan seri di halaman obligasi",
         "purchase": "pembelian {{ series }} pada {{ date }} berada di luar masa penjualannya ({{ from }} sampai {{ to }}); perbaiki tanggal pembelian",
+        "purchaseAfterMaturity": "pembelian {{ series }} pada {{ date }} jatuh pada atau setelah jatuh temponya ({{ maturity }}); perbaiki tanggal pembelian",
         "lots": "lot tidak dapat diturunkan dari buku besar ({{ code }}); perbaiki buku besar",
         "lotsRow": "{{ action }} tanggal {{ date }}: lot tidak dapat diturunkan ({{ code }}); perbaiki transaksi",
         "lotsRowSeries": "{{ action }} tanggal {{ date }}: tidak ditempatkan pada seri ({{ code }}); pilih seri pada transaksi tersebut",
@@ -389,6 +399,14 @@
       "expiringMessage": "Garansi untuk {{ name }} berakhir pada {{ date }}. Buka untuk meninjau dokumennya atau mencatat klaim.",
       "todayTitle": "{{ name }}: garansi berakhir hari ini",
       "todayMessage": "Garansi untuk {{ name }} berakhir hari ini, {{ date }}. Buka untuk meninjau dokumennya atau mencatat klaim."
+    },
+    "security": {
+      "oauthTitle": "Aplikasi baru terhubung: {{ clientName }}",
+      "oauthMessage": "Aplikasi {{ clientName }} baru saja diberi akses ke akun Monize Anda. Jika ini bukan Anda, segera ubah kata sandi Anda: tindakan itu mencabut akses semua aplikasi yang terhubung.",
+      "oauthConnectedTitle": "Aplikasi baru terhubung ke akun Monize Anda",
+      "oauthConnectedMessage": "Sebuah aplikasi yang menyebut dirinya {{ clientName }} telah diberi akses, dan otorisasinya dikirim ke {{ destination }}. Jika ini bukan Anda, cabut di Pengaturan pada “Aplikasi Terhubung”.",
+      "relayTitle": "Koneksi baru menjawab obrolan AI Anda",
+      "relayMessage": "Koneksi yang belum pernah menjawab obrolan AI Monize Anda baru saja mengambil sebuah prompt. Jika Anda tidak menghubungkan asisten ini, ubah kata sandi Anda."
     },
     "payrollDeduction": {
       "resetTitle": "{{ category }}: konfirmasi batas maksimum tahun depan",

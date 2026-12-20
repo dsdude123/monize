@@ -1,4 +1,7 @@
-import { escapeLikePattern } from "./transaction-search.util";
+import { BadRequestException } from "@nestjs/common";
+import { tr } from "../i18n/translate";
+import { containsLikePattern } from "./transaction-search.util";
+import { boundCodePoints } from "../oauth/client-identity";
 
 /**
  * Filtering transactions by a KEY:VALUE tag key (see
@@ -46,8 +49,17 @@ export function buildTagKeyFilterClause(
     `POSITION(':' IN ${n}) > 1 AND LOWER(TRIM(SPLIT_PART(${n}, ':', 1))) = LOWER(:${p}Key)`;
 
   let valueCond: (n: string) => string;
-  if (filter.op === "contains" || filter.op === "notContains") {
-    params[`${p}Val`] = `%${escapeLikePattern((filter.value ?? "").trim())}%`;
+  if (tagKeyOpNeedsValue(filter.op)) {
+    const term = (filter.value ?? "").trim();
+    // LIKE '%%' would match (or, negated, exclude) every row carrying the
+    // key. An unfinished condition is no condition, decided once in
+    // parseTagKeyFilter; reaching here without a term is a caller bug.
+    if (term === "") {
+      throw new Error(
+        `buildTagKeyFilterClause: "${filter.op}" needs a non-empty term; build the filter with parseTagKeyFilter`,
+      );
+    }
+    params[`${p}Val`] = containsLikePattern(term);
     valueCond = (n) => `LOWER(${valueExpr(n)}) LIKE LOWER(:${p}Val)`;
   } else {
     // hasValue / noValue -> the key carries a non-empty value.
@@ -72,6 +84,28 @@ export function buildTagKeyFilterClause(
   return { clause: negate ? `NOT ${anyMatch}` : anyMatch, params };
 }
 
+/**
+ * A row (line grain: a split line when `splitAlias.id` is not null, else the
+ * whole transaction) matches when its parent carries a selected tag or the
+ * line itself does. EXISTS, never a join per tag: a join multiplies the row
+ * and SUM then counts it once per matching tag. The subquery aliases derive
+ * from `transactionAlias`, so each call site stays unique.
+ */
+export function tagFilterExistsSql(
+  transactionAlias: string,
+  splitAlias: string,
+  paramName: string,
+): string {
+  const t = transactionAlias;
+  const s = splitAlias;
+  return (
+    `(EXISTS (SELECT 1 FROM transaction_tags ${t}_ftt WHERE ${t}_ftt.transaction_id = ${t}.id ` +
+    `AND ${t}_ftt.tag_id IN (:...${paramName})) ` +
+    `OR (${s}.id IS NOT NULL AND EXISTS (SELECT 1 FROM transaction_split_tags ${t}_fst ` +
+    `WHERE ${t}_fst.transaction_split_id = ${s}.id AND ${t}_fst.tag_id IN (:...${paramName}))))`
+  );
+}
+
 /** True when the op requires a `value` term. */
 export function tagKeyOpNeedsValue(op: TagKeyFilterOp): boolean {
   return op === "contains" || op === "notContains";
@@ -83,3 +117,54 @@ export const TAG_KEY_FILTER_OPS: readonly TagKeyFilterOp[] = [
   "contains",
   "notContains",
 ];
+
+/**
+ * Build a KEY:VALUE tag filter from the `tagKey` / `tagKeyOp` / `tagKeyValue`
+ * query params. Returns undefined when no key is given. Validates the key's
+ * length and the operator.
+ *
+ * A contains / notContains with an empty or whitespace-only term is NO
+ * condition (undefined), not an error: the register shows the term box only
+ * once that operator is picked and reloads on the pick, so the first request
+ * of every such filter carries no term. This is the one place that decision
+ * is made; every REST entry point (the register list, its export, the bulk
+ * selection) parses through here, so the register's rows, its balance regime
+ * and a bulk edit all see the same absence.
+ */
+export function parseTagKeyFilter(
+  tagKey?: string,
+  tagKeyOp?: string,
+  tagKeyValue?: string,
+): TagKeyFilter | undefined {
+  const key = (tagKey ?? "").trim();
+  if (key === "") return undefined;
+  if (Array.from(key).length > 100) {
+    throw new BadRequestException(
+      tr(
+        "errors.params.maxLength",
+        'The value of "tagKey" must not exceed 100 characters',
+        { param: "tagKey", max: "100" },
+      ),
+    );
+  }
+
+  const op = (tagKeyOp ?? "hasValue").trim() as TagKeyFilterOp;
+  if (!TAG_KEY_FILTER_OPS.includes(op)) {
+    throw new BadRequestException(
+      tr("errors.transactions.invalidTagKeyOp", `Invalid tagKeyOp: ${op}`, {
+        op,
+      }),
+    );
+  }
+
+  let value: string | undefined;
+  if (tagKeyOpNeedsValue(op)) {
+    value = (tagKeyValue ?? "").trim();
+    if (value === "") return undefined;
+    // Code points, not UTF-16 units: a unit slice can split an emoji into a
+    // lone surrogate that matches nothing.
+    value = boundCodePoints(value, 200).trim();
+  }
+
+  return { key, op, value };
+}

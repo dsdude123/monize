@@ -2,21 +2,37 @@ import {
   validateSharedSnapshot,
   prepareSharedRestore,
   claimRestoredSharedGroups,
+  lockOwnedDetachedGroupsForRestore,
+  deleteOwnedDetachedGroupsForRestore,
 } from "./shared-backup";
 import {
   BadRequestException,
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
   UnauthorizedException,
 } from "@nestjs/common";
-import { DataSource, EntityTarget, ObjectLiteral, Repository } from "typeorm";
+import {
+  DataSource,
+  EntityTarget,
+  ObjectLiteral,
+  QueryFailedError,
+  Repository,
+} from "typeorm";
 import * as bcrypt from "bcryptjs";
 import { randomUUID } from "crypto";
 import { gunzip } from "zlib";
 import { promisify } from "util";
-import { withScopedDb } from "../common/db/scoped-db";
-import { withPreserveTimestamps } from "../common/db/with-context";
+import {
+  runOutsideActiveScopedManager,
+  withScopedDb,
+} from "../common/db/scoped-db";
+import { lockAbbreviationNamespace } from "../common/db/locks";
+import {
+  withPreserveTimestamps,
+  withSystemContext,
+} from "../common/db/with-context";
 import { recalculateUserCurrentBalances } from "../accounts/accounts.service";
 import { todayInTimezoneOrUtc } from "../common/date-utils";
 import { preferredCurrency } from "../common/default-currency.util";
@@ -43,9 +59,25 @@ import {
 } from "./backup-password.util";
 import { restoreProcessingGate } from "./restore-processing-gate";
 import { validateRestoredNotifications } from "./notification-restore-bounds";
-import { RESTORE_PLAN } from "./restore-plan";
+import { validateRestoredSchedules } from "./restore-custom-recurrence";
+import { PRESERVED_ON_RESTORE, RESTORE_PLAN } from "./restore-plan";
+import {
+  originalUuidConflict,
+  originalUuidTables,
+  readUuidIdTables,
+  rejectCrossTableUuidConflicts,
+  reserveOriginalUuidRestore,
+} from "./restore-original-uuids";
+import {
+  DelegationOutcome,
+  DelegationSnapshot,
+  delegationRowCount,
+  reinstateDelegations,
+  snapshotDelegations,
+} from "./restore-delegations";
 import {
   remapRestoreRow,
+  RESTORE_HISTORICAL_JSON_COLUMNS,
   resolveRestoreReferences,
 } from "./restore-references";
 import {
@@ -53,6 +85,7 @@ import {
   BackupData,
   BackupPasswordRequiredError,
   backupTables,
+  MAX_CURRENCY_KIND_MISMATCH_NAMES,
   MAX_UNLINKED_BOND_SYMBOLS,
   MAX_UNRECOVERED_BOND_SERIES,
   parseArtifactCompleteness,
@@ -68,9 +101,28 @@ import { BackupRestoreDatabaseService } from "./backup-restore-database.service"
 import { BackupBondSeriesRecoveryService } from "./backup-bond-series-recovery.service";
 import { BondPriceService } from "../bonds/bond-price.service";
 import { clearForeignSeriesOfUser } from "../bonds/bond-series-resolver";
+import {
+  relinkRestoredDeliveryEvents,
+  settleRestoredDeliveries,
+} from "../deliveries/delivery-restore";
 import { invalidatePortfolioSummary } from "../securities/portfolio-summary-memo";
+import { CryptoFxProvider } from "../currencies/providers/crypto-fx.provider";
+import { RateHistoryCatchUpService } from "../currencies/rate-history-catch-up.service";
+import {
+  NetWorthService,
+  recalculateAccountsInBackground,
+} from "../net-worth/net-worth.service";
 
 const gunzipAsync = promisify(gunzip);
+
+/** The (remapped) primary keys of a restored table's rows. */
+function restoredIds(
+  rows: ReadonlyArray<Record<string, unknown>> | undefined,
+): string[] {
+  return (rows ?? [])
+    .map((row) => row.id)
+    .filter((id): id is string => typeof id === "string");
+}
 
 /**
  * Restore orchestration: the processing gate, decryption, decompression, format
@@ -97,6 +149,16 @@ export class BackupRestoreService {
     private readonly maintenance: UserMaintenanceService,
     private readonly bondPrices: BondPriceService,
     private readonly bondSeries: BackupBondSeriesRecoveryService,
+    private readonly rateHistoryCatchUp: RateHistoryCatchUpService,
+    private readonly netWorth: NetWorthService,
+    /**
+     * Told after the commit that `currencies` may hold rows it has not read
+     * (`ensureCurrenciesExist` inserts the backup's coins), so a restored coin
+     * is not routed to a fiat provider until the adapter's cache expires.
+     * Optional, as in `CurrenciesService`: without it the restore loses only
+     * the early re-read.
+     */
+    @Optional() private readonly cryptoFx?: CryptoFxProvider,
   ) {}
 
   /**
@@ -194,6 +256,7 @@ export class BackupRestoreService {
         }
 
         validateRestoredNotifications(rawData.notifications);
+        validateRestoredSchedules(rawData.scheduled_transactions);
 
         // Every primary key and reference in canonical UUID form, and every
         // reference naming a row of the same file -- refused here, before the
@@ -210,8 +273,28 @@ export class BackupRestoreService {
               "name rows the file does not contain; restoring them unlinked.",
           );
         }
+        if (references.duplicateBudgetLines > 0) {
+          this.logger.warn(
+            `Backup for user ${userId}: ${references.duplicateBudgetLines} ` +
+              "budget line(s) repeat a category already in their budget; " +
+              "restoring the oldest line of each.",
+          );
+        }
+
+        const uuidIdTables = input.keepOriginalUuids
+          ? await withScopedDb(this.dataSource, readUuidIdTables)
+          : [];
+        const preservedIds = input.keepOriginalUuids
+          ? originalUuidTables(references.data, uuidIdTables)
+          : undefined;
 
         await this.verifyAuthentication(user, input);
+
+        // Every refusal the person can act on has been made by here: the file
+        // opened and validated, and they proved who they are. What follows
+        // runs to a commit or a rollback, so the route stops waiting for it
+        // and the client polls the run's status instead (issue #3077).
+        input.onAccepted?.();
 
         // A support (de-identified) backup restores like any other, but the data
         // is synthetic -- masked names, amounts scaled by a hidden factor. Log it
@@ -231,20 +314,12 @@ export class BackupRestoreService {
         // the person's own backup"). A refused fetch is recorded, never fatal.
         const recovery = await this.bondSeries.recover(userId, references.data);
 
-        // Remap every primary key in the backup to a fresh UUID (and rewrite all
-        // references to those keys, including ids embedded in JSONB columns) so the
-        // restore behaves as if the backup came from an entirely separate system.
-        // Without this, restoring one user's backup into another user's account on
-        // the SAME system would collide on the original UUIDs: the inserts would be
-        // silently skipped by ON CONFLICT DO NOTHING, and the Phase-3 deferred-FK
-        // UPDATEs would mutate the OTHER user's rows.
-        //
-        // The remap alone never guaranteed that. It only covers ids it recognises
-        // and references to rows the file contains; a key spelled in another UUID
-        // form, or a reference to a row the file does not carry, passed through
-        // untouched. `resolveRestoreReferences` above is what closes both, and
-        // the Phase-3 UPDATEs are additionally scoped to this user's rows.
-        const idRemap = this.buildBackupIdRemap(recovery.data);
+        // The default creates independent records. Preserving a UUID still
+        // puts it in the map as an identity mapping, so in-file references and
+        // absent nested references use the same validation as the default.
+        const idRemap = preservedIds
+          ? new Map(Array.from(preservedIds.keys(), (id) => [id, id]))
+          : this.buildBackupIdRemap(recovery.data);
         const data = prepareSharedRestore(
           this.remapBackupIds(recovery.data, idRemap),
           userId,
@@ -264,6 +339,7 @@ export class BackupRestoreService {
           userId,
           data,
           idRemap,
+          preservedIds !== undefined,
         );
 
         // Everything between staging and the restore transaction runs after
@@ -276,6 +352,15 @@ export class BackupRestoreService {
         let displacedKeys: string[];
         let unusableAiProviderKeys: number;
         try {
+          if (preservedIds && skippedAttachments > 0) {
+            throw new BadRequestException(
+              tr(
+                "errors.backup.originalUuidMissingAttachment",
+                "Keeping original UUIDs requires all attachment files to be available. Your data was not replaced.",
+              ),
+            );
+          }
+
           // The keys this user's *current* attachments occupy, read before the
           // delete because afterwards there is nothing left to read them from.
           // They are deleted after a successful commit -- see
@@ -298,6 +383,7 @@ export class BackupRestoreService {
         }
 
         const restored: Record<string, number> = {};
+        let delegationSnapshot: DelegationSnapshot;
 
         // One transaction for the whole restore, exactly as the QueryRunner block
         // was: a half-applied restore would leave the account in a state that is
@@ -321,11 +407,52 @@ export class BackupRestoreService {
         // consumed and the user must re-authenticate to retry. That is the safe
         // direction -- do not "fix" this path by treating it as replay-safe.
         return this.maintenance
-          .withMaintenanceLease(userId, "backup restore", () =>
-            withPreserveTimestamps(() =>
+          .withMaintenanceLease(userId, "backup restore", async () => {
+            // The wipe cascades away the grants on these accounts and the
+            // favourites and exclusions other users hold on them. Read them first
+            // (restore-delegations.ts); they belong partly to the delegates, so
+            // under RLS only a system context can see them.
+            const checkAndSnapshot = () =>
+              withSystemContext(() =>
+                withScopedDb(this.dataSource, async (manager) => {
+                  if (preservedIds) {
+                    await rejectCrossTableUuidConflicts(
+                      manager,
+                      uuidIdTables,
+                      preservedIds,
+                    );
+                  }
+                  return snapshotDelegations(manager, userId);
+                }),
+              );
+            if (!preservedIds) delegationSnapshot = await checkAndSnapshot();
+            const restoredGroupIds = preservedIds
+              ? restoredIds(backupTables(data).shared_groups)
+              : [];
+            return withPreserveTimestamps(() =>
               withScopedDb(this.dataSource, async (manager) => {
+                // The wipe locks payee and category rows before the restored
+                // ones meet the abbreviation trigger: its lock goes first.
+                await lockAbbreviationNamespace(manager, userId);
+                if (preservedIds) {
+                  await reserveOriginalUuidRestore(manager);
+                  // The privileged check is read-only. Keep the writer under
+                  // the restoring user's RLS scope and hold the lock to commit.
+                  delegationSnapshot =
+                    await runOutsideActiveScopedManager(checkAndSnapshot);
+                  await lockOwnedDetachedGroupsForRestore(
+                    manager,
+                    userId,
+                    restoredGroupIds,
+                  );
+                }
                 // Phase 1: Delete all existing user data (same order as deleteData in users.service)
                 await this.db.deleteAllUserData(userId, manager);
+                await deleteOwnedDetachedGroupsForRestore(
+                  manager,
+                  userId,
+                  restoredGroupIds,
+                );
 
                 // Phase 2a: ensure every referenced currency code exists before
                 // restoring the tables with FK references to currencies(code).
@@ -350,6 +477,19 @@ export class BackupRestoreService {
                   .map((row) => row.symbol)
                   .filter((symbol): symbol is string => symbol !== null)
                   .slice(0, MAX_UNLINKED_BOND_SYMBOLS);
+
+                // Phase 2a'': a delivery event keeps its email only where the
+                // restoring user still has that email here; an unmatched event
+                // left with none is dropped (delivery tracking spec section 3).
+                const restoredEvents = await relinkRestoredDeliveryEvents(
+                  manager,
+                  userId,
+                  backupTables(data).delivery_events,
+                );
+                if (restoredEvents) {
+                  (data as unknown as Record<string, unknown>).delivery_events =
+                    restoredEvents;
+                }
 
                 // Phase 2b: insert every backed-up table in FK-safe order. The order,
                 // the row-count key and whether user_id is forced live in
@@ -376,6 +516,8 @@ export class BackupRestoreService {
                     table,
                     backupTables(data)[table],
                     scopeToUser ? userId : null,
+                    preservedIds !== undefined &&
+                      !PRESERVED_ON_RESTORE.has(table),
                   );
                 }
 
@@ -390,9 +532,22 @@ export class BackupRestoreService {
                 // to avoid circular/forward reference violations.
                 await this.db.restoreDeferredFkColumns(manager, data, userId);
 
+                // INV-DELIVERY-001 over the restored events, and the stored
+                // emails with no event go back to the delivery pass.
+                await settleRestoredDeliveries(manager, userId);
+
                 // INV-BOND-007: whatever the file said, a row keeps a series
                 // only of its own security's program.
                 await clearForeignSeriesOfUser(manager, userId);
+
+                // INV-CRYPTO-001 and crypto spec decision 11: the kind of a
+                // currency is this deployment's, so a restored account,
+                // security or reporting currency may disagree with it. Reported
+                // beside `restored`, never refused (see the method).
+                const kindMismatches = await this.db.findCurrencyKindMismatches(
+                  manager,
+                  userId,
+                );
 
                 // The file's current_balance is as of the backup day; a row
                 // dated after it and on or before today is in no stored figure.
@@ -434,6 +589,25 @@ export class BackupRestoreService {
                   ...(unlinkedSeriesCount > 0
                     ? { unlinkedBondSeries: { count: unlinkedSeriesCount } }
                     : {}),
+                  ...(kindMismatches.accounts.length > 0 ||
+                  kindMismatches.securities.length > 0 ||
+                  kindMismatches.defaultCurrency !== null
+                    ? {
+                        currencyKindMismatches: {
+                          accounts: kindMismatches.accounts.slice(
+                            0,
+                            MAX_CURRENCY_KIND_MISMATCH_NAMES,
+                          ),
+                          accountCount: kindMismatches.accounts.length,
+                          securities: kindMismatches.securities.slice(
+                            0,
+                            MAX_CURRENCY_KIND_MISMATCH_NAMES,
+                          ),
+                          securityCount: kindMismatches.securities.length,
+                          defaultCurrency: kindMismatches.defaultCurrency,
+                        },
+                      }
+                    : {}),
                   ...(recovery.unrecovered.length > 0
                     ? {
                         unrecoveredBondSeries: {
@@ -447,9 +621,36 @@ export class BackupRestoreService {
                     : {}),
                 };
               }),
-            ),
-          )
+            );
+          })
+          .catch(async (error) => {
+            this.logger.error(
+              `Backup restore failed for user ${userId}: ${error.message}`,
+            );
+            // The database rolled back; the objects staged for it did not, so remove
+            // them rather than leaving bytes nothing references. The user's own old
+            // objects stay exactly where they are -- their metadata rolled back with
+            // everything else, so those bytes are still referenced.
+            await this.attachments.discardStagedAttachmentObjects(stagedKeys);
+            if (
+              preservedIds &&
+              error instanceof QueryFailedError &&
+              (error.driverError as { code?: string }).code === "23505"
+            ) {
+              throw originalUuidConflict();
+            }
+            throw error;
+          })
           .then(async (result) => {
+            const delegationRows = await this.reinstateDelegationRows(
+              userId,
+              delegationSnapshot,
+              idRemap,
+            );
+            // The restore may have inserted currencies (a coin among them);
+            // the crypto adapter re-reads on its next question rather than
+            // after its cache expires. After the commit, so the read sees them.
+            this.cryptoFx?.forgetCurrencies();
             // After the commit, never before: until it lands, the metadata that
             // references these objects may come back with a rollback.
             await this.attachments.deleteDisplacedAttachmentObjects(
@@ -468,22 +669,80 @@ export class BackupRestoreService {
                 typeof row.id === "string" ? row.id : null,
               ),
             );
-            return result;
-          })
-          .catch(async (error) => {
-            this.logger.error(
-              `Backup restore failed for user ${userId}: ${error.message}`,
+            // `exchange_rates` is shared reference data, not part of a
+            // backup, so the restored rows reach back years before anything
+            // this deployment has stored for their currencies: the history an
+            // import pulls (issue #2186) is pulled here too (issue #2226). In
+            // the background, after the commit, because each round may spend
+            // `GAP_FILL_BUDGET_MS` on the provider.
+            const restoredAccountIds = restoredIds(backupTables(data).accounts);
+            this.rateHistoryCatchUp.start(
+              userId,
+              restoredAccountIds,
+              "Post-restore",
+              () => {
+                // Snapshots and the memoized valuation read before the rates
+                // landed converted without them.
+                invalidatePortfolioSummary(userId);
+                recalculateAccountsInBackground(
+                  this.netWorth,
+                  userId,
+                  restoredAccountIds,
+                  (accountId, err) =>
+                    this.logger.warn(
+                      `Post-restore net worth recalc failed for account ${accountId}: ${err.message}`,
+                    ),
+                );
+              },
             );
-            // The database rolled back; the objects staged for it did not, so remove
-            // them rather than leaving bytes nothing references. The user's own old
-            // objects stay exactly where they are -- their metadata rolled back with
-            // everything else, so those bytes are still referenced.
-            await this.attachments.discardStagedAttachmentObjects(stagedKeys);
-            throw error;
+            return {
+              ...result,
+              ...(delegationRows.kept + delegationRows.notRestored > 0
+                ? { delegationRows }
+                : {}),
+              ...(references.severed.length > 0
+                ? {
+                    severedReferences: references.severed.map(
+                      ({ table, column, rows }) => ({
+                        table,
+                        column,
+                        count: rows,
+                      }),
+                    ),
+                  }
+                : {}),
+            };
           });
       },
       { signal: input.queueAbortSignal },
     );
+  }
+
+  /**
+   * Write the delegation rows read before the wipe back onto the restored
+   * accounts, after the restore committed. A system context, because the
+   * favourites and exclusions belong to the delegates and the restoring user
+   * cannot write them under RLS; so it is its own transaction. A failure here
+   * must not turn a committed restore into an error: every row is then reported
+   * as not restored.
+   */
+  private async reinstateDelegationRows(
+    userId: string,
+    snapshot: DelegationSnapshot,
+    idRemap: ReadonlyMap<string, string>,
+  ): Promise<DelegationOutcome> {
+    try {
+      return await withSystemContext(() =>
+        withScopedDb(this.dataSource, (manager) =>
+          reinstateDelegations(manager, userId, snapshot, idRemap),
+        ),
+      );
+    } catch (error) {
+      this.logger.error(
+        `Could not restore delegation rows for user ${userId}: ${(error as Error).message}`,
+      );
+      return { kept: 0, notRestored: delegationRowCount(snapshot) };
+    }
   }
 
   /**
@@ -907,7 +1166,13 @@ export class BackupRestoreService {
     for (const [table, rows] of Object.entries(data)) {
       if (table === "currencies" || !Array.isArray(rows)) continue;
       result[table] = rows.map((row) =>
-        remapRestoreRow(row, remap, unresolved, randomUUID),
+        remapRestoreRow(
+          row,
+          remap,
+          unresolved,
+          randomUUID,
+          RESTORE_HISTORICAL_JSON_COLUMNS[table],
+        ),
       );
     }
     return result as unknown as BackupData;

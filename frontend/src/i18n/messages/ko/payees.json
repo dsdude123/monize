@@ -37,7 +37,8 @@
       "withoutCategory": "카테고리 없음"
     },
     "applyDefaultCategories": "기본 카테고리 적용",
-    "lookupSettings": "거래처 조회 설정"
+    "lookupSettings": "거래처 조회 설정",
+    "eyebrow": "수취인 색인"
   },
   "list": {
     "columns": {
@@ -78,10 +79,18 @@
     "toasts": {
       "deleted": "수취인이 성공적으로 삭제되었습니다",
       "deleteFailed": "수취인 삭제에 실패했습니다"
+    },
+    "inUse": {
+      "mergeHint": "이 항목을 유지하려면 이 수취인을 다른 수취인과 병합하세요. 병합하면 모든 항목이 선택한 수취인으로 이동합니다.",
+      "mergeInstead": "대신 병합"
     }
   },
   "form": {
     "nameLabel": "수취인 이름",
+    "abbreviationsLabel": "약어 (선택 사항)",
+    "abbreviationsPlaceholder": "hd, depot",
+    "abbreviationsTaken": "이 약어 중 하나가 이미 다른 수취인 또는 카테고리에서 사용 중입니다",
+    "abbreviationsHelp": "거래나 빠른 추가에서 입력하면 이 수취인을 불러오는 짧은 코드입니다. 쉼표로 구분하세요. 각 약어는 모든 수취인과 카테고리 사이에서 고유해야 합니다.",
     "categoryLabel": "기본 카테고리",
     "notesLabel": "메모 (선택)",
     "websiteLabel": "웹사이트",
@@ -115,6 +124,8 @@
     "addAsAliasLabel": "대상 수취인에 \"{name}\"을(를) 별칭으로 추가",
     "willLabel": "이 작업은:",
     "willMoveTransactions": "\"{source}\"의 모든 거래를 \"{target}\"으로 이동합니다",
+    "willRepointRules": "{count, plural, one {\"{source}\"을(를) 사용하는 규칙 #개를 \"{target}\"을(를) 사용하도록 변경합니다} other {\"{source}\"을(를) 사용하는 규칙 #개를 \"{target}\"을(를) 사용하도록 변경합니다}}",
+    "willRepointReports": "{count, plural, one {\"{source}\"(으)로 필터링하는 사용자 지정 보고서 #개를 \"{target}\"(으)로 필터링하도록 변경합니다} other {\"{source}\"(으)로 필터링하는 사용자 지정 보고서 #개를 \"{target}\"(으)로 필터링하도록 변경합니다}}",
     "willAddAlias": "향후 가져오기에서 자동 매칭을 위해 \"{source}\"을(를) 별칭으로 추가합니다",
     "willDelete": "\"{source}\" 수취인을 삭제합니다",
     "merging": "병합 중...",
@@ -125,7 +136,8 @@
       "aliasAdded": "별칭이 추가되었습니다",
       "sourceDeleted": "\"{name}\"이(가) 삭제되었습니다",
       "failed": "수취인 병합에 실패했습니다"
-    }
+    },
+    "targetPlaceholder": "대상 수취인 선택..."
   },
   "categoryAutoAssign": {
     "title": "기본 카테고리 자동 지정",
@@ -163,7 +175,8 @@
       "backfilled": "{count, plural, one {거래 #건을 분류했습니다} other {거래 #건을 분류했습니다}}",
       "loadFailed": "제안 로드에 실패했습니다",
       "applyFailed": "카테고리 지정 적용에 실패했습니다"
-    }
+    },
+    "transactionCount": "거래 {count}건"
   },
   "autoMerge": {
     "title": "수취인 자동 병합",
@@ -256,7 +269,10 @@
       "deactivated": "{count, plural, one {수취인 #명을 비활성화했습니다} other {수취인 #명을 비활성화했습니다}}",
       "loadFailed": "미리보기 로드에 실패했습니다",
       "deactivateFailed": "수취인 비활성화에 실패했습니다"
-    }
+    },
+    "rangeMin": "6개월",
+    "rangeMid": "5년",
+    "rangeMax": "10년"
   },
   "reactivate": {
     "title": "수취인 재활성화",
@@ -289,7 +305,9 @@
     "nameRequired": "수취인 이름이 필요합니다",
     "emailInvalid": "유효한 이메일 주소를 입력하세요",
     "phoneInvalid": "유효한 전화번호를 입력하세요",
-    "phoneNeedsCountryCode": "국가 번호를 추가하세요. 예: +1 206 448 8762"
+    "phoneNeedsCountryCode": "국가 번호를 추가하세요. 예: +1 206 448 8762",
+    "abbreviationsTooMany": "수취인은 약어를 최대 10개까지 가질 수 있습니다",
+    "abbreviationTooLong": "각 약어는 최대 20자까지 가능합니다"
   },
   "defaultCategoryBackfill": {
     "allConfirmTitle": "기본 카테고리를 적용하시겠습니까?",

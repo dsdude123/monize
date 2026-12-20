@@ -1,5 +1,6 @@
 {
   "title": "Conciliar cuenta",
+  "eyebrow": "Hoja de conciliación",
   "subtitle": "Compara tus registros con el estado de cuenta bancario",
   "subtitleActive": "Conciliando: {name}",
   "setup": {
@@ -10,6 +11,15 @@
     "statementDateLabel": "Fecha del estado de cuenta",
     "statementBalanceLabel": "Saldo final del estado de cuenta",
     "start": "Iniciar conciliación"
+  },
+  "previousStatement": {
+    "balance": "El estado de cuenta anterior ({date}) terminó en {amount}. Este estado de cuenta debería abrir con ese saldo.",
+    "balanceShort": "Anterior: {amount} el {date}",
+    "noBalance": "El estado de cuenta anterior ({date}) se registró sin saldo final.",
+    "noBalanceShort": "Anterior ({date}): sin saldo registrado",
+    "none": "No hay ningún estado de cuenta anterior registrado para esta cuenta.",
+    "loadFailed": "No se pudo cargar el estado de cuenta anterior.",
+    "retry": "Reintentar"
   },
   "summary": {
     "statementBalance": "Saldo del estado de cuenta",
@@ -52,7 +62,13 @@
     "noPayment": "No se encontró ningún pago planificado para esta cuenta. ¿Deseas crear uno por el saldo conciliado de <b>{amount}</b>?",
     "createPayment": "Crear pago planificado",
     "backToAccounts": "Volver a cuentas",
-    "reconcileAnother": "Conciliar otra cuenta"
+    "reconcileAnother": "Conciliar otra cuenta",
+    "viewStatements": "Ver los estados de cuenta de esta cuenta"
+  },
+  "statementFiles": {
+    "hint": "Guarda el estado de cuenta con fecha {date} junto a esta cuenta. Al añadir un archivo se registra el estado de cuenta.",
+    "add": "Añadir archivos del estado de cuenta",
+    "ensureFailed": "No se pudo registrar el estado de cuenta"
   },
   "toasts": {
     "loadAccountsFailed": "Error al cargar las cuentas",
@@ -76,6 +92,8 @@
     "title": "Eliminar transacción",
     "message": "¿Eliminar esta transacción? Se quitará de la cuenta y de esta conciliación.",
     "transferTitle": "Eliminar transferencia",
+    "splitLegTitle": "Quitar transferencia de la división",
+    "splitLegMessage": "Esta transferencia es una línea de una transacción dividida {hasPayee, select, true {con {payee} } other {}}del {date}. Al eliminarla se quita solo esta línea y se recalcula el total de la división. La división y sus otras líneas se conservan. También se quita de esta conciliación.",
     "transferMessage": "¿Eliminar esta transferencia? Se quitan sus dos lados, en esta cuenta y en la otra."
   },
   "stale": {

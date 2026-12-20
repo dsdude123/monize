@@ -15,6 +15,8 @@ import {
   type TradeAccountRuleRow,
 } from '@/lib/receipt-parser-form';
 import { RECEIPT_PARSER_LIMITS } from '@/types/email-receipts';
+import type { AccountSelectOption } from '@/lib/account-utils';
+import { AccountSelect } from '@/components/accounts/shared/AccountSelect';
 
 type Translator = ReturnType<typeof useTranslations>;
 
@@ -29,12 +31,18 @@ export function tradeAccountOptions(
   heldId: string,
   placeholder: string,
   t: Translator,
-): { value: string; label: string }[] {
-  const options = [
+): AccountSelectOption[] {
+  const options: AccountSelectOption[] = [
     { value: '', label: placeholder },
     ...accounts
       .filter((account) => account.tradable)
-      .map((account) => ({ value: account.value, label: t('accountOption', { name: account.label, currency: account.currencyCode }) })),
+      .map((account) => ({
+        value: account.value,
+        label: t('accountOption', { name: account.label, currency: account.currencyCode }),
+        accountType: account.accountType,
+        institutionId: account.institutionId,
+        icon: account.icon,
+      })),
   ];
   if (heldId === '' || options.some((option) => option.value === heldId)) return options;
   const held = accounts.find((account) => account.value === heldId);
@@ -125,7 +133,10 @@ export function TradeAccountRulesFields({ form, accounts, currencies, baseCurren
             const number = index + 1;
             return (
               <li key={rule.id} className="space-y-1">
-                <div className="grid grid-cols-1 items-center gap-2 sm:grid-cols-[minmax(0,1fr)_10rem_minmax(0,1fr)_auto]">
+                {/* The currency column is as wide as its longest option, so
+                    "CAD (your base currency)" shows whole in every language;
+                    the pattern box gives up the room. */}
+                <div className="grid grid-cols-1 items-center gap-2 sm:grid-cols-[minmax(6rem,0.6fr)_max-content_minmax(0,1fr)_auto]">
                   <Input
                     id={`parser-trade-rule-${rule.id}-match`}
                     aria-label={t('ruleMatchLabel', { rule: number })}
@@ -143,7 +154,7 @@ export function TradeAccountRulesFields({ form, accounts, currencies, baseCurren
                     options={currencyOptions}
                     onChange={(e) => update(rule.id, { currency: e.target.value })}
                   />
-                  <Select
+                  <AccountSelect
                     id={`parser-trade-rule-${rule.id}-account`}
                     aria-label={t('ruleAccountLabel', { rule: number })}
                     value={rule.accountId}
@@ -188,7 +199,7 @@ export function TradeAccountRulesFields({ form, accounts, currencies, baseCurren
       </div>
 
       <div>
-        <Select
+        <AccountSelect
           id="parser-trade-default-account"
           label={t('defaultAccountLabel')}
           value={form.tradeDefaultAccountId}

@@ -143,6 +143,44 @@ describe("OFX Parser", () => {
     });
   });
 
+  describe("parseOfx - investment charges (docs/specs/investment-charges.md 7.4)", () => {
+    it("states no commission and no charge line on any row: OFX investment statements are not read", () => {
+      const ofx = `OFXHEADER:100
+<OFX>
+<BANKMSGSRSV1>
+<STMTTRNRS>
+<STMTRS>
+<BANKACCTFROM>
+<ACCTTYPE>CHECKING
+</BANKACCTFROM>
+<BANKTRANLIST>
+<STMTTRN>
+<TRNTYPE>DIV
+<DTPOSTED>20260115
+<TRNAMT>7.50
+<NAME>Dividend withholding 2.50
+</STMTTRN>
+<STMTTRN>
+<TRNTYPE>SRVCHG
+<DTPOSTED>20260116
+<TRNAMT>-4.95
+<NAME>Trade commission
+</STMTTRN>
+</BANKTRANLIST>
+</STMTRS>
+</STMTTRNRS>
+</BANKMSGSRSV1>
+</OFX>`;
+      const result = parseOfx(ofx);
+      expect(result.transactions).toHaveLength(2);
+      for (const tx of result.transactions) {
+        expect(tx.action).toBe("");
+        expect(tx.commission).toBe(0);
+        expect(tx).not.toHaveProperty("charges");
+      }
+    });
+  });
+
   describe("parseOfx - credit card statement", () => {
     it("detects credit card account type from CREDITCARDMSGSRSV1", () => {
       const ofx = `<OFX>
@@ -592,14 +630,24 @@ ${row("0", "-5.00")}${row("U-1", "-6.00")}${row("0", "-7.00")}
       expect(result.transactions[0].amount).toBe(0);
     });
 
-    it("rounds amounts to 4 decimal places", () => {
-      const result = parseOfx(buildOfxWithAmount("-50.12346"));
-      expect(result.transactions[0].amount).toBe(-50.1235);
+    it("does not round an over-precise amount to a fiat account's 4 places (the import processor refuses it)", () => {
+      const result = parseOfx(buildOfxWithAmount("-12.34567"));
+      expect(result.transactions[0].amount).toBe(-12.34567);
     });
 
     it("handles amounts with many decimal places", () => {
       const result = parseOfx(buildOfxWithAmount("100.99999"));
-      expect(result.transactions[0].amount).toBe(101.0);
+      expect(result.transactions[0].amount).toBe(100.99999);
+    });
+
+    it("keeps up to 8 places (a preview and an import read alike)", () => {
+      const result = parseOfx(buildOfxWithAmount("-50.12345678"));
+      expect(result.transactions[0].amount).toBe(-50.12345678);
+    });
+
+    it("reads a coin statement's 8-place amount whole", () => {
+      const result = parseOfx(buildOfxWithAmount("-0.00002500"));
+      expect(result.transactions[0].amount).toBe(-0.000025);
     });
 
     it("parses a comma as the decimal separator (-18,36 -> -18.36)", () => {
@@ -892,6 +940,122 @@ ${row("0", "-5.00")}${row("U-1", "-6.00")}${row("0", "-7.00")}
       expect(tx.price).toBe(0);
       expect(tx.quantity).toBe(0);
       expect(tx.commission).toBe(0);
+    });
+  });
+
+  describe("unreadable amounts", () => {
+    const ofx = (...amounts: string[]) => `OFXHEADER:100
+<OFX>
+<BANKMSGSRSV1>
+<STMTTRNRS><STMTRS><BANKTRANLIST>
+${amounts
+  .map(
+    (a, i) => `<STMTTRN>
+<TRNTYPE>DEBIT
+<DTPOSTED>2026010${i + 1}
+<TRNAMT>${a}
+<FITID>${i}
+<NAME>Row ${i + 1}
+</STMTTRN>`,
+  )
+  .join("\n")}
+</BANKTRANLIST></STMTRS></STMTTRNRS>
+</BANKMSGSRSV1>
+</OFX>`;
+
+    it("reports a TRNAMT that is not a number instead of dropping it", () => {
+      const result = parseOfx(ofx("-5.00", "abc", ""));
+      expect(result.transactions).toHaveLength(1);
+      expect(result.unreadableAmountRows).toEqual([
+        { rowNumber: 2, rawAmount: "abc", date: "2026-01-02", payee: "Row 2" },
+        { rowNumber: 3, rawAmount: "", date: "2026-01-03", payee: "Row 3" },
+      ]);
+    });
+
+    it("flags an unreadable XFER transaction as a transfer", () => {
+      const result = parseOfx(
+        ofx("abc").replace("<TRNTYPE>DEBIT", "<TRNTYPE>XFER"),
+      );
+      expect(result.unreadableAmountRows?.[0].isTransfer).toBe(true);
+    });
+
+    it("still reads zero, negative and decimal-comma amounts", () => {
+      const result = parseOfx(ofx("0.00", "-1234.5", "-18,36"));
+      expect(result.unreadableAmountRows).toBeUndefined();
+      expect(result.transactions.map((t) => t.amount)).toEqual([
+        0, -1234.5, -18.36,
+      ]);
+    });
+  });
+  describe("unreadable dates", () => {
+    const ofx = (...dates: string[]) => `OFXHEADER:100
+<OFX>
+<BANKMSGSRSV1>
+<STMTTRNRS><STMTRS><BANKTRANLIST>
+${dates
+  .map(
+    (d, i) => `<STMTTRN>
+<TRNTYPE>DEBIT
+<DTPOSTED>${d}
+<TRNAMT>-${i + 1}.00
+<FITID>${i}
+<NAME>Row ${i + 1}
+</STMTTRN>`,
+  )
+  .join("\n")}
+</BANKTRANLIST></STMTRS></STMTTRNRS>
+</BANKMSGSRSV1>
+</OFX>`;
+
+    it.each(["2026-02-30", "20260230", "20261345", "2024011X", "garbage", ""])(
+      "reports DTPOSTED %p instead of dropping or mis-dating it",
+      (raw) => {
+        const result = parseOfx(ofx("20260105", raw));
+        expect(result.transactions.map((t) => t.date)).toEqual(["2026-01-05"]);
+        expect(result.unreadableDateRows).toEqual([
+          { rowNumber: 2, rawDate: raw, amount: -2, payee: "Row 2" },
+        ]);
+      },
+    );
+
+    it("reports year 0000", () => {
+      const result = parseOfx(ofx("00000101"));
+      expect(result.unreadableDateRows).toHaveLength(1);
+    });
+
+    it("lists every block with an unreadable date, whatever its FITID", () => {
+      const result = parseOfx(
+        ofx("garbage", "garbage").replace("<FITID>1", "<FITID>0"),
+      );
+      expect(result.unreadableDateRows?.map((r) => r.rowNumber)).toEqual([
+        1, 2,
+      ]);
+    });
+
+    it("flags an unreadable-date XFER transaction as a transfer", () => {
+      const result = parseOfx(
+        ofx("garbage").replace("<TRNTYPE>DEBIT", "<TRNTYPE>XFER"),
+      );
+      expect(result.unreadableDateRows?.[0].isTransfer).toBe(true);
+    });
+
+    it("takes sample dates only from dates that were read", () => {
+      const result = parseOfx(ofx("garbage", "20260105"));
+      expect(result.sampleDates).toEqual(["20260105"]);
+    });
+
+    it("carries the amount text when the amount cannot be read either", () => {
+      const result = parseOfx(ofx("garbage").replace("-1.00", "abc"));
+      expect(result.unreadableDateRows?.[0]).toMatchObject({
+        amount: 0,
+        rawAmount: "abc",
+      });
+    });
+
+    it("reads a leap day", () => {
+      const result = parseOfx(ofx("20240229"));
+      expect(result.unreadableDateRows).toBeUndefined();
+      expect(result.transactions[0].date).toBe("2024-02-29");
     });
   });
 });

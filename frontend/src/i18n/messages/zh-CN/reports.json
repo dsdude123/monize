@@ -32,7 +32,7 @@
       "spending-by-category": "按分类支出",
       "spending-by-payee": "按收款人支出",
       "monthly-spending-trend": "月度支出趋势",
-      "monthly-category-breakdown": "月度明细",
+      "monthly-category-breakdown": "月度和年度明细",
       "income-vs-expenses": "收入与支出对比",
       "income-by-source": "按来源收入",
       "net-worth": "资产净值走势",
@@ -82,7 +82,7 @@
       "spending-by-category": "通过按分类划分的支出明细，了解您的资金流向。",
       "spending-by-payee": "追踪您在各商家或供应商上的支出情况。",
       "monthly-spending-trend": "查看逐月支出模式，识别趋势。",
-      "monthly-category-breakdown": "按月查看各分类的收入和支出，包含小计、平均值和偏差高亮。",
+      "monthly-category-breakdown": "按月或按年查看各分类的收入和支出，包含小计、平均值和偏差高亮。",
       "income-vs-expenses": "对比收入与支出，追踪储蓄率变化。",
       "income-by-source": "分解收入来源，了解资金的来源。",
       "net-worth": "追踪包含所有账户、资产和负债的总资产净值。",
@@ -157,6 +157,7 @@
     "pdfTitle": "账户余额",
     "colAccount": "账户",
     "colBalance": "余额",
+    "colCurrency": "货币",
     "scopeLabel": "显示",
     "scopeAll": "资产与负债",
     "scopeAssets": "仅资产",
@@ -209,6 +210,7 @@
       "CREDIT_CARD": "信用卡",
       "LINE_OF_CREDIT": "信用额度",
       "CASH": "现金",
+      "CRYPTO": "加密钱包",
       "INVESTMENT": "投资",
       "LOAN": "贷款",
       "MORTGAGE": "抵押贷款",
@@ -249,6 +251,7 @@
     "finalScore": "最终评分",
     "categoryImpact": "分类影响",
     "noCategories": "无分类可评估。",
+    "nothingBudgeted": "此期间没有任何预算，因此没有得分。",
     "colCategory": "分类",
     "colGroup": "组别",
     "colPercentUsed": "已用 %",
@@ -278,9 +281,6 @@
   "budgetTrend": {
     "noBudgets": "未找到预算。创建预算以查看此报告。",
     "noData": "此预算暂无趋势数据。",
-    "months6": "6 个月",
-    "months12": "12 个月",
-    "months24": "24 个月",
     "avgBudgeted": "平均预算",
     "avgActual": "平均实际",
     "avgVariance": "平均偏差",
@@ -316,6 +316,35 @@
     "seriesVariance": "偏差",
     "tooltipVariance": "偏差："
   },
+  "budgetAnnual": {
+    "title": "年度预算与实际对比",
+    "hint": "每个月的计划与实际发生额并列显示，父分类显示其子分类的小计。选择一个实际金额可查看其背后的交易。",
+    "yearLabel": "年份",
+    "previousYear": "上一年",
+    "nextYear": "下一年",
+    "showYtd": "年初至今",
+    "expandAll": "全部展开",
+    "collapseAll": "全部折叠",
+    "expandRow": "显示 {name} 的子分类",
+    "collapseRow": "隐藏 {name} 的子分类",
+    "colLine": "分类",
+    "colYear": "全年",
+    "colYtd": "年初至今",
+    "ytdThrough": "年初至今（截至 {month}）",
+    "colBudget": "预算",
+    "colActual": "实际",
+    "colVariance": "偏差",
+    "income": "收入",
+    "expenses": "支出",
+    "totalIncome": "总收入",
+    "totalExpenses": "总支出",
+    "netCashFlow": "净现金流",
+    "noLines": "无预算行",
+    "ownLine": "{name}（本分类）",
+    "openTransactions": "{name} 的交易，{period}",
+    "varianceUnknown": "未知：实际金额缺少汇率，具体见表格下方的说明。",
+    "pdfTitle": "年度预算与实际对比 {year}"
+  },
   "cashFlow": {
     "totalInflows": "总流入",
     "totalOutflows": "总流出",
@@ -323,7 +352,7 @@
     "notAvailable": "不适用",
     "monthlyCashFlow": "月度现金流",
     "inflowsByCategory": "按分类流入",
-    "outflowsByCategory": "按分类流出",
+    "outflowsByCategory": "扣除退款后的分类支出",
     "noIncome": "此期间无收入",
     "noExpenses": "此期间无支出",
     "seriesInflows": "流入",
@@ -353,6 +382,7 @@
     "notIncome": "非收入",
     "noNetTagged": "此期间该值没有带标签的净流入。",
     "monthlySummaryTitle": "按月结余（含带标签的转账）：{value}",
+    "yearlySummaryTitle": "按年结余（含带标签的转账）：{value}",
     "fundsExpenses": "支出",
     "fundsPartialNote": "部分金额无法换算（缺少 {currencies} 的汇率），因此结余为小计，且不显示结余 %。",
     "fundsPartialNoteGeneric": "部分金额无法计入，因此结余为小计，且不显示结余 %。",
@@ -364,9 +394,6 @@
   "categoryPerformance": {
     "noBudgets": "未找到预算。创建预算以查看分类表现。",
     "noData": "暂无分类数据。",
-    "months3": "3 个月",
-    "months6": "6 个月",
-    "months12": "12 个月",
     "colCategory": "分类",
     "colAvgBudget": "平均预算",
     "colAvgActual": "平均实际",
@@ -421,7 +448,21 @@
     "colHoldings": "持仓",
     "total": "合计",
     "tooltipNative": "本币：",
-    "tooltipConverted": "兑换后："
+    "tooltipConverted": "兑换后：",
+    "tooltipShare": "占投资组合的 {percent}（{count} 个持仓）"
+  },
+  "categoryGroupReport": {
+    "viewLabel": "报表分组方式",
+    "byCategory": "按分类",
+    "byGroup": "按分组",
+    "groupsPlaceholder": "分组",
+    "colGroup": "分组",
+    "csvColGroup": "分组",
+    "noGroup": "无分组",
+    "colNet": "净额",
+    "total": "合计",
+    "noData": "所选分组在此时间段内没有收入或支出。",
+    "groupsNote": "每个分组的数字涵盖归属该分组的分类。没有自己分组的分类会沿用上级分类的分组。"
   },
   "customReport": {
     "basicInformation": "基本信息",
@@ -429,6 +470,10 @@
     "tableConfiguration": "表格配置",
     "timePeriod": "时间段",
     "filtersOptional": "筛选（可选）",
+    "labelCategoryGroups": "分类分组",
+    "categoryGroupsPlaceholder": "所有分类分组",
+    "categoryGroupNone": "无分组",
+    "categoryGroupsHelp": "仅统计分类属于所选分组之一的行。没有自己分组的分类会沿用上级分类的分组。“无分组”匹配没有分组或没有分类的行。",
     "aggregationOptions": "聚合选项",
     "labelReportName": "报告名称",
     "labelDescription": "描述（可选）",
@@ -444,6 +489,9 @@
     "labelEndDate": "结束日期",
     "labelMetric": "指标",
     "labelDirection": "方向",
+    "labelCategoryType": "类别类型",
+    "labelTransferMeasure": "转账度量",
+    "transferMeasureBudgetVariance": "转账度量不能与预算差异同时使用",
     "checkboxTransfers": "包含转账",
     "checkboxFavourites": "添加到收藏",
     "sortByPlaceholder": "默认",
@@ -454,15 +502,27 @@
     "descriptionPlaceholder": "简短描述此报告显示的内容"
   },
   "customReportViewer": {
+    "noGroup": "无分组",
+    "otherSlices": "其他（{count}）",
+    "pieMagnitudeNote": "扇区大小表示金额的绝对值。合计时保留各笔金额的正负号。",
     "notFound": "未找到报告",
-    "labelTimeframe": "时间范围",
     "useSavedTimeframe": "使用保存的时间范围",
-    "labelStartDate": "开始日期",
-    "labelEndDate": "结束日期",
     "updating": "更新中...",
     "generating": "正在生成报告...",
     "noData": "所选条件无数据",
     "transactionCount": "{count, plural, one {# 笔交易} other {# 笔交易}}",
+    "measure": {
+      "netAmount": "净额",
+      "netCashMovement": "净现金变动",
+      "unsignedTotal": "分类金额（不计正负）合计",
+      "unsignedAverage": "分类金额（不计正负）平均值",
+      "transfersOutgoing": "转出",
+      "transfersIncoming": "转入",
+      "transfersNet": "转账净额"
+    },
+    "unknownKnownPart": "未知（已知 {amount}）",
+    "partialRow": "（部分：缺少汇率）",
+    "drillGroupFilterNote": "由于交易搜索无法表达此报告的类别分组筛选，行不会打开交易登记簿：它把“无分组”与其他分组组合、指定了名称含 * 的分组，或会使搜索过长。更改筛选即可启用。",
     "truncatedNotice": "此报表已达到行数上限，仅显示最早的行，因此数值不完整。请缩小时间范围或筛选条件以查看全部。",
     "toasts": {
       "loadFailed": "加载报告失败",
@@ -588,6 +648,7 @@
     "pdfTitle": "重复交易报告",
     "potentialDuplicates": "潜在重复项",
     "groupsFound": "组",
+    "veryHighConfidence": "极高置信度",
     "highConfidence": "高置信度",
     "mediumConfidence": "中置信度",
     "potentialImpact": "潜在影响",
@@ -595,23 +656,49 @@
     "sensitivityHigh": "高（±3 天）",
     "sensitivityMedium": "中（±1 天）",
     "sensitivityLow": "低（仅同日）",
+    "rangeAll": "全部",
     "empty": "未发现潜在重复交易。您的记录看起来很干净！",
-    "confidence": "{level} 置信度",
+    "confidenceVeryHigh": "极高置信度",
+    "confidenceHigh": "高置信度",
+    "confidenceMedium": "中置信度",
+    "confidenceLow": "低置信度",
+    "reasonSameDateAmountPayeeCategory": "账户、日期、金额、收款人和类别相同",
+    "reasonSameDateAmountPayee": "日期、金额和收款人相同",
+    "reasonSameDateAmount": "日期和金额相同",
+    "reasonSamePayeeAmountWithinDays": "{days, plural, other {# 天内收款人和金额相同}}",
+    "reasonSameAmountWithinDays": "{days, plural, other {# 天内金额相同}}",
     "transactionCount": "{count} 笔交易",
     "unknownPayee": "未知",
     "unknownAccount": "未知账户",
+    "uncategorized": "未分类",
+    "splitCategory": "拆分",
+    "statusReconciled": "已对账",
+    "statusCleared": "已结算",
+    "selectRow": "选择 {date} 的 {payee}",
+    "selectDuplicatesLabel": "选择重复项：",
+    "selectLevel": "{level}（{count}）",
+    "selectedCount": "{count, plural, =0 {未选择} other {已选择 # 项}}",
+    "clearSelection": "清除选择",
+    "deleteSelected": "{count, plural, =0 {删除所选} other {删除所选（#）}}",
+    "deleteConfirmTitle": "删除所选交易？",
+    "deleteConfirmMessage": "{count, plural, other {将永久删除 # 笔交易。}}",
+    "deleteConfirmMessageAllCopies": "{count, plural, other {将永久删除 # 笔交易。}}{groups, plural, other {有 # 个组的所有副本都已选中，因此不会保留原始交易。}}",
+    "deletedToast": "{count, plural, other {已删除 # 笔重复交易}}",
+    "deleteFailed": "无法删除所选交易。",
     "colDate": "日期",
     "colPayee": "收款人",
     "colDescription": "描述",
+    "colCategory": "类别",
     "colAccount": "账户",
     "colAmount": "金额",
     "colConfidence": "置信度",
     "colReason": "原因",
     "howDetectedTitle": "重复项检测方式：",
+    "howDetectedVeryHigh": "极高：账户、日期、金额、收款人和类别相同",
     "howDetectedHigh": "高：日期、金额和收款人相同",
     "howDetectedMedium": "中：日期和金额相同，或同一收款人和金额在几天内",
     "howDetectedLow": "低：在日期范围内金额相同",
-    "howDetectedNote": "点击交易可在交易页面中查看，在那里您可以删除重复项。"
+    "howDetectedNote": "勾选要删除的副本，或使用“选择重复项”勾选某一置信度下的所有多余副本，然后点击“删除所选”。每组会保留一个未勾选的副本：优先保留已对账的，其次是已结算的，否则保留最早的。在设置中开启“锁定已对账交易”期间，已对账的交易无法删除，因此不会被自动勾选。点击交易可在交易页面中查看。"
   },
   "filterBuilder": {
     "noFilters": "无筛选 — 包含所有交易",
@@ -626,9 +713,39 @@
     "fieldCategory": "分类",
     "fieldPayee": "收款人",
     "fieldTag": "标签",
+    "fieldTagPattern": "标签模式",
     "fieldText": "文字",
     "categoryUncategorized": "未分类",
-    "categoryTransfers": "转账"
+    "categoryTransfers": "转账",
+    "selectPlaceholder": {
+      "account": "选择账户...",
+      "category": "选择类别...",
+      "payee": "选择收款人...",
+      "tag": "选择标签..."
+    },
+    "allPayees": "所有收款人",
+    "allPayeesExcept": "除 {count} 个外的所有收款人",
+    "onlyNoPayee": "仅无收款人的交易",
+    "tagPattern": {
+      "partLabel": "标签名称的部分",
+      "opLabel": "匹配方式",
+      "termLabel": "要匹配的文本",
+      "partName": "标签名称",
+      "partKey": "标签键",
+      "partValue": "标签值",
+      "opEquals": "等于",
+      "opStartsWith": "开头为",
+      "opEndsWith": "结尾为",
+      "opContains": "包含",
+      "opWildcard": "匹配模式",
+      "termPlaceholder": "要匹配的文本...",
+      "wildcardPlaceholder": "例如 */??",
+      "wildcardHint": "在模式中，* 代表任意字符，? 代表恰好一个字符。",
+      "addRule": "添加规则",
+      "removeRule": "删除规则",
+      "matchSummary": "{count, plural, =0 {目前没有匹配的标签。} other {目前匹配 # 个标签。}} 之后添加的匹配标签会自动包含在内。",
+      "moreTags": "另外 {count} 个"
+    }
   },
   "flexGroupAnalysis": {
     "pdfTitle": "弹性分组分析",
@@ -670,10 +787,8 @@
     "pdfTitle": "健康评分历史",
     "noBudgets": "未找到预算。创建预算以查看健康评分历史。",
     "noHistory": "暂无健康评分历史。",
-    "months6": "6 个月",
-    "months12": "12 个月",
-    "months24": "24 个月",
     "currentScore": "当前评分",
+    "latestScore": "期间内最新得分",
     "average": "平均",
     "best": "最佳",
     "worst": "最差",
@@ -715,9 +830,30 @@
     "totalSavings": "总储蓄",
     "savingsRate": "储蓄率",
     "savingsRateTooltip": "储蓄率：{rate}%",
+    "savingsRateWithheld": "储蓄率不可用：{currencies} 没有汇率。请在“货币”页面添加。",
+    "savingsRateWithheldExcluded": "储蓄率不可用：{count, plural, other {有 # 笔金额无法计算，已被排除}}。",
+    "colNote": "备注",
     "seriesIncome": "收入",
     "seriesExpenses": "支出",
-    "seriesSavings": "储蓄"
+    "seriesSavings": "储蓄",
+    "includeRealizedGains": "包含已实现资本利得和损失",
+    "colOperatingResult": "经营结果",
+    "colRealizedGains": "已实现收益",
+    "colRealizedLosses": "已实现亏损",
+    "colTotalResult": "总结果",
+    "totalOperatingResult": "经营结果",
+    "totalRealizedGains": "已实现资本利得",
+    "totalRealizedLosses": "已实现资本损失",
+    "totalRealizedResult": "已实现总结果",
+    "seriesRealizedGains": "已实现收益",
+    "seriesRealizedLosses": "已实现亏损",
+    "seriesTotalResult": "总结果",
+    "operatingResultTooltip": "经营结果：{amount}",
+    "realizedUnknown": "{count, plural, other {# 笔卖出}}的已实现收益无法计算，因此已排除，已实现合计仅显示已知部分。已实现收益报告会说明每笔卖出缺少什么。",
+    "realizedUnknownSecurities": "证券：{securities}。",
+    "realizedMissingRates": "{pairs} 没有可用汇率。请在货币页面添加。",
+    "realizedUnknownLink": "打开已实现收益报告",
+    "realizedGroupHint": "卖出不属于任何类别组，因此在按类别组筛选或分组时不包含已实现收益。"
   },
   "columnChooser": {
     "selectedColumns": "已选列（{count}）",
@@ -781,25 +917,29 @@
     "toasts": {
       "loadFailed": "加载报告失败",
       "runFailed": "运行报告失败"
-    }
+    },
+    "currencyBase": "基础"
   },
   "investmentPerformance": {
     "pdfTitle": "投资表现",
     "allAccounts": "所有账户",
     "noHoldings": "未找到投资持仓。向投资账户添加证券以查看表现数据。",
     "unknownAccount": "未知账户",
+    "unknownSecurity": "未知证券",
     "na": "不适用",
     "totalValue": "总价值",
     "costBasis": "成本基础",
-    "totalGainLoss": "总盈亏",
-    "gainPartialCaption": "仅限有价格的持仓",
+    "periodGainLoss": "盈亏",
+    "measuredFromClose": "自 {date} 收盘起",
     "return": "回报率",
     "viewHoldings": "持仓",
     "viewAllocation": "配置",
     "holdingsByMarketValue": "按市值划分的持仓",
     "holdingsDetail": "持仓详情",
+    "holdingsDetailSubtitle": "盈亏和回报率按所选期间计算，包含该期间的股息和交易。涨跌幅仅为价格变动。",
     "assetAllocation": "资产配置",
     "accountCount": "（{count} 个账户）",
+    "soldInPeriod": "（本期间已卖出）",
     "tooltipValue": "价值：",
     "tooltipGainLoss": "盈亏：",
     "colSecurity": "证券",
@@ -809,9 +949,41 @@
     "colMarketValue": "市值",
     "colGainLoss": "盈亏",
     "colReturn": "回报率",
+    "colPriceChange": "涨跌幅",
     "chartSubtitle": "所选期间内这些账户持有的每种证券的累计回报率。",
+    "indexOverlayNote": "市场指数以虚线绘制，并在图表起点归一为 0%。",
     "chartLimitedNote": "仅显示按市值排列的{shown}大持仓（共持有{total}项）。",
-    "rangeAll": "全部"
+    "chartModeLabel": "图表",
+    "chartMode": {
+      "portfolio": "投资组合",
+      "account": "按账户",
+      "security": "按证券"
+    },
+    "twrTitle": "收益率走势",
+    "twrSubtitlePortfolio": "所选期间投资组合的时间加权收益率。存入和取出不会使曲线移动。",
+    "twrSubtitleAccounts": "所选期间各账户的时间加权收益率。存入和取出不会使曲线移动。",
+    "twrPortfolioLine": "投资组合",
+    "twrError": "无法加载收益率走势。",
+    "twrNoData": "此期间没有可绘制的历史数据。",
+    "twrWithheldTitle": "未绘制",
+    "twrWithheldRow": "{label}: {reason}",
+    "twrReason": {
+      "noPrice": "此期间的部分时段缺少价格，因此无法计算收益率。",
+      "displayFx": "此期间的部分时段缺少汇率，因此无法计算收益率。",
+      "noBaseline": "此期间没有可用于衡量收益率的投资。",
+      "noHistory": "此期间没有历史记录。"
+    },
+    "twrAccountsLimitedNote": "共 {total} 个账户，仅绘制前 {shown} 个。",
+    "rangeAll": "全部",
+    "unattributedIncome": "不属于任何证券的收入",
+    "pdfSecurity": "{symbol} - {name}",
+    "periodLoadFailed": "无法加载本期间的数据。请刷新重试。",
+    "periodUnpriced": "{symbols} 的盈亏和回报率不适用：本期间有一天没有其价格。请刷新价格，或在证券的价格历史中添加价格。",
+    "periodNoRate": "{symbols} 的盈亏和回报率不适用：本期间需要的汇率不在已保存的历史中。请在“货币”页面为该货币添加汇率历史。",
+    "priceChangeSplit": "{symbols} 的涨跌幅不适用：该证券在本期间发生拆股，拆股前后的价格不可比。",
+    "priceChangeNoClose": "{symbols} 的涨跌幅不适用：本期间开始或结束时及之前没有价格。",
+    "returnNoBase": "{symbols} 的回报率不适用：本期间没有投入任何资金，因此没有可用于衡量回报的金额。",
+    "unattributedNoRate": "不属于任何证券的收入不适用：本期间需要的汇率不在已保存的历史中。请在“货币”页面为该货币添加汇率历史。"
   },
   "investmentTransactions": {
     "totalTransactions": "总交易数",
@@ -851,10 +1023,20 @@
     "actionCapitalGainLong": "长期资本收益",
     "actionRedeem": "赎回存单/债券",
     "actionReturnOfCapital": "资本返还",
-    "colCommission": "佣金",
+    "actionShortSell": "卖空",
+    "actionBuyToCover": "买入平仓",
+    "actionCapitalGainMedium": "中期资本收益",
+    "actionReinvestCapitalGainMedium": "中期资本收益再投资",
+    "actionMiscIncome": "其他收入",
+    "actionMiscExpense": "其他支出",
+    "actionOptionGrant": "期权授予",
+    "actionOptionVest": "期权归属",
+    "actionOptionExercise": "期权行权",
+    "actionOptionExpire": "期权到期",
+    "colCommission": "费用/税款",
     "colPriceCurrency": "价格货币",
     "colAmountCurrency": "金额货币",
-    "colCommissionCurrency": "佣金货币",
+    "colCommissionCurrency": "费用/税款货币",
     "truncatedNotice": "仅列出前 {shown, plural, other {# 行}}。以上数字涵盖所有匹配的交易。",
     "sortWithinCurrency": "金额以各证券自身的货币计算，因此这些行会先按货币分组，再按数值排序。",
     "csvSummaryTitle": "摘要（已换算）",
@@ -1076,7 +1258,8 @@
     "tooltipRow10th": "第 10 百分位",
     "tooltipRecurring": "定期 · 第 {startYear}–{endYear} 年",
     "tooltipRecurringOpen": "定期 · 第 {startYear} 年起",
-    "tooltipInflated": "（经通胀调整）"
+    "tooltipInflated": "（经通胀调整）",
+    "cashFlowFallbackName": "现金流"
   },
   "monteCarloResults": {
     "colYear": "年",
@@ -1134,6 +1317,7 @@
     "category": "分类",
     "total": "合计",
     "avgPerMonth": "月均",
+    "avgPerYear": "年均",
     "otherExpenses": "其他支出",
     "otherIncome": "其他收入",
     "income": "收入",
@@ -1147,8 +1331,16 @@
     "totalTransfers": "总转账",
     "transferFrom": "转出自",
     "transferTo": "转入至",
+    "transferCategoryOut": "{name}，转出",
+    "transferCategoryIn": "{name}，转入",
     "overallTotal": "总计",
     "includeCurrentMonth": "包含当月",
+    "includeCurrentYear": "包含当年",
+    "periodLabel": "列",
+    "periodMonthly": "按月",
+    "periodYearly": "按年",
+    "rangeAll": "全部",
+    "summaryOnly": "仅显示摘要",
     "csvParentColumn": "父分类"
   },
   "monthlyComparison": {
@@ -1250,6 +1442,7 @@
     "investmentResultTooltip": "你的投资赚取的金额：证券价值的变化，扣除买入、卖出、存入、取出资金和未投资现金，计入股息和利息。",
     "investmentReturnTooltip": "仅针对证券的按时间加权回报率。某一天存入或取出的资金不会影响它，未投资现金既不计入结果，也不计入用于衡量它的基准。",
     "incompleteTooltip": "此时间段内有些天缺少价格、汇率或现金余额，因此依赖每一天数据的数字不会显示。",
+    "pointIncomplete": "此时间点缺少价格或汇率，因此无法计算此数字。图表下方的“所选期间的数据不完整”会列出缺少的内容。",
     "measuredFromClose": "自 {date} 收盘起",
     "notAvailable": "不适用",
     "intradayUnavailableTitle": "此账户组合不支持日内视图",
@@ -1330,7 +1523,21 @@
     "csvUnknownCost": "未知",
     "unknownBasisReason": "无法计算此收益：该持仓包含未记录成本而添加的股份，因此已卖出股份的成本未知。请打开添加这些股份的交易并输入其价格。",
     "knownPart": "已知部分：{amount}",
-    "unknownCostNotice": "{count, plural, one {# 笔卖出} other {# 笔卖出}}的成本未知，因为添加股份时没有价格。{count, plural, one {该笔} other {这些}}不给出收益，因此收益合计只显示已知部分。"
+    "unknownCostNotice": "{count, plural, one {# 笔卖出} other {# 笔卖出}}的成本未知，因为添加股份时没有价格。{count, plural, one {该笔} other {这些}}不给出收益，因此收益合计只显示已知部分。",
+    "gainerCount": "{count} 笔收益",
+    "loserCount": "{count} 笔亏损",
+    "byMonthTitle": "按月已实现收益",
+    "byYearTitle": "按年已实现收益",
+    "colPeriod": "期间",
+    "groupByLabel": "分组方式",
+    "groupBySecurity": "证券",
+    "groupByDate": "日期",
+    "periodLabel": "日期分组",
+    "periodMonth": "月",
+    "periodYear": "年",
+    "periodAutoTitle": "根据此期间的长度推荐",
+    "unknownGainShort": "收益未知",
+    "unknownPeriodsNote": "{periods}未绘制柱形：{count, plural, other {其中包含成本未知的卖出}}，因此无法计算收益。指向或轻点某个期间可查看已知部分。"
   },
   "recurringExpenses": {
     "recurringExpenses": "定期支出",
@@ -1372,17 +1579,16 @@
     "pdfSubtitle": "已识别 {count} 个定期收款人"
   },
   "savingsRate": {
+    "rateWithheld": "无法显示储蓄率：本月有一种货币没有汇率。请在“货币”页面添加。",
     "noBudgets": "未找到预算。创建预算以查看储蓄率。",
     "noData": "暂无储蓄率数据。",
     "targetLabel": "目标：",
     "targetPrefix": "目标 {rate}%",
     "currentRate": "当前率",
+    "latestRate": "期间内最新比率",
     "averageRate": "平均率",
     "targetRate": "目标率",
     "totalSaved": "总储蓄",
-    "months6": "6 个月",
-    "months12": "12 个月",
-    "months24": "24 个月",
     "monthlyBreakdown": "月度明细",
     "tooltipIncome": "收入：{amount}",
     "tooltipExpenses": "支出：{amount}",
@@ -1523,7 +1729,9 @@
     "indexRegions": {
       "NORTH_AMERICA": "北美",
       "EUROPE": "欧洲",
-      "ASIA_PACIFIC": "亚太"
+      "ASIA_PACIFIC": "亚太",
+      "LATIN_AMERICA": "拉丁美洲",
+      "AFRICA_MIDDLE_EAST": "非洲和中东"
     }
   },
   "securityTypeAllocation": {
@@ -1599,32 +1807,83 @@
   },
   "taxSummary": {
     "taxYear": "税务年度：",
-    "totalIncome": "总收入",
-    "totalExpenses": "总支出",
-    "potentialDeductions": "潜在扣除项",
+    "manageFormsLink": "管理税表和税表行",
+    "yearRange": "{start} 至 {end}",
+    "heading": "税务年度 {label}",
     "forReferenceOnly": "仅供参考",
     "forReferenceOnlyDesc": "此摘要基于自动分类检测，可能不包含所有税务相关交易。请咨询税务专业人员进行准确的税务申报。",
-    "incomeBySource": "按来源收入",
-    "noIncome": "{year} 年无收入记录",
-    "totalIncomeLabel": "总收入",
-    "potentiallyDeductible": "潜在可扣税支出",
-    "noDeductible": "未检测到潜在可扣税支出。包含\"医疗\"、\"捐款\"、\"教育\"、\"托儿\"或\"RRSP\"等关键词的分类将显示在此处。",
-    "totalPotentialDeductions": "总潜在扣除额",
-    "allExpensesByCategory": "按分类的所有支出",
-    "totalExpensesLabel": "总支出",
-    "csvColSection": "部分",
+    "tiles": {
+      "taxableIncome": "应税收入",
+      "nonTaxableIncome": "免税收入",
+      "deductible": "可申报扣除额",
+      "credit": "可申报税收抵免",
+      "taxPaid": "已缴税款",
+      "ofTotal": "占已记录的 {amount}",
+      "ofKnownTotal": "占已记录的至少 {amount}"
+    },
+    "knownSubtotalOf": "{label}（已知小计）",
+    "treatments": {
+      "TAXABLE_INCOME": "应税收入",
+      "NON_TAXABLE_INCOME": "免税收入",
+      "DEDUCTIBLE": "可抵扣支出",
+      "CREDIT": "税收抵免",
+      "TAX_PAID": "已缴税款",
+      "INFORMATIONAL": "仅供参考"
+    },
+    "colName": "税表、行次和分类",
+    "colTotal": "合计",
+    "colClaimable": "可申报",
+    "colReceipts": "收据",
+    "sectionTotal": "合计 {amount}",
+    "sectionKnownTotal": "已知小计 {amount}",
+    "sectionClaimable": "可申报 {amount}",
+    "sectionKnownClaimable": "已知可申报小计 {amount}",
+    "unassignedForm": "未分配",
+    "formWithCopy": "{form}（副本 {copy}）",
+    "lineWithNumber": "{number} {name}",
+    "noLine": "无行次",
+    "expand": "显示 {name}",
+    "collapse": "隐藏 {name}",
+    "coverage": "{count} 笔中有 {withAttachment} 笔有收据",
+    "missingReceiptsLink": "{count} 笔中有 {withAttachment} 笔有收据。显示{missing, plural, other {# 笔}}没有收据的交易",
+    "noCoverage": "没有账目交易",
+    "partialFigure": "部分数据：没有 {currencies} 兑 {displayCurrency} 的汇率，因此 {currencies} 的金额未计入。请在“货币”页面添加汇率。",
+    "partialFigureGeneric": "部分数据：部分金额无法转换为 {displayCurrency}，未计入。",
+    "untrackedHint": "{count, plural, other {# 个在 {label} 有交易的分类}}未计入税务报表。<link>查看分类</link>",
+    "uncountedTransfersHint": "{label} 中的 {count, plural, other {# 笔扣除或抵免类转账}}未计入，因为钱没有转入您标记为税收优惠的任何账户。在您的 RRSP、IRA、HSA 或类似账户的设置中打开“税收优惠账户”，即可计入转入该账户的供款。<link>打开账户</link>",
+    "requiredTagsBadge": "仅限带标签时 {tags}",
+    "payeesBadge": {
+      "only": "仅限 {payees}",
+      "except": "除 {payees} 外的所有收款人"
+    },
+    "mixedRulesBadge": "按多条收款人规则计入",
+    "inPlansBadge": "{count, plural, other {另有 # 笔计入退休计划}}",
+    "planBadge": "退休计划",
+    "planWindowName": "{name}（{start} 至 {end}）",
+    "planWindowHint": "退休计划的数字统计的是计划自身缴款期内的缴款，而不是税务年度内的缴款。<link>打开退休账户</link>",
+    "emptyTitle": "在 {label} 没有已计入税务的分类有交易",
+    "emptyIncludeHint": "要将分类加入此报表，请在<categories>分类</categories>页面打开该分类，开启<b>计入税务报表</b>，并选择它的<b>税务处理</b>。",
+    "emptyFormsHint": "要按纳税申报表的结构对报表分组，请在<forms>税表和行次</forms>页面创建税表和行次。该页面的<b>建议税务分类</b>按钮也可以建议要计入的分类。",
+    "emptyCategoriesAction": "打开分类",
+    "emptyTaxFormsAction": "打开税表和行次",
+    "csvColForm": "税表",
+    "csvColCopy": "副本",
+    "csvColLineNumber": "行号",
+    "csvColLineName": "行次名称",
     "csvColCategory": "分类",
+    "csvColRequiredTags": "仅限带标签时",
+    "csvColPayees": "计入的收款人",
+    "csvColTreatment": "处理方式",
+    "csvColPercentage": "百分比",
     "csvColAmount": "金额",
-    "csvSectionIncome": "收入",
-    "csvSectionDeductions": "潜在扣除项",
-    "csvSectionExpenses": "支出",
-    "csvSectionTotals": "合计",
-    "csvTotalIncome": "总收入",
-    "csvTotalExpenses": "总支出",
-    "csvTotalDeductions": "总扣除额",
-    "pdfTitlePrefix": "税务摘要 - ",
-    "pdfIncomeExpensesDeductions": "收入：{income} | 支出：{expenses} | 扣除项：{deductions}",
-    "pdfTotalsLabel": "总收入 / 支出 / 扣除项"
+    "csvColClaimable": "可申报",
+    "csvColTransactions": "交易",
+    "csvColWithReceipts": "有收据",
+    "csvColMissingRates": "无汇率的币种",
+    "csvColWindowStart": "计划期开始日期",
+    "csvColWindowEnd": "计划期结束日期",
+    "pdfTitle": "税务摘要 {label}",
+    "pdfPartialSuffix": "{amount}（部分）"
   },
   "payrollDeductions": {
     "year": "年份",
@@ -1721,6 +1980,7 @@
     },
     "csvColBillName": "账单名称",
     "csvColDueDate": "到期日",
+    "csvColKind": "类型",
     "csvColAmount": "金额",
     "csvColCurrency": "货币",
     "csvColFrequency": "频率",
@@ -1729,6 +1989,14 @@
     "csvStatusOverdue": "逾期",
     "csvStatusAuto": "自动",
     "csvStatusManual": "手动",
+    "kind": {
+      "bill": "账单",
+      "deposit": "存款",
+      "transfer": "转账",
+      "investment": "投资",
+      "reminder": "提醒",
+      "unknown": "未知"
+    },
     "amountUnavailable": "不可用",
     "occurrencesUnavailable": "无法加载预计的发生记录，因此下方的日历和金额不可用。您的账单本身未受影响。",
     "csvAmountUnavailable": "不可用（无当前汇率）",
@@ -1736,7 +2004,8 @@
     "pdfSubtitle": "{month} | {count} 个活跃账单",
     "pdfActiveBills": "活跃账单",
     "pdfOverdue": "已逾期",
-    "pdfThisMonth": "本月"
+    "pdfThisMonth": "本月",
+    "estimated": "估算"
   },
   "weekendVsWeekday": {
     "noData": "此期间未找到支出交易。",
@@ -1767,11 +2036,6 @@
     "pdfAvgWeekday": "平均工作日交易"
   },
   "yearOverYear": {
-    "compareLabel": "对比：",
-    "years2": "2 年",
-    "years3": "3 年",
-    "years4": "4 年",
-    "years5": "5 年",
     "income": "收入",
     "expenses": "支出",
     "savings": "储蓄",
@@ -1836,6 +2100,59 @@
     "errors": {
       "loadScenarioFailed": "加载情景失败。",
       "simulationFailed": "模拟失败。"
+    },
+    "metricHeader": "指标",
+    "csvGroup": "分组",
+    "cached": "已缓存",
+    "rerun": "重新运行",
+    "running": "正在运行…",
+    "scenarioMissing": "该情景已不存在",
+    "retry": "重试",
+    "yes": "是",
+    "no": "否",
+    "truncated": "显示 {total} 个情景中的前 {max} 个。一次最多可比较 {max} 个。",
+    "groups": {
+      "identity": "标识",
+      "inputs": "输入",
+      "finalDistribution": "最终分布",
+      "finalYearBands": "最后一年的百分位区间",
+      "performance": "业绩摘要",
+      "outcome": "结果"
+    },
+    "metrics": {
+      "withPercentile": "{label} ({percentile})",
+      "finalYearBand": "{percentile}（最后一年）",
+      "name": "名称",
+      "lastRunAt": "上次运行",
+      "startingValue": "初始价值",
+      "yearsToRetirement": "距退休年数",
+      "annualContribution": "年度供款",
+      "contributionGrowthRate": "供款增长",
+      "yearsInRetirement": "退休年数",
+      "annualWithdrawal": "年度提取",
+      "expectedReturn": "预期回报",
+      "volatility": "波动率",
+      "inflationRate": "通胀率",
+      "simulationCount": "模拟次数",
+      "accountCount": "账户",
+      "showRealValues": "以今日价值显示",
+      "useHistoricalReturns": "历史回报",
+      "targetValue": "目标价值",
+      "mean": "平均值",
+      "median": "中位数",
+      "stdev": "标准差",
+      "depletionRate": "耗尽率",
+      "successRate": "成功率",
+      "twrNominal": "时间加权回报（名义）",
+      "twrReal": "时间加权回报（实际）",
+      "endBalanceNominal": "期末余额（名义）",
+      "endBalanceReal": "期末余额（实际）",
+      "meanReturnNominal": "年均回报（名义）",
+      "annualizedVolatility": "年化波动率",
+      "maxDrawdown": "最大回撤",
+      "maxDrawdownExcludingCashflows": "最大回撤（不含现金流）",
+      "safeWithdrawalRate": "安全提取率",
+      "perpetualWithdrawalRate": "永续提取率"
     }
   },
   "editReport": {
@@ -1859,7 +2176,8 @@
       "TABLE": "表格",
       "LINE_CHART": "折线图",
       "BAR_CHART": "条形图",
-      "PIE_CHART": "饼图"
+      "PIE_CHART": "饼图",
+      "PIVOT_TABLE": "数据透视表"
     },
     "timeframe": {
       "LAST_7_DAYS": "过去 7 天",
@@ -1880,7 +2198,8 @@
       "MONTH": "月",
       "WEEK": "周",
       "DAY": "日",
-      "TAG": "标签"
+      "TAG": "标签",
+      "CATEGORY_GROUP": "分类分组"
     },
     "metric": {
       "NONE": "不聚合",
@@ -1889,10 +2208,24 @@
       "AVERAGE": "平均金额",
       "BUDGET_VARIANCE": "预算偏差"
     },
+    "transferMeasure": {
+      "NONE": "无（收入和支出）",
+      "OUTGOING": "转出",
+      "INCOMING": "转入",
+      "NET": "转账净额"
+    },
+    "categoryType": {
+      "ALL": "全部",
+      "INCOME": "收入",
+      "EXPENSE": "支出",
+      "UNCATEGORIZED": "未分类"
+    },
     "direction": {
       "INCOME_ONLY": "仅收入",
       "EXPENSES_ONLY": "仅支出",
-      "BOTH": "两者"
+      "BOTH": "两者",
+      "INCOMING": "流入",
+      "OUTGOING": "流出"
     },
     "sortDirection": {
       "ASC": "升序",
@@ -1909,8 +2242,12 @@
       "MEMO": "备注",
       "CATEGORY": "分类",
       "ACCOUNT": "账户",
+      "ACCOUNT_AMOUNT": "金额（账户币种）",
+      "ORIGINAL_AMOUNT": "金额（原始币种）",
       "TAG": "标签"
-    }
+    },
+    "accountCurrency": "账户币种",
+    "originalCurrency": "原始币种"
   },
   "investmentReportLabels": {
     "groupBy": {
@@ -1922,7 +2259,175 @@
     "sortDirection": {
       "ASC": "升序",
       "DESC": "降序"
-    }
+    },
+    "columns": {
+      "symbol": {
+        "label": "代码",
+        "description": "公司股票代码。"
+      },
+      "name": {
+        "label": "名称",
+        "description": "投资的名称。"
+      },
+      "securityType": {
+        "label": "类型",
+        "description": "投资类型，例如股票、ETF、共同基金或债券。"
+      },
+      "currency": {
+        "label": "货币",
+        "description": "所显示信息所依据的货币。"
+      },
+      "account": {
+        "label": "账户",
+        "description": "持有该证券的投资账户。"
+      },
+      "quantity": {
+        "label": "数量",
+        "description": "您持有的某证券的股数。"
+      },
+      "averageCost": {
+        "label": "平均成本",
+        "description": "您为该证券支付的每股平均成本（含佣金）。"
+      },
+      "costBasis": {
+        "label": "成本基础",
+        "description": "某项投资全部股份的总成本（含佣金和费用）。"
+      },
+      "lastPrice": {
+        "label": "最新价格",
+        "description": "该证券最近一次成交的价格。"
+      },
+      "marketValue": {
+        "label": "市值",
+        "description": "按最新价格计算的投资市值。"
+      },
+      "gain": {
+        "label": "收益",
+        "description": "您在该证券上的盈亏。当前市值加收入，减去成本基础。"
+      },
+      "gainPercent": {
+        "label": "收益率",
+        "description": "基于成本计算的投资盈亏百分比。"
+      },
+      "priceAppreciation": {
+        "label": "价格增值",
+        "description": "由价格波动带来的盈亏。当前市值减去成本基础。"
+      },
+      "portfolioPercent": {
+        "label": "占投资组合比例",
+        "description": "按市值计算，您的总投资组合中投资于该证券的百分比。"
+      },
+      "open": {
+        "label": "开盘价",
+        "description": "该证券在交易日的第一笔成交价格。"
+      },
+      "dayHigh": {
+        "label": "最高价（当日最高）",
+        "description": "该证券当日的最高成交价格。"
+      },
+      "dayLow": {
+        "label": "最低价（当日最低）",
+        "description": "该证券当日的最低成交价格。"
+      },
+      "previousClose": {
+        "label": "收盘价",
+        "description": "该证券在上一个交易日的最后成交价格。"
+      },
+      "change": {
+        "label": "涨跌额",
+        "description": "前一日收盘价与最新价格之间的每股差额。"
+      },
+      "changePercent": {
+        "label": "涨跌幅",
+        "description": "前一日收盘价与当前价格之间的百分比差异。"
+      },
+      "todaysTotalChange": {
+        "label": "今日总变动",
+        "description": "您今天的盈亏：自上一收盘价以来的每股变动乘以您的股数。"
+      },
+      "volume": {
+        "label": "成交量",
+        "description": "最近一个交易日该投资的成交总量。"
+      },
+      "lastTransactionDate": {
+        "label": "最后交易日期",
+        "description": "该投资最后一次交易的日期。"
+      },
+      "income": {
+        "label": "收入",
+        "description": "您从某项投资获得的利息、股息和资本利得分配，无论以现金支付还是再投资。"
+      },
+      "commissions": {
+        "label": "费用和税款",
+        "description": "某项投资每笔交易和分配的费用和税款。交易的费用和税款包含在其成本基础或卖出所得中，因此也包含在收益中。"
+      },
+      "purchases": {
+        "label": "买入",
+        "description": "您对该投资的总买入成本（不含再投资收入）。"
+      },
+      "sales": {
+        "label": "卖出",
+        "description": "您对该投资的总卖出金额。"
+      },
+      "reinvestments": {
+        "label": "再投资",
+        "description": "该投资的再投资收入总额：每次再投资所增加股份的成本。也计入收入。"
+      },
+      "realizedGains": {
+        "label": "已实现收益",
+        "description": "实际卖出股份所得的收益。不包括您仍持有股份的价值变动。"
+      },
+      "exchangeRate": {
+        "label": "汇率",
+        "description": "将该投资换算为您基础货币所使用的汇率。"
+      },
+      "lastUpdated": {
+        "label": "最后更新",
+        "description": "该证券最近一次存储价格的日期。"
+      },
+      "fiftyTwoWeekHigh": {
+        "label": "52周最高价",
+        "description": "该证券过去52周内的最高成交价格（来自已存储的价格历史）。"
+      },
+      "fiftyTwoWeekLow": {
+        "label": "52周最低价",
+        "description": "该证券过去52周内的最低成交价格（来自已存储的价格历史）。"
+      },
+      "totalReturn1Week": {
+        "label": "总回报率 - 1周",
+        "description": "一周回报率（修正迪茨法）：当前市值加收入和卖出，减去期初市值和买入，再除以期初市值加买入减卖出，各项均按投资天数加权。"
+      },
+      "totalReturn4Weeks": {
+        "label": "总回报率 - 4周",
+        "description": "四周投资回报率。"
+      },
+      "totalReturn3Month": {
+        "label": "总回报率 - 3个月",
+        "description": "三个月投资回报率。"
+      },
+      "totalReturn1Year": {
+        "label": "总回报率 - 1年",
+        "description": "一年投资回报率。"
+      },
+      "totalReturn3Year": {
+        "label": "总回报率 - 3年",
+        "description": "三年投资回报率。"
+      },
+      "totalReturnYtd": {
+        "label": "总回报率 - 年初至今",
+        "description": "年初至今的投资回报率。"
+      },
+      "totalReturnAllDates": {
+        "label": "总回报率 - 全部日期",
+        "description": "所有持有日期内的投资回报率。"
+      },
+      "totalAnnualizedReturn": {
+        "label": "年化总回报率",
+        "description": "预测或平均至一年的年度投资回报率。"
+      }
+    },
+    "removeColumn": "移除{column}",
+    "addColumn": "添加{column}"
   },
   "monteCarloSaveAs": {
     "nameRequired": "名称为必填项"
@@ -1946,6 +2451,9 @@
     "weightingNoPrice": "{symbols} 没有价格：请在证券页面刷新或添加价格。",
     "weightingNoRate": "{pairs} 没有汇率：请在“货币”页面添加。"
   },
+  "provisionalData": {
+    "notice": "包含估算金额：这些数字中有 {count, plural, other {# 笔金额}}是 Monize 按历史汇率为跨币种转账的另一方估算的，在该账户自己的文件导入或金额被确认之前仍是估算值。在交易中搜索 is:provisional 可列出它们。"
+  },
   "sankey": {
     "help": "流入的资金经过中间，流向其被花费的去处、被储蓄或投资的部分以及用于偿还债务的部分。默认情况下，报告涵盖您未关闭的支票、储蓄、现金、信用卡和信用额度账户，这些账户之间的转账不会显示。将某个储蓄账户从账户筛选中移除，即可看到您转入其中的金额。信用卡还款从不算作债务还款：它结清的消费已计为支出。",
     "depthLabel": "细节",
@@ -1957,6 +2465,8 @@
     "cardOutflows": "转出",
     "unknown": "未知",
     "knownPartOnly": "仅绘制可以换算的部分。",
+    "roundingNote": "每一侧的合计只舍入一次，再分配到各个流向，因此图表能够精确对上。所以，这里的某个分类可能与“按分类支出”或“按来源收入”中的同一分类相差一分钱（或您货币的最小单位），因为这些报表会分别对每个分类进行舍入。",
+    "expenseRefund": "{category}（支出退款）",
     "netRefund": "净退款：此子类别收到的金额多于支出。",
     "excludedCount": "{count, plural, other {# 笔金额无法换算，未计入上述数字。}}",
     "noData": "此期间没有收入、支出或转账",
@@ -1997,5 +2507,94 @@
   },
   "pdfExport": {
     "generatedAt": "生成时间：{timestamp}"
+  },
+  "statement": {
+    "item": "项目",
+    "amount": "金额",
+    "share": "占比"
+  },
+  "reportValidation": {
+    "nameRequired": "名称为必填项",
+    "transferMeasureWithBudgetVariance": "转账度量不能与预算差异组合使用",
+    "customStartRequired": "自定义时间范围需要开始日期",
+    "customEndRequired": "自定义时间范围需要结束日期"
+  },
+  "securityFallback": {
+    "symbol": "未知",
+    "name": "未知证券"
+  },
+  "pivot": {
+    "total": "总计",
+    "corner": "{rows} / {columns}",
+    "swap": "交换行和列",
+    "expand": "展开 {name}",
+    "collapse": "折叠 {name}",
+    "knownPart": "未知（已知 {amount}）",
+    "partial": "（部分）",
+    "shareColumn": "{name} (%)",
+    "withShare": "{amount}（{share}）",
+    "overlapNote": "匹配多个标签的交易会出现在每个标签之下，因此这些表头之和可能大于总计。总计中每笔交易只计一次。",
+    "ownPostings": "{name}（本身）",
+    "drill": "显示 {where} 中的交易：{amount}",
+    "drillAll": "显示报告中的所有交易：{amount}",
+    "special": {
+      "uncategorized": "未分类",
+      "noCategory": "无分类",
+      "noGroup": "无分组",
+      "noPayee": "无收款人",
+      "untagged": "无标签",
+      "noValue": "无 {key}"
+    },
+    "pivotField": {
+      "CATEGORY": "分类",
+      "CATEGORY_GROUP": "分类分组",
+      "PAYEE": "收款人",
+      "ACCOUNT": "账户",
+      "ACCOUNT_TYPE": "账户类型",
+      "TAG": "标签",
+      "TAG_KEY": "标签键",
+      "YEAR": "年",
+      "QUARTER": "季度",
+      "MONTH": "月",
+      "WEEK": "周"
+    },
+    "investmentPivotField": {
+      "ACCOUNT": "账户",
+      "SECURITY": "证券",
+      "SECURITY_TYPE": "证券类型",
+      "CURRENCY": "币种"
+    },
+    "sort": {
+      "LABEL_ASC": "名称，A 到 Z",
+      "LABEL_DESC": "名称，Z 到 A",
+      "TOTAL_DESC": "总计，从高到低",
+      "TOTAL_ASC": "总计，从低到高"
+    },
+    "percentOf": {
+      "NONE": "不显示百分比",
+      "ROW": "占行总计的百分比",
+      "COLUMN": "占列总计的百分比",
+      "GRAND": "占总计的百分比"
+    },
+    "form": {
+      "title": "数据透视表布局",
+      "rows": "行",
+      "columns": "列",
+      "tagKey": "标签键",
+      "noTagKeys": "您还没有名为 key:value 形式的标签。将标签命名为 Project:旅行 A 这样的形式，即可比较同一个键的各个值。",
+      "sortRows": "行排序依据",
+      "sortColumns": "列排序依据",
+      "percentOf": "显示百分比",
+      "sameAxes": "列请选择与行不同的字段。",
+      "incomplete": "行和列请选择不同的字段，需要时还要选择标签键。",
+      "metric": "数据透视表显示合计、计数或平均值。",
+      "help": "每个单元格是其所在行和列的数值。总计中每笔交易只计一次，包含子分类的分类会显示可折叠的小计。",
+      "layout": "布局",
+      "layoutList": "持仓列表",
+      "layoutPivot": "数据透视表",
+      "measure": "数值",
+      "investmentHelp": "每个单元格是其所在行和列中持仓的数值之和，以您的默认币种计算。",
+      "count": "持仓数量"
+    }
   }
 }

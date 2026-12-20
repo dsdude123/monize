@@ -10,6 +10,8 @@
   "all": "Alle",
   "emptyGroups": "Hier beginnt deine erste gemeinsame Ausgabe",
   "emptyGroupsHelp": "Erstelle eine Gruppe und füge Namen hinzu. Lade die Personen ein, sobald sie mitmachen möchten.",
+  "noMatchingGroups": "Keine passenden Gruppen",
+  "noMatchingGroupsHelp": "Leere die Suche oder wechsle zwischen Aktiv und Archiviert.",
   "groupName": "Gruppenname",
   "myName": "Dein Name",
   "currency": "Währung",
@@ -53,6 +55,8 @@
   "searchEntries": "Beschreibungen und Notizen durchsuchen",
   "emptyEntries": "Noch keine Ausgaben",
   "emptyEntriesHelp": "Füge die erste Rechnung hinzu. Anteile und Salden werden für alle berechnet.",
+  "noMatchingEntries": "Keine passenden Ausgaben",
+  "noMatchingEntriesHelp": "Leere die Suche oder die Filter, um alle Ausgaben zu sehen.",
   "entryTitle": "Beschreibung",
   "amount": "Betrag",
   "date": "Datum",
@@ -153,6 +157,8 @@
   "payee": "Mein Zahlungsempfänger (optional)",
   "choose": "Auswählen…",
   "none": "Keine",
+  "linkedPayee": "Verknüpfter Zahlungsempfänger",
+  "actions": "Aktionen",
   "bookPreview": "Änderungen prüfen",
   "acceptBooking": "In meinen Finanzen speichern",
   "unlink": "Aus meinen Finanzen entfernen",
@@ -373,9 +379,10 @@
   "releaseShare": "Festen Anteil für {name} löschen",
   "splitAmountNeeded": "Gib einen positiven Ausgabenbetrag ein, um die Kosten pro Person zu sehen. Die Ausgabe wird vor dem Speichern erneut geprüft.",
   "otherRepayment": "Andere Rückzahlung erfassen",
+  "statusCount": "{status} ({count, number})",
   "groupCount": "{count, plural, one {# Gruppe} other {# Gruppen}}",
   "entryCount": "{count, plural, one {# Eintrag} other {# Einträge}}",
   "saveChanges": "Änderungen speichern",
   "searchGroups": "Gruppen suchen",
-  "statusCount": "{status} ({count, number})"
+  "eyebrow": "Gruppenkonten"
 }

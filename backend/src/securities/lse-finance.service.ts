@@ -1,5 +1,9 @@
 import { Injectable, Logger } from "@nestjs/common";
-import { isGbxCurrency, convertGbxToGbp } from "../common/gbx-currency.util";
+import {
+  isMinorUnitCurrency,
+  convertMinorUnitToMajor,
+  majorQuoteCurrency,
+} from "../common/quote-minor-unit.util";
 import {
   QuoteProvider,
   QuoteProviderName,
@@ -14,6 +18,7 @@ import {
 import { getTradingDateFromQuote } from "./providers/trading-date.util";
 import { ProviderHealthService } from "../provider-health/provider-health.service";
 import { TrackedProviderId } from "../provider-health/providers";
+import { rangeToStartDate } from "./providers/range-start.util";
 
 /**
  * This client's id in `provider_health` and in the circuit breaker.
@@ -327,9 +332,9 @@ export class LseFinanceService implements QuoteProvider {
     const instrument = await this.fetchInstrument(symbol);
     if (!instrument || instrument.lastprice == null) return null;
 
-    const gbx = isGbxCurrency(instrument.currency);
+    const minorUnit = isMinorUnitCurrency(instrument.currency);
     const price = (v: number | null): number | undefined =>
-      v == null ? undefined : gbx ? convertGbxToGbp(v) : v;
+      v == null ? undefined : minorUnit ? convertMinorUnitToMajor(v) : v;
     // An unparseable date must not become a NaN epoch that then corrupts
     // quoted_at and the derived trading date; only a real timestamp is used.
     const parsedTime = instrument.lastpricedate
@@ -352,9 +357,7 @@ export class LseFinanceService implements QuoteProvider {
       regularSession: null,
       provider: "lse",
       currencyCode: instrument.currency
-        ? gbx
-          ? "GBP"
-          : instrument.currency
+        ? majorQuoteCurrency(instrument.currency)
         : null,
     };
   }
@@ -440,8 +443,8 @@ export class LseFinanceService implements QuoteProvider {
       );
       return null;
     }
-    const gbx = isGbxCurrency(instrument.currency);
-    const currencyCode = gbx ? "GBP" : instrument.currency;
+    const minorUnit = isMinorUnitCurrency(instrument.currency);
+    const currencyCode = majorQuoteCurrency(instrument.currency);
 
     const prices: HistoricalPrice[] = [];
     for (const row of rows) {
@@ -450,13 +453,13 @@ export class LseFinanceService implements QuoteProvider {
       // trade -- a holiday or a halt. It is not a zero; the bar is skipped.
       if (close == null || !row._DATE_END) continue;
       const conv = (v: number | null): number | null =>
-        v == null ? null : gbx ? convertGbxToGbp(v) : v;
+        v == null ? null : minorUnit ? convertMinorUnitToMajor(v) : v;
       prices.push({
         date: new Date(`${row._DATE_END}T00:00:00.000Z`),
         open: conv(parsePrice(row.OPEN_PRC)),
         high: conv(parsePrice(row.HIGH_1)),
         low: conv(parsePrice(row.LOW_1)),
-        close: gbx ? convertGbxToGbp(close) : close,
+        close: minorUnit ? convertMinorUnitToMajor(close) : close,
         adjClose: null,
         volume: null,
       });
@@ -486,13 +489,14 @@ export class LseFinanceService implements QuoteProvider {
     for (const inst of instruments) {
       if (inst.islse !== true || !inst.tidm) continue;
       const detail = await this.fetchInstrument(inst.tidm);
-      const gbx = isGbxCurrency(detail?.currency);
       results.push({
         symbol: inst.tidm,
         name: detail?.name ?? inst.description ?? inst.tidm,
         exchange: detail?.market ?? "LSE",
         securityType: detail?.instrumenttype ?? null,
-        currencyCode: detail?.currency ? (gbx ? "GBP" : detail.currency) : null,
+        currencyCode: detail?.currency
+          ? majorQuoteCurrency(detail.currency)
+          : null,
         provider: "lse",
       });
     }
@@ -509,16 +513,13 @@ export class LseFinanceService implements QuoteProvider {
     // Nothing from search: treat the query as a bare TIDM (the pre-search path).
     const instrument = await this.fetchInstrument(query);
     if (!instrument) return null;
-    const gbx = isGbxCurrency(instrument.currency);
     return {
       symbol: instrument.tidm,
       name: instrument.name ?? instrument.tidm,
       exchange: instrument.market ?? "LSE",
       securityType: instrument.instrumenttype,
       currencyCode: instrument.currency
-        ? gbx
-          ? "GBP"
-          : instrument.currency
+        ? majorQuoteCurrency(instrument.currency)
         : null,
       provider: "lse",
     };
@@ -580,27 +581,4 @@ function parsePrice(value: string | undefined): number | null {
   if (!trimmed || trimmed === "-") return null;
   const n = Number(trimmed);
   return isNaN(n) ? null : n;
-}
-
-/**
- * A named range ("max", "5y", "1y", "6mo", "1mo", "5d") to the window start the
- * timeseries endpoint needs. The endpoint is windowed, so a named range is just
- * a window anchored at today; "max" reaches back far enough to cover any listing.
- */
-function rangeToStartDate(range: string, to: Date): Date {
-  const start = new Date(to);
-  const m = /^(\d+)(d|mo|y)$/.exec(range.trim().toLowerCase());
-  if (range.trim().toLowerCase() === "max") {
-    start.setUTCFullYear(start.getUTCFullYear() - 30);
-    return start;
-  }
-  if (!m) {
-    start.setUTCFullYear(start.getUTCFullYear() - 1);
-    return start;
-  }
-  const n = Number(m[1]);
-  if (m[2] === "d") start.setUTCDate(start.getUTCDate() - n);
-  else if (m[2] === "mo") start.setUTCMonth(start.getUTCMonth() - n);
-  else start.setUTCFullYear(start.getUTCFullYear() - n);
-  return start;
 }

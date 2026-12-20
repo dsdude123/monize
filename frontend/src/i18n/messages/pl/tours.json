@@ -9,7 +9,8 @@
     "stepCounter": "{current} z {total}",
     "skippedTitle": "Przewodnik zakończony",
     "skippedBody": "Niektóre kroki zostały pominięte, ponieważ ich ekran lub element sterujący nie był dostępny. Możesz ponownie przejść przewodnik w dowolnym momencie w Ustawieniach.",
-    "move": "Przenieś tę kartę — przeciągnij ją lub przesuń klawiszami strzałek"
+    "move": "Przenieś tę kartę — przeciągnij ją lub przesuń klawiszami strzałek",
+    "readGuide": "Przeczytaj cały przewodnik"
   },
   "offer": {
     "heading": "Zobacz krótki przewodnik",
@@ -68,7 +69,7 @@
         },
         "dashboard": {
           "title": "Twój pulpit",
-          "body": "To jest Twój pulpit. Użyj przycisku **Dostosuj** w prawym górnym rogu, aby zmienić układ lub ukryć widżety, tak aby najważniejsze dla Ciebie podsumowania znalazły się na samej górze."
+          "body": "To jest Twój pulpit. Wybierz zębatkę **Dostosuj** obok powitania, aby go ułożyć: przenoś lub usuwaj widżety tam, gdzie stoją, wybierz **Dodaj widżet**, aby dodać kolejne, i **Gotowe**, aby zachować układ."
         },
         "tools": {
           "title": "Menu Narzędzia",
@@ -470,7 +471,7 @@
           },
           "dashboardWidget": {
             "title": "Sprawdź na pulpicie, co wygasa",
-            "body": "Wybierz **Dostosuj** i włącz **Gwarancje wkrótce wygasające**. Widżet pokazuje gwarancje, które wygasną najwcześniej, a jego tytuł otwiera stronę Gwarancje."
+            "body": "Wybierz **Dostosuj**, następnie **Dodaj widżet**, wskaż **Gwarancje wkrótce wygasające** i wybierz **Gotowe**. Widżet pokazuje gwarancje, które wygasną najwcześniej, a jego tytuł otwiera stronę Gwarancje."
           },
           "reminders": {
             "title": "Przypomnienia przed końcem ochrony",
@@ -552,6 +553,259 @@
           }
         }
       }
+    },
+    "v1_21_0": {
+      "commandPalette": {
+        "title": "Paleta poleceń",
+        "steps": {
+          "welcome": {
+            "title": "Znajdź wszystko w jednym polu",
+            "body": "Paleta poleceń przeszukuje jednocześnie Twoje konta, odbiorców, kategorie, rachunki, papiery wartościowe, raporty, ustawienia, transakcje i przewodnik użytkownika, z dowolnego ekranu. Działa z klawiatury, więc ten przewodnik jest przeznaczony dla komputera."
+          },
+          "openPalette": {
+            "title": "Otwórz paletę",
+            "body": "Naciśnij **Ctrl+K** (**Cmd+K** na Macu). Przewodnik będzie kontynuowany po otwarciu palety."
+          },
+          "searchBox": {
+            "title": "Wpisz, czego szukasz",
+            "body": "Spróbuj wpisać odbiorcę, konto, raport taki jak **Wartość netto** albo ustawienie takie jak **Waluty**. Wyniki aktualizują się w trakcie pisania, a przeszukiwane są też transakcje i sekcje przewodnika."
+          },
+          "results": {
+            "title": "Poruszaj się i otwieraj",
+            "body": "Strzałkami **w górę** i **w dół** przechodzisz po wynikach, a klawiszem **Enter** otwierasz wynik. **Tab** przeskakuje do akcji, a **Ctrl+Enter** (**Cmd+Enter** na Macu) rozpoczyna nową transakcję dla najlepiej pasującego odbiorcy."
+          },
+          "closePalette": {
+            "title": "Zamknij paletę",
+            "body": "Kliknij **esc**, aby na razie ją zamknąć. Poza tym przewodnikiem klawisz **Esc** robi to samo."
+          },
+          "done": {
+            "title": "Jeden skrót do zapamiętania",
+            "body": "Naciśnij **Ctrl+K**, kiedy chcesz gdzieś przejść. Nad otwartym oknem dialogowym przeszukuje zamiast tego przewodnik użytkownika. Na telefonie użyj wyszukiwania w nagłówku. Odtwórz ten przewodnik ponownie w dowolnej chwili w **Ustawieniach**, w sekcji **Przewodniki po aplikacji**."
+          }
+        }
+      },
+      "inAppHelp": {
+        "title": "Pomoc w aplikacji",
+        "steps": {
+          "welcome": {
+            "title": "Przewodnik użytkownika obok Twojej pracy",
+            "body": "Przewodnik użytkownika Monize otwiera się teraz w aplikacji, obok strony, na której jesteś, ze zrzutami ekranu w Twoim motywie. Jest częścią Twojego Monize, więc działa offline. Ten przewodnik pokazuje, gdzie go znaleźć."
+          },
+          "pageHelp": {
+            "title": "Otwórz pomoc dla tej strony",
+            "body": "Kliknij **?** obok tytułu strony. Przewodnik otworzy się w sekcji o tej stronie."
+          },
+          "panel": {
+            "title": "Czytaj obok strony",
+            "body": "Panel zostaje obok strony, na której byłeś. **Na tej stronie** wyświetla sekcje, a linki do innych stron przewodnika otwierają się tutaj. Na komputerze przeciągnij lewą krawędź panelu, aby go poszerzyć lub zwęzić."
+          },
+          "panelControls": {
+            "title": "Sterowanie panelem",
+            "body": "Przechodź po otwartych stronach przyciskami **Wstecz** i **Dalej**, **Przeszukuj** przewodnik, **Przypnij** panel, aby pozostał otwarty na innych stronach, albo otwórz stronę na monize.net. Kliknij **Zamknij** (**X**), aby kontynuować."
+          },
+          "helpMenu": {
+            "title": "Menu Pomoc",
+            "body": "**?** w nagłówku zawiera pomoc dla bieżącej strony, wyszukiwanie w przewodniku, skróty klawiszowe, przewodnik po tej stronie i nowości. Możesz też nacisnąć **?** w dowolnym miejscu, w którym nie piszesz, aby przeszukać przewodnik."
+          },
+          "learnMore": {
+            "title": "Dowiedz się więcej, tam gdzie trzeba",
+            "body": "Szukaj **Dowiedz się więcej** w podpowiedziach, na pustych ekranach i obok niektórych komunikatów o błędach. Każdy z nich otwiera sekcję przewodnika, która to wyjaśnia."
+          },
+          "done": {
+            "title": "Pytaj własnymi słowami",
+            "body": "Asystent AI może też odpowiadać na pytania w rodzaju „jak mam...” na podstawie przewodnika i podać, z których sekcji skorzystał. Odtwórz ten przewodnik ponownie w dowolnej chwili w **Ustawieniach**, w sekcji **Przewodniki po aplikacji**."
+          }
+        }
+      },
+      "dashboardEdit": {
+        "title": "Układanie pulpitu",
+        "steps": {
+          "welcome": {
+            "title": "Układaj pulpit na miejscu",
+            "body": "Widżety przesuwasz, zmieniasz im rozmiar, dodajesz i usuwasz teraz bezpośrednio na pulpicie, a nic nie jest zapisywane, dopóki tego nie zdecydujesz. Ten przewodnik omawia tryb edycji."
+          },
+          "enterEdit": {
+            "title": "Wejdź w tryb edycji",
+            "body": "Kliknij koło zębate obok powitania. Przewodnik będzie kontynuowany po otwarciu trybu edycji."
+          },
+          "editBar": {
+            "title": "Pasek edycji",
+            "body": "**Dodaj widżet** wyświetla widżety, których nie ma na Twoim pulpicie. **Ustawienia nagłówka** wybierają, co pokazuje nagłówek u góry, a **Przywróć domyślne** przywraca standardowy układ."
+          },
+          "arrange": {
+            "title": "Przesuwanie, zmiana rozmiaru i usuwanie",
+            "body": "Przeciągnij widżet za uchwyt (sześć kropek) albo użyj jego strzałek. Na szerokim ekranie **Szerokość** i **Wysokość** zmieniają jego rozmiar, albo przeciągnij jego prawy dolny róg. **X** go usuwa, a kafelek z przerywaną ramką **Dodaj widżet** dodaje nowy. Śmiało, wypróbuj."
+          },
+          "finish": {
+            "title": "Zachowaj albo cofnij",
+            "body": "Kliknij **Gotowe**, aby zapisać układ, albo **Anuluj**, aby przywrócić go do poprzedniego stanu. Twój układ synchronizuje się między Twoimi urządzeniami."
+          },
+          "done": {
+            "title": "Dostosuj do siebie",
+            "body": "Szukasz czegoś nowego do dodania? Widżet **Ciekawostki** pokazuje codzienny fakt o Twoich pieniądzach. Odtwórz ten przewodnik ponownie w dowolnej chwili w **Ustawieniach**, w sekcji **Przewodniki po aplikacji**."
+          }
+        }
+      }
+    },
+    "v1_23_0": {
+      "taxReporting": {
+        "title": "Raporty podatkowe",
+        "steps": {
+          "welcome": {
+            "title": "Raporty podatkowe po Twojemu",
+            "body": "Wskaż Monize, które kategorie trafiają do Twojego zeznania, na jaki formularz i do jakiej pozycji należy każda z nich oraz które konta mają ulgę podatkową. Raport **Podsumowanie podatkowe** sumuje wszystko za Twój rok podatkowy. Ten przewodnik pokazuje, gdzie znajduje się każde ustawienie."
+          },
+          "taxFormsCard": {
+            "title": "Formularze i pozycje podatkowe",
+            "body": "W sekcji **Narzędzia**, **Podatki** ta karta zawiera formularze podatkowe, które wypełniasz. Monize nie ma własnych formularzy, więc dodajesz te, które składasz."
+          },
+          "formsAndLines": {
+            "title": "Formularze i ich pozycje",
+            "body": "Dodaj formularz po lewej, np. **T1 General** lub **Schedule A**, a potem wybierz go, aby dodać jego pozycje po prawej, z numerem pozycji, jeśli formularz go ma. Przy każdym formularzu i pozycji widać, ile kategorii z niego korzysta. Usunięcie formularza lub pozycji nigdy nie usuwa kategorii; kategoria traci tylko powiązanie."
+          },
+          "suggest": {
+            "title": "Szybki start",
+            "body": "**Zaproponuj kategorie podatkowe** wyświetla kategorie wydatków, których nazwy wyglądają na związane z podatkami, np. wydatki medyczne lub darowizny, a które nie są jeszcze w raportach podatkowych. Nic się nie zmieni, dopóki nie zaznaczysz wybranych i nie klikniesz **Uwzględnij**."
+          },
+          "openCategory": {
+            "title": "Otwórz kategorię",
+            "body": "Kliknij **+ Nowa kategoria** lub wybierz **Edytuj** przy istniejącej kategorii. Przewodnik będzie kontynuowany po otwarciu formularza."
+          },
+          "categoryTax": {
+            "title": "Sekcja podatkowa",
+            "body": "Zaznacz **Uwzględnij w raportach podatkowych**, a następnie wybierz **Traktowanie podatkowe**: dochód opodatkowany lub nieopodatkowany, odliczenie, ulga, zapłacony podatek albo informacyjnie. Kategoria z odliczeniem lub ulgą może uwzględnić tylko część kwoty dzięki polu **Procent**. Kliknij **Dodaj pozycję formularza podatkowego** dla każdej pozycji formularza, na której kategoria jest wykazywana, a następnie wybierz w tym wierszu **Formularz podatkowy** i **Pozycja formularza** (oba możesz utworzyć tutaj); użyj **Kopia formularza**, aby rozdzielić osobne egzemplarze, na przykład jeden na każdą nieruchomość na wynajem. jeden na każdą wynajmowaną nieruchomość. W kategorii nadrzędnej opcja **Zastosuj do podkategorii** kopiuje te ustawienia w dół."
+          },
+          "closeCategory": {
+            "title": "Zapisz lub anuluj",
+            "body": "Kliknij **Utworz kategorie** lub **Zaktualizuj kategorie**, aby zachować zmiany, albo **Anuluj**, aby pozostawić kategorię bez zmian."
+          },
+          "openAccount": {
+            "title": "Oznacz konta z ulgą podatkową",
+            "body": "Wybierz **Edytuj** przy koncie emerytalnym lub oszczędnościowym, np. RRSP, IRA lub HSA. Przełącznik pojawia się przy kontach, na których są pieniądze, a nie przy kartach kredytowych czy pożyczkach. Przewodnik będzie kontynuowany, gdy pojawi się on na ekranie."
+          },
+          "taxAdvantaged": {
+            "title": "Z ulgą podatkową",
+            "body": "Włącz tę opcję dla kont objętych preferencjami podatkowymi. Przelew z odliczeniem lub ulgą, np. wpłata na RRSP, jest liczony tylko wtedy, gdy pieniądze trafiają **na** jedno z tych kont, więc wypłata nigdy nie jest liczona jako odliczenie."
+          },
+          "closeAccount": {
+            "title": "Zapisz lub anuluj",
+            "body": "Kliknij **Zaktualizuj konto**, aby zachować zmianę, albo **Anuluj**, aby pozostawić konto bez zmian."
+          },
+          "taxYearStart": {
+            "title": "Kiedy zaczyna się Twój rok podatkowy",
+            "body": "Zostaw **1 stycznia** dla roku podatkowego zgodnego z kalendarzowym lub wybierz inną datę początku, np. 6 kwietnia dla brytyjskiego roku podatkowego. Podsumowanie podatkowe korzysta z tej daty."
+          },
+          "summaryToolbar": {
+            "title": "Podsumowanie podatkowe",
+            "body": "W sekcji **Raporty** raport **Podsumowanie podatkowe** obejmuje jeden rok podatkowy naraz. Wybierz tutaj rok i wyeksportuj go do CSV lub PDF, aby przekazać doradcy podatkowemu."
+          },
+          "summaryBody": {
+            "title": "Co pokazuje raport",
+            "body": "Na górze są sumy według traktowania. Poniżej każda sekcja grupuje Twoje kategorie według formularza podatkowego i pozycji, z kolumnami **Razem**, **Do odliczenia** (kwota po uwzględnieniu procentu) oraz **Paragony**, czyli liczbą transakcji z załączonym paragonem. Kliknij pozycję lub kategorię, aby zobaczyć jej transakcje, albo liczbę paragonów, aby znaleźć te, którym wciąż brakuje paragonu."
+          },
+          "done": {
+            "title": "Gotowe na sezon podatkowy",
+            "body": "Podsumowanie podatkowe ma charakter wyłącznie pomocniczy, więc porównaj je z oficjalnymi formularzami. Odtwórz ten przewodnik ponownie w dowolnej chwili w **Ustawieniach**, w sekcji **Przewodniki po aplikacji**."
+          }
+        }
+      }
+    },
+    "v1_24_0": {
+      "retirementAccounts": {
+        "title": "Konta emerytalne",
+        "steps": {
+          "welcome": {
+            "title": "Śledź wpłaty na emeryturę",
+            "body": "RRSP, TFSA czy 401(k) ograniczają kwotę, którą możesz wpłacić w każdym roku, często z terminem przypadającym po końcu roku. Plan emerytalny w Monize odczytuje transakcje, które już zapisujesz, i pokazuje, ile wpłacono i jaki zapas pozostał. Ten przewodnik pokazuje, jak go utworzyć."
+          },
+          "retirementCard": {
+            "title": "Konta emerytalne",
+            "body": "W sekcji **Narzędzia**, **Podatki** ta karta otwiera Twoje plany. Każdy plan to jedno RRSP, TFSA lub inny rodzaj konta jednej osoby."
+          },
+          "openPlan": {
+            "title": "Otwórz nowy plan",
+            "body": "Kliknij **+ Nowy plan**. Jeśli masz już plany, możesz anulować formularz bez zapisywania. Przewodnik będzie kontynuowany po otwarciu formularza."
+          },
+          "accounts": {
+            "title": "Konta",
+            "body": "Dodaj konta, na które trafiają Twoje wpłaty, z datami, jeśli konto należy do planu tylko przez pewien czas. Nazwa i **Waluta** powyżej określają nazwę planu i walutę jego limitów. Przelewy między dwoma kontami tego samego planu nigdy nie są liczone."
+          },
+          "deadline": {
+            "title": "Termin wpłat",
+            "body": "Ostatni dzień, w którym wpłata liczy się do roku podatkowego, na przykład 1 marca dla RRSP. Następnego dnia zaczyna się okres kolejnego roku. Rok z innym terminem otrzymuje własny, gdy wprowadzasz jego kwoty."
+          },
+          "limits": {
+            "title": "Limity",
+            "body": "Nazwij roczne maksimum, na przykład **RRSP deduction limit**, i wybierz sposób liczenia zapasu: kwota każdego roku to cały zapas albo niewykorzystany zapas jest przenoszony. Kwoty poszczególnych lat wprowadzasz na stronie po zapisaniu."
+          },
+          "kinds": {
+            "title": "Rodzaje wpłat",
+            "body": "Wskaż Monize, które transakcje są wpłatami: kategoria, odbiorca, przelewy do planu lub ich połączenie. Dodaj drugi rodzaj, aby na przykład oddzielić wpłaty pracodawcy od własnych. **Traktowanie podatkowe** umieszcza rodzaj w wierszu **Podsumowania podatkowego**."
+          },
+          "closePlan": {
+            "title": "Zapisz lub anuluj",
+            "body": "Kliknij **Zapisz**, aby utworzyć plan, lub **Anuluj**, aby wyjść bez tworzenia. Przewodnik będzie kontynuowany po zamknięciu formularza."
+          },
+          "planCards": {
+            "title": "Karty Twoich planów",
+            "body": "Każdy plan ma kartę bieżącego roku planu: pasek dla każdego limitu z wykorzystaną i pozostałą kwotą oraz wpłaty według rodzaju z linkiem do rejestru. Trójkąt ostrzegawczy oznacza, że coś wymaga sprawdzenia. Użyj przycisku wprowadzania kwot roku, aby dodać jego limit, a **Pokaż inne lata**, aby porównać wcześniejsze lata."
+          },
+          "taxSummary": {
+            "title": "W Podsumowaniu podatkowym",
+            "body": "Rodzaj z traktowaniem podatkowym pojawia się tu jako wiersz **Plan emerytalny** w swoim wierszu podatkowym, liczony we własnym okresie planu. Wpłata na RRSP dokonana w lutym trafia do podsumowania poprzedniego roku."
+          },
+          "done": {
+            "title": "Gotowe",
+            "body": "Utwórz plan, kiedy zechcesz, i wprowadzaj limit każdego roku, gdy go poznasz. Przewodnik opisuje przenoszony zapas, wpłaty pracodawcy i nie tylko."
+          }
+        }
+      },
+      "packageDeliveries": {
+        "title": "Dostawy paczek",
+        "steps": {
+          "welcome": {
+            "title": "Śledź swoje paczki",
+            "body": "Monize może pokazać, gdzie są rzeczy, które kupiłeś. Czyta e-maile o wysyłce, które trafiają do skrzynki **Paragony z e-maili**, takie jak „Twoje zamówienie zostało wysłane” czy „doręczono”, dopasowuje każdy do zakupu, którego dotyczy, i śledzi paczkę aż pod Twoje drzwi. Dostawa nigdy nie przenosi pieniędzy i nie zmienia transakcji. Ta prezentacja pokazuje, gdzie wszystko jest."
+          },
+          "dashboardWidget": {
+            "title": "Dostawy na pulpicie",
+            "body": "Wybierz **Dostosuj**, następnie **Dodaj widżet**, wskaż **Dostawy** i wybierz **Gotowe**. Widżet pokazuje paczki w drodze, a potem ostatnio doręczone, a jego tytuł otwiera kartę Dostawy."
+          },
+          "tab": {
+            "title": "Karta Dostawy",
+            "body": "Każda śledzona paczka jest na karcie **Dostawy** w **Narzędzia**, **Paragony z e-maili**. Monize znajduje zakup dla e-maila po znanym już numerze przesyłki, po paragonie połączonym z transakcją, po numerze zamówienia w polu **Nr ref.** transakcji albo po stronie sklepu zapisanej przy odbiorcy."
+          },
+          "summary": {
+            "title": "Gdzie są Twoje paczki",
+            "body": "Kafelki liczą paczki czekające na wysyłkę, w drodze, w doręczeniu i doręczone w ciągu ostatnich 30 dni. **Wymaga uwagi** sumuje paczki bez niedawnej aktualizacji i e-maile, które do niczego nie pasowały. Pod nimi wykres pierścieniowy pokazuje paczki w drodze według statusu, a wykres obok pokazuje, jak długo doręczone paczki pozostawały w każdym statusie.",
+            "fallbackBody": "Nic nie jest jeszcze śledzone. Gdy Monize dopasuje e-mail o wysyłce do zakupu, kafelki będą tu liczyć Twoje paczki czekające na wysyłkę, w drodze, w doręczeniu i niedawno doręczone, a **Wymaga uwagi** policzy te bez niedawnej aktualizacji i e-maile, które do niczego nie pasowały. Pod nimi wykres pierścieniowy pokazuje paczki w drodze według statusu, a wykres obok pokazuje, jak długo trwał każdy status."
+          },
+          "packages": {
+            "title": "Twoje paczki",
+            "body": "**Bieżące** to paczki w drodze, a **Przeszłe** to paczki doręczone oraz te, do których przez 30 dni nie przyszedł nowy e-mail. Każda karta pokazuje zakup, pasek kroków od przyjęcia zamówienia do doręczenia i e-maile stojące za każdym krokiem. Kliknij odbiorcę, aby otworzyć transakcję. Dopóki nic nie jest śledzone, ta sekcja o tym informuje."
+          },
+          "unmatched": {
+            "title": "Niedopasowane e-maile",
+            "body": "Czeka tu e-mail o dostawie, z którego Monize odczytało status, ale którego nie udało się dopasować do zakupu. Wybierz zakup, którego dotyczy, i kliknij **Powiąż** albo kliknij **Odrzuć**, jeśli e-mail nie dotyczy niczego Twojego."
+          },
+          "newTransaction": {
+            "title": "Numer zamówienia to klucz",
+            "body": "Najpewniejszy sposób, by e-mail o wysyłce znalazł swój zakup, to numer zamówienia sklepu w transakcji. Wybierz **+ Nowa transakcja**, aby zobaczyć, gdzie go wpisać."
+          },
+          "referenceNumber": {
+            "title": "Numer referencyjny",
+            "body": "Wpisz numer zamówienia sklepu w polu **Numer referencyjny** (**Nr ref.**). Gdy e-mail o wysyłce wymieni ten numer, Monize połączy paczkę z tym zakupem. Musi mieć co najmniej cztery znaki. Czytnik paragonów wpisuje go, gdy może, a **?** obok etykiety zawsze go objaśnia."
+          },
+          "closeForm": {
+            "title": "Zamknij formularz",
+            "body": "Wybierz **Anuluj**, aby zamknąć go bez zapisywania, albo zapisz transakcję, jeśli jest prawdziwa. Gdy zapisany zakup ma paczkę, jego formularz otwiera się z sekcją **Dostawa** na górze: paskiem kroków dla każdej paczki i zdarzeniami za nim, z przyciskami **Zaktualizuj status** i **Zakończ śledzenie**."
+          },
+          "done": {
+            "title": "Gotowe",
+            "body": "Podłącz skrzynkę w **Paragony z e-maili**, jeśli jeszcze tego nie zrobiłeś, i zapisuj numery zamówień w polu **Nr ref.**. Resztą zajmie się Monize, gdy będą przychodzić e-maile o wysyłce. Przewodnik wyjaśnia, jak działa dopasowywanie, zamówienia z kilkoma paczkami i nie tylko."
+          }
+        }
+      }
     }
   },
   "emailReceipts": {
@@ -587,6 +841,72 @@
         "reviews": {
           "title": "Zatwierdź propozycje",
           "body": "Każdy e-mail, który pasuje do transakcji, staje się propozycją w **Skrzynce przeglądów AI** w menu **AI**. Propozycja pokazuje na przykład pozycje zamówienia z kategorią dla każdej pozycji. Nic nie zmienia się w transakcjach, dopóki tam nie zatwierdzisz propozycji."
+        }
+      }
+    }
+  },
+  "deletedTransactions": {
+    "basics": {
+      "title": "Usunięte transakcje",
+      "steps": {
+        "welcome": {
+          "title": "Lista tego, co usuwasz",
+          "body": "Monize zapisuje każdą transakcję, którą usuniesz. Lista jest tylko do odczytu. Pokazuje, co usunięto, kiedy, kto to zrobił i jak."
+        },
+        "link": {
+          "title": "Otwórz listę",
+          "body": "Lista znajduje się na dole panelu **Historia akcji**, który otwiera przycisk z zegarem w nagłówku. Wybierz **Usunięte transakcje**, aby ją otworzyć."
+        },
+        "filters": {
+          "title": "Znajdź usuniętą transakcję",
+          "body": "Szukaj wg odbiorcy, kategorii lub opisu. Możesz też filtrować wg konta i daty usunięcia."
+        },
+        "replaced": {
+          "title": "Edycje są domyślnie ukryte",
+          "body": "Edycja może zastąpić transakcję nową. Stara jest ukryta. Włącz **Pokaż wiersze zastąpione edycją**, aby zobaczyć te wiersze."
+        },
+        "table": {
+          "title": "Odczytaj każdy wiersz",
+          "body": "Każdy wiersz pokazuje transakcję, kiedy ją usunięto, kto ją usunął (Ty, pełnomocnik lub inny użytkownik) i jak (aplikacja, API, import i inne). **Przywrócono** oznacza, że transakcja wróciła po użyciu Cofnij."
+        },
+        "done": {
+          "title": "Czego nie zapisujemy",
+          "body": "Dwie rzeczy nie są zapisywane: reset **Usuń dane** i przywrócenie kopii zapasowej. Nie możesz jeszcze przywrócić transakcji z tej listy. Aby cofnąć świeże usunięcie, użyj **Cofnij**."
+        }
+      }
+    }
+  },
+  "quickAdd": {
+    "basics": {
+      "title": "Szybkie dodawanie",
+      "steps": {
+        "welcome": {
+          "title": "Zapisz transakcję w jednym wierszu",
+          "body": "Szybkie dodawanie zamienia wiersz taki jak **84.37 Loblaws zakupy** w transakcję. Wpisz, co wydałeś, otrzymałeś lub przeniosłeś, sprawdź, co zostało odczytane, i zapisz."
+        },
+        "open": {
+          "title": "Otwórz szybkie dodawanie",
+          "body": "Wybierz **Szybkie dodawanie**. Na telefonie lub tablecie dotknij zamiast tego przycisku **+**."
+        },
+        "type": {
+          "title": "Wpisz wiersz",
+          "body": "Wpisz kwotę i tyle innych informacji, ile chcesz, w dowolnej kolejności: odbiorcę, kategorię, konto lub datę, np. **wczoraj**. Wypróbuj **12.50 kawa wczoraj** albo **500 bieżące na oszczędnościowe** dla przelewu."
+        },
+        "chips": {
+          "title": "Sprawdź, co zostało odczytane",
+          "body": "Każdy chip to jedna część wpisu. Pełny chip to to, co wpisałeś, chip z obramowaniem i bursztynową kropką to przypuszczenie na podstawie historii, a chip z przerywaną ramką to wartość domyślna, np. dzisiejsza data. Chip z bursztynową ramką wymaga Twojego wyboru. Wybierz dowolny chip, aby go zmienić."
+        },
+        "save": {
+          "title": "Zapisz lub dokończ w pełnym formularzu",
+          "body": "Karta pokazuje saldo konta teraz i po zapisaniu. **Zapisz** (lub Enter) zapisuje wpis, a **Zapisz i dodaj nowy** (Shift+Enter) czyści wiersz dla następnego. Po zakończeniu przewodnika **Pełny formularz** otwiera formularz nowej transakcji ze wszystkim wypełnionym, np. dla podziału lub kwoty w innej walucie. Zapisz wpis albo wybierz **Anuluj**, jeśli tylko próbowałeś, a przewodnik przejdzie dalej."
+        },
+        "plusButton": {
+          "title": "Wybierz, co otwiera przycisk +",
+          "body": "Na telefonie lub tablecie przycisk **+** na stronie Transakcje otwiera szybkie dodawanie lub formularz nowej transakcji. Wybierz tutaj, które z nich. Domyślnie jest to szybkie dodawanie, a wybór jest zapisywany od razu."
+        },
+        "done": {
+          "title": "Szybkie dodawanie z dowolnego miejsca",
+          "body": "Możesz też wpisać wiersz z kwotą w palecie poleceń i wybrać **Szybkie dodawanie**. Monize otworzy stronę Transakcje, a szybkie dodawanie odczyta Twój wiersz."
         }
       }
     }

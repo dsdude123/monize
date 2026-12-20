@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, fireEvent, act } from '@/test/render';
+import { cleanup, render, screen, waitFor, fireEvent, act } from '@/test/render';
+import { usePreferencesStore } from '@/store/preferencesStore';
 import { UpcomingBillsReport } from './UpcomingBillsReport';
 import { formatDate } from '@/lib/utils';
 
@@ -110,16 +111,24 @@ const mockExportToCsv = vi.fn();
  * existing single-currency fixtures convert 1:1 and only the mixed-currency
  * cases below can tell the difference. JPY deliberately has no rate.
  */
-vi.mock('@/hooks/useExchangeRates', () => ({
-  useExchangeRates: () => ({
-    defaultCurrency: 'CAD',
-    convertToDefault: (amount: number, from: string): number | null => {
-      if (from === 'CAD') return amount;
-      if (from === 'USD') return amount * 1.4;
-      return null;
-    },
-  }),
-}));
+vi.mock('@/hooks/useExchangeRates', async () => {
+  const { FxConversion } = await import('@/lib/fx-conversion');
+  return {
+    useExchangeRates: () => ({
+      defaultCurrency: 'CAD',
+      convertToDefault: (amount: number, from: string): number | null => {
+        if (from === 'CAD') return amount;
+        if (from === 'USD') return amount * 1.4;
+        return null;
+      },
+      conversionToDefault: (amount: number, from: string) => {
+        if (from === 'CAD') return FxConversion.identity(amount);
+        if (from === 'USD') return FxConversion.multiply(amount, 1.4);
+        return null;
+      },
+    }),
+  };
+});
 
 vi.mock('@/lib/csv-export', () => ({
   exportToCsv: (...args: any[]) => mockExportToCsv(...args),
@@ -242,6 +251,102 @@ describe('UpcomingBillsReport', () => {
     expect(card?.textContent).toContain('2');
     expect(card?.textContent).toContain('1500');
     expect(card?.textContent).not.toContain('2400');
+  });
+
+  // Issue #2365: only transfers were left out, so a pay cheque's magnitude was
+  // added to the rent and a scheduled purchase read as a bill.
+  it('totals only the bills: a deposit and a scheduled trade are counted, never summed', async () => {
+    mockGetAll.mockResolvedValue([
+      makeTransaction({ id: 'st-1', name: 'Rent', amount: -1500, nextDueDate: '2026-02-20' }),
+      makeTransaction({ id: 'st-2', name: 'Pay', amount: 3000, nextDueDate: '2026-02-20' }),
+      makeTransaction({ id: 'st-3', name: 'ETF buy', amount: -700, isInvestment: true, nextDueDate: '2026-02-20' }),
+    ]);
+    render(<UpcomingBillsReport />);
+    const label = await screen.findByText('This Month');
+    expect(label.nextElementSibling?.textContent).toBe('3');
+    expect(label.parentElement?.textContent).toContain('$1500');
+    expect(label.parentElement?.textContent).not.toMatch(/\$(4500|2200|5200)/);
+  });
+
+  it('does not withhold the bills total over a deposit or a trade it cannot price', async () => {
+    mockGetAll.mockResolvedValue([
+      makeTransaction({ id: 'st-1', name: 'Rent', amount: -1500, nextDueDate: '2026-02-20' }),
+      makeTransaction({ id: 'st-2', name: 'ETF buy', amount: -700, isInvestment: true, effectiveAmount: null, nextDueDate: '2026-02-20' }),
+    ]);
+    render(<UpcomingBillsReport />);
+    const label = await screen.findByText('This Month');
+    expect(label.parentElement?.textContent).toContain('$1500');
+  });
+
+  it("exports each row's kind", async () => {
+    mockGetAll.mockResolvedValue([
+      makeTransaction({ id: 'a', name: 'Rent', amount: -1500 }),
+      makeTransaction({ id: 'b', name: 'Pay', amount: 3000 }),
+      makeTransaction({ id: 'c', name: 'ETF buy', amount: -700, isInvestment: true }),
+      makeTransaction({ id: 'd', name: 'Card payment', amount: -900, isTransfer: true }),
+      makeTransaction({ id: 'e', name: 'Water', amount: 0 }),
+    ]);
+    render(<UpcomingBillsReport />);
+    fireEvent.click(await screen.findByTestId('export-csv'));
+    const [, headers, rows] = mockExportToCsv.mock.calls[0];
+    const kind = headers.indexOf('Type');
+    expect(rows.map((row: unknown[]) => [row[0], row[kind]])).toEqual([
+      ['Rent', 'Bill'],
+      ['Pay', 'Deposit'],
+      ['ETF buy', 'Investment'],
+      ['Card payment', 'Transfer'],
+      ['Water', 'Reminder'],
+    ]);
+  });
+
+  it('keeps a split made only of transfer lines out of the money totals', async () => {
+    mockGetAll.mockResolvedValue([
+      makeTransaction({ id: 'st-1', name: 'Rent', amount: -1500, nextDueDate: '2026-02-20' }),
+      makeTransaction({
+        id: 'st-2', name: 'Card Split', amount: -900, nextDueDate: '2026-02-20',
+        isSplit: true,
+        splits: [{ transferAccountId: 'acc-2', amount: -600 }, { transferAccountId: 'acc-3', amount: -300 }],
+      }),
+    ]);
+    render(<UpcomingBillsReport />);
+    await waitFor(() => {
+      expect(screen.getByText('This Month')).toBeInTheDocument();
+    });
+    const card = screen.getByText('This Month').parentElement;
+    expect(card?.textContent).toContain('1500');
+    expect(card?.textContent).not.toContain('2400');
+  });
+
+  it('still sums a split that mixes a category line with a transfer line', async () => {
+    mockGetAll.mockResolvedValue([
+      makeTransaction({
+        id: 'st-1', name: 'Mortgage', amount: -2000, nextDueDate: '2026-02-20',
+        isSplit: true,
+        splits: [{ transferAccountId: null, amount: -500 }, { transferAccountId: 'acc-2', amount: -1500 }],
+      }),
+    ]);
+    render(<UpcomingBillsReport />);
+    await waitFor(() => {
+      expect(screen.getByText('This Month')).toBeInTheDocument();
+    });
+    expect(screen.getByText('This Month').parentElement?.textContent).toContain('2000');
+  });
+
+  it('shows a split\'s whole amount as due, in the totals and the row', async () => {
+    // Amount due is what the occurrence posts: the loan's principal line is part
+    // of the payment ($2,000 mortgage = $1,500 principal + $500 interest).
+    mockGetAll.mockResolvedValue([
+      makeTransaction({
+        id: 'st-1', name: 'Mortgage', amount: -2000, nextDueDate: '2026-02-20',
+        isSplit: true,
+        splits: [{ transferAccountId: null, amount: -500 }, { transferAccountId: 'acc-2', amount: -1500 }],
+      }),
+    ]);
+    render(<UpcomingBillsReport />);
+    await waitFor(() => {
+      expect(screen.getByText('This Month')).toBeInTheDocument();
+    });
+    expect(screen.getByText('This Month').parentElement?.textContent).toContain('$2000');
   });
 
   it('renders summary cards and view controls with data', async () => {
@@ -409,6 +514,20 @@ describe('UpcomingBillsReport', () => {
       });
     });
 
+    it("labels each occurrence by its own auto-post answer, not the bill's", async () => {
+      mockGetAll.mockResolvedValue([
+        makeTransaction({ id: 'st-1', nextDueDate: '2026-02-19', frequency: 'ONCE', autoPost: false }),
+      ]);
+      mockGetOccurrences.mockResolvedValue([makeOccurrence({ autoPosts: true })]);
+      render(<UpcomingBillsReport />);
+      await waitFor(() => expect(screen.getByText('List')).toBeInTheDocument());
+      fireEvent.click(screen.getByText('List'));
+      await waitFor(() => {
+        expect(screen.getByText('Auto')).toBeInTheDocument();
+      });
+      expect(screen.queryByText('Manual')).not.toBeInTheDocument();
+    });
+
     it('shows payee name in list view', async () => {
       mockGetAll.mockResolvedValue([
         makeTransaction({ nextDueDate: '2026-02-19', frequency: 'ONCE', payee: { name: 'Hydro One' }, payeeName: 'Hydro One' }),
@@ -555,6 +674,20 @@ describe('UpcomingBillsReport', () => {
       });
     });
 
+    it('labels an estimated occurrence as one (issue #2096)', async () => {
+      const st = makeTransaction({ nextDueDate: '2026-02-15', frequency: 'MONTHLY' });
+      mockGetAll.mockResolvedValue([st]);
+      mockGetOccurrences.mockResolvedValue([
+        { ...occurrencesFrom([st])[0], estimated: true },
+      ]);
+      render(<UpcomingBillsReport />);
+      await waitFor(() => expect(screen.getByText('List')).toBeInTheDocument());
+      fireEvent.click(screen.getByText('List'));
+      await waitFor(() => {
+        expect(screen.getByText('Estimated')).toBeInTheDocument();
+      });
+    });
+
     it('does not invent occurrences the server did not send', async () => {
       const st = makeTransaction({ nextDueDate: '2026-02-15', frequency: 'DAILY' });
       mockGetAll.mockResolvedValue([st]);
@@ -636,13 +769,13 @@ describe('UpcomingBillsReport', () => {
 
       const rows = mockExportToCsv.mock.calls[0][2];
       expect(rows[0][1]).toBe('2026-02-20');
-      expect(rows[0][2]).toBe(-675);
+      expect(rows[0][3]).toBe(-675);
 
       await act(async () => {
         fireEvent.click(screen.getByTestId('export-pdf'));
       });
       const pdfRows = mockExportToPdf.mock.calls[0][0].tableData.rows;
-      expect(pdfRows[0][2]).toBe(-675);
+      expect(pdfRows[0][3]).toBe(-675);
     });
 
     it('marks an unresolvable overridden occurrence unavailable and withholds the total', async () => {
@@ -798,12 +931,14 @@ describe('UpcomingBillsReport', () => {
       mockGetAll.mockResolvedValue([
         makeTransaction({
           id: 'st-inv',
-          name: 'Monthly ETF buy',
+          name: 'Bill with an ETF line',
           frequency: 'ONCE',
           nextDueDate: '2026-02-19',
           // The security-currency cash impact, pinned at 1.50 when it was EUR.
           amount: -1000,
-          isInvestment: true,
+          // A bill whose total carries an investment line re-prices with the rate.
+          isSplit: true,
+          splits: [{ transferAccountId: null, amount: -1000 }],
           // The security is USD now, and USD -> CAD resolves at 1.35.
           effectiveAmount: -1350,
           effectiveAmountComplete: true,
@@ -826,11 +961,13 @@ describe('UpcomingBillsReport', () => {
       mockGetAll.mockResolvedValue([
         makeTransaction({
           id: 'st-inv',
-          name: 'Monthly ETF buy',
+          name: 'Bill with an ETF line',
           frequency: 'ONCE',
           nextDueDate: '2026-02-19',
           amount: -1000,
-          isInvestment: true,
+          // A bill whose total carries an investment line re-prices with the rate.
+          isSplit: true,
+          splits: [{ transferAccountId: null, amount: -1000 }],
           effectiveAmount: null,
           effectiveAmountComplete: false,
           effectiveCurrencyCode: 'CAD',
@@ -969,7 +1106,7 @@ describe('UpcomingBillsReport', () => {
       const [, , rows] = mockExportToCsv.mock.calls[0];
       // The amount column carries the marker, not -1000 and not an empty cell a
       // spreadsheet would total as zero.
-      expect(rows[0][2]).toBe('Not available (no current exchange rate)');
+      expect(rows[0][3]).toBe('Not available (no current exchange rate)');
     });
   });
 
@@ -987,5 +1124,31 @@ describe('UpcomingBillsReport', () => {
         expect(thisMonthCard).toHaveTextContent('$300');
       });
     });
+  });
+});
+
+describe('UpcomingBillsReport: the user day', () => {
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    usePreferencesStore.setState({ preferences: null });
+  });
+
+  it.each([
+    ['Pacific/Auckland', '2026-03-31T20:00:00Z', '2026-07-01'],
+    ['America/Los_Angeles', '2026-04-01T03:00:00Z', '2026-06-30'],
+    ['UTC', '2026-03-31T20:00:00Z', '2026-06-30'],
+  ])('%s asks for occurrences through the horizon from the user today', async (timezone, instant, through) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(instant));
+    usePreferencesStore.setState({ preferences: { timezone } as never });
+    mockGetAll.mockReset();
+    mockGetOccurrences.mockReset();
+    mockGetAll.mockReturnValue(new Promise(() => {}));
+    mockGetOccurrences.mockReturnValue(new Promise(() => {}));
+    await act(async () => {
+      render(<UpcomingBillsReport />);
+    });
+    expect(mockGetOccurrences).toHaveBeenCalledWith({ through });
   });
 });

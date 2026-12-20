@@ -155,6 +155,12 @@ const examples = {
     skipped: 1,
     accounts: 2,
   },
+  BANK_SYNC_DUPLICATES_HELD: {
+    connectionId: "c1",
+    institutionName: "Test Bank",
+    held: 2,
+    accounts: 1,
+  },
   EMAIL_RECEIPTS_ATTENTION: { noParser: 3, parseFailed: 2 },
   AI_REVIEW_PROPOSALS_READY: { count: 5, added: 2 },
   AI_REVIEW_PROPOSALS_EXPIRING: {
@@ -175,6 +181,12 @@ const examples = {
     threshold: 0,
     daysLeft: 0,
   },
+  OAUTH_CLIENT_AUTHORIZED: {
+    clientId: "c1",
+    clientName: "Claude Desktop",
+    destination: "https://claude.test",
+  },
+  RELAY_CREDENTIAL_FIRST_USE: { credentialKind: "pat" },
   BOND_MATURITY_SOON: {
     ...bondFacts,
     maturityDate: "2026-10-25",
@@ -299,6 +311,66 @@ describe("notification email copy", () => {
     },
   );
 
+  it.each([
+    NotificationType.OVER_BUDGET,
+    NotificationType.THRESHOLD_WARNING,
+    NotificationType.PROJECTED_OVERSPEND,
+  ])(
+    "names the float in the reader's language on a %s alert (budget float)",
+    (type) => {
+      const data = {
+        ...examples[type as keyof typeof examples],
+        categoryName: "Float",
+        isFloat: true,
+      };
+      const en = notificationEmailCopy(source(type, data), englishEmailT, "en");
+      const xx = notificationEmailCopy(
+        source(type, data),
+        emailTranslator(i18n, "xx"),
+        "xx",
+      );
+      expect(en.title).toContain("Float");
+      // The stored English name is not what the pseudo-locale reader sees.
+      const pseudoName = emailTranslator(i18n, "xx")(
+        "emails.notificationCopy.budget.floatLineName",
+        "Float",
+      );
+      expect(pseudoName).not.toBe("Float");
+      expect(xx.title).toContain(pseudoName);
+    },
+  );
+
+  it("uses neutral signed monetary figures in negative milestone and income notices", () => {
+    const spending = source(NotificationType.POSITIVE_MILESTONE, {
+      totalSpent: -20,
+      totalBudgeted: 100,
+      percentUsed: -20,
+      periodProgress: 60,
+      currencyCode: "USD",
+    });
+    const income = source(NotificationType.INCOME_SHORTFALL, {
+      actualIncome: -25,
+      expectedIncome: 100,
+      ratio: -25,
+      currencyCode: "USD",
+    });
+    expect(notificationEmailCopy(spending, englishEmailT, "en")).toEqual({
+      title: "Budget activity",
+      message: "Net spending: -$20.00. Budget: $100.00.",
+    });
+    expect(notificationEmailCopy(income, englishEmailT, "en").message).toBe(
+      "Net budget funding: -$25.00. Expected income to date: $100.00.",
+    );
+    const french = notificationEmailCopy(
+      spending,
+      emailTranslator(i18n, "fr"),
+      "fr",
+    );
+    expect(french.title).toBe("Activité du budget");
+    expect(french.message).toContain("Dépenses nettes");
+    expect(french.message).toContain("-20");
+  });
+
   describe("AI review notifications", () => {
     const english = (type: NotificationType, data: Record<string, unknown>) =>
       notificationEmailCopy(source(type, data), englishEmailT, "en", { now });
@@ -353,6 +425,55 @@ describe("notification email copy", () => {
         { now: new Date("2026-09-30T12:00:00Z") },
       );
       expect(later).toEqual(expiring);
+    });
+  });
+
+  describe("security notifications", () => {
+    const english = (type: NotificationType, data: Record<string, unknown>) =>
+      notificationEmailCopy(source(type, data), englishEmailT, "en", { now });
+
+    it("names the client in the OAuth notice and says nothing identifying in the relay one", () => {
+      const oauth = english(
+        NotificationType.OAUTH_CLIENT_AUTHORIZED,
+        examples.OAUTH_CLIENT_AUTHORIZED,
+      );
+      expect(oauth.title).toBe("New app connected to your Monize account");
+      expect(oauth.message).toContain("calling itself Claude Desktop");
+      expect(oauth.message).toContain("go to https://claude.test");
+      // A notice stored before it carried the destination keeps its own copy.
+      const legacy = english(NotificationType.OAUTH_CLIENT_AUTHORIZED, {
+        clientId: "c1",
+        clientName: "Claude Desktop",
+      });
+      expect(legacy.title).toBe("New app connected: Claude Desktop");
+      expect(legacy.message).toContain("change your password now");
+      const relay = english(
+        NotificationType.RELAY_CREDENTIAL_FIRST_USE,
+        examples.RELAY_CREDENTIAL_FIRST_USE,
+      );
+      expect(relay.title).toBe("A new connection answered your AI chat");
+      expect(relay.message).toContain("change your password");
+      expect(relay.message).not.toContain("API tokens");
+    });
+
+    it("escapes a hostile client name once in the immediate email HTML", () => {
+      const copy = english(NotificationType.OAUTH_CLIENT_AUTHORIZED, {
+        clientName: "<script>alert(1)</script>",
+      });
+      const html = notificationImmediateTemplate({
+        ...copy,
+        url: "https://app.example/settings",
+        severity: "warning",
+      });
+      expect(html).not.toContain("<script>");
+      expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+      expect(html).not.toContain("&amp;lt;");
+    });
+
+    it("keeps the stored copy when the client name is missing", () => {
+      expect(english(NotificationType.OAUTH_CLIENT_AUTHORIZED, {}).title).toBe(
+        "Stored title",
+      );
     });
   });
 
@@ -502,6 +623,25 @@ describe("notification email copy", () => {
         "pl",
       );
       expect(copy.message).toContain("1234,50");
+    });
+
+    it("names a marketable lot bought on or after its maturity and what to do", () => {
+      const message = english(NotificationType.BOND_DATA_MISSING, {
+        ...bondFacts,
+        causes: [
+          {
+            code: "PURCHASE_AFTER_MATURITY",
+            instrumentId: "series-1",
+            seriesCode: "SER0001",
+            purchaseDate: "2027-04-02",
+            maturityDate: "2027-04-01",
+          },
+        ],
+        coverage: [],
+      }).message;
+      expect(message).toContain(
+        "a purchase of SER0001 on Apr 2, 2027 is on or after its maturity (Apr 1, 2027); correct the purchase date",
+      );
     });
 
     describe("underivable lots name the refused row and what to do", () => {
@@ -884,6 +1024,14 @@ describe("notification email copy", () => {
     [
       NotificationType.BANK_SYNC_IMPORTED,
       { institutionName: "Test Bank", imported: undefined },
+    ],
+    [
+      NotificationType.BANK_SYNC_DUPLICATES_HELD,
+      { ...examples.BANK_SYNC_DUPLICATES_HELD, held: 0 },
+    ],
+    [
+      NotificationType.BANK_SYNC_DUPLICATES_HELD,
+      { institutionName: "Test Bank" },
     ],
   ])(
     "retains the entire stored copy for incomplete or malformed %s data",

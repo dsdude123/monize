@@ -15,6 +15,7 @@ export const BACKUP_VERSION = 1;
 
 export interface RestoreBackupInput {
   compressedData: Buffer;
+  keepOriginalUuids?: boolean;
   password?: string;
   oidcIdToken?: string;
   // Password used to encrypt the backup file. For local users this is usually
@@ -32,6 +33,15 @@ export interface RestoreBackupInput {
    * listening the moment the slot is granted.
    */
   queueAbortSignal?: AbortSignal;
+  /**
+   * Called once, when the file has been decrypted, parsed and validated and
+   * the caller has re-authenticated: the last point at which the restore
+   * answers with the refusal a person can act on (a wrong password, a damaged
+   * file). Everything after it runs to a commit or a rollback, so the restore
+   * route answers 202 here and the caller polls the run's status (issue #3077).
+   * Not called when the restore is refused before that point.
+   */
+  onAccepted?: () => void;
 }
 
 export interface RestoreResult {
@@ -100,6 +110,38 @@ export interface RestoreResult {
     count: number;
     series: UnrecoveredBondSeries[];
   };
+  /**
+   * Restored rows whose currency's kind on this deployment disagrees with
+   * them: an account whose type and currency kind disagree (INV-CRYPTO-001), a
+   * security priced in a cryptocurrency, a cryptocurrency as the reporting
+   * currency (`docs/specs/crypto-accounts.md` decision 11). `currencies` is
+   * global, so a code's kind is this deployment's and may differ from the
+   * file's. The rows *were* written; the person repairs them. `accounts` and
+   * `securities` name at most {@link MAX_CURRENCY_KIND_MISMATCH_NAMES};
+   * the counts are the full numbers. Omitted when nothing disagrees.
+   */
+  currencyKindMismatches?: {
+    accounts: string[];
+    accountCount: number;
+    securities: string[];
+    securityCount: number;
+    defaultCurrency: string | null;
+  };
+  /**
+   * Grants, delegate favourites and delegate net-worth exclusions on the
+   * restored accounts. They are not in a backup, so the restore reads them
+   * before the wipe and writes them again onto the restored accounts
+   * (`restore-delegations.ts`): `kept` were written back, `notRestored` could
+   * not be (the account is not in the file, or the delegation is gone).
+   * Omitted when the user's accounts had none.
+   */
+  delegationRows?: { kept: number; notRestored: number };
+  /**
+   * References the file named but did not carry, restored unlinked instead of
+   * refused (`SEVERED_WHEN_UNRESOLVED`): one entry per `table.column`, `count`
+   * rows each. Omitted when none.
+   */
+  severedReferences?: Array<{ table: string; column: string; count: number }>;
 }
 
 /** Why a series a backup references could not be fetched during the restore. */
@@ -232,6 +274,9 @@ export function parseBondCatalogIdentity(
 /** The most symbols a restore result names for its unlinked bond securities. */
 export const MAX_UNLINKED_BOND_SYMBOLS = 50;
 
+/** The most account names, and security symbols, a restore result names for a currency kind mismatch. */
+export const MAX_CURRENCY_KIND_MISMATCH_NAMES = 50;
+
 /** A row whose catalog reference a restore dropped. */
 export interface SeveredRow {
   id: string;
@@ -343,7 +388,37 @@ export interface BackupData {
   currencies: Record<string, unknown>[];
   user_preferences: Record<string, unknown>[];
   user_currency_preferences: Record<string, unknown>[];
+  /** Absent from a backup taken before category groups and tax forms. */
+  category_groups?: Record<string, unknown>[];
+  tax_forms?: Record<string, unknown>[];
+  tax_form_lines?: Record<string, unknown>[];
   categories: Record<string, unknown>[];
+  /**
+   * Absent from a backup taken before a category could be on several tax
+   * form lines; its categories carry their one link in their own columns.
+   */
+  category_tax_lines?: Record<string, unknown>[];
+  /**
+   * Absent from a backup taken before a category's tax form line could
+   * require tags (issue #3021); its links then require none.
+   */
+  category_tax_line_tags?: Record<string, unknown>[];
+  /**
+   * Absent from a backup taken before a category's tax form line could name
+   * payees (issue #3044); its links then count every payee.
+   */
+  category_tax_line_payees?: Record<string, unknown>[];
+  /**
+   * The retirement plan tables are absent from a backup taken before the
+   * Taxes tool tracked registered plans (docs/specs/retirement-accounts.md
+   * section 6); such a backup restores with no plan.
+   */
+  retirement_plans?: Record<string, unknown>[];
+  retirement_plan_accounts?: Record<string, unknown>[];
+  retirement_plan_limits?: Record<string, unknown>[];
+  retirement_plan_kinds?: Record<string, unknown>[];
+  retirement_plan_years?: Record<string, unknown>[];
+  retirement_plan_limit_years?: Record<string, unknown>[];
   payees: Record<string, unknown>[];
   payee_aliases: Record<string, unknown>[];
   institutions: Record<string, unknown>[];
@@ -355,6 +430,19 @@ export interface BackupData {
   transaction_splits: Record<string, unknown>[];
   warranties: Record<string, unknown>[];
   warranty_claims: Record<string, unknown>[];
+  /**
+   * Absent from a backup taken before delivery tracking was backed up; such a
+   * backup restores with none, and the next poll reads the stored emails
+   * again (docs/specs/delivery-tracking.md section 3).
+   */
+  deliveries?: Record<string, unknown>[];
+  delivery_events?: Record<string, unknown>[];
+  /**
+   * Absent from a backup taken before an account could keep its statements;
+   * such a backup restores with none.
+   */
+  account_statements?: Record<string, unknown>[];
+  deleted_transactions: Record<string, unknown>[];
   transaction_attachments: Record<string, unknown>[];
   attachment_blobs: Record<string, unknown>[];
   transaction_tags: Record<string, unknown>[];
@@ -374,6 +462,11 @@ export interface BackupData {
   budget_categories: Record<string, unknown>[];
   budget_periods: Record<string, unknown>[];
   budget_period_categories: Record<string, unknown>[];
+  /** Absent from artifacts written before buckets existed. */
+  budget_buckets?: Record<string, unknown>[];
+  budget_period_buckets?: Record<string, unknown>[];
+  /** Absent from artifacts written before the monthly plan existed. */
+  budget_category_months?: Record<string, unknown>[];
   notifications: Record<string, unknown>[];
   custom_reports: Record<string, unknown>[];
   investment_reports: Record<string, unknown>[];
@@ -382,6 +475,12 @@ export interface BackupData {
   auto_backup_settings: Record<string, unknown>[];
   scheduled_transaction_split_tags: Record<string, unknown>[];
   payroll_deduction_rules?: Record<string, unknown>[];
+  payroll_deduction_rule_periods?: Record<string, unknown>[];
+  loan_fees?: Record<string, unknown>[];
+  /** Absent from an artifact written before charge lines existed. */
+  investment_transaction_charges?: Record<string, unknown>[];
+  /** Absent from an artifact written before scheduled trades held charge lines. */
+  scheduled_investment_charges?: Record<string, unknown>[];
   monte_carlo_scenarios: Record<string, unknown>[];
   monte_carlo_cash_flows: Record<string, unknown>[];
   ai_provider_configs: Record<string, unknown>[];
@@ -391,6 +490,11 @@ export interface BackupData {
   gem_strategy_accounts: Record<string, unknown>[];
   gem_strategy_assets: Record<string, unknown>[];
   gem_strategy_signals: Record<string, unknown>[];
+  /** Absent from an artifact written before the KMyMoney sync existed. */
+  kmy_sync_files?: Record<string, unknown>[];
+  kmy_sync_entities?: Record<string, unknown>[];
+  kmy_sync_transactions?: Record<string, unknown>[];
+  kmy_sync_transaction_rows?: Record<string, unknown>[];
 }
 
 /** A backup's tables addressed by name, for the paths that walk them generically. */

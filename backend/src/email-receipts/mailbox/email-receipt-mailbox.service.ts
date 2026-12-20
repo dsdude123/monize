@@ -7,8 +7,10 @@ import {
 } from "@nestjs/common";
 import { isIP } from "node:net";
 import { DataSource, IsNull, Not } from "typeorm";
+import { returnedRows } from "../../common/db/query-result";
 import { withScopedDb } from "../../common/db/scoped-db";
 import { EncryptionService } from "../../common/encryption/encryption.service";
+import { deleteUnmatchedEventsOfEmails } from "../../deliveries/delivery-email-disposal";
 import { tr } from "../../i18n/translate";
 import { User } from "../../users/entities/user.entity";
 import {
@@ -63,6 +65,8 @@ export interface LoadedEmailReceiptMailbox {
   readonly enabled: boolean;
   readonly aiMode: EmailReceiptAiMode;
   readonly autoApply: boolean;
+  /** Attach an approved receipt's PDF parts to its transaction (`attach_pdfs`). */
+  readonly attachPdfs: boolean;
 }
 
 /** What one poll stores about the mailbox's cursor. */
@@ -160,6 +164,7 @@ export class EmailReceiptMailboxService {
               autoApply: dto.autoApply,
               profileProposalsCountTowardAiLimit:
                 dto.profileProposalsCountTowardAiLimit ?? true,
+              attachPdfs: dto.attachPdfs ?? true,
             }),
           );
         }
@@ -190,6 +195,9 @@ export class EmailReceiptMailboxService {
                   profileProposalsCountTowardAiLimit:
                     dto.profileProposalsCountTowardAiLimit,
                 }),
+            ...(dto.attachPdfs === undefined
+              ? {}
+              : { attachPdfs: dto.attachPdfs }),
             ...(passwordEnc === undefined ? {} : { passwordEnc }),
             ...(wasOAuth
               ? {
@@ -224,11 +232,12 @@ export class EmailReceiptMailboxService {
 
   /**
    * Change the settings that do not depend on how the mailbox logs in: the
-   * folder, the poll switch, the AI mode and auto-apply, for a password mailbox
-   * and an OAuth2 one alike. Only the fields sent are written. The row is locked
-   * and read first, so a mailbox that is not there is a 404 before anything is
-   * written, and a folder change (the cursor names messages of the old folder)
-   * resets the cursor and the error about it in the same UPDATE.
+   * folder, the poll switch, the AI mode, auto-apply and the PDF attachments
+   * switch, for a password mailbox and an OAuth2 one alike. Only the fields
+   * sent are written. The row is locked and read first, so a mailbox that is
+   * not there is a 404 before anything is written, and a folder change (the
+   * cursor names messages of the old folder) resets the cursor and the error
+   * about it in the same UPDATE.
    */
   async updateSettings(
     userId: string,
@@ -240,7 +249,8 @@ export class EmailReceiptMailboxService {
       dto.enabled === undefined &&
       dto.aiMode === undefined &&
       dto.autoApply === undefined &&
-      dto.profileProposalsCountTowardAiLimit === undefined
+      dto.profileProposalsCountTowardAiLimit === undefined &&
+      dto.attachPdfs === undefined
     ) {
       throw new BadRequestException(
         tr(
@@ -270,6 +280,9 @@ export class EmailReceiptMailboxService {
                 profileProposalsCountTowardAiLimit:
                   dto.profileProposalsCountTowardAiLimit,
               }),
+          ...(dto.attachPdfs === undefined
+            ? {}
+            : { attachPdfs: dto.attachPdfs }),
           ...(folderChanged
             ? {
                 uidValidity: null,
@@ -292,13 +305,34 @@ export class EmailReceiptMailboxService {
    * proposal, or a request to draft a parser from them) is rejected in the same
    * transaction, so nothing is left in the inbox pointing at an email that no
    * longer exists. A draft parser an agent already saved stays: it is the user's.
+   * The emails' unmatched delivery events are deleted first (delivery tracking
+   * spec section 3), under the mailbox's lock and then the emails' row locks,
+   * the order a single email delete takes them in.
    */
   async remove(userId: string): Promise<void> {
     await withScopedDb(this.dataSource, async (m) => {
+      const repo = m.getRepository(EmailReceiptMailbox);
       // The refusal comes first: nothing is written for a mailbox that is not there.
-      const deleted = await m
-        .getRepository(EmailReceiptMailbox)
-        .delete({ userId });
+      const mailbox = await repo.findOne({
+        where: { userId },
+        lock: { mode: "pessimistic_write" },
+      });
+      if (!mailbox) throw mailboxNotFound();
+      const emails = returnedRows<{ id: string }>(
+        await m.query(
+          `SELECT r.id FROM email_receipts r
+            WHERE r.user_id = $1 AND r.mailbox_id = $2
+            ORDER BY r.id
+              FOR UPDATE`,
+          [userId, mailbox.id],
+        ),
+      );
+      await deleteUnmatchedEventsOfEmails(
+        m,
+        userId,
+        emails.map((row) => row.id),
+      );
+      const deleted = await repo.delete({ id: mailbox.id, userId });
       if (!deleted.affected) throw mailboxNotFound();
       await m.query(
         `UPDATE ai_review_requests
@@ -494,6 +528,7 @@ export class EmailReceiptMailboxService {
       enabled: row.enabled,
       aiMode: row.aiMode,
       autoApply: row.autoApply,
+      attachPdfs: row.attachPdfs,
     };
   }
 

@@ -5,9 +5,13 @@ import {
   RULE_DESCRIPTION_MODES,
   RuleAction,
   SETTLE_LOAN_INSTALLMENT,
-  SPLIT_REST_AMOUNT,
   isStructuralActionType,
 } from "./rule-action.types";
+import {
+  SplitPartAmount,
+  parseSplitPartAmount,
+  splitPercentagesFit,
+} from "./rule-split-amount";
 import {
   RULE_CONDITION_FIELDS,
   RULE_MAX_DAY_OF_MONTH,
@@ -26,6 +30,7 @@ import {
 import { TEMPLATE_BUILTINS, parseTemplate } from "./rule-template";
 import { validateSettleLoanInstallment } from "./rule-validation.loan-settlement";
 import { isRecord } from "../common/helpers/is-record";
+import { RULE_MONEY_ABS_MAX } from "./transaction-rules.limits";
 
 /** Bounds from design section 4. The DTO layer and the validator share them. */
 export const MAX_RULE_CONDITION_DEPTH = 4;
@@ -85,6 +90,7 @@ export const RULE_VALIDATION_CODES = [
   "UNKNOWN_CAPTURE",
   "LOOKS_LIKE_REGEX",
   "PATTERN_WITHOUT_WILDCARD",
+  "SPLIT_PERCENT_TOTAL",
 ] as const;
 export type RuleValidationCode = (typeof RULE_VALIDATION_CODES)[number];
 
@@ -107,7 +113,6 @@ export interface RuleReferencedIds {
 }
 
 const CURRENCY_CODE = /^[A-Za-z]{3}$/;
-const MONEY_SCALE = 10000;
 
 const hasKey = (o: Record<string, unknown>, k: string): boolean =>
   Object.prototype.hasOwnProperty.call(o, k);
@@ -388,10 +393,7 @@ function validateScalar(
     case "money":
       if (typeof value !== "number") return fail("VALUE_TYPE");
       if (!Number.isFinite(value)) return fail("VALUE_OUT_OF_RANGE");
-      return (
-        Number.isSafeInteger(Math.round(value * MONEY_SCALE)) ||
-        fail("VALUE_OUT_OF_RANGE")
-      );
+      return Math.abs(value) < RULE_MONEY_ABS_MAX || fail("VALUE_OUT_OF_RANGE");
     case "dayOfMonth":
       if (typeof value !== "number") return fail("VALUE_TYPE");
       return (
@@ -578,7 +580,8 @@ function optionalUuid(
 /**
  * `convert_to_transfer` (spec 3.3): exactly one of `toAccountId` and
  * `fromAccountId`, `clearCategory` a boolean (stored rules carry it; the
- * defaults fill it for a draft), an optional `payeeId`.
+ * defaults fill it for a draft), an optional `payeeId`, and an optional
+ * `categoryId` both legs take, of any type (INV-CATEGORY-001).
  */
 function validateConvertToTransfer(
   action: Record<string, unknown>,
@@ -587,10 +590,18 @@ function validateConvertToTransfer(
 ): void {
   checkKeys(
     action,
-    ["type", "toAccountId", "fromAccountId", "clearCategory", "payeeId"],
+    [
+      "type",
+      "toAccountId",
+      "fromAccountId",
+      "clearCategory",
+      "payeeId",
+      "categoryId",
+    ],
     path,
     push,
   );
+  optionalUuid(action, "categoryId", path, push);
   const hasTo = hasKey(action, "toAccountId");
   const hasFrom = hasKey(action, "fromAccountId");
   if (hasTo && hasFrom) push(path, "CONFLICTING_ACTIONS");
@@ -605,9 +616,11 @@ function validateConvertToTransfer(
 
 /**
  * `split` (spec 3.4): 2..10 parts, each with an amount that is `rest` (at
- * most one) or `{capture}` naming a capture the rule defines, at most one of
- * a category and a transfer account, a payee only on a transfer part, and an
- * optional memo.
+ * most one), `{capture}` naming a capture the rule defines, a fixed amount or
+ * a percentage (`parseSplitPartAmount`), at most one of a category and a
+ * transfer account, a payee only on a transfer part, and an optional memo.
+ * Percentages add up to exactly 100 when every part is one, and to less than
+ * 100 beside a part that takes the rest otherwise (`splitPercentagesFit`).
  */
 function validateSplit(
   action: Record<string, unknown>,
@@ -626,6 +639,7 @@ function validateSplit(
     return push(partsPath, "ARRAY_TOO_LARGE");
   }
   let rests = 0;
+  const amounts: (SplitPartAmount | null)[] = [];
   parts.forEach((part, i) => {
     const at = `${partsPath}[${i}]`;
     if (!isRecord(part)) return push(at, "INVALID_SHAPE");
@@ -635,10 +649,15 @@ function validateSplit(
       at,
       push,
     );
-    if (validatePartAmount(part.amount, `${at}.amount`, captures, push)) {
-      if (part.amount === SPLIT_REST_AMOUNT && ++rests > 1) {
-        push(`${at}.amount`, "DUPLICATE_ACTION");
-      }
+    const amount = validatePartAmount(
+      part.amount,
+      `${at}.amount`,
+      captures,
+      push,
+    );
+    amounts.push(amount);
+    if (amount?.kind === "rest" && ++rests > 1) {
+      push(`${at}.amount`, "DUPLICATE_ACTION");
     }
     optionalUuid(part, "categoryId", at, push);
     optionalUuid(part, "transferAccountId", at, push);
@@ -652,32 +671,33 @@ function validateSplit(
       validatePartDescription(part.description, `${at}.description`, push);
     }
   });
+  if (!splitPercentagesFit(amounts)) push(partsPath, "SPLIT_PERCENT_TOTAL");
 }
 
-const PART_CAPTURE = /^\{([a-z][a-z0-9]{0,19})\}$/;
-
-/** `rest`, or exactly `{name}` for a capture of the rule; returns whether the shape was acceptable. */
+/**
+ * `rest`, `{name}` for a capture of the rule, a fixed amount or a percentage;
+ * returns what it names, or null after reporting why it is not acceptable.
+ */
 function validatePartAmount(
   value: unknown,
   path: string,
   captures: ReadonlySet<string>,
   push: Sink,
-): boolean {
+): SplitPartAmount | null {
   if (typeof value !== "string") {
     push(path, "VALUE_TYPE");
-    return false;
+    return null;
   }
-  if (value === SPLIT_REST_AMOUNT) return true;
-  const match = PART_CAPTURE.exec(value);
-  if (match === null) {
+  const amount = parseSplitPartAmount(value);
+  if (amount === null) {
     push(path, "INVALID_SHAPE");
-    return false;
+    return null;
   }
-  if (!captures.has(match[1])) {
+  if (amount.kind === "capture" && !captures.has(amount.name)) {
     push(path, "UNKNOWN_CAPTURE");
-    return false;
+    return null;
   }
-  return true;
+  return amount;
 }
 
 function validatePartDescription(

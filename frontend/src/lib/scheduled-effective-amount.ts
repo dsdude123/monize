@@ -1,8 +1,12 @@
+import { FxConversion } from './fx-conversion';
 import type {
+  EstimatedMonth,
+  ScheduleAmountEstimate,
   ScheduledTransaction,
   ScheduledTransactionOverride,
 } from '@/types/scheduled-transaction';
 import { sumConverted, type ConvertedTotal } from '@/lib/currency-total';
+import { moneyDecimalsForCurrency, roundMoney, sumMoney } from '@/lib/format';
 
 /**
  * The cash amount one scheduled occurrence would post today, and whether that is
@@ -111,6 +115,109 @@ export function overrideEffectiveAmount(
 }
 
 /**
+ * The signed sum of a split's transfer lines, read from the TEMPLATE (or from
+ * `override` when it restates the lines). Only for a surface with no server
+ * occurrence; one that has it reads `ScheduledOccurrence.transferLineTotal`.
+ */
+export function templateTransferLineTotal(
+  st: ScheduledTransaction,
+  override?: ScheduledTransactionOverride | null,
+): number {
+  return sumMoney(
+    effectiveTransferLines(st, override).map((l) => Number(l.amount)),
+    moneyDecimalsForCurrency(st.currencyCode),
+  );
+}
+
+/** The transfer lines an occurrence carries: an override's own, none when it unsplits, else the template's. */
+function effectiveTransferLines(
+  st: ScheduledTransaction,
+  override?: ScheduledTransactionOverride | null,
+) {
+  const lines =
+    override?.isSplit === true && override.splits?.length
+      ? override.splits
+      : override?.isSplit === false || !st.isSplit
+        ? []
+        : (st.splits ?? []);
+  return lines.filter((l) => l.transferAccountId);
+}
+
+/**
+ * What the schedule's next occurrence credits to each destination account of
+ * its transfer: a plain transfer's destination receives the source leg
+ * negated, a split's transfer line its own amount negated. `amount` is `null`
+ * when the credit is unknown (the source leg's amount is unknown), and
+ * `currencyCode` is the SOURCE's: the occurrence carries no destination
+ * amount, so a destination in another currency cannot state the credit.
+ */
+export function nextOccurrenceTransferCredits(
+  st: ScheduledTransaction,
+): { destinationId: string; amount: number | null; currencyCode: string }[] {
+  return occurrenceTransferCredits(st, st.nextOverride);
+}
+
+/**
+ * `nextOccurrenceTransferCredits` for the occurrence governed by `override`
+ * (`null`/`undefined`: none, so the template). An override belongs to one
+ * occurrence only (INV-OCCURRENCE-003), so a later occurrence of a recurring
+ * schedule is asked with its own override, never the next one's. `source`
+ * is the amount the occurrence's source leg posts when a caller has priced it
+ * itself (a later occurrence of an estimated schedule), so both legs of one
+ * occurrence use one price.
+ */
+export function occurrenceTransferCredits(
+  st: ScheduledTransaction,
+  override: ScheduledTransactionOverride | null | undefined,
+  source?: EffectiveScheduledAmount,
+): { destinationId: string; amount: number | null; currencyCode: string }[] {
+  const lines = effectiveTransferLines(st, override);
+  // An override that turns a plain transfer into a split replaces its single
+  // destination with the override's own lines.
+  // Its lines are then the whole answer, even when none is a transfer line
+  // (category lines only credit nothing).
+  // `isSplit: true` with no lines is not one: the posting then still makes the
+  // plain transfer, as `effectiveTransferLines` reads it.
+  const overriddenToSplit = override?.isSplit === true && !!override.splits?.length;
+  if (st.isTransfer && st.transferAccountId && !overriddenToSplit) {
+    const { amount, currencyCode } = source ?? occurrenceEffectiveAmount(st, override);
+    return [{ destinationId: st.transferAccountId, amount: amount === null ? null : -amount, currencyCode }];
+  }
+  // An override that restates only the amount of a split leaves its template
+  // lines in place, and the posting writes those lines under the overridden
+  // parent amount; the credit that results is not what the lines state.
+  // Decided by the stored override (as `occurrenceFollowsEstimate` does), so a
+  // date-only override, or an estimate, keeps the lines' credits known.
+  const amountOnlyOverride = override?.amount != null && override.isSplit == null;
+  // Line amounts are stored in the schedule's own currency.
+  return lines.map((l) => ({
+    destinationId: l.transferAccountId as string,
+    amount: amountOnlyOverride ? null : -Number(l.amount),
+    currencyCode: st.currencyCode,
+  }));
+}
+
+/**
+ * The occurrence as real income or spending: its amount (and the direction it
+ * decides) less the split's transfer lines, which move money between the user's
+ * own accounts. `lineTotal` is signed (negative: out of the source account).
+ * Rounded at the occurrence's own currency; an unknown amount stays unknown.
+ */
+export function withoutTransferLines<
+  T extends { amount: number | null; currencyCode: string; directionAmount?: number | null },
+>(occurrence: T, lineTotal: number): T {
+  if (lineTotal === 0) return occurrence;
+  const decimals = moneyDecimalsForCurrency(occurrence.currencyCode);
+  const less = (v: number) => sumMoney([v, -lineTotal], decimals);
+  return {
+    ...occurrence,
+    // A known direction loses the transfer part even when the amount is unknown.
+    ...(occurrence.amount !== null && { amount: less(occurrence.amount) }),
+    ...(occurrence.directionAmount != null && { directionAmount: less(occurrence.directionAmount) }),
+  };
+}
+
+/**
  * The amount the schedule's *next* occurrence would post today -- the one figure
  * a surface listing "what is coming up" should show. Honours the per-occurrence
  * override on that date when the server sent one.
@@ -118,9 +225,119 @@ export function overrideEffectiveAmount(
 export function nextOccurrenceEffectiveAmount(
   st: ScheduledTransaction,
 ): EffectiveScheduledAmount {
-  return st.nextOverride
-    ? overrideEffectiveAmount(st, st.nextOverride)
-    : scheduleEffectiveAmount(st);
+  return occurrenceEffectiveAmount(st, st.nextOverride);
+}
+
+/** The amount the occurrence governed by `override` (or by none) would post today. */
+export function occurrenceEffectiveAmount(
+  st: ScheduledTransaction,
+  override: ScheduledTransactionOverride | null | undefined,
+): EffectiveScheduledAmount {
+  return override ? overrideEffectiveAmount(st, override) : scheduleEffectiveAmount(st);
+}
+
+/**
+ * Whether an occurrence governed by `override` (or by none) is priced from the
+ * schedule's history estimate (issue #2096, docs/specs/scheduled-amount-estimate.md
+ * section 6): an override that states an amount, or carries its own split
+ * lines, is that occurrence's amount; any other follows the estimate.
+ */
+export function occurrenceFollowsEstimate(
+  st: ScheduledTransaction,
+  override?: Pick<ScheduledTransactionOverride, 'amount' | 'isSplit'> | null,
+): boolean {
+  if (st.amountIsEstimated !== true) return false;
+  if (!override) return true;
+  return override.amount == null && override.isSplit !== true;
+}
+
+/**
+ * The history estimate for an occurrence of `st` falling on `dueDate`
+ * (`YYYY-MM-DD`): `undefined` when `st` is not estimated, so the caller prices
+ * it as it always has; `null` when the estimate is unknown for that month (no
+ * history, no rate, a month beyond what the server sent), which is rendered as
+ * unknown and never replaced by `st.amount`; the amount otherwise.
+ *
+ * The one reader of `amountEstimate`: the forecast, the Post dialog, the
+ * occurrence editor and the occurrence picker all ask here.
+ */
+export function estimatedOccurrenceAmount(
+  st: ScheduledTransaction,
+  dueDate: string,
+): number | null | undefined {
+  if (st.amountIsEstimated !== true) return undefined;
+  return estimateAmountOn(st.amountEstimate, dueDate);
+}
+
+/**
+ * A foreign-currency bill's estimate for an occurrence falling on `dueDate`
+ * in the biller's currency (issue #2458), the foreign amount its posting
+ * converts at the posting date's rate: `undefined` when `st` is not an
+ * estimated foreign-currency bill, `null` when the estimate is unknown for
+ * that month.
+ */
+export function estimatedOccurrenceOriginalAmount(
+  st: ScheduledTransaction,
+  dueDate: string,
+): number | null | undefined {
+  if (st.amountIsEstimated !== true || !st.originalCurrencyCode) return undefined;
+  return estimateEntryOn(st.amountEstimate, dueDate)?.originalAmount ?? null;
+}
+
+/**
+ * The amount `estimate` gives an occurrence falling on `dueDate`, or `null`
+ * when it gives none (an unknown estimate, a month it does not hold, or no
+ * estimate read yet). For a form previewing a schedule not saved yet; a saved
+ * row is read through `estimatedOccurrenceAmount`.
+ */
+export function estimateAmountOn(
+  estimate: ScheduleAmountEstimate | null | undefined,
+  dueDate: string,
+): number | null {
+  return estimateEntryOn(estimate, dueDate)?.amount ?? null;
+}
+
+/**
+ * The month entry `estimate` gives an occurrence falling on `dueDate`, its
+ * amount and the rule behind it, or `null` when it gives none. A transfer's
+ * balance floor governing the date (issue #2164) answers before the plain
+ * month, as the server prices it.
+ */
+export function estimateEntryOn(
+  estimate: ScheduleAmountEstimate | null | undefined,
+  dueDate: string,
+): EstimatedMonth | null {
+  if (!estimate) return null;
+  const date = String(dueDate).slice(0, 10);
+  const month = date.slice(0, 7);
+  const floor = (estimate.floors ?? []).find(
+    (f) => date > f.after && date <= f.through,
+  );
+  return floor?.months[month] ?? estimate.months[month] ?? null;
+}
+
+/**
+ * An estimated schedule's typical occurrence: the mean of its estimate over the
+ * twelve months from `fromYmd`'s, for a figure that stands for the bill rather
+ * than for one season (the Bills page's monthly totals). `undefined` when `st`
+ * is not estimated, `null` when any of those months is unknown.
+ */
+export function estimatedTypicalAmount(
+  st: ScheduledTransaction,
+  fromYmd: string,
+): number | null | undefined {
+  if (st.amountIsEstimated !== true) return undefined;
+  const [year, month] = fromYmd.split('-').map(Number);
+  const amounts: number[] = [];
+  for (let i = 0; i < 12; i++) {
+    const index = year * 12 + (month - 1) + i;
+    const key = `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, '0')}`;
+    const entry = st.amountEstimate?.months[key];
+    if (!entry) return null;
+    amounts.push(entry.amount);
+  }
+  const decimals = moneyDecimalsForCurrency(st.currencyCode);
+  return roundMoney(sumMoney(amounts, decimals) / amounts.length, decimals);
 }
 
 /**
@@ -198,6 +415,16 @@ export function occurrenceTouchesAccounts(
 }
 
 /**
+ * Whether the next occurrence posts itself once due: the server's answer, which
+ * folds in that occurrence's own choice (an occurrence opted into or out of the
+ * schedule's auto-posting), never the schedule's `autoPost` alone, which is only
+ * the fallback for an older backend.
+ */
+export function nextOccurrenceAutoPosts(st: ScheduledTransaction): boolean {
+  return st.nextOccurrenceAutoPosts ?? st.autoPost;
+}
+
+/**
  * The date the schedule's *next* occurrence actually falls on.
  *
  * `nextDueDate` is the recurrence slot; an override addressed to that slot can
@@ -245,23 +472,24 @@ export function occurrencePin(st: ScheduledTransaction): {
  * withheld and names the currency; an occurrence whose own amount is unknown
  * arrives as `NaN` and is excluded by count, because it is unknown in every
  * currency and has no pair to blame. `map` applies the bucket's convention
- * (bills as positive magnitudes) *after* conversion. Check `isComplete` before
+ * (bills as positive magnitudes); a sign convention, applied to the amount, which
+ * a positive rate does not change. Check `isComplete` before
  * displaying the value: a caller either withholds an incomplete total or marks
  * it with `PartialTotal`, and never prints it under a total's own caption.
  */
 export function sumEffectiveOccurrences<T>(
   items: readonly T[],
   effective: (item: T) => EffectiveScheduledAmount,
-  convert: (amount: number, fromCurrency: string) => number | null,
+  convert: (amount: number, fromCurrency: string) => number | FxConversion | null,
   map: (amount: number) => number = amount => amount,
 ): ConvertedTotal {
+  // `map` is a sign convention (a magnitude), which a positive rate does not
+  // change, so it is applied to the amount and the conversion stays exact
+  // (`FxConversion`, INV-REPORT-005).
   return sumConverted(
     items,
     item => effective(item).amount ?? NaN,
     item => effective(item).currencyCode,
-    (amount, currency) => {
-      const converted = convert(amount, currency);
-      return converted === null ? null : map(converted);
-    },
+    (amount, currency) => convert(map(amount), currency),
   );
 }

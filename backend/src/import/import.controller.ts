@@ -1,5 +1,7 @@
 import {
   Controller,
+  HttpCode,
+  HttpStatus,
   Post,
   Get,
   Put,
@@ -34,11 +36,14 @@ import {
   ImportResultDto,
   CsvHeadersResponseDto,
   ColumnMappingResponseDto,
+  ImportDuplicatesResponseDto,
 } from "./dto/import.dto";
+import { AllowPat, PatScope } from "../auth/pat-access/pat-access.decorator";
 
 @ApiTags("Import")
 @ApiBearerAuth()
 @UseGuards(AuthGuard("jwt"))
+@AllowPat()
 @Controller("import")
 export class ImportController {
   constructor(private readonly importService: ImportService) {}
@@ -46,6 +51,7 @@ export class ImportController {
   // --- QIF ---
 
   @Post("qif/parse")
+  @PatScope("read")
   @ApiOperation({ summary: "Parse a QIF file and return metadata for mapping" })
   @ApiResponse({
     status: 200,
@@ -73,9 +79,29 @@ export class ImportController {
     return this.importService.importQifFile(req.user.id, dto);
   }
 
+  @Post("qif/duplicates")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      "List the rows of a QIF import that look like transactions already in the account, without importing anything",
+  })
+  @ApiResponse({
+    status: 200,
+    description:
+      "The possible duplicates, each with the transaction it looks like",
+    type: ImportDuplicatesResponseDto,
+  })
+  async findQifDuplicates(
+    @Request() req,
+    @Body() dto: ImportQifDto,
+  ): Promise<ImportDuplicatesResponseDto> {
+    return this.importService.findQifDuplicates(req.user.id, dto);
+  }
+
   // --- Multi-account QIF ---
 
   @Post("qif/multi-account/parse")
+  @PatScope("read")
   @ApiOperation({
     summary:
       "Parse a multi-account QIF file and return accounts, categories, and metadata",
@@ -115,6 +141,7 @@ export class ImportController {
   // --- OFX ---
 
   @Post("ofx/parse")
+  @PatScope("read")
   @ApiOperation({
     summary: "Parse an OFX file and return metadata for mapping",
   })
@@ -144,9 +171,29 @@ export class ImportController {
     return this.importService.importOfxFile(req.user.id, dto);
   }
 
+  @Post("ofx/duplicates")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      "List the rows of a OFX import that look like transactions already in the account, without importing anything",
+  })
+  @ApiResponse({
+    status: 200,
+    description:
+      "The possible duplicates, each with the transaction it looks like",
+    type: ImportDuplicatesResponseDto,
+  })
+  async findOfxDuplicates(
+    @Request() req,
+    @Body() dto: ImportOfxDto,
+  ): Promise<ImportDuplicatesResponseDto> {
+    return this.importService.findOfxDuplicates(req.user.id, dto);
+  }
+
   // --- CSV ---
 
   @Post("csv/headers")
+  @PatScope("read")
   @ApiOperation({
     summary: "Parse CSV headers and return sample data for column mapping",
   })
@@ -167,6 +214,7 @@ export class ImportController {
   }
 
   @Post("csv/parse")
+  @PatScope("read")
   @ApiOperation({
     summary: "Parse a CSV file with column mapping and return metadata",
   })
@@ -199,6 +247,25 @@ export class ImportController {
     @Body() dto: ImportCsvDto,
   ): Promise<ImportResultDto> {
     return this.importService.importCsvFile(req.user.id, dto);
+  }
+
+  @Post("csv/duplicates")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      "List the rows of a CSV import that look like transactions already in the account, without importing anything",
+  })
+  @ApiResponse({
+    status: 200,
+    description:
+      "The possible duplicates, each with the transaction it looks like",
+    type: ImportDuplicatesResponseDto,
+  })
+  async findCsvDuplicates(
+    @Request() req,
+    @Body() dto: ImportCsvDto,
+  ): Promise<ImportDuplicatesResponseDto> {
+    return this.importService.findCsvDuplicates(req.user.id, dto);
   }
 
   // --- Column Mappings CRUD ---

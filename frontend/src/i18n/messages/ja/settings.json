@@ -134,10 +134,13 @@
       "investments": "投資",
       "transactions": "取引",
       "application": "アプリケーション",
-      "defaultViews": "既定の表示"
+      "defaultViews": "既定の表示",
+      "mobileNavigation": "モバイルナビゲーション"
     },
     "themeLabel": "テーマ",
     "defaultCurrencyLabel": "デフォルト通貨",
+    "defaultCurrencyHelp": "アカウント、純資産、レポートを合計する際に使用され、通貨ページの「レート」列が変換先とする通貨です。",
+    "defaultCurrencyNoCrypto": "ここでは暗号資産は選択できません。合計とレポートは常に法定通貨で表示されます。",
     "preferredExchangesLabel": "優先取引所（証券検索用）",
     "preferredExchangesHelp": "優先順位を付けて最大3つの取引所を選択してください。証券を検索する際に優先されます。",
     "exchangePriorityPlaceholder": "優先度{n}",
@@ -150,12 +153,18 @@
     "timezoneLabel": "タイムゾーン",
     "timezonePlaceholder": "タイムゾーンを検索...",
     "weekStartsOnLabel": "週の開始曜日",
+    "taxYearStartLabel": "課税年度の開始日",
+    "taxYearStartMonthLabel": "課税年度の開始月",
+    "taxYearStartDayLabel": "課税年度の開始日（日）",
+    "taxYearStartHelp": "税務サマリーレポートは、この日付から始まる1課税年度を対象にします。暦年の課税年度なら1月1日のままにしてください。英国の課税年度は4月6日に始まります。",
     "showCreatedAtLabel": "取引フォームに作成日を表示",
     "showCreatedAtTooltip": "取引フォームに取引が最初に作成された日時を表示します。これは取引日とは別のもので、Monizeにエントリが実際に追加されたタイミングを確認するのに役立ちます。",
     "showWhatsNewLabel": "アップグレード後に新着情報を表示",
     "showWhatsNewTooltip": "Monizeが新しいバージョンに更新された後、初めてログインしたときにリリースノートの概要を表示します。このページ下部またはログイン画面のバージョン番号をクリックすると、いつでも再度開くことができます。",
     "lockReconciledLabel": "照合済み取引をロックする",
     "lockReconciledTooltip": "オフの間は、照合済み取引の日付や金額が変わる編集の前に Monize が警告し、そのうえで変更を許可します。オンの間は、照合済み取引を編集も削除も照合解除もできません。修正するには再びオフにしてください。",
+    "investmentDescriptionAsCashPayeeLabel": "投資の説明を現金明細の支払先として表示する",
+    "investmentDescriptionAsCashPayeeTooltip": "オンにすると、投資取引に紐づく現金明細は、取引の説明（たとえば銘柄名）を支払先として表示し、「Dividend: ABC 10.00」のような自動生成テキストは現金明細の説明に移ります。説明のない取引では自動生成の支払先がそのまま使われます。オンにした後に保存した取引に適用され、既存の現金明細は変更されません。",
     "timeFormatLabel": "時刻形式",
     "timeFormatOptions": {
       "h24": "24時間表示 (14:30)",
@@ -177,7 +186,8 @@
       "saved": "設定を保存しました",
       "saveFailed": "設定の保存に失敗しました",
       "themeSaveFailed": "テーマの保存に失敗しました",
-      "colorThemeSaveFailed": "カラーテーマの保存に失敗しました"
+      "colorThemeSaveFailed": "カラーテーマの保存に失敗しました",
+      "uiStyleSaveFailed": "UIスタイルを保存できませんでした"
     },
     "browserLocale": "ブラウザのロケールを使用（自動検出）",
     "numberFormatOptions": {
@@ -201,8 +211,25 @@
       "light": "ライト",
       "dark": "ダーク"
     },
+    "uiStyleLabel": "UIスタイル",
+    "uiStyleHint": "フォント、形、表のスタイルを変更します。どのカラーテーマとも組み合わせられます。",
+    "uiStyleOptions": {
+      "standard": {
+        "name": "標準",
+        "description": "おなじみのMonizeの外観。"
+      },
+      "folio": {
+        "name": "フォリオ",
+        "description": "帳簿風：セリフ体の見出し、罫線入りの表、角ばったコーナー。"
+      },
+      "pebble": {
+        "name": "ペブル",
+        "description": "太い書体、角丸のカラーブロック、ピル型のコントロール。"
+      }
+    },
     "colorThemeLabel": "カラーテーマ",
     "colorThemeHint": "プレビューには現在のライトまたはダークモードが使用されます。",
+    "colorThemeStyleHint": "{style}スタイル向けのカラーテーマを表示しています。",
     "colorThemeOptions": {
       "default": "デフォルト",
       "latte": "Latte",
@@ -216,6 +243,8 @@
       "dracula": "Dracula",
       "tokyonight": "Tokyo Night",
       "rosepine": "Rosé Pine",
+      "ledger": "元帳",
+      "studio": "スタジオ",
       "midnight": "Midnight",
       "highcontrast": "ハイコントラスト",
       "colorblind": "色覚対応"
@@ -238,11 +267,23 @@
       "columnTables": {
         "transactions": "取引",
         "investmentHoldings": "投資の保有銘柄",
-        "investmentRegister": "投資取引"
+        "investmentRegister": "投資取引",
+        "categories": "カテゴリ"
       },
       "applyHere": "このブラウザでこれらの既定を使用する",
       "applyHereHelp": "このブラウザに保存されている表示設定を消去し、上記の既定がここでも適用されるようにします。",
       "appliedHere": "このブラウザで既定の表示を使用するようになりました"
+    },
+    "mobileTabs": {
+      "intro": "スマートフォンやタブレットの下部バーに表示するタブを3つまで選択します。追加ボタンと「その他」は常に表示されます。",
+      "slotLabel": "タブ {number}",
+      "none": "なし",
+      "addOpensLabel": "+ ボタンで開くもの",
+      "addOpensOptions": {
+        "quickAdd": "クイック追加",
+        "fullForm": "新規取引フォーム"
+      },
+      "addOpensHelp": "+ ボタンで新規取引を開始する場所に適用されます。取引ページと、追加できる固有の項目がないページです。クイック追加には、それ以外の入力用に「詳細フォーム」ボタンがあります。"
     }
   },
   "notifications": {
@@ -322,8 +363,13 @@
       "unsupported": {
         "unsupported": "このブラウザーはプッシュ通知を受信できません。",
         "denied": "このブラウザーで Monize の通知がブロックされています。ブラウザーのサイト設定で許可し、このページを再読み込みしてください。",
-        "ios-browser": "iPhone と iPad では、Monize をホーム画面に追加した後でのみプッシュ通知が機能します。共有メニューから「ホーム画面に追加」を選び、そこから Monize を開いてください。"
+        "ios-browser": "iPhone と iPad では、Monize をホーム画面に追加した後でのみプッシュ通知が機能します。共有メニューから「ホーム画面に追加」を選び、そこから Monize を開いてください。",
+        "shell": {
+          "electron": "Monize のデスクトップウィンドウでは通知を利用できません。トレイメニューの「Open in browser」から Monize をブラウザーで開くと、そちらではプッシュ通知を引き続き利用できます。",
+          "capacitor": "Monize の Android アプリでは、プッシュ通知はまだ利用できません。受け取るには、ブラウザーで Monize を開いてください。"
+        }
       },
+      "native": "Monize デスクトップアプリは、実行中であればウィンドウをトレイに閉じていても、この PC に通知を表示します。そのため、ここで有効にする必要はありません。表示方法は Windows の通知設定で決まります。",
       "disabledReason": {
         "GONE": "到達できなくなりました。その端末でプッシュを再度有効にしてください。",
         "KEY_ROTATED": "このインスタンスがプッシュ鍵ペアを更新した際に停止されました。その端末でプッシュを再度有効にしてください。",
@@ -393,6 +439,7 @@
         "BONDS": "債券",
         "AI_REVIEW": "AIレビュー提案",
         "WARRANTIES": "保証のリマインダー",
+        "SECURITY": "セキュリティ",
         "SHARED_EXPENSES": "共同支出"
       },
       "channelNotApplicable": "この通知タイプには適用されません",
@@ -437,7 +484,8 @@
     },
     "docs": {
       "label": "ドキュメント",
-      "description": "ユーザーガイドを参照できます。"
+      "description": "ユーザーガイドを参照できます。",
+      "openOnline": "monize.net で開く"
     },
     "supportBackup": {
       "label": "サポート用バックアップを作成",
@@ -538,10 +586,14 @@
         "budgets": "すべての予算と予算アラート",
         "monthlySummaries": "口座残高の月次サマリー",
         "customReports": "カスタムレポート、タグ、インポートマッピング",
-        "actionHistory": "操作履歴（元に戻す/やり直す）"
+        "actionHistory": "操作履歴（元に戻す/やり直す）",
+        "rules": "すべての取引ルール",
+        "institutions": "金融機関",
+        "deletedTransactions": "削除済みの取引の記録"
       },
       "optionalHeading": "オプションで追加削除:",
       "accountsOption": "口座",
+      "accountsOptionDetail": "口座を指定している投資レポートとモンテカルロシナリオも削除されます。",
       "categoriesOption": "カテゴリ",
       "payeesOption": "支払先",
       "currencyPreferencesOption": "通貨設定",
@@ -585,7 +637,8 @@
   },
   "apiAccess": {
     "heading": "APIアクセス",
-    "description": "個人用アクセストークンを作成して、Claude Desktop などの外部AIツールをMCPで接続します。",
+    "description": "個人用アクセストークンを作成して、Claude Desktop などの外部AIツールをMCPで接続したり、/api/v1 の REST API を呼び出したりできます。",
+    "restrictedNote": "読み取りトークンでは読み取りのみ可能です。サインイン、セキュリティ、管理、共有、バックアップのエンドポイントはトークンでは利用できません。",
     "createTokenButton": "トークンを作成",
     "mcpServerUrlLabel": "MCPサーバーURL",
     "mcpServerUrlHelp": "Claude CodeやClaude DesktopなどのMCPクライアントを設定する際にこのURLを使用してください。",
@@ -599,7 +652,7 @@
     "revokeButton": "取り消し",
     "revokeModal": {
       "title": "トークンを取り消し",
-      "message": "このトークンは即座に機能しなくなります。これを使用しているMCP接続はすべて切断されます。",
+      "message": "このトークンは即座に機能しなくなります。これを使用しているMCP接続やAPIクライアントはすべて切断されます。",
       "confirmLabel": "取り消し"
     },
     "createModal": {
@@ -653,6 +706,39 @@
     },
     "relative": {
       "never": "なし"
+    }
+  },
+  "connectedApps": {
+    "heading": "接続済みアプリ",
+    "description": "同意画面から Monize アカウントへのアクセスを許可したアプリです。MCP 経由で接続された AI アシスタントなどが含まれます。アプリの名前は本人が自称しているだけなので、各行の先頭にはそのアプリの認可の送信先を表示しています。心当たりのないアプリは取り消してください。",
+    "emptyTitle": "接続済みのアプリはありません",
+    "emptyDescription": "Monize の同意画面でアプリを許可すると、ここに表示されます。",
+    "loadError": "接続済みアプリを読み込めなかったため、この一覧は不完全な可能性があります。",
+    "retryButton": "再試行",
+    "callsItself": "「{name}」と名乗っています",
+    "destinationUnknown": "送信先不明",
+    "registrationExpired": "登録の有効期限が切れました。アプリは再接続時に再び登録されます",
+    "scopes": {
+      "read": "読み取り",
+      "write": "書き込み"
+    },
+    "connectedOn": "{date} に接続",
+    "lastUsed": "最終使用 {time}",
+    "notUsedYet": "未使用",
+    "expiresOn": "{date} にアクセスが終了します",
+    "separator": " · ",
+    "revokeButton": "取り消し",
+    "revokeAriaLabel": "{name} を取り消す",
+    "revokeModal": {
+      "title": "このアプリを取り消しますか？",
+      "message": "「{name}」は Monize アカウントへのアクセスをすぐに失います。再び使うには、アプリから接続し直してください。",
+      "confirmLabel": "取り消し",
+      "revoking": "取り消し中..."
+    },
+    "toasts": {
+      "loadFailed": "接続済みアプリを読み込めませんでした",
+      "revoked": "アプリを取り消しました",
+      "revokeFailed": "アプリを取り消せませんでした"
     }
   },
   "autoBackup": {
@@ -804,14 +890,24 @@
       "oidcRestoreButton": "再認証して復元",
       "restoringButton": "復元中...",
       "confirmRestoreButton": "復元を確認",
+      "running": {
+        "title": "復元中",
+        "description": "サーバーがデータをバックアップの内容に置き換えています。完了すると結果がここに表示されます。このページを離れても復元は続行され、戻ったときにこのページに再び表示されます。"
+      },
       "toasts": {
         "pleaseSelectFile": "バックアップファイルを選択してください",
         "pleaseEnterPassword": "確認のためにパスワードを入力してください",
         "encryptedNeedsPassword": "このバックアップは暗号化されています。「バックアップパスワード」フィールドに作成時のパスワードを入力してから再試行してください。",
         "failed": "バックアップの復元に失敗しました",
-        "interrupted": "サーバーが応答する前に復元が中断されました。復元はすべて適用されるか、まったく適用されないかのどちらかのため、データは完全に復元されているか、変更されていないかのいずれかです。再試行する前にページを再読み込みして確認してください。",
+        "checkingStatus": "接続が切れました。状態を確認しています...",
+        "notStarted": "サーバーが復元を開始する前に接続が切れました。データは置き換えられていないため、もう一度お試しください。",
+        "statusUnreachable": "サーバーへの接続が切れ、それ以降応答がありません。復元はサーバー上でまだ実行中の可能性があるため、別の復元を開始しないでください。数分後にページを再読み込みして状態を確認してください。",
+        "statusLost": "サーバーにはこの復元の状態がもうありません。ページを再読み込みして、現在のデータを確認してください。",
+        "stalled": "復元は完了前に停止しました。サーバーが再起動したためと考えられます。復元は取り消され、データは置き換えられていません。もう一度開始できます。",
         "reauthRedirect": "本人確認のため、IDプロバイダーへ移動します。戻ったら、バックアップファイルをもう一度選択してください。"
       },
+      "keepOriginalUuids": "元のUUIDを保持",
+      "keepOriginalUuidsHelp": "復元するレコードのUUIDを保持します。既存のデータと競合すると復元が停止します。",
       "selectedFile": "選択中: {filename}"
     },
     "restoreResult": {
@@ -837,6 +933,12 @@
       "doneButton": "完了",
       "unlinkedBondSecuritiesList": "対象の銘柄: {symbols}。",
       "unlinkedBondSecuritiesMore": "ほか{count}件",
+      "currencyKindMismatchAccounts": "{count, plural, other {# 件の口座が、口座の種類と合わない種別の通貨で復元されました}}。暗号資産口座には暗号資産が、それ以外の口座には法定通貨が必要ですが、このサーバーではその通貨が逆の種別になっています。口座の通貨を変更するか、通貨ページで通貨の種別を変更してください。",
+      "currencyKindMismatchAccountsList": "対象の口座: {names}。",
+      "currencyKindMismatchSecurities": "{count, plural, other {# 件の銘柄}}がこのサーバーで暗号資産建てになっていますが、銘柄には法定通貨が必要です。銘柄の通貨を変更するか、通貨ページで通貨の種別を変更してください。",
+      "currencyKindMismatchSecuritiesList": "対象の銘柄: {symbols}。",
+      "currencyKindMismatchMore": "ほか{count}件",
+      "currencyKindMismatchDefaultCurrency": "デフォルト通貨の {code} はこのサーバーでは暗号資産ですが、合計とレポートは常に法定通貨で表示されます。設定で法定通貨をデフォルト通貨として選んでください。",
       "counts": {
         "sharedGroups": "共有支出グループ",
         "sharedParticipants": "グループの参加者",
@@ -847,7 +949,34 @@
         "sharedPersonLinks": "リンクされた連絡先",
         "sharedIntegrations": "個人の家計との連携",
         "sharedPostings": "共有支出の個人記帳",
-        "sharedLedgerLinks": "リンクされた個人取引"
+        "sharedLedgerLinks": "リンクされた個人取引",
+        "retirementPlans": "退職プラン",
+        "retirementPlanAccounts": "退職プランの口座",
+        "retirementPlanLimits": "退職プランの上限",
+        "retirementPlanKinds": "退職プランの拠出の種類",
+        "retirementPlanYears": "退職プランの年度",
+        "retirementPlanLimitYears": "退職プランの上限額",
+        "budgetBuckets": "予算のバケット",
+        "budgetPeriodBuckets": "予算期間のバケット",
+        "budgetCategoryMonths": "予算の月別金額",
+        "investmentTransactionCharges": "投資の手数料と税金",
+        "scheduledInvestmentCharges": "予定された投資の手数料と税金",
+        "deletedTransactions": "削除済みの取引",
+        "kmySyncFiles": "同期済みの KMyMoney ファイル",
+        "kmySyncEntities": "KMyMoney 同期の対応付け",
+        "kmySyncTransactions": "同期済みの KMyMoney 取引",
+        "kmySyncTransactionRows": "同期済みの KMyMoney 行",
+        "deliveries": "荷物の配送",
+        "deliveryEvents": "配送状況の更新"
+      },
+      "delegationRowsLost": "復元できなかった共有アクセスのエントリ: {count} 件。別のユーザーがあなたの口座に設定した権限、お気に入り、純資産からの除外です。口座がバックアップにないか、共有が削除されています。そのユーザーと口座をもう一度共有してください。",
+      "delegationRowsKept": "保持された共有アクセスのエントリ: {count} 件。口座を共有している相手は、復元された口座に対するアクセス、お気に入り、純資産からの除外を引き続き保持します。",
+      "severedReferences": "一部の行が、バックアップにないデータを指していました。そのリンクなしで復元されました:",
+      "severedReferenceKind": {
+        "transactions_linked_transaction_id": "対応する取引を失った、他のユーザーとの間の振替: {count} 件。相手側のデータはバックアップに含まれていません。",
+        "accounts_institution_id": "金融機関を失った口座: {count} 件。バックアップには含まれていません。口座で金融機関を選び直してください。",
+        "budget_categories_bucket_id": "バケットを失った予算カテゴリ: {count} 件。未割り当てとして扱われます。",
+        "other": "リンクを失った行 ({name}): {count} 件。"
       }
     },
     "storedBackups": {
@@ -1062,6 +1191,7 @@
     "sharedAccess": "共有アクセス",
     "emergencyAccess": "緊急アクセス",
     "apiAccess": "APIアクセス",
+    "connectedApps": "接続済みアプリ",
     "aiSettings": "AI設定",
     "emailReceipts": "メールレシート",
     "backupRestore": "バックアップと復元",
@@ -1069,6 +1199,7 @@
     "dangerZone": "危険な操作",
     "about": "このアプリについて",
     "payeeLookup": "支払先検索",
+    "documents": "ドキュメント",
     "bankSync": "銀行同期"
   },
   "page": {
@@ -1101,6 +1232,10 @@
       "title": "銀行同期",
       "description": "オープンバンキングで銀行に接続し、計上済みの取引を口座にインポートします。"
     },
+    "documentsCard": {
+      "title": "ドキュメント",
+      "description": "アップロードしたすべての領収書、取扱説明書、スキャン、明細書を、保存場所と添付先とともに表示します。"
+    },
     "delegateSecurityError": "セキュリティ設定を読み込めません。",
     "toasts": {
       "securityLoadFailed": "セキュリティ設定の読み込みに失敗しました",
@@ -1118,6 +1253,14 @@
       "enabled": "フローティングチャットバブルを有効にしました",
       "disabled": "フローティングチャットバブルを無効にしました",
       "saveFailed": "チャットバブルの設定を更新できませんでした"
+    },
+    "trivia": {
+      "title": "AI トリビア",
+      "subtitle": "ダッシュボードのトリビアウィジェットに、純資産と投資に関する情報を表示します。毎朝再生成され、プロバイダーを設定している場合は AI が文章を作成します。ウィジェットはダッシュボードのカスタマイズから追加できます。オフにすると、ウィジェットには何も表示されず、プロバイダーにも問い合わせません。",
+      "toggleLabel": "ダッシュボードのトリビアウィジェットに AI トリビアを表示する",
+      "enabled": "AI トリビアを有効にしました",
+      "disabled": "AI トリビアを無効にしました",
+      "saveFailed": "AI トリビアの設定を更新できませんでした"
     },
     "demoRestricted": {
       "heading": "デモモードでは制限されています",
@@ -1167,8 +1310,8 @@
     },
     "alreadyGranted": {
       "heading": "緊急アクセスはすでに付与されています",
-      "description": "指定した連絡先がアカウントを引き継ぐためのマジックリンクを受け取りました。意図しない場合は、以下で付与済み状態をクリアして未使用リンクを無効にしてください。",
-      "clearButton": "付与済み状態をクリア"
+      "clearButton": "付与済み状態をクリア",
+      "descriptionWithDate": "{date}に、指定した連絡先がアカウントを引き継ぐためのマジックリンクを受け取りました。意図しない場合は、以下で付与済み状態をクリアして未使用リンクを無効にしてください。"
     },
     "loadError": "緊急アクセス設定を読み込めません。",
     "settings": {
@@ -1703,7 +1846,8 @@
       "createdLinked": "口座を作成してリンクしました",
       "createdLinkFailed": "口座は作成されましたが、リンクできませんでした",
       "preview": "プレビュー",
-      "firstSyncPreview": "最初のインポートは、取引のプレビューで確認します。"
+      "firstSyncPreview": "最初のインポートは、取引のプレビューで確認します。",
+      "heldDuplicates": "{count, plural, other {重複の可能性がある取引 # 件が、プレビューでの判断を待っています。}}"
     },
     "link": {
       "title": "{account} にリンク",
@@ -1741,7 +1885,9 @@
         "missing_identity": "銀行取引IDがありません: {count, number}"
       },
       "needsPreview": "{accounts} のプレビューを開いて、最初のインポートを確認してください",
-      "withNeedsPreview": "{message}。{needsPreview}"
+      "withNeedsPreview": "{message}。{needsPreview}",
+      "heldDuplicates": "{count, plural, other {重複の可能性がある取引 # 件が、プレビューでの判断を待っています}}",
+      "withHeldDuplicates": "{message}。{held}"
     },
     "callback": {
       "title": "銀行に接続しています",
@@ -1795,7 +1941,8 @@
         "pending": "保留中",
         "before_cutoff": "開始日より前",
         "withCount": "{label} ({count})",
-        "excluded": "例外"
+        "excluded": "例外",
+        "possible_duplicate": "重複の可能性"
       },
       "outcome": {
         "new": "新規",
@@ -1803,7 +1950,8 @@
         "refused": "拒否",
         "pending": "保留中",
         "before_cutoff": "開始日より前",
-        "excluded": "例外"
+        "excluded": "例外",
+        "possible_duplicate": "重複の可能性"
       },
       "refusal": {
         "missing_date": "日付なし",
@@ -1850,8 +1998,18 @@
           "tag": "銀行の操作種別によるタグ: {tag}"
         }
       },
+      "download": {
+        "fresh": "{time} に SimpleFIN からダウンロードしました。",
+        "reused": "{time} に SimpleFIN からダウンロードした内容を表示しています。再ダウンロードは行っていません。それ以降に銀行が記帳した取引は表示されません。再ダウンロードすると SimpleFIN の 1 日あたりのリクエストを 1 回使用します。",
+        "again": "再ダウンロード"
+      },
       "historyBatch": "履歴バッチ：{from}～{to}。",
-      "historyBatchRemaining": "履歴バッチ：{from}～{to}。 まだ履歴が残っています。このバッチのインポート後、次のバッチをプレビューしてください。"
+      "historyBatchRemaining": "履歴バッチ：{from}～{to}。 まだ履歴が残っています。このバッチのインポート後、次のバッチをプレビューしてください。",
+      "applyDecisions": "判断を適用",
+      "duplicates": {
+        "intro": "これらの取引は、この勘定科目に既にある取引と同じようです。それぞれの扱いを決めるまで、何も書き込まれません。",
+        "summary": "重複の可能性: 後で決める {later}、マージ {merge}、保持 {keep}、置き換え {replace}、インポート {import}、例外に追加 {except}"
+      }
     },
     "simplefin": {
       "provider": "データプロバイダー",
@@ -1890,6 +2048,108 @@
       },
       "resume": "同期を再開",
       "lastKnownConnected": "前回の確認成功時にはSimpleFINに接続されていました。"
+    }
+  },
+  "documents": {
+    "backLink": "設定に戻る",
+    "title": "ドキュメント",
+    "subtitle": "添付先を問わず、アップロードしたすべてのファイルです。",
+    "loadFailed": "ドキュメントを読み込めませんでした。失われたものはありません。もう一度お試しください。",
+    "summaryFailed": "合計を読み込めませんでした。失われたものはありません。もう一度お試しください。",
+    "retry": "再試行",
+    "sortLabel": "並べ替え",
+    "empty": {
+      "title": "ドキュメントはまだありません",
+      "description": "取引、保証、口座、明細書、共同支出に添付したファイルがここに表示されます。"
+    },
+    "emptyFiltered": {
+      "title": "一致するドキュメントはありません",
+      "description": "フィルターまたは検索を変更すると、さらに表示されます。"
+    },
+    "summary": {
+      "heading": "概要",
+      "totalItems": "項目の合計",
+      "totalSize": "合計サイズ",
+      "totalSizeHint": "スキャンとともに保持される元の写真を含みます。",
+      "scanOriginals": "スキャンの元ファイル",
+      "scanOriginalsValue": "{count, plural, other {#個のファイル}}、{size}",
+      "largest": "最大のファイル",
+      "largestNone": "なし",
+      "largestValue": "{filename}({size})",
+      "activeProvider": "新しいアップロードの保存先",
+      "byType": "種類別",
+      "byKind": "添付先別",
+      "byLocation": "保存場所別",
+      "byLocationHint": "スキャンの元ファイルを含め、保存されているすべてのファイルを数えます。",
+      "countAndSize": "{count, plural, other {#個のファイル}}、{size}",
+      "none": "保存されているものはありません"
+    },
+    "typeGroups": {
+      "images": "画像",
+      "pdf": "PDF",
+      "other": "その他"
+    },
+    "providers": {
+      "database": "データベース",
+      "local": "ローカルフォルダー",
+      "s3": "S3 オブジェクトストレージ"
+    },
+    "kinds": {
+      "transaction": "取引",
+      "warranty": "保証",
+      "account": "口座",
+      "account-statement": "口座明細書",
+      "shared-group": "共有グループ",
+      "shared-entry": "共同支出"
+    },
+    "toolbar": {
+      "kindLabel": "添付先",
+      "kindAll": "すべて",
+      "searchLabel": "ファイル名で検索",
+      "searchPlaceholder": "ファイル名で検索"
+    },
+    "columns": {
+      "filename": "ファイル名",
+      "path": "パス",
+      "attachedTo": "添付先",
+      "size": "サイズ",
+      "uploaded": "アップロード日時",
+      "actions": "操作"
+    },
+    "location": {
+      "database": "データベースに保存されています",
+      "noPath": "このファイルに利用できるパスはありません",
+      "withheld": "ファイルがサーバー上のどこに保存されているかは、管理者のみ確認できます。",
+      "host": "ホストのパス",
+      "container": "コンテナーのパス",
+      "object": "オブジェクトストアのアドレス"
+    },
+    "attached": {
+      "unknown": "不明",
+      "unavailable": "利用不可: このファイルの添付先の項目を読み取れませんでした",
+      "transaction": "{payee}",
+      "transactionDetail": "{date} · {amount} · {account}",
+      "statement": "{account}",
+      "statementDetail": "{date} 付の明細書",
+      "sharedEntry": "{title}",
+      "sharedEntryDetail": "{group} 内"
+    },
+    "size": {
+      "original": "元の写真: {size}"
+    },
+    "actions": {
+      "preview": "プレビュー",
+      "editTransaction": "取引を編集",
+      "viewInTransactions": "取引で表示",
+      "openWarranty": "保証を開く",
+      "openAccount": "口座を開く",
+      "openSharedGroup": "共有グループを開く",
+      "delete": "削除"
+    },
+    "transactionLoadFailed": "取引を読み込めませんでした。もう一度お試しください。",
+    "pagination": {
+      "itemName": "ドキュメント",
+      "total": "{count, plural, other {#件のドキュメント}}"
     }
   }
 }

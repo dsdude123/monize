@@ -1,5 +1,8 @@
 import { TableMap } from "./support-backup-scope";
 import { withSharedSupportRefs } from "./support-backup-shared-refs";
+import { BUDGET_REFS } from "./support-backup-refs.budgets";
+import { DELIVERY_REFS } from "./support-backup-refs.deliveries";
+import * as categoryTax from "./support-backup-refs.category-tax";
 
 /**
  * Referential-integrity scrub for trimmed exports. Account scoping and date
@@ -68,6 +71,14 @@ const REFS: Record<string, RefRule[]> = withSharedSupportRefs({
     },
     { column: "category_id", refTable: "categories", onMissing: "dropRow" },
   ],
+  // A rule's figures per period cannot outlive the rule (NOT NULL, CASCADE).
+  payroll_deduction_rule_periods: [
+    {
+      column: "rule_id",
+      refTable: "payroll_deduction_rules",
+      onMissing: "dropRow",
+    },
+  ],
   // transaction_attachments.transaction_id is a real FK (the entity models the
   // relation) between two fully-exported tables, so the coverage guard requires
   // it here even though the de-identified support backup excludes the table. A
@@ -81,12 +92,20 @@ const REFS: Record<string, RefRule[]> = withSharedSupportRefs({
       refTable: "transactions",
       onMissing: "dropRow",
     },
-    // The other parent (WTY-003: exactly one of the two is set, so a null here
-    // is a transaction's attachment, not a dangling link). A warranty's
+    // Another parent (WTY-003: exactly one parent is set, so a null here is
+    // another parent's attachment, not a dangling link). A warranty's
     // document cannot outlive its warranty (ON DELETE CASCADE), hence dropRow.
     {
       column: "warranty_id",
       refTable: "warranties",
+      onMissing: "dropRow",
+    },
+    // The account parents: an account's document and a statement's file
+    // cannot outlive their parent (ON DELETE CASCADE), hence dropRow.
+    { column: "account_id", refTable: "accounts", onMissing: "dropRow" },
+    {
+      column: "account_statement_id",
+      refTable: "account_statements",
       onMissing: "dropRow",
     },
     // A scan pair's original points at the visible attachment it was scanned
@@ -219,6 +238,11 @@ const REFS: Record<string, RefRule[]> = withSharedSupportRefs({
       refTable: "accounts",
       onMissing: "null",
     },
+    {
+      column: "investment_income_category_id",
+      refTable: "categories",
+      onMissing: "null",
+    },
   ],
   scheduled_transaction_splits: [
     {
@@ -235,6 +259,11 @@ const REFS: Record<string, RefRule[]> = withSharedSupportRefs({
     {
       column: "investment_security_id",
       refTable: "securities",
+      onMissing: "null",
+    },
+    {
+      column: "investment_income_category_id",
+      refTable: "categories",
       onMissing: "null",
     },
   ],
@@ -272,6 +301,21 @@ const REFS: Record<string, RefRule[]> = withSharedSupportRefs({
     },
     { column: "tag_id", refTable: "tags", onMissing: "dropRow" },
   ],
+  // A template line cannot outlive its schedule or its split line (CASCADE);
+  // it can outlive its category (ON DELETE SET NULL).
+  scheduled_investment_charges: [
+    {
+      column: "scheduled_transaction_id",
+      refTable: "scheduled_transactions",
+      onMissing: "dropRow",
+    },
+    {
+      column: "scheduled_transaction_split_id",
+      refTable: "scheduled_transaction_splits",
+      onMissing: "dropRow",
+    },
+    { column: "category_id", refTable: "categories", onMissing: "null" },
+  ],
   security_prices: [
     { column: "security_id", refTable: "securities", onMissing: "dropRow" },
   ],
@@ -301,6 +345,18 @@ const REFS: Record<string, RefRule[]> = withSharedSupportRefs({
     },
     { column: "security_id", refTable: "securities", onMissing: "null" },
     { column: "funding_account_id", refTable: "accounts", onMissing: "null" },
+    // Nullable, ON DELETE SET NULL: a distribution without its category.
+    { column: "income_category_id", refTable: "categories", onMissing: "null" },
+  ],
+  // A line cannot outlive its row (NOT NULL, CASCADE); it can outlive its
+  // category (nullable, ON DELETE SET NULL).
+  investment_transaction_charges: [
+    {
+      column: "investment_transaction_id",
+      refTable: "investment_transactions",
+      onMissing: "dropRow",
+    },
+    { column: "category_id", refTable: "categories", onMissing: "null" },
   ],
   loan_rate_changes: [
     { column: "account_id", refTable: "accounts", onMissing: "dropRow" },
@@ -308,27 +364,17 @@ const REFS: Record<string, RefRule[]> = withSharedSupportRefs({
   loan_scenarios: [
     { column: "account_id", refTable: "accounts", onMissing: "dropRow" },
   ],
-  budget_categories: [
-    { column: "budget_id", refTable: "budgets", onMissing: "dropRow" },
-    { column: "category_id", refTable: "categories", onMissing: "null" },
-    { column: "transfer_account_id", refTable: "accounts", onMissing: "null" },
+  // A statement cannot outlive its account (NOT NULL, CASCADE).
+  account_statements: [
+    { column: "account_id", refTable: "accounts", onMissing: "dropRow" },
   ],
-  budget_periods: [
-    { column: "budget_id", refTable: "budgets", onMissing: "dropRow" },
+  // A fee cannot outlive its mortgage or its category (both NOT NULL, CASCADE).
+  loan_fees: [
+    { column: "account_id", refTable: "accounts", onMissing: "dropRow" },
+    { column: "category_id", refTable: "categories", onMissing: "dropRow" },
   ],
-  budget_period_categories: [
-    {
-      column: "budget_period_id",
-      refTable: "budget_periods",
-      onMissing: "dropRow",
-    },
-    {
-      column: "budget_category_id",
-      refTable: "budget_categories",
-      onMissing: "dropRow",
-    },
-    { column: "category_id", refTable: "categories", onMissing: "null" },
-  ],
+  ...BUDGET_REFS,
+  ...DELIVERY_REFS,
   notifications: [
     { column: "budget_id", refTable: "budgets", onMissing: "null" },
     {
@@ -375,6 +421,49 @@ const REFS: Record<string, RefRule[]> = withSharedSupportRefs({
       column: "target_security_id",
       refTable: "securities",
       onMissing: "null",
+    },
+  ],
+  // KMyMoney sync keys: a mapping or a key row without its target means
+  // nothing, and each CHECK wants exactly one target.
+  kmy_sync_entities: [
+    {
+      column: "sync_file_id",
+      refTable: "kmy_sync_files",
+      onMissing: "dropRow",
+    },
+    { column: "account_id", refTable: "accounts", onMissing: "dropRow" },
+    { column: "category_id", refTable: "categories", onMissing: "dropRow" },
+    { column: "payee_id", refTable: "payees", onMissing: "dropRow" },
+    { column: "tag_id", refTable: "tags", onMissing: "dropRow" },
+    { column: "security_id", refTable: "securities", onMissing: "dropRow" },
+    {
+      column: "scheduled_transaction_id",
+      refTable: "scheduled_transactions",
+      onMissing: "dropRow",
+    },
+  ],
+  kmy_sync_transactions: [
+    {
+      column: "sync_file_id",
+      refTable: "kmy_sync_files",
+      onMissing: "dropRow",
+    },
+  ],
+  kmy_sync_transaction_rows: [
+    {
+      column: "sync_transaction_id",
+      refTable: "kmy_sync_transactions",
+      onMissing: "dropRow",
+    },
+    {
+      column: "transaction_id",
+      refTable: "transactions",
+      onMissing: "dropRow",
+    },
+    {
+      column: "investment_transaction_id",
+      refTable: "investment_transactions",
+      onMissing: "dropRow",
     },
   ],
 });
@@ -570,7 +659,7 @@ export function scrubDanglingRefs(tables: TableMap): TableMap {
  * a `LOWER(col)` unique index. `maxLen` caps the column's varchar width so the
  * suffix truncates the base instead of overflowing it.
  */
-interface UniqueTextKey {
+export interface UniqueTextKey {
   column: string;
   groupBy?: string[];
   caseInsensitive?: boolean;
@@ -588,6 +677,17 @@ const UNIQUE_MASKED_TEXT: Record<string, UniqueTextKey[]> = {
     { column: "name", groupBy: ["account_id"], caseInsensitive: true },
   ],
   import_column_mappings: [{ column: "name", maxLen: 100 }],
+  // UNIQUE (budget_id, name); case-insensitive because the service refuses a
+  // name that differs from another of the budget's only by case.
+  budget_buckets: [
+    {
+      column: "name",
+      groupBy: ["budget_id"],
+      caseInsensitive: true,
+      maxLen: 50,
+    },
+  ],
+  ...categoryTax.UNIQUE_MASKED_TEXT,
 };
 
 /**

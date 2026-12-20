@@ -4,42 +4,19 @@
  * Both columns are free-text on the entity, but the user-facing pickers offer a
  * fixed list (frontend `EXCHANGE_OPTIONS` in `lib/constants.ts` and
  * `SECURITY_TYPE_OPTIONS` in `app/import/import-utils.ts`). The AI Assistant and
- * MCP `create_security` tools constrain their `exchange`/`securityType`
- * arguments to these same lists so the model picks from known values instead of
- * inventing one. Keep these in sync with the frontend lists.
+ * MCP security tools accept only these values, so the model never invents one:
+ * `securityType` as an enum in the schema, `exchange` validated on the server by
+ * `securityExchangeArg` (`common/tool-schemas.ts`), which keeps this growing
+ * list out of every request's `tools/list`. Keep these in sync with the frontend lists
+ * (`frontend/src/lib/constants.test.ts` holds the exchange list to it).
+ *
+ * The exchanges are the codes of `EXCHANGE_TABLE` (`exchange-table.ts`), in its
+ * order: an exchange is added there, never here.
  */
 
-export const SECURITY_EXCHANGES = [
-  // North America
-  "NYSE",
-  "NASDAQ",
-  "AMEX",
-  "ARCA",
-  "BATS",
-  "TSX",
-  "TSX-V",
-  "CSE",
-  "NEO",
-  // Europe
-  "LSE",
-  "XETRA",
-  "Frankfurt",
-  "Paris",
-  "AMS",
-  "MIL",
-  "STO",
-  // Asia-Pacific
-  "Tokyo",
-  "HKEX",
-  "SHA",
-  "SHE",
-  "ASX",
-  "KRX",
-  "TAI",
-  "SGX",
-  "BSE",
-  "NSE",
-] as const;
+import { EXCHANGE_CODES, EXCHANGE_TABLE } from "./exchange-table";
+
+export const SECURITY_EXCHANGES = EXCHANGE_CODES;
 
 export type SecurityExchange = (typeof SECURITY_EXCHANGES)[number];
 
@@ -377,31 +354,43 @@ export function countryForCurrency(
  * in. Used by the country-weightings rollup to place individual stocks (which
  * have no manual breakdown) into a country by their listing exchange.
  */
-export const EXCHANGE_TO_COUNTRY: Record<string, string> = {
-  NYSE: "United States",
-  NASDAQ: "United States",
-  AMEX: "United States",
-  ARCA: "United States",
-  BATS: "United States",
-  TSX: "Canada",
-  "TSX-V": "Canada",
-  CSE: "Canada",
-  NEO: "Canada",
-  LSE: "United Kingdom",
-  XETRA: "Germany",
-  Frankfurt: "Germany",
-  Paris: "France",
-  AMS: "Netherlands",
-  MIL: "Italy",
-  STO: "Sweden",
-  Tokyo: "Japan",
-  HKEX: "Hong Kong",
-  SHA: "China",
-  SHE: "China",
-  ASX: "Australia",
-  KRX: "South Korea",
-  TAI: "Taiwan",
-  SGX: "Singapore",
-  BSE: "India",
-  NSE: "India",
-};
+export const EXCHANGE_TO_COUNTRY: Record<string, string> = Object.fromEntries(
+  EXCHANGE_TABLE.filter((row) => row.country).map((row) => [
+    row.code,
+    row.country!,
+  ]),
+);
+
+/**
+ * The canonical `SECURITY_EXCHANGES` code a stored exchange name stands for, or
+ * null. A security saved from a Yahoo lookup before its exchange was supported
+ * holds the display name (`Jakarta`, `Tel Aviv`); that is a row alias, so it
+ * resolves here, case-insensitively, to the code the code-keyed lookups use.
+ */
+export function canonicalExchangeCode(
+  name: string | null | undefined,
+): string | null {
+  if (!name) return null;
+  return EXCHANGE_CODE_BY_NAME.get(name.trim().toUpperCase()) ?? null;
+}
+
+const EXCHANGE_CODE_BY_NAME: ReadonlyMap<string, string> = new Map(
+  EXCHANGE_TABLE.flatMap((row) =>
+    [row.code, ...row.aliases].map((n) => [n.toUpperCase(), row.code] as const),
+  ),
+);
+
+/** The country a stored exchange name lists in (code or alias), or null. */
+export function countryForExchange(
+  name: string | null | undefined,
+): string | null {
+  const code = canonicalExchangeCode(name);
+  return code ? (EXCHANGE_TO_COUNTRY[code] ?? null) : null;
+}
+
+/**
+ * Which securities a `manage_securities` list returns by their active state:
+ * the active ones, the deactivated ones, or both (the default).
+ */
+export const SECURITY_ACTIVE_FILTERS = ["active", "inactive", "all"] as const;
+export type SecurityActiveFilter = (typeof SECURITY_ACTIVE_FILTERS)[number];

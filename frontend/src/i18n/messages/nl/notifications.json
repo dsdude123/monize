@@ -50,7 +50,8 @@
     "retry": "Opnieuw proberen",
     "nextFire": "Volgende herinnering: {date}",
     "openTarget": "Gerelateerde pagina openen",
-    "delegateUnavailable": "Schakel terug naar je eigen account om herinneringen te beheren."
+    "delegateUnavailable": "Schakel terug naar je eigen account om herinneringen te beheren.",
+    "eyebrow": "Meldingen"
   },
   "billDue": {
     "titleOverdue": "{payee} achterstallig",
@@ -84,6 +85,7 @@
       "RATE_UNKNOWN": "een rente waarvan ze afhangt is nog niet gepubliceerd",
       "TERMS_INCOMPLETE": "de voorwaarden van de serie zijn onvolledig",
       "PURCHASE_OUTSIDE_SALE_WINDOW": "een aankoopdatum valt buiten de verkoopperiode van de serie",
+      "PURCHASE_AFTER_MATURITY": "een aankoopdatum ligt op of na de einddatum van de serie",
       "other": "ze kan niet worden berekend uit de opgeslagen gegevens"
     },
     "benchmarkTitle": "{benchmark}: nieuwe waarneming {observation}",
@@ -99,6 +101,7 @@
       "observationNoPublisher": "De waarneming {observation} van {benchmark} is niet opgeslagen: ze is nog niet gepubliceerd of de feed is sindsdien niet opgehaald. Vernieuw op de obligatiepagina.",
       "terms": "De voorwaarden van {series} zijn onvolledig. Vernieuw de serie op de obligatiepagina.",
       "purchase": "Een aankoop van {series} op {date} valt buiten de verkoopperiode ({from} tot {to}). Corrigeer de aankoopdatum.",
+      "purchaseAfterMaturity": "Een aankoop van {series} op {date} ligt op of na de einddatum ({maturity}). Corrigeer de aankoopdatum.",
       "lots": "De partijen kunnen niet uit het grootboek worden afgeleid ({code}). Corrigeer het grootboek.",
       "lotsRow": "{action} van {date}: de partijen kunnen niet worden afgeleid ({code}). Corrigeer de transactie.",
       "lotsRowSeries": "{action} van {date}: geen serie toegewezen ({code}). Kies de serie bij die transactie.",
@@ -117,7 +120,10 @@
     },
     "benchmarks": {
       "PL_CPI_GUS_YOY": "CPI, 12 maanden (GUS)",
-      "PL_NBP_REFERENCE": "NBP-referentierente"
+      "PL_NBP_REFERENCE": "NBP-referentierente",
+      "US_CPI_U_NSA": "CPI-U, alle posten, niet seizoensgecorrigeerd (BLS)",
+      "US_TBILL_13W_MMY": "Rendement van 13-weeks schatkistpapier",
+      "US_I_BOND_INFLATION": "Halfjaarlijkse inflatievoet Series I (Treasury)"
     }
   },
   "portfolioMovement": {
@@ -186,7 +192,9 @@
     "importedTitle": "{institution}: nieuwe transacties geïmporteerd",
     "importedMessage": "Door de dagelijkse synchronisatie uit {institution} geïmporteerde transacties: {imported}.",
     "importedNoneTitle": "{institution}: geen nieuwe transacties",
-    "importedNoneMessage": "De dagelijkse synchronisatie van {institution} vond geen nieuwe transacties."
+    "importedNoneMessage": "De dagelijkse synchronisatie van {institution} vond geen nieuwe transacties.",
+    "duplicatesHeldTitle": "{institution}: mogelijke duplicaten om te controleren",
+    "duplicatesHeldMessage": "De dagelijkse synchronisatie van {institution} heeft transacties tegengehouden die lijken op transacties die al in je rekeningen staan: {held}. Open de instellingen voor banksynchronisatie om te beslissen wat ermee gebeurt."
   },
   "emailReceiptsAttention": {
     "title": "E-mailkwitanties vereisen aandacht",
@@ -204,6 +212,14 @@
     "todayTitle": "{name}: garantie verloopt vandaag",
     "todayMessage": "De garantie voor {name} verloopt vandaag, {date}. Open hem om de documenten te bekijken of een claim vast te leggen."
   },
+  "security": {
+    "oauthTitle": "Nieuwe app gekoppeld: {clientName}",
+    "oauthMessage": "De applicatie {clientName} heeft zojuist toegang gekregen tot je Monize-account. Was jij dit niet, wijzig dan nu je wachtwoord: daarmee wordt de toegang van alle gekoppelde applicaties ingetrokken.",
+    "oauthConnectedTitle": "Nieuwe app gekoppeld aan je Monize-account",
+    "oauthConnectedMessage": "Een applicatie die zichzelf {clientName} noemt, kreeg toegang en haar autorisaties gaan naar {destination}. Was jij dit niet, trek de toegang dan in bij Instellingen onder “Gekoppelde apps”.",
+    "relayTitle": "Een nieuwe verbinding heeft je AI-chat beantwoord",
+    "relayMessage": "Een verbinding die je Monize AI-chat nog niet eerder had beantwoord, heeft zojuist een prompt opgehaald. Heb je deze assistent niet gekoppeld, wijzig dan je wachtwoord."
+  },
   "payrollDeduction": {
     "resetTitle": "{category}: bevestig het maximum voor volgend jaar",
     "resetMessage": "De inhouding {category} op {bill} wordt op {date} opnieuw ingesteld. Werk het jaarmaximum bij als het verandert; anders geldt {amount} opnieuw."
@@ -211,5 +227,67 @@
   "shared": {
     "title": "Gedeelde uitgaven",
     "message": "Een gedeelde groep is bijgewerkt. Open Monize om de wijziging te bekijken."
+  },
+  "native": {
+    "payments": {
+      "title": "Betalingsherinnering",
+      "body": "Een rekening of geplande betaling vraagt uw aandacht. Open Monize voor de details."
+    },
+    "budgets": {
+      "title": "Budgetwaarschuwing",
+      "body": "Een van uw budgetten vraagt uw aandacht. Open Monize voor de details."
+    },
+    "system": {
+      "title": "Systeemmelding",
+      "body": "Monize heeft een systeemmelding voor u. Open de app voor de details."
+    },
+    "balances": {
+      "title": "Saldowaarschuwing",
+      "body": "Een rekeningsaldo heeft een door u ingestelde drempel overschreden. Open Monize voor de details."
+    },
+    "investments": {
+      "title": "Beleggingsbeweging",
+      "body": "Uw beleggingen zijn vandaag bewogen. Open Monize voor de details."
+    },
+    "strategies": {
+      "title": "Strategiesignaal",
+      "body": "Een van uw strategieën heeft de aanbeveling gewijzigd. Open Monize voor de details."
+    },
+    "bank_sync": {
+      "title": "Bankkoppeling",
+      "body": "Een bankkoppeling vraagt uw aandacht. Open Monize voor de details."
+    },
+    "bank_sync_activity": {
+      "title": "Banksynchronisatie",
+      "body": "Er is nieuws over uw banksynchronisatie. Open Monize voor de details."
+    },
+    "email_receipts": {
+      "title": "E-mailkwitanties vereisen aandacht",
+      "body": "Sommige e-mails in uw kwitantiemap hebben een profiel nodig of moeten worden gecorrigeerd. Open Monize voor meer informatie."
+    },
+    "bonds": {
+      "title": "Obligatiemelding",
+      "body": "Er is nieuws over een van je obligaties. Open Monize voor de details."
+    },
+    "ai_review": {
+      "title": "AI-beoordelingsvoorstellen",
+      "body": "Enkele AI-beoordelingsvoorstellen wachten op je beslissing. Open Monize voor de details."
+    },
+    "warranties": {
+      "title": "Garantieherinnering",
+      "body": "Een van je garanties verloopt binnenkort. Open Monize voor de details."
+    },
+    "shared_expenses": {
+      "title": "Gedeelde uitgaven",
+      "body": "Een gedeelde groep is bijgewerkt. Open Monize om de wijziging te bekijken."
+    },
+    "security": {
+      "title": "Beveiligingsmelding",
+      "body": "Er is iets veranderd in wie toegang heeft tot je Monize-account. Open Monize voor de details."
+    },
+    "fallback": {
+      "title": "Monize",
+      "body": "Je hebt een nieuwe melding in Monize."
+    }
   }
 }

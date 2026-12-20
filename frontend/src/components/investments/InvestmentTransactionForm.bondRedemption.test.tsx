@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act, within } from '@/test/render';
+import { chooseComboboxOption } from '@/test/combobox';
 import { InvestmentTransactionForm } from './InvestmentTransactionForm';
 import { investmentsApi } from '@/lib/investments';
 
@@ -29,6 +30,12 @@ vi.mock('@/lib/format', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/format')>();
   return { ...actual, getCurrencySymbol: () => 'zl' };
 });
+// The fees and taxes editor and the income category picker read the
+// categories; none of these cases is about them.
+vi.mock('@/lib/categories', () => ({
+  categoriesApi: { getAll: vi.fn().mockResolvedValue([]), create: vi.fn() },
+}));
+
 vi.mock('@/lib/investments', () => ({
   investmentsApi: {
     getSecurities: vi.fn(),
@@ -101,16 +108,16 @@ async function openForm(props: Record<string, unknown> = {}) {
   });
 }
 
+/** The Security field lists each fixture by its symbol. */
+const SECURITY_SYMBOLS: Record<string, string> = { 'sec-edo': 'EDO', 'sec-tos': 'TOS', 'sec-stock': 'CDR' };
+
 async function pickSecurity(id: string, action?: string) {
   if (action) {
     await act(async () => {
       fireEvent.change(screen.getByLabelText('Transaction Type'), { target: { value: action } });
     });
   }
-  await waitFor(() => expect(within(screen.getByLabelText('Security')).getAllByRole('option').length).toBeGreaterThan(1));
-  await act(async () => {
-    fireEvent.change(screen.getByLabelText('Security'), { target: { value: id } });
-  });
+  await chooseComboboxOption('Security', `${SECURITY_SYMBOLS[id]} - `);
 }
 
 const seriesSelect = () => screen.findByLabelText('Bond series') as Promise<HTMLSelectElement>;
@@ -293,6 +300,23 @@ describe('InvestmentTransactionForm: redemption of a bond splits into principal 
     api.getBondRedemptionSplit.mockRejectedValue(new Error('down'));
     await type('Quantity (Shares)', '5');
     expect(await screen.findByText('The redemption split could not be calculated.')).toBeInTheDocument();
+  });
+
+  it('says a quantity the server will not split for as one, not as a failed read', async () => {
+    api.getBondRedemptionSplit.mockRejectedValue({
+      response: {
+        status: 400,
+        data: { message: 'x', errorCode: 'QUANTITY_INVALID' },
+      },
+    });
+    await redeem('2000000000');
+    expect(
+      await screen.findByText(
+        'A redemption is split for a whole number of bonds from 1 to 1,000,000,000. Enter the number of bonds redeemed.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('The redemption split could not be calculated.')).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/Accrued Interest/)).toHaveValue('');
   });
 
   it('leaves a redemption of a security that is not a program-linked bond alone', async () => {

@@ -1,5 +1,6 @@
 import { Account } from "../accounts/entities/account.entity";
 import { AiReviewRequestsService } from "../ai-review/ai-review-requests.service";
+import { Currency } from "../currencies/entities/currency.entity";
 import { Category } from "../categories/entities/category.entity";
 import { Payee } from "../payees/entities/payee.entity";
 import { PayeesService } from "../payees/payees.service";
@@ -10,10 +11,19 @@ import { Transaction } from "../transactions/entities/transaction.entity";
 import { RuleAction } from "./rule-action.types";
 import { RuleConditionNode } from "./rule-condition.types";
 import { TransactionRule } from "./transaction-rule.entity";
+import { TransactionSplitService } from "../transactions/transaction-split.service";
 import { TransactionRulesApplierService } from "./transaction-rules-applier.service";
+import { RuleEffects } from "./rule-effects";
+import { openRuleTargetsPlanner } from "./rule-target-accounts";
+import { lockAccountsForBalanceWrite } from "../common/db/locks";
 
 jest.mock("../common/db/locks", () => ({
   lockTransactionRow: jest.fn().mockResolvedValue({ id: "row" }),
+  // The plan's targets, row-locked before the first write (INV-RULE-001).
+  lockAccountsForBalanceWrite: jest.fn().mockResolvedValue(undefined),
+  lockTransactionRows: jest.fn().mockResolvedValue(new Map()),
+  // The category write's shared owner lock (`fitCategory`).
+  lockCategoryOwnerShared: jest.fn().mockResolvedValue(undefined),
 }));
 
 /**
@@ -70,7 +80,11 @@ const row = (over: Partial<Transaction> = {}): Transaction =>
     ...over,
   }) as Transaction;
 
-function harness(rowOver: Partial<Transaction> = {}) {
+function harness(
+  rowOver: Partial<Transaction> = {},
+  currencyRows: Array<{ code: string; decimalPlaces: number }> = [],
+  realValidation = false,
+) {
   const repos = new Map<unknown, unknown>([
     [
       Account,
@@ -78,7 +92,30 @@ function harness(rowOver: Partial<Transaction> = {}) {
         find: jest.fn().mockResolvedValue([{ id: LOAN, currencyCode: "PLN" }]),
       },
     ],
-    [Category, { find: jest.fn().mockResolvedValue([]) }],
+    // `convertRowToTransfer` reads the currency's decimal places.
+    [
+      Currency,
+      {
+        query: jest.fn().mockResolvedValue(
+          currencyRows.map((row) => ({
+            code: row.code,
+            decimal_places: row.decimalPlaces,
+          })),
+        ),
+      },
+    ],
+    [
+      Category,
+      {
+        find: jest.fn().mockResolvedValue([]),
+        // The write's fit check (`fitCategory`): the user's Expense category.
+        findOne: jest.fn(async (opts: { where: { id: string } }) => ({
+          id: opts.where.id,
+          name: opts.where.id,
+          categoryType: "expense",
+        })),
+      },
+    ],
     [Payee, { find: jest.fn().mockResolvedValue([]) }],
     [Tag, { find: jest.fn().mockResolvedValue([]) }],
   ]);
@@ -113,6 +150,17 @@ function harness(rowOver: Partial<Transaction> = {}) {
     validateSplits: jest.fn(),
     createSplits: jest.fn(),
   };
+  if (realValidation) {
+    // The real validation (it reads no instance state), so a refusal is the
+    // split service's own.
+    splits.validateSplits.mockImplementation(
+      (...args: Parameters<TransactionSplitService["validateSplits"]>) =>
+        TransactionSplitService.prototype.validateSplits.apply(
+          {} as TransactionSplitService,
+          args,
+        ),
+    );
+  }
   const service = new TransactionRulesApplierService(
     {
       addTransactionTags: jest.fn(),
@@ -196,6 +244,57 @@ describe("TransactionRulesApplierService structure writes", () => {
         }),
       ]);
     });
+    // The plan has applied the conversion's own category choice and every
+    // later action's; the write takes what the plan left the row with, even
+    // when that is the category the row already held (no net change).
+    const legsHold = (h: ReturnType<typeof harness>, categoryId: string) => {
+      expect(h.mock.create).toHaveBeenCalledWith(
+        Transaction,
+        expect.objectContaining({ accountId: LOAN, categoryId }),
+      );
+      expect(h.mock.update).toHaveBeenCalledWith(
+        Transaction,
+        { id: TX, userId: USER },
+        expect.objectContaining({ isTransfer: true, categoryId }),
+      );
+    };
+
+    it("writes the category it names on both legs when the row already holds it", async () => {
+      const h = harness({ amount: "-640.1500" as never, categoryId: CAT });
+      await run(
+        h,
+        rule("PRINCIPAL: *", [
+          {
+            type: "convert_to_transfer",
+            toAccountId: LOAN,
+            clearCategory: true,
+            categoryId: CAT,
+          },
+        ]),
+      );
+      legsHold(h, CAT);
+    });
+
+    it("keeps the row's category on both legs when a later rule puts it back", async () => {
+      const h = harness({ amount: "-640.1500" as never, categoryId: CAT });
+      const putBack = {
+        ...rule("PRINCIPAL: *", [
+          { type: "set_category", categoryId: CAT, onlyIfEmpty: false },
+        ]),
+        id: uuid(12),
+        position: 1,
+      } as TransactionRule;
+      // The category `set_category` names is the person's.
+      (
+        h.mock.getRepository(Category) as unknown as { find: jest.Mock }
+      ).find.mockResolvedValue([
+        { id: CAT, userId: USER, name: "Loan", parentId: null },
+      ]);
+      await h.service.applyToNew(h.m, USER, [TX], "create", {
+        rules: [convert, putBack],
+      });
+      legsHold(h, CAT);
+    });
   });
 
   describe("split", () => {
@@ -220,7 +319,10 @@ describe("TransactionRulesApplierService structure writes", () => {
         { amount: -1200.5, transferAccountId: LOAN },
         { amount: -300.25, categoryId: CAT, memo: "interest" },
       ];
-      expect(h.splits.validateSplits).toHaveBeenCalledWith(parts, -1500.75);
+      expect(h.splits.validateSplits).toHaveBeenCalledWith(parts, -1500.75, {
+        code: "PLN",
+        decimalPlaces: null,
+      });
       expect(h.splits.createSplits).toHaveBeenCalledWith(
         TX,
         parts,
@@ -305,6 +407,347 @@ describe("TransactionRulesApplierService structure writes", () => {
         expect.anything(),
         expect.any(Set),
       );
+    });
+  });
+
+  describe("split on several rows of one account", () => {
+    it("reads the account's currency places once for the whole apply run", async () => {
+      const ids = [TX, uuid(22), uuid(23)];
+      const h = harness();
+      h.mock.find.mockImplementation(async (entity: unknown) =>
+        entity === Transaction ? ids.map((id) => row({ id })) : [],
+      );
+      h.mock.findOne.mockImplementation(
+        async (entity: unknown, options?: { where?: { id?: string } }) =>
+          entity === Transaction ? row({ id: options?.where?.id ?? TX }) : null,
+      );
+      h.splits.createSplits.mockResolvedValue([
+        { id: "s1", linkedTransactionId: COUNTERPART },
+        { id: "s2", linkedTransactionId: null },
+      ]);
+      const places = (
+        h.m as unknown as {
+          getRepository: (e: unknown) => { query: jest.Mock };
+        }
+      ).getRepository(Currency).query;
+      places.mockClear();
+
+      const applied = await h.service.applyToNew(h.m, USER, ids, "create", {
+        rules: [rule(SPLIT_PATTERN, [SPLIT])],
+      });
+
+      expect(applied).toHaveLength(3);
+      expect(h.splits.createSplits).toHaveBeenCalledTimes(3);
+      expect(h.splits.validateSplits).toHaveBeenCalledTimes(3);
+      expect(places).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("a split part past the row currency's precision", () => {
+    const fixed = rule(SPLIT_PATTERN, [
+      {
+        type: "split",
+        parts: [
+          { amount: "12.12345", categoryId: CAT },
+          { amount: "rest", categoryId: CAT },
+        ],
+      },
+    ]);
+
+    it("is skipped with its reason, so the create goes through unsplit instead of throwing", async () => {
+      const h = harness({}, [{ code: "PLN", decimalPlaces: 2 }], true);
+      const { applied } = await run(h, fixed);
+
+      expect(h.splits.validateSplits).not.toHaveBeenCalled();
+      expect(h.splits.createSplits).not.toHaveBeenCalled();
+      expect(applied.effects.changes.structure).toBeUndefined();
+      expect(
+        applied.effects.trace.flatMap((t) => t.skipped.map((x) => x.reason)),
+      ).toEqual(["split_amount_precision"]);
+    });
+
+    it("is written when the parts fit the precision", async () => {
+      const h = harness({}, [{ code: "PLN", decimalPlaces: 2 }], true);
+      h.splits.createSplits.mockResolvedValue([
+        { id: "s1", linkedTransactionId: null },
+        { id: "s2", linkedTransactionId: null },
+      ]);
+      await run(
+        h,
+        rule(SPLIT_PATTERN, [
+          {
+            type: "split",
+            parts: [
+              { amount: "12.1234", categoryId: CAT },
+              { amount: "rest", categoryId: CAT },
+            ],
+          },
+        ]),
+      );
+
+      expect(h.splits.validateSplits).toHaveReturned();
+      expect(h.splits.createSplits).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("split on a coin account", () => {
+    const BTC = [{ code: "BTC", decimalPlaces: 8 }];
+    const split = rule(SPLIT_PATTERN, [
+      {
+        type: "split",
+        parts: [
+          { amount: "{principal}", categoryId: CAT },
+          { amount: "{interest}", categoryId: CAT, description: "interest" },
+        ],
+      },
+    ]);
+
+    it("validates an eight-place line against the parent currency's places", async () => {
+      const h = harness(
+        {
+          currencyCode: "BTC",
+          amount: "-0.00000008" as never,
+          payeeName: "PRINCIPAL: 0,00000005 INTEREST: 0,00000003PENALTY: 0,00",
+        },
+        BTC,
+        true,
+      );
+      h.splits.createSplits.mockResolvedValue([
+        { id: "s1", linkedTransactionId: null },
+        { id: "s2", linkedTransactionId: null },
+      ]);
+      await run(h, split);
+
+      expect(h.splits.validateSplits).toHaveBeenCalledWith(
+        [
+          { amount: -0.00000005, categoryId: CAT },
+          { amount: -0.00000003, categoryId: CAT, memo: "interest" },
+        ],
+        -0.00000008,
+        { code: "BTC", decimalPlaces: 8 },
+      );
+      expect(h.splits.validateSplits).toHaveReturned();
+      expect(h.splits.createSplits).toHaveBeenCalledTimes(1);
+    });
+
+    it("refuses a nine-place line before anything is written", async () => {
+      const h = harness(
+        { currencyCode: "BTC", amount: "-0.00000008" as never },
+        BTC,
+        true,
+      );
+      const plan = {
+        kind: "split" as const,
+        parts: [
+          {
+            amount: -0.000000051,
+            categoryId: CAT,
+            transferAccountId: null,
+            memo: null,
+            payeeId: null,
+          },
+          {
+            amount: -0.000000029,
+            categoryId: CAT,
+            transferAccountId: null,
+            memo: null,
+            payeeId: null,
+          },
+        ],
+      };
+
+      await expect(
+        (
+          h.service as unknown as {
+            writeSplit: (
+              m: unknown,
+              userId: string,
+              id: string,
+              plan: unknown,
+            ) => Promise<unknown>;
+          }
+        ).writeSplit(h.m, USER, TX, plan),
+      ).rejects.toThrow(/splits\[0\]\.amount.*more decimal places than BTC/);
+      expect(h.splits.createSplits).not.toHaveBeenCalled();
+      expect(h.mock.update).not.toHaveBeenCalled();
+    });
+  });
+
+  /**
+   * INV-RULE-001: the plan read its target accounts without a lock. They are
+   * row-locked before the first write and read again; one closed since is a
+   * skipped action (`transfer_account_unavailable`), never a failed create.
+   */
+  describe("a target account closed between the plan and the write", () => {
+    const convert = rule("PRINCIPAL: *", [
+      { type: "convert_to_transfer", toAccountId: LOAN, clearCategory: true },
+    ]);
+    /** The plan's read finds the loan open; the read under the lock, closed. */
+    const closedUnderLock = (h: ReturnType<typeof harness>) => {
+      const accounts = h.mock.getRepository(Account) as { find: jest.Mock };
+      accounts.find
+        .mockResolvedValueOnce([{ id: LOAN, currencyCode: "PLN" }])
+        .mockResolvedValueOnce([]);
+    };
+
+    afterEach(() => {
+      (lockAccountsForBalanceWrite as jest.Mock).mockReset();
+      (lockAccountsForBalanceWrite as jest.Mock).mockResolvedValue(undefined);
+    });
+
+    it("locks the rules' open targets, owner-scoped, before the row's first rule write", async () => {
+      const h = harness({ amount: "-640.1500" as never });
+      const order: string[] = [];
+      (lockAccountsForBalanceWrite as jest.Mock).mockImplementation(
+        async () => {
+          order.push("lock");
+        },
+      );
+      for (const write of ["save", "update", "insert"] as const) {
+        const original = h.mock[write].getMockImplementation() as (
+          ...a: unknown[]
+        ) => Promise<never>;
+        h.mock[write].mockImplementation((async (...args: unknown[]) => {
+          order.push(write);
+          return original(...args);
+        }) as never);
+      }
+
+      // The conversion's payee is written in the patch, before the structure.
+      await run(
+        h,
+        rule("PRINCIPAL: *", [
+          {
+            type: "convert_to_transfer",
+            toAccountId: LOAN,
+            clearCategory: true,
+            payeeId: PAYEE_OVER,
+          },
+        ]),
+      );
+
+      // The planner's lock comes first, before any write; the conversion
+      // takes the same lock again before it reads the target (re-entrant in
+      // one transaction), never another account.
+      expect((lockAccountsForBalanceWrite as jest.Mock).mock.calls).toEqual([
+        [h.m, [LOAN], USER],
+        [h.m, [LOAN], USER],
+      ]);
+      expect(order[0]).toBe("lock");
+      expect(order).toEqual(
+        expect.arrayContaining(["update", "save", "insert"]),
+      );
+    });
+
+    it("skips a conversion whose target closed: no counterpart, no balance, the create stands", async () => {
+      const h = harness({ amount: "-640.1500" as never });
+      closedUnderLock(h);
+
+      const { applied } = await run(h, convert);
+
+      expect(h.mock.save).not.toHaveBeenCalled();
+      expect(h.accounts.updateBalance).not.toHaveBeenCalled();
+      expect(applied.affectedAccountIds).toEqual([]);
+      expect(applied.effects.changes.structure).toBeUndefined();
+      expect(applied.effects.trace[0].skipped).toEqual([
+        expect.objectContaining({
+          type: "convert_to_transfer",
+          reason: "transfer_account_unavailable",
+        }),
+      ]);
+    });
+
+    it("skips a split whose transfer part targets it: no lines written", async () => {
+      const h = harness();
+      closedUnderLock(h);
+
+      const { applied } = await run(h, rule(SPLIT_PATTERN, [SPLIT]));
+
+      expect(h.splits.createSplits).not.toHaveBeenCalled();
+      expect(applied.affectedAccountIds).toEqual([]);
+      expect(applied.effects.trace[0].skipped).toEqual([
+        expect.objectContaining({
+          type: "split",
+          reason: "transfer_account_unavailable",
+        }),
+      ]);
+    });
+
+    it("plans no second time when the target is open under the lock", async () => {
+      const h = harness({ amount: "-640.1500" as never });
+      const planned = jest.spyOn(h.service, "planResolved");
+
+      await run(h, convert);
+
+      expect(planned).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  /** The planner behind `applyToNew` over several rows of one call. */
+  describe("openRuleTargetsPlanner", () => {
+    const A = uuid(41);
+    const B = uuid(42);
+    const transferTo = (accountId: string): RuleEffects =>
+      ({
+        changes: {
+          structure: {
+            kind: "transfer",
+            accountId,
+            clearCategory: true,
+            amount: 1,
+          },
+        },
+      }) as unknown as RuleEffects;
+    const plain = { changes: {} } as unknown as RuleEffects;
+    const manager = (open: string[]) => ({
+      getRepository: jest.fn(() => ({
+        find: jest.fn().mockResolvedValue(open.map((id) => ({ id }))),
+      })),
+    });
+    const offered = new Map([
+      [B, { currencyCode: "PLN" }],
+      [A, { currencyCode: "PLN" }],
+    ]);
+
+    afterEach(() => (lockAccountsForBalanceWrite as jest.Mock).mockClear());
+
+    it("takes no lock for a plan with no structure", async () => {
+      const plan = openRuleTargetsPlanner(
+        manager([A, B]) as never,
+        USER,
+        offered,
+      );
+      expect(await plan(async () => plain)).toBe(plain);
+      expect(lockAccountsForBalanceWrite).not.toHaveBeenCalled();
+    });
+
+    it("locks every offered target in one statement, once for all the rows of the call", async () => {
+      const m = manager([A, B]);
+      const plan = openRuleTargetsPlanner(m as never, USER, offered);
+
+      await plan(async () => transferTo(B));
+      await plan(async () => transferTo(A));
+
+      expect(lockAccountsForBalanceWrite).toHaveBeenCalledTimes(1);
+      expect(lockAccountsForBalanceWrite).toHaveBeenCalledWith(
+        m,
+        expect.arrayContaining([A, B]),
+        USER,
+      );
+    });
+
+    it("plans again without a target found closed, and the later rows never see it", async () => {
+      const plan = openRuleTargetsPlanner(manager([A]) as never, USER, offered);
+      const seen: string[][] = [];
+      const planner = async (accounts: ReadonlyMap<string, unknown>) => {
+        seen.push([...accounts.keys()]);
+        return accounts.has(B) ? transferTo(B) : transferTo(A);
+      };
+
+      expect(await plan(planner)).toEqual(transferTo(A));
+      await plan(planner);
+
+      expect(seen).toEqual([[B, A], [A], [A]]);
     });
   });
 

@@ -8,24 +8,35 @@ import { isAxiosError } from 'axios';
 import { Button } from '@/components/ui/Button';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 import { Input } from '@/components/ui/Input';
+import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
 import { Modal } from '@/components/ui/Modal';
 import { InfoTooltip } from '@/components/ui/InfoTooltip';
+import { HelpLink } from '@/components/help/HelpLink';
 import {
   backupApi,
   BackupEncryptionStatus,
   BACKUP_PASSWORD_REQUIRED_CODE,
   isEncryptedBackupFile,
   RestoreResult,
+  RestoreRun,
 } from '@/lib/backupApi';
+import { findRestoreRunAfterInterruption } from '@/lib/restore-run';
+import { forgetRestoreRun, rememberRestoreRun } from '@/lib/restore-run-memory';
+import { RestoreRunOutcome, useRestoreRunTracking } from '@/hooks/useRestoreRunTracking';
 import { getErrorMessage } from '@/lib/errors';
 import { getDateStringInTimezone, resolveTimezone } from '@/lib/utils';
 import { usePreferencesStore } from '@/store/preferencesStore';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { downloadBlob } from '@/lib/download';
 import { User } from '@/types/auth';
-import { takeOidcReauthArtifact } from '@/lib/stepUpToken';
+import { hasOidcReauthArtifact, takeOidcReauthArtifact } from '@/lib/stepUpToken';
 import { StoredBackupsSubsection } from './StoredBackupsSubsection';
+import { Badge } from '@/components/ui/Badge';
+import { CARD_CLASS } from '@/components/ui/Card';
 
+
+const RESTORE_MODE_PARAM = 'restoreMode';
+const KEEP_ORIGINAL_UUIDS = 'keep-original-uuids';
 
 function isBackupPasswordRequired(error: unknown): boolean {
   if (!isAxiosError(error)) return false;
@@ -35,11 +46,11 @@ function isBackupPasswordRequired(error: unknown): boolean {
 
 /**
  * True when the restore request ended without the backend answering it: the
- * connection dropped, the client timed out, or a proxy found the backend gone
- * (a restart mid-restore). Unlike a refusal, nothing here says whether the
- * restore committed, so the message has to say how to find out. A gateway
- * status that carries the backend's own `message` is an answer -- the restore
- * queue refuses with a 503 -- and keeps its message.
+ * connection dropped, the client timed out, or a proxy in front of Monize
+ * closed it or found the backend gone. Unlike a refusal, nothing here says
+ * whether the server started the restore, so the page looks for it (issue
+ * #3077). A gateway status that carries the backend's own `message` is an
+ * answer -- the restore queue refuses with a 503 -- and keeps its message.
  */
 function isRestoreInterrupted(error: unknown): boolean {
   if (!isAxiosError(error)) return false;
@@ -63,9 +74,80 @@ const UNRECOVERED_SERIES_REASONS: ReadonlySet<string> = new Set([
   'not-attempted',
 ]);
 
+/** The `table.column` references the server reports as restored unlinked. */
+const SEVERED_REFERENCE_KINDS: ReadonlySet<string> = new Set([
+  'transactions.linked_transaction_id',
+  'accounts.institution_id',
+  'budget_categories.bucket_id',
+]);
+
+/**
+ * The restore wrote rows whose currency's kind on this server disagrees with
+ * them; name each kind of row, list what the server named, and say how to
+ * repair it. Shaped like the unlinked-bond notices: a capped list plus "and N
+ * more".
+ */
+function CurrencyKindMismatchNotice({
+  mismatches,
+}: {
+  mismatches: NonNullable<RestoreResult['currencyKindMismatches']>;
+}) {
+  const t = useTranslations('settings.backupRestore');
+  const { accounts, accountCount, securities, securityCount, defaultCurrency } =
+    mismatches;
+  return (
+    <div className="mt-4 space-y-2 rounded-lg bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-800 dark:text-amber-200">
+      {accountCount > 0 && (
+        <p>{t('restoreResult.currencyKindMismatchAccounts', { count: accountCount })}</p>
+      )}
+      {accountCount > 0 && accounts.length > 0 && (
+        <p>
+          {t('restoreResult.currencyKindMismatchAccountsList', {
+            names: accounts.join(', '),
+          })}
+          {accountCount > accounts.length && (
+            <>
+              {' '}
+              {t('restoreResult.currencyKindMismatchMore', {
+                count: accountCount - accounts.length,
+              })}
+            </>
+          )}
+        </p>
+      )}
+      {securityCount > 0 && (
+        <p>{t('restoreResult.currencyKindMismatchSecurities', { count: securityCount })}</p>
+      )}
+      {securityCount > 0 && securities.length > 0 && (
+        <p>
+          {t('restoreResult.currencyKindMismatchSecuritiesList', {
+            symbols: securities.join(', '),
+          })}
+          {securityCount > securities.length && (
+            <>
+              {' '}
+              {t('restoreResult.currencyKindMismatchMore', {
+                count: securityCount - securities.length,
+              })}
+            </>
+          )}
+        </p>
+      )}
+      {defaultCurrency !== null && (
+        <p>
+          {t('restoreResult.currencyKindMismatchDefaultCurrency', {
+            code: defaultCurrency,
+          })}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function BackupRestoreSection({ user }: BackupRestoreSectionProps) {
   const t = useTranslations('settings.backupRestore');
   const tc = useTranslations('common');
+  const th = useTranslations('help');
   const { formatNumber } = useNumberFormat();
   const isOidc = user.authProvider === 'oidc';
   const timezonePref = usePreferencesStore((s) => s.preferences?.timezone);
@@ -88,7 +170,28 @@ export function BackupRestoreSection({ user }: BackupRestoreSectionProps) {
   const [restoreFile, setRestoreFile] = useState<File | null>(null);
   const [restoreFileEncrypted, setRestoreFileEncrypted] = useState(false);
   const [restoreBackupPassword, setRestoreBackupPassword] = useState('');
+  const [keepOriginalUuids, setKeepOriginalUuids] = useState(false);
   const [restoreResult, setRestoreResult] = useState<RestoreResult | null>(null);
+  const { trackingRun, track: trackRestoreRun } = useRestoreRunTracking(
+    (outcome: RestoreRunOutcome) => {
+      if (outcome.kind === 'lost') {
+        toast.error(t('restore.toasts.statusLost'), { duration: 12000 });
+        return;
+      }
+      const { run } = outcome;
+      if (run.status === 'committed' && run.result) {
+        setRestoreResult(run.result);
+      } else if (run.failureReason === 'refused' && run.errorMessage) {
+        toast.error(run.errorMessage, { duration: 12000 });
+      } else if (run.failureReason === 'stalled') {
+        toast.error(t('restore.toasts.stalled'), { duration: 12000 });
+      } else if (run.failureReason === 'abandoned') {
+        toast.error(t('restore.toasts.notStarted'), { duration: 12000 });
+      } else {
+        toast.error(t('restore.toasts.failed'));
+      }
+    },
+  );
   const fileInputRef = useRef<HTMLInputElement>(null);
   const restoreSectionRef = useRef<HTMLDivElement>(null);
 
@@ -234,8 +337,21 @@ export function BackupRestoreSection({ user }: BackupRestoreSectionProps) {
     }
   };
 
+  const openRestoreForm = () => {
+    if (isOidc) {
+      const returnUrl = new URL(window.location.href);
+      if (returnUrl.searchParams.get(RESTORE_MODE_PARAM) === KEEP_ORIGINAL_UUIDS) {
+        if (hasOidcReauthArtifact()) setKeepOriginalUuids(true);
+        returnUrl.searchParams.delete(RESTORE_MODE_PARAM);
+        window.history.replaceState(window.history.state, '', returnUrl);
+      }
+    }
+    setShowRestore(true);
+  };
+
   const closeRestoreForm = () => {
     setShowRestore(false);
+    setKeepOriginalUuids(false);
     setRestorePassword('');
     setRestoreFile(null);
     setRestoreFileEncrypted(false);
@@ -274,7 +390,7 @@ export function BackupRestoreSection({ user }: BackupRestoreSectionProps) {
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
-    setShowRestore(true);
+    openRestoreForm();
     restoreSectionRef.current?.scrollIntoView({ block: 'nearest' });
   };
 
@@ -295,7 +411,10 @@ export function BackupRestoreSection({ user }: BackupRestoreSectionProps) {
         // Real re-authentication, not a claim that one happened. The redirect
         // loses the selected file, so say so -- the user re-picks it on return and
         // the artifact is waiting.
-        const artifact = takeOidcReauthArtifact('restore-backup', '/settings');
+        const returnTo = keepOriginalUuids
+          ? `/settings?${RESTORE_MODE_PARAM}=${KEEP_ORIGINAL_UUIDS}#backup-restore`
+          : '/settings#backup-restore';
+        const artifact = takeOidcReauthArtifact('restore-backup', returnTo);
         if (!artifact) {
           toast.success(t('restore.toasts.reauthRedirect'));
           return;
@@ -305,24 +424,75 @@ export function BackupRestoreSection({ user }: BackupRestoreSectionProps) {
         authData = { password: restorePassword };
       }
 
-      const result = await backupApi.restoreBackup({
-        file: restoreFile,
-        ...authData,
-        // Only relevant for encrypted backups; the account password above is a
-        // separate identity check and is not the decryption key.
-        backupPassword:
-          restoreFileEncrypted && restoreBackupPassword
-            ? restoreBackupPassword
-            : undefined,
-      });
+      // The newest restore before this one, so a restore found after a lost
+      // answer can be told apart from an earlier one. `undefined` when the
+      // server did not say.
+      let previousRun: RestoreRun | null | undefined;
+      try {
+        previousRun = await backupApi.getLatestRestoreRun();
+      } catch {
+        previousRun = undefined;
+      }
+      // Remembered until the server answers, so a restore whose answer never
+      // arrives (the page closed, or the connection dropped) is still reported
+      // on the next visit. Without the run before it, nothing can tell this
+      // restore from an earlier one.
+      if (previousRun !== undefined) {
+        rememberRestoreRun({ kind: 'after', previousId: previousRun?.id ?? null });
+      }
 
-      setRestoreResult(result);
+      let run: RestoreRun;
+      try {
+        run = await backupApi.restoreBackup({
+          file: restoreFile,
+          ...authData,
+          ...(keepOriginalUuids ? { keepOriginalUuids: true } : {}),
+          // Only relevant for encrypted backups; the account password above is a
+          // separate identity check and is not the decryption key.
+          backupPassword:
+            restoreFileEncrypted && restoreBackupPassword
+              ? restoreBackupPassword
+              : undefined,
+        });
+      } catch (error) {
+        if (isAxiosError(error) && error.response?.status === 409) {
+          // Refused because a restore is already running (another tab, or a
+          // request whose answer was lost): follow that one, and still say why
+          // this one was refused.
+          const latest = await backupApi.getLatestRestoreRun().catch(() => null);
+          if (latest?.status === 'running') void trackRestoreRun(latest);
+          else forgetRestoreRun();
+          throw error;
+        }
+        if (!isRestoreInterrupted(error)) {
+          // Refused: this restore never ran.
+          forgetRestoreRun();
+          throw error;
+        }
+        // The answer was lost, perhaps to a proxy's read timeout; the restore
+        // may be running on the server all the same.
+        const checking = toast.loading(t('restore.toasts.checkingStatus'));
+        const found = await findRestoreRunAfterInterruption(
+          previousRun === undefined ? undefined : (previousRun?.id ?? null),
+        );
+        toast.dismiss(checking);
+        if (found === 'unreachable') {
+          toast.error(t('restore.toasts.statusUnreachable'), { duration: 12000 });
+          return;
+        }
+        if (found === null) {
+          forgetRestoreRun();
+          toast.error(t('restore.toasts.notStarted'), { duration: 12000 });
+          return;
+        }
+        run = found;
+      }
+
       closeRestoreForm();
+      void trackRestoreRun(run);
     } catch (error) {
       if (isBackupPasswordRequired(error)) {
         toast.error(t('restore.toasts.encryptedNeedsPassword'));
-      } else if (isRestoreInterrupted(error)) {
-        toast.error(t('restore.toasts.interrupted'), { duration: 12000 });
       } else {
         toast.error(getErrorMessage(error, t('restore.toasts.failed')));
       }
@@ -332,7 +502,7 @@ export function BackupRestoreSection({ user }: BackupRestoreSectionProps) {
   };
 
   return (
-    <div className="bg-white dark:bg-gray-800 shadow dark:shadow-gray-700/50 rounded-lg p-6 mb-6">
+    <div className={`${CARD_CLASS} p-6 mb-6`}>
       <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-6">
         {t('heading')}
       </h2>
@@ -348,8 +518,13 @@ export function BackupRestoreSection({ user }: BackupRestoreSectionProps) {
           <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-1">
             {t('encryption.heading')}
           </h3>
-          <p className="text-sm text-gray-600 dark:text-gray-400 mb-4">
+          <p className="text-sm text-gray-600 dark:text-gray-400">
             {t('encryption.descriptionLocal')}
+          </p>
+          <p className="mb-4 mt-1 text-sm">
+            <HelpLink link="backupEncryption" className="text-blue-600 hover:underline dark:text-blue-400">
+              {th('learnMore')}
+            </HelpLink>
           </p>
 
           {!encryption.available ? (
@@ -358,9 +533,9 @@ export function BackupRestoreSection({ user }: BackupRestoreSectionProps) {
             </p>
           ) : encryption.enabled ? (
             <div className="flex items-center gap-3">
-              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300">
+              <Badge variant="green">
                 {t('encryption.enabledBadge')}
-              </span>
+              </Badge>
               <span className="text-sm text-gray-600 dark:text-gray-400">
                 {t('encryption.enabledLocalNote')}
               </span>
@@ -368,9 +543,9 @@ export function BackupRestoreSection({ user }: BackupRestoreSectionProps) {
           ) : (
             <div className="flex flex-col gap-3">
               <div className="flex items-center gap-3">
-                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
+                <Badge variant="amber">
                   {t('encryption.disabledBadge')}
-                </span>
+                </Badge>
                 <span className="text-sm text-gray-600 dark:text-gray-400">
                   {t('encryption.disabledLocalNote')}
                 </span>
@@ -390,15 +565,20 @@ export function BackupRestoreSection({ user }: BackupRestoreSectionProps) {
           <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-1">
             {t('encryption.heading')}
           </h3>
-          <p className="text-sm text-gray-600 dark:text-gray-400 mb-4">
+          <p className="text-sm text-gray-600 dark:text-gray-400">
             {t('encryption.descriptionOidc')}
+          </p>
+          <p className="mb-4 mt-1 text-sm">
+            <HelpLink link="backupEncryption" className="text-blue-600 hover:underline dark:text-blue-400">
+              {th('learnMore')}
+            </HelpLink>
           </p>
 
           {encryption.enabled ? (
             <div className="flex items-center gap-3">
-              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300">
+              <Badge variant="green">
                 {t('encryption.enabledBadge')}
-              </span>
+              </Badge>
               <Button
                 variant="outline"
                 onClick={() => setShowEncryptionSetup(true)}
@@ -449,14 +629,34 @@ export function BackupRestoreSection({ user }: BackupRestoreSectionProps) {
         <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-1">
           {t('restore.heading')}
         </h3>
-        <p className="text-sm text-gray-600 dark:text-gray-400 mb-4">
+        <p className="text-sm text-gray-600 dark:text-gray-400">
           {t('restore.description')}
         </p>
+        <p className="mb-4 mt-1 text-sm">
+          <HelpLink link="backupRestore" className="text-blue-600 hover:underline dark:text-blue-400">
+            {th('learnMore')}
+          </HelpLink>
+        </p>
 
-        {!showRestore ? (
+        {trackingRun ? (
+          <div
+            role="status"
+            className="flex items-start gap-3 rounded-lg bg-blue-50 p-4 dark:bg-blue-950/30"
+          >
+            <LoadingSpinner size="sm" fullContainer={false} />
+            <div className="text-sm">
+              <p className="font-medium text-gray-900 dark:text-gray-100">
+                {t('restore.running.title')}
+              </p>
+              <p className="mt-1 text-gray-600 dark:text-gray-400">
+                {t('restore.running.description')}
+              </p>
+            </div>
+          </div>
+        ) : !showRestore ? (
           <Button
             variant="outline"
-            onClick={() => setShowRestore(true)}
+            onClick={openRestoreForm}
           >
             {t('restore.openButton')}
           </Button>
@@ -506,6 +706,22 @@ export function BackupRestoreSection({ user }: BackupRestoreSectionProps) {
                   {t('restore.selectedFile', { filename: restoreFile.name })}
                 </p>
               )}
+            </div>
+
+            <div>
+              <label className="flex items-center gap-3 text-sm font-medium text-gray-700 dark:text-gray-300">
+                <ToggleSwitch
+                  checked={keepOriginalUuids}
+                  onChange={setKeepOriginalUuids}
+                  disabled={isRestoring}
+                  label={t('restore.keepOriginalUuids')}
+                  describedBy="restore-original-uuids-help"
+                />
+                <span>{t('restore.keepOriginalUuids')}</span>
+              </label>
+              <p id="restore-original-uuids-help" className="mt-1 text-sm text-gray-600 dark:text-gray-400">
+                {t('restore.keepOriginalUuidsHelp')}
+              </p>
             </div>
 
             {restoreFileEncrypted && (
@@ -788,6 +1004,46 @@ export function BackupRestoreSection({ user }: BackupRestoreSectionProps) {
               </div>
             )}
 
+            {/* Delegation rows live outside a backup; the restore wrote back the
+                ones it could. Say how many it could not, so a delegate's lost
+                access is never silent. */}
+            {!!restoreResult.delegationRows?.notRestored && (
+              <p className="mt-4 rounded-lg bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-800 dark:text-amber-200">
+                {t('restoreResult.delegationRowsLost', {
+                  count: restoreResult.delegationRows.notRestored,
+                })}
+              </p>
+            )}
+            {!!restoreResult.delegationRows?.kept && (
+              <p className="mt-4 rounded-lg bg-gray-50 dark:bg-gray-800 p-3 text-sm text-gray-700 dark:text-gray-300">
+                {t('restoreResult.delegationRowsKept', {
+                  count: restoreResult.delegationRows.kept,
+                })}
+              </p>
+            )}
+
+            {/* References the file named without carrying the row: restored unlinked. */}
+            {!!restoreResult.severedReferences?.length && (
+              <div className="mt-4 rounded-lg bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-800 dark:text-amber-200">
+                <p>{t('restoreResult.severedReferences')}</p>
+                <ul className="mt-2 list-disc pl-5">
+                  {restoreResult.severedReferences.map((item) => {
+                    const key = `${item.table}.${item.column}`;
+                    return (
+                      <li key={key}>
+                        {t(
+                          SEVERED_REFERENCE_KINDS.has(key)
+                            ? `restoreResult.severedReferenceKind.${key.replace('.', '_')}`
+                            : 'restoreResult.severedReferenceKind.other',
+                          { count: item.count, name: key },
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+
             {/* Bond transactions that lost their series: the catalog lacks it. */}
             {!!restoreResult.unlinkedBondSeries?.count && (
               <div className="mt-4 rounded-lg bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-800 dark:text-amber-200">
@@ -834,6 +1090,17 @@ export function BackupRestoreSection({ user }: BackupRestoreSectionProps) {
                 )}
                 <p className="mt-2">{t('restoreResult.unrecoveredBondSeriesAction')}</p>
               </div>
+            )}
+
+            {/* Rows whose currency's kind on this server disagrees with them
+                (currencies are global, so a code's kind here can differ from
+                the file's): an account whose type and currency kind disagree, a
+                security priced in a cryptocurrency, a cryptocurrency reporting
+                currency. The rows were written; say which and how to repair. */}
+            {restoreResult.currencyKindMismatches && (
+              <CurrencyKindMismatchNotice
+                mismatches={restoreResult.currencyKindMismatches}
+              />
             )}
 
             <div className="mt-6 flex justify-end">

@@ -1,4 +1,9 @@
 import {
+  floatRegisterPostingSql,
+  resolveFloatRegisterScope,
+  type FloatRegisterFilter,
+} from "../budgets/budget-float-register";
+import {
   Injectable,
   BadRequestException,
   ConflictException,
@@ -15,11 +20,18 @@ import {
   DataSource,
 } from "typeorm";
 import { Transaction, TransactionStatus } from "./entities/transaction.entity";
+import { applyPayeeFilter } from "./payee-filter";
 import { TransactionSplit } from "./entities/transaction-split.entity";
 import { TransactionSplitService } from "./transaction-split.service";
+import {
+  categoryFits,
+  fitCategory,
+  holderOfRow,
+} from "../categories/category-fit";
 import { Category } from "../categories/entities/category.entity";
 import {
   brokerageExclusionForEntity,
+  investmentLinkedSplitExclusion,
   investmentLinkedTransactionExclusion,
 } from "../common/investment-filter.util";
 import { Payee } from "../payees/entities/payee.entity";
@@ -30,21 +42,50 @@ import { ActionHistoryService } from "../action-history/action-history.service";
 import {
   BulkUpdateDto,
   BulkDeleteDto,
+  BulkSelectionDto,
   BulkUpdateFilterDto,
 } from "./dto/bulk-update.dto";
 import { getAllCategoryIdsWithChildren } from "../common/category-tree.util";
 import { todayYMD } from "../common/date-utils";
 import { applyTransactionSearch } from "./apply-transaction-search";
+import {
+  registerSearchNarrows,
+  searchSelectsTransfersOnly,
+} from "./transaction-search-query.util";
+import { registerRangeReadsLines } from "./register-range.util";
+import {
+  readShownTransferLines,
+  transferLinePartners,
+  type TransferLineFilter,
+} from "./bulk-split-transfer-lines";
+import { applyRegisterRowNarrowing } from "./register-row-narrowing";
+import { parseTagKeyFilter } from "./tag-key-filter.util";
+import { normalizeCurrencyCodes } from "../common/query-param-utils";
 import { tr } from "../i18n/translate";
 import { withScopedDb } from "../common/db/scoped-db";
-import { lockTransactionRows } from "../common/db/locks";
+import {
+  lockCategoryOwnerShared,
+  lockTransactionRows,
+} from "../common/db/locks";
+import {
+  type CategoryPartner,
+  findCategoryPartners,
+  writeCategoryPartners,
+} from "./transfer-category-partner";
 import { deletionBalanceEffect } from "../common/deletion-balance.util";
-import { roundMoney } from "../common/round.util";
+import { MONEY_SCALE, sumMoney } from "../common/round.util";
 import { investmentCashLegLockedError } from "./void-status-transition.util";
+import { assertStatusChangeAccountsOpen } from "./closed-account-status.util";
 import {
   assertReconciledIdsMutable,
   assertReconciledRowsMutable,
 } from "./reconciled-lock.util";
+
+import { ReportPosting, reportSelectionChanged } from "./report-bulk-preview";
+import {
+  TaggedSplitLine,
+  readShownSplitLineTags,
+} from "./bulk-split-line-tags";
 
 export interface BulkDeleteResult {
   deleted: number;
@@ -61,6 +102,31 @@ export interface BulkUpdateResult {
    */
   splitLinesUpdated?: number;
 }
+
+/** What a bulk category write does to each selected row. */
+interface BulkCategoryPlan {
+  /** Category rows the category does not fit: they keep theirs. */
+  readonly refusedIds: readonly string[];
+  /** The other side of each selected transfer row the category reaches. */
+  readonly partners: readonly CategoryPartner[];
+  /** A Transfer category: no split parent's category line takes it. */
+  readonly skipsCategoryLines: boolean;
+  /**
+   * A Transfer category: the selected split parents whose shown transfer
+   * lines it reaches (issue #3053). Their lines and linked rows are among
+   * `partners`.
+   */
+  readonly transferLineParentIds: ReadonlySet<string>;
+  readonly categoryName: string | null;
+}
+
+const EMPTY_CATEGORY_PLAN: BulkCategoryPlan = {
+  refusedIds: [],
+  partners: [],
+  skipsCategoryLines: false,
+  transferLineParentIds: new Set(),
+  categoryName: null,
+};
 
 /** One changed split line, as returned by bulkRecategorizeCategorySplits. */
 interface ChangedSplitLine {
@@ -113,6 +179,7 @@ export class TransactionBulkUpdateService {
   async bulkUpdate(
     userId: string,
     dto: BulkUpdateDto,
+    readReportPostings?: (m: EntityManager) => Promise<ReportPosting[]>,
   ): Promise<BulkUpdateResult> {
     const updateFields = this.extractUpdateFields(dto);
     const isUpdatingTags = "tagIds" in dto;
@@ -125,19 +192,15 @@ export class TransactionBulkUpdateService {
       );
     }
 
-    // H4: Validate ownership of categoryId and payeeId before applying
+    // H4: Validate ownership of categoryId and payeeId before applying, so a
+    // category that is not the person's refuses even an empty selection. The
+    // category's fit to each row is decided inside the write's transaction
+    // below, and its ownership again with it.
     if ("categoryId" in dto && dto.categoryId) {
       const categoryId = dto.categoryId;
-      const cat = await withScopedDb(this.dataSource, (m) =>
-        m.getRepository(Category).findOne({
-          where: { id: categoryId, userId },
-        }),
+      await withScopedDb(this.dataSource, (m) =>
+        fitCategory(m, userId, categoryId, "transfer"),
       );
-      if (!cat) {
-        throw new NotFoundException(
-          tr("errors.transactions.categoryNotFound", "Category not found"),
-        );
-      }
     }
     if ("payeeId" in dto && dto.payeeId) {
       const payeeId = dto.payeeId;
@@ -157,7 +220,14 @@ export class TransactionBulkUpdateService {
     const isUpdatingStatus = "status" in dto;
 
     // Step 1: Get eligible transaction IDs
-    const allIds = await this.resolveTransactionIds(userId, dto);
+    if (dto.reportCategoryScope && !readReportPostings)
+      throw reportSelectionChanged();
+    const reportPostings = readReportPostings
+      ? await withScopedDb(this.dataSource, readReportPostings)
+      : undefined;
+    const allIds = reportPostings
+      ? [...new Set(reportPostings.map((row) => row.transactionId))]
+      : await this.resolveTransactionIds(userId, dto);
     if (allIds.length === 0) {
       return { updated: 0, skipped: 0, skippedReasons: [] };
     }
@@ -187,6 +257,7 @@ export class TransactionBulkUpdateService {
 
     const splitParentIdSet = new Set(splitParentIds);
     let changedLines: ChangedSplitLine[] = [];
+    let partnerWrites: BulkUpdateSnapshot = { before: [], after: [] };
     let snapshot: BulkUpdateSnapshot = { before: [], after: [] };
     // Rows whose status is being changed: the selection plus any transfer
     // counterpart pulled in with it. Declared out here so the post-commit
@@ -197,8 +268,27 @@ export class TransactionBulkUpdateService {
     const counterpartAccountIds = new Set<string>();
     const touchedSecurityIds = new Set<string>();
 
+    // Rows the category does not fit (an ordinary row given a Transfer
+    // category), skipped with a reason; and the other side of each transfer
+    // row the category reaches (INV-CATEGORY-001, INV-CATEGORY-002).
+    let categoryPlan: BulkCategoryPlan = EMPTY_CATEGORY_PLAN;
+
     // Balance changes and the batch update commit in a single transaction.
     await withScopedDb(this.dataSource, async (m) => {
+      // First, before any row lock: the category is the person's, read under
+      // the shared category-owner lock, which comes before every row lock
+      // (`common/db/locks.ts`) since category rows may be written with it.
+      let category: Category | null = null;
+      if (isUpdatingCategory) {
+        if (dto.categoryId) await lockCategoryOwnerShared(m, userId);
+        category = await fitCategory(
+          m,
+          userId,
+          dto.categoryId ?? null,
+          "transfer",
+        );
+      }
+
       // Lock every row this batch could write before anything reads the
       // statuses the VOID crossing is decided on.
       //
@@ -211,10 +301,17 @@ export class TransactionBulkUpdateService {
       // alone, leaving the 100.00 in savings with no outflow (A26-M09). So the
       // superset is discovered structurally (every mirror leg and split-parent
       // leg, whatever its status), locked, and only then is the crossing read.
-      const lockSet = isUpdatingStatus
-        ? await this.discoverStatusLockSet(m, userId, eligibleIds)
-        : { parentIds: [], rowIds: [] };
-      if (isUpdatingStatus) {
+      const lockReportRows = Boolean(readReportPostings);
+      const lockSet =
+        isUpdatingStatus || lockReportRows
+          ? await this.discoverStatusLockSet(
+              m,
+              userId,
+              eligibleIds,
+              isUpdatingCategory,
+            )
+          : { parentIds: [], rowIds: [] };
+      if (isUpdatingStatus || lockReportRows) {
         // First lock of the transaction: advisory before row locks
         // (`common/db/locks.ts`). The embedded investment rows a crossing
         // parent carries are rebuilt under the holdings advisory lock, and
@@ -274,6 +371,20 @@ export class TransactionBulkUpdateService {
               dto.status!,
             )
           : { crossingParentIds: [], counterpartIds: [] };
+
+      // A closed account's rows keep their status (issue #2681): asked of the
+      // rows this batch would actually move, read under the lock above.
+      if (isUpdatingStatus) {
+        const moving: { accountId: string }[] = await m.query(
+          `SELECT DISTINCT account_id AS "accountId" FROM transactions
+            WHERE id = ANY($1::uuid[]) AND user_id = $2 AND status <> $3`,
+          [[...statusIds, ...propagationTargetIds], userId, dto.status],
+        );
+        await assertStatusChangeAccountsOpen(
+          m,
+          moving.map((row) => row.accountId),
+        );
+      }
 
       // Every row this batch writes must be one the lock above froze. A row the
       // locked expansion names that the structural discovery did not -- a leg
@@ -345,6 +456,47 @@ export class TransactionBulkUpdateService {
         ...mirrorTargets.owningSplitParentIds,
       ]);
 
+      // Which selected rows the category fits, and the other side of each
+      // transfer row it reaches, decided on rows locked for this write
+      // (INV-CATEGORY-001, INV-CATEGORY-002), before the first write.
+      if (isUpdatingCategory) {
+        categoryPlan = await this.planCategoryWrite(
+          m,
+          userId,
+          category,
+          eligibleIds,
+          splitParentIdSet,
+          (parentIds) =>
+            this.resolveTransferLineFilter(
+              m,
+              userId,
+              dto,
+              parentIds,
+              reportPostings,
+            ),
+        );
+      }
+
+      // Re-read before the first mutation, after planCategoryWrite has locked
+      // the parents. A line may have moved off the clicked side since selection.
+      if (reportPostings && readReportPostings) {
+        const current = await readReportPostings(m);
+        const postingKey = (row: ReportPosting) =>
+          row.transactionId + "/" + (row.splitId ?? "");
+        const currentKeys = new Set(current.map(postingKey));
+        if (
+          current.length !== reportPostings.length ||
+          reportPostings.some((row) => !currentKeys.has(postingKey(row)))
+        ) {
+          throw new ConflictException(
+            tr(
+              "errors.transactions.bulkUpdateConcurrentChange",
+              "These transactions changed while the update was running. Reload and try again.",
+            ),
+          );
+        }
+      }
+
       // WP1b: read the pre-write values of exactly the fields this run changes,
       // before ANY update runs -- including the counterpart and propagated rows
       // a status change writes, or undo cannot restore them. The split-line
@@ -359,6 +511,73 @@ export class TransactionBulkUpdateService {
         snapshotIds,
         updateFields,
         isUpdatingTags,
+      );
+
+      const recategorizesLines =
+        isUpdatingCategory &&
+        splitParentIds.length > 0 &&
+        !categoryPlan.skipsCategoryLines;
+      // A tag change reaches a split parent's lines the register drew it by,
+      // as a recategorization does (issue #3031).
+      const tagsSplitLines = isUpdatingTags && splitParentIds.length > 0;
+      // Read the shown lines under the parent locks, before this command can
+      // change a description, payee, tag or status used by the selection.
+      let lineRestriction: string[] | { splitIds: string[] } | undefined;
+      if (recategorizesLines || tagsSplitLines) {
+        // A tags-only run has locked no parent yet: lock them before the
+        // shown lines are read (I6). Re-locking a parent this transaction
+        // already holds is a no-op.
+        if (tagsSplitLines) {
+          await lockTransactionRows(m, splitParentIds, userId);
+        }
+        if (reportPostings) {
+          lineRestriction = {
+            splitIds: reportPostings.flatMap((row) =>
+              row.splitId ? [row.splitId] : [],
+            ),
+          };
+        } else {
+          lineRestriction = await this.resolveLineRestriction(
+            m,
+            userId,
+            dto,
+            splitParentIds,
+          );
+          const floatFilter = this.resolveFloatFilter(dto);
+          if (floatFilter) {
+            const floatLines = await this.floatSplitRestriction(
+              m,
+              userId,
+              splitParentIds,
+              floatFilter,
+              Array.isArray(lineRestriction) ? lineRestriction : undefined,
+            );
+            lineRestriction = this.withinFloatLines(
+              lineRestriction,
+              floatLines,
+            );
+          }
+        }
+      }
+
+      // Under a filter that draws a split by its lines (a category, tag,
+      // search, range or income/expense view), the tags go on the lines it
+      // showed and the parent keeps its own (issue #3031). With no such
+      // filter, none of a parent's category lines shown, or a parent listed
+      // under a tag filter by a tag it carries itself, the parent takes them
+      // as before. Read under the parent locks above, before the first write.
+      let taggedLines: TaggedSplitLine[] = [];
+      if (tagsSplitLines && lineRestriction !== undefined) {
+        taggedLines = await readShownSplitLineTags(
+          m,
+          userId,
+          splitParentIds,
+          lineRestriction,
+          this.activeTagFilterIds(dto),
+        );
+      }
+      const lineTaggedParentIds = new Set(
+        taggedLines.map((line) => line.transactionId),
       );
 
       // Step 3: Handle balance adjustments for VOID status changes
@@ -404,8 +623,14 @@ export class TransactionBulkUpdateService {
           // When the run sets a category, split parents must not receive it
           // (their category_id stays NULL -- invariant I1), so their UPDATE
           // drops categoryId below.
+          // Nor do the rows the category does not fit: they keep theirs and
+          // take the other fields.
+          const keepsCategory = new Set([
+            ...splitParentIds,
+            ...categoryPlan.refusedIds,
+          ]);
           const fullFieldIds = isUpdatingCategory
-            ? eligibleIds.filter((id) => !splitParentIdSet.has(id))
+            ? eligibleIds.filter((id) => !keepsCategory.has(id))
             : eligibleIds;
           if (fullFieldIds.length > 0) {
             await m
@@ -417,18 +642,29 @@ export class TransactionBulkUpdateService {
               .execute();
           }
 
-          if (isUpdatingCategory && splitParentIds.length > 0) {
-            const splitParentFields = { ...nonStatusFields };
-            delete splitParentFields.categoryId;
-            if (Object.keys(splitParentFields).length > 0) {
+          if (isUpdatingCategory && keepsCategory.size > 0) {
+            const keptCategoryFields = { ...nonStatusFields };
+            delete keptCategoryFields.categoryId;
+            if (Object.keys(keptCategoryFields).length > 0) {
               await m
                 .createQueryBuilder()
                 .update(Transaction)
-                .set(splitParentFields as Partial<Transaction>)
-                .where("id IN (:...ids)", { ids: splitParentIds })
+                .set(keptCategoryFields as Partial<Transaction>)
+                .where("id IN (:...ids)", { ids: [...keepsCategory] })
                 .andWhere("userId = :userId", { userId })
                 .execute();
             }
+          }
+
+          // One category per transfer: the other side of every selected
+          // transfer row follows, when it holds another (INV-CATEGORY-002).
+          if (isUpdatingCategory) {
+            partnerWrites = await this.writePartnersWithSnapshot(
+              m,
+              userId,
+              categoryPlan.partners,
+              dto.categoryId ?? null,
+            );
           }
         }
 
@@ -437,9 +673,36 @@ export class TransactionBulkUpdateService {
             .createQueryBuilder()
             .update(Transaction)
             .set({ status: statusField } as Partial<Transaction>)
-            .where("id IN (:...ids)", { ids: statusIds })
+            .where("id IN (:...ids)", { ids: eligibleIds })
             .andWhere("userId = :userId", { userId })
             .execute();
+
+          // A mirror leg dragged in by `expandTransferCounterparts` only
+          // because its pair crossed the VOID boundary shares the VOID-ness,
+          // never the status the user picked for the leg they selected
+          // (INV-TRANSFER-001): CLEARED/RECONCILED are per-ledger, and
+          // stamping one across used to remove the counterpart's account from
+          // reconciliation candidates its own statement never touched.
+          const eligibleIdSet = new Set(eligibleIds);
+          const draggedCounterpartIds = statusIds.filter(
+            (id) => !eligibleIdSet.has(id),
+          );
+          if (draggedCounterpartIds.length > 0) {
+            await m
+              .createQueryBuilder()
+              .update(Transaction)
+              .set(
+                statusField === TransactionStatus.VOID
+                  ? ({ status: TransactionStatus.VOID } as Partial<Transaction>)
+                  : ({
+                      status: TransactionStatus.UNRECONCILED,
+                      reconciledDate: null,
+                    } as Partial<Transaction>),
+              )
+              .where("id IN (:...ids)", { ids: draggedCounterpartIds })
+              .andWhere("userId = :userId", { userId })
+              .execute();
+          }
         }
 
         // Step 4b: Sync payee/description to linked transfer transactions
@@ -451,10 +714,17 @@ export class TransactionBulkUpdateService {
       // eligible transactions.
       if (isUpdatingTags) {
         await this.tagsService.setTransactionTagsBulk(
-          eligibleIds,
+          eligibleIds.filter((id) => !lineTaggedParentIds.has(id)),
           dto.tagIds ?? [],
           userId,
         );
+        if (taggedLines.length > 0) {
+          await this.tagsService.setSplitTagsBulk(
+            taggedLines.map((line) => line.splitId),
+            dto.tagIds ?? [],
+            userId,
+          );
+        }
 
         // Keep transfer counterparts in step, mirroring the single-edit flow
         // (updateTransfer wrapper): plain transfer legs share tags with their
@@ -470,31 +740,28 @@ export class TransactionBulkUpdateService {
       // Step 4d: Recategorize the split parents' category-kind lines, joined
       // to this transaction. The restriction set is computed with the same
       // expansion the selection uses, so update and selection cannot drift.
-      if (isUpdatingCategory && splitParentIds.length > 0) {
-        const restriction = await this.resolveCategoryRestriction(
-          m,
-          userId,
-          dto,
-        );
+      if (recategorizesLines) {
         changedLines = await this.splitService.bulkRecategorizeCategorySplits(
           userId,
           splitParentIds,
           dto.categoryId ?? null,
-          restriction,
+          lineRestriction,
         );
       }
 
-      snapshot = this.buildSnapshots(
+      const built = this.buildSnapshots(
         parentSnapshot,
         updateFields,
         isUpdatingCategory,
-        splitParentIdSet,
+        new Set([...splitParentIdSet, ...categoryPlan.refusedIds]),
         isUpdatingTags,
         dto.tagIds,
         changedLines,
         dto.categoryId ?? null,
         new Set(snapshotIds.filter((id) => !eligibleIds.includes(id))),
+        taggedLines,
       );
+      snapshot = built;
     });
 
     // Step 5: Trigger net worth recalc for affected accounts (after commit).
@@ -524,13 +791,72 @@ export class TransactionBulkUpdateService {
       Object.keys(updateFields).some((k) => k !== "categoryId") ||
       isUpdatingTags;
     const changedParentIds = new Set(changedLines.map((l) => l.transactionId));
+    // With a Transfer category every split parent's category lines are
+    // skipped for that reason, not for a filter that matched none.
     const skippedSplitParents =
-      isUpdatingCategory && !parentLevelChangesApply
+      isUpdatingCategory &&
+      !parentLevelChangesApply &&
+      !categoryPlan.skipsCategoryLines
         ? splitParentIds.filter((id) => !changedParentIds.has(id))
         : [];
-    const updated = eligibleIds.length - skippedSplitParents.length;
+    // A split parent with a transfer line the view showed is reached by a
+    // Transfer category there (issue #3053), whether or not the line already
+    // held it: decided from the plan, never from what was written, so a rerun
+    // or a line already carrying the category is not reported as kept. The
+    // rest kept their lines'.
+    const transferReachedParentIds = categoryPlan.transferLineParentIds;
+    const transferKeptParents = categoryPlan.skipsCategoryLines
+      ? splitParentIds.filter((id) => !transferReachedParentIds.has(id))
+      : [];
+    const transferSkippedParents =
+      isUpdatingCategory && !parentLevelChangesApply ? transferKeptParents : [];
+    const skippedRefusedRows =
+      isUpdatingCategory && !parentLevelChangesApply
+        ? categoryPlan.refusedIds
+        : [];
+    const skippedIds = new Set([
+      ...skippedSplitParents,
+      ...transferSkippedParents,
+      ...skippedRefusedRows,
+    ]);
+    const updated = eligibleIds.length - skippedIds.size;
 
     const skippedReasons: string[] = [...classifySkippedReasons];
+    const transferName = categoryPlan.categoryName ?? "";
+    if (categoryPlan.refusedIds.length === 1) {
+      skippedReasons.push(
+        tr(
+          "errors.transactions.bulkTransferCategoryOnCategoryRowsOne",
+          `1 transaction kept its category: ${transferName} is a Transfer category; it can go only on a transfer`,
+          { name: transferName },
+        ),
+      );
+    } else if (categoryPlan.refusedIds.length > 1) {
+      skippedReasons.push(
+        tr(
+          "errors.transactions.bulkTransferCategoryOnCategoryRows",
+          `${categoryPlan.refusedIds.length} transactions kept their category: ${transferName} is a Transfer category; it can go only on a transfer`,
+          { count: categoryPlan.refusedIds.length, name: transferName },
+        ),
+      );
+    }
+    if (transferKeptParents.length === 1) {
+      skippedReasons.push(
+        tr(
+          "errors.transactions.bulkTransferCategoryOnSplitLinesOne",
+          `1 split transaction kept its split lines' categories: ${transferName} is a Transfer category; it can go only on a transfer`,
+          { name: transferName },
+        ),
+      );
+    } else if (transferKeptParents.length > 1) {
+      skippedReasons.push(
+        tr(
+          "errors.transactions.bulkTransferCategoryOnSplitLines",
+          `${transferKeptParents.length} split transactions kept their split lines' categories: ${transferName} is a Transfer category; it can go only on a transfer`,
+          { count: transferKeptParents.length, name: transferName },
+        ),
+      );
+    }
     if (skippedSplitParents.length === 1) {
       skippedReasons.push(
         tr(
@@ -551,17 +877,31 @@ export class TransactionBulkUpdateService {
     // WP1b: record the undo entry AFTER the transaction committed (record
     // swallows its own failures, which is only safe outside a transaction --
     // see derived-state-writers.guard.spec.ts). Skipped parents received no
-    // write, so they are excluded from the snapshot.
+    // write, so they are excluded from the snapshot. The other sides of
+    // transfers were written, and are kept even when one is a line of a
+    // skipped parent: its record carries that parent's id.
     if (updated > 0) {
-      const skippedSet = new Set(skippedSplitParents);
       const keep = (row: Record<string, unknown>) =>
-        !skippedSet.has(row.id as string);
-      void this.actionHistoryService.record(userId, {
+        !skippedIds.has(row.id as string);
+      // Awaited: Undo takes the newest entry, so a quick Undo must find this
+      // one and not reach an older entry (a transfer's create). `record`
+      // swallows its own failures.
+      await this.actionHistoryService.record(userId, {
         entityType: "bulk_transaction",
         entityId: null,
         action: "bulk_update",
-        beforeData: { transactions: snapshot.before.filter(keep) },
-        afterData: { transactions: snapshot.after.filter(keep) },
+        beforeData: {
+          transactions: [
+            ...snapshot.before.filter(keep),
+            ...partnerWrites.before,
+          ],
+        },
+        afterData: {
+          transactions: [
+            ...snapshot.after.filter(keep),
+            ...partnerWrites.after,
+          ],
+        },
         description: `Bulk updated ${updated} transaction${updated === 1 ? "" : "s"}`,
         descriptionKey: "bulkUpdatedTransactions",
         descriptionParams: { count: updated },
@@ -570,11 +910,21 @@ export class TransactionBulkUpdateService {
 
     const result: BulkUpdateResult = {
       updated,
-      skipped: classifySkipped + skippedSplitParents.length,
+      skipped: classifySkipped + skippedIds.size,
       skippedReasons,
     };
-    if (changedLines.length > 0) {
-      result.splitLinesUpdated = changedLines.length;
+    // A split's transfer line a Transfer category reached is a line the batch
+    // recategorized too (issue #3053).
+    const transferLinesWritten = partnerWrites.after
+      .filter(
+        (row) =>
+          Array.isArray(row.splits) &&
+          transferReachedParentIds.has(row.id as string),
+      )
+      .reduce((count, row) => count + (row.splits as unknown[]).length, 0);
+    const splitLinesUpdated = changedLines.length + transferLinesWritten;
+    if (splitLinesUpdated > 0) {
+      result.splitLinesUpdated = splitLinesUpdated;
     }
     return result;
   }
@@ -582,9 +932,20 @@ export class TransactionBulkUpdateService {
   async bulkDelete(
     userId: string,
     dto: BulkDeleteDto,
+    readReportPostings?: (m: EntityManager) => Promise<ReportPosting[]>,
   ): Promise<BulkDeleteResult> {
-    const allIds = await this.resolveTransactionIds(userId, dto);
-    if (allIds.length === 0) {
+    if (dto.reportCategoryScope && !readReportPostings)
+      throw reportSelectionChanged();
+    const selectedIds = readReportPostings
+      ? [
+          ...new Set(
+            (await withScopedDb(this.dataSource, readReportPostings)).map(
+              (p) => p.transactionId,
+            ),
+          ),
+        ]
+      : await this.resolveTransactionIds(userId, dto);
+    if (selectedIds.length === 0) {
       return { deleted: 0 };
     }
 
@@ -603,14 +964,74 @@ export class TransactionBulkUpdateService {
           "transaction.linkedTransactionId",
           "transaction.isSplit",
         ])
-        .where("transaction.id IN (:...ids)", { ids: allIds })
+        .where("transaction.id IN (:...ids)", { ids: selectedIds })
         .andWhere("transaction.userId = :userId", { userId })
         .getMany(),
     );
 
+    if (readReportPostings && transactions.length !== selectedIds.length) {
+      throw reportSelectionChanged();
+    }
     if (transactions.length === 0) {
       return { deleted: 0 };
     }
+
+    // The receiving leg of a split transfer is one line of its split, so
+    // deleting it removes that line only (`removeSplit`, the single delete's
+    // path, kenlasko/monize#2366). Not so when the parent is selected too:
+    // deleting the parent wins and takes the whole split, so those legs stay in
+    // the selection below.
+    const selectedIdSet = new Set(transactions.map((t) => t.id));
+    const legSplits = await withScopedDb(this.dataSource, (m) =>
+      m.find(TransactionSplit, {
+        where: { linkedTransactionId: In([...selectedIdSet]) },
+      }),
+    );
+    // A parent whose every line is a selected leg loses all of them: removing
+    // the lines one by one would collapse it at the second-last removal and the
+    // last line would be gone, so that split is deleted whole, as when its
+    // parent is selected. With fewer lines selected, a collapse can only follow
+    // the last removal of that parent, so no later removal meets a missing line.
+    const parentIdsToCheck = [
+      ...new Set(
+        legSplits
+          .map((split) => split.transactionId)
+          .filter((id) => !selectedIdSet.has(id)),
+      ),
+    ];
+    const allLines =
+      parentIdsToCheck.length > 0
+        ? await withScopedDb(this.dataSource, (m) =>
+            m.find(TransactionSplit, {
+              where: { transactionId: In(parentIdsToCheck) },
+            }),
+          )
+        : [];
+    const fullyCovered = new Set(
+      parentIdsToCheck.filter((parentId) =>
+        allLines
+          .filter((line) => line.transactionId === parentId)
+          .every(
+            (line) =>
+              line.linkedTransactionId !== null &&
+              selectedIdSet.has(line.linkedTransactionId),
+          ),
+      ),
+    );
+    const lineRemovals = legSplits
+      .filter(
+        (split) =>
+          !selectedIdSet.has(split.transactionId) &&
+          !fullyCovered.has(split.transactionId),
+      )
+      // Parent then line id: the same order on every run.
+      .sort(
+        (x, y) =>
+          x.transactionId.localeCompare(y.transactionId) ||
+          x.id.localeCompare(y.id),
+      );
+    const lineLegIds = new Set(lineRemovals.map((s) => s.linkedTransactionId));
+    const allIds = selectedIds.filter((id) => !lineLegIds.has(id));
 
     // Every account whose balance this delete touches, including accounts
     // reached only through a linked transfer leg or a split counterpart.
@@ -628,17 +1049,42 @@ export class TransactionBulkUpdateService {
 
     // Balance adjustments and both delete passes commit atomically.
     let deleted = 0;
+    let lineDeleted = 0;
     const touchedSecurityIds = new Set<string>();
     await withScopedDb(this.dataSource, async (m) => {
-      const transactionIdsSet = new Set(transactions.map((t) => t.id));
+      // Each removal locks, checks the reconciled lock and re-totals inside this
+      // transaction, so a refusal anywhere below rolls every line back too.
+      // An Income vs Expenses posting cannot be a receiving transfer leg.
+      // If one appeared since the register read, refuse before removing a line.
+      if (readReportPostings && lineRemovals.length)
+        throw reportSelectionChanged();
+      if (lineRemovals.length > 0) {
+        const parents = await m.find(Transaction, {
+          where: {
+            id: In([...new Set(lineRemovals.map((s) => s.transactionId))]),
+            userId,
+          },
+        });
+        const parentById = new Map(parents.map((p) => [p.id, p]));
+        for (const split of lineRemovals) {
+          const parent = parentById.get(split.transactionId);
+          if (!parent) continue;
+          affectedAccountIds.add(parent.accountId);
+          await this.splitService.removeSplit(parent, split.id, userId);
+          lineDeleted++;
+        }
+      }
+      if (allIds.length === 0) return;
+      const transactionIdsSet = new Set(allIds);
 
       // A split-transfer leg links to its split PARENT, not to a mirror leg.
       // Queuing that link as "the other leg" deleted the parent, cascaded its
       // split rows and left every sibling leg standing with its money: a
       // -100.00 split to B (60.00) and C (40.00), bulk-deleted from B's
       // register, left C at 40.00 with nothing on the other side (A26-H05). So
-      // a selected leg brings its parent's whole set, the way the single
-      // delete does (`removeTransferFromSplitInTransaction`).
+      // a selected leg whose parent is selected too brings the parent's
+      // whole set. A leg alone never reaches here: it was routed to
+      // `removeSplit` above (kenlasko/monize#2366).
       const legParents = await m.find(TransactionSplit, {
         select: { transactionId: true },
         where: { linkedTransactionId: In([...transactionIdsSet]) },
@@ -699,6 +1145,17 @@ export class TransactionBulkUpdateService {
         userId,
       );
       const locked = new Map([...lockedParents, ...lockedRest]);
+      if (readReportPostings) {
+        const current = new Set(
+          (await readReportPostings(m)).map((p) => p.transactionId),
+        );
+        if (
+          current.size !== selectedIdSet.size ||
+          selectedIds.some((id) => !current.has(id) || !locked.has(id))
+        ) {
+          throw reportSelectionChanged();
+        }
+      }
 
       // Every linked leg and split counterpart this delete removes was locked
       // above and lives in `locked`, so its account joins the net-worth
@@ -762,7 +1219,13 @@ export class TransactionBulkUpdateService {
         const { delta, needsRecalc } = deletionBalanceEffect(tx);
         if (delta !== 0) {
           const current = balanceAdjustments.get(tx.accountId) ?? 0;
-          balanceAdjustments.set(tx.accountId, roundMoney(current + delta));
+          // Stored amounts of one account, summed exactly at the column
+          // scale: each delta already carries its currency's places, so
+          // nothing is dropped from a coin's satoshis (INV-MONEY-001).
+          balanceAdjustments.set(
+            tx.accountId,
+            sumMoney([current, delta], MONEY_SCALE),
+          );
         }
         if (needsRecalc) recalcAccountIds.add(tx.accountId);
       }
@@ -811,7 +1274,7 @@ export class TransactionBulkUpdateService {
       touchedSecurityIds,
     );
 
-    return { deleted };
+    return { deleted: deleted + lineDeleted };
   }
 
   private extractUpdateFields(dto: BulkUpdateDto): Partial<Transaction> {
@@ -824,6 +1287,7 @@ export class TransactionBulkUpdateService {
       fields.payeeName = dto.payeeName ?? null;
     }
     if ("categoryId" in dto) {
+      // category-fit-ok: bulkUpdate fits it per row (planCategoryWrite)
       fields.categoryId = dto.categoryId ?? null;
     }
     if ("description" in dto) {
@@ -836,9 +1300,23 @@ export class TransactionBulkUpdateService {
     return fields as Partial<Transaction>;
   }
 
+  /**
+   * How many transactions a bulk update or delete of this selection will act
+   * on: the count the confirmation shows. It is the length of the very id list
+   * the write resolves (`resolveTransactionIds`), so the two cannot drift. The
+   * register's own total can be larger: the bulk selection is scoped to the
+   * caller's own rows (never another joint member's), and its "uncategorized"
+   * and "transfer" category arms take whole rows only, not a split carrying
+   * such a line (INV-REGISTER-002). A report-scoped selection is counted by
+   * TransactionsService.countBulkSelection from the postings its write reads.
+   */
+  async countSelection(userId: string, dto: BulkSelectionDto): Promise<number> {
+    return (await this.resolveTransactionIds(userId, dto)).length;
+  }
+
   private async resolveTransactionIds(
     userId: string,
-    dto: BulkUpdateDto | BulkDeleteDto,
+    dto: BulkSelectionDto,
   ): Promise<string[]> {
     if (dto.mode === "ids") {
       if (!dto.transactionIds || dto.transactionIds.length === 0) {
@@ -869,7 +1347,9 @@ export class TransactionBulkUpdateService {
       await this.applyFilters(m, queryBuilder, userId, dto.filters || {});
 
       if (dto.excludedIds && dto.excludedIds.length > 0) {
-        queryBuilder.andWhere("transaction.id NOT IN (:...excludedIds)", {
+        // One array parameter: an exclusion list may run to many thousand
+        // ids, past PostgreSQL's 65,535 bind parameters as placeholders.
+        queryBuilder.andWhere("NOT (transaction.id = ANY(:excludedIds))", {
           excludedIds: dto.excludedIds,
         });
       }
@@ -1028,17 +1508,174 @@ export class TransactionBulkUpdateService {
   }
 
   /**
+   * Which of the selected split parents' transfer lines the register showed,
+   * the lines a Transfer category reaches (issue #3053); `null` when it showed
+   * none. Each filter narrows as it does for the category lines
+   * (`resolveLineRestriction`): a real category filter to the lines in it,
+   * unless the Transfers filter or an `is:transfer` search drew the split by
+   * its transfer lines; a range, search or tag filter to the lines it matches.
+   * An income/expense view names its postings; a float view shows a split by
+   * its budgeted lines, never a transfer line.
+   */
+  private async resolveTransferLineFilter(
+    m: EntityManager,
+    userId: string,
+    dto: BulkUpdateDto,
+    parentIds: string[],
+    reportPostings: readonly ReportPosting[] | undefined,
+  ): Promise<TransferLineFilter | null> {
+    if (reportPostings) {
+      return {
+        splitIds: reportPostings.flatMap((row) =>
+          row.splitId ? [row.splitId] : [],
+        ),
+      };
+    }
+    if (this.resolveFloatFilter(dto)) return null;
+    const inFilterMode = dto.mode === "filter";
+    const categoryIds =
+      dto.categoryFilterIds ??
+      (inFilterMode ? dto.filters?.categoryIds : undefined);
+    const tagIds = this.activeTagFilterIds(dto);
+    const search =
+      dto.searchFilter ?? (inFilterMode ? dto.filters?.search : "");
+    let lineCategoryIds: string[] | undefined;
+    if (
+      categoryIds &&
+      categoryIds.length > 0 &&
+      !categoryIds.includes("transfer")
+    ) {
+      lineCategoryIds = await this.expandRealCategoryIds(
+        m,
+        userId,
+        categoryIds,
+      );
+      // Only the uncategorized pseudo-id: the register drew no split by a
+      // transfer line, unless a search listed it as a transfer.
+      if (lineCategoryIds === undefined && !searchSelectsTransfersOnly(search))
+        return null;
+    }
+    const rangeOnLines = registerRangeReadsLines({
+      categoryIds,
+      tagIds,
+      search,
+    });
+    const from =
+      dto.amountFilterFrom ??
+      (inFilterMode ? dto.filters?.amountFrom : undefined);
+    const to =
+      dto.amountFilterTo ?? (inFilterMode ? dto.filters?.amountTo : undefined);
+    const splitIds = registerSearchNarrows(search)
+      ? await this.linesMatchingSearch(m, userId, parentIds, search ?? "")
+      : undefined;
+    return {
+      categoryIds: lineCategoryIds,
+      amountFrom: rangeOnLines ? from : undefined,
+      amountTo: rangeOnLines ? to : undefined,
+      splitIds,
+      tagIds,
+    };
+  }
+
+  /**
+   * The budget float filter the register was showing, in either selection
+   * mode: the request's own `floatFilter`, or a filter-mode selection's.
+   */
+  private resolveFloatFilter(
+    dto: BulkUpdateDto,
+  ): FloatRegisterFilter | undefined {
+    const source =
+      dto.floatFilter ??
+      (dto.mode === "filter" && dto.filters?.floatBudgetId !== undefined
+        ? {
+            floatBudgetId: dto.filters.floatBudgetId,
+            floatCategoryId: dto.filters.floatCategoryId,
+          }
+        : undefined);
+    if (!source) return undefined;
+    return {
+      budgetId: source.floatBudgetId,
+      ...(source.floatCategoryId !== undefined
+        ? { categoryId: source.floatCategoryId }
+        : {}),
+    };
+  }
+
+  /**
+   * Under a budget float filter the register drew each split with only the
+   * lines the float counts (issue #2922), so a recategorization rewrites
+   * those lines and no other: the selected parents' lines that pass the
+   * float's own predicate, and the category filter's restriction too when one
+   * was active.
+   */
+  private async floatSplitRestriction(
+    m: EntityManager,
+    userId: string,
+    parentIds: string[],
+    filter: FloatRegisterFilter,
+    categoryRestriction: string[] | undefined,
+  ): Promise<{ splitIds: string[] }> {
+    const float = floatRegisterPostingSql(
+      "t",
+      "s",
+      await resolveFloatRegisterScope(m, userId, filter),
+      "bulkLine",
+    );
+    const qb = m
+      .getRepository(TransactionSplit)
+      .createQueryBuilder("s")
+      .innerJoin("s.transaction", "t")
+      .select("s.id", "id")
+      .where("t.id = ANY(:floatParentIds)", { floatParentIds: parentIds })
+      .andWhere(float.sql, float.params);
+    if (categoryRestriction !== undefined) {
+      qb.andWhere("s.category_id = ANY(:floatLineCategoryIds)", {
+        floatLineCategoryIds: categoryRestriction,
+      });
+    }
+    const rows: Array<{ id: string }> = await qb.getRawMany();
+    return { splitIds: rows.map((row) => row.id) };
+  }
+
+  /**
+   * The line restriction narrowed to the split lines the float counts, when a
+   * float filter was active. The float's lines are already read under the
+   * category restriction (`floatSplitRestriction`), so only a restriction to
+   * named lines (an amount range's) narrows them further.
+   */
+  private withinFloatLines(
+    restriction: string[] | { splitIds: string[] } | undefined,
+    floatLines: { splitIds: string[] },
+  ): { splitIds: string[] } {
+    if (restriction === undefined || Array.isArray(restriction)) {
+      return floatLines;
+    }
+    const named = new Set(restriction.splitIds);
+    return { splitIds: floatLines.splitIds.filter((id) => named.has(id)) };
+  }
+
+  /**
    * The restriction set for split-line recategorization: filter mode with real
    * category UUIDs in the filter yields the descendant-expanded set (matching
    * the selection's own expansion); everything else -- ids mode, no category
    * filter, pseudo-ids only -- is unrestricted (`undefined` = all category
-   * lines), per Truth table A in docs/specs/split-bulk-update.md.
+   * lines), per Truth table A in docs/specs/split-bulk-update.md. The
+   * "uncategorized" pseudo-id then widens or narrows this to the
+   * uncategorized lines in `resolveLineRestriction`, which every write reads.
+   *
+   * Except where the view matched a split by its transfer line (the Transfers
+   * filter without a real category, or an `is:transfer` search term): the
+   * register showed only that line, so no category line is rewritten (an
+   * empty restriction), INV-REPORT-006 and I2.
    */
   private async resolveCategoryRestriction(
     m: EntityManager,
     userId: string,
     dto: BulkUpdateDto,
   ): Promise<string[] | undefined> {
+    const search =
+      dto.searchFilter ?? (dto.mode === "filter" ? dto.filters?.search : "");
+    if (searchSelectsTransfersOnly(search)) return [];
     // The restriction keys off the category filter that was ACTIVE in the UI,
     // not off the selection mode: hand-picked rows arrive as mode "ids" and
     // must still honor the filter the user was looking through, so the client
@@ -1048,8 +1685,161 @@ export class TransactionBulkUpdateService {
       dto.categoryFilterIds ??
       (dto.mode === "filter" ? dto.filters?.categoryIds : undefined);
     if (!categoryIds || categoryIds.length === 0) return undefined;
-    const expanded = await this.expandRealCategoryIds(m, userId, categoryIds);
-    return expanded.length > 0 ? expanded : undefined;
+    // Undefined (pseudo-ids only) leaves the lines unrestricted; an empty
+    // expansion of real ids restricts to no line at all.
+    const realIds = await this.expandRealCategoryIds(m, userId, categoryIds);
+    // Pseudo-ids only, and one is the transfer filter: a split reached it by
+    // its transfer line, or by an uncategorized line, which
+    // resolveLineRestriction adds back.
+    if (realIds === undefined && categoryIds.includes("transfer")) return [];
+    return realIds;
+  }
+
+  /**
+   * The tag filter active in the UI, in either selection mode or an
+   * income/expense view; filter-mode `filters.tagIds` is the fallback, as in
+   * `resolveLineRestriction`.
+   */
+  private activeTagFilterIds(dto: BulkUpdateDto): string[] | undefined {
+    const tagIds =
+      dto.tagFilterIds ??
+      (dto.mode === "filter" || dto.reportCategoryScope
+        ? dto.filters?.tagIds
+        : undefined);
+    return tagIds && tagIds.length > 0 ? tagIds : undefined;
+  }
+
+  /**
+   * The split lines a recategorization may rewrite: the category restriction
+   * (`resolveCategoryRestriction`), widened by the uncategorized lines where
+   * the "uncategorized" pseudo-id is in the filter, and narrowed to the lines
+   * inside the active amount range wherever the register draws a split by its
+   * lines (`registerRangeReadsLines`), and to the lines a search or a tag
+   * filter shows. Under each the register shows only
+   * the matching lines, and a line it hid is never rewritten: a categorized
+   * sibling of an uncategorized line keeps its category
+   * (docs/specs/split-bulk-update.md I2, INV-REPORT-006). An income/expense
+   * view never comes here: its scope rewrites the postings the register
+   * listed (`reportPostings`).
+   */
+  private async resolveLineRestriction(
+    m: EntityManager,
+    userId: string,
+    dto: BulkUpdateDto,
+    parentIds: string[],
+  ): Promise<string[] | { splitIds: string[] } | undefined> {
+    const byCategory = await this.resolveCategoryRestriction(m, userId, dto);
+    const inFilterMode = dto.mode === "filter";
+    const from =
+      dto.amountFilterFrom ??
+      (inFilterMode ? dto.filters?.amountFrom : undefined);
+    const to =
+      dto.amountFilterTo ?? (inFilterMode ? dto.filters?.amountTo : undefined);
+    const categoryIds =
+      dto.categoryFilterIds ??
+      (inFilterMode ? dto.filters?.categoryIds : undefined);
+    const tagIds =
+      dto.tagFilterIds ?? (inFilterMode ? dto.filters?.tagIds : undefined);
+    const search =
+      dto.searchFilter ?? (inFilterMode ? dto.filters?.search : "");
+    // The register's uncategorized arm lists a split by its lines with no
+    // category (transactions.service.ts applyCategoryFilters); a positive
+    // is:transfer term still lists it by its transfer line alone.
+    const uncategorizedLines =
+      !!categoryIds?.includes("uncategorized") &&
+      !searchSelectsTransfersOnly(search);
+    const rangeOnLines =
+      (from !== undefined || to !== undefined) &&
+      registerRangeReadsLines({ categoryIds, tagIds, search });
+    // A search draws a split by the lines it matches at split grain, as the
+    // listing applies it; a line it hid is not rewritten.
+    const searchLines = registerSearchNarrows(search);
+    // A tag filter draws a split by the lines that carry a selected tag, or
+    // by every line when its parent does (tagFilterExistsSql's two arms).
+    const tagLines = tagIds && tagIds.length > 0 ? tagIds : null;
+    const noCategoryLine = Array.isArray(byCategory) && byCategory.length === 0;
+    if (
+      !uncategorizedLines &&
+      (noCategoryLine || (!rangeOnLines && !searchLines && !tagLines))
+    ) {
+      return byCategory;
+    }
+    // Under the pseudo-id the real arm is the restriction's own ids, or none
+    // (an empty array, which matches no line) when the filter names no real
+    // category; otherwise NULL leaves the category unrestricted.
+    const realIds = Array.isArray(byCategory)
+      ? byCategory
+      : uncategorizedLines
+        ? []
+        : null;
+    const matchedLineIds = searchLines
+      ? await this.linesMatchingSearch(m, userId, parentIds, search ?? "")
+      : null;
+    const rows: { id: string }[] = await m.query(
+      `SELECT s.id
+         FROM transaction_splits s
+         JOIN transactions t ON t.id = s.transaction_id
+        WHERE t.user_id = $1
+          AND s.transaction_id = ANY($2)
+          AND s.kind = 'category'
+          AND ($3::uuid[] IS NULL
+               OR s.category_id = ANY($3::uuid[])
+               OR ($6::boolean
+                   AND s.category_id IS NULL
+                   AND s.transfer_account_id IS NULL
+                   AND ${investmentLinkedSplitExclusion("s")}))
+          AND ($4::numeric IS NULL OR s.amount >= $4::numeric)
+          AND ($5::numeric IS NULL OR s.amount <= $5::numeric)
+          AND ($7::uuid[] IS NULL OR s.id = ANY($7::uuid[]))
+          AND ($8::uuid[] IS NULL
+               OR EXISTS (SELECT 1 FROM transaction_tags lr_tt
+                           WHERE lr_tt.transaction_id = s.transaction_id
+                             AND lr_tt.tag_id = ANY($8::uuid[]))
+               OR EXISTS (SELECT 1 FROM transaction_split_tags lr_stt
+                           WHERE lr_stt.transaction_split_id = s.id
+                             AND lr_stt.tag_id = ANY($8::uuid[])))`,
+      [
+        userId,
+        parentIds,
+        realIds,
+        rangeOnLines ? (from ?? null) : null,
+        rangeOnLines ? (to ?? null) : null,
+        uncategorizedLines,
+        matchedLineIds,
+        tagLines,
+      ],
+    );
+    return { splitIds: rows.map((row) => row.id) };
+  }
+
+  /**
+   * The lines of these parents a register search matches at split grain, the
+   * lines the listing hydrates under it (`buildRegisterListingQuery`).
+   */
+  private async linesMatchingSearch(
+    m: EntityManager,
+    userId: string,
+    parentIds: string[],
+    search: string,
+  ): Promise<string[]> {
+    const qb = m
+      .getRepository(Transaction)
+      .createQueryBuilder("transaction")
+      .innerJoin("transaction.splits", "lineSplits")
+      .select("lineSplits.id", "id")
+      .where("transaction.userId = :lineUserId", { lineUserId: userId })
+      .andWhere("transaction.id = ANY(:lineParentIds)", {
+        lineParentIds: parentIds,
+      });
+    await applyTransactionSearch(m, qb, search, {
+      userId,
+      transaction: "transaction",
+      splits: "lineSplits",
+      grain: "split",
+      paramPrefix: "lineSrch",
+    });
+    const rows: { id: string }[] = (await qb.getRawMany()) ?? [];
+    return rows.map((row) => row.id);
   }
 
   /**
@@ -1113,10 +1903,147 @@ export class TransactionBulkUpdateService {
   }
 
   /**
+   * Which selected rows the category fits, and the other side of each
+   * transfer row it reaches (`docs/specs/transfer-categories.md` section
+   * 4.1, "Bulk update"). A Transfer category is written to each selected
+   * transfer row; each selected category row (an ordinary row) keeps its
+   * category and is reported, as is each split parent's set of category
+   * lines. A selected split parent's transfer lines the register showed take
+   * it, with the row each created in the other account (issue #3053). The
+   * category is checked for ownership in the same read.
+   */
+  private async planCategoryWrite(
+    m: EntityManager,
+    userId: string,
+    category: Category | null,
+    eligibleIds: readonly string[],
+    splitParentIds: ReadonlySet<string>,
+    transferLineFilterOf: (
+      parentIds: string[],
+    ) => Promise<TransferLineFilter | null>,
+  ): Promise<BulkCategoryPlan> {
+    const transferCategory =
+      category !== null && !categoryFits(category, "category");
+    const readRows = async () =>
+      (await m.query(
+        `SELECT id, is_transfer AS "isTransfer",
+                linked_transaction_id AS "linkedTransactionId"
+           FROM transactions WHERE id = ANY($1) AND user_id = $2`,
+        [eligibleIds, userId],
+      )) as { id: string; isTransfer: boolean; linkedTransactionId: string }[];
+    // One batch, never a round trip per row (issue #3067).
+    const partnersOf = (
+      rows: Awaited<ReturnType<typeof readRows>>,
+    ): Promise<CategoryPartner[]> =>
+      findCategoryPartners(
+        m,
+        userId,
+        rows.filter((row) => !splitParentIds.has(row.id)),
+      );
+    // The rows a category write reaches are locked before their kind is read
+    // for it, in the protocol's order: split parents (the selected ones and
+    // those whose transfer line a selected row links) first, then every other
+    // row ascending. The unlocked read only says which rows those are.
+    const discovered = await partnersOf(await readRows());
+    const parents = new Set([
+      ...splitParentIds,
+      ...discovered.flatMap((p) => (p.kind === "line" ? [p.parentId] : [])),
+    ]);
+    await lockTransactionRows(m, [...parents], userId);
+    // The selected parents' shown transfer lines, read under the parent locks;
+    // the rows they created are locked with the other rows below.
+    const lineFilter =
+      transferCategory && splitParentIds.size > 0
+        ? await transferLineFilterOf([...splitParentIds])
+        : null;
+    const transferLines = lineFilter
+      ? await readShownTransferLines(m, userId, [...splitParentIds], lineFilter)
+      : [];
+    await lockTransactionRows(
+      m,
+      [
+        ...eligibleIds,
+        ...discovered.flatMap((p) => (p.kind === "leg" ? [p.id] : [])),
+        ...transferLines.flatMap((line) =>
+          line.linkedTransactionId ? [line.linkedTransactionId] : [],
+        ),
+      ].filter((id) => !parents.has(id)),
+      userId,
+    );
+    const rows = await readRows();
+    const refusedIds: string[] = [];
+    for (const row of rows) {
+      if (splitParentIds.has(row.id)) continue;
+      if (category && !categoryFits(category, holderOfRow(row))) {
+        refusedIds.push(row.id);
+      }
+    }
+    const refused = new Set(refusedIds);
+    const partners = await partnersOf(
+      rows.filter((row) => !refused.has(row.id)),
+    );
+    const seen = new Set(partners.map((p) => `${p.kind}:${p.id}`));
+    const linePartners = transferLinePartners(transferLines).filter(
+      (p) => !seen.has(`${p.kind}:${p.id}`),
+    );
+    return {
+      refusedIds,
+      partners: [...partners, ...linePartners],
+      skipsCategoryLines: transferCategory,
+      transferLineParentIds: new Set(
+        transferLines.map((line) => line.parentId),
+      ),
+      categoryName: category?.name ?? null,
+    };
+  }
+
+  /**
+   * Set the other side of each transfer row to the category, and return the
+   * undo snapshot of what changed: the other leg as a row, a split's transfer
+   * line as its parent's changed line.
+   */
+  private async writePartnersWithSnapshot(
+    m: EntityManager,
+    userId: string,
+    partners: readonly CategoryPartner[],
+    categoryId: string | null,
+  ): Promise<BulkUpdateSnapshot> {
+    const before: Record<string, unknown>[] = [];
+    const after: Record<string, unknown>[] = [];
+    // One batch, never a round trip per partner (issue #3067).
+    for (const written of await writeCategoryPartners(
+      m,
+      userId,
+      partners,
+      categoryId,
+    )) {
+      const { partner, accountId } = written;
+      if (partner.kind === "leg") {
+        before.push({ id: partner.id, accountId, categoryId: written.before });
+        after.push({ id: partner.id, accountId, categoryId });
+      } else {
+        before.push({
+          id: partner.parentId,
+          accountId,
+          splits: [{ id: partner.id, categoryId: written.before }],
+        });
+        after.push({
+          id: partner.parentId,
+          accountId,
+          splits: [{ id: partner.id, categoryId }],
+        });
+      }
+    }
+    return { before, after };
+  }
+
+  /**
    * Assemble the before/after snapshots for the Action History record. Split
    * parents never carry `categoryId` in either side (undo/redo must not write a
    * parent category onto a split -- invariant I1); their changed lines ride
-   * along as `splits: [{ id, categoryId }]`.
+   * along as `splits: [{ id, categoryId?, tagIds? }]`, each key present only
+   * when the batch wrote it. A parent whose lines took the tags carries no
+   * `tagIds` of its own: its tags were not written (issue #3031).
    */
   private buildSnapshots(
     parentSnapshot: {
@@ -1136,11 +2063,34 @@ export class TransactionBulkUpdateService {
      * updateFields or the tag set, which apply only to the selected rows.
      */
     statusOnlyIdSet: Set<string> = new Set(),
+    taggedLines: readonly TaggedSplitLine[] = [],
   ): BulkUpdateSnapshot {
-    const linesByParent = new Map<string, ChangedSplitLine[]>();
+    type LineEntry = {
+      before: Record<string, unknown>;
+      after: Record<string, unknown>;
+    };
+    // Per parent, per line: the category and the tags the batch wrote.
+    const linesByParent = new Map<string, Map<string, LineEntry>>();
+    const entryFor = (transactionId: string, splitId: string): LineEntry => {
+      const lines =
+        linesByParent.get(transactionId) ?? new Map<string, LineEntry>();
+      linesByParent.set(transactionId, lines);
+      const entry = lines.get(splitId) ?? {
+        before: { id: splitId },
+        after: { id: splitId },
+      };
+      lines.set(splitId, entry);
+      return entry;
+    };
     for (const line of changedLines) {
-      const list = linesByParent.get(line.transactionId) ?? [];
-      linesByParent.set(line.transactionId, [...list, line]);
+      const entry = entryFor(line.transactionId, line.splitId);
+      entry.before.categoryId = line.previousCategoryId;
+      entry.after.categoryId = newCategoryId;
+    }
+    for (const line of taggedLines) {
+      const entry = entryFor(line.transactionId, line.splitId);
+      entry.before.tagIds = line.previousTagIds;
+      entry.after.tagIds = newTagIds ?? [];
     }
 
     const before: Record<string, unknown>[] = [];
@@ -1153,7 +2103,18 @@ export class TransactionBulkUpdateService {
 
       const beforeRow: Record<string, unknown> = { ...row };
       const afterRow: Record<string, unknown> = statusOnly
-        ? { id, accountId: row.accountId, status: updateFields.status }
+        ? {
+            id,
+            accountId: row.accountId,
+            // What the batch wrote the row: its pair's VOID-ness, never the
+            // status the user picked for the selected leg (INV-TRANSFER-001).
+            status:
+              updateFields.status === undefined
+                ? undefined
+                : updateFields.status === TransactionStatus.VOID
+                  ? TransactionStatus.VOID
+                  : TransactionStatus.UNRECONCILED,
+          }
         : {
             id,
             accountId: row.accountId,
@@ -1164,21 +2125,16 @@ export class TransactionBulkUpdateService {
         delete afterRow.categoryId;
       }
 
-      if (isUpdatingTags && !statusOnly) {
+      const lines = [...(linesByParent.get(id)?.values() ?? [])];
+      const linesTookTags = lines.some((line) => "tagIds" in line.after);
+      if (isUpdatingTags && !statusOnly && !linesTookTags) {
         beforeRow.tagIds = parentSnapshot.tagsByTransaction.get(id) ?? [];
         afterRow.tagIds = newTagIds ?? [];
       }
 
-      const lines = linesByParent.get(id);
-      if (lines && lines.length > 0) {
-        beforeRow.splits = lines.map((l) => ({
-          id: l.splitId,
-          categoryId: l.previousCategoryId,
-        }));
-        afterRow.splits = lines.map((l) => ({
-          id: l.splitId,
-          categoryId: newCategoryId,
-        }));
+      if (lines.length > 0) {
+        beforeRow.splits = lines.map((line) => line.before);
+        afterRow.splits = lines.map((line) => line.after);
       }
 
       before.push(beforeRow);
@@ -1190,9 +2146,9 @@ export class TransactionBulkUpdateService {
 
   /**
    * For transfer transactions in the batch, apply payee and description
-   * updates to their linked counterparts so both sides stay in sync.
-   * Category is NOT synced because each side of a transfer may use
-   * different categories (e.g. "Transfer In" vs "Transfer Out").
+   * updates to their linked counterparts so both sides stay in sync. The
+   * category follows by its own rule, one category per transfer, in
+   * `writeCategoryPartners` (INV-CATEGORY-002).
    */
   private async syncLinkedTransfers(
     m: EntityManager,
@@ -1414,11 +2370,17 @@ export class TransactionBulkUpdateService {
    * leg of each selected split parent. The crossing is decided later, on the
    * locked rows; this set only has to contain whatever that decision can pick.
    * Split parents come back apart from the rest so they can be locked first.
+   *
+   * `withOwningParents`, when the same batch sets a category: the split parent
+   * whose transfer line a selected row links is among the parents too, since
+   * the category write reaches that line (INV-CATEGORY-002) and a parent is
+   * locked before any of its legs.
    */
   private async discoverStatusLockSet(
     m: EntityManager,
     userId: string,
     eligibleIds: string[],
+    withOwningParents = false,
   ): Promise<{ parentIds: string[]; rowIds: string[] }> {
     const rows = await m
       .getRepository(Transaction)
@@ -1427,7 +2389,7 @@ export class TransactionBulkUpdateService {
       .where("t.id IN (:...ids)", { ids: eligibleIds })
       .andWhere("t.userId = :userId", { userId })
       .getMany();
-    const parentIds = rows.filter((t) => t.isSplit).map((t) => t.id);
+    const selectedParentIds = rows.filter((t) => t.isSplit).map((t) => t.id);
 
     // A split-transfer leg's link names its split PARENT, which the expansion
     // never writes (see expandTransferCounterparts), so only a plain leg's
@@ -1439,10 +2401,18 @@ export class TransactionBulkUpdateService {
       transferLegIds.length > 0
         ? await m.find(TransactionSplit, {
             where: { linkedTransactionId: In(transferLegIds) },
-            select: ["id", "linkedTransactionId"],
+            select: ["id", "linkedTransactionId", "transactionId"],
           })
         : [];
     const splitLegIds = new Set(owningSplits.map((s) => s.linkedTransactionId));
+    const parentIds = [
+      ...new Set([
+        ...selectedParentIds,
+        ...(withOwningParents
+          ? owningSplits.map((split) => split.transactionId)
+          : []),
+      ]),
+    ];
     const mirrorIds = rows
       .filter(
         (t) => t.isTransfer && t.linkedTransactionId && !splitLegIds.has(t.id),
@@ -1450,10 +2420,10 @@ export class TransactionBulkUpdateService {
       .map((t) => t.linkedTransactionId as string);
 
     const parentLegIds =
-      parentIds.length > 0
+      selectedParentIds.length > 0
         ? (
             await m.find(TransactionSplit, {
-              where: { transactionId: In(parentIds) },
+              where: { transactionId: In(selectedParentIds) },
               select: ["id", "linkedTransactionId"],
             })
           )
@@ -1617,8 +2587,36 @@ export class TransactionBulkUpdateService {
     userId: string,
     filters: BulkUpdateFilterDto,
   ): Promise<void> {
+    // The register's list request never asks for investment brokerage rows,
+    // so the register never shows one and a select-all must never reach one.
+    queryBuilder.leftJoin("transaction.account", "bulkAccount");
+    queryBuilder.andWhere(brokerageExclusionForEntity("bulkAccount"));
+
+    // Status, entry currency, attachments and the KEY:VALUE tag filter, parsed
+    // and applied as the register's listing does, so the rows a select-all
+    // reaches are the rows the person saw and the count they confirmed.
+    applyRegisterRowNarrowing(
+      queryBuilder,
+      "transaction",
+      {
+        statuses: filters.statuses,
+        originalCurrencyCodes: normalizeCurrencyCodes(
+          filters.originalCurrencyCodes,
+        ),
+        hasAttachments: filters.hasAttachments,
+        tagKeyFilter: parseTagKeyFilter(
+          filters.tagKey,
+          filters.tagKeyOp,
+          filters.tagKeyValue,
+        ),
+      },
+      "bulk",
+    );
+
+    // Each request-supplied id list binds as ONE array parameter
+    // (`= ANY(:ids)`), never a placeholder per id.
     if (filters.accountIds && filters.accountIds.length > 0) {
-      queryBuilder.andWhere("transaction.accountId IN (:...accountIds)", {
+      queryBuilder.andWhere("transaction.accountId = ANY(:accountIds)", {
         accountIds: filters.accountIds,
       });
     }
@@ -1644,60 +2642,95 @@ export class TransactionBulkUpdateService {
         filters.categoryIds,
       );
     }
+    // The split alias the line-level arms (category, search, tag) share.
+    let lineAlias: string | undefined = categorySplitsJoined
+      ? "filterSplits"
+      : undefined;
 
-    if (filters.payeeIds && filters.payeeIds.length > 0) {
-      queryBuilder.andWhere("transaction.payeeId IN (:...payeeIds)", {
-        payeeIds: filters.payeeIds,
-      });
+    applyPayeeFilter(queryBuilder, "transaction.payeeId", filters);
+
+    if (filters.floatBudgetId !== undefined) {
+      // The float's postings (issue #2922), on the line alias the category,
+      // search and tag arms share, so one line has to satisfy all of them.
+      if (lineAlias === undefined) {
+        queryBuilder.leftJoin("transaction.splits", "floatSplits");
+        lineAlias = "floatSplits";
+      }
+      const float = floatRegisterPostingSql(
+        "transaction",
+        lineAlias,
+        await resolveFloatRegisterScope(m, userId, {
+          budgetId: filters.floatBudgetId,
+          ...(filters.floatCategoryId !== undefined
+            ? { categoryId: filters.floatCategoryId }
+            : {}),
+        }),
+        "bulk",
+      );
+      queryBuilder.andWhere(float.sql, float.params);
     }
 
     if (filters.search && filters.search.trim()) {
       // Split grain, so the selection is the transactions the register lists.
       // Which lines of a selected split a category change rewrites is still
       // `resolveCategoryRestriction`'s decision, read from the category filter
-      // alone. The category filter joins `filterSplits` only for real
-      // category ids; with none (no filter, or only the uncategorized and
-      // transfer pseudo-ids) the search joins its own alias.
-      if (!categorySplitsJoined) {
+      // and the search (resolveCategoryRestriction). The category filter
+      // joins `filterSplits` for real category ids and for the transfer
+      // pseudo-id; otherwise the search joins its own alias, unless the float
+      // filter already joined one.
+      if (lineAlias === undefined) {
         queryBuilder.leftJoin("transaction.splits", "searchSplits");
+        lineAlias = "searchSplits";
       }
       await applyTransactionSearch(m, queryBuilder, filters.search, {
         userId,
         transaction: "transaction",
-        splits: categorySplitsJoined ? "filterSplits" : "searchSplits",
+        splits: lineAlias,
         grain: "split",
         paramPrefix: "srch",
       });
     }
 
+    if (filters.tagIds && filters.tagIds.length > 0) {
+      // Split-aware, as the listing: a tag on the parent, or on a split line.
+      // The line's tags are joined off the SAME split alias the category and
+      // search arms filter, so with those filters one line has to satisfy
+      // all of them, as on the register. A separate alias let line 1 match
+      // the category and line 2 the tag, selecting a row the register hid.
+      if (lineAlias === undefined) {
+        queryBuilder.leftJoin("transaction.splits", "tagSplits");
+        lineAlias = "tagSplits";
+      }
+      queryBuilder.leftJoin("transaction.tags", "filterTags");
+      queryBuilder.leftJoin(`${lineAlias}.tags`, "filterSplitTags");
+      queryBuilder.andWhere(
+        new Brackets((qb) => {
+          qb.where("filterTags.id = ANY(:filterTagIds)", {
+            filterTagIds: filters.tagIds,
+          }).orWhere("filterSplitTags.id = ANY(:filterTagIds)");
+        }),
+      );
+    }
+
+    // The register's range: on a split's matching line where its category or
+    // tag filter draws the split by its lines (registerRangeReadsLines), so
+    // a select-all reaches the split the register lists for its shown line.
+    // The uncategorized arm takes whole rows only, so with no split alias
+    // joined the parent's amount is the row's.
+    const rangeAmount =
+      lineAlias !== undefined && registerRangeReadsLines(filters)
+        ? `COALESCE(${lineAlias}.amount, transaction.amount)`
+        : "transaction.amount";
     if (filters.amountFrom !== undefined) {
-      queryBuilder.andWhere("transaction.amount >= :amountFrom", {
+      queryBuilder.andWhere(`${rangeAmount} >= :amountFrom`, {
         amountFrom: filters.amountFrom,
       });
     }
 
     if (filters.amountTo !== undefined) {
-      queryBuilder.andWhere("transaction.amount <= :amountTo", {
+      queryBuilder.andWhere(`${rangeAmount} <= :amountTo`, {
         amountTo: filters.amountTo,
       });
-    }
-
-    if (filters.tagIds && filters.tagIds.length > 0) {
-      // Split-aware, mirroring findAll: a tag on the parent or on any split
-      // line matches. A dedicated splits alias avoids depending on the joins
-      // the category/search branches may or may not have added.
-      queryBuilder.leftJoin("transaction.tags", "filterTags");
-      queryBuilder.leftJoin("transaction.splits", "tagSplits");
-      queryBuilder.leftJoin("tagSplits.tags", "filterSplitTags");
-      queryBuilder.andWhere(
-        new Brackets((qb) => {
-          qb.where("filterTags.id IN (:...filterTagIds)", {
-            filterTagIds: filters.tagIds,
-          }).orWhere("filterSplitTags.id IN (:...filterTagIds)", {
-            filterTagIds: filters.tagIds,
-          });
-        }),
-      );
     }
   }
 
@@ -1705,17 +2738,20 @@ export class TransactionBulkUpdateService {
    * The real (non-pseudo) category ids of a filter, descendant-expanded.
    * Written once so the selection predicate (applyCategoryFilters) and the
    * split-line recategorization restriction (resolveCategoryRestriction)
-   * cannot drift apart. Returns [] when the filter holds only pseudo-ids.
+   * cannot drift apart. Returns undefined when the filter holds only
+   * pseudo-ids (no real-category arm), and an EMPTY array when it names real
+   * ids none of which is the person's category: that arm then matches nothing,
+   * never everything.
    */
   private async expandRealCategoryIds(
     m: EntityManager,
     userId: string,
     categoryIds: string[],
-  ): Promise<string[]> {
+  ): Promise<string[] | undefined> {
     const regularCategoryIds = categoryIds.filter(
       (id) => id !== "uncategorized" && id !== "transfer",
     );
-    if (regularCategoryIds.length === 0) return [];
+    if (regularCategoryIds.length === 0) return undefined;
     return getAllCategoryIdsWithChildren(
       m.getRepository(Category),
       userId,
@@ -1725,8 +2761,8 @@ export class TransactionBulkUpdateService {
 
   /**
    * Applies the category filter. Returns whether it joined `filterSplits`,
-   * which it does only for real category ids; the search reuses that alias
-   * so both filters read the same split line.
+   * which it does for real category ids and for the transfer pseudo-id; the
+   * search reuses that alias so both filters read the same split line.
    */
   private async applyCategoryFilters(
     m: EntityManager,
@@ -1739,20 +2775,25 @@ export class TransactionBulkUpdateService {
 
     let hasCondition = false;
 
-    // Expansion always contains its seed ids, so a non-empty real-id filter
-    // yields a non-empty expansion and the outer condition is unchanged.
-    const uniqueCategoryIds = await this.expandRealCategoryIds(
+    // Undefined when the filter names no real category. An empty array still
+    // adds its arm: real ids none of which is the person's match no row, and
+    // dropping the arm would widen the selection to every row.
+    const realCategoryIds = await this.expandRealCategoryIds(
       m,
       userId,
       categoryIds,
     );
 
-    if (hasUncategorized || hasTransfer || uniqueCategoryIds.length > 0) {
+    if (hasUncategorized || hasTransfer || realCategoryIds !== undefined) {
       if (hasUncategorized) {
         queryBuilder.leftJoin("transaction.account", "filterAccount");
       }
 
-      if (uniqueCategoryIds.length > 0) {
+      // The transfer arm reads a split's transfer line as the register does
+      // (INV-REPORT-006), so it joins the split alias the real-category arm
+      // and the search share.
+      const joinsSplits = realCategoryIds !== undefined || hasTransfer;
+      if (joinsSplits) {
         queryBuilder.leftJoin("transaction.splits", "filterSplits");
       }
 
@@ -1770,27 +2811,31 @@ export class TransactionBulkUpdateService {
           if (hasTransfer) {
             const method = hasCondition ? "orWhere" : "where";
             hasCondition = true;
-            qb[method]("transaction.isTransfer = true");
+            // A whole transfer row or a split by its transfer line, the rows
+            // the register lists (INV-REPORT-006). A split selected this way
+            // keeps its category lines: resolveCategoryRestriction rewrites
+            // none of them (docs/specs/split-bulk-update.md I2).
+            qb[method](
+              "(transaction.isTransfer = true OR filterSplits.transferAccountId IS NOT NULL)",
+            );
           }
-          if (uniqueCategoryIds.length > 0) {
+          if (realCategoryIds !== undefined) {
             const method = hasCondition ? "orWhere" : "where";
             hasCondition = true;
+            // One array parameter for both arms, never a placeholder per id.
             qb[method](
               new Brackets((inner) => {
                 inner
-                  .where("transaction.categoryId IN (:...filterCategoryIds)", {
-                    filterCategoryIds: uniqueCategoryIds,
+                  .where("transaction.categoryId = ANY(:filterCategoryIds)", {
+                    filterCategoryIds: realCategoryIds,
                   })
-                  .orWhere(
-                    "filterSplits.categoryId IN (:...filterCategoryIds)",
-                    { filterCategoryIds: uniqueCategoryIds },
-                  );
+                  .orWhere("filterSplits.categoryId = ANY(:filterCategoryIds)");
               }),
             );
           }
         }),
       );
     }
-    return uniqueCategoryIds.length > 0;
+    return realCategoryIds !== undefined || hasTransfer;
   }
 }

@@ -4,8 +4,12 @@ import { NormalTransactionFields } from './NormalTransactionFields';
 import { Account } from '@/types/account';
 import { Payee } from '@/types/payee';
 import { useTourStore } from '@/store/tourStore';
+import { clearCurrencyDecimals, registerCurrencyDecimals } from '@/lib/currency-decimals';
+import { getSelectByLabel } from '@/test/icon-select';
+import { usePreferencesStore } from '@/store/preferencesStore';
 
-vi.mock('@/lib/format', () => ({
+vi.mock('@/lib/format', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/format')>()),
   getCurrencySymbol: (code: string) => (code === 'USD' ? 'US$' : '$'),
   getDecimalPlacesForCurrency: () => 2,
 }));
@@ -43,8 +47,8 @@ vi.mock('@/components/ui/Combobox', () => ({
 }));
 
 vi.mock('@/components/ui/CurrencyInput', () => ({
-  CurrencyInput: ({ label, value, onChange, error, prefix }: any) => (
-    <div data-testid={`currency-input-${label}`}>
+  CurrencyInput: ({ label, value, onChange, error, prefix, decimalPlaces }: any) => (
+    <div data-testid={`currency-input-${label}`} data-decimal-places={decimalPlaces ?? ''}>
       <label>{label}</label>
       {prefix && <span data-testid={`currency-prefix-${label}`}>{prefix}</span>}
       <input
@@ -78,7 +82,7 @@ function createAccount(overrides: Partial<Account> = {}): Account {
     closedDate: null,
     isFavourite: false,
     favouriteSortOrder: 0,
-    excludeFromNetWorth: false,
+    excludeFromNetWorth: false, isTaxAdvantaged: false,
     paymentAmount: null,
     paymentFrequency: null,
     paymentStartDate: null,
@@ -153,10 +157,32 @@ describe('NormalTransactionFields', () => {
   };
 
   beforeEach(() => {
+    // One test sets a CAD default currency; every other test starts without one.
+    usePreferencesStore.setState({ preferences: null });
     vi.clearAllMocks();
     // No tour running by default, so a tour started in one test cannot leak
     // its form constraints into the next.
     useTourStore.setState({ active: null });
+  });
+
+  it('enters a registered coin amount at its own places, and an ISO one at the default', () => {
+    registerCurrencyDecimals([{ code: 'BTC', decimalPlaces: 4 }]);
+    try {
+      const { unmount } = render(
+        <NormalTransactionFields {...defaultProps} watchedCurrencyCode="BTC" />,
+      );
+      expect(screen.getByTestId('currency-input-Amount')).toHaveAttribute('data-decimal-places', '4');
+      unmount();
+      render(<NormalTransactionFields {...defaultProps} />);
+      expect(screen.getByTestId('currency-input-Amount')).toHaveAttribute('data-decimal-places', '2');
+    } finally {
+      clearCurrencyDecimals();
+    }
+  });
+
+  it('enters a coin amount at the column scale before the registry has loaded', () => {
+    render(<NormalTransactionFields {...defaultProps} watchedCurrencyCode="BTC" />);
+    expect(screen.getByTestId('currency-input-Amount')).toHaveAttribute('data-decimal-places', '8');
   });
 
   it('renders Account select', () => {
@@ -261,9 +287,9 @@ describe('NormalTransactionFields', () => {
       />
     );
 
-    const accountSelect = screen.getByLabelText('Account');
+    const accountSelect = getSelectByLabel('Account');
     const options = Array.from(accountSelect.querySelectorAll('option'));
-    const optionLabels = options.map(o => o.textContent);
+    const optionLabels = options.map(o => o.label);
 
     expect(optionLabels).toContain('Chequing (CAD)');
     expect(optionLabels).not.toContain('Brokerage (CAD)');
@@ -280,9 +306,9 @@ describe('NormalTransactionFields', () => {
       />
     );
 
-    const accountSelect = screen.getByLabelText('Account');
+    const accountSelect = getSelectByLabel('Account');
     const options = Array.from(accountSelect.querySelectorAll('option'));
-    const optionLabels = options.map(o => o.textContent);
+    const optionLabels = options.map(o => o.label);
 
     expect(optionLabels).toContain('Open Account (CAD)');
     expect(optionLabels).not.toContain('Closed Account (CAD) (Closed)');
@@ -299,9 +325,9 @@ describe('NormalTransactionFields', () => {
       />
     );
 
-    const accountSelect = screen.getByLabelText('Account');
+    const accountSelect = getSelectByLabel('Account');
     const options = Array.from(accountSelect.querySelectorAll('option'));
-    const optionLabels = options.map(o => o.textContent);
+    const optionLabels = options.map(o => o.label);
 
     expect(optionLabels).toContain('Closed Account (CAD) (Closed)');
   });
@@ -318,10 +344,10 @@ describe('NormalTransactionFields', () => {
       />
     );
 
-    const accountSelect = screen.getByLabelText('Account');
+    const accountSelect = getSelectByLabel('Account');
     const options = Array.from(accountSelect.querySelectorAll('option'));
     // First option is the placeholder
-    const accountLabels = options.slice(1).map(o => o.textContent);
+    const accountLabels = options.slice(1).map(o => o.label);
 
     expect(accountLabels).toEqual([
       'Alpha Account (CAD)',
@@ -345,7 +371,7 @@ describe('NormalTransactionFields', () => {
 
     const payeeSelect = screen.getByTestId('combobox-select-Payee');
     const options = Array.from(payeeSelect.querySelectorAll('option'));
-    const labels = options.map(o => o.textContent);
+    const labels = options.map(o => o.label);
 
     expect(labels).toContain('Grocery Store');
     expect(labels).toContain('Gas Station');
@@ -393,7 +419,7 @@ describe('NormalTransactionFields', () => {
 
     const categorySelect = screen.getByTestId('combobox-select-Category');
     const options = Array.from(categorySelect.querySelectorAll('option'));
-    const labels = options.map(o => o.textContent);
+    const labels = options.map(o => o.label);
 
     expect(labels).toContain('Groceries');
     expect(labels).toContain('Entertainment');
@@ -477,21 +503,24 @@ describe('NormalTransactionFields', () => {
     expect(screen.getAllByText('Split Transaction')[0]).toBeEnabled();
   });
 
-  it('includes currency code in account labels', () => {
+  it('includes the currency code only for accounts outside the default currency', () => {
+    // A CAD user: their CAD accounts need no code, the USD one does.
+    usePreferencesStore.setState({ preferences: { defaultCurrency: 'CAD' } as never });
     const usdAccount = createAccount({ id: 'acc-usd', name: 'US Savings', currencyCode: 'USD' });
 
     render(
       <NormalTransactionFields
         {...defaultProps}
-        accounts={[usdAccount]}
+        accounts={[usdAccount, createAccount({ id: 'acc-cad', name: 'Chequing', currencyCode: 'CAD' })]}
       />
     );
 
-    const accountSelect = screen.getByLabelText('Account');
+    const accountSelect = getSelectByLabel('Account');
     const options = Array.from(accountSelect.querySelectorAll('option'));
-    const labels = options.map(o => o.textContent);
+    const labels = options.map(o => o.label);
 
     expect(labels).toContain('US Savings (USD)');
+    expect(labels).toContain('Chequing');
   });
 
   it('shows the first option as "Select account..." placeholder', () => {
@@ -502,10 +531,10 @@ describe('NormalTransactionFields', () => {
       />
     );
 
-    const accountSelect = screen.getByLabelText('Account');
+    const accountSelect = getSelectByLabel('Account');
     const firstOption = accountSelect.querySelector('option');
 
-    expect(firstOption?.textContent).toBe('Select account...');
+    expect(firstOption?.label).toBe('Select account...');
     expect(firstOption?.value).toBe('');
   });
 

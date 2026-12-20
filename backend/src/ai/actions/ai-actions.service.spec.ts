@@ -1,10 +1,17 @@
-import { BadRequestException, ForbiddenException } from "@nestjs/common";
+import { getRequestContext } from "../../common/request-context";
+import {
+  BadRequestException,
+  ForbiddenException,
+  Logger,
+} from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { createHash } from "crypto";
 import {
   AiActionsService,
   AI_ACTION_CLAIM_PURPOSE,
+  describeValidationFailure,
 } from "./ai-actions.service";
+import { ValidationError } from "class-validator";
 import { PostCommitFailure } from "../../common/post-commit-failure";
 import { AiActionSigningService } from "./ai-action-signing.service";
 import { AiWriteLimiter, AI_DAILY_WRITE_LIMIT } from "./ai-write-limiter";
@@ -18,12 +25,14 @@ import {
   CreateInvestmentTransactionsDescriptor,
   UpdateTransactionDescriptor,
   DeleteTransactionDescriptor,
+  DeleteCashLegSplitsDescriptor,
   UpdateInvestmentTransactionDescriptor,
   DeleteInvestmentTransactionDescriptor,
   TransactionRowDescriptor,
   InvestmentTransactionRowDescriptor,
   AiActionDescriptor,
 } from "./ai-action.types";
+import { InvestmentChargeKind } from "../../securities/entities/investment-transaction-charge.entity";
 import { InvestmentAction } from "../../securities/entities/investment-transaction.entity";
 import { ConfirmAiActionDto } from "./dto/confirm-ai-action.dto";
 import {
@@ -53,6 +62,11 @@ describe("AiActionsService", () => {
   let limiter: AiWriteLimiter;
   let counters: AuthAttemptCounterMock;
   let transactions: Record<string, jest.Mock>;
+  let jointRegister: {
+    createInAccount: jest.Mock;
+    updateInAccount: jest.Mock;
+    removeInAccount: jest.Mock;
+  };
   let payees: Record<string, jest.Mock>;
   let investments: Record<string, jest.Mock>;
   let securities: Record<string, jest.Mock>;
@@ -82,7 +96,8 @@ describe("AiActionsService", () => {
       update: jest.fn().mockResolvedValue({ id: TX }),
       updateSplits: jest.fn().mockResolvedValue([]),
       remove: jest.fn().mockResolvedValue(undefined),
-      removeAny: jest.fn().mockResolvedValue(undefined),
+      removeAny: jest.fn().mockResolvedValue([]),
+      unsplitInvestmentCashLeg: jest.fn().mockResolvedValue({ id: TX }),
       createBulk: jest.fn(),
       createTransfer: jest.fn().mockResolvedValue({
         fromTransaction: { id: "tf-1" },
@@ -98,6 +113,11 @@ describe("AiActionsService", () => {
       update: jest.fn().mockResolvedValue({ id: "payee-1" }),
       remove: jest.fn().mockResolvedValue(undefined),
       findOrCreate: jest.fn().mockResolvedValue({ id: PAYEE2 }),
+      mergePayees: jest.fn().mockResolvedValue({
+        transactionsMigrated: 3,
+        aliasAdded: true,
+        sourcePayeeDeleted: true,
+      }),
     };
     investments = {
       create: jest.fn().mockResolvedValue({ id: "inv-tx-new" }),
@@ -126,6 +146,24 @@ describe("AiActionsService", () => {
       markTradeApplied: jest.fn().mockResolvedValue(undefined),
       isExemptFromWriteLimit: jest.fn().mockResolvedValue(false),
     };
+    // The door every create commits through: the user's own account goes on
+    // to `transactions.create`, as `JointRegisterService.createInAccount` does.
+    jointRegister = {
+      createInAccount: jest.fn((user: string, dto: unknown, options: unknown) =>
+        transactions.create(user, dto, options),
+      ),
+      // The user's own rows go on to the transactions service, as the real
+      // doors do; the joint branch is JointRegisterService's own spec.
+      updateInAccount: jest.fn(
+        (user: string, id: string, dto: unknown, options: unknown) =>
+          transactions.update(user, id, dto, options),
+      ),
+      removeInAccount: jest.fn((user: string, id: string, options?: unknown) =>
+        options === undefined
+          ? transactions.removeAny(user, id)
+          : transactions.removeAny(user, id, undefined, options),
+      ),
+    };
     service = new AiActionsService(
       transactions as never,
       payees as never,
@@ -140,6 +178,11 @@ describe("AiActionsService", () => {
       {} as never,
       aiReviewRequests as never,
       scheduled as never,
+      {} as never,
+      jointRegister as never,
+      {} as never,
+      {} as never,
+      {} as never,
     );
   });
 
@@ -213,6 +256,43 @@ describe("AiActionsService", () => {
     expect(result).toEqual({ type: "create_transaction", id: "tx-new" });
   });
 
+  it("commits a create through the door that routes a joint account to the joint register (issue #2953)", async () => {
+    // The real door sends an account the user does not own through
+    // `JointRegisterService.create`; the confirm only has to use it.
+    jointRegister.createInAccount.mockResolvedValueOnce({ id: "joint-tx" });
+    const descriptor = createTxDescriptor({ payeeId: PAYEE });
+    const result = await service.confirm(USER, dtoFor(descriptor));
+
+    expect(jointRegister.createInAccount).toHaveBeenCalledWith(
+      USER,
+      expect.objectContaining({ accountId: ACC, payeeId: PAYEE }),
+      { createPayeeIfMissing: false },
+    );
+    expect(transactions.create).not.toHaveBeenCalled();
+    expect(result).toEqual({ type: "create_transaction", id: "joint-tx" });
+  });
+
+  it("creates a foreign-currency entry with the signed figures, through the DTO's validation", async () => {
+    const descriptor = createTxDescriptor({
+      amount: -110,
+      originalAmount: -100,
+      originalCurrencyCode: "EUR",
+      exchangeRate: 1.1,
+    });
+    await service.confirm(USER, dtoFor(descriptor));
+    expect(transactions.create).toHaveBeenCalledWith(
+      USER,
+      expect.objectContaining({
+        amount: -110,
+        currencyCode: "USD",
+        originalAmount: -100,
+        originalCurrencyCode: "EUR",
+        exchangeRate: 1.1,
+      }),
+      { createPayeeIfMissing: false },
+    );
+  });
+
   it("links the resolved payee when the descriptor carries a payeeId", async () => {
     const descriptor = createTxDescriptor({ payeeId: PAYEE });
     await service.confirm(USER, dtoFor(descriptor));
@@ -262,6 +342,45 @@ describe("AiActionsService", () => {
       { createPayeeIfMissing: false },
     );
     expect(result).toEqual({ type: "create_transaction", id: "tx-new" });
+  });
+
+  it("commits an edit and a delete through the doors a joint row takes (issue #2953)", async () => {
+    const edit: AiActionDescriptor = {
+      type: "update_transaction",
+      userId: USER,
+      actionId: "act-update-joint",
+      expiresAt: Date.now() + 60_000,
+      transactionId: TX,
+      accountId: ACC,
+      amount: -12.5,
+      transactionDate: "2026-01-15",
+      payeeId: PAYEE,
+      payeeName: null,
+      createPayee: false,
+      categoryId: CAT,
+      description: null,
+      currencyCode: "USD",
+      expectedRevision: "rev-1",
+    };
+    await service.confirm(USER, dtoFor(edit));
+    expect(jointRegister.updateInAccount).toHaveBeenCalledWith(
+      USER,
+      TX,
+      expect.objectContaining({ amount: -12.5, categoryId: CAT }),
+      { createPayeeIfMissing: false, expectedRevision: "rev-1" },
+    );
+
+    await service.confirm(
+      USER,
+      dtoFor({
+        type: "delete_transaction",
+        userId: USER,
+        actionId: "act-delete-joint",
+        expiresAt: Date.now() + 60_000,
+        transactionId: TX,
+      } as AiActionDescriptor),
+    );
+    expect(jointRegister.removeInAccount).toHaveBeenCalledWith(USER, TX);
   });
 
   it("replaces the split set inside the update DTO, in one update() call", async () => {
@@ -349,6 +468,21 @@ describe("AiActionsService", () => {
     expect(transactions.updateSplits).not.toHaveBeenCalled();
   });
 
+  it("confirms every action under the assistant request source", async () => {
+    let seen: string | undefined;
+    jest.spyOn(service as any, "confirmAction").mockImplementation(async () => {
+      seen = getRequestContext()?.source;
+      return {} as never;
+    });
+
+    await service.confirm("user-1", {} as never);
+
+    expect(seen).toBe("assistant");
+
+    await service.confirm("user-1", {} as never, "import");
+
+    expect(seen).toBe("import");
+  });
   describe("attachments on create/update", () => {
     const FILE_BYTES = Buffer.from("fake image bytes");
     const FILE_SHA = createHash("sha256").update(FILE_BYTES).digest("hex");
@@ -623,6 +757,75 @@ describe("AiActionsService", () => {
     expect(result).toEqual({ type: "update_payee", id: "payee-1" });
   });
 
+  it("commits a payee edit's alias changes and backfill with it (#3008)", async () => {
+    const descriptor = {
+      type: "update_payee" as const,
+      userId: USER,
+      actionId: "act-payee-alias",
+      expiresAt: Date.now() + 60_000,
+      payeeId: "payee-1",
+      name: "Biedronka",
+      defaultCategoryId: CAT,
+      addAliases: ["BIEDRONKA*"],
+      removeAliasIds: ["alias-1"],
+      applyCategoryToTransactions: "uncategorized" as const,
+    };
+    await service.confirm(USER, dtoFor(descriptor));
+    expect(payees.update).toHaveBeenCalledWith(
+      USER,
+      "payee-1",
+      expect.objectContaining({
+        name: "Biedronka",
+        defaultCategoryId: CAT,
+        applyCategoryToTransactions: "uncategorized",
+      }),
+      { addAliases: ["BIEDRONKA*"], removeAliasIds: ["alias-1"] },
+    );
+  });
+
+  it("merges a payee on a valid confirmation (#3008)", async () => {
+    const descriptor = {
+      type: "merge_payee" as const,
+      userId: USER,
+      actionId: "act-payee-merge",
+      expiresAt: Date.now() + 60_000,
+      sourcePayeeId: PAYEE2,
+      targetPayeeId: CAT,
+      addAsAlias: true,
+    };
+    const result = await service.confirm(USER, dtoFor(descriptor));
+    expect(payees.mergePayees).toHaveBeenCalledWith(
+      USER,
+      expect.objectContaining({
+        sourcePayeeId: PAYEE2,
+        targetPayeeId: CAT,
+        addAsAlias: true,
+      }),
+    );
+    expect(result).toEqual({ type: "merge_payee", id: CAT });
+  });
+
+  it("executes a batch_actions merge_payee envelope (#3008)", async () => {
+    const descriptor = {
+      type: "batch_actions" as const,
+      userId: USER,
+      actionId: "act-batch-merge",
+      expiresAt: Date.now() + 60_000,
+      operation: "merge_payee" as const,
+      rows: [{ sourcePayeeId: PAYEE2, targetPayeeId: CAT, addAsAlias: false }],
+    };
+    const result = await service.confirm(USER, dtoFor(descriptor));
+    expect(payees.mergePayees).toHaveBeenCalledWith(
+      USER,
+      expect.objectContaining({
+        sourcePayeeId: PAYEE2,
+        targetPayeeId: CAT,
+        addAsAlias: false,
+      }),
+    );
+    expect(result).toMatchObject({ type: "batch_actions", count: 1 });
+  });
+
   it("deletes a payee on a valid confirmation", async () => {
     const descriptor = {
       type: "delete_payee" as const,
@@ -686,6 +889,31 @@ describe("AiActionsService", () => {
       expect.objectContaining({ securityType: "ETF", isFavourite: true }),
     );
     expect(result).toEqual({ type: "update_security", id: "sec-1" });
+    // The card did not name the active state, so the commit leaves it alone.
+    expect(securities.update.mock.calls[0][2]).not.toHaveProperty("isActive");
+  });
+
+  it("deactivates a security from a confirmed update that names it", async () => {
+    const descriptor = {
+      type: "update_security" as const,
+      userId: USER,
+      actionId: "act-sec-deact",
+      expiresAt: Date.now() + 60_000,
+      securityId: "sec-1",
+      securityType: "ETF",
+      exchange: "NYSE",
+      currencyCode: "USD",
+      isFavourite: false,
+      isActive: false,
+      countryWeightings: null,
+      assetWeightings: null,
+    };
+    await service.confirm(USER, dtoFor(descriptor));
+    expect(securities.update).toHaveBeenCalledWith(
+      USER,
+      "sec-1",
+      expect.objectContaining({ isActive: false }),
+    );
   });
 
   it("applies the manual asset allocation from a confirmed update", async () => {
@@ -865,6 +1093,40 @@ describe("AiActionsService", () => {
       expect.any(Object),
     );
     expect(result).toMatchObject({ type: "batch_actions", count: 1 });
+  });
+
+  it("carries a batch row's (de)activation to the commit", async () => {
+    const descriptor = {
+      type: "batch_actions" as const,
+      userId: USER,
+      actionId: "act-batch-us-active",
+      expiresAt: Date.now() + 60_000,
+      operation: "update_security" as const,
+      rows: [
+        {
+          securityId: "sec-1",
+          securityType: "ETF",
+          exchange: "NYSE",
+          currencyCode: "USD",
+          isFavourite: false,
+          isActive: true,
+        },
+        {
+          securityId: "sec-2",
+          securityType: "ETF",
+          exchange: "NYSE",
+          currencyCode: "USD",
+          isFavourite: false,
+        },
+      ],
+    };
+    await service.confirm(USER, dtoFor(descriptor));
+    expect(securities.update).toHaveBeenCalledWith(
+      USER,
+      "sec-1",
+      expect.objectContaining({ isActive: true }),
+    );
+    expect(securities.update.mock.calls[1][2]).not.toHaveProperty("isActive");
   });
 
   it("executes a batch_actions delete_security envelope", async () => {
@@ -1059,6 +1321,215 @@ describe("AiActionsService", () => {
     expect(result).toEqual({
       type: "create_investment_transaction",
       id: "inv-tx-new",
+    });
+  });
+
+  it("logs which field and constraint refused a confirmed descriptor, never its value (#3005)", async () => {
+    const warn = jest
+      .spyOn(Logger.prototype, "warn")
+      .mockImplementation(() => undefined);
+    try {
+      await expect(
+        service.confirm(
+          USER,
+          dtoFor(createInvestmentDescriptor({ exchangeRate: 1 / 0.24886 })),
+        ),
+      ).rejects.toThrow("This action could not be confirmed.");
+      expect(investments.create).not.toHaveBeenCalled();
+      const line = warn.mock.calls
+        .map((call) => String(call[0]))
+        .find((message) => message.includes("CreateInvestmentTransactionDto"));
+      expect(line).toContain("exchangeRate: hasFxRatePlaces");
+      expect(line).not.toContain("4.0183");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  describe("charge lines and the income category (docs/specs/investment-charges.md section 7.4)", () => {
+    const FEE_CAT = "c0000000-0000-4000-8000-0000000000fe";
+    const TAX_CAT = "c0000000-0000-4000-8000-0000000000ae";
+    const INCOME_CAT = "c0000000-0000-4000-8000-0000000000d1";
+    const twoLines = [
+      {
+        kind: InvestmentChargeKind.FEE,
+        amount: 4.95,
+        categoryId: FEE_CAT,
+        memo: null,
+      },
+      {
+        kind: InvestmentChargeKind.TAX,
+        amount: 15,
+        categoryId: null,
+        memo: "FTT",
+      },
+    ];
+
+    it("commits a trade with two lines exactly as the card signed them", async () => {
+      await service.confirm(
+        USER,
+        dtoFor(
+          createInvestmentDescriptor({ commission: 19.95, charges: twoLines }),
+        ),
+      );
+      const dto = investments.create.mock.calls[0][1];
+      expect(dto.commission).toBe(19.95);
+      expect(dto.charges).toEqual(
+        twoLines.map((line) => expect.objectContaining(line)),
+      );
+      expect(dto).not.toHaveProperty("incomeCategoryId");
+    });
+
+    it("commits a dividend with a tax line and its income category", async () => {
+      await service.confirm(
+        USER,
+        dtoFor(
+          createInvestmentDescriptor({
+            action: InvestmentAction.DIVIDEND,
+            quantity: null,
+            price: 10,
+            commission: 1.5,
+            charges: [
+              {
+                kind: InvestmentChargeKind.TAX,
+                amount: 1.5,
+                categoryId: TAX_CAT,
+                memo: null,
+              },
+            ],
+            incomeCategoryId: INCOME_CAT,
+          }),
+        ),
+      );
+      const dto = investments.create.mock.calls[0][1];
+      expect(dto.charges).toEqual([
+        expect.objectContaining({
+          kind: "TAX",
+          amount: 1.5,
+          categoryId: TAX_CAT,
+        }),
+      ]);
+      expect(dto.incomeCategoryId).toBe(INCOME_CAT);
+    });
+
+    it("states no lines when the card stated none, so the commit resolves the commission as the preview did", async () => {
+      await service.confirm(USER, dtoFor(createInvestmentDescriptor()));
+      const dto = investments.create.mock.calls[0][1];
+      expect(dto.commission).toBe(4.99);
+      expect(dto).not.toHaveProperty("charges");
+    });
+
+    it("refuses a descriptor whose line is malformed before any write", async () => {
+      await expect(
+        service.confirm(
+          USER,
+          dtoFor(
+            createInvestmentDescriptor({
+              charges: [
+                {
+                  kind: "LEVY" as InvestmentChargeKind,
+                  amount: 1,
+                  categoryId: null,
+                  memo: null,
+                },
+              ],
+            }),
+          ),
+        ),
+      ).rejects.toThrow();
+      expect(investments.create).not.toHaveBeenCalled();
+    });
+
+    it("an edit replaces the lines and clears the income category", async () => {
+      const descriptor: UpdateInvestmentTransactionDescriptor = {
+        type: "update_investment_transaction",
+        userId: USER,
+        actionId: "act-update-inv-charges",
+        expiresAt: Date.now() + 60_000,
+        transactionId: TX,
+        accountId: ACC,
+        action: InvestmentAction.DIVIDEND,
+        transactionDate: "2026-02-01",
+        securityId: SEC,
+        fundingAccountId: null,
+        quantity: null,
+        price: 10,
+        commission: 19.95,
+        accruedInterest: 0,
+        exchangeRate: 1,
+        description: null,
+        bondInstrumentId: null,
+        charges: twoLines,
+        incomeCategoryId: null,
+      };
+      await service.confirm(USER, dtoFor(descriptor));
+      const dto = investments.update.mock.calls[0][2];
+      expect(dto.charges).toHaveLength(2);
+      expect(dto.incomeCategoryId).toBeNull();
+      expect(dto.accountId).toBeUndefined();
+    });
+
+    it("a batch edit row carries its lines to update()", async () => {
+      const descriptor: import("./ai-action.types").BatchActionsDescriptor = {
+        type: "batch_actions",
+        userId: USER,
+        actionId: "act-batch-inv-charges",
+        expiresAt: Date.now() + 60_000,
+        operation: "update_investment",
+        rows: [
+          {
+            transactionId: TX,
+            accountId: ACC,
+            action: InvestmentAction.BUY,
+            transactionDate: "2026-02-01",
+            securityId: SEC,
+            fundingAccountId: null,
+            quantity: 10,
+            price: 500,
+            commission: 19.95,
+            accruedInterest: 0,
+            exchangeRate: 1,
+            description: null,
+            bondInstrumentId: null,
+            charges: twoLines,
+          },
+        ],
+      };
+      await service.confirm(USER, dtoFor(descriptor));
+      expect(investments.update.mock.calls[0][2].charges).toHaveLength(2);
+    });
+
+    it("a bulk create row carries its lines to createBulk()", async () => {
+      investments.createBulk.mockResolvedValue({ created: [], skipped: [] });
+      await service.confirm(
+        USER,
+        dtoFor({
+          type: "create_investment_transactions",
+          userId: USER,
+          actionId: "act-bulk-inv-charges",
+          expiresAt: Date.now() + 60_000,
+          rows: [
+            {
+              accountId: ACC,
+              action: InvestmentAction.BUY,
+              transactionDate: "2026-01-15",
+              securityId: SEC,
+              fundingAccountId: null,
+              quantity: 10,
+              price: 500,
+              commission: 19.95,
+              accruedInterest: 0,
+              exchangeRate: 1,
+              description: null,
+              bondInstrumentId: null,
+              charges: twoLines,
+            },
+          ],
+        }),
+      );
+      expect(investments.createBulk.mock.calls[0][1][0].charges).toHaveLength(
+        2,
+      );
     });
   });
 
@@ -1422,6 +1893,34 @@ describe("AiActionsService", () => {
       );
     });
 
+    it("hands update() the tag ids the card removes, and split lines with the tags they keep", async () => {
+      await service.confirm(
+        USER,
+        dtoFor(
+          reviewDescriptor({
+            removeTagIds: ["11111111-1111-4111-8111-11111111aaaa"],
+            splits: [
+              {
+                categoryId: CAT,
+                amount: -20,
+                memo: null,
+                tagIds: ["11111111-1111-4111-8111-11111111bbbb"],
+              },
+              { categoryId: CAT, amount: -10, memo: null },
+            ],
+          }),
+        ),
+      );
+      const [, , dto, options] = transactions.update.mock.calls[0];
+      expect(options.removeTagIds).toEqual([
+        "11111111-1111-4111-8111-11111111aaaa",
+      ]);
+      expect(dto.splits[0].tagIds).toEqual([
+        "11111111-1111-4111-8111-11111111bbbb",
+      ]);
+      expect(dto.splits[1]).not.toHaveProperty("tagIds");
+    });
+
     it("passes no tag names when the card has none", async () => {
       await service.confirm(USER, dtoFor(reviewDescriptor()));
       expect(transactions.update.mock.calls[0][3]).not.toHaveProperty(
@@ -1550,6 +2049,38 @@ describe("AiActionsService", () => {
     const result = await service.confirm(USER, dtoFor(descriptor));
     expect(transactions.removeAny).toHaveBeenCalledWith(USER, TX);
     expect(result).toEqual({ type: "delete_transaction", id: TX });
+  });
+
+  describe("delete_cash_leg_splits", () => {
+    const unsplitDescriptor = (): DeleteCashLegSplitsDescriptor => ({
+      type: "delete_cash_leg_splits",
+      userId: USER,
+      actionId: "act-unsplit",
+      expiresAt: Date.now() + 60_000,
+      transactionId: TX,
+      expectedRevision: "R1",
+    });
+
+    it("commits through the one service method every surface calls, on the revision the card showed", async () => {
+      const result = await service.confirm(USER, dtoFor(unsplitDescriptor()));
+      expect(transactions.unsplitInvestmentCashLeg).toHaveBeenCalledWith(
+        USER,
+        TX,
+        { expectedRevision: "R1" },
+      );
+      expect(transactions.update).not.toHaveBeenCalled();
+      expect(result).toEqual({ type: "delete_cash_leg_splits", id: TX });
+    });
+
+    it("refuses a card whose transaction was swapped after signing", async () => {
+      const dto = dtoFor(unsplitDescriptor());
+      const tampered = {
+        ...dto,
+        descriptor: { ...dto.descriptor, transactionId: "another-row" },
+      };
+      await expect(service.confirm(USER, tampered)).rejects.toThrow();
+      expect(transactions.unsplitInvestmentCashLeg).not.toHaveBeenCalled();
+    });
   });
 
   it("updates an investment transaction (account id is not forwarded)", async () => {
@@ -1817,6 +2348,67 @@ describe("AiActionsService", () => {
       });
     });
 
+    it("writes each row through the door that routes a joint account to the joint register (issue #2953)", async () => {
+      transactions.createBulk.mockResolvedValue({ created: [], skipped: [] });
+      await service.confirm(USER, dtoFor(bulkTxDescriptor()));
+
+      const createRow = transactions.createBulk.mock.calls[0][2];
+      const dto = { accountId: ACC };
+      await createRow(dto, { createPayeeIfMissing: true });
+      expect(jointRegister.createInAccount).toHaveBeenCalledWith(USER, dto, {
+        createPayeeIfMissing: true,
+      });
+    });
+
+    it("writes a split row's lines and no parent category on confirm", async () => {
+      transactions.createBulk.mockResolvedValue({
+        created: [{ id: "tx-1" }, { id: "tx-2" }],
+        skipped: [],
+      });
+      const descriptor = bulkTxDescriptor();
+      descriptor.rows[0] = {
+        ...descriptor.rows[0],
+        amount: -100,
+        categoryId: null,
+        splits: [
+          { categoryId: CAT, amount: -60, memo: null },
+          { categoryId: CAT, amount: -40, memo: "tip" },
+        ],
+      };
+      await service.confirm(USER, dtoFor(descriptor));
+      const passedRows = transactions.createBulk.mock.calls[0][1];
+      expect(passedRows[0].dto.categoryId).toBeUndefined();
+      expect(passedRows[0].dto.splits).toEqual([
+        expect.objectContaining({ categoryId: CAT, amount: -60 }),
+        expect.objectContaining({ categoryId: CAT, amount: -40, memo: "tip" }),
+      ]);
+      expect(passedRows[1].dto.splits).toBeUndefined();
+    });
+
+    it("carries a row's foreign-currency entry to the bulk create", async () => {
+      transactions.createBulk.mockResolvedValue({
+        created: [{ id: "tx-1" }, { id: "tx-2" }],
+        skipped: [],
+      });
+      const descriptor = bulkTxDescriptor();
+      descriptor.rows[0] = {
+        ...descriptor.rows[0],
+        amount: -110,
+        originalAmount: -100,
+        originalCurrencyCode: "EUR",
+        exchangeRate: 1.1,
+      };
+      await service.confirm(USER, dtoFor(descriptor));
+      const passedRows = transactions.createBulk.mock.calls[0][1];
+      expect(passedRows[0].dto).toMatchObject({
+        amount: -110,
+        originalAmount: -100,
+        originalCurrencyCode: "EUR",
+        exchangeRate: 1.1,
+      });
+      expect(passedRows[1].dto).not.toHaveProperty("originalCurrencyCode");
+    });
+
     it("reports rows the service skipped, remapped to original indices", async () => {
       // Row 1 (index 1) fails inside createBulk.
       transactions.createBulk.mockResolvedValue({
@@ -2059,8 +2651,41 @@ describe("AiActionsService", () => {
           payeeName: "Edited transfer label",
           categoryId: CAT,
         }),
+        undefined,
+        {},
       );
       expect(result.type).toBe("update_transfer");
+    });
+
+    it("update_transfer hands updateTransfer the tags the card adds and removes", async () => {
+      const descriptor: import("./ai-action.types").UpdateTransferDescriptor = {
+        type: "update_transfer",
+        userId: USER,
+        actionId: "act-xfer-tags",
+        expiresAt: Date.now() + 60_000,
+        transactionId: TX,
+        fromAccountId: ACC,
+        toAccountId: ACC2,
+        amount: 200,
+        transactionDate: "2026-02-01",
+        exchangeRate: 1,
+        toAmount: 200,
+        description: null,
+        payeeId: PAYEE,
+        payeeName: null,
+        createPayee: false,
+        categoryId: null,
+        tagNames: ["Trip"],
+        removeTagIds: ["tag-old"],
+      };
+      await service.confirm(USER, dtoFor(descriptor));
+      expect(transactions.updateTransfer).toHaveBeenCalledWith(
+        USER,
+        TX,
+        expect.anything(),
+        undefined,
+        { addTagNames: ["Trip"], removeTagIds: ["tag-old"] },
+      );
     });
 
     it("update_transfer find-or-creates the payee for an unmatched label", async () => {
@@ -2091,12 +2716,14 @@ describe("AiActionsService", () => {
         USER,
         TX,
         expect.objectContaining({ payeeId: PAYEE2 }),
+        undefined,
+        {},
       );
     });
 
     it("executes batch_actions(delete) best-effort, collecting skips", async () => {
       transactions.removeAny
-        .mockResolvedValueOnce(undefined)
+        .mockResolvedValueOnce([TX])
         .mockRejectedValueOnce(new Error("nope"));
       const descriptor: import("./ai-action.types").BatchActionsDescriptor = {
         type: "batch_actions",
@@ -2110,6 +2737,71 @@ describe("AiActionsService", () => {
       expect(result.type).toBe("batch_actions");
       expect(result.count).toBe(1);
       expect(result.skipped).toHaveLength(1);
+    });
+
+    const deleteBatch = (actionId: string) =>
+      service.confirm(
+        USER,
+        dtoFor({
+          type: "batch_actions",
+          userId: USER,
+          actionId,
+          expiresAt: Date.now() + 60_000,
+          operation: "delete",
+          rows: [{ transactionId: TX }, { transactionId: ACC2 }],
+        } as import("./ai-action.types").BatchActionsDescriptor),
+      );
+
+    it("does not delete a row a previous delete already took with it", async () => {
+      transactions.removeAny.mockResolvedValueOnce([TX, ACC2]);
+      const result = await deleteBatch("act-batch-mirror");
+      expect(transactions.removeAny).toHaveBeenCalledTimes(1);
+      expect(transactions.removeAny).toHaveBeenCalledWith(USER, TX, undefined, {
+        reportRemoved: true,
+      });
+      expect(result.count).toBe(2);
+      expect(result.skipped).toHaveLength(0);
+    });
+
+    it("counts a delete row id listed twice once", async () => {
+      transactions.removeAny.mockResolvedValueOnce([TX]);
+      const result = await service.confirm(
+        USER,
+        dtoFor({
+          type: "batch_actions",
+          userId: USER,
+          actionId: "act-batch-dup",
+          expiresAt: Date.now() + 60_000,
+          operation: "delete",
+          rows: [{ transactionId: TX }, { transactionId: TX }],
+        } as import("./ai-action.types").BatchActionsDescriptor),
+      );
+      expect(transactions.removeAny).toHaveBeenCalledTimes(1);
+      expect(result.ids).toEqual([TX]);
+      expect(result.count).toBe(1);
+    });
+
+    it("deletes the second row itself when the first delete failed", async () => {
+      transactions.removeAny
+        .mockRejectedValueOnce(new Error("nope"))
+        .mockResolvedValueOnce([TX, ACC2]);
+      const result = await deleteBatch("act-batch-mirror-fail");
+      expect(transactions.removeAny).toHaveBeenCalledTimes(2);
+      expect(transactions.removeAny).toHaveBeenLastCalledWith(
+        USER,
+        ACC2,
+        undefined,
+        { reportRemoved: true },
+      );
+      expect(result.count).toBe(1);
+      expect(result.skipped).toHaveLength(1);
+    });
+
+    it("deletes the second row when the first delete did not remove it", async () => {
+      transactions.removeAny.mockResolvedValueOnce([TX]);
+      const result = await deleteBatch("act-batch-unlinked");
+      expect(transactions.removeAny).toHaveBeenCalledTimes(2);
+      expect(result.count).toBe(2);
     });
 
     it("executes batch_actions(update) for each row", async () => {
@@ -2272,6 +2964,43 @@ describe("AiActionsService", () => {
       expect(result).toMatchObject({ type: "batch_actions", count: 1 });
     });
 
+    it("writes a batch_actions(create) row's foreign entry", async () => {
+      const descriptor: import("./ai-action.types").BatchActionsDescriptor = {
+        type: "batch_actions",
+        userId: USER,
+        actionId: "act-batch-create-fx",
+        expiresAt: Date.now() + 60_000,
+        operation: "create",
+        rows: [
+          {
+            accountId: ACC,
+            amount: -110,
+            transactionDate: "2026-01-15",
+            payeeId: null,
+            payeeName: null,
+            createPayee: false,
+            categoryId: CAT,
+            description: null,
+            currencyCode: "USD",
+            originalAmount: -100,
+            originalCurrencyCode: "EUR",
+            exchangeRate: 1.1,
+          },
+        ],
+      };
+      await service.confirm(USER, dtoFor(descriptor));
+      expect(transactions.create).toHaveBeenCalledWith(
+        USER,
+        expect.objectContaining({
+          amount: -110,
+          originalAmount: -100,
+          originalCurrencyCode: "EUR",
+          exchangeRate: 1.1,
+        }),
+        expect.anything(),
+      );
+    });
+
     it("executes batch_actions(create_transfer) for each row", async () => {
       const descriptor: import("./ai-action.types").BatchActionsDescriptor = {
         type: "batch_actions",
@@ -2421,5 +3150,39 @@ describe("AiActionsService", () => {
       expect(result.count).toBe(0);
       expect(result.skipped).toHaveLength(1);
     });
+  });
+});
+
+describe("describeValidationFailure", () => {
+  const error = (
+    property: string,
+    constraints?: Record<string, string>,
+    children: ValidationError[] = [],
+  ): ValidationError =>
+    Object.assign(new ValidationError(), {
+      property,
+      value: "secret-value",
+      constraints,
+      children,
+    });
+
+  it("names each failing property and constraint, nested children by path, never a value", () => {
+    const text = describeValidationFailure([
+      error("exchangeRate", { hasFxRatePlaces: "too many places" }),
+      error("charges", undefined, [
+        error("0", undefined, [error("amount", { isNumber: "x", min: "y" })]),
+      ]),
+    ]);
+    expect(text).toBe(
+      "exchangeRate: hasFxRatePlaces; charges.0.amount: isNumber, min",
+    );
+    expect(text).not.toContain("secret-value");
+  });
+
+  it("says the failure is unknown when the rejection is not a list of validation errors", () => {
+    expect(describeValidationFailure(new Error("boom"))).toBe(
+      "unknown validation failure",
+    );
+    expect(describeValidationFailure([])).toBe("unknown validation failure");
   });
 });

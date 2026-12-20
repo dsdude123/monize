@@ -10,6 +10,8 @@
   "all": "Tümü",
   "emptyGroups": "İlk paylaşılan gideriniz burada başlıyor",
   "emptyGroupsHelp": "Bir grup oluşturun ve adları ekleyin. İnsanları katılmak istedikleri zaman davet edin.",
+  "noMatchingGroups": "Eşleşen grup yok",
+  "noMatchingGroupsHelp": "Aramayı temizleyin veya Aktif ile Arşivlendi arasında geçiş yapın.",
   "groupName": "Grup adı",
   "myName": "Adınız",
   "currency": "Para Birimi",
@@ -53,6 +55,8 @@
   "searchEntries": "Açıklamaları ve notları arayın",
   "emptyEntries": "Henüz harcama yok",
   "emptyEntriesHelp": "İlk faturayı ekleyin. Herkesin payı ve konumu sizin adınıza hesaplanacaktır.",
+  "noMatchingEntries": "Eşleşen harcama yok",
+  "noMatchingEntriesHelp": "Tüm harcamaları görmek için aramayı veya filtreleri temizleyin.",
   "entryTitle": "Açıklama",
   "amount": "Tutar",
   "date": "Tarih",
@@ -153,6 +157,8 @@
   "payee": "Alacaklım (isteğe bağlı)",
   "choose": "Seçin…",
   "none": "Yok",
+  "linkedPayee": "Bağlı alacaklı",
+  "actions": "İşlemler",
   "bookPreview": "Değişiklikleri önizle",
   "acceptBooking": "Finanslarıma kaydet",
   "unlink": "Finanslarımdan kaldır",
@@ -373,9 +379,10 @@
   "releaseShare": "{name} için sabit payı temizle",
   "splitAmountNeeded": "Kişi başı maliyeti görmek için pozitif bir gider tutarı girin. Kaydetmeden önce gider yeniden kontrol edilir.",
   "otherRepayment": "Başka geri ödeme kaydet",
+  "statusCount": "{status} ({count, number})",
   "groupCount": "{count, plural, other {# grup}}",
   "entryCount": "{count, plural, other {# kayıt}}",
   "saveChanges": "Değişiklikleri kaydet",
   "searchGroups": "Grup ara",
-  "statusCount": "{status} ({count, number})"
+  "eyebrow": "Grup hesapları"
 }

@@ -1,5 +1,5 @@
 import { NestFactory } from "@nestjs/core";
-import { Logger, RequestMethod, ValidationPipe } from "@nestjs/common";
+import { Logger, RequestMethod } from "@nestjs/common";
 import { SwaggerModule, DocumentBuilder } from "@nestjs/swagger";
 import helmet from "helmet";
 import * as express from "express";
@@ -23,8 +23,14 @@ import { resolveRestoreQueueConfig } from "./backup/restore-queue-config";
 import { createRestoreTicketAuthorizer } from "./backup/restore-upload-ticket";
 import { OAuthProviderService } from "./oauth/oauth-provider.service";
 import { oauthDebugLogger } from "./oauth/oauth-debug-logger.middleware";
+import {
+  buildAllowedOrigins,
+  createCorsDelegate,
+} from "./common/http/cors-policy";
 import { isOidcProviderPath } from "./oauth/oidc-provider-paths";
 import { installOidcProviderLogBridge } from "./oauth/oidc-provider-log-bridge";
+import { createOAuthEndpointThrottle } from "./oauth/oauth-endpoint-throttle";
+import { ThrottlerStorage } from "@nestjs/throttler";
 import { DataSource } from "typeorm";
 import { parseRlsMode } from "./common/db/rls-config";
 import { checkClusterBoot } from "./common/cluster/cluster-mode";
@@ -37,8 +43,11 @@ import {
 import { assertRuntimeRoleSafe } from "./common/db/runtime-role-check";
 import { assertRequiredDbFunctions } from "./common/db/required-db-functions";
 import { ConfigService } from "@nestjs/config";
+import { resolveListenHost } from "./common/listen-host";
 import { logEncryptionKeyStatus } from "./common/encryption/encryption-key";
 import { logJwtSecretStatus } from "./common/jwt-secret-policy";
+import { createGlobalValidationPipe } from "./common/pipes/global-validation.pipe";
+import { installGracefulShutdown } from "./common/http/graceful-shutdown";
 
 // node-oidc-provider writes its notices straight to console.info/console.warn,
 // which would otherwise be the only unformatted lines in the log. Installed
@@ -438,8 +447,7 @@ async function bootstrap() {
   // middleware so a request from an MCP client (Claude Desktop, mcp-remote)
   // is logged even when the strict app-wide CORS layer would have rejected
   // its Origin. CORS itself is path-aware further down (see app.enableCors
-  // delegate) — these paths get permissive CORS because they authenticate
-  // by Bearer token, not cookies.
+  // delegate in common/http/cors-policy.ts).
   app.use("/api/v1/mcp", oauthDebugLogger("mcp"));
   app.use("/.well-known/oauth-protected-resource", oauthDebugLogger("prm"));
   app.use(
@@ -472,94 +480,11 @@ async function bootstrap() {
   );
 
   // Enable CORS
-  const allowedOrigins = [
-    process.env.PUBLIC_APP_URL,
-    process.env.CORS_ORIGIN,
-    ...(process.env.NODE_ENV !== "production"
-      ? [
-          "http://localhost:3001",
-          "http://localhost:3000",
-          "http://127.0.0.1:3001",
-          "http://127.0.0.1:3000",
-        ]
-      : []),
-  ].filter(Boolean);
+  const allowedOrigins = buildAllowedOrigins(process.env);
 
-  // Path-aware CORS: the MCP and OAuth surfaces accept any origin
-  // because they authenticate via Bearer tokens (PAT / OAuth access
-  // token) and never receive cookies — a third-party origin can't ride
-  // ambient credentials. The rest of the app keeps the strict allow-list
-  // because it relies on cookies + CSRF for browser sessions.
-  app.enableCors((req, callback) => {
-    const path = req.path ?? req.url ?? "";
-    const isOpenSurface =
-      path === "/api/v1/mcp" ||
-      path.startsWith("/api/v1/mcp/") ||
-      path === "/oauth" ||
-      path.startsWith("/oauth/") ||
-      path.startsWith("/api/v1/oauth-consent/") ||
-      path === "/.well-known/oauth-protected-resource" ||
-      path === "/.well-known/oauth-authorization-server" ||
-      path.startsWith("/.well-known/oauth-authorization-server/") ||
-      path === "/.well-known/openid-configuration";
-
-    if (isOpenSurface) {
-      callback(null, {
-        origin: "*",
-        credentials: false,
-        methods: ["GET", "POST", "DELETE", "OPTIONS"],
-        allowedHeaders: [
-          "Authorization",
-          "Content-Type",
-          "Accept",
-          // Mcp-Session-Id is 2025-era; Mcp-Method and Mcp-Name are required on
-          // every 2026-07-28 Streamable HTTP POST so intermediaries can route
-          // and authorize without parsing the JSON-RPC body.
-          "Mcp-Session-Id",
-          "Mcp-Protocol-Version",
-          "Mcp-Method",
-          "Mcp-Name",
-        ],
-        exposedHeaders: ["Mcp-Session-Id", "WWW-Authenticate"],
-        maxAge: 600,
-      });
-      return;
-    }
-
-    callback(null, {
-      origin: (origin, cb) => {
-        // Requests with no Origin header (server-to-server, health checks,
-        // curl, same-origin navigations): always allow. Non-browser clients
-        // can trivially set any Origin, so blocking null Origin adds no real
-        // security. Sandboxed-iframe abuse is prevented by Helmet's
-        // frameguard: { action: "deny" } instead.
-        if (!origin) return cb(null, true);
-        if (allowedOrigins.includes(origin)) cb(null, true);
-        else cb(new Error("Not allowed by CORS"));
-      },
-      credentials: true,
-      methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-      allowedHeaders: [
-        "Content-Type",
-        "Authorization",
-        "Accept",
-        "X-CSRF-Token",
-        "X-Restore-Password",
-        "X-Restore-OIDC-Token",
-        // Sent by the client on an encrypted restore whose backup password
-        // differs from the login one. Missing here, that restore died at the
-        // preflight -- the same argument as the ticket header below, and a gap
-        // that predates it.
-        "X-Backup-Password",
-        // Without this a cross-origin restore upload never leaves the browser:
-        // the preflight refuses the header, so the upload is "blocked by CORS"
-        // rather than refused with the 403 that says what to do.
-        "X-Restore-Upload-Ticket",
-        "Mcp-Session-Id",
-      ],
-      exposedHeaders: ["Mcp-Session-Id"],
-    });
-  });
+  // Path-aware CORS: OAuth and discovery answer any origin, the MCP
+  // endpoint and the rest of the app only the allow-list above.
+  app.enableCors(createCorsDelegate(allowedOrigins));
 
   // The restore mount goes AFTER CORS, and that ordering is the point: the
   // admission middleware below answers requests itself (403 with no ticket, 413
@@ -571,6 +496,7 @@ async function bootstrap() {
   // JSON and urlencoded parsers are mounted earlier and pass these requests
   // straight through: they match on content type, and a restore body is
   // application/gzip or application/octet-stream.
+  // The prefix covers both the standard and UUID-preserving upload routes.
   app.use("/api/v1/backup/restore", restoreAdmission.middleware);
   app.use(
     "/api/v1/backup/restore",
@@ -581,13 +507,7 @@ async function bootstrap() {
   );
 
   // Global validation pipe
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      transform: true,
-    }),
-  );
+  app.useGlobalPipes(createGlobalValidationPipe());
 
   // API prefix. The protected-resource metadata route (RFC 9728) is the
   // only NestJS-controller path that must live at the application root
@@ -625,6 +545,12 @@ async function bootstrap() {
   // mounted earlier (before the global cookie/helmet/CORS chain) so that
   // requests from MCP clients with an off-allowlist Origin still appear in the
   // log and bypass the strict app-wide CORS layer.
+  //
+  // The global ThrottlerGuard never sees these paths, so the anonymous
+  // row-writing endpoints are capped here, ahead of the provider (#2177).
+  app.use(
+    createOAuthEndpointThrottle(app.get<ThrottlerStorage>(ThrottlerStorage)),
+  );
   app.use(
     (
       req: express.Request,
@@ -659,9 +585,29 @@ async function bootstrap() {
   server.headersTimeout = 605000; // must be > requestTimeout
 
   const port = process.env.PORT || 3001;
-  await app.listen(port);
+  // HOST is optional: unset keeps the all-interfaces default (containers); the
+  // desktop build sets 127.0.0.1 so the API is not reachable from the network.
+  const host = resolveListenHost(process.env.HOST);
+  if (host) {
+    await app.listen(port, host);
+  } else {
+    await app.listen(port);
+  }
 
-  logger.log(`Application is running on: http://localhost:${port}`);
+  // Not `app.enableShutdownHooks()`: Nest runs module-destroy hooks before it
+  // stops the HTTP server, under requests still in flight. This drains the
+  // server first, then closes the app (src/common/http/graceful-shutdown.ts).
+  installGracefulShutdown({
+    server,
+    closeApp: () => app.close(),
+    logger: new Logger("Shutdown"),
+    exit: (code) => process.exit(code),
+  });
+
+  logger.log(
+    `Application is running on: http://${host ?? "localhost"}:${port}` +
+      (host ? ` (bound to ${host})` : ""),
+  );
   if (process.env.NODE_ENV !== "production") {
     logger.log(`API Documentation: http://localhost:${port}/api/docs`);
   }

@@ -8,6 +8,8 @@ import { ParsedQifResponse } from '@/lib/import';
 import { Account, AccountType } from '@/types/account';
 import { formatAccountType, isInvestmentBrokerageAccount, buildAccountDropdownOptions } from '@/lib/account-utils';
 import { ImportFileData, ImportStep } from '@/app/import/import-utils';
+import { AccountSelect } from '@/components/accounts/shared/AccountSelect';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 interface SelectAccountStepProps {
   accounts: Account[];
@@ -84,7 +86,7 @@ export function SelectAccountStep({
 
     return (
       <div className="max-w-xl mx-auto">
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
+        <div className={`${CARD_CLASS} p-6`}>
           <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-4">
             {t('selectAccount.headingSingle')}
           </h2>
@@ -96,7 +98,7 @@ export function SelectAccountStep({
               <strong>{t('selectAccount.transactionsLabel')}</strong> {parsedData.transactionCount}
             </p>
             <p className="text-sm text-gray-600 dark:text-gray-400">
-              <strong>{t('selectAccount.dateRangeLabel')}</strong> {parsedData.dateRange.start} to {parsedData.dateRange.end}
+              <strong>{t('selectAccount.dateRangeLabel')}</strong> {t('selectAccount.dateRange', { start: parsedData.dateRange.start, end: parsedData.dateRange.end })}
             </p>
             <p className="text-sm text-gray-600 dark:text-gray-400">
               <strong>{t('selectAccount.detectedTypeLabel')}</strong>{' '}
@@ -113,7 +115,7 @@ export function SelectAccountStep({
           )}
 
           {compatibleAccountOptions.length > 0 && (
-            <Select
+            <AccountSelect
               label={t('selectAccount.importIntoAccount')}
               options={compatibleAccountOptions}
               value={selectedAccountId}
@@ -202,7 +204,7 @@ export function SelectAccountStep({
 
   return (
     <div className="max-w-4xl mx-auto">
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
+      <div className={`${CARD_CLASS} p-6`}>
         <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-4">
           {t('selectAccount.headingBulk')}
         </h2>
@@ -231,12 +233,13 @@ export function SelectAccountStep({
                       {fileData.fileName}
                     </p>
                     <p className="text-sm text-gray-500 dark:text-gray-400">
-                      {t('selectAccount.transactionCount', { count: fileData.parsedData.transactionCount, plural: fileData.parsedData.transactionCount !== 1 ? 's' : '' })}
+                      {t('selectAccount.transactionCount', { count: fileData.parsedData.transactionCount })}
                       {isInvestment && ` ${t('selectAccount.investmentLabel')}`}
                     </p>
                   </div>
                   <div className="sm:w-80">
-                    <Select
+                    <AccountSelect
+                      aria-label={t('selectAccount.importFileIntoAccount', { fileName: fileData.fileName })}
                       options={compatibleAccountOptions}
                       value={fileData.selectedAccountId}
                       onChange={(e) => setFileAccountId(index, e.target.value)}

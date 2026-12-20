@@ -13,16 +13,17 @@
     "summaryNetUnpriceable": "Não foi possível calcular o valor de uma ou mais programações",
     "summaryDueNow": "A vencer agora",
     "loadingText": "Carregando transações agendadas...",
-    "chartUnavailable": "Gráfico temporariamente indisponível"
+    "chartUnavailable": "Gráfico temporariamente indisponível",
+    "eyebrow": "Recorrentes"
   },
   "viewTabs": {
     "filterLabel": "Tipo de agendamento",
     "filterAll": "Todas ({count})",
     "filterBills": "Faturas ({count})",
     "filterDeposits": "Depósitos ({count})",
-    "todayButton": "Hoje",
-    "previousMonth": "Mês anterior",
-    "nextMonth": "Próximo mês"
+    "chipBills": "Faturas",
+    "chipDeposits": "Depósitos",
+    "clearType": "Mostrar todos os tipos de agendamento"
   },
   "form": {
     "titleNew": "Nova transação agendada",
@@ -55,7 +56,15 @@
     "legendAriaLabel": "Linhas da previsão",
     "tooltipTransactionForAccount": "{name} ({account})",
     "unavailableMissingRates": "Esta projeção não pode ser mostrada em {displayCurrency}: não há taxa de câmbio disponível para {currencies}, e um saldo projetado depende de cada dia anterior. Adicione uma taxa, ou escolha uma conta de moeda única.",
-    "untitledTransaction": "Transação"
+    "untitledTransaction": "Transação",
+    "tooltipEstimated": "(estimado)",
+    "unavailableUnknownEstimates": "Esta previsão ainda não pode ser exibida: o valor estimado de uma conta incluída é desconhecido, e um saldo projetado se baseia em cada dia anterior. Informe o valor dessa ocorrência ou desative Estimar na conta.",
+    "unknownEstimateItem": "{name}: {reason}",
+    "unavailableUnknownLoanPrincipal": "Não é possível mostrar a previsão porque o valor amortizado em uma das parcelas deste período é desconhecido.",
+    "unknownLoanPrincipalItem": "{name}: {reason}",
+    "loanProjectionsFailed": "Não foi possível carregar os pagamentos dos empréstimos de {names}.",
+    "loanProjectionsRetry": "Tentar novamente",
+    "unavailableCrossCurrencyCredits": "Esta previsão ainda não pode ser exibida: parte de um pagamento vai para uma conta em outra moeda, e o valor que chega lá é definido quando o pagamento é lançado, então não pode ser projetado antecipadamente. Afetados: {names}."
   },
   "calendar": {
     "days": {
@@ -74,5 +83,18 @@
     "notFound": "Pagamento agendado não encontrado",
     "loadFailed": "Falha ao carregar transações agendadas",
     "overridesDeleteFailed": "Falha ao excluir substituições"
+  },
+  "toolbar": {
+    "showing": "Mostrando <b>{shown}</b> de <b>{total}</b> faturas e depósitos",
+    "exportButton": "Exportar",
+    "exportTitle": "Exportar faturas e depósitos para CSV",
+    "exported": "{count, plural, one {# agendamento exportado} other {# agendamentos exportados}}"
+  },
+  "outlook": {
+    "title": "Os próximos catorze dias",
+    "stripLabel": "Contas e depósitos agendados para os próximos catorze dias: entradas acima da linha, saídas abaixo",
+    "today": "Hoje",
+    "nextUpOn": "Próximo, {date}",
+    "daysLabel": "Os próximos catorze dias, um chip por dia"
   }
 }

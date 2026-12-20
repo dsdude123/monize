@@ -7,6 +7,10 @@ import { Payee } from "./entities/payee.entity";
 import { PayeeAlias } from "./entities/payee-alias.entity";
 import { Category } from "../categories/entities/category.entity";
 import { Transaction } from "../transactions/entities/transaction.entity";
+import { UserPreference } from "../users/entities/user-preference.entity";
+import { Warranty } from "../warranties/entities/warranty.entity";
+import { EmailReceiptParser } from "../email-receipts/entities/email-receipt-parser.entity";
+import { Account } from "../accounts/entities/account.entity";
 import {
   createScopedDbMocks,
   DataSourceMock,
@@ -44,11 +48,21 @@ describe("PayeeAutoMergeService", () => {
   // Rows returned by the uncategorized-count query (manager builder); per test.
   let uncategorizedRows: Array<{ payeeId: string; cnt: string }>;
   let mockQueryRunner: any;
+  let mockPreferencesRepository: Record<string, jest.Mock>;
   let mockDataSource: DataSourceMock;
 
   beforeEach(async () => {
     mockPayeesService = { findAll: jest.fn() };
-    mockCategoriesRepository = { find: jest.fn().mockResolvedValue([]) };
+    mockPreferencesRepository = {
+      findOne: jest
+        .fn()
+        .mockResolvedValue({ userId, lockReconciledTransactions: false }),
+    };
+    mockCategoriesRepository = {
+      find: jest.fn().mockResolvedValue([]),
+      // The default-category refusal reads the category once, after the lock.
+      findOne: jest.fn().mockResolvedValue(null),
+    };
     dominantRows = [];
     uncategorizedRows = [];
     const txQueryBuilder: any = {
@@ -81,11 +95,13 @@ describe("PayeeAutoMergeService", () => {
     const { manager: txManager, dataSource } = createScopedDbMocks([
       [Category, mockCategoriesRepository],
       [Transaction, mockTransactionsRepository],
+      [UserPreference, mockPreferencesRepository],
     ]);
     mockDataSource = dataSource;
     txManager.findOne.mockResolvedValue(undefined);
     txManager.find.mockResolvedValue([]);
     txManager.update.mockResolvedValue({ affected: 3 });
+    txManager.query.mockResolvedValue([]);
     txManager.remove.mockResolvedValue(undefined);
     txManager.create.mockImplementation((_entity, data) => data);
     txManager.save.mockImplementation((data) => data);
@@ -581,6 +597,125 @@ describe("PayeeAutoMergeService", () => {
       });
       expect(mockDataSource.transaction).toHaveBeenCalled();
       expect(mockQueryRunner.manager.save).toHaveBeenCalled();
+    });
+
+    it("refuses a group whose source holds a reconciled transaction under the strict lock, writing nothing", async () => {
+      const m = mockQueryRunner.manager;
+      mockPreferencesRepository.findOne.mockResolvedValue({
+        userId,
+        lockReconciledTransactions: true,
+      });
+      m.query.mockImplementation(async (sql: string) =>
+        sql.includes("bool_or") ? [{ reconciled: true }] : [],
+      );
+
+      const result = await service.applyAutoMerge(userId, [
+        { canonicalPayeeId: "p1", sourcePayeeIds: ["p2"], alias: "*LIDL*" },
+      ]);
+
+      expect(result.groupsMerged).toBe(0);
+      expect(result.failures).toHaveLength(1);
+      expect(m.query).toHaveBeenCalledWith(
+        expect.stringContaining("FOR UPDATE"),
+        [userId, ["p2"], "RECONCILED"],
+      );
+      expect(m.update).not.toHaveBeenCalled();
+      expect(m.save).not.toHaveBeenCalled();
+      expect(m.remove).not.toHaveBeenCalled();
+      expect(
+        m.query.mock.calls.filter(([sql]: [string]) =>
+          sql.trimStart().startsWith("UPDATE"),
+        ),
+      ).toHaveLength(0);
+    });
+
+    it("takes the category-owner advisory lock before it row-locks the sources' transactions", async () => {
+      const m = mockQueryRunner.manager;
+      mockCategoriesRepository.find.mockResolvedValue([{ id: "cat-1" }]);
+      mockPreferencesRepository.findOne.mockResolvedValue({
+        userId,
+        lockReconciledTransactions: true,
+      });
+      m.query.mockImplementation(async (sql: string) =>
+        sql.includes("bool_or") ? [{ reconciled: false }] : [],
+      );
+
+      await service.applyAutoMerge(userId, [
+        {
+          canonicalPayeeId: "p1",
+          sourcePayeeIds: ["p2"],
+          defaultCategoryId: "cat-1",
+        },
+      ]);
+
+      const sqls = m.query.mock.calls.map(([sql]: [string]) => sql);
+      const advisory = sqls.findIndex((sql: string) =>
+        sql.includes("pg_advisory_xact_lock"),
+      );
+      const rowLock = sqls.findIndex((sql: string) => sql.includes("bool_or"));
+      expect(advisory).toBeGreaterThanOrEqual(0);
+      expect(rowLock).toBeGreaterThan(advisory);
+    });
+
+    it("moves every reference to a source payee before deleting it", async () => {
+      const m = mockQueryRunner.manager;
+
+      await service.applyAutoMerge(userId, [
+        { canonicalPayeeId: "p1", sourcePayeeIds: ["p2"] },
+      ]);
+
+      // Warranties, receipt parsers, loan overpayment links and shared-expense
+      // people are ON DELETE SET NULL: not moved first, the remove clears them
+      // (#2026).
+      const removeOrder = m.remove.mock.invocationCallOrder[0];
+      for (const [entity, where, set] of [
+        [Warranty, { payeeId: "p2", userId }, { payeeId: "p1" }],
+        [
+          EmailReceiptParser,
+          { payeeId: "p2", userId },
+          { payeeId: "p1", revision: expect.any(Function) },
+        ],
+        [
+          Account,
+          { overpaymentPayeeId: "p2", userId },
+          { overpaymentPayeeId: "p1" },
+        ],
+      ] as const) {
+        const index = m.update.mock.calls.findIndex(
+          (call: unknown[]) => call[0] === entity,
+        );
+        expect(m.update.mock.calls[index]).toEqual([entity, where, set]);
+        expect(m.update.mock.invocationCallOrder[index]).toBeLessThan(
+          removeOrder,
+        );
+      }
+      for (const table of ["shared_people", "shared_postings"]) {
+        const index = m.query.mock.calls.findIndex(
+          (call: unknown[]) =>
+            typeof call[0] === "string" &&
+            call[0].startsWith(`UPDATE ${table} SET payee_id`),
+        );
+        expect(m.query.mock.calls[index][1]).toEqual(["p1", userId, "p2"]);
+        expect(m.query.mock.invocationCallOrder[index]).toBeLessThan(
+          removeOrder,
+        );
+      }
+      // Payee ids kept in rule JSON have no foreign key: looked up for the
+      // source before the remove, so a rule is rewritten, not left dangling.
+      const ruleLookup = m.query.mock.calls.findIndex(
+        (call: unknown[]) =>
+          typeof call[0] === "string" &&
+          call[0].includes("FROM transaction_rules") &&
+          (call[1] as string[])[1] === "%p2%",
+      );
+      expect(ruleLookup).toBeGreaterThanOrEqual(0);
+      expect(m.query.mock.invocationCallOrder[ruleLookup]).toBeLessThan(
+        removeOrder,
+      );
+      expect(m.remove).toHaveBeenCalledWith(
+        Payee,
+        expect.objectContaining({ id: "p2" }),
+      );
     });
 
     it("backfills the canonical's uncategorized transactions when requested", async () => {

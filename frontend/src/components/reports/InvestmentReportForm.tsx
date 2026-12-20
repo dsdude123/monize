@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useForm, useWatch, Controller } from 'react-hook-form';
 import '@/lib/zodConfig';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/Input';
 import { DateInput } from '@/components/ui/DateInput';
 import { Select } from '@/components/ui/Select';
 import { IconPicker } from '@/components/ui/IconPicker';
+import { FALLBACK_ICON } from '@/lib/icons/icon-set';
 import { ColorPicker } from '@/components/ui/ColorPicker';
 import { MultiSelect } from '@/components/ui/MultiSelect';
 import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
@@ -19,7 +20,7 @@ import {
   CreateInvestmentReportData,
   InvestmentGroupBy,
   InvestmentSortDirection,
-  INVESTMENT_COLUMN_MAP,
+  investmentColumnLabel,
   GROUP_BY_LABELS,
   SORT_DIRECTION_LABELS,
 } from '@/types/investment-report';
@@ -27,6 +28,17 @@ import { Account } from '@/types/account';
 import { accountsApi } from '@/lib/accounts';
 import { createLogger } from '@/lib/logger';
 import { useTranslations } from 'next-intl';
+import { useMainAccountName } from '@/hooks/useMainAccountName';
+import { useAccountPickerIcon } from '@/components/accounts/shared/AccountPickerIcon';
+import { CARD_CLASS } from '@/components/ui/Card';
+import { PivotLayoutEditor } from '@/components/reports/PivotLayoutEditor';
+import {
+  INVESTMENT_PIVOT_MEASURES,
+  InvestmentPivotField,
+  PivotPercentOf,
+  type InvestmentPivotConfig,
+  type InvestmentPivotMeasure,
+} from '@/types/pivot';
 
 const logger = createLogger('InvestmentReportForm');
 
@@ -42,8 +54,16 @@ const DEFAULT_COLUMNS = [
   'gainPercent',
 ];
 
-const schema = z.object({
-  name: z.string().min(1, 'Name is required').max(100),
+/** A new pivot's layout: accounts down the side, security types across. */
+const DEFAULT_PIVOT: InvestmentPivotConfig = {
+  rows: { field: InvestmentPivotField.ACCOUNT },
+  columns: { field: InvestmentPivotField.SECURITY_TYPE },
+  measure: 'marketValue',
+  percentOf: PivotPercentOf.NONE,
+};
+
+const buildSchema = (t: (key: string) => string) => z.object({
+  name: z.string().min(1, t('reportValidation.nameRequired')).max(100),
   description: z.string().optional(),
   icon: z.string().optional(),
   backgroundColor: z.string().regex(/^#[0-9A-Fa-f]{6}$/).optional().nullable(),
@@ -54,7 +74,7 @@ const schema = z.object({
   isFavourite: z.boolean().optional(),
 });
 
-type FormData = z.infer<typeof schema>;
+type FormData = z.infer<ReturnType<typeof buildSchema>>;
 
 interface InvestmentReportFormProps {
   report?: InvestmentReport;
@@ -68,6 +88,10 @@ export function InvestmentReportForm({
   onCancel,
 }: InvestmentReportFormProps) {
   const t = useTranslations('reports');
+  const schema = useMemo(() => buildSchema(t), [t]);
+  const tSecurity = useTranslations('securityDetail');
+  const mainAccountName = useMainAccountName();
+  const accountIcon = useAccountPickerIcon();
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [isLoadingData, setIsLoadingData] = useState(true);
   const [columns, setColumns] = useState<string[]>(
@@ -77,6 +101,10 @@ export function InvestmentReportForm({
     report?.config.accountIds ?? [],
   );
   const [asOfDate, setAsOfDate] = useState<string>(report?.config.asOfDate ?? '');
+  // The holdings list, or the layout of a pivot of them.
+  const [isPivot, setIsPivot] = useState(!!report?.config.pivot);
+  const [pivotLayout, setPivotLayout] = useState<InvestmentPivotConfig>(report?.config.pivot ?? DEFAULT_PIVOT);
+  const sameAxes = pivotLayout.rows.field === pivotLayout.columns.field;
 
   const {
     register,
@@ -89,7 +117,7 @@ export function InvestmentReportForm({
       ? {
           name: report.name,
           description: report.description || '',
-          icon: report.icon || 'chart-bar',
+          icon: report.icon || FALLBACK_ICON,
           backgroundColor: report.backgroundColor || '#3b82f6',
           groupBy: report.groupBy,
           sortColumn: report.config.sortColumn || '',
@@ -100,7 +128,7 @@ export function InvestmentReportForm({
       : {
           name: '',
           description: '',
-          icon: 'chart-bar',
+          icon: FALLBACK_ICON,
           backgroundColor: '#3b82f6',
           groupBy: InvestmentGroupBy.NONE,
           sortColumn: 'marketValue',
@@ -113,13 +141,11 @@ export function InvestmentReportForm({
   useEffect(() => {
     const loadData = async () => {
       try {
-        const all = await accountsApi.getAll();
+        const all = await accountsApi.getAll(true);
         setAccounts(
+          // Closed accounts are kept here; accountOptions lists one only while selected.
           all.filter(
-            (a) =>
-              a.accountType === 'INVESTMENT' &&
-              a.accountSubType !== 'INVESTMENT_CASH' &&
-              !a.isClosed,
+            (a) => a.accountType === 'INVESTMENT' && a.accountSubType !== 'INVESTMENT_CASH',
           ),
         );
       } catch (error) {
@@ -132,6 +158,7 @@ export function InvestmentReportForm({
   }, []);
 
   const handleFormSubmit = async (data: FormData) => {
+    if (isPivot && sameAxes) return;
     // A removed column can no longer be the sort column.
     const sortColumn =
       data.sortColumn && columns.includes(data.sortColumn) ? data.sortColumn : null;
@@ -148,6 +175,8 @@ export function InvestmentReportForm({
         sortDirection: data.sortDirection,
         asOfDate: asOfDate || null,
         mergeAccounts: data.mergeAccounts ?? false,
+        // null clears a layout the report held when it goes back to a list.
+        ...(isPivot ? { pivot: pivotLayout } : report?.config.pivot ? { pivot: null } : {}),
       },
       isFavourite: data.isFavourite,
     };
@@ -165,11 +194,20 @@ export function InvestmentReportForm({
     { value: '', label: t('investmentReportForm.defaultSortBy') },
     ...columns.map((key) => ({
       value: key,
-      label: INVESTMENT_COLUMN_MAP[key]?.label ?? key,
+      label: investmentColumnLabel(t, key),
     })),
   ];
-  const accountOptions = accounts.map((a) => ({ value: a.id, label: a.name }));
+  const accountOptions = accounts
+    .filter((a) => !a.isClosed || accountIds.includes(a.id))
+    .map((a) => ({
+      value: a.id,
+      label: a.isClosed
+        ? tSecurity('accounts.closedSuffix', { name: mainAccountName(a.name) })
+        : mainAccountName(a.name),
+      icon: accountIcon(a),
+    }));
   const watchGroupBy = useWatch({ control, name: 'groupBy' });
+  const watchName = useWatch({ control, name: 'name' });
 
   if (isLoadingData) {
     return (
@@ -182,7 +220,7 @@ export function InvestmentReportForm({
   return (
     <form onSubmit={handleSubmit(handleFormSubmit)} className="space-y-6">
       {/* Basic Information */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
+      <div className={`${CARD_CLASS} p-6`}>
         <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 mb-4">
           {t('investmentReportForm.basicInformation')}
         </h3>
@@ -206,7 +244,12 @@ export function InvestmentReportForm({
             name="icon"
             control={control}
             render={({ field }) => (
-              <IconPicker label={t('investmentReportForm.labelIcon')} value={field.value || null} onChange={field.onChange} />
+              <IconPicker
+                label={t('investmentReportForm.labelIcon')}
+                value={field.value || null}
+                onChange={field.onChange}
+                suggestFor={watchName}
+              />
             )}
           />
           <Controller
@@ -223,8 +266,50 @@ export function InvestmentReportForm({
         </div>
       </div>
 
+      {/* Layout */}
+      <div className={`${CARD_CLASS} p-6`}>
+        <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 mb-4">
+          {t('pivot.form.layout')}
+        </h3>
+        <div className="max-w-xs mb-4">
+          <Select
+            label={t('pivot.form.layout')}
+            options={[
+              { value: 'list', label: t('pivot.form.layoutList') },
+              { value: 'pivot', label: t('pivot.form.layoutPivot') },
+            ]}
+            value={isPivot ? 'pivot' : 'list'}
+            onChange={(event) => setIsPivot(event.target.value === 'pivot')}
+          />
+        </div>
+        {isPivot && (
+          <>
+            <PivotLayoutEditor
+              value={pivotLayout}
+              onChange={(next) => setPivotLayout({ ...pivotLayout, ...next })}
+              fields={Object.values(InvestmentPivotField)}
+              fieldLabel={(field) => t(`pivot.investmentPivotField.${field}`)}
+              help={t('pivot.form.investmentHelp')}
+            >
+              <Select
+                label={t('pivot.form.measure')}
+                options={INVESTMENT_PIVOT_MEASURES.map((measure) => ({
+                  value: measure,
+                  label: measure === 'count' ? t('pivot.form.count') : investmentColumnLabel(t, measure),
+                }))}
+                value={pivotLayout.measure}
+                onChange={(event) =>
+                  setPivotLayout({ ...pivotLayout, measure: event.target.value as InvestmentPivotMeasure })
+                }
+              />
+            </PivotLayoutEditor>
+          </>
+        )}
+      </div>
+
       {/* Columns */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
+      {!isPivot && (
+      <div className={`${CARD_CLASS} p-6`}>
         <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 mb-1">
           {t('investmentReportForm.columns')}
         </h3>
@@ -233,9 +318,10 @@ export function InvestmentReportForm({
         </p>
         <InvestmentReportColumnChooser value={columns} onChange={setColumns} />
       </div>
+      )}
 
       {/* Accounts */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
+      <div className={`${CARD_CLASS} p-6`}>
         <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 mb-4">
           {t('investmentReportForm.accounts')}
         </h3>
@@ -252,7 +338,8 @@ export function InvestmentReportForm({
       </div>
 
       {/* Grouping & Sorting */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
+      {!isPivot && (
+      <div className={`${CARD_CLASS} p-6`}>
         <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 mb-4">
           {t('investmentReportForm.groupingAndSorting')}
         </h3>
@@ -294,9 +381,10 @@ export function InvestmentReportForm({
           </div>
         )}
       </div>
+      )}
 
       {/* Report Date */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
+      <div className={`${CARD_CLASS} p-6`}>
         <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 mb-4">
           {t('investmentReportForm.reportDate')}
         </h3>
@@ -314,7 +402,7 @@ export function InvestmentReportForm({
       </div>
 
       {/* Favourite */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
+      <div className={`${CARD_CLASS} p-6`}>
         <div className="flex items-center gap-3">
           <Controller
             name="isFavourite"

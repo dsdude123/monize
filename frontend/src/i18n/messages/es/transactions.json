@@ -36,6 +36,7 @@
     "income": "Ingreso",
     "expense": "Gasto",
     "budgetThisMonth": "Presupuesto de este mes",
+    "budgetThisMonthIncludedIn": "Presupuesto de este mes, contado en {name}",
     "budgetProgress": "{spent} de {budgeted}",
     "transactions": "Transacciones",
     "averageAmount": "Importe promedio",
@@ -49,7 +50,9 @@
     "editAria": "Editar categoría",
     "collapseAria": "Ocultar información de la categoría",
     "show": "Mostrar información de la categoría",
-    "amountUnavailable": "Sin tipo"
+    "amountUnavailable": "Sin tipo",
+    "transfer": "Transferencia",
+    "totalTransferred": "Total transferido"
   },
   "accountWidget": {
     "currentBalance": "Saldo actual",
@@ -73,6 +76,7 @@
     "statementDue": "Fecha de pago",
     "closed": "Cerrada",
     "editAria": "Editar configuración de cuenta",
+    "reconcileAria": "Conciliar cuenta",
     "collapseAria": "Ocultar información de cuenta",
     "showAccountNumber": "Mostrar número de cuenta",
     "hideAccountNumber": "Ocultar número de cuenta",
@@ -85,6 +89,7 @@
     "title": "Transacciones",
     "subtitle": "Gestiona tus ingresos y gastos",
     "newButton": "+ Nueva transacción",
+    "backToReport": "Volver al informe",
     "editModal": {
       "editTitle": "Editar transacción",
       "duplicateTitle": "Duplicar transacción",
@@ -124,7 +129,10 @@
       "balance": "Saldo",
       "attachments": "Adjuntos",
       "status": "Estado",
-      "actions": "Acciones"
+      "statusHelp": "Sin conciliar, Compensada o Conciliada son pasos hacia la coincidencia con un extracto bancario. Anulada cancela una transacción pero conserva su registro; ya no mueve el saldo de la cuenta.",
+      "actions": "Acciones",
+      "payment": "Pago",
+      "deposit": "Ingreso"
     },
     "sort": {
       "balanceHiddenHint": "Ordena por fecha para ver el saldo acumulado",
@@ -149,7 +157,11 @@
       "transferTitle": "Eliminar transferencia",
       "transactionTitle": "Eliminar transacción",
       "transferMessage": "¿Estás seguro de que quieres eliminar esta transferencia? Se eliminarán ambas transacciones vinculadas.",
+      "splitLegTitle": "Quitar transferencia de la división",
+      "splitLegMessage": "Esta transferencia es una línea de una transacción dividida {hasPayee, select, true {con {payee} } other {}}del {date}. Al eliminarla se quita solo esta línea y se recalcula el total de la división. La división y sus otras líneas se conservan.",
       "transactionMessage": "¿Estás seguro de que quieres eliminar esta transacción? Esta acción no se puede deshacer.",
+      "investmentTitle": "Eliminar transacción de inversión",
+      "investmentMessage": "Esta es la parte en efectivo de una transacción de inversión. Al eliminarla también se elimina la transacción de inversión, junto con su efecto en tus posiciones. Esta acción no se puede deshacer.",
       "success": "Transacción eliminada",
       "transferSuccess": "Transferencia eliminada",
       "error": "Error al eliminar la transacción",
@@ -169,7 +181,8 @@
       "voidDense": "A",
       "pendingDense": "○",
       "pending": "Pendiente",
-      "cycleTitle": "Haz clic para cambiar el estado"
+      "cycleTitle": "Haz clic para cambiar el estado",
+      "closedAccountTitle": "Esta cuenta está cerrada. Vuelva a abrirla para cambiar el estado de una transacción."
     },
     "row": {
       "viewPayeeTitle": "Ver detalles de {name}",
@@ -181,16 +194,53 @@
       "filterByCategory": "Filtrar por {name}",
       "filterByTag": "Filtrar por etiqueta {name}",
       "transfer": "Transferencia",
-      "transferTitle": "Transferencia {direction} {name}",
+      "transferTitle": "{direction, select, to {Transferencia a {name}} other {Transferencia desde {name}}}",
       "split": "Desglose",
       "uncategorized": "Sin categoría",
       "splitMore": "+{count} más",
       "filteredAmountTitle": "Cantidad filtrada (transacción completa: {amount})",
       "viewButton": "Ver",
       "editButton": "Editar",
-      "deleteButton": "Eliminar"
+      "deleteButton": "Eliminar",
+      "viewInAccountTitle": "Haz clic para ver en {name}",
+      "splitWithCount": "Dividida ({count})",
+      "splitTooltipHeading": "{count, plural, one {# línea de desglose} other {# líneas de desglose}}",
+      "splitTooltipLine": "{label}: {amount}",
+      "splitTooltipLineMemo": "{label}: {amount} ({memo})",
+      "splitAmountUnknown": "importe desconocido",
+      "overBudgetTitle": "Presupuesto excedido: {percent} usado ({spent} / {budgeted})",
+      "approachingLimitTitle": "Cerca del límite: {percent} usado ({remaining} restante)",
+      "overBudgetTitleIn": "{name}: Presupuesto excedido, {percent} usado ({spent} / {budgeted})",
+      "approachingLimitTitleIn": "{name}: Cerca del límite, {percent} usado ({remaining} restante)"
     },
-    "itemNamePlural": "transacciones"
+    "itemNamePlural": "transacciones",
+    "folio": {
+      "entriesShown": "{count, plural, one {# movimiento mostrado} other {# movimientos mostrados}}",
+      "legendCleared": "compensada",
+      "legendReconciled": "conciliada",
+      "markCleared": "c",
+      "markReconciled": "C"
+    },
+    "pebble": {
+      "inspectorLabel": "Transacción seleccionada",
+      "balanceAfter": "Saldo después",
+      "splits": "Desglose",
+      "splitTags": "Etiquetas del desglose",
+      "transactionTags": "Etiquetas de la transacción",
+      "yesterday": "Ayer"
+    },
+    "dayHeading": {
+      "closingBalance": "Saldo al final del día",
+      "continuedPrevious": "Continúa en la página anterior",
+      "continuedNext": "Continúa en la página siguiente"
+    },
+    "scheduled": {
+      "badge": "Programado",
+      "badgeTitle": "Proyectado desde Facturas y depósitos. Aún no registrado.",
+      "overdue": "Vencido",
+      "overdueTitle": "Vencía en esta fecha y no se ha registrado ni omitido. El saldo proyectado lo cuenta mañana.",
+      "optionsTitle": "Cambiar este pago programado"
+    }
   },
   "row": {
     "copyOptions": {
@@ -212,6 +262,14 @@
     "duplicate": "Duplicar",
     "scheduleRecurring": "Programar como recurrente",
     "delete": "Eliminar"
+  },
+  "provisional": {
+    "label": "Importe estimado",
+    "tooltip": "Monize estimó este importe al tipo de cambio histórico al importar el lado de esta transferencia de la otra cuenta. Seguirá siendo una estimación hasta que se importe el archivo propio de esta cuenta o confirme el importe.",
+    "confirmAction": "Confirmar importe",
+    "confirmActionTitle": "Conservar este importe como el importe real recibido o pagado",
+    "confirmed": "Importe confirmado",
+    "confirmFailed": "No se pudo confirmar el importe"
   },
   "filter": {
     "favourites": "Favoritos:",
@@ -250,6 +308,8 @@
       "yes": "Sí",
       "no": "No"
     },
+    "allPayeesExcept": "Todos los beneficiarios excepto {count}",
+    "onlyNoPayee": "Solo transacciones sin beneficiario",
     "placeholders": {
       "accounts": "Todas las cuentas",
       "payees": "Todos los beneficiarios",
@@ -271,6 +331,8 @@
     "chips": {
       "removeAccount": "Quitar filtro {name}",
       "removePayee": "Quitar filtro {name}",
+      "notPayee": "No: {name}",
+      "restorePayee": "Volver a mostrar {name}",
       "removeCategory": "Quitar filtro {name}",
       "removeTag": "Quitar filtro {name}",
       "removeDate": "Quitar filtro de fecha",
@@ -307,9 +369,22 @@
       "yearToDate": "Año hasta hoy",
       "lastYear": "Año pasado",
       "custom": "Personalizado"
+    },
+    "budgetFloat": {
+      "all": "Lo que cuenta el fondo flexible del presupuesto",
+      "row": "Lo que cuenta el fondo flexible del presupuesto: {name}",
+      "oneRow": "Una categoría de lo que cuenta el fondo flexible del presupuesto"
     }
   },
   "bulk": {
+    "review": {
+      "whole": "Se aplica a toda la transacción, incluidas las líneas ocultas: {fields}.",
+      "category": "La categoría cambia solo en las líneas coincidentes.",
+      "tags": "Las etiquetas cambian solo en las líneas coincidentes.",
+      "match": "En este informe",
+      "hidden": "Oculta en este informe",
+      "exclude": "Excluir transacción"
+    },
     "banner": {
       "selected": "{count, plural, one {# transacción seleccionada} other {# transacciones seleccionadas}}",
       "selectAllMatching": "Seleccionar las {count} transacciones coincidentes",
@@ -337,13 +412,17 @@
       },
       "notes": {
         "transfer": "Las transacciones de transferencia también actualizarán su contraparte vinculada.",
-        "split": "Transacciones con desglose: la nueva categoría se aplica a sus desgloses (solo a los desgloses que coinciden con tu filtro de categoría cuando hay uno activo). Los desgloses de transferencia e inversión no se modifican."
+        "split": "Transacciones con desglose: la nueva categoría se aplica a sus desgloses (solo a los desgloses que coinciden con tu filtro de categoría cuando hay uno activo). Los desgloses de transferencia e inversión no se modifican.",
+        "splitTags": "Transacciones con desglose: mientras un filtro muestre solo algunos de sus desgloses (un filtro de categoría, de etiqueta o de informe, o una búsqueda), las etiquetas se aplican a esos desgloses y la transacción conserva las suyas. Sin ese filtro, se etiqueta toda la transacción."
       }
     },
     "toasts": {
       "updated": "{count, plural, one {# transacción actualizada} other {# transacciones actualizadas}}",
       "skipped": "{count, plural, one {# transacción omitida} other {# transacciones omitidas}}",
-      "splitLines": "{count, plural, one {# desglose recategorizado} other {# desgloses recategorizados}}"
+      "splitLines": "{count, plural, one {# desglose recategorizado} other {# desgloses recategorizados}}",
+      "updateFailed": "No se pudieron actualizar las transacciones",
+      "deleteFailed": "No se pudieron eliminar las transacciones",
+      "timedOut": "Esto está tardando más de lo esperado y aún puede completarse. Recarga la página en un minuto para ver si se completó antes de volver a intentarlo."
     }
   },
   "form": {
@@ -373,6 +452,9 @@
       "payeeOptional": "Beneficiario (opcional)",
       "categoryOptional": "Categoría (opcional)"
     },
+    "fieldHelp": {
+      "referenceNumber": "El número de pedido, de cheque o de confirmación. Guarda aquí el número de pedido de una tienda: Recibos por correo lo usa para asociar los correos de envío a esta compra, de modo que la entrega del paquete se sigue en esta transacción."
+    },
     "placeholders": {
       "selectAccount": "Seleccionar cuenta...",
       "selectDestinationAccount": "Seleccionar cuenta destino...",
@@ -400,6 +482,18 @@
     "submitOptions": "Elegir qué ocurre después de crear",
     "submitUpdate": "Actualizar {mode}",
     "submitConvert": "Convertir en {mode}",
+    "unbalancedSplit": {
+      "title": "Importe de división sin asignar",
+      "message": "El importe de la transacción es {total}, pero las líneas de la división suman {splitsTotal}. Quedan {remaining} sin asignar.",
+      "question": "¿Qué desea hacer con los {remaining} sin asignar?",
+      "returnToEditor": "Volver y editar las líneas de la división",
+      "changeTotal": "Cambiar el importe de la transacción a {splitsTotal}",
+      "changeTotalUnavailableForeign": "No disponible mientras el importe se introduce en otra moneda. Cambie el importe en esa moneda.",
+      "changeTotalUnavailableZero": "No disponible mientras las líneas de la división sumen cero.",
+      "distribute": "Repartir {remaining} entre las líneas de la división en proporción a sus importes",
+      "distributeUnavailable": "No disponible mientras una línea sea una inversión o una transferencia en otra moneda.",
+      "confirm": "Aceptar"
+    },
     "reconciledConfirm": {
       "title": "¿Editar transacción conciliada?",
       "message": "Esta transacción está conciliada. Modificarla afectará a una conciliación completada. ¿Desea guardar los cambios de todas formas?",
@@ -421,7 +515,7 @@
       "optionLabel": "{name} ({currency}) — {owner}"
     },
     "crossOwnerLockedNote": "El otro lado de esta transferencia está en una cuenta que ya no se comparte contigo. Su importe, fecha y cuentas están bloqueados, pero aún puedes editar los detalles de esta transacción.",
-    "transferCategoryNote": "Opcional. La transferencia seguirá sin contar como ingreso o gasto, pero esta categoría permite que aparezca en el desglose mensual por categorías (p. ej., aportaciones mensuales de inversión).",
+    "transferCategoryNote": "Opcional. La transferencia seguirá sin contar como ingreso ni como gasto. Una categoría de transferencia la muestra bajo esa categoría en el desglose mensual por categorías (p. ej., aportaciones mensuales de inversión); una categoría de ingresos o de gastos sigue contando como antes.",
     "amountReceivedNote": "Cantidad recibida después de la conversión de moneda",
     "splitTransaction": "Desglosar transacción",
     "splitDisabledDuringTour": "No disponible durante el recorrido guiado",
@@ -448,7 +542,9 @@
       "categoryCreateFailed": "Error al crear la categoría",
       "tagCreated": "Etiqueta \"{name}\" creada",
       "fxRateRequired": "Introduce un tipo de cambio o el importe convertido antes de guardar una transacción en moneda extranjera.",
-      "jointPayeeCreateNotGranted": "El propietario de la cuenta no le ha concedido permiso para crear beneficiarios. Elija uno de sus beneficiarios existentes."
+      "jointPayeeCreateNotGranted": "El propietario de la cuenta no le ha concedido permiso para crear beneficiarios. Elija uno de sus beneficiarios existentes.",
+      "jointReferenceDataNotOwners": "Una cuenta compartida usa los beneficiarios y categorías de su propietario. Vuelva a elegir el beneficiario y la categoría en las listas que se muestran para esta cuenta.",
+      "jointMoveHasTags": "Las etiquetas son personales, por lo que una transacción con etiquetas no se puede mover a una cuenta compartida. Vuelva a su propia cuenta, quite las etiquetas y guarde; después muévala."
     },
     "ariaHistory": "Mostrar transacciones recientes",
     "ariaHistoryForPayee": "Mostrar transacciones recientes de este beneficiario",
@@ -481,12 +577,36 @@
       "expires": "Vence el {date}",
       "loading": "Cargando garantías",
       "loadError": "No se pudieron cargar las garantías de esta transacción.",
-      "empty": "Aún no hay garantías"
+      "empty": "Aún no hay garantías",
+      "linkExisting": "Vincular existente",
+      "link": {
+        "title": "Vincular una garantía",
+        "help": "Elija una garantía que ya tenga para vincularla a esta transacción. Una garantía se vincula a una sola compra, así que una vinculada a otra se traslada aquí.",
+        "searchPlaceholder": "Buscar garantías",
+        "loadFailed": "No se pudieron cargar las garantías.",
+        "retry": "Reintentar",
+        "empty": "No hay más garantías para vincular. Añada una en su lugar.",
+        "emptySearch": "Ninguna garantía coincide con la búsqueda.",
+        "bought": "Comprado el {date}",
+        "boughtFrom": "Comprado el {date} en {vendor}",
+        "linkedElsewhere": "Vinculada a otra compra; al vincularla se traslada aquí.",
+        "linkRow": "Vincular {name}",
+        "linkButton": "Vincular",
+        "hasMore": "Se muestran las primeras {count}. Busque para encontrar la que desea.",
+        "failed": "No se pudo vincular la garantía.",
+        "linked": "Garantía vinculada",
+        "moveTitle": "Mover garantía",
+        "moveMessage": "«{name}» está vinculada a otra compra. ¿Vincularla a esta transacción en su lugar? La otra compra dejará de mostrarla.",
+        "moveConfirm": "Mover aquí"
+      }
     },
-    "conversionLockedNote": "Esta transferencia pertenece a una transacción dividida o a la cuenta de otro propietario, por lo que aquí solo puede seguir siendo una transferencia. Modifíquela desde la división o elimínela y cree la entrada que desee."
+    "conversionLockedNote": "Esta transferencia pertenece a una transacción dividida o a la cuenta de otro propietario, por lo que aquí solo puede seguir siendo una transferencia. Modifíquela desde la división o elimínela y cree la entrada que desee.",
+    "modeGroupLabel": "Tipo de transacción",
+    "entryHint": "Tab pasa de un campo a otro. Esc cierra."
   },
   "splitEditor": {
     "header": "Detalles del desglose",
+    "headerTooltip": "Cada fila puede ser una categoría, una transferencia a otra cuenta o una inversión. Las filas deben sumar el total de la transacción; Distribuir uniformemente y Distribuir proporcionalmente reparten el resto por usted.",
     "distributeProportionally": "Distribuir proporcionalmente",
     "distributeProportionallyTitle": "Distribuir la cantidad restante proporcionalmente según la cantidad de cada desglose",
     "distributeEvenly": "Distribuir uniformemente",
@@ -511,6 +631,9 @@
       "ariaAmountsIn": "Mostrar y editar los importes de la división en {code}"
     },
     "splitLabel": "Desglose {number}",
+    "accountForSplit": "Cuenta de la división {number}",
+    "transferCategoryForSplit": "Categoría de la división {number}",
+    "transferCategoryPlaceholder": "Categoría (opcional)",
     "columns": {
       "type": "Tipo",
       "categoryAccount": "Categoría / Cuenta",
@@ -547,9 +670,11 @@
     "pricePlaceholder": "Precio",
     "commissionPlaceholder": "Comisión",
     "amountOnlyPlaceholder": "Cantidad",
+    "grossPlaceholder": "Cantidad bruta",
     "ratePlaceholder": "{to} por 1 {from}",
     "ariaRate": "Tipo de cambio ({to} por 1 {from})",
     "rateHint": "La cantidad, el precio y la comisión están en {from}; este tipo convierte el impacto en efectivo a {to}.",
+    "rateHintCharges": "La cantidad, el precio, las comisiones y los impuestos están en {from}; este tipo convierte el impacto en efectivo a {to}.",
     "rateUnresolved": "No hay tipo de {from} a {to} disponible. Introduce uno — sin él no se puede calcular el impacto en efectivo, y las dos monedas no son iguales."
   },
   "charts": {
@@ -568,7 +693,9 @@
       "message": "Todas las cuentas seleccionadas tienen saldo cero, por lo que no hay ningún gráfico de saldo para mostrar."
     },
     "monthlyTotals": {
-      "title": "Totales mensuales",
+      "titleMonthly": "Totales mensuales",
+      "titleQuarterly": "Totales trimestrales",
+      "titleYearly": "Totales anuales",
       "noData": "No hay datos de transacciones disponibles",
       "monthlyAvg": "Prom. mensual",
       "quarterlyAvg": "Prom. trimestral",
@@ -633,12 +760,16 @@
     "open": "Sintaxis de búsqueda",
     "title": "Sintaxis de búsqueda",
     "fields": "Campos: payee, memo, cat, tag, account, ref, amount, date, status, is, has. Elige un ejemplo para ponerlo en el cuadro de búsqueda.",
+    "investmentFields": "Campos: symbol, action, memo, account, amount, quantity (qty), price, date, status, has (fees, taxes, charges, memo). Elige un ejemplo para ponerlo en el cuadro de búsqueda.",
     "examples": {
       "allWords": "Cada palabra aparece en algún sitio",
       "phrase": "Esta frase exacta",
       "exclude": "Excluir todo lo que coincida con refund",
       "fieldContains": "El beneficiario contiene costco",
       "fieldExact": "El beneficiario es exactamente Costco",
+      "groupContains": "El grupo de categorías contiene costes fijos; pon entre comillas un nombre con espacios",
+      "noGroup": "Categoría sin grupo",
+      "groupAnyOf": "El grupo de categorías es exactamente Hogar o Viajes; une los nombres entre comillas con |",
       "reference": "Número de cheque o referencia exactamente 10",
       "wildcard": "La referencia empieza por 10",
       "amountOver": "Importe superior a 100",
@@ -647,6 +778,19 @@
       "isSplit": "Transacciones divididas",
       "hasAttachment": "Tiene un adjunto",
       "hasWarranty": "Tiene una garantía"
+    },
+    "investmentExamples": {
+      "anywhere": "El símbolo, el nombre del valor, la acción o la nota contiene apple",
+      "hasFees": "Tiene una comisión",
+      "hasTaxes": "Tiene un impuesto",
+      "noCharges": "No tiene comisiones ni impuestos",
+      "symbol": "El símbolo o el nombre del valor contiene aapl",
+      "action": "Cualquier reinversión",
+      "quantity": "100 acciones o más",
+      "priceRange": "Precio de 10 a 20",
+      "amountOver": "Total superior a 1000",
+      "datePeriod": "Cualquier día de marzo de 2026",
+      "memo": "La nota contiene year end"
     }
   },
   "searchInterpretation": {
@@ -656,10 +800,16 @@
     "empty": "{raw} (vacío, ignorado)",
     "status": "Estado es {value}",
     "any": "«{value}» en cualquier campo",
+    "listItem": "«{value}»",
+    "anyOf": {
+      "contains": "{field} contiene {values}",
+      "exact": "{field} es {values}"
+    },
     "fields": {
       "payee": "Beneficiario",
       "memo": "Nota",
       "cat": "Categoría",
+      "group": "Grupo de categorías",
       "tag": "Etiqueta",
       "account": "Cuenta",
       "ref": "Referencia",
@@ -667,7 +817,11 @@
       "date": "Fecha",
       "status": "Estado",
       "is": "Tipo",
-      "has": "Tiene"
+      "has": "Tiene",
+      "symbol": "Símbolo",
+      "action": "Acción",
+      "quantity": "Cantidad",
+      "price": "Precio"
     },
     "ops": {
       "contains": "{field} contiene «{value}»",
@@ -684,15 +838,199 @@
       "is": {
         "transfer": "Transferencias",
         "split": "Transacciones divididas",
-        "uncategorized": "Sin categoría"
+        "uncategorized": "Sin categoría",
+        "provisional": "Importes estimados"
       },
       "has": {
         "attachment": "Tiene un adjunto",
         "warranty": "Tiene una garantía",
         "ref": "Tiene un número de referencia",
         "memo": "Tiene una nota",
-        "tag": "Tiene una etiqueta"
+        "tag": "Tiene una etiqueta",
+        "fees": "Tiene comisiones",
+        "taxes": "Tiene impuestos",
+        "charges": "Tiene comisiones o impuestos"
       }
     }
+  },
+  "quickAdd": {
+    "button": "Añadir rápido",
+    "title": "Añadir rápido",
+    "description": "Escribe lo que gastaste, recibiste o moviste, por ejemplo 84.37 Loblaws supermercado. Elige cualquier parte de la lectura para cambiarla.",
+    "inputLabel": "Entrada",
+    "placeholder": "p. ej. 84.37 Loblaws supermercado",
+    "readAs": "Interpretado como",
+    "memoLabel": "Descripción:",
+    "reading": "Leyendo la entrada...",
+    "readFailed": "No se pudo leer la entrada",
+    "tooLong": "Esta línea es demasiado larga para leerla. Acórtala para continuar.",
+    "tryAgain": "Intentar de nuevo",
+    "pinRefused": {
+      "title": "Algo que elegiste ya no está disponible",
+      "description": "Una cuenta, un beneficiario o una categoría elegidos en una etiqueta se ha cerrado o eliminado desde entonces. Borra tus cambios para volver a leer la entrada.",
+      "clearChanges": "Borrar cambios"
+    },
+    "fullForm": "Formulario completo",
+    "save": "Guardar",
+    "saveAndNew": "Guardar y nueva",
+    "saveAndNewDescription": "Guárdala y limpia la línea para la siguiente.",
+    "cannotSave": "Esta entrada no se puede guardar tal como está. Usa Formulario completo para terminarla.",
+    "kinds": {
+      "payment": "Pago",
+      "deposit": "Ingreso",
+      "transfer": "Transferencia"
+    },
+    "fields": {
+      "kind": "Tipo"
+    },
+    "chipName": {
+      "typed": "{field}: {value}",
+      "guessed": "{field}: {value}, supuesto",
+      "assumed": "{field}: {value}, no escrito",
+      "missing": "{field}: falta",
+      "matches": "{field}: {value}, {count, plural, one {# coincidencia} other {# coincidencias}}",
+      "new": "{field}: {value}, beneficiario nuevo"
+    },
+    "need": {
+      "missing": "Falta",
+      "matches": "{count, plural, one {# coincidencia} other {# coincidencias}}",
+      "new": "Nuevo"
+    },
+    "cleared": {
+      "payee": "Sin beneficiario",
+      "category": "Sin categoría"
+    },
+    "editor": {
+      "alternatives": "Otras coincidencias",
+      "done": "Listo",
+      "categoryPlaceholder": "Seleccionar categoría..."
+    },
+    "balance": {
+      "after": "{account}: {current} ahora, {after} después de guardar",
+      "movesOn": "{account}: {current} ahora. El saldo cambia el {date}.",
+      "current": "{account}: {current} ahora",
+      "nowLabel": "Ahora",
+      "afterLabel": "Después de guardar",
+      "movesOnNote": "Cambia el {date}"
+    },
+    "blockers": {
+      "missingAmount": "Escribe un importe.",
+      "zeroAmount": "El importe no puede ser cero.",
+      "amountPrecision": "El importe tiene más decimales de los que admite la moneda de la cuenta.",
+      "missingAccount": "Elige una cuenta.",
+      "ambiguousAccount": "Coinciden varias cuentas. Elige una.",
+      "missingToAccount": "Elige la cuenta a la que va el dinero.",
+      "sameAccount": "Una transferencia necesita dos cuentas distintas.",
+      "amountTooLarge": "El importe es mayor de lo que cabe en una transacción.",
+      "foreignCurrency": "El importe está en una moneda distinta a la de la cuenta. Usa Formulario completo para introducirlo.",
+      "crossCurrencyTransfer": "Las dos cuentas tienen monedas distintas. Usa Formulario completo para esta transferencia.",
+      "unknown": "Esta entrada no se puede guardar aquí. Usa Formulario completo para terminarla."
+    },
+    "assumedNote": "El campo con borde discontinuo no se escribió. Se rellenó por ti, así que revísalo.",
+    "hints": {
+      "enter": "Enter guarda",
+      "shiftEnter": "Mayús Enter guarda y empieza otra",
+      "tab": "Tab pasa de un campo a otro",
+      "esc": "Esc cierra"
+    }
+  },
+  "deleted": {
+    "title": "Transacciones eliminadas",
+    "subtitle": "Un registro de las transacciones que eliminó. Es de solo lectura.",
+    "columns": {
+      "date": "Fecha",
+      "account": "Cuenta",
+      "payee": "Beneficiario",
+      "category": "Categoría",
+      "amount": "Importe",
+      "deletedAt": "Eliminada",
+      "deletedBy": "Eliminada por",
+      "via": "Mediante",
+      "status": "Estado"
+    },
+    "filters": {
+      "searchPlaceholder": "Buscar por beneficiario, categoría o descripción...",
+      "account": "Cuenta",
+      "allAccounts": "Todas las cuentas",
+      "from": "Eliminadas desde",
+      "to": "Eliminadas hasta",
+      "showReplaced": "Mostrar filas reemplazadas por ediciones"
+    },
+    "by": {
+      "self": "Yo",
+      "delegate": "Un delegado",
+      "other": "Otro usuario"
+    },
+    "via": {
+      "app": "Aplicación",
+      "api": "API",
+      "mcp": "MCP",
+      "assistant": "Asistente de IA",
+      "import": "Importación",
+      "bank_sync": "Sincronización bancaria",
+      "system": "Sistema"
+    },
+    "unknown": "Desconocido",
+    "accountDeleted": "Cuenta eliminada",
+    "restoredAt": "Restaurada {date}",
+    "replaced": "Reemplazada por una edición",
+    "deletedCaption": "Eliminada {date} por {by} mediante {via}",
+    "forbiddenTitle": "No disponible",
+    "forbiddenBody": "Solo el propietario de la cuenta puede ver las transacciones eliminadas. Vuelva a sus propios datos para verlas.",
+    "loadFailedTitle": "No se pudieron cargar las transacciones eliminadas",
+    "loadFailedBody": "Compruebe su conexión e inténtelo de nuevo.",
+    "tryAgain": "Intentar de nuevo",
+    "loading": "Cargando transacciones eliminadas...",
+    "emptyTitle": "No hay transacciones eliminadas",
+    "emptyBody": "Las transacciones que elimine aparecerán aquí.",
+    "itemName": "transacciones eliminadas",
+    "count": "{count, plural, one {# transacción eliminada} other {# transacciones eliminadas}}",
+    "filteredEmptyTitle": "Ninguna transacción eliminada coincide con estos filtros",
+    "filteredEmptyBody": "Cambie o borre los filtros para ver más.",
+    "dateRangeHint": "«Eliminadas desde» no puede ser posterior a «Eliminadas hasta».",
+    "accountsFailed": "No se pudieron cargar las cuentas.",
+    "accountCategoryCaption": "{account} · {category}",
+    "amountWithCode": "{amount} {code}",
+    "viewLink": "Ver transacciones eliminadas"
+  },
+  "unsplitCashLeg": {
+    "title": "Deshacer División de la Transacción de Efectivo",
+    "question": "El lado de efectivo de esta transacción de inversión está dividido en líneas, así que la transacción de inversión no se puede cambiar ni eliminar hasta deshacer la división. ¿Eliminar estas líneas? La cantidad sigue siendo la de la transacción de inversión.",
+    "account": "Cuenta",
+    "date": "Fecha",
+    "payee": "Beneficiario",
+    "amount": "Cantidad",
+    "amountUnchanged": "{amount} (sin cambios)",
+    "linesRemoved": "Líneas Eliminadas",
+    "categoryLine": "{category}: {amount}",
+    "transferLine": "Transferencia con {account}: {amount}",
+    "lineWithMemo": "{line} ({memo})",
+    "uncategorized": "Sin categorizar",
+    "transferNote": "La transacción de una línea de transferencia en la otra cuenta se elimina con ella.",
+    "reconciledNote": "Esta transacción está conciliada. Deshacer la división cambia una conciliación completada.",
+    "cancel": "Cancelar",
+    "close": "Cerrar",
+    "confirm": "Deshacer División",
+    "loadFailed": "No se pudieron cargar las líneas de división",
+    "success": "División de la transacción de efectivo deshecha. Vuelve a hacer tu cambio.",
+    "failed": "No se pudo deshacer la división de la transacción de efectivo",
+    "changedSincePreview": "Esta transacción cambió después de que se mostraran sus líneas, así que no se eliminó nada. Revise las líneas tal como están ahora y elija Deshacer División de nuevo.",
+    "otherAccount": "otra cuenta",
+    "progress": "Transacción de efectivo {current} de {total}",
+    "reconciledLegNote": "La transacción en {account} que se elimina con una línea de transferencia está conciliada. Eliminarla cambia una conciliación completada allí."
+  },
+  "unknownAccount": "Desconocida",
+  "scheduledActions": {
+    "title": "Programado: {name}",
+    "intro": "Esta es la ocurrencia del {date} de una programación en Facturas y depósitos. Aún no se ha registrado.",
+    "overdueIntro": "Esta ocurrencia vencía el {date} y aún no se ha registrado ni omitido.",
+    "occurrence": "Cambiar solo esta ocurrencia",
+    "occurrenceHint": "Cambia solo la ocurrencia del {date}, igual que editar una ocurrencia en Facturas y depósitos.",
+    "schedule": "Cambiar toda la programación",
+    "scheduleHint": "Cambia la programación en sí y, con ella, todas las ocurrencias pendientes.",
+    "post": "Registrar ahora",
+    "skip": "Omitir esta ocurrencia",
+    "notOwn": "Esta programación pertenece al titular de la cuenta. Solo el titular puede cambiarla, desde su página de Facturas y depósitos.",
+    "loadFailed": "No se pudo abrir el pago programado. Inténtelo de nuevo."
   }
 }

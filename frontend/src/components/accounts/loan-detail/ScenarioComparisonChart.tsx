@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useRef, useState } from 'react';
+import { useFinancialToday } from '@/hooks/useFinancialToday';
 import { useTranslations } from 'next-intl';
 import toast from 'react-hot-toast';
 import {
@@ -22,6 +23,8 @@ import { useNumberFormat } from '@/hooks/useNumberFormat';
 import type { OverpaymentFrequency } from '@/lib/loan-schedule';
 import { frequencyLabelKey } from '@/components/accounts/loan-detail/loan-scenario-labels';
 import { CHART_MAX_POINTS, sampleStockSeries } from '@/lib/chart-sampling';
+import { CHART_GRID_PROPS, CHART_TOOLTIP_CLASS } from '@/lib/chart-style';
+import { ChartActiveDot } from '@/components/ui/ChartActiveDot';
 
 export interface ScenarioOutcome {
   id: string;
@@ -156,10 +159,10 @@ export function ScenarioComparisonChart({
     return parts.join(' + ') || t('loanDetail.scenarios.emptyScenario');
   };
 
+  const today = useFinancialToday();
   const { series, baselineIndex, chartData } = useMemo(() => {
-    const now = new Date();
-    const startYear = now.getUTCFullYear();
-    const startMonth = now.getUTCMonth();
+    const startYear = Number(today.slice(0, 4));
+    const startMonth = Number(today.slice(5, 7)) - 1;
 
     // Whole months from the start of the current month to the given date (all
     // in UTC, matching the yyyy-MM-dd DATE strings); at least 1 so an arc
@@ -253,7 +256,7 @@ export function ScenarioComparisonChart({
     });
 
     return { series: scenarioSeries, baselineIndex: baselinePayoffIndex, chartData: rows };
-  }, [outcomes, baseline.payoffDate, formatChartDate]);
+  }, [outcomes, baseline.payoffDate, formatChartDate, today]);
 
   return (
     <div className="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700">
@@ -269,7 +272,7 @@ export function ScenarioComparisonChart({
       <div className="h-80" ref={chartRef}>
         <ResponsiveContainer width="100%" height="100%" minWidth={0}>
           <LineChart data={chartData}>
-            <CartesianGrid strokeDasharray="3 3" stroke={chartColors.grid} />
+            <CartesianGrid {...CHART_GRID_PROPS} />
             <XAxis
               dataKey="label"
               tick={{ fontSize: 11 }}
@@ -301,7 +304,7 @@ export function ScenarioComparisonChart({
                 );
                 if (shown.length === 0) return null;
                 return (
-                  <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg p-3">
+                  <div className={CHART_TOOLTIP_CLASS}>
                     <p className="font-medium text-gray-900 dark:text-gray-100 mb-1">
                       {label}
                     </p>
@@ -342,6 +345,7 @@ export function ScenarioComparisonChart({
             />
             {baselineIndex !== null && (
               <Line
+                activeDot={ChartActiveDot}
                 dataKey="baseline"
                 stroke={chartColors.axis}
                 strokeWidth={hoveredKey === 'baseline' ? 3 : 2}
@@ -358,6 +362,7 @@ export function ScenarioComparisonChart({
             )}
             {series.map((s) => (
               <Line
+                activeDot={ChartActiveDot}
                 key={s.id}
                 type="monotone"
                 dataKey={s.id}

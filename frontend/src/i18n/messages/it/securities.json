@@ -116,6 +116,8 @@
     "exchangeLabel": "Borsa",
     "currencyLabel": "Valuta",
     "currencyNotConfigured": "{code} — non è tra le tue valute",
+    "currencyPlaceholder": "Seleziona valuta...",
+    "currencyNotReported": "Il fornitore non ha indicato la valuta di questa criptovaluta. Scegli la valuta fiat in cui è quotata.",
     "quoteProviderLabel": "Fornitore quotazioni",
     "skipPriceUpdatesLabel": "Disattiva gli aggiornamenti automatici dei prezzi",
     "skipPriceUpdatesHelp": "Monize non recupererà i prezzi per questo titolo. Usalo per un titolo che nessun fornitore può quotare; i prezzi inseriti da te continuano a contare. Scegliere un altro fornitore di quotazioni o un altro ID strumento MSN riattiva gli aggiornamenti.",
@@ -145,7 +147,8 @@
       "msn": "MSN",
       "lse": "LSE",
       "deutsche_boerse": "Deutsche Börse",
-      "bond_engine": "Motore obbligazionario"
+      "bond_engine": "Motore obbligazionario",
+      "html_table": "Tabella su pagina web"
     },
     "types": {
       "select": "Seleziona tipo...",
@@ -211,7 +214,26 @@
     "bondAutoFetchHelp": "Se attivo, Monize legge ogni giorno dalla fonte ufficiale le nuove serie di questo tipo di obbligazione, così puoi registrare un acquisto senza recuperare prima la serie.",
     "bondCountryLabel": "Paese",
     "bondCountryOther": "Altro",
-    "bondCountryOtherInfo": "Il supporto per le obbligazioni di altri Paesi può essere richiesto sul <link>GitHub del progetto</link>."
+    "bondCountryOtherInfo": "Il supporto per le obbligazioni di altri Paesi può essere richiesto sul <link>GitHub del progetto</link>.",
+    "quoteTable": {
+      "urlLabel": "Pagina web della tabella prezzi",
+      "urlHelp": "La pagina deve contenere una tabella la cui intestazione abbia una colonna data e una colonna prezzo di chiusura.",
+      "test": "Prova",
+      "previewFailed": "Impossibile leggere la pagina.",
+      "summary": "{count, plural, one {# giorno} other {# giorni}} dal {first} al {last}",
+      "columns": "Colonne usate: {columns}",
+      "currency": "Valuta indicata nella pagina: {currency}",
+      "noCurrency": "La pagina non indica alcuna valuta; i prezzi sono salvati nella valuta del titolo.",
+      "skipped": "{count, plural, one {# riga illeggibile ignorata} other {# righe illeggibili ignorate}}",
+      "headers": {
+        "date": "Data",
+        "open": "Apertura",
+        "high": "Massimo",
+        "low": "Minimo",
+        "close": "Chiusura",
+        "volume": "Volume"
+      }
+    }
   },
   "priceForm": {
     "dateLabel": "Data",
@@ -276,6 +298,7 @@
     "allAccounts": "Tutti i conti ({shares})",
     "accountClosed": "{name} (chiuso)",
     "addTransaction": "+ Aggiungi transazione",
+    "inactiveLocked": "{symbol} è disattivato, quindi le sue transazioni non possono essere aggiunte, modificate o eliminate. Attivalo prima nella pagina Titoli.",
     "loading": "Caricamento transazioni...",
     "emptyAll": "Nessuna transazione per questo titolo.",
     "emptyAccount": "Nessuna transazione per questo titolo nel conto selezionato.",
@@ -308,7 +331,17 @@
       "CAPITAL_GAIN_SHORT": "Plusvalenza a breve termine",
       "CAPITAL_GAIN_LONG": "Plusvalenza a lungo termine",
       "REDEEM": "Rimborso CD/obbligazione",
-      "RETURN_OF_CAPITAL": "Rimborso di capitale"
+      "RETURN_OF_CAPITAL": "Rimborso di capitale",
+      "SHORT_SELL": "Vendita allo scoperto",
+      "BUY_TO_COVER": "Acquisto di ricopertura",
+      "CAPITAL_GAIN_MEDIUM": "Plusvalenza a medio termine",
+      "REINVEST_CAPITAL_GAIN_MEDIUM": "Reinvestimento plusvalenza a medio termine",
+      "MISC_INCOME": "Altre entrate",
+      "MISC_EXPENSE": "Altre spese",
+      "OPTION_GRANT": "Assegnazione di opzioni",
+      "OPTION_VEST": "Maturazione di opzioni",
+      "OPTION_EXERCISE": "Esercizio di opzioni",
+      "OPTION_EXPIRE": "Scadenza di opzioni"
     },
     "toasts": {
       "loadHistoryFailed": "Caricamento storico non riuscito",
@@ -358,7 +391,9 @@
     "nameMax": "Il nome deve avere al massimo 255 caratteri",
     "currencyRequired": "La valuta è obbligatoria",
     "bondProgramRequired": "Il tipo di obbligazione è obbligatorio",
-    "descriptionMax": "La descrizione non può superare i 5000 caratteri"
+    "descriptionMax": "La descrizione non può superare i 5000 caratteri",
+    "quoteUrlRequired": "Inserisci la pagina con la tabella dei prezzi.",
+    "quoteUrlInvalid": "Inserisci un indirizzo completo che inizi con http:// o https://."
   },
   "priceValidation": {
     "dateRequired": "La data è obbligatoria",

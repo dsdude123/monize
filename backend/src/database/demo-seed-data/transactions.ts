@@ -5,6 +5,9 @@ import {
   periodsPerYearForStoredFrequency,
 } from "../../accounts/payment-frequency.util";
 import { roundToDecimals } from "../../common/round.util";
+import { formatDateYMDLocal } from "../../common/date-utils";
+import { payrollPaycheque, type PayrollYearToDate } from "./payroll";
+import { demoWarranties, warrantyPurchaseDate } from "./warranties";
 
 export interface DemoTransaction {
   accountKey: string;
@@ -23,6 +26,14 @@ export interface DemoTransaction {
   // For transfers
   isTransfer?: boolean;
   transferAccountKey?: string;
+  /**
+   * What arrived on the other side of a cross-currency transfer, unsigned and
+   * in the target account's currency (the API's `toAmount`). Absent for a
+   * same-currency transfer, whose counterpart moves the same amount.
+   */
+  transferToAmount?: number;
+  /** The demo warranty this row is the purchase of; it links to the row. */
+  warrantyName?: string;
 }
 
 export interface DemoSplit {
@@ -30,6 +41,11 @@ export interface DemoSplit {
   transferAccountKey?: string;
   amount: number;
   memo: string;
+  /**
+   * What a cross-currency transfer line delivered, unsigned and in the target
+   * account's currency (the API's `transferTargetAmount`, INV-SPLITFX-001).
+   */
+  transferTargetAmount?: number;
 }
 
 /** Seeded random number generator for consistent results */
@@ -45,8 +61,14 @@ function randomBetween(rand: () => number, min: number, max: number): number {
   return Math.round((min + rand() * (max - min)) * 100) / 100;
 }
 
+/**
+ * A row's calendar date, read in the server's zone, where the loop builds its
+ * dates (`getMonthDate` is a local midnight): through `toISOString()` a
+ * server east of UTC dated every row a day early, and the 1st-of-month rows
+ * fell into the month before the ledger opens.
+ */
 function formatDate(date: Date): string {
-  return date.toISOString().split("T")[0];
+  return formatDateYMDLocal(date);
 }
 
 function getMonthDate(year: number, month: number, day: number): Date {
@@ -55,16 +77,35 @@ function getMonthDate(year: number, month: number, day: number): Date {
   return new Date(year, month, Math.min(day, lastDay));
 }
 
+/** Whole calendar months the demo ledger holds before the current one. */
+export const DEMO_LEDGER_MONTHS = 12;
+
 /**
- * Generate 12 months of realistic transactions ending at referenceDate.
- * Returns ~400-500 transactions with realistic patterns.
+ * The first day of the demo ledger: the 1st of the month twelve months before
+ * `referenceDate`'s, at local midnight. Every account is created on it and every
+ * account with recurring activity has a row in its first month, so the net
+ * worth history starts with the liabilities beside the assets (a window opening
+ * mid-month skipped the mortgage payment on the 1st, and the first month showed
+ * the home without its mortgage).
+ */
+export function demoLedgerStart(referenceDate: Date): Date {
+  return new Date(
+    referenceDate.getFullYear(),
+    referenceDate.getMonth() - DEMO_LEDGER_MONTHS,
+    1,
+  );
+}
+
+/**
+ * Generate the demo ledger: twelve whole months and the current month up to
+ * referenceDate, so this month's budget and spending figures are not empty.
+ * Returns ~450-550 transactions with realistic patterns.
  */
 export function generateTransactions(referenceDate: Date): DemoTransaction[] {
   const transactions: DemoTransaction[] = [];
   const rand = seededRandom(42);
 
-  const startDate = new Date(referenceDate);
-  startDate.setMonth(startDate.getMonth() - 12);
+  const startDate = demoLedgerStart(referenceDate);
 
   // The mortgage's debt before each installment, from its opening balance.
   const mortgage = demoAccounts.find((a) => a.key === "mortgage")!;
@@ -76,11 +117,13 @@ export function generateTransactions(referenceDate: Date): DemoTransaction[] {
     mortgage.mortgageType!,
   );
   let mortgageDebt = Math.abs(mortgage.openingBalance);
+  // Payroll deductions collected so far in each calendar year.
+  const payrollYearToDate = new Map<number, PayrollYearToDate>();
 
   const startYear = startDate.getFullYear();
   const startMonth = startDate.getMonth();
 
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i <= DEMO_LEDGER_MONTHS; i++) {
     const year = startYear + Math.floor((startMonth + i) / 12);
     const month = (startMonth + i) % 12;
     const monthDate = new Date(year, month, 1);
@@ -97,28 +140,27 @@ export function generateTransactions(referenceDate: Date): DemoTransaction[] {
         ? { status: "UNRECONCILED" }
         : { status: "CLEARED" };
 
-    // === SALARY (biweekly: 15th and last day) ===
-    const salary15 = getMonthDate(year, month, 15);
-    if (salary15 <= referenceDate) {
+    // === SALARY (biweekly: 15th and 28th) ===
+    // Posted as a payslip: a gross salary line and the payroll deductions,
+    // CPP and EI stopping at their yearly maximums. The deposit is the net.
+    for (const payDay of [15, 28]) {
+      const payDate = getMonthDate(year, month, payDay);
+      if (payDate > referenceDate) continue;
+      let ytd = payrollYearToDate.get(year);
+      if (!ytd) {
+        ytd = new Map();
+        payrollYearToDate.set(year, ytd);
+      }
+      const { net, splits } = payrollPaycheque(ytd);
       transactions.push({
         accountKey: "chequing",
-        date: formatDate(salary15),
+        date: formatDate(payDate),
         payeeName: "Maple Leaf Technologies",
         categoryPath: "Salary",
-        amount: 2250.0,
+        amount: net,
         description: "Biweekly salary deposit",
-        ...clearedStatus,
-      });
-    }
-    const salaryEnd = getMonthDate(year, month, 28);
-    if (salaryEnd <= referenceDate) {
-      transactions.push({
-        accountKey: "chequing",
-        date: formatDate(salaryEnd),
-        payeeName: "Maple Leaf Technologies",
-        categoryPath: "Salary",
-        amount: 2250.0,
-        description: "Biweekly salary deposit",
+        isSplit: true,
+        splits,
         ...clearedStatus,
       });
     }
@@ -313,7 +355,7 @@ export function generateTransactions(referenceDate: Date): DemoTransaction[] {
         accountKey: "chequing",
         date: formatDate(savingsDate),
         payeeName: "Transfer",
-        categoryPath: "Salary",
+        categoryPath: "Transfers > Savings Contributions",
         amount: -500.0,
         description: "Monthly savings transfer",
         isTransfer: true,
@@ -328,11 +370,28 @@ export function generateTransactions(referenceDate: Date): DemoTransaction[] {
         accountKey: "chequing",
         date: formatDate(vacationDate),
         payeeName: "Transfer",
-        categoryPath: "Salary",
+        categoryPath: "Transfers > Savings Contributions",
         amount: -200.0,
         description: "Vacation fund contribution",
         isTransfer: true,
         transferAccountKey: "vacation",
+        ...clearedStatus,
+      });
+    }
+
+    // === RRSP CONTRIBUTION ===
+    // Into the RRSP's cash account, filed under the RRSP deduction.
+    const rrspDate = getMonthDate(year, month, 17);
+    if (rrspDate <= referenceDate && rrspDate >= startDate) {
+      transactions.push({
+        accountKey: "chequing",
+        date: formatDate(rrspDate),
+        payeeName: "Transfer",
+        categoryPath: "Transfers > RRSP Contributions",
+        amount: -250.0,
+        description: "RRSP contribution",
+        isTransfer: true,
+        transferAccountKey: "rrsp_cash",
         ...clearedStatus,
       });
     }
@@ -346,7 +405,7 @@ export function generateTransactions(referenceDate: Date): DemoTransaction[] {
         accountKey: "chequing",
         date: formatDate(visaPayDate),
         payeeName: "Transfer",
-        categoryPath: "Salary",
+        categoryPath: "Transfers > Credit Card Payments",
         amount: -visaPayment,
         description: "Visa payment",
         isTransfer: true,
@@ -699,8 +758,118 @@ export function generateTransactions(referenceDate: Date): DemoTransaction[] {
     }
   }
 
-  // Sort by date
-  transactions.sort((a, b) => a.date.localeCompare(b.date));
+  transactions.push(...bitcoinWalletTransactions(referenceDate));
+  transactions.push(...warrantyPurchases(referenceDate));
 
-  return transactions;
+  // The current month runs only to today: a seasonal row the month would
+  // hold later (the December gifts, the July trip) is not written yet.
+  const today = formatDate(referenceDate);
+  return transactions
+    .filter((t) => t.date <= today)
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/**
+ * The purchase of each demo warranty's item that falls inside the ledger:
+ * the price paid, on the day the warranty says it was bought.
+ */
+function warrantyPurchases(referenceDate: Date): DemoTransaction[] {
+  return demoWarranties.flatMap((w) => {
+    if (!w.purchase || w.purchasePrice === undefined) return [];
+    const date = warrantyPurchaseDate(w, referenceDate);
+    return [
+      {
+        accountKey: w.purchase.accountKey,
+        date,
+        payeeName: w.payeeName ?? w.vendorName,
+        categoryPath: w.purchase.categoryPath,
+        amount: -w.purchasePrice,
+        description: w.name,
+        status: demoRowStatus(new Date(`${date}T12:00:00`), referenceDate),
+        warrantyName: w.name,
+      },
+    ];
+  });
+}
+
+/** The day `days` before `referenceDate`. */
+function daysBefore(referenceDate: Date, days: number): Date {
+  const date = new Date(referenceDate);
+  date.setDate(date.getDate() - days);
+  return date;
+}
+
+/** The status the monthly loop gives a row dated `date`. */
+export function demoRowStatus(date: Date, referenceDate: Date): string {
+  const olderThan2Months =
+    new Date(date.getFullYear(), date.getMonth(), 1) <
+    new Date(referenceDate.getFullYear(), referenceDate.getMonth() - 2, 1);
+  if (olderThan2Months) return "RECONCILED";
+  const currentMonth =
+    date.getFullYear() === referenceDate.getFullYear() &&
+    date.getMonth() === referenceDate.getMonth();
+  return currentMonth ? "UNRECONCILED" : "CLEARED";
+}
+
+/**
+ * The Bitcoin Wallet's history (`docs/specs/crypto-accounts.md` decision 9):
+ * bought from Primary Chequing with the bitcoin received stated, spent once,
+ * and sold back to chequing as a split whose second line is the network fee.
+ * Fixed figures, no draw from the seeded generator, so adding them leaves
+ * every other row's figures where they were. Satoshi-level, at the coin's
+ * eight places (`docs/specs/money-precision.md` section 6): the purchase
+ * states 0.01249993 BTC received for 1,700.00 CAD, and the sale's network fee
+ * is 2,500 sats. The wallet ends at
+ * 0.01249993 - 0.00043210 - 0.00502500 = 0.00704283 BTC.
+ */
+function bitcoinWalletTransactions(referenceDate: Date): DemoTransaction[] {
+  const bought = daysBefore(referenceDate, 60);
+  const spent = daysBefore(referenceDate, 40);
+  const sold = daysBefore(referenceDate, 10);
+  return [
+    {
+      accountKey: "chequing",
+      date: formatDate(bought),
+      payeeName: "Transfer",
+      categoryPath: "Transfers > Investment Contributions",
+      amount: -1700.0,
+      description: "Bought bitcoin",
+      status: demoRowStatus(bought, referenceDate),
+      isTransfer: true,
+      transferAccountKey: "crypto",
+      transferToAmount: 0.01249993,
+    },
+    {
+      accountKey: "crypto",
+      date: formatDate(spent),
+      payeeName: "Starbucks",
+      categoryPath: "Food > Coffee Shops",
+      amount: -0.0004321,
+      description: "Coffee, paid in bitcoin",
+      status: demoRowStatus(spent, referenceDate),
+    },
+    {
+      accountKey: "crypto",
+      date: formatDate(sold),
+      payeeName: "Transfer",
+      categoryPath: "",
+      amount: -0.005025,
+      description: "Sold bitcoin",
+      status: demoRowStatus(sold, referenceDate),
+      isSplit: true,
+      splits: [
+        {
+          transferAccountKey: "chequing",
+          amount: -0.005,
+          memo: "Sold bitcoin",
+          transferTargetAmount: 650.0,
+        },
+        {
+          categoryPath: "Fees > Network fee",
+          amount: -0.000025,
+          memo: "Network fee",
+        },
+      ],
+    },
+  ];
 }

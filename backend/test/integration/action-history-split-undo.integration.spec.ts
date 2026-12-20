@@ -162,6 +162,68 @@ describe("Undo of an edit of a split with a transfer line (integration)", () => 
     expect(await balances()).toEqual(settled);
   });
 
+  it("refuses the undo of deleting a split with a transfer line, before any write", async () => {
+    const id = await createSplit();
+    await asUser(() => transactions.remove(userId, id));
+    const settled = await balances();
+
+    await expect(settledUndo()).rejects.toMatchObject({
+      response: { errorCode: "UNDO_DELETED_SPLIT_HAS_TRANSFER_LINE" },
+    });
+    expect(await balances()).toEqual(settled);
+    expect(await db.manager.countBy(Transaction, { id })).toBe(0);
+  });
+
+  it("refuses the undo of deleting one leg of a plain transfer, before any write", async () => {
+    await asUser(() =>
+      transactions.createTransfer(userId, {
+        fromAccountId: accountA,
+        toAccountId: accountB,
+        transactionDate: "2026-01-15",
+        amount: 25,
+        fromCurrencyCode: "USD",
+      }),
+    );
+    // The create entry is written fire-and-forget; settle it so the entry
+    // recorded below is the newest one undo takes.
+    await settlePendingHistoryWrites();
+    const [leg] = await db.query(
+      `SELECT id, linked_transaction_id AS "linkedTransactionId"
+         FROM transactions WHERE account_id = $1`,
+      [accountB],
+    );
+    // A recorded single-leg delete exists only in older history entries, so the
+    // row is deleted by SQL and its entry recorded as `remove` once wrote it.
+    await db.query(`DELETE FROM transactions WHERE id = $1`, [leg.id]);
+    await asUser(() =>
+      history.record(userId, {
+        entityType: "transaction",
+        entityId: leg.id,
+        action: "delete",
+        beforeData: {
+          id: leg.id,
+          accountId: accountB,
+          transactionDate: "2026-01-15",
+          amount: 25,
+          currencyCode: "USD",
+          isTransfer: true,
+          linkedTransactionId: leg.linkedTransactionId,
+          splits: [],
+          tagIds: [],
+        },
+        afterData: null,
+        description: "Deleted transaction",
+      }),
+    );
+    const settled = await balances();
+
+    await expect(settledUndo()).rejects.toMatchObject({
+      response: { errorCode: "UNDO_TRANSFER_LEG_DELETED" },
+    });
+    expect(await balances()).toEqual(settled);
+    expect(await db.manager.countBy(Transaction, { id: leg.id })).toBe(0);
+  });
+
   it("refuses the undo of a VOID that reached the legs, with every balance unchanged", async () => {
     const id = await createSplit();
     await asUser(() =>
@@ -175,5 +237,36 @@ describe("Undo of an edit of a split with a transfer line (integration)", () => 
     expect(await balances()).toEqual(settled);
     const row = await db.manager.findOneByOrFail(Transaction, { id });
     expect(row.status).toBe("VOID");
+  });
+
+  it("two concurrent undos each take one entry: no entry is replayed twice (#2709 L-23)", async () => {
+    const ids: string[] = [];
+    for (const description of ["first", "second"]) {
+      const tx = await asUser(() =>
+        transactions.create(userId, {
+          accountId: accountA,
+          transactionDate: "2026-01-15",
+          amount: -10,
+          currencyCode: "USD",
+          description,
+        }),
+      );
+      ids.push(tx.id);
+    }
+    await settlePendingHistoryWrites();
+
+    await Promise.all([
+      asUser(() => history.undo(userId)),
+      asUser(() => history.undo(userId)),
+    ]);
+
+    expect(await db.manager.countBy(Transaction, { userId })).toBe(0);
+    const rows: { is_undone: boolean }[] = await db.query(
+      `SELECT is_undone FROM action_history WHERE user_id = $1`,
+      [userId],
+    );
+    expect(rows).toHaveLength(2);
+    expect(rows.every((r) => r.is_undone)).toBe(true);
+    expect(await balances()).toEqual([1000, 1000]);
   });
 });

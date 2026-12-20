@@ -1,5 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, act, waitFor, fireEvent } from '@/test/render';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { usePreferencesStore } from '@/store/preferencesStore';
+import { render, screen, act, waitFor, fireEvent, cleanup } from '@/test/render';
 import { InvestmentDetailView } from './InvestmentDetailView';
 import type { Account } from '@/types/account';
 
@@ -12,7 +13,9 @@ vi.mock('@/hooks/useNumberFormat', async () => {
 
 // Stub the heavy portfolio components -- they have their own tests.
 vi.mock('@/components/investments/PortfolioSummaryCard', () => ({
-  PortfolioSummaryCard: () => <div data-testid="portfolio-summary" />,
+  PortfolioSummaryCard: ({ summary }: { summary: { totalPortfolioValue: number } | null }) => (
+    <div data-testid="portfolio-summary">{summary ? summary.totalPortfolioValue : 'no summary'}</div>
+  ),
 }));
 vi.mock('@/components/investments/AssetAllocationChart', () => ({
   AssetAllocationChart: () => <div data-testid="allocation" />,
@@ -22,8 +25,25 @@ vi.mock('@/components/investments/InvestmentValueChart', () => ({
     <div data-testid="value-chart">{refreshKey}</div>
   ),
 }));
+// The stub exposes the two click handlers as buttons, so where a symbol or the
+// cash row navigates to is observable without the real list.
 vi.mock('@/components/investments/GroupedHoldingsList', () => ({
-  GroupedHoldingsList: () => <div data-testid="holdings" />,
+  GroupedHoldingsList: ({
+    onSecurityClick,
+    onCashClick,
+  }: {
+    onSecurityClick: (securityId: string) => void;
+    onCashClick: (cashAccountId: string) => void;
+  }) => (
+    <div data-testid="holdings">
+      <button type="button" onClick={() => onSecurityClick('sec-1')}>
+        open security
+      </button>
+      <button type="button" onClick={() => onCashClick('cash-1')}>
+        open cash
+      </button>
+    </div>
+  ),
 }));
 vi.mock('@/components/investments/InvestmentTransactionList', () => ({
   InvestmentTransactionList: () => <div data-testid="inv-tx-list" />,
@@ -146,6 +166,33 @@ describe('InvestmentDetailView', () => {
     expect(screen.getByText('$100.00')).toBeInTheDocument();
   });
 
+  it('reads YTD dividends once from their original conversion factors', async () => {
+    mockGetAllTransactionPages.mockImplementation(async ({ action }: { action?: string }) => action === 'DIVIDEND'
+      ? [{
+        id: 'd1', action, accountId: brokerage.id, amountCurrencyCode: 'EUR', totalAmount: 1,
+        ratesInto: { CAD: 1.005 },
+        ratePartsInto: {
+          CAD: { settlementMultiplier: 0.2, marketMultiplier: 5.0249999999, marketDivisor: 1 },
+        },
+      }]
+      : []);
+
+    await renderView();
+
+    expect(await screen.findByText('$1.00')).toBeInTheDocument();
+  });
+
+  // INV-REPORT-005: the server sends each sale's gain unrounded. Two gains of
+  // 1.00249 add to 2.00498, which reads $2.00, as the Realized Gains report
+  // reads it; a sum of their four-place readings (1.0025 each) read $2.01.
+  it('reads the YTD realized gain once from the unrounded gains', async () => {
+    mockGetRealizedGains.mockResolvedValue([{ realizedGain: 1.00249 }, { realizedGain: 1.00249 }]);
+    await renderView();
+    await waitFor(() => expect(screen.getByText('$60.00')).toBeInTheDocument());
+    expect(screen.getByText('$2.00')).toBeInTheDocument();
+    expect(screen.queryByText('$2.01')).not.toBeInTheDocument();
+  });
+
   // Discussion #1670: a reinvested dividend or interest payment is income as
   // surely as a cash one. The app writes a reinvest with no total, so the
   // figure values it at quantity x price.
@@ -211,9 +258,12 @@ describe('InvestmentDetailView', () => {
     await waitFor(() => expect(mockGetAllTransactionPages).toHaveBeenCalled());
 
     const params = mockGetAllTransactionPages.mock.calls.map(([p]) => p);
+    // Other income pays in like a dividend, so it counts towards the figure
+    // (docs/specs/money-investment-activities.md, invariant 5).
     expect(params.map((p) => p.action).sort()).toEqual([
       'DIVIDEND',
       'INTEREST',
+      'MISC_INCOME',
       'REINVEST',
       'REINVEST_INTEREST',
     ]);
@@ -274,6 +324,61 @@ describe('InvestmentDetailView', () => {
     await waitFor(() => expect(mockGetPortfolioSummary).toHaveBeenCalledTimes(2));
   });
 
+  // A price refresh (the header's, or the automatic one every 15 minutes) moves
+  // the valuation only: the pair, the year's income and the realized gains are
+  // not priced, so they are not asked again.
+  it('re-asks only the summary when only the refresh key moved', async () => {
+    let rendered: ReturnType<typeof render>;
+    await act(async () => {
+      rendered = render(<InvestmentDetailView account={brokerage} refreshKey={0} />);
+    });
+    await waitFor(() => expect(screen.getByText('$60.00')).toBeInTheDocument());
+    mockGetPortfolioSummary.mockResolvedValueOnce({ totalPortfolioValue: 10400, holdings: [], holdingsByAccount: [], allocation: [] });
+
+    await act(async () => {
+      rendered!.rerender(<InvestmentDetailView account={brokerage} refreshKey={1} />);
+    });
+
+    await waitFor(() => expect(screen.getByTestId('portfolio-summary')).toHaveTextContent('10400'));
+    expect(mockGetPortfolioSummary).toHaveBeenLastCalledWith(['br-1', 'cash-1']);
+    expect(mockGetInvestmentPair).toHaveBeenCalledTimes(1);
+    expect(mockGetRealizedGains).toHaveBeenCalledTimes(1);
+  });
+
+  it('says the summary failed, withholds its figures, and recovers on retry', async () => {
+    mockGetPortfolioSummary.mockRejectedValueOnce(new Error('boom'));
+    await renderView();
+    await waitFor(() => expect(screen.getByText(/Failed to load report data/)).toBeInTheDocument());
+    expect(screen.queryByTestId('portfolio-summary')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('holdings')).not.toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Try Again' }));
+    });
+    await waitFor(() => expect(screen.getByTestId('portfolio-summary')).toBeInTheDocument());
+    expect(screen.queryByText(/Failed to load report data/)).not.toBeInTheDocument();
+  });
+
+  // Nobody is waiting on that reload, and the figures it would replace are
+  // still a valuation: "No data", no income and no gains would be invented.
+  it('keeps every figure when the summary fails after a price refresh', async () => {
+    let rendered: ReturnType<typeof render>;
+    await act(async () => {
+      rendered = render(<InvestmentDetailView account={brokerage} refreshKey={0} />);
+    });
+    await waitFor(() => expect(screen.getByText('$60.00')).toBeInTheDocument());
+    mockGetPortfolioSummary.mockRejectedValueOnce(new Error('timeout'));
+
+    await act(async () => {
+      rendered!.rerender(<InvestmentDetailView account={brokerage} refreshKey={1} />);
+    });
+
+    expect(mockGetPortfolioSummary).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId('portfolio-summary')).toHaveTextContent('10000');
+    expect(screen.getByText('$60.00')).toBeInTheDocument();
+    expect(screen.getByText('$100.00')).toBeInTheDocument();
+  });
+
   // Issue #1190: a cash deposit changed the cash balance the Holdings by Account
   // list draws, and only the register below it reloaded -- the holdings, the
   // summary card and the allocation kept their pre-write figures until the page
@@ -306,9 +411,68 @@ describe('InvestmentDetailView', () => {
     );
   });
 
+  // Issue #2255: the list was rendered without its click handlers, so the
+  // symbol drew as a link and clicking it did nothing.
+  it('opens the security when a holding is clicked', async () => {
+    await renderView();
+    fireEvent.click(screen.getByRole('button', { name: 'open security' }));
+    expect(mockPush).toHaveBeenCalledWith('/securities/sec-1');
+  });
+
+  it('opens the cash register when the cash row is clicked', async () => {
+    await renderView();
+    fireEvent.click(screen.getByRole('button', { name: 'open cash' }));
+    expect(mockPush).toHaveBeenCalledWith('/transactions?accountId=cash-1');
+  });
+
   it('falls back to a standalone brokerage when there is no pair', async () => {
     mockGetInvestmentPair.mockRejectedValue(new Error('400'));
     await renderView();
     await waitFor(() => expect(mockGetPortfolioSummary).toHaveBeenCalledWith(['br-1']));
+  });
+
+  // A failed income or gains read is not a year with no income: the panel says
+  // so and Try Again asks for the figures again.
+  it.each([
+    ['income', () => mockGetAllTransactionPages.mockRejectedValue(new Error('500'))],
+    ['realized gains', () => mockGetRealizedGains.mockRejectedValue(new Error('500'))],
+  ])('shows a retryable error when the %s request fails', async (_name, fail) => {
+    fail();
+    await renderView();
+    await waitFor(() => expect(screen.getByText(/Failed to load report data/)).toBeInTheDocument());
+    expect(screen.queryByText('$0.00')).not.toBeInTheDocument();
+
+    mockGetAllTransactionPages.mockClear();
+    mockGetRealizedGains.mockReset();
+    mockGetRealizedGains.mockResolvedValue([{ realizedGain: 120 }]);
+    mockGetAllTransactionPages.mockResolvedValue([]);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /try again/i }));
+    });
+    await waitFor(() => expect(screen.getByText('$120.00')).toBeInTheDocument());
+    expect(screen.queryByText(/Failed to load report data/)).not.toBeInTheDocument();
+  });
+});
+
+describe('InvestmentDetailView: the user day', () => {
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    usePreferencesStore.setState({ preferences: null });
+  });
+
+  it.each([
+    ['Pacific/Auckland', '2026-12-31T20:00:00Z', '2027-01-01', '2027-01-01'],
+    ['America/Los_Angeles', '2027-01-01T03:00:00Z', '2026-12-31', '2026-01-01'],
+    ['UTC', '2026-12-31T20:00:00Z', '2026-12-31', '2026-01-01'],
+  ])('%s reads the year to the user today', async (timezone, instant, today, yearStart) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(instant));
+    usePreferencesStore.setState({ preferences: { timezone } as never });
+    await renderView();
+    await waitFor(() => expect(mockGetAllTransactionPages).toHaveBeenCalled());
+    expect(mockGetAllTransactionPages).toHaveBeenCalledWith(
+      expect.objectContaining({ startDate: yearStart, endDate: today }),
+    );
   });
 });

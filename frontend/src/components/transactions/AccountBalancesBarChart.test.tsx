@@ -1,7 +1,8 @@
 import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@/test/render';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, fireEvent, act } from '@/test/render';
 import { AccountBalancesBarChart } from './AccountBalancesBarChart';
+import { clearCurrencyDecimals, registerCurrencyDecimals } from '@/lib/currency-decimals';
 
 // Capture the Bar onClick handler so we can simulate account bar clicks
 // without relying on the real recharts rendering pipeline.
@@ -15,11 +16,14 @@ let capturedYAxisProps: any;
 let capturedXAxisProps: any;
 // Capture the BarChart margin so we can assert the Y axis labels have room.
 let capturedBarChartMargin: any;
+// Capture the BarChart data so we can assert what each bar is drawn from.
+let capturedBarChartData: any;
 
 vi.mock('recharts', () => ({
   ResponsiveContainer: ({ children }: any) => <div data-testid="responsive-container">{children}</div>,
-  BarChart: ({ children, onClick, margin }: any) => {
+  BarChart: ({ children, onClick, margin, data }: any) => {
     capturedBarChartOnClick = onClick;
+    capturedBarChartData = data;
     capturedBarChartMargin = margin;
     return <div data-testid="bar-chart">{children}</div>;
   },
@@ -215,6 +219,63 @@ describe('AccountBalancesBarChart', () => {
       expect(capturedYAxisProps.domain).toBeUndefined();
     });
 
+    it('leaves a zero balance undrawn on a log axis and at zero on a linear one', () => {
+      const withZero = [
+        { accountId: 'a', accountName: 'Checking', balance: 1000 },
+        { accountId: 'b', accountName: 'Card', balance: 0 },
+      ];
+      render(<AccountBalancesBarChart data={withZero} isLoading={false} />);
+      expect(capturedYAxisProps.scale).toBe('linear');
+      expect(capturedBarChartData.map((d: any) => d.absBalance)).toEqual([1000, 0]);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Log' }));
+
+      expect(capturedYAxisProps.scale).toBe('log');
+      // The account keeps its slot; only the bar has no logarithm to draw.
+      expect(capturedBarChartData.map((d: any) => d.accountName)).toEqual(['Checking', 'Card']);
+      expect(capturedBarChartData.map((d: any) => d.absBalance)).toEqual([1000, null]);
+      expect(screen.getByText('2')).toBeInTheDocument();
+
+      // With no bar there is no value label, so the tick draws the zero on
+      // the axis: a paid-off account reads as $0, not as missing data.
+      const tick = capturedXAxisProps.tick as React.ReactElement<any>;
+      expect(React.isValidElement(tick)).toBe(true);
+      const renderTick = (index: number, value: string) =>
+        render(
+          <svg>{React.cloneElement(tick, { x: 0, y: 0, index, payload: { value, index } })}</svg>,
+        ).container;
+      const zeroTick = renderTick(1, 'Card');
+      expect(zeroTick.querySelector('[data-testid="zero-balance-label"]')?.textContent).toBe('$0.00');
+      expect(zeroTick.textContent).toContain('Card');
+      const drawnTick = renderTick(0, 'Checking');
+      expect(drawnTick.querySelector('[data-testid="zero-balance-label"]')).toBeNull();
+      expect(drawnTick.textContent).toBe('Checking');
+    });
+
+    it('keeps the default horizontal tick when no bar is left undrawn', () => {
+      render(<AccountBalancesBarChart data={skewedData} isLoading={false} />);
+      expect(capturedYAxisProps.scale).toBe('log');
+      expect(React.isValidElement(capturedXAxisProps.tick)).toBe(false);
+    });
+
+    it('draws the zero label on the rotated tick of a dense log chart', () => {
+      const dense = Array.from({ length: 11 }, (_, i) => ({
+        accountId: `id-${i}`,
+        accountName: `Acct ${i}`,
+        balance: i === 3 ? 0 : (i + 1) * 100,
+      }));
+      render(<AccountBalancesBarChart data={dense} isLoading={false} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Log' }));
+      const tick = capturedXAxisProps.tick as React.ReactElement<any>;
+      const { container } = render(
+        <svg>{React.cloneElement(tick, { x: 0, y: 0, index: 3, payload: { value: 'Acct 3', index: 3 } })}</svg>,
+      );
+      const label = container.querySelector('[data-testid="zero-balance-label"]');
+      expect(label?.textContent).toBe('$0.00');
+      // Above the axis line: the tick anchor sits 6px tick + 8px margin below it.
+      expect(label?.getAttribute('y')).toBe('-18');
+    });
+
     it('clicking Auto after a manual override restores ratio-driven selection', () => {
       render(<AccountBalancesBarChart data={skewedData} isLoading={false} />);
 
@@ -288,6 +349,55 @@ describe('AccountBalancesBarChart', () => {
     expect(screen.getByText('$0.30')).toBeInTheDocument();
     // Average = 0.15
     expect(screen.getByText('$0.15')).toBeInTheDocument();
+  });
+
+  describe('a coin series', () => {
+    const renderBtc = () => {
+      mockFormatCurrency.mockImplementation((n: number) => `BTC ${n.toFixed(8)}`);
+      render(
+        <AccountBalancesBarChart
+          data={[
+            { accountId: 'a1', accountName: 'Cold', balance: 0.000025 },
+            { accountId: 'a2', accountName: 'Hot', balance: 0.00001 },
+          ]}
+          isLoading={false}
+          currencyCode="BTC"
+        />,
+      );
+    };
+
+    afterEach(() => {
+      act(() => clearCurrencyDecimals());
+    });
+
+    it('totals and averages at the coin\'s eight places', () => {
+      act(() => registerCurrencyDecimals([{ code: 'BTC', decimalPlaces: 8 }]));
+      renderBtc();
+      expect(screen.getByText('BTC 0.00003500')).toBeInTheDocument();
+      expect(screen.getByText('BTC 0.00001750')).toBeInTheDocument();
+    });
+
+    it('keeps the satoshis before the registry has loaded', () => {
+      renderBtc();
+      expect(screen.getByText('BTC 0.00003500')).toBeInTheDocument();
+      expect(screen.getByText('BTC 0.00001750')).toBeInTheDocument();
+    });
+
+    it('leaves a CAD series at four places', () => {
+      render(
+        <AccountBalancesBarChart
+          data={[
+            { accountId: 'a1', accountName: 'A', balance: 100.1234 },
+            { accountId: 'a2', accountName: 'B', balance: 200.0001 },
+          ]}
+          isLoading={false}
+          currencyCode="CAD"
+        />,
+      );
+      const values = mockFormatCurrency.mock.calls.map(([n]) => n);
+      expect(values).toContain(300.1235);
+      expect(values).toContain(150.0618);
+    });
   });
 
   it('passes Average and Total through formatCurrency with currencyCode', () => {

@@ -1,3 +1,5 @@
+import { clearPageSnapshots } from '@/lib/page-snapshot';
+
 type CacheEntry<T> = {
   data: T;
   timestamp: number;
@@ -90,6 +92,10 @@ export function invalidateCache(keyPrefix: string): void {
 
 export function clearAllCache(): void {
   cache.clear();
+  // A write that can touch anything (a restore, an import, an undo, an AI
+  // action) also retires what each page last drew, so a return to one waits
+  // for its fresh answer rather than drawing rows that may no longer exist.
+  clearPageSnapshots();
   // Same reasoning as invalidateCache, for every key at once: a fetch already
   // in flight when the cache is cleared must not resurrect its result
   // afterward, so advance each in-flight key's generation before dropping it.
@@ -140,6 +146,9 @@ export function invalidateBalanceCaches(): void {
   // for the forecast, are sums over transaction rows (INV-PAYROLL-003).
   invalidateCache('payroll-deductions:');
   invalidateCache('scheduled:');
+  // The first transaction's date, which a report's list of earlier years
+  // reaches back to: a backdated write can move it.
+  invalidateCache('transactions:');
 }
 
 /**

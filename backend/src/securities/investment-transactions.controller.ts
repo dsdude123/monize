@@ -10,6 +10,7 @@ import {
   UseGuards,
   Request,
   ParseUUIDPipe,
+  ParseBoolPipe,
   BadRequestException,
 } from "@nestjs/common";
 import { tr } from "../i18n/translate";
@@ -37,6 +38,38 @@ import {
   DelegateRequiresSection,
 } from "../delegation/decorators/delegate-access.decorator";
 import { DelegationService } from "../delegation/delegation.service";
+import { AllowPat, NoPat } from "../auth/pat-access/pat-access.decorator";
+import {
+  assertPageLimitWithinMax,
+  assertPageWithinMax,
+  PAGINATION_LIMIT_DESCRIPTION,
+} from "../common/dto/pagination-query.dto";
+import { assertStringParam, parseUuids } from "../common/query-param-utils";
+import {
+  INVESTMENT_SEARCH_ENUM_VALUES,
+  MAX_SEARCH_LENGTH,
+  MAX_SEARCH_TERMS,
+} from "../transactions/transaction-search-query.util";
+
+/** How many securities the register's Symbol filter can name at once. */
+export const MAX_REGISTER_SECURITY_IDS = 200;
+
+/** The register's `search` parameter, for Swagger. */
+const INVESTMENT_SEARCH_PARAM_DESCRIPTION =
+  `Search text, at most ${MAX_SEARCH_LENGTH} characters and ` +
+  `${MAX_SEARCH_TERMS} terms, in the Transactions search grammar. A bare ` +
+  "word matches the security's symbol and name, the action and the memo, " +
+  "and as a number the total, quantity or price; words are ANDed, " +
+  '"quotes" make a phrase and -word excludes. field:text is contains, ' +
+  "field:=text exact, * a wildcard, over symbol (alias security), action, " +
+  "memo, account, amount, quantity (alias qty, shares), price, date, " +
+  `status (${INVESTMENT_SEARCH_ENUM_VALUES.status.join("|")}) and has ` +
+  `(${INVESTMENT_SEARCH_ENUM_VALUES.has.join("|")}). Numbers and dates ` +
+  "take >, >=, <, <= and a..b (date:2026-03 is that month).";
+import {
+  INVESTMENT_TRANSACTION_SORT_FIELDS,
+  parseInvestmentTransactionSort,
+} from "./investment-register-order";
 
 // A UUID that cannot match any real account: forces a naturally-empty,
 // correctly-shaped result for an acting delegate with no readable accounts
@@ -46,6 +79,7 @@ const NO_READABLE_ACCOUNT = "00000000-0000-0000-0000-000000000000";
 @ApiTags("Investment Transactions")
 @ApiBearerAuth()
 @UseGuards(AuthGuard("jwt"))
+@AllowPat()
 @Controller("investment-transactions")
 export class InvestmentTransactionsController {
   constructor(
@@ -209,7 +243,7 @@ export class InvestmentTransactionsController {
   @ApiQuery({
     name: "limit",
     required: false,
-    description: "Number of transactions per page (default: 50, max: 200)",
+    description: PAGINATION_LIMIT_DESCRIPTION,
   })
   @ApiQuery({
     name: "symbol",
@@ -220,6 +254,39 @@ export class InvestmentTransactionsController {
     name: "action",
     required: false,
     description: "Filter by action type (BUY, SELL, DIVIDEND, etc.)",
+  })
+  @ApiQuery({
+    name: "securityId",
+    required: false,
+    description:
+      "Filter by security ID: one security, where a symbol can name two (the new-transaction form's history of a security)",
+  })
+  @ApiQuery({
+    name: "needsChargeReview",
+    required: false,
+    description:
+      "true: only the rows whose fees and taxes the charge lines migration left for review",
+  })
+  @ApiQuery({
+    name: "securityIds",
+    required: false,
+    description:
+      "Comma-separated security IDs (at most 200): the rows of any of them",
+  })
+  @ApiQuery({
+    name: "search",
+    required: false,
+    description: INVESTMENT_SEARCH_PARAM_DESCRIPTION,
+  })
+  @ApiQuery({
+    name: "sortBy",
+    required: false,
+    description: `Column to sort the register by (default: date). One of: ${INVESTMENT_TRANSACTION_SORT_FIELDS.join(", ")}`,
+  })
+  @ApiQuery({
+    name: "sortDirection",
+    required: false,
+    description: "Sort direction: asc or desc (default: desc)",
   })
   @ApiResponse({
     status: 200,
@@ -236,10 +303,38 @@ export class InvestmentTransactionsController {
     @Query("limit") limit?: string,
     @Query("symbol") symbol?: string,
     @Query("action") action?: string,
+    @Query("securityId", new ParseUUIDPipe({ optional: true }))
+    securityId?: string,
+    @Query("needsChargeReview", new ParseBoolPipe({ optional: true }))
+    needsChargeReview?: boolean,
+    @Query("sortBy") sortBy?: string,
+    @Query("sortDirection") sortDirection?: string,
+    @Query("securityIds") securityIdsParam?: unknown,
+    @Query("search") searchParam?: unknown,
   ) {
+    const sort = parseInvestmentTransactionSort(sortBy, sortDirection);
     const uuidRegex =
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
+
+    // A repeated key arrives as an array: refused, as on every search surface.
+    const search = assertStringParam(searchParam, "search")?.slice(
+      0,
+      MAX_SEARCH_LENGTH,
+    );
+    const securityIds = parseUuids(
+      assertStringParam(securityIdsParam, "securityIds"),
+    );
+    // Bounded, so a URL of thousands of ids is not a parameter list that long.
+    if (securityIds && securityIds.length > MAX_REGISTER_SECURITY_IDS) {
+      throw new BadRequestException(
+        tr(
+          "errors.params.isTooLong",
+          'The value of "securityIds" is too long',
+          { param: "securityIds" },
+        ),
+      );
+    }
 
     const ids = accountIds ? accountIds.split(",").filter(Boolean) : undefined;
     if (ids) {
@@ -285,6 +380,7 @@ export class InvestmentTransactionsController {
           ),
         );
       }
+      assertPageWithinMax(pageNum);
     }
     if (limit !== undefined) {
       const limitNum = parseInt(limit, 10);
@@ -296,11 +392,7 @@ export class InvestmentTransactionsController {
           ),
         );
       }
-      if (limitNum > 200) {
-        throw new BadRequestException(
-          tr("errors.securities.limitMax200", "limit must not exceed 200"),
-        );
-      }
+      assertPageLimitWithinMax(limitNum);
     }
 
     // M15: Validate action against enum values
@@ -326,6 +418,10 @@ export class InvestmentTransactionsController {
       limit ? parseInt(limit, 10) : undefined,
       symbol,
       action,
+      securityId,
+      needsChargeReview,
+      sort,
+      { securityIds, search: search || undefined },
     );
   }
 
@@ -637,6 +733,7 @@ export class InvestmentTransactionsController {
   }
 
   @Delete()
+  @NoPat()
   @ApiOperation({
     summary: "Delete ALL investment transactions and holdings",
     description:

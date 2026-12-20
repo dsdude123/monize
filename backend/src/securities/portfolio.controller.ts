@@ -28,6 +28,7 @@ import {
   DelegateRequiresSection,
 } from "../delegation/decorators/delegate-access.decorator";
 import { DelegationService } from "../delegation/delegation.service";
+import { AllowPat } from "../auth/pat-access/pat-access.decorator";
 
 // A UUID that cannot match any real account: forces a naturally-empty,
 // correctly-shaped result for an acting delegate with no readable accounts
@@ -35,6 +36,7 @@ import { DelegationService } from "../delegation/delegation.service";
 const NO_READABLE_ACCOUNT = "00000000-0000-0000-0000-000000000000";
 
 @ApiTags("Portfolio")
+@AllowPat()
 @Controller("portfolio")
 @UseGuards(AuthGuard("jwt"))
 @ApiBearerAuth()
@@ -109,6 +111,32 @@ export class PortfolioController {
   async getSummary(@Request() req, @Query("accountIds") accountIds?: string) {
     const ids = this.parseUuidList(accountIds, "account");
     return this.portfolioService.getPortfolioSummary(
+      req.user.id,
+      await this.scopeIds(req, ids),
+    );
+  }
+
+  @Get("valuation")
+  @AllowDelegate()
+  @DelegateRequiresSection("investments")
+  @ApiOperation({
+    summary:
+      "Get the portfolio's current value and holdings, without the since-inception returns",
+  })
+  @ApiQuery({
+    name: "accountIds",
+    required: false,
+    description:
+      "Comma-separated account IDs to filter by (will include linked pairs)",
+  })
+  @ApiResponse({
+    status: 200,
+    description: "Portfolio valuation retrieved successfully",
+  })
+  @ApiResponse({ status: 401, description: "Unauthorized" })
+  async getValuation(@Request() req, @Query("accountIds") accountIds?: string) {
+    const ids = this.parseUuidList(accountIds, "account");
+    return this.portfolioService.getPortfolioValuation(
       req.user.id,
       await this.scopeIds(req, ids),
     );

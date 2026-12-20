@@ -92,6 +92,76 @@ export const REQUIRED_DB_FUNCTIONS: readonly RequiredDbFunction[] = [
       "the backup restore's currency cleanup and the currency delete gate",
   },
   {
+    name: "currency_code_referenced_by_data",
+    identity: "public.currency_code_referenced_by_data(varchar)",
+    migration: "20261105195749_currency_code_referenced_by_data.sql",
+    usedBy:
+      "the currency kind-change gate, which ignores activation rows (INV-CRYPTO-001)",
+  },
+  {
+    name: "currency_min_decimal_places_in_use",
+    identity: "public.currency_min_decimal_places_in_use(varchar)",
+    migration: "20261106035146_currency_min_decimal_places_in_use.sql",
+    usedBy:
+      "the currency decimal-places lowering gate, which must see every user's amounts (INV-MONEY-001)",
+  },
+  {
+    name: "currency_code_used_by_other_users",
+    identity: "public.currency_code_used_by_other_users(varchar,uuid)",
+    migration: "20261111133530_currency_code_used_by_other_users.sql",
+    usedBy:
+      "the currency first-price-symbol gate, which must see every other user's use of a shared coin (INV-CRYPTO-001)",
+  },
+  {
+    name: "category_held_by_category_row",
+    identity: "public.category_held_by_category_row(uuid)",
+    migration: "20261126214741_category_type_transfer.sql",
+    usedBy:
+      "the category type change and move, which refuse while a category row, a schedule or a setting that takes only an Income or Expense category holds the category (INV-CATEGORY-001)",
+  },
+  {
+    name: "backfill_investment_charge_lines",
+    identity: "public.backfill_investment_charge_lines(uuid)",
+    migration: "20261201213205_investment_charges.sql",
+    usedBy:
+      "the restore of a backup written before investment charge lines existed, which gives each restored commission its line (INV-CHARGE-001)",
+  },
+  {
+    name: "settle_investment_charge_lines",
+    identity: "public.settle_investment_charge_lines(uuid)",
+    migration: "20261208033446_investment_commission_check_triggers.sql",
+    usedBy:
+      "the restore of a backup taken before the commission check was installed, which brings each restored row's charge lines to its commission (INV-CHARGE-001)",
+  },
+  {
+    name: "move_investment_cash_row_income_categories",
+    identity: "public.move_investment_cash_row_income_categories(uuid)",
+    migration: "20261202054350_investment_income_category_from_cash_row.sql",
+    usedBy:
+      "the Money and KMyMoney investment writer and the restore of an older backup, which move a distribution's Income category from its cash row to the investment row the category postings read (INV-CHARGE-005)",
+  },
+  {
+    name: "backfill_scheduled_investment_charge_lines",
+    identity: "public.backfill_scheduled_investment_charge_lines(uuid)",
+    migration: "20261202105349_scheduled_investment_charges.sql",
+    usedBy:
+      "the restore of a backup written before scheduled trades held charge lines, which gives each restored trade's commission its template line (docs/specs/investment-charges.md 11.5)",
+  },
+  {
+    name: "category_held_as_investment_charge",
+    identity: "public.category_held_as_investment_charge(uuid)",
+    migration: "20261201213205_investment_charges.sql",
+    usedBy:
+      "the category type change and move, which refuse while an investment charge line holds the category (INV-CHARGE-004)",
+  },
+  {
+    name: "category_held_as_investment_income",
+    identity: "public.category_held_as_investment_income(uuid)",
+    migration: "20261201213205_investment_charges.sql",
+    usedBy:
+      "the category type change and move, which refuse while an investment distribution holds the category as its income category (INV-CHARGE-004)",
+  },
+  {
     name: "currency_codes_referenced_by_user_data",
     identity: "public.currency_codes_referenced_by_user_data(uuid)",
     migration: "137_currency_codes_referenced_by_user.sql",
@@ -151,6 +221,19 @@ export const REQUIRED_DB_FUNCTIONS: readonly RequiredDbFunction[] = [
     identity: "public.shared_pending_notifications(uuid)",
     migration: "20261025202235_shared_expense_notifications.sql",
     usedBy: "bounded shared notification delivery",
+  },
+  {
+    name: "rename_legacy_icon_names",
+    identity: "public.rename_legacy_icon_names(uuid)",
+    migration: "20261204145327_lucide_icon_names.sql",
+    usedBy: "restore of an older backup's icon names",
+  },
+  {
+    name: "enforce_abbreviation_namespace",
+    identity: "public.enforce_abbreviation_namespace()",
+    migration: "20261212195446_payee_abbreviations.sql",
+    usedBy:
+      "the payee and category abbreviation triggers; the services map its refusal to a 409",
   },
 ] as const;
 

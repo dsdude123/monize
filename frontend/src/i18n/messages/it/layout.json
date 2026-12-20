@@ -64,6 +64,7 @@
       "tag": "Etichetta",
       "account": "Conto",
       "scheduled_transaction": "Pianificata",
+      "scheduled_posting": "Pianificata",
       "security": "Titolo",
       "budget": "Budget",
       "custom_report": "Report"
@@ -86,7 +87,17 @@
       "CAPITAL_GAIN_SHORT": "Plusvalenza a breve termine",
       "CAPITAL_GAIN_LONG": "Plusvalenza a lungo termine",
       "REDEEM": "Rimborso CD/obbligazione",
-      "RETURN_OF_CAPITAL": "Rimborso di capitale"
+      "RETURN_OF_CAPITAL": "Rimborso di capitale",
+      "SHORT_SELL": "Vendita allo scoperto",
+      "BUY_TO_COVER": "Acquisto di ricopertura",
+      "CAPITAL_GAIN_MEDIUM": "Plusvalenza a medio termine",
+      "REINVEST_CAPITAL_GAIN_MEDIUM": "Reinvestimento plusvalenza a medio termine",
+      "MISC_INCOME": "Altre entrate",
+      "MISC_EXPENSE": "Altre spese",
+      "OPTION_GRANT": "Assegnazione di opzioni",
+      "OPTION_VEST": "Maturazione di opzioni",
+      "OPTION_EXERCISE": "Esercizio di opzioni",
+      "OPTION_EXPIRE": "Scadenza di opzioni"
     },
     "descriptions": {
       "createdAccount": "Conto \"{name}\" creato",
@@ -114,6 +125,7 @@
       "createdScheduledTransaction": "Transazione pianificata \"{name}\" creata",
       "updatedScheduledTransaction": "Transazione pianificata \"{name}\" aggiornata",
       "deletedScheduledTransaction": "Transazione pianificata \"{name}\" eliminata",
+      "postedScheduledTransaction": "Transazione pianificata \"{name}\" registrata",
       "createdSecurity": "Titolo \"{symbol}\" creato",
       "updatedSecurity": "Titolo \"{symbol}\" aggiornato",
       "deletedSecurity": "Titolo \"{symbol}\" eliminato",
@@ -125,8 +137,12 @@
       "deletedTransaction": "Transazione {payee} {amount} eliminata",
       "convertedToTransfer": "Transazione {payee} {amount} convertita in trasferimento",
       "convertedToTransaction": "Trasferimento {payee} {amount} convertito in transazione",
+      "confirmedTransactionAmount": "Importo stimato di {payee} {amount} confermato",
       "bulkUpdatedTransactions": "Aggiornamento multiplo di {count, plural, one {# transazione} other {# transazioni}}",
       "createdTransfer": "Trasferimento {amount} da {from} a {to} creato",
+      "editedTransfer": "Trasferimento modificato",
+      "changedTransferStatus": "Stato di un trasferimento modificato",
+      "deletedTransfer": "Trasferimento eliminato",
       "createdInvestmentTransaction": "Transazione {action} creata",
       "updatedInvestmentTransaction": "Transazione {action} aggiornata",
       "deletedInvestmentTransaction": "Transazione {action} eliminata",
@@ -135,11 +151,13 @@
       "ranTransactionRule": "Eseguita la regola «{name}» su {count, plural, one {# transazione} other {# transazioni}}"
     },
     "undonePrefix": "Annullato: {description}",
-    "redonePrefix": "Ripristinato: {description}"
+    "redonePrefix": "Ripristinato: {description}",
+    "deletedTransactionsLink": "Transazioni eliminate"
   },
   "pageHeader": {
-    "helpAriaLabel": "Apri la documentazione di Monize per aiuto su questa sezione",
-    "helpTooltip": "Apri la documentazione di Monize per aiuto su questa sezione"
+    "helpAriaLabel": "Guida per questa pagina",
+    "helpTooltip": "Guida per questa pagina",
+    "collapsedTitleWithContext": "{title} – {context}"
   },
   "bootSplash": {
     "loading": "Caricamento di Monize",

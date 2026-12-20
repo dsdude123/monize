@@ -5,7 +5,10 @@ import { useTranslations } from 'next-intl';
 import toast from 'react-hot-toast';
 import { Account } from '@/types/account';
 import { formatAccountType } from '@/lib/account-utils';
-import { docsUrl } from '@/lib/docs-links';
+import { HelpLink } from '@/components/help/HelpLink';
+import type { DocsLink } from '@/lib/docs-links';
+import { BinaryImportFormat, MNY_FORMAT } from '@/lib/binary-import-format';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 interface UploadStepProps {
   preselectedAccount: Account | undefined;
@@ -19,20 +22,20 @@ interface UploadStepProps {
    * in Money Plus Sunset, then import the result" -- and a toast takes those
    * away while the user is still reading them.
    */
-  mnyError?: { code?: string; message: string } | null;
+  mnyError?: { code?: string; message: string; requestFailed?: boolean } | null;
+  /** The format `mnyError` came from, for its heading, fallback and guide link; Money when omitted. */
+  binaryErrorFormat?: BinaryImportFormat;
 }
 
-function docsLink(href: string) {
-  return function DocsLink(chunks: React.ReactNode) {
+function docsLink(link: DocsLink) {
+  return function RichDocsLink(chunks: React.ReactNode) {
     return (
-      <a
-        href={href}
-        target="_blank"
-        rel="noopener noreferrer"
+      <HelpLink
+        link={link}
         className="font-medium underline hover:text-amber-900 dark:hover:text-amber-100"
       >
         {chunks}
-      </a>
+      </HelpLink>
     );
   };
 }
@@ -59,6 +62,7 @@ export function UploadStep({
   onFileSelect,
   onFilesDrop,
   mnyError = null,
+  binaryErrorFormat = MNY_FORMAT,
 }: UploadStepProps) {
   const t = useTranslations('import');
   const tc = useTranslations('common');
@@ -133,14 +137,17 @@ export function UploadStep({
             <p className="font-semibold">{t('upload.docsNotice.title')}</p>
             <p className="mt-1">
               {t.rich('upload.docsNotice.body', {
-                money: docsLink(docsUrl('importMicrosoftMoney')),
-                quicken: docsLink(docsUrl('importQuicken')),
+                money: docsLink('importMicrosoftMoney'),
+                quicken: docsLink('importQuicken'),
+                ofx: docsLink('importOfx'),
+                qif: docsLink('importQif'),
+                kmymoney: docsLink('importKMyMoney'),
               })}
             </p>
           </div>
         </div>
       </div>
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
+      <div className={`${CARD_CLASS} p-6`}>
         <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-4">
           {t('upload.heading')}
         </h2>
@@ -160,10 +167,27 @@ export function UploadStep({
             className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4 mb-6"
           >
             <p className="text-sm font-semibold text-red-800 dark:text-red-300">
-              {t('upload.mnyFailedHeading')}
+              {mnyError.requestFailed && !mnyError.message
+                ? t('upload.requestFailedHeading')
+                : t(binaryErrorFormat.copy.uploadFailedHeading)}
             </p>
             <p className="mt-1 text-sm text-red-700 dark:text-red-300">
-              {mnyError.message || t('mnyErrors.mnyUnreadableDatabase')}
+              {mnyError.message ||
+                (mnyError.requestFailed
+                  ? t('upload.requestFailed')
+                  : t(
+                      binaryErrorFormat.errorKey(
+                        binaryErrorFormat.uploadFallbackErrorCode,
+                      ),
+                    ))}
+            </p>
+            <p className="mt-2 text-sm">
+              <HelpLink
+                link={binaryErrorFormat.errorDocsLink(mnyError.code)}
+                className="font-medium text-red-800 underline hover:text-red-900 dark:text-red-300 dark:hover:text-red-100"
+              >
+                {t('mnyImporting.learnMore')}
+              </HelpLink>
             </p>
           </div>
         )}
@@ -182,7 +206,7 @@ export function UploadStep({
           <input
             ref={inputRef}
             type="file"
-            accept=".qif,.qmtf,.ofx,.qfx,.csv,.mny"
+            accept=".qif,.qmtf,.ofx,.qfx,.csv,.mny,.kmy,.xml"
             multiple
             onChange={onFileSelect}
             className="hidden"

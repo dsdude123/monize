@@ -10,7 +10,7 @@ function createAccount(overrides: Partial<Account> = {}): Account {
     linkedAccountId: null, name: 'My Chequing', description: null, currencyCode: 'CAD',
     accountNumber: null, institution: null, institutionId: null, openingBalance: 0, currentBalance: 1000,
     creditLimit: null, interestRate: null, isClosed: false, closedDate: null,
-    isFavourite: false, favouriteSortOrder: 0, excludeFromNetWorth: false, paymentAmount: null, paymentFrequency: null, paymentStartDate: null,
+    isFavourite: false, favouriteSortOrder: 0, excludeFromNetWorth: false, isTaxAdvantaged: false, paymentAmount: null, paymentFrequency: null, paymentStartDate: null,
     sourceAccountId: null, principalCategoryId: null, interestCategoryId: null, overpaymentCategoryId: null, overpaymentMemo: null, overpaymentPayeeId: null, fxFeePercent: null,
     scheduledTransactionId: null, assetCategoryId: null, dateAcquired: null, linkedLoanAccountId: null,
     mortgageType: 'ANNUITY',
@@ -230,6 +230,173 @@ describe('ReviewStep', () => {
     expect(screen.getByText(/checking\.qif/)).toBeInTheDocument();
     expect(screen.getByText(/savings\.qif/)).toBeInTheDocument();
     expect(screen.getByText(/15 transactions/)).toBeInTheDocument();
+  });
+
+  // --- Unreadable CSV dates ---
+
+  describe('unreadable dates', () => {
+    function csvFile(unreadableDates: { count: number; rows: { rowNumber: number; rawDate: string }[] } | undefined, fileName = 'march.csv') {
+      return {
+        fileName,
+        fileContent: '',
+        fileType: 'csv' as const,
+        parsedData: {
+          ...defaultProps.parsedData,
+          detectedDateFormat: 'MM/DD/YYYY' as const,
+          unreadableDates,
+        },
+        selectedAccountId: 'acc-1',
+        matchConfidence: 'exact',
+      };
+    }
+
+    it('counts the rows whose date cannot be read and names each by row and date text', () => {
+      const unreadable = {
+        count: 2,
+        rows: [
+          { rowNumber: 14, rawDate: '13/03/2026' },
+          { rowNumber: 20, rawDate: '' },
+        ],
+      };
+      render(<ReviewStep {...defaultProps} importFiles={[csvFile(unreadable)] as any[]} />);
+
+      expect(
+        screen.getByText('2 rows have dates that cannot be read as MM/DD/YYYY and will not be imported:'),
+      ).toBeInTheDocument();
+      expect(screen.getByText('Row 14: "13/03/2026"')).toBeInTheDocument();
+      expect(screen.getByText('Row 20: no date')).toBeInTheDocument();
+      expect(screen.getByText(/go back to the column mapping step and choose the date format/)).toBeInTheDocument();
+    });
+
+    it('lists the first five and counts the rest', () => {
+      const rows = Array.from({ length: 7 }, (_, i) => ({ rowNumber: i + 2, rawDate: `13/0${i + 1}/2026` }));
+      render(<ReviewStep {...defaultProps} importFiles={[csvFile({ count: 60, rows })] as any[]} />);
+
+      expect(screen.getByText('Row 6: "13/05/2026"')).toBeInTheDocument();
+      expect(screen.queryByText('Row 7: "13/06/2026"')).not.toBeInTheDocument();
+      expect(screen.getByText('...and 55 more')).toBeInTheDocument();
+    });
+
+    it('names the file of each list in a bulk import', () => {
+      const one = { count: 1, rows: [{ rowNumber: 3, rawDate: '31/02/2026' }] };
+      render(
+        <ReviewStep
+          {...defaultProps}
+          isBulkImport={true}
+          importFiles={[csvFile(one, 'a.csv'), csvFile(undefined, 'b.csv')] as any[]}
+        />,
+      );
+
+      expect(
+        screen.getByText('1 row has a date that cannot be read as MM/DD/YYYY and will not be imported:'),
+      ).toBeInTheDocument();
+      // a.csv appears in the file summary and above its list; b.csv only in the summary.
+      expect(screen.getAllByText('a.csv')).toHaveLength(2);
+      expect(screen.getAllByText('b.csv')).toHaveLength(1);
+    });
+
+    it('shows nothing when every date reads', () => {
+      render(<ReviewStep {...defaultProps} importFiles={[csvFile({ count: 0, rows: [] })] as any[]} />);
+
+      expect(screen.queryByText(/cannot be read as/)).not.toBeInTheDocument();
+    });
+  });
+
+  // --- Unreadable CSV amounts ---
+
+  describe('unreadable amounts', () => {
+    function csvFile(unreadableAmounts: { count: number; rows: { rowNumber: number; rawAmount: string; field?: 'amount' | 'commission' | 'price' }[] } | undefined, fileName = 'march.csv') {
+      return {
+        fileName,
+        fileContent: '',
+        fileType: 'csv' as const,
+        parsedData: { ...defaultProps.parsedData, unreadableAmounts },
+        selectedAccountId: 'acc-1',
+        matchConfidence: 'exact',
+      };
+    }
+
+    it('names the column of an unreadable investment cell', () => {
+      const unreadable = {
+        count: 2,
+        rows: [
+          { rowNumber: 4, rawAmount: 'N/A', field: 'commission' as const },
+          { rowNumber: 5, rawAmount: '1.2.3', field: 'price' as const },
+        ],
+      };
+      render(<ReviewStep {...defaultProps} importFiles={[csvFile(unreadable)] as any[]} />);
+
+      expect(screen.getByText('Row 4, commission: "N/A"')).toBeInTheDocument();
+      expect(screen.getByText('Row 5, price: "1.2.3"')).toBeInTheDocument();
+    });
+
+    it('counts the rows whose amount cannot be read and names each by row and text', () => {
+      const unreadable = {
+        count: 2,
+        rows: [
+          { rowNumber: 4, rawAmount: '12.34 pending', field: 'amount' as const },
+          { rowNumber: 9, rawAmount: 'N/A', field: 'amount' as const },
+        ],
+      };
+      render(<ReviewStep {...defaultProps} importFiles={[csvFile(unreadable)] as any[]} />);
+
+      expect(
+        screen.getByText('2 rows have amounts that cannot be read and will not be imported:'),
+      ).toBeInTheDocument();
+      expect(screen.getByText('Row 4, amount: "12.34 pending"')).toBeInTheDocument();
+      expect(screen.getByText('Row 9, amount: "N/A"')).toBeInTheDocument();
+      expect(screen.getByText(/Check that the amount columns are mapped correctly/)).toBeInTheDocument();
+    });
+
+    it('lists the first five and counts the rest', () => {
+      const rows = Array.from({ length: 7 }, (_, i) => ({ rowNumber: i + 2, rawAmount: `x${i}` }));
+      render(<ReviewStep {...defaultProps} importFiles={[csvFile({ count: 12, rows })] as any[]} />);
+
+      expect(screen.getByText('Row 6: "x4"')).toBeInTheDocument();
+      expect(screen.queryByText('Row 7: "x5"')).not.toBeInTheDocument();
+      expect(screen.getByText('...and 7 more')).toBeInTheDocument();
+    });
+
+    it('names the file of each list in a bulk import', () => {
+      const one = { count: 1, rows: [{ rowNumber: 3, rawAmount: 'oops' }] };
+      render(
+        <ReviewStep
+          {...defaultProps}
+          isBulkImport={true}
+          importFiles={[csvFile(one, 'a.csv'), csvFile(undefined, 'b.csv')] as any[]}
+        />,
+      );
+
+      expect(
+        screen.getByText('1 row has an amount that cannot be read and will not be imported:'),
+      ).toBeInTheDocument();
+      expect(screen.getAllByText('a.csv')).toHaveLength(2);
+      expect(screen.getAllByText('b.csv')).toHaveLength(1);
+    });
+
+    it('gives both pieces of advice in a bulk import of a CSV and an OFX file', () => {
+      const one = { count: 1, rows: [{ rowNumber: 3, rawAmount: 'abc' }] };
+      const ofx = { ...csvFile(one, 'b.ofx'), fileType: 'ofx' as const };
+      render(<ReviewStep {...defaultProps} isBulkImport={true} importFiles={[csvFile(one, 'a.csv'), ofx] as any[]} />);
+
+      expect(screen.getByText(/Check that the amount columns are mapped correctly/)).toBeInTheDocument();
+      expect(screen.getByText('Correct these amounts in the file and import it again.')).toBeInTheDocument();
+    });
+
+    it('names an OFX transaction by position and gives advice that fits a file with no mapping', () => {
+      const file = { ...csvFile({ count: 1, rows: [{ rowNumber: 3, rawAmount: 'abc' }] }), fileType: 'ofx' as const };
+      render(<ReviewStep {...defaultProps} importFiles={[file] as any[]} />);
+
+      expect(screen.getByText('Transaction 3: "abc"')).toBeInTheDocument();
+      expect(screen.getByText('Correct these amounts in the file and import it again.')).toBeInTheDocument();
+      expect(screen.queryByText(/mapped correctly/)).not.toBeInTheDocument();
+    });
+
+    it('shows nothing when every amount reads', () => {
+      render(<ReviewStep {...defaultProps} importFiles={[csvFile({ count: 0, rows: [] })] as any[]} />);
+
+      expect(screen.queryByText(/amounts? that cannot be read/)).not.toBeInTheDocument();
+    });
   });
 
   // --- Investment summary section ---

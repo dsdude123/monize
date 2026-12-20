@@ -20,6 +20,8 @@
     "typeExpense": "支出",
     "typeUnknown": "方向未知",
     "amountUnavailable": "金额不可用",
+    "estimated": "估算",
+    "estimateUnknown": "估算未知：入账时请输入金额",
     "button": "查看账单与存款"
   },
   "mortgageReminder": {
@@ -82,7 +84,7 @@
     "labelBudgeted": "预算",
     "labelSpent": "已支出",
     "labelRemaining": "剩余",
-    "percentUsed": "已用 {{ percent }}%",
+    "percentUsed": "已用 {{ percent }}",
     "topCategories": "主要分类",
     "button": "查看预算仪表盘"
   },
@@ -300,10 +302,14 @@
       "flexMessage": "弹性组“{{ group }}”已使用{{ spent }}，总预算为{{ budgeted }}（{{ percent }}%）。",
       "incomeTitle": "收入低于预期",
       "incomeMessage": "在本期的这个阶段，您的实际收入（{{ actual }}）为预期收入（{{ expected }}）的{{ ratio }}%。",
+      "netActivityTitle": "预算动态",
+      "netSpendingMessage": "净支出：{{ spent }}。预算：{{ budgeted }}。",
+      "netIncomeMessage": "净收入：{{ actual }}。截至目前的预期收入：{{ expected }}。",
       "milestoneTitle": "预算执行良好",
       "milestoneMessage": "本期已过去{{ progress }}%，而您仅使用了总预算的{{ percent }}%。继续保持！",
       "seasonalTitle": "预计{{ category }}将出现季节性支出高峰",
-      "seasonalMessage": "上一个{{ month }}，您在{{ category }}上的支出是平时的{{ increase }}倍。请考虑调整预算。"
+      "seasonalMessage": "上一个{{ month }}，您在{{ category }}上的支出是平时的{{ increase }}倍。请考虑调整预算。",
+      "floatLineName": "机动额度"
     },
     "priceMovement": {
       "title": "价格变动提醒: {{ symbol }} ({{ percent }}%)",
@@ -323,7 +329,9 @@
       "importedTitle": "{{ institution }}：已导入新交易",
       "importedMessage": "每日同步从 {{ institution }} 导入的交易：{{ imported }} 笔。",
       "importedNoneTitle": "{{ institution }}：没有新交易",
-      "importedNoneMessage": "{{ institution }} 的每日同步没有发现新交易。"
+      "importedNoneMessage": "{{ institution }} 的每日同步没有发现新交易。",
+      "duplicatesHeldTitle": "{{ institution }}：需要审核的可能重复项",
+      "duplicatesHeldMessage": "{{ institution }} 的每日同步暂扣了看起来与您账户中已有交易相似的交易：{{ held }}。请打开银行同步设置，决定如何处理它们。"
     },
     "bond": {
       "maturitySoonTitle": "{{ series }} 将于 {{ date }} 到期",
@@ -341,6 +349,7 @@
         "RATE_UNKNOWN": "所依据的利率尚未公布",
         "TERMS_INCOMPLETE": "该系列的条款不完整",
         "PURCHASE_OUTSIDE_SALE_WINDOW": "购买日期不在该系列的发售期内",
+        "PURCHASE_AFTER_MATURITY": "买入日期在该系列到期日当天或之后",
         "other": "无法根据已存数据计算"
       },
       "benchmarkTitle": "{{ benchmark }}：新数据 {{ observation }}",
@@ -357,6 +366,7 @@
         "observationNoPublisher": "{{ benchmark }} {{ observation }} 的数据未存储：尚未公布，或此后未获取数据源；请在债券页面刷新",
         "terms": "{{ series }} 的条款不完整；请在债券页面刷新该系列",
         "purchase": "{{ series }} 于 {{ date }} 的购买不在其发售期（{{ from }} 至 {{ to }}）内；请更正购买日期",
+        "purchaseAfterMaturity": "{{ series }} 于 {{ date }} 的买入在其到期日（{{ maturity }}）当天或之后；请更正买入日期",
         "lots": "无法从账本推导出持仓批次（{{ code }}）；请更正账本",
         "lotsRow": "{{ date }} 的{{ action }}：无法推导出持仓批次（{{ code }}）；请更正该交易",
         "lotsRowSeries": "{{ date }} 的{{ action }}：未归入任何系列（{{ code }}）；请在该交易中选择系列",
@@ -389,6 +399,14 @@
       "expiringMessage": "{{ name }} 的保修将于 {{ date }} 到期。打开即可查看其文档或记录保修申请。",
       "todayTitle": "{{ name }}：保修今天到期",
       "todayMessage": "{{ name }} 的保修于今天（{{ date }}）到期。打开即可查看其文档或记录保修申请。"
+    },
+    "security": {
+      "oauthTitle": "新应用已连接：{{ clientName }}",
+      "oauthMessage": "应用 {{ clientName }} 刚刚获得了访问您 Monize 账户的权限。如果不是您本人操作，请立即修改密码：这会撤销所有已连接应用的访问权限。",
+      "oauthConnectedTitle": "有新应用连接到您的 Monize 账户",
+      "oauthConnectedMessage": "一个自称 {{ clientName }} 的应用程序已获得访问权限，其授权将发送到 {{ destination }}。如果不是您本人操作，请在设置的“已连接的应用”中撤销。",
+      "relayTitle": "新连接已回应您的 AI 聊天",
+      "relayMessage": "一个此前从未回应过您 Monize AI 聊天的连接刚刚获取了一条提示。如果您没有连接此助手，请修改密码。"
     },
     "payrollDeduction": {
       "resetTitle": "{{ category }}：请确认明年的上限",

@@ -2,6 +2,13 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor, fireEvent, act } from "@/test/render";
 import { SpendingByPayeeReport } from "./SpendingByPayeeReport";
 
+const { exportToCsv, exportToPdf } = vi.hoisted(() => ({ exportToCsv: vi.fn(), exportToPdf: vi.fn() }));
+vi.mock("@/lib/pdf-export", () => ({ exportToPdf }));
+vi.mock("@/lib/csv-export", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/csv-export")>(),
+  exportToCsv,
+}));
+
 const mockPush = vi.fn();
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mockPush }),
@@ -25,8 +32,8 @@ const STABLE_RANGE = {
   start: "2025-01-01",
   get end() { return mockRange.end; },
 };
-vi.mock("@/hooks/useDateRange", () => ({
-  useDateRange: () => ({
+vi.mock("@/hooks/useReportPeriod", () => ({
+  useReportPeriod: () => ({
     dateRange: "3m",
     setDateRange: vi.fn(),
     startDate: "",
@@ -122,6 +129,21 @@ describe("SpendingByPayeeReport", () => {
     expect(document.querySelector(".animate-pulse")).toBeTruthy();
   });
 
+  it("shows the net credit in the table without a percentage", async () => {
+    mockGetSpendingByPayee.mockResolvedValue({ data: [{ payeeId: "shop", payeeName: "Co-op", total: -50, percentage: null }], totalSpending: -50 });
+    await act(async () => { render(<SpendingByPayeeReport />); });
+    fireEvent.click(screen.getByTestId("toggle-table"));
+    const row = screen.getByText("Co-op").closest("tr");
+    expect(row).toHaveTextContent("$-50.00");
+    expect(row).not.toHaveTextContent("%");
+    fireEvent.click(screen.getByTestId("export-csv"));
+    expect(exportToCsv).toHaveBeenCalledWith("spending-by-payee", expect.any(Array), [["Co-op", -50, ""]]);
+    fireEvent.click(screen.getByTestId("export-pdf"));
+    await waitFor(() => expect(exportToPdf).toHaveBeenCalledWith(expect.objectContaining({
+      tableData: expect.objectContaining({ rows: [["Co-op", "$-50.00", ""]], totalRow: ["Total", "$-50.00", ""] }),
+    })));
+  });
+
   it("renders empty state when no data returned", async () => {
     mockGetSpendingByPayee.mockResolvedValue({
       data: [],
@@ -145,7 +167,7 @@ describe("SpendingByPayeeReport", () => {
     });
     render(<SpendingByPayeeReport />);
     await waitFor(() => {
-      expect(screen.getByText(/Top 2 Payees/)).toBeInTheDocument();
+      expect(screen.getByText("Total")).toBeInTheDocument();
     });
     expect(screen.getByText("$500.00")).toBeInTheDocument();
   });
@@ -237,7 +259,7 @@ describe("SpendingByPayeeReport", () => {
     });
     render(<SpendingByPayeeReport />);
     await waitFor(() => {
-      expect(screen.getByText(/Top 3 Payees/)).toBeInTheDocument();
+      expect(screen.getByText("Total")).toBeInTheDocument();
     });
     expect(screen.getByText("$600.00")).toBeInTheDocument();
   });
@@ -310,6 +332,18 @@ describe("SpendingByPayeeReport", () => {
       await act(async () => { fireEvent.click(ths[i]); });
     }
     await act(async () => { fireEvent.click(screen.getByTestId("export-csv")); });
+  });
+
+  it("marks the CSV partial when a row was left out", async () => {
+    mockGetSpendingByPayee.mockResolvedValue({
+      data: [{ payeeId: "p-1", payeeName: "Superstore", total: 50 }],
+      totalSpending: null, knownSpending: 50, currency: "CAD", missingCurrencies: ["JPY"], excludedCount: 1,
+    });
+    render(<SpendingByPayeeReport />);
+    await screen.findByTestId("partial-total");
+    fireEvent.click(screen.getByTestId("export-csv"));
+    const rows = vi.mocked(exportToCsv).mock.calls.at(-1)![2] as unknown[][];
+    expect(rows.at(-1)![0]).toEqual(expect.stringContaining("JPY"));
   });
 
   it("marks the total a subtotal and shows no 0.00 when a payee row was left out", async () => {

@@ -50,7 +50,8 @@
     "retry": "Tentar novamente",
     "nextFire": "Próximo lembrete: {date}",
     "openTarget": "Abrir página relacionada",
-    "delegateUnavailable": "Volte à sua própria conta para gerir os lembretes."
+    "delegateUnavailable": "Volte à sua própria conta para gerir os lembretes.",
+    "eyebrow": "Notificações"
   },
   "billDue": {
     "titleOverdue": "{payee} em atraso",
@@ -84,6 +85,7 @@
       "RATE_UNKNOWN": "uma taxa de que depende ainda não está publicada",
       "TERMS_INCOMPLETE": "as condições da série estão incompletas",
       "PURCHASE_OUTSIDE_SALE_WINDOW": "uma data de compra está fora do período de venda da série",
+      "PURCHASE_AFTER_MATURITY": "uma data de compra é igual ou posterior ao vencimento da série",
       "other": "não pode ser calculado a partir dos dados guardados"
     },
     "benchmarkTitle": "{benchmark}: nova observação {observation}",
@@ -99,6 +101,7 @@
       "observationNoPublisher": "A observação {observation} de {benchmark} não está guardada: ainda não foi publicada ou o feed não foi obtido desde então. Atualize na página da obrigação.",
       "terms": "As condições de {series} estão incompletas. Atualize a série na página da obrigação.",
       "purchase": "Uma compra de {series} em {date} está fora do seu período de venda ({from} a {to}). Corrija a data de compra.",
+      "purchaseAfterMaturity": "Uma compra de {series} em {date} é igual ou posterior ao seu vencimento ({maturity}). Corrija a data de compra.",
       "lots": "Os lotes não podem ser derivados do registo ({code}). Corrija o registo.",
       "lotsRow": "{action} de {date}: não é possível derivar os lotes ({code}). Corrija a transação.",
       "lotsRowSeries": "{action} de {date}: sem série atribuída ({code}). Escolha a série nessa transação.",
@@ -117,7 +120,10 @@
     },
     "benchmarks": {
       "PL_CPI_GUS_YOY": "IPC, 12 meses (GUS)",
-      "PL_NBP_REFERENCE": "Taxa de referência do NBP"
+      "PL_NBP_REFERENCE": "Taxa de referência do NBP",
+      "US_CPI_U_NSA": "CPI-U, todos os itens, sem ajuste sazonal (BLS)",
+      "US_TBILL_13W_MMY": "Rendibilidade dos bilhetes do Tesouro a 13 semanas",
+      "US_I_BOND_INFLATION": "Taxa de inflação semestral da Série I (Tesouro)"
     }
   },
   "portfolioMovement": {
@@ -186,7 +192,9 @@
     "importedTitle": "{institution}: novas transações importadas",
     "importedMessage": "Transações importadas de {institution} pela sincronização diária: {imported}.",
     "importedNoneTitle": "{institution}: sem novas transações",
-    "importedNoneMessage": "A sincronização diária de {institution} não encontrou novas transações."
+    "importedNoneMessage": "A sincronização diária de {institution} não encontrou novas transações.",
+    "duplicatesHeldTitle": "{institution}: possíveis duplicados para rever",
+    "duplicatesHeldMessage": "A sincronização diária de {institution} reteve transações que parecem outras que já estão nas suas contas: {held}. Abra as definições de sincronização bancária para decidir o que fazer com elas."
   },
   "emailReceiptsAttention": {
     "title": "Recibos de e-mail precisam de atenção",
@@ -204,6 +212,14 @@
     "todayTitle": "{name}: a garantia expira hoje",
     "todayMessage": "A garantia de {name} expira hoje, {date}. Abra-a para rever os documentos ou registar uma reclamação."
   },
+  "security": {
+    "oauthTitle": "Nova aplicação ligada: {clientName}",
+    "oauthMessage": "A aplicação {clientName} acabou de receber acesso à sua conta Monize. Se não foi você, altere já a sua palavra-passe: isso revoga o acesso de todas as aplicações ligadas.",
+    "oauthConnectedTitle": "Nova aplicação ligada à sua conta Monize",
+    "oauthConnectedMessage": "Foi concedido acesso a uma aplicação que se chama a si própria {clientName}, e as suas autorizações são enviadas para {destination}. Se não foi você, revogue-a em Definições, em «Aplicações ligadas».",
+    "relayTitle": "Uma nova ligação respondeu ao seu chat de IA",
+    "relayMessage": "Uma ligação que nunca tinha respondido ao seu chat de IA do Monize acabou de recolher um pedido. Se não ligou este assistente, altere a sua palavra-passe."
+  },
   "payrollDeduction": {
     "resetTitle": "{category}: confirme o máximo do próximo ano",
     "resetMessage": "A dedução {category} em {bill} é reiniciada em {date}. Atualize o máximo anual se mudar; caso contrário, {amount} aplica-se de novo."
@@ -211,5 +227,67 @@
   "shared": {
     "title": "Despesas partilhadas",
     "message": "Há novidades num grupo partilhado. Abra o Monize para as consultar."
+  },
+  "native": {
+    "payments": {
+      "title": "Lembrete de pagamento",
+      "body": "Uma fatura ou um pagamento agendado precisa da sua atenção. Abra o Monize para ver os detalhes."
+    },
+    "budgets": {
+      "title": "Alerta de orçamento",
+      "body": "Um dos seus orçamentos precisa da sua atenção. Abra o Monize para ver os detalhes."
+    },
+    "system": {
+      "title": "Aviso do sistema",
+      "body": "O Monize tem um aviso do sistema para si. Abra a aplicação para ver os detalhes."
+    },
+    "balances": {
+      "title": "Alerta de saldo",
+      "body": "O saldo de uma conta ultrapassou um limite que definiu. Abra o Monize para ver os detalhes."
+    },
+    "investments": {
+      "title": "Movimento de investimentos",
+      "body": "Os seus investimentos moveram-se hoje. Abra o Monize para ver os detalhes."
+    },
+    "strategies": {
+      "title": "Sinal de estratégia",
+      "body": "Uma das suas estratégias alterou a recomendação. Abra o Monize para ver os detalhes."
+    },
+    "bank_sync": {
+      "title": "Ligação bancária",
+      "body": "Uma ligação bancária precisa da sua atenção. Abra o Monize para ver os detalhes."
+    },
+    "bank_sync_activity": {
+      "title": "Sincronização bancária",
+      "body": "A sua sincronização bancária tem novidades. Abra o Monize para ver os detalhes."
+    },
+    "email_receipts": {
+      "title": "Recibos de e-mail precisam de atenção",
+      "body": "Alguns e-mails na sua caixa de entrada de recibos precisam de um perfil ou uma correção. Abra o Monize para obter os detalhes."
+    },
+    "bonds": {
+      "title": "Aviso de obrigações",
+      "body": "Uma das suas obrigações tem novidades. Abra o Monize para ver os detalhes."
+    },
+    "ai_review": {
+      "title": "Propostas de revisão de IA",
+      "body": "Algumas propostas de revisão de IA aguardam a sua decisão. Abra o Monize para ver os detalhes."
+    },
+    "warranties": {
+      "title": "Lembrete de garantia",
+      "body": "Uma das suas garantias expira em breve. Abra o Monize para ver os detalhes."
+    },
+    "shared_expenses": {
+      "title": "Despesas partilhadas",
+      "body": "Há novidades num grupo partilhado. Abra o Monize para as consultar."
+    },
+    "security": {
+      "title": "Aviso de segurança",
+      "body": "Algo mudou quanto a quem pode aceder à sua conta Monize. Abra o Monize para ver os detalhes."
+    },
+    "fallback": {
+      "title": "Monize",
+      "body": "Tem uma nova notificação no Monize."
+    }
   }
 }

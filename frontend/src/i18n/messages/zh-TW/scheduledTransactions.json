@@ -6,6 +6,7 @@
       "category": "類別",
       "amount": "金額",
       "schedule": "排程",
+      "lastPaid": "上次付款",
       "auto": "自動過帳",
       "actions": "動作"
     },
@@ -24,7 +25,25 @@
     "modifiedAmountTitle": "下一次付款已修改",
     "modifiedDateTitle": "已修改此次執行的日期",
     "splitBadge": "分割（{count}）",
+    "splitTooltip": {
+      "heading": "下一次：{count, plural, one {# 個分割項目} other {# 個分割項目}}",
+      "line": "{label}：{amount}",
+      "lineMemo": "{label}：{amount}（{memo}）",
+      "investment": "{action} {security}",
+      "amountUnknown": "金額不明",
+      "amountPending": "計算中",
+      "amountAtPosting": "按入帳日匯率換算",
+      "unsplit": "下一次不分割：已修改為記入單一類別。",
+      "loanLoading": "正在計算本次還款的本金與利息。",
+      "loanFailed": "無法載入本次還款的本金與利息。再次開啟即可重試。",
+      "loanUnknown": "無法計算本次還款的本金與利息。{reason}",
+      "loanPayment": "本次還款：{amount}"
+    },
     "autoPostBadge": "開",
+    "autoPostNextOnBadge": "下次自動",
+    "autoPostNextOffBadge": "下次手動",
+    "autoPostNextOnTitle": "{date} 的這次將自動入帳，儘管此帳單通常手動入帳。可在「編輯付款」中變更。",
+    "autoPostNextOffTitle": "{date} 的這次留待您親自入帳，儘管此帳單通常自動入帳。可在「編輯付款」中變更。",
     "inactiveSuffix": " — 非活躍",
     "actionTitles": {
       "post": "過帳交易",
@@ -63,7 +82,8 @@
       "skipFailed": "跳過付款失敗",
       "deleteFailed": "刪除失敗"
     },
-    "foreignAmountTitle": "收款人收取的金額，以其自身貨幣計"
+    "foreignAmountTitle": "收款人收取的金額，以其自身貨幣計",
+    "estimatedLabel": "估算"
   },
   "filters": {
     "label": "篩選",
@@ -82,6 +102,7 @@
     "descriptionInvestment": "在 {account} 過帳 {action} {security}。如此次付款金額不同，請在下方調整數量 / 價格 / 總額。",
     "descriptionTransfer": "過帳轉帳「{name}」，從 {sourceAccount} 至 {targetAccount}。",
     "descriptionRegular": "將「{name}」過帳至 {account}。如需僅針對此次過帳修改，請在下方修改值。",
+    "paymentWebsite": "付款網站：<link>{site}</link>",
     "transactionDateLabel": "交易日期",
     "todayButton": "今天",
     "quantityLabel": "數量（股數）",
@@ -113,7 +134,8 @@
       "totalAmountRequired": "總金額為必填",
       "splitsMinimum": "分割交易至少需要 2 筆分割",
       "splitsTotal": "分割金額總計必須等於交易金額",
-      "fxRateUnavailable": "該日期沒有從 {from} 到 {to} 的可用匯率。"
+      "fxRateUnavailable": "該日期沒有從 {from} 到 {to} 的可用匯率。",
+      "estimateUnknown": "此次發生的估算金額未知。請輸入金額後再入帳。"
     },
     "latestPlaceholder": "最新：{price}",
     "descriptionPlaceholder": "描述...",
@@ -126,18 +148,21 @@
       "noRateWarning": "找不到 {date} 從 {from} 到 {to} 的匯率。請選擇其他日期，或重新整理匯率。",
       "feeCaption": "包含 {percent}% 境外交易手續費（{fee}）。",
       "totalInCurrency": "以 {currency} 計的總額"
-    }
+    },
+    "estimatedHint": "此金額為估算值；請改為您實際支付的金額。{detail}"
   },
   "occurrencePicker": {
     "title": "選擇付款日期",
-    "description": "選擇要修改的「{name}」付款：",
+    "description": "選擇要修改的「{name}」哪一次付款。在此修改一次只會覆寫該日期；其他每一次付款仍會遵循排程。<guide>了解更多</guide>。",
     "modifiedBadge": "已修改",
     "nextDueBadge": "下次到期",
     "dateMoved": "日期從 {date} 移動",
     "amountChange": "金額：{amount}",
     "categoryChange": "類別：{category}",
     "noteChange": "備註：{note}",
-    "splitModified": "分割已修改"
+    "splitModified": "分割已修改",
+    "estimatedAmount": "估算：{amount}",
+    "estimateUnknown": "估算未知"
   },
   "loanOccurrence": {
     "loading": "正在計算每期的還款額。",
@@ -197,7 +222,11 @@
       "quantityRequired": "數量必須大於零",
       "priceRequired": "價格必須大於零",
       "totalAmountRequired": "總金額為必填"
-    }
+    },
+    "estimatedHint": "此金額是這次發生的估算值。保持不變，這次發生會隨著新付款繼續沿用估算。{detail}",
+    "keepEstimate": "保留此金額，即使新付款改變了估算",
+    "autoPostLabel": "到期自動過帳",
+    "autoPostNeedsAmount": "輸入此次發生的金額即可自動入帳。在其沿用估算值期間，需由您親自入帳來確認。"
   },
   "form": {
     "tabs": {
@@ -224,7 +253,17 @@
       "CAPITAL_GAIN_SHORT": "短期資本利得",
       "CAPITAL_GAIN_LONG": "長期資本利得",
       "REDEEM": "贖回定存單/債券",
-      "RETURN_OF_CAPITAL": "資本返還"
+      "RETURN_OF_CAPITAL": "資本返還",
+      "SHORT_SELL": "放空",
+      "BUY_TO_COVER": "買入回補",
+      "CAPITAL_GAIN_MEDIUM": "中期資本利得",
+      "REINVEST_CAPITAL_GAIN_MEDIUM": "中期資本利得再投資",
+      "MISC_INCOME": "其他收入",
+      "MISC_EXPENSE": "其他支出",
+      "OPTION_GRANT": "認股權授予",
+      "OPTION_VEST": "認股權既得",
+      "OPTION_EXERCISE": "認股權行使",
+      "OPTION_EXPIRE": "認股權到期"
     },
     "submitCreate": "建立",
     "submitUpdate": "更新",
@@ -257,7 +296,7 @@
     "toAccountPlaceholder": "選擇目的科目...",
     "transferAmountLabel": "轉帳金額",
     "transferCategoryLabel": "類別（選填）",
-    "transferCategoryNote": "選填：為此轉帳設定類別（例如定期投資繳款），使其顯示在每月類別明細中。它不會計為收入或支出。",
+    "transferCategoryNote": "選填：為這筆轉帳分類（例如定期投資提撥）。選擇轉帳類別後，它會顯示在每月類別明細中該類別之下。它不計為收入或支出。",
     "actionLabel": "操作",
     "securityLabel": "證券",
     "securityPlaceholder": "選擇證券...",
@@ -267,6 +306,7 @@
     "commissionLabel": "手續費",
     "totalValueLabel": "總值",
     "fundingAccountLabel": "資金科目（選填）",
+    "fundingAccountTooltip": "此排程的現金實際結算的科目，而非上方的券商科目：現金流量預測會記入借方或貸方的正是這個科目。留空則使用券商本身的現金科目。",
     "fundingAccountPlaceholder": "使用券商現金（預設）",
     "fundingAccountHelp": "預設為投資科目的現金端。選擇其他科目以模擬投入加買入操作。",
     "endConditionTitle": "結束條件（選填）",
@@ -278,6 +318,8 @@
     "autoPostLabel": "到期自動過帳",
     "tagsLabel": "標籤",
     "tagsPlaceholder": "選擇標籤...",
+    "paymentWebsiteLabel": "付款網站",
+    "paymentWebsitePlaceholder": "billpay.example.com",
     "createTagLabel": "建立新標籤...",
     "newTagTitle": "新增標籤",
     "noPriceHistory": "此證券尚無價格歷史。請手動輸入價格。",
@@ -295,24 +337,29 @@
       "selectTransferDestination": "請選擇轉帳的目的科目",
       "differentTransferAccounts": "來源科目與目的科目不能相同",
       "splitsMinimum": "分割交易至少需要 2 筆分割",
-      "splitsTotal": "分割金額總計必須等於交易金額",
       "brokerageAccountRequired": "排程投資交易需要券商科目",
       "securityRequired": "此投資操作需要證券",
       "quantityRequired": "數量必須大於零",
       "priceRequired": "價格必須大於零",
       "totalAmountRequired": "此操作需要總金額",
-      "fxRateRequired": "儲存前請以所選貨幣輸入金額。目前還沒有可用的匯率。"
+      "fxRateRequired": "儲存前請以所選貨幣輸入金額。目前還沒有可用的匯率。",
+      "estimateNeedsPayeeAndCategory": "請選擇收款對象和類別以估算金額。"
     },
     "fx": {
       "amountInCurrency": "以 {currency} 計的金額",
       "estimateCaption": "約 {total}，按 1 {from} = {rate} {to} 計。",
       "noRateWarning": "找不到從 {from} 到 {to} 的匯率。請選擇其他貨幣，或以 {to} 輸入金額。",
       "feeCaption": "包含 {percent}% 境外交易手續費（{fee}）。"
-    }
+    },
+    "estimateLabel": "估算",
+    "estimateTooltip": "根據過去 24 個月在此類別下向此收款對象的付款，逐月計算每次發生的金額，使某些月份花費較多的帳單依此預測。您仍可修改任何一次發生，並在入帳時確認金額。",
+    "estimateTooltipTransfer": "根據過去 24 個月轉入此帳戶的轉帳計算每次的金額。當帳戶欠款更多時，付款會相應調高：對於設定了帳單結算日和繳款截止日的信用卡，調高已結帳單的付款和目前週期的付款；否則調高下一次付款。你仍可變更任何一次，並在入帳時確認金額。",
+    "estimateDelegateDisabled": "只有擁有者可以開啟或關閉估算：估算會讀取擁有者所有帳戶中的付款。",
+    "estimatedAmountNote": "根據付款紀錄自動計算。{detail}",
+    "autoPostDisabledEstimate": "估算金額需在入帳時確認，因此不會自動入帳。"
   },
   "postTransaction": {
-    "minSplits": "分割交易至少需要 2 筆分割",
-    "splitMismatch": "分割金額總計必須等於交易金額"
+    "minSplits": "分割交易至少需要 2 筆分割"
   },
   "frequency": {
     "ONCE": "一次性",
@@ -327,10 +374,90 @@
     "EVERY4MONTHS": "每 4 個月",
     "SEMIANNUAL": "每年兩次",
     "YEARLY": "每年",
-    "EVERY2YEARS": "每兩年"
+    "EVERY2YEARS": "每兩年",
+    "CUSTOM": "自訂"
+  },
+  "customRecurrence": {
+    "title": "重複",
+    "unitLabel": "重複方式",
+    "units": {
+      "WEEK": "每週",
+      "MONTH": "每月",
+      "YEAR": "每年"
+    },
+    "every": "每",
+    "intervalLabel": "重複間隔",
+    "unitSuffix": {
+      "WEEK": "{interval, plural, other {週，星期：}}",
+      "MONTH": "{interval, plural, other {個月，日期：}}",
+      "YEAR": "{interval, plural, other {年，日期：}}"
+    },
+    "weekdaysLabel": "星期",
+    "monthDaysLabel": "每月日期",
+    "lastDayChip": "最後一天",
+    "lastDay": "最後一天",
+    "dayOfMonth": "{day, selectordinal, other {#日}}",
+    "monthHint": "超出短月月底的日期會順延到該月最後一天，落在同一日期的兩天只會入帳一次。",
+    "datesLabel": "每年日期",
+    "monthLabel": "月",
+    "dayLabel": "日",
+    "addDate": "新增日期",
+    "removeDate": "移除 {date}",
+    "yearHint": "沒有 2 月 29 日的年份，該日會改到 2 月 28 日。",
+    "summary": {
+      "WEEK": "{interval, plural, other {每 # 週，{days}}}",
+      "MONTH": "{interval, plural, other {每 # 個月，{days}}}",
+      "YEAR": "{interval, plural, other {每 # 年，{days}}}"
+    },
+    "errors": {
+      "noDays": {
+        "WEEK": "請至少選擇一個星期。",
+        "MONTH": "請至少選擇一個日期。",
+        "YEAR": "請至少新增一個日期。"
+      },
+      "interval": "請輸入 1 到 12 之間的數字。",
+      "invalid": "無法儲存此規律。請重新選擇日期。"
+    },
+    "firstOccurrence": "首次付款：{date}",
+    "nextOccurrence": "下次付款：{date}",
+    "nextOccurrenceOffPattern": "下次付款：{date}。此日期不在規律內；之後的付款仍依規律進行。",
+    "orphanWarning": "{count, plural, other {已編輯的 # 筆付款（{dates}）不再符合此規律，儲存時將被移除。}}",
+    "notForLoan": "貸款或房貸還款不能使用自訂頻率；請選擇固定頻率。",
+    "notForPayroll": "設有扣款上限的薪資帳單不能使用自訂頻率；請選擇固定頻率。"
   },
   "validation": {
     "nameRequired": "名稱為必填",
-    "dueDateRequired": "到期日為必填"
+    "dueDateRequired": "到期日為必填",
+    "paymentWebsiteInvalid": "請輸入網址，例如 example.com"
+  },
+  "estimate": {
+    "thePayee": "此收款對象",
+    "theAccount": "該帳戶",
+    "theCategory": "此類別",
+    "basis": "根據 {count, plural, other {# 筆付款}}估算，最近一筆在 {date}。",
+    "basisWithGrowth": "根據 {count, plural, other {# 筆付款}}估算，最近一筆在 {date}，並計入 {growth} 的年增減。",
+    "basisYear": "過去 12 個月 {count, plural, other {# 筆付款}}的平均值，最近一筆在 {date}。",
+    "basisRecent": "最近 {count, plural, other {# 筆付款}}的平均值，最近一筆在 {date}。",
+    "basisRecentWithGrowth": "最近 {count, plural, other {# 筆付款}}的平均值，最近一筆在 {date}，並計入 {growth} 的年增減。",
+    "basisSeasonal": "最近 {count, plural, other {# 筆付款}}的平均值，依各月季節性調整，最近一筆在 {date}。",
+    "basisSeasonalWithGrowth": "最近 {count, plural, other {# 筆付款}}的平均值，依各月季節性調整，最近一筆在 {date}，並計入 {growth} 的年增減。",
+    "basisWithheld": "根據收款對象和類別的付款紀錄估算。",
+    "basisWithheldTransfer": "根據轉入 {account} 的轉帳紀錄估算。",
+    "raisedToBalance": "已調高以支付 {account} 在本次付款中的欠款。",
+    "raisedToProjected": "已調高以支付 {account} 本期已發生的消費以及帳單結算前預計的消費。",
+    "basisAndRaise": "{basis}{raised}",
+    "noHistoryTransfer": "過去 {months} 個月內沒有從此帳戶轉入 {account} 的轉帳，因此金額未知。請輸入每次的金額，或記錄一筆轉帳。",
+    "missingRateTransfer": "沒有從 {from} 到 {to} 的匯率來換算過去的轉帳或 {account} 的欠款，因此金額未知。請在「貨幣」頁面新增匯率。",
+    "noBasisTransfer": "選擇轉入帳戶，即可根據轉入該帳戶的轉帳估算金額。",
+    "pendingTransfer": "金額根據轉入此帳戶的轉帳及其欠款計算。",
+    "noHistory": "過去 {months} 個月內在 {category} 下沒有向 {payee} 的付款，因此金額未知。請輸入每次發生的金額，或記錄一筆付款。",
+    "missingRate": "沒有從 {from} 到 {to} 的匯率來換算過去的付款，因此金額未知。請在「貨幣」頁面新增匯率。",
+    "noBasis": "請選擇收款對象和類別，以根據其付款紀錄估算金額。",
+    "pending": "金額根據收款對象和類別的付款紀錄計算。"
+  },
+  "chargesFromSchedule": "每次發生都會記入排程的費用、稅款和收入類別。如需變更，請編輯排程。",
+  "filterChips": {
+    "unknownPayee": "未知收款人",
+    "unknownAccount": "未知帳戶"
   }
 }

@@ -1,0 +1,138 @@
+{
+  "title": "Teslimat",
+  "none": "Bu satın alma takip edilmiyor.",
+  "loadFailed": "Teslimat durumu yüklenemedi.",
+  "package": "Paket {number}",
+  "trackingNumber": "Takip numarası {number}",
+  "carrier": "Kargo firması {carrier}",
+  "noPayee": "—",
+  "status": {
+    "order_received": "Sipariş alındı",
+    "ready_to_ship": "Gönderime hazır",
+    "picked_up": "Teslim alındı",
+    "in_transit": "Yolda",
+    "out_for_delivery": "Dağıtımda",
+    "delivered": "Teslim edildi"
+  },
+  "badge": {
+    "partial": "{count} paketten {delivered} tanesi teslim edildi",
+    "ariaLabel": "Teslimat: {label}"
+  },
+  "stepper": {
+    "reached": " (ulaşıldı)",
+    "notReached": " (ulaşılmadı)"
+  },
+  "duration": {
+    "days": "{days}g {hours}sa",
+    "hours": "{hours}sa {minutes}dk",
+    "minutes": "{minutes}dk",
+    "lessThanMinute": "1 dk'dan az"
+  },
+  "source": {
+    "email": "E-posta",
+    "ai": "E-postadan yapay zeka okudu",
+    "manual": "Elle eklendi"
+  },
+  "form": {
+    "status": "Durum",
+    "occurredAt": "Tarih ve saat",
+    "occurredAtHelp": "Şimdiki zamanı kullanmak için tarih ve saati boş bırakın.",
+    "trackingNumber": "Takip numarası (isteğe bağlı)",
+    "carrier": "Kargo firması (isteğe bağlı)",
+    "cancel": "İptal"
+  },
+  "actions": {
+    "track": "Teslimatı takip et",
+    "startTracking": "Takibi başlat",
+    "update": "Durumu güncelle",
+    "saveStatus": "Durumu kaydet",
+    "stop": "Takibi durdur"
+  },
+  "events": {
+    "title": "Teslimat olayları",
+    "remove": "{status} olayını kaldır",
+    "removeTitle": "Bu olayı kaldır",
+    "timeIn": "{status} durumunda {duration}"
+  },
+  "stopDialog": {
+    "title": "Takip durdurulsun mu?",
+    "message": "Bu paket artık takip edilmeyecek. E-postalardan okunan olaylar kenara alınır, elle eklediğiniz olaylar silinir.",
+    "confirm": "Takibi durdur"
+  },
+  "toasts": {
+    "tracking": "Bu teslimat takip ediliyor",
+    "trackFailed": "Takip başlatılamadı",
+    "updated": "Durum güncellendi",
+    "updateFailed": "Durum güncellenemedi",
+    "stopped": "Takip durduruldu",
+    "stopFailed": "Takip durdurulamadı",
+    "eventRemoved": "Olay kaldırıldı",
+    "eventRemoveFailed": "Olay kaldırılamadı"
+  },
+  "tab": {
+    "loadFailed": "Teslimatlarınız yüklenemedi.",
+    "packages": {
+      "title": "Paketler",
+      "tabsLabel": "Güncel veya geçmiş paketler",
+      "current": "Güncel",
+      "past": "Geçmiş",
+      "emptyCurrent": "Yolda paket yok.",
+      "emptyPast": "Geçmiş teslimat yok."
+    },
+    "empty": {
+      "title": "Henüz takip edilen paket yok",
+      "description": "Posta kutunuzdaki bir kargo e-postası bir satın almayla eşleştiği anda Monize o satın almayı kendiliğinden takip eder. E-postaların onu bulabilmesi için sipariş numarasını işlemin Referans Numarası alanında tutun."
+    },
+    "summary": {
+      "label": "Teslimat özeti",
+      "awaitingShipment": "Gönderim bekleniyor",
+      "inTransit": "Yolda",
+      "outForDelivery": "Dağıtımda",
+      "deliveredRecently": "Teslim edildi, son {days} gün",
+      "needsAttention": "İlgi gerektiriyor",
+      "needsAttentionHint": "Yakın zamanda güncelleme olmayan: {stale}, eşleşmeyen: {unmatched}",
+      "needsAttentionUnknown": "Eşleşmeyen e-postalar yüklenemedi.",
+      "atLeast": "{count}+"
+    },
+    "statusChart": {
+      "title": "Duruma göre yoldaki paketler",
+      "label": "Yoldaki paketler, duruma göre",
+      "total": "Yolda",
+      "value": "{count, plural, one {# paket} other {# paket}} ({share})",
+      "empty": "Şu anda yolda olan bir şey yok."
+    },
+    "timeChart": {
+      "title": "Her durumda geçen ortalama süre",
+      "subtitle": "{count, plural, one {Teslim edilen son # paketinize göre} other {Teslim edilen son # paketinize göre}}.",
+      "toDeliver": "Siparişten kapıya: ortalama {days} gün",
+      "days": "{days} gün",
+      "samples": "{count, plural, one {# pakette ölçüldü} other {# pakette ölçüldü}}",
+      "empty": "Bir paket teslim edildiğinde, her durumda geçirdiği süre burada görünür."
+    },
+    "totalTime": {
+      "delivered": "{duration} içinde teslim edildi",
+      "onTheWay": "{duration} süredir yolda"
+    },
+    "noRecentUpdate": "Yakın zamanda güncelleme yok",
+    "openTransaction": "{payee} için işlemi aç",
+    "progressLabel": "{payee} tarafından gönderilen paketin ilerleyişi",
+    "unmatched": {
+      "title": "Eşleşmeyen e-postalar",
+      "description": "Bir satın almayla eşleştirilemeyen teslimat e-postaları.",
+      "empty": "Eşleşmeyen teslimat e-postası yok.",
+      "loadFailed": "Eşleşmeyen e-postalar yüklenemedi.",
+      "from": "Gönderen: {sender}",
+      "reads": "{status} olarak okundu",
+      "chooseLabel": "Bağlanacak satın alma",
+      "choosePlaceholder": "Bir satın alma seçin",
+      "candidate": "{payee}, {date}, {amount}",
+      "noCandidates": "Olası satın alma yok",
+      "link": "Bağla",
+      "dismiss": "Yoksay",
+      "linked": "E-posta satın almaya bağlandı",
+      "linkFailed": "E-posta bağlanamadı",
+      "dismissed": "E-posta yoksayıldı",
+      "dismissFailed": "E-posta yoksayılamadı"
+    }
+  }
+}

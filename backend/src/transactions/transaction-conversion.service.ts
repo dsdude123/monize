@@ -8,6 +8,8 @@ import {
 } from "@nestjs/common";
 import { DataSource, EntityManager } from "typeorm";
 import { AccountsService } from "../accounts/accounts.service";
+import { categoryFits } from "../categories/category-fit";
+import type { CategoryType } from "../categories/category-type.util";
 import { ActionHistoryService } from "../action-history/action-history.service";
 import { isTransactionInFuture } from "../common/date-utils";
 import {
@@ -15,7 +17,9 @@ import {
   lockTransactionRows,
   LockedTransactionRow,
 } from "../common/db/locks";
+import { lockCategoryOwnerShared } from "../common/db/locks";
 import { withScopedDb } from "../common/db/scoped-db";
+import { markSuperseded, readSplitLegs } from "../common/db/delete-audit";
 import { deletionBalanceEffect } from "../common/deletion-balance.util";
 import { formatCurrency } from "../common/format-currency.util";
 import { tr } from "../i18n/translate";
@@ -30,11 +34,16 @@ import { assertReconciledRowsMutable } from "./reconciled-lock.util";
 import { removeLockedTransactionLeg } from "./remove-transaction-leg";
 import { TransactionSplitService } from "./transaction-split.service";
 import {
+  fitTransferCategory,
   TransactionTransferService,
   TransferResult,
 } from "./transaction-transfer.service";
 import { TransactionsService } from "./transactions.service";
 import { transferLegColumns } from "./transfer-leg-columns";
+import {
+  investmentCashLegLockedError,
+  isInvestmentCashLeg,
+} from "./void-status-transition.util";
 
 /**
  * Converts an existing row between a transaction (plain or split) and one leg
@@ -112,12 +121,19 @@ export class TransactionConversionService {
       const locked = await lockTransactionRow(m, transactionId, userId);
       if (!locked) throw notFound(transactionId);
       await assertReconciledRowsMutable(m, userId, [locked]);
+      // The trade owns its cash leg; a conversion would detach it from it.
+      if (await isInvestmentCashLeg(m, transactionId)) {
+        throw investmentCashLegLockedError();
+      }
       // Re-judged on the locked row: a concurrent conversion may have won.
       const row = await m.findOne(Transaction, {
         where: { id: transactionId, userId },
       });
       if (!row) throw notFound(transactionId);
       if (row.isTransfer || row.linkedTransactionId) throw alreadyATransfer();
+      // Both legs take the request's category, of any type
+      // (INV-CATEGORY-001, INV-CATEGORY-002), checked before the first write.
+      await fitTransferCategory(m, userId, dto.categoryId);
 
       affectedAccountIds.add(locked.accountId);
       affectedAccountIds.add(dto.fromAccountId);
@@ -126,6 +142,11 @@ export class TransactionConversionService {
       // 1. Reverse what the row contributes today, as its deletion would: the
       //    split lines (their counterparts and embedded rows) first, then the
       //    row's own effect. A VOID row contributed nothing.
+      // The old legs are recorded as deletions; the one the new counterpart
+      // replaces (same account) is marked superseded below.
+      const legsBefore = locked.isSplit
+        ? await readSplitLegs(m, transactionId)
+        : [];
       if (locked.isSplit) {
         for (const acc of await this.splitService.deleteSplitSideEffects(
           transactionId,
@@ -179,6 +200,12 @@ export class TransactionConversionService {
       );
       const counterpart = await m.save(m.create(Transaction, other));
       counterpartId = counterpart.id;
+      const replaced = legsBefore.find((l) => l.accountId === other.accountId);
+      if (replaced) {
+        await markSuperseded(m, userId, [
+          { oldId: replaced.legId, newId: counterpartId },
+        ]);
+      }
       await m.update(
         Transaction,
         { id: counterpartId, userId },
@@ -226,6 +253,12 @@ export class TransactionConversionService {
         affectedAccountIds,
         anyFuture:
           reversal.needsRecalc || isTransactionInFuture(dto.transactionDate),
+        // The legs' accounts take a row each: open under the lock on the
+        // recompute too, as updateBalance checks them on the delta path.
+        legAccountIds:
+          legs.from.status === TransactionStatus.VOID
+            ? new Set<string>()
+            : new Set([dto.fromAccountId, dto.toAccountId]),
         deltas: [
           [locked.accountId, reversal.delta],
           ...(legs.from.status === TransactionStatus.VOID
@@ -326,6 +359,10 @@ export class TransactionConversionService {
     const touchedSecurityIds = new Set<string>();
 
     const updated = await withScopedDb(this.dataSource, async (m) => {
+      // The kept leg's category type is read, and the body's category fitted
+      // to an ordinary row, under the shared category-owner lock, taken before
+      // any row lock (`common/db/locks.ts`).
+      await lockCategoryOwnerShared(m, userId);
       // Both legs, ascending id, the order every transfer writer takes.
       const legIds = [
         transactionId,
@@ -360,6 +397,12 @@ export class TransactionConversionService {
           (leg): leg is LockedTransactionRow => leg !== undefined,
         ),
       );
+      // The counterpart is deleted here, so a trade's cash leg is refused. The
+      // own leg may be a cash leg: it returns to a plain row in its own account,
+      // the repair of one an older version converted to a transfer.
+      if (counterpart && (await isInvestmentCashLeg(m, counterpart.id))) {
+        throw investmentCashLegLockedError();
+      }
 
       if (counterpart) {
         counterpartAccountIds.add(counterpart.accountId);
@@ -373,11 +416,31 @@ export class TransactionConversionService {
       }
       // The destination leg stores the pair's rate (source -> destination
       // currency); a plain row's rate belongs to a foreign-currency entry it
-      // does not have, so it goes back to 1 with the flag.
+      // does not have, so it goes back to 1 with the flag. A provisional
+      // amount is a transfer leg's (design P3): the row leaves that state in
+      // the write that ends its life as a leg.
+      // An ordinary row takes only an Income or Expense category
+      // (INV-CATEGORY-001): a Transfer category the leg held is cleared in the
+      // same statement that clears `is_transfer`, so the database backstop
+      // never sees the row hold one. An Income or Expense category is kept.
+      const [heldCategory] = (await m.query(
+        `SELECT c.category_type AS "categoryType"
+           FROM transactions t JOIN categories c ON c.id = t.category_id
+          WHERE t.id = $1`,
+        [transactionId],
+      )) as { categoryType: CategoryType }[];
+      const clearsCategory =
+        heldCategory !== undefined && !categoryFits(heldCategory, "category");
       await m.update(
         Transaction,
         { id: transactionId, userId },
-        { isTransfer: false, linkedTransactionId: null, exchangeRate: 1 },
+        {
+          isTransfer: false,
+          linkedTransactionId: null,
+          exchangeRate: 1,
+          amountIsProvisional: false,
+          ...(clearsCategory ? { categoryId: null } : {}),
+        },
       );
 
       // The generic update, on the detached row, in this same transaction
@@ -423,12 +486,23 @@ export class TransactionConversionService {
     input: {
       affectedAccountIds: ReadonlySet<string>;
       anyFuture: boolean;
+      /**
+       * The accounts a leg is written into. Each is refused when closed under
+       * its balance-write lock: the open check before the transaction read it
+       * without one, so a close committed since is seen only here
+       * (INV-BALANCE-001).
+       */
+      legAccountIds: ReadonlySet<string>;
       deltas: readonly [string, number][];
     },
   ): Promise<void> {
     if (input.anyFuture) {
       for (const accountId of [...input.affectedAccountIds].sort()) {
-        await this.accountsService.recalculateCurrentBalance(userId, accountId);
+        await this.accountsService.recalculateCurrentBalance(
+          userId,
+          accountId,
+          { openOnly: input.legAccountIds.has(accountId) },
+        );
       }
       return;
     }

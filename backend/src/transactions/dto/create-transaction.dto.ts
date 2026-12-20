@@ -1,6 +1,5 @@
 import {
   IsString,
-  IsNumber,
   IsOptional,
   IsDateString,
   IsUUID,
@@ -22,6 +21,14 @@ import { SanitizeHtml } from "../../common/decorators/sanitize-html.decorator";
 import { IsCurrencyCode } from "../../common/validators/is-currency-code.validator";
 import { TRANSACTION_NOTE_MAX_LENGTH } from "../../common/transaction-note";
 import { EXTERNAL_ID_MAX_LENGTH } from "../transaction-external-id";
+import { IsFxRate } from "../../common/validators/is-fx-rate.validator";
+import { IsMoneyAmount } from "../../common/validators/is-money-amount.validator";
+
+/** The longest free-text payee name a transaction create accepts, matching `transactions.payee_name VARCHAR(255)`. */
+export const TRANSACTION_PAYEE_NAME_MAX_LENGTH = 255;
+
+/** The largest magnitude a transaction amount may have. */
+export const TRANSACTION_AMOUNT_MAX_MAGNITUDE = 999999999999;
 
 export class CreateTransactionDto {
   @ApiProperty({ description: "Account ID where the transaction occurs" })
@@ -42,7 +49,7 @@ export class CreateTransactionDto {
   })
   @IsOptional()
   @IsString()
-  @MaxLength(100)
+  @MaxLength(TRANSACTION_PAYEE_NAME_MAX_LENGTH)
   @SanitizeHtml()
   payeeName?: string;
 
@@ -58,9 +65,9 @@ export class CreateTransactionDto {
     description:
       "Transaction amount (positive for income, negative for expense)",
   })
-  @IsNumber({ maxDecimalPlaces: 4 })
-  @Min(-999999999999)
-  @Max(999999999999)
+  @IsMoneyAmount()
+  @Min(-TRANSACTION_AMOUNT_MAX_MAGNITUDE)
+  @Max(TRANSACTION_AMOUNT_MAX_MAGNITUDE)
   amount: number;
 
   @ApiProperty({ description: "Currency code (e.g., CAD, USD)" })
@@ -69,8 +76,9 @@ export class CreateTransactionDto {
 
   @ApiPropertyOptional({ description: "Exchange rate (defaults to 1.0)" })
   @IsOptional()
-  @IsNumber({ maxDecimalPlaces: 10 })
-  @Min(0.000001)
+  // Positive and representable at the rate column's ten places (1e-10): a
+  // CAD->BTC rate is 0.0000073529.
+  @IsFxRate()
   exchangeRate?: number;
 
   @ApiPropertyOptional({
@@ -78,7 +86,7 @@ export class CreateTransactionDto {
       "Original amount as entered in the foreign currency the user actually paid in. Provided together with originalCurrencyCode; amount stays in the account currency.",
   })
   @IsOptional()
-  @IsNumber({ maxDecimalPlaces: 4 })
+  @IsMoneyAmount()
   @Min(-999999999999)
   @Max(999999999999)
   originalAmount?: number | null;

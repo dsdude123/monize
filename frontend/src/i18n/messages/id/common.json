@@ -10,6 +10,8 @@
     "versionLabel": "Versi {version}",
     "expandAll": "Perluas semua",
     "collapseAll": "Ciutkan semua",
+    "changeCount": "{count, plural, other {# perubahan}}",
+    "otherSections": "Perbaikan dan detail",
     "viewFullNotes": "Lihat catatan rilis lengkap",
     "dontShowAgain": "Jangan tampilkan lagi",
     "showNextLogin": "Tampilkan saat masuk berikutnya",
@@ -18,6 +20,7 @@
     "englishOnly": "Catatan rilis di bawah ini hanya tersedia dalam bahasa Inggris. Monize sendiri, termasuk tur berpanduan, mengikuti pengaturan bahasa Anda."
   },
   "transferPayee": "{direction, select, to {Transfer ke {name}} other {Transfer dari {name}}}",
+  "transferBadge": "Transfer",
   "save": "Simpan",
   "cancel": "Batal",
   "delete": "Hapus",
@@ -77,7 +80,13 @@
   "dateRange": {
     "custom": "Kustom",
     "startDate": "Tanggal Mulai",
-    "endDate": "Tanggal Selesai"
+    "endDate": "Tanggal Selesai",
+    "previousPeriod": "Periode sebelumnya",
+    "nextPeriod": "Periode berikutnya",
+    "choosePeriod": "Periode: {period}. Pilih yang lain",
+    "periods": "Periode",
+    "startYear": "Tahun Mulai",
+    "endYear": "Tahun Selesai"
   },
   "colorPicker": {
     "custom": "Kustom:",
@@ -130,7 +139,13 @@
     "clear": "Hapus",
     "clearSearch": "Hapus pencarian",
     "noOptions": "Tidak ada opsi ditemukan",
-    "selectedCount": "{count} dipilih"
+    "selectedCount": "{count} dipilih",
+    "all": "Semua",
+    "allExcept": "Semua kecuali {count}",
+    "allExcluded": "Tidak ada",
+    "tooMany": "Terlalu banyak yang dipilih. Pilih {max} atau kurang.",
+    "tooManyUseSelectAll": "Terlalu banyak yang dipilih. Gunakan Pilih Semua, lalu hapus centang yang tidak Anda inginkan.",
+    "tooManyClearSearch": "Terlalu banyak yang dipilih. Hapus pencarian, gunakan Pilih Semua, lalu hapus centang yang tidak Anda inginkan."
   },
   "categoryFilter": {
     "uncategorized": "Belum Dikategorikan",
@@ -140,7 +155,24 @@
   },
   "combobox": {
     "createOption": "Buat \"{value}\"",
-    "deleteOption": "Hapus \"{value}\""
+    "deleteOption": "Hapus \"{value}\"",
+    "selectOrType": "Pilih atau ketik...",
+    "aliasMatch": "alias: {keyword}"
+  },
+  "iconSelect": {
+    "filter": "Cari...",
+    "noMatches": "Tidak ada yang cocok"
+  },
+  "iconPicker": {
+    "searchLabel": "Cari ikon",
+    "searchPlaceholder": "Cari ikon, mis. makanan atau mobil",
+    "suggested": "Disarankan",
+    "common": "Umum",
+    "loading": "Memuat ikon...",
+    "searchHint": "Ketik untuk mencari di antara {count, number} ikon.",
+    "results": "{count, plural, other {# ikon}}",
+    "resultsTruncated": "Menampilkan {shown, number} dari {count, number} ikon. Teruslah mengetik untuk mempersempit daftar.",
+    "noResults": "Tidak ada ikon yang cocok dengan “{query}”."
   },
   "passwordInput": {
     "show": "Tampilkan input",
@@ -150,7 +182,13 @@
     "openCalculator": "Buka kalkulator",
     "calculator": "Kalkulator",
     "toggleSign": "Ubah tanda",
-    "apply": "Terapkan"
+    "apply": "Terapkan",
+    "operators": {
+      "plus": "Tambahkan operator tambah",
+      "minus": "Tambahkan operator kurang",
+      "multiply": "Tambahkan operator kali",
+      "divide": "Tambahkan operator bagi"
+    }
   },
   "dateInput": {
     "shortcutsTitle": "Pintasan keyboard",
@@ -176,6 +214,7 @@
     "CASH": "Tunai",
     "LINE_OF_CREDIT": "Kredit Talangan",
     "ASSET": "Aset",
+    "CRYPTO": "Dompet Kripto",
     "OTHER": "Lainnya"
   },
   "accountFilter": {
@@ -255,6 +294,10 @@
     "explanation": "Total sebagian: {count, plural, other {# jumlah}} tidak dapat disertakan, sehingga angka yang ditampilkan mengecualikannya. Tidak ada kurs ke {displayCurrency} untuk {currencies}.",
     "explanationExcluded": "Total sebagian: {count, plural, other {# jumlah}} tidak dapat dihitung, sehingga angka yang ditampilkan mengecualikannya."
   },
+  "provisionalTotal": {
+    "srSuffix": "(termasuk jumlah perkiraan)",
+    "explanation": "Termasuk jumlah perkiraan: {count, plural, other {# jumlah dalam angka ini adalah perkiraan}} yang dibuat Monize dengan kurs historis untuk sisi lain dari transfer lintas mata uang. Masing-masing tetap perkiraan sampai file milik akun tersebut diimpor atau jumlahnya dikonfirmasi. Cari is:provisional di transaksi untuk menampilkannya."
+  },
   "unknownAmount": {
     "marker": "—",
     "srLabel": "Jumlah tidak tersedia",
@@ -274,5 +317,49 @@
   },
   "scheduledOverdue": {
     "included": "Termasuk {count, plural, one {# transaksi terjadwal lewat jatuh tempo} other {# transaksi terjadwal lewat jatuh tempo}}"
+  },
+  "recordInUse": {
+    "intro": "Data ini tidak dapat dihapus selama item berikut masih memakainya. Buka salah satu untuk melihatnya:",
+    "kinds": {
+      "transactions": "{count, plural, other {# transaksi}}",
+      "scheduledTransactions": "{count, plural, other {# transaksi terjadwal}}",
+      "warranties": "{count, plural, other {# garansi}}",
+      "emailReceiptParsers": "{count, plural, other {# profil struk email}}",
+      "aiReviewProposals": "{count, plural, other {# proposal tinjauan AI yang tertunda}}",
+      "loanOverpaymentPayee": "{count, plural, other {# akun pinjaman (penerima pembayaran tambahan)}}",
+      "sharedPeople": "{count, plural, other {# orang pengeluaran bersama}}",
+      "sharedPostings": "{count, plural, other {# entri pengeluaran bersama}}",
+      "categoryTaxLines": "{count, plural, other {# baris formulir pajak kategori (menghitung atau mengecualikan penerima ini)}}",
+      "rules": "{count, plural, other {# aturan}}",
+      "subcategories": "{count, plural, other {# subkategori}}",
+      "budgetLines": "{count, plural, other {# baris anggaran}}",
+      "budgetPeriods": "{count, plural, other {# periode anggaran}}",
+      "payrollDeductionRules": "{count, plural, other {# aturan potongan gaji}}",
+      "loanFees": "{count, plural, other {# biaya pinjaman}}",
+      "loanAccounts": "{count, plural, other {# akun pinjaman}}",
+      "customReports": "{count, plural, other {# laporan kustom}}",
+      "monteCarloScenarios": "{count, plural, other {# skenario Monte Carlo}}",
+      "investmentReports": "{count, plural, other {# laporan investasi}}",
+      "holdings": "{count, plural, other {# kepemilikan}}",
+      "investmentTransactions": "{count, plural, other {# transaksi investasi}}",
+      "gemStrategies": "{count, plural, other {# strategi GEM}}",
+      "securityDocuments": "{count, plural, other {# dokumen sekuritas}}",
+      "bankSyncLinks": "{count, plural, other {# tautan sinkronisasi bank}}",
+      "sharedIntegrations": "{count, plural, other {# integrasi pengeluaran bersama}}",
+      "linkedAccounts": "{count, plural, other {# akun tertaut}}",
+      "securities": "{count, plural, other {# sekuritas}}"
+    },
+    "title": "Tidak dapat menghapus \"{name}\"",
+    "close": "Tutup"
+  },
+  "notFoundPage": {
+    "title": "Halaman tidak ditemukan",
+    "description": "Halaman yang Anda cari tidak ada atau telah dipindahkan.",
+    "goToDashboard": "Buka Dasbor",
+    "signIn": "Masuk"
+  },
+  "tradingCharges": {
+    "categoryNote": "Dari jumlah ini, {amount} adalah biaya dan pajak transaksi investasi, yang juga termasuk dalam basis biaya dan keuntungan terealisasi investasi Anda.",
+    "gainNote": "Keuntungan dan basis biaya dihitung setelah biaya dan pajak investasi. Biaya atau pajak yang Anda beri kategori juga muncul di laporan kategori Anda."
   }
 }

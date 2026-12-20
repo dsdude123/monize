@@ -1,10 +1,18 @@
 import { Test, TestingModule } from "@nestjs/testing";
-import { BadRequestException, NotFoundException } from "@nestjs/common";
+import { Currency } from "../currencies/entities/currency.entity";
+import { currencyPlacesRepoMock } from "../test-helpers/currency-places-testing";
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from "@nestjs/common";
 import { DataSource } from "typeorm";
 import { TransactionSplitService } from "./transaction-split.service";
 import { Transaction, TransactionStatus } from "./entities/transaction.entity";
 import { TransactionSplit } from "./entities/transaction-split.entity";
+import { SplitKind } from "./entities/split-kind.enum";
 import { Category } from "../categories/entities/category.entity";
+import { UserPreference } from "../users/entities/user-preference.entity";
 import { ExchangeRateService } from "../currencies/exchange-rate.service";
 import { AccountsService } from "../accounts/accounts.service";
 import { isTransactionInFuture } from "../common/date-utils";
@@ -41,6 +49,7 @@ describe("TransactionSplitService", () => {
   let transactionsRepository: Record<string, jest.Mock>;
   let splitsRepository: Record<string, jest.Mock>;
   let categoriesRepository: Record<string, jest.Mock>;
+  let userPreferencesRepository: Record<string, jest.Mock>;
   let accountsService: Record<string, jest.Mock>;
   let exchangeRateService: Record<string, jest.Mock>;
   let mockDataSource: DataSourceMock;
@@ -54,6 +63,7 @@ describe("TransactionSplitService", () => {
     userId: "user-1",
     accountId: "account-1",
     amount: -100,
+    currencyCode: "USD",
     transactionDate: "2026-01-15",
     payeeName: "Grocery Store",
     isSplit: true,
@@ -191,10 +201,19 @@ describe("TransactionSplitService", () => {
       recalculateCurrentBalance: jest.fn().mockResolvedValue(undefined),
     };
 
+    // The strict reconciled lock reads the preference only when a candidate
+    // row is RECONCILED; off unless a spec turns it on.
+    userPreferencesRepository = {
+      findOne: jest.fn().mockResolvedValue(null),
+    };
+
     const tenantMocks = createScopedDbMocks([
       [Transaction, transactionsRepository],
       [TransactionSplit, splitsRepository],
       [Category, categoriesRepository],
+      [UserPreference, userPreferencesRepository],
+      // `decimal_places` per currency, for the precision refusals.
+      [Currency, currencyPlacesRepoMock({ BTC: 8 })],
     ]);
     mockDataSource = tenantMocks.dataSource;
 
@@ -294,6 +313,74 @@ describe("TransactionSplitService", () => {
         { amount: -40, categoryId: "cat-2" },
       ];
       expect(() => service.validateSplits(splits, -100)).not.toThrow();
+    });
+
+    it("refuses a received amount on a line that is not a transfer", () => {
+      const splits = [
+        { amount: -60, categoryId: "cat-1", transferTargetAmount: 44 },
+        { amount: -40, categoryId: "cat-2" },
+      ];
+      expect(() => service.validateSplits(splits, -100)).toThrow(
+        BadRequestException,
+      );
+    });
+
+    describe("at the parent currency's money precision (INV-MONEY-001)", () => {
+      const btc = { code: "BTC", decimalPlaces: 8 };
+      const cad = { code: "CAD", decimalPlaces: 2 };
+
+      it("balances a BTC network-fee split at eight places", () => {
+        const splits = [
+          { amount: -0.005, transferAccountId: "chequing" },
+          { amount: -0.000025, categoryId: "fees" },
+        ];
+        expect(() =>
+          service.validateSplits(splits, -0.005025, btc),
+        ).not.toThrow();
+      });
+
+      it("refuses a BTC split a satoshi short of its parent", () => {
+        const splits = [
+          { amount: -0.005, transferAccountId: "chequing" },
+          { amount: -0.000025, categoryId: "fees" },
+        ];
+        expect(() => service.validateSplits(splits, -0.00502501, btc)).toThrow(
+          /must equal transaction amount/,
+        );
+      });
+
+      it("refuses a BTC line with a ninth place, naming the line", () => {
+        const splits = [
+          { amount: -0.005, transferAccountId: "chequing" },
+          { amount: -0.000025001, categoryId: "fees" },
+        ];
+        expect(() => service.validateSplits(splits, -0.005025001, btc)).toThrow(
+          /splits\[1\]\.amount/,
+        );
+      });
+
+      it("accepts CAD lines at three places and refuses five", () => {
+        expect(() =>
+          service.validateSplits(
+            [
+              { amount: -12.345, categoryId: "cat-1" },
+              { amount: -7.655, categoryId: "cat-2" },
+            ],
+            -20,
+            cad,
+          ),
+        ).not.toThrow();
+        expect(() =>
+          service.validateSplits(
+            [
+              { amount: -12.34567, categoryId: "cat-1" },
+              { amount: -7.65433, categoryId: "cat-2" },
+            ],
+            -20,
+            cad,
+          ),
+        ).toThrow(BadRequestException);
+      });
     });
 
     it("passes validation for a single transfer split", () => {
@@ -521,6 +608,52 @@ describe("TransactionSplitService", () => {
       expect(accountsService.recalculateCurrentBalance).not.toHaveBeenCalled();
     });
 
+    it("does not refuse a closed target account for a VOID parent: the counterpart moves nothing", async () => {
+      accountsService.findOne
+        .mockResolvedValueOnce({
+          id: "account-2",
+          name: "Old savings",
+          currencyCode: "USD",
+          isClosed: true,
+        })
+        .mockResolvedValueOnce({
+          id: "account-1",
+          name: "Checking",
+          currencyCode: "USD",
+        });
+      transactionsRepository.save.mockResolvedValueOnce({
+        id: "linked-tx-1",
+        accountId: "account-2",
+        amount: 50,
+      });
+      splitsRepository.save.mockResolvedValueOnce({
+        id: "split-new",
+        transactionId: "tx-1",
+        transferAccountId: "account-2",
+        amount: -50,
+      });
+
+      await service.createSplits(
+        "tx-1",
+        [{ amount: -50, transferAccountId: "account-2" }],
+        "user-1",
+        "account-1",
+        new Date("2026-01-15"),
+        "Store",
+        "payee-uuid-1",
+        { parentStatus: TransactionStatus.VOID },
+      );
+
+      expect(transactionsRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          accountId: "account-2",
+          status: TransactionStatus.VOID,
+        }),
+      );
+      expect(accountsService.updateBalance).not.toHaveBeenCalled();
+      expect(accountsService.recalculateCurrentBalance).not.toHaveBeenCalled();
+    });
+
     it("converts a transfer child into the target account's currency", async () => {
       // Split amounts are in the PARENT account's currency. The counterpart used
       // to be created at exactly `-split.amount` with `exchangeRate: 1` while
@@ -585,6 +718,205 @@ describe("TransactionSplitService", () => {
         "account-2",
         45,
       );
+    });
+
+    describe("transferTargetAmount", () => {
+      const mockAccounts = (targetCurrency: string) =>
+        accountsService.findOne
+          .mockResolvedValueOnce({
+            id: "account-2",
+            name: "Target",
+            currencyCode: targetCurrency,
+          })
+          .mockResolvedValueOnce({
+            id: "account-1",
+            name: "Checking",
+            currencyCode: "USD",
+          });
+
+      const createOne = (amount: number, transferTargetAmount: number) => {
+        splitsRepository.save.mockResolvedValueOnce({
+          id: "split-new",
+          transactionId: "tx-1",
+          transferAccountId: "account-2",
+          amount,
+        });
+        transactionsRepository.save.mockResolvedValueOnce({
+          id: "linked-tx-1",
+          accountId: "account-2",
+        });
+        return service.createSplits(
+          "tx-1",
+          [{ amount, transferAccountId: "account-2", transferTargetAmount }],
+          "user-1",
+          "account-1",
+          new Date("2026-01-15"),
+          "Store",
+          "payee-uuid-1",
+        );
+      };
+
+      it("credits the stated received amount at its implied rate, not the market rate", async () => {
+        // The bank settled 50 USD as 44.50 EUR after its FX fee; the market
+        // rate (0.9) would have credited 45.00.
+        mockAccounts("EUR");
+        exchangeRateService.getRateForDate.mockResolvedValue(0.9);
+
+        await createOne(-50, 44.5);
+
+        expect(exchangeRateService.getRateForDate).not.toHaveBeenCalled();
+        expect(transactionsRepository.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            accountId: "account-2",
+            currencyCode: "EUR",
+            amount: 44.5,
+            exchangeRate: 0.89,
+          }),
+        );
+        expect(accountsService.updateBalance).toHaveBeenCalledWith(
+          "account-2",
+          44.5,
+        );
+      });
+
+      it("debits the target when the line brings money into the parent", async () => {
+        mockAccounts("EUR");
+
+        await createOne(50, 44.5);
+
+        expect(transactionsRepository.create).toHaveBeenCalledWith(
+          expect.objectContaining({ amount: -44.5, exchangeRate: 0.89 }),
+        );
+      });
+
+      it("refuses a same-currency received amount that differs from the line", async () => {
+        mockAccounts("USD");
+
+        await expect(createOne(-50, 49)).rejects.toThrow(BadRequestException);
+        expect(accountsService.updateBalance).not.toHaveBeenCalled();
+      });
+
+      it("accepts a same-currency received amount equal to the line", async () => {
+        mockAccounts("USD");
+
+        await createOne(-50, 50);
+
+        expect(transactionsRepository.create).toHaveBeenCalledWith(
+          expect.objectContaining({ amount: 50, exchangeRate: 1 }),
+        );
+      });
+
+      it("asks for a currency with no row once for the whole operation, not once per line", async () => {
+        // ZZZ has no `currencies` row: absent from the map, but already asked for.
+        accountsService.findOne.mockImplementation(
+          async (_u: string, id: string) => ({
+            id,
+            name: id,
+            currencyCode: "ZZZ",
+          }),
+        );
+        const lines = [-10, -20, -30].map((amount) => ({
+          amount,
+          transferAccountId: "account-2",
+        }));
+        const query = mockQueryRunner.manager.getRepository(Currency).query;
+        query.mockClear();
+
+        await service.createSplits(
+          "tx-1",
+          lines,
+          "user-1",
+          "account-1",
+          new Date("2026-01-15"),
+          "Store",
+          null,
+        );
+
+        expect(accountsService.findOne).toHaveBeenCalledTimes(6);
+        expect(query).toHaveBeenCalledTimes(1);
+      });
+
+      it("converts a CAD line into a BTC wallet at eight places", async () => {
+        accountsService.findOne
+          .mockResolvedValueOnce({
+            id: "account-2",
+            name: "Wallet",
+            currencyCode: "BTC",
+          })
+          .mockResolvedValueOnce({
+            id: "account-1",
+            name: "Chequing",
+            currencyCode: "CAD",
+          });
+        // BTC->CAD 136000.1234567890, read the other way at rate precision.
+        exchangeRateService.getRateForDate.mockResolvedValue(0.0000073529);
+        splitsRepository.save.mockResolvedValueOnce({
+          id: "split-new",
+          transactionId: "tx-1",
+          transferAccountId: "account-2",
+          amount: -1700,
+        });
+        transactionsRepository.save.mockResolvedValueOnce({
+          id: "linked-tx-1",
+          accountId: "account-2",
+        });
+
+        await service.createSplits(
+          "tx-1",
+          [{ amount: -1700, transferAccountId: "account-2" }],
+          "user-1",
+          "account-1",
+          new Date("2026-01-15"),
+          "Exchange",
+          null,
+        );
+
+        // 0.01249993, not the 0.0125 four places would round it to.
+        expect(transactionsRepository.create).toHaveBeenCalledWith(
+          expect.objectContaining({ currencyCode: "BTC", amount: 0.01249993 }),
+        );
+        expect(accountsService.updateBalance).toHaveBeenCalledWith(
+          "account-2",
+          0.01249993,
+        );
+      });
+
+      it("stores a stated BTC received amount as given and refuses a ninth place", async () => {
+        const intoWallet = () =>
+          accountsService.findOne
+            .mockResolvedValueOnce({
+              id: "account-2",
+              name: "Wallet",
+              currencyCode: "BTC",
+            })
+            .mockResolvedValueOnce({
+              id: "account-1",
+              name: "Checking",
+              currencyCode: "USD",
+            });
+        intoWallet();
+        await createOne(-1700, 0.01249993);
+        expect(transactionsRepository.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            amount: 0.01249993,
+            exchangeRate: 0.0000073529,
+          }),
+        );
+
+        accountsService.updateBalance.mockClear();
+        intoWallet();
+        await expect(createOne(-1700, 0.012499931)).rejects.toThrow(
+          /transferTargetAmount/,
+        );
+        expect(accountsService.updateBalance).not.toHaveBeenCalled();
+      });
+
+      it("refuses a received amount of zero against a non-zero line", async () => {
+        mockAccounts("EUR");
+
+        await expect(createOne(-50, 0)).rejects.toThrow(BadRequestException);
+        expect(accountsService.updateBalance).not.toHaveBeenCalled();
+      });
     });
 
     it("refuses a cross-currency transfer child with no determinable rate", async () => {
@@ -795,6 +1127,26 @@ describe("TransactionSplitService", () => {
       expect(transactionsRepository.update).not.toHaveBeenCalled();
     });
 
+    it("restores the counterpart to UNRECONCILED, not the parent's new status (#2071)", async () => {
+      // Only VOID-ness is shared (INV-TRANSFER-001). The parent leaving VOID as
+      // RECONCILED must not stamp RECONCILED onto the counterpart leg -- that
+      // account's own statement never touched it.
+      splitsRepository.find.mockResolvedValue([transferSplit]);
+      stubLocks([counterpartRow(TransactionStatus.VOID)]);
+
+      await service.applyParentStatusToTransferCounterparts(
+        mockQueryRunner.manager as never,
+        "tx-1",
+        "user-1",
+        TransactionStatus.RECONCILED,
+      );
+
+      expect(transactionsRepository.update).toHaveBeenCalledWith(
+        "linked-tx-1",
+        { status: TransactionStatus.UNRECONCILED, reconciledDate: null },
+      );
+    });
+
     it("leaves a category child's split alone", async () => {
       // Only transfer children have a counterpart row to carry the status to.
       splitsRepository.find.mockResolvedValue([
@@ -858,6 +1210,51 @@ describe("TransactionSplitService", () => {
         userId: "user-1",
       });
       expect(transactionsRepository.remove).not.toHaveBeenCalled();
+    });
+
+    /**
+     * Issue #2039: a leg is a row in another account that the replacement, the
+     * edit with splits, the delete and the conversion of its parent all delete,
+     * so a reconciled one is refused under the strict lock -- before the
+     * embedded rows are reversed or any leg is removed.
+     */
+    it("refuses a reconciled leg under the strict lock before writing anything", async () => {
+      userPreferencesRepository.findOne.mockResolvedValue({
+        userId: "user-1",
+        lockReconciledTransactions: true,
+      });
+      splitsRepository.find.mockResolvedValue([
+        {
+          id: "split-1",
+          transactionId: "tx-1",
+          kind: SplitKind.INVESTMENT,
+          investmentTransaction: { id: "inv-1", accountId: "brokerage" },
+        },
+        {
+          id: "split-2",
+          transactionId: "tx-1",
+          linkedTransactionId: "linked-tx-1",
+          transferAccountId: "account-2",
+        },
+      ]);
+      stubLocks([
+        lockedTransactionRow({
+          id: "linked-tx-1",
+          accountId: "account-2",
+          amount: 50,
+          status: TransactionStatus.RECONCILED,
+        }),
+      ]);
+
+      await expect(
+        service.deleteSplitSideEffects("tx-1", "user-1"),
+      ).rejects.toThrow(/reconciled/i);
+
+      expect(
+        (service as any).investmentTransactionsService.reverseAndRemoveEmbedded,
+      ).not.toHaveBeenCalled();
+      expect(mockQueryRunner.manager.delete).not.toHaveBeenCalled();
+      expect(accountsService.updateBalance).not.toHaveBeenCalled();
     });
 
     it("skips splits without linkedTransactionId or transferAccountId", async () => {
@@ -1217,6 +1614,7 @@ describe("TransactionSplitService", () => {
           id: "tx-1",
           accountId: "account-1",
           amount: -100,
+          currencyCode: "USD",
           transactionDate: "2026-01-15",
           status: TransactionStatus.UNRECONCILED,
           payeeName: "Store",
@@ -1311,6 +1709,122 @@ describe("TransactionSplitService", () => {
         memo: null,
       });
       expect(result.id).toBe("new-split-id");
+    });
+
+    /**
+     * Issue #2039: a whole set -- a parent flagged a split whose lines add up
+     * to it -- grows by the added line, the mirror of removeSplit, so the lines
+     * still add up to the parent and its account moves by the line.
+     */
+    describe("on a whole set", () => {
+      function stubAdded(amount: number): void {
+        splitsRepository.find.mockResolvedValue([
+          { ...mockSplit, amount: -60 },
+          { ...mockSplit2, amount: -40 },
+        ]);
+        splitsRepository.findOne.mockResolvedValue({
+          id: "new-split",
+          transactionId: "tx-1",
+          amount,
+          categoryId: "cat-3",
+        });
+      }
+
+      it("grows the parent by a line of its own sign and moves its account", async () => {
+        const transaction = { ...mockTransaction } as Transaction;
+        lockParent(transaction);
+        stubAdded(-10);
+
+        await service.addSplit(
+          transaction,
+          { amount: -10, categoryId: "cat-3" },
+          "user-1",
+        );
+
+        expect(mockQueryRunner.manager.update).toHaveBeenCalledWith(
+          Transaction,
+          "tx-1",
+          { amount: -110 },
+        );
+        expect(accountsService.updateBalance).toHaveBeenCalledWith(
+          "account-1",
+          -10,
+        );
+        expect(netWorthService.triggerDebouncedRecalc).toHaveBeenCalledWith(
+          "account-1",
+          "user-1",
+        );
+      });
+
+      it("shrinks the parent by an opposite-signed line rather than leaving it short", async () => {
+        const transaction = { ...mockTransaction } as Transaction;
+        lockParent(transaction);
+        stubAdded(10);
+
+        await service.addSplit(
+          transaction,
+          { amount: 10, categoryId: "cat-3" },
+          "user-1",
+        );
+
+        expect(mockQueryRunner.manager.update).toHaveBeenCalledWith(
+          Transaction,
+          "tx-1",
+          { amount: -90 },
+        );
+        expect(accountsService.updateBalance).toHaveBeenCalledWith(
+          "account-1",
+          10,
+        );
+      });
+
+      it("re-totals a VOID parent without moving its account", async () => {
+        const transaction = {
+          ...mockTransaction,
+          status: TransactionStatus.VOID,
+        } as Transaction;
+        lockParent(transaction);
+        stubAdded(-10);
+
+        await service.addSplit(
+          transaction,
+          { amount: -10, categoryId: "cat-3" },
+          "user-1",
+        );
+
+        expect(mockQueryRunner.manager.update).toHaveBeenCalledWith(
+          Transaction,
+          "tx-1",
+          { amount: -110 },
+        );
+        expect(accountsService.updateBalance).not.toHaveBeenCalled();
+      });
+
+      it("leaves a set short of its parent at the parent's amount", async () => {
+        const transaction = { ...mockTransaction } as Transaction;
+        lockParent(transaction);
+        splitsRepository.find.mockResolvedValue([
+          { ...mockSplit, amount: -60 },
+        ]);
+        splitsRepository.findOne.mockResolvedValue({
+          id: "new-split",
+          transactionId: "tx-1",
+          amount: -10,
+        });
+
+        await service.addSplit(
+          transaction,
+          { amount: -10, categoryId: "cat-3" },
+          "user-1",
+        );
+
+        expect(mockQueryRunner.manager.update).not.toHaveBeenCalledWith(
+          Transaction,
+          "tx-1",
+          expect.objectContaining({ amount: expect.anything() }),
+        );
+        expect(accountsService.updateBalance).not.toHaveBeenCalled();
+      });
     });
 
     it("throws when adding split would exceed transaction amount", async () => {
@@ -1464,6 +1978,91 @@ describe("TransactionSplitService", () => {
         40,
       );
       expect(result.linkedTransactionId).toBe("linked-tx-new");
+      // The pair links both ways, as createSplitsInternal writes it.
+      expect(transactionsRepository.update).toHaveBeenCalledWith(
+        "linked-tx-new",
+        { linkedTransactionId: transaction.id },
+      );
+    });
+
+    it("does not refuse a closed target account for a VOID parent", async () => {
+      const transaction = {
+        ...mockTransaction,
+        isSplit: true,
+        amount: -100,
+        status: TransactionStatus.VOID,
+      } as Transaction;
+      lockParent(transaction);
+      splitsRepository.find.mockResolvedValue([{ ...mockSplit, amount: -60 }]);
+      accountsService.findOne.mockResolvedValue({
+        id: "account-2",
+        name: "Old savings",
+        currencyCode: "CAD",
+        isClosed: true,
+      });
+      splitsRepository.save.mockResolvedValue({
+        id: "new-split-id",
+        transactionId: "tx-1",
+        transferAccountId: "account-2",
+        amount: -40,
+      });
+      transactionsRepository.save.mockResolvedValue({
+        id: "linked-tx-new",
+        accountId: "account-2",
+        amount: 40,
+      });
+      splitsRepository.findOne.mockResolvedValue({
+        id: "new-split-id",
+        transactionId: "tx-1",
+        amount: -40,
+        transferAccountId: "account-2",
+        linkedTransactionId: "linked-tx-new",
+        category: null,
+        transferAccount: { id: "account-2", name: "Old savings" },
+      });
+
+      await service.addSplit(
+        transaction,
+        { amount: -40, transferAccountId: "account-2" },
+        "user-1",
+      );
+
+      expect(transactionsRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          accountId: "account-2",
+          status: TransactionStatus.VOID,
+        }),
+      );
+      expect(accountsService.updateBalance).not.toHaveBeenCalled();
+      expect(accountsService.recalculateCurrentBalance).not.toHaveBeenCalled();
+    });
+
+    it("refuses a transfer line into a closed account before writing anything", async () => {
+      const transaction = {
+        ...mockTransaction,
+        isSplit: true,
+        amount: -100,
+      } as Transaction;
+      lockParent(transaction);
+      splitsRepository.find.mockResolvedValue([{ ...mockSplit, amount: -60 }]);
+      accountsService.findOne.mockResolvedValue({
+        id: "account-2",
+        name: "Old savings",
+        currencyCode: "CAD",
+        isClosed: true,
+      });
+
+      await expect(
+        service.addSplit(
+          transaction,
+          { amount: -40, transferAccountId: "account-2" },
+          "user-1",
+        ),
+      ).rejects.toThrow(BadRequestException);
+      expect(splitsRepository.save).not.toHaveBeenCalled();
+      expect(transactionsRepository.save).not.toHaveBeenCalled();
+      expect(accountsService.updateBalance).not.toHaveBeenCalled();
+      expect(accountsService.recalculateCurrentBalance).not.toHaveBeenCalled();
     });
 
     it("throws NotFoundException when saved split cannot be found with relations", async () => {
@@ -1493,6 +2092,15 @@ describe("TransactionSplitService", () => {
   });
 
   describe("removeSplit", () => {
+    /**
+     * The raw queries a removal issued, less the read asking whether the
+     * parent is an investment's cash leg (which writes nothing).
+     */
+    const writeQueryCalls = (): unknown[][] =>
+      (mockQueryRunner.manager.query as jest.Mock).mock.calls.filter(
+        ([sql]) => !String(sql).includes("FROM investment_transactions"),
+      );
+
     it("removes a category split from a transaction with more than 2 splits", async () => {
       const transaction = { ...mockTransaction } as Transaction;
       lockParent(transaction);
@@ -1503,12 +2111,13 @@ describe("TransactionSplitService", () => {
       };
 
       splitsRepository.findOne.mockResolvedValue(splitToRemove);
+      // -60.00 + -25.00 + -15.00: the set adds up to the -100.00 parent.
       mockQueryRunner.manager.find.mockResolvedValue([
-        { ...mockSplit2 },
+        { ...mockSplit2, amount: -25 },
         {
           id: "split-3",
           transactionId: "tx-1",
-          amount: -20,
+          amount: -15,
           categoryId: "cat-3",
         },
       ]);
@@ -1518,10 +2127,26 @@ describe("TransactionSplitService", () => {
       expect(mockQueryRunner.manager.remove).toHaveBeenCalledWith(
         splitToRemove,
       );
+      // The line's money leaves the parent with it (issue #2025): -100.00 less
+      // the -60.00 line, and the account gets the 60.00 back.
+      expect(mockQueryRunner.manager.update).toHaveBeenCalledWith(
+        Transaction,
+        "tx-1",
+        { amount: -40 },
+      );
+      expect(accountsService.updateBalance).toHaveBeenCalledWith(
+        "account-1",
+        60,
+      );
+      // Two lines remain, so the parent stays a split.
       expect(mockQueryRunner.manager.update).not.toHaveBeenCalledWith(
         Transaction,
-        expect.anything(),
-        expect.anything(),
+        "tx-1",
+        expect.objectContaining({ isSplit: false }),
+      );
+      expect(netWorthService.triggerDebouncedRecalc).toHaveBeenCalledWith(
+        "account-1",
+        "user-1",
       );
     });
 
@@ -1617,7 +2242,13 @@ describe("TransactionSplitService", () => {
       expect(mockQueryRunner.manager.remove).toHaveBeenCalledWith(lastSplit);
     });
 
-    it("collapses to non-split and removes linked transaction when last split is a transfer", async () => {
+    /**
+     * Issue #2025: a -100.00 split of -60.00 Groceries and a -40.00 transfer to
+     * Savings. Removing the Groceries line used to delete the Savings leg the
+     * request never named and leave a -100.00 parent with no category and no
+     * transfer. The parent becomes the -40.00 transfer and the leg stays.
+     */
+    it("makes the parent the remaining transfer and keeps its leg when the last split is a transfer", async () => {
       const transaction = { ...mockTransaction } as Transaction;
       lockParent(
         transaction,
@@ -1647,20 +2278,357 @@ describe("TransactionSplitService", () => {
 
       await service.removeSplit(transaction, "split-1", "user-1");
 
-      expect(accountsService.updateBalance).toHaveBeenCalledWith(
-        "account-3",
-        -40,
+      // The leg in the other account is neither deleted nor reversed.
+      expect(mockQueryRunner.manager.delete).not.toHaveBeenCalledWith(
+        Transaction,
+        expect.objectContaining({ id: "linked-tx-2" }),
       );
+      expect(accountsService.updateBalance).not.toHaveBeenCalledWith(
+        "account-3",
+        expect.anything(),
+      );
+      // Only the removed line's 60.00 comes back to the parent's account.
+      expect(accountsService.updateBalance).toHaveBeenCalledTimes(1);
+      expect(accountsService.updateBalance).toHaveBeenCalledWith(
+        "account-1",
+        60,
+      );
+      expect(mockQueryRunner.manager.update).toHaveBeenCalledWith(
+        Transaction,
+        "tx-1",
+        { amount: -40 },
+      );
+      // The pair links both ways, as a created transfer's legs do.
+      expect(mockQueryRunner.manager.update).toHaveBeenCalledWith(
+        Transaction,
+        "tx-1",
+        {
+          isSplit: false,
+          isTransfer: true,
+          categoryId: null,
+          linkedTransactionId: "linked-tx-2",
+        },
+      );
+      expect(mockQueryRunner.manager.update).toHaveBeenCalledWith(
+        Transaction,
+        "linked-tx-2",
+        { linkedTransactionId: "tx-1" },
+      );
+      expect(mockQueryRunner.manager.remove).toHaveBeenCalledWith(lastSplit);
+    });
+
+    /**
+     * The other half of issue #2025: removing the transfer line deletes the
+     * Savings leg, as asked, and the parent becomes a -60.00 Groceries
+     * transaction with the 40.00 back in Chequing -- not a -100.00 Groceries
+     * transaction whose 40.00 left Chequing and arrived nowhere.
+     */
+    it("re-totals the parent and returns the line's money when the transfer line is removed", async () => {
+      const transaction = { ...mockTransaction } as Transaction;
+      const transferSplit = {
+        id: "split-2",
+        transactionId: "tx-1",
+        kind: "TRANSFER",
+        categoryId: null,
+        linkedTransactionId: "linked-tx-2",
+        transferAccountId: "account-3",
+        amount: -40,
+      };
+      lockParent(
+        transaction,
+        lockedTransactionRow({
+          id: "linked-tx-2",
+          accountId: "account-3",
+          amount: 40,
+        }),
+      );
+      splitsRepository.findOne.mockResolvedValue(transferSplit);
+      const lastSplit = {
+        ...mockSplit,
+        kind: "CATEGORY",
+        categoryId: "cat-groceries",
+      };
+      mockQueryRunner.manager.find.mockResolvedValue([lastSplit]);
+
+      await service.removeSplit(transaction, "split-2", "user-1");
+
       expect(mockQueryRunner.manager.delete).toHaveBeenCalledWith(Transaction, {
         id: "linked-tx-2",
         userId: "user-1",
       });
+      expect(accountsService.updateBalance).toHaveBeenCalledWith(
+        "account-3",
+        -40,
+      );
+      expect(accountsService.updateBalance).toHaveBeenCalledWith(
+        "account-1",
+        40,
+      );
       expect(mockQueryRunner.manager.update).toHaveBeenCalledWith(
         Transaction,
         "tx-1",
-        { isSplit: false, categoryId: null },
+        { amount: -60 },
+      );
+      expect(mockQueryRunner.manager.update).toHaveBeenCalledWith(
+        Transaction,
+        "tx-1",
+        { isSplit: false, categoryId: "cat-groceries" },
       );
       expect(mockQueryRunner.manager.remove).toHaveBeenCalledWith(lastSplit);
+    });
+
+    it("re-totals a VOID parent without moving its account's balance", async () => {
+      const transaction = {
+        ...mockTransaction,
+        status: TransactionStatus.VOID,
+      } as Transaction;
+      lockParent(transaction);
+      splitsRepository.findOne.mockResolvedValue({ ...mockSplit });
+      mockQueryRunner.manager.find.mockResolvedValue([
+        { ...mockSplit2 },
+        { id: "split-3", transactionId: "tx-1", amount: 0 },
+      ]);
+
+      await service.removeSplit(transaction, "split-1", "user-1");
+
+      expect(mockQueryRunner.manager.update).toHaveBeenCalledWith(
+        Transaction,
+        "tx-1",
+        { amount: -40 },
+      );
+      expect(accountsService.updateBalance).not.toHaveBeenCalled();
+      expect(accountsService.recalculateCurrentBalance).not.toHaveBeenCalled();
+    });
+
+    it("recomputes a future-dated parent's account rather than moving it by a delta", async () => {
+      mockedIsTransactionInFuture.mockReturnValue(true);
+      const transaction = {
+        ...mockTransaction,
+        transactionDate: "2027-06-15",
+      } as Transaction;
+      lockParent(transaction);
+      splitsRepository.findOne.mockResolvedValue({ ...mockSplit });
+      mockQueryRunner.manager.find.mockResolvedValue([
+        { ...mockSplit2 },
+        { id: "split-3", transactionId: "tx-1", amount: 0 },
+      ]);
+
+      await service.removeSplit(transaction, "split-1", "user-1");
+
+      expect(accountsService.updateBalance).not.toHaveBeenCalled();
+      expect(accountsService.recalculateCurrentBalance).toHaveBeenCalledWith(
+        "user-1",
+        "account-1",
+      );
+    });
+
+    it("leaves the amount and the balance alone when the removed line is zero", async () => {
+      const transaction = { ...mockTransaction } as Transaction;
+      lockParent(transaction);
+      splitsRepository.findOne.mockResolvedValue({ ...mockSplit, amount: 0 });
+      mockQueryRunner.manager.find.mockResolvedValue([
+        { ...mockSplit, id: "split-3" },
+        { ...mockSplit2 },
+      ]);
+
+      await service.removeSplit(transaction, "split-1", "user-1");
+
+      expect(mockQueryRunner.manager.update).not.toHaveBeenCalled();
+      expect(accountsService.updateBalance).not.toHaveBeenCalled();
+    });
+
+    /**
+     * A set built line by line through `addSplit` may hold less than the
+     * parent, and `addSplit` moved neither the parent's amount nor its account,
+     * so removing a line from it moves neither back. Its last line cannot
+     * become the parent either: the parent would carry that line's category,
+     * or its transfer, for money the line never held.
+     */
+    it("leaves a parent its lines never added up to, and does not collapse into its last line", async () => {
+      const transaction = { ...mockTransaction } as Transaction;
+      lockParent(transaction);
+      splitsRepository.findOne.mockResolvedValue({
+        ...mockSplit,
+        amount: -30,
+      });
+      const lastSplit = {
+        ...mockSplit2,
+        linkedTransactionId: "linked-tx-2",
+        transferAccountId: "account-3",
+        categoryId: null,
+      };
+      mockQueryRunner.manager.find.mockResolvedValue([lastSplit]);
+
+      await service.removeSplit(transaction, "split-1", "user-1");
+
+      // -30.00 and -40.00 never made the -100.00 parent.
+      expect(mockQueryRunner.manager.update).not.toHaveBeenCalled();
+      expect(accountsService.updateBalance).not.toHaveBeenCalled();
+      expect(accountsService.recalculateCurrentBalance).not.toHaveBeenCalled();
+      expect(mockQueryRunner.manager.remove).not.toHaveBeenCalledWith(
+        lastSplit,
+      );
+      expect(lockTransactionRow).not.toHaveBeenCalledWith(
+        expect.anything(),
+        "linked-tx-2",
+        "user-1",
+      );
+    });
+
+    /**
+     * The review's case: a plain -100.00 row given one -30.00 line through
+     * `addSplit` (which flips nothing until a second line), then that line
+     * removed. Nothing moved when it was added, so nothing moves back.
+     */
+    it("moves nothing when the only line of an incomplete set is removed", async () => {
+      const transaction = { ...mockTransaction, isSplit: false } as Transaction;
+      lockParent(transaction);
+      splitsRepository.findOne.mockResolvedValue({
+        ...mockSplit,
+        amount: -30,
+      });
+      mockQueryRunner.manager.find.mockResolvedValue([]);
+
+      await service.removeSplit(transaction, "split-1", "user-1");
+
+      expect(mockQueryRunner.manager.update).not.toHaveBeenCalledWith(
+        Transaction,
+        "tx-1",
+        expect.objectContaining({ amount: expect.anything() }),
+      );
+      expect(accountsService.updateBalance).not.toHaveBeenCalled();
+    });
+
+    /**
+     * `addSplit` flags the parent a split only at the second line, so a first
+     * line equal to the whole parent "covers" it by sum alone. Nothing moved
+     * when it was added, so its removal moves nothing back either.
+     */
+    it("moves nothing when the first addSplit line, equal to the parent, is removed", async () => {
+      const transaction = { ...mockTransaction, isSplit: false } as Transaction;
+      lockParent(transaction);
+      splitsRepository.findOne.mockResolvedValue({
+        ...mockSplit,
+        amount: -100,
+      });
+      mockQueryRunner.manager.find.mockResolvedValue([]);
+
+      await service.removeSplit(transaction, "split-1", "user-1");
+
+      expect(mockQueryRunner.manager.update).not.toHaveBeenCalledWith(
+        Transaction,
+        "tx-1",
+        expect.objectContaining({ amount: expect.anything() }),
+      );
+      expect(accountsService.updateBalance).not.toHaveBeenCalled();
+      expect(accountsService.recalculateCurrentBalance).not.toHaveBeenCalled();
+    });
+
+    it("re-totals the parent to zero when its single pass-through line is removed", async () => {
+      const transaction = { ...mockTransaction } as Transaction;
+      lockParent(
+        transaction,
+        lockedTransactionRow({
+          id: "linked-tx-1",
+          accountId: "account-2",
+          amount: 100,
+        }),
+      );
+      splitsRepository.findOne.mockResolvedValue({
+        ...mockSplit,
+        categoryId: null,
+        linkedTransactionId: "linked-tx-1",
+        transferAccountId: "account-2",
+        amount: -100,
+      });
+      mockQueryRunner.manager.find.mockResolvedValue([]);
+
+      await service.removeSplit(transaction, "split-1", "user-1");
+
+      // The leg goes, as asked, and the 100.00 that left with it comes back.
+      expect(accountsService.updateBalance).toHaveBeenCalledWith(
+        "account-2",
+        -100,
+      );
+      expect(accountsService.updateBalance).toHaveBeenCalledWith(
+        "account-1",
+        100,
+      );
+      expect(mockQueryRunner.manager.update).toHaveBeenCalledWith(
+        Transaction,
+        "tx-1",
+        { amount: 0 },
+      );
+      expect(mockQueryRunner.manager.update).toHaveBeenCalledWith(
+        Transaction,
+        "tx-1",
+        { isSplit: false },
+      );
+    });
+
+    /**
+     * An embedded investment row carries no cash transaction of its own
+     * (`transactionId: null`): the parent is its cash side, so the re-total is
+     * the only movement of the cash account, once.
+     */
+    it("re-totals the parent once when an investment line is removed", async () => {
+      const transaction = { ...mockTransaction } as Transaction;
+      lockParent(transaction);
+      const investmentTransaction = {
+        id: "inv-1",
+        accountId: "brokerage-1",
+        transactionId: null,
+      };
+      splitsRepository.findOne.mockResolvedValue({
+        ...mockSplit,
+        kind: SplitKind.INVESTMENT,
+        categoryId: null,
+        investmentTransaction,
+      });
+      mockQueryRunner.manager.find.mockResolvedValue([
+        { ...mockSplit2 },
+        { id: "split-3", transactionId: "tx-1", amount: 0 },
+      ]);
+
+      await service.removeSplit(transaction, "split-1", "user-1");
+
+      expect(
+        (service as any).investmentTransactionsService.reverseAndRemoveEmbedded,
+      ).toHaveBeenCalledWith(
+        mockQueryRunner.manager,
+        "user-1",
+        investmentTransaction,
+        expect.anything(),
+      );
+      expect(accountsService.updateBalance).toHaveBeenCalledTimes(1);
+      expect(accountsService.updateBalance).toHaveBeenCalledWith(
+        "account-1",
+        60,
+      );
+      expect(netWorthService.triggerDebouncedRecalc).toHaveBeenCalledWith(
+        "brokerage-1",
+        "user-1",
+      );
+    });
+
+    it("refuses to make the parent a transfer whose leg is gone", async () => {
+      const transaction = { ...mockTransaction } as Transaction;
+      // Only the parent is locked: the remaining line's leg is not there.
+      lockParent(transaction);
+      splitsRepository.findOne.mockResolvedValue({ ...mockSplit });
+      mockQueryRunner.manager.find.mockResolvedValue([
+        {
+          ...mockSplit2,
+          linkedTransactionId: "linked-tx-2",
+          transferAccountId: "account-3",
+          categoryId: null,
+        },
+      ]);
+
+      await expect(
+        service.removeSplit(transaction, "split-1", "user-1"),
+      ).rejects.toThrow(ConflictException);
+      expect(netWorthService.triggerDebouncedRecalc).not.toHaveBeenCalled();
     });
 
     it("sets isSplit false when no splits remain", async () => {
@@ -1712,7 +2680,10 @@ describe("TransactionSplitService", () => {
 
       await service.removeSplit(transaction, "split-1", "user-1");
 
-      expect(accountsService.updateBalance).not.toHaveBeenCalled();
+      expect(accountsService.updateBalance).not.toHaveBeenCalledWith(
+        "account-2",
+        expect.anything(),
+      );
       expect(mockQueryRunner.manager.remove).toHaveBeenCalledWith(
         transferSplit,
       );
@@ -1765,7 +2736,10 @@ describe("TransactionSplitService", () => {
         id: "linked-tx-1",
         userId: "user-1",
       });
-      expect(accountsService.updateBalance).not.toHaveBeenCalled();
+      expect(accountsService.updateBalance).not.toHaveBeenCalledWith(
+        "account-2",
+        expect.anything(),
+      );
       expect(accountsService.recalculateCurrentBalance).not.toHaveBeenCalled();
     });
 
@@ -1833,7 +2807,10 @@ describe("TransactionSplitService", () => {
         id: "linked-tx-1",
         userId: "user-1",
       });
-      expect(accountsService.updateBalance).not.toHaveBeenCalled();
+      expect(accountsService.updateBalance).not.toHaveBeenCalledWith(
+        "account-2",
+        expect.anything(),
+      );
     });
 
     /**
@@ -1868,6 +2845,256 @@ describe("TransactionSplitService", () => {
       expect(splitsRepository.findOne).not.toHaveBeenCalled();
       expect(mockQueryRunner.manager.remove).not.toHaveBeenCalled();
       expect(accountsService.updateBalance).not.toHaveBeenCalled();
+    });
+    /**
+     * Issue #2039: the removed line's leg is deleted and a collapse's kept leg
+     * is relinked, so each is a write in another account and a reconciled one
+     * is refused under the strict lock, before the first write.
+     */
+    describe("a reconciled leg under the strict lock", () => {
+      beforeEach(() => {
+        userPreferencesRepository.findOne.mockResolvedValue({
+          userId: "user-1",
+          lockReconciledTransactions: true,
+        });
+      });
+
+      function expectNothingWritten(): void {
+        expect(mockQueryRunner.manager.remove).not.toHaveBeenCalled();
+        expect(mockQueryRunner.manager.delete).not.toHaveBeenCalled();
+        expect(mockQueryRunner.manager.update).not.toHaveBeenCalled();
+        expect(writeQueryCalls()).toEqual([]);
+        expect(accountsService.updateBalance).not.toHaveBeenCalled();
+      }
+
+      it("refuses to remove a transfer line whose leg is reconciled", async () => {
+        const transaction = { ...mockTransaction } as Transaction;
+        lockParent(
+          transaction,
+          lockedTransactionRow({
+            id: "linked-tx-1",
+            accountId: "account-2",
+            amount: 40,
+            status: TransactionStatus.RECONCILED,
+          }),
+        );
+        splitsRepository.findOne.mockResolvedValue({
+          id: "split-1",
+          transactionId: "tx-1",
+          linkedTransactionId: "linked-tx-1",
+          transferAccountId: "account-2",
+          amount: -40,
+        });
+        mockQueryRunner.manager.find.mockResolvedValue([
+          { id: "split-2", transactionId: "tx-1", amount: -30 },
+          { id: "split-3", transactionId: "tx-1", amount: -30 },
+        ]);
+
+        await expect(
+          service.removeSplit(transaction, "split-1", "user-1"),
+        ).rejects.toThrow(/reconciled/i);
+
+        expectNothingWritten();
+      });
+
+      it("refuses to collapse the parent into a transfer line whose leg is reconciled", async () => {
+        const transaction = { ...mockTransaction } as Transaction;
+        lockParent(
+          transaction,
+          lockedTransactionRow({
+            id: "linked-tx-2",
+            accountId: "account-3",
+            amount: 40,
+            status: TransactionStatus.RECONCILED,
+          }),
+        );
+        splitsRepository.findOne.mockResolvedValue({
+          ...mockSplit,
+          linkedTransactionId: null,
+          transferAccountId: null,
+        });
+        mockQueryRunner.manager.find.mockResolvedValue([
+          {
+            id: "split-2",
+            transactionId: "tx-1",
+            categoryId: null,
+            linkedTransactionId: "linked-tx-2",
+            transferAccountId: "account-3",
+            amount: -40,
+          },
+        ]);
+
+        await expect(
+          service.removeSplit(transaction, "split-1", "user-1"),
+        ).rejects.toThrow(/reconciled/i);
+
+        expect(lockTransactionRows).toHaveBeenCalledWith(
+          expect.anything(),
+          ["linked-tx-2"],
+          "user-1",
+        );
+        expectNothingWritten();
+      });
+    });
+
+    /**
+     * Issue #2039: the parent becomes its last line, so the line's tags join
+     * the parent's and its memo fills a blank description, before the line's
+     * row is removed and takes them with it.
+     */
+    it("carries the last line's tags and memo onto the parent when it collapses", async () => {
+      const transaction = { ...mockTransaction } as Transaction;
+      lockParent(transaction);
+      splitsRepository.findOne.mockResolvedValue({
+        ...mockSplit,
+        linkedTransactionId: null,
+        transferAccountId: null,
+      });
+      const lastSplit = {
+        id: "split-2",
+        transactionId: "tx-1",
+        categoryId: "cat-2",
+        linkedTransactionId: null,
+        transferAccountId: null,
+        amount: -40,
+        memo: "  Drinks  ",
+      };
+      mockQueryRunner.manager.find.mockResolvedValue([lastSplit]);
+
+      await service.removeSplit(transaction, "split-1", "user-1");
+
+      const query = mockQueryRunner.manager.query as jest.Mock;
+      expect(query).toHaveBeenCalledWith(
+        expect.stringContaining("INSERT INTO transaction_tags"),
+        ["tx-1", "split-2", "user-1"],
+      );
+      expect(query).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /UPDATE transactions SET description[\s\S]*COALESCE\(TRIM\(description\), ''\) = ''/,
+        ),
+        ["tx-1", "user-1", "Drinks"],
+      );
+      const lineRemoved = (
+        mockQueryRunner.manager.remove as jest.Mock
+      ).mock.calls.findIndex(([row]) => row === lastSplit);
+      expect(lineRemoved).toBeGreaterThanOrEqual(0);
+      expect(Math.max(...query.mock.invocationCallOrder)).toBeLessThan(
+        (mockQueryRunner.manager.remove as jest.Mock).mock.invocationCallOrder[
+          lineRemoved
+        ],
+      );
+    });
+
+    it("carries the tags but writes no description for a last line without a memo", async () => {
+      const transaction = { ...mockTransaction } as Transaction;
+      lockParent(transaction);
+      splitsRepository.findOne.mockResolvedValue({
+        ...mockSplit,
+        linkedTransactionId: null,
+        transferAccountId: null,
+      });
+      mockQueryRunner.manager.find.mockResolvedValue([
+        {
+          id: "split-2",
+          transactionId: "tx-1",
+          categoryId: "cat-2",
+          amount: -40,
+          memo: "   ",
+        },
+      ]);
+
+      await service.removeSplit(transaction, "split-1", "user-1");
+
+      expect(writeQueryCalls()).toEqual([
+        [
+          expect.stringContaining("INSERT INTO transaction_tags"),
+          ["tx-1", "split-2", "user-1"],
+        ],
+      ]);
+    });
+
+    it("carries nothing when two lines remain", async () => {
+      const transaction = { ...mockTransaction } as Transaction;
+      lockParent(transaction);
+      splitsRepository.findOne.mockResolvedValue({
+        ...mockSplit,
+        linkedTransactionId: null,
+        transferAccountId: null,
+      });
+      mockQueryRunner.manager.find.mockResolvedValue([
+        { ...mockSplit2, amount: -25 },
+        { id: "split-3", transactionId: "tx-1", amount: -15, memo: "Tip" },
+      ]);
+
+      await service.removeSplit(transaction, "split-1", "user-1");
+
+      expect(writeQueryCalls()).toEqual([]);
+    });
+  });
+
+  describe("the cash leg of an investment transaction", () => {
+    // The trade owns its cash leg: a split line on it would move money the
+    // trade never paid, or re-total the leg away from the trade's total.
+    const asCashLeg = (): Transaction => {
+      const transaction = { ...mockTransaction } as Transaction;
+      lockParent(transaction);
+      (mockQueryRunner.manager.query as jest.Mock).mockImplementation(
+        async (sql: string) =>
+          String(sql).includes(
+            "FROM investment_transactions WHERE transaction_id",
+          )
+            ? [{ id: "inv-1" }]
+            : [],
+      );
+      return transaction;
+    };
+
+    const expectNothingWritten = (): void => {
+      expect(mockQueryRunner.manager.delete).not.toHaveBeenCalled();
+      expect(mockQueryRunner.manager.remove).not.toHaveBeenCalled();
+      expect(mockQueryRunner.manager.update).not.toHaveBeenCalled();
+      expect(mockQueryRunner.manager.save).not.toHaveBeenCalled();
+      expect(splitsRepository.save).not.toHaveBeenCalled();
+      expect(accountsService.updateBalance).not.toHaveBeenCalled();
+    };
+
+    it("refuses replacing its split set before writing", async () => {
+      const transaction = asCashLeg();
+
+      await expect(
+        service.updateSplits(
+          transaction,
+          [
+            { amount: -70, categoryId: "cat-1" },
+            { amount: -30, transferAccountId: "account-2" },
+          ],
+          "user-1",
+        ),
+      ).rejects.toThrow(/cash side of an investment transaction/);
+      expectNothingWritten();
+    });
+
+    it("refuses adding a split line before writing", async () => {
+      const transaction = asCashLeg();
+
+      await expect(
+        service.addSplit(
+          transaction,
+          { amount: -30, transferAccountId: "account-2" },
+          "user-1",
+        ),
+      ).rejects.toThrow(/cash side of an investment transaction/);
+      expectNothingWritten();
+    });
+
+    it("refuses removing a split line before writing", async () => {
+      const transaction = asCashLeg();
+      splitsRepository.findOne.mockResolvedValue({ ...mockSplit });
+
+      await expect(
+        service.removeSplit(transaction, "split-1", "user-1"),
+      ).rejects.toThrow(/cash side of an investment transaction/);
+      expectNothingWritten();
     });
   });
 
@@ -1981,6 +3208,34 @@ describe("TransactionSplitService", () => {
 
   describe("future-dated transactions", () => {
     describe("createSplits", () => {
+      it("refuses a transfer line into a closed account for a future-dated parent, writing nothing", async () => {
+        mockedIsTransactionInFuture.mockReturnValue(true);
+        accountsService.findOne.mockResolvedValueOnce({
+          id: "account-2",
+          name: "Old savings",
+          currencyCode: "USD",
+          isClosed: true,
+        });
+
+        await expect(
+          service.createSplits(
+            "tx-1",
+            [{ amount: -50, transferAccountId: "account-2" }],
+            "user-1",
+            "account-1",
+            new Date("2027-06-15"),
+            "Store",
+          ),
+        ).rejects.toThrow(BadRequestException);
+
+        expect(splitsRepository.save).not.toHaveBeenCalled();
+        expect(transactionsRepository.save).not.toHaveBeenCalled();
+        expect(
+          accountsService.recalculateCurrentBalance,
+        ).not.toHaveBeenCalled();
+        expect(accountsService.updateBalance).not.toHaveBeenCalled();
+      });
+
       it("does NOT call updateBalance on the transfer account for future-dated transactions", async () => {
         mockedIsTransactionInFuture.mockReturnValue(true);
 
@@ -2625,6 +3880,116 @@ describe("TransactionSplitService", () => {
       const investmentService = (service as any).investmentTransactionsService;
       expect(investmentService.createEmbeddedForSplit).toHaveBeenCalledTimes(2);
     });
+
+    describe("charge lines and the income category (investment charges phase 5)", () => {
+      // docs/specs/investment-charges.md section 7.4: the line states its fees
+      // and taxes as charge lines, and its amount is the cash effect of
+      // section 4 net of them.
+      const buyWithTwoLines = (amount: number) => ({
+        amount,
+        investment: {
+          action: "BUY" as any,
+          securityId: "sec-1",
+          quantity: 10,
+          price: 500,
+          charges: [
+            { kind: "FEE" as any, amount: 4.95, categoryId: "fee-cat" },
+            { kind: "TAX" as any, amount: 15 },
+          ],
+          exchangeRate: 1,
+        },
+      });
+
+      it("checks a BUY's amount against its price and the sum of its lines", () => {
+        expect(() =>
+          service.validateSplits([buyWithTwoLines(-5019.95)], -5019.95),
+        ).not.toThrow();
+        // The principal alone leaves the charges out.
+        expect(() =>
+          service.validateSplits([buyWithTwoLines(-5000)], -5000),
+        ).toThrow(/does not match the cash impact/);
+      });
+
+      it("checks a dividend's amount against its gross less its tax", () => {
+        const dividend = (amount: number) => ({
+          amount,
+          investment: {
+            action: "DIVIDEND" as any,
+            securityId: "sec-1",
+            price: 10,
+            charges: [{ kind: "TAX" as any, amount: 1.5 }],
+            incomeCategoryId: "income-cat",
+            exchangeRate: 1,
+          },
+        });
+        expect(() =>
+          service.validateSplits([dividend(8.5)], 8.5),
+        ).not.toThrow();
+        // The gross is not what arrived.
+        expect(() => service.validateSplits([dividend(10)], 10)).toThrow(
+          /does not match the cash impact/,
+        );
+      });
+
+      it("on an edit, leaves the check to the writer when the line states neither lines nor a commission", () => {
+        // A line that replaces a row keeps that row's charges, which only the
+        // writer knows; the gross is not the figure to demand here.
+        const line = {
+          amount: 90,
+          investment: {
+            action: "DIVIDEND" as any,
+            securityId: "sec-1",
+            price: 100,
+            exchangeRate: 1,
+          },
+        };
+        expect(() =>
+          service.validateSplits([line], 90, undefined, {
+            replacesStoredLines: true,
+          }),
+        ).not.toThrow();
+        // A new set has no row to keep: the line's charges are zero, and a
+        // preview refuses what the commit would.
+        expect(() => service.validateSplits([line], 90)).toThrow(
+          /does not match the cash impact/,
+        );
+      });
+
+      it("hands the lines and the income category to the embedded row's writer", async () => {
+        accountsService.findOne.mockResolvedValueOnce({
+          id: "account-1",
+          accountSubType: "INVESTMENT_CASH",
+          linkedAccountId: "brokerage-1",
+        });
+        const line = buyWithTwoLines(-5019.95);
+
+        await service.createSplits(
+          "tx-1",
+          [line],
+          "user-1",
+          "account-1",
+          new Date("2026-05-09"),
+        );
+
+        const investmentService = (service as any)
+          .investmentTransactionsService;
+        expect(investmentService.createEmbeddedForSplit).toHaveBeenCalledWith(
+          expect.anything(),
+          "user-1",
+          "2026-05-09",
+          expect.anything(),
+          "brokerage-1",
+          "account-1",
+          expect.objectContaining({
+            charges: line.investment.charges,
+          }),
+          -5019.95,
+          undefined,
+          null,
+          null,
+        );
+      });
+    });
   });
 
   describe("the bond price recompute after a split write (INV-BOND-005, INV-CACHE-001)", () => {
@@ -2848,6 +4213,10 @@ describe("TransactionSplitService", () => {
             quantity: 30,
             transactionDate: "2026-03-20",
             bondInstrumentId: null,
+            // The row's charge lines travel with its series (spec 7.2).
+            commission: 0,
+            incomeCategoryId: null,
+            charges: [],
           },
         ],
         touchedSecurityIds: expect.any(Set),
@@ -2867,6 +4236,8 @@ describe("TransactionSplitService", () => {
         accountSubType: "INVESTMENT_CASH",
         linkedAccountId: "brokerage-1",
       });
+      // No charge lines on any of them: this case is about the series.
+      const noCharges = { commission: 0, incomeCategoryId: null, charges: [] };
       const carriedSeries = [
         {
           securityId: "sec-1",
@@ -2874,6 +4245,7 @@ describe("TransactionSplitService", () => {
           quantity: 30,
           transactionDate: "2026-05-09",
           bondInstrumentId: "series-A",
+          ...noCharges,
         },
         {
           securityId: "sec-1",
@@ -2881,6 +4253,7 @@ describe("TransactionSplitService", () => {
           quantity: 30,
           transactionDate: "2026-05-09",
           bondInstrumentId: null,
+          ...noCharges,
         },
         {
           // Another date: not the same split.
@@ -2889,6 +4262,7 @@ describe("TransactionSplitService", () => {
           quantity: 20,
           transactionDate: "2026-01-01",
           bondInstrumentId: "series-B",
+          ...noCharges,
         },
       ];
 
@@ -2916,6 +4290,19 @@ describe("TransactionSplitService", () => {
         expect.objectContaining({ bondInstrumentId: "series-A" }),
         expect.objectContaining({ bondInstrumentId: null }),
         null,
+        null,
+      ]);
+      // The charge lines follow a looser rule: the sec-2 line, whose date
+      // changed, has no series to keep and still takes the lines of the sec-2
+      // row it replaces. The fourth sec-1 line has no predecessor left.
+      const chargeCarry =
+        investmentService.createEmbeddedForSplit.mock.calls.map(
+          (call: unknown[]) => call[10],
+        );
+      expect(chargeCarry).toEqual([
+        null,
+        null,
+        expect.objectContaining({ securityId: "sec-2" }),
         null,
       ]);
     });

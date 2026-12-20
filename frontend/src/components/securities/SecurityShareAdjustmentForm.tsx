@@ -9,14 +9,19 @@ import { NumericInput } from '@/components/ui/NumericInput';
 import { DateInput } from '@/components/ui/DateInput';
 import { Input } from '@/components/ui/Input';
 import { investmentsApi } from '@/lib/investments';
-import { getLocalDateString } from '@/lib/utils';
+import { useFinancialToday } from '@/hooks/useFinancialToday';
 import { getErrorMessage } from '@/lib/errors';
 import type { InvestmentAction, SecurityHistoryAccount } from '@/types/investment';
+import { historyAccountOption } from './history-account-option';
+import type { Account } from '@/types/account';
+import { AccountSelect } from '@/components/accounts/shared/AccountSelect';
 
 interface SecurityShareAdjustmentFormProps {
   securityId: string;
   /** Accounts the security has been used in (including closed ones). */
   accounts: SecurityHistoryAccount[];
+  /** The full account rows, for each option's institution logo and type icon. */
+  accountDetails?: readonly Account[];
   defaultAccountId?: string;
   onSubmitted: () => void;
   onCancel: () => void;
@@ -35,6 +40,7 @@ const ADJUSTMENT_ACTION_VALUES: InvestmentAction[] = ['REMOVE_SHARES', 'ADD_SHAR
 export function SecurityShareAdjustmentForm({
   securityId,
   accounts,
+  accountDetails = [],
   defaultAccountId,
   onSubmitted,
   onCancel,
@@ -42,9 +48,10 @@ export function SecurityShareAdjustmentForm({
   const [accountId, setAccountId] = useState(
     defaultAccountId || accounts[0]?.accountId || '',
   );
+  const financialToday = useFinancialToday();
   const [action, setAction] = useState<InvestmentAction>('REMOVE_SHARES');
   const [quantity, setQuantity] = useState<number | undefined>(undefined);
-  const [transactionDate, setTransactionDate] = useState(getLocalDateString());
+  const [transactionDate, setTransactionDate] = useState(financialToday);
   const [description, setDescription] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const t = useTranslations('securities');
@@ -89,16 +96,19 @@ export function SecurityShareAdjustmentForm({
         {t('shareAdjustment.heading')}
       </div>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <Select
+        <AccountSelect
           label={t('shareAdjustment.accountLabel')}
           value={accountId}
           onChange={(e) => setAccountId(e.target.value)}
           options={[
             { value: '', label: t('shareAdjustment.accountPlaceholder') },
-            ...accounts.map((a) => ({
-              value: a.accountId,
-              label: a.isClosed ? t('shareAdjustment.accountClosed', { name: a.accountName }) : a.accountName,
-            })),
+            ...accounts.map((a) =>
+              historyAccountOption(
+                a,
+                a.isClosed ? t('shareAdjustment.accountClosed', { name: a.accountName }) : a.accountName,
+                accountDetails,
+              ),
+            ),
           ]}
         />
         <Select

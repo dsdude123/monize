@@ -1,3 +1,4 @@
+import * as deliveryCarryOver from "../deliveries/delivery-carry-over";
 import { ImportRegularProcessorService } from "./import-regular-processor.service";
 import { ExchangeRateService } from "../currencies/exchange-rate.service";
 import { TransactionRulesApplierService } from "../transaction-rules/transaction-rules-applier.service";
@@ -10,6 +11,10 @@ import { AccountType } from "../accounts/entities/account.entity";
 import { Payee } from "../payees/entities/payee.entity";
 import { SplitKind } from "../transactions/entities/split-kind.enum";
 import { ImportResultDto } from "./dto/import.dto";
+import {
+  answerCategoryFindOne,
+  categoryFitRepoMock,
+} from "../test-helpers/category-fit-testing";
 
 describe("ImportRegularProcessorService", () => {
   let service: ImportRegularProcessorService;
@@ -70,7 +75,11 @@ describe("ImportRegularProcessorService", () => {
       return Promise.resolve(entity);
     }),
     find: jest.fn().mockResolvedValue([]),
-    findOne: jest.fn().mockResolvedValue(null),
+    // A category the file maps to is the person's (`categoryIdForCategoryRow`
+    // reads it); every other read finds nothing.
+    findOne: jest
+      .fn()
+      .mockImplementation(answerCategoryFindOne(categoryFitRepoMock())),
     update: jest.fn().mockResolvedValue({ affected: 1 }),
     // `updateAccountBalance` moves a balance with one atomic
     // `current_balance = current_balance + $1` statement.
@@ -81,6 +90,12 @@ describe("ImportRegularProcessorService", () => {
       id: `gen-${Date.now()}-${Math.random()}`,
     })),
     createQueryBuilder: jest.fn().mockReturnValue(makeMockQueryBuilder()),
+    // `currencyMoneyDecimals` reads a transfer target's decimal places; no
+    // row reads as the fiat default.
+    getRepository: jest.fn().mockReturnValue({
+      find: jest.fn().mockResolvedValue([]),
+      query: jest.fn().mockResolvedValue([]),
+    }),
   });
 
   const makeContext = (
@@ -123,6 +138,307 @@ describe("ImportRegularProcessorService", () => {
       } as unknown as TransactionRulesApplierService,
       exchangeRateService as unknown as ExchangeRateService,
     );
+  });
+
+  describe("processTransaction: a duplicate's replacement", () => {
+    it("carries the replaced row's held deliveries to the row it writes, which it marks as the replacement", async () => {
+      const held = { deliveries: [] };
+      const carry = jest
+        .spyOn(deliveryCarryOver, "carryHeldDeliveries")
+        .mockResolvedValue(undefined);
+      try {
+        const ctx = makeContext({
+          supersedes: "old-tx",
+          supersededDeliveries: held,
+        });
+
+        await service.processTransaction(ctx, {
+          date: "2025-01-15",
+          amount: -10,
+          payee: "Shop",
+        });
+
+        const created = managerOf(ctx).create.mock;
+        const at = (created.calls as unknown[][]).findIndex(
+          ([entity]) => entity === Transaction,
+        );
+        const { id } = created.results[at].value as { id: string };
+        expect(carry).toHaveBeenCalledWith(ctx.manager, userId, held, id);
+        const superseded = (managerOf(ctx).query.mock.calls as unknown[][])
+          .map(([sql]) => String(sql))
+          .some((sql) => sql.includes("UPDATE deleted_transactions"));
+        expect(superseded).toBe(true);
+      } finally {
+        carry.mockRestore();
+      }
+    });
+
+    it("carries nothing for a row that replaces nothing", async () => {
+      const carry = jest
+        .spyOn(deliveryCarryOver, "carryHeldDeliveries")
+        .mockResolvedValue(undefined);
+      try {
+        await service.processTransaction(makeContext(), {
+          date: "2025-01-15",
+          amount: -10,
+        });
+        expect(carry).not.toHaveBeenCalled();
+      } finally {
+        carry.mockRestore();
+      }
+    });
+  });
+
+  describe("processTransaction: money precision", () => {
+    const btcContext = () =>
+      makeContext({
+        moneyDecimals: 8,
+        account: {
+          id: accountId,
+          currencyCode: "BTC",
+          accountType: AccountType.CRYPTO,
+          name: "Wallet",
+        } as any,
+      });
+    const balanceDeltas = (ctx: ImportContext) =>
+      (managerOf(ctx).query.mock.calls as unknown[][])
+        .filter(([sql]) => String(sql).includes("SET current_balance"))
+        .map(([, params]) => (params as unknown[])[0]);
+
+    it("imports an 8-place coin amount whole into a BTC account and moves the balance by it", async () => {
+      const ctx = btcContext();
+
+      await service.processTransaction(ctx, {
+        date: "2025-01-15",
+        amount: -0.000025,
+        payee: "Network fee",
+      });
+
+      expect(ctx.importResult.imported).toBe(1);
+      const created = (managerOf(ctx).create.mock.calls as unknown[][]).find(
+        ([entity]) => entity === Transaction,
+      );
+      expect((created?.[1] as { amount: number }).amount).toBe(-0.000025);
+      expect(balanceDeltas(ctx)).toEqual([-0.000025]);
+    });
+
+    it("refuses an amount with more places than a fiat account carries", async () => {
+      const ctx = makeContext();
+
+      await expect(
+        service.processTransaction(ctx, {
+          date: "2025-01-15",
+          amount: -0.000025,
+        }),
+      ).rejects.toThrow(/more decimal places than CAD carries \(4\)/);
+      expect(managerOf(ctx).save).not.toHaveBeenCalled();
+      expect(ctx.importResult.imported).toBe(0);
+    });
+
+    it("refuses an over-precise OFX amount (-12.34567) on a CAD account with the places-exceeded error", async () => {
+      const ctx = makeContext();
+
+      await expect(
+        service.processTransaction(ctx, {
+          date: "2025-01-15",
+          amount: -12.34567,
+          fitId: "FIT-1",
+        }),
+      ).rejects.toThrow(/more decimal places than CAD carries \(4\)/);
+      expect(ctx.importResult.imported).toBe(0);
+    });
+
+    it("refuses a coin amount with more places than the coin carries", async () => {
+      const ctx = btcContext();
+
+      await expect(
+        service.processTransaction(ctx, {
+          date: "2025-01-15",
+          amount: -0.000000025,
+        }),
+      ).rejects.toThrow(/more decimal places than BTC carries \(8\)/);
+    });
+
+    it("refuses a split line with more places than the account carries", async () => {
+      const ctx = makeContext();
+
+      await expect(
+        service.processTransaction(ctx, {
+          date: "2025-01-15",
+          amount: -10,
+          splits: [{ amount: -9.99999, category: "A" }],
+        }),
+      ).rejects.toThrow(/"split amount"/);
+    });
+
+    it("keeps a fiat amount at four places exactly as before", async () => {
+      const ctx = makeContext();
+
+      await service.processTransaction(ctx, {
+        date: "2025-01-15",
+        amount: -50.1235,
+      });
+
+      expect(managerOf(ctx).create.mock.calls[0][1].amount).toBe(-50.1235);
+      expect(balanceDeltas(ctx)).toEqual([-50.1235]);
+    });
+  });
+
+  describe("processTransaction: split sum and VOID rows (#2708)", () => {
+    // A VOID row still makes the call with a zero delta (the closed-account
+    // refusal lives in it), so only a non-zero delta moves a balance.
+    const deltas = (ctx: ImportContext) =>
+      (managerOf(ctx).query.mock.calls as unknown[][])
+        .filter(([sql]) => String(sql).includes("SET current_balance"))
+        .map(([, params]) => (params as unknown[])[0])
+        .filter((delta) => delta !== 0);
+
+    it("refuses a split whose lines do not sum to the parent, writing nothing", async () => {
+      const ctx = makeContext();
+
+      await expect(
+        service.processTransaction(ctx, {
+          date: "2025-01-15",
+          amount: -100,
+          splits: [
+            { amount: -60, category: "A" },
+            { amount: -30, category: "B" },
+          ],
+        }),
+      ).rejects.toThrow();
+
+      expect(managerOf(ctx).save).not.toHaveBeenCalled();
+      expect(deltas(ctx)).toEqual([]);
+      expect(ctx.importResult.imported).toBe(0);
+    });
+
+    it("still skips an unbalanced split row the account already holds", async () => {
+      const ctx = makeContext();
+      ctx.heldExternalIds.set("ofx:A1", {
+        transactionDate: "2025-01-15",
+        amount: -100,
+      });
+
+      await service.processTransaction(ctx, {
+        date: "2025-01-15",
+        amount: -100,
+        fitId: "A1",
+        splits: [
+          { amount: -60, category: "A" },
+          { amount: -30, category: "B" },
+        ],
+      });
+
+      expect(ctx.importResult.skipped).toBe(1);
+      expect(ctx.importResult.skippedRows?.[0]?.reason).toBe("alreadyImported");
+    });
+
+    it("still imports a void split row Money exported at zero with its lines", async () => {
+      const ctx = makeContext();
+
+      await service.processTransaction(ctx, {
+        date: "2025-01-15",
+        amount: 0,
+        void: true,
+        splits: [
+          { amount: -30, category: "A" },
+          { amount: -20, category: "B" },
+        ],
+      });
+
+      expect(ctx.importResult.imported).toBe(1);
+      expect(deltas(ctx)).toEqual([]);
+    });
+
+    it("still imports a balanced split and a one-line split", async () => {
+      const ctx = makeContext();
+      await service.processTransaction(ctx, {
+        date: "2025-01-15",
+        amount: -100,
+        splits: [
+          { amount: -60, category: "A" },
+          { amount: -40, category: "B" },
+        ],
+      });
+      await service.processTransaction(ctx, {
+        date: "2025-01-16",
+        amount: -10,
+        splits: [{ amount: -10, category: "A" }],
+      });
+
+      expect(ctx.importResult.imported).toBe(2);
+      expect(deltas(ctx)).toEqual([-100, -10]);
+    });
+
+    it("moves no balance for a VOID row, and moves it for the same row not void", async () => {
+      const voided = makeContext();
+      await service.processTransaction(voided, {
+        date: "2025-01-15",
+        amount: -25,
+        void: true,
+      });
+      expect(voided.importResult.imported).toBe(1);
+      expect(deltas(voided)).toEqual([]);
+
+      const live = makeContext();
+      await service.processTransaction(live, {
+        date: "2025-01-15",
+        amount: -25,
+      });
+      expect(deltas(live)).toEqual([-25]);
+    });
+
+    it("still refuses a VOID row into a closed account", async () => {
+      const ctx = makeContext();
+      managerOf(ctx).query.mockImplementation((sql: string) =>
+        Promise.resolve(String(sql).includes("is_closed = true") ? [{}] : []),
+      );
+
+      await expect(
+        service.processTransaction(ctx, {
+          date: "2025-01-15",
+          amount: -25,
+          void: true,
+        }),
+      ).rejects.toThrow("The account is closed");
+    });
+
+    it("moves no balance on either leg of a VOID transfer, and moves both when not void", async () => {
+      const run = async (flags: Record<string, unknown>) => {
+        const ctx = makeContext({
+          accountMap: new Map<string, string | null>([["Savings", "acc-sav"]]),
+        });
+        await service.processTransaction(ctx, {
+          date: "2025-01-15",
+          amount: -200,
+          isTransfer: true,
+          transferAccount: "Savings",
+          ...flags,
+        });
+        return ctx;
+      };
+
+      expect(deltas(await run({ void: true }))).toEqual([]);
+      expect(deltas(await run({}))).toEqual([-200, 200]);
+    });
+
+    it("moves no balance on a VOID split-transfer leg", async () => {
+      const ctx = makeContext({
+        accountMap: new Map<string, string | null>([["Savings", "acc-sav"]]),
+      });
+      await service.processTransaction(ctx, {
+        date: "2025-01-15",
+        amount: -100,
+        void: true,
+        splits: [
+          { amount: -60, category: "A" },
+          { amount: -40, isTransfer: true, transferAccount: "Savings" },
+        ],
+      });
+      expect(ctx.importResult.imported).toBe(1);
+      expect(ctx.affectedAccountIds.has("acc-sav")).toBe(true);
+      expect(deltas(ctx)).toEqual([]);
+    });
   });
 
   describe("processTransaction", () => {
@@ -305,6 +621,69 @@ describe("ImportRegularProcessorService", () => {
 
       const createCall = managerOf(ctx).create.mock.calls[0];
       expect(createCall[1].categoryId).toBe("cat-groceries");
+    });
+
+    it("counts a file category that is a Transfer category, and not one that is missing", async () => {
+      const categoryMap = new Map<string, string | null>([
+        ["Savings", "cat-t"],
+        ["Gone", "cat-gone"],
+      ]);
+      const ctx = makeContext({ categoryMap });
+      managerOf(ctx).findOne.mockImplementation(
+        answerCategoryFindOne(
+          categoryFitRepoMock({ "cat-t": "transfer" }, ["cat-gone"]),
+        ),
+      );
+
+      await service.processTransaction(ctx, {
+        date: "2025-01-15",
+        amount: -50,
+        category: "Savings",
+      });
+      await service.processTransaction(ctx, {
+        date: "2025-01-16",
+        amount: -20,
+        category: "Gone",
+      });
+
+      const rows = managerOf(ctx).create.mock.calls.filter(
+        ([entity]: [{ name?: string }]) => entity?.name === "Transaction",
+      );
+      expect(
+        rows.map(
+          ([, data]: [unknown, { categoryId: unknown }]) => data.categoryId,
+        ),
+      ).toEqual([null, null]);
+      // Only the Transfer category is what the notice describes.
+      expect(ctx.importResult.categoriesNotFitting).toBe(1);
+    });
+
+    it("skips a stored Transfer payee default, importing the row uncategorized", async () => {
+      const ctx = makeContext({});
+      managerOf(ctx).findOne.mockImplementation(
+        async (entity: { name?: string }) => {
+          if (entity?.name === "Payee") {
+            return { id: "p1", name: "Brokerage", defaultCategoryId: "cat-t" };
+          }
+          if (entity?.name === "Category") {
+            return { id: "cat-t", name: "Savings", categoryType: "transfer" };
+          }
+          return null;
+        },
+      );
+
+      await service.processTransaction(ctx, {
+        date: "2025-01-15",
+        amount: -50,
+        payee: "Brokerage",
+      });
+
+      const createCall = managerOf(ctx).create.mock.calls.find(
+        ([entity]: [{ name?: string }]) => entity?.name === "Transaction",
+      );
+      expect(createCall).toBeDefined();
+      expect(createCall![1].categoryId).toBeNull();
+      expect(createCall![1].payeeId).toBe("p1");
     });
 
     it("should set categoryId to null for transfer transactions", async () => {
@@ -608,7 +987,8 @@ describe("ImportRegularProcessorService", () => {
       expect(
         ctx.transferDupCounts.get("linked|2026-01-15|-200|acc-savings"),
       ).toBe(1);
-      expect(ctx.transferDupCounts.get("split|2026-01-15|-200")).toBe(1);
+      // A line naming a known account is matched as a linked transfer only.
+      expect(ctx.transferDupCounts.has("split|2026-01-15|-200")).toBe(false);
       expect(managerOf(ctx).createQueryBuilder).not.toHaveBeenCalled();
     });
 
@@ -752,6 +1132,23 @@ describe("ImportRegularProcessorService", () => {
 
       await service.processTransaction(ctx, qifTx);
 
+      expect(ctx.importResult.skipped).toBe(1);
+    });
+
+    it("should still run the split-linked count for a line naming no known account", async () => {
+      const ctx = makeContext();
+      managerOf(ctx).createQueryBuilder.mockReturnValue(
+        makeMockQueryBuilder({ id: "tx-split-linked" }),
+      );
+
+      await service.processTransaction(ctx, {
+        date: "2025-01-15",
+        amount: -100,
+        isTransfer: true,
+        transferAccount: "Unknown",
+      });
+
+      expect(ctx.transferDupCounts.get("split|2025-01-15|-100")).toBe(1);
       expect(ctx.importResult.skipped).toBe(1);
     });
 
@@ -1263,6 +1660,47 @@ describe("ImportRegularProcessorService", () => {
       expect(managerOf(ctx).update).toHaveBeenCalled();
     });
 
+    it.each([
+      [TransactionStatus.UNRECONCILED, [5]],
+      [TransactionStatus.VOID, []],
+    ])(
+      "moves the balance by the confirmed difference only for a leg that is not VOID (%s, #2708)",
+      async (status, expected) => {
+        const ctx = makeContext({
+          accountMap: new Map<string, string | null>([
+            ["USD Account", "acc-usd"],
+          ]),
+        });
+        let qbCallCount = 0;
+        managerOf(ctx).createQueryBuilder.mockImplementation(() => {
+          qbCallCount++;
+          return makeMockQueryBuilder(
+            qbCallCount <= 2
+              ? null
+              : {
+                  id: "tx-pending",
+                  amount: 95,
+                  status,
+                  linkedTransaction: { accountId: "acc-usd" },
+                },
+          );
+        });
+
+        await service.processTransaction(ctx, {
+          date: "2025-01-15",
+          amount: 100,
+          isTransfer: true,
+          transferAccount: "USD Account",
+        });
+
+        const deltas = (managerOf(ctx).query.mock.calls as unknown[][])
+          .filter(([sql]) => String(sql).includes("SET current_balance"))
+          .map(([, params]) => (params as unknown[])[0]);
+        expect(ctx.importResult.imported).toBe(1);
+        expect(deltas).toEqual(expected);
+      },
+    );
+
     it("gives the matched pending row the line's bank id, so the next download of it is skipped", async () => {
       const accountMap = new Map<string, string | null>();
       accountMap.set("USD Account", "acc-usd");
@@ -1562,7 +2000,7 @@ describe("ImportRegularProcessorService", () => {
       expect(linkedTxCreate[1].payeeName).toBeNull();
     });
 
-    it("should add PENDING IMPORT note for cross-currency transfers", async () => {
+    it("writes no note into a cross-currency leg's description (issue #2400)", async () => {
       const accountMap = new Map<string, string | null>();
       accountMap.set("USD Account", "acc-usd");
       const ctx = makeContext({ accountMap });
@@ -1593,6 +2031,7 @@ describe("ImportRegularProcessorService", () => {
         isTransfer: true,
         transferAccount: "USD Account",
       };
+      exchangeRateService.getRateForDate.mockResolvedValue(0.74);
 
       await service.processTransaction(ctx, qifTx);
 
@@ -1601,7 +2040,14 @@ describe("ImportRegularProcessorService", () => {
         (call: any) => call[1]?.accountId === "acc-usd",
       );
       expect(linkedTxCreate).toBeDefined();
-      expect(linkedTxCreate[1].description).toContain("PENDING IMPORT");
+      // The row has no memo, so the leg has no description: the state is the
+      // column alone.
+      expect(linkedTxCreate[1].description).toBeNull();
+      expect(linkedTxCreate[1]).toMatchObject({
+        amount: 370,
+        exchangeRate: 0.74,
+        amountIsProvisional: true,
+      });
     });
 
     it("should use loan payment payee name for loan transfers", async () => {
@@ -1733,8 +2179,9 @@ describe("ImportRegularProcessorService", () => {
           amount: 44.4,
           currencyCode: "USD",
           exchangeRate: 0.74,
+          amountIsProvisional: true,
         });
-        expect(createdLeg(ctx).description).toContain("PENDING IMPORT");
+        expect(createdLeg(ctx).description).toBeNull();
       });
 
       it("refuses the row, naming the pair, when no rate covers the date", async () => {
@@ -1912,6 +2359,7 @@ describe("ImportRegularProcessorService", () => {
         transferAccount: "EUR Account",
         memo: "FX transfer",
       };
+      exchangeRateService.getRateForDate.mockResolvedValue(0.68);
 
       await service.processTransaction(ctx, qifTx);
 
@@ -1920,7 +2368,7 @@ describe("ImportRegularProcessorService", () => {
         (call: any) => call[1]?.accountId === "acc-eur",
       );
       expect(linkedTxCreate).toBeDefined();
-      expect(linkedTxCreate[1].description).toContain("PENDING IMPORT");
+      expect(linkedTxCreate[1].description).toBe("FX transfer");
       expect(linkedTxCreate[1].currencyCode).toBe("EUR");
     });
 
@@ -1956,6 +2404,7 @@ describe("ImportRegularProcessorService", () => {
         amount: -500,
         category: "Car Loan USD",
       };
+      exchangeRateService.getRateForDate.mockResolvedValue(0.74);
 
       await service.processTransaction(ctx, qifTx);
 
@@ -2631,6 +3080,508 @@ describe("ImportRegularProcessorService", () => {
       const saveCalls = managerOf(ctx).save.mock.calls;
       expect(saveCalls.length).toBeGreaterThanOrEqual(3); // transaction + 2 splits + linked tx
       expect(ctx.importResult.imported).toBe(1);
+    });
+  });
+
+  describe("provisional amounts (issue #2390, docs/specs/provisional-amounts.md)", () => {
+    /**
+     * Answers each lookup by the predicates it wrote on its query builder,
+     * so a case names the lookup it feeds instead of counting calls:
+     * `confirmable` is the leg in this account that the other account's row
+     * links to (`matchPendingTransfer`); `orphan` is an unlinked provisional
+     * leg in the target account (the plain and split paths' second lookup).
+     */
+    const routeLookups = (
+      ctx: ImportContext,
+      rows: { confirmable?: unknown; orphan?: unknown },
+    ) => {
+      managerOf(ctx).createQueryBuilder.mockImplementation(() => {
+        const qb = makeMockQueryBuilder(null);
+        qb.getOne.mockImplementation(() => {
+          const clauses = [
+            ...qb.where.mock.calls,
+            ...qb.andWhere.mock.calls,
+          ].map((call: unknown[]) => String(call[0]));
+          if (clauses.some((c) => c.includes("linked.account_id"))) {
+            return Promise.resolve(rows.confirmable ?? null);
+          }
+          if (
+            clauses.some((c) => c.includes("linked_transaction_id IS NULL")) &&
+            clauses.some((c) => c.includes("amount_is_provisional"))
+          ) {
+            return Promise.resolve(rows.orphan ?? null);
+          }
+          return Promise.resolve(null);
+        });
+        return qb;
+      });
+    };
+    /** Every predicate any lookup wrote during the row. */
+    const lookupClauses = (ctx: ImportContext): string[] =>
+      managerOf(ctx)
+        .createQueryBuilder.mock.results.map((r) => r.value)
+        .flatMap((qb) =>
+          [...qb.where.mock.calls, ...qb.andWhere.mock.calls].map(
+            (call: unknown[]) => String(call[0]),
+          ),
+        );
+    const balanceDeltas = (ctx: ImportContext) =>
+      (managerOf(ctx).query.mock.calls as unknown[][])
+        .filter(([sql]) => String(sql).includes("SET current_balance"))
+        .map(([, params]) => (params as unknown[])[0]);
+    const createdLeg = (ctx: ImportContext, account: string) =>
+      managerOf(ctx)
+        .create.mock.calls.map((call: any[]) => call[1])
+        .find((row: any) => row.accountId === account);
+    const updateOf = (ctx: ImportContext, id: string) =>
+      managerOf(ctx).update.mock.calls.find((call: any[]) => call[1] === id);
+
+    /** A CAD account whose file names a USD account; the USD side is `acc-usd`. */
+    const crossCurrency = () => {
+      const accountMap = new Map<string, string | null>();
+      accountMap.set("USD Account", "acc-usd");
+      const ctx = makeContext({ accountMap });
+      managerOf(ctx).findOne.mockImplementation((_entity: any, opts: any) =>
+        Promise.resolve(
+          opts?.where?.id === "acc-usd"
+            ? { id: "acc-usd", currencyCode: "USD" }
+            : null,
+        ),
+      );
+      routeLookups(ctx, {});
+      return ctx;
+    };
+
+    describe("the plain transfer path (design section 7, row 2)", () => {
+      it("estimates the other leg at the historical rate, stores the rate and writes it provisional", async () => {
+        const ctx = crossCurrency();
+        exchangeRateService.getRateForDate.mockResolvedValue(0.8);
+
+        await service.processTransaction(ctx, {
+          date: "2025-01-15",
+          amount: -100,
+          isTransfer: true,
+          transferAccount: "USD Account",
+          memo: "Savings",
+        });
+
+        expect(exchangeRateService.getRateForDate).toHaveBeenCalledWith(
+          "CAD",
+          "USD",
+          "2025-01-15",
+        );
+        expect(createdLeg(ctx, "acc-usd")).toMatchObject({
+          amount: 80,
+          currencyCode: "USD",
+          exchangeRate: 0.8,
+          amountIsProvisional: true,
+          isTransfer: true,
+        });
+        // The state is the column; the description is the memo (issue #2400).
+        expect(createdLeg(ctx, "acc-usd").description).toBe("Savings");
+        // The USD balance moves by the estimate, not by the file's figure.
+        expect(balanceDeltas(ctx)).toEqual([-100, 80]);
+      });
+
+      it("writes a same-currency leg as the file's figure, confirmed, without asking for a rate", async () => {
+        const ctx = crossCurrency();
+        managerOf(ctx).findOne.mockImplementation((_entity: any, opts: any) =>
+          Promise.resolve(
+            opts?.where?.id === "acc-usd"
+              ? { id: "acc-usd", currencyCode: "CAD" }
+              : null,
+          ),
+        );
+
+        await service.processTransaction(ctx, {
+          date: "2025-01-15",
+          amount: -100,
+          isTransfer: true,
+          transferAccount: "USD Account",
+        });
+
+        expect(exchangeRateService.getRateForDate).not.toHaveBeenCalled();
+        expect(createdLeg(ctx, "acc-usd")).toMatchObject({
+          amount: 100,
+          currencyCode: "CAD",
+          exchangeRate: 1,
+          amountIsProvisional: false,
+        });
+        expect(createdLeg(ctx, "acc-usd").description).toBeNull();
+      });
+
+      it("refuses the row, naming the pair and the date, when no rate covers it, and writes nothing for the other account (row 6)", async () => {
+        const ctx = crossCurrency();
+        exchangeRateService.getRateForDate.mockResolvedValue(null);
+
+        const run = service.processTransaction(ctx, {
+          date: "2025-01-15",
+          amount: -100,
+          isTransfer: true,
+          transferAccount: "USD Account",
+        });
+
+        await expect(run).rejects.toThrow("CAD -> USD");
+        await expect(run).rejects.toThrow("2025-01-15");
+        await expect(run).rejects.toThrow("other account");
+        expect(createdLeg(ctx, "acc-usd")).toBeUndefined();
+        // Only this account's own row moved, and the caller's savepoint takes
+        // that back with the row.
+        expect(balanceDeltas(ctx)).toEqual([-100]);
+        expect(ctx.importResult.imported).toBe(0);
+      });
+
+      it("re-links and re-estimates an orphaned provisional leg in the target account, which stays provisional", async () => {
+        const ctx = crossCurrency();
+        routeLookups(ctx, {
+          orphan: {
+            id: "tx-orphan",
+            amount: 100,
+            amountIsProvisional: true,
+            payeeName: null,
+          },
+        });
+        exchangeRateService.getRateForDate.mockResolvedValue(0.8);
+
+        await service.processTransaction(ctx, {
+          date: "2025-01-15",
+          amount: -100,
+          isTransfer: true,
+          transferAccount: "USD Account",
+          memo: "Savings",
+        });
+
+        const update = updateOf(ctx, "tx-orphan");
+        expect(update[2]).toMatchObject({
+          amount: 80,
+          exchangeRate: 0.8,
+          linkedTransactionId: expect.any(String),
+        });
+        // This file is the source's; the USD amount is still an estimate.
+        expect(update[2].amountIsProvisional).toBeUndefined();
+        expect(update[2].description).toBe("Savings");
+        expect(createdLeg(ctx, "acc-usd")).toBeUndefined();
+        // The par placeholder of 100 becomes the estimate of 80.
+        expect(balanceDeltas(ctx)).toEqual([-100, -20]);
+      });
+    });
+
+    describe("confirmation by the other account's file (design section 7, row 3)", () => {
+      const confirmable = {
+        id: "tx-pending",
+        amount: 80,
+        amountIsProvisional: true,
+        payeeName: null,
+        referenceNumber: null,
+        externalId: null,
+        linkedTransaction: { accountId: "acc-usd" },
+      };
+
+      it("writes the file's amount and clears the flag in one update, moving the balance by the difference", async () => {
+        const ctx = crossCurrency();
+        routeLookups(ctx, { confirmable });
+
+        await service.processTransaction(ctx, {
+          date: "2025-01-15",
+          amount: 90,
+          isTransfer: true,
+          transferAccount: "USD Account",
+          memo: "Received",
+        });
+
+        expect(updateOf(ctx, "tx-pending")[2]).toMatchObject({
+          amount: 90,
+          amountIsProvisional: false,
+          description: "Received",
+        });
+        expect(balanceDeltas(ctx)).toEqual([10]);
+        expect(managerOf(ctx).create).not.toHaveBeenCalled();
+        expect(exchangeRateService.getRateForDate).not.toHaveBeenCalled();
+        expect(ctx.importResult.imported).toBe(1);
+      });
+
+      it("moves no balance when the file's amount is the estimate", async () => {
+        const ctx = crossCurrency();
+        routeLookups(ctx, { confirmable });
+
+        await service.processTransaction(ctx, {
+          date: "2025-01-15",
+          amount: 80,
+          isTransfer: true,
+          transferAccount: "USD Account",
+        });
+
+        expect(updateOf(ctx, "tx-pending")[2]).toMatchObject({
+          amount: 80,
+          amountIsProvisional: false,
+        });
+        expect(balanceDeltas(ctx)).toEqual([]);
+      });
+
+      it("writes the stated amounts' ratio on the destination leg and 1 on the source leg", async () => {
+        const ctx = crossCurrency();
+        routeLookups(ctx, {
+          confirmable: {
+            ...confirmable,
+            linkedTransaction: {
+              id: "tx-source",
+              accountId: "acc-usd",
+              amount: -100,
+              isSplit: false,
+            },
+          },
+        });
+
+        await service.processTransaction(ctx, {
+          date: "2025-01-15",
+          amount: 90,
+          isTransfer: true,
+          transferAccount: "USD Account",
+        });
+
+        expect(updateOf(ctx, "tx-pending")[2]).toMatchObject({
+          exchangeRate: 0.9,
+        });
+        expect(updateOf(ctx, "tx-source")[2]).toEqual({ exchangeRate: 1 });
+      });
+
+      it("writes 1 on a confirmed source leg and the ratio on its destination", async () => {
+        const ctx = crossCurrency();
+        routeLookups(ctx, {
+          confirmable: {
+            ...confirmable,
+            amount: -112.5,
+            linkedTransaction: {
+              id: "tx-dest",
+              accountId: "acc-usd",
+              amount: 90,
+              isSplit: false,
+            },
+          },
+        });
+
+        await service.processTransaction(ctx, {
+          date: "2025-01-15",
+          amount: -100,
+          isTransfer: true,
+          transferAccount: "USD Account",
+        });
+
+        expect(updateOf(ctx, "tx-pending")[2]).toMatchObject({
+          amount: -100,
+          exchangeRate: 1,
+        });
+        expect(updateOf(ctx, "tx-dest")[2]).toEqual({ exchangeRate: 0.9 });
+      });
+
+      it("reads a split parent's side from the split line and leaves the parent's rate alone", async () => {
+        const ctx = crossCurrency();
+        routeLookups(ctx, {
+          confirmable: {
+            ...confirmable,
+            linkedTransaction: {
+              id: "tx-parent",
+              accountId: "acc-usd",
+              amount: -250,
+              isSplit: true,
+            },
+          },
+        });
+        managerOf(ctx).findOne.mockImplementation((_entity: any, opts: any) =>
+          Promise.resolve(
+            opts?.where?.linkedTransactionId === "tx-pending"
+              ? { amount: -100 }
+              : null,
+          ),
+        );
+
+        await service.processTransaction(ctx, {
+          date: "2025-01-15",
+          amount: 90,
+          isTransfer: true,
+          transferAccount: "USD Account",
+        });
+
+        expect(updateOf(ctx, "tx-pending")[2]).toMatchObject({
+          exchangeRate: 0.9,
+        });
+        expect(updateOf(ctx, "tx-parent")).toBeUndefined();
+      });
+
+      it("leaves the stored rates alone when the other side's amount is zero", async () => {
+        const ctx = crossCurrency();
+        routeLookups(ctx, {
+          confirmable: {
+            ...confirmable,
+            linkedTransaction: {
+              id: "tx-source",
+              accountId: "acc-usd",
+              amount: 0,
+              isSplit: false,
+            },
+          },
+        });
+
+        await service.processTransaction(ctx, {
+          date: "2025-01-15",
+          amount: 90,
+          isTransfer: true,
+          transferAccount: "USD Account",
+        });
+
+        expect(updateOf(ctx, "tx-pending")[2]).not.toHaveProperty(
+          "exchangeRate",
+        );
+        expect(updateOf(ctx, "tx-source")).toBeUndefined();
+      });
+    });
+
+    describe("a zero transfer across currencies", () => {
+      it("writes a confirmed zero leg in the target currency without asking for a rate", async () => {
+        const ctx = crossCurrency();
+        exchangeRateService.getRateForDate.mockResolvedValue(null);
+
+        await service.processTransaction(ctx, {
+          date: "2025-01-15",
+          amount: 0,
+          isTransfer: true,
+          transferAccount: "USD Account",
+          memo: "Voided",
+        });
+
+        expect(exchangeRateService.getRateForDate).not.toHaveBeenCalled();
+        expect(createdLeg(ctx, "acc-usd")).toMatchObject({
+          amount: 0,
+          currencyCode: "USD",
+          amountIsProvisional: false,
+          description: "Voided",
+        });
+      });
+    });
+
+    describe("a provisional leg is not a recorded transfer", () => {
+      it("keeps provisional rows out of every dedupe count", async () => {
+        const ctx = crossCurrency();
+        routeLookups(ctx, {
+          confirmable: {
+            id: "tx-pending",
+            amount: 80,
+            linkedTransaction: { accountId: "acc-usd" },
+          },
+        });
+
+        await service.processTransaction(ctx, {
+          date: "2025-01-15",
+          amount: 80,
+          isTransfer: true,
+          transferAccount: "USD Account",
+        });
+
+        const counted = managerOf(ctx)
+          .createQueryBuilder.mock.results.map((r) => r.value)
+          .filter((qb) => qb.getCount.mock.calls.length > 0);
+        expect(counted.length).toBeGreaterThan(0);
+        for (const qb of counted) {
+          expect(
+            qb.andWhere.mock.calls.map((call: unknown[]) => String(call[0])),
+          ).toContain("t.amount_is_provisional = false");
+        }
+      });
+    });
+
+    describe("the lookups read the column, never the description (design P1)", () => {
+      it("matches a leg to confirm by amount_is_provisional", async () => {
+        const ctx = crossCurrency();
+        routeLookups(ctx, {
+          confirmable: {
+            id: "tx-pending",
+            amount: 80,
+            linkedTransaction: { accountId: "acc-usd" },
+          },
+        });
+
+        await service.processTransaction(ctx, {
+          date: "2025-01-15",
+          amount: 90,
+          isTransfer: true,
+          transferAccount: "USD Account",
+        });
+
+        const clauses = lookupClauses(ctx);
+        expect(clauses).toContain("t.amount_is_provisional = true");
+        expect(clauses.filter((c) => /description/i.test(c))).toEqual([]);
+      });
+
+      it("matches an orphaned leg by amount_is_provisional on the plain and the split path", async () => {
+        const plain = crossCurrency();
+        exchangeRateService.getRateForDate.mockResolvedValue(0.8);
+        await service.processTransaction(plain, {
+          date: "2025-01-15",
+          amount: -100,
+          isTransfer: true,
+          transferAccount: "USD Account",
+        });
+
+        const split = crossCurrency();
+        await service.processTransaction(split, {
+          date: "2025-01-15",
+          amount: -100,
+          splits: [
+            { amount: -40, category: "Food" },
+            { amount: -60, isTransfer: true, transferAccount: "USD Account" },
+          ],
+        });
+
+        for (const ctx of [plain, split]) {
+          const clauses = lookupClauses(ctx);
+          expect(clauses).toContain("t.amount_is_provisional = true");
+          expect(clauses.filter((c) => /description/i.test(c))).toEqual([]);
+        }
+      });
+    });
+
+    describe("the split transfer path", () => {
+      const splitRow = {
+        date: "2025-01-15",
+        amount: -100,
+        memo: "Shop",
+        splits: [
+          { amount: -40, category: "Food" },
+          { amount: -60, isTransfer: true, transferAccount: "USD Account" },
+        ],
+      };
+
+      it("re-links and re-estimates an orphaned provisional leg, which stays provisional", async () => {
+        const ctx = crossCurrency();
+        routeLookups(ctx, {
+          orphan: { id: "tx-orphan", amount: 40, amountIsProvisional: true },
+        });
+        exchangeRateService.getRateForDate.mockResolvedValue(0.74);
+
+        await service.processTransaction(ctx, splitRow);
+
+        const update = updateOf(ctx, "tx-orphan");
+        expect(update[2]).toMatchObject({
+          amount: 44.4,
+          exchangeRate: 0.74,
+          linkedTransactionId: expect.any(String),
+        });
+        expect(update[2].amountIsProvisional).toBeUndefined();
+        expect(update[2].description).toBe("Shop");
+        expect(createdLeg(ctx, "acc-usd")).toBeUndefined();
+        expect(balanceDeltas(ctx)).toEqual([4.4, -100]);
+      });
+
+      it("refuses the row, naming the pair and the date, when no rate covers it", async () => {
+        const ctx = crossCurrency();
+        exchangeRateService.getRateForDate.mockResolvedValue(null);
+
+        const run = service.processTransaction(ctx, splitRow);
+
+        await expect(run).rejects.toThrow("CAD -> USD");
+        await expect(run).rejects.toThrow("split line");
+        expect(createdLeg(ctx, "acc-usd")).toBeUndefined();
+      });
     });
   });
 });

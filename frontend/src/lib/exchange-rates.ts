@@ -5,6 +5,9 @@ import {
   invalidateCache,
   invalidateScheduledFxReadModel,
 } from './apiCache';
+import type { CurrencyKind } from './currency-kind';
+
+export { CURRENCY_KINDS, type CurrencyKind } from './currency-kind';
 
 export interface ExchangeRate {
   id: number;
@@ -16,17 +19,34 @@ export interface ExchangeRate {
 }
 
 /**
- * The exchange rate providers a deployment can name in `FX_PROVIDERS`, mirrored
- * from the backend's `FX_PROVIDER_NAMES`
+ * The fiat exchange rate providers the server's chain asks, mirrored from the
+ * backend's `FX_PROVIDER_NAMES`
  * (`backend/src/currencies/providers/fx-provider.interface.ts`) and held to it
  * by a contract test. The labels are this client's translations, keyed by name.
  */
-export const FX_PROVIDER_NAMES = ['frankfurter', 'yahoo'] as const;
+export const FX_PROVIDER_NAMES = ['euro_fixed', 'frankfurter_v2', 'yahoo'] as const;
 
 export type FxProviderName = (typeof FX_PROVIDER_NAMES)[number];
 
 export function isFxProviderName(name: string): name is FxProviderName {
   return (FX_PROVIDER_NAMES as readonly string[]).includes(name);
+}
+
+/**
+ * The providers the server's chain carries after the fiat ones, mirrored from
+ * the backend's `PAIR_PROVIDER_NAMES` (same file as above) and held to it by
+ * the same contract test.
+ */
+export const PAIR_PROVIDER_NAMES = ['crypto'] as const;
+
+export type PairProviderName = (typeof PAIR_PROVIDER_NAMES)[number];
+
+/** Any provider the status endpoint may report, fiat or pair. */
+export type RateProviderName = FxProviderName | PairProviderName;
+
+/** Whether this client has a label for `name` (`page.providers.names.<name>`). */
+export function isRateProviderName(name: string): name is RateProviderName {
+  return isFxProviderName(name) || (PAIR_PROVIDER_NAMES as readonly string[]).includes(name);
 }
 
 /** One configured provider: `name` identifies it, `source` is the slug its rows carry. */
@@ -41,6 +61,7 @@ export interface ExchangeRateStatus {
   providers: FxProviderDescription[];
 }
 
+
 export interface CurrencyInfo {
   code: string;
   name: string;
@@ -49,6 +70,13 @@ export interface CurrencyInfo {
   isActive: boolean;
   isSystem: boolean;
   createdAt: string;
+  kind: CurrencyKind;
+  /**
+   * The Yahoo `<COIN>-<FIAT>` pair a `CRYPTO` currency is priced from (`BTC-EUR`);
+   * always null on a `FIAT` row, and null on a coin no provider quotes, which
+   * leaves it without an exchange rate.
+   */
+  quoteSymbol: string | null;
 }
 
 export interface CreateCurrencyData {
@@ -57,6 +85,8 @@ export interface CreateCurrencyData {
   symbol: string;
   decimalPlaces?: number;
   isActive?: boolean;
+  kind?: CurrencyKind;
+  quoteSymbol?: string | null;
 }
 
 export interface UpdateCurrencyData {
@@ -64,6 +94,9 @@ export interface UpdateCurrencyData {
   symbol?: string;
   decimalPlaces?: number;
   isActive?: boolean;
+  /** Refused by the server (`currencies.kindInUse`) once anything references the code. */
+  kind?: CurrencyKind;
+  quoteSymbol?: string | null;
 }
 
 export interface CurrencyLookupResult {
@@ -113,6 +146,70 @@ export interface StoredRateList {
   from: string;
   to: string;
   rates: StoredRate[];
+  truncated: boolean;
+  limit: number;
+}
+
+/**
+ * How much of the reader's own ledger is in one currency
+ * (`GET /currencies/:code/usage`).
+ *
+ * A transaction uses the currency when it is posted in an account denominated
+ * in it or was paid in it from another account; VOID rows and split lines are
+ * not counted. The totals are gross: each transaction's absolute amount, so an
+ * expense and its refund add up to the money that moved.
+ *
+ * `totalInReportingCurrency` converts each row at its own rate where it has one
+ * and at the market rate on its date otherwise, and is `null` while any row has
+ * no rate: `knownReportingSubtotal` then carries what did convert, and
+ * `missingPairs` names what is missing. `totalInCurrency` is `null` only when a
+ * foreign entry carries no amount in the currency.
+ */
+export interface CurrencyUsageSummary {
+  code: string;
+  reportingCurrency: string;
+  transactionCount: number;
+  firstTransactionDate: string | null;
+  lastTransactionDate: string | null;
+  totalInCurrency: number | null;
+  totalInReportingCurrency: number | null;
+  knownReportingSubtotal: number;
+  unconvertedCount: number;
+  missingPairs: string[];
+  /**
+   * Provisional transfer legs (an imported estimate) among the rows, so inside
+   * both totals. The figures include them; absent is no information.
+   */
+  provisionalCount?: number;
+}
+
+/**
+ * A rate one of the reader's own transactions settled at, stated as
+ * reporting-currency units per 1 unit of the currency, the direction the
+ * stored rates are listed in. `foreignEntry` is a payment entered in one of
+ * the two currencies and posted in the other; `transfer` is a transfer whose
+ * two legs posted in the two currencies.
+ */
+export interface TransactionRate {
+  transactionId: string;
+  rateDate: string;
+  rate: number;
+  kind: 'foreignEntry' | 'transfer';
+  accountName: string;
+  payeeName: string | null;
+  /**
+   * The stored market rate for `rateDate`, in the same direction: the newest
+   * stored observation on or before it within the server's age bound. `null`
+   * when no stored rate applies to the date, never the settled rate itself.
+   */
+  marketRate: number | null;
+}
+
+/** Newest first, bounded by the server's `limit`. */
+export interface TransactionRateList {
+  code: string;
+  reportingCurrency: string;
+  rates: TransactionRate[];
   truncated: boolean;
   limit: number;
 }
@@ -205,7 +302,7 @@ export const exchangeRatesApi = {
 
   // Every stored rate for `code` against the caller's reporting currency,
   // newest date first. Not deduped, for the same reason `getRateCoverage` is
-  // not: the dialog re-reads it straight after a fill wrote rows, and a cached
+  // not: the detail page re-reads it straight after a fill wrote rows, and a cached
   // answer would describe the history it just replaced. If it is ever cached,
   // its key must start with `exchange-rates:` so the invalidation below keeps
   // covering it.
@@ -213,6 +310,23 @@ export const exchangeRatesApi = {
     const response = await apiClient.get<StoredRateList>('/currencies/exchange-rates/stored', {
       params: { code },
     });
+    return response.data;
+  },
+
+  // The currency detail page's ledger figures. Not deduped: they describe the
+  // reader's own transactions, which the page re-reads after an undo or an AI
+  // action changed them.
+  getCurrencyUsageSummary: async (code: string): Promise<CurrencyUsageSummary> => {
+    const response = await apiClient.get<CurrencyUsageSummary>(
+      `/currencies/${encodeURIComponent(code)}/usage`,
+    );
+    return response.data;
+  },
+
+  getTransactionRates: async (code: string): Promise<TransactionRateList> => {
+    const response = await apiClient.get<TransactionRateList>(
+      `/currencies/${encodeURIComponent(code)}/transaction-rates`,
+    );
     return response.data;
   },
 

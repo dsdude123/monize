@@ -13,16 +13,17 @@
     "summaryNetUnpriceable": "Nie udało się wyznaczyć kwoty jednego lub więcej harmonogramów",
     "summaryDueNow": "Do zapłaty teraz",
     "loadingText": "Wczytywanie zaplanowanych transakcji...",
-    "chartUnavailable": "Wykres chwilowo niedostępny"
+    "chartUnavailable": "Wykres chwilowo niedostępny",
+    "eyebrow": "Cykliczne"
   },
   "viewTabs": {
     "filterLabel": "Typ harmonogramu",
     "filterAll": "Wszystkie ({count})",
     "filterBills": "Rachunki ({count})",
     "filterDeposits": "Wpłaty ({count})",
-    "todayButton": "Dzisiaj",
-    "previousMonth": "Poprzedni miesiąc",
-    "nextMonth": "Następny miesiąc"
+    "chipBills": "Rachunki",
+    "chipDeposits": "Wpłaty",
+    "clearType": "Pokaż wszystkie typy harmonogramów"
   },
   "form": {
     "titleNew": "Nowa zaplanowana transakcja",
@@ -55,7 +56,15 @@
     "legendAriaLabel": "Linie prognozy",
     "tooltipTransactionForAccount": "{name} ({account})",
     "unavailableMissingRates": "Tej prognozy nie można pokazać w {displayCurrency}: brak kursu wymiany dla {currencies}, a prognozowane saldo opiera się na każdym wcześniejszym dniu. Dodaj kurs lub wybierz konto jednowalutowe.",
-    "untitledTransaction": "Transakcja"
+    "untitledTransaction": "Transakcja",
+    "tooltipEstimated": "(szacowane)",
+    "unavailableUnknownEstimates": "Tej prognozy nie można jeszcze pokazać: szacowana kwota jednego z rachunków jest nieznana, a prognozowane saldo opiera się na każdym wcześniejszym dniu. Wprowadź kwotę tego wystąpienia albo wyłącz Szacuj w rachunku.",
+    "unknownEstimateItem": "{name}: {reason}",
+    "unavailableUnknownLoanPrincipal": "Nie można wyświetlić prognozy, ponieważ nie znamy części kapitałowej jednej z rat w tym okresie.",
+    "unknownLoanPrincipalItem": "{name}: {reason}",
+    "loanProjectionsFailed": "Nie udało się wczytać spłat kredytu dla {names}.",
+    "loanProjectionsRetry": "Spróbuj ponownie",
+    "unavailableCrossCurrencyCredits": "Tej prognozy nie można jeszcze pokazać: część płatności trafia na konto w innej walucie, a kwota, która tam wpływa, jest ustalana w chwili zaksięgowania płatności, więc nie można jej zaprognozować z wyprzedzeniem. Dotyczy: {names}."
   },
   "calendar": {
     "days": {
@@ -74,5 +83,18 @@
     "notFound": "Nie znaleziono zaplanowanej płatności",
     "loadFailed": "Nie udało się wczytać zaplanowanych transakcji",
     "overridesDeleteFailed": "Nie udało się usunąć wyjątków"
+  },
+  "toolbar": {
+    "showing": "Wyświetlanie <b>{shown}</b> z <b>{total}</b> rachunków i wpłat",
+    "exportButton": "Eksportuj",
+    "exportTitle": "Eksportuj rachunki i wpłaty do CSV",
+    "exported": "{count, plural, one {Wyeksportowano # harmonogram} few {Wyeksportowano # harmonogramy} many {Wyeksportowano # harmonogramów} other {Wyeksportowano # harmonogramu}}"
+  },
+  "outlook": {
+    "title": "Najbliższe czternaście dni",
+    "stripLabel": "Zaplanowane rachunki i wpłaty w ciągu najbliższych czternastu dni: wpływy nad linią, wydatki pod nią",
+    "today": "Dziś",
+    "nextUpOn": "Następne, {date}",
+    "daysLabel": "Najbliższe czternaście dni, jeden znacznik na dzień"
   }
 }

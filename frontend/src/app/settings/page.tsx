@@ -5,6 +5,7 @@ import toast from 'react-hot-toast';
 import { useTranslations } from 'next-intl';
 import { PageLayout } from '@/components/layout/PageLayout';
 import { PageHeader } from '@/components/layout/PageHeader';
+import { SETTINGS_SECTION_IDS } from '@/lib/settings-sections';
 import { CARD_CLASS, HOVER_ROW_ON_CARD } from '@/components/ui/Card';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 import { ProfileSection } from '@/components/settings/ProfileSection';
@@ -14,6 +15,7 @@ import { SecuritySection } from '@/components/settings/SecuritySection';
 import { DangerZoneSection } from '@/components/settings/DangerZoneSection';
 import { BackupRestoreSection } from '@/components/settings/BackupRestoreSection';
 import { ApiAccessSection } from '@/components/settings/ApiAccessSection';
+import { ConnectedAppsSection } from '@/components/settings/ConnectedAppsSection';
 import { PayeeLookupSection } from '@/components/settings/payee-lookup/PayeeLookupSection';
 import { HelpSection } from '@/components/settings/HelpSection';
 import { AboutSection } from '@/components/settings/AboutSection';
@@ -28,31 +30,8 @@ import { useAuthStore } from '@/store/authStore';
 import { createLogger } from '@/lib/logger';
 import { getErrorMessage } from '@/lib/errors';
 import Link from 'next/link';
-import { docsUrl } from '@/lib/docs-links';
 
 const logger = createLogger('Settings');
-
-const SETTINGS_SECTION_IDS = [
-  { id: 'profile', navKey: 'profile', demoVisible: false },
-  { id: 'preferences', navKey: 'preferences', demoVisible: true },
-  { id: 'notifications', navKey: 'notifications', demoVisible: true },
-  { id: 'security', navKey: 'security', demoVisible: false },
-  { id: 'shared-access', navKey: 'sharedAccess', href: '/settings/shared-access', demoVisible: false },
-  { id: 'emergency-access', navKey: 'emergencyAccess', href: '/settings/emergency-access', demoVisible: false },
-  { id: 'api-access', navKey: 'apiAccess', demoVisible: false },
-  { id: 'ai-settings', navKey: 'aiSettings', href: '/settings/ai', demoVisible: false },
-  { id: 'bank-sync', navKey: 'bankSync', href: '/settings/bank-sync', demoVisible: false },
-  { id: 'email-receipts', navKey: 'emailReceipts', href: '/email-receipts', demoVisible: false },
-  { id: 'payee-lookup', navKey: 'payeeLookup', demoVisible: false },
-  // Manual export/restore for the current user's own data. Automatic-backup
-  // configuration is a deployment/operator concern and lives on its own
-  // admin-only surface (Admin -> Backups, `/admin/backups`), not here.
-  { id: 'backup-restore', navKey: 'backupRestore', demoVisible: false },
-  { id: 'help', navKey: 'help', demoVisible: false },
-  { id: 'tours', navKey: 'tours', href: '/settings/tours', demoVisible: true },
-  { id: 'about', navKey: 'about', demoVisible: true },
-  { id: 'danger-zone', navKey: 'dangerZone', variant: 'danger' as const, demoVisible: false },
-] as const;
 
 export default function SettingsPage() {
   return (
@@ -122,7 +101,7 @@ function DelegateSecurityView() {
     return (
       <PageLayout>
         <main className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-12 pt-6 pb-8">
-          <PageHeader title={t('title')} />
+          <PageHeader title={t('title')} help="settings" floatingBar={false} />
           <p className="text-sm text-gray-600 dark:text-gray-300">
             {t('delegateSecurityError')}
           </p>
@@ -141,7 +120,7 @@ function DelegateSecurityView() {
   return (
     <PageLayout>
       <main className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-12 pt-6 pb-8">
-        <PageHeader title={t('title')} />
+        <PageHeader title={t('title')} help="settings" floatingBar={false} />
         <div id="security">
           <SecuritySection
             user={user}
@@ -243,6 +222,14 @@ function OwnerSettingsView() {
     }
   }, [setActiveSection]);
 
+  // A `/settings#section` link (the command palette) lands before the sections
+  // exist, so the browser's own jump to the anchor finds nothing.
+  useEffect(() => {
+    if (isLoading) return;
+    const id = window.location.hash.slice(1);
+    if (id) document.getElementById(id)?.scrollIntoView({ block: 'start' });
+  }, [isLoading]);
+
   if (isLoading) {
     return (
       <PageLayout>
@@ -258,7 +245,8 @@ function OwnerSettingsView() {
   return (
     <PageLayout>
       <main className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-12 pt-6 pb-8">
-        <PageHeader title={t('title')} helpUrl={docsUrl('settings')} />
+        {/* The section nav is this page's sticky chrome; a pinned bar would cover it. */}
+        <PageHeader title={t('title')} help='settings' floatingBar={false} />
 
         {isDemoMode && (
           <div className="bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-lg p-6 mb-6">
@@ -272,7 +260,7 @@ function OwnerSettingsView() {
         )}
 
         {/* Mobile section dropdown */}
-        <div className="lg:hidden sticky top-[calc(4rem-var(--app-header-offset,0px))] z-20 -mx-4 px-4 py-2 bg-gray-50 dark:bg-gray-900 border-b border-gray-200 dark:border-gray-700 mb-6">
+        <div className="lg:hidden sticky top-[calc(4rem+env(safe-area-inset-top)-var(--app-header-offset,0px))] z-20 -mx-4 px-4 py-2 bg-gray-50 dark:bg-gray-900 border-b border-gray-200 dark:border-gray-700 mb-6">
           <SettingsNav
             sections={visibleSections}
             activeSection={activeSection}
@@ -284,7 +272,7 @@ function OwnerSettingsView() {
         <div className="lg:flex lg:gap-10">
           {/* Desktop sidebar */}
           <aside className="hidden lg:block lg:w-52 shrink-0">
-            <div className="sticky top-[calc(5.5rem-var(--app-header-offset,0px))]">
+            <div className="sticky top-[calc(5.5rem+env(safe-area-inset-top)-var(--app-header-offset,0px))]">
               <SettingsNav
                 sections={visibleSections}
                 activeSection={activeSection}
@@ -295,7 +283,7 @@ function OwnerSettingsView() {
           </aside>
 
           {/* Content column */}
-          <div className="flex-1 min-w-0">
+          <div className="ui-settings-main flex-1 min-w-0">
             {user && !isDemoMode && (
               <div id="profile" className="scroll-mt-32 lg:scroll-mt-22">
                 <ProfileSection
@@ -338,10 +326,16 @@ function OwnerSettingsView() {
             )}
 
             {!isDemoMode && (
+              <div id="connected-apps" className="scroll-mt-32 lg:scroll-mt-22">
+                <ConnectedAppsSection />
+              </div>
+            )}
+
+            {!isDemoMode && (
               <div id="shared-access" className="scroll-mt-32 lg:scroll-mt-22">
                 <Link
                   href="/settings/shared-access"
-                  className="block bg-white dark:bg-gray-800 shadow dark:shadow-gray-700/50 rounded-lg p-6 mb-6 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+                  className={`${CARD_CLASS} block p-6 mb-6 ${HOVER_ROW_ON_CARD}`}
                 >
                   <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-1">
                     {t('sharedAccessCard.title')}
@@ -357,7 +351,7 @@ function OwnerSettingsView() {
               <div id="emergency-access" className="scroll-mt-32 lg:scroll-mt-22">
                 <Link
                   href="/settings/emergency-access"
-                  className="block bg-white dark:bg-gray-800 shadow dark:shadow-gray-700/50 rounded-lg p-6 mb-6 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+                  className={`${CARD_CLASS} block p-6 mb-6 ${HOVER_ROW_ON_CARD}`}
                 >
                   <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-1">
                     {t('emergencyAccessCard.title')}
@@ -379,7 +373,7 @@ function OwnerSettingsView() {
               <div id="ai-settings" className="scroll-mt-32 lg:scroll-mt-22">
                 <Link
                   href="/settings/ai"
-                  className="block bg-white dark:bg-gray-800 shadow dark:shadow-gray-700/50 rounded-lg p-6 mb-6 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+                  className={`${CARD_CLASS} block p-6 mb-6 ${HOVER_ROW_ON_CARD}`}
                 >
                   <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-1">
                     {t('aiSettingsCard.title')}
@@ -395,7 +389,7 @@ function OwnerSettingsView() {
               <div id="bank-sync" className="scroll-mt-32 lg:scroll-mt-22">
                 <Link
                   href="/settings/bank-sync"
-                  className="block bg-white dark:bg-gray-800 shadow dark:shadow-gray-700/50 rounded-lg p-6 mb-6 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+                  className={`${CARD_CLASS} block p-6 mb-6 ${HOVER_ROW_ON_CARD}`}
                 >
                   <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-1">
                     {t('bankSyncCard.title')}
@@ -429,6 +423,22 @@ function OwnerSettingsView() {
               </div>
             )}
 
+            {!isDemoMode && (
+              <div id="documents" className="scroll-mt-32 lg:scroll-mt-22">
+                <Link
+                  href="/settings/documents"
+                  className={`${CARD_CLASS} block p-6 mb-6 ${HOVER_ROW_ON_CARD}`}
+                >
+                  <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-1">
+                    {t('documentsCard.title')}
+                  </h2>
+                  <p className="text-sm text-gray-500 dark:text-gray-400">
+                    {t('documentsCard.description')}
+                  </p>
+                </Link>
+              </div>
+            )}
+
             {!isDemoMode && user && (
               <div id="backup-restore" className="scroll-mt-32 lg:scroll-mt-22">
                 <BackupRestoreSection user={user} />
@@ -442,7 +452,7 @@ function OwnerSettingsView() {
             <div id="tours" className="scroll-mt-32 lg:scroll-mt-22">
               <Link
                 href="/settings/tours"
-                className="block bg-white dark:bg-gray-800 shadow dark:shadow-gray-700/50 rounded-lg p-6 mb-6 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+                className={`${CARD_CLASS} block p-6 mb-6 ${HOVER_ROW_ON_CARD}`}
               >
                 <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-1">
                   {t('toursCard.title')}

@@ -4,6 +4,8 @@ import {
   toLogicalAccountPortfolio,
   holdingsValuationIncomplete,
   formatAccountOptionLabel,
+  cashBalanceOf,
+  securitiesValueOf,
   LogicalAccountPortfolio,
 } from './logical-accounts';
 import { countLogicalAccounts } from './account-utils';
@@ -420,6 +422,58 @@ describe('toLogicalAccountPortfolio completeness', () => {
   });
 });
 
+describe('cashBalanceOf and securitiesValueOf', () => {
+  it('splits a pair into the cash half and the securities', () => {
+    const [entity] = buildLogicalAccounts(
+      pair('tfsa', { cash: { currentBalance: 250 } }),
+      strip,
+      portfolio({ 'tfsa-brok': 9000 }),
+    );
+    expect(entity.combinedValue).toBe(9250);
+    expect(cashBalanceOf(entity)).toBe(250);
+    expect(securitiesValueOf(entity)).toBe(9000);
+  });
+
+  it('reads no securities in a pair that holds only cash', () => {
+    const [entity] = buildLogicalAccounts(
+      pair('tfsa', { cash: { currentBalance: 250 } }),
+      strip,
+      portfolio({ 'tfsa-brok': 0 }),
+    );
+    expect(securitiesValueOf(entity)).toBe(0);
+    expect(cashBalanceOf(entity)).toBe(250);
+  });
+
+  it('reads unknown securities as null, not as the cash alone', () => {
+    const [entity] = buildLogicalAccounts(
+      pair('tfsa', { cash: { currentBalance: 250 } }),
+      strip,
+      portfolio({ 'tfsa-brok': 9000 }, { 'tfsa-brok': 1 }),
+    );
+    expect(securitiesValueOf(entity)).toBeNull();
+  });
+
+  it('counts positions by quantity when the caller supplies them', () => {
+    const [entity] = buildLogicalAccounts(pair('tfsa'), strip, {
+      ...portfolio({ 'tfsa-brok': 0 }),
+      positionCounts: new Map([['tfsa-brok', 2]]),
+    });
+    expect(securitiesValueOf(entity)).toBe(0);
+    expect(entity.positionCount).toBe(2);
+  });
+
+  it('leaves positionCount out when no counts were supplied', () => {
+    const [entity] = buildLogicalAccounts(pair('tfsa'), strip, portfolio({ 'tfsa-brok': 0 }));
+    expect(entity.positionCount).toBeUndefined();
+  });
+
+  it('gives a non-investment account its own balance and no securities', () => {
+    const [entity] = buildLogicalAccounts([account('chq', { currentBalance: -42.1 })], strip);
+    expect(cashBalanceOf(entity)).toBe(-42.1);
+    expect(securitiesValueOf(entity)).toBe(0);
+  });
+});
+
 describe('holdingsValuationIncomplete', () => {
   it('is true for an unpriced count, an incomplete id, and neither otherwise', () => {
     const counts = new Map([['p', 1], ['q', 0]]);
@@ -438,11 +492,38 @@ describe('formatAccountOptionLabel', () => {
     expect(formatAccountOptionLabel(cash, strip)).toBe('TFSA (CAD)');
   });
 
+  it('keeps each half of a pair, in the supplied words, when given halfSuffixes', () => {
+    const [brokerage, cash] = pair('TFSA');
+    const halfSuffixes = { brokerage: 'Courtage', cash: 'Comptant' };
+
+    expect(formatAccountOptionLabel(brokerage, strip, 'Closed', { halfSuffixes })).toBe(
+      'TFSA - Courtage (CAD)',
+    );
+    expect(formatAccountOptionLabel(cash, strip, 'Closed', { halfSuffixes })).toBe(
+      'TFSA - Comptant (CAD)',
+    );
+    expect(
+      formatAccountOptionLabel(account('chq', { name: 'Chequing' }), strip, 'Closed', { halfSuffixes }),
+    ).toBe('Chequing (CAD)');
+  });
+
   it('marks a closed account with the caller supplied label', () => {
     const closed = account('chq', { name: 'Chequing', isClosed: true });
 
     expect(formatAccountOptionLabel(closed, strip, 'Fermé')).toBe(
       'Chequing (CAD) (Fermé)',
     );
+  });
+
+  it('shows the currency only for an account outside the default currency', () => {
+    const cad = account('chq', { name: 'Chequing' });
+    const usd = account('usd', { name: 'US Chequing', currencyCode: 'USD' });
+
+    expect(
+      formatAccountOptionLabel(cad, strip, 'Closed', { defaultCurrency: 'CAD' }),
+    ).toBe('Chequing');
+    expect(
+      formatAccountOptionLabel(usd, strip, 'Closed', { defaultCurrency: 'CAD' }),
+    ).toBe('US Chequing (USD)');
   });
 });

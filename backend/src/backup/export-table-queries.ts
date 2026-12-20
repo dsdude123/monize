@@ -1,4 +1,7 @@
 import { SHARED_EXPORT_GROUPS, exportedAttachment } from "./shared-backup";
+import { BUDGET_EXPORTS } from "./export-table-queries.budgets";
+import { CATEGORY_TAX_LINE_FILTER_EXPORTS } from "./export-table-queries.category-tax";
+import { RETIREMENT_PLAN_EXPORTS } from "./export-table-queries.retirement-plans";
 /**
  * What a backup reads, in the order it is read, plus the tables it deliberately
  * does not read.
@@ -101,6 +104,7 @@ export const INTENTIONALLY_EXCLUDED_TABLES: ReadonlySet<string> = new Set([
   "users", // the account row itself; a restore targets an existing user
   "action_history", // undo/redo log, wiped on restore (not undoable to prior state)
   "ai_insights", // regenerable AI cache
+  "dashboard_trivia", // rebuilt daily from the ledger
   "ai_usage_logs", // usage telemetry, not user content
   // The OPERATOR's Google Places counter. Deliberately not exported while
   // `payee_lookup_usage` beside it is: this row has no `user_id`, it counts a
@@ -139,6 +143,10 @@ export const INTENTIONALLY_EXCLUDED_TABLES: ReadonlySet<string> = new Set([
   // backup's size by the size of whatever was last uploaded.
   "import_staged_files",
   "import_jobs",
+  // A restore's own status row (issue #3077): it describes one restore on this
+  // deployment and is purged a day after it finishes. Carried in a backup it
+  // would report a restore the machine it lands on never ran.
+  "restore_runs",
   "personal_access_tokens", // auth credentials -- never exported
   "refresh_tokens", // auth session tokens -- never exported
   "trusted_devices", // 2FA device registrations -- never exported
@@ -160,6 +168,9 @@ export const INTENTIONALLY_EXCLUDED_TABLES: ReadonlySet<string> = new Set([
   "bank_sync_credentials",
   // Provider request reservations are instance-local quota state, not portable financial data.
   "bank_sync_provider_requests",
+  // Stored SimpleFIN downloads (issue #3134) are encrypted under this
+  // instance's ENCRYPTION_KEY and expire within 24 hours: a cache, not data.
+  "bank_sync_simplefin_reads",
   "bank_sync_connections",
   "bank_sync_accounts",
   "bank_sync_imported_transactions",
@@ -377,8 +388,27 @@ export function buildExportTableQueries(
       sql: "SELECT * FROM calendar_day_notes WHERE user_id = $1 ORDER BY note_date",
     },
     {
+      // Before categories, which reference groups, forms and lines; a line
+      // after the form it belongs to.
+      key: "category_groups",
+      sql: "SELECT * FROM category_groups WHERE user_id = $1 ORDER BY name, id",
+    },
+    {
+      key: "tax_forms",
+      sql: "SELECT * FROM tax_forms WHERE user_id = $1 ORDER BY name, id",
+    },
+    {
+      key: "tax_form_lines",
+      sql: "SELECT * FROM tax_form_lines WHERE user_id = $1 ORDER BY tax_form_id, line_number, name, id",
+    },
+    {
       key: "categories",
       sql: "SELECT * FROM categories WHERE user_id = $1 ORDER BY parent_id NULLS FIRST, name",
+    },
+    {
+      // After the categories, forms and lines every link references.
+      key: "category_tax_lines",
+      sql: "SELECT * FROM category_tax_lines WHERE user_id = $1 ORDER BY category_id, position, created_at, id",
     },
     {
       // Columns are listed rather than `SELECT *` because logo_data is BYTEA:
@@ -392,7 +422,7 @@ export function buildExportTableQueries(
                    contact_lookup_at, contact_lookup_source,
                    encode(logo_data, 'base64') AS logo_data,
                    logo_content_type, has_logo, logo_fetched_at,
-                   is_active, created_at
+                   is_active, created_at, abbreviations
             FROM payees WHERE user_id = $1 ORDER BY name`,
     },
     {
@@ -423,6 +453,8 @@ export function buildExportTableQueries(
       key: "tags",
       sql: "SELECT * FROM tags WHERE user_id = $1 ORDER BY name",
     },
+    ...CATEGORY_TAX_LINE_FILTER_EXPORTS,
+    ...RETIREMENT_PLAN_EXPORTS,
     {
       // The user's rules. Their account, payee, category and tag ids live in
       // the condition/actions JSONB rather than in foreign keys, and the
@@ -463,6 +495,42 @@ export function buildExportTableQueries(
     {
       key: "warranty_claims",
       sql: "SELECT * FROM warranty_claims WHERE user_id = $1 ORDER BY claim_date, created_at, id",
+    },
+    {
+      // Delivery tracking (docs/specs/delivery-tracking.md section 3): the
+      // packages and every status observed for them, so their history does
+      // not depend on the stored emails, which a backup does not carry. An
+      // event's `email_receipt_id` travels as written; the restore keeps it
+      // only where the restoring user still has that email
+      // (`relinkRestoredDeliveryEvents`).
+      key: "deliveries",
+      sql: "SELECT * FROM deliveries WHERE user_id = $1 ORDER BY created_at, id",
+    },
+    {
+      key: "delivery_events",
+      sql: "SELECT * FROM delivery_events WHERE user_id = $1 ORDER BY occurred_at, created_at, id",
+    },
+    {
+      // An account's statements (one per statement date). Restored after
+      // accounts and before transaction_attachments, whose rows can name a
+      // statement as their parent.
+      key: "account_statements",
+      sql: "SELECT * FROM account_statements WHERE user_id = $1 ORDER BY account_id, statement_date, id",
+    },
+    {
+      // The deleted-transactions audit (issue #777): the user's own record of
+      // what they removed, kept for as long as the account exists. Ids inside it
+      // name rows that no longer exist and are not references.
+      // `deleted_by` travels only when it is the owner: another user's id means
+      // nothing in the file, and `deleted_by_kind` keeps the relation.
+      key: "deleted_transactions",
+      sql: `SELECT id, user_id, transaction_id, account_id, account_name,
+                   transaction_date, amount, currency_code, payee_name,
+                   category_name, description, is_transfer, snapshot,
+                   CASE WHEN deleted_by = user_id THEN deleted_by END AS deleted_by,
+                   deleted_by_kind, deleted_via, deleted_at, restored_at,
+                   superseded_by
+              FROM deleted_transactions WHERE user_id = $1 ORDER BY deleted_at, id`,
     },
     {
       // Attachment metadata. Restored after transactions (FK) and before
@@ -532,6 +600,12 @@ export function buildExportTableQueries(
             WHERE st.user_id = $1`,
     },
     {
+      // A scheduled trade's template charge lines: its investment_commission
+      // is their sum, and posting reads them, not the figure.
+      key: "scheduled_investment_charges",
+      sql: "SELECT * FROM scheduled_investment_charges WHERE user_id = $1",
+    },
+    {
       key: "scheduled_transaction_split_tags",
       sql: `SELECT stst.* FROM scheduled_transaction_split_tags stst
             JOIN scheduled_transaction_splits sts ON stst.scheduled_transaction_split_id = sts.id
@@ -542,6 +616,11 @@ export function buildExportTableQueries(
       // After the scheduled tables and categories it references.
       key: "payroll_deduction_rules",
       sql: "SELECT * FROM payroll_deduction_rules WHERE user_id = $1 ORDER BY created_at, id",
+    },
+    {
+      // After the rules it references.
+      key: "payroll_deduction_rule_periods",
+      sql: "SELECT * FROM payroll_deduction_rule_periods WHERE user_id = $1 ORDER BY rule_id, period_start",
     },
     { key: "securities", sql: "SELECT * FROM securities WHERE user_id = $1" },
     {
@@ -565,6 +644,12 @@ export function buildExportTableQueries(
       key: "investment_transactions",
       sql: "SELECT * FROM investment_transactions WHERE user_id = $1",
     },
+    // The row's charge lines: its commission is their sum (INV-CHARGE-001),
+    // so a backup that kept the row and not its lines could not be restored.
+    {
+      key: "investment_transaction_charges",
+      sql: "SELECT * FROM investment_transaction_charges WHERE user_id = $1",
+    },
     {
       // Join tags between securities and tags. Owned transitively via the
       // securities/tags rows, so scope by the security's owner.
@@ -578,29 +663,15 @@ export function buildExportTableQueries(
       sql: "SELECT * FROM loan_rate_changes WHERE user_id = $1",
     },
     {
+      // After the accounts and categories it references.
+      key: "loan_fees",
+      sql: "SELECT * FROM loan_fees WHERE user_id = $1 ORDER BY created_at, id",
+    },
+    {
       key: "loan_scenarios",
       sql: "SELECT * FROM loan_scenarios WHERE user_id = $1",
     },
-    { key: "budgets", sql: "SELECT * FROM budgets WHERE user_id = $1" },
-    {
-      key: "budget_categories",
-      sql: `SELECT bc.* FROM budget_categories bc
-            JOIN budgets b ON bc.budget_id = b.id
-            WHERE b.user_id = $1`,
-    },
-    {
-      key: "budget_periods",
-      sql: `SELECT bp.* FROM budget_periods bp
-            JOIN budgets b ON bp.budget_id = b.id
-            WHERE b.user_id = $1`,
-    },
-    {
-      key: "budget_period_categories",
-      sql: `SELECT bpc.* FROM budget_period_categories bpc
-            JOIN budget_periods bp ON bpc.budget_period_id = bp.id
-            JOIN budgets b ON bp.budget_id = b.id
-            WHERE b.user_id = $1`,
-    },
+    ...BUDGET_EXPORTS,
     {
       key: "notifications",
       sql: "SELECT * FROM notifications WHERE user_id = $1",
@@ -696,6 +767,25 @@ export function buildExportTableQueries(
     {
       key: "gem_strategy_signals",
       sql: "SELECT * FROM gem_strategy_signals WHERE user_id = $1",
+    },
+    // KMyMoney sync keys (docs/specs/kmymoney-sync.md section 9): a restored
+    // profile keeps them, so its next upload syncs instead of doubling. After
+    // every row they reference; the keyless marker travels like any row.
+    {
+      key: "kmy_sync_files",
+      sql: "SELECT * FROM kmy_sync_files WHERE user_id = $1 ORDER BY created_at, id",
+    },
+    {
+      key: "kmy_sync_entities",
+      sql: "SELECT * FROM kmy_sync_entities WHERE user_id = $1",
+    },
+    {
+      key: "kmy_sync_transactions",
+      sql: "SELECT * FROM kmy_sync_transactions WHERE user_id = $1",
+    },
+    {
+      key: "kmy_sync_transaction_rows",
+      sql: "SELECT * FROM kmy_sync_transaction_rows WHERE user_id = $1",
     },
   ];
 }

@@ -6,6 +6,7 @@
       "category": "Kategoria",
       "amount": "Kwota",
       "schedule": "Harmonogram",
+      "lastPaid": "Ostatnia płatność",
       "auto": "Auto-księgowanie",
       "actions": "Akcje"
     },
@@ -24,7 +25,25 @@
     "modifiedAmountTitle": "Zmodyfikowane dla następnego wystąpienia",
     "modifiedDateTitle": "Data zmieniona dla tego wystąpienia",
     "splitBadge": "Podział ({count})",
+    "splitTooltip": {
+      "heading": "Następne wystąpienie: {count, plural, one {# pozycja podziału} few {# pozycje podziału} many {# pozycji podziału} other {# pozycji podziału}}",
+      "line": "{label}: {amount}",
+      "lineMemo": "{label}: {amount} ({memo})",
+      "investment": "{action} {security}",
+      "amountUnknown": "kwota nieznana",
+      "amountPending": "obliczanie",
+      "amountAtPosting": "przeliczona po kursie z dnia zaksięgowania",
+      "unsplit": "Następne wystąpienie nie jest podzielone: zmieniono je tak, aby księgowało się w jednej kategorii.",
+      "loanLoading": "Obliczanie kapitału i odsetek tej płatności.",
+      "loanFailed": "Nie udało się wczytać kapitału i odsetek tej płatności. Otwórz to ponownie, aby spróbować jeszcze raz.",
+      "loanUnknown": "Nie można obliczyć kapitału i odsetek tej płatności. {reason}",
+      "loanPayment": "Ta płatność: {amount}"
+    },
     "autoPostBadge": "Wł.",
+    "autoPostNextOnBadge": "Następne wł.",
+    "autoPostNextOffBadge": "Następne wył.",
+    "autoPostNextOnTitle": "Wystąpienie z {date} zostanie zaksięgowane automatycznie, choć ten rachunek zwykle księgujesz ręcznie. Zmień to w Edytuj wystąpienie.",
+    "autoPostNextOffTitle": "Wystąpienie z {date} zostaje do zaksięgowania przez Ciebie, choć ten rachunek zwykle księguje się automatycznie. Zmień to w Edytuj wystąpienie.",
     "inactiveSuffix": " — Nieaktywne",
     "actionTitles": {
       "post": "Zaksięguj transakcję",
@@ -63,7 +82,8 @@
       "skipFailed": "Nie udało się pominąć wystąpienia",
       "deleteFailed": "Nie udało się usunąć"
     },
-    "foreignAmountTitle": "Kwota, którą nalicza odbiorca, w jego własnej walucie"
+    "foreignAmountTitle": "Kwota, którą nalicza odbiorca, w jego własnej walucie",
+    "estimatedLabel": "Szacowane"
   },
   "filters": {
     "label": "Filtry",
@@ -82,6 +102,7 @@
     "descriptionInvestment": "Zaksięguj {action} {security} na koncie {account}. Dostosuj ilość / cenę / sumę poniżej, jeśli to wystąpienie się różni.",
     "descriptionTransfer": "Zaksięguj przelew \"{name}\" z {sourceAccount} do {targetAccount}.",
     "descriptionRegular": "Zaksięguj \"{name}\" na {account}. Zmień wartości poniżej, jeśli to potrzebne tylko dla tego księgowania.",
+    "paymentWebsite": "Strona płatności: <link>{site}</link>",
     "transactionDateLabel": "Data transakcji",
     "todayButton": "Dzisiaj",
     "quantityLabel": "Ilość (jednostek)",
@@ -113,7 +134,8 @@
       "totalAmountRequired": "Kwota łączna jest wymagana",
       "splitsMinimum": "Transakcje podzielone wymagają co najmniej 2 podziałów",
       "splitsTotal": "Suma podziałów musi być równa kwocie transakcji",
-      "fxRateUnavailable": "Dla tej daty nie ma dostępnego kursu wymiany z {from} na {to}."
+      "fxRateUnavailable": "Dla tej daty nie ma dostępnego kursu wymiany z {from} na {to}.",
+      "estimateUnknown": "Szacowana kwota tego wystąpienia jest nieznana. Wprowadź kwotę, aby je zaksięgować."
     },
     "latestPlaceholder": "Ostatnia: {price}",
     "descriptionPlaceholder": "Opis...",
@@ -126,18 +148,21 @@
       "noRateWarning": "Nie znaleziono kursu wymiany z {from} na {to} w dniu {date}. Wybierz inną datę lub odśwież kursy.",
       "feeCaption": "Zawiera opłatę za transakcję zagraniczną {percent}% ({fee}).",
       "totalInCurrency": "Razem w {currency}"
-    }
+    },
+    "estimatedHint": "Ta kwota jest szacunkiem; zmień ją na faktycznie zapłaconą. {detail}"
   },
   "occurrencePicker": {
     "title": "Wybierz datę wystąpienia",
-    "description": "Wybierz, które wystąpienie \"{name}\" chcesz zmodyfikować:",
+    "description": "Wybierz, które wystąpienie \"{name}\" chcesz zmodyfikować. Zmiana jednego tutaj zastępuje tylko tę datę; każde inne wystąpienie dalej podąża za harmonogramem. <guide>Dowiedz się więcej</guide>.",
     "modifiedBadge": "Zmodyfikowane",
     "nextDueBadge": "Najbliższy termin",
     "dateMoved": "Data przeniesiona z {date}",
     "amountChange": "Kwota: {amount}",
     "categoryChange": "Kategoria: {category}",
     "noteChange": "Notatka: {note}",
-    "splitModified": "Podział zmodyfikowany"
+    "splitModified": "Podział zmodyfikowany",
+    "estimatedAmount": "Szacowane: {amount}",
+    "estimateUnknown": "Szacunek nieznany"
   },
   "loanOccurrence": {
     "loading": "Obliczanie płatności każdej raty.",
@@ -197,7 +222,11 @@
       "quantityRequired": "Ilość musi być większa od zera",
       "priceRequired": "Cena musi być większa od zera",
       "totalAmountRequired": "Kwota łączna jest wymagana"
-    }
+    },
+    "estimatedHint": "Ta kwota to szacunek dla tego wystąpienia. Pozostaw ją bez zmian, a wystąpienie będzie nadal podążać za szacunkiem w miarę napływu nowych płatności. {detail}",
+    "keepEstimate": "Zachowaj tę kwotę, nawet gdy nowe płatności zmienią szacunek",
+    "autoPostLabel": "Auto-księgowanie w terminie",
+    "autoPostNeedsAmount": "Wpisz kwotę tego wystąpienia, aby księgować je automatycznie. Dopóki opiera się na szacunku, potwierdzasz je, księgując je samodzielnie."
   },
   "form": {
     "tabs": {
@@ -224,7 +253,17 @@
       "CAPITAL_GAIN_SHORT": "Krótkoterminowy zysk kapitałowy",
       "CAPITAL_GAIN_LONG": "Długoterminowy zysk kapitałowy",
       "REDEEM": "Wykup CD/obligacji",
-      "RETURN_OF_CAPITAL": "Zwrot kapitału"
+      "RETURN_OF_CAPITAL": "Zwrot kapitału",
+      "SHORT_SELL": "Krótka sprzedaż",
+      "BUY_TO_COVER": "Odkup krótkiej pozycji",
+      "CAPITAL_GAIN_MEDIUM": "Średnioterminowy zysk kapitałowy",
+      "REINVEST_CAPITAL_GAIN_MEDIUM": "Reinwestycja średnioterminowych zysków kapitałowych",
+      "MISC_INCOME": "Pozostałe przychody",
+      "MISC_EXPENSE": "Pozostałe wydatki",
+      "OPTION_GRANT": "Przyznanie opcji",
+      "OPTION_VEST": "Nabycie uprawnień do opcji",
+      "OPTION_EXERCISE": "Wykonanie opcji",
+      "OPTION_EXPIRE": "Wygaśnięcie opcji"
     },
     "submitCreate": "Utwórz",
     "submitUpdate": "Zaktualizuj",
@@ -257,7 +296,7 @@
     "toAccountPlaceholder": "Wybierz konto docelowe...",
     "transferAmountLabel": "Kwota przelewu",
     "transferCategoryLabel": "Kategoria (opcjonalnie)",
-    "transferCategoryNote": "Opcjonalnie: skategoryzuj ten przelew (np. cykliczną wpłatę inwestycyjną), aby pojawił się w miesięcznym zestawieniu kategorii. Nie jest liczony jako przychód ani wydatek.",
+    "transferCategoryNote": "Opcjonalnie: skategoryzuj ten przelew (np. cykliczną wpłatę inwestycyjną). Kategoria przelewu wyświetla go w tej kategorii w miesięcznym zestawieniu kategorii. Nie liczy się jako przychód ani wydatek.",
     "actionLabel": "Akcja",
     "securityLabel": "Papier wartościowy",
     "securityPlaceholder": "Wybierz papier wartościowy...",
@@ -267,6 +306,7 @@
     "commissionLabel": "Prowizja",
     "totalValueLabel": "Wartość łączna",
     "fundingAccountLabel": "Konto finansujące (opcjonalnie)",
+    "fundingAccountTooltip": "Konto, na którym faktycznie rozlicza się gotówka z tego harmonogramu, a nie konto maklerskie powyżej: to, które obciąża lub zasila prognoza przepływów pieniężnych. Pozostaw puste, aby użyć własnego konta gotówkowego konta maklerskiego.",
     "fundingAccountPlaceholder": "Użyj gotówki maklerskiej (domyślnie)",
     "fundingAccountHelp": "Domyślnie używa gotówki konta inwestycyjnego. Wybierz inne konto, aby zamodelować wpłatę i zakup.",
     "endConditionTitle": "Warunek zakończenia (opcjonalnie)",
@@ -278,6 +318,8 @@
     "autoPostLabel": "Auto-księgowanie w terminie",
     "tagsLabel": "Tagi",
     "tagsPlaceholder": "Wybierz tagi...",
+    "paymentWebsiteLabel": "Strona płatności",
+    "paymentWebsitePlaceholder": "billpay.example.com",
     "createTagLabel": "Utwórz nowy tag...",
     "newTagTitle": "Nowy tag",
     "noPriceHistory": "Brak historii cen dla tego papieru. Wprowadź cenę ręcznie.",
@@ -295,24 +337,29 @@
       "selectTransferDestination": "Wybierz konto docelowe przelewu",
       "differentTransferAccounts": "Konto źródłowe i docelowe muszą być różne",
       "splitsMinimum": "Transakcje podzielone wymagają co najmniej 2 podziałów",
-      "splitsTotal": "Suma podziałów musi być równa kwocie transakcji",
       "brokerageAccountRequired": "Zaplanowane transakcje inwestycyjne wymagają konta maklerskiego",
       "securityRequired": "Ta akcja inwestycyjna wymaga papieru wartościowego",
       "quantityRequired": "Ilość musi być większa od zera",
       "priceRequired": "Cena musi być większa od zera",
       "totalAmountRequired": "Kwota łączna jest wymagana dla tej akcji",
-      "fxRateRequired": "Przed zapisaniem wprowadź kwotę w wybranej walucie. Kurs wymiany nie jest jeszcze dostępny."
+      "fxRateRequired": "Przed zapisaniem wprowadź kwotę w wybranej walucie. Kurs wymiany nie jest jeszcze dostępny.",
+      "estimateNeedsPayeeAndCategory": "Wybierz odbiorcę i kategorię, na podstawie których zostanie oszacowana kwota."
     },
     "fx": {
       "amountInCurrency": "Kwota w {currency}",
       "estimateCaption": "Około {total} przy 1 {from} = {rate} {to}.",
       "noRateWarning": "Nie znaleziono kursu wymiany z {from} na {to}. Wybierz inną walutę lub wprowadź kwotę w {to}.",
       "feeCaption": "Zawiera opłatę za transakcję zagraniczną {percent}% ({fee})."
-    }
+    },
+    "estimateLabel": "Szacuj",
+    "estimateTooltip": "Obliczaj kwotę każdego wystąpienia z płatności z ostatnich 24 miesięcy na rzecz tego odbiorcy w tej kategorii, miesiąc po miesiącu, aby rachunek droższy w niektórych miesiącach był tak prognozowany. Nadal możesz zmienić każde wystąpienie, a kwotę potwierdzasz przy księgowaniu.",
+    "estimateTooltipTransfer": "Wyliczaj kwotę każdego wystąpienia na podstawie przelewów na to konto z ostatnich 24 miesięcy. Gdy zadłużenie konta jest większe, płatność zostaje do niego podwyższona: na karcie kredytowej z dniem rozliczenia i dniem spłaty płatność za zamknięte zestawienie i za bieżący cykl, w pozostałych przypadkach najbliższa płatność. Nadal możesz zmienić każde wystąpienie, a kwotę potwierdzasz przy księgowaniu.",
+    "estimateDelegateDisabled": "Tylko właściciel może włączyć lub wyłączyć szacowanie: korzysta ono z płatności ze wszystkich kont właściciela.",
+    "estimatedAmountNote": "Obliczane automatycznie na podstawie historii płatności. {detail}",
+    "autoPostDisabledEstimate": "Szacowaną kwotę potwierdzasz przy księgowaniu, więc nie jest księgowana automatycznie."
   },
   "postTransaction": {
-    "minSplits": "Transakcje podzielone wymagają co najmniej 2 podziałów",
-    "splitMismatch": "Suma podziałów musi być równa kwocie transakcji"
+    "minSplits": "Transakcje podzielone wymagają co najmniej 2 podziałów"
   },
   "frequency": {
     "ONCE": "Jednorazowo",
@@ -327,10 +374,90 @@
     "EVERY4MONTHS": "Co 4 miesiące",
     "SEMIANNUAL": "Dwa razy w roku",
     "YEARLY": "Co rok",
-    "EVERY2YEARS": "Co 2 lata"
+    "EVERY2YEARS": "Co 2 lata",
+    "CUSTOM": "Niestandardowy"
+  },
+  "customRecurrence": {
+    "title": "Powtarzanie",
+    "unitLabel": "Powtarzaj według",
+    "units": {
+      "WEEK": "Co tydzień",
+      "MONTH": "Co miesiąc",
+      "YEAR": "Co rok"
+    },
+    "every": "Co",
+    "intervalLabel": "Powtarzaj co",
+    "unitSuffix": {
+      "WEEK": "{interval, plural, one {tydzień w dni} few {tygodnie w dni} many {tygodni w dni} other {tygodnia w dni}}",
+      "MONTH": "{interval, plural, one {miesiąc w dni} few {miesiące w dni} many {miesięcy w dni} other {miesiąca w dni}}",
+      "YEAR": "{interval, plural, one {rok w dni} few {lata w dni} many {lat w dni} other {roku w dni}}"
+    },
+    "weekdaysLabel": "Dni tygodnia",
+    "monthDaysLabel": "Dni miesiąca",
+    "lastDayChip": "Ostatni dzień",
+    "lastDay": "ostatni dzień",
+    "dayOfMonth": "{day, selectordinal, other {#}}",
+    "monthHint": "Dzień wykraczający poza koniec krótszego miesiąca przypada na jego ostatni dzień, a dwa dni wypadające tego samego dnia są księgowane tylko raz.",
+    "datesLabel": "Daty w roku",
+    "monthLabel": "Miesiąc",
+    "dayLabel": "Dzień",
+    "addDate": "Dodaj datę",
+    "removeDate": "Usuń {date}",
+    "yearHint": "29 lutego w latach, które go nie mają, przypada 28 lutego.",
+    "summary": {
+      "WEEK": "{interval, plural, one {Co tydzień, dni: {days}} other {Co # tyg., dni: {days}}}",
+      "MONTH": "{interval, plural, one {Co miesiąc, dni: {days}} other {Co # mies., dni: {days}}}",
+      "YEAR": "{interval, plural, one {Co rok, daty: {days}} other {Co # lat, daty: {days}}}"
+    },
+    "errors": {
+      "noDays": {
+        "WEEK": "Wybierz co najmniej jeden dzień tygodnia.",
+        "MONTH": "Wybierz co najmniej jeden dzień miesiąca.",
+        "YEAR": "Dodaj co najmniej jedną datę."
+      },
+      "interval": "Wpisz liczbę od 1 do 12.",
+      "invalid": "Nie można zapisać tego wzorca. Wybierz dni ponownie."
+    },
+    "firstOccurrence": "Pierwsze wystąpienie: {date}",
+    "nextOccurrence": "Następne wystąpienie: {date}",
+    "nextOccurrenceOffPattern": "Następne wystąpienie: {date}. Ta data jest poza wzorcem; kolejne wystąpienia są zgodne z wzorcem.",
+    "orphanWarning": "{count, plural, one {# edytowane wystąpienie ({dates}) nie pasuje już do tego wzorca i zostanie usunięte po zapisaniu.} few {# edytowane wystąpienia ({dates}) nie pasują już do tego wzorca i zostaną usunięte po zapisaniu.} many {# edytowanych wystąpień ({dates}) nie pasuje już do tego wzorca i zostanie usuniętych po zapisaniu.} other {# edytowanego wystąpienia ({dates}) nie pasuje już do tego wzorca i zostanie usuniętych po zapisaniu.}}",
+    "notForLoan": "Płatność raty kredytu lub kredytu hipotecznego nie może używać niestandardowej częstotliwości; wybierz stałą częstotliwość.",
+    "notForPayroll": "Rachunek płacowy z limitami potrąceń nie może używać niestandardowej częstotliwości; wybierz stałą częstotliwość."
   },
   "validation": {
     "nameRequired": "Nazwa jest wymagana",
-    "dueDateRequired": "Termin jest wymagany"
+    "dueDateRequired": "Termin jest wymagany",
+    "paymentWebsiteInvalid": "Wpisz adres strony, np. example.com"
+  },
+  "estimate": {
+    "thePayee": "tego odbiorcy",
+    "theAccount": "konto",
+    "theCategory": "tej kategorii",
+    "basis": "Oszacowano na podstawie {count, plural, one {# płatności} few {# płatności} many {# płatności} other {# płatności}}, ostatniej {date}.",
+    "basisWithGrowth": "Oszacowano na podstawie {count, plural, one {# płatności} few {# płatności} many {# płatności} other {# płatności}}, ostatniej {date}, ze zmianą rok do roku o {growth}.",
+    "basisYear": "Średnia z {count, plural, one {# płatności} few {# płatności} many {# płatności} other {# płatności}} z ostatnich 12 miesięcy, najnowsza {date}.",
+    "basisRecent": "Średnia z {count, plural, one {ostatniej płatności} few {ostatnich # płatności} many {ostatnich # płatności} other {ostatnich # płatności}}, najnowsza {date}.",
+    "basisRecentWithGrowth": "Średnia z {count, plural, one {ostatniej płatności} few {ostatnich # płatności} many {ostatnich # płatności} other {ostatnich # płatności}}, najnowsza {date}, ze zmianą rok do roku o {growth}.",
+    "basisSeasonal": "Średnia z {count, plural, one {ostatniej płatności} few {ostatnich # płatności} many {ostatnich # płatności} other {ostatnich # płatności}}, skorygowana o sezonowość każdego miesiąca, najnowsza {date}.",
+    "basisSeasonalWithGrowth": "Średnia z {count, plural, one {ostatniej płatności} few {ostatnich # płatności} many {ostatnich # płatności} other {ostatnich # płatności}}, skorygowana o sezonowość każdego miesiąca, najnowsza {date}, ze zmianą rok do roku o {growth}.",
+    "basisWithheld": "Oszacowano na podstawie historii płatności odbiorcy i kategorii.",
+    "basisWithheldTransfer": "Oszacowano na podstawie historii przelewów na {account}.",
+    "raisedToBalance": "Podwyższono, aby pokryć to, co {account} jest winne za tę płatność.",
+    "raisedToProjected": "Podwyższono, aby pokryć wydatki z {account} w tym cyklu oraz wydatki spodziewane przed zamknięciem wyciągu.",
+    "basisAndRaise": "{basis} {raised}",
+    "noHistoryTransfer": "Brak przelewów z tego konta na {account} w ciągu ostatnich {months} miesięcy, więc kwota jest nieznana. Wprowadź kwotę każdego wystąpienia lub zapisz przelew.",
+    "missingRateTransfer": "Brak kursu wymiany z {from} na {to} do przeliczenia wcześniejszego przelewu lub zadłużenia {account}, więc kwota jest nieznana. Dodaj kurs na stronie Waluty.",
+    "noBasisTransfer": "Wybierz konto docelowe, aby oszacować kwotę na podstawie przelewów na nie.",
+    "pendingTransfer": "Kwota jest wyliczana na podstawie przelewów na to konto i jego zadłużenia.",
+    "noHistory": "Brak płatności na rzecz {payee} w {category} w ciągu ostatnich {months} miesięcy, więc kwota jest nieznana. Wprowadź kwotę każdego wystąpienia albo zarejestruj płatność.",
+    "missingRate": "Brak kursu wymiany z {from} na {to} do przeliczenia wcześniejszej płatności, więc kwota jest nieznana. Dodaj kurs na stronie Waluty.",
+    "noBasis": "Wybierz odbiorcę i kategorię, aby oszacować kwotę na podstawie ich historii płatności.",
+    "pending": "Kwota jest obliczana na podstawie historii płatności odbiorcy i kategorii."
+  },
+  "chargesFromSchedule": "Każde wystąpienie księguje opłaty, podatki i kategorię przychodu z harmonogramu. Edytuj harmonogram, aby je zmienić.",
+  "filterChips": {
+    "unknownPayee": "Nieznany odbiorca",
+    "unknownAccount": "Nieznane konto"
   }
 }

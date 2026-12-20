@@ -145,6 +145,7 @@ export function AiReviewInbox() {
         icon={<InboxIcon />}
         title={narrowed ? t('empty.filteredTitle') : t('empty.title')}
         description={narrowed ? t('empty.filteredBody') : t('empty.body')}
+        help={narrowed ? undefined : 'aiReviewInbox'}
       />
     );
   } else {
@@ -161,7 +162,7 @@ export function AiReviewInbox() {
       <div>
         <DensityToggleBar view="aiReviews" />
         <div className="overflow-x-auto">
-          <table className={TABLE_CLASS}>
+          <table className={`${TABLE_CLASS} ui-docket`}>
             <thead>
               <tr>
                 {selectable && <Th className={`${headerPadding} w-10`}>{selectAllBox}</Th>}

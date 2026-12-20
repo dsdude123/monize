@@ -1,6 +1,11 @@
+import { todayYMD } from "../../common/date-utils";
 import { SharedReviewService } from "../../shared-expenses/shared-review.service";
-import { Injectable } from "@nestjs/common";
-import { describeSkippedRows } from "../../common/bulk-create.types";
+import { Injectable, Logger } from "@nestjs/common";
+import {
+  atCallerIndex,
+  bulkSkipReason,
+  describeSkippedRows,
+} from "../../common/bulk-create.types";
 import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/server";
 import type {
@@ -17,6 +22,9 @@ import {
   CreateRowInput,
   TransferRowInput,
   UpdateRowInput,
+  isUnsplitRequest,
+  unsplitLegAccount,
+  unsplitReconciledLegsNote,
 } from "../../transactions/transaction-tool-prep.service";
 import { AiRelayService } from "../../ai/relay/ai-relay.service";
 import {
@@ -25,12 +33,20 @@ import {
 } from "../../ai/relay/relay-attachment.store";
 import { AiActionBuilderService } from "../../ai/actions/ai-action-builder.service";
 import {
+  AiActionSplitTagChangePreview,
   ApprovalMode,
   AttachmentRefDescriptor,
   PendingAiAction,
+  UpdateTransactionDescriptor,
+  UpdateTransferDescriptor,
   resolveApprovalMode,
   toSplitDtoRows,
+  DeleteCashLegSplitsDescriptor,
 } from "../../ai/actions/ai-action.types";
+import {
+  updateTransactionCommitArgs,
+  updateTransferCommitArgs,
+} from "../../ai/actions/edit-commit-args";
 import {
   AttachmentDto,
   MAX_ATTACHMENT_BASE64_LENGTH,
@@ -38,14 +54,17 @@ import {
 } from "../../ai/query/dto/ai-query.dto";
 import { AttachmentToolPrepService } from "../../attachments/attachment-tool-prep.service";
 import { AttachmentsService } from "../../attachments/attachments.service";
+import { JointRegisterService } from "../../transactions/joint-register.service";
 import { sniffAttachmentMime } from "../../attachments/attachment-mime.util";
 import { withUserContext } from "../../common/db/with-context";
+import { getRequestTimezone } from "../../common/request-context";
 import { RELAY_PREVIEW_SHOWN, emitRelayCard } from "../mcp-relay-confirm";
 import {
   resolveUserContext,
   requireScope,
   toolResult,
   toolError,
+  safeErrorMessage,
   safeToolError,
 } from "../mcp-context";
 import {
@@ -74,12 +93,23 @@ import {
 import { READ_ONLY, WRITE } from "../mcp-annotations";
 import {
   uuidString,
+  nameList,
   manageOperation,
   approvalMode,
   dryRun,
   itemsArray,
 } from "./schema-fragments";
 import { TRANSACTION_NOTE_MAX_LENGTH } from "../../common/transaction-note";
+import { TRANSACTION_PAYEE_NAME_MAX_LENGTH } from "../../transactions/dto/create-transaction.dto";
+import {
+  ForeignEntryRateSource,
+  pickForeignEntryRequest,
+} from "../../common/foreign-entry.util";
+import {
+  ForeignEntryFields,
+  foreignEntryDisplayFields,
+  foreignEntryWriteFields,
+} from "../../transactions/foreign-entry-preview";
 import { SEARCH_SYNTAX_SUMMARY } from "../../transactions/transaction-search-query.util";
 
 type ManageOperation = "create" | "update" | "delete";
@@ -91,6 +121,81 @@ type ManageOperation = "create" | "update" | "delete";
  */
 const RECONCILED_CONFIRM_NOTE =
   "\nWarning: this transaction is reconciled. Changing it will affect a completed reconciliation.";
+
+/** Appended to the delete prompt of one leg of a plain transfer. */
+const TRANSFER_PAIR_CONFIRM_NOTE =
+  "\nThis is one leg of a transfer: the transfer's other leg, in the other account, is deleted too.";
+
+/** What deleting a split-transfer leg removes, as lines of an MCP confirmation prompt. */
+function splitLineConfirmNote(splitLine: {
+  payeeName: string | null;
+  transactionDate: string;
+}): string {
+  return `\nThis removes only this transfer line from the split transaction${splitLine.payeeName ? ` with ${splitLine.payeeName}` : ""} dated ${splitLine.transactionDate}, and re-totals the split. The split and its other lines stay.`;
+}
+
+/** The category a transfer card writes to both legs, as a line of an MCP confirmation prompt. */
+function categoryConfirmNote(p: { categoryName?: string | null }): string {
+  return p.categoryName ? `\nCategory: ${p.categoryName}` : "";
+}
+
+/** The tag change an edit makes, as lines of an MCP confirmation prompt. */
+function tagConfirmNote(change: {
+  tagNames?: string[];
+  removeTagNames?: string[];
+  splitTagChanges?: readonly AiActionSplitTagChangePreview[];
+}): string {
+  const lineNote = (line: AiActionSplitTagChangePreview) =>
+    [
+      line.tagNames?.length ? `add ${line.tagNames.join(", ")}` : "",
+      line.removeTagNames?.length
+        ? `remove ${line.removeTagNames.join(", ")}`
+        : "",
+    ]
+      .filter(Boolean)
+      .join("; ");
+  return (
+    (change.tagNames?.length
+      ? `\nAdd tags: ${change.tagNames.join(", ")}`
+      : "") +
+    (change.removeTagNames?.length
+      ? `\nRemove tags: ${change.removeTagNames.join(", ")}`
+      : "") +
+    (change.splitTagChanges ?? [])
+      .map(
+        (line) =>
+          `\nSplit line ${line.categoryName ?? "(no category)"} ${line.amount}${line.legAccountName ? ` (and its transfer in ${line.legAccountName})` : ""} tags: ${lineNote(line)}`,
+      )
+      .join("")
+  );
+}
+
+/** How a confirmation names where a foreign entry's rate came from. */
+const RATE_SOURCE_NOTE: Record<ForeignEntryRateSource, string> = {
+  supplied: "rate as given",
+  derived: "rate derived from the two amounts",
+  market: "market rate for the date",
+};
+
+/**
+ * Whose account a create lands in when it is shared with the user as joint:
+ * the row, and a payee it creates, are the owner's (#2953).
+ */
+function jointConfirmNote(p: { jointOwnerName?: string }): string {
+  return p.jointOwnerName
+    ? ` (${p.jointOwnerName}'s account, shared with you; the transaction and any new payee are recorded in ${p.jointOwnerName}'s books)`
+    : "";
+}
+
+/** The foreign-currency entry a create or edit sets, as a confirmation line. */
+function fxConfirmNote(p: ForeignEntryFields): string {
+  if (p.originalCurrencyCode === undefined) return "";
+  if (p.originalCurrencyCode === null) return "\nForeign currency: removed";
+  const source = p.exchangeRateSource
+    ? ` (${RATE_SOURCE_NOTE[p.exchangeRateSource]})`
+    : "";
+  return `\nPaid: ${p.originalAmount} ${p.originalCurrencyCode} at ${p.exchangeRate}${source}`;
+}
 
 /**
  * One file to save on the transaction: either a relayed chat attachment
@@ -120,14 +225,33 @@ interface ManageItem {
   createPayeeIfMissing?: boolean;
   exchangeRate?: number;
   toAmount?: number;
+  // non-transfer: entered in another currency
+  originalAmount?: number;
+  originalCurrencyCode?: string;
   // split transactions (category splits only)
-  splits?: { categoryName: string; amount: number; memo?: string }[];
+  splits?: {
+    categoryName: string;
+    amount: number;
+    memo?: string;
+    splitId?: string;
+  }[];
+  // update: tags added and removed (the others stay)
+  addTagNames?: string[];
+  removeTagNames?: string[];
+  // update: tags added and removed on existing split lines
+  splitTags?: {
+    splitId: string;
+    addTagNames?: string[];
+    removeTagNames?: string[];
+  }[];
   // files to save on the transaction (create/update, single item only)
   attachments?: ManageAttachmentInput[];
 }
 
 @Injectable()
 export class McpTransactionsTools {
+  private readonly logger = new Logger(McpTransactionsTools.name);
+
   constructor(
     private readonly sharedReview: SharedReviewService,
     private readonly transactionsService: TransactionsService,
@@ -141,6 +265,9 @@ export class McpTransactionsTools {
     private readonly attachmentPrepService: AttachmentToolPrepService,
     private readonly attachmentsService: AttachmentsService,
     private readonly relayAttachmentStore: RelayAttachmentStore,
+    // Every create commits through `createInAccount`, so a row previewed in
+    // an account shared with the user as joint takes the joint path (#2953).
+    private readonly jointRegister: JointRegisterService,
   ) {}
 
   register(server: McpServer) {
@@ -150,9 +277,8 @@ export class McpTransactionsTools {
         title: "List transactions",
         annotations: READ_ONLY,
         description:
-          "Cash income, expenses and net totals with optional grouping. " +
-          "Own-account transfers are excluded; transfersOnly adds their " +
-          "per-account rollup. Prefer totals; includeTransactions adds costly raw rows.",
+          "Cash-flow totals exclude transfers. transfersOnly adds their per-account rollup. " +
+          "Prefer totals; includeTransactions adds raw rows.",
         inputSchema: z.object({
           searchText: z
             .string()
@@ -169,7 +295,7 @@ export class McpTransactionsTools {
             .array(z.string().max(100))
             .max(50)
             .optional()
-            .describe("Account names."),
+            .describe("Account names or IDs (open or closed)."),
           categoryNames: z
             .array(z.string().max(100))
             .max(100)
@@ -189,9 +315,11 @@ export class McpTransactionsTools {
             .optional()
             .describe("Maximum signed amount."),
           direction: z
-            .enum(["expenses", "income", "both"])
+            .enum(["expenses", "outgoing", "income", "both"])
             .optional()
-            .describe("Narrows the grouped breakdown."),
+            .describe(
+              "Grouped expenses net refunds in expense categories; outgoing sums debits.",
+            ),
           groupBy: z
             .enum(["category", "payee", "year", "month", "week", "none"])
             .optional()
@@ -205,7 +333,7 @@ export class McpTransactionsTools {
             .optional()
             .default(false)
             .describe(
-              "A foreign-currency row carries read-only originalAmount, originalCurrencyCode and exchangeRate beside the account-currency amount.",
+              "A foreign-currency row carries originalAmount, originalCurrencyCode and exchangeRate beside the account-currency amount.",
             ),
           limit: numberArg(z.number().int().min(1).max(100))
             .optional()
@@ -231,7 +359,7 @@ export class McpTransactionsTools {
         if (check.error) return check.result;
 
         try {
-          const defaults = getDefaultDateRange();
+          const defaults = getDefaultDateRange(todayYMD());
           const startDate = args.startDate ?? defaults.startDate;
           const endDate = args.endDate ?? defaults.endDate;
 
@@ -242,8 +370,8 @@ export class McpTransactionsTools {
           });
           if (resolved.error) return toolError(resolved.error);
 
-          const data = await this.analyticsService.getLlmListTransactions(
-            user.userId,
+          const totals = await this.analyticsService.getLlmListTransactions(
+            resolved.readAsUserId,
             {
               startDate,
               endDate,
@@ -258,6 +386,11 @@ export class McpTransactionsTools {
               transfersOnly: args.transfersOnly,
             },
           );
+          // A joint account read as its owner says whose figures these are
+          // (issue #2953), as the assistant's summary does.
+          const data = resolved.jointOwnerName
+            ? { ...totals, jointAccountOwner: resolved.jointOwnerName }
+            : totals;
 
           if (!args.includeTransactions) {
             return toolResult(
@@ -266,11 +399,11 @@ export class McpTransactionsTools {
           }
 
           const rows = await this.transactionsService.getLlmTransactionRows(
-            user.userId,
+            resolved.readAsUserId,
             {
-              accountId: resolved.accountIds?.[0],
-              categoryId: resolved.categoryIds?.[0],
-              payeeId: resolved.payeeIds?.[0],
+              accountIds: resolved.accountIds,
+              categoryIds: resolved.categoryIds,
+              payeeIds: resolved.payeeIds,
               startDate,
               endDate,
               query: args.searchText,
@@ -328,12 +461,15 @@ export class McpTransactionsTools {
         if (check.error) return check.result;
 
         try {
-          const periods = resolveComparePeriods({
-            period1Start: args.period1Start,
-            period1End: args.period1End,
-            period2Start: args.period2Start,
-            period2End: args.period2End,
-          });
+          const periods = resolveComparePeriods(
+            {
+              period1Start: args.period1Start,
+              period1End: args.period1End,
+              period2Start: args.period2Start,
+              period2End: args.period2End,
+            },
+            todayYMD(),
+          );
           const data = await this.analyticsService.getLlmPeriodComparison(
             user.userId,
             {
@@ -360,21 +496,20 @@ export class McpTransactionsTools {
         title: "Manage transactions",
         annotations: WRITE,
         description:
-          "Create, update or delete cash transactions, including transfers " +
-          "between the user's own accounts -- an item with toAccountName is a " +
-          "transfer. Names for account, category and payee resolve internally. " +
-          "A split transaction carries a `splits` array instead of a single " +
-          "categoryName, and its lines must sum to the transaction amount. " +
-          "Updating an EXISTING split transaction: parent fields (date, " +
-          "payeeName, description) work without splits, but changing its " +
-          "categories or its amount requires resending the COMPLETE splits " +
-          "array. Read tools return one row per split line (same transaction " +
-          "id, distinct splitId) and always the whole set even when you " +
-          "filtered by category, so read the current lines first and resend " +
-          "every one with your change applied. Several split transactions CAN " +
-          "be sent in one call, each carrying its own complete array. " +
-          "Deleting a row removes its linked transfer legs and split children " +
-          "too.",
+          "Create, update or delete cash transactions; an item with " +
+          "toAccountName is a transfer between the user's own accounts. A " +
+          "split carries a `splits` array instead of categoryName, its lines " +
+          "summing to the amount. On an EXISTING split transaction, parent " +
+          "fields (date, payeeName, description) change without splits, but a " +
+          "category or amount change needs the COMPLETE splits array. Read " +
+          "tools return one row per split line (same id, distinct splitId), " +
+          "always the whole set even when filtered by category: read the lines " +
+          "first and resend every one with your change. Several split " +
+          "transactions CAN be sent in one call, each with its own complete " +
+          "array. addTagNames/removeTagNames change only those tags (both " +
+          "legs of a transfer); a split line's own tags only via splitTags. " +
+          "Deleting a row removes its transfer legs and " +
+          "split children too.",
         inputSchema: z.object({
           operation: manageOperation(),
           items: itemsArray(
@@ -407,7 +542,7 @@ export class McpTransactionsTools {
               date: z.string().max(10).optional().describe("Transaction date."),
               payeeName: z
                 .string()
-                .max(100)
+                .max(TRANSACTION_PAYEE_NAME_MAX_LENGTH)
                 .optional()
                 .describe(
                   "Matched to an existing payee, else handled per createPayeeIfMissing. On a transfer it is a custom label; omitted, the transfer reads as 'Transfer to/from <account>'.",
@@ -417,7 +552,7 @@ export class McpTransactionsTools {
                 .max(100)
                 .optional()
                 .describe(
-                  "The category. On a transfer it is stored on both legs and surfaces it in the category breakdown without counting as income or expense.",
+                  "The category: Income or Expense on an ordinary row; on a transfer any type, stored on both legs.",
                 ),
               description: z
                 .string()
@@ -429,15 +564,31 @@ export class McpTransactionsTools {
                 .describe(
                   "An unmatched payee name creates a payee (default) or stays free text.",
                 ),
-              exchangeRate: numberArg(z.number().min(0).max(1_000_000))
+              exchangeRate: numberArg(z.number().min(0).max(9_999_999_999))
                 .optional()
-                .describe("create: rate for a cross-currency transfer."),
+                .describe(
+                  "Rate for a cross-currency transfer (create) or originalCurrencyCode.",
+                ),
               toAmount: numberArg(
                 z.number().min(-999999999999).max(999999999999),
               )
                 .optional()
                 .describe(
                   "create: explicit destination amount, overriding exchangeRate.",
+                ),
+              originalAmount: numberArg(
+                z.number().min(-999999999999).max(999999999999),
+              )
+                .optional()
+                .describe(
+                  "Signed, in originalCurrencyCode; not on a transfer. With amount charged, exchangeRate, both (must agree) or neither (market rate).",
+                ),
+              originalCurrencyCode: z
+                .string()
+                .length(3)
+                .optional()
+                .describe(
+                  "Currency paid in. update: the account's own clears it.",
                 ),
               splits: z
                 .array(
@@ -446,7 +597,7 @@ export class McpTransactionsTools {
                       .string()
                       .min(1)
                       .max(100)
-                      .describe("Category for this line."),
+                      .describe("An Income or Expense category."),
                     amount: numberArg(
                       z.number().min(-999999999999).max(999999999999),
                     ).describe("Signed amount for this line."),
@@ -455,6 +606,9 @@ export class McpTransactionsTools {
                       .max(TRANSACTION_NOTE_MAX_LENGTH)
                       .optional()
                       .describe("Memo for this line."),
+                    splitId: uuidString()
+                      .optional()
+                      .describe("update: keeps this existing line's tags."),
                   }),
                 )
                 .max(50)
@@ -462,6 +616,22 @@ export class McpTransactionsTools {
                 .describe(
                   "Two or more category lines instead of a single categoryName. See the tool description for editing an existing split.",
                 ),
+              addTagNames: nameList(20)
+                .optional()
+                .describe("update: a new name creates the tag."),
+              removeTagNames: nameList(20).optional().describe("update only."),
+              splitTags: z
+                .array(
+                  z.object({
+                    splitId: uuidString(),
+                    addTagNames: nameList(20).optional(),
+                    removeTagNames: nameList(20).optional(),
+                  }),
+                )
+                .min(1)
+                .max(50)
+                .optional()
+                .describe("update: tags of existing lines. Not with splits."),
               attachments: z
                 .array(
                   z.object({
@@ -513,6 +683,34 @@ export class McpTransactionsTools {
         );
 
         try {
+          // Tags are an edit of an existing row; a create or a delete that
+          // names them would silently drop them.
+          if (
+            operation !== "update" &&
+            items.some(
+              (i) =>
+                i.addTagNames !== undefined ||
+                i.removeTagNames !== undefined ||
+                i.splitTags !== undefined,
+            )
+          ) {
+            return toolError(
+              "addTagNames, removeTagNames and splitTags are used only with operation update.",
+            );
+          }
+          // A splitTags entry that names no tag would be dropped silently.
+          const emptyLine = items
+            .flatMap((i) => i.splitTags ?? [])
+            .find(
+              (line) =>
+                (line.addTagNames?.length ?? 0) === 0 &&
+                (line.removeTagNames?.length ?? 0) === 0,
+            );
+          if (emptyLine) {
+            return toolError(
+              `splitTags entry for splitId ${emptyLine.splitId} names no tag: give addTagNames or removeTagNames.`,
+            );
+          }
           // Attachments only ride the singular create/update card, mirroring
           // the AI Assistant executor's rules.
           let attachmentDtos: AttachmentDto[] | undefined;
@@ -544,7 +742,12 @@ export class McpTransactionsTools {
           }
 
           if (args.dryRun) {
-            return this.manageDryRun(user.userId, operation, items);
+            return this.manageDryRun(
+              user.userId,
+              operation,
+              items,
+              approvalMode,
+            );
           }
           if (operation === "create") {
             return await this.manageCreate(
@@ -600,44 +803,38 @@ export class McpTransactionsTools {
       payeeNames?: string[];
     },
   ): Promise<{
+    /** Whose ledger to read: the user, or a single joint account's owner. */
+    readAsUserId: string;
+    /** The owner's label when the read is of a joint account. */
+    jointOwnerName?: string;
     accountIds?: string[];
     categoryIds?: string[];
     payeeIds?: string[];
     error?: string;
   }> {
-    let accountIds: string[] | undefined;
-    if (names.accountNames && names.accountNames.length > 0) {
-      const accounts = await this.accountsService.findAll(userId, true);
-      const nameMap = new Map(
-        accounts.map((a) => [a.name.toLowerCase(), a.id]),
-      );
-      const ids: string[] = [];
-      const unresolved: string[] = [];
-      for (const name of names.accountNames) {
-        const id = nameMap.get(name.toLowerCase());
-        if (id) ids.push(id);
-        else unresolved.push(name);
-      }
-      if (unresolved.length > 0) {
-        const suggestion = didYouMean(
-          unresolved[0],
-          accounts.map((a) => a.name),
-        );
-        return {
-          error: `Unknown account${unresolved.length === 1 ? "" : "s"}: ${unresolved.join(", ")}.${suggestion} Use exact names from the user's account list.`,
-        };
-      }
-      accountIds = ids;
-    }
+    // A single joint account is read as its owner, with the owner's
+    // categories and payees (issue #2953).
+    const {
+      accountIds,
+      error,
+      readAsUserId: readAs,
+      jointOwnerName,
+    } = await this.accountsService.resolveLedgerReadScope(
+      userId,
+      names.accountNames,
+      "historical",
+    );
+    if (error) return { readAsUserId: userId, error };
 
     let categoryIds: string[] | undefined;
     if (names.categoryNames && names.categoryNames.length > 0) {
       const resolved = await this.analyticsService.resolveLlmCategoryIds(
-        userId,
+        readAs,
         names.categoryNames,
       );
       if (resolved.unresolved.length > 0) {
         return {
+          readAsUserId: readAs,
           error: `Unknown categor${resolved.unresolved.length === 1 ? "y" : "ies"}: ${resolved.unresolved.join(", ")}.${formatDidYouMean(resolved.suggestions)} Call list_categories to look up valid names; subcategories can be referenced as "Parent: Child".`,
         };
       }
@@ -649,7 +846,7 @@ export class McpTransactionsTools {
       const ids: string[] = [];
       const unresolved: string[] = [];
       for (const name of names.payeeNames) {
-        const payee = await this.payeesService.findByName(userId, name);
+        const payee = await this.payeesService.findByName(readAs, name);
         if (payee) ids.push(payee.id);
         else unresolved.push(name);
       }
@@ -659,7 +856,7 @@ export class McpTransactionsTools {
         let suggestion: string;
         try {
           const matches = await this.payeesService.search(
-            userId,
+            readAs,
             unresolved[0],
             5,
           );
@@ -671,13 +868,20 @@ export class McpTransactionsTools {
           suggestion = "";
         }
         return {
+          readAsUserId: readAs,
           error: `Unknown payee${unresolved.length === 1 ? "" : "s"}: ${unresolved.join(", ")}.${suggestion} Call list_payees to look up valid names.`,
         };
       }
       payeeIds = ids;
     }
 
-    return { accountIds, categoryIds, payeeIds };
+    return {
+      readAsUserId: readAs,
+      ...(jointOwnerName ? { jointOwnerName } : {}),
+      accountIds,
+      categoryIds,
+      payeeIds,
+    };
   }
 
   // -------------------------------------------------------------------------
@@ -691,18 +895,22 @@ export class McpTransactionsTools {
   private toCreateRow(item: ManageItem): CreateRowInput {
     return {
       accountName: item.accountName as string,
-      amount: item.amount as number,
+      amount: item.amount,
       date: item.date as string,
       payeeName: item.payeeName,
       categoryName: item.categoryName,
       description: item.description,
       createPayeeIfMissing: item.createPayeeIfMissing,
       splits: item.splits,
+      hasAttachments: (item.attachments?.length ?? 0) > 0,
+      ...pickForeignEntryRequest(item),
     };
   }
 
   private toTransferRow(item: ManageItem): TransferRowInput {
     return {
+      originalAmount: item.originalAmount,
+      originalCurrencyCode: item.originalCurrencyCode,
       fromAccountName: item.fromAccountName as string,
       toAccountName: item.toAccountName as string,
       amount: item.amount as number,
@@ -753,6 +961,11 @@ export class McpTransactionsTools {
       description: item.description,
       createPayeeIfMissing: item.createPayeeIfMissing,
       splits: item.splits,
+      tagNames: item.addTagNames,
+      removeTagNames: item.removeTagNames,
+      splitTags: item.splitTags,
+      hasAttachments: (item.attachments?.length ?? 0) > 0,
+      ...pickForeignEntryRequest(item),
     };
   }
 
@@ -778,12 +991,50 @@ export class McpTransactionsTools {
             accountName: preview.accountName,
             amount: preview.amount,
             currencyCode: preview.currencyCode,
+            ...foreignEntryDisplayFields(preview),
             transactionDate: preview.transactionDate,
             payeeName: preview.payeeName,
             splits: (splits ?? []).map((s) => ({
               categoryName: s.categoryName,
               amount: s.amount,
               memo: s.memo,
+            })),
+          },
+        ],
+        skipped: [],
+        message,
+      });
+    }
+    if (isUnsplitRequest(item)) {
+      const preview = await this.prepService.prepareUnsplit(userId, item);
+      return toolResult({
+        dryRun: true,
+        operation,
+        previews: [
+          {
+            status: "ok",
+            accountName: preview.accountName,
+            amount: preview.amount,
+            currencyCode: preview.currencyCode,
+            transactionDate: preview.transactionDate,
+            payeeName: preview.payeeName,
+            isReconciled: preview.isReconciled,
+            unsplit: true,
+            // What the commit's confirmation says, so a dry run is never the
+            // milder of the two: each transfer line's transaction in its
+            // other account is deleted with it.
+            removedSplits: preview.lines.map((line) => ({
+              categoryName: line.categoryName,
+              isTransfer: line.isTransfer,
+              transferAccountName: line.transferAccountName,
+              amount: line.amount,
+              memo: line.memo,
+              ...(line.isTransfer
+                ? {
+                    deletesTransactionIn: unsplitLegAccount(line),
+                    transferLegReconciled: line.transferLegReconciled,
+                  }
+                : {}),
             })),
           },
         ],
@@ -812,12 +1063,18 @@ export class McpTransactionsTools {
           accountName: preview.accountName,
           amount: preview.amount,
           currencyCode: preview.currencyCode,
+          ...foreignEntryDisplayFields(preview),
           transactionDate: preview.transactionDate,
           splits: (splits ?? []).map((s) => ({
             categoryName: s.categoryName,
             amount: s.amount,
             memo: s.memo,
+            ...(s.tagNames?.length ? { tagNames: s.tagNames } : {}),
           })),
+          ...(preview.tagNames?.length ? { tagNames: preview.tagNames } : {}),
+          ...(preview.removeTagNames?.length
+            ? { removeTagNames: preview.removeTagNames }
+            : {}),
         },
       ],
       skipped: [],
@@ -825,14 +1082,18 @@ export class McpTransactionsTools {
     });
   }
 
-  /** Dry-run preview for every item without writing. */
+  /**
+   * Dry-run preview for every item without writing, through the path the save
+   * would take for the same request and approval mode (`manageUpdate`).
+   */
   private async manageDryRun(
     userId: string,
     operation: ManageOperation,
     items: ManageItem[],
+    approvalMode: ApprovalMode,
   ) {
-    // A single split create/update is its own rich unit; the bulk preview
-    // helpers do not carry splits.
+    // A single split create/update is its own rich unit; a bulk create's rows
+    // carry their lines in `previewRows`.
     if (
       items.length === 1 &&
       items[0].splits &&
@@ -853,25 +1114,35 @@ export class McpTransactionsTools {
           .filter((i) => this.isTransferItem(i))
           .map((i) => this.toTransferRow(i)),
       );
+      const at = (transfer: boolean) =>
+        items.flatMap((item, index) =>
+          this.isTransferItem(item) === transfer ? [index] : [],
+        );
       return toolResult({
         dryRun: true,
         operation,
         previews: [...std.previewRows, ...xfer.previewRows],
-        skipped: [...std.skipped, ...xfer.skipped],
+        skipped: [
+          ...atCallerIndex(std.skipped, at(false)),
+          ...atCallerIndex(xfer.skipped, at(true)),
+        ],
         message:
           "This is a preview. Call again with dryRun=false to apply the changes.",
       });
     }
     if (operation === "update") {
-      const bulk = await this.prepService.prepareUpdateBulk(
-        userId,
-        items.map((i) => this.toUpdateRow(i)),
-      );
+      // A single item and individual approval save one card per row, where a
+      // transfer is its own card; only a bulk card skips transfers.
+      const rows = items.map((i) => this.toUpdateRow(i));
+      const prepared =
+        items.length === 1 || approvalMode === "individual"
+          ? await this.prepService.prepareUpdateEach(userId, rows)
+          : await this.prepService.prepareUpdateBulk(userId, rows);
       return toolResult({
         dryRun: true,
         operation,
-        previews: bulk.previewRows,
-        skipped: bulk.skipped,
+        previews: prepared.previewRows,
+        skipped: prepared.skipped,
         message:
           "This is a preview. Call again with dryRun=false to apply the changes.",
       });
@@ -1002,15 +1273,18 @@ export class McpTransactionsTools {
     dtos: AttachmentDto[],
     existingTransactionId?: string,
   ): Promise<AttachmentRefDescriptor[]> {
-    const previews = await withUserContext(userId, () =>
-      this.attachmentPrepService.prepareAttachments(
-        userId,
-        dtos.map((dto) => ({
-          filename: dto.filename,
-          buffer: Buffer.from(dto.data, "base64"),
-        })),
-        existingTransactionId,
-      ),
+    const previews = await withUserContext(
+      userId,
+      () =>
+        this.attachmentPrepService.prepareAttachments(
+          userId,
+          dtos.map((dto) => ({
+            filename: dto.filename,
+            buffer: Buffer.from(dto.data, "base64"),
+          })),
+          existingTransactionId,
+        ),
+      getRequestTimezone(),
     );
     const stored = await this.relayAttachmentStore.store(userId, dtos);
     return previews.map((preview, i) => ({
@@ -1035,16 +1309,19 @@ export class McpTransactionsTools {
     const created: { id: string; filename: string }[] = [];
     for (const dto of dtos) {
       const buffer = Buffer.from(dto.data, "base64");
-      const attachment = await withUserContext(userId, () =>
-        this.attachmentsService.create(
-          userId,
-          { kind: "transaction", id: transactionId },
-          {
-            originalname: dto.filename,
-            buffer,
-            size: buffer.length,
-          },
-        ),
+      const attachment = await withUserContext(
+        userId,
+        () =>
+          this.attachmentsService.create(
+            userId,
+            { kind: "transaction", id: transactionId },
+            {
+              originalname: dto.filename,
+              buffer,
+              size: buffer.length,
+            },
+          ),
+        getRequestTimezone(),
       );
       created.push({ id: attachment.id, filename: attachment.filename });
     }
@@ -1101,7 +1378,7 @@ export class McpTransactionsTools {
       ctx,
       userId,
       action,
-      `Create this split transaction?\nAccount: ${preview.accountName}\nAmount: ${preview.amount} ${preview.currencyCode}\nDate: ${preview.transactionDate}\nSplits: ${(splits ?? []).map((s) => `${s.categoryName} ${s.amount}`).join(", ")}${this.attachmentConfirmNote(attachmentRefs)}`,
+      `Create this split transaction?\nAccount: ${preview.accountName}\nAmount: ${preview.amount} ${preview.currencyCode}${fxConfirmNote(preview)}\nDate: ${preview.transactionDate}\nSplits: ${(splits ?? []).map((s) => `${s.categoryName} ${s.amount}`).join(", ")}${this.attachmentConfirmNote(attachmentRefs)}`,
     );
     if (isAsk(outcome)) {
       // The refs park the file bytes for the round that commits, and this
@@ -1118,7 +1395,7 @@ export class McpTransactionsTools {
         "Cancelled: the confirmation was declined, so no transaction was created.",
       );
     }
-    const tx = await this.transactionsService.create(
+    const tx = await this.jointRegister.createInAccount(
       userId,
       {
         accountId: preview.accountId,
@@ -1128,6 +1405,7 @@ export class McpTransactionsTools {
         payeeName: preview.payeeName ?? undefined,
         description: preview.description ?? undefined,
         currencyCode: preview.currencyCode,
+        ...foreignEntryWriteFields(preview),
         splits: toSplitDtoRows(splits ?? []),
       },
       { createPayeeIfMissing: createPayee },
@@ -1160,8 +1438,8 @@ export class McpTransactionsTools {
   ) {
     const single = items.length === 1;
 
-    // A single split transaction is its own rich unit; handle it on a dedicated
-    // path (the bulk prepare/preview helpers do not carry splits).
+    // A single split transaction is its own rich unit, handled on a dedicated
+    // path; bulk rows carry their lines through prepareCreate's okSplits.
     if (single && items[0].splits) {
       return this.manageCreateSplit(
         server,
@@ -1174,6 +1452,14 @@ export class McpTransactionsTools {
 
     const standardItems = items.filter((i) => !this.isTransferItem(i));
     const transferItems = items.filter((i) => this.isTransferItem(i));
+    // Each sub-list's position back to the caller's item index, so a skip
+    // names the item the caller sent, not its place among one kind.
+    const standardAt = items.flatMap((item, at) =>
+      this.isTransferItem(item) ? [] : [at],
+    );
+    const transferAt = items.flatMap((item, at) =>
+      this.isTransferItem(item) ? [at] : [],
+    );
 
     const std = await this.prepService.prepareCreate(
       userId,
@@ -1183,12 +1469,16 @@ export class McpTransactionsTools {
       userId,
       transferItems.map((i) => this.toTransferRow(i)),
     );
+    const prepSkipped = [
+      ...atCallerIndex(std.skipped, standardAt),
+      ...atCallerIndex(xfer.skipped, transferAt),
+    ];
 
     const okCount = std.okPreviews.length + xfer.okPreviews.length;
     if (okCount === 0) {
       return toolError(
         `None of the transactions could be prepared.${describeSkippedRows(
-          [...std.skipped, ...xfer.skipped],
+          prepSkipped,
           items.length,
         )}`,
       );
@@ -1214,7 +1504,7 @@ export class McpTransactionsTools {
           ctx,
           userId,
           action,
-          `Create this transaction?\nAccount: ${preview.accountName}\nAmount: ${preview.amount} ${preview.currencyCode}\nDate: ${preview.transactionDate}${this.attachmentConfirmNote(attachmentRefs)}`,
+          `Create this transaction?\nAccount: ${preview.accountName}${jointConfirmNote(preview)}\nAmount: ${preview.amount} ${preview.currencyCode}${fxConfirmNote(preview)}\nDate: ${preview.transactionDate}${this.attachmentConfirmNote(attachmentRefs)}`,
         );
         if (isAsk(outcome)) {
           // See manageCreateSplit: the asking round parks nothing it keeps.
@@ -1228,7 +1518,7 @@ export class McpTransactionsTools {
             "Cancelled: the confirmation was declined, so no transaction was created.",
           );
         }
-        const tx = await this.transactionsService.create(
+        const tx = await this.jointRegister.createInAccount(
           userId,
           {
             accountId: preview.accountId,
@@ -1239,6 +1529,7 @@ export class McpTransactionsTools {
             categoryId: preview.categoryId ?? undefined,
             description: preview.description ?? undefined,
             currencyCode: preview.currencyCode,
+            ...foreignEntryWriteFields(preview),
           },
           { createPayeeIfMissing: std.okCreatePayee[0] },
         );
@@ -1267,7 +1558,7 @@ export class McpTransactionsTools {
         ctx,
         userId,
         action,
-        `Create this transfer?\nFrom: ${preview.fromAccountName}\nTo: ${preview.toAccountName}\nAmount: ${preview.amount} ${preview.fromCurrencyCode}\nDate: ${preview.transactionDate}`,
+        `Create this transfer?\nFrom: ${preview.fromAccountName}\nTo: ${preview.toAccountName}\nAmount: ${preview.amount} ${preview.fromCurrencyCode}\nDate: ${preview.transactionDate}${categoryConfirmNote(preview)}`,
       );
       if (isAsk(outcome)) return outcome.ask;
       if (outcome === "relay") return toolResult(RELAY_PREVIEW_SHOWN);
@@ -1296,16 +1587,16 @@ export class McpTransactionsTools {
 
     if (approvalMode === "individual") {
       const cards: PendingAiAction[] = [
-        ...std.okPreviews.map((p) =>
-          this.actionBuilder.buildCreateTransaction(userId, p),
+        ...std.okPreviews.map((p, i) =>
+          this.actionBuilder.buildCreateTransaction(userId, p, std.okSplits[i]),
         ),
         ...xfer.okPreviews.map((p) =>
           this.actionBuilder.buildCreateTransfer(userId, p),
         ),
       ];
-      return this.runIndividual(server, ctx, userId, cards, [
-        ...std.skipped,
-        ...xfer.skipped,
+      return this.runIndividual(server, ctx, userId, cards, prepSkipped, [
+        ...std.okIndex.map((i) => standardAt[i]),
+        ...xfer.okIndex.map((i) => transferAt[i]),
       ]);
     }
 
@@ -1317,6 +1608,7 @@ export class McpTransactionsTools {
           userId,
           std.okPreviews,
           std.previewRows,
+          std.okSplits,
         ),
       );
     }
@@ -1340,7 +1632,7 @@ export class McpTransactionsTools {
       }
       return toolResult(RELAY_PREVIEW_SHOWN);
     }
-    const skipped = [...std.skipped, ...xfer.skipped];
+    const skipped = [...prepSkipped];
     const confirmation = await confirmWrite(
       server,
       ctx,
@@ -1353,46 +1645,126 @@ export class McpTransactionsTools {
         "Cancelled: the confirmation was declined, so nothing was created.",
       );
     }
+    // Best-effort per row, as the assistant's confirm is: a row that throws is
+    // skipped by its item index and the other rows stay committed.
     const ids: string[] = [];
     for (let i = 0; i < std.okPreviews.length; i++) {
       const preview = std.okPreviews[i];
-      const tx = await this.transactionsService.create(
-        userId,
-        {
-          accountId: preview.accountId,
-          amount: preview.amount,
-          transactionDate: preview.transactionDate,
-          payeeId: preview.payeeId ?? undefined,
-          payeeName: preview.payeeName ?? undefined,
-          categoryId: preview.categoryId ?? undefined,
-          description: preview.description ?? undefined,
-          currencyCode: preview.currencyCode,
-        },
-        { createPayeeIfMissing: std.okCreatePayee[i] },
-      );
-      ids.push(tx.id);
+      const splits = std.okSplits[i];
+      let txId: string;
+      try {
+        const tx = await this.jointRegister.createInAccount(
+          userId,
+          {
+            accountId: preview.accountId,
+            amount: preview.amount,
+            transactionDate: preview.transactionDate,
+            payeeId: preview.payeeId ?? undefined,
+            payeeName: preview.payeeName ?? undefined,
+            // A split row's categories live in `splits`; the parent has none.
+            categoryId: splits ? undefined : (preview.categoryId ?? undefined),
+            description: preview.description ?? undefined,
+            currencyCode: preview.currencyCode,
+            ...foreignEntryWriteFields(preview),
+            ...(splits ? { splits: toSplitDtoRows(splits) } : {}),
+          },
+          { createPayeeIfMissing: std.okCreatePayee[i] },
+        );
+        txId = tx.id;
+      } catch (err) {
+        this.logSkippedCommit(standardAt[std.okIndex[i]], err);
+        skipped.push({
+          index: standardAt[std.okIndex[i]],
+          reason: bulkSkipReason(err),
+        });
+        continue;
+      }
+      ids.push(txId);
       await this.writeLimiter.record(userId, "create_transaction");
     }
-    for (const preview of xfer.okPreviews) {
-      const payeeId = await this.resolveTransferPayeeId(userId, preview);
-      const result = await this.transactionsService.createTransfer(userId, {
-        fromAccountId: preview.fromAccountId,
-        toAccountId: preview.toAccountId,
-        transactionDate: preview.transactionDate,
-        amount: preview.amount,
-        fromCurrencyCode: preview.fromCurrencyCode,
-        toCurrencyCode: preview.toCurrencyCode,
-        exchangeRate: preview.exchangeRate,
-        toAmount: preview.toAmount,
-        description: preview.description ?? undefined,
-        payeeId,
-        payeeName: preview.payeeName ?? undefined,
-        categoryId: preview.categoryId ?? undefined,
-      });
-      ids.push(result.fromTransaction.id);
+    for (let i = 0; i < xfer.okPreviews.length; i++) {
+      const preview = xfer.okPreviews[i];
+      let txId: string;
+      try {
+        const payeeId = await this.resolveTransferPayeeId(userId, preview);
+        const result = await this.transactionsService.createTransfer(userId, {
+          fromAccountId: preview.fromAccountId,
+          toAccountId: preview.toAccountId,
+          transactionDate: preview.transactionDate,
+          amount: preview.amount,
+          fromCurrencyCode: preview.fromCurrencyCode,
+          toCurrencyCode: preview.toCurrencyCode,
+          exchangeRate: preview.exchangeRate,
+          toAmount: preview.toAmount,
+          description: preview.description ?? undefined,
+          payeeId,
+          payeeName: preview.payeeName ?? undefined,
+          categoryId: preview.categoryId ?? undefined,
+        });
+        txId = result.fromTransaction.id;
+      } catch (err) {
+        this.logSkippedCommit(transferAt[xfer.okIndex[i]], err);
+        skipped.push({
+          index: transferAt[xfer.okIndex[i]],
+          reason: bulkSkipReason(err),
+        });
+        continue;
+      }
+      ids.push(txId);
       await this.writeLimiter.record(userId, "create_transfer");
     }
+    if (ids.length === 0) {
+      return toolError(
+        `None of the transactions could be saved.${describeSkippedRows(skipped, items.length)}`,
+      );
+    }
     return toolResult({ ids, count: ids.length, skipped });
+  }
+
+  /**
+   * Un-split an investment's cash side: the card lists every line the commit
+   * removes and the account each transfer line's leg sits in; the commit is
+   * the one service method every surface calls. A `delete_*` card, so a round
+   * with no human answer is refused (INV-MCP-005).
+   */
+  private async manageUnsplit(
+    server: McpServer,
+    ctx: ServerContext,
+    userId: string,
+    item: ManageItem,
+  ) {
+    const preview = await this.prepService.prepareUnsplit(userId, item);
+    const budget = await this.writeLimiter.reserve(userId, 1);
+    if (budget) return budget;
+    const action = this.actionBuilder.buildDeleteCashLegSplits(userId, preview);
+    const lines = preview.lines
+      .map((line) =>
+        line.isTransfer
+          ? `transfer with ${unsplitLegAccount(line)} ${line.amount} (its ${line.transferLegReconciled === true ? "reconciled " : ""}transaction in ${unsplitLegAccount(line)} is deleted too)`
+          : `${line.categoryName ?? "Uncategorized"} ${line.amount}`,
+      )
+      .join(", ");
+    const outcome = await this.emitOrConfirm(
+      server,
+      ctx,
+      userId,
+      action,
+      `Un-split the cash side of this investment transaction?\nAccount: ${preview.accountName}\nAmount: ${preview.amount} ${preview.currencyCode} (unchanged)\nDate: ${preview.transactionDate}\nLines removed: ${lines}${preview.isReconciled ? RECONCILED_CONFIRM_NOTE : ""}${unsplitReconciledLegsNote(preview.lines)}`,
+    );
+    if (isAsk(outcome)) return outcome.ask;
+    if (outcome === "relay") return toolResult(RELAY_PREVIEW_SHOWN);
+    if (outcome === "declined")
+      return toolError(
+        "Cancelled: the confirmation was declined, so the transaction was not changed.",
+      );
+    const descriptor = action.descriptor as DeleteCashLegSplitsDescriptor;
+    const tx = await this.transactionsService.unsplitInvestmentCashLeg(
+      userId,
+      descriptor.transactionId,
+      { expectedRevision: descriptor.expectedRevision },
+    );
+    await this.writeLimiter.record(userId, "delete_cash_leg_splits");
+    return toolResult({ id: tx.id, count: 1 });
   }
 
   private async manageUpdate(
@@ -1404,6 +1776,12 @@ export class McpTransactionsTools {
     attachmentDtos?: AttachmentDto[],
   ) {
     const single = items.length === 1;
+
+    // An empty list of splits is its own card; anything sent beside it,
+    // an attachment included, is refused by prepareUnsplit.
+    if (single && isUnsplitRequest(items[0])) {
+      return this.manageUnsplit(server, ctx, userId, items[0]);
+    }
 
     if (single) {
       const result = await this.prepService.prepareUpdate(
@@ -1425,7 +1803,7 @@ export class McpTransactionsTools {
           ctx,
           userId,
           action,
-          `Apply this transfer edit?\nFrom: ${preview.fromAccountName}\nTo: ${preview.toAccountName}\nAmount: ${preview.amount} ${preview.fromCurrencyCode}\nDate: ${preview.transactionDate}${preview.categoryName ? `\nCategory: ${preview.categoryName}` : ""}`,
+          `Apply this transfer edit?\nFrom: ${preview.fromAccountName}\nTo: ${preview.toAccountName}\nAmount: ${preview.amount} ${preview.fromCurrencyCode}\nDate: ${preview.transactionDate}${categoryConfirmNote(preview)}${tagConfirmNote(preview)}`,
         );
         if (isAsk(outcome)) return outcome.ask;
         if (outcome === "relay") return toolResult(RELAY_PREVIEW_SHOWN);
@@ -1434,19 +1812,16 @@ export class McpTransactionsTools {
             "Cancelled: the confirmation was declined, so the transfer was not changed.",
           );
         const payeeId = await this.resolveTransferPayeeId(userId, preview);
+        const args = updateTransferCommitArgs(
+          action.descriptor as UpdateTransferDescriptor,
+          payeeId,
+        );
         const r = await this.transactionsService.updateTransfer(
           userId,
           preview.transactionId,
-          {
-            amount: preview.amount,
-            transactionDate: preview.transactionDate,
-            exchangeRate: preview.exchangeRate,
-            toAmount: preview.toAmount,
-            description: preview.description ?? undefined,
-            payeeId,
-            payeeName: preview.payeeName ?? undefined,
-            categoryId: preview.categoryId,
-          },
+          args.dto,
+          undefined,
+          args.tagChange,
         );
         await this.writeLimiter.record(userId, "update_transfer");
         return toolResult({ id: r.fromTransaction.id, count: 1 });
@@ -1469,10 +1844,11 @@ export class McpTransactionsTools {
       const reconciledNote = preview.isReconciled
         ? RECONCILED_CONFIRM_NOTE
         : "";
-      const attachmentNote = this.attachmentConfirmNote(attachmentRefs);
+      const attachmentNote =
+        this.attachmentConfirmNote(attachmentRefs) + tagConfirmNote(preview);
       const confirmMessage = splits
-        ? `Apply this transaction edit?\nAccount: ${preview.accountName}\nAmount: ${preview.amount} ${preview.currencyCode}\nDate: ${preview.transactionDate}\nSplits: ${splits.map((s) => `${s.categoryName} ${s.amount}`).join(", ")}${attachmentNote}${reconciledNote}`
-        : `Apply this transaction edit?\nAccount: ${preview.accountName}\nAmount: ${preview.amount} ${preview.currencyCode}\nDate: ${preview.transactionDate}${attachmentNote}${reconciledNote}`;
+        ? `Apply this transaction edit?\nAccount: ${preview.accountName}\nAmount: ${preview.amount} ${preview.currencyCode}${fxConfirmNote(preview)}\nDate: ${preview.transactionDate}\nSplits: ${splits.map((s) => `${s.categoryName} ${s.amount}`).join(", ")}${attachmentNote}${reconciledNote}`
+        : `Apply this transaction edit?\nAccount: ${preview.accountName}\nAmount: ${preview.amount} ${preview.currencyCode}${fxConfirmNote(preview)}\nDate: ${preview.transactionDate}${attachmentNote}${reconciledNote}`;
       const outcome = await this.emitOrConfirm(
         server,
         ctx,
@@ -1492,24 +1868,16 @@ export class McpTransactionsTools {
           "Cancelled: the confirmation was declined, so the transaction was not changed.",
         );
       }
-      const tx = await this.transactionsService.update(
+      // What is written is the signed descriptor the user approved, through
+      // the mapping every commit path shares.
+      const args = updateTransactionCommitArgs(
+        action.descriptor as UpdateTransactionDescriptor,
+      );
+      const tx = await this.jointRegister.updateInAccount(
         userId,
         preview.transactionId,
-        {
-          amount: preview.amount,
-          transactionDate: preview.transactionDate,
-          payeeId: preview.payeeId ?? undefined,
-          payeeName: preview.payeeName ?? undefined,
-          // Replacing the split set clears any single category on the parent.
-          categoryId: splits ? undefined : (preview.categoryId ?? undefined),
-          description: preview.description ?? undefined,
-          currencyCode: preview.currencyCode,
-          // Splits ride inside the same DTO so update() rebuilds the set in
-          // the same transaction, under the same row lock, as the scalar
-          // fields (invariant I1) -- never as a separate follow-up write.
-          splits: splits ? toSplitDtoRows(splits) : undefined,
-        },
-        { createPayeeIfMissing: result.createPayee },
+        args.dto,
+        { ...args.options, createPayeeIfMissing: result.createPayee },
       );
       await this.writeLimiter.record(userId, "update_transaction");
       const attachments =
@@ -1530,6 +1898,7 @@ export class McpTransactionsTools {
 
     if (approvalMode === "individual") {
       const cards: PendingAiAction[] = [];
+      const cardItemIndex: number[] = [];
       const skipped: { index: number; reason: string }[] = [];
       for (let i = 0; i < items.length; i++) {
         try {
@@ -1537,6 +1906,7 @@ export class McpTransactionsTools {
             userId,
             this.toUpdateRow(items[i]),
           );
+          cardItemIndex.push(i);
           cards.push(
             result.kind === "transfer"
               ? this.actionBuilder.buildUpdateTransfer(userId, result.preview)
@@ -1559,7 +1929,14 @@ export class McpTransactionsTools {
         );
       const budget = await this.writeLimiter.reserve(userId, cards.length);
       if (budget) return budget;
-      return this.runIndividual(server, ctx, userId, cards, skipped);
+      return this.runIndividual(
+        server,
+        ctx,
+        userId,
+        cards,
+        skipped,
+        cardItemIndex,
+      );
     }
 
     // bulk mode
@@ -1596,26 +1973,36 @@ export class McpTransactionsTools {
       return toolError(
         "Cancelled: the confirmation was declined, so nothing was changed.",
       );
+    // Best-effort per row, as the assistant's confirm is: a row that throws is
+    // skipped by its original item index and the other rows stay committed.
     const ids: string[] = [];
-    for (const row of bulk.okRows) {
-      const tx = await this.transactionsService.update(
-        userId,
-        row.transactionId,
-        {
-          amount: row.amount,
-          transactionDate: row.transactionDate,
-          payeeId: row.payeeId ?? undefined,
-          payeeName: row.payeeName ?? undefined,
-          categoryId: row.categoryId ?? undefined,
-          description: row.description ?? undefined,
-          currencyCode: row.currencyCode,
-        },
-        { createPayeeIfMissing: row.createPayee === true },
-      );
-      ids.push(tx.id);
+    const skipped = [...bulk.skipped];
+    for (let i = 0; i < bulk.okRows.length; i++) {
+      const row = bulk.okRows[i];
+      let txId: string;
+      try {
+        const args = updateTransactionCommitArgs(row);
+        const tx = await this.jointRegister.updateInAccount(
+          userId,
+          row.transactionId,
+          args.dto,
+          args.options,
+        );
+        txId = tx.id;
+      } catch (err) {
+        this.logSkippedCommit(bulk.okIndex[i], err);
+        skipped.push({ index: bulk.okIndex[i], reason: bulkSkipReason(err) });
+        continue;
+      }
+      ids.push(txId);
       await this.writeLimiter.record(userId, "update_transaction");
     }
-    return toolResult({ ids, count: ids.length, skipped: bulk.skipped });
+    if (ids.length === 0) {
+      return toolError(
+        `None of the transaction edits could be saved.${describeSkippedRows(skipped, items.length)}`,
+      );
+    }
+    return toolResult({ ids, count: ids.length, skipped });
   }
 
   private async manageDelete(
@@ -1640,7 +2027,7 @@ export class McpTransactionsTools {
         ctx,
         userId,
         action,
-        `Delete this transaction?\nAccount: ${preview.accountName}\nAmount: ${preview.amount} ${preview.currencyCode}\nDate: ${preview.transactionDate}${preview.isReconciled ? RECONCILED_CONFIRM_NOTE : ""}`,
+        `Delete this transaction?\nAccount: ${preview.accountName}\nAmount: ${preview.amount} ${preview.currencyCode}\nDate: ${preview.transactionDate}${preview.splitLine ? splitLineConfirmNote(preview.splitLine) : ""}${preview.transferPair ? TRANSFER_PAIR_CONFIRM_NOTE : ""}${preview.isReconciled ? RECONCILED_CONFIRM_NOTE : ""}`,
       );
       if (isAsk(outcome)) return outcome.ask;
       if (outcome === "relay") return toolResult(RELAY_PREVIEW_SHOWN);
@@ -1648,7 +2035,7 @@ export class McpTransactionsTools {
         return toolError(
           "Cancelled: the confirmation was declined, so the transaction was not deleted.",
         );
-      await this.transactionsService.removeAny(userId, preview.transactionId);
+      await this.jointRegister.removeInAccount(userId, preview.transactionId);
       await this.writeLimiter.record(userId, "delete_transaction");
       return toolResult({ id: preview.transactionId, deleted: true, count: 1 });
     }
@@ -1700,10 +2087,16 @@ export class McpTransactionsTools {
     ) {
       return toolResult(RELAY_PREVIEW_SHOWN);
     }
+    const transferLegCount = bulk.previewRows.filter(
+      (row) => row.transferPair,
+    ).length;
+    const splitLegCount = bulk.previewRows.filter(
+      (row) => row.splitLine,
+    ).length;
     const confirmation = await confirmWrite(
       server,
       ctx,
-      `Delete ${bulk.okRows.length} transaction(s)?${bulk.skipped.length ? ` (${bulk.skipped.length} skipped)` : ""}`,
+      `Delete ${bulk.okRows.length} transaction(s)?${bulk.skipped.length ? ` (${bulk.skipped.length} skipped)` : ""}${splitLegCount ? `\n${splitLegCount} of them ${splitLegCount === 1 ? "is a transfer line" : "are transfer lines"} of split transactions: only that line is removed from each split, and the split is re-totalled.` : ""}${transferLegCount ? `\n${transferLegCount} of them ${transferLegCount === 1 ? "is a transfer leg" : "are transfer legs"}: the other leg of each transfer is deleted too.` : ""}`,
       action.descriptor,
     );
     if (isAsk(confirmation)) return confirmation.ask;
@@ -1712,12 +2105,35 @@ export class McpTransactionsTools {
         "Cancelled: the confirmation was declined, so nothing was deleted.",
       );
     const ids: string[] = [];
-    for (const row of bulk.okRows) {
-      await this.transactionsService.removeAny(userId, row.transactionId);
-      ids.push(row.transactionId);
-      await this.writeLimiter.record(userId, "delete_transaction");
+    // A row already removed with its partner (the other leg of a transfer, a
+    // split parent's leg) counts as deleted; it is not deleted twice.
+    const removedIds = new Set<string>();
+    // Best-effort per row, like the AI batch: a refused row is reported by its
+    // item index and the ids already deleted stay in the result.
+    const skipped = [...bulk.skipped];
+    for (const [i, row] of bulk.okRows.entries()) {
+      if (!removedIds.has(row.transactionId)) {
+        try {
+          for (const gone of await this.jointRegister.removeInAccount(
+            userId,
+            row.transactionId,
+            { reportRemoved: true },
+          )) {
+            removedIds.add(gone);
+          }
+        } catch (err) {
+          skipped.push({
+            index: bulk.okIndex[i],
+            reason: safeErrorMessage(err),
+          });
+          continue;
+        }
+        await this.writeLimiter.record(userId, "delete_transaction");
+      }
+      // A row id listed twice counts once.
+      if (!ids.includes(row.transactionId)) ids.push(row.transactionId);
     }
-    return toolResult({ ids, count: ids.length, skipped: bulk.skipped });
+    return toolResult({ ids, count: ids.length, skipped });
   }
 
   /**
@@ -1730,6 +2146,8 @@ export class McpTransactionsTools {
     userId: string,
     cards: PendingAiAction[],
     skipped: { index: number; reason: string }[],
+    /** Each card's item index in the call; absent, a card is named by its place in this run. */
+    cardItemIndex?: readonly number[],
   ) {
     // Relay path: emit each card; the browser confirms+commits each. Only the
     // round that asks may do this -- see emitOrConfirm.
@@ -1751,10 +2169,39 @@ export class McpTransactionsTools {
     );
     if (!(answers instanceof Map)) return answers.ask;
     const ids: string[] = [];
+    // Shared across the cards: a delete card whose row went with an earlier
+    // card's delete (the other leg of a transfer) is reported, not repeated.
+    const removedIds = new Set<string>();
+    const declinedDeletes: string[] = [];
     for (const [index, card] of cards.entries()) {
-      if (answers.get(cardKey(index)) === "declined") continue;
-      const id = await this.commitCard(userId, card);
-      if (id) ids.push(id);
+      if (answers.get(cardKey(index)) === "declined") {
+        if (card.descriptor.type === "delete_transaction") {
+          declinedDeletes.push(card.descriptor.transactionId);
+        }
+        continue;
+      }
+      let id: string | null;
+      try {
+        id = await this.commitCard(userId, card, removedIds);
+      } catch (err) {
+        // Best-effort per card, like the bulk loop: the ids already committed
+        // stay in the result. The index is the card's item in the call when
+        // the caller mapped it, else the card's place in this run.
+        skipped.push({
+          index: cardItemIndex?.[index] ?? index,
+          reason: safeErrorMessage(err),
+        });
+        continue;
+      }
+      // A delete card for a row id listed twice counts once.
+      if (id && !(card.type === "delete_transaction" && ids.includes(id))) {
+        ids.push(id);
+      }
+    }
+    // A declined delete whose row went with an accepted card's delete (the
+    // other leg of its transfer) is gone: say so, not that it survived.
+    for (const id of declinedDeletes) {
+      if (removedIds.has(id) && !ids.includes(id)) ids.push(id);
     }
     return toolResult({ ids, count: ids.length, skipped });
   }
@@ -1764,13 +2211,13 @@ export class McpTransactionsTools {
     switch (card.type) {
       case "create_transfer":
       case "update_transfer":
-        return `${card.type === "create_transfer" ? "Create" : "Edit"} transfer?\nFrom: ${p.fromAccountName}\nTo: ${p.toAccountName}\nAmount: ${p.amount} ${p.currencyCode}`;
+        return `${card.type === "create_transfer" ? "Create" : "Edit"} transfer?\nFrom: ${p.fromAccountName}\nTo: ${p.toAccountName}\nAmount: ${p.amount} ${p.currencyCode}${categoryConfirmNote(p)}${tagConfirmNote(p)}`;
       case "delete_transaction":
-        return `Delete this transaction?\nAccount: ${p.accountName}${p.isReconciled ? RECONCILED_CONFIRM_NOTE : ""}`;
+        return `Delete this transaction?\nAccount: ${p.accountName}${p.splitLine ? splitLineConfirmNote(p.splitLine) : ""}${p.transferPair ? TRANSFER_PAIR_CONFIRM_NOTE : ""}${p.isReconciled ? RECONCILED_CONFIRM_NOTE : ""}`;
       case "update_transaction":
-        return `Apply this transaction edit?\nAccount: ${p.accountName}\nAmount: ${p.amount} ${p.currencyCode}${p.isReconciled ? RECONCILED_CONFIRM_NOTE : ""}`;
+        return `Apply this transaction edit?\nAccount: ${p.accountName}\nAmount: ${p.amount} ${p.currencyCode}${fxConfirmNote(p)}${tagConfirmNote(p)}${p.isReconciled ? RECONCILED_CONFIRM_NOTE : ""}`;
       default:
-        return `Create this transaction?\nAccount: ${p.accountName}\nAmount: ${p.amount} ${p.currencyCode}`;
+        return `Create this transaction?\nAccount: ${p.accountName}\nAmount: ${p.amount} ${p.currencyCode}${fxConfirmNote(p)}`;
     }
   }
 
@@ -1778,11 +2225,12 @@ export class McpTransactionsTools {
   private async commitCard(
     userId: string,
     card: PendingAiAction,
+    removedIds: Set<string>,
   ): Promise<string | null> {
     const d = card.descriptor;
     switch (d.type) {
       case "create_transaction": {
-        const tx = await this.transactionsService.create(
+        const tx = await this.jointRegister.createInAccount(
           userId,
           {
             accountId: d.accountId,
@@ -1793,6 +2241,7 @@ export class McpTransactionsTools {
             categoryId: d.categoryId ?? undefined,
             description: d.description ?? undefined,
             currencyCode: d.currencyCode,
+            ...foreignEntryWriteFields(d),
           },
           { createPayeeIfMissing: d.createPayee === true },
         );
@@ -1813,55 +2262,58 @@ export class McpTransactionsTools {
           description: d.description ?? undefined,
           payeeId,
           payeeName: d.payeeName ?? undefined,
+          categoryId: d.categoryId ?? undefined,
         });
         await this.writeLimiter.record(userId, "create_transfer");
         return r.fromTransaction.id;
       }
       case "update_transaction": {
-        const tx = await this.transactionsService.update(
+        const args = updateTransactionCommitArgs(d);
+        const tx = await this.jointRegister.updateInAccount(
           userId,
           d.transactionId,
-          {
-            amount: d.amount,
-            transactionDate: d.transactionDate,
-            payeeId: d.payeeId ?? undefined,
-            payeeName: d.payeeName ?? undefined,
-            categoryId: d.categoryId ?? undefined,
-            description: d.description ?? undefined,
-            currencyCode: d.currencyCode,
-          },
-          { createPayeeIfMissing: d.createPayee === true },
+          args.dto,
+          args.options,
         );
         await this.writeLimiter.record(userId, "update_transaction");
         return tx.id;
       }
       case "update_transfer": {
         const payeeId = await this.resolveTransferPayeeId(userId, d);
+        const args = updateTransferCommitArgs(d, payeeId);
         const r = await this.transactionsService.updateTransfer(
           userId,
           d.transactionId,
-          {
-            amount: d.amount,
-            transactionDate: d.transactionDate,
-            exchangeRate: d.exchangeRate,
-            toAmount: d.toAmount,
-            description: d.description ?? undefined,
-            payeeId,
-            payeeName: d.payeeName ?? undefined,
-            categoryId: d.categoryId,
-          },
+          args.dto,
+          undefined,
+          args.tagChange,
         );
         await this.writeLimiter.record(userId, "update_transfer");
         return r.fromTransaction.id;
       }
       case "delete_transaction": {
-        await this.transactionsService.removeAny(userId, d.transactionId);
-        await this.writeLimiter.record(userId, "delete_transaction");
+        if (!removedIds.has(d.transactionId)) {
+          for (const gone of await this.jointRegister.removeInAccount(
+            userId,
+            d.transactionId,
+            { reportRemoved: true },
+          )) {
+            removedIds.add(gone);
+          }
+          await this.writeLimiter.record(userId, "delete_transaction");
+        }
         return d.transactionId;
       }
       default:
         return null;
     }
+  }
+
+  /** A confirmed bulk row the commit refused: the reader gets a safe reason, the log the cause. */
+  private logSkippedCommit(index: number, err: unknown): void {
+    this.logger.warn(
+      `Bulk row ${index} skipped at commit: ${err instanceof Error ? err.message : String(err)}`,
+    );
   }
 
   private reason(err: unknown): string {
