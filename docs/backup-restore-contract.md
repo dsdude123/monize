@@ -38,6 +38,7 @@ concerns this document describes:
 | `backend/src/backup/backup-format.ts` | The file format itself -- version, `BackupData`, the two result types -- shared by all four. |
 | `backend/src/backup/export-table-queries.ts` | §2's other half: what is read, in what order, and what is deliberately not read. |
 | `backend/src/backup/restore-plan.ts` | §2: insertion order and deferred foreign keys, as data. |
+| `backend/src/backup/restore-insert-batches.ts` | §2: how those inserts and repairs are grouped into multi-row statements, and the bounds on each. |
 
 The split is why §4's ordering rule is reviewable at all: the object store is
 touched from exactly one of these files, and the transaction is opened in exactly
@@ -126,6 +127,57 @@ self-referential FK from migration 093 that nobody added to the deferred list, s
 every user who linked a property to its mortgage held a valid backup that could
 not be restored — and nothing said so until the restore ran.
 
+### Rows travel in batches, not one statement each
+
+`insertRows` sends a table's rows as multi-row `INSERT ... VALUES (...), (...)`
+statements and `restoreDeferredFkColumns` repairs each deferred column with one
+`UPDATE ... FROM unnest($1::uuid[], $2::uuid[])` per chunk
+(`backend/src/backup/restore-insert-batches.ts`). One statement per row made a
+restore's time almost entirely round trips: a large history took 38 minutes on a
+desktop install, long past the client's five-minute wait (issue #3057); against
+PostgreSQL 18 the same 20,000 transfer rows took 17.5 s one statement at a time
+and 2.6 s batched. Grouping changes the number of statements and nothing else:
+
+- the rows, their order and the transaction are the same;
+- row-level `BEFORE` triggers still fire per row and see the rows inserted ahead
+  of them in the same statement, so the abbreviation namespace and the category
+  checks refuse exactly what they refused before;
+- `ON CONFLICT DO NOTHING` still skips a conflicting row, including one that
+  conflicts with an earlier row of the same statement, and a strict insert
+  (keeping original UUIDs) still aborts on one;
+- only consecutive rows with the same column list share a statement, so a column
+  a row omits still takes its default rather than a NULL;
+- each statement holds at most 65,535 bind parameters (`batchRestoreRows`
+  divides by the column count), 1,000 rows, and about 1 MiB of values measured
+  as string length; a single row over that budget is sent alone, so a statement
+  is never larger than the budget or its largest row, whichever is greater;
+- a batch `INSERT` ends in `PARAMETERS_NOT_LOGGED`, so when one fails the
+  application's TypeORM logger (`QueryErrorLogger`,
+  `backend/src/common/db/query-error-logger.ts`) writes the SQL and the error
+  but not the rows: up to a thousand of the person's rows would otherwise be
+  printed where one row used to be;
+- rows are shaped lazily (`batchRestoreRows` takes an iterable), so the restore
+  holds one statement's worth of prepared rows beside the parsed document, not a
+  second copy of the table;
+- a Phase-3 pair keeps the same predicates (the restoring user's row, the
+  referenced row the user's own); the pairs travel in file order and
+  `DISTINCT ON` keeps, per row id, the last pair that passes the referenced-row
+  check, which is what the per-row loop left when a file named an id twice;
+- foreign keys are checked at the end of each statement rather than after each
+  row, so a self-reference missing from `DEFERRED_FK_COLUMNS` would pass for a
+  small table and fail only across a batch boundary. `restore-plan.spec.ts`
+  finds such a column from the schema rather than from a restore, and also holds
+  every repaired column and repaired table's `id` to `UUID`, the type Phase 3
+  sends its arrays as.
+
+`backend/test/integration/restore-batching.integration.spec.ts` holds three of
+these against PostgreSQL: the last passing pair wins, transfer legs split across
+two statements still link both ways, and the abbreviation trigger still refuses
+a duplicate between two rows of one statement.
+
+The counter in the result is unchanged: one per row sent (section 8,
+"`ON CONFLICT DO NOTHING` counts optimistically").
+
 ### Notification field bounds on restore
 
 `notification-restore-bounds.ts` validates notification title/target/dedupe-key
@@ -161,6 +213,57 @@ write — the check precedes every `DELETE FROM` on every path.
 Any SQL or foreign-key error rolls the whole transaction back. The one effect
 that is not transactional is the object store; that is what makes staging-first
 necessary rather than merely tidy.
+
+### The route answers at acceptance; the outcome is polled (issue #3077)
+
+The restore request does not wait for the commit. `POST /backup/restore` (and
+`/keep-original-uuids`) opens a `restore_runs` row, starts the restore, and
+answers **202** with the run (`RestoreRunView`) when `restoreData` calls
+`onAccepted`: right after re-authentication, so every refusal in the list above
+that a person can act on (a wrong password, a backup password that is needed, a
+damaged or oversized file, a full queue) is still the request's own answer with
+its own status code. Everything after acceptance runs to a commit or a rollback
+in the background, and the client polls `GET /backup/restore/runs/:id` for
+`running`, `committed` (with the counters the route used to answer with) or
+`failed`. A reverse proxy whose read timeout is shorter than the restore no
+longer hides its outcome; before this, the person saw an interruption while the
+backend went on and might commit. A client that lost track (a reload, a
+dropped connection) reads `GET /backup/restore/runs/latest`: it follows a run
+still `running`, and reports a finished one only when it is the run the tab
+remembers starting or following (`frontend/src/lib/restore-run-memory.ts`, in
+sessionStorage until the outcome is shown), so a restore that ended while the
+page was closed is reported once and someone else's earlier restore never.
+
+One wait is still inside the request: the queue for a processing slot, before
+acceptance. A caller that hangs up there still abandons the restore
+(DR-F3RB-002), so a proxy whose read timeout is shorter than that wait (up to
+`BACKUP_RESTORE_QUEUE_WAIT_MS`, two minutes by default) ends a restore that was
+queued behind another; the run reads `failed` with `failure_reason =
+'abandoned'`, nothing was written, and the client says the restore never
+started.
+
+- **One running restore per user** is the partial unique index
+  `idx_restore_runs_one_running_per_user`: a second upload's insert is refused
+  and answered 409 before its file is decrypted or parsed (the body has
+  already been received by then). The maintenance lease still guards
+  the wipe against the other data-replacing operations.
+- **A dead replica's run does not stay `running`.** The restore moves
+  `heartbeat_at` every `RESTORE_HEARTBEAT_INTERVAL_MS`; a row older than
+  `RESTORE_STALE_AFTER_MS` is failed as `stalled` by the next status read or
+  restore start for that user, and by the hourly sweep (`docs/cron-jobs.md`).
+  A restart rolls the restore transaction back, so `stalled` is the truth; a
+  replica that was only blocked past the window and then commits overwrites the
+  row with `committed`, since a commit is never reported as a failure.
+- **A failure says only what was written for a person.** `failure_reason` is
+  `refused` with the `HttpException`'s already-translated message,
+  `abandoned`, `stalled`, or `error` with no text: an unexpected error's
+  message may carry SQL or a path, so it goes to the log with its stack
+  instead.
+- **Finished rows live a day** (`RESTORE_RUN_RETENTION_MS`), then the sweep
+  deletes them. The table is excluded from the backup: a run describes one
+  restore on this deployment.
+- The upload's memory reservation is released when the restore settles, not
+  when the 202 is sent, so a second large upload is not admitted beside it.
 
 ### A restored reference names a row of the same file (INV-BACKUP-009)
 
@@ -289,7 +392,7 @@ through the existing door.
   `not-attempted` (past the cap). `unlinkedBondSeries` still counts the rows
   that lost their series.
 
-Every key is then remapped to a fresh id, so the restored graph is closed over
+By default every key is then remapped to a fresh id, so the restored graph is closed over
 rows this restore inserted. A UUID nested in a JSONB or array value
 (`tag_ids`, override `splits`, `monte_carlo_scenarios.account_ids`, report
 filters) cannot be classified by column, so one that names no row of the file is
@@ -420,10 +523,11 @@ claims, and written under the new key. The new keys are recorded so a failed
 database transaction can remove them again. Old-key objects are left alone: the
 same backup may be restored more than once.
 
-**Both keys are derived, never read from the file.** The destination is the
-remapped attachment id; the source is the id the backup was written with. The
-uploaded `storage_key` is overwritten with the derived value before the insert and
-is otherwise ignored, for every provider.
+**Neither storage key comes from the uploaded metadata.** The destination is
+the new attachment ID in a standard restore. Keeping the original attachment
+UUID generates a separate external storage key. The source comes from a
+database row that the restoring user owns, looked up by the attachment ID
+in the backup. The destination key replaces the uploaded `storage_key`.
 
 **And the right to read a source object comes from the database, not the file.**
 Before any external object is opened, the restoring user must currently own an
@@ -915,7 +1019,7 @@ part-way through deleting and re-inserting the user's data, so no socket event
 cancels it — the gate unsubscribes from the signal the instant it grants the slot.
 This is the same receiving/processing split the upload reservation already draws,
 and both halves are tested (`restore-processing-gate.spec.ts` for the gate,
-`backup.controller.spec.ts` for where the signal comes from).
+`backup.controller.restore.spec.ts` for where the signal comes from).
 
 Why queue at all rather than refuse the second restore outright: the caller has
 already uploaded up to `BACKUP_RESTORE_LIMIT` of artifact through a gate that
@@ -1015,7 +1119,13 @@ PostgreSQL/database dump. The schedule, folder and retention configured there ar
 related to, but not the same on-disk format as, the manual per-account export a
 person can download themselves. It does not capture the schema, another
 deployment's data, or server configuration; whole-instance disaster recovery is a
-separate backup of PostgreSQL and the attachment storage. A person's own manual
+separate backup of PostgreSQL and the attachment storage. On the Windows desktop
+build that backup is the whole data folder (`pgdata` and `attachments` together
+with the shell's configuration file and Chromium's key file) copied while the app
+is stopped, which is what `desktop/scripts/Backup-Monize.ps1` does; it restores
+only under the same Windows account, because the configuration file holds the
+database passwords encrypted with DPAPI, so a new PC recovers from per-user
+backups instead. A person's own manual
 export/restore stays in **Settings → Backup & Restore**
 (`frontend/src/components/settings/BackupRestoreSection.tsx`), open to every user
 and touching only their own data. The two were previously stacked in one Settings
@@ -1291,17 +1401,16 @@ the per-category push matrix are restored normally; the retired flag is never
 translated into matrix values because it did not gate delivery.
 
 The two retired mortgage flags, `accounts.is_canadian_mortgage` and
-`accounts.is_variable_rate` (unused since 1.20.0; the columns stay until the
-mortgage-type contract migration so a 1.19.x rollback still finds them), ARE
-translated before the restore strips them, because they decided how a mortgage
-compounds: `insertRows` resolves every `accounts` row through
-`backend/src/accounts/legacy-mortgage-type.util.ts`, which then drops both
-keys, so a restored row carries the columns' default `false`. A backup taken
-before the type existed restores a Canadian fixed-rate mortgage as
+`accounts.is_variable_rate` (unused since 1.20.0, dropped by the mortgage-type
+contract migration), ARE translated before the restore strips them, because
+they decided how a mortgage compounds: `insertRows` resolves every `accounts`
+row through `backend/src/accounts/legacy-mortgage-type.util.ts`, which then
+drops both keys, so the insert names no column the schema lacks. A backup
+taken before the type existed restores a Canadian fixed-rate mortgage as
 `CANADIAN_FIXED` rather than the column default, and a row whose
 `mortgage_type` is null (any non-mortgage, or a mortgage an older release
-wrote) restores with the type the migration gives it rather than a null
-(`docs/specs/mortgage-types.md`, section 4.2).
+wrote) restores with the type the migrations give it, never a null the
+`NOT NULL` column would refuse (`docs/specs/mortgage-types.md`, section 4.2).
 
 Known and unresolved; none of these is a bug report waiting to be filed:
 
@@ -1372,10 +1481,29 @@ Known and unresolved; none of these is a bug report waiting to be filed:
   (`backend/src/backup/restore-legacy-normalizations.ts`) is a registry of those
   backfills keyed by the migration that introduced each change. It is applied
   inside the restore transaction after the rows are inserted, scoped to
-  `user_id = $1`, with the `WHERE` mirroring the migration's. One entry exists:
-  `skip_price_updates` (`20261012131846`), which became the user's own switch, so
-  a pre-1.19 `true` on a security with a `quote_provider` or an
-  `msn_instrument_id` is cleared, as the migration did.
+  `user_id = $1`, with the `WHERE` mirroring the migration's. Among the
+  entries, applied in registry order:
+  - `skip_price_updates` (`20261012131846`), which became the user's own switch,
+    so a pre-1.19 `true` on a security with a `quote_provider` or an
+    `msn_instrument_id` is cleared, as the migration did.
+  - `amount_is_provisional` from the importer's old description note
+    (`20261125150107`, the last schema before the importer wrote the column):
+    a transfer leg whose description holds `PENDING IMPORT` is flagged, as the
+    two backfill migrations did. Keyed no later, because from then on a reader
+    can confirm a leg, which clears the flag and keeps the note, and flagging
+    by the text again would undo that confirmation (issue #2400).
+  - The note itself (`20261126115405`): the exact text is cut out of every
+    transfer leg holding it, flagged or confirmed, the rest trimmed and an
+    empty result stored as `NULL`, as the migration did; the flag is not
+    touched. Both provisional entries skip shared-expense ledger rows and leave
+    a non-transfer row's text alone.
+  - Stored icons as Lucide names (`20261204145327`): the old hand-drawn icon
+    names Lucide calls something else, and the seeds' emoji, are rewritten in
+    `categories`, `tags`, `custom_reports` and `investment_reports` by the
+    migration's own `rename_legacy_icon_names`. The migration adds no column;
+    a marker-less artifact is older when it lacks the `producedBy` member
+    altogether, which every export since 1.20.0 writes, and is left as stored
+    when the member is present but unusable.
 
   Whether an artifact is older is decided by `artifactPredates`. The export writes
   an optional `producedBy: { schemaMigration }` member (`readProducedBy`,
@@ -1394,19 +1522,50 @@ Known and unresolved; none of these is a bug report waiting to be filed:
   first shipped in release 1.19.0 and neither in 1.18.0, and the export is a
   `SELECT *`, so a null value is still a key. A marker-less artifact that has the
   key comes from 1.19.0, where `true` is a deliberate switch and is kept. With no
-  preference rows nothing is known, so nothing is normalized. A new entry states
+  preference rows nothing is known, so nothing is normalized. The two
+  provisional entries read the same kind of evidence from `transactions`: rows
+  that exist and carry no `amount_is_provisional` key were written before
+  `20261125132236` added the column. A new entry states
   its own evidence rule; a migration with no such column to lean on has no safe
   marker-less rule and normalizes only artifacts that carry a marker.
-- **Delegation is reset.** `account_delegates`, `account_delegate_grants` and
-  `delegate_account_favourites` are excluded by design, and cascade away when
-  accounts are deleted. A restore therefore removes existing grants and
-  favourites. Whether that security reset is the intended product behaviour is
-  undecided.
+- **Delegation is kept, not reset.** `account_delegates`, `account_delegate_grants`,
+  `delegate_account_favourites` and `delegate_net_worth_exclusions` are excluded
+  from a backup, and the wipe of `accounts` cascades the last three away. A
+  restore therefore reads them before the wipe (`restore-delegations.ts`) and,
+  after the commit, writes them back onto each restored account's fresh id
+  (through `idRemap`) where the delegation still exists, in a system-context
+  transaction because the favourites and exclusions belong to the delegates.
+  A favourite or exclusion returns only with its delegate's grant. The result
+  reports `delegationRows: { kept, notRestored }` and `severedReferences`
+  (`table.column`, count) -- the latter no longer only in the log. A failed
+  write-back leaves the committed restore in place and counts every row as not
+  restored.
 - **`ON CONFLICT DO NOTHING` counts optimistically.** `insertRows` increments its
   counter per attempted row, not per affected row, and there is no post-restore
   cardinality or closure check. UUID remapping removes ordinary primary-key
   collisions, but a natural or composite-key conflict would be reported as
   restored.
+
+### Keeping original UUIDs
+
+Clients opt in at `POST /api/v1/backup/restore/keep-original-uuids`, using the
+standard upload ticket and admission limits. An older backend has no handler
+for this route and cannot fall through to the standard restore. The restore
+maps each archived UUID primary key to itself for rows it inserts. Untyped
+references to absent records still go through the unresolved reference handling.
+Ownership comes from the destination, and derived rows such as monthly account
+balances still follow the usual rebuild path.
+
+This mode refuses duplicate IDs in the file and uses strict inserts so a primary
+key or natural-key conflict rolls back the replacement. The existing
+read-only system scope also rules out a UUID in a different table, since an
+untyped JSON reference could otherwise find that row. A transaction advisory
+lock serializes the check and replacement across these opt-in restores. An
+existing detached shared group can be replaced when it belongs to the restoring
+user and has no other members or uploaders. Live or collaborative groups cause
+a collision instead. Each external attachment gets a fresh storage key.
+Export and legacy restore obtain source keys from authorized database rows.
+If a file cannot be staged, the restore fails and cleans up the staged copies.
 
 ## 9. The support (de-identified) backup
 

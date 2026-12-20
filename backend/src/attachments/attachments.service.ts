@@ -22,7 +22,6 @@ import { createHash, randomUUID } from "crypto";
 import { DataSource, EntityManager } from "typeorm";
 import { withScopedDb } from "../common/db/scoped-db";
 import { getRequestContext } from "../common/request-context";
-import { lockTransactionRow, lockWarrantyRow } from "../common/db/locks";
 import { returnedRows } from "../common/db/query-result";
 import { AttachmentOrphanSweeper } from "./attachment-orphan-sweeper.service";
 import { tr } from "../i18n/translate";
@@ -41,13 +40,16 @@ import {
 import {
   AttachmentParent,
   attachmentParentColumns,
+  attachmentReachableFromWarrantySql,
   attachmentParentWhere,
   DEFAULT_DOCUMENT_KIND,
   DocumentKind,
   parentColumn,
   reachedTransactionIdSql,
   reachingWarrantyJoinSql,
+  warrantyReachesAttachmentJoinSql,
 } from "./attachment-parent";
+import { attachmentSourceEmailSql } from "../email-receipts/attach/receipt-attach-sql";
 import { Warranty } from "../warranties/entities/warranty.entity";
 import { AttachmentListItemDto } from "./dto/attachment-list-item.dto";
 import {
@@ -56,13 +58,18 @@ import {
   isSharedAttachmentParent,
   recordSharedDocumentActivity,
 } from "./shared-attachment-access";
-
-/**
- * Maximum visible attachments per parent. Named for the transaction it was
- * written for; a warranty takes the same cap under the same lock doctrine.
- */
-export const MAX_ATTACHMENTS_PER_TRANSACTION = 10;
-export const MAX_SHARED_GROUP_ATTACHMENTS = 50;
+import {
+  assertDocumentKindAllowed,
+  attachmentCapFor,
+  lockAttachmentParent,
+  tooManyAttachmentsMessage,
+} from "./attachment-parent-lock";
+export {
+  MAX_ACCOUNT_ATTACHMENTS,
+  MAX_ATTACHMENTS_PER_TRANSACTION,
+  MAX_SHARED_GROUP_ATTACHMENTS,
+  MAX_STATEMENT_ATTACHMENTS,
+} from "./attachment-parent-lock";
 
 /**
  * Who is downloading, beyond the user id. `isDelegate` is the request's
@@ -94,6 +101,7 @@ export type AttachmentListItem = AttachmentListItemDto;
 interface ListRawRow {
   orig_id: string | null;
   warranty_name: string | null;
+  source_email: { receiptId: string; subject: string } | null;
 }
 
 /**
@@ -130,11 +138,13 @@ export class AttachmentsService {
   }
 
   /**
-   * Store an uploaded file against its parent, a transaction or a warranty
-   * (`AttachmentParent`, WTY-003). Validates size, sniffs the real MIME type
+   * Store an uploaded file against its parent, a transaction, a warranty, a
+   * shared item, an account or an account statement (`AttachmentParent`,
+   * WTY-003). Validates size, sniffs the real MIME type
    * (never trusting the client), enforces the per-parent cap, and writes
    * metadata + bytes together. `documentKind` is what a warranty's document
-   * is; a transaction's attachments take the default.
+   * is; every parent without a picker takes the default
+   * (`assertDocumentKindAllowed`).
    *
    * "Together" means different things per provider, and the difference matters:
    * the database provider's blob write joins this transaction and genuinely
@@ -179,20 +189,17 @@ export class AttachmentsService {
     original?: UploadedAttachmentFile | undefined,
     documentKind: DocumentKind = DEFAULT_DOCUMENT_KIND,
     operationId?: string,
+    /**
+     * A caller's own refusal, run in this transaction under the parent lock
+     * (after a retried request has been answered), so a refused write has
+     * written nothing and a concurrent change cannot slip between the check
+     * and the insert.
+     */
+    precondition?: (m: EntityManager) => Promise<void>,
   ): Promise<TransactionAttachment> {
-    // A kind names a warranty's document; a transaction's attachment has none
-    // to name, so anything but the default is a malformed request.
-    if (
-      parent.kind === "transaction" &&
-      documentKind !== DEFAULT_DOCUMENT_KIND
-    ) {
-      throw new BadRequestException(
-        tr(
-          "errors.attachments.documentKindNotForTransaction",
-          "A document kind applies only to a warranty's documents",
-        ),
-      );
-    }
+    // A kind names a warranty's document; a transaction, an account or a
+    // statement has none to name, so anything but the default is malformed.
+    assertDocumentKindAllowed(parent, documentKind);
     const primary = validateAttachmentUpload(file);
 
     // A scan pair: the enhanced image the user sees, plus the photo it came
@@ -246,10 +253,11 @@ export class AttachmentsService {
         // count taken without the lock is a check-then-act: at 9 attachments
         // two uploads both counted 9, both passed `< 10`, and the transaction
         // ended with 11 (audit P4-017). Every uploader now queues behind the
-        // same row, so the count each one sees includes its predecessor. Both
-        // locks are owner-scoped, so a parent that is not the caller's reads
-        // as absent whatever the RLS mode.
-        await this.lockParent(m, parent, userId);
+        // same row, so the count each one sees includes its predecessor. Every
+        // owned parent's lock is owner-scoped (`lockAttachmentParent`), so a
+        // parent that is not the caller's reads as absent whatever the RLS
+        // mode.
+        await lockAttachmentParent(m, parent, userId);
 
         if (operationId) {
           const prior = await m
@@ -269,6 +277,8 @@ export class AttachmentsService {
           }
         }
 
+        if (precondition) await precondition(m);
+
         // Primaries only: a scan pair is one attachment as far as the cap is
         // concerned, so its hidden original must not consume a slot the user
         // cannot see or free.
@@ -279,13 +289,8 @@ export class AttachmentsService {
             ...primaryAttachmentWhere,
           },
         });
-        if (
-          existing >=
-          (parent.kind === "shared-group"
-            ? MAX_SHARED_GROUP_ATTACHMENTS
-            : MAX_ATTACHMENTS_PER_TRANSACTION)
-        ) {
-          throw new BadRequestException(this.tooManyMessage(parent));
+        if (existing >= attachmentCapFor(parent)) {
+          throw new BadRequestException(tooManyAttachmentsMessage(parent));
         }
 
         const repo = m.getRepository(TransactionAttachment);
@@ -372,64 +377,6 @@ export class AttachmentsService {
   }
 
   /**
-   * Row-lock the parent, or refuse with a not-found that names its kind.
-   *
-   * The two helpers share one doctrine (`common/db/locks.ts`): an owner-scoped
-   * `FOR UPDATE` that returns null for a row that is gone or somebody else's.
-   * Choosing between them is the only place the parent's kind is branched on
-   * for the write; every other site derives its column from the kind.
-   */
-  private async lockParent(
-    m: EntityManager,
-    parent: AttachmentParent,
-    userId: string,
-  ): Promise<void> {
-    if (isSharedAttachmentParent(parent)) {
-      await authorizeSharedAttachmentParent(m, userId, parent, true);
-      return;
-    }
-    if (parent.kind === "transaction") {
-      const locked = await lockTransactionRow(m, parent.id, userId);
-      if (locked) return;
-      throw new NotFoundException(
-        tr("errors.attachments.transactionNotFound", "Transaction not found"),
-      );
-    }
-    const locked = await lockWarrantyRow(m, parent.id, userId);
-    if (locked) return;
-    throw new NotFoundException(
-      tr("errors.attachments.warrantyNotFound", "Warranty not found"),
-    );
-  }
-
-  /** The cap refusal, worded for the parent it is about. */
-  private tooManyMessage(parent: AttachmentParent): string {
-    if (isSharedAttachmentParent(parent)) {
-      const max =
-        parent.kind === "shared-group"
-          ? MAX_SHARED_GROUP_ATTACHMENTS
-          : MAX_ATTACHMENTS_PER_TRANSACTION;
-      return tr(
-        "errors.attachments.tooManyShared",
-        "This shared item already has the maximum of {max} documents",
-        { max },
-      );
-    }
-    const max = MAX_ATTACHMENTS_PER_TRANSACTION;
-    return parent.kind === "transaction"
-      ? tr(
-          "errors.attachments.tooMany",
-          `This transaction already has the maximum of ${max} attachments`,
-          { max },
-        )
-      : tr(
-          "errors.attachments.tooManyForWarranty",
-          `This warranty already has the maximum of ${max} attachments`,
-          { max },
-        );
-  }
-
-  /**
    * Record that bytes are about to be written at `storageKey`, and commit it.
    *
    * The protocol, its two fences and the reasoning behind them are
@@ -479,7 +426,12 @@ export class AttachmentsService {
    * A transaction's list is its own attachments followed by the documents of
    * every warranty linked to it, archived or not (the maintainer's ruling,
    * `attachment-parent.ts`); each row names its warranty. A warranty's list is
-   * its own documents alone.
+   * its own documents followed, for its owner, by the own attachments of the
+   * purchase it links to (`attachmentReachableFromWarrantySql`): the receipt
+   * on the purchase is reached, never copied (issue 2818). A delegate's list is
+   * the warranty's own documents alone, since a transaction's attachment keeps
+   * its owner-only download rule. An account's or a statement's list is its
+   * own rows, in upload order.
    *
    * Primaries only: a scan pair is one attachment, and its original is reached
    * through `originalAttachmentId` rather than listed beside the row it belongs
@@ -489,23 +441,34 @@ export class AttachmentsService {
   async findAllFor(
     userId: string,
     parent: AttachmentParent,
+    reader: AttachmentReader = {},
   ): Promise<AttachmentListItem[]> {
     return withScopedDb(this.dataSource, async (m) => {
       const shared = isSharedAttachmentParent(parent);
       if (shared)
         await authorizeSharedAttachmentParent(m, userId, parent, false);
+      const reachesPurchase =
+        parent.kind === "warranty" && reader.isDelegate !== true;
+      let where = `ta.${parentColumn(parent)} = :parentId`;
+      if (parent.kind === "transaction") {
+        where = `${reachedTransactionIdSql("ta", "w")} = :parentId`;
+      } else if (reachesPurchase) {
+        where = attachmentReachableFromWarrantySql("ta", ":parentId");
+      }
       const rows = await this.listQuery(m)
-        .where(
-          parent.kind === "transaction"
-            ? `${reachedTransactionIdSql("ta", "w")} = :parentId`
-            : `ta.${parentColumn(parent)} = :parentId`,
-          { parentId: parent.id },
-        )
+        .where(where, { parentId: parent.id })
         .andWhere(shared ? "TRUE" : "ta.user_id = :userId", { userId })
         .andWhere(primaryAttachmentSql("ta"))
-        // Own rows first (their warranty_id is NULL, and FALSE sorts before
-        // TRUE), then the warranties' documents; upload order within each.
-        .orderBy("ta.warranty_id IS NOT NULL", "ASC")
+        // Own rows first, then the rows reached through the link: on a
+        // transaction its warranties' documents (warranty_id set), on a
+        // warranty its purchase's attachments (transaction_id set). FALSE
+        // sorts before TRUE; upload order within each.
+        .orderBy(
+          parent.kind === "warranty"
+            ? "ta.transaction_id IS NOT NULL"
+            : "ta.warranty_id IS NOT NULL",
+          "ASC",
+        )
         .addOrderBy("ta.created_at", "ASC")
         .getRawAndEntities();
 
@@ -523,28 +486,39 @@ export class AttachmentsService {
    * warranty it hangs off. The caller adds the restriction.
    */
   private listQuery(m: EntityManager) {
-    return m
-      .getRepository(TransactionAttachment)
-      .createQueryBuilder("ta")
-      .leftJoin(
-        TransactionAttachment,
-        "orig",
-        "orig.original_of_attachment_id = ta.id",
-      )
-      .addSelect("orig.id", "orig_id")
-      .leftJoin(Warranty, "w", reachingWarrantyJoinSql("ta", "w"))
-      .addSelect("w.name", "warranty_name");
+    return (
+      m
+        .getRepository(TransactionAttachment)
+        .createQueryBuilder("ta")
+        .leftJoin(
+          TransactionAttachment,
+          "orig",
+          "orig.original_of_attachment_id = ta.id",
+        )
+        .addSelect("orig.id", "orig_id")
+        .leftJoin(Warranty, "w", reachingWarrantyJoinSql("ta", "w"))
+        .addSelect("w.name", "warranty_name")
+        // The approved email a transaction's PDF came from, matched by content
+        // (docs/specs/email-receipt-attachments.md section 8).
+        .addSelect(attachmentSourceEmailSql("ta"), "source_email")
+    );
   }
 
   /**
    * Change what a warranty's document is, after upload.
    *
-   * A transaction's attachment has no kind to change (W4), so the refusal is
-   * the same 400 `create` gives a kind on a transaction parent. A scan pair is
-   * one document, so the hidden original takes the kind in the same statement
-   * as its visible row; a pair that disagreed would be two documents to the
-   * next read. The load, the refusal and the write share one transaction, so a
-   * refused request has written nothing.
+   * A warranty's documents include the attachments of the purchase it links
+   * to (issue 2818), and the owner sets their kind on the warranty page the
+   * same way (issue 2840): the kind is stored on the purchase's attachment
+   * row, so every warranty reaching that file reads the same kind. A
+   * transaction's attachment that no warranty of the caller's reaches has no
+   * kind to change (W4), and neither has an account's or a statement's
+   * document (account documents D8), so the refusal is the same 400 `create`
+   * gives a kind on those parents. A scan pair is one document, so the hidden
+   * original takes the kind in the same statement as its visible row; a pair
+   * that disagreed would be two documents to the next read. The load, the
+   * refusal and the write share one transaction, so a refused request has
+   * written nothing.
    */
   async updateDocumentKind(
     userId: string,
@@ -554,12 +528,18 @@ export class AttachmentsService {
     return withScopedDb(this.dataSource, async (m) => {
       const repo = m.getRepository(TransactionAttachment);
       const row = await repo.findOne({ where: { id, userId } });
-      if (!row) {
+      // The hidden original of a scan pair is no list's row: it takes its
+      // kind with its visible half, and named on its own it would be written
+      // alone, which the pair trigger refuses at commit.
+      if (!row || row.originalOfAttachmentId !== null) {
         throw new NotFoundException(
           tr("errors.attachments.notFound", "Attachment not found"),
         );
       }
-      if (row.warrantyId === null) {
+      if (
+        row.warrantyId === null &&
+        !(await this.reachedByOwnWarranty(m, userId, id))
+      ) {
         throw new BadRequestException(
           tr(
             "errors.attachments.documentKindNotForTransaction",
@@ -586,6 +566,31 @@ export class AttachmentsService {
       }
       return toListItem(entity, updated.raw[0] as ListRawRow | undefined);
     });
+  }
+
+  /**
+   * Whether a warranty of the caller's lists this attachment as one of its
+   * documents: the same reach `findAllFor` lists a warranty's documents by
+   * (`warrantyReachesAttachmentJoinSql`), so the kind picker the warranty page
+   * draws on a purchase attachment is exactly the set this accepts. The
+   * reaching warranty is held `FOR SHARE` until the kind is written, so a
+   * concurrent unlink either waits for this write or is seen here as no
+   * reach at all.
+   */
+  private async reachedByOwnWarranty(
+    m: EntityManager,
+    userId: string,
+    attachmentId: string,
+  ): Promise<boolean> {
+    const rows: unknown[] = await m.query(
+      `SELECT 1 FROM transaction_attachments ta
+         JOIN warranties w ON ${warrantyReachesAttachmentJoinSql("ta", "w")}
+        WHERE ta.id = $1 AND ta.user_id = $2 AND w.user_id = $2
+        LIMIT 1
+          FOR SHARE OF w`,
+      [attachmentId, userId],
+    );
+    return rows.length > 0;
   }
 
   /**
@@ -648,7 +653,9 @@ export class AttachmentsService {
    * A delegate reaches this only through the `warranties` section (the route's
    * decorators, checked by `AccountDelegateGuard`), so the only parent they may
    * read is a warranty's: a transaction's attachment keeps the owner-only rule
-   * it had before the route admitted delegates at all (design 6.5).
+   * it had before the route admitted delegates at all (design 6.5), and an
+   * account's or a statement's document is owner-only too (account documents
+   * D7), since `warrantyId` is null on every one of them.
    */
   async getForDownload(
     userId: string,
@@ -762,5 +769,16 @@ function toListItem(
     ...entity,
     originalAttachmentId: raw?.orig_id ?? null,
     warrantyName: raw?.warranty_name ?? null,
+    sourceEmail: toSourceEmail(raw?.source_email),
   };
+}
+
+/** The source-email column as the list answers it: both fields, or null. */
+function toSourceEmail(
+  value: unknown,
+): { receiptId: string; subject: string } | null {
+  if (!value || typeof value !== "object") return null;
+  const { receiptId, subject } = value as Record<string, unknown>;
+  if (typeof receiptId !== "string" || typeof subject !== "string") return null;
+  return { receiptId, subject };
 }

@@ -21,10 +21,16 @@ import { datedAnnuityInstallment } from "../accounts/annuity-relevel.util";
 import { formatDateYMDLocal } from "../common/date-utils";
 import { ensureYMD } from "../common/recurrence";
 import {
+  FIAT_MONEY_DECIMALS,
+  roundMoney,
+  sumMoney,
+} from "../common/round.util";
+import {
   applyLoanTemplateRewrite,
   LoanTemplateRewritePlan,
   planLoanTemplateRewrite,
 } from "../loan-installments/reprice-template";
+import type { LoanTemplateSplits } from "../loan-installments/price-installment";
 import {
   UpcomingPaymentChange,
   upcomingPaymentChangesAfter,
@@ -389,8 +395,14 @@ export class LoanRateChangesService {
       scheduledTransactionName: scheduled.name ?? null,
       currencyCode: scheduled.currencyCode ?? account.currencyCode ?? "",
       dueDate,
-      currentPaymentAmount: installment.templateAmount,
-      proposedPaymentAmount: allocation.total,
+      // The loan's installment on both sides, a mortgage's fee lines left
+      // out (INV-LOAN-011): the upcoming stated payments below are loan-only
+      // figures, and a rate change moves only the loan part of the bill.
+      currentPaymentAmount: roundMoney(
+        installment.templateAmount - templateFeeTotal(installment),
+        FIAT_MONEY_DECIMALS,
+      ),
+      proposedPaymentAmount: installment.allocation.total,
       currentPrincipal: template.principalSplit
         ? Math.abs(Number(template.principalSplit.amount))
         : null,
@@ -540,4 +552,16 @@ export class LoanRateChangesService {
     if (derivedInstallmentType(account) !== null) return null;
     return datedAnnuityInstallment(m, account, annualRate, effectiveDate);
   }
+}
+
+/** The fee lines a priced template stores, summed exactly (`sumMoney`). */
+function templateFeeTotal(installment: {
+  template: LoanTemplateSplits;
+}): number {
+  return sumMoney(
+    (installment.template.feeLines ?? []).map((line) =>
+      Math.abs(Number(line.split.amount)),
+    ),
+    FIAT_MONEY_DECIMALS,
+  );
 }

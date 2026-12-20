@@ -110,10 +110,11 @@ query     := ws* term (ws+ term)* ws*
 term      := neg? (qualified | hashref | phrase | word)
 neg       := "-"           only when followed by a letter, a quote, "#", or a field name;
                            "-" followed by a digit, "." or "," is part of a number word
-qualified := field ":" ( "=" value | cmp value | range | value )
+qualified := field ":" ( "=" qvalue | cmp value | range | qvalue )
 hashref   := "#" value     a "#" followed by whitespace or end of input is the word "#"
 cmp       := ">" | ">=" | "<" | "<="              (amount and date only)
 range     := value? ".." value?                    (amount and date only; one side may be open)
+qvalue    := phrase ( "|" phrase )* | word          a list: no space around "|"; text fields only
 value     := phrase | word
 phrase    := '"' ( char | '\"' | '\\' )* '"'      an unterminated quote runs to end of input
 word      := run of non-whitespace characters
@@ -123,6 +124,22 @@ field     := payee | memo | desc | cat | category | tag | account | ref
 
 Limits: the raw string is cut at 200 characters, as today. More than 12
 terms is a 400 with `errors.transactions.searchTooManyTerms`.
+
+**Value lists** (added for the category-group report drill,
+`docs/specs/category-tax-groups.md`). A text qualifier's value may be two or
+more quoted phrases joined by `|` with nothing between them:
+`group:="Home"|"Travel"`, `-payee:"cost"|"hydro"`. It is one term, and it
+matches when any alternative matches by the term's op (`exact` with `=`,
+otherwise `contains`), on every arm of the field; a negated list excludes a
+row matching any of them. The parsed term carries the alternatives in
+`values` (first one also in `value`), and the echo returns them. Only a
+closed quote followed directly by `|"` continues a list, so an unquoted `|`
+stays part of a word (`memo:a|b` contains "a|b") and a bare `"a"|"b"` is two
+terms, as before. Blank alternatives are dropped (one left is a plain
+value, none is `empty`). A list with a `*` in any alternative, after a
+comparator, or on a field that is not text is malformed. This is OR within
+one field's value only; OR across terms and parentheses stay out of scope
+(section 11).
 
 ### 4.2 Fields and what each one reads
 
@@ -140,7 +157,7 @@ the text fields, unchanged; a bare term still ORs all of them.
 | `amount:` | number | magnitude; decision 8 |
 | `date:` | date | `transactions.transaction_date` |
 | `status:` | enum | `cleared`, `reconciled`, `unreconciled`, `void`, mapped to `transactions.status` |
-| `is:` | enum | `transfer` (`is_transfer`), `split` (`is_split`), `uncategorized` (`uncategorizedSql`; the category filter's three inline copies are not yet folded onto it, see section 11) |
+| `is:` | enum | `transfer` (`is_transfer`), `split` (`is_split`), `uncategorized` (`uncategorizedSql`; the category filter's three inline copies are not yet folded onto it, see section 11), `provisional` (`amount_is_provisional`: an imported transfer leg whose amount is the importer's estimate, never the description text; `-is:provisional` is every other row; `docs/specs/provisional-amounts.md` decision 6) |
 | `has:` | enum | `attachment` (`hasAttachmentSql`: at least one visible attachment of the row's own, or a document of any warranty linked to the row, archived or not, through `attachmentReachableFromTransactionSql` in `backend/src/attachments/attachment-parent.ts`, the same rows the register's `attachmentCount` counts; the `hasAttachments` filter's inline copies share the fragment and fold onto `hasAttachmentSql` later, section 11), `warranty` (`hasWarrantySql`: at least one unarchived warranty linked to the row, the same rows the register's `warrantyCount` counts), `ref` (non-blank reference), `memo` (non-blank description or any non-blank split memo), `tag` (any transaction or split tag) |
 
 An unknown enum value (`status:pending`) is `malformed` (decision 6).
@@ -203,7 +220,7 @@ uses was open question 5, decided for split grain before B3.
 
 | ID | Statement | Mechanism |
 | --- | --- | --- |
-| INV-SEARCH-001 | Every surface that takes a search string reads it through one parser and one clause builder, and escapes it exactly once. | `applyTransactionSearch` is the only caller of the builder. A source-scanning guard fails any import of the builder, or of `parseTransactionSearch`, outside the util and the helper, and fails a `%${` template next to a `search` identifier in `backend/src/transactions/`. `escapeLikePattern` stays a shared helper (email receipts and the tag-key filter use it), so the guard does not ban it. |
+| INV-SEARCH-001 | Every surface that takes a search string reads it through one parser and one clause builder, and escapes it exactly once. | `applyTransactionSearch` is the only caller of the builder. A source-scanning guard fails any import of the builder, or of `parseTransactionSearch`, outside the util and the helper, and fails a `%` wrapped around any value outside the builder in `backend/src/transactions/` and `backend/src/reports/`; in those modules a contains pattern is `containsLikePattern`, which the builder and the tag-key filter share. `escapeLikePattern` stays a shared helper (email receipts and other modules' filters use it), so the guard does not ban it. |
 | INV-SEARCH-002 | A single bare term with no operator characters matches exactly the rows it matches today, on every surface. | The truth-table integration spec, whose expected sets are hand-derived from the fixture, plus a parity case per call site. |
 | INV-SEARCH-003 | A term is evaluated against the row the query counts (section 4.4); at transaction grain, terms are independent and negation is per transaction. | The builder's `grain` argument and the integration cases in section 10. |
 | INV-SEARCH-004 | Search never inflates an aggregate. | Every relational arm is `EXISTS`, as today. Integration case: a summary total with a three-split match equals the unsearched total of that one transaction. |
@@ -373,14 +390,16 @@ task Q.
 
 - Regular expressions.
 - `OR` and parentheses. Terms are AND-only; `OR` typed as a word is a plain
-  term.
+  term. A value list (section 4.1) ORs the alternatives of one field's value,
+  nothing wider.
 - Keyword autocomplete inside the input.
 - Saved and named searches.
 - A form-based advanced-search builder. If built later, it emits this
   syntax.
 - A trigram index on `reference_number` or `transaction_splits.memo`. Add
   one only if `EXPLAIN` on a realistic account shows a regression.
-- Searching scheduled transactions, payees or the investment register.
+- Searching scheduled transactions or payees. (The investment register was
+  cut here and added later by issue #2724; section 15.)
 - Folding the category filter's three inline `uncategorized` predicates
   (`transactions.service.ts`, `transaction-analytics.service.ts`,
   `transaction-bulk-update.service.ts`) and the inline attachment-presence
@@ -434,3 +453,48 @@ task Q.
 ## 14. Follow-ups
 
 None.
+
+## 15. The investment register (issue #2724)
+
+The brokerage register on the Investments page and on an investment
+account's detail page has its own search box, in the same grammar
+(section 4.1), parsed by the same parser with a second vocabulary
+(`INVESTMENT_SEARCH_VOCABULARY` in
+`backend/src/transactions/transaction-search-query.util.ts`) and applied by
+`applyInvestmentSearch`, the door's investment half in
+`backend/src/transactions/apply-transaction-search.ts`, through
+`buildInvestmentSearchWhere`. The cash register beside it is the Transactions
+register and takes the Transactions search unchanged.
+
+| Field | Kind | Reads |
+| --- | --- | --- |
+| bare term | text, number, date | the security's symbol and name, the action code (`BUY`, `REINVEST`), the memo; read as an amount, `ABS(total_amount)`, `ABS(quantity)` or `price`; read as a date, `transaction_date`. The account name is not a bare arm, for the reason given in section 4.2. |
+| `symbol:`, alias `security:` | text | the security's symbol or its name |
+| `action:` | text | the action code (`investment_action`, an enum, read as `action::text`), and the same code with its underscores as spaces, so `action:reinvest` finds every reinvestment, `action:=buy` buys only and `action:"capital gain"` the `CAPITAL_GAIN` rows. It matches the English code, not the translated label the register shows |
+| `memo:`, alias `desc:` | text | `investment_transactions.description` |
+| `account:` | text | the row's own account name |
+| `amount:` | number | `ABS(total_amount)` |
+| `quantity:`, aliases `qty:`, `shares:` | number | `ABS(quantity)` |
+| `price:` | number | `price` |
+| `date:` | date | `transaction_date` |
+| `status:` | enum | as on the Transactions register |
+| `has:` | enum | `fees` (a `FEE` charge line with a non-zero amount), `taxes` (a `TAX` line likewise), `charges` (either), `memo` (a non-blank memo) |
+
+A trade has no payee, category, tag or reference, so `payee:`, `cat:`,
+`tag:`, `ref:` and `is:` are plain words there and `#10` is a malformed term.
+Every relational arm is an `EXISTS`, so a row with two fee lines is listed
+and counted once (INV-SEARCH-004). The response carries
+`searchInterpretation` exactly as `GET /transactions` does, and the client
+draws it with the same `SearchInterpretationLine`.
+
+The same change lets the register narrow to several securities at once
+(`securityIds`, a comma-separated list of ids), offered by the filter-options
+endpoint's `securities` list (id, symbol, name; sorted by symbol, then name).
+`symbol` and `symbols` stay for older clients.
+
+Tests: `backend/src/transactions/investment-search.spec.ts` (parser and
+builder), `backend/test/integration/investment-register-search.integration.spec.ts`
+(real PostgreSQL; its `beforeAll` turns `action` into the `investment_action`
+enum of `database/schema.sql`, which the entity-built schema declares as a
+varchar), and the controller and service specs of
+`backend/src/securities/investment-transactions.*`.

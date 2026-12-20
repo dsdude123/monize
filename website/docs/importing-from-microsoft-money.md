@@ -24,6 +24,7 @@ The older route is to export one QIF file per account from Microsoft Money and i
 | **Effort** | One file, one upload | One export per account (two per investment account), then mapping each file |
 | **Transfers** | Linked using Money's own record of which two rows are the two sides | Matched by name and amount; import order matters |
 | **Splits** | Imported | Imported (requires "Loose QIF") |
+| **Category tax settings** | Include on Tax Reports, tax form, line and copy (US and Canada) | `T` flag and US TXF tax schedule (`R`) only; an unknown number becomes a neutral line |
 | **Closed accounts** | Imported, and stay closed | Must be reopened in Money before they can be exported |
 | **Price history** | Imported | Not available |
 | **Exchange rates** | Imported | Not in QIF -- cross-currency transfers need manual fixing |
@@ -32,26 +33,41 @@ The older route is to export one QIF file per account from Microsoft Money and i
 | **Verification** | Every account's balance is reconciled against the balance computed from the Money file | Manual comparison against Money |
 | **Merging into existing data** | Not supported in v1 -- import into an empty profile. The same file is refused a second time | Possible, but duplicates are your problem |
 
-**Use the direct `.mny` import.** It reads every Money version from Money 97 to Money Plus Sunset. Fall back to QIF only if the direct import cannot read your file -- for example a damaged file that Money itself can still open and export.
+**Use the direct `.mny` import.** It reads every Money version from Money 97 to Money Plus Sunset ([which versions have been tested](#tested-money-versions)). Fall back to QIF only if the direct import cannot read your file -- for example a damaged file that Money itself can still open and export.
 
 ---
 
 ## Part 1: Direct .mny Import (Recommended)
 
+### Tested Money Versions
+
+These Money versions have had files imported and checked against what Money itself shows: every account's balance, the transactions and the scheduled bills.
+
+| Money version | Status | Tested with |
+|---|---|---|
+| Money 99 | Tested | Sample files built from real Money 99 data (Spanish edition): bank and credit card accounts, splits, transfers, a loan with its payments, scheduled bills, and investments including a bond, a CD and stock splits |
+| Money 2000 | In Progress | Sample files from the German (Austrian) edition: accounts, transactions, transfers, scheduled bills and the watch account import with Money's own balances, and a file holding one of each of Money's investment activities imports with Money's own balances and holdings. Splits are still being checked |
+| Money 2001 | Tested | Sample files, including one with a password set |
+| Money 2002 | Tested | A sample file |
+| Money Plus Sunset | Tested | Sample files, including a password-protected one, and a real 30-year profile of 56 accounts and about 37,000 transactions, with securities and price history |
+
+**A version that is not in the table is not unsupported.** The import reads every Money file format from Money 97 to Money Plus Sunset, but a version nobody has tested yet may need some work before its files import correctly. If yours is one of them, import it into an empty profile, compare the verification report with Money's own account balances, and report anything that differs through **Settings > Help & Support > Open an Issue**.
+
 ### Before You Start
 
 **Import into an empty profile.** Version 1 does not merge. It creates what the file describes, and if an account of the same name already exists it adds transactions to it rather than working out which ones you already have. On a profile that already has data you will get duplicates.
 
-If you have been trying Monize out and want to start over from Money, the review step offers **Start fresh**, which runs the same Delete My Data operation as **Settings > Danger Zone** before the import begins. It asks you to type a confirmation word and re-enter your password, and it cannot be undone.
+If you have been trying Monize out and want to start over from Money, the review step offers **Start fresh**, which runs the same Delete My Data operation as **Settings > Danger Zone** before the import begins. It asks you to type a confirmation word and re-enter your password, and it cannot be undone. It also resets the filters and selections this browser remembered for your pages, keeping your display settings.
 
 **Work from a copy.** Monize never writes to the file, but a spare copy of three decades of finances costs nothing.
 
 **Money 97, 98 and 99 files import directly**, with no conversion step, recurring bills included. A few things in them cannot come across exactly:
 
 - A scheduled payment Money recorded with no account to pay from (Money 99 can leave a scheduled loan payment that way) cannot become a bill and is listed as skipped.
-- An investment account's "Other income" and "Other expenses" arrive as ordinary categorized transactions in its cash account, and employee stock option grants, vesting and expiry are not imported.
 - A CD, which Money 99 buys by amount, arrives as units worth 1 each.
 - Money 99 keeps only the latest exchange rate for each currency, so a trade of a security quoted in another currency, made before that rate's date, is converted at the market exchange rate for its date instead, and listed so you can check it.
+
+**Money 2000 and 2001 files import their recurring bills too.** They keep each schedule the way Money 99 does, with its next occurrence waiting beside your transactions; that occurrence becomes the bill's next due date rather than a transaction in the account.
 
 **`.mbf` backup archives are not supported.** Restore the backup in Money first and import the resulting `.mny`.
 
@@ -83,7 +99,7 @@ This step is worth the minute it takes.
 
 ![Review your Microsoft Money file: the file summary and the counts](images/import-mny-review.png)
 
-- The file summary names the detected Money format (Money 97-99, Money 2001, Money 2002, or Money Plus / Sunset) and the base currency. If the Money version lacks a table Monize reads (Money 2001 has no scheduled bills, for example), a note says what is skipped because of it.
+- The file summary names the detected Money format (Money 97-99, Money 2000/2001, Money 2002, or Money Plus / Sunset) and the base currency. If the file lacks a table Monize reads, a note says what is skipped because of it.
 - **Counts** for transactions (with the number of transfers linked), payees, categories, tags from classifications, accounts, securities, investment transactions (with share transfers), price history, exchange rates and scheduled bills are each shown against the total in the file, so "40 of 500 payees" is visible before rather than after.
 - **Every account** is listed with its type, currency, transaction count, opening balance and the **final balance computed from the Money file itself**. Compare a few against Money -- that same number is what the verification report reconciles against afterwards. A Money investment account appears as its two Monize halves, " - Cash" and " - Brokerage". An account Monize had to rename (two accounts sharing a name) shows its name in Money underneath, and closed, favourite and excluded-from-net-worth accounts are marked.
 - **Untick any account you do not want**, or use **Select all** / **Select none**. Closed accounts are included by default and stay closed; they still hold history worth keeping.
@@ -101,11 +117,11 @@ This step is worth the minute it takes.
 
 **Step 4: Start the import**
 
-Choose the [import options](#import-options) under the accounts, then click **Start import**. It runs on the server, so you can leave the page and come back. A large file takes a few minutes. The progress list shows which phase is running, with a row counter: preparing; accounts, categories and payees; transactions; investments; scheduled bills; prices and exchange rates; recalculating balances; verifying.
+Choose the [import options](#import-options) under the accounts, then click **Start import**. It runs on the server, so you can leave the page and come back: in the same browser tab, the import page opens on the running import again, even after a reload. A large file takes a few minutes. The progress list shows which phase is running, with a row counter: preparing; accounts, categories and payees; transactions; investments; scheduled bills; prices and exchange rates; recalculating balances; verifying.
 
 ![Importing your Money file: the progress of each phase](images/import-mny-progress.png)
 
-Only one import can run at a time for your account. If the server restarts mid-import, nothing is left half-written: **Try again** runs it again from the file you already uploaded, and **Start over** goes back to the upload step.
+Only one import can run at a time for your account. If the server restarts mid-import, nothing is left half-written: **Try again** runs it again from the file you already uploaded, and **Start over** goes back to the upload step. An import that failed and is shown again after a page reload offers only **Start over**, since the choices you made in the review step went with the page: upload the file again.
 
 **Step 5: Check the verification report**
 
@@ -130,17 +146,17 @@ Set on the review step, before you start the import.
 
 ![Import options](images/import-mny-options.png)
 
-With **Start fresh** ticked, **Start import** first opens **Remove Existing Data**. It lists what is removed -- every transaction and split; every scheduled transaction; every security, price, holding and investment transaction; every account, category and payee; every budget, custom report, tag and import mapping -- and warns that this cannot be undone, even if the import then fails. Type `DELETE` and your **Password** (an account that signs in through single sign-on confirms with its identity provider instead), then click **Delete my data and import**.
+With **Start fresh** ticked, **Start import** first opens **Remove Existing Data**. It lists what is removed -- every transaction and split; every scheduled transaction; every security, price, holding and investment transaction; every account, category and payee; every budget, custom report, tag and import mapping; the record of deleted transactions -- and warns that this cannot be undone, even if the import then fails. Type `DELETE` and your **Password** (an account that signs in through single sign-on confirms with its identity provider instead), then click **Delete my data and import**.
 
 ![Remove Existing Data: the confirmation before Start fresh](images/import-mny-start-fresh.png)
 
 ### What Is Imported
 
-- **Accounts** of every type, with opening balances, currencies, and closed and favourite flags. A Money investment account becomes Monize's linked cash and brokerage pair, matching how Money itself stores them. Money's watch accounts ("Investments to Watch") are created excluded from net worth, since they track quotes rather than money you hold.
+- **Accounts** of every type, with opening balances, currencies, and closed and favourite flags. A Money investment account becomes Monize's linked cash and brokerage pair, matching how Money itself stores them. Money's watch accounts ("Investments to Watch", "Anlagefavoriten" in a German Money 2000 file) are created excluded from net worth, since they track quotes rather than money you hold. One that holds nothing, in either half of its pair, starts unticked in the review step; tick it if you want it anyway. The two halves of an investment pair are ticked and unticked together.
 - **Transactions**, including splits, reference numbers, memos, and the cleared/reconciled status of each. Voided transactions are imported as voided rather than dropped.
 - **Transfers**, using Money's own record of which two rows are the two sides. Nothing is matched by guesswork.
 - **Loan and mortgage payments**, with the principal leg wired to the loan account as a transfer split. Where the payments make it unambiguous, the loan's funding account, payment amount and interest category are filled in too. Money's **Pmt Num** arrives in the loan register's reference number column.
-- **Securities and investment transactions**: buys, sells, dividends, reinvestments, share transfers between accounts, and stock splits. Each trade puts exactly one row in one cash register, wherever Money put it: the account's own cash side for a trade paid out of it, the paying account for one funded from elsewhere.
+- **Securities and investment transactions**: buys, sells, dividends, reinvestments, share transfers between accounts, and stock splits, and every other investment activity Money has as a transaction type of its own: short sales and buys to cover (a short position moved between accounts included), medium-term capital gains, other income and other expenses, and employee stock option grants, vesting, exercise and expiry, which are kept as a record and change no holding. Each trade puts exactly one row in one cash register, wherever Money put it: the account's own cash side for a trade paid out of it, the paying account for one funded from elsewhere. A commission becomes one fee line, and the category Money gives a dividend or other distribution becomes the transaction's Income Category, not a category on its cash row. An other expense becomes one fee line of its whole amount, which keeps its Expense category. A category that cannot be held that way (a trade's, or an Expense category on a distribution) is left off and counted in the import summary; the amounts are imported unchanged. A dividend or other distribution that Money recorded with no amount and a commission larger than its shares times its price would deposit less than nothing, so it is skipped and counted in the import summary; correct it in Money and import again.
 - **Price history and exchange rates**, both additive -- importing on top of prices a quote provider already fetched converges rather than duplicating. Exchange rates are shared by everyone on your Monize server, so a rate from your file only fills a date Monize has no rate for; it never replaces one already stored.
 - **Scheduled bills** you ticked, created active and set **not** to post automatically, so nothing lands in your accounts without you.
 - **Classifications**, as tags. Money's two user-named classifications ("Classification 1" and "2", which you may have called *Properties* or *Projects*) become tags named `Classification:Item`, for example `Properties:20 Spring Apartment`. Every transaction, split and scheduled bill that carried the item in Money carries the tag in Monize. Only items a transaction actually uses are created.
@@ -153,6 +169,7 @@ With **Start fresh** ticked, **Start import** first opens **Remove Existing Data
 | **Savings goals** | No equivalent entity |
 | **Attachments** | Files embedded in the Money file |
 | **Categories deeper than two levels** | Flattened into `Parent:Child` names; Monize's category tree is two levels deep |
+| **Tax-deferred account setting** | Money's file has a column for it, but which one has not been confirmed from a real file, so every account arrives unmarked. Turn on **Tax-advantaged** on your RRSP, IRA or similar account after the import, or the [Tax Summary](reports.md#tax-summary) leaves out contributions into it |
 
 ### Known Limitations
 
@@ -164,7 +181,7 @@ With **Start fresh** ticked, **Start import** first opens **Remove Existing Data
 
 **Foreign-currency cost basis.** Money stores a foreign holding's cost basis converted to your base currency at the historical rate, not in the security's own currency. Monize imports what the file says, so a holding bought in a currency other than your base one can show a cost basis that differs from what you paid in the original currency. The verification report flags these, and the share counts themselves are unaffected.
 
-**Two Money codes are still unconfirmed.** Money's `act` 5 and 14 -- a reinvestment variant and a cash corporate action -- have never appeared in any file available to this project, so their handling is inferred. Any transaction mapped through one carries a note in the report rather than being silently accepted.
+**Some Money codes are still unconfirmed.** Money's `act` 5 and 14 (a reinvestment variant and a cash corporate action) have never appeared in any file available to this project, and `act` 10, 24, 26 and 30 (Reinvest Interest, short- and long-term capital-gain distributions paid to cash, and Redeem CD/Bond) are known only by name, so their handling is inferred. `act` 12, Money's Add Shares, imports as an Add Shares with the value you entered as its cost basis, and records no income and no cash; a zero value imports with the cost unknown. Files imported before this change keep the reinvestment they were given. Any transaction mapped through one of these codes carries a note in the report rather than being silently accepted.
 
 **Securities sharing a symbol.** Money allows two funds with the same ticker. Monize's symbols are unique per user, so the second gets a suffix (`VOO-2`) and a note in the report -- never collapsed into the first. A security with no symbol gets a generated placeholder and is excluded from automatic price updates.
 
@@ -194,7 +211,7 @@ Nothing is written unless the whole import succeeds, so a failure leaves your da
 | "This file was already imported into your account" | Importing it again would duplicate its records. To replace them, start over with **Start fresh** ticked |
 | "The import saved your data, but a step after that failed" or "...stopped responding after it had already saved your data" | The records are in your account. Check your accounts before importing anything else; importing the same file again would duplicate them |
 | "That password does not open the Money file" | Money passwords are case sensitive -- check and retry |
-| "The import stopped responding" | The server restarted mid-import. Your file is still here: press **Try again** |
+| "The import stopped responding" | The server restarted mid-import. Your file is still here: press **Try again**. After a page reload, press **Start over** and upload the file again |
 | "The uploaded Money file is no longer available" | Uploaded files are kept 24 hours. Upload it again |
 | "An import is already running" | Wait for it to finish -- possibly in another tab |
 
@@ -463,6 +480,8 @@ Monize detects the date format (MM/DD/YYYY, DD/MM/YYYY, YYYY-MM-DD or YYYY-DD-MM
 
 If the QIF file contains category references, you need to map them to Monize categories.
 
+> **Investment activities paid through another account:** Money exports a dividend, interest payment, sale or other investment activity whose cash went to a different account as `Investment Income:Dividends|[ICICI Bank]`: the activity's category, then the account. Monize lists that category here only for a dividend, interest, capital gain or other distribution, where an Income category you map it to becomes the transaction's Income Category (map it to an existing Income category: one the import creates is an Expense category unless its parent is an Income one, and is then left off and counted in the import summary), and for an "Other income" or "Other expenses" activity: one that names a security is an Other Income or Other Expense transaction of that security, which takes it as its Income Category or on its fee line, and one that names none is a plain cash row, which takes it; a sale's or a transfer's is not listed. Monize posts the activity's cash to the investment account's own cash account, not to ICICI Bank. Import ICICI Bank's QIF file as well: its matching transfer row moves the money from the investment account's cash into ICICI Bank. Without it, the investment's cash balance keeps the proceeds and ICICI Bank never receives them. Only a transfer activity (Transfer In, Transfer Out) moves money to the named account directly.
+
 ![Map Categories](images/import-map-categories.png)
 
 #### Understanding the Display
@@ -635,7 +654,7 @@ Compare each account's current balance in Monize against your Microsoft Money re
 
 ### 7.2 Review Cross-Currency Transfers
 
-Cross-currency transfers from Microsoft Money may need manual adjustment because the QIF format does not include exchange rate information. Look for transactions with a memo containing *"PENDING IMPORT"* and update the amounts to reflect the actual exchange rates.
+Cross-currency transfers from Microsoft Money may need manual adjustment because the QIF format does not include exchange rate information. Monize estimates the receiving side at the historical exchange rate and marks it with an **Estimated amount** badge. Search transactions for `is:provisional` to list those rows. Importing the receiving account's file replaces the estimate with its own amount; otherwise edit the amount to the one that actually arrived, or choose **Confirm amount** on a row whose estimate is right.
 
 ### 7.3 Verify Investment Holdings
 
@@ -756,9 +775,9 @@ For `.mny` import problems, see [Troubleshooting the .mny Import](#troubleshooti
 **Cause:** QIF files do not contain exchange rate information.
 
 **Solution:**
-1. Search transactions for "PENDING IMPORT" in the memo field
+1. Search transactions for `is:provisional`
 2. Edit each flagged transaction
-3. Adjust the amount in the destination account to match the actual transfer amount
+3. Adjust the amount in the destination account to match the actual transfer amount, which also confirms it and removes the badge (or choose **Confirm amount** if the estimate is right)
 4. This correctly sets the effective exchange rate
 
 #### Import Times Out
@@ -848,7 +867,7 @@ The QIF format and Microsoft Money export have limitations. The following data m
 
 ```
 [ ] Verify all account balances match Microsoft Money
-[ ] Fix cross-currency transfer amounts ("PENDING IMPORT" memos)
+[ ] Fix cross-currency transfer amounts (search is:provisional)
 [ ] Verify investment holdings and cost basis
 [ ] Update auto-created securities with correct symbols
 [ ] Recreate scheduled transactions (bills and deposits)

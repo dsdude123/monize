@@ -22,11 +22,15 @@ import { accountsApi } from '@/lib/accounts';
 import { PREPAYMENT_MODES, storesConstantPayment } from '@/lib/mortgage-type';
 import { OverpaymentRecognitionFields } from './OverpaymentRecognitionFields';
 import { MortgageTypeDetector } from './MortgageTypeDetector';
+import { LoanFeesEditor } from './LoanFeesEditor';
+import type { LoanFeeDraft, LoanFeeDraftErrors } from '@/lib/loan-fees';
 import { buildAccountDropdownOptions } from '@/lib/account-utils';
 import { createLogger } from '@/lib/logger';
 import { useDateFormat } from '@/hooks/useDateFormat';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { getCurrencySymbol } from '@/lib/format';
+import { AccountSelect } from '@/components/accounts/shared/AccountSelect';
+import { useForeignCurrencyLabel } from '@/hooks/useMainAccountName';
 
 const logger = createLogger('MortgageFields');
 
@@ -69,6 +73,12 @@ interface MortgageFieldsProps {
   handleOverpaymentCategoryChange: (categoryId: string) => void;
   selectedOverpaymentPayeeId: string;
   handleOverpaymentPayeeChange: (payeeId: string) => void;
+  /** The fees a new mortgage's payment collects (create only). */
+  loanFees?: LoanFeeDraft[];
+  onLoanFeesChange?: (fees: LoanFeeDraft[]) => void;
+  loanFeeErrors?: LoanFeeDraftErrors[];
+  /** Create a category typed into a fee's picker; see `LoanFeesEditor`. */
+  onCreateLoanFeeCategory?: (name: string) => Promise<Category | null>;
 }
 
 export function MortgageFields({
@@ -102,8 +112,13 @@ export function MortgageFields({
   handleOverpaymentCategoryChange,
   selectedOverpaymentPayeeId,
   handleOverpaymentPayeeChange,
+  loanFees,
+  onLoanFeesChange,
+  loanFeeErrors,
+  onCreateLoanFeeCategory,
 }: MortgageFieldsProps) {
   const t = useTranslations('accounts');
+  const foreignCurrencyLabel = useForeignCurrencyLabel();
   const { formatDate } = useDateFormat();
   // Money arrives as a prop; the preview's rate does not, and it is just as
   // user-facing -- so it takes the same number locale rather than `toFixed`.
@@ -474,17 +489,18 @@ export function MortgageFields({
       {/* Editable after creation: the server moves the scheduled payment and
           the payment-matching rule to the new account on save. */}
       <div>
-        <Select
+        <AccountSelect
           label={t('mortgageFields.paymentFromAccount')}
           options={[
             { value: '', label: t('mortgageFields.selectAccount') },
             ...buildAccountDropdownOptions(
               accounts,
               () => true,
-              (a) => `${a.name} (${a.currencyCode})`,
+              (a) => foreignCurrencyLabel(a.name, a.currencyCode),
             ),
           ]}
           error={errors.sourceAccountId?.message as string | undefined}
+          value={sourceAccountId ?? ''}
           {...register('sourceAccountId')}
         />
         {isEditing && (
@@ -625,6 +641,23 @@ export function MortgageFields({
         register={register}
         errors={errors}
       />
+
+      {/* Fees collected with each payment (docs/specs/mortgage-fees.md):
+          each becomes its own line of the scheduled payment. Create only,
+          last in the mortgage's fields (before the account's description);
+          an existing mortgage edits them from its Loan Details. */}
+      {!isEditing && loanFees && onLoanFeesChange && (
+        <div className="mt-4 border-t border-gray-200 dark:border-gray-700 pt-4">
+          <LoanFeesEditor
+            fees={loanFees}
+            onChange={onLoanFeesChange}
+            categories={categories}
+            currencyCode={watchedCurrency}
+            errors={loanFeeErrors}
+            onCreateCategory={onCreateLoanFeeCategory}
+          />
+        </div>
+      )}
     </div>
   );
 }

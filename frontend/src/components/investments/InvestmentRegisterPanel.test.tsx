@@ -44,14 +44,17 @@ vi.mock('./InvestmentTransactionForm', () => ({
   InvestmentTransactionForm: ({
     defaultAccountId,
     allAccounts,
+    duplicateFrom,
     onConversionStateChange,
   }: {
     defaultAccountId?: string;
     allAccounts?: { id: string }[];
+    duplicateFrom?: { id: string };
     onConversionStateChange?: (needsConversion: boolean) => void;
   }) => (
     <div data-testid="investment-form">
       {defaultAccountId}
+      <span data-testid="form-duplicate-from">{duplicateFrom?.id ?? ''}</span>
       <span data-testid="form-all-accounts">
         {allAccounts === undefined ? 'undefined' : allAccounts.map((a) => a.id).join(',')}
       </span>
@@ -366,6 +369,73 @@ describe('InvestmentRegisterPanel', () => {
     });
   });
 
+  describe('a failed read', () => {
+    const LOAD_FAILED = 'Failed to load report data. Please try again.';
+
+    it('says so, with a retry, when the first brokerage read fails', async () => {
+      (investmentsApi.getTransactions as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+        new Error('network'),
+      );
+      await renderPanel(brokerage, cash);
+
+      expect(screen.getByText(LOAD_FAILED)).toBeInTheDocument();
+      expect(screen.queryByText(/no transactions/i)).not.toBeInTheDocument();
+      // The toggle stays, so the cash ledger is still one click away.
+      expect(screen.getByText('Cash')).toBeInTheDocument();
+
+      (investmentsApi.getTransactions as ReturnType<typeof vi.fn>).mockResolvedValue({
+        data: [
+          {
+            id: 'tx-1',
+            accountId: 'brok',
+            action: 'BUY',
+            transactionDate: '2026-01-05',
+            quantity: 1,
+            price: 10,
+            totalAmount: 10,
+            security: { symbol: 'VTI', name: 'Vanguard', currencyCode: 'CAD' },
+          },
+        ],
+        pagination: { total: 1, page: 1, limit: 25, totalPages: 1 },
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Try Again' }));
+      });
+
+      expect(screen.queryByText(LOAD_FAILED)).not.toBeInTheDocument();
+      expect(screen.getByText('VTI')).toBeInTheDocument();
+    });
+
+    it('says so, with a retry, when the first cash read fails', async () => {
+      (transactionsApi.getAll as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+        new Error('network'),
+      );
+      await renderPanel(brokerage, cash);
+      await switchToCash();
+
+      expect(screen.getByText(LOAD_FAILED)).toBeInTheDocument();
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Try Again' }));
+      });
+      expect(screen.getByText('Contribution')).toBeInTheDocument();
+      expect(screen.queryByText(LOAD_FAILED)).not.toBeInTheDocument();
+    });
+
+    it('shows the error above the rows it keeps when a later read fails', async () => {
+      await renderPanel(brokerage, cash);
+      await switchToCash();
+      (transactionsApi.getAll as ReturnType<typeof vi.fn>).mockRejectedValue(
+        new Error('network'),
+      );
+      await deleteFirstCashRow();
+      await act(async () => {});
+
+      expect(screen.getByText(LOAD_FAILED)).toBeInTheDocument();
+      expect(screen.getByText('Contribution')).toBeInTheDocument();
+    });
+  });
+
   describe('writes', () => {
     // A trade settles into the cash ledger and a cash row can carry an
     // investment split, so either side moves balances that the cached account
@@ -530,6 +600,10 @@ describe('InvestmentRegisterPanel', () => {
         // are exactly what somebody filtering by symbol tends to be after.
         actions: ['BUY', 'SELL'],
         symbols: ['VTI', 'XEQT'],
+        securities: [
+          { id: 'sec-vti', symbol: 'VTI', name: 'Vanguard Total Market' },
+          { id: 'sec-xeqt', symbol: 'XEQT', name: 'iShares Core Equity' },
+        ],
       });
     });
 
@@ -544,35 +618,56 @@ describe('InvestmentRegisterPanel', () => {
       await renderPanel(brokerage, cash);
       await openFilters();
 
-      expect(screen.getByLabelText('Symbol')).toBeInTheDocument();
+      expect(screen.getByText('Symbol', { selector: 'label' })).toBeInTheDocument();
       expect(screen.getByLabelText('Action')).toBeInTheDocument();
+      expect(screen.getByLabelText('Search')).toBeInTheDocument();
     });
 
     it('offers the symbols the rows use, sold-out positions included', async () => {
       await renderPanel(brokerage, cash);
       await openFilters();
 
-      const symbolPicker = screen.getByLabelText('Symbol');
-      const offered = Array.from(symbolPicker.querySelectorAll('option')).map(
-        (o) => o.textContent,
-      );
-      expect(offered).toContain('VTI');
-      expect(offered).toContain('XEQT');
+      await act(async () => {
+        fireEvent.click(screen.getByText('All Symbols'));
+      });
+      expect(screen.getByText('VTI - Vanguard Total Market')).toBeInTheDocument();
+      expect(screen.getByText('XEQT - iShares Core Equity')).toBeInTheDocument();
     });
 
-    it('narrows the trades to the chosen symbol', async () => {
+    it('narrows the trades to the chosen symbols', async () => {
       await renderPanel(brokerage, cash);
       await openFilters();
 
       await act(async () => {
-        fireEvent.change(screen.getByLabelText('Symbol'), {
-          target: { value: 'VTI' },
+        fireEvent.click(screen.getByText('All Symbols'));
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByText('VTI - Vanguard Total Market'));
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByText('XEQT - iShares Core Equity'));
+      });
+
+      await waitFor(() => {
+        expect(investmentsApi.getTransactions).toHaveBeenLastCalledWith(
+          expect.objectContaining({ securityIds: ['sec-vti', 'sec-xeqt'], page: 1 }),
+        );
+      });
+    });
+
+    it('sends a typed search with the trades request', async () => {
+      await renderPanel(brokerage, cash);
+      await openFilters();
+
+      await act(async () => {
+        fireEvent.change(screen.getByLabelText('Search'), {
+          target: { value: 'has:fees' },
         });
       });
 
       await waitFor(() => {
         expect(investmentsApi.getTransactions).toHaveBeenLastCalledWith(
-          expect.objectContaining({ symbol: 'VTI', page: 1 }),
+          expect.objectContaining({ search: 'has:fees', page: 1 }),
         );
       });
     });
@@ -586,7 +681,7 @@ describe('InvestmentRegisterPanel', () => {
       // brokerage side's symbol and action mean nothing here.
       expect(screen.getByText('Payees')).toBeInTheDocument();
       expect(screen.getByText('Categories')).toBeInTheDocument();
-      expect(screen.queryByLabelText('Symbol')).not.toBeInTheDocument();
+      expect(screen.queryByText('All Symbols')).not.toBeInTheDocument();
     });
 
     it("asks for the filter options of this account's cash ledger", async () => {
@@ -619,8 +714,8 @@ describe('InvestmentRegisterPanel', () => {
       );
       await openFilters();
       await act(async () => {
-        fireEvent.change(screen.getByLabelText('Symbol'), {
-          target: { value: 'VTI' },
+        fireEvent.change(screen.getByLabelText('Action'), {
+          target: { value: 'BUY' },
         });
       });
 
@@ -651,6 +746,24 @@ describe('InvestmentRegisterPanel', () => {
       await waitFor(() => {
         expect(transactionsApi.getAll).toHaveBeenLastCalledWith(
           expect.objectContaining({ payeeIds: ['payee-1'], page: 1 }),
+        );
+      });
+    });
+
+    it('sends a typed search with the cash rows request', async () => {
+      await renderPanel(brokerage, cash);
+      await switchToCash();
+      await openFilters();
+
+      await act(async () => {
+        fireEvent.change(screen.getByLabelText('Search'), {
+          target: { value: 'payee:costco' },
+        });
+      });
+
+      await waitFor(() => {
+        expect(transactionsApi.getAll).toHaveBeenLastCalledWith(
+          expect.objectContaining({ search: 'payee:costco', page: 1 }),
         );
       });
     });
@@ -721,7 +834,7 @@ describe('InvestmentRegisterPanel', () => {
     // A toggle is a change of ledger, not a change of page: a heading that
     // renames itself, a button that gains a plus, or a gap that appears on one
     // side make the switch look like a navigation.
-    const headingText = 'Recent Transactions';
+    const headingText = 'Transactions';
 
     // Both sides hold rows, so both draw a table -- an empty register is a
     // different layout on either side, and not the one being compared here.
@@ -790,7 +903,7 @@ describe('InvestmentRegisterPanel', () => {
         fireEvent.click(screen.getByText('+ New Brokerage Transaction'));
       });
 
-      expect(document.querySelector('.max-w-xl')).toBeInTheDocument();
+      expect(document.querySelector('.max-w-4xl')).toBeInTheDocument();
       expect(document.querySelector('.max-w-6xl')).not.toBeInTheDocument();
     });
 
@@ -803,7 +916,7 @@ describe('InvestmentRegisterPanel', () => {
       await act(async () => {
         fireEvent.click(screen.getByTestId('form-needs-conversion'));
       });
-      expect(document.querySelector('.max-w-3xl')).toBeInTheDocument();
+      expect(document.querySelector('.max-w-6xl')).toBeInTheDocument();
 
       // Reopening starts narrow rather than at the last form's size. Escape is
       // one of the routes out that has to reset it, alongside cancel, the
@@ -814,7 +927,41 @@ describe('InvestmentRegisterPanel', () => {
       await act(async () => {
         fireEvent.click(screen.getByText('+ New Brokerage Transaction'));
       });
-      expect(document.querySelector('.max-w-xl')).toBeInTheDocument();
+      expect(document.querySelector('.max-w-4xl')).toBeInTheDocument();
+    });
+
+    it('duplicates a trade into a new entry, and a later New starts blank', async () => {
+      (investmentsApi.getTransactions as ReturnType<typeof vi.fn>).mockResolvedValue({
+        data: [
+          {
+            id: 'tx-1',
+            accountId: 'brok',
+            action: 'DIVIDEND',
+            transactionDate: '2026-01-05',
+            quantity: null,
+            price: null,
+            totalAmount: 12,
+            security: { symbol: 'VTI', name: 'Vanguard', currencyCode: 'CAD' },
+          },
+        ],
+        pagination: { total: 1, page: 1, limit: 25, totalPages: 1 },
+      });
+      await renderPanel(brokerage, cash);
+
+      await act(async () => {
+        fireEvent.click(screen.getAllByText('Duplicate')[0]);
+      });
+      expect(screen.getByText('Duplicate Investment Transaction')).toBeInTheDocument();
+      expect(screen.getByTestId('form-duplicate-from')).toHaveTextContent('tx-1');
+
+      await act(async () => {
+        fireEvent.keyDown(document, { key: 'Escape' });
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByText('+ New Brokerage Transaction'));
+      });
+      expect(screen.getByText('New Investment Transaction')).toBeInTheDocument();
+      expect(screen.getByTestId('form-duplicate-from')).toHaveTextContent('');
     });
 
     it('says Edit Transaction when a row is being edited', async () => {

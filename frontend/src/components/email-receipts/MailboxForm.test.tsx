@@ -64,6 +64,7 @@ describe('MailboxForm', () => {
         aiMode: 'off',
         autoApply: false,
         profileProposalsCountTowardAiLimit: true,
+        attachPdfs: true,
       });
       expect(onSaved).toHaveBeenCalledWith(makeMailbox());
       expect(toast.success).toHaveBeenCalledWith('Mailbox saved');
@@ -162,6 +163,17 @@ describe('MailboxForm', () => {
       expect(api.upsert.mock.calls[0][0]).toMatchObject({ profileProposalsCountTowardAiLimit: false });
     });
 
+    it('saves the switch that attaches approved emails\' PDFs, on by default', async () => {
+      api.upsert.mockResolvedValue(makeMailbox({ attachPdfs: false }));
+      await renderForm(makeMailbox());
+      const toggle = screen.getByRole('switch', { name: 'Attach PDF receipts to the transaction after approval' });
+      expect(toggle).toBeChecked();
+      await click(toggle);
+      await click(screen.getByRole('button', { name: 'Save mailbox' }));
+      expect(api.upsert.mock.calls[0][0]).toMatchObject({ attachPdfs: false });
+      expect(screen.getByRole('switch', { name: 'Attach PDF receipts to the transaction after approval' })).not.toBeChecked();
+    });
+
     it('explains the limit switch in its tooltip, and that every proposal still waits for approval', async () => {
       await renderForm(makeMailbox());
       const help = screen.getByRole('button', { name: /^On by default: an edit a profile proposes/ });
@@ -188,7 +200,7 @@ describe('MailboxForm', () => {
 
     it('states the gate of auto-apply in its tooltip, so the switch is never a blind one', async () => {
       await renderForm(makeMailbox());
-      const help = screen.getByRole('button', { name: /^Off by default\. A proposal is applied without asking only when all of these hold/ });
+      const help = screen.getByRole('button', { name: /^Off by default\. A proposal whose item categories the AI chose always waits for your approval\. A proposal is applied without asking only when all of these hold/ });
       expect(help).toHaveAccessibleName(/an approved profile read the whole email/);
       expect(help).toHaveAccessibleName(/by an order number or a reference, or by exact amount and payee, with a single candidate/);
       expect(help).toHaveAccessibleName(/adds up to the cent/);

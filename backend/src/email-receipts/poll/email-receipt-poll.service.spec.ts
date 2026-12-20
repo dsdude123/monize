@@ -17,6 +17,8 @@ import type {
 import type { EmailReceiptMailboxView } from "../mailbox/email-receipt-mailbox.view";
 import type { EmailReceiptPipelineService } from "../pipeline/email-receipt-pipeline.service";
 import type { EmailReceiptsAttentionAlertService } from "./email-receipts-attention-alert.service";
+import type { ReceiptPdfAttachService } from "../attach/receipt-pdf-attach.service";
+import type { DeliveryScanService } from "../../deliveries/delivery-scan.service";
 import {
   EmailReceiptPollService,
   AI_CATEGORY_CALLS_PER_POLL,
@@ -60,6 +62,7 @@ const loaded = (
   enabled: true,
   aiMode: "off",
   autoApply: false,
+  attachPdfs: false,
   ...over,
 });
 
@@ -86,6 +89,7 @@ const mail = (over: Record<string, unknown> = {}) => ({
   date: new Date("2026-09-09T08:00:00Z"),
   text: "Order total: 15.00",
   html: null as string | null,
+  pdfParts: [] as unknown[],
   ...over,
 });
 
@@ -196,6 +200,20 @@ function setup() {
     evaluate: jest.fn(async () => false),
   } as unknown as jest.Mocked<EmailReceiptsAttentionAlertService>;
 
+  const pdfAttach = {
+    run: jest.fn(async () => ({ receipts: 0, attached: 0 })),
+    retry: jest.fn(async () => undefined),
+  } as unknown as jest.Mocked<ReceiptPdfAttachService>;
+
+  const deliveryScan = {
+    scanMailbox: jest.fn(async () => ({
+      scanned: 0,
+      events: 0,
+      failed: 0,
+      aiAsked: 0,
+    })),
+  } as unknown as jest.Mocked<DeliveryScanService>;
+
   const service = new EmailReceiptPollService(
     dataSource as never,
     mailbox,
@@ -204,6 +222,8 @@ function setup() {
     pipeline,
     ai,
     attention,
+    pdfAttach,
+    deliveryScan,
   );
   return {
     service,
@@ -219,6 +239,8 @@ function setup() {
     pipeline,
     ai,
     attention,
+    pdfAttach,
+    deliveryScan,
   };
 }
 
@@ -507,6 +529,7 @@ describe("ingestion (INV-RECEIPT-002)", () => {
       null,
       null,
       "pending",
+      null,
       null,
     ]);
   });
@@ -880,6 +903,88 @@ describe("processing and rematching", () => {
   });
 });
 
+describe("the delivery pass (docs/specs/delivery-tracking.md section 4)", () => {
+  it("runs after the pipeline and the rematch, inside the lease, with the poll's AI budget", async () => {
+    const h = setup();
+    h.mailbox.loadConnection.mockResolvedValue(loaded({ aiMode: "on_demand" }));
+    h.pending.push("r1");
+    h.rematch.push("r2");
+    await poll(h);
+
+    expect(h.deliveryScan.scanMailbox).toHaveBeenCalledTimes(1);
+    expect(h.deliveryScan.scanMailbox).toHaveBeenCalledWith(USER, MAILBOX, {
+      aiMode: "on_demand",
+      aiBudget: expect.any(Object),
+      deadline: expect.any(Number),
+    });
+    const scanOrder = h.deliveryScan.scanMailbox.mock.invocationCallOrder[0];
+    for (const order of h.pipeline.process.mock.invocationCallOrder) {
+      expect(order).toBeLessThan(scanOrder);
+    }
+    expect(scanOrder).toBeLessThan(
+      h.jobClaims.releaseLease.mock.invocationCallOrder[0],
+    );
+    // The same object the pipeline's category questions spend.
+    const pipelineBudget =
+      h.pipeline.process.mock.calls[0][2]?.aiCategoryBudget;
+    const [, , scanOptions] = h.deliveryScan.scanMailbox.mock.calls[0];
+    expect(scanOptions.aiBudget).toBe(pipelineBudget);
+  });
+
+  it("runs before the automatic AI step, which may spend the rest of the work budget", async () => {
+    const h = setup();
+    h.mailbox.loadConnection.mockResolvedValue(loaded({ aiMode: "automatic" }));
+    await poll(h);
+    expect(h.deliveryScan.scanMailbox.mock.invocationCallOrder[0]).toBeLessThan(
+      h.ai.runAutomaticStep.mock.invocationCallOrder[0],
+    );
+  });
+
+  it("runs on the stored emails even when the mailbox could not be read", async () => {
+    const h = setup();
+    h.imap.fetchSince.mockRejectedValue(new Error("down"));
+    await expect(poll(h)).resolves.toMatchObject({ ok: false });
+    expect(h.deliveryScan.scanMailbox).toHaveBeenCalledTimes(1);
+  });
+
+  it("a failure of the pass does not fail the poll and the lease is still released", async () => {
+    const h = setup();
+    h.deliveryScan.scanMailbox.mockRejectedValue(new Error("boom"));
+    await expect(poll(h)).resolves.toMatchObject({ ok: true });
+    expect(h.jobClaims.releaseLease).toHaveBeenCalledTimes(1);
+  });
+
+  it("is not started once the work deadline has passed", async () => {
+    const h = setup();
+    h.pending.push("r1");
+    const start = Date.now();
+    const now = jest.spyOn(Date, "now").mockReturnValue(start);
+    h.pipeline.process.mockImplementation(async () => {
+      now.mockReturnValue(start + 9 * 60_000);
+      return { unchanged: false } as never;
+    });
+    await poll(h);
+    expect(h.deliveryScan.scanMailbox).not.toHaveBeenCalled();
+  });
+
+  it("is not run while another poll holds the lease", async () => {
+    const h = setup();
+    h.jobClaims.claimLease.mockResolvedValue(null);
+    await poll(h);
+    expect(h.deliveryScan.scanMailbox).not.toHaveBeenCalled();
+  });
+
+  it("runs in the archive import's processing step too", async () => {
+    const h = setup();
+    await h.service.processStoredNow(USER);
+    expect(h.deliveryScan.scanMailbox).toHaveBeenCalledWith(
+      USER,
+      MAILBOX,
+      expect.objectContaining({ deadline: expect.any(Number) }),
+    );
+  });
+});
+
 describe("the automatic AI step", () => {
   it("runs only for a mailbox in mode automatic", async () => {
     for (const aiMode of ["off", "on_demand"] as const) {
@@ -1104,3 +1209,110 @@ describe("processStoredNow (the archive import's processing step)", () => {
 function mockMailText(value: ReturnType<typeof mail>): void {
   (extractMailText as jest.Mock).mockResolvedValue(value);
 }
+
+describe("PDF attachments after approval", () => {
+  it("records each email's PDF manifest when the mailbox attaches PDFs, and none when it does not", async () => {
+    const part = {
+      index: 1,
+      filename: "invoice.pdf",
+      byteSize: 10,
+      sha256: "a".repeat(64),
+    };
+    const h = setup();
+    mockMailText(mail({ pdfParts: [part] }));
+    h.imap.fetchSince.mockResolvedValue(
+      fetched({ messages: [message("41")], highestUid: "41" }),
+    );
+    h.mailbox.loadConnection.mockResolvedValue(loaded({ attachPdfs: true }));
+    await poll(h);
+    const on = h.manager.query.mock.calls.find((c) =>
+      String(c[0]).includes("INSERT INTO email_receipts"),
+    ) as [string, unknown[]];
+    expect(on[0]).toContain("pdf_parts");
+    expect(JSON.parse(on[1][15] as string)).toEqual([part]);
+
+    h.manager.query.mockClear();
+    h.mailbox.loadConnection.mockResolvedValue(loaded({ attachPdfs: false }));
+    await poll(h);
+    const off = h.manager.query.mock.calls.find((c) =>
+      String(c[0]).includes("INSERT INTO email_receipts"),
+    ) as [string, unknown[]];
+    expect(off[1][15]).toBeNull();
+  });
+
+  it("runs the attach step inside the lease, after processing, with the mailbox's connection and size cap", async () => {
+    const h = setup();
+    h.mailbox.loadConnection.mockResolvedValue(loaded({ attachPdfs: true }));
+    h.pdfAttach.run.mockImplementation(async () => {
+      expect(h.jobClaims.releaseLease).not.toHaveBeenCalled();
+      return { receipts: 1, attached: 2 };
+    });
+    await poll(h);
+    expect(h.pdfAttach.run).toHaveBeenCalledWith(
+      USER,
+      MAILBOX,
+      loaded().connection,
+      { maxBytes: expect.any(Number), deadline: expect.any(Number) },
+    );
+  });
+
+  it("does not run the attach step for a mailbox with the switch off", async () => {
+    const h = setup();
+    await poll(h);
+    expect(h.pdfAttach.run).not.toHaveBeenCalled();
+  });
+
+  it("a failed attach step is logged and the poll still succeeds", async () => {
+    const h = setup();
+    h.mailbox.loadConnection.mockResolvedValue(loaded({ attachPdfs: true }));
+    h.pdfAttach.run.mockRejectedValue(new Error("storage down"));
+    const outcome = await poll(h);
+    expect(outcome.ok).toBe(true);
+    expect(h.jobClaims.releaseLease).toHaveBeenCalledTimes(1);
+  });
+
+  it("Attach again resets the receipt, then runs the step under the lease", async () => {
+    const h = setup();
+    h.mailbox.loadConnection.mockResolvedValue(loaded({ attachPdfs: true }));
+    h.pdfAttach.run.mockResolvedValue({ receipts: 1, attached: 1 });
+    expect(await h.service.retryAttachNow(USER, "r-1")).toEqual({
+      busy: false,
+      attached: 1,
+    });
+    expect(h.pdfAttach.retry).toHaveBeenCalledWith(USER, "r-1");
+    expect(h.jobClaims.releaseLease).toHaveBeenCalledTimes(1);
+  });
+
+  it("Attach again while a poll holds the lease leaves the receipt for that poll", async () => {
+    const h = setup();
+    h.jobClaims.claimLease.mockResolvedValue(null);
+    expect(await h.service.attachNow(USER)).toEqual({
+      busy: true,
+      attached: 0,
+    });
+    expect(h.pdfAttach.run).not.toHaveBeenCalled();
+  });
+
+  it("Attach again attaches nothing for a mailbox with the switch off, or one that cannot be loaded", async () => {
+    const h = setup();
+    expect(await h.service.attachNow(USER)).toEqual({
+      busy: false,
+      attached: 0,
+    });
+    h.mailbox.loadConnection.mockRejectedValue(new Error("cannot decrypt"));
+    expect(await h.service.attachNow(USER)).toEqual({
+      busy: false,
+      attached: 0,
+    });
+    expect(h.pdfAttach.run).not.toHaveBeenCalled();
+    expect(h.jobClaims.releaseLease).toHaveBeenCalledTimes(2);
+  });
+
+  it("Attach again is a 404 without a mailbox", async () => {
+    const h = setup();
+    h.mailbox.getView.mockResolvedValue(null);
+    await expect(h.service.attachNow(USER)).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+  });
+});

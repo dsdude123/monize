@@ -106,11 +106,13 @@ export async function loadTableCatalog(
     column_name: string;
     ref_table: string;
     ref_column: string;
+    key_width: number;
   }[] = await dataSource.query(
     `SELECT rel.relname AS table_name,
             att.attname AS column_name,
             fref.relname AS ref_table,
-            fatt.attname AS ref_column
+            fatt.attname AS ref_column,
+            cardinality(con.conkey) AS key_width
        FROM pg_constraint con
        JOIN pg_class rel ON rel.oid = con.conrelid
        JOIN pg_namespace ns ON ns.oid = rel.relnamespace
@@ -120,6 +122,7 @@ export async function loadTableCatalog(
        JOIN pg_attribute fatt ON fatt.attrelid = fref.oid AND fatt.attnum = pairs.fattnum
       WHERE con.contype = 'f' AND ns.nspname = 'public'`,
   );
+  const compositeColumns = new Set<string>();
   for (const fk of fks) {
     // Ownership can have both a users FK and an ownership-preserving composite
     // FK. Keep the direct owner reference; other pairs resolve the seeded parent.
@@ -127,6 +130,20 @@ export async function loadTableCatalog(
       .get(fk.table_name)
       ?.foreignKeys.get(fk.column_name);
     if (existing?.refTable === "users" && fk.ref_table !== "users") continue;
+    // A column can also sit inside a composite key that keeps a child in its
+    // parent's group (shared_entries.group_id is in two, one of them a
+    // self-reference). pg_constraint's row order is undefined, so a composite
+    // pair never replaces the column's own single-column key, whichever of the
+    // two arrives first.
+    if (
+      fk.key_width > 1 &&
+      existing &&
+      !compositeColumns.has(`${fk.table_name}.${fk.column_name}`)
+    )
+      continue;
+    if (fk.key_width > 1)
+      compositeColumns.add(`${fk.table_name}.${fk.column_name}`);
+    else compositeColumns.delete(`${fk.table_name}.${fk.column_name}`);
     catalog.get(fk.table_name)?.foreignKeys.set(fk.column_name, {
       column: fk.column_name,
       refTable: fk.ref_table,
@@ -204,6 +221,10 @@ const FKLESS_PARENT_REFS: Record<string, ForeignKeyInfo> = {
  */
 const REQUIRED_NULLABLE_PARENTS = new Set([
   "transaction_attachments.transaction_id",
+  // ck_kmy_sync_entities_one_target: an `account` mapping names its account.
+  "kmy_sync_entities.account_id",
+  // ck_kmy_sync_transaction_rows_one_target: a key row names one row.
+  "kmy_sync_transaction_rows.transaction_id",
 ]);
 
 /**
@@ -231,6 +252,14 @@ const PRODUCTION_SHAPED_VALUES: Record<string, Record<string, unknown>> = {
   shared_invitations: { role: "VIEWER" },
   shared_ledger_links: { kind: "BANK" },
   ai_review_requests: { kind: "email_trade" },
+  // A charge line is a FEE or a TAX of an action that takes lines, and its
+  // row's commission is the sum of its lines (the deferred
+  // `investment_commission_is_charge_sum` check, INV-CHARGE-001), so the
+  // seeded pair is a BUY with a commission of 1 and one line of 1.
+  investment_transactions: { action: "BUY", commission: 1 },
+  investment_transaction_charges: { kind: "FEE", amount: 1 },
+  // A scheduled trade's template line is a FEE or a TAX (its CHECK).
+  scheduled_investment_charges: { kind: "FEE", amount: 1 },
   backup_offsite_uploads: {
     destination: "s3",
     tier: "daily",
@@ -246,6 +275,33 @@ const PRODUCTION_SHAPED_VALUES: Record<string, Record<string, unknown>> = {
   monte_carlo_scenarios: { years_to_retirement: 30 },
   // chk_warranty_expiry: a warranty is lifetime or has an expiry date.
   warranties: { is_lifetime: true },
+  // The delivery vocabulary CHECKs (delivery-status.ts). The event is an
+  // unmatched email event, the one shape with no delivery
+  // (chk_delivery_events_manual_has_delivery).
+  deliveries: { status: "order_received" },
+  delivery_events: {
+    status: "order_received",
+    source: "email",
+    detected_by: "rules",
+  },
+  // chk_loan_fees_calculation / chk_loan_fees_value: a fixed fee carries an
+  // amount and no rate.
+  loan_fees: {
+    calculation: "FIXED",
+    basis: "PER_PAYMENT",
+    amount: 1,
+    rate: null,
+  },
+  // chk_budget_buckets_target_type / chk_budget_period_buckets_target_type.
+  budget_buckets: { target_type: "PERCENT" },
+  budget_period_buckets: { target_type: "PERCENT" },
+  // ck_kmy_sync_entities_one_target: the kind names the one target set.
+  kmy_sync_entities: { kind: "account" },
+  // chk_retirement_plan_years_tax_year / chk_retirement_plan_limit_years_tax_year
+  // bound the year to 1900-2100, which the generator's counting integers fail,
+  // so a production-shaped year is supplied.
+  retirement_plan_years: { tax_year: 2026 },
+  retirement_plan_limit_years: { tax_year: 2026 },
 };
 
 /**

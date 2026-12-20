@@ -1,20 +1,22 @@
 'use client';
 
-import { ReactNode } from 'react';
+import { ReactNode, useMemo } from 'react';
 import { useTranslations } from 'next-intl';
 import { UseFormRegister, FieldErrors, UseFormSetValue } from 'react-hook-form';
 import { Input } from '@/components/ui/Input';
 import { DateInput } from '@/components/ui/DateInput';
 import { CurrencyInput } from '@/components/ui/CurrencyInput';
-import { Select } from '@/components/ui/Select';
 import { Combobox } from '@/components/ui/Combobox';
+import { HelpLink } from '@/components/help/HelpLink';
 import { Transaction } from '@/types/transaction';
 import { Account, TransferCandidate } from '@/types/account';
 import { Payee } from '@/types/payee';
-import { getCurrencySymbol } from '@/lib/format';
+import { entryDecimalPlaces, getCurrencySymbol } from '@/lib/format';
 import { buildAccountDropdownOptions } from '@/lib/account-utils';
 import { useAccountOptionLabel } from '@/hooks/useMainAccountName';
 import { useAuthStore } from '@/store/authStore';
+import { payeePickerOptions } from '@/components/payees/withPayeeIcons';
+import { AccountSelect } from '@/components/accounts/shared/AccountSelect';
 
 interface CrossCurrencyInfo {
   fromCurrency: string;
@@ -47,7 +49,7 @@ interface TransferTransactionFieldsProps {
   crossCurrencyInfo: CrossCurrencyInfo | null;
   payees: Payee[];
   payeeAliasMap?: Record<string, string[]>;
-  categoryOptions: Array<{ value: string; label: string }>;
+  categoryOptions: Array<{ value: string; label: string; icon?: ReactNode }>;
   selectedCategoryId: string;
   handleCategoryChange: (categoryId: string, name: string) => void;
   /** Absent when the surface cannot create categories (a joint account
@@ -88,9 +90,14 @@ export function TransferTransactionFields({
   createdAtSlot,
 }: TransferTransactionFieldsProps) {
   const t = useTranslations('transactions');
+  const th = useTranslations('help');
   const accountOptionLabel = useAccountOptionLabel();
   const isActing = useAuthStore((state) => !!state.actingAsUserId);
   const isEdit = !!transaction;
+  const payeeOptions = useMemo(
+    () => payeePickerOptions(payees, { aliases: payeeAliasMap }),
+    [payees, payeeAliasMap],
+  );
 
   // Cross-owner targets, gated by the per-account grant the current mode
   // needs (create vs edit). Closed candidates only stay visible while
@@ -180,7 +187,7 @@ export function TransferTransactionFields({
 
       {/* Row 2: From and To Accounts side by side */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <Select
+        <AccountSelect
           label={t('form.fields.fromAccount')}
           error={errors.accountId?.message as string | undefined}
           value={watchedAccountId || ''}
@@ -199,7 +206,7 @@ export function TransferTransactionFields({
           ]}
           {...register('accountId')}
         />
-        <Select
+        <AccountSelect
           label={t('form.fields.toAccount')}
           value={transferToAccountId}
           disabled={counterpartLocked}
@@ -233,6 +240,9 @@ export function TransferTransactionFields({
                 : t('form.fields.transferAmount')
             }
             prefix={getCurrencySymbol(watchedCurrencyCode)}
+            // A coin's amount at its own places, as useTransferFxAutofill
+            // computes it; undefined (any ISO currency) keeps the input's two.
+            decimalPlaces={entryDecimalPlaces(watchedCurrencyCode)}
             value={watchedAmount}
             onChange={(value) => {
               const next = value !== undefined ? Math.abs(value) : undefined;
@@ -259,6 +269,7 @@ export function TransferTransactionFields({
             <CurrencyInput
               label={t('form.fields.amountReceivedInCurrency', { currency: crossCurrencyInfo.toCurrency })}
               prefix={getCurrencySymbol(crossCurrencyInfo.toCurrency)}
+              decimalPlaces={entryDecimalPlaces(crossCurrencyInfo.toCurrency)}
               value={transferTargetAmount}
               onChange={(value) =>
                 (onTransferTargetAmountChange ?? setTransferTargetAmount)(
@@ -288,11 +299,7 @@ export function TransferTransactionFields({
         <Combobox
           label={t('form.fields.payeeOptional')}
           placeholder={t('form.placeholders.selectOrTypePayee')}
-          options={payees.map(payee => ({
-            value: payee.id,
-            label: payee.name,
-            keywords: payeeAliasMap?.[payee.id],
-          }))}
+          options={payeeOptions}
           value={transferPayeeId}
           initialDisplayValue={transferPayeeName}
           onChange={(payeeId: string, payeeName: string) => {
@@ -318,7 +325,13 @@ export function TransferTransactionFields({
             error={errors.categoryId?.message as string | undefined}
           />
           <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-            {t('form.transferCategoryNote')}
+            {t('form.transferCategoryNote')}{' '}
+            <HelpLink
+              link="transactionTransferCategory"
+              className="underline hover:text-gray-700 dark:hover:text-gray-200"
+            >
+              {th('learnMore')}
+            </HelpLink>
           </p>
         </div>
       </div>

@@ -1,3 +1,4 @@
+import { categoryFitsRefusal } from "../db/category-fit-refusal";
 import { sharedLedgerRefusal } from "../db/shared-ledger-refusal";
 import { HttpException, HttpStatus, Logger } from "@nestjs/common";
 import { QueryFailedError } from "typeorm";
@@ -31,6 +32,11 @@ export interface HttpErrorBody {
    * (`POST /email-receipts/bulk`, 409), so the client can ask again with it.
    */
   currentCount?: number;
+  /**
+   * When the refused request can next succeed (ISO 8601), for a 429 that knows
+   * it (a bank sync provider's request budget); null when nobody knows.
+   */
+  retryAt?: string | null;
 }
 
 /**
@@ -69,7 +75,15 @@ export function httpErrorBody(
 ): HttpErrorBody {
   if (exception instanceof HttpException) {
     const statusCode = exception.getStatus();
-    if (statusCode === HttpStatus.TOO_MANY_REQUESTS) {
+    const response = exception.getResponse();
+    // A 429 that names its own limit (an `errorCode` beside a translated
+    // message, e.g. a provider's daily request budget) keeps it; the throttler's
+    // bare 429 gets the generic sentence.
+    const namesItsLimit =
+      typeof response === "object" &&
+      response !== null &&
+      typeof (response as Record<string, unknown>).errorCode === "string";
+    if (statusCode === HttpStatus.TOO_MANY_REQUESTS && !namesItsLimit) {
       return {
         statusCode,
         message: tr(
@@ -78,7 +92,7 @@ export function httpErrorBody(
         ),
       };
     }
-    const exceptionResponse = exception.getResponse();
+    const exceptionResponse = response;
     if (typeof exceptionResponse === "string") {
       return { statusCode, message: exceptionResponse };
     }
@@ -93,6 +107,9 @@ export function httpErrorBody(
         ...(Array.isArray(resp.errors) ? { errors: resp.errors } : {}),
         ...(typeof resp.currentCount === "number"
           ? { currentCount: resp.currentCount }
+          : {}),
+        ...(typeof resp.retryAt === "string" || resp.retryAt === null
+          ? { retryAt: resp.retryAt }
           : {}),
       };
     }
@@ -111,6 +128,10 @@ export function httpErrorBody(
         errorCode: "SHARED_EXPENSE_MANAGED",
         message: sharedRefusal,
       };
+    }
+    const fitRefusal = categoryFitsRefusal(exception);
+    if (fitRefusal) {
+      return { statusCode: HttpStatus.BAD_REQUEST, message: fitRefusal };
     }
     logger.error("Database error", exception.stack);
     if (driverError?.code === "23505") {

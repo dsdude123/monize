@@ -64,6 +64,7 @@
       "tag": "Тег",
       "account": "Рахунок",
       "scheduled_transaction": "Запланована",
+      "scheduled_posting": "Запланована",
       "security": "Цінний папір",
       "budget": "Бюджет",
       "custom_report": "Звіт"
@@ -86,7 +87,17 @@
       "CAPITAL_GAIN_SHORT": "Короткостроковий приріст капіталу",
       "CAPITAL_GAIN_LONG": "Довгостроковий приріст капіталу",
       "REDEEM": "Погашення CD/облігації",
-      "RETURN_OF_CAPITAL": "Повернення капіталу"
+      "RETURN_OF_CAPITAL": "Повернення капіталу",
+      "SHORT_SELL": "Короткий продаж",
+      "BUY_TO_COVER": "Закриття короткої позиції",
+      "CAPITAL_GAIN_MEDIUM": "Середньостроковий приріст капіталу",
+      "REINVEST_CAPITAL_GAIN_MEDIUM": "Реінвестування середньострокового приросту капіталу",
+      "MISC_INCOME": "Інший дохід",
+      "MISC_EXPENSE": "Інші витрати",
+      "OPTION_GRANT": "Надання опціонів",
+      "OPTION_VEST": "Вестинг опціонів",
+      "OPTION_EXERCISE": "Виконання опціонів",
+      "OPTION_EXPIRE": "Закінчення строку опціонів"
     },
     "descriptions": {
       "createdAccount": "Створено рахунок \"{name}\"",
@@ -114,6 +125,7 @@
       "createdScheduledTransaction": "Створено заплановану транзакцію \"{name}\"",
       "updatedScheduledTransaction": "Оновлено заплановану транзакцію \"{name}\"",
       "deletedScheduledTransaction": "Видалено заплановану транзакцію \"{name}\"",
+      "postedScheduledTransaction": "Проведено заплановану транзакцію \"{name}\"",
       "createdSecurity": "Створено цінний папір \"{symbol}\"",
       "updatedSecurity": "Оновлено цінний папір \"{symbol}\"",
       "deletedSecurity": "Видалено цінний папір \"{symbol}\"",
@@ -125,8 +137,12 @@
       "deletedTransaction": "Видалено транзакцію {payee} {amount}",
       "convertedToTransfer": "Транзакцію {payee} {amount} перетворено на переказ",
       "convertedToTransaction": "Переказ {payee} {amount} перетворено на транзакцію",
+      "confirmedTransactionAmount": "Підтверджено оціночну суму {payee} {amount}",
       "bulkUpdatedTransactions": "Масово оновлено {count, plural, one {# транзакцію} other {# транзакцій}}",
       "createdTransfer": "Створено переказ {amount} з {from} на {to}",
+      "editedTransfer": "Переказ відредаговано",
+      "changedTransferStatus": "Статус переказу змінено",
+      "deletedTransfer": "Переказ видалено",
       "createdInvestmentTransaction": "Створено транзакцію {action}",
       "updatedInvestmentTransaction": "Оновлено транзакцію {action}",
       "deletedInvestmentTransaction": "Видалено транзакцію {action}",
@@ -135,11 +151,13 @@
       "ranTransactionRule": "{count, plural, one {Правило «{name}» запущено для # транзакції} few {Правило «{name}» запущено для # транзакцій} many {Правило «{name}» запущено для # транзакцій} other {Правило «{name}» запущено для # транзакцій}}"
     },
     "undonePrefix": "Скасовано: {description}",
-    "redonePrefix": "Повторено: {description}"
+    "redonePrefix": "Повторено: {description}",
+    "deletedTransactionsLink": "Видалені транзакції"
   },
   "pageHeader": {
-    "helpAriaLabel": "Відкрити документацію Monize для допомоги з цим розділом",
-    "helpTooltip": "Відкрити документацію Monize для допомоги з цим розділом"
+    "helpAriaLabel": "Довідка щодо цієї сторінки",
+    "helpTooltip": "Довідка щодо цієї сторінки",
+    "collapsedTitleWithContext": "{title} – {context}"
   },
   "bootSplash": {
     "loading": "Завантаження Monize",

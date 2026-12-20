@@ -1,7 +1,19 @@
+import { JointAccountsService } from "../delegation/joint-accounts.service";
+import { requestContextStorage } from "../common/request-context";
+import { LoanFee } from "../loan-fees/entities/loan-fee.entity";
+import {
+  CURRENCY_KIND_READ,
+  currencyKindRows,
+  isCurrencyKindRead,
+} from "../test-helpers/currency-kind-testing";
 import { Test, TestingModule } from "@nestjs/testing";
 import { I18nContext } from "nestjs-i18n";
 import { getRepositoryToken } from "@nestjs/typeorm";
-import { NotFoundException, BadRequestException } from "@nestjs/common";
+import {
+  NotFoundException,
+  BadRequestException,
+  ConflictException,
+} from "@nestjs/common";
 import { AccountsService } from "./accounts.service";
 import {
   Account,
@@ -13,9 +25,10 @@ import {
   TransactionStatus,
 } from "../transactions/entities/transaction.entity";
 import { InvestmentTransaction } from "../securities/entities/investment-transaction.entity";
-import { Holding } from "../securities/entities/holding.entity";
+import { HELD_QUANTITY_THRESHOLD } from "../securities/investment-replay.util";
 import { Institution } from "../institutions/entities/institution.entity";
 import { Category } from "../categories/entities/category.entity";
+import { Payee } from "../payees/entities/payee.entity";
 import { ScheduledTransactionsService } from "../scheduled-transactions/scheduled-transactions.service";
 import { NetWorthService } from "../net-worth/net-worth.service";
 import {
@@ -30,10 +43,11 @@ import { LoanPaymentDetectorService } from "./loan-payment-detector.service";
 import { LoanPaymentMatchingService } from "./loan-payment-matching.service";
 import { constantLinearPrincipal } from "./mortgage-installment.util";
 import { ledgerMovementPredicate } from "../common/ledger-balance.sql";
-import { DataSource } from "typeorm";
+import { DataSource, IsNull, Not } from "typeorm";
 import { ActionHistoryService } from "../action-history/action-history.service";
 import { ScheduledOccurrenceService } from "../scheduled-transactions/scheduled-occurrence.service";
 import { ScheduledTransaction } from "../scheduled-transactions/entities/scheduled-transaction.entity";
+import { AccountStatement } from "./entities/account-statement.entity";
 import { ScheduledTransactionSplit } from "../scheduled-transactions/entities/scheduled-transaction-split.entity";
 import { SplitKind } from "../transactions/entities/split-kind.enum";
 import { LoanRateChange } from "../loan-rate-changes/entities/loan-rate-change.entity";
@@ -41,6 +55,13 @@ import {
   createScopedDbMocks,
   DataSourceMock,
 } from "../test-helpers/scoped-db-testing";
+import { Currency } from "../currencies/entities/currency.entity";
+import { currencyPlacesRepoMock } from "../test-helpers/currency-places-testing";
+import {
+  isProvisionalCountQuery,
+  provisionalCountRows,
+} from "../test-helpers/provisional-count-testing";
+import { todayYMD } from "../common/date-utils";
 
 jest.mock("../common/db/scoped-db", () =>
   jest.requireActual("../test-helpers/scoped-db-testing").scopedDbMockModule(),
@@ -61,6 +82,9 @@ const latestNetWorth = (
   missingRatePairs: [],
   assetsFxComplete: true,
   liabilitiesFxComplete: true,
+  provisionalCount: 0,
+  assetsProvisionalCount: 0,
+  liabilitiesProvisionalCount: 0,
   ...overrides,
 });
 
@@ -98,6 +122,7 @@ describe("AccountsService", () => {
   let institutionsRepository: Record<string, jest.Mock>;
   let scheduledTransactionsService: Record<string, jest.Mock>;
   let categoriesRepository: Record<string, jest.Mock>;
+  let payeesRepository: Record<string, jest.Mock>;
   let netWorthService: Record<string, jest.Mock>;
   let mockQueryRunner: Record<string, any>;
   let mockDataSource: DataSourceMock;
@@ -105,6 +130,11 @@ describe("AccountsService", () => {
   let exchangeRateService: Record<string, jest.Mock>;
   let mockActionHistoryService: Record<string, jest.Mock>;
   let scheduledOccurrenceService: { expand: jest.Mock };
+  let jointAccountsService: {
+    jointAccountsFor: jest.Mock;
+    jointGrantsFor: jest.Mock;
+    jointAccessFor: jest.Mock;
+  };
   let scheduleRepository: { find: jest.Mock; findOne: jest.Mock };
   let splitRepository: { find: jest.Mock; save: jest.Mock };
   let rateChangeRepository: { find: jest.Mock };
@@ -177,6 +207,12 @@ describe("AccountsService", () => {
       update: jest.fn().mockResolvedValue({}),
       recordCreated: jest.fn(),
       remove: jest.fn(),
+      removeWithoutHistory: jest
+        .fn()
+        .mockImplementation((_userId: string, id: string) =>
+          Promise.resolve({ id, name: "Loan payment" }),
+        ),
+      recordRemoved: jest.fn(),
       repriceLoanTemplate: jest.fn().mockResolvedValue(undefined),
     };
 
@@ -200,7 +236,10 @@ describe("AccountsService", () => {
         .mockImplementation(({ where }: any) =>
           Promise.resolve({ id: where.id, userId: where.userId }),
         ),
+      // The ownership count: the caller's category unless a case says otherwise.
+      count: jest.fn().mockResolvedValue(1),
     };
+    payeesRepository = { count: jest.fn().mockResolvedValue(1) };
 
     netWorthService = {
       recalculateAccount: jest.fn().mockResolvedValue(undefined),
@@ -212,6 +251,11 @@ describe("AccountsService", () => {
       record: jest.fn().mockResolvedValue(null),
     };
     scheduledOccurrenceService = { expand: jest.fn().mockResolvedValue([]) };
+    jointAccountsService = {
+      jointAccountsFor: jest.fn().mockResolvedValue([]),
+      jointGrantsFor: jest.fn().mockResolvedValue(new Map()),
+      jointAccessFor: jest.fn(),
+    };
 
     institutionsRepository = {
       findOne: jest.fn().mockResolvedValue({ id: "inst-1" }),
@@ -236,6 +280,8 @@ describe("AccountsService", () => {
     };
     rateChangeRepository = { find: jest.fn().mockResolvedValue([]) };
     const { manager: txManager, dataSource } = createScopedDbMocks([
+      [Currency, currencyPlacesRepoMock({ BTC: 8 })],
+      [LoanFee, { find: jest.fn().mockResolvedValue([]) }],
       [Account, accountsRepository],
       [Transaction, transactionRepository],
       [InvestmentTransaction, investmentTxRepository],
@@ -244,6 +290,7 @@ describe("AccountsService", () => {
       [ScheduledTransaction, scheduleRepository],
       [LoanRateChange, rateChangeRepository],
       [Category, categoriesRepository],
+      [Payee, payeesRepository],
       [ScheduledTransactionSplit, splitRepository],
     ]);
     mockDataSource = dataSource;
@@ -251,11 +298,14 @@ describe("AccountsService", () => {
     txManager.remove.mockImplementation((data) => data);
     txManager.count.mockResolvedValue(0);
     // A COUNT always answers one row; the close path's pending-row count
-    // (A26-M12) reads it. Every other raw query answers no rows by default.
-    txManager.query.mockImplementation(async (sql: string) =>
-      typeof sql === "string" && sql.includes("count(*)::int AS n")
-        ? [{ n: 0 }]
-        : [],
+    // (A26-M12) reads it. The `currencies` kind read (INV-CRYPTO-001) answers
+    // BTC as a coin. Every other raw query answers no rows by default.
+    txManager.query.mockImplementation(
+      async (sql: string, params?: unknown[]) =>
+        currencyKindRows(sql, params) ??
+        (typeof sql === "string" && sql.includes("count(*)::int AS n")
+          ? [{ n: 0 }]
+          : []),
     );
     // Transaction-block tests address the manager through this legacy alias.
     mockQueryRunner = { manager: txManager, query: txManager.query };
@@ -308,6 +358,7 @@ describe("AccountsService", () => {
           provide: ScheduledOccurrenceService,
           useValue: scheduledOccurrenceService,
         },
+        { provide: JointAccountsService, useValue: jointAccountsService },
       ],
     }).compile();
 
@@ -340,6 +391,145 @@ describe("AccountsService", () => {
   });
 
   describe("create", () => {
+    it.each([
+      ["interestCategoryId", "category"],
+      ["overpaymentCategoryId", "category"],
+      ["overpaymentPayeeId", "payee"],
+    ] as const)("refuses a foreign %s before writing", async (field, kind) => {
+      if (kind === "payee") payeesRepository.count.mockResolvedValue(0);
+      else {
+        categoriesRepository.count.mockResolvedValue(0);
+        categoriesRepository.findOne.mockResolvedValue(null);
+      }
+
+      await expect(
+        service.create("user-1", {
+          name: "Debt",
+          accountType: AccountType.LOAN,
+          currencyCode: "CAD",
+          openingBalance: -1000,
+          [field]: "foreign",
+        } as any),
+      ).rejects.toThrow();
+      expect(accountsRepository.save).not.toHaveBeenCalled();
+      expect(mockQueryRunner.manager.save).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["a loan", { accountType: AccountType.LOAN }],
+      [
+        "a mortgage without its scheduled payment",
+        { accountType: AccountType.MORTGAGE },
+      ],
+    ])(
+      "refuses fees on %s before anything is written",
+      async (_label, shape) => {
+        await expect(
+          service.create("user-1", {
+            name: "Debt",
+            currencyCode: "CAD",
+            openingBalance: 1000,
+            ...shape,
+            loanFees: [
+              {
+                categoryId: "cat-tax",
+                name: "Tax",
+                calculation: "FIXED",
+                basis: "PER_PAYMENT",
+                amount: 10,
+              },
+            ],
+          } as any),
+        ).rejects.toThrow(BadRequestException);
+        expect(accountsRepository.save).not.toHaveBeenCalled();
+      },
+    );
+
+    describe("INV-CRYPTO-001: the account type and the currency kind agree", () => {
+      it("creates a CRYPTO account in a CRYPTO currency", async () => {
+        await service.create("user-1", {
+          name: "Bitcoin Wallet",
+          accountType: AccountType.CRYPTO,
+          currencyCode: "BTC",
+          openingBalance: 0.0125,
+        } as any);
+        expect(mockQueryRunner.query).toHaveBeenCalledWith(
+          expect.stringMatching(CURRENCY_KIND_READ),
+          ["BTC"],
+        );
+        expect(accountsRepository.save).toHaveBeenCalled();
+      });
+
+      it("stores a BTC opening balance at eight places unchanged (INV-MONEY-001)", async () => {
+        await service.create("user-1", {
+          name: "Bitcoin Wallet",
+          accountType: AccountType.CRYPTO,
+          currencyCode: "BTC",
+          openingBalance: 0.01249993,
+        } as any);
+        expect(accountsRepository.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            openingBalance: 0.01249993,
+            currentBalance: 0.01249993,
+          }),
+        );
+      });
+
+      it("refuses a CAD opening balance at five places before anything is written", async () => {
+        await expect(
+          service.create("user-1", {
+            name: "Chequing",
+            accountType: AccountType.CHEQUING,
+            currencyCode: "CAD",
+            openingBalance: 12.34567,
+          } as any),
+        ).rejects.toThrow(/more decimal places than CAD carries \(4\)/);
+        expect(accountsRepository.save).not.toHaveBeenCalled();
+      });
+
+      it("refuses a loan's opening balance at five places, before the loan path runs", async () => {
+        await expect(
+          service.create("user-1", {
+            name: "Car loan",
+            accountType: AccountType.LOAN,
+            currencyCode: "CAD",
+            openingBalance: -20000.12345,
+          } as any),
+        ).rejects.toThrow(/more decimal places than CAD carries \(4\)/);
+        expect(accountsRepository.save).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ["a CRYPTO account in CAD", AccountType.CRYPTO, "CAD"],
+        ["a CHEQUING account in BTC", AccountType.CHEQUING, "BTC"],
+        ["an INVESTMENT account in BTC", AccountType.INVESTMENT, "BTC"],
+      ])(
+        "refuses %s before anything is written",
+        async (_label, accountType, currencyCode) => {
+          await expect(
+            service.create("user-1", {
+              name: "Wallet",
+              accountType,
+              currencyCode,
+            } as any),
+          ).rejects.toThrow(/currency, which a .* account cannot hold/);
+          expect(accountsRepository.save).not.toHaveBeenCalled();
+        },
+      );
+
+      it("refuses an investment pair in BTC before either half is written", async () => {
+        await expect(
+          service.create("user-1", {
+            name: "Coins",
+            accountType: AccountType.INVESTMENT,
+            currencyCode: "BTC",
+            createInvestmentPair: true,
+          } as any),
+        ).rejects.toThrow(BadRequestException);
+        expect(accountsRepository.save).not.toHaveBeenCalled();
+      });
+    });
+
     it("creates a basic account with opening balance", async () => {
       await service.create("user-1", {
         name: "New Account",
@@ -710,17 +900,50 @@ describe("AccountsService", () => {
       expect(accountsRepository.findOneOrFail).not.toHaveBeenCalled();
     });
 
-    it("rounds to 4 decimal places to match DB schema precision", async () => {
+    it("rounds the delta at the account currency's precision, not the statement at four", async () => {
       stageBalanceUpdate(true);
       accountsRepository.findOneOrFail.mockResolvedValue({
         ...mockAccount,
         currentBalance: 20.3,
       });
 
-      const result = await service.updateBalance("account-1", 10.2);
+      // A fiat delta carrying float residue is rounded at its four places.
+      const result = await service.updateBalance("account-1", 0.1 + 0.2, 4);
 
-      expect(mockQueryRunner.query.mock.calls[0][0]).toContain("ROUND(");
+      const [sql, params] = mockQueryRunner.query.mock.calls[0];
+      expect(sql).not.toMatch(/ROUND\(/);
+      expect(params).toEqual([0.3, "account-1"]);
       expect(result.currentBalance).toBe(20.3);
+    });
+
+    it("lands a BTC delta of -0.00002500 exactly (INV-MONEY-001)", async () => {
+      stageBalanceUpdate(true);
+      accountsRepository.findOneOrFail.mockResolvedValue({
+        ...mockAccount,
+        currencyCode: "BTC",
+        currentBalance: 0.01247493,
+      });
+
+      await service.updateBalance("account-1", -0.000025, 8);
+
+      // The old ROUND(..., 4) moved this wallet by zero.
+      const [sql, params] = mockQueryRunner.query.mock.calls[0];
+      expect(sql).toContain(
+        "SET current_balance = CAST(current_balance AS numeric) + $1",
+      );
+      expect(params).toEqual([-0.000025, "account-1"]);
+    });
+
+    it("keeps a coin's places when the caller names no precision", async () => {
+      stageBalanceUpdate(true);
+      accountsRepository.findOneOrFail.mockResolvedValue({ ...mockAccount });
+
+      await service.updateBalance("account-1", -0.000025);
+
+      expect(mockQueryRunner.query.mock.calls[0][1]).toEqual([
+        -0.000025,
+        "account-1",
+      ]);
     });
 
     it("uses atomic SQL arithmetic to prevent race conditions", async () => {
@@ -775,6 +998,9 @@ describe("AccountsService", () => {
       accountsRepository.findOne.mockResolvedValue(mockAccount);
       transactionRepository.count.mockResolvedValue(5);
       investmentTxRepository.count.mockResolvedValue(0);
+      mockQueryRunner.query.mockImplementation(async (sql: string) =>
+        String(sql).includes("FROM transactions WHERE") ? [{ count: 5 }] : [],
+      );
 
       const result = await service.getTransactionCount("user-1", "account-1");
 
@@ -785,14 +1011,133 @@ describe("AccountsService", () => {
       accountsRepository.findOne.mockResolvedValue(mockAccount);
       transactionRepository.count.mockResolvedValue(0);
       investmentTxRepository.count.mockResolvedValue(3);
+      mockQueryRunner.query.mockImplementation(async (sql: string) =>
+        String(sql).includes("FROM investment_transactions WHERE")
+          ? [{ count: 3 }]
+          : [],
+      );
 
       const result = await service.getTransactionCount("user-1", "account-1");
 
       expect(result.canDelete).toBe(false);
     });
+
+    it("returns canDelete=false for a reference only the delete's finder sees, such as a bank sync link", async () => {
+      accountsRepository.findOne.mockResolvedValue(mockAccount);
+      mockQueryRunner.query.mockImplementation(async (sql: string) =>
+        String(sql).includes("FROM bank_sync_accounts") ? [{ count: 1 }] : [],
+      );
+
+      const result = await service.getTransactionCount("user-1", "account-1");
+
+      expect(result.transactionCount).toBe(0);
+      expect(result.canDelete).toBe(false);
+    });
+
+    it("returns canDelete=false when a scheduled transaction names the account (#2028)", async () => {
+      accountsRepository.findOne.mockResolvedValue(mockAccount);
+      mockQueryRunner.query.mockImplementation(async (sql: string) =>
+        typeof sql === "string" &&
+        sql.includes("COUNT(DISTINCT refs.schedule_id)")
+          ? [{ accountId: "account-1", cnt: "2" }]
+          : [],
+      );
+
+      const result = await service.getTransactionCount("user-1", "account-1");
+
+      expect(result.transactionCount).toBe(0);
+      expect(result.investmentTransactionCount).toBe(0);
+      expect(result.scheduledTransactionCount).toBe(2);
+      expect(result.canDelete).toBe(false);
+    });
   });
 
   describe("update", () => {
+    describe("INV-CRYPTO-001: the account type and the currency kind agree", () => {
+      const fresh = {
+        ...mockAccount,
+        openingBalance: 0,
+        linkedAccountId: null,
+      };
+
+      it("refuses a CHEQUING account moved to BTC, before any write", async () => {
+        mockQueryRunner.manager.findOne.mockResolvedValue({ ...fresh });
+        await expect(
+          service.update("user-1", "account-1", { currencyCode: "BTC" }),
+        ).rejects.toThrow(BadRequestException);
+        expect(mockQueryRunner.manager.save).not.toHaveBeenCalled();
+      });
+
+      it("refuses a CHEQUING account re-typed to CRYPTO in its fiat currency", async () => {
+        mockQueryRunner.manager.findOne.mockResolvedValue({ ...fresh });
+        await expect(
+          service.update("user-1", "account-1", {
+            accountType: AccountType.CRYPTO,
+          }),
+        ).rejects.toThrow(BadRequestException);
+        expect(mockQueryRunner.query).toHaveBeenCalledWith(
+          expect.stringMatching(CURRENCY_KIND_READ),
+          [fresh.currencyCode],
+        );
+        expect(mockQueryRunner.manager.save).not.toHaveBeenCalled();
+      });
+
+      it("accepts a re-type to CRYPTO together with a move to BTC", async () => {
+        mockQueryRunner.manager.findOne.mockResolvedValue({ ...fresh });
+        const result = await service.update("user-1", "account-1", {
+          accountType: AccountType.CRYPTO,
+          currencyCode: "BTC",
+        });
+        expect(result.accountType).toBe(AccountType.CRYPTO);
+        expect(result.currencyCode).toBe("BTC");
+      });
+
+      it("refuses a CRYPTO account moved to a fiat currency", async () => {
+        mockQueryRunner.manager.findOne.mockResolvedValue({
+          ...fresh,
+          accountType: AccountType.CRYPTO,
+          currencyCode: "BTC",
+        });
+        await expect(
+          service.update("user-1", "account-1", { currencyCode: "CAD" }),
+        ).rejects.toThrow(BadRequestException);
+        expect(mockQueryRunner.manager.save).not.toHaveBeenCalled();
+      });
+
+      it("does not read the currency when neither the type nor the currency moves", async () => {
+        mockQueryRunner.manager.findOne.mockResolvedValue({ ...fresh });
+        await service.update("user-1", "account-1", {
+          name: "Renamed",
+          accountType: AccountType.CHEQUING,
+          currencyCode: fresh.currencyCode,
+        });
+        expect(
+          mockQueryRunner.query.mock.calls.some(([sql]: unknown[]) =>
+            isCurrencyKindRead(sql),
+          ),
+        ).toBe(false);
+      });
+
+      it("refuses a pair half re-typed to CRYPTO in BTC: its INVESTMENT partner would be mirrored into a coin", async () => {
+        mockQueryRunner.manager.findOne.mockResolvedValue({
+          ...fresh,
+          accountType: AccountType.INVESTMENT,
+          accountSubType: "INVESTMENT_CASH",
+          linkedAccountId: "brokerage-1",
+        });
+        await expect(
+          service.update("user-1", "account-1", {
+            accountType: AccountType.CRYPTO,
+            currencyCode: "BTC",
+          }),
+        ).rejects.toThrow(
+          /BTC is a CRYPTO currency, which a INVESTMENT account/,
+        );
+        expect(mockQueryRunner.manager.save).not.toHaveBeenCalled();
+        expect(mockQueryRunner.manager.update).not.toHaveBeenCalled();
+      });
+    });
+
     it("updates account name", async () => {
       mockQueryRunner.manager.findOne.mockResolvedValue({ ...mockAccount });
 
@@ -824,6 +1169,52 @@ describe("AccountsService", () => {
       await expect(
         service.update("user-1", "account-1", { currencyCode: "EUR" }),
       ).rejects.toThrow(BadRequestException);
+    });
+
+    it("refuses a currency change on an account with a statement that records a balance", async () => {
+      mockQueryRunner.manager.findOne.mockResolvedValue({
+        ...mockAccount,
+        openingBalance: 0,
+      });
+      mockQueryRunner.manager.count.mockImplementation(
+        async (entity: unknown) => (entity === AccountStatement ? 1 : 0),
+      );
+
+      await expect(
+        service.update("user-1", "account-1", { currencyCode: "EUR" }),
+      ).rejects.toThrow(/statements with a recorded balance/);
+      expect(mockQueryRunner.manager.save).not.toHaveBeenCalled();
+    });
+
+    it("counts only statements with a balance when guarding a currency change", async () => {
+      mockQueryRunner.manager.findOne.mockResolvedValue({
+        ...mockAccount,
+        openingBalance: 0,
+      });
+      // The database holds only a statement without a balance: the filtered
+      // count is 0.
+      mockQueryRunner.manager.count.mockImplementation(
+        async (
+          entity: unknown,
+          options?: { where?: { statementBalance?: unknown } },
+        ) =>
+          entity === AccountStatement &&
+          options?.where?.statementBalance === undefined
+            ? 1
+            : 0,
+      );
+
+      const result = await service.update("user-1", "account-1", {
+        currencyCode: "EUR",
+      });
+
+      expect(result.currencyCode).toBe("EUR");
+      expect(mockQueryRunner.manager.count).toHaveBeenCalledWith(
+        AccountStatement,
+        {
+          where: { accountId: "account-1", statementBalance: Not(IsNull()) },
+        },
+      );
     });
 
     it("counts only active schedules when guarding a currency change", async () => {
@@ -1037,6 +1428,49 @@ describe("AccountsService", () => {
       });
     });
 
+    describe("stored loan reference ids belong to the caller", () => {
+      it.each([
+        ["principalCategoryId", "category"],
+        ["overpaymentCategoryId", "category"],
+        ["overpaymentPayeeId", "payee"],
+      ] as const)(
+        "refuses a foreign %s before writing",
+        async (field, kind) => {
+          mockQueryRunner.manager.findOne.mockResolvedValue({
+            ...mockAccount,
+            openingBalance: 0,
+            linkedAccountId: null,
+          });
+          (kind === "payee"
+            ? payeesRepository
+            : categoriesRepository
+          ).count.mockResolvedValue(0);
+
+          await expect(
+            service.update("user-1", "account-1", { [field]: "foreign" }),
+          ).rejects.toThrow(NotFoundException);
+          expect(mockQueryRunner.manager.save).not.toHaveBeenCalled();
+        },
+      );
+
+      it("does not re-check an id the row already holds", async () => {
+        mockQueryRunner.manager.findOne.mockResolvedValue({
+          ...mockAccount,
+          openingBalance: 0,
+          linkedAccountId: null,
+          overpaymentPayeeId: "payee-1",
+        });
+        payeesRepository.count.mockResolvedValue(0);
+
+        await service.update("user-1", "account-1", {
+          overpaymentPayeeId: "payee-1",
+        });
+
+        expect(payeesRepository.count).not.toHaveBeenCalled();
+        expect(mockQueryRunner.manager.save).toHaveBeenCalled();
+      });
+    });
+
     describe("interest category", () => {
       const mortgage = {
         ...mockAccount,
@@ -1189,6 +1623,59 @@ describe("AccountsService", () => {
       expect(mockDataSource.transaction).toHaveBeenCalled();
     });
 
+    it("moves a BTC wallet's balance by an eight-place opening change exactly (INV-MONEY-001)", async () => {
+      mockQueryRunner.manager.findOne.mockResolvedValue({
+        ...mockAccount,
+        accountType: "CRYPTO",
+        currencyCode: "BTC",
+        openingBalance: 0.0125,
+        currentBalance: 0.0125,
+      });
+
+      await service.update("user-1", "account-1", {
+        openingBalance: 0.01249993,
+      });
+
+      const saved = mockQueryRunner.manager.save.mock.calls[0][0];
+      // At four places the 7-sat change rounded the balance back to 0.0125.
+      expect(saved.openingBalance).toBe(0.01249993);
+      expect(saved.currentBalance).toBe(0.01249993);
+    });
+
+    it.each([
+      ["openingBalance", { openingBalance: 12.34567 }],
+      ["lowBalanceThreshold", { lowBalanceThreshold: 100.00001 }],
+      ["highBalanceThreshold", { highBalanceThreshold: 5000.12345 }],
+    ])(
+      "refuses a CAD %s at five places before anything is written",
+      async (field, dto) => {
+        mockQueryRunner.manager.findOne.mockResolvedValue({
+          ...mockAccount,
+          currencyCode: "CAD",
+        });
+
+        await expect(
+          service.update("user-1", "account-1", dto as any),
+        ).rejects.toThrow(new RegExp(`"${field}" has more decimal places`));
+        expect(mockQueryRunner.manager.save).not.toHaveBeenCalled();
+      },
+    );
+
+    it("accepts a BTC threshold at eight places", async () => {
+      mockQueryRunner.manager.findOne.mockResolvedValue({
+        ...mockAccount,
+        accountType: "CRYPTO",
+        currencyCode: "BTC",
+      });
+
+      await service.update("user-1", "account-1", {
+        lowBalanceThreshold: 0.000025,
+      });
+
+      const saved = mockQueryRunner.manager.save.mock.calls[0][0];
+      expect(saved.lowBalanceThreshold).toBe(0.000025);
+    });
+
     it("recalculates termEndDate when termMonths changes to a positive value", async () => {
       const startDate = new Date("2025-01-15T12:00:00Z");
       mockQueryRunner.manager.findOne.mockResolvedValue({
@@ -1196,15 +1683,65 @@ describe("AccountsService", () => {
         accountType: "MORTGAGE",
         paymentStartDate: startDate,
         termMonths: 60,
-        termEndDate: new Date("2030-01-15"),
+        termEndDate: "2030-01-15",
       });
 
       await service.update("user-1", "account-1", { termMonths: 36 });
 
       const saved = mockQueryRunner.manager.save.mock.calls[0][0];
       expect(saved.termMonths).toBe(36);
-      expect(saved.termEndDate).toBeInstanceOf(Date);
-      expect(saved.termEndDate.getTime()).toBeGreaterThan(startDate.getTime());
+      expect(saved.termEndDate).toBe("2028-01-15");
+    });
+
+    describe("a payment start date edited on its own", () => {
+      const mortgage = (overrides: Record<string, unknown> = {}) => ({
+        ...mockAccount,
+        accountType: "MORTGAGE",
+        paymentStartDate: "2025-01-15",
+        termMonths: 60,
+        termEndDate: "2030-01-15",
+        ...overrides,
+      });
+      const savedAfter = async (
+        account: Record<string, unknown>,
+        dto: Record<string, unknown>,
+      ) => {
+        mockQueryRunner.manager.findOne.mockResolvedValue(account);
+        await service.update("user-1", "account-1", dto);
+        return mockQueryRunner.manager.save.mock.calls[0][0];
+      };
+
+      it("moves termEndDate with it", async () => {
+        const saved = await savedAfter(mortgage(), {
+          paymentStartDate: "2025-03-31",
+        });
+        expect(saved.paymentStartDate).toBe("2025-03-31");
+        expect(saved.termEndDate).toBe("2030-03-31");
+      });
+
+      it("leaves termEndDate alone when the same date is resent", async () => {
+        // A stored end date that differs from the arithmetic stays as it is.
+        const saved = await savedAfter(
+          mortgage({ termEndDate: "2030-02-01" }),
+          {
+            paymentStartDate: "2025-01-15",
+          },
+        );
+        expect(saved.termEndDate).toBe("2030-02-01");
+      });
+
+      it("keeps the end date of an account that states no term", async () => {
+        const saved = await savedAfter(
+          mortgage({ termMonths: null, termEndDate: "2030-01-15" }),
+          { paymentStartDate: "2025-03-31" },
+        );
+        expect(saved.termEndDate).toBe("2030-01-15");
+      });
+
+      it("clears termEndDate when the start date is cleared", async () => {
+        const saved = await savedAfter(mortgage(), { paymentStartDate: null });
+        expect(saved.termEndDate).toBeNull();
+      });
     });
 
     it("sets termEndDate to null when termMonths is set to 0", async () => {
@@ -1213,7 +1750,7 @@ describe("AccountsService", () => {
         accountType: "MORTGAGE",
         paymentStartDate: new Date("2025-01-01"),
         termMonths: 60,
-        termEndDate: new Date("2030-01-01"),
+        termEndDate: "2030-01-01",
       });
 
       await service.update("user-1", "account-1", { termMonths: 0 });
@@ -1714,6 +2251,32 @@ describe("AccountsService", () => {
   });
 
   describe("close", () => {
+    it.each([
+      ["2026-03-31T20:00:00Z", "Pacific/Auckland", "2026-04-01"],
+      ["2026-04-01T03:00:00Z", "America/Los_Angeles", "2026-03-31"],
+      ["2026-03-31T20:00:00Z", "UTC", "2026-03-31"],
+    ])(
+      "dates the closure by the user's day: %s in %s -> %s (#2365)",
+      async (instant, timezone, expected) => {
+        jest.useFakeTimers({ now: new Date(instant) });
+        try {
+          mockQueryRunner.manager.findOne.mockResolvedValue({
+            ...mockAccount,
+            currentBalance: 0,
+          });
+
+          const result = await requestContextStorage.run(
+            { userId: "user-1", timezone },
+            () => service.close("user-1", "account-1"),
+          );
+
+          expect(result.closedDate).toBe(expected);
+        } finally {
+          jest.useRealTimers();
+        }
+      },
+    );
+
     it("closes account with zero balance", async () => {
       mockQueryRunner.manager.findOne.mockResolvedValue({
         ...mockAccount,
@@ -1762,16 +2325,58 @@ describe("AccountsService", () => {
       expect(mockDataSource.transaction).toHaveBeenCalled();
     });
 
-    it("throws when balance is non-zero", async () => {
+    it("closes an account that still has a balance, leaving the balance as it was", async () => {
       mockQueryRunner.manager.findOne.mockResolvedValue({
         ...mockAccount,
         currentBalance: 500,
       });
 
-      await expect(service.close("user-1", "account-1")).rejects.toThrow(
-        "Cannot close account with non-zero balance",
+      const result = await service.close("user-1", "account-1");
+
+      expect(result.isClosed).toBe(true);
+      expect(result.closedDate).toBeDefined();
+      expect(Number(result.currentBalance)).toBe(500);
+      expect(mockQueryRunner.manager.save).toHaveBeenCalledTimes(1);
+    });
+
+    it("closes an investment pair whose cash half still holds a balance", async () => {
+      mockQueryRunner.manager.findOne
+        .mockResolvedValueOnce({
+          ...mockAccount,
+          currentBalance: 250,
+          accountType: AccountType.INVESTMENT,
+          accountSubType: AccountSubType.INVESTMENT_CASH,
+          linkedAccountId: "brokerage-1",
+        })
+        .mockResolvedValueOnce({
+          id: "brokerage-1",
+          isClosed: false,
+          currentBalance: 0,
+          userId: "user-1",
+        });
+
+      const result = await service.close("user-1", "account-1");
+
+      expect(result.isClosed).toBe(true);
+      expect(Number(result.currentBalance)).toBe(250);
+      expect(mockQueryRunner.manager.save).toHaveBeenCalledTimes(2);
+    });
+
+    it("still refuses a non-zero balance account over a future-dated row (A26-M12)", async () => {
+      mockQueryRunner.manager.findOne.mockResolvedValue({
+        ...mockAccount,
+        currentBalance: 500,
+      });
+      mockQueryRunner.manager.query.mockImplementation(async (sql: string) =>
+        typeof sql === "string" && sql.includes("count(*)::int AS n")
+          ? [{ n: 2 }]
+          : [],
       );
-      expect(mockDataSource.transaction).toHaveBeenCalled();
+
+      await expect(service.close("user-1", "account-1")).rejects.toThrow(
+        "Cannot close an account with future-dated transactions",
+      );
+      expect(mockQueryRunner.manager.save).not.toHaveBeenCalled();
     });
 
     it("throws NotFoundException when account not found", async () => {
@@ -1850,23 +2455,35 @@ describe("AccountsService", () => {
       expect(mockQueryRunner.manager.remove).toHaveBeenCalled();
     });
 
-    it("throws when account has transactions", async () => {
+    /** Answers each reference count by a fragment of its SQL. */
+    const answerCounts = (counts: Record<string, number>) =>
+      mockQueryRunner.query.mockImplementation(async (sql: string) => {
+        const hit = Object.entries(counts).find(([needle]) =>
+          String(sql).includes(needle),
+        );
+        return hit ? [{ count: hit[1] }] : [];
+      });
+
+    it("refuses with one 409 naming every kind of row that uses the account", async () => {
       accountsRepository.findOne.mockResolvedValue(mockAccount);
-      transactionRepository.count.mockResolvedValue(5);
+      answerCounts({
+        "FROM transactions WHERE": 5,
+        "FROM investment_transactions WHERE user_id = $1 AND account_id": 2,
+      });
 
-      await expect(service.delete("user-1", "account-1")).rejects.toThrow(
-        BadRequestException,
-      );
-    });
+      const error = await service.delete("user-1", "account-1").catch((e) => e);
 
-    it("throws when account has investment transactions", async () => {
-      accountsRepository.findOne.mockResolvedValue(mockAccount);
-      transactionRepository.count.mockResolvedValue(0);
-      investmentTxRepository.count.mockResolvedValue(2);
-
-      await expect(service.delete("user-1", "account-1")).rejects.toThrow(
-        BadRequestException,
-      );
+      expect(error).toBeInstanceOf(ConflictException);
+      expect(error.getResponse()).toMatchObject({
+        errorCode: "RECORD_IN_USE",
+        errors: [
+          { kind: "transactions", count: 5 },
+          { kind: "investmentTransactions", count: 2 },
+        ],
+      });
+      expect(error.message).toContain("transactions (5)");
+      expect(mockQueryRunner.manager.remove).not.toHaveBeenCalled();
+      expect(mockActionHistoryService.record).not.toHaveBeenCalled();
     });
 
     it("unlinks paired investment account before deletion", async () => {
@@ -1891,29 +2508,86 @@ describe("AccountsService", () => {
       expect(mockQueryRunner.manager.save).not.toHaveBeenCalled();
     });
 
-    it("re-counts under the account lock inside the deleting transaction (A26-M19)", async () => {
-      accountsRepository.findOne.mockResolvedValue({ ...mockAccount });
-      // Empty when first asked; a sync committed a row before the lock.
-      transactionRepository.count
-        .mockResolvedValueOnce(0)
-        .mockResolvedValueOnce(1);
-      investmentTxRepository.count.mockResolvedValue(0);
-
-      await expect(service.delete("user-1", "account-1")).rejects.toThrow(
-        "Close the account instead",
+    it("refuses an account a scheduled transaction names, before anything is removed (#2028)", async () => {
+      accountsRepository.findOne.mockResolvedValue({
+        ...mockAccount,
+        accountType: AccountType.LOAN,
+        scheduledTransactionId: "sched-tx-loan",
+      });
+      mockQueryRunner.query.mockImplementation(async (sql: string) =>
+        typeof sql === "string" &&
+        sql.includes("COUNT(DISTINCT refs.schedule_id)")
+          ? [{ accountId: "account-1", cnt: "2" }]
+          : [],
       );
 
-      const lockCall = mockQueryRunner.manager.query.mock.calls.findIndex(
-        ([sql]: [string]) =>
+      await expect(service.delete("user-1", "account-1")).rejects.toThrow(
+        "scheduledTransactions (2)",
+      );
+
+      // The loan's own schedule is removed only after the refusal could fire.
+      expect(
+        scheduledTransactionsService.removeWithoutHistory,
+      ).not.toHaveBeenCalled();
+      expect(scheduledTransactionsService.recordRemoved).not.toHaveBeenCalled();
+      expect(mockQueryRunner.manager.remove).not.toHaveBeenCalled();
+      expect(mockActionHistoryService.record).not.toHaveBeenCalled();
+    });
+
+    it("counts the schedules under the account lock, once (#2028)", async () => {
+      accountsRepository.findOne.mockResolvedValue({ ...mockAccount });
+      mockQueryRunner.query.mockImplementation(async (sql: string) =>
+        typeof sql === "string" &&
+        sql.includes("COUNT(DISTINCT refs.schedule_id)")
+          ? [{ accountId: "account-1", cnt: 1 }]
+          : [],
+      );
+
+      await expect(service.delete("user-1", "account-1")).rejects.toThrow(
+        ConflictException,
+      );
+
+      const calls = mockQueryRunner.query.mock.calls.map(
+        ([sql]: [string]) => sql,
+      );
+      const lockCall = calls.findIndex(
+        (sql: string) =>
+          sql.includes("FROM accounts") && sql.includes("FOR UPDATE"),
+      );
+      const countCall = calls.findIndex((sql: string) =>
+        sql.includes("COUNT(DISTINCT refs.schedule_id)"),
+      );
+      expect(lockCall).toBeGreaterThanOrEqual(0);
+      expect(countCall).toBeGreaterThan(lockCall);
+      expect(
+        calls.filter((sql: string) =>
+          sql.includes("COUNT(DISTINCT refs.schedule_id)"),
+        ),
+      ).toHaveLength(1);
+      expect(mockQueryRunner.manager.remove).not.toHaveBeenCalled();
+    });
+
+    it("counts under the account lock inside the deleting transaction (A26-M19)", async () => {
+      accountsRepository.findOne.mockResolvedValue({ ...mockAccount });
+      // A sync committed a row before the lock was granted.
+      answerCounts({ "FROM transactions WHERE": 1 });
+
+      await expect(service.delete("user-1", "account-1")).rejects.toThrow(
+        "transactions (1)",
+      );
+
+      const calls: [string][] = mockQueryRunner.manager.query.mock.calls;
+      const lockCall = calls.findIndex(
+        ([sql]) =>
           typeof sql === "string" &&
           sql.includes("FROM accounts") &&
           sql.includes("FOR UPDATE"),
       );
+      const countCall = calls.findIndex(([sql]) =>
+        String(sql).includes("FROM transactions WHERE"),
+      );
       expect(lockCall).toBeGreaterThanOrEqual(0);
-      expect(transactionRepository.count).toHaveBeenCalledTimes(2);
-      expect(
-        mockQueryRunner.manager.query.mock.invocationCallOrder[lockCall],
-      ).toBeLessThan(transactionRepository.count.mock.invocationCallOrder[1]);
+      expect(countCall).toBeGreaterThan(lockCall);
       expect(mockQueryRunner.manager.remove).not.toHaveBeenCalled();
     });
 
@@ -1934,6 +2608,58 @@ describe("AccountsService", () => {
           description: expect.stringContaining("Checking"),
         }),
       );
+    });
+
+    it("records the retirement plan memberships its cascade removes, read under the account lock and before the remove", async () => {
+      accountsRepository.findOne.mockResolvedValue({ ...mockAccount });
+      const membership = {
+        id: "rpa-1",
+        planId: "plan-1",
+        validFrom: "2020-01-01",
+        validTo: null,
+      };
+      mockQueryRunner.query.mockImplementation(async (sql: string) =>
+        String(sql).includes("FROM retirement_plan_accounts")
+          ? [membership]
+          : [],
+      );
+
+      await service.delete("user-1", "account-1");
+
+      const calls: [string, unknown[]][] = mockQueryRunner.query.mock.calls;
+      const lockCall = calls.findIndex(
+        ([sql]) =>
+          String(sql).includes("FROM accounts") &&
+          String(sql).includes("FOR UPDATE"),
+      );
+      const read = calls.findIndex(([sql]) =>
+        String(sql).includes("FROM retirement_plan_accounts"),
+      );
+      expect(calls[read][0]).toContain("FOR UPDATE");
+      expect(calls[read][1]).toEqual(["user-1", "account-1"]);
+      expect(read).toBeGreaterThan(lockCall);
+      expect(mockQueryRunner.query.mock.invocationCallOrder[read]).toBeLessThan(
+        mockQueryRunner.manager.remove.mock.invocationCallOrder[0],
+      );
+      expect(mockActionHistoryService.record).toHaveBeenCalledWith(
+        "user-1",
+        expect.objectContaining({
+          action: "delete",
+          beforeData: expect.objectContaining({
+            retirementPlanAccounts: [membership],
+          }),
+        }),
+      );
+    });
+
+    it("records no membership list for an account in no plan", async () => {
+      accountsRepository.findOne.mockResolvedValue({ ...mockAccount });
+      mockQueryRunner.query.mockResolvedValue([]);
+
+      await service.delete("user-1", "account-1");
+
+      const [, entry] = mockActionHistoryService.record.mock.calls[0];
+      expect(entry.beforeData).not.toHaveProperty("retirementPlanAccounts");
     });
   });
 
@@ -1972,6 +2698,29 @@ describe("AccountsService", () => {
 
       expect(result).toHaveLength(1);
       expect(result[0]).toHaveProperty("canDelete");
+    });
+
+    it("marks an account a scheduled transaction names as not deletable (#2028)", async () => {
+      const getMany = jest
+        .fn()
+        .mockResolvedValue([mockAccount, { ...mockAccount, id: "account-2" }]);
+      accountsRepository.createQueryBuilder.mockReturnValue({
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        getMany,
+      });
+      mockQueryRunner.query.mockImplementation(async (sql: string) =>
+        typeof sql === "string" &&
+        sql.includes("COUNT(DISTINCT refs.schedule_id)")
+          ? [{ accountId: "account-1", cnt: "2" }]
+          : [],
+      );
+
+      const result = await service.findAll("user-1");
+
+      expect(result.find((a) => a.id === "account-1")?.canDelete).toBe(false);
+      expect(result.find((a) => a.id === "account-2")?.canDelete).toBe(true);
     });
 
     it("returns the date each account was last reconciled to, null when never", async () => {
@@ -2043,6 +2792,44 @@ describe("AccountsService", () => {
       ]);
     });
 
+    it("counts each account's provisional legs inside its current balance (design P5)", async () => {
+      const getMany = jest
+        .fn()
+        .mockResolvedValue([mockAccount, { ...mockAccount, id: "account-2" }]);
+      accountsRepository.createQueryBuilder.mockReturnValue({
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        getMany,
+      });
+      const today = todayYMD();
+      mockQueryRunner.query.mockImplementation(
+        async (sql: string, params: unknown[]) =>
+          isProvisionalCountQuery(sql)
+            ? provisionalCountRows(
+                [
+                  { account_id: mockAccount.id, transaction_date: today },
+                  // After today: in futureTransactionsSum, not in the
+                  // balance the count speaks for.
+                  {
+                    account_id: mockAccount.id,
+                    transaction_date: "9999-12-31",
+                  },
+                ],
+                params,
+              )
+            : [],
+      );
+
+      const result = await service.findAll("user-1");
+
+      expect(result.map((a) => a.provisionalCount)).toEqual([1, 0]);
+      const [, params] = (mockQueryRunner.query.mock.calls as unknown[][]).find(
+        ([q]) => isProvisionalCountQuery(String(q)),
+      )!;
+      expect(params).toEqual([[mockAccount.id, "account-2"], [today], null]);
+    });
+
     it("returns empty array when no accounts", async () => {
       const getMany = jest.fn().mockResolvedValue([]);
       accountsRepository.createQueryBuilder.mockReturnValue({
@@ -2073,6 +2860,29 @@ describe("AccountsService", () => {
       const result = await service.getSummary("user-1");
 
       expect(result).toBeDefined();
+    });
+
+    it("sums a closed account that still holds a balance, but counts only open accounts", async () => {
+      jest.spyOn(service, "findAll").mockResolvedValue([
+        { ...mockAccount, id: "open", currentBalance: 1000, isClosed: false },
+        {
+          ...mockAccount,
+          id: "closed-with-balance",
+          currentBalance: 250,
+          isClosed: true,
+        },
+        {
+          ...mockAccount,
+          id: "closed-empty",
+          currentBalance: 0,
+          isClosed: true,
+        },
+      ] as never);
+
+      const result = await service.getSummary("user-1");
+
+      expect(result.totalBalance).toBe(1250);
+      expect(result.totalAccounts).toBe(1);
     });
   });
 
@@ -2140,6 +2950,31 @@ describe("AccountsService", () => {
   });
 
   describe("createInvestmentAccountPair", () => {
+    it.each([
+      ["overpaymentPayeeId", "payee"],
+      ["overpaymentCategoryId", "category"],
+    ] as const)(
+      "refuses a foreign %s before creating either half",
+      async (field, kind) => {
+        (kind === "payee"
+          ? payeesRepository
+          : categoriesRepository
+        ).count.mockResolvedValue(0);
+
+        await expect(
+          service.createInvestmentAccountPair("user-1", {
+            name: "My Investment",
+            accountType: AccountType.INVESTMENT,
+            currencyCode: "USD",
+            openingBalance: 5000,
+            [field]: "foreign",
+          } as any),
+        ).rejects.toThrow(NotFoundException);
+        expect(accountsRepository.create).not.toHaveBeenCalled();
+        expect(accountsRepository.save).not.toHaveBeenCalled();
+      },
+    );
+
     it("creates cash and brokerage accounts linked together", async () => {
       let saveCallCount = 0;
       accountsRepository.save.mockImplementation((data) => {
@@ -2373,6 +3208,45 @@ describe("AccountsService", () => {
       accountsRepository.save.mockImplementation((data) => data);
     });
 
+    it.each([
+      ["overpaymentPayeeId", "payee"],
+      ["overpaymentCategoryId", "category"],
+    ] as const)(
+      "refuses a foreign %s before the account is written",
+      async (field, kind) => {
+        (kind === "payee"
+          ? payeesRepository
+          : categoriesRepository
+        ).count.mockResolvedValue(0);
+
+        await expect(
+          service.createLoanAccount("user-1", {
+            ...baseLoanDto,
+            [field]: "foreign",
+          } as any),
+        ).rejects.toThrow(NotFoundException);
+        expect(accountsRepository.create).not.toHaveBeenCalled();
+        expect(accountsRepository.save).not.toHaveBeenCalled();
+      },
+    );
+
+    it("refuses a loan in a CRYPTO currency before the account is written (INV-CRYPTO-001)", async () => {
+      // The payment account is in BTC too, so the source-currency check passes
+      // and the kind check is the one that refuses.
+      accountsRepository.findOne.mockResolvedValue({
+        ...mockAccount,
+        id: "source-1",
+        currencyCode: "BTC",
+      });
+      await expect(
+        service.createLoanAccount("user-1", {
+          ...baseLoanDto,
+          currencyCode: "BTC",
+        } as any),
+      ).rejects.toThrow(/BTC is a CRYPTO currency, which a LOAN account/);
+      expect(accountsRepository.save).not.toHaveBeenCalled();
+    });
+
     it("throws BadRequestException when paymentAmount is missing", async () => {
       await expect(
         service.createLoanAccount("user-1", {
@@ -2541,6 +3415,28 @@ describe("AccountsService", () => {
       accountsRepository.save.mockImplementation((data) => data);
     });
 
+    it.each([
+      ["overpaymentPayeeId", "payee"],
+      ["overpaymentCategoryId", "category"],
+    ] as const)(
+      "refuses a foreign %s before the account is written",
+      async (field, kind) => {
+        (kind === "payee"
+          ? payeesRepository
+          : categoriesRepository
+        ).count.mockResolvedValue(0);
+
+        await expect(
+          service.createMortgageAccount("user-1", {
+            ...baseMortgageDto,
+            [field]: "foreign",
+          } as any),
+        ).rejects.toThrow(NotFoundException);
+        expect(accountsRepository.create).not.toHaveBeenCalled();
+        expect(accountsRepository.save).not.toHaveBeenCalled();
+      },
+    );
+
     it("throws BadRequestException when mortgagePaymentFrequency is missing", async () => {
       await expect(
         service.createMortgageAccount("user-1", {
@@ -2659,7 +3555,7 @@ describe("AccountsService", () => {
 
       const createCall = accountsRepository.create.mock.calls[0][0];
       expect(createCall.termEndDate).toBeDefined();
-      expect(createCall.termEndDate).toBeInstanceOf(Date);
+      expect(createCall.termEndDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     });
 
     it("sets termEndDate to null when termMonths not provided", async () => {
@@ -3508,43 +4404,82 @@ describe("AccountsService", () => {
     // Closing the brokerage now closes the cash half too, so the balance that
     // blocks the close has to be looked for on both -- otherwise the pair
     // closes over money the user still has.
-    it("refuses to close the brokerage when the cash half holds a balance", async () => {
+    it("closes the pair from the brokerage while the cash half still holds a balance", async () => {
       mockQueryRunner.manager.findOne
         .mockResolvedValueOnce(brokerageHalf())
         .mockResolvedValueOnce(cashHalf({ currentBalance: 250 }));
 
-      await expect(service.close("user-1", "brokerage-1")).rejects.toThrow(
-        BadRequestException,
+      await service.close("user-1", "brokerage-1");
+
+      const saved = mockQueryRunner.manager.save.mock.calls.map(
+        ([row]: [Account]) => row,
       );
-      expect(mockQueryRunner.manager.save).not.toHaveBeenCalled();
+      expect(saved).toHaveLength(2);
+      expect(saved.every((row: Account) => row.isClosed)).toBe(true);
+      expect(
+        Number(
+          saved.find((row: Account) => row.id !== "brokerage-1")
+            ?.currentBalance,
+        ),
+      ).toBe(250);
     });
 
+    const heldQuery = () =>
+      mockQueryRunner.query.mock.calls.find(
+        ([sql]: [string]) =>
+          typeof sql === "string" && sql.includes("FROM holdings h"),
+      );
+    const answerHeld = (symbols: string[]) => {
+      const fallback = mockQueryRunner.query.getMockImplementation();
+      mockQueryRunner.query.mockImplementation(
+        async (sql: string, params?: unknown[]) =>
+          typeof sql === "string" && sql.includes("FROM holdings h")
+            ? symbols.map((symbol) => ({ symbol }))
+            : fallback?.(sql, params),
+      );
+    };
+
     // A brokerage's current_balance is deliberately kept at 0, so the balance
-    // check says nothing about the securities it holds: before this guard the
+    // says nothing about the securities it holds: before this guard the
     // server closed an account full of positions and reported success.
-    it("refuses to close an investment account that still holds securities", async () => {
+    it("refuses to close an investment account that still holds securities, naming them", async () => {
       mockQueryRunner.manager.findOne
         .mockResolvedValueOnce(brokerageHalf())
         .mockResolvedValueOnce(cashHalf());
-      mockQueryRunner.manager.count.mockResolvedValueOnce(2);
+      answerHeld(["AAPL", "MSFT"]);
 
       await expect(service.close("user-1", "brokerage-1")).rejects.toThrow(
-        /still holds securities/,
+        /still holds securities \(AAPL, MSFT\)/,
       );
       expect(mockQueryRunner.manager.save).not.toHaveBeenCalled();
     });
 
-    it("counts holdings across both halves, from whichever half is addressed", async () => {
+    it("looks for holdings across both halves, from whichever half is addressed", async () => {
       mockQueryRunner.manager.findOne
         .mockResolvedValueOnce(cashHalf())
         .mockResolvedValueOnce(brokerageHalf());
-      mockQueryRunner.manager.count.mockResolvedValueOnce(0);
 
       await service.close("user-1", "cash-1");
 
-      const [entity, options] = mockQueryRunner.manager.count.mock.calls[0];
-      expect(entity).toBe(Holding);
-      expect(options.where.accountId._value).toEqual(["cash-1", "brokerage-1"]);
+      const [, params] = heldQuery();
+      expect(params[0]).toEqual(["cash-1", "brokerage-1"]);
+    });
+
+    // #2271: a residue under 0.0001 shares is not on the Investments page,
+    // which then read 0 holdings over an account the server would not close.
+    // The close asks the portfolio's own "held" question, not "non-zero".
+    it("counts as held only what the portfolio shows, a quantity of at least 0.0001", async () => {
+      mockQueryRunner.manager.findOne
+        .mockResolvedValueOnce(brokerageHalf())
+        .mockResolvedValueOnce(cashHalf());
+
+      await service.close("user-1", "brokerage-1");
+
+      const [sql, params] = heldQuery();
+      expect(sql).toContain("ABS(h.quantity) >= $2");
+      expect(params[1]).toBe(HELD_QUANTITY_THRESHOLD);
+      expect(HELD_QUANTITY_THRESHOLD).toBe(0.0001);
+      expect(mockQueryRunner.manager.save).toHaveBeenCalledTimes(2);
     });
 
     it("closes a standalone investment account holding nothing", async () => {
@@ -3569,7 +4504,7 @@ describe("AccountsService", () => {
 
       await service.close("user-1", "account-1");
 
-      expect(mockQueryRunner.manager.count).not.toHaveBeenCalled();
+      expect(heldQuery()).toBeUndefined();
     });
   });
 
@@ -3638,74 +4573,146 @@ describe("AccountsService", () => {
   });
 
   describe("delete - scheduled transaction cleanup", () => {
-    it("deletes scheduled transaction for loan account", async () => {
-      accountsRepository.findOne.mockResolvedValue({
-        ...mockAccount,
-        accountType: AccountType.LOAN,
-        scheduledTransactionId: "sched-tx-to-delete",
-        linkedAccountId: null,
-      });
-      transactionRepository.count.mockResolvedValue(0);
-      investmentTxRepository.count.mockResolvedValue(0);
-
-      await service.delete("user-1", "account-1");
-
-      expect(scheduledTransactionsService.remove).toHaveBeenCalledWith(
-        "user-1",
-        "sched-tx-to-delete",
-      );
-      expect(mockQueryRunner.manager.remove).toHaveBeenCalled();
+    const loanAccount = (accountType: AccountType, scheduleId: string) => ({
+      ...mockAccount,
+      accountType,
+      scheduledTransactionId: scheduleId,
+      linkedAccountId: null,
     });
 
-    it("deletes scheduled transaction for mortgage account", async () => {
-      accountsRepository.findOne.mockResolvedValue({
-        ...mockAccount,
-        accountType: AccountType.MORTGAGE,
-        scheduledTransactionId: "sched-tx-mortgage",
-        linkedAccountId: null,
-      });
-      transactionRepository.count.mockResolvedValue(0);
-      investmentTxRepository.count.mockResolvedValue(0);
+    it("removes a loan's own schedule in the deleting transaction, and records it after", async () => {
+      accountsRepository.findOne.mockResolvedValue(
+        loanAccount(AccountType.LOAN, "sched-tx-to-delete"),
+      );
 
       await service.delete("user-1", "account-1");
 
-      expect(scheduledTransactionsService.remove).toHaveBeenCalledWith(
+      expect(
+        scheduledTransactionsService.removeWithoutHistory,
+      ).toHaveBeenCalledWith("user-1", "sched-tx-to-delete");
+      expect(scheduledTransactionsService.remove).not.toHaveBeenCalled();
+      // After the account lock and the count, before the account's removal.
+      const lockOrder =
+        mockQueryRunner.manager.query.mock.invocationCallOrder[
+          mockQueryRunner.manager.query.mock.calls.findIndex(
+            ([sql]: [string]) =>
+              typeof sql === "string" && sql.includes("FOR UPDATE"),
+          )
+        ];
+      const removeScheduleOrder =
+        scheduledTransactionsService.removeWithoutHistory.mock
+          .invocationCallOrder[0];
+      expect(lockOrder).toBeLessThan(removeScheduleOrder);
+      expect(removeScheduleOrder).toBeLessThan(
+        mockQueryRunner.manager.remove.mock.invocationCallOrder[0],
+      );
+      expect(mockQueryRunner.manager.update).toHaveBeenCalledWith(
+        Account,
+        { id: "account-1", userId: "user-1" },
+        { scheduledTransactionId: null },
+      );
+      expect(scheduledTransactionsService.recordRemoved).toHaveBeenCalledWith(
         "user-1",
-        "sched-tx-mortgage",
+        { id: "sched-tx-to-delete", name: "Loan payment" },
+      );
+      expect(
+        scheduledTransactionsService.recordRemoved.mock.invocationCallOrder[0],
+      ).toBeLessThan(
+        mockActionHistoryService.record.mock.invocationCallOrder[0],
       );
     });
 
-    it("continues deletion even if scheduled transaction removal fails", async () => {
-      accountsRepository.findOne.mockResolvedValue({
-        ...mockAccount,
-        accountType: AccountType.LOAN,
-        scheduledTransactionId: "sched-tx-gone",
-        linkedAccountId: null,
-      });
-      transactionRepository.count.mockResolvedValue(0);
-      investmentTxRepository.count.mockResolvedValue(0);
-      scheduledTransactionsService.remove.mockRejectedValue(
-        new Error("already deleted"),
+    it("removes the schedule the locked row names, not the one read before the lock", async () => {
+      accountsRepository.findOne
+        .mockResolvedValueOnce(loanAccount(AccountType.LOAN, "sched-old"))
+        .mockResolvedValue(loanAccount(AccountType.LOAN, "sched-new"));
+
+      await service.delete("user-1", "account-1");
+
+      expect(
+        scheduledTransactionsService.removeWithoutHistory,
+      ).toHaveBeenCalledWith("user-1", "sched-new");
+      expect(
+        scheduledTransactionsService.removeWithoutHistory,
+      ).toHaveBeenCalledTimes(1);
+    });
+
+    it("records the account for undo without its pointer to the removed schedule", async () => {
+      accountsRepository.findOne.mockResolvedValue(
+        loanAccount(AccountType.LOAN, "sched-tx-to-delete"),
+      );
+      // As TypeORM's remove does: the entity's id is cleared once it is gone.
+      mockQueryRunner.manager.remove.mockImplementation(
+        (entity: { id?: string }) => {
+          delete entity.id;
+          return entity;
+        },
+      );
+
+      await service.delete("user-1", "account-1");
+
+      const [, entry] = mockActionHistoryService.record.mock.calls.find(
+        ([, e]: [string, { entityType: string }]) => e.entityType === "account",
+      );
+      expect(entry.beforeData.scheduledTransactionId).toBeNull();
+      expect(entry.entityId).toBe("account-1");
+      expect(entry.beforeData.id).toBe("account-1");
+    });
+
+    it("removes a mortgage's own schedule", async () => {
+      accountsRepository.findOne.mockResolvedValue(
+        loanAccount(AccountType.MORTGAGE, "sched-tx-mortgage"),
+      );
+
+      await service.delete("user-1", "account-1");
+
+      expect(
+        scheduledTransactionsService.removeWithoutHistory,
+      ).toHaveBeenCalledWith("user-1", "sched-tx-mortgage");
+    });
+
+    it("continues when the loan's schedule is already gone", async () => {
+      accountsRepository.findOne.mockResolvedValue(
+        loanAccount(AccountType.LOAN, "sched-tx-gone"),
+      );
+      scheduledTransactionsService.removeWithoutHistory.mockRejectedValue(
+        new NotFoundException("gone"),
       );
 
       await service.delete("user-1", "account-1");
 
       expect(mockQueryRunner.manager.remove).toHaveBeenCalled();
+      expect(scheduledTransactionsService.recordRemoved).not.toHaveBeenCalled();
+      expect(mockActionHistoryService.record).toHaveBeenCalled();
+    });
+
+    it("deletes nothing when the loan's schedule cannot be removed", async () => {
+      accountsRepository.findOne.mockResolvedValue(
+        loanAccount(AccountType.LOAN, "sched-tx-stuck"),
+      );
+      scheduledTransactionsService.removeWithoutHistory.mockRejectedValue(
+        new Error("could not remove"),
+      );
+
+      await expect(service.delete("user-1", "account-1")).rejects.toThrow(
+        "could not remove",
+      );
+
+      expect(mockQueryRunner.manager.remove).not.toHaveBeenCalled();
+      expect(scheduledTransactionsService.recordRemoved).not.toHaveBeenCalled();
+      expect(mockActionHistoryService.record).not.toHaveBeenCalled();
     });
 
     it("does not delete scheduled transaction for non-loan/mortgage accounts", async () => {
-      accountsRepository.findOne.mockResolvedValue({
-        ...mockAccount,
-        accountType: AccountType.CHEQUING,
-        scheduledTransactionId: "sched-tx-1",
-        linkedAccountId: null,
-      });
-      transactionRepository.count.mockResolvedValue(0);
-      investmentTxRepository.count.mockResolvedValue(0);
+      accountsRepository.findOne.mockResolvedValue(
+        loanAccount(AccountType.CHEQUING, "sched-tx-1"),
+      );
 
       await service.delete("user-1", "account-1");
 
-      expect(scheduledTransactionsService.remove).not.toHaveBeenCalled();
+      expect(
+        scheduledTransactionsService.removeWithoutHistory,
+      ).not.toHaveBeenCalled();
     });
   });
 
@@ -3815,6 +4822,95 @@ describe("AccountsService", () => {
       expect(result.totalAccounts).toBe(4);
     });
 
+    it("converts totalBalance into the default currency, or withholds it with the known subtotal and why (#2365 R3)", async () => {
+      // Default currency USD; EUR has a rate, GBP has none.
+      exchangeRateService.getRateForDate.mockImplementation(
+        async (from: string) => (from === "EUR" ? 2 : null),
+      );
+      const usd = {
+        ...mockAccount,
+        id: "a1",
+        currencyCode: "USD",
+        currentBalance: 910,
+        provisionalCount: 1,
+      };
+      const eur = {
+        ...mockAccount,
+        id: "a2",
+        currencyCode: "EUR",
+        currentBalance: 520,
+        provisionalCount: 2,
+      };
+      const gbp = {
+        ...mockAccount,
+        id: "a3",
+        currencyCode: "GBP",
+        currentBalance: 270,
+        provisionalCount: 4,
+      };
+
+      // findAll is stubbed: it recomputes each count from the ledger.
+      const findAll = jest.spyOn(service, "findAll");
+      findAll.mockResolvedValue([usd, eur] as never);
+      const complete = await service.getSummary("user-1");
+      expect(complete).toMatchObject({
+        totalBalance: 1950,
+        knownTotalBalanceSubtotal: 1950,
+        totalBalanceCurrency: "USD",
+        totalBalanceFxComplete: true,
+        totalBalanceMissingRatePairs: [],
+        totalBalanceProvisionalCount: 3,
+      });
+
+      findAll.mockResolvedValue([usd, eur, gbp] as never);
+      // A summary read never waits on a provider fetch.
+      expect(exchangeRateService.getRateForDate).toHaveBeenCalledWith(
+        "EUR",
+        "USD",
+        expect.any(String),
+        { fetchMissing: false },
+      );
+      const partial = await service.getSummary("user-1");
+      expect(partial).toMatchObject({
+        totalBalance: null,
+        knownTotalBalanceSubtotal: 1950,
+        totalBalanceCurrency: "USD",
+        totalBalanceFxComplete: false,
+        totalBalanceMissingRatePairs: ["GBP->USD"],
+        // Deliberate (docs/specs/provisional-amounts.md section 8): the
+        // GBP account is outside the subtotal, so its 4 legs are outside the
+        // count.
+        totalBalanceProvisionalCount: 3,
+      });
+    });
+
+    it("reads totalBalance at the default currency's places (BTC 8, JPY 0)", async () => {
+      exchangeRateService.getRateForDate.mockResolvedValue(0.00001234567);
+      const eur = {
+        ...mockAccount,
+        id: "a1",
+        currencyCode: "EUR",
+        currentBalance: 1,
+      };
+
+      userPreferenceRepository.findOne.mockResolvedValue({
+        defaultCurrency: "BTC",
+      });
+      stubAccounts([eur]);
+      const btc = await service.getSummary("user-1");
+      expect(btc.totalBalanceCurrency).toBe("BTC");
+      expect(btc.totalBalance).toBe(0.00001235);
+      expect(btc.knownTotalBalanceSubtotal).toBe(0.00001235);
+
+      exchangeRateService.getRateForDate.mockResolvedValue(157.4);
+      userPreferenceRepository.findOne.mockResolvedValue({
+        defaultCurrency: "JPY",
+      });
+      stubAccounts([eur]);
+      const jpy = await service.getSummary("user-1");
+      expect(jpy.totalBalance).toBe(157);
+    });
+
     it("derives assets, liabilities and net worth from the latest monthly snapshot", async () => {
       stubAccounts([{ ...mockAccount, id: "a1", currentBalance: 5000 }]);
       // getLatestNetWorth is the canonical source shared with the dashboard
@@ -3838,6 +4934,56 @@ describe("AccountsService", () => {
       expect(result.valuationComplete).toBe(true);
       expect(result.missingRatePairs).toEqual([]);
       expect(result.unpricedSymbols).toEqual([]);
+    });
+
+    it("carries the provisional counts of the totals beside them, changing no figure", async () => {
+      jest.spyOn(service, "findAll").mockResolvedValue([
+        { ...mockAccount, id: "a1", currentBalance: 80, provisionalCount: 1 },
+        { ...mockAccount, id: "a2", currentBalance: 20, provisionalCount: 2 },
+        {
+          ...mockAccount,
+          id: "closed-empty",
+          currentBalance: 0,
+          isClosed: true,
+          provisionalCount: 0,
+        },
+      ] as never);
+      netWorthService.getLatestNetWorth.mockResolvedValue(
+        latestNetWorth({
+          assets: 100,
+          liabilities: 0,
+          netWorth: 100,
+          provisionalCount: 3,
+          assetsProvisionalCount: 3,
+          liabilitiesProvisionalCount: 0,
+        }),
+      );
+
+      const result = await service.getSummary("user-1");
+
+      expect(result).toMatchObject({
+        totalBalance: 100,
+        totalBalanceProvisionalCount: 3,
+        totalAssets: 100,
+        netWorth: 100,
+        provisionalCount: 3,
+        assetsProvisionalCount: 3,
+        liabilitiesProvisionalCount: 0,
+      });
+    });
+
+    it("counts nothing when there is no snapshot to hold a provisional amount", async () => {
+      stubAccounts([]);
+      netWorthService.getLatestNetWorth.mockResolvedValue(null);
+
+      const result = await service.getSummary("user-1");
+
+      expect(result).toMatchObject({
+        totalBalanceProvisionalCount: 0,
+        provisionalCount: 0,
+        assetsProvisionalCount: 0,
+        liabilitiesProvisionalCount: 0,
+      });
     });
 
     it("does not report a subtotal as net worth when a rate is missing", async () => {
@@ -4131,6 +5277,100 @@ describe("AccountsService", () => {
       expect(linkedUpdate("linked-1")?.institutionId).toBe("inst-1");
     });
 
+    it("sets the account's icon", async () => {
+      mockQueryRunner.manager.findOne.mockResolvedValue({
+        ...mockAccount,
+        icon: null,
+      });
+      await service.update("user-1", "account-1", { icon: "piggy-bank" });
+      const saved = mockQueryRunner.manager.save.mock.calls[0][0];
+      expect(saved.icon).toBe("piggy-bank");
+    });
+
+    it("clears the account's icon on an empty string", async () => {
+      mockQueryRunner.manager.findOne.mockResolvedValue({
+        ...mockAccount,
+        icon: "piggy-bank",
+      });
+      await service.update("user-1", "account-1", { icon: "" });
+      const saved = mockQueryRunner.manager.save.mock.calls[0][0];
+      expect(saved.icon).toBeNull();
+    });
+
+    it("leaves the icon alone when the update omits it", async () => {
+      mockQueryRunner.manager.findOne.mockResolvedValue({
+        ...mockAccount,
+        icon: "piggy-bank",
+      });
+      await service.update("user-1", "account-1", { name: "Renamed" });
+      const saved = mockQueryRunner.manager.save.mock.calls[0][0];
+      expect(saved.icon).toBe("piggy-bank");
+    });
+
+    it("syncs the icon to the linked investment account when changed", async () => {
+      mockQueryRunner.manager.findOne
+        .mockResolvedValueOnce({
+          ...mockAccount,
+          accountType: AccountType.INVESTMENT,
+          linkedAccountId: "linked-1",
+          icon: null,
+        })
+        .mockResolvedValueOnce({
+          id: "linked-1",
+          userId: "user-1",
+          icon: null,
+        });
+      await service.update("user-1", "account-1", { icon: "landmark" });
+      expect(linkedUpdate("linked-1")?.icon).toBe("landmark");
+    });
+
+    it("sets and clears the tax-advantaged flag", async () => {
+      mockQueryRunner.manager.findOne.mockResolvedValue({
+        ...mockAccount,
+        isTaxAdvantaged: false,
+      });
+      await service.update("user-1", "account-1", { isTaxAdvantaged: true });
+      expect(
+        mockQueryRunner.manager.save.mock.calls[0][0].isTaxAdvantaged,
+      ).toBe(true);
+
+      mockQueryRunner.manager.findOne.mockResolvedValue({
+        ...mockAccount,
+        isTaxAdvantaged: true,
+      });
+      await service.update("user-1", "account-1", { isTaxAdvantaged: false });
+      expect(
+        mockQueryRunner.manager.save.mock.calls[1][0].isTaxAdvantaged,
+      ).toBe(false);
+    });
+
+    it("leaves the tax-advantaged flag alone when the update omits it", async () => {
+      mockQueryRunner.manager.findOne.mockResolvedValue({
+        ...mockAccount,
+        isTaxAdvantaged: true,
+      });
+      await service.update("user-1", "account-1", { name: "Renamed" });
+      const saved = mockQueryRunner.manager.save.mock.calls[0][0];
+      expect(saved.isTaxAdvantaged).toBe(true);
+    });
+
+    it("syncs the tax-advantaged flag to the linked investment account", async () => {
+      mockQueryRunner.manager.findOne
+        .mockResolvedValueOnce({
+          ...mockAccount,
+          accountType: AccountType.INVESTMENT,
+          linkedAccountId: "linked-1",
+          isTaxAdvantaged: false,
+        })
+        .mockResolvedValueOnce({
+          id: "linked-1",
+          userId: "user-1",
+          isTaxAdvantaged: false,
+        });
+      await service.update("user-1", "account-1", { isTaxAdvantaged: true });
+      expect(linkedUpdate("linked-1")?.isTaxAdvantaged).toBe(true);
+    });
+
     it("triggers net-worth recalc when openingBalance changes", async () => {
       mockQueryRunner.manager.findOne.mockResolvedValue({
         ...mockAccount,
@@ -4171,8 +5411,8 @@ describe("AccountsService", () => {
       expect(saved.description).toBe("desc");
       expect(saved.accountNumber).toBe("123");
       expect(saved.institution).toBe("Bank");
-      expect(saved.paymentStartDate).toBeInstanceOf(Date);
-      expect(saved.dateAcquired).toBeInstanceOf(Date);
+      expect(saved.paymentStartDate).toBe("2025-01-01");
+      expect(saved.dateAcquired).toBe("2024-01-01");
     });
 
     it("nulls paymentStartDate and dateAcquired when set to null", async () => {
@@ -4268,6 +5508,44 @@ describe("AccountsService", () => {
       );
 
       expect(result.currentBalance).toBe(150.5);
+    });
+
+    it("refuses a closed account under the lock when openOnly, before writing (INV-BALANCE-001)", async () => {
+      const query = stageRecalc([{ balance: "150.5", isClosed: true }]);
+      await expect(
+        service.recalculateCurrentBalance("user-1", "account-1", {
+          openOnly: true,
+        }),
+      ).rejects.toThrow(BadRequestException);
+      expect(
+        query.mock.calls.some((c) =>
+          String(c[0]).startsWith("UPDATE accounts SET current_balance"),
+        ),
+      ).toBe(false);
+    });
+
+    it("recomputes a closed account when openOnly is not asked (a repair, a delete)", async () => {
+      const query = stageRecalc([{ balance: "150.5", isClosed: true }]);
+      accountsRepository.findOneOrFail.mockResolvedValue({ ...mockAccount });
+      await service.recalculateCurrentBalance("user-1", "account-1");
+      expect(
+        query.mock.calls.some((c) =>
+          String(c[0]).startsWith("UPDATE accounts SET current_balance"),
+        ),
+      ).toBe(true);
+    });
+
+    it("writes a BTC wallet's recomputed balance at its eight places (INV-MONEY-001)", async () => {
+      const query = stageRecalc([{ balance: "0.01247493", decimalPlaces: 8 }]);
+      accountsRepository.findOneOrFail.mockResolvedValue({ ...mockAccount });
+
+      await service.recalculateCurrentBalance("user-1", "account-1");
+
+      const write = query.mock.calls.find((c) =>
+        String(c[0]).startsWith("UPDATE accounts SET current_balance"),
+      );
+      // At four places this wallet was written as 0.0125.
+      expect(write![1]).toEqual([0.01247493, "account-1"]);
     });
 
     it("locks the account before reading the ledger, scoped to the owner", async () => {
@@ -4424,6 +5702,161 @@ describe("AccountsService", () => {
       institutionsRepository.find = jest
         .fn()
         .mockResolvedValue([{ id: "inst-1", name: "Big Bank" }]);
+    });
+
+    it("carries each row's provisional count and the totals' counts (design P5)", async () => {
+      jest
+        .spyOn(service, "findAll")
+        .mockResolvedValue([
+          { ...allAccounts[0], provisionalCount: 2 },
+          ...allAccounts.slice(1),
+        ] as never);
+      (
+        netWorthService as unknown as Record<string, jest.Mock>
+      ).getLatestNetWorth = jest.fn().mockResolvedValue(
+        latestNetWorth({
+          assets: 800,
+          liabilities: 0,
+          netWorth: 800,
+          provisionalCount: 2,
+          assetsProvisionalCount: 2,
+        }),
+      );
+
+      const r = await service.getLlmAccounts("user-1", { status: "all" });
+
+      expect(r.accounts.map((a) => [a.id, a.provisionalCount])).toEqual([
+        ["a1", 2],
+        ["a2", 0],
+        ["a3", 0],
+      ]);
+      expect(r).toMatchObject({
+        netWorth: 800,
+        provisionalCount: 2,
+        assetsProvisionalCount: 2,
+        liabilitiesProvisionalCount: 0,
+      });
+    });
+
+    describe("accounts shared with the user as joint (issue #2953)", () => {
+      const jointCash = {
+        id: "j1",
+        userId: "owner-1",
+        name: "Household Cash",
+        accountType: AccountType.CASH,
+        accountSubType: null,
+        currencyCode: "USD",
+        currentBalance: 40,
+        futureTransactionsSum: 10,
+        provisionalCount: 0,
+        creditLimit: null,
+        interestRate: null,
+        excludeFromNetWorth: false,
+        institutionId: "owner-inst",
+        accountNumber: null,
+        isClosed: false,
+        isJoint: true,
+        ownerLabel: "Alex Owner",
+        jointPermissions: { canCreate: true, canEdit: true, canDelete: false },
+        canDelete: false,
+      };
+      const jointBrokerage = {
+        ...jointCash,
+        id: "j2",
+        name: "Shared Brokerage",
+        accountType: AccountType.INVESTMENT,
+        accountSubType: AccountSubType.INVESTMENT_BROKERAGE,
+        jointPermissions: {
+          canCreate: false,
+          canEdit: false,
+          canDelete: false,
+        },
+      };
+
+      beforeEach(() => {
+        jointAccountsService.jointAccountsFor.mockResolvedValue([
+          jointCash,
+          jointBrokerage,
+        ]);
+      });
+
+      it("lists them beside the user's own, marked with the owner and the grant", async () => {
+        const r = await service.getLlmAccounts("user-1");
+
+        expect(jointAccountsService.jointAccountsFor).toHaveBeenCalledWith(
+          "user-1",
+        );
+        expect(r.accounts.map((a) => a.id)).toEqual(["a1", "a3", "j1", "j2"]);
+        expect(r.totalAccounts).toBe(4);
+        expect(r.accounts.find((a) => a.id === "j1")).toMatchObject({
+          name: "Household Cash",
+          balance: 50,
+          currentBalance: 40,
+          isJoint: true,
+          ownerName: "Alex Owner",
+          jointPermissions: {
+            canCreate: true,
+            canEdit: true,
+            canDelete: false,
+          },
+          // Outside the user's own totals, said on the row itself.
+          inTotals: false,
+          // The owner's institution is not looked up in the user's.
+          institutionName: null,
+        });
+        // The user's own rows carry no joint fields.
+        const own = r.accounts.find((a) => a.id === "a1")!;
+        expect(own).not.toHaveProperty("isJoint");
+        expect(own).not.toHaveProperty("ownerName");
+        expect(own).not.toHaveProperty("inTotals");
+      });
+
+      it("withholds a joint brokerage's market value instead of reading it as zero", async () => {
+        const r = await service.getLlmAccounts("user-1");
+
+        expect(r.accounts.find((a) => a.id === "j2")).toMatchObject({
+          balance: null,
+          balanceInDefaultCurrency: null,
+          valuationComplete: false,
+        });
+      });
+
+      it("keeps the totals the user's own", async () => {
+        const r = await service.getLlmAccounts("user-1");
+
+        expect(r).toMatchObject({ netWorth: 800, totalAssets: 800 });
+      });
+
+      it("passes them through the same filters", async () => {
+        const byName = await service.getLlmAccounts("user-1", {
+          accountNames: ["household cash"],
+        });
+        expect(byName.accounts.map((a) => a.id)).toEqual(["j1"]);
+
+        const byType = await service.getLlmAccounts("user-1", {
+          accountTypes: [AccountType.CHEQUING],
+        });
+        expect(byType.accounts.map((a) => a.id)).toEqual(["a1"]);
+      });
+
+      it("leaves them out while a delegate acts for the user", async () => {
+        const r = await requestContextStorage.run(
+          { userId: "user-1", realUserId: "delegate-9" },
+          () => service.getLlmAccounts("user-1"),
+        );
+
+        expect(jointAccountsService.jointAccountsFor).not.toHaveBeenCalled();
+        expect(r.accounts.map((a) => a.id)).toEqual(["a1", "a3"]);
+      });
+
+      it("lists them in the user's own session", async () => {
+        const r = await requestContextStorage.run(
+          { userId: "user-1", realUserId: "user-1" },
+          () => service.getLlmAccounts("user-1"),
+        );
+
+        expect(r.accounts.map((a) => a.id)).toContain("j1");
+      });
     });
 
     it("status defaults to open and filters closed accounts", async () => {
@@ -5060,6 +6493,46 @@ describe("AccountsService", () => {
       expect(params[3]).toMatch(/^\d{4}-\d{2}-\d{2}$/); // end = today (not clamped)
     });
 
+    it.each([
+      ["2026-03-31T20:00:00Z", "Pacific/Auckland", "2025-04-01", "2026-04-01"],
+      [
+        "2026-04-01T03:00:00Z",
+        "America/Los_Angeles",
+        "2025-03-31",
+        "2026-03-31",
+      ],
+      ["2026-03-31T20:00:00Z", "UTC", "2025-03-31", "2026-03-31"],
+      ["2028-02-29T12:00:00Z", "UTC", "2027-02-28", "2028-02-29"],
+    ])(
+      "the one-year default is the user's day: %s in %s (#2365)",
+      async (instant, timezone, start, end) => {
+        jest.useFakeTimers({ now: new Date(instant) });
+        try {
+          const ds = mockQueryRunner.manager as unknown as {
+            query: jest.Mock;
+          };
+          ds.query = jest
+            .fn()
+            .mockResolvedValueOnce([{ min_date: null, max_date: null }])
+            .mockResolvedValueOnce([]);
+          await requestContextStorage.run({ userId: "user-1", timezone }, () =>
+            service.getDailyBalances(
+              "user-1",
+              undefined,
+              undefined,
+              ["a1"],
+              true,
+            ),
+          );
+          const params = ds.query.mock.calls[1][1];
+          expect(params[2]).toBe(start);
+          expect(params[3]).toBe(end);
+        } finally {
+          jest.useRealTimers();
+        }
+      },
+    );
+
     it("does not probe for earliest transaction when startDate is given", async () => {
       const ds = mockQueryRunner.manager as unknown as { query: jest.Mock };
       ds.query = jest.fn().mockResolvedValue([]);
@@ -5087,23 +6560,24 @@ describe("AccountsService", () => {
       expect(ds.query).toHaveBeenCalledTimes(1);
     });
 
-    it("skips invalid timezone users and continues", async () => {
+    it("groups invalid zones under UTC and still checks the next zone", async () => {
       const ds = mockQueryRunner.manager as unknown as { query: jest.Mock };
-      // One sequenced mock serves both the timezone fan-out (still on
-      // dataSource.query -- shared util, converted with a later R task) and the
-      // per-timezone work that now runs through the withScopedDb manager.
       ds.query = mockDataSource.query = jest
         .fn()
-        // userRows
         .mockResolvedValueOnce([
           { user_id: "u1", timezone: "Invalid/Zone" },
           { user_id: "u2", timezone: null },
           { user_id: "u3", timezone: "browser" },
+          { user_id: "u4", timezone: "America/Toronto" },
         ])
-        // accountRows for UTC tz (u2 + u3) - empty so continues
-        .mockResolvedValueOnce([]);
+        .mockResolvedValue([]);
+
       await service.applyDueTransactionBalances();
-      // Should not throw
+
+      const groups = ds.query.mock.calls
+        .filter(([sql]) => sql.includes("SELECT DISTINCT t.account_id"))
+        .map(([, params]) => params[0]);
+      expect(groups).toEqual([["u1", "u2", "u3"], ["u4"]]);
     });
 
     it("processes due balances for valid timezone", async () => {
@@ -5175,16 +6649,25 @@ describe("AccountsService", () => {
       ).toBe(false);
     });
 
-    it("logs error when query throws", async () => {
+    it("logs a failed timezone lookup and stops before balance work", async () => {
       const ds = mockQueryRunner.manager as unknown as { query: jest.Mock };
-      // One sequenced mock serves both the timezone fan-out (still on
-      // dataSource.query -- shared util, converted with a later R task) and the
-      // per-timezone work that now runs through the withScopedDb manager.
       ds.query = mockDataSource.query = jest
         .fn()
         .mockRejectedValue(new Error("db down"));
-      await service.applyDueTransactionBalances();
-      // Should not throw
+      const error = jest
+        .spyOn(service["logger"], "error")
+        .mockImplementation(() => undefined);
+
+      try {
+        await service.applyDueTransactionBalances();
+
+        expect(ds.query).toHaveBeenCalledTimes(1);
+        expect(error).toHaveBeenCalledWith(
+          "Failed to apply deferred transaction balances: db down",
+        );
+      } finally {
+        error.mockRestore();
+      }
     });
   });
 
@@ -5215,6 +6698,118 @@ describe("AccountsService", () => {
     });
   });
 
+  describe("resolveLedgerReadScope (issue #2953)", () => {
+    const joint = {
+      id: "j1",
+      userId: "owner-1",
+      name: "Household",
+      isClosed: false,
+      ownerLabel: "Alex Owner",
+    };
+
+    const grantFor = (ownerUserId: string, ownerLabel: string) => ({
+      delegationId: "d1",
+      ownerUserId,
+      ownerLabel,
+      permissions: { canCreate: true, canEdit: true, canDelete: true },
+    });
+
+    beforeEach(() => {
+      jest
+        .spyOn(service, "findAll")
+        .mockResolvedValue([
+          { id: "a1", name: "Checking", isClosed: false },
+        ] as never);
+      jointAccountsService.jointGrantsFor.mockResolvedValue(
+        new Map([["j1", grantFor("owner-1", "Alex Owner")]]),
+      );
+      accountsRepository.find.mockResolvedValue([joint]);
+      jointAccountsService.jointAccessFor.mockResolvedValue({
+        ownerUserId: "owner-1",
+      });
+    });
+
+    it("reads the user's own accounts as the user, without reading joint ones", async () => {
+      await expect(
+        service.resolveLedgerReadScope("user-1", ["checking"]),
+      ).resolves.toEqual({ readAsUserId: "user-1", accountIds: ["a1"] });
+      await expect(service.resolveLedgerReadScope("user-1")).resolves.toEqual({
+        readAsUserId: "user-1",
+        accountIds: undefined,
+      });
+      expect(jointAccountsService.jointGrantsFor).not.toHaveBeenCalled();
+    });
+
+    it("reads one joint account, by name or id, as its owner", async () => {
+      const expected = {
+        readAsUserId: "owner-1",
+        accountIds: ["j1"],
+        jointOwnerName: "Alex Owner",
+      };
+      await expect(
+        service.resolveLedgerReadScope("user-1", ["household"]),
+      ).resolves.toEqual(expected);
+      await expect(
+        service.resolveLedgerReadScope("user-1", ["j1"]),
+      ).resolves.toEqual(expected);
+      // The register's read decision, not the listing alone.
+      expect(jointAccountsService.jointAccessFor).toHaveBeenCalledWith(
+        "user-1",
+        "j1",
+        "read",
+      );
+    });
+
+    it("refuses a read the register would refuse", async () => {
+      jointAccountsService.jointAccessFor.mockRejectedValue(
+        new NotFoundException("Account with ID j1 not found"),
+      );
+      await expect(
+        service.resolveLedgerReadScope("user-1", ["Household"]),
+      ).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it("refuses a joint account named beside another, rather than mixing ledgers", async () => {
+      const r = await service.resolveLedgerReadScope("user-1", [
+        "Checking",
+        "Household",
+      ]);
+      expect(r.error).toMatch(/"Household" is an account another user shares/);
+      expect(r.accountIds).toBeUndefined();
+    });
+
+    it("refuses a name two joint accounts share, naming each owner and id", async () => {
+      jointAccountsService.jointGrantsFor.mockResolvedValue(
+        new Map([
+          ["j1", grantFor("owner-1", "Alex Owner")],
+          ["j2", grantFor("owner-2", "Sam")],
+        ]),
+      );
+      accountsRepository.find.mockResolvedValue([
+        joint,
+        { ...joint, id: "j2" },
+      ]);
+      const r = await service.resolveLedgerReadScope("user-1", ["Household"]);
+      expect(r.error).toMatch(/Alex Owner's \(id j1\), Sam's \(id j2\)/);
+    });
+
+    it("keeps the unknown-account error for a name that is neither", async () => {
+      const r = await service.resolveLedgerReadScope("user-1", ["Ghost"]);
+      expect(r.readAsUserId).toBe("user-1");
+      expect(r.error).toBeDefined();
+    });
+
+    it("reads nothing joint while a delegate acts for the user", async () => {
+      const r = await requestContextStorage.run(
+        { userId: "user-1", realUserId: "delegate-9" },
+        () => service.resolveLedgerReadScope("user-1", ["Household"]),
+      );
+      expect(r.readAsUserId).toBe("user-1");
+      expect(r.error).toBeDefined();
+      expect(jointAccountsService.jointGrantsFor).not.toHaveBeenCalled();
+    });
+  });
+
   describe("resolveAccountFilter", () => {
     it("returns accountIds: undefined when no names are supplied", async () => {
       const findAllSpy = jest.spyOn(service, "findAll");
@@ -5239,6 +6834,40 @@ describe("AccountsService", () => {
       ]);
       expect(service.findAll).toHaveBeenCalledWith("user-1", false);
       expect(result).toEqual({ accountIds: ["a1", "a2"] });
+    });
+
+    it("rejects a partial historical selection when another name is ambiguous or an ID is unknown", async () => {
+      const [first, second, separate, unknown] = [
+        "e247d997-a631-43c0-84de-ea53937f4211",
+        "77aa8989-5d64-49b6-9fa6-228c0fd0140b",
+        "3e52e1f3-34ba-4fc0-b9c0-ee835d666bd0",
+        "dcc0f14c-0f8d-400f-8ee1-8b4b31faf027",
+      ];
+      jest.spyOn(service, "findAll").mockResolvedValue([
+        { id: first, name: "Savings", isClosed: true },
+        { id: second, name: "SAVINGS", isClosed: true },
+        { id: separate, name: "Checking", isClosed: false },
+      ] as never);
+      for (const names of [
+        ["Checking", "savings"],
+        ["SAVINGS", "Checking"],
+      ]) {
+        const result = await service.resolveAccountFilter(
+          "user-1",
+          names,
+          "historical",
+        );
+        expect(result.accountIds).toBeUndefined();
+        expect(result.error).toContain(`Closed: ${first}, ${second}`);
+      }
+      const result = await service.resolveAccountFilter(
+        "user-1",
+        [separate, unknown],
+        "historical",
+      );
+      expect(result.accountIds).toBeUndefined();
+      expect(result.error).toContain(`Unknown account: ${unknown}`);
+      expect(service.findAll).toHaveBeenCalledWith("user-1", true);
     });
 
     it("returns a did-you-mean error when a name does not match", async () => {

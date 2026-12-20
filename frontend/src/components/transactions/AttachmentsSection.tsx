@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import toast from 'react-hot-toast';
 import { Badge } from '@/components/ui/Badge';
@@ -18,13 +19,19 @@ import { ScanDocumentControl } from './ScanDocumentControl';
 import {
   StagedAttachment,
   Attachment,
-  AttachmentParent,
   ACCEPTED_ATTACHMENT_TYPES,
   DOCUMENT_KINDS,
   DocumentKind,
   MAX_ATTACHMENT_BYTES,
-  MAX_ATTACHMENTS_PER_TRANSACTION,
 } from '@/types/attachment';
+import {
+  attachmentCapFor,
+  savedAttachmentParent,
+  useAttachmentParentCopy,
+  type SavedParentKind,
+  type StagedParentKind,
+} from './attachment-parent-kind';
+import { WarrantyAddExistingDocument } from '@/components/warranties/WarrantyAddExistingDocument';
 
 const logger = createLogger('AttachmentsSection');
 
@@ -47,22 +54,38 @@ type AttachmentsSectionProps =
        */
       readOnly?: boolean;
     }
+  | (AccountParentProps & { accountId: string })
+  | (AccountParentProps & { accountStatementId: string })
   | {
       stagedFiles: StagedAttachment[];
       onStagedFilesChange: (files: StagedAttachment[]) => void;
       /**
        * The row the files will be uploaded to once it exists. A warranty's
-       * staged files are its Documents, and say so; the default is a
-       * transaction's attachments.
+       * staged files are its Documents, and say so, as are a new account's
+       * and a new statement's files; the default is a transaction's attachments.
        */
-      stagedFor?: SavedParentKind;
+      stagedFor?: StagedParentKind;
       pendingHint?: string;
       headerActions?: React.ReactNode;
       hasSavedAttachments?: boolean;
     };
 
-type SavedParentKind = 'transaction' | 'warranty';
-
+/**
+ * An account's documents or a statement's files: owner-only lists with no
+ * document-kind picker and no warranty grouping (their kind stays `other`).
+ */
+interface AccountParentProps {
+  /**
+   * A field label rather than a section heading, for a list that sits inside
+   * a form or a table row instead of being a section of its own.
+   */
+  asField?: boolean;
+  /**
+   * Called after an upload or a delete has been saved, for a view that shows
+   * something derived from the list (a statement's file count).
+   */
+  onChanged?: () => void;
+}
 
 /**
  * Validate a freshly selected file against the shared limits. Returns a
@@ -80,8 +103,9 @@ function validateSelection(
   // down -- the `NumberFormatters` pattern, for one formatter.
   formatBytes: (bytes: number) => string,
   tooManyMessage: string,
+  cap: number,
 ): string | null {
-  if (currentCount >= MAX_ATTACHMENTS_PER_TRANSACTION) {
+  if (currentCount >= cap) {
     return tooManyMessage;
   }
   if (!ACCEPTED_ATTACHMENT_TYPES.includes(file.type)) {
@@ -199,14 +223,21 @@ interface WarrantyDocumentGroup {
 
 /**
  * Splits a transaction's list into its own rows and the documents of each
- * linked warranty, in the order the server sent them. A warranty's own list
- * is all its own rows.
+ * linked warranty, in the order the server sent them. A warranty's list
+ * splits into its own documents and the attachments of the purchase it links
+ * to, which the server lists after them (issue 2818): reached, never copied.
  */
 function splitByOwner(
   list: Attachment[],
   isWarranty: boolean,
-): { own: Attachment[]; groups: WarrantyDocumentGroup[] } {
-  if (isWarranty) return { own: list, groups: [] };
+): { own: Attachment[]; groups: WarrantyDocumentGroup[]; purchase: Attachment[] } {
+  if (isWarranty) {
+    return {
+      own: list.filter((attachment) => attachment.transactionId === null),
+      groups: [],
+      purchase: list.filter((attachment) => attachment.transactionId !== null),
+    };
+  }
   const own: Attachment[] = [];
   const groups: WarrantyDocumentGroup[] = [];
   for (const attachment of list) {
@@ -225,7 +256,7 @@ function splitByOwner(
     }
     group.attachments.push(attachment);
   }
-  return { own, groups };
+  return { own, groups, purchase: [] };
 }
 
 /**
@@ -239,15 +270,26 @@ function splitByOwner(
  * warranty page's), and never counted against the per-transaction cap, which
  * is the transaction's own rows only. The register's paperclip count comes
  * from the same server rule, so the two agree.
+ *
+ * A warranty's list carries its linked purchase's attachments the same way,
+ * after its own documents under "From the linked purchase": previewed here,
+ * with the same kind picker as the warranty's own documents (issue 2840; the
+ * kind is stored on the purchase's attachment row), but no Delete (the file is
+ * the transaction's; it is managed there), and never counted against the
+ * warranty's cap.
  */
 function SavedAttachments({
   parentKind,
   parentId,
   readOnly = false,
+  asField = false,
+  onChanged,
 }: {
   parentKind: SavedParentKind;
   parentId: string;
   readOnly?: boolean;
+  asField?: boolean;
+  onChanged?: () => void;
 }) {
   const t = useTranslations('attachments');
   const tw = useTranslations('warranties');
@@ -255,14 +297,11 @@ function SavedAttachments({
   const { formatBytes } = useNumberFormat();
   const groupIdPrefix = useId();
   const isWarranty = parentKind === 'warranty';
-  const tooManyMessage = isWarranty
-    ? tw('documents.tooMany', { max: MAX_ATTACHMENTS_PER_TRANSACTION })
-    : t('tooMany', { max: MAX_ATTACHMENTS_PER_TRANSACTION });
-  const parent = useMemo<AttachmentParent>(
-    () =>
-      parentKind === 'warranty'
-        ? { warrantyId: parentId }
-        : { transactionId: parentId },
+  const copy = useAttachmentParentCopy(parentKind);
+  const tooManyMessage = copy.tooMany;
+  const cap = attachmentCapFor(parentKind);
+  const parent = useMemo(
+    () => savedAttachmentParent(parentKind, parentId),
     [parentKind, parentId],
   );
   // `null` until a list has loaded; a failed load is `loadFailed`, never an
@@ -287,6 +326,7 @@ function SavedAttachments({
    * render of this list is a different subject to anything downstream.
    */
   const [preview, setPreview] = useState<PreviewTarget | null>(null);
+  const [addingExisting, setAddingExisting] = useState(false);
 
   const load = useCallback(() => {
     // The writes live in the inner function so they run after the request,
@@ -317,12 +357,15 @@ function SavedAttachments({
     () => (known === null ? null : splitByOwner(known, isWarranty)),
     [known, isWarranty],
   );
-  /** The rows the cap counts: this parent's own, never a warranty's documents. */
+  /**
+   * The rows the cap counts: this parent's own, never a warranty's documents
+   * on a transaction or a purchase's attachments on a warranty.
+   */
   const ownCount = split === null ? null : split.own.length;
 
   const handleFileSelected = async (file: File) => {
     if (ownCount === null) return;
-    const error = validateSelection(file, ownCount, t, formatBytes, tooManyMessage);
+    const error = validateSelection(file, ownCount, t, formatBytes, tooManyMessage, cap);
     if (error) {
       toast.error(error);
       return;
@@ -333,11 +376,12 @@ function SavedAttachments({
   const upload = async (file: File, original?: File) => {
     setUploading(true);
     try {
-      // No kind is sent: a transaction's route takes none (W4), and a
-      // warranty's new document is stored as `other` until the reader sets
-      // its kind on its row.
+      // No kind is sent: a transaction's, an account's and a statement's
+      // routes take none (W4, D8), and a warranty's new document is stored as
+      // `other` until the reader sets its kind on its row.
       await attachmentsApi.upload(parent, file, original);
       toast.success(t('uploaded'));
+      onChanged?.();
       await load();
     } catch (err) {
       toast.error(getErrorMessage(err, t('uploadFailed')));
@@ -359,7 +403,7 @@ function SavedAttachments({
    */
   const handleScanSelected = (file: File) => {
     if (ownCount === null) return;
-    if (ownCount >= MAX_ATTACHMENTS_PER_TRANSACTION) {
+    if (ownCount >= cap) {
       toast.error(tooManyMessage);
       return;
     }
@@ -390,6 +434,7 @@ function SavedAttachments({
       await attachmentsApi.delete(deleteTarget.id);
       toast.success(t('deleted'));
       setDeleteTarget(null);
+      onChanged?.();
       await load();
     } catch (error) {
       toast.error(getErrorMessage(error, t('deleteFailed')));
@@ -427,16 +472,21 @@ function SavedAttachments({
     }
   };
 
-  const atLimit = ownCount !== null && ownCount >= MAX_ATTACHMENTS_PER_TRANSACTION;
+  const atLimit = ownCount !== null && ownCount >= cap;
 
   /**
    * One saved row. The kind is a picker on the owner's view of a warranty's
-   * documents, a badge on the delegate's and on a warranty document seen from
-   * its transaction, and absent on a transaction's own row (always `other`).
+   * documents (its linked purchase's attachments included), a badge on the
+   * delegate's and on a warranty document seen from its transaction, and
+   * absent on a transaction's own row in the transaction's list.
    */
   const renderRow = (attachment: Attachment) => {
     const isImage = attachment.contentType.startsWith('image/');
     const showThumb = isImage && !erroredImages[attachment.id];
+    // A purchase's attachment listed on its warranty: the transaction's file,
+    // so it is deleted on the transaction, not here, but its kind is set here
+    // like any of the warranty's documents (issue 2840).
+    const isPurchaseAttachment = isWarranty && attachment.transactionId !== null;
     const isWarrantyDocument = isWarranty || attachment.warrantyId !== null;
     const kindEditable = isWarranty && !readOnly;
     // With the kind picker beside it the name had little room on a phone, so
@@ -495,6 +545,18 @@ function SavedAttachments({
             </span>
           </span>
         </button>
+        {/* A PDF attached from an approved email receipt names the email and
+            opens it on the receipts page; a sibling of the preview button,
+            never inside it. */}
+        {attachment.sourceEmail && (
+          <Link
+            href={`/email-receipts?tab=emails&email=${encodeURIComponent(attachment.sourceEmail.receiptId)}`}
+            data-testid={`attachment-source-email-${attachment.id}`}
+            className="min-w-0 max-w-[40%] shrink truncate text-xs text-blue-600 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-blue-400"
+          >
+            {t('fromEmail', { subject: attachment.sourceEmail.subject })}
+          </Link>
+        )}
         {kindEditable && (
           <div className="min-w-0 flex-1 sm:w-40 sm:flex-none sm:shrink-0">
             <Select
@@ -521,7 +583,7 @@ function SavedAttachments({
             {tw(`documents.kinds.${attachment.documentKind}`)}
           </Badge>
         )}
-        {!readOnly && (
+        {!readOnly && !isPurchaseAttachment && (
           <Button
             type="button"
             variant="ghost"
@@ -564,7 +626,7 @@ function SavedAttachments({
   } else if (known.length === 0) {
     body = (
       <p className="text-sm text-gray-500 dark:text-gray-400">
-        {isWarranty ? tw('documents.empty') : t('empty')}
+        {copy.empty}
       </p>
     );
   }
@@ -572,7 +634,8 @@ function SavedAttachments({
   return (
     <div className="space-y-2">
       <AttachmentsHeader
-        heading={isWarranty ? tw('documents.title') : undefined}
+        heading={asField ? undefined : copy.title}
+        label={asField ? copy.title : undefined}
       >
         {/* Hidden until a list has loaded: the cap is checked against it. */}
         {!readOnly && known !== null && (
@@ -587,9 +650,30 @@ function SavedAttachments({
               loading={uploading}
               disabled={uploading || atLimit}
             />
+            {/* A warranty can take a copy of a file already uploaded elsewhere. */}
+            {isWarranty && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={uploading || atLimit}
+                // The phone row is two half-width cells; a third takes the line.
+                className="col-span-2"
+                onClick={() => setAddingExisting(true)}
+              >
+                {tw('documents.addExisting')}
+              </Button>
+            )}
           </>
         )}
       </AttachmentsHeader>
+      {addingExisting && (
+        <WarrantyAddExistingDocument
+          warrantyId={parentId}
+          onClose={() => setAddingExisting(false)}
+          onAdded={() => void load()}
+        />
+      )}
 
       {body ?? (
         <>
@@ -597,6 +681,31 @@ function SavedAttachments({
             <ul className="space-y-2">
               {split.own.map((attachment) => renderRow(attachment))}
             </ul>
+          )}
+          {/* A warranty with none of its own still says so, above the
+              purchase attachments it reaches. */}
+          {split !== null && split.own.length === 0 && split.purchase.length > 0 && (
+            <p className="text-sm text-gray-500 dark:text-gray-400">
+              {tw('documents.emptyOwn')}
+            </p>
+          )}
+          {split !== null && split.purchase.length > 0 && (
+            <div
+              role="group"
+              aria-labelledby={`${groupIdPrefix}-purchase`}
+              data-testid="purchase-attachments"
+              className="space-y-2"
+            >
+              <h3
+                id={`${groupIdPrefix}-purchase`}
+                className="pt-1 text-xs font-medium text-gray-500 dark:text-gray-400"
+              >
+                {tw('documents.fromLinkedPurchase')}
+              </h3>
+              <ul className="space-y-2">
+                {split.purchase.map((attachment) => renderRow(attachment))}
+              </ul>
+            </div>
           )}
           {split?.groups.map((group) => {
             const headingId = `${groupIdPrefix}-warranty-${group.warrantyId}`;
@@ -673,14 +782,12 @@ function StagedAttachments({
   hasSavedAttachments?: boolean;
   files: StagedAttachment[];
   onChange: (files: StagedAttachment[]) => void;
-  stagedFor: SavedParentKind;
+  stagedFor: StagedParentKind;
 }) {
   const t = useTranslations('attachments');
-  const tw = useTranslations('warranties');
-  const isWarranty = stagedFor === 'warranty';
-  const tooManyMessage = isWarranty
-    ? tw('documents.tooMany', { max: MAX_ATTACHMENTS_PER_TRANSACTION })
-    : t('tooMany', { max: MAX_ATTACHMENTS_PER_TRANSACTION });
+  const copy = useAttachmentParentCopy(stagedFor);
+  const tooManyMessage = copy.tooMany;
+  const cap = attachmentCapFor(stagedFor);
   const { formatBytes } = useNumberFormat();
   const [scanning, setScanning] = useState<File | null>(null);
   /** The staged entry open in the preview, or null when it is closed. */
@@ -711,7 +818,7 @@ function StagedAttachments({
   );
 
   const handleFileSelected = (file: File) => {
-    const error = validateSelection(file, files.length, t, formatBytes, tooManyMessage);
+    const error = validateSelection(file, files.length, t, formatBytes, tooManyMessage, cap);
     if (error) {
       toast.error(error);
       return;
@@ -721,7 +828,7 @@ function StagedAttachments({
 
   /** Same admission as the saved list: the cap, and nothing about the photo. */
   const handleScanSelected = (file: File) => {
-    if (files.length >= MAX_ATTACHMENTS_PER_TRANSACTION) {
+    if (files.length >= cap) {
       toast.error(tooManyMessage);
       return;
     }
@@ -751,11 +858,11 @@ function StagedAttachments({
     onChange(files.filter((_, i) => i !== index));
   };
 
-  const atLimit = files.length >= MAX_ATTACHMENTS_PER_TRANSACTION;
+  const atLimit = files.length >= cap;
 
   return (
     <div className="space-y-2">
-      <AttachmentsHeader label={isWarranty ? tw('documents.title') : undefined}>
+      <AttachmentsHeader label={copy.title}>
         <ScanDocumentControl
           onFileSelected={handleScanSelected}
           onReady={rememberScanPicker}
@@ -770,7 +877,7 @@ function StagedAttachments({
 
       {files.length === 0 ? (
         !hasSavedAttachments && <p className="text-sm text-gray-500 dark:text-gray-400">
-          {isWarranty ? tw('documents.empty') : t('empty')}
+          {copy.empty}
         </p>
       ) : (
         <>
@@ -829,7 +936,7 @@ function StagedAttachments({
             })}
           </ul>
           <p className="text-xs text-gray-500 dark:text-gray-400">
-            {pendingHint ?? (isWarranty ? tw('documents.pendingHint') : t('pendingHint'))}
+            {pendingHint ?? copy.pendingHint}
           </p>
         </>
       )}
@@ -852,8 +959,9 @@ function StagedAttachments({
 }
 
 /**
- * Attachment manager for a transaction or a warranty. Renders in saved mode
- * when a transaction or warranty id is supplied, or in staged mode
+ * Attachment manager for a transaction, a warranty, an account or an account
+ * statement. Renders in saved mode when the parent's id is supplied, or in
+ * staged mode
  * (client-side only) when given a pending file list and change handler.
  *
  * A warranty's documents are this component with a warranty parent, never a
@@ -876,6 +984,28 @@ export function AttachmentsSection(props: AttachmentsSectionProps) {
         parentKind="warranty"
         parentId={props.warrantyId}
         readOnly={props.readOnly}
+      />
+    );
+  }
+  if ('accountId' in props) {
+    return (
+      <SavedAttachments
+        key={`account:${props.accountId}`}
+        parentKind="account"
+        parentId={props.accountId}
+        asField={props.asField}
+        onChanged={props.onChanged}
+      />
+    );
+  }
+  if ('accountStatementId' in props) {
+    return (
+      <SavedAttachments
+        key={`accountStatement:${props.accountStatementId}`}
+        parentKind="accountStatement"
+        parentId={props.accountStatementId}
+        asField={props.asField}
+        onChanged={props.onChanged}
       />
     );
   }

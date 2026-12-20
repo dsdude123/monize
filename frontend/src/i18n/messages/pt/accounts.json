@@ -14,6 +14,7 @@
   },
   "page": {
     "title": "Contas",
+    "eyebrow": "Extrato de contas",
     "subtitle": "Gerir as suas contas bancárias, cartões de crédito e investimentos",
     "newAccount": "+ Nova Conta",
     "newAccountModal": "Nova Conta",
@@ -23,7 +24,10 @@
       "totalActiveAccounts": "Total de Contas Ativas",
       "netWorth": "Valor Líquido",
       "totalAssets": "Total de Ativos",
-      "totalLiabilities": "Total de Passivos"
+      "totalLiabilities": "Total de Passivos",
+      "title": "Resumo",
+      "show": "Mostrar resumo",
+      "hide": "Ocultar resumo"
     }
   },
   "list": {
@@ -40,12 +44,23 @@
       "searchPlaceholder": "Pesquisar contas...",
       "searchAriaLabel": "Pesquisar contas por nome",
       "searchClear": "Limpar pesquisa",
+      "chipSearch": "\"{term}\"",
+      "chipAll": "Todas",
+      "chipClosed": "Fechadas",
+      "removeChip": "Remover filtro: {label}",
       "activeCount": "Ativas ({count})",
       "closedCount": "Fechadas ({count})",
       "statusLabel": "Estado"
     },
     "accountCount": "{filtered} de {total} contas",
     "groupCount": "{count, plural, one {# conta} other {# contas}}",
+    "groupBy": {
+      "label": "Agrupar contas por",
+      "type": "Por tipo",
+      "institution": "Por instituição",
+      "noInstitution": "Sem instituição",
+      "unnamedInstitution": "Instituição sem nome"
+    },
     "columns": {
       "accountName": "Nome da Conta",
       "type": "Tipo",
@@ -87,9 +102,9 @@
       "reopenAccount": "Reabrir Conta",
       "deleteAccount": "Eliminar Conta",
       "deleteTitle": "Eliminar conta permanentemente (sem transações)",
-      "closeTitleDisabled": "O saldo da conta deve ser zero para fechar",
+      "closeTitleDisabled": "Venda ou transfira os títulos desta conta antes de a encerrar",
       "closeTitleEnabled": "Fechar conta",
-      "closeTitleUnknownValue": "O total desta conta não pode ser apurado, pelo que não é possível confirmar que está vazia",
+      "closeTitleUnknownValue": "Não é possível calcular o valor dos títulos desta conta, pelo que não é possível confirmar que não detém nenhum",
       "details": "Detalhes"
     },
     "jointBadge": "Conjunta",
@@ -109,7 +124,9 @@
   },
   "confirmDialog": {
     "closeTitle": "Fechar Conta",
-    "closeMessage": "Tem a certeza de que quer fechar \"{name}\"? A conta deve ter saldo zero para ser fechada.",
+    "closeMessage": "Tem a certeza de que quer fechar \"{name}\"? Uma conta encerrada não pode ser alterada até a reabrir.",
+    "closeMessageWithBalance": "Tem a certeza de que quer fechar \"{name}\"? O saldo de {balance} fica na conta e continua a contar para o seu património líquido. Uma conta encerrada não pode ser alterada até a reabrir, por isso, para a deixar fora do património líquido, edite a conta e exclua-a antes de a encerrar.",
+    "closeMessageWithBalanceExcluded": "Tem a certeza de que quer fechar \"{name}\"? O saldo de {balance} fica na conta. A conta está excluída do património líquido, pelo que o saldo não é contado aí. Uma conta encerrada não pode ser alterada até a reabrir.",
     "closeConfirm": "Fechar Conta",
     "closeConfirmLoading": "A fechar...",
     "deleteTitle": "Eliminar Conta",
@@ -134,8 +151,13 @@
   "form": {
     "accountName": "Nome da Conta",
     "accountType": "Tipo de Conta",
+    "icon": "Ícone",
+    "iconNone": "Sem ícone",
     "currency": "Moeda",
     "currencyLocked": "A moeda está bloqueada porque esta conta já tem transações. Alterá-la recalcularia silenciosamente os saldos existentes.",
+    "accountTypeKindLocked": "A moeda está bloqueada pelas transações desta conta, por isso não pode alternar entre Carteira cripto e um tipo de conta em moeda fiduciária.",
+    "currencyPlaceholder": "Selecione uma moeda...",
+    "noCryptoCurrencies": "Uma carteira cripto contém uma criptomoeda, e ainda não há nenhuma configurada. Adicione uma na <currencies>página Moedas</currencies> e escolha-a aqui. <guide>Como adicionar uma criptomoeda</guide>",
     "openingBalance": "Saldo Inicial",
     "loanAmount": "Montante do Empréstimo",
     "mortgageAmount": "Montante do Crédito Habitação",
@@ -152,6 +174,8 @@
     "interestRateRequired": "Taxa de Juro %",
     "description": "Descrição (opcional)",
     "excludeFromNetWorth": "Excluir do Valor Líquido",
+    "taxAdvantaged": "Com benefício fiscal (RRSP, IRA, HSA...)",
+    "taxAdvantagedHint": "O Resumo Fiscal conta uma transferência dedutível apenas quando move dinheiro para uma conta com benefício fiscal, nunca quando sai de uma.",
     "favourite": "Favorito",
     "addToFavourites": "Adicionar aos favoritos",
     "removeFromFavourites": "Remover dos favoritos",
@@ -179,6 +203,7 @@
       "mortgage": "Crédito Habitação",
       "asset": "Ativo",
       "cash": "Numerário",
+      "crypto": "Carteira cripto",
       "other": "Outro"
     },
     "statementDueDayPlaceholder": "ex.: 15",
@@ -282,7 +307,8 @@
       "yearly": "Anual"
     },
     "toasts": {
-      "setupComplete": "Pagamentos agendados configurados para {account}"
+      "setupComplete": "Pagamentos agendados configurados para {account}",
+      "setupFailed": "Falha ao configurar os pagamentos"
     },
     "firstInstallment": "Primeira prestação",
     "firstInstallmentHelp": "Este crédito à habitação não tem um pagamento fixo: cada prestação é calculada a partir do saldo, da taxa e do prazo de amortização. Esta é a que vence a {date}, incluindo qualquer capital adicional.",
@@ -292,6 +318,11 @@
     "paymentMatching": {
       "autoPostDisabled": "Desativado automaticamente: a associação de pagamentos liquida esta fatura a partir do próprio débito do banco, por isso não deve também ser lançada por si própria.",
       "payeePatternRequired": "Introduza um padrão de beneficiário que inclua um carácter universal *"
+    },
+    "confidenceLevels": {
+      "high": "Alta",
+      "medium": "Média",
+      "low": "Baixa"
     }
   },
   "mortgageFields": {
@@ -457,6 +488,7 @@
   "validation": {
     "nameRequired": "O nome da conta é obrigatório",
     "currencyCodeLength": "O código de moeda deve ter 3 caracteres",
+    "currencyRequired": "Selecione uma moeda",
     "institutionRequired": "Selecione ou crie uma instituição",
     "interestRateRequired": "A taxa de juro é obrigatória",
     "paymentAmountRequired": "O montante do pagamento é obrigatório",
@@ -680,7 +712,8 @@
       "retry": "Tentar novamente",
       "autoPost": {
         "title": "O pagamento agendado continua a lançar-se automaticamente",
-        "body": "O lançamento automático está ativado na fatura deste empréstimo, pelo que uma prestação que a regra liquida a partir do débito do banco seria também lançada pela fatura. Desative o lançamento automático da fatura em Faturas e depósitos."
+        "body": "O lançamento automático está ativado na fatura deste empréstimo, pelo que uma prestação que a regra liquida a partir do débito do banco seria também lançada pela fatura. Desative o lançamento automático da fatura em Faturas e depósitos.",
+        "bodyOccurrence": "Uma prestação próxima da fatura deste empréstimo está definida para se lançar sozinha, pelo que a fatura e o débito do banco que a regra liquida poderiam ambos pagá-la. Desative o lançamento automático dessa prestação em Editar Ocorrência, em Faturas e depósitos."
       },
       "preconditions": {
         "openingBalance": "O saldo inicial do empréstimo tem de ser a dívida no início do histórico a processar; os juros de cada prestação são calculados sobre ele.",
@@ -738,7 +771,9 @@
       "peakBalance": "Saldo mais alto",
       "utilization": "Utilização",
       "balanceHistory": "Histórico de saldo",
-      "noHistory": "Sem histórico de saldo disponível."
+      "noHistory": "Sem histórico de saldo disponível.",
+      "historyLoadFailed": "Não foi possível carregar o histórico de saldo.",
+      "peakUnknownDay": "Não é possível calcular o saldo mais alto: o saldo de pelo menos um dia do histórico é desconhecido."
     },
     "rateHistory": {
       "scheduledUpdateTitle": "Atualizar o pagamento agendado?",
@@ -817,6 +852,47 @@
       "title": "Este empréstimo não é amortizado, por isso a data estimada de liquidação e os juros restantes são desconhecidos.",
       "paymentBelowInterest": "A prestação ({payment}) é inferior aos juros mensais (cerca de {interest}) a {rate}%, por isso o saldo nunca diminui. Registe a prestação real (a entrada no histórico de taxas ou o valor de pagamento da conta) para que cubra os juros.",
       "beyondHorizon": "A prestação cobre os juros, mas o prazo ultrapassa o horizonte da projeção, por isso a data de liquidação e os juros restantes não são mostrados."
+    }
+  },
+  "loanFees": {
+    "title": "Encargos do crédito habitação",
+    "help": "Seguros, impostos ou outros encargos cobrados com cada pagamento do crédito habitação. Cada encargo passa a ser uma linha própria do pagamento agendado, lançada na categoria que escolher. Um encargo pode ser um montante fixo, uma percentagem do saldo atual (recalculada em cada pagamento) ou uma percentagem do saldo original, cobrado por pagamento ou por ano.",
+    "panelDescription": "Encargos cobrados com cada pagamento agendado do crédito habitação. Guardar atualiza as linhas do próximo pagamento.",
+    "none": "Não são cobrados encargos com o pagamento deste crédito habitação.",
+    "name": "Nome do encargo",
+    "category": "Categoria",
+    "calculation": "Calculado como",
+    "basis": "O valor aplica-se",
+    "amount": "Montante",
+    "rate": "Taxa",
+    "add": "Adicionar um encargo",
+    "remove": "Remover encargo",
+    "edit": "Editar encargos",
+    "editTitle": "Encargos do crédito habitação",
+    "save": "Guardar encargos",
+    "cancel": "Cancelar",
+    "saved": "Os encargos do crédito habitação foram guardados.",
+    "saveFailed": "Não foi possível guardar os encargos do crédito habitação.",
+    "loading": "A carregar encargos...",
+    "loadFailed": "Não foi possível carregar os encargos do crédito habitação.",
+    "retry": "Tentar novamente",
+    "unknownCategory": "Categoria desconhecida",
+    "unknownValue": "desconhecido",
+    "summaryPerPayment": "{value} por pagamento, {calculation}",
+    "summaryAnnual": "{value} por ano, {calculation}",
+    "calculations": {
+      "fixed": "Montante fixo",
+      "percentCurrentBalance": "Percentagem do saldo atual",
+      "percentOriginalBalance": "Percentagem do saldo original"
+    },
+    "bases": {
+      "perPayment": "Por pagamento",
+      "annual": "Por ano"
+    },
+    "errors": {
+      "required": "Obrigatório",
+      "duplicate": "Cada encargo precisa da sua própria categoria, diferente da categoria de juros",
+      "range": "Introduza uma taxa de no máximo 100%"
     }
   }
 }

@@ -4,7 +4,7 @@ import {
   forwardRef,
   Inject,
 } from "@nestjs/common";
-import { DataSource } from "typeorm";
+import { DataSource, In } from "typeorm";
 import { Account } from "./entities/account.entity";
 import { ScheduledTransaction } from "../scheduled-transactions/entities/scheduled-transaction.entity";
 import {
@@ -12,6 +12,7 @@ import {
   ScheduledOccurrenceService,
 } from "../scheduled-transactions/scheduled-occurrence.service";
 import {
+  AppliedForecastOccurrence,
   BalanceForecastGap,
   BalanceForecastOverdue,
   ForecastOccurrenceInput,
@@ -21,6 +22,10 @@ import {
   forecastLanding,
 } from "./balance-forecast.util";
 import { roundMoney } from "../common/round.util";
+import {
+  loadCurrencyPlacesForRead,
+  moneyDecimalsForCode,
+} from "../common/currency-places.util";
 import { addDaysYMD, todayYMD } from "../common/date-utils";
 import { overdueCarryFrom } from "../common/scheduled-occurrences";
 import { tr } from "../i18n/translate";
@@ -48,6 +53,13 @@ export interface BalanceForecastResult {
    * after today.
    */
   overdue: BalanceForecastOverdue | null;
+  /**
+   * The scheduled occurrences the series applied to this account, ordered by
+   * the day they were applied on, so the register can list them as projected
+   * rows at the amounts the line moved by (issue #3131). Empty when the series
+   * is withheld: those rows would be the projection the series refused to make.
+   */
+  occurrences: AppliedForecastOccurrence[];
 }
 
 /**
@@ -111,8 +123,15 @@ export class BalanceForecastService {
           [accountId, userId, today],
         ),
     );
+    // Every figure of the projection is in the account's currency, rounded at
+    // its precision: a coin wallet's satoshis survive the running balance.
+    const places = await withScopedDb(this.dataSource, (m) =>
+      loadCurrencyPlacesForRead(m, [account.currencyCode]),
+    );
+    const decimals = moneyDecimalsForCode(places, account.currencyCode);
     const startBalance = roundMoney(
       Number(startRows?.[0]?.balance ?? account.openingBalance),
+      decimals,
     );
 
     // Future-dated real transactions per day.
@@ -140,9 +159,32 @@ export class BalanceForecastService {
     // brokerage and its cash may settle *here* -- which the column cannot say.
     // Narrow on purpose: loading every schedule per chart would be a much wider
     // read for the same answer.
+    // A split with a transfer line INTO this account (its template's or an
+    // override's) is a fourth arm: only the line names the account.
+    const lineRows: { id: string }[] = await withScopedDb(
+      this.dataSource,
+      (m) =>
+        m.query(
+          `SELECT st.id FROM scheduled_transactions st
+          WHERE st.user_id = $1 AND st.is_active = TRUE
+            AND (EXISTS (SELECT 1 FROM scheduled_transaction_splits s
+                          WHERE s.scheduled_transaction_id = st.id
+                            AND s.transfer_account_id = $2)
+              OR EXISTS (SELECT 1 FROM scheduled_transaction_overrides o
+                          WHERE o.scheduled_transaction_id = st.id
+                            AND jsonb_typeof(o.splits) = 'array'
+                            AND EXISTS (SELECT 1 FROM jsonb_array_elements(o.splits) AS x(e)
+                                         WHERE x.e->>'transferAccountId' = $2::text)))`,
+          [userId, accountId],
+        ),
+    );
+    const lineIds = (lineRows ?? []).map((r) => r.id);
     const candidates = await withScopedDb(this.dataSource, (m) =>
       m.getRepository(ScheduledTransaction).find({
         where: [
+          ...(lineIds.length > 0
+            ? [{ userId, isActive: true, id: In(lineIds) }]
+            : []),
           { userId, isActive: true, accountId },
           { userId, isActive: true, transferAccountId: accountId },
           { userId, isActive: true, isInvestment: true },
@@ -172,35 +214,91 @@ export class BalanceForecastService {
     for (const occurrence of occurrences) {
       const row = occurrence.schedule;
       // Charge the occurrence to the account that actually moves the cash.
-      const isTransferTarget = row.transferAccountId === accountId;
+      const isLineTarget = occurrence.transferLines.some(
+        (l) => l.transferAccountId === accountId,
+      );
+      const isTransferTarget =
+        row.transferAccountId === accountId || isLineTarget;
       if (occurrence.settlementAccountId !== accountId && !isTransferTarget) {
         continue;
       }
 
-      const gap = this.gapFor(occurrence, account, isTransferTarget);
+      // An account that only RECEIVES a line is charted from the line alone:
+      // the source occurrence's own total being unknown does not touch it.
+      const lineOnly =
+        isLineTarget &&
+        occurrence.settlementAccountId !== accountId &&
+        row.transferAccountId !== accountId;
+      // A loan bill whose principal the projection does not state: the credit
+      // to THE LOAN is unknown, so only its chart is withheld, never the
+      // template's figure; another line target (an escrow line) keeps its own.
+      const gap =
+        isLineTarget &&
+        occurrence.transferLinesUnknown &&
+        occurrence.loanAccountId === accountId
+          ? ({
+              reason: "unknownLoanPrincipal",
+              from: null,
+              to: null,
+            } as const)
+          : lineOnly
+            ? row.currencyCode !== account.currencyCode &&
+              // A line that states what this account receives needs no rate:
+              // the figure is already in the account's currency.
+              !occurrence.transferLines
+                .filter((l) => l.transferAccountId === accountId)
+                .every(
+                  (l) =>
+                    l.receivedAmount !== undefined &&
+                    l.receivedAmount !== null &&
+                    l.receivedCurrencyCode === account.currencyCode,
+                )
+              ? ({
+                  reason: "crossCurrencyTransfer",
+                  from: row.currencyCode,
+                  to: account.currencyCode,
+                } as const)
+              : null
+            : this.gapFor(occurrence, account, isTransferTarget);
       const landing = forecastLanding(occurrence.dueDate, today);
+      const settles = occurrence.settlementAccountId === accountId;
       inputs.push({
         scheduledTransactionId: occurrence.scheduledTransactionId,
         name: row.name,
         accountId: occurrence.settlementAccountId,
         transferAccountId: row.transferAccountId,
+        transferLines: occurrence.transferLines,
         dueDate: landing.date,
         overdue: landing.overdue,
-        amount: gap ? null : occurrence.amount,
+        originalDate: occurrence.originalDate,
+        occurrenceDate: occurrence.dueDate,
+        // The memo, category and split choice belong to the account that
+        // settles the occurrence. On an account that only receives it (a
+        // transfer or a split line paying in) they describe the source's
+        // movement, and a delegate or joint reader may not see that account
+        // (`delegateScheduleView` blanks them), so none are sent.
+        categoryId: settles ? occurrence.categoryId : null,
+        description: settles ? occurrence.description : null,
+        isSplit: settles ? occurrence.isSplit : false,
+        amount: gap ? null : lineOnly ? 0 : occurrence.amount,
         gapReason: gap?.reason,
         gapFromCurrency: gap?.from ?? null,
         gapToCurrency: gap?.to ?? null,
+        ...(gap?.reason === "unknownLoanPrincipal" && {
+          gapAccountName: account.name,
+        }),
       });
     }
 
-    const { byDate, gaps, overdue } = accumulateForecastDeltas(
+    const { byDate, gaps, overdue, applied } = accumulateForecastDeltas(
       inputs,
       accountId,
       actualByDate,
+      decimals,
     );
     const complete = gaps.length === 0;
     const points = complete
-      ? buildForecastSeries(startBalance, today, horizon, byDate)
+      ? buildForecastSeries(startBalance, today, horizon, byDate, decimals)
       : // Today's balance is a known fact and stays; everything after it is not.
         [{ date: today, balance: startBalance }];
 
@@ -214,6 +312,16 @@ export class BalanceForecastService {
         complete && overdue.count > 0
           ? { date: addDaysYMD(today, 1), ...overdue }
           : null,
+      occurrences: complete
+        ? applied
+            .filter((o) => o.appliedOn <= horizon)
+            .sort(
+              (a, b) =>
+                a.appliedOn.localeCompare(b.appliedOn) ||
+                a.occurrenceDate.localeCompare(b.occurrenceDate) ||
+                a.name.localeCompare(b.name),
+            )
+        : [],
     };
   }
 
@@ -252,6 +360,16 @@ export class BalanceForecastService {
         reason: "crossCurrencyTransfer",
         from: row.currencyCode,
         to: account.currencyCode,
+      };
+    }
+    if (occurrence.amount === null && occurrence.estimated) {
+      // An unknown history estimate (issue #2096) is not a settlement rate:
+      // the repair is a payment or an entered amount, unless a payment's
+      // currency lacks a rate, which the pair then names.
+      return {
+        reason: "unknownEstimate",
+        from: occurrence.settlementPair?.from ?? null,
+        to: occurrence.settlementPair?.to ?? null,
       };
     }
     if (occurrence.amount === null) {

@@ -3,9 +3,11 @@
     "group": "Getting started",
     "pages": [
       { "slug": "getting-started", "summary": "Installation, first-time setup, and initial configuration." },
+      { "slug": "windows", "summary": "The Windows installer: download, data, updates, backups and disaster recovery, and what it cannot do." },
       { "slug": "importing-transactions", "summary": "Import CSV, OFX/QFX and QIF files from your bank." },
       { "slug": "importing-from-quicken", "summary": "A complete migration guide from Quicken." },
-      { "slug": "importing-from-microsoft-money", "summary": "Migrate from Microsoft Money, including direct .mny file import." }
+      { "slug": "importing-from-microsoft-money", "summary": "Migrate from Microsoft Money, including direct .mny file import." },
+      { "slug": "importing-from-kmymoney", "summary": "Migrate from KMyMoney by importing your .kmy or .xml file directly." }
     ]
   },
   {
@@ -20,7 +22,8 @@
       { "slug": "taxes", "summary": "Payroll deduction rules with yearly maximums that stop a deduction once the year's limit is reached." },
       { "slug": "email-receipts", "summary": "Turn order confirmations from your mailbox into itemized transactions." },
       { "slug": "shared-expenses", "summary": "Split group purchases, track balances and record repayments." },
-      { "slug": "warranties", "summary": "Track warranties with their receipts, manuals, photos and claims." }
+      { "slug": "warranties", "summary": "Track warranties with their receipts, manuals, photos and claims." },
+      { "slug": "deliveries", "summary": "See where your orders are, from the shipping emails in your receipts mailbox." }
     ]
   },
   {

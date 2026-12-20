@@ -103,7 +103,14 @@ vi.mock('./AttachmentPreviewDialog', () => ({
 // other export for the whole tree under test.
 vi.mock('@/lib/attachments', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/attachments')>()),
-  attachmentsApi: { list: vi.fn(), upload: vi.fn(), delete: vi.fn(), updateDocumentKind: vi.fn() },
+  attachmentsApi: {
+    list: vi.fn(),
+    upload: vi.fn(),
+    delete: vi.fn(),
+    updateDocumentKind: vi.fn(),
+    // The Add Existing dialog's own read; its tests are its own.
+    listWarrantyCandidates: vi.fn(() => Promise.resolve({ data: [], hasMore: false })),
+  },
 }));
 
 const mockList = attachmentsApi.list as ReturnType<typeof vi.fn>;
@@ -138,10 +145,23 @@ function fileOfType(type: string, size = 100): File {
   return file;
 }
 
+// Scan document is offered on touch devices only; the suite runs as one.
+const mockIsTouch = vi.hoisted(() => vi.fn(() => true));
+vi.mock('@/lib/touch-device', () => ({ isTouchDevice: mockIsTouch }));
+
 describe('AttachmentsSection', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockIsTouch.mockReturnValue(true);
     mockList.mockResolvedValue([]);
+  });
+
+  it('does not offer Scan document on a desktop pointer', async () => {
+    mockIsTouch.mockReturnValue(false);
+    await renderSection();
+    expect(screen.getByRole('button', { name: 'Add attachment' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Scan document' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Scan document')).not.toBeInTheDocument();
   });
 
   it('stacks the title over two half-width buttons on a phone, in both modes', async () => {
@@ -617,6 +637,27 @@ describe('AttachmentsSection', () => {
       expect(name.closest('li')).not.toHaveClass('flex-wrap');
     });
 
+    it('offers a file already uploaded elsewhere, on its own phone line, and only to the owner', async () => {
+      mockList.mockResolvedValue([]);
+      await renderWarranty();
+      const button = screen.getByRole('button', { name: 'Add Existing' });
+      expect(button).toHaveClass('col-span-2');
+      await act(async () => {
+        fireEvent.click(button);
+      });
+      expect(screen.getByRole('dialog', { name: 'Add an Existing Document' })).toBeInTheDocument();
+      cleanup();
+      await act(async () => {
+        render(<AttachmentsSection warrantyId="w-1" readOnly />);
+      });
+      expect(screen.queryByRole('button', { name: 'Add Existing' })).not.toBeInTheDocument();
+    });
+
+    it("does not offer an existing file to a transaction's own list", async () => {
+      await renderSection();
+      expect(screen.queryByRole('button', { name: 'Add Existing' })).not.toBeInTheDocument();
+    });
+
     it('says there are no documents yet when the list is empty', async () => {
       mockList.mockResolvedValue([]);
       await renderWarranty();
@@ -675,6 +716,63 @@ describe('AttachmentsSection', () => {
       expect(parent).toEqual({ warrantyId: 'w-1' });
       expect((file as File).name).toBe('receipt-scan.jpg');
       expect(original).toBeInstanceOf(File);
+    });
+
+    // Issue 2818: the purchase's receipt is reached by the warranty, never
+    // copied; it is the transaction's file, so it is previewed here and
+    // deleted on the transaction. Issue 2840: its kind is set here.
+    it("lists the linked purchase's attachments after its own documents, with a kind picker but no Delete, outside the cap", async () => {
+      const purchaseFile = makeAttachment({ id: 'p-1', filename: 'till-receipt.png' });
+      mockList.mockResolvedValue([warrantyDoc(), purchaseFile]);
+      await renderWarranty();
+
+      const group = screen.getByRole('group', { name: 'From the linked purchase' });
+      expect(within(group).getByRole('button', { name: 'Preview till-receipt.png' })).toBeInTheDocument();
+      expect(
+        within(group).getByRole('combobox', { name: 'Document type for till-receipt.png' }),
+      ).toHaveValue('other');
+      expect(within(group).queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
+      expect(screen.queryByTestId('document-kind-p-1')).not.toBeInTheDocument();
+      // The warranty's own document keeps its picker and its Delete.
+      expect(screen.getByRole('combobox', { name: 'Document type for manual.pdf' })).toBeInTheDocument();
+      expect(screen.getAllByRole('button', { name: 'Delete' })).toHaveLength(1);
+      expect(screen.queryByText('No documents yet')).not.toBeInTheDocument();
+    });
+
+    it("sets the kind of a linked purchase's attachment from the warranty", async () => {
+      const purchaseFile = makeAttachment({ id: 'p-1', filename: 'till-receipt.png' });
+      mockList.mockResolvedValue([purchaseFile]);
+      mockUpdateKind.mockResolvedValue({ ...purchaseFile, documentKind: 'receipt' });
+      await renderWarranty();
+
+      await act(async () => {
+        fireEvent.change(
+          screen.getByRole('combobox', { name: 'Document type for till-receipt.png' }),
+          { target: { value: 'receipt' } },
+        );
+      });
+      expect(mockUpdateKind).toHaveBeenCalledWith('p-1', 'receipt');
+      expect(
+        screen.getByRole('combobox', { name: 'Document type for till-receipt.png' }),
+      ).toHaveValue('receipt');
+      expect(toast.error).not.toHaveBeenCalled();
+    });
+
+    it('says the warranty has none of its own when only the purchase has files', async () => {
+      mockList.mockResolvedValue([makeAttachment({ id: 'p-1', filename: 'till-receipt.png' })]);
+      await renderWarranty();
+      expect(screen.getByText('No documents of its own yet')).toBeInTheDocument();
+      expect(screen.getByRole('group', { name: 'From the linked purchase' })).toBeInTheDocument();
+    });
+
+    it("does not count the purchase's attachments against the warranty's cap", async () => {
+      mockList.mockResolvedValue(
+        Array.from({ length: 10 }, (_, index) =>
+          makeAttachment({ id: `p-${index}`, filename: `p-${index}.png` }),
+        ),
+      );
+      await renderWarranty();
+      expect(screen.getByRole('button', { name: 'Add Existing' })).toBeEnabled();
     });
 
     it('previews a document rather than downloading it', async () => {
@@ -763,6 +861,43 @@ describe('AttachmentsSection', () => {
         expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
       });
+
+      // The server lists a delegate only the warranty's own rows, but a
+      // read-only list that does carry a purchase attachment shows its kind as
+      // a badge, the same as the owner's picker reads (issue 2840).
+      it("shows a read-only view a linked purchase attachment's kind as a badge", async () => {
+        mockList.mockResolvedValue([
+          makeAttachment({ id: 'p-1', filename: 'till-receipt.png', documentKind: 'receipt' }),
+        ]);
+        await act(async () => {
+          render(<AttachmentsSection warrantyId="w-1" readOnly />);
+        });
+        const group = screen.getByRole('group', { name: 'From the linked purchase' });
+        expect(within(group).getByTestId('document-kind-p-1')).toHaveTextContent('Receipt');
+        expect(within(group).queryByRole('combobox')).not.toBeInTheDocument();
+        expect(within(group).queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
+      });
+    });
+  });
+
+  describe('a PDF attached from an approved email receipt', () => {
+    it('links to the email it came from, beside the preview button and not inside it', async () => {
+      mockList.mockResolvedValue([
+        makeAttachment({
+          id: 'pdf-1',
+          filename: 'invoice.pdf',
+          contentType: 'application/pdf',
+          sourceEmail: { receiptId: 'r-1', subject: 'Your order #42' },
+        }),
+        makeAttachment({ id: 'a-2', filename: 'upload.png' }),
+      ]);
+      await renderSection();
+
+      const link = screen.getByRole('link', { name: 'From email: Your order #42' });
+      expect(link).toHaveAttribute('href', '/email-receipts?tab=emails&email=r-1');
+      expect(screen.getByRole('button', { name: 'Preview invoice.pdf' })).not.toContainElement(link);
+      // An upload names no email.
+      expect(screen.queryByTestId('attachment-source-email-a-2')).not.toBeInTheDocument();
     });
   });
 

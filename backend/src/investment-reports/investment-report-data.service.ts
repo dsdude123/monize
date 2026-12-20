@@ -12,13 +12,17 @@ import {
   acquisitionCost,
   applyActionToQuantity,
   baseInvestmentAction,
+  HELD_QUANTITY_THRESHOLD,
+  HOLDING_QUANTITY_EPSILON,
   investedFlowKind,
   CASH_INCOME_ACTIONS,
   applyReturnOfCapital,
   returnOfCapitalAmount,
   INVESTMENT_REPLAY_ORDER,
+  investmentIncomeAmount,
+  investmentIncomeReceived,
   reinvestedIncomeAmount,
-  isQuantityOnlyAction,
+  isUnknownCostShareMovement,
 } from "../securities/investment-replay.util";
 import { Account } from "../accounts/entities/account.entity";
 import { ExchangeRateService } from "../currencies/exchange-rate.service";
@@ -27,6 +31,10 @@ import { roundToDecimals, sumMoney } from "../common/round.util";
 import { daysBetween } from "../common/time-series/price-boundary.util";
 import { FxAggregate } from "../common/fx-aggregate";
 import { todayYMD } from "../common/date-utils";
+import {
+  notAfterTodaySql,
+  USER_DATED_PRICE_SOURCES,
+} from "../securities/latest-price.util";
 import { addMonthsClamped } from "../common/recurrence";
 import { resolveDailyPriceChange } from "../securities/daily-change.util";
 
@@ -87,7 +95,13 @@ interface PriceRow {
 interface ReplayState {
   quantity: number;
   costBasis: number;
+  /** Income at its gross, what the Income column reports (spec 5.3). */
   income: number;
+  /**
+   * Income as it arrived, a cash distribution at its net: what the gain and
+   * the returns count, because a distribution's charge is in no cost basis.
+   */
+  incomeReceived: number;
   commissions: number;
   purchases: number;
   sales: number;
@@ -100,6 +114,12 @@ interface ReplayState {
   basisKnown: boolean;
   /** False once a sale drew on an unknown basis: `realizedGains` is then a subtotal. */
   realizedKnown: boolean;
+  /**
+   * A short a SHORT_SELL opened (`docs/specs/money-investment-activities.md`
+   * section 2.1): the quantity is below zero and `costBasis` is minus the
+   * credit its proceeds hold, as `replayPositionBasis` folds it.
+   */
+  short: boolean;
   lastTransactionDate: string | null;
 }
 
@@ -108,6 +128,15 @@ interface GroupRecord {
   securityId: string;
   txs: InvestmentTransaction[];
   state: ReplayState;
+}
+
+/** A TRANSFER_OUT or TRANSFER_IN leg (base action, so a refinement counts). */
+function isTransferLeg(action: InvestmentAction | string): boolean {
+  const base = baseInvestmentAction(action);
+  return (
+    base === InvestmentAction.TRANSFER_OUT ||
+    base === InvestmentAction.TRANSFER_IN
+  );
 }
 
 function isoAddDays(iso: string, days: number): string {
@@ -209,16 +238,16 @@ export class InvestmentReportDataService {
       this.dataSource,
       (m) =>
         m.query(
-          `SELECT MAX(sp.price_date)::text AS d
+          `SELECT LEAST(MAX(sp.price_date), $3::date)::text AS d
          FROM security_prices sp
-        WHERE sp.security_id IN (
+        WHERE ${notAfterTodaySql("$3", "$4", "sp")} AND sp.security_id IN (
           SELECT security_id FROM holdings WHERE account_id = ANY($1)
           UNION
           SELECT security_id FROM investment_transactions
             WHERE user_id = $2 AND account_id = ANY($1) AND security_id IS NOT NULL
               AND status != 'VOID'
         )`,
-          [accountIds, userId],
+          [accountIds, userId, today, USER_DATED_PRICE_SOURCES],
         ),
     );
     return rows[0]?.d || today;
@@ -361,21 +390,23 @@ export class InvestmentReportDataService {
       if (reflectsPresent) {
         if (mergeAccounts) {
           const current = summedHoldings.get(group.securityId);
-          if (!current || Math.abs(current.quantity) < 0.0001) continue;
+          if (!current || Math.abs(current.quantity) < HELD_QUANTITY_THRESHOLD)
+            continue;
           quantity = roundToDecimals(current.quantity, 8);
           costBasis = roundToDecimals(current.costBasis, 4);
         } else {
           const current = holdingsMap.get(
             `${group.accountId}:${group.securityId}`,
           );
-          if (!current || Math.abs(current.quantity) < 0.0001) continue;
+          if (!current || Math.abs(current.quantity) < HELD_QUANTITY_THRESHOLD)
+            continue;
           quantity = roundToDecimals(current.quantity, 8);
           costBasis = roundToDecimals(
             current.quantity * current.averageCost,
             4,
           );
         }
-      } else if (Math.abs(quantity) < 0.0001) {
+      } else if (Math.abs(quantity) < HELD_QUANTITY_THRESHOLD) {
         continue;
       }
 
@@ -389,9 +420,12 @@ export class InvestmentReportDataService {
       const marketValue =
         lastPrice !== null ? roundToDecimals(quantity * lastPrice, 4) : null;
       const income = roundToDecimals(group.state.income, 4);
+      // The gain counts income as it arrived: a distribution's fee or tax is
+      // in no cost basis, so the gross would report money that never came.
+      const incomeReceived = roundToDecimals(group.state.incomeReceived, 4);
       const gain =
         marketValue !== null && knownBasis !== null
-          ? roundToDecimals(marketValue + income - knownBasis, 4)
+          ? roundToDecimals(marketValue + incomeReceived - knownBasis, 4)
           : null;
       const priceAppreciation =
         marketValue !== null && knownBasis !== null
@@ -660,8 +694,20 @@ export class InvestmentReportDataService {
           new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
         );
       });
+      // A transfer whose partner leg is in this group moves no merged
+      // quantity or basis; a leg whose partner is outside stays a disposal or
+      // an acquisition. The link is also a REDEEM's accrued-interest
+      // companion, so both legs must be transfer actions.
+      const transferLegs = new Set(
+        m.txs.filter((tx) => isTransferLeg(tx.action)).map((tx) => tx.id),
+      );
       for (const tx of m.txs) {
-        if (tx.transactionDate <= asOfDate) this.applyToState(m.state, tx);
+        if (tx.transactionDate > asOfDate) continue;
+        const internal =
+          transferLegs.has(tx.id) &&
+          !!tx.linkedTransactionId &&
+          transferLegs.has(tx.linkedTransactionId);
+        this.applyToState(m.state, tx, internal);
       }
     }
     return merged;
@@ -672,6 +718,7 @@ export class InvestmentReportDataService {
       quantity: 0,
       costBasis: 0,
       income: 0,
+      incomeReceived: 0,
       commissions: 0,
       purchases: 0,
       sales: 0,
@@ -679,22 +726,37 @@ export class InvestmentReportDataService {
       realizedGains: 0,
       basisKnown: true,
       realizedKnown: true,
+      short: false,
       lastTransactionDate: null,
     };
   }
 
   /** Apply one transaction to the cumulative state (native security currency). */
-  private applyToState(state: ReplayState, tx: InvestmentTransaction): void {
+  private applyToState(
+    state: ReplayState,
+    tx: InvestmentTransaction,
+    internalTransfer = false,
+  ): void {
     const quantity = Number(tx.quantity) || 0;
     const totalAmount = Number(tx.totalAmount) || 0;
     const commission = Number(tx.commission) || 0;
     state.commissions += commission;
     state.lastTransactionDate = tx.transactionDate;
+    if (internalTransfer) return;
 
     switch (baseInvestmentAction(tx.action)) {
       case InvestmentAction.BUY:
       case InvestmentAction.TRANSFER_IN:
       case InvestmentAction.REINVEST: {
+        if (
+          baseInvestmentAction(tx.action) === InvestmentAction.BUY &&
+          state.short &&
+          state.quantity < 0 &&
+          quantity > HOLDING_QUANTITY_EPSILON
+        ) {
+          this.coverShort(state, tx, quantity, totalAmount);
+          break;
+        }
         // The acquisition commission is part of the basis a later disposal is
         // measured against -- omitting it reported the commission as realized
         // gain in this report's gain columns too. `null` means the row cannot
@@ -707,7 +769,9 @@ export class InvestmentReportDataService {
           tx.action,
           quantity,
         );
-        if (tx.action === InvestmentAction.BUY) state.purchases += totalAmount;
+        if (baseInvestmentAction(tx.action) === InvestmentAction.BUY) {
+          state.purchases += totalAmount;
+        }
         if (baseInvestmentAction(tx.action) === InvestmentAction.REINVEST) {
           // A reinvested distribution is income as surely as a cash one, so
           // `value + income - cost` nets the reinvestment to the distribution
@@ -717,6 +781,7 @@ export class InvestmentReportDataService {
           if (distribution !== null) {
             state.reinvestments += distribution;
             state.income += distribution;
+            state.incomeReceived += distribution;
           }
         }
         break;
@@ -728,9 +793,24 @@ export class InvestmentReportDataService {
           state.quantity > 0 ? state.costBasis / state.quantity : 0;
         const costSold = sellQty * avgCost;
         state.costBasis -= costSold;
-        // The whole sale comes off, as in the holdings rebuild (INV-HOLDING-002);
-        // the part the position did not hold has no known cost.
-        if (sellQty < quantity - 0.0001) state.basisKnown = false;
+        // A short sale's units beyond those held open a short: their share of
+        // the proceeds is a credit the position holds until a cover, not a
+        // gain (spec 2.1).
+        const shortUnits =
+          tx.action === InvestmentAction.SHORT_SELL ? quantity - sellQty : 0;
+        const credit =
+          shortUnits > HOLDING_QUANTITY_EPSILON && quantity > 0
+            ? (totalAmount * shortUnits) / quantity
+            : 0;
+        if (shortUnits > HOLDING_QUANTITY_EPSILON) {
+          state.costBasis -= credit;
+          state.short = true;
+        } else if (sellQty < quantity - HOLDING_QUANTITY_EPSILON) {
+          // The whole sale comes off, as in the holdings rebuild
+          // (INV-HOLDING-002); the part the position did not hold has no
+          // known cost.
+          state.basisKnown = false;
+        }
         state.quantity = applyActionToQuantity(
           state.quantity,
           tx.action,
@@ -739,7 +819,7 @@ export class InvestmentReportDataService {
         // Base-normalized: a REDEEM realizes its proceeds like the sale it is.
         if (baseInvestmentAction(tx.action) === InvestmentAction.SELL) {
           state.sales += totalAmount;
-          state.realizedGains += totalAmount - costSold;
+          state.realizedGains += totalAmount - credit - costSold;
           if (!state.basisKnown) state.realizedKnown = false;
         }
         break;
@@ -747,7 +827,17 @@ export class InvestmentReportDataService {
       case InvestmentAction.DIVIDEND:
       case InvestmentAction.INTEREST:
       case InvestmentAction.CAPITAL_GAIN:
-        state.income += totalAmount;
+        // The total is the net deposited; the income reported is the gross,
+        // and a return is measured on what arrived (INV-CHARGE-002).
+        state.income += investmentIncomeAmount(tx);
+        state.incomeReceived += investmentIncomeReceived(tx);
+        break;
+      case InvestmentAction.MISC_EXPENSE:
+        // An other expense charged to the position is what it cost to hold:
+        // the gain and the returns count it against what arrived, as the
+        // period returns do (`incomeBetween`). Its charge is already in
+        // `commissions`; the Income column, at the gross, is untouched.
+        state.incomeReceived -= totalAmount;
         break;
       case InvestmentAction.RETURN_OF_CAPITAL: {
         // Not income: it pays back cost, so it comes off the basis, and only
@@ -765,11 +855,27 @@ export class InvestmentReportDataService {
         }
         break;
       }
-      default:
-        // ADD_SHARES / REMOVE_SHARES move units with no cost in the ledger.
-        if (isQuantityOnlyAction(tx.action) && quantity !== 0) {
-          state.basisKnown = false;
+      case InvestmentAction.ADD_SHARES:
+      case InvestmentAction.REMOVE_SHARES:
+        if (isUnknownCostShareMovement(tx)) {
+          // Units with no cost in the ledger: the basis is unknown.
+          if (quantity !== 0) state.basisKnown = false;
+        } else {
+          // A priced Add Shares states its basis. No cash moved and nothing
+          // was earned, so purchases and income are untouched; its inflow is
+          // the `capitalIn` every Add Shares already is.
+          const cost = securityCurrencyAcquisitionCost(tx);
+          if (cost !== null) state.costBasis += cost;
+          else state.basisKnown = false;
         }
+        state.quantity = applyActionToQuantity(
+          state.quantity,
+          tx.action,
+          quantity,
+        );
+        break;
+      default:
+        // SPLIT scales the position; cash actions leave it alone.
         state.quantity = applyActionToQuantity(
           state.quantity,
           tx.action,
@@ -778,11 +884,41 @@ export class InvestmentReportDataService {
         break;
     }
 
-    if (Math.abs(state.quantity) < 0.0001) {
+    if (Math.abs(state.quantity) <= HOLDING_QUANTITY_EPSILON) {
       state.quantity = 0;
       state.costBasis = 0;
       state.basisKnown = true;
     }
+    if (state.quantity >= 0) state.short = false;
+  }
+
+  /**
+   * A purchase on a short (spec 2.1), as `replayPositionBasis` folds it: the
+   * units that cover relieve their share of the credit and realize it less
+   * their cost; any beyond the short join the long position at the rest.
+   */
+  private coverShort(
+    state: ReplayState,
+    tx: InvestmentTransaction,
+    quantity: number,
+    totalAmount: number,
+  ): void {
+    const shortUnits = -state.quantity;
+    const covered = Math.min(quantity, shortUnits);
+    const creditRelieved = (-state.costBasis * covered) / shortUnits;
+    const cost = securityCurrencyAcquisitionCost(tx);
+    if (cost === null) {
+      state.costBasis += creditRelieved;
+      state.basisKnown = false;
+      state.realizedKnown = false;
+    } else {
+      const coverCost = (cost * covered) / quantity;
+      state.costBasis += creditRelieved + (cost - coverCost);
+      state.realizedGains += creditRelieved - coverCost;
+      if (!state.basisKnown) state.realizedKnown = false;
+    }
+    state.purchases += totalAmount;
+    state.quantity = applyActionToQuantity(state.quantity, tx.action, quantity);
   }
 
   /**
@@ -797,7 +933,7 @@ export class InvestmentReportDataService {
       const key = `${h.accountId}:${h.securityId}`;
       if (groups.has(key)) continue;
       const quantity = Number(h.quantity) || 0;
-      if (Math.abs(quantity) < 0.0001) continue;
+      if (Math.abs(quantity) < HELD_QUANTITY_THRESHOLD) continue;
       const averageCost = Number(h.averageCost) || 0;
       const state = this.emptyState();
       state.quantity = quantity;
@@ -884,7 +1020,13 @@ export class InvestmentReportDataService {
         CASH_INCOME_ACTIONS.includes(tx.action) ||
         tx.action === InvestmentAction.RETURN_OF_CAPITAL
       ) {
+        // A return is measured on the net that arrived, which is what the
+        // total of a distribution and of a return of capital is.
         income += Number(tx.totalAmount) || 0;
+      } else if (tx.action === InvestmentAction.MISC_EXPENSE) {
+        // An other expense charged to the position is what it cost to hold:
+        // its total is the cash it paid out.
+        income -= Number(tx.totalAmount) || 0;
       }
     }
     return income;
@@ -1005,7 +1147,7 @@ export class InvestmentReportDataService {
 
     // All-dates total return is measured against invested cost.
     if (marketValue !== null && costBasis !== null && costBasis > 0) {
-      const allIncome = group.state.income;
+      const allIncome = group.state.incomeReceived;
       const allDates =
         ((marketValue + allIncome - costBasis) / costBasis) * 100;
       result.totalReturnAllDates = roundToDecimals(allDates, 4);

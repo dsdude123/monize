@@ -20,6 +20,8 @@
     "typeExpense": "व्यय",
     "typeUnknown": "दिशा अज्ञात",
     "amountUnavailable": "राशि उपलब्ध नहीं",
+    "estimated": "अनुमानित",
+    "estimateUnknown": "अनुमान अज्ञात: पोस्ट करते समय राशि दर्ज करें",
     "button": "बिल और जमा राशि देखें"
   },
   "mortgageReminder": {
@@ -82,7 +84,7 @@
     "labelBudgeted": "बजटित",
     "labelSpent": "खर्च किया गया",
     "labelRemaining": "शेष",
-    "percentUsed": "{{ percent }}% उपयोग किया गया",
+    "percentUsed": "{{ percent }} उपयोग किया गया",
     "topCategories": "शीर्ष श्रेणियाँ",
     "button": "बजट डैशबोर्ड देखें"
   },
@@ -300,10 +302,14 @@
       "flexMessage": "लचीले समूह “{{ group }}” ने अपने {{ budgeted }} के संयुक्त बजट में से {{ spent }} उपयोग किए हैं ({{ percent }}%)।",
       "incomeTitle": "आय अपेक्षा से कम है",
       "incomeMessage": "इस अवधि के इस चरण में आपकी वास्तविक आय ({{ actual }}), अपेक्षित आय ({{ expected }}) का {{ ratio }}% है।",
+      "netActivityTitle": "बजट गतिविधि",
+      "netSpendingMessage": "शुद्ध खर्च: {{ spent }}. बजट: {{ budgeted }}.",
+      "netIncomeMessage": "शुद्ध आय: {{ actual }}. अब तक की अपेक्षित आय: {{ expected }}.",
       "milestoneTitle": "बजट सही दिशा में है",
       "milestoneMessage": "अवधि का {{ progress }}% बीत चुका है और आपने कुल बजट का केवल {{ percent }}% उपयोग किया है। ऐसे ही जारी रखें!",
       "seasonalTitle": "{{ category }} में मौसमी वृद्धि की संभावना है",
-      "seasonalMessage": "पिछले {{ month }} में आपने {{ category }} पर सामान्य से {{ increase }} गुना खर्च किया था। अपना बजट समायोजित करने पर विचार करें।"
+      "seasonalMessage": "पिछले {{ month }} में आपने {{ category }} पर सामान्य से {{ increase }} गुना खर्च किया था। अपना बजट समायोजित करने पर विचार करें।",
+      "floatLineName": "लचीली राशि"
     },
     "priceMovement": {
       "title": "कीमत में बदलाव का अलर्ट: {{ symbol }} ({{ percent }}%)",
@@ -323,7 +329,9 @@
       "importedTitle": "{{ institution }}: नए लेन-देन आयात हुए",
       "importedMessage": "दैनिक सिंक द्वारा {{ institution }} से आयात किए गए लेन-देन: {{ imported }}।",
       "importedNoneTitle": "{{ institution }}: कोई नया लेन-देन नहीं",
-      "importedNoneMessage": "{{ institution }} के दैनिक सिंक में कोई नया लेन-देन नहीं मिला।"
+      "importedNoneMessage": "{{ institution }} के दैनिक सिंक में कोई नया लेन-देन नहीं मिला।",
+      "duplicatesHeldTitle": "{{ institution }}: समीक्षा के लिए संभावित डुप्लिकेट",
+      "duplicatesHeldMessage": "{{ institution }} के दैनिक सिंक ने ऐसे लेन-देन रोक लिए जो आपके खातों में पहले से मौजूद लेन-देन जैसे लगते हैं: {{ held }}। उनके साथ क्या करना है, यह तय करने के लिए बैंक सिंक सेटिंग्स खोलें।"
     },
     "bond": {
       "maturitySoonTitle": "{{ series }} की परिपक्वता {{ date }} को है",
@@ -341,6 +349,7 @@
         "RATE_UNKNOWN": "जिस दर पर यह निर्भर है, वह अभी प्रकाशित नहीं हुई है",
         "TERMS_INCOMPLETE": "सीरीज़ की शर्तें अधूरी हैं",
         "PURCHASE_OUTSIDE_SALE_WINDOW": "खरीद की तारीख सीरीज़ की बिक्री अवधि से बाहर है",
+        "PURCHASE_AFTER_MATURITY": "खरीद की तिथि सीरीज़ की परिपक्वता तिथि पर या उसके बाद है",
         "other": "संग्रहीत डेटा से इसकी गणना नहीं हो सकती"
       },
       "benchmarkTitle": "{{ benchmark }}: नया अवलोकन {{ observation }}",
@@ -357,6 +366,7 @@
         "observationNoPublisher": "{{ benchmark }} का {{ observation }} का अवलोकन संग्रहीत नहीं है: वह अभी प्रकाशित नहीं हुआ है, या उसके बाद फ़ीड प्राप्त नहीं की गई; बॉन्ड पेज पर रीफ़्रेश करें",
         "terms": "{{ series }} की शर्तें अधूरी हैं; बॉन्ड पेज पर सीरीज़ रीफ़्रेश करें",
         "purchase": "{{ date }} को {{ series }} की खरीद उसकी बिक्री अवधि ({{ from }} से {{ to }}) से बाहर है; खरीद की तारीख सुधारें",
+        "purchaseAfterMaturity": "{{ date }} को {{ series }} की खरीद उसकी परिपक्वता ({{ maturity }}) पर या उसके बाद है; खरीद की तिथि सुधारें",
         "lots": "बही से लॉट निकाले नहीं जा सकते ({{ code }}); बही सुधारें",
         "lotsRow": "{{ action }} ({{ date }}): लॉट निकाले नहीं जा सकते ({{ code }}); लेनदेन सुधारें",
         "lotsRowSeries": "{{ action }} ({{ date }}): किसी सीरीज़ से जुड़ा नहीं है ({{ code }}); उस लेनदेन में सीरीज़ चुनें",
@@ -389,6 +399,14 @@
       "expiringMessage": "{{ name }} की वारंटी {{ date }} को समाप्त हो रही है। इसके दस्तावेज़ देखने या दावा दर्ज करने के लिए इसे खोलें।",
       "todayTitle": "{{ name }}: वारंटी आज समाप्त हो रही है",
       "todayMessage": "{{ name }} की वारंटी आज, {{ date }} को समाप्त हो रही है। इसके दस्तावेज़ देखने या दावा दर्ज करने के लिए इसे खोलें।"
+    },
+    "security": {
+      "oauthTitle": "नया ऐप कनेक्ट हुआ: {{ clientName }}",
+      "oauthMessage": "एप्लिकेशन {{ clientName }} को अभी आपके Monize खाते का एक्सेस दिया गया है। अगर यह आपने नहीं किया, तो अभी अपना पासवर्ड बदलें: इससे सभी कनेक्टेड एप्लिकेशन का एक्सेस रद्द हो जाएगा।",
+      "oauthConnectedTitle": "आपके Monize खाते से नया ऐप कनेक्ट हुआ",
+      "oauthConnectedMessage": "खुद को {{ clientName }} कहने वाले एक एप्लिकेशन को एक्सेस दिया गया था, और उसके प्राधिकरण {{ destination }} पर भेजे जाते हैं। अगर यह आपने नहीं किया, तो सेटिंग्स में “कनेक्टेड ऐप्स” के अंतर्गत इसे रद्द करें।",
+      "relayTitle": "एक नए कनेक्शन ने आपकी AI चैट का उत्तर दिया",
+      "relayMessage": "ऐसे कनेक्शन ने, जिसने पहले आपकी Monize AI चैट का उत्तर नहीं दिया था, अभी एक प्रॉम्प्ट उठाया है। अगर आपने इस असिस्टेंट को कनेक्ट नहीं किया, तो अपना पासवर्ड बदलें।"
     },
     "payrollDeduction": {
       "resetTitle": "{{ category }}: अगले वर्ष की अधिकतम राशि की पुष्टि करें",

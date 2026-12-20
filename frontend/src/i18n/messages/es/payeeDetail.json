@@ -78,6 +78,7 @@
     "wasAmount": "antes {amount}",
     "usualDay": "Normalmente alrededor del día {day} del mes",
     "nextBill": "Próxima factura",
+    "nextBillLoadFailed": "No se pudo cargar la próxima factura.",
     "viewBills": "Ver en Facturas y depósitos"
   },
   "keyInfo": {
@@ -92,6 +93,7 @@
     "aliases": "Alias",
     "largestTransaction": "Transacción más grande",
     "largestValue": "{amount} el {date}",
+    "largestUnknownRates": "Desconocido: no hay tipo de cambio de {currencies} a {reportingCurrency}. Añada o actualice los tipos en la página Divisas.",
     "overpaymentFor": "Beneficiario de amortización anticipada de",
     "website": "Sitio web",
     "address": "Dirección",

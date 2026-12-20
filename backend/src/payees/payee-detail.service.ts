@@ -2,11 +2,21 @@ import { Injectable } from "@nestjs/common";
 import { DataSource, EntityManager, In } from "typeorm";
 import { withScopedDb } from "../common/db/scoped-db";
 import { roundMoney } from "../common/round.util";
+import {
+  loadCurrencyPlacesForRead,
+  moneyDecimalsForCode,
+} from "../common/currency-places.util";
 import { Account } from "../accounts/entities/account.entity";
+import { readAccountTotalsInReportingCurrency } from "../built-in-reports/account-breakdown-fx";
+import {
+  LargestMissingRates,
+  rankLargestInReportingCurrency,
+} from "../built-in-reports/largest-transaction-fx";
 import { Transaction } from "../transactions/entities/transaction.entity";
 import { PayeeAlias } from "./entities/payee-alias.entity";
 import { PayeesService } from "./payees.service";
 import { countUncategorizedTransactionsForPayee } from "./payee-backfill.util";
+import { findLastUsedCategoryId } from "./payee-last-category.util";
 import { restrictToAccountScope } from "../delegation/delegate-account-scope.util";
 import {
   PayeeAccountBreakdownRow,
@@ -51,9 +61,10 @@ function dateText(expression: string): string {
  * Deliberately identity-and-facts only. Spending over time, category
  * breakdowns and recurring cadence all come from the transactions analytics
  * endpoints, which already accept a payee filter -- recomputing any of that
- * here would let this page drift from the register and the reports. Currency
- * conversion is likewise absent on purpose: every amount is in the currency of
- * the row it came from, and the client owns display currency.
+ * here would let this page drift from the register and the reports. Every
+ * amount is in the currency of the row it came from; conversion is used only to
+ * rank (the largest transaction across currencies, `largest-transaction-fx.ts`)
+ * and for the per-account breakdown's reporting-currency figure.
  *
  * `accountScope` narrows every transaction figure and the overpayment account
  * list to those accounts (an acting delegate's READ grants, from
@@ -83,12 +94,8 @@ export class PayeeDetailService {
         payeeId,
         accountScope,
       );
-      const largestTransaction = await this.getLargestTransaction(
-        m,
-        userId,
-        payeeId,
-        accountScope,
-      );
+      const { largestTransaction, largestTransactionMissingRates } =
+        await this.getLargestTransaction(m, userId, payeeId, accountScope);
       const overpaymentForAccounts = await this.getOverpaymentAccounts(
         m,
         userId,
@@ -101,9 +108,31 @@ export class PayeeDetailService {
         stats,
         accounts,
         largestTransaction,
+        largestTransactionMissingRates,
         overpaymentForAccounts,
       };
     });
+  }
+
+  /**
+   * The category the payee was last used with, for the transaction form to
+   * offer when the payee has no default category (`findLastUsedCategoryId`).
+   */
+  async getLastUsedCategory(
+    userId: string,
+    payeeId: string,
+    accountScope?: readonly string[],
+  ): Promise<{ categoryId: string | null }> {
+    // Validates ownership and existence (localized 404).
+    await this.payeesService.findOne(userId, payeeId);
+    return withScopedDb(this.dataSource, async (m) => ({
+      categoryId: await findLastUsedCategoryId(
+        m,
+        userId,
+        payeeId,
+        accountScope,
+      ),
+    }));
   }
 
   private async getStats(
@@ -151,48 +180,25 @@ export class PayeeDetailService {
     payeeId: string,
     accountScope: readonly string[] | undefined,
   ): Promise<PayeeAccountBreakdownRow[]> {
-    const rows = await restrictToAccountScope(
-      realTransactionScope(
-        m
-          .createQueryBuilder(Transaction, "t")
-          .innerJoin(Account, "account", "account.id = t.account_id")
-          .select("account.id", "accountId")
-          .addSelect("account.name", "accountName")
-          .addSelect("account.account_type", "accountType")
-          .addSelect("account.currency_code", "currencyCode")
-          .addSelect("COUNT(*)", "transactionCount")
-          .addSelect("SUM(t.amount)", "total")
-          .addSelect(dateText("MAX(t.transaction_date)"), "lastTransactionDate")
-          .where("t.user_id = :userId", { userId })
-          .andWhere("t.payee_id = :payeeId", { payeeId }),
+    // The payee's real transactions in the caller's scope, joined to their
+    // account; the breakdown adds its own select.
+    return readAccountTotalsInReportingCurrency(
+      m,
+      userId,
+      restrictToAccountScope(
+        realTransactionScope(
+          m
+            .createQueryBuilder(Transaction, "t")
+            .innerJoin(Account, "account", "account.id = t.account_id")
+            .where("t.user_id = :userId", { userId })
+            .andWhere("t.payee_id = :payeeId", { payeeId }),
+        ),
+        "t.account_id",
+        accountScope,
       ),
-      "t.account_id",
-      accountScope,
-    )
-      .groupBy("account.id")
-      .addGroupBy("account.name")
-      .addGroupBy("account.account_type")
-      .addGroupBy("account.currency_code")
-      .orderBy("COUNT(*)", "DESC")
-      .getRawMany<{
-        accountId: string;
-        accountName: string;
-        accountType: string;
-        currencyCode: string;
-        transactionCount: string;
-        total: string;
-        lastTransactionDate: string | null;
-      }>();
-
-    return rows.map((row) => ({
-      accountId: row.accountId,
-      accountName: row.accountName,
-      accountType: row.accountType,
-      currencyCode: row.currencyCode,
-      transactionCount: parseInt(row.transactionCount, 10),
-      total: roundMoney(Number(row.total)),
-      lastTransactionDate: row.lastTransactionDate ?? null,
-    }));
+      "t.amount",
+      "COUNT(*)",
+    );
   }
 
   private async getLargestTransaction(
@@ -200,8 +206,12 @@ export class PayeeDetailService {
     userId: string,
     payeeId: string,
     accountScope: readonly string[] | undefined,
-  ): Promise<PayeeLargestTransaction | null> {
-    const row = await restrictToAccountScope(
+  ): Promise<{
+    largestTransaction: PayeeLargestTransaction | null;
+    largestTransactionMissingRates: LargestMissingRates | null;
+  }> {
+    // One candidate per currency: amounts in two currencies do not compare.
+    const candidates = await restrictToAccountScope(
       realTransactionScope(
         m
           .createQueryBuilder(Transaction, "t")
@@ -213,16 +223,19 @@ export class PayeeDetailService {
           .addSelect("t.description", "description")
           .addSelect("account.id", "accountId")
           .addSelect("account.name", "accountName")
+          .addSelect("t.original_currency_code", "fx_original_currency")
+          .addSelect("t.exchange_rate", "fx_exchange_rate")
+          .distinctOn(["t.currency_code"])
           .where("t.user_id = :userId", { userId })
           .andWhere("t.payee_id = :payeeId", { payeeId }),
       ),
       "t.account_id",
       accountScope,
     )
-      .orderBy("ABS(t.amount)", "DESC")
+      .orderBy("t.currency_code")
+      .addOrderBy("ABS(t.amount)", "DESC")
       .addOrderBy("t.transaction_date", "DESC")
-      .limit(1)
-      .getRawOne<{
+      .getRawMany<{
         id: string;
         transactionDate: string;
         amount: string;
@@ -230,20 +243,37 @@ export class PayeeDetailService {
         description: string | null;
         accountId: string;
         accountName: string;
+        fx_original_currency: string | null;
+        fx_exchange_rate: string | null;
       }>();
 
+    const { largest: row, missingRates } = await rankLargestInReportingCurrency(
+      m,
+      userId,
+      candidates,
+    );
     if (!row) {
-      return null;
+      return {
+        largestTransaction: null,
+        largestTransactionMissingRates: missingRates,
+      };
     }
 
+    const places = await loadCurrencyPlacesForRead(m, [row.currencyCode]);
     return {
-      id: row.id,
-      transactionDate: row.transactionDate,
-      amount: roundMoney(Number(row.amount)),
-      currencyCode: row.currencyCode,
-      accountId: row.accountId,
-      accountName: row.accountName,
-      description: row.description ?? null,
+      largestTransaction: {
+        id: row.id,
+        transactionDate: row.transactionDate,
+        amount: roundMoney(
+          Number(row.amount),
+          moneyDecimalsForCode(places, row.currencyCode),
+        ),
+        currencyCode: row.currencyCode,
+        accountId: row.accountId,
+        accountName: row.accountName,
+        description: row.description ?? null,
+      },
+      largestTransactionMissingRates: null,
     };
   }
 

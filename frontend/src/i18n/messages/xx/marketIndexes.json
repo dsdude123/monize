@@ -11,6 +11,17 @@
     "AEX": "[XX-AEX-XX]",
     "FTSE_MIB": "[XX-FTSE MIB-XX]",
     "OMXS30": "[XX-OMX Stockholm 30-XX]",
+    "SMI": "[XX-SMI-XX]",
+    "IBEX_35": "[XX-IBEX 35-XX]",
+    "BEL_20": "[XX-BEL 20-XX]",
+    "PSI": "[XX-PSI-XX]",
+    "ISEQ_ALL_SHARE": "[XX-ISEQ All-Share-XX]",
+    "OSEBX": "[XX-Oslo Børs Benchmark Index-XX]",
+    "OMXC25": "[XX-OMX Copenhagen 25-XX]",
+    "OMXH25": "[XX-OMX Helsinki 25-XX]",
+    "ATX": "[XX-ATX-XX]",
+    "BIST_100": "[XX-BIST 100-XX]",
+    "ATHENS_GENERAL": "[XX-Athens General Composite-XX]",
     "EURO_STOXX_50": "[XX-EURO STOXX 50-XX]",
     "NIKKEI_225": "[XX-Nikkei 225-XX]",
     "HANG_SENG": "[XX-Hang Seng-XX]",
@@ -21,6 +32,14 @@
     "TAIEX": "[XX-TAIEX-XX]",
     "STI": "[XX-Straits Times Index-XX]",
     "SENSEX": "[XX-BSE SENSEX-XX]",
-    "NIFTY_50": "[XX-NIFTY 50-XX]"
+    "NIFTY_50": "[XX-NIFTY 50-XX]",
+    "NZX_50": "[XX-S&P/NZX 50-XX]",
+    "JAKARTA_COMPOSITE": "[XX-Jakarta Composite-XX]",
+    "KLCI": "[XX-FTSE Bursa Malaysia KLCI-XX]",
+    "KOSDAQ_COMPOSITE": "[XX-KOSDAQ Composite-XX]",
+    "JSE_TOP_40": "[XX-FTSE/JSE Top 40-XX]",
+    "IBOVESPA": "[XX-Ibovespa-XX]",
+    "IPC_MEXICO": "[XX-S&P/BMV IPC-XX]",
+    "TA_125": "[XX-TA-125-XX]"
   }
 }

@@ -71,7 +71,7 @@ export class ScheduledTransactionOverride {
     example: -150.0,
     description: "Overridden amount (null to use base amount)",
   })
-  @Column({ type: "decimal", precision: 20, scale: 4, nullable: true })
+  @Column({ type: "decimal", precision: 24, scale: 8, nullable: true })
   amount: number | null;
 
   @ApiPropertyOptional({
@@ -128,12 +128,27 @@ export class ScheduledTransactionOverride {
   })
   @Column({
     type: "decimal",
-    precision: 20,
-    scale: 4,
+    precision: 24,
+    scale: 8,
     name: "investment_total_amount",
     nullable: true,
   })
   investmentTotalAmount: number | null;
+
+  @ApiPropertyOptional({
+    description:
+      "This occurrence's auto-post choice: null follows the schedule, true posts it automatically, false leaves it for manual posting",
+  })
+  @Column({ type: "boolean", name: "auto_post", nullable: true })
+  autoPost: boolean | null;
+
+  /**
+   * An acting delegate wrote this override last: the occurrence's automatic
+   * posting skips the owner's structural rule actions (INV-RULE-001). Set
+   * from the verified identity only.
+   */
+  @Column({ type: "boolean", name: "written_by_delegate", default: false })
+  writtenByDelegate: boolean;
 
   @ApiProperty({ description: "When this override was created" })
   @CreateDateColumn({ name: "created_at", type: "timestamptz" })
@@ -176,5 +191,15 @@ export interface OverrideSplit {
     exchangeRateToCurrency?: string;
   };
   amount: number;
+  /**
+   * What a cross-currency transfer line is expected to credit its target,
+   * unsigned, in the target's currency, and the pair it was stated for
+   * (INV-SCHEDSPLITFX-002). The pair is derived on the server when the line is
+   * written; the figure applies only while the two accounts still have it
+   * (`applicableReceivedAmount`).
+   */
+  transferTargetAmount?: number | null;
+  transferTargetFromCurrency?: string | null;
+  transferTargetToCurrency?: string | null;
   memo?: string | null;
 }

@@ -1,5 +1,6 @@
 'use client';
 
+import type { FxConversion } from '@/lib/fx-conversion';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { Skeleton } from '@/components/ui/LoadingSkeleton';
 import {
@@ -16,6 +17,7 @@ import { Account } from '@/types/account';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { useExchangeRates } from '@/hooks/useExchangeRates';
 import { ReportToolbarActions } from '@/components/reports/ReportToolbarActions';
+import { ReportToolbar } from '@/components/reports/ReportToolbar';
 import { ReportAccountMultiSelect } from '@/components/reports/ReportAccountMultiSelect';
 import { SortableHeader } from '@/components/ui/SortableHeader';
 import { CAPTION_CLASS, CellLabel, PHONE_HEADER_CLASS } from '@/components/ui/Table';
@@ -28,11 +30,14 @@ import { useSortableTable, compareValues } from '@/hooks/useSortableTable';
 import { useReportData } from '@/hooks/useReportData';
 import { usePersistedAccountFilter } from '@/hooks/usePersistedAccountFilter';
 import { ReportError } from '@/components/reports/ReportError';
-import { FX_RATE_DISPLAY_DECIMALS } from '@/lib/format';
+import { FX_RATE_DISPLAY_DECIMALS, getDecimalPlacesForCurrency } from '@/lib/format';
+import { foldPageSums, pageRatio, pageSum, pageSumSign } from '@/lib/page-total';
 import { CHART_SERIES } from '@/lib/chart-colors';
 import { createLogger } from '@/lib/logger';
 import { useTranslations } from 'next-intl';
 import { resolvePdfColor } from '@/components/reports/resolve-pdf-color';
+import { CHART_TOOLTIP_CLASS } from '@/lib/chart-style';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 const logger = createLogger('CurrencyExposureReport');
 
@@ -184,10 +189,11 @@ function CustomTooltip({ active, payload, formatCurrencyFull, defaultCurrency, l
   labelConverted: string;
 }) {
   const { formatPercent } = useNumberFormat();
+  const t = useTranslations('reports');
   if (!active || !payload?.length) return null;
   const d = payload[0].payload;
   return (
-    <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg p-3">
+    <div className={CHART_TOOLTIP_CLASS}>
       <p className="font-medium text-gray-900 dark:text-gray-100">{d.currency}</p>
       <p className="text-sm text-gray-600 dark:text-gray-400">
         {labelNative} {formatCurrencyFull(d.nativeValue, d.currency)}
@@ -196,7 +202,7 @@ function CustomTooltip({ active, payload, formatCurrencyFull, defaultCurrency, l
         {labelConverted} {formatCurrencyFull(d.convertedValue, defaultCurrency)}
       </p>
       <p className="text-sm text-gray-500 dark:text-gray-400">
-        {formatPercent(d.percentage, 1)} of portfolio ({d.count} holding{d.count !== 1 ? 's' : ''})
+        {t('currencyExposure.tooltipShare', { percent: formatPercent(d.percentage, 1), count: d.count })}
       </p>
     </div>
   );
@@ -208,7 +214,7 @@ export function CurrencyExposureReport() {
   const t = useTranslations('reports');
   const tCommon = useTranslations('common');
   const { formatCurrencyCompact: formatCurrency, formatCurrency: formatCurrencyFull, formatPercent } = useNumberFormat();
-  const { defaultCurrency, convertToDefault, getRate } = useExchangeRates();
+  const { defaultCurrency, convertToDefault, conversionToDefault, getRate } = useExchangeRates();
   const [accounts, setAccounts] = useState<Account[]>([]);
   // Persisted so the report opens on the accounts the user last chose.
   const [selectedAccountIds, setSelectedAccountIds] = usePersistedAccountFilter(
@@ -244,8 +250,16 @@ export function CurrencyExposureReport() {
     [response],
   );
 
-  const allocationData = useMemo((): CurrencyAllocation[] => {
-    const currencyMap = new Map<string, { nativeValue: number; convertedValue: number; count: number }>();
+  // The page groups the holdings by currency, so each currency's figures and
+  // the total exist only here: the exact sum of the holdings read once (the
+  // native value at its own currency's places, the converted one at the
+  // display currency's), the total folding the currencies' exact sums, and
+  // each share divided from the exact sums (rule 8), never from the readings
+  // (`docs/specs/report-rounding-and-aggregation.md` section 7).
+  const places = getDecimalPlacesForCurrency(defaultCurrency);
+
+  const { allocationData, totalSum, foreignSum } = useMemo(() => {
+    const currencyMap = new Map<string, { native: number[]; converted: FxConversion[] }>();
 
     holdings.forEach((h) => {
       const currency = h.currencyCode;
@@ -255,37 +269,45 @@ export function CurrencyExposureReport() {
       // share of the portfolio.
       if (h.marketValue === null || h.marketValue === undefined) return;
       const nativeValue = h.marketValue;
-      const convertedValue = convertToDefault(nativeValue, currency);
+      // Folded exactly from the value and its rate (INV-REPORT-005).
+      const convertedValue = conversionToDefault(nativeValue, currency);
       if (convertedValue === null) return;
 
-      const existing = currencyMap.get(currency) || { nativeValue: 0, convertedValue: 0, count: 0 };
+      const existing = currencyMap.get(currency) ?? { native: [], converted: [] };
       currencyMap.set(currency, {
-        nativeValue: existing.nativeValue + nativeValue,
-        convertedValue: existing.convertedValue + convertedValue,
-        count: existing.count + 1,
+        native: [...existing.native, nativeValue],
+        converted: [...existing.converted, convertedValue],
       });
     });
 
-    const totalConverted = Array.from(currencyMap.values()).reduce((sum, v) => sum + v.convertedValue, 0);
+    const groups = Array.from(currencyMap.entries()).map(([currency, data]) => ({
+      currency,
+      native: pageSum(data.native, getDecimalPlacesForCurrency(currency)),
+      converted: pageSum(data.converted, places),
+      count: data.converted.length,
+    }));
+    const total = foldPageSums(groups.map((g) => g.converted), places);
+    const foreign = foldPageSums(
+      groups.filter((g) => g.currency !== defaultCurrency).map((g) => g.converted),
+      places,
+    );
     let colorIndex = 0;
 
-    return Array.from(currencyMap.entries())
-      .map(([currency, data]) => ({
-        currency,
-        nativeValue: data.nativeValue,
-        convertedValue: data.convertedValue,
-        percentage: totalConverted > 0 ? (data.convertedValue / totalConverted) * 100 : 0,
-        count: data.count,
-        color: CURRENCY_COLOURS[currency] || FALLBACK_COLOURS[colorIndex++ % FALLBACK_COLOURS.length],
-        rate: getRate(currency),
+    const rows: CurrencyAllocation[] = groups
+      .map((g) => ({
+        currency: g.currency,
+        nativeValue: g.native.value,
+        convertedValue: g.converted.value,
+        percentage: pageSumSign(total) > 0 ? (pageRatio(g.converted, total) ?? 0) * 100 : 0,
+        count: g.count,
+        color: CURRENCY_COLOURS[g.currency] || FALLBACK_COLOURS[colorIndex++ % FALLBACK_COLOURS.length],
+        rate: getRate(g.currency),
       }))
       .sort((a, b) => b.convertedValue - a.convertedValue);
-  }, [holdings, convertToDefault, getRate]);
+    return { allocationData: rows, totalSum: total, foreignSum: foreign };
+  }, [holdings, conversionToDefault, getRate, places, defaultCurrency]);
 
-  const totalPortfolioValue = useMemo(
-    () => allocationData.reduce((sum, a) => sum + a.convertedValue, 0),
-    [allocationData],
-  );
+  const totalPortfolioValue = totalSum.value;
 
   // Holdings allocationData had to leave out (mirrors its exclusion rules): an
   // unpriced holding, and -- worse for an exposure report -- a currency with no
@@ -336,10 +358,10 @@ export function CurrencyExposureReport() {
     return sorted;
   }, [allocationData, sortField, sortDirection]);
 
-  const foreignCurrencyExposure = useMemo(
-    () => allocationData.filter((a) => a.currency !== defaultCurrency).reduce((sum, a) => sum + a.convertedValue, 0),
-    [allocationData, defaultCurrency],
-  );
+  const foreignCurrencyExposure = foreignSum.value;
+  // The home currency's share, from the exact sums.
+  const homeShare =
+    pageSumSign(totalSum) > 0 ? (1 - (pageRatio(foreignSum, totalSum) ?? 0)) * 100 : 0;
 
   // Exhaustive over the sort field union, so a new field is a compile error
   // rather than a column with no control in either header -- and each entry
@@ -402,7 +424,7 @@ export function CurrencyExposureReport() {
   if (isLoading && response === null) {
     return (
       <div className="space-y-6">
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
+        <div className={`${CARD_CLASS} p-6`}>
           <div className="space-y-4">
             <Skeleton className="h-8 w-1/3" />
             <Skeleton className="h-64 w-full" />
@@ -414,7 +436,7 @@ export function CurrencyExposureReport() {
 
   if (allocationData.length === 0) {
     return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-8 text-center">
+      <div className={`${CARD_CLASS} p-8 text-center`}>
         <p className="text-gray-500 dark:text-gray-400">
           {t('currencyExposure.empty')}
         </p>
@@ -425,29 +447,32 @@ export function CurrencyExposureReport() {
   return (
     <div className="space-y-6">
       {/* Account Filter */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
-        <div className="flex flex-wrap gap-3 items-center justify-between">
-          {/* Full width on a phone, the toolbar's fixed width from `sm` up. */}
-          <div className="flex w-full flex-wrap gap-3 items-center sm:w-auto">
-            <ReportAccountMultiSelect
-              accounts={accounts}
-              value={selectedAccountIds}
-              onChange={setSelectedAccountIds}
-              mode="portfolio"
-              className="w-full sm:w-48"
+      <div className={`${CARD_CLASS} p-4`}>
+        <ReportToolbar
+          account={
+            <div className="flex w-full flex-wrap gap-3 items-center sm:w-auto">
+              <ReportAccountMultiSelect
+                accounts={accounts}
+                value={selectedAccountIds}
+                onChange={setSelectedAccountIds}
+                mode="portfolio"
+                className="w-full sm:w-48"
+              />
+            </div>
+          }
+          actions={
+            <ReportToolbarActions
+              onRefreshComplete={reload}
+              onExportPdf={handleExportPdf}
+              disabled={isLoading || !!error}
             />
-          </div>
-          <ReportToolbarActions
-            onRefreshComplete={reload}
-            onExportPdf={handleExportPdf}
-            disabled={isLoading || !!error}
-          />
-        </div>
+          }
+        />
       </div>
 
       {/* Summary Cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2 sm:gap-4">
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-3 sm:p-4">
+        <div className={`${CARD_CLASS} ui-rep-tile p-3 sm:p-4`}>
           <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400">{t('currencyExposure.totalPortfolio')}</p>
           <p className="text-lg sm:text-xl font-bold text-gray-900 dark:text-gray-100">
             <PartialTotal
@@ -458,24 +483,19 @@ export function CurrencyExposureReport() {
             </PartialTotal>
           </p>
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-3 sm:p-4">
+        <div className={`${CARD_CLASS} ui-rep-tile p-3 sm:p-4`}>
           <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400">{t('currencyExposure.currencies')}</p>
           <p className="text-lg sm:text-xl font-bold text-gray-900 dark:text-gray-100">
             {allocationData.length}
           </p>
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-3 sm:p-4">
+        <div className={`${CARD_CLASS} ui-rep-tile p-3 sm:p-4`}>
           <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400">{t('currencyExposure.homeCurrency', { defaultCurrency })}</p>
           <p className="text-lg sm:text-xl font-bold text-gray-900 dark:text-gray-100">
-            {formatPercent(
-              totalPortfolioValue > 0
-                ? (1 - foreignCurrencyExposure / totalPortfolioValue) * 100
-                : 0,
-              1,
-            )}
+            {formatPercent(homeShare, 1)}
           </p>
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-3 sm:p-4">
+        <div className={`${CARD_CLASS} ui-rep-tile p-3 sm:p-4`}>
           <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400">{t('currencyExposure.foreignExposure')}</p>
           <p className="text-lg sm:text-xl font-bold text-gray-900 dark:text-gray-100">
             {formatCurrency(foreignCurrencyExposure, defaultCurrency)}
@@ -494,7 +514,7 @@ export function CurrencyExposureReport() {
       )}
 
       {/* Pie Chart */}
-      <div ref={chartRef} className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 px-2 py-4 sm:p-6">
+      <div ref={chartRef} className={`${CARD_CLASS} px-2 py-4 sm:p-6`}>
         <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">
           {t('currencyExposure.currencyAllocation')}
         </h3>
@@ -573,7 +593,7 @@ export function CurrencyExposureReport() {
           value names its own column, so each one is self-describing in
           whatever order it is heard. Both are properties of the mechanism, not
           of this table. */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 overflow-hidden">
+      <div className={`${CARD_CLASS} overflow-hidden`}>
         <div className="overflow-x-auto">
           {/* Explicit roles: restyling `display` below `sm` strips the implicit
               table semantics, and these put them back (inert from `sm` up). */}

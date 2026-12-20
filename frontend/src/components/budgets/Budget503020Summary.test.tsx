@@ -14,6 +14,7 @@ const makeBudgetCategory = (overrides: Partial<BudgetCategory> = {}): BudgetCate
     isIncome: false,
     rolloverType: 'NONE',
     categoryGroup: null,
+    effectiveCategoryGroup: null,
     flexGroup: null,
     sortOrder: 0,
     category: { id: 'cat-1', name: 'Groceries' },
@@ -33,6 +34,47 @@ const makeBreakdown = (overrides: Partial<CategoryBreakdown> = {}): CategoryBrea
   }) as CategoryBreakdown;
 
 describe('Budget503020Summary', () => {
+  it.each([[-50, '0%'], [150, '100%']])('bounds group geometry while retaining the signed %s percent', (spent, width) => {
+    render(
+      <Budget503020Summary
+        budgetCategories={[makeBudgetCategory({ categoryGroup: 'NEED' })]}
+        categoryBreakdown={[makeBreakdown({ spent })]}
+        totalIncome={100}
+        formatCurrency={formatCurrency}
+      />,
+    );
+    expect(screen.getByText(`${spent}%`)).toBeInTheDocument();
+    expect(screen.getByText(formatCurrency(spent))).toBeInTheDocument();
+    const marker = screen.getByTitle('Target: 50%');
+    expect(marker.previousElementSibling).toHaveStyle({ width });
+  });
+
+  it('counts a line inheriting NEED from its category as Needs', () => {
+    render(
+      <Budget503020Summary
+        budgetCategories={[makeBudgetCategory({ id: 'bc-inh', categoryGroup: null, effectiveCategoryGroup: 'NEED' })]}
+        categoryBreakdown={[makeBreakdown({ budgetCategoryId: 'bc-inh', budgeted: 2500, spent: 2000 })]}
+        totalIncome={5000}
+        formatCurrency={formatCurrency}
+      />,
+    );
+    expect(screen.getByText('40%')).toBeInTheDocument();
+    expect(screen.getByText(formatCurrency(2000))).toBeInTheDocument();
+  });
+
+  it('lets a line\'s own group win over the inherited one', () => {
+    render(
+      <Budget503020Summary
+        budgetCategories={[makeBudgetCategory({ id: 'bc-own', categoryGroup: 'WANT', effectiveCategoryGroup: 'WANT' })]}
+        categoryBreakdown={[makeBreakdown({ budgetCategoryId: 'bc-own', budgeted: 1500, spent: 1500 })]}
+        totalIncome={5000}
+        formatCurrency={formatCurrency}
+      />,
+    );
+    // 1500 of 5000 is 30%: a single 30% share means one group, Wants, holds it.
+    expect(screen.getByText('30%')).toBeInTheDocument();
+  });
+
   it('renders all three group labels', () => {
     render(
       <Budget503020Summary

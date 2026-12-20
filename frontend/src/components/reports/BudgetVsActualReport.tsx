@@ -22,7 +22,13 @@ import { useChartMonthFormat } from '@/hooks/useChartMonthFormat';
 import { useTranslations } from 'next-intl';
 import { useReportData } from '@/hooks/useReportData';
 import { BudgetCategoryTrend } from '@/components/budgets/BudgetCategoryTrend';
+import { BudgetAnnualComparison } from '@/components/reports/BudgetAnnualComparison';
+import {
+  BudgetTrendPartialNote,
+  PartialTrendFigure,
+} from '@/components/budgets/PartialTrendFigure';
 import { ReportToolbarActions } from '@/components/reports/ReportToolbarActions';
+import { ReportToolbar } from '@/components/reports/ReportToolbar';
 import { ReportError } from '@/components/reports/ReportError';
 import { SortableHeader } from '@/components/ui/SortableHeader';
 import { CAPTION_CLASS, CellLabel, PHONE_HEADER_CLASS } from '@/components/ui/Table';
@@ -42,6 +48,9 @@ import { budgetFundsSeries, trendWindow } from '@/lib/budget-available-funds';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { SEGMENTED_GROUP_CLASS, segmentClass } from '@/components/ui/segmented-control';
 import { gainLossColor } from '@/lib/format';
+import { CHART_GRID_PROPS, CHART_TOOLTIP_CLASS } from '@/lib/chart-style';
+import { ChartActiveDot } from '@/components/ui/ChartActiveDot';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 const INCLUDE_TRANSFERS_STORAGE_KEY = 'monize-reports-budget-vs-actual-include-transfers';
 // The budget's own actual is not account-scoped, so the funding fetch is not
@@ -313,7 +322,11 @@ export function BudgetVsActualReport() {
     actual: {
       field: 'actual',
       label: t('budgetVsActual.colActual'),
-      value: (point) => formatCurrency(point.actual),
+      // The export marks a partial month in words; the screen uses the marker.
+      value: (point) =>
+        point.valuationComplete === false
+          ? `${formatCurrency(point.actual)} ${t('partialData.pdfSuffix')}`
+          : formatCurrency(point.actual),
       align: 'right',
     },
     variance: {
@@ -365,7 +378,7 @@ export function BudgetVsActualReport() {
 
   if (isLoading) {
     return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
+      <div className={`${CARD_CLASS} p-6`}>
         <div className="space-y-4">
           <Skeleton className="h-8 w-1/3" />
           <Skeleton className="h-64 w-full" />
@@ -376,7 +389,7 @@ export function BudgetVsActualReport() {
 
   if (budgets.length === 0) {
     return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6 text-center">
+      <div className={`${CARD_CLASS} p-6 text-center`}>
         <p className="text-gray-500 dark:text-gray-400">
           {t('budgetVsActual.noBudgets')}
         </p>
@@ -387,7 +400,7 @@ export function BudgetVsActualReport() {
   const defaultTooltip = ({ active, payload, label }: { active?: boolean; payload?: readonly any[]; label?: unknown }) => {
     if (!active || !payload || payload.length === 0) return null;
     return (
-      <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg p-3">
+      <div className={CHART_TOOLTIP_CLASS}>
         <p className="text-sm font-medium text-gray-900 dark:text-gray-100 mb-1">{formatChartMonth(String(label))}</p>
         {payload.map((entry, idx) => (
           <p key={(entry.dataKey as string) ?? entry.name ?? idx} className="text-sm" style={{ color: entry.color }}>
@@ -412,9 +425,9 @@ export function BudgetVsActualReport() {
   return (
     <div className="space-y-6">
       {/* Controls */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
-        <div className="flex flex-wrap gap-4 items-center justify-between">
-          <div className="flex items-center gap-3">
+      <div className={`${CARD_CLASS} p-4`}>
+        <ReportToolbar
+          account={
             <select
               value={selectedBudgetId}
               onChange={(e) => setSelectedBudgetId(e.target.value)}
@@ -426,6 +439,8 @@ export function BudgetVsActualReport() {
                 </option>
               ))}
             </select>
+          }
+          dateRange={
             <select
               value={months}
               onChange={(e) => setMonths(Number(e.target.value))}
@@ -436,30 +451,31 @@ export function BudgetVsActualReport() {
               <option value={12}>{t('budgetVsActual.months12')}</option>
               <option value={24}>{t('budgetVsActual.months24')}</option>
             </select>
-          </div>
+          }
+          actions={
+            <ReportToolbarActions onExportPdf={handleExportPdf} />
+          }
+        >
           {viewMode === 'overview' && <TaggedFundsControls filter={fundsFilter} />}
-          <div className="flex items-center gap-2">
-            <div className={SEGMENTED_GROUP_CLASS} role="group" aria-label={t('reportPage.viewLabel')}>
-              <button
-                type="button"
-                onClick={() => setViewMode('overview')}
-                aria-pressed={viewMode === 'overview'}
-                className={segmentClass(viewMode === 'overview')}
-              >
-                {t('budgetVsActual.viewOverview')}
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('categories')}
-                aria-pressed={viewMode === 'categories'}
-                className={segmentClass(viewMode === 'categories')}
-              >
-                {t('budgetVsActual.viewByCategory')}
-              </button>
-            </div>
+          <div className={SEGMENTED_GROUP_CLASS} role="group" aria-label={t('reportPage.viewLabel')}>
+            <button
+              type="button"
+              onClick={() => setViewMode('overview')}
+              aria-pressed={viewMode === 'overview'}
+              className={segmentClass(viewMode === 'overview')}
+            >
+              {t('budgetVsActual.viewOverview')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('categories')}
+              aria-pressed={viewMode === 'categories'}
+              className={segmentClass(viewMode === 'categories')}
+            >
+              {t('budgetVsActual.viewByCategory')}
+            </button>
           </div>
-          <ReportToolbarActions onExportPdf={handleExportPdf} />
-        </div>
+        </ReportToolbar>
       </div>
 
       {showFunds && (
@@ -472,7 +488,7 @@ export function BudgetVsActualReport() {
 
       {/* Chart */}
       {viewMode === 'overview' ? (
-        <div ref={chartRef} className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 px-2 py-4 sm:p-6">
+        <div ref={chartRef} className={`${CARD_CLASS} px-2 py-4 sm:p-6`}>
           {trendData.length === 0 ? (
             <EmptyState title={t('budgetVsActual.noData')} />
           ) : (
@@ -480,7 +496,7 @@ export function BudgetVsActualReport() {
               <div className="h-80">
                 <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                   <BarChart data={chartData}>
-                    <CartesianGrid strokeDasharray="3 3" className="opacity-30" />
+                    <CartesianGrid {...CHART_GRID_PROPS} />
                     <XAxis dataKey="monthKey" tick={{ fontSize: 12 }} tickFormatter={(value: string) => formatChartMonth(value)} />
                     <YAxis tickFormatter={(v) => formatCurrency(v)} tick={{ fontSize: 12 }} />
                     <Tooltip content={tooltipContent} />
@@ -505,7 +521,7 @@ export function BudgetVsActualReport() {
                 <div className="h-48">
                   <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                     <LineChart data={trendData}>
-                      <CartesianGrid strokeDasharray="3 3" className="opacity-30" />
+                      <CartesianGrid {...CHART_GRID_PROPS} />
                       <XAxis dataKey="monthKey" tick={{ fontSize: 12 }} tickFormatter={(value: string) => formatChartMonth(value)} />
                       <YAxis tickFormatter={(v) => formatCurrency(v)} tick={{ fontSize: 12 }} />
                       <Tooltip
@@ -513,7 +529,7 @@ export function BudgetVsActualReport() {
                           if (!active || !payload) return null;
                           const variance = payload[0]?.value as number;
                           return (
-                            <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg p-3">
+                            <div className={CHART_TOOLTIP_CLASS}>
                               <p className="text-sm font-medium text-gray-900 dark:text-gray-100">{formatChartMonth(String(label))}</p>
                               <p className={`text-sm font-medium ${gainLossColor(-variance)}`}>
                                 {t('budgetVsActual.tooltipVariance')} {variance > 0 ? '+' : ''}{formatCurrency(variance)}
@@ -523,6 +539,7 @@ export function BudgetVsActualReport() {
                         }}
                       />
                       <Line
+                        activeDot={ChartActiveDot}
                         type="monotone"
                         dataKey="variance"
                         stroke={chartColors.warning}
@@ -625,7 +642,9 @@ export function BudgetVsActualReport() {
                         </td>
                         <td role="cell" className={`col-start-3 row-start-1 text-gray-600 dark:text-gray-400 ${cellPadding(columns.actual)} ${MONEY_CELL}`}>
                           <CellLabel className={CAPTION_CLASS}>{columns.actual.label}</CellLabel>
-                          {formatCurrency(point.actual)}
+                          <PartialTrendFigure points={[point]}>
+                            {formatCurrency(point.actual)}
+                          </PartialTrendFigure>
                         </td>
                         {/* The variance takes the middle of line 1 beside the
                             month: it is the figure the row is read for. */}
@@ -645,11 +664,21 @@ export function BudgetVsActualReport() {
                   </tbody>
                 </table>
               </div>
+              <BudgetTrendPartialNote points={trendData} />
             </>
           )}
         </div>
       ) : (
-        <BudgetCategoryTrend data={categoryData} formatCurrency={formatCurrency} />
+        <>
+          <BudgetCategoryTrend data={categoryData} formatCurrency={formatCurrency} />
+          {/* The year of the budget's plan beside its actuals (issue #3096). */}
+          {selectedBudgetId && (
+            <BudgetAnnualComparison
+              budgetId={selectedBudgetId}
+              budgetName={budgets.find((b) => b.id === selectedBudgetId)?.name ?? ''}
+            />
+          )}
+        </>
       )}
     </div>
   );

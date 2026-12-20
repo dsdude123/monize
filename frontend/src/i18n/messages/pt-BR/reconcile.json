@@ -1,5 +1,6 @@
 {
   "title": "Reconciliar conta",
+  "eyebrow": "Folha de conciliação",
   "subtitle": "Confira seus registros com o extrato bancário",
   "subtitleActive": "Reconciliando: {name}",
   "setup": {
@@ -10,6 +11,15 @@
     "statementDateLabel": "Data do extrato",
     "statementBalanceLabel": "Saldo final do extrato",
     "start": "Iniciar reconciliação"
+  },
+  "previousStatement": {
+    "balance": "O extrato anterior ({date}) terminou em {amount}. Este extrato deve abrir com esse saldo.",
+    "balanceShort": "Anterior: {amount} em {date}",
+    "noBalance": "O extrato anterior ({date}) foi registrado sem saldo final.",
+    "noBalanceShort": "Anterior ({date}): nenhum saldo registrado",
+    "none": "Não há nenhum extrato anterior registrado para esta conta.",
+    "loadFailed": "Não foi possível carregar o extrato anterior.",
+    "retry": "Tentar novamente"
   },
   "summary": {
     "statementBalance": "Saldo do extrato",
@@ -52,7 +62,13 @@
     "noPayment": "Não foi encontrado nenhum pagamento agendado para esta conta. Deseja criar um para o saldo reconciliado de <b>{amount}</b>?",
     "createPayment": "Criar pagamento agendado",
     "backToAccounts": "Voltar às contas",
-    "reconcileAnother": "Reconciliar outra conta"
+    "reconcileAnother": "Reconciliar outra conta",
+    "viewStatements": "Ver os extratos desta conta"
+  },
+  "statementFiles": {
+    "hint": "Mantenha o extrato de {date} com esta conta. Adicionar um arquivo registra o extrato.",
+    "add": "Adicionar arquivos do extrato",
+    "ensureFailed": "Falha ao registrar o extrato"
   },
   "toasts": {
     "loadAccountsFailed": "Falha ao carregar contas",
@@ -76,6 +92,8 @@
     "title": "Excluir Transação",
     "message": "Excluir esta transação? Ela será removida da conta e desta reconciliação.",
     "transferTitle": "Excluir Transferência",
+    "splitLegTitle": "Remover transferência da divisão",
+    "splitLegMessage": "Esta transferência é uma linha de uma transação dividida {hasPayee, select, true {com {payee} } other {}}de {date}. Excluí-la remove apenas esta linha e recalcula o total da divisão. A divisão e as outras linhas dela permanecem. Também é removida desta conciliação.",
     "transferMessage": "Excluir esta transferência? Os dois lados são removidos, nesta conta e na outra."
   },
   "stale": {

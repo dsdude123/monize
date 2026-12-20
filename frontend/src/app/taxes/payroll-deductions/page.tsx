@@ -9,6 +9,8 @@ import { ChevronLeftIcon, ChevronDownIcon, ReceiptPercentIcon } from '@heroicons
 import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { PageLayout } from '@/components/layout/PageLayout';
+import { useTaxToolSwitcher } from '@/components/taxes/TaxToolSwitcher';
+import { EntitySwitcher } from '@/components/ui/EntitySwitcher';
 import { PayrollDeductionPreviousPeriods } from '@/components/taxes/PayrollDeductionPreviousPeriods';
 import { PayrollDeductionRuleList } from '@/components/taxes/PayrollDeductionRuleList';
 import { PayrollDeductionYearToDate } from '@/components/taxes/PayrollDeductionYearToDate';
@@ -31,7 +33,7 @@ import { TOUR_ANCHORS, tourAnchor } from '@/lib/tours/anchors';
 import type { Category } from '@/types/category';
 import type { CreatePayrollDeductionRulesData, PayrollDeductionRule } from '@/types/payroll-deduction';
 import type { ScheduledTransaction } from '@/types/scheduled-transaction';
-import { docsUrl } from '@/lib/docs-links';
+import { useMobileAddAction } from '@/store/mobileAddActionStore';
 
 const PayrollDeductionRuleForm = dynamic(
   () => import('@/components/taxes/PayrollDeductionRuleForm').then((m) => m.PayrollDeductionRuleForm),
@@ -50,6 +52,7 @@ export default function PayrollDeductionsPage() {
 
 function PayrollDeductionsContent() {
   const t = useTranslations('taxes.payroll');
+  const switcher = useTaxToolSwitcher('payrollDeductions');
   const tc = useTranslations('common');
   const [rules, setRules] = useState<PayrollDeductionRule[]>([]);
   const [scheduled, setScheduled] = useState<ScheduledTransaction[]>([]);
@@ -142,6 +145,8 @@ function PayrollDeductionsContent() {
     }
   };
 
+  useMobileAddAction(t('newButton'), openCreate);
+
   return (
     <PageLayout>
       <main className="px-4 sm:px-6 lg:px-12 pt-6 pb-8">
@@ -155,7 +160,9 @@ function PayrollDeductionsContent() {
         <PageHeader
           title={t('title')}
           subtitle={t('subtitle')}
-          helpUrl={docsUrl('payrollDeductions')}
+          help='payrollDeductions'
+          titleAdornment={<EntitySwitcher {...switcher} />}
+          collapsedSwitcher={switcher}
           actions={
             <Button onClick={openCreate} {...tourAnchor(TOUR_ANCHORS.payrollNewRuleButton)}>
               {t('newButton')}
@@ -167,9 +174,9 @@ function PayrollDeductionsContent() {
           isOpen={showForm}
           onClose={close}
           {...modalProps}
-          maxWidth="lg"
+          // Wide enough for the next period's labels to sit on one line.
+          maxWidth="3xl"
           padding="md"
-          allowOverflow
           title={isEditing ? t('modal.editTitle') : t('modal.newTitle')}
         >
           <PayrollDeductionRuleForm
@@ -207,6 +214,7 @@ function PayrollDeductionsContent() {
               title={t('emptyState.title')}
               description={t('emptyState.body')}
               action={<Button onClick={openCreate}>{t('emptyState.createButton')}</Button>}
+              help='payrollDeductionRules'
             />
           ) : (
             <PayrollDeductionRuleList rules={rules} onEdit={openEdit} onDelete={setDeleteRule} />

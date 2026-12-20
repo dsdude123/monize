@@ -1,3 +1,4 @@
+import { FxAggregate } from "../common/fx-aggregate";
 import { PortfolioService } from "./portfolio.service";
 import { PortfolioCalculationService } from "./portfolio-calculation.service";
 import { Holding } from "./entities/holding.entity";
@@ -44,6 +45,7 @@ describe("PortfolioService", () => {
   let investmentTransactionRepository: Record<string, jest.Mock>;
   let accountsRepository: Record<string, jest.Mock>;
   let prefRepository: Record<string, jest.Mock>;
+  let storedZone: string;
   let exchangeRateService: Record<string, jest.Mock>;
   let yahooFinanceService: Record<string, jest.Mock>;
   let quoteProviderRegistry: { resolveForSecurity: jest.Mock };
@@ -332,10 +334,15 @@ describe("PortfolioService", () => {
     // Every raw statement now runs through the transaction manager. Route it
     // back to the two mocks the assertions already use -- price history vs.
     // everything else -- so each test's fixtures stay independent.
+    storedZone = "UTC";
     manager.query.mockImplementation((sql: string, params?: unknown[]) =>
-      /security_prices/.test(sql)
-        ? securityPriceRepository.query(sql, params)
-        : accountsRepository.query(sql, params),
+      /FROM user_preferences/.test(sql) && /last_client_timezone/.test(sql)
+        ? Promise.resolve([
+            { timezone: storedZone, last_client_timezone: null },
+          ])
+        : /security_prices/.test(sql)
+          ? securityPriceRepository.query(sql, params)
+          : accountsRepository.query(sql, params),
     );
 
     bondValuation = { valueByAccount: jest.fn() };
@@ -387,6 +394,24 @@ describe("PortfolioService", () => {
       expect(securityPriceRepository.query).not.toHaveBeenCalled();
     });
 
+    it("bounds a background caller by the user's stored-zone today, not the server date", async () => {
+      jest.useFakeTimers({ now: new Date("2026-12-06T12:00:00.000Z") });
+      try {
+        storedZone = "Pacific/Kiritimati";
+        securityPriceRepository.query.mockResolvedValue([]);
+
+        await requestContextStorage.run({ userId: "u1" }, () =>
+          service.getLatestPrices(["sec-1"]),
+        );
+
+        const [sql, params] = securityPriceRepository.query.mock.calls[0];
+        expect(sql).toContain("DISTINCT ON");
+        expect(params[1]).toBe("2026-12-07");
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it("returns a map of securityId to close price", async () => {
       securityPriceRepository.query.mockResolvedValue([
         {
@@ -408,7 +433,11 @@ describe("PortfolioService", () => {
       expect(result.size).toBe(2);
       expect(securityPriceRepository.query).toHaveBeenCalledWith(
         expect.stringContaining("DISTINCT ON"),
-        [["sec-1", "sec-2"]],
+        [
+          ["sec-1", "sec-2"],
+          expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+          expect.arrayContaining(["manual", "buy"]),
+        ],
       );
     });
 
@@ -446,6 +475,57 @@ describe("PortfolioService", () => {
       const result = await service.getInvestmentAccounts(userId);
 
       expect(result).toHaveLength(0);
+    });
+  });
+
+  // INV-REPORT-005: the foreign-account view's figures are folded from the
+  // accounts' exact sums and read once at their shared currency's places.
+  // Two accounts each worth 1.00249 in USD with cash of 0.0025 are worth
+  // 2.00998 together, which reads 2.01; their readings (1.00 each, or the
+  // client's 1.0025 + 0.0025 per account) added to 2.00 or 2.02.
+  describe("accountCurrencyTotals", () => {
+    const exactOf = (...parts: number[]) => {
+      const agg = new FxAggregate();
+      for (const part of parts) agg.addConverted(part);
+      return agg;
+    };
+    const sums = () => ({
+      cash: exactOf(0.0025),
+      netInvested: exactOf(0.5),
+      costBasis: exactOf(0.5),
+      marketValue: exactOf(1.00249),
+      gainValue: exactOf(1.00249),
+      gainCost: exactOf(0.5),
+    });
+    const acct = (accountId: string, currencyCode = "USD") =>
+      ({ accountId, currencyCode, valuationComplete: true }) as never;
+    const totals = (accounts: never[]) =>
+      (service as any).accountCurrencyTotals(
+        accounts,
+        new Map([
+          ["a", sums()],
+          ["b", sums()],
+        ]),
+      );
+
+    it("folds every account in the shared currency and reads each figure once", async () => {
+      expect(await totals([acct("a"), acct("b")])).toEqual({
+        currencyCode: "USD",
+        valuationComplete: true,
+        knownCashValue: 0.01,
+        knownHoldingsValue: 2,
+        knownCostBasis: 1,
+        knownNetInvested: 1,
+        knownPortfolioValue: 2.01,
+        knownGainLoss: 1,
+        gainCostBasis: 1,
+        knownGainLossPercent: expect.closeTo((1.00498 / 1) * 100, 8),
+        knownGainOverNetInvested: 1.01,
+      });
+    });
+
+    it("is null over accounts in several currencies", async () => {
+      expect(await totals([acct("a"), acct("b", "CAD")])).toBeNull();
     });
   });
 
@@ -494,7 +574,35 @@ describe("PortfolioService", () => {
         expect(result.totalCostBasis).toBe(2025 + 4000);
 
         expect(result.totalPortfolioValue).toBe(
-          result.totalCashValue + result.totalHoldingsValue,
+          (result.totalCashValue ?? NaN) + (result.totalHoldingsValue ?? NaN),
+        );
+      });
+
+      it("reads each total once at the reporting currency's places (issue #2410)", async () => {
+        // AAPL at 175.000369 USD: 10 x 175.000369 x 1.35 = 2362.5049815 CAD,
+        // which reads 2362.50, where its four-place reading 2362.5050 showed
+        // as 2362.51. The portfolio is cash and holdings folded before either
+        // is rounded: 5000 + 2362.5049815 + 4750 = 12112.5049815, 12112.50.
+        securityPriceRepository.query.mockResolvedValue([
+          {
+            security_id: "sec-1",
+            close_price: "175.000369",
+            price_date: "2026-02-07",
+          },
+          { security_id: "sec-2", close_price: "95", price_date: "2026-02-07" },
+        ]);
+
+        const result = await service.getPortfolioSummary(userId);
+
+        expect(result.totalHoldingsValue).toBe(7112.5);
+        expect(result.totalPortfolioValue).toBe(12112.5);
+        expect(result.totalGainLoss).toBe(1087.5);
+        expect(result.allocation.find((a) => a.symbol === "AAPL")?.value).toBe(
+          2362.5,
+        );
+        expect(result.totalGainLossPercent).toBeCloseTo(
+          (1087.5049815 / 6025) * 100,
+          10,
         );
       });
 
@@ -995,7 +1103,8 @@ describe("PortfolioService", () => {
         // were 1 CAD (audit P5-009). This assertion previously read
         // `toBe(10 * 175)` under the name "uses rate of 1 ...", documenting the
         // defect as intended behaviour.
-        expect(result.totalHoldingsValue).toBe(0);
+        expect(result.totalHoldingsValue).toBeNull();
+        expect(result.knownHoldingsValueSubtotal).toBe(0);
       });
 
       it("caches exchange rates for repeated conversions", async () => {
@@ -1555,18 +1664,30 @@ describe("PortfolioService", () => {
       ]);
       holdingsRepository.find.mockResolvedValue([]);
       securityPriceRepository.query.mockResolvedValue([]);
-      // The investment-flows aggregate: 1,000 EUR of buys, nothing sold.
+      // The investment-flows aggregate: 1,000 EUR of buys, nothing sold; and
+      // the same flow by day, which converts at its own date's rate (#2106).
       accountsRepository.query.mockImplementation(async (sql: string) =>
-        /investment_transactions/.test(sql)
+        /AS tx_date/.test(sql)
           ? [
               {
                 account_id: "acct-eur",
-                buys: "1000",
-                sells: "0",
-                income: "0",
+                tx_date: "2026-01-15",
+                amount_currency: "EUR",
+                settlement_currency: "EUR",
+                exchange_rate: "1",
+                flow: "1000",
               },
             ]
-          : [],
+          : /investment_transactions/.test(sql)
+            ? [
+                {
+                  account_id: "acct-eur",
+                  buys: "1000",
+                  sells: "0",
+                  income: "0",
+                },
+              ]
+            : [],
       );
       // No EUR->CAD rate in either direction.
       exchangeRateService.getLatestRate.mockResolvedValue(null);
@@ -1577,6 +1698,156 @@ describe("PortfolioService", () => {
       expect(result.fxComplete).toBe(false);
       // Growth over an unknown amount invested is not a growth rate.
       expect(result.cagr).toBeNull();
+      // Net invested is the only withheld total: each total reads its own
+      // aggregate, and the allocation (a value) is untouched by it.
+      expect(result.totalNetInvested).toBeNull();
+      expect(result.totalCashValue).toBe(0);
+      expect(result.totalHoldingsValue).toBe(0);
+      expect(result.totalCostBasis).toBe(0);
+      expect(result.totalPortfolioValue).toBe(0);
+      expect(result.totalGainOverNetInvested).toBeNull();
+      const allocation = await service.getAssetAllocation(userId);
+      expect(allocation.valuationComplete).toBe(true);
+      expect(allocation.fxComplete).toBe(true);
+      expect(allocation.missingRatePairs).toEqual([]);
+      expect(allocation.totalValue).toBe(0);
+    });
+
+    it("withholds only the cash total when only the cash cannot convert", async () => {
+      prefRepository.findOne.mockResolvedValue(mockPref);
+      accountsRepository.find.mockResolvedValue([
+        mockBrokerageAccount,
+        { ...mockCashAccount, currencyCode: "EUR" },
+      ]);
+      holdingsRepository.find.mockResolvedValue([mockHoldingVFV]);
+      securityPriceRepository.query.mockResolvedValue([
+        { security_id: "sec-2", close_price: "100", price_date: "2026-02-07" },
+      ]);
+      exchangeRateService.getLatestRate.mockResolvedValue(null);
+
+      const result = await service.getPortfolioSummary(userId);
+
+      expect(result.totalCashValue).toBeNull();
+      expect(result.totalPortfolioValue).toBeNull();
+      expect(result.totalHoldingsValue).toBe(5000);
+      expect(result.totalCostBasis).toBe(4000);
+      expect(result.totalGainLoss).toBe(1000);
+      // Each figure names its own pairs: the cash gap is not the holdings' or
+      // the cost's.
+      expect(result.cashMissingRatePairs).toEqual(["EUR->CAD"]);
+      expect(result.holdingsValueMissingRatePairs).toEqual([]);
+      expect(result.costBasisMissingRatePairs).toEqual([]);
+      expect(result.portfolioValueMissingRatePairs).toEqual(["EUR->CAD"]);
+      const allocation = await service.getAssetAllocation(userId);
+      expect(allocation.valuationComplete).toBe(false);
+      expect(allocation.missingRatePairs).toEqual(["EUR->CAD"]);
+      expect(allocation.pricesComplete).toBe(true);
+    });
+
+    it("withholds only the cost basis when only the cost cannot convert", async () => {
+      // A USD holding in a CAD account, reported in EUR: today's USD->EUR
+      // converts the value, but the cost is read through the account currency
+      // (USD->CAD), which has no rate. The known market value must not go null.
+      prefRepository.findOne.mockResolvedValue({
+        ...mockPref,
+        defaultCurrency: "EUR",
+      });
+      accountsRepository.find.mockResolvedValue([
+        { ...mockBrokerageAccount, linkedAccountId: null },
+      ]);
+      holdingsRepository.find.mockResolvedValue([mockHoldingAAPL]);
+      securityPriceRepository.query.mockResolvedValue([
+        { security_id: "sec-1", close_price: "100", price_date: "2026-02-07" },
+      ]);
+      exchangeRateService.getLatestRate.mockImplementation(
+        (from: string, to: string) =>
+          Promise.resolve(from === "USD" && to === "EUR" ? 0.9 : null),
+      );
+
+      const result = await service.getPortfolioSummary(userId);
+
+      expect(result.totalHoldingsValue).toBe(900);
+      expect(result.totalPortfolioValue).toBe(900);
+      expect(result.totalCostBasis).toBeNull();
+      // The gain needs both sides, so it is withheld with its percent.
+      expect(result.totalGainLoss).toBeNull();
+      expect(result.totalGainLossPercent).toBeNull();
+      expect(result.costBasisMissingRatePairs).toEqual(["USD->CAD"]);
+      expect(result.holdingsValueMissingRatePairs).toEqual([]);
+      expect(result.portfolioValueMissingRatePairs).toEqual([]);
+      const allocation = await service.getAssetAllocation(userId);
+      expect(allocation.valuationComplete).toBe(true);
+      expect(allocation.missingRatePairs).toEqual([]);
+      expect(allocation.totalValue).toBe(900);
+    });
+
+    it("converts net invested flows at each row's own date (issue #2106)", async () => {
+      prefRepository.findOne.mockResolvedValue(mockPref);
+      accountsRepository.find.mockResolvedValue([
+        {
+          ...mockBrokerageAccount,
+          id: "acct-eur",
+          name: "Europe - Brokerage",
+          currencyCode: "EUR",
+          linkedAccountId: null,
+        },
+      ]);
+      holdingsRepository.find.mockResolvedValue([]);
+      securityPriceRepository.query.mockResolvedValue([]);
+      // 1,000 EUR bought in January at 1.40 and 1,000 EUR in June at 1.50.
+      accountsRepository.query.mockImplementation(async (sql: string) =>
+        /AS tx_date/.test(sql)
+          ? [
+              {
+                account_id: "acct-eur",
+                tx_date: "2026-01-15",
+                amount_currency: "EUR",
+                settlement_currency: "EUR",
+                exchange_rate: "1",
+                flow: "1000",
+              },
+              {
+                account_id: "acct-eur",
+                tx_date: "2026-06-15",
+                amount_currency: "EUR",
+                settlement_currency: "EUR",
+                exchange_rate: "1",
+                flow: "1000",
+              },
+            ]
+          : /WITH pairs AS/.test(sql)
+            ? [
+                {
+                  from_currency: "EUR",
+                  to_currency: "CAD",
+                  rate: "1.4",
+                  rate_date: "2026-01-14",
+                },
+                {
+                  from_currency: "EUR",
+                  to_currency: "CAD",
+                  rate: "1.5",
+                  rate_date: "2026-06-14",
+                },
+              ]
+            : /investment_transactions/.test(sql)
+              ? [
+                  {
+                    account_id: "acct-eur",
+                    buys: "2000",
+                    sells: "0",
+                    income: "0",
+                  },
+                ]
+              : [],
+      );
+      // Today's rate, which the history must not be converted at.
+      exchangeRateService.getLatestRate.mockResolvedValue(2);
+
+      const result = await service.getPortfolioSummary(userId);
+
+      // 1,000 x 1.40 + 1,000 x 1.50, not 2,000 x 2.
+      expect(result.totalNetInvested).toBe(2900);
     });
 
     it("marks the valuation incomplete when a held position has no price (RR3-004)", async () => {
@@ -1612,6 +1883,23 @@ describe("PortfolioService", () => {
       expect(result.valuationComplete).toBe(false);
       // Growth to an unknown value is not a growth rate.
       expect(result.cagr).toBeNull();
+      // A subtotal is not a total (audit #2365 p): what the unpriced holding
+      // feeds is withheld, the partial travels in its own field, and what it
+      // does not feed (cash) stays known.
+      expect(result.totalHoldingsValue).toBeNull();
+      expect(result.knownHoldingsValueSubtotal).toBeGreaterThan(0);
+      expect(result.totalPortfolioValue).toBeNull();
+      expect(result.knownPortfolioValueSubtotal).toBeGreaterThan(0);
+      expect(result.totalGainLoss).toBeNull();
+      expect(result.totalGainOverNetInvested).toBeNull();
+      expect(result.totalCashValue).toBe(result.knownCashValueSubtotal);
+      expect(result.totalCashValue).not.toBeNull();
+      // The value gap leaves the cost and net invested known, and a gain's
+      // percent goes with the gain.
+      expect(result.totalCostBasis).not.toBeNull();
+      expect(result.totalNetInvested).not.toBeNull();
+      expect(result.totalGainLossPercent).toBeNull();
+      expect(result.knownGainLossPercentSubtotal).toBeGreaterThan(0);
     });
 
     it("stays complete when every held position is priced", async () => {
@@ -1664,8 +1952,10 @@ describe("PortfolioService", () => {
 
       const result = await service.getPortfolioSummary(userId);
 
-      expect(result.totalGainLoss).toBeCloseTo(337.5, 4);
-      expect(result.totalGainLossPercent).toBeCloseTo(16.6667, 3);
+      // The gain over the valued holdings is a subtotal while one is unpriced.
+      expect(result.totalGainLoss).toBeNull();
+      expect(result.knownGainLossSubtotal).toBeCloseTo(337.5, 4);
+      expect(result.knownGainLossPercentSubtotal).toBeCloseTo(16.6667, 3);
       expect(result.gainCostBasis).toBe(2025);
       expect(result.unpricedCostBasis).toBe(4000);
       expect(result.totalCostBasis).toBe(6025);
@@ -1702,7 +1992,7 @@ describe("PortfolioService", () => {
       const result = await service.getPortfolioSummary(userId);
 
       expect(result.totalGainLoss).toBeCloseTo(
-        result.totalHoldingsValue - result.totalCostBasis,
+        (result.totalHoldingsValue ?? NaN) - (result.totalCostBasis ?? NaN),
         4,
       );
       expect(result.gainCostBasis).toBe(result.totalCostBasis);
@@ -1772,6 +2062,34 @@ describe("PortfolioService", () => {
   });
 
   describe("getLlmSummary", () => {
+    it("withholds a total it cannot know and names the subtotal apart (audit #2365 p)", async () => {
+      prefRepository.findOne.mockResolvedValue(mockPref);
+      accountsRepository.find.mockResolvedValue([
+        mockBrokerageAccount,
+        mockCashAccount,
+      ]);
+      holdingsRepository.find.mockResolvedValue([
+        mockHoldingAAPL,
+        mockHoldingVFV,
+      ]);
+      securityPriceRepository.query.mockResolvedValue([
+        { security_id: "sec-1", close_price: "175", price_date: "2026-02-07" },
+      ]);
+      exchangeRateService.getLatestRate.mockImplementation(
+        (from: string, to: string) =>
+          Promise.resolve(from === "USD" && to === "CAD" ? 1.35 : null),
+      );
+
+      const result = await service.getLlmSummary(userId);
+
+      expect(result.valuationComplete).toBe(false);
+      expect(result.totalPortfolioValue).toBeNull();
+      expect(result.totalHoldingsValue).toBeNull();
+      expect(result.totalGainLoss).toBeNull();
+      expect(result.knownPortfolioValueSubtotal).toBeGreaterThan(0);
+      expect(result.unpricedSymbols).toEqual(["VFV.TO"]);
+    });
+
     it("attaches the country and asset-class look-through when asked", async () => {
       jest.spyOn(service, "getPortfolioSummary").mockResolvedValue({
         totalCashValue: 0,
@@ -1821,16 +2139,33 @@ describe("PortfolioService", () => {
       expect(result.lookThrough?.byAssetClass.unclassifiedPercentage).toBe(40);
     });
 
-    it("maps raw holdings into the compact LLM shape and rounds monetary and percentage values", async () => {
+    it("maps raw holdings into the compact LLM shape and rounds a holding's own figures and the percentages", async () => {
+      // The summary's totals and allocation arrive read once at the
+      // reporting currency's places (issue #2410): the LLM shape hands them on
+      // as they are, so the model reads what the screen shows.
       const getPortfolioSummary = jest
         .spyOn(service, "getPortfolioSummary")
         .mockResolvedValue({
-          totalCashValue: 100.12345,
-          totalHoldingsValue: 9900.56789,
-          totalCostBasis: 9000.1234,
+          totalCashValue: 100.12,
+          totalHoldingsValue: 9900.57,
+          totalCostBasis: 9000.12,
           totalNetInvested: 9000,
-          totalPortfolioValue: 10000.6913,
-          totalGainLoss: 900.5544,
+          totalPortfolioValue: 10000.69,
+          totalGainOverNetInvested: 1000.69,
+          totalGainLoss: 900.55,
+          knownCashValueSubtotal: 100.12,
+          knownHoldingsValueSubtotal: 9900.57,
+          knownCostBasisSubtotal: 9000.12,
+          knownNetInvestedSubtotal: 9000,
+          knownPortfolioValueSubtotal: 10000.69,
+          knownGainOverNetInvestedSubtotal: 1000.69,
+          knownGainLossSubtotal: 900.55,
+          knownGainLossPercentSubtotal: 0,
+          portfolioValueMissingRatePairs: [],
+          cashMissingRatePairs: [],
+          holdingsValueMissingRatePairs: [],
+          costBasisMissingRatePairs: [],
+          netInvestedMissingRatePairs: [],
           totalGainLossPercent: 10.123456,
           gainCostBasis: 9000.1234,
           unpricedCostBasis: 0,
@@ -1868,28 +2203,33 @@ describe("PortfolioService", () => {
             },
           ],
           holdingsByAccount: [],
+          accountCurrencyTotals: null,
           allocation: [
             {
               name: "AAPL",
               symbol: "AAPL",
               type: "security",
-              value: 1800.12345,
+              value: 1800.12,
               percentage: 18.56789,
             },
           ],
         });
 
+      prefRepository.findOne.mockResolvedValue(mockPref);
       const result = await service.getLlmSummary("user-1");
 
       expect(getPortfolioSummary).toHaveBeenCalledWith("user-1", undefined);
+      // The totals name the currency they are in, so a summary line can
+      // print it and its places (issue #2410).
+      expect(result.currency).toBe("CAD");
       // Not requested, so the extra holdings/FX pass is skipped entirely.
       expect(sectorWeightingService.getLlmLookThrough).not.toHaveBeenCalled();
       expect(result.lookThrough).toBeUndefined();
       expect(result.holdingCount).toBe(1);
-      expect(result.totalCashValue).toBe(100.1235);
-      expect(result.totalHoldingsValue).toBe(9900.5679);
-      expect(result.totalPortfolioValue).toBe(10000.6913);
-      expect(result.totalGainLoss).toBe(900.5544);
+      expect(result.totalCashValue).toBe(100.12);
+      expect(result.totalHoldingsValue).toBe(9900.57);
+      expect(result.totalPortfolioValue).toBe(10000.69);
+      expect(result.totalGainLoss).toBe(900.55);
       expect(result.totalGainLossPercent).toBe(10.12);
       expect(result.timeWeightedReturn).toBe(8.57);
       expect(result.cagr).toBeNull();
@@ -1912,13 +2252,13 @@ describe("PortfolioService", () => {
         name: "AAPL",
         symbol: "AAPL",
         type: "security",
-        value: 1800.1235,
+        value: 1800.12,
         percentage: 18.57,
       });
     });
 
-    it("passes accountIds filter through to getPortfolioSummary", async () => {
-      const spy = jest.spyOn(service, "getPortfolioSummary").mockResolvedValue({
+    it("keeps a coin account's eight places rather than rounding them to four (issue #2410)", async () => {
+      jest.spyOn(service, "getPortfolioSummary").mockResolvedValue({
         totalCashValue: 0,
         totalHoldingsValue: 0,
         totalCostBasis: 0,
@@ -1941,7 +2281,79 @@ describe("PortfolioService", () => {
         returnDiagnostics: EMPTY_RETURN_DIAGNOSTICS,
         cagr: null,
         holdings: [],
+        holdingsByAccount: [
+          {
+            accountId: "btc",
+            accountName: "Exchange",
+            currencyCode: "BTC",
+            cashAccountId: null,
+            cashBalance: 0,
+            holdings: [],
+            totalCostBasis: 0.1,
+            totalMarketValue: 0.12345678,
+            unpricedHoldingsCount: 0,
+            totalGainLoss: 0.02345678,
+            totalGainLossPercent: 23.45678,
+            gainCostBasis: 0.1,
+            unpricedCostBasis: 0,
+            fxComplete: true,
+            missingRatePairs: [],
+            pricesComplete: true,
+            unpricedSecurityIds: [],
+            valuationComplete: true,
+            netInvested: 0.1,
+          },
+        ],
+        accountCurrencyTotals: null,
+        allocation: [],
+      } as never);
+
+      const result = await service.getLlmSummary("user-1");
+
+      expect(result.holdingsByAccount[0].totalMarketValue).toBe(0.12345678);
+      expect(result.holdingsByAccount[0].totalGainLoss).toBe(0.02345678);
+    });
+
+    it("passes accountIds filter through to getPortfolioSummary", async () => {
+      const spy = jest.spyOn(service, "getPortfolioSummary").mockResolvedValue({
+        totalCashValue: 0,
+        totalHoldingsValue: 0,
+        totalCostBasis: 0,
+        totalNetInvested: 0,
+        totalPortfolioValue: 0,
+        totalGainOverNetInvested: 0,
+        totalGainLoss: 0,
+        knownCashValueSubtotal: 0,
+        knownHoldingsValueSubtotal: 0,
+        knownCostBasisSubtotal: 0,
+        knownNetInvestedSubtotal: 0,
+        knownPortfolioValueSubtotal: 0,
+        knownGainOverNetInvestedSubtotal: 0,
+        knownGainLossSubtotal: 0,
+        knownGainLossPercentSubtotal: 0,
+        portfolioValueMissingRatePairs: [],
+        cashMissingRatePairs: [],
+        holdingsValueMissingRatePairs: [],
+        costBasisMissingRatePairs: [],
+        netInvestedMissingRatePairs: [],
+        totalGainLossPercent: 0,
+        gainCostBasis: 0,
+        unpricedCostBasis: 0,
+        fxComplete: true,
+        missingRatePairs: [],
+        pricesComplete: true,
+        unpricedSecurityIds: [],
+        valuationComplete: true,
+        timeWeightedReturn: null,
+        timeWeightedReturnReasons: [],
+        timeWeightedReturnSince: null,
+        moneyWeightedReturn: null,
+        moneyWeightedReturnReasons: [],
+        returnDiagnostics: EMPTY_RETURN_DIAGNOSTICS,
+        cagr: null,
+        holdings: [],
         holdingsByAccount: [],
+        accountCurrencyTotals: null,
         allocation: [],
       });
 
@@ -1962,7 +2374,21 @@ describe("PortfolioService", () => {
         totalCostBasis: 0,
         totalNetInvested: 0,
         totalPortfolioValue: 100,
+        totalGainOverNetInvested: 100,
         totalGainLoss: 0,
+        knownCashValueSubtotal: 100,
+        knownHoldingsValueSubtotal: 0,
+        knownCostBasisSubtotal: 0,
+        knownNetInvestedSubtotal: 0,
+        knownPortfolioValueSubtotal: 100,
+        knownGainOverNetInvestedSubtotal: 100,
+        knownGainLossSubtotal: 0,
+        knownGainLossPercentSubtotal: 0,
+        portfolioValueMissingRatePairs: [],
+        cashMissingRatePairs: [],
+        holdingsValueMissingRatePairs: [],
+        costBasisMissingRatePairs: [],
+        netInvestedMissingRatePairs: [],
         totalGainLossPercent: 0,
         gainCostBasis: 0,
         unpricedCostBasis: 0,
@@ -1980,6 +2406,7 @@ describe("PortfolioService", () => {
         cagr: null,
         holdings: [],
         holdingsByAccount: [],
+        accountCurrencyTotals: null,
         allocation: [],
       });
 
@@ -1996,7 +2423,21 @@ describe("PortfolioService", () => {
         totalCostBasis: 0,
         totalNetInvested: 0,
         totalPortfolioValue: 100,
+        totalGainOverNetInvested: 100,
         totalGainLoss: 0,
+        knownCashValueSubtotal: 0,
+        knownHoldingsValueSubtotal: 100,
+        knownCostBasisSubtotal: 0,
+        knownNetInvestedSubtotal: 0,
+        knownPortfolioValueSubtotal: 100,
+        knownGainOverNetInvestedSubtotal: 100,
+        knownGainLossSubtotal: 0,
+        knownGainLossPercentSubtotal: 0,
+        portfolioValueMissingRatePairs: [],
+        cashMissingRatePairs: [],
+        holdingsValueMissingRatePairs: [],
+        costBasisMissingRatePairs: [],
+        netInvestedMissingRatePairs: [],
         totalGainLossPercent: 0,
         gainCostBasis: 0,
         unpricedCostBasis: 0,
@@ -2034,6 +2475,7 @@ describe("PortfolioService", () => {
           },
         ],
         holdingsByAccount: [],
+        accountCurrencyTotals: null,
         allocation: [],
       });
 
@@ -2051,7 +2493,21 @@ describe("PortfolioService", () => {
         totalCostBasis: 1500,
         totalNetInvested: 1500,
         totalPortfolioValue: 1800,
+        totalGainOverNetInvested: 300,
         totalGainLoss: 300,
+        knownCashValueSubtotal: 0,
+        knownHoldingsValueSubtotal: 1800,
+        knownCostBasisSubtotal: 1500,
+        knownNetInvestedSubtotal: 1500,
+        knownPortfolioValueSubtotal: 1800,
+        knownGainOverNetInvestedSubtotal: 300,
+        knownGainLossSubtotal: 300,
+        knownGainLossPercentSubtotal: 0,
+        portfolioValueMissingRatePairs: [],
+        cashMissingRatePairs: [],
+        holdingsValueMissingRatePairs: [],
+        costBasisMissingRatePairs: [],
+        netInvestedMissingRatePairs: [],
         totalGainLossPercent: 20,
         gainCostBasis: 1500,
         unpricedCostBasis: 0,
@@ -2098,12 +2554,15 @@ describe("PortfolioService", () => {
             ],
             totalCostBasis: 1500.1234,
             totalMarketValue: 1800.5678,
+            unroundedMarketValue: 1800.5678,
             unpricedHoldingsCount: 0,
             totalGainLoss: 300.4444,
             totalGainLossPercent: 20.123456,
             gainCostBasis: 1500.1234,
             unpricedCostBasis: 0,
             netInvested: 1500,
+            valueWithCash: 2050.69,
+            costBasisWithCash: 1750.25,
             // The real producer always sets these; a fixture without them is a row
             // the service could not have built.
             fxComplete: true,
@@ -2113,6 +2572,7 @@ describe("PortfolioService", () => {
             valuationComplete: true,
           },
         ],
+        accountCurrencyTotals: null,
         allocation: [],
       });
 
@@ -3017,6 +3477,84 @@ describe("PortfolioService", () => {
   });
 
   describe("getAssetAllocation", () => {
+    describe("an unpriced holding (audit #2365 l)", () => {
+      beforeEach(() => {
+        prefRepository.findOne.mockResolvedValue(mockPref);
+        accountsRepository.find.mockResolvedValue([
+          mockBrokerageAccount,
+          mockCashAccount,
+        ]);
+        holdingsRepository.find.mockResolvedValue([
+          mockHoldingAAPL,
+          mockHoldingVFV,
+        ]);
+        // Only AAPL has a price; VFV has none.
+        securityPriceRepository.query.mockResolvedValue([
+          {
+            security_id: "sec-1",
+            close_price: "175",
+            price_date: "2026-02-07",
+          },
+        ]);
+        exchangeRateService.getLatestRate.mockImplementation(
+          (from: string, to: string) =>
+            Promise.resolve(from === "USD" && to === "CAD" ? 1.35 : null),
+        );
+        accountsRepository.query.mockResolvedValue([]);
+      });
+
+      const expectPartial = (r: {
+        totalValue: number | null;
+        knownSubtotal: number;
+        pricesComplete: boolean;
+        fxComplete: boolean;
+        valuationComplete: boolean;
+        unpricedSecurityIds: string[];
+        allocation: Array<{ percentage: number; type: string }>;
+      }) => {
+        expect(r.pricesComplete).toBe(false);
+        expect(r.fxComplete).toBe(true);
+        expect(r.valuationComplete).toBe(false);
+        expect(r.unpricedSecurityIds).toEqual(["sec-2"]);
+        expect(r.totalValue).toBeNull();
+        expect(r.knownSubtotal).toBeGreaterThan(0);
+        // Percentages are over the known value, and say so through the flag.
+        const securities = r.allocation.filter((a) => a.type !== "cash");
+        expect(securities.length).toBeGreaterThan(0);
+      };
+
+      it("flags the allocation and withholds its total", async () => {
+        expectPartial(await service.getAssetAllocation(userId));
+      });
+
+      it("flags the by-tag allocation", async () => {
+        expectPartial(await service.getAllocationByTag(userId));
+      });
+
+      it("flags the by-tag-key allocation", async () => {
+        expectPartial(await service.getAllocationByTagKey(userId, "country"));
+      });
+    });
+
+    it("reports a complete allocation with its total", async () => {
+      prefRepository.findOne.mockResolvedValue(mockPref);
+      accountsRepository.find.mockResolvedValue([
+        mockBrokerageAccount,
+        mockCashAccount,
+      ]);
+      holdingsRepository.find.mockResolvedValue([mockHoldingVFV]);
+      securityPriceRepository.query.mockResolvedValue([
+        { security_id: "sec-2", close_price: "100", price_date: "2026-02-07" },
+      ]);
+      exchangeRateService.getLatestRate.mockResolvedValue(null);
+
+      const result = await service.getAssetAllocation(userId);
+
+      expect(result.valuationComplete).toBe(true);
+      expect(result.knownSubtotal).toBe(10000);
+      expect(result.totalValue).toBe(10000);
+    });
+
     it("delegates to getPortfolioSummary and extracts allocation", async () => {
       prefRepository.findOne.mockResolvedValue(mockPref);
       accountsRepository.find.mockResolvedValue([
@@ -3099,6 +3637,57 @@ describe("PortfolioService", () => {
       holdingsRepository.find.mockResolvedValue([]);
       securityPriceRepository.query.mockResolvedValue([]);
       investmentTransactionRepository.find.mockResolvedValue([]);
+    });
+
+    it("values the portfolio without the since-inception walk or any return field", async () => {
+      const valuation = await service.getPortfolioValuation(userId);
+
+      expect(
+        periodResultService.getInvestedResultSinceInception,
+      ).not.toHaveBeenCalled();
+      expect(valuation).toEqual(
+        expect.objectContaining({
+          holdings: expect.any(Array),
+          totalPortfolioValue: expect.any(Number),
+        }),
+      );
+      for (const field of [
+        "timeWeightedReturn",
+        "timeWeightedReturnReasons",
+        "timeWeightedReturnSince",
+        "moneyWeightedReturn",
+        "moneyWeightedReturnReasons",
+        "returnDiagnostics",
+        "cagr",
+      ]) {
+        expect(valuation).not.toHaveProperty(field);
+      }
+    });
+
+    it("builds the summary on the same valuation rather than working it out again", async () => {
+      const valuation = await service.getPortfolioValuation(userId);
+      const valuationReads = accountsRepository.find.mock.calls.length;
+
+      const summary = await service.getPortfolioSummary(userId);
+
+      expect(accountsRepository.find.mock.calls.length).toBe(valuationReads);
+      expect(summary).toMatchObject(valuation);
+      expect(summary).toHaveProperty("timeWeightedReturn");
+      expect(
+        periodResultService.getInvestedResultSinceInception,
+      ).toHaveBeenCalledTimes(1);
+    });
+
+    it("works the valuation out afresh once the user's entries are invalidated", async () => {
+      await service.getPortfolioValuation(userId);
+      const valuationReads = accountsRepository.find.mock.calls.length;
+
+      invalidatePortfolioSummary(userId);
+      await service.getPortfolioValuation(userId);
+
+      expect(accountsRepository.find.mock.calls.length).toBeGreaterThan(
+        valuationReads,
+      );
     });
 
     it("asks the invested measure for this scope and reporting currency, and does not fetch rates for it", async () => {
@@ -3411,6 +4000,79 @@ describe("PortfolioService", () => {
       expect(result.totalNetInvested).toBe(5500);
     });
 
+    it("folds net invested, the portfolio value and their difference from unrounded parts (issue #2410)", async () => {
+      // Cash 2000.006 and buys 5000.006 read 2000.01 and 5000.01 on their
+      // own; net invested is their exact sum, 6000.012, read once: 6000.01.
+      // The portfolio is 4750 + 2000.006 = 6750.006, 6750.01, and Total Gain
+      // is 6750.006 - 6000.012 = 749.994, 749.99, where the difference of the
+      // two readings is 750.00. CAGR divides the unrounded two.
+      accountsRepository.find.mockResolvedValue([
+        mockBrokerageAccount,
+        { ...mockCashAccount, currentBalance: 2000.006 },
+      ]);
+      holdingsRepository.find.mockResolvedValue([mockHoldingVFV]);
+      securityPriceRepository.query.mockResolvedValue([
+        { security_id: "sec-2", close_price: "95", price_date: "2026-02-07" },
+      ]);
+      let queryCallCount = 0;
+      accountsRepository.query.mockImplementation(() => {
+        queryCallCount++;
+        if (queryCallCount === 1) {
+          return [
+            {
+              account_id: "acct-brokerage-1",
+              buys: "5000.006",
+              sells: "1000",
+              income: "0",
+            },
+          ];
+        }
+        return [{ earliest: "2024-01-15" }];
+      });
+      const cagr = jest.spyOn(
+        (
+          service as unknown as {
+            calculationService: PortfolioCalculationService;
+          }
+        ).calculationService,
+        "calculateCAGR",
+      );
+
+      const result = await service.getPortfolioSummary(userId);
+
+      expect(result.totalNetInvested).toBe(6000.01);
+      expect(result.totalCashValue).toBe(2000.01);
+      expect(result.totalPortfolioValue).toBe(6750.01);
+      expect(result.totalGainOverNetInvested).toBe(749.99);
+      const [, , netInvested, portfolioValue] = cagr.mock.calls[0];
+      expect(netInvested).toBeCloseTo(6000.012, 9);
+      expect(portfolioValue).toBeCloseTo(6750.006, 9);
+    });
+
+    it("reads the portfolio value once over sub-cent cash and holdings (issue #2410)", async () => {
+      // Cash 5000.004 and holdings 7112.504 read 5000.00 and 7112.50; their
+      // sum of readings is 12112.50, the folded value 12112.508 is 12112.51.
+      accountsRepository.find.mockResolvedValue([
+        mockBrokerageAccount,
+        { ...mockCashAccount, currentBalance: 5000.004 },
+      ]);
+      holdingsRepository.find.mockResolvedValue([mockHoldingVFV]);
+      securityPriceRepository.query.mockResolvedValue([
+        {
+          security_id: "sec-2",
+          close_price: "142.25008",
+          price_date: "2026-02-07",
+        },
+      ]);
+      accountsRepository.query.mockResolvedValue([]);
+
+      const result = await service.getPortfolioSummary(userId);
+
+      expect(result.totalCashValue).toBe(5000);
+      expect(result.totalHoldingsValue).toBe(7112.5);
+      expect(result.totalPortfolioValue).toBe(12112.51);
+    });
+
     it("returns 0 netInvested when no investment flows exist", async () => {
       accountsRepository.find.mockResolvedValue([
         mockBrokerageAccount,
@@ -3559,7 +4221,8 @@ describe("PortfolioService", () => {
 
       // Total Gain (portfolio - netInvested) must be negative because the
       // USD price dropped between purchase and today.
-      const totalGain = result.totalPortfolioValue - result.totalNetInvested;
+      const totalGain =
+        (result.totalPortfolioValue ?? NaN) - (result.totalNetInvested ?? NaN);
       expect(totalGain).toBeLessThan(0);
       expect(totalGain).toBeCloseTo(-200.475, 2);
     });
@@ -3965,6 +4628,38 @@ describe("PortfolioService", () => {
         expect(bondValuation.valueByAccount).toHaveBeenCalledTimes(1);
       });
 
+      it("values a marketable coupon security at the stored price, not the engine's par (INV-BOND-005)", async () => {
+        bondValuation.valueByAccount.mockResolvedValue({
+          asOf: "2026-02-01",
+          accounts: new Map([
+            [
+              "acct-brokerage-1",
+              {
+                quantity: 10,
+                grossValue: "1000.00",
+                marketPriceRequired: true,
+              },
+            ],
+            [
+              "acct-brokerage-2",
+              {
+                quantity: 10,
+                grossValue: "1000.00",
+                marketPriceRequired: true,
+              },
+            ],
+          ]),
+        });
+
+        const result = await service.getAccountMarketValues(userId);
+
+        expect(result.get("acct-brokerage-1")?.marketValue).toBe(1177.4);
+        securityPriceRepository.query.mockResolvedValue([]);
+        const unpriced = await service.getAccountMarketValues(userId);
+        expect(unpriced.get("acct-brokerage-1")?.marketValue).toBeNull();
+        expect(unpriced.get("acct-brokerage-1")?.pricesComplete).toBe(false);
+      });
+
       it("marks an account whose lots have an unknown value as unpriced", async () => {
         bondValuation.valueByAccount.mockResolvedValue({
           asOf: "2026-02-01",
@@ -4187,6 +4882,31 @@ describe("PortfolioService", () => {
       // This is the legacy (holdings-table) branch, reached because the default
       // ledger mock is empty; production values a linked holding on the ledger
       // path, which the next test pins (its stored close, per day).
+    });
+
+    it("never asks a quote provider for a holding with automatic price updates disabled (#2302)", async () => {
+      accountsRepository.find.mockResolvedValue([mockBrokerageAccount]);
+      holdingsRepository.find.mockResolvedValue([
+        mockHoldingAAPL,
+        {
+          ...mockHoldingVFV,
+          security: {
+            ...mockSecurityVFV,
+            skipPriceUpdates: true,
+          } as any,
+        },
+      ]);
+      yahooFinanceService.fetchIntradaySeries.mockResolvedValue([
+        { timestamp: new Date("2026-05-06T13:30:00.000Z"), close: 100 },
+      ]);
+      exchangeRateService.getLatestRate.mockResolvedValue(1.4);
+
+      await service.getIntradayValueSeries(userId, { range: "1d" });
+
+      const asked = yahooFinanceService.fetchIntradaySeries.mock.calls.map(
+        ([symbol]: [string]) => symbol,
+      );
+      expect(asked).toEqual([mockSecurityAAPL.symbol]);
     });
 
     it("caches results for 60 seconds keyed by user/range/accounts/currency", async () => {
@@ -4923,7 +5643,21 @@ describe("PortfolioService", () => {
         totalCostBasis: 0,
         totalNetInvested: 0,
         totalPortfolioValue: 200,
+        totalGainOverNetInvested: 200,
         totalGainLoss: 0,
+        knownCashValueSubtotal: 50,
+        knownHoldingsValueSubtotal: 150,
+        knownCostBasisSubtotal: 0,
+        knownNetInvestedSubtotal: 0,
+        knownPortfolioValueSubtotal: 200,
+        knownGainOverNetInvestedSubtotal: 200,
+        knownGainLossSubtotal: 0,
+        knownGainLossPercentSubtotal: 0,
+        portfolioValueMissingRatePairs: [],
+        cashMissingRatePairs: [],
+        holdingsValueMissingRatePairs: [],
+        costBasisMissingRatePairs: [],
+        netInvestedMissingRatePairs: [],
         totalGainLossPercent: 0,
         gainCostBasis: 0,
         unpricedCostBasis: 0,
@@ -4941,6 +5675,7 @@ describe("PortfolioService", () => {
         cagr: null,
         holdings: [],
         holdingsByAccount: [],
+        accountCurrencyTotals: null,
         allocation: [
           {
             name: "Cash",
@@ -5365,6 +6100,14 @@ describe("PortfolioService", () => {
         cashByCurrency: new Map(Object.entries(d.cash ?? {})),
       })),
       securities: new Map(securities.map((sec) => [sec.id, sec])),
+      currency: "CAD",
+      readings: days.map((d) => {
+        const value = new FxAggregate();
+        value.addConverted(d.value);
+        const securitiesValue = new FxAggregate();
+        securitiesValue.addConverted(d.securitiesValue);
+        return { value, securitiesValue };
+      }),
     });
 
     const bar = (iso: string, close: number) => ({
@@ -5447,12 +6190,58 @@ describe("PortfolioService", () => {
         "2026-09-02T19:45:00.000Z",
         "2026-09-02T20:00:00.000Z",
       ]);
-      // The 15:45 bar is the last trade ...
-      expect(result.points[3].value).toBeCloseTo(qty * 38.575, 4);
-      // ... and the 16:00 point is the daily series' figure, to the cent.
-      expect(result.points[4].value).toBe(111541.4543);
-      expect(result.points[4].securitiesValue).toBe(111541.4543);
-      expect(result.points[1].value).toBe(111396.8957);
+      // The 15:45 bar is the last trade, read once at CAD's two places
+      // (INV-REPORT-005) ...
+      expect(result.points[3].value).toBe(111527);
+      // ... and the 16:00 point is the daily series' figure as the Portfolio
+      // Value report reads it, at the same places.
+      expect(result.points[4].value).toBe(111541.45);
+      expect(result.points[4].securitiesValue).toBe(111541.45);
+      expect(result.points[1].value).toBe(111396.9);
+    });
+
+    // INV-REPORT-005: a live bar is read once at the display currency's places
+    // from its exact sum. Two holdings of 1.00249 each are 2.00498, which reads
+    // 2.00; their four-place readings added to 2.0050, which reads 2.01. The
+    // breakdown's bands add up to the same total.
+    it("reads a live bar and its bands once from the exact sum", async () => {
+      netWorthService.getDailyInvestmentPositions.mockResolvedValue(
+        ledgerOf(
+          [
+            {
+              date: "2026-09-02",
+              quantities: { [xgro.id]: 1, [xcns.id]: 1 },
+              closes: { [xgro.id]: 1.00249, [xcns.id]: 1.00249 },
+              closeValues: { [xgro.id]: 1.00249, [xcns.id]: 1.00249 },
+              value: 2.00498,
+              securitiesValue: 2.00498,
+            },
+          ],
+          [xgro, xcns],
+        ),
+      );
+      seriesBySymbol({
+        "XGRO.TO": [bar("2026-09-02T19:45:00.000Z", 1.00249)],
+        "XCNS.TO": [bar("2026-09-02T19:45:00.000Z", 1.00249)],
+      });
+
+      const series = await service.getIntradayValueSeries(userId, {
+        range: "1m",
+      });
+      const breakdown = await service.getIntradayBreakdown(userId, {
+        range: "1m",
+      });
+
+      const at = (points: { timestamp: string }[]) =>
+        points.findIndex((p) => p.timestamp === "2026-09-02T19:45:00.000Z");
+      const live = series.points[at(series.points)];
+      expect(live.value).toBe(2);
+      expect(live.securitiesValue).toBe(2);
+      const band = breakdown.points[at(breakdown.points)];
+      expect(band.total).toBe(2);
+      expect(
+        Object.values(band.values).reduce((sum, v) => sum + v * 100, 0),
+      ).toBe(200);
     });
 
     it("marks a live bar pricesComplete false when a close-valued holding has no close", async () => {
@@ -6333,13 +7122,14 @@ describe("PortfolioService", () => {
           unrated: Set<string>,
         ) => (amount: number, currency: string, ts: number) => number;
       };
+    const ts = Date.parse("2026-05-06T13:30:00.000Z");
     const loadedWith = (spot: Array<[string, number]>) => ({
       currency: "CAD",
       fxByCurrency: new Map(),
       spotRate: new Map(spot),
       dailyRateIndex: new Map(),
+      timestamps: [ts],
     });
-    const ts = Date.parse("2026-05-06T13:30:00.000Z");
 
     it("answers null, not 1, so the holding is not valued at its face number", () => {
       const fxAt = privates().makeIntradayFxAt(loadedWith([]));
@@ -6356,14 +7146,45 @@ describe("PortfolioService", () => {
       expect(fxAt("JPY", ts)).toBeNull();
     });
 
+    it("prices a series with no bars at its latest spot only within the latest session", () => {
+      const fxAt = privates().makeIntradayFxAt({
+        ...loadedWith([]),
+        fxByCurrency: new Map([["USD", { times: [], rates: [], latest: 1.4 }]]),
+      });
+
+      expect(fxAt("USD", ts)).toBe(1.4);
+      // A bar from an earlier session, with no stored close for its date.
+      expect(fxAt("USD", Date.parse("2026-04-29T13:30:00.000Z"))).toBeNull();
+    });
+
+    it("keeps a session that crosses UTC midnight whole", () => {
+      // An ASX morning in AEDT opens at 23:00 UTC the day before.
+      const open = Date.parse("2026-05-05T23:00:00.000Z");
+      const close = Date.parse("2026-05-06T05:00:00.000Z");
+      const fxAt = privates().makeIntradayFxAt({
+        ...loadedWith([["USD->CAD", 1.4]]),
+        timestamps: [open, Date.parse("2026-05-06T01:00:00.000Z"), close],
+      });
+
+      expect(fxAt("USD", open)).toBe(1.4);
+    });
+
+    it("never prices an earlier session's bar at today's spot (issue #2106)", () => {
+      const fxAt = privates().makeIntradayFxAt(loadedWith([["USD->CAD", 1.4]]));
+      const lastWeek = Date.parse("2026-04-29T13:30:00.000Z");
+
+      // No intraday bar and no stored close for that date: unknown.
+      expect(fxAt("USD", lastWeek)).toBeNull();
+    });
+
     it("leaves the holding out of the point and records the currency for the warning", () => {
       const unrated = new Set<string>();
       const fxAt = privates().makeIntradayFxAt(loadedWith([["USD->CAD", 1.4]]));
       const contribution = privates().makeIntradayContribution(fxAt, unrated);
 
       // 100,000 JPY with no rate contributes nothing; it is not 100,000 CAD.
-      expect(contribution(100000, "JPY", ts)).toBe(0);
-      expect(contribution(100, "USD", ts)).toBe(1400000);
+      expect(contribution(100000, "JPY", ts)).toBeNull();
+      expect(contribution(100, "USD", ts)).toBe(140);
       expect([...unrated]).toEqual(["JPY"]);
     });
   });

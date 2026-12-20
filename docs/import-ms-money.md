@@ -23,7 +23,9 @@ confirmation word and re-enter your password, and it cannot be undone.
 decades of finances costs nothing.
 
 **Money 97, 98 and 99 files import directly**, with no conversion step,
-recurring bills included. A scheduled payment Money recorded with no account to
+recurring bills included. So do Money 2000 and 2001 recurring bills, which those
+versions keep the same way: the pending next occurrence becomes the bill's next
+due date, not a transaction. A scheduled payment Money recorded with no account to
 pay from (Money 99 can leave a scheduled loan payment that way) cannot become a
 bill and is listed as skipped. An investment account's "Other income" and "Other expenses" arrive as ordinary
 categorized transactions in its cash account, because Monize has no investment
@@ -95,7 +97,8 @@ and import the resulting `.mny`.
 - **Accounts** of every type, with opening balances, currencies, and closed and
   favourite flags. A Money investment account becomes Monize's linked cash and
   brokerage pair, matching how Money itself stores them. Money's watch accounts
-  ("Investments to Watch") are created excluded from net worth, since they track
+  ("Investments to Watch", "Anlagefavoriten" in German Money 2000) are created
+  excluded from net worth, and start unticked when they hold nothing, since they track
   quotes rather than money you hold.
 - **Transactions**, including splits, reference numbers, memos, and the
   cleared/reconciled status of each. Voided transactions are imported as voided
@@ -113,6 +116,18 @@ and import the resulting `.mny`.
   funded from elsewhere, and no row at all for a trade that was one line of a
   larger transaction -- there the purchase appears as an investment line inside
   that transaction's splits.
+- **Fees and categories on investment transactions**
+  (`docs/specs/investment-charges.md` section 7.4). A trade's commission becomes
+  its one uncategorized fee line. A dividend's, interest payment's or capital
+  gain's category becomes the income category of the investment transaction,
+  when it is an Income category; the cash row the trade writes carries no
+  category. A category Money gave a buy, a sale or a redemption, which sat on
+  its cash row before, has nowhere to go: the row imports without it, with every
+  amount unchanged, and the review and the report list it
+  (`investmentCategoryNotHeld`). So does an income category that turns out to
+  be an Expense category in Monize after the import merges it into one you
+  already had. A distribution Money records without an amount stores the gross
+  less its commission, the net that arrived.
 - **Price history and exchange rates**, both additive -- importing twice, or
   importing on top of prices a quote provider already fetched, converges rather
   than duplicating. Exchange rates are shared by everyone on your Monize server,
@@ -128,6 +143,44 @@ and import the resulting `.mny`.
   that carried the item in Money carries the tag in Monize. Only items a
   transaction actually uses are created; the review step shows how many of the
   file's items that is.
+- **Category settings** (plan: `docs/specs/category-tax-groups.md`
+  section 10). Each category brings the fields of Money's category dialog:
+  - **Group.** Money's category group (`CAT.lConcept`) becomes a Monize
+    category group, one per group in use, named in your language. A group with
+    the same name that you already have is reused.
+  - **Mark as.** Necessary, Discretionary, Regular income and Irregular income
+    become the Need, Want, Regular income and Irregular income marks.
+  - **Abbreviation**, and Money's **Comment**, which fills the description when
+    the category has none.
+  - **Tax.** Include on Tax Reports, the tax treatment (Taxable income,
+    Deductible expense, or Tax paid for withholding lines such as W-2 and the
+    tax groups), and the tax form, line and form copy from the category's tax
+    line. A US or Canadian file (Money's US or US+Canada edition) gets named
+    forms and lines, written from the public IRS and CRA forms, not Microsoft's
+    wording. A tax line stays when Include on Tax Reports is off, as in Money.
+  - **Other editions.** A file from another edition (the German one, for
+    example) carries tax line numbers Monize cannot read safely, because the
+    same number means something else per edition. Those lines import neutrally
+    as "Line 574" and so on on one form, "Microsoft Money tax lines", for you to
+    rename; the review lists them (`neutralTaxLine`).
+  - **Existing categories only fill blanks.** When a category already exists
+    (a second import, or one you made with the same name), the import sets a
+    field only where yours is empty. It never overwrites a group, mark,
+    abbreviation, description or tax setting you have, and it sets the form
+    and line together or not at all.
+  - **Categories arrive only if used.** Group, mark and tax settings come with
+    a category only when the category is imported, and by default (Only import
+    categories that are used, `referencedOnlyCategories`) a category nothing
+    references is not. Turn that option off to bring the whole tree with its
+    settings.
+  - **Warnings** the review lists: `categoryMarkDropped` (a mark that does not
+    fit the category's type, or an unknown code), `unknownCategoryGroup` (a
+    group id outside Money's list), `duplicateCategoryAbbreviation` (the lowest
+    handle keeps it), `categoryAbbreviationTooLong` (over 20 characters),
+    `categoryTaxLineLimit` (more than 20 tax lines on one category; the first 20
+    are kept) and `neutralTaxLine`. Every `TXSRC` link of a category is
+    imported as one of its tax lines (issue #3016); `duplicateCategoryTaxLine`,
+    raised when only the first was kept, is no longer raised.
 
 ## What is not imported (v1)
 
@@ -219,7 +272,9 @@ every warning -- without importing anything.
 ## For developers
 
 - `docs/ms-money-data-model.md` -- the `.mny` format reference: tables, codes,
-  and the traps that produce plausible-looking wrong answers.
+  and the traps that produce plausible-looking wrong answers. Category groups,
+  marks and tax lines (`CAT.lConcept`, `lType`, `TXSRC`, `DHD.lcid`) are under
+  "Category groups, marks and tax settings".
 - `docs/specs/mny-import.md` -- design, architecture decisions and the
   task history.
 - `backend/src/import/mny/README.md` -- how the pipeline is layered and what it

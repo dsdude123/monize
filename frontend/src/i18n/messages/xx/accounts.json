@@ -14,6 +14,7 @@
   },
   "page": {
     "title": "[XX-Accounts-XX]",
+    "eyebrow": "[XX-Statement of accounts-XX]",
     "subtitle": "[XX-Manage your bank accounts, credit cards, and investments-XX]",
     "newAccount": "[XX-+ New Account-XX]",
     "newAccountModal": "[XX-New Account-XX]",
@@ -23,7 +24,10 @@
       "totalActiveAccounts": "[XX-Total Active Accounts-XX]",
       "netWorth": "[XX-Net Worth-XX]",
       "totalAssets": "[XX-Total Assets-XX]",
-      "totalLiabilities": "[XX-Total Liabilities-XX]"
+      "totalLiabilities": "[XX-Total Liabilities-XX]",
+      "title": "[XX-Summary-XX]",
+      "show": "[XX-Show summary-XX]",
+      "hide": "[XX-Hide summary-XX]"
     }
   },
   "list": {
@@ -42,10 +46,21 @@
       "typeAriaLabel": "[XX-Filter by account type-XX]",
       "searchPlaceholder": "[XX-Search accounts...-XX]",
       "searchAriaLabel": "[XX-Search accounts by name-XX]",
-      "searchClear": "[XX-Clear search-XX]"
+      "searchClear": "[XX-Clear search-XX]",
+      "chipSearch": "[XX-\"{term}\"-XX]",
+      "chipAll": "[XX-All-XX]",
+      "chipClosed": "[XX-Closed-XX]",
+      "removeChip": "[XX-Remove filter: {label}-XX]"
     },
     "accountCount": "[XX-{filtered} of {total} accounts-XX]",
     "groupCount": "[XX-{count, plural, one {# account} other {# accounts}}-XX]",
+    "groupBy": {
+      "label": "[XX-Group accounts by-XX]",
+      "type": "[XX-By Type-XX]",
+      "institution": "[XX-By Institution-XX]",
+      "noInstitution": "[XX-No Institution-XX]",
+      "unnamedInstitution": "[XX-Institution Not Named-XX]"
+    },
     "columns": {
       "accountName": "[XX-Account Name-XX]",
       "type": "[XX-Type-XX]",
@@ -87,9 +102,9 @@
       "reopenAccount": "[XX-Reopen Account-XX]",
       "deleteAccount": "[XX-Delete Account-XX]",
       "deleteTitle": "[XX-Permanently delete account (no transactions)-XX]",
-      "closeTitleDisabled": "[XX-Account must have zero balance to close-XX]",
+      "closeTitleDisabled": "[XX-Sell or transfer this account's securities before closing it-XX]",
       "closeTitleEnabled": "[XX-Close account-XX]",
-      "closeTitleUnknownValue": "[XX-This account's total cannot be worked out, so it cannot be confirmed empty-XX]",
+      "closeTitleUnknownValue": "[XX-The value of this account's securities cannot be worked out, so it cannot be confirmed to hold none-XX]",
       "details": "[XX-Details-XX]"
     },
     "jointBadge": "[XX-Joint-XX]",
@@ -109,7 +124,9 @@
   },
   "confirmDialog": {
     "closeTitle": "[XX-Close Account-XX]",
-    "closeMessage": "[XX-Are you sure you want to close \"{name}\"? The account must have a zero balance to be closed.-XX]",
+    "closeMessage": "[XX-Are you sure you want to close \"{name}\"? A closed account cannot be changed until you reopen it.-XX]",
+    "closeMessageWithBalance": "[XX-Are you sure you want to close \"{name}\"? Its balance of {balance} stays in the account and still counts toward your net worth. A closed account cannot be changed until you reopen it, so to leave it out of net worth, edit the account and exclude it before closing.-XX]",
+    "closeMessageWithBalanceExcluded": "[XX-Are you sure you want to close \"{name}\"? Its balance of {balance} stays in the account. The account is excluded from net worth, so the balance is not counted there. A closed account cannot be changed until you reopen it.-XX]",
     "closeConfirm": "[XX-Close Account-XX]",
     "closeConfirmLoading": "[XX-Closing...-XX]",
     "deleteTitle": "[XX-Delete Account-XX]",
@@ -134,8 +151,13 @@
   "form": {
     "accountName": "[XX-Account Name-XX]",
     "accountType": "[XX-Account Type-XX]",
+    "icon": "[XX-Icon-XX]",
+    "iconNone": "[XX-No icon-XX]",
     "currency": "[XX-Currency-XX]",
     "currencyLocked": "[XX-Currency is locked because this account already has transactions. Changing it would silently re-denominate existing balances.-XX]",
+    "accountTypeKindLocked": "[XX-This account's transactions lock its currency, so it cannot switch between a Crypto Wallet and a fiat account type.-XX]",
+    "currencyPlaceholder": "[XX-Select a currency...-XX]",
+    "noCryptoCurrencies": "[XX-A crypto wallet holds one cryptocurrency, and none is set up yet. Add one on the <currencies>Currencies page</currencies>, then choose it here. <guide>How to add a cryptocurrency</guide>-XX]",
     "openingBalance": "[XX-Opening Balance-XX]",
     "loanAmount": "[XX-Loan Amount-XX]",
     "mortgageAmount": "[XX-Mortgage Amount-XX]",
@@ -152,6 +174,8 @@
     "interestRateRequired": "[XX-Interest Rate %-XX]",
     "description": "[XX-Description (optional)-XX]",
     "excludeFromNetWorth": "[XX-Exclude from Net Worth-XX]",
+    "taxAdvantaged": "[XX-Tax-advantaged (RRSP, IRA, HSA...)-XX]",
+    "taxAdvantagedHint": "[XX-The Tax Summary counts a deductible transfer only when it moves money into a tax-advantaged account, never when it comes out of one.-XX]",
     "favourite": "[XX-Favourite-XX]",
     "addToFavourites": "[XX-Add to favourites-XX]",
     "removeFromFavourites": "[XX-Remove from favourites-XX]",
@@ -186,6 +210,7 @@
       "mortgage": "[XX-Mortgage-XX]",
       "asset": "[XX-Asset-XX]",
       "cash": "[XX-Cash-XX]",
+      "crypto": "[XX-Crypto Wallet-XX]",
       "other": "[XX-Other-XX]"
     },
     "statementDueDayPlaceholder": "[XX-e.g. 15-XX]",
@@ -282,7 +307,8 @@
       "yearly": "[XX-Yearly-XX]"
     },
     "toasts": {
-      "setupComplete": "[XX-Scheduled payments set up for {account}-XX]"
+      "setupComplete": "[XX-Scheduled payments set up for {account}-XX]",
+      "setupFailed": "[XX-Failed to set up payments-XX]"
     },
     "firstInstallment": "[XX-First Installment-XX]",
     "firstInstallmentHelp": "[XX-This mortgage has no fixed payment: each installment is worked out from the balance, the rate and the amortization period. This is the one due {date}, including any extra principal.-XX]",
@@ -292,6 +318,11 @@
     "paymentMatching": {
       "autoPostDisabled": "[XX-Turned off automatically: payment matching settles this bill from the bank's own debit, so it must not also post itself.-XX]",
       "payeePatternRequired": "[XX-Enter a payee pattern that includes a * wildcard-XX]"
+    },
+    "confidenceLevels": {
+      "high": "[XX-High-XX]",
+      "medium": "[XX-Medium-XX]",
+      "low": "[XX-Low-XX]"
     }
   },
   "mortgageFields": {
@@ -457,6 +488,7 @@
   "validation": {
     "nameRequired": "[XX-Account name is required-XX]",
     "currencyCodeLength": "[XX-Currency code must be 3 characters-XX]",
+    "currencyRequired": "[XX-Select a currency-XX]",
     "institutionRequired": "[XX-Please select or create an institution-XX]",
     "interestRateRequired": "[XX-Interest rate is required-XX]",
     "paymentAmountRequired": "[XX-Payment amount is required-XX]",
@@ -751,7 +783,9 @@
       "peakBalance": "[XX-Highest Balance-XX]",
       "utilization": "[XX-Utilization-XX]",
       "balanceHistory": "[XX-Balance History-XX]",
-      "noHistory": "[XX-No balance history available.-XX]"
+      "noHistory": "[XX-No balance history available.-XX]",
+      "historyLoadFailed": "[XX-Couldn't load the balance history.-XX]",
+      "peakUnknownDay": "[XX-The highest balance cannot be worked out: the balance of at least one day in the history is unknown.-XX]"
     },
     "paymentMatching": {
       "title": "[XX-Payment matching-XX]",
@@ -767,7 +801,8 @@
       "retry": "[XX-Try again-XX]",
       "autoPost": {
         "title": "[XX-The scheduled payment still posts itself-XX]",
-        "body": "[XX-Auto-post is on for this loan's bill, so an installment the rule settles from the bank's debit would also be posted by the bill. Turn auto-post off on the bill in Bills.-XX]"
+        "body": "[XX-Auto-post is on for this loan's bill, so an installment the rule settles from the bank's debit would also be posted by the bill. Turn auto-post off on the bill in Bills.-XX]",
+        "bodyOccurrence": "[XX-An upcoming installment of this loan's bill is set to post itself, so the bill and the bank debit the rule settles could both pay it. Turn auto-post off for that installment in Edit Occurrence, in Bills.-XX]"
       },
       "preconditions": {
         "openingBalance": "[XX-The loan's opening balance must be the debt at the start of the history being processed; every installment's interest is priced on it.-XX]",
@@ -817,6 +852,47 @@
           "retry": "[XX-Try again-XX]"
         }
       }
+    }
+  },
+  "loanFees": {
+    "title": "[XX-Mortgage fees-XX]",
+    "help": "[XX-Insurance, taxes or other fees collected with each mortgage payment. Each fee becomes its own line of the scheduled payment, booked to the category you choose. A fee can be a fixed amount, a percentage of the current balance (recalculated at every payment) or a percentage of the original balance, charged per payment or per year.-XX]",
+    "panelDescription": "[XX-Fees collected with each scheduled mortgage payment. Saving updates the lines of the next payment.-XX]",
+    "none": "[XX-No fees are collected with this mortgage's payment.-XX]",
+    "name": "[XX-Fee name-XX]",
+    "category": "[XX-Category-XX]",
+    "calculation": "[XX-Calculated as-XX]",
+    "basis": "[XX-Value applies-XX]",
+    "amount": "[XX-Amount-XX]",
+    "rate": "[XX-Rate-XX]",
+    "add": "[XX-Add a fee-XX]",
+    "remove": "[XX-Remove fee-XX]",
+    "edit": "[XX-Edit fees-XX]",
+    "editTitle": "[XX-Mortgage fees-XX]",
+    "save": "[XX-Save fees-XX]",
+    "cancel": "[XX-Cancel-XX]",
+    "saved": "[XX-The mortgage fees were saved.-XX]",
+    "saveFailed": "[XX-The mortgage fees could not be saved.-XX]",
+    "loading": "[XX-Loading fees...-XX]",
+    "loadFailed": "[XX-The mortgage fees could not be loaded.-XX]",
+    "retry": "[XX-Retry-XX]",
+    "unknownCategory": "[XX-Unknown category-XX]",
+    "unknownValue": "[XX-unknown-XX]",
+    "summaryPerPayment": "[XX-{value} per payment, {calculation}-XX]",
+    "summaryAnnual": "[XX-{value} per year, {calculation}-XX]",
+    "calculations": {
+      "fixed": "[XX-Fixed amount-XX]",
+      "percentCurrentBalance": "[XX-Percentage of current balance-XX]",
+      "percentOriginalBalance": "[XX-Percentage of original balance-XX]"
+    },
+    "bases": {
+      "perPayment": "[XX-Per payment-XX]",
+      "annual": "[XX-Per year-XX]"
+    },
+    "errors": {
+      "required": "[XX-Required-XX]",
+      "duplicate": "[XX-Each fee needs its own category, other than the interest category-XX]",
+      "range": "[XX-Enter a rate of at most 100%-XX]"
     }
   }
 }

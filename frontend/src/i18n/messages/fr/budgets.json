@@ -6,13 +6,16 @@
       "WANT": "Envies",
       "SAVING": "Épargne"
     },
-    "target": "Cible : {percent}%",
-    "budgeted": "Budgété : {percent}% ({amount})"
+    "target": "Cible : {percent}",
+    "budgeted": "Budgété : {percent} ({amount})"
   },
   "categoryForm": {
     "editTitle": "Modifier : {name}",
     "budgetAmount": "Montant du budget",
+    "includeSubcategories": "Inclure les sous-catégories",
+    "includeSubcategoriesTooltip": "Compte aussi les dépenses de chaque sous-catégorie de cette catégorie qui n'a pas sa propre ligne de budget. Une sous-catégorie qui a sa propre ligne garde ses dépenses sur cette ligne, donc rien n'est compté deux fois.",
     "rolloverType": "Type de report",
+    "rolloverTypeTooltip": "Un excédent dans une catégorie de dépenses augmente le budget de la période suivante. Un dépassement le réduit. Le plafond de report s’applique uniquement à un excédent.",
     "rolloverCap": "Plafond de report (facultatif)",
     "rolloverCapPlaceholder": "Sans plafond",
     "flexGroup": "Groupe flexible (facultatif)",
@@ -29,13 +32,16 @@
       "ANNUAL": "Report annuel"
     },
     "groupOptions": {
-      "none": "Aucun",
+      "inherit": "Hériter ({group})",
+      "inheritNone": "Hériter (aucun)",
       "NEED": "Besoin",
       "WANT": "Envie",
       "SAVING": "Épargne"
     },
     "saving": "Enregistrement...",
-    "remove": "Retirer du budget"
+    "remove": "Retirer du budget",
+    "bucket": "Enveloppe",
+    "bucketUnassigned": "Non attribué"
   },
   "categoryList": {
     "title": "Budgets par catégorie",
@@ -57,9 +63,12 @@
     "overPace": "Au-dessus du rythme",
     "underPace": "En dessous du rythme",
     "onPace": "Dans le rythme",
+    "includesSubcategories": "Sous-catégories incl.",
     "rollover": "Report : {type}",
     "remaining": "{amount} restant",
-    "over": "{amount} de dépassement"
+    "over": "{amount} de dépassement",
+    "leftWord": "restant",
+    "overWord": "dépassé"
   },
   "categoryTrend": {
     "title": "Tendances par catégorie",
@@ -93,7 +102,8 @@
       "FIXED": "Fixe",
       "ROLLOVER": "Report",
       "ZERO_BASED": "Base zéro",
-      "FIFTY_THIRTY_TWENTY": "50/30/20"
+      "FIFTY_THIRTY_TWENTY": "50/30/20",
+      "BUCKET": "Enveloppe"
     }
   },
   "healthGauge": {
@@ -128,11 +138,12 @@
       "carriedIn": "Reporté entrant :",
       "carriedOut": "Reporté sortant :"
     },
+    "noPositiveFunding": "Le taux d’utilisation nécessite un budget positif.",
     "overallUsage": "Utilisation globale du budget",
     "expenseCategories": "Catégories de dépenses",
     "incomeCategories": "Catégories de revenus",
     "categorySublabel": "{count} catégories",
-    "rolloverBadge": "+{amount} de report",
+    "rolloverBadge": "{amount} de report",
     "underBudgetLabel": "{amount} sous le budget",
     "overBudgetLabel": "{amount} de dépassement",
     "carriedForward": "{amount} reporté",
@@ -145,8 +156,8 @@
     "projected": "{label} (Projetée)"
   },
   "progressBar": {
-    "ariaLabel": "{percent}% utilisé",
-    "paceMarkerTitle": "Rythme prévu : {percent}%"
+    "ariaLabel": "{percent} utilisé",
+    "paceMarkerTitle": "Rythme prévu : {percent}"
   },
   "scenarioPlanner": {
     "title": "Planificateur de scénarios hypothétiques",
@@ -159,7 +170,12 @@
     "savingsChange": "Variation de l'épargne",
     "original": "Origine : {amount}"
   },
+  "partialSpent": {
+    "reason": "Aucun taux de change n'est disponible pour {pairs} ; les dépenses dans ces devises ne sont donc pas comptées. Ajoutez le taux sur la page Devises.",
+    "known": "Dépenses converties jusqu'ici : {amount}."
+  },
   "summaryCards": {
+    "ariaLabel": "Totaux du budget",
     "totalBudget": "Budget total",
     "spent": "Dépensé",
     "remaining": "Restant",
@@ -185,6 +201,7 @@
   },
   "velocity": {
     "title": "Vélocité des dépenses",
+    "titleTooltip": "Votre taux de dépense quotidien et votre rythme de dépense sûr, projetés jusqu'à la fin de la période. Réellement disponible soustrait vos factures programmées encore à venir, afin qu'un budget qui semble encore avoir de la marge ne soit pas dépensé sur de l'argent déjà dû.",
     "dailyBurnRate": "Taux de dépense quotidien",
     "safeToSpend": "Montant sûr à dépenser",
     "projectedMonthEnd": "Fin de mois projetée",
@@ -198,7 +215,9 @@
       "under": "En dessous du rythme budgétaire",
       "on_track": "Dans les prévisions",
       "over": "Au-dessus du rythme budgétaire"
-    }
+    },
+    "perDay": "{amount}/jour",
+    "perDaySuffix": "/jour"
   },
   "wizard": {
     "steps": {
@@ -216,6 +235,8 @@
     "analysisPeriodHint": "Combien de mois d'historique de transactions devons-nous analyser pour suggérer des montants budgétaires ?",
     "budgetProfile": "Profil budgétaire",
     "analyzeButton": "Analyser mes dépenses",
+    "skipButton": "Ignorer l'analyse",
+    "skipHint": "Vous préférez saisir vos propres montants ? Ignorez l'analyse pour afficher toutes vos catégories et tous vos comptes sans aucun montant renseigné.",
     "analysisPeriods": {
       "3": "3 mois",
       "6": "6 mois",
@@ -237,6 +258,10 @@
       "FIFTY_THIRTY_TWENTY": {
         "label": "50/30/20",
         "description": "50% de besoins, 30% d'envies, 20% d'épargne. Les catégories sont étiquetées par groupe."
+      },
+      "BUCKET": {
+        "label": "Enveloppe",
+        "description": "Les revenus sont répartis en quelques enveloppes nommées. Suivez chaque enveloppe, pas chaque catégorie."
       }
     },
     "profiles": {
@@ -254,16 +279,47 @@
       }
     },
     "toasts": {
-      "analyzeFailed": "Échec de l'analyse des dépenses"
+      "analyzeFailed": "Échec de l'analyse des dépenses",
+      "skipFailed": "Impossible de charger vos catégories et vos comptes"
     }
+  },
+  "lineNames": {
+    "transfersFrom": "Virements depuis {name}",
+    "unknown": "Inconnu",
+    "float": "Réserve flexible"
+  },
+  "transferIncomeForm": {
+    "hint": "L'argent reçu de ce compte compte comme revenu du budget, moins ce qui y est renvoyé.",
+    "account": "Compte d'origine",
+    "accountPlaceholder": "Choisissez un compte",
+    "accountRequired": "Choisissez le compte d'où viennent les virements",
+    "amount": "Montant prévu",
+    "submit": "Ajouter"
+  },
+  "addCategoryForm": {
+    "hint": "Choisissez une catégorie à budgétiser. Une catégorie parente peut aussi compter les dépenses de ses sous-catégories.",
+    "category": "Catégorie",
+    "categoryPlaceholder": "Choisissez une catégorie",
+    "categoryRequired": "Choisissez la catégorie à budgétiser",
+    "amount": "Montant prévu",
+    "percentOfIncome": "Pourcentage des revenus",
+    "submit": "Ajouter"
+  },
+  "transfersInAsIncome": {
+    "label": "Compter comme revenu les virements reçus des comptes exclus",
+    "hint": "L'argent viré d'un compte exclu vers les comptes de ce budget compte comme revenu, moins ce qui y est renvoyé. Un compte qui a sa propre ligne de virement est compté sur cette ligne.",
+    "noExcludedAccounts": "Ce budget n'exclut encore aucun compte, donc rien n'est compté."
   },
   "wizardCategories": {
     "title": "Réviser les catégories",
     "noAnalysis": "Aucune donnée d'analyse. Revenez en arrière et lancez l'analyse d'abord.",
+    "skippedHint": "Aucune dépense n'a été analysée. Cochez chaque ligne à inclure dans le budget et saisissez son montant.",
     "tableHeaders": {
       "income": "Revenus",
       "expenses": "Dépenses",
       "transfers": "Virements / Épargne",
+      "transferCategories": "Catégories de virement",
+      "transfersIn": "Virements reçus (revenu)",
       "trendMedian": "Tendance / Médiane",
       "amount": "Montant"
     },
@@ -273,6 +329,7 @@
       "transfers": "Virements",
       "remaining": "Restant"
     },
+    "transfersInHint": "L'argent reçu d'un compte coché compte comme revenu, moins ce qui y est renvoyé. Ne cochez que les comptes dont vous tirez un revenu, comme une réserve d'épargne.",
     "allocation503020": "Répartition 50/30/20",
     "allocationTarget": "(cible {percent}%)",
     "nextButton": "Suivant : Configurer",
@@ -280,7 +337,16 @@
       "COMFORTABLE": "Confortable",
       "ON_TRACK": "Dans les prévisions",
       "AGGRESSIVE": "Ambitieux"
-    }
+    },
+    "groupShort": {
+      "NEED": "B",
+      "WANT": "E",
+      "SAVING": "É"
+    },
+    "fixedBadge": "Fixe",
+    "includeSubcategories": "Sous-catégories incl.",
+    "includeSubcategoriesOf": "Inclure les sous-catégories de {name}",
+    "combineInto": "Regrouper dans {name}"
   },
   "wizardStrategy": {
     "title": "Configurez votre budget",
@@ -290,7 +356,8 @@
       "rolloverRules": "Règles de report",
       "alertThresholds": "Seuils d'alerte",
       "flexGroups": "Groupes flexibles",
-      "excludedAccounts": "Comptes exclus"
+      "excludedAccounts": "Comptes exclus",
+      "float": "Réserve flexible"
     },
     "budgetNameLabel": "Nom du budget",
     "budgetNameRequired": "Le nom du budget est requis",
@@ -303,7 +370,8 @@
       "FIXED": "Définissez des montants par catégorie. Le budget non dépensé se réinitialise à chaque période.",
       "ROLLOVER": "Le budget non dépensé est reporté selon les règles de report par catégorie.",
       "ZERO_BASED": "Chaque euro de revenus est affecté. Les revenus moins les dépenses doivent être égaux à zéro.",
-      "FIFTY_THIRTY_TWENTY": "Catégories regroupées en Besoins (50%), Envies (30%), Épargne (20%)."
+      "FIFTY_THIRTY_TWENTY": "Catégories regroupées en Besoins (50%), Envies (30%), Épargne (20%).",
+      "BUCKET": "Revenus répartis en enveloppes nommées. Chaque catégorie appartient à une enveloppe."
     },
     "linkBudgetToIncome": "Lier le budget aux revenus",
     "linkBudgetToIncomeHint": "Les montants des catégories deviennent des pourcentages de vos revenus de base",
@@ -311,6 +379,7 @@
     "estimatedFromAnalysis": "Estimé depuis l'analyse : {amount}/mois",
     "defaultRolloverType": "Type de report par défaut",
     "rolloverHint": "Cela définit la valeur par défaut pour toutes les catégories. Vous pouvez personnaliser les catégories individuelles après la création du budget.",
+    "rolloverTooltip": "Un excédent dans une catégorie de dépenses augmente le budget de la période suivante. Un dépassement le réduit. Le plafond de report s’applique uniquement à un excédent.",
     "rolloverOptions": {
       "NONE": "Aucun -- Réinitialise chaque période",
       "MONTHLY": "Mensuel -- Reporté chaque mois",
@@ -330,6 +399,7 @@
     },
     "flexGroupPlaceholder": "ex. : Argent loisirs",
     "excludedAccountsHint": "Les transactions des comptes exclus ne seront pas comptabilisées dans vos totaux budgétaires.",
+    "excludedAccountsTooltip": "Exclure un compte retire ses transactions uniquement des dépenses, des revenus, du report et du score de santé de ce budget. Elles continuent d'apparaître normalement dans vos transactions et rapports, ainsi que dans tout autre budget qui n'exclut pas ce compte.",
     "excludedCount": "{count} {count, plural, one {compte exclu} other {comptes exclus}}",
     "categoriesAndTransfers": "{categories} catégories et {transfers} virements sélectionnés",
     "budgetTypeOptions": {
@@ -337,7 +407,12 @@
       "ANNUAL": "Annuel",
       "PAY_PERIOD": "Période de paie"
     },
-    "nextButton": "Suivant : Réviser"
+    "nextButton": "Suivant : Réviser",
+    "addFloat": "Ajouter une réserve flexible",
+    "addFloatHint": "Un montant pour tout ce que vous ne budgétez pas par catégorie : les dépenses de chaque catégorie non sélectionnée, et les dépenses sans catégorie.",
+    "floatPercent": "Réserve flexible (% du revenu)",
+    "floatSuggested": "Suggestion : {amount}, vos dépenses mensuelles moyennes sur la période analysée dans les catégories que ce budget laisse de côté et sans catégorie.",
+    "useFloatSuggestion": "Utiliser la suggestion"
   },
   "wizardReview": {
     "title": "Réviser votre budget",
@@ -349,8 +424,10 @@
       "rollover": "Report",
       "alerts": "Alertes",
       "incomeLinked": "Revenus liés",
-      "excludedAccounts": "Comptes exclus"
+      "excludedAccounts": "Comptes exclus",
+      "transfersInAsIncome": "Virements reçus"
     },
+    "transfersInAsIncomeOn": "Ceux des comptes exclus comptent comme revenu",
     "rolloverOff": "Désactivé",
     "alertsValue": "Avertissement {warn}% / Critique {critical}%",
     "accountCount": "{count} {count, plural, one {compte} other {comptes}}",
@@ -369,7 +446,8 @@
     "categoryTypes": {
       "income": "Revenus",
       "expense": "Dépense",
-      "transfer": "Virement"
+      "transfer": "Virement",
+      "transferIn": "Virement reçu"
     },
     "createButton": "Créer le budget",
     "categoryCount": "{count} catégories",
@@ -377,6 +455,20 @@
     "toasts": {
       "created": "Budget créé avec succès",
       "failed": "Échec de la création du budget"
+    },
+    "perMonth": "{amount}/mois"
+  },
+  "wizardBuckets": {
+    "title": "Enveloppes",
+    "description": "Répartissez vos revenus en enveloppes, puis choisissez une enveloppe pour chaque dépense et chaque virement ci-dessous.",
+    "selectLabel": "Enveloppe pour {name}",
+    "unassigned": "Non attribué",
+    "tallyTitle": "Lignes par enveloppe",
+    "tallyValue": "{count, plural, one {# ligne} other {# lignes}} · {amount}",
+    "review": {
+      "lineCount": "{count, plural, one {# ligne} other {# lignes}}",
+      "unassigned": "{count, plural, one {# ligne de dépense ou de virement n'est} other {# lignes de dépense ou de virement ne sont}} dans aucune enveloppe. Vous pouvez quand même créer le budget et les attribuer plus tard sur sa page de modification.",
+      "noBuckets": "Ce budget n'a pas encore d'enveloppes. Vous pouvez quand même le créer et ajouter des enveloppes plus tard sur sa page de modification."
     }
   },
   "zeroBasedBar": {
@@ -460,11 +552,29 @@
           "Nécessite de classer chaque dépense par groupe"
         ],
         "bestFor": "Les personnes qui souhaitent une approche équilibrée et pratique sans suivre chaque catégorie individuellement."
+      },
+      "BUCKET": {
+        "title": "Budget par enveloppes",
+        "description": "Les revenus sont répartis en quelques enveloppes nommées, chacune avec un objectif exprimé en part des revenus ou en montant fixe. Chaque catégorie appartient à une enveloppe : vous suivez l'enveloppe plutôt que chaque catégorie. Une enveloppe peut reporter ce qui reste sur la période suivante.",
+        "pros": [
+          "Moins de chiffres à suivre",
+          "Flexible au sein de chaque enveloppe",
+          "Les enveloppes d'épargne peuvent se constituer avec le temps",
+          "Convient aux dépenses irrégulières au sein d'une enveloppe"
+        ],
+        "cons": [
+          "Moins de détail par catégorie",
+          "Nécessite de classer les catégories dans des enveloppes",
+          "Les objectifs en pourcentage exigent un revenu connu",
+          "Les soldes reportés demandent une vérification de temps en temps"
+        ],
+        "bestFor": "Les personnes qui trouvent les budgets par catégorie trop fastidieux, mais qui veulent plus de structure que le 50/30/20."
       }
     }
   },
   "pages": {
     "list": {
+      "eyebrow": "Livre des budgets",
       "title": "Budgets",
       "subtitle": "Gérez vos budgets et suivez vos dépenses",
       "newBudget": "+ Nouveau budget",
@@ -508,7 +618,9 @@
         "deleteFailed": "Échec de la suppression du budget",
         "loadFailed": "Échec du chargement du budget",
         "periodFailed": "Échec du chargement de la période"
-      }
+      },
+      "subtitle": "Budget {strategy} - {currency}",
+      "annualPlan": "Plan annuel"
     },
     "edit": {
       "subtitlePrefix": "Modifier : ",
@@ -517,6 +629,12 @@
       "budgetSettings": "Paramètres du budget",
       "categoryAllocations": "Allocations par catégorie",
       "income": "Revenus",
+      "addTransferIncome": "Ajouter un revenu de virement",
+      "addTransferIncomeTitle": "Ajouter un revenu de virement",
+      "addCategory": "Ajouter une catégorie",
+      "addCategoryTitle": "Ajouter une catégorie",
+      "outsideTransferIncome": "Virements depuis des comptes hors de ce budget",
+      "outsideTransferIncomeHint": "Compté sur cette période parce que le budget compte comme revenu les virements reçus de ses comptes exclus.",
       "expensesWithCount": "Dépenses ({count})",
       "resetsEachPeriod": "Réinitialise chaque période",
       "percentUsed": "{percent}% utilisé",
@@ -534,8 +652,18 @@
         "categoryFailed": "Échec de la mise à jour de la catégorie",
         "loadFailed": "Échec du chargement du budget",
         "categoryRemoved": "Catégorie retirée du budget",
-        "categoryRemoveFailed": "Impossible de retirer la catégorie"
-      }
+        "categoryRemoveFailed": "Impossible de retirer la catégorie",
+        "transferIncomeAdded": "Revenu de virement ajouté",
+        "transferIncomeFailed": "Impossible d'ajouter le revenu de virement",
+        "categoryAdded": "Catégorie ajoutée au budget",
+        "categoryAddFailed": "Impossible d'ajouter la catégorie",
+        "floatAdded": "Réserve flexible ajoutée au budget",
+        "floatAddFailed": "Impossible d'ajouter la réserve flexible"
+      },
+      "buckets": "Enveloppes",
+      "unassignedBucket": "Non attribué",
+      "addFloat": "Ajouter une réserve flexible",
+      "addFloatTitle": "Ajouter une réserve flexible"
     }
   },
   "validation": {
@@ -546,5 +674,213 @@
   "categoryValidation": {
     "amountMin": "Le montant doit être égal ou supérieur à 0",
     "mustBeNumber": "Doit être un nombre"
+  },
+  "bucketEditor": {
+    "presetLabel": "Partir d'un modèle",
+    "presets": {
+      "THREE": "Trois enveloppes",
+      "FOUR": "Quatre enveloppes (60/10/10/20)",
+      "SCRATCH": "Partir de zéro"
+    },
+    "presetBucketNames": {
+      "fixedCosts": "Charges fixes",
+      "everydaySpending": "Dépenses courantes",
+      "savings": "Épargne",
+      "dailyExpenses": "Dépenses quotidiennes",
+      "splurge": "Plaisirs",
+      "longTermGoals": "Objectifs à long terme",
+      "safetyAndDebt": "Sécurité et dettes"
+    },
+    "listLabel": "Enveloppes",
+    "empty": {
+      "title": "Aucune enveloppe pour l'instant",
+      "description": "Partez d'un modèle ou ajoutez une enveloppe, puis attribuez-lui chaque catégorie."
+    },
+    "add": "Ajouter une enveloppe",
+    "limitReached": "Un budget peut avoir au maximum {max} enveloppes.",
+    "newTitle": "Nouvelle enveloppe",
+    "editTitle": "Modifier {name}",
+    "summary": "Les objectifs en pourcentage totalisent {percent}. Les objectifs en montant totalisent {amount}.",
+    "row": {
+      "percentTarget": "{percent} des revenus",
+      "amountTarget": "{amount} par période",
+      "noCarry": "Repart de zéro à chaque période",
+      "carries": "Report possible",
+      "carriesUpTo": "Report possible, jusqu'à {cap}",
+      "caption": "{target} · {carry}",
+      "edit": "Modifier",
+      "delete": "Supprimer",
+      "editLabel": "Modifier {name}",
+      "deleteLabel": "Supprimer {name}"
+    },
+    "targetTypes": {
+      "PERCENT": "Pourcentage des revenus",
+      "AMOUNT": "Montant fixe"
+    },
+    "form": {
+      "name": "Nom",
+      "namePlaceholder": "ex. : Épargne",
+      "targetType": "Objectif",
+      "targetTypeTooltip": "Un objectif en pourcentage est une part des revenus du budget : les revenus reçus sur cette période pour un budget lié aux revenus, sinon le revenu de base, sinon les montants des catégories de revenus. Un montant fixe est identique à chaque période.",
+      "targetPercent": "Pourcentage des revenus",
+      "targetAmount": "Montant par période",
+      "carryOver": "Reporter le solde",
+      "carryOverTooltip": "Un solde positif augmente le montant alloué à l’enveloppe pour la période suivante. Un solde négatif le réduit. Le plafond de report s’applique uniquement à un solde positif.",
+      "carryCap": "Plafond de report (facultatif)",
+      "carryCapPlaceholder": "Sans plafond",
+      "save": "Enregistrer",
+      "saveChanges": "Enregistrer les modifications"
+    },
+    "validation": {
+      "nameRequired": "Saisissez un nom",
+      "nameMax": "Un nom peut contenir au maximum {max} caractères",
+      "nameDuplicate": "Une autre enveloppe porte déjà ce nom",
+      "targetRequired": "Saisissez un objectif",
+      "percentRange": "Un objectif en pourcentage doit être supérieur à 0 et au maximum 100",
+      "percentDecimals": "Un objectif en pourcentage peut avoir au maximum deux décimales",
+      "amountPositive": "Un objectif en montant doit être supérieur à 0",
+      "capNeedsCarryOver": "Un plafond de report nécessite que le report soit activé",
+      "capPositive": "Un plafond de report doit être supérieur à 0"
+    },
+    "delete": {
+      "title": "Supprimer l'enveloppe",
+      "message": "Supprimer l'enveloppe « {name} » ? Ses catégories ne seront plus attribuées.",
+      "confirm": "Supprimer"
+    },
+    "replace": {
+      "title": "Remplacer les enveloppes",
+      "message": "Remplacer les enveloppes actuelles par « {preset} » ? Les enveloppes actuelles sont supprimées et leurs catégories ne sont plus attribuées.",
+      "clearMessage": "Supprimer toutes les enveloppes et repartir de zéro ? Leurs catégories ne seront plus attribuées.",
+      "confirm": "Remplacer"
+    },
+    "toasts": {
+      "created": "Enveloppe ajoutée",
+      "updated": "Enveloppe mise à jour",
+      "deleted": "Enveloppe supprimée",
+      "saveFailed": "Échec de l'enregistrement de l'enveloppe",
+      "deleteFailed": "Échec de la suppression de l'enveloppe",
+      "presetApplied": "Modèle appliqué",
+      "presetFailed": "Échec de l'application du modèle"
+    }
+  },
+  "bucketSummary": {
+    "title": "Répartition par enveloppes",
+    "loading": "Chargement de la répartition par enveloppes",
+    "loadFailed": "Impossible de charger la répartition par enveloppes. Réessayez dans un instant.",
+    "emptyTitle": "Aucune enveloppe pour l'instant",
+    "emptyDescription": "Ajoutez des enveloppes pour répartir vos revenus en parts nommées.",
+    "emptyAction": "Ajouter des enveloppes",
+    "income": "Revenus des enveloppes",
+    "incomeUnknown": "Inconnu",
+    "incomeSource": {
+      "ACTUAL": "Selon les revenus réels de cette période",
+      "BASE_INCOME": "Selon le revenu de base du budget",
+      "INCOME_LINES": "Selon les catégories de revenus prévues",
+      "NONE": "Aucun revenu trouvé"
+    },
+    "totalAllocated": "Total réparti",
+    "allocatedSoFar": "Réparti jusqu'ici",
+    "allocatedSoFarHint": "Certaines enveloppes n'ont pas encore de montant connu : ce chiffre est partiel.",
+    "unallocated": "Non réparti",
+    "unallocatedUnknown": "Inconnu",
+    "overAllocatedHint": "Sur-répartition : les enveloppes totalisent plus que vos revenus.",
+    "targetPercent": "{percent} des revenus",
+    "targetAmount": "{amount} par période",
+    "carriedIn": "{amount} reportés",
+    "spent": "Dépensé",
+    "available": "Disponible",
+    "overspent": "Dépassement",
+    "categories": "{count, plural, one {# catégorie} other {# catégories}}",
+    "allocationUnknown": "Définissez un revenu de base pour le budget ou ajoutez une catégorie de revenus.",
+    "allocationUnknownAction": "Modifier le budget",
+    "unassignedTitle": "Non attribué",
+    "unassignedDescription": "{count, plural, one {# ligne de catégorie n'est} other {# lignes de catégorie ne sont}} dans aucune enveloppe.",
+    "unassignedPlanned": "Prévu",
+    "unassignedAction": "Les attribuer"
+  },
+  "periodBuckets": {
+    "title": "Enveloppes",
+    "name": "Enveloppe",
+    "target": "Objectif",
+    "allocated": "Réparti",
+    "allocatedUnknown": "Inconnu",
+    "carriedIn": "Reporté de la période précédente",
+    "spent": "Dépensé",
+    "carriedOut": "Reporté à la suivante",
+    "targetPercent": "{percent} des revenus",
+    "targetAmount": "{amount} par période"
+  },
+  "funding": {
+    "actualIncome": "Revenus réels",
+    "transferFunding": "Financement par virements",
+    "totalFunding": "Financement total du budget",
+    "hint": "Le financement par virements est de l'argent déplacé depuis vos propres comptes. Il finance le budget mais n'est pas un revenu dans vos rapports.",
+    "thisPeriod": "Cette période",
+    "parts": "Revenus réels {income}, financement par virements {transfers}"
+  },
+  "amountPeriod": {
+    "ANNUAL": "Par an. Chaque mois en prévoit un douzième.",
+    "PAY_PERIOD": "Par période de paie. Chaque mois prévoit les périodes de paie d’une année divisées par douze."
+  },
+  "floatForm": {
+    "hint": "La réserve flexible couvre les dépenses qu'aucune autre ligne de ce budget ne compte : chaque catégorie sans ligne propre, et les dépenses sans catégorie.",
+    "amount": "Montant de la réserve flexible",
+    "rolloverHint": "Une réserve flexible reportée transfère ce qui reste, ou le dépassement, sur la période suivante.",
+    "submit": "Ajouter"
+  },
+  "floatBreakdown": {
+    "title": "Où est passée la réserve flexible",
+    "tooltip": "Dépenses dans les catégories qu'aucune autre ligne de ce budget ne compte, et dépenses sans catégorie. Les remboursements se compensent dans leur catégorie.",
+    "category": "Catégorie",
+    "spent": "Dépensé",
+    "uncategorized": "Sans catégorie",
+    "empty": "Rien n'a été imputé à la réserve flexible sur cette période.",
+    "skippedInflows": "Dépôts sans catégorie exclus de la réserve flexible : {count}. Un dépôt sans catégorie peut être un revenu plutôt qu'un remboursement."
+  },
+  "plan": {
+    "title": "Plan annuel",
+    "subtitle": "{name} ({currency})",
+    "backToBudget": "Retour au budget",
+    "hint": "Planifiez chaque ligne mois par mois. Un montant grisé est le montant mensuel propre à la ligne ; saisissez par-dessus pour planifier ce mois différemment, ou videz une cellule pour revenir au montant de la ligne. Les modifications sont conservées jusqu'à ce que vous enregistriez.",
+    "yearLabel": "Année",
+    "previousYear": "Année précédente",
+    "nextYear": "Année suivante",
+    "colLine": "Ligne",
+    "colYear": "Année",
+    "income": "Revenus",
+    "expenses": "Dépenses",
+    "noLines": "Aucune ligne",
+    "totalIncome": "Total des revenus",
+    "totalExpenses": "Total des dépenses",
+    "netCashFlow": "Flux de trésorerie net",
+    "selectLine": "Sélectionner {name}",
+    "selectAll": "Sélectionner toutes les lignes",
+    "cellLabel": "{name}, {month}",
+    "rollsOver": "Avec report",
+    "fill": "Définir le montant",
+    "copyActuals": "Copier les montants réels",
+    "discard": "Abandonner les modifications",
+    "save": "Enregistrer le plan",
+    "saved": "Plan enregistré",
+    "saveFailed": "Impossible d'enregistrer le plan",
+    "unsaved": "{count, plural, one {# modification non enregistrée} other {# modifications non enregistrées}}",
+    "fillTitle": "Définir un montant",
+    "fillHint": "{count, plural, one {Définit le montant de la ligne sélectionnée pour chaque mois de la plage.} other {Définit le montant des # lignes sélectionnées pour chaque mois de la plage.}}",
+    "copyTitle": "Copier les montants réels dans le plan",
+    "copyHint": "{count, plural, one {Planifie chaque mois de la plage au montant réellement constaté ce mois-là, pour la ligne sélectionnée.} other {Planifie chaque mois de la plage au montant réellement constaté ce mois-là, pour les # lignes sélectionnées.}}",
+    "amount": "Montant",
+    "source": "Source des montants réels",
+    "sourceThisYear": "Cette année",
+    "sourceLastYear": "Les mêmes mois l'an dernier",
+    "fromMonth": "De",
+    "toMonth": "À",
+    "fillApply": "Définir le montant",
+    "copyApply": "Copier les montants réels",
+    "copyFailed": "Impossible de charger les montants réels",
+    "copySkippedUnknown": "{count, plural, one {# mois a été laissé tel quel : son montant réel est inconnu car un taux de change manque.} other {# mois ont été laissés tels quels : leurs montants réels sont inconnus car un taux de change manque.}}",
+    "copySkippedFuture": "{count, plural, one {# mois a été laissé tel quel : il n'est pas encore terminé, il n'a donc pas de montant réel à copier.} other {# mois ont été laissés tels quels : ils ne sont pas encore terminés, ils n'ont donc pas de montant réel à copier.}}",
+    "notFixedTitle": "Les montants mensuels nécessitent un budget Fixe",
+    "notFixedDescription": "Un plan annuel ne peut être tenu que sur un budget mensuel Fixe qui n'est pas lié aux revenus. Passez la stratégie du budget à Fixe pour planifier ses mois.",
+    "editBudget": "Modifier le budget"
   }
 }

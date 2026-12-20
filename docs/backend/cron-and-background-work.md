@@ -18,6 +18,10 @@ Every `@Cron` handler is an out-of-request entry point, so its body must seed it
 
 A unit spec that substitutes a `FetchSyncService` double cannot see this -- the double never touches the database -- which is why the per-module `rls-context-smoke.spec.ts` runs the *real* `withScopedDb` over a mock `DataSource`. `src/attachments/rls-context-smoke.spec.ts` is the one that holds this path: a missing wrapper anywhere on it surfaces there as the same message the boot log carried.
 
+## A provider cron waits out a wake from sleep, outside its lease
+
+A cron that fell due while the machine slept fires the moment the process resumes, in the same second the network adapter comes back: Monize for Windows ran the 17:00 price refresh and the 17:05 FX refresh together at 19:54 on wake, and every lookup failed with `getaddrinfo ENOTFOUND`. The price and FX crons therefore go through `afterWakeSettles` (`src/common/jobs/wake-settle.service.ts`), which waits `WAKE_SETTLE_MS` after `WakeSettleService` sees the clock jump. The wait goes outside `withLease`, so a deferred replica holds nothing. The service is an `@Optional()` last constructor parameter so hand-built specs need no double; `JobClaimModule` is global, so the app always supplies it.
+
 ## A boot-time diagnostic reports; it does not repair
 
 `HoldingsDriftReportService` (`securities/holdings-drift-report.service.ts`) runs
@@ -40,6 +44,25 @@ the one that user's own rebuild would perform, and a failure for one user is
 caught and the loop continues. It is deliberately not awaited by
 `onApplicationBootstrap` and its failures are logged, never thrown: a diagnostic
 must not stop the application booting.
+
+## A one-time post-upgrade rebuild is decided, scoped and marked
+
+The drift report above never repairs. `AddSharesBasisRefreshService`
+(`securities/add-shares-basis-refresh.service.ts`, issue #2964) is the one
+boot-time pass that rewrites stored holdings, because the maintainer decided it
+(decision 4 of `docs/specs/add-shares-cost-basis.md`): the release that
+made a priced `ADD_SHARES` row a cost basis changes the replay of every
+position holding one, and nothing else would rewrite their stored
+`average_cost`. It rebuilds exactly those positions (account, security) through
+`rebuildScopesFromTransactions`, the door every ledger write uses, so a
+position the rule does not touch keeps its stored row. It follows the
+rate-history upgrade sweep's shape: `fetch_sync`'s
+`FetchSyncJob.AddSharesBasisRefresh` row is both the lease and the run-once
+marker (`last_success_at`, read by `hasSucceeded`), `withSystemContext` around
+the marker, the lease and the enumeration, `withUserContext` per user, one
+user's failure logged and the job left owed for the next boot. A rebuild is a
+projection, so a repeat writes the same figures. No cron: a pure database
+rebuild that failed is retried by the next start.
 
 ## Cleanup somebody is blocked on belongs on the request path
 

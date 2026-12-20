@@ -12,12 +12,16 @@ vi.mock('@/hooks/useNumberFormat', async () => {
     }),
   };
 });
-vi.mock('@/hooks/useExchangeRates', () => ({
-  useExchangeRates: () => ({
+vi.mock('@/hooks/useExchangeRates', async () => {
+  const { withExactConversion } = await import('@/test/exact-conversion');
+  return {
+  useExchangeRates: () =>
+    withExactConversion({
     defaultCurrency: 'CAD',
     convertToDefault: (amount: number) => amount,
   }),
-}));
+};
+});
 
 vi.mock('recharts', () => ({
   ResponsiveContainer: ({ children }: any) => <div data-testid="responsive-container">{children}</div>,
@@ -246,6 +250,22 @@ describe('SecurityTypeAllocationReport', () => {
     await waitFor(() => {
       expect(mockGetPortfolioSummary).toHaveBeenCalledWith(['acc-1']);
     });
+  });
+
+  it('reads the total once from the exact sum of the types (issue #2414)', async () => {
+    // 1.0007 + 1.0143 is 2.0149999999999997 in doubles, which read $2.01; the
+    // exact sum, 2.015, reads $2.02.
+    mockGetPortfolioSummary.mockResolvedValue({
+      holdings: [
+        { ...mockHoldings[0], marketValue: 1.0007 },
+        { ...mockHoldings[1], marketValue: 1.0143 },
+      ],
+    });
+    mockGetInvestmentAccounts.mockResolvedValue([]);
+    const { container } = render(<SecurityTypeAllocationReport />);
+    await waitFor(() => expect(screen.getByText('Total')).toBeInTheDocument());
+    expect(container.querySelector('tfoot')?.textContent).toContain('$2.02');
+    expect(screen.queryByText('$2.01')).not.toBeInTheDocument();
   });
 
   describe('the footer total carries the marker the summary card carries', () => {

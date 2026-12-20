@@ -13,14 +13,15 @@ import { Pagination } from '@/components/ui/Pagination';
 import { CARD_CLASS } from '@/components/ui/Card';
 import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
 import dynamic from 'next/dynamic';
-import { exchangeRatesApi, CurrencyInfo, CreateCurrencyData, CurrencyUsage, FxProviderDescription, isFxProviderName } from '@/lib/exchange-rates';
+import { exchangeRatesApi, CurrencyInfo, CreateCurrencyData, CurrencyUsage, FxProviderDescription, isRateProviderName } from '@/lib/exchange-rates';
+import { useMobileAddAction } from '@/store/mobileAddActionStore';
 const CurrencyForm = dynamic(() => import('@/components/currencies/CurrencyForm').then(m => m.CurrencyForm), { ssr: false });
 import { CurrencyList, type CurrencySortField, type SortDirection } from '@/components/currencies/CurrencyList';
-import { RateHistoryCoverage } from '@/components/currencies/RateHistoryCoverage';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { useExchangeRates } from '@/hooks/useExchangeRates';
 import { createLogger } from '@/lib/logger';
 import { getErrorMessage } from '@/lib/errors';
+import { resolveCurrencySymbol } from '@/lib/format';
 import { useTranslations } from 'next-intl';
 import { useFormModal } from '@/hooks/useFormModal';
 import { useOnUndoRedo } from '@/hooks/useOnUndoRedo';
@@ -29,7 +30,7 @@ import { PAGE_SIZE } from '@/lib/constants';
 import { ArrowPathIcon } from '@heroicons/react/24/outline';
 import { SEGMENTED_TOOLBAR_GROUP_CLASS, toolbarSegmentClass } from '@/components/ui/segmented-control';
 import { RefreshButtonLabel } from '@/components/ui/RefreshButtonLabel';
-import { docsUrl } from '@/lib/docs-links';
+import { registerCurrencyDecimals } from '@/lib/currency-decimals';
 
 const logger = createLogger('Currencies');
 
@@ -43,14 +44,10 @@ export default function CurrenciesPage() {
 
 function CurrenciesContent() {
   const t = useTranslations('currencies');
-  const tc = useTranslations('common');
   const [allCurrencies, setAllCurrencies] = useState<CurrencyInfo[]>([]);
   const [usage, setUsage] = useState<CurrencyUsage>({});
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshingRates, setIsRefreshingRates] = useState(false);
-  // The currency whose stored rate history is open, or null. Its own dialog,
-  // because the built-in currencies have no edit dialog to host it in.
-  const [rateHistoryCurrency, setRateHistoryCurrency] = useState<CurrencyInfo | null>(null);
   const { showForm, editingItem: editingCurrency, openCreate, openEdit, close, isEditing, modalProps, setFormDirty, unsavedChangesDialog, formSubmitRef } = useFormModal<CurrencyInfo>();
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('active');
@@ -86,7 +83,7 @@ function CurrenciesContent() {
   const fxProviderLine = fxProviders.length
     ? t('page.providers.line', {
         providers: fxProviders
-          .map((p) => (isFxProviderName(p.name) ? t(`page.providers.names.${p.name}`) : p.name))
+          .map((p) => (isRateProviderName(p.name) ? t(`page.providers.names.${p.name}`) : p.name))
           .join(t('page.providers.separator')),
       })
     : null;
@@ -103,6 +100,8 @@ function CurrenciesContent() {
         ]);
         setAllCurrencies(currenciesData);
         setUsage(usageData);
+        // The page holds the freshest rows; every formatter reads their places.
+        registerCurrencyDecimals(currenciesData);
       } catch (error) {
         toast.error(t('page.toasts.loadFailed'));
         logger.error(error);
@@ -140,14 +139,20 @@ function CurrenciesContent() {
         // `code` is immutable: the backend's UpdateCurrencyDto omits it and
         // rejects unknown fields (forbidNonWhitelisted), so send only the
         // editable fields rather than the whole create payload.
-        await exchangeRatesApi.updateCurrency(editingCurrency.code, {
+        const updated = await exchangeRatesApi.updateCurrency(editingCurrency.code, {
           name: data.name,
           symbol: data.symbol,
           decimalPlaces: data.decimalPlaces,
+          kind: data.kind,
+          quoteSymbol: data.quoteSymbol,
         });
+        // A changed precision applies on every screen at once, before the
+        // reload below answers.
+        if (updated) registerCurrencyDecimals([updated]);
         toast.success(t('page.toasts.updated'));
       } else {
-        await exchangeRatesApi.createCurrency(data);
+        const created = await exchangeRatesApi.createCurrency(data);
+        if (created) registerCurrencyDecimals([created]);
         toast.success(t('page.toasts.created'));
       }
       close();
@@ -238,7 +243,11 @@ function CurrenciesContent() {
       } else if (sortField === 'name') {
         comparison = a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
       } else if (sortField === 'symbol') {
-        comparison = a.symbol.localeCompare(b.symbol, undefined, { sensitivity: 'base' });
+        comparison = resolveCurrencySymbol(a.symbol, a.code).localeCompare(
+          resolveCurrencySymbol(b.symbol, b.code),
+          undefined,
+          { sensitivity: 'base' },
+        );
       } else if (sortField === 'decimals') {
         comparison = a.decimalPlaces - b.decimalPlaces;
       } else if (sortField === 'rate') {
@@ -288,13 +297,15 @@ function CurrenciesContent() {
   const activeCount = allCurrencies.filter((c) => c.isActive).length;
   const inactiveCount = allCurrencies.filter((c) => !c.isActive).length;
 
+  useMobileAddAction(t('page.newCurrency'), handleCreateNew);
+
   return (
     <PageLayout>
       <main className="px-4 sm:px-6 lg:px-12 pt-6 pb-8">
         <PageHeader
           title={t('page.title')}
           subtitle={t('page.subtitle')}
-          helpUrl={docsUrl('currencies')}
+          help='currencies'
           actions={
             <div className="flex gap-2">
               <Button
@@ -370,6 +381,11 @@ function CurrenciesContent() {
         >
           <CurrencyForm
             currency={editingCurrency}
+            inUse={
+              !!editingCurrency &&
+              ((usage[editingCurrency.code]?.accounts ?? 0) > 0 ||
+                (usage[editingCurrency.code]?.securities ?? 0) > 0)
+            }
             onSubmit={handleFormSubmit}
             onCancel={close}
             onDirtyChange={setFormDirty}
@@ -377,26 +393,6 @@ function CurrenciesContent() {
           />
         </Modal>
         <UnsavedChangesDialog {...unsavedChangesDialog} />
-
-        {/* Rate history dialog */}
-        <Modal
-          isOpen={!!rateHistoryCurrency}
-          onClose={() => setRateHistoryCurrency(null)}
-          maxWidth="lg"
-          className="p-6"
-          title={rateHistoryCurrency?.code}
-          footer={
-            <Button variant="outline" onClick={() => setRateHistoryCurrency(null)}>
-              {tc('close')}
-            </Button>
-          }
-        >
-          {/* The dialog a reader opened to see the rates is where they are
-              listed; the currency form keeps the summary alone. */}
-          {rateHistoryCurrency && (
-            <RateHistoryCoverage code={rateHistoryCurrency.code} showStoredRates />
-          )}
-        </Modal>
 
         {/* Currencies List */}
         <div className={`${CARD_CLASS} overflow-hidden`}>
@@ -410,7 +406,6 @@ function CurrenciesContent() {
               getRate={getRate}
               onEdit={handleEdit}
               onToggleActive={handleToggleActive}
-              onRateHistory={setRateHistoryCurrency}
               onRefresh={loadData}
               sortField={sortField}
               sortDirection={sortDirection}

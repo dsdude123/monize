@@ -1,6 +1,9 @@
 import { Test, TestingModule } from "@nestjs/testing";
 import { gemConfigFingerprint } from "../strategies/gem-signal.service";
 import { BondPriceService } from "../bonds/bond-price.service";
+import { CryptoFxProvider } from "../currencies/providers/crypto-fx.provider";
+import { NetWorthService } from "../net-worth/net-worth.service";
+import { RateHistoryCatchUpService } from "../currencies/rate-history-catch-up.service";
 import { DataSource } from "typeorm";
 import {
   UnauthorizedException,
@@ -127,12 +130,27 @@ function compressBackupData(data: Record<string, unknown>): Buffer {
 // map, pairing the column list in the SQL with the parameter array. Used to
 // read back the (remapped) values the restore actually inserted.
 function insertColumnMap(call: unknown[]): Record<string, unknown> {
+  return insertRowMaps(call)[0] ?? {};
+}
+
+/**
+ * Every row one restore INSERT carries. The restore groups a table's rows into
+ * multi-row statements (restore-insert-batches.ts), so the parameters are the
+ * rows' values laid end to end, `columns.length` at a time.
+ */
+function insertRowMaps(call: unknown[]): Record<string, unknown>[] {
   const sql = call[0] as string;
   const colMatch = sql.match(/\(([^)]*)\)\s*VALUES/i);
-  if (!colMatch) return {};
+  if (!colMatch) return [];
   const columns = colMatch[1].split(",").map((c) => c.trim().replace(/"/g, ""));
   const values = (call[1] as unknown[]) ?? [];
-  return Object.fromEntries(columns.map((col, i) => [col, values[i]]));
+  const rows: Record<string, unknown>[] = [];
+  for (let start = 0; start < values.length; start += columns.length) {
+    rows.push(
+      Object.fromEntries(columns.map((col, i) => [col, values[start + i]])),
+    );
+  }
+  return rows;
 }
 
 /**
@@ -190,6 +208,7 @@ describe("BackupService", () => {
   let ownedAttachments: Array<{
     id: string;
     storage_provider: string;
+    storage_key?: string;
     byte_size: number;
     sha256: string | null;
   }>;
@@ -603,7 +622,9 @@ describe("BackupService", () => {
       // answers only for the ids the service asked about.
       const ids = Array.isArray(params) ? ((params[1] as string[]) ?? []) : [];
       return Promise.resolve(
-        ownedAttachments.filter((row) => ids.includes(row.id)),
+        ownedAttachments
+          .filter((row) => ids.includes(row.id))
+          .map((row) => ({ storage_key: row.id, ...row })),
       );
     }
     if (typeof sql === "string" && sql.includes("information_schema.columns")) {
@@ -750,6 +771,23 @@ describe("BackupService", () => {
           useValue: {
             recomputeSecurity: jest.fn().mockResolvedValue({}),
             recomputeLinkedSecurities: jest.fn().mockResolvedValue(undefined),
+          },
+        },
+        // Told after the commit that `currencies` may hold restored coins.
+        {
+          provide: CryptoFxProvider,
+          useValue: { forgetCurrencies: jest.fn() },
+        },
+        // Started after the commit for the restored accounts; the fill itself
+        // is its own spec's subject (import-post-processing.service.spec.ts).
+        {
+          provide: RateHistoryCatchUpService,
+          useValue: { start: jest.fn() },
+        },
+        {
+          provide: NetWorthService,
+          useValue: {
+            recalculateAccount: jest.fn().mockResolvedValue(undefined),
           },
         },
         // Two ciphers, deliberately: `EncryptionService` still owns the
@@ -1944,6 +1982,187 @@ describe("BackupService", () => {
         expect(calledUser).toBe(userId);
         expect(ids).toHaveLength(2);
         expect(ids).not.toContain("5ec00000-0000-4000-8000-000000000001");
+      });
+
+      /**
+       * A restore inserts the backup's currencies, coins among them, and no
+       * `CurrenciesService` write tells the crypto adapter. Without the
+       * forget, a restored coin is unclaimed until the adapter's five-minute
+       * cache expires and its pairs go to Yahoo's `=X` grammar.
+       */
+      it("tells the crypto adapter to re-read currencies after the commit, not before or on a failure", async () => {
+        mockUserRepo.findOne.mockResolvedValue(mockUser);
+        (bcrypt.compare as jest.Mock).mockResolvedValue(true);
+        const cryptoFx = (
+          service as unknown as {
+            restoreService: { cryptoFx: { forgetCurrencies: jest.Mock } };
+          }
+        ).restoreService.cryptoFx;
+        cryptoFx.forgetCurrencies.mockClear();
+        const forgottenInsideTransaction: boolean[] = [];
+        mockDataSource.transaction.mockImplementation(
+          async (fn: (m: unknown) => unknown) => {
+            const result = await fn(mockDataSource.manager);
+            forgottenInsideTransaction.push(
+              cryptoFx.forgetCurrencies.mock.calls.length > 0,
+            );
+            return result;
+          },
+        );
+
+        await service.restoreData(userId, makeInput({ password: "test" }));
+
+        expect(cryptoFx.forgetCurrencies).toHaveBeenCalledTimes(1);
+        expect(forgottenInsideTransaction.every((seen) => !seen)).toBe(true);
+
+        cryptoFx.forgetCurrencies.mockClear();
+        mockQueryRunner.query.mockImplementation(
+          (sql: string, params?: unknown[]) =>
+            typeof sql === "string" && sql.includes("DELETE FROM")
+              ? Promise.reject(new Error("restore failed"))
+              : mockQueryHandler(sql, params),
+        );
+        await expect(
+          service.restoreData(userId, makeInput({ password: "test" })),
+        ).rejects.toThrow();
+        expect(cryptoFx.forgetCurrencies).not.toHaveBeenCalled();
+      });
+
+      /**
+       * `exchange_rates` is not part of a backup, and the daily refresh only
+       * ever stores today, so a restored ledger reaching back years had no
+       * rate for any of them until the user found "Fill gaps in rate history"
+       * (issue #2226). The restore starts the fill an import runs, after the
+       * commit and never on a failure.
+       */
+      it("pulls the restored accounts' rate history after the commit, and recomputes their snapshots once rates landed", async () => {
+        mockUserRepo.findOne.mockResolvedValue(mockUser);
+        (bcrypt.compare as jest.Mock).mockResolvedValue(true);
+        const { rateHistoryCatchUp, netWorth } = (
+          service as unknown as {
+            restoreService: {
+              rateHistoryCatchUp: { start: jest.Mock };
+              netWorth: { recalculateAccount: jest.Mock };
+            };
+          }
+        ).restoreService;
+        rateHistoryCatchUp.start.mockClear();
+        netWorth.recalculateAccount.mockClear();
+        const startedInsideTransaction: boolean[] = [];
+        mockDataSource.transaction.mockImplementation(
+          async (fn: (m: unknown) => unknown) => {
+            const result = await fn(mockDataSource.manager);
+            startedInsideTransaction.push(
+              rateHistoryCatchUp.start.mock.calls.length > 0,
+            );
+            return result;
+          },
+        );
+        const data = {
+          ...validBackupData,
+          accounts: [
+            { id: "acc00000-0000-4000-8000-000000000001", user_id: userId },
+            { id: "acc00000-0000-4000-8000-000000000002", user_id: userId },
+          ],
+        };
+
+        await service.restoreData(
+          userId,
+          makeInput({ password: "test", data }),
+        );
+
+        expect(rateHistoryCatchUp.start).toHaveBeenCalledTimes(1);
+        expect(startedInsideTransaction.every((seen) => !seen)).toBe(true);
+        const [calledUser, ids, label, onStored] =
+          rateHistoryCatchUp.start.mock.calls[0];
+        expect(calledUser).toBe(userId);
+        expect(label).toBe("Post-restore");
+        // The ids the restore wrote (remapped), not the file's.
+        expect(ids).toHaveLength(2);
+        expect(ids).not.toContain("acc00000-0000-4000-8000-000000000001");
+        expect(netWorth.recalculateAccount).not.toHaveBeenCalled();
+
+        onStored();
+        expect(netWorth.recalculateAccount.mock.calls).toEqual(
+          ids.map((id: string) => [userId, id]),
+        );
+
+        rateHistoryCatchUp.start.mockClear();
+        mockQueryRunner.query.mockImplementation(
+          (sql: string, params?: unknown[]) =>
+            typeof sql === "string" && sql.includes("DELETE FROM")
+              ? Promise.reject(new Error("restore failed"))
+              : mockQueryHandler(sql, params),
+        );
+        await expect(
+          service.restoreData(userId, makeInput({ password: "test", data })),
+        ).rejects.toThrow();
+        expect(rateHistoryCatchUp.start).not.toHaveBeenCalled();
+      });
+
+      /**
+       * INV-CRYPTO-001 and crypto spec decision 11 on the restore path: the
+       * kind of a code is this deployment's, so a restored account, security
+       * or reporting currency may disagree with it. Reported beside
+       * `restored`, read inside the restore's transaction, never refused.
+       */
+      it("reports restored rows whose currency kind disagrees, and omits the field when none does", async () => {
+        mockUserRepo.findOne.mockResolvedValue(mockUser);
+        (bcrypt.compare as jest.Mock).mockResolvedValue(true);
+
+        const clean = await service.restoreData(
+          userId,
+          makeInput({ password: "test" }),
+        );
+        expect(clean).not.toHaveProperty("currencyKindMismatches");
+
+        mockQueryRunner.query.mockImplementation(
+          (sql: string, params?: unknown[]) => {
+            const text = typeof sql === "string" ? sql : "";
+            if (
+              text.includes(
+                "(a.account_type = 'CRYPTO') <> (c.kind = 'CRYPTO')",
+              )
+            ) {
+              return Promise.resolve([{ name: "Ledger wallet" }]);
+            }
+            if (
+              text.includes("FROM securities s") &&
+              text.includes("c.kind = 'CRYPTO'")
+            ) {
+              return Promise.resolve([{ symbol: "BTC-USD" }]);
+            }
+            if (
+              text.includes("FROM user_preferences up") &&
+              text.includes("c.kind = 'CRYPTO'")
+            ) {
+              return Promise.resolve([{ code: "BTC" }]);
+            }
+            return mockQueryHandler(sql, params);
+          },
+        );
+
+        const result = await service.restoreData(
+          userId,
+          makeInput({ password: "test" }),
+        );
+
+        expect(result).toMatchObject({
+          message: "Backup restored successfully",
+          currencyKindMismatches: {
+            accounts: ["Ledger wallet"],
+            accountCount: 1,
+            securities: ["BTC-USD"],
+            securityCount: 1,
+            defaultCurrency: "BTC",
+          },
+        });
+        const mismatchRead = mockQueryRunner.query.mock.calls.find(([sql]) =>
+          String(sql).includes(
+            "(a.account_type = 'CRYPTO') <> (c.kind = 'CRYPTO')",
+          ),
+        );
+        expect(mismatchRead?.[1]).toEqual([userId]);
       });
 
       it("keeps only the series of the user's own program after the restore, in the restore's transaction (INV-BOND-007)", async () => {
@@ -3591,7 +3810,7 @@ describe("BackupService", () => {
              OR ${alias}.shared_group_id IN (${visibleGroups})
              OR ${alias}.shared_entry_id IN (SELECT id FROM shared_entries WHERE group_id IN (${visibleGroups}))`;
           expect(normalizeSql(ATTACHMENT_EXPORT_SQL.metadata)).toBe(
-            normalizeSql(`SELECT id, storage_provider, byte_size, sha256
+            normalizeSql(`SELECT id, storage_provider, byte_size, sha256, storage_key
               FROM transaction_attachments WHERE ${visibleAttachments("transaction_attachments")}
               ORDER BY id`),
           );
@@ -4243,6 +4462,37 @@ describe("BackupService", () => {
       });
     });
 
+    /**
+     * The restore route answers 202 at `onAccepted` (issue #3077), so it must
+     * fire only once every refusal a person can act on has been made: a wrong
+     * password answered after it would reach nobody but the status row.
+     */
+    it("accepts once, after re-authentication, and not on a refused password", async () => {
+      mockUserRepo.findOne.mockResolvedValue(mockUser);
+      const onAccepted = jest.fn();
+      (bcrypt.compare as jest.Mock).mockImplementation(() => {
+        expect(onAccepted).not.toHaveBeenCalled();
+        return Promise.resolve(false);
+      });
+
+      await expect(
+        service.restoreData(
+          userId,
+          makeInput({ password: "wrong-password", onAccepted }),
+        ),
+      ).rejects.toThrow(UnauthorizedException);
+      expect(onAccepted).not.toHaveBeenCalled();
+
+      (bcrypt.compare as jest.Mock).mockResolvedValue(true);
+      await expect(
+        service.restoreData(
+          userId,
+          makeInput({ password: "test", onAccepted }),
+        ),
+      ).resolves.toHaveProperty("message", "Backup restored successfully");
+      expect(onAccepted).toHaveBeenCalledTimes(1);
+    });
+
     it("should throw UnauthorizedException if password is missing for local user", async () => {
       mockUserRepo.findOne.mockResolvedValue(mockUser);
 
@@ -4681,7 +4931,9 @@ describe("BackupService", () => {
           c[0].includes('"investment_security_id"'),
       );
       expect(update).toBeDefined();
-      expect(update![1]).toEqual([newSecurityId, newSplitId, userId]);
+      // One statement per chunk: the references and the row ids travel as two
+      // parallel arrays.
+      expect(update![1]).toEqual([[newSecurityId], [newSplitId], userId]);
       // The split has no user_id of its own; the repair is confined through its
       // schedule's owner (INV-BACKUP-009).
       expect(update![0]).toContain('FROM "scheduled_transactions" o');
@@ -4781,12 +5033,13 @@ describe("BackupService", () => {
       expect(parentIdUpdate).toBeDefined();
       // Ids are remapped to fresh UUIDs, so the deferred parent_id UPDATE must
       // key off the remapped ids the inserts used -- never the backup ids.
-      const catRows = categoryInserts.map(insertColumnMap);
+      const catRows = categoryInserts.flatMap(insertRowMaps);
       const parent = catRows.find((r) => r.name === "Parent");
       const child = catRows.find((r) => r.name === "Child");
       expect(parent!.id).not.toBe(catParentId);
       expect(child!.id).not.toBe(catChildId);
-      expect(parentIdUpdate![1]).toEqual([parent!.id, child!.id, userId]);
+      // Only the child names a parent, so only its pair is sent.
+      expect(parentIdUpdate![1]).toEqual([[parent!.id], [child!.id], userId]);
       // Confined to the restoring user's rows, whatever id the file carried.
       expect(parentIdUpdate![0]).toContain("user_id = $3");
 
@@ -4870,8 +5123,14 @@ describe("BackupService", () => {
       expect(institutionUpdate![0]).toContain(
         'EXISTS (SELECT 1 FROM "institutions"',
       );
-      expect(institutionUpdate![0]).toContain("WHERE id = $1 AND user_id = $3");
-      expect(institutionUpdate![1]).toEqual([instRow.id, acctRow.id, userId]);
+      expect(institutionUpdate![0]).toContain(
+        "WHERE id = u.ref AND user_id = $3",
+      );
+      expect(institutionUpdate![1]).toEqual([
+        [instRow.id],
+        [acctRow.id],
+        userId,
+      ]);
     });
 
     it("restores a legacy backup whose accounts reference institutions not in the backup", async () => {
@@ -5183,14 +5442,18 @@ describe("BackupService", () => {
           typeof c[0] === "string" &&
           c[0].includes('INSERT INTO "security_prices"'),
       );
-      expect(priceInserts.length).toBe(2);
+      // Both rows share one multi-row statement.
+      expect(priceInserts.length).toBe(1);
+      const priceRows = priceInserts.flatMap(insertRowMaps);
+      expect(priceRows).toHaveLength(2);
       for (const call of priceInserts) {
         // id column is stripped entirely so PG assigns from the sequence.
         // Without this, the original bug remapped the bigint id to a UUID
         // and sent it into the bigint column.
         expect(call[0]).not.toContain('"id"');
+      }
+      for (const row of priceRows) {
         // The UUID FK to securities is still remapped to the new security id.
-        const row = insertColumnMap(call);
         expect(row.security_id).not.toBe(securityId);
       }
     });

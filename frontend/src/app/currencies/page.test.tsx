@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { useState } from 'react';
-import { render, screen, waitFor, fireEvent, within } from '@/test/render';
+import { render, screen, waitFor, fireEvent, within, act } from '@/test/render';
+import { clearCurrencyDecimals, decimalPlacesForCurrency } from '@/lib/currency-decimals';
 import CurrenciesPage from './page';
 import { SEGMENTED_TOOLBAR_GROUP_CLASS, toolbarSegmentClass } from '@/components/ui/segmented-control';
 import toast from 'react-hot-toast';
@@ -86,6 +87,8 @@ const mockRefreshRates = vi.fn().mockResolvedValue({ updated: 5, failed: 0 });
 const mockGetRateStatus = vi.fn();
 const mockDeactivateCurrency = vi.fn();
 const mockActivateCurrency = vi.fn();
+const mockCreateCurrency = vi.fn();
+const mockUpdateCurrency = vi.fn();
 
 vi.mock('@/lib/exchange-rates', () => ({
   exchangeRatesApi: {
@@ -94,14 +97,14 @@ vi.mock('@/lib/exchange-rates', () => ({
     refreshRates: (...args: any[]) => mockRefreshRates(...args),
     getRateStatus: (...args: any[]) => mockGetRateStatus(...args),
     getLatestRates: vi.fn().mockResolvedValue([]),
-    createCurrency: vi.fn(),
-    updateCurrency: vi.fn(),
+    createCurrency: (...args: any[]) => mockCreateCurrency(...args),
+    updateCurrency: (...args: any[]) => mockUpdateCurrency(...args),
     deactivateCurrency: (...args: any[]) => mockDeactivateCurrency(...args),
     activateCurrency: (...args: any[]) => mockActivateCurrency(...args),
     deleteCurrency: vi.fn(),
     lookupCurrency: vi.fn(),
   },
-  isFxProviderName: (name: string) => ['frankfurter', 'yahoo'].includes(name),
+  isRateProviderName: (name: string) => ['frankfurter_v2', 'yahoo', 'crypto'].includes(name),
 }));
 
 // Mock useExchangeRates
@@ -125,17 +128,16 @@ vi.mock('@/hooks/useExchangeRates', () => ({
 // Mock child components. The form mock exposes a submit button so tests can
 // drive handleFormSubmit (create + edit paths). The list mock adds decimals
 // and code sort triggers so every sort comparator branch can be exercised.
+// What the mocked form submits; a test about a coin replaces it.
+let formPayload: Record<string, unknown> = { code: 'JPY', name: 'Yen', symbol: 'JPY', decimalPlaces: 0 };
+
 vi.mock('@/components/currencies/CurrencyForm', () => ({
-  CurrencyForm: ({ onSubmit }: any) => (
-    <div data-testid="currency-form">
+  CurrencyForm: ({ onSubmit, inUse }: any) => (
+    <div data-testid="currency-form" data-in-use={String(!!inUse)}>
       CurrencyForm
       <button
         data-testid="currency-form-submit"
-        onClick={() =>
-          onSubmit?.({ code: 'JPY', name: 'Yen', symbol: 'JPY', decimalPlaces: 0 }).catch(
-            () => {},
-          )
-        }
+        onClick={() => onSubmit?.(formPayload).catch(() => {})}
       >
         Submit
       </button>
@@ -144,7 +146,7 @@ vi.mock('@/components/currencies/CurrencyForm', () => ({
 }));
 
 vi.mock('@/components/currencies/CurrencyList', () => ({
-  CurrencyList: ({ currencies, onToggleActive, onEdit, onRateHistory, sortField, sortDirection, onSort }: any) => (
+  CurrencyList: ({ currencies, onToggleActive, onEdit, sortField, sortDirection, onSort }: any) => (
     <div data-testid="currency-list">
       {sortField && <span data-testid="sort-field">{sortField}</span>}
       {sortDirection && <span data-testid="sort-direction">{sortDirection}</span>}
@@ -158,20 +160,11 @@ vi.mock('@/components/currencies/CurrencyList', () => ({
           {c.name}
           <button data-testid={`toggle-${c.code}`} onClick={() => onToggleActive(c)}>Toggle</button>
           <button data-testid={`edit-${c.code}`} onClick={() => onEdit(c)}>Edit</button>
-          <button data-testid={`rate-history-${c.code}`} onClick={() => onRateHistory(c)}>Rate history</button>
         </div>
       ))}
     </div>
   ),
   DensityLevel: {},
-}));
-
-vi.mock('@/components/currencies/RateHistoryCoverage', () => ({
-  RateHistoryCoverage: ({ code, showStoredRates }: { code: string; showStoredRates?: boolean }) => (
-    <div data-testid="rate-history-coverage" data-shows-rates={String(!!showStoredRates)}>
-      {code}
-    </div>
-  ),
 }));
 
 vi.mock('@/components/ui/Modal', () => ({
@@ -483,17 +476,31 @@ describe('CurrenciesPage', () => {
   });
 
   describe('the provider line', () => {
-    it('names the configured providers in the order they are asked', async () => {
+    it('names the providers in the order they are asked', async () => {
       mockGetRateStatus.mockResolvedValue({
         lastUpdated: null,
         providers: [
-          { name: 'frankfurter', source: 'frankfurter' },
+          { name: 'frankfurter_v2', source: 'frankfurter_v2' },
           { name: 'yahoo', source: 'yahoo_finance' },
         ],
       });
       render(<CurrenciesPage />);
       expect(await screen.findByTestId('fx-provider-line')).toHaveTextContent(
-        'Rates from Frankfurter (ECB reference rates), then Yahoo Finance',
+        'Rates from Frankfurter (central bank rates), then Yahoo Finance',
+      );
+    });
+
+    it('names the crypto pair provider after the fiat ones', async () => {
+      mockGetRateStatus.mockResolvedValue({
+        lastUpdated: null,
+        providers: [
+          { name: 'frankfurter_v2', source: 'frankfurter_v2' },
+          { name: 'crypto', source: 'yahoo_crypto' },
+        ],
+      });
+      render(<CurrenciesPage />);
+      expect(await screen.findByTestId('fx-provider-line')).toHaveTextContent(
+        'Rates from Frankfurter (central bank rates), then Crypto pairs (Yahoo)',
       );
     });
 
@@ -746,20 +753,84 @@ describe('CurrenciesPage', () => {
     });
   });
 
-  it('opens the rate history dialog for the chosen currency', async () => {
-    render(<CurrenciesPage />);
-    await waitFor(() => expect(screen.getByTestId('currency-row-CAD')).toBeInTheDocument());
-    fireEvent.click(screen.getByTestId('rate-history-CAD'));
-    await waitFor(() => {
-      expect(screen.getByTestId('modal')).toBeInTheDocument();
-      expect(screen.getByTestId('rate-history-coverage')).toHaveTextContent('CAD');
+  describe('saving a currency', () => {
+    const btcPayload = {
+      code: 'BTC',
+      name: 'Bitcoin',
+      symbol: 'B',
+      decimalPlaces: 4,
+      kind: 'CRYPTO',
+      quoteSymbol: 'BTC-EUR',
+    };
+    const btcRow = {
+      ...btcPayload,
+      isActive: true,
+      isSystem: false,
+      createdAt: '2026-11-05T00:00:00Z',
+    };
+
+    beforeEach(() => {
+      clearCurrencyDecimals();
+      formPayload = btcPayload;
+      mockCreateCurrency.mockResolvedValue(btcRow);
+      mockUpdateCurrency.mockResolvedValue(btcRow);
     });
-    // The dialog a reader opened to see the rates lists them; the currency
-    // form embeds the same panel without the list.
-    expect(screen.getByTestId('rate-history-coverage')).toHaveAttribute(
-      'data-shows-rates',
-      'true',
-    );
+
+    it('creates with the kind and price symbol and registers the decimal places', async () => {
+      render(<CurrenciesPage />);
+      await waitFor(() => expect(screen.getByTestId('currency-row-CAD')).toBeInTheDocument());
+      fireEvent.click(screen.getByText('+ New Currency'));
+      await waitFor(() => expect(screen.getByTestId('currency-form')).toBeInTheDocument());
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('currency-form-submit'));
+      });
+      expect(mockCreateCurrency).toHaveBeenCalledWith(btcPayload);
+      expect(decimalPlacesForCurrency('BTC')).toBe(4);
+    });
+
+    it('updates with the kind and price symbol, never the code', async () => {
+      render(<CurrenciesPage />);
+      await waitFor(() => expect(screen.getByTestId('currency-row-CAD')).toBeInTheDocument());
+      fireEvent.click(screen.getByText('All (3)'));
+      fireEvent.click(screen.getByTestId('edit-EUR'));
+      await waitFor(() => expect(screen.getByTestId('currency-form')).toBeInTheDocument());
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('currency-form-submit'));
+      });
+      expect(mockUpdateCurrency).toHaveBeenCalledWith('EUR', {
+        name: 'Bitcoin',
+        symbol: 'B',
+        decimalPlaces: 4,
+        kind: 'CRYPTO',
+        quoteSymbol: 'BTC-EUR',
+      });
+    });
+
+    it('registers the decimal places of every currency it loads', async () => {
+      mockGetCurrencies.mockResolvedValue([btcRow]);
+      render(<CurrenciesPage />);
+      await waitFor(() => expect(decimalPlacesForCurrency('BTC')).toBe(4));
+    });
+
+    it('tells the form a currency is in use only when something references it', async () => {
+      render(<CurrenciesPage />);
+      await waitFor(() => expect(screen.getByTestId('currency-row-CAD')).toBeInTheDocument());
+      fireEvent.click(screen.getByTestId('edit-CAD'));
+      await waitFor(() =>
+        expect(screen.getByTestId('currency-form')).toHaveAttribute('data-in-use', 'true'),
+      );
+    });
+
+    it('leaves an unreferenced currency\'s kind editable', async () => {
+      // EUR is inactive, so it is listed under All.
+      render(<CurrenciesPage />);
+      await waitFor(() => expect(screen.getByTestId('currency-row-CAD')).toBeInTheDocument());
+      fireEvent.click(screen.getByText('All (3)'));
+      fireEvent.click(screen.getByTestId('edit-EUR'));
+      await waitFor(() =>
+        expect(screen.getByTestId('currency-form')).toHaveAttribute('data-in-use', 'false'),
+      );
+    });
   });
 
   it('opens edit modal when edit button is clicked', async () => {

@@ -7,19 +7,27 @@ import { useOnUndoRedo } from '@/hooks/useOnUndoRedo';
 import { useOnAiAction } from '@/hooks/useOnAiAction';
 import toast from 'react-hot-toast';
 import { Button } from '@/components/ui/Button';
+import { BackToReportButton } from '@/components/transactions/BackToReportButton';
+import { useReportReturnStore } from '@/store/reportReturnStore';
 import { TOUR_ANCHORS, tourAnchor } from '@/lib/tours/anchors';
-import { isSpecialCategoryFilterId } from '@/lib/categoryUtils';
+import { buildCategoryLabelMap, isSpecialCategoryFilterId } from '@/lib/categoryUtils';
+import { budgetFloatParams } from '@/lib/budget-float-filter';
 import { TransactionFilterPanel } from '@/components/transactions/TransactionFilterPanel';
 import { TagKeyBreakdownChart } from '@/components/transactions/TagKeyBreakdownChart';
 import { ListBottomPager } from '@/components/ui/ListBottomPager';
 import { TransactionList } from '@/components/transactions/TransactionList';
 import dynamic from 'next/dynamic';
+import { TransactionFormPlaceholder } from '@/components/transactions/TransactionFormPlaceholder';
+import { QuickAddDialogPlaceholder } from '@/components/transactions/quick-add/QuickAddDialogPlaceholder';
 
-const TransactionForm = dynamic(() => import('@/components/transactions/TransactionForm').then(m => m.TransactionForm), { ssr: false });
+const TransactionForm = dynamic(() => import('@/components/transactions/TransactionForm').then(m => m.TransactionForm), { ssr: false, loading: TransactionFormPlaceholder });
 const ScheduledTransactionForm = dynamic(() => import('@/components/scheduled-transactions/ScheduledTransactionForm').then(m => m.ScheduledTransactionForm), { ssr: false });
 const PayeeForm = dynamic(() => import('@/components/payees/PayeeForm').then(m => m.PayeeForm), { ssr: false });
 const CategoryForm = dynamic(() => import('@/components/categories/CategoryForm').then(m => m.CategoryForm), { ssr: false });
+const ReportBulkReview = dynamic(() => import('@/components/transactions/ReportBulkReview').then(m => m.ReportBulkReview), { ssr: false });
 const BulkUpdateModal = dynamic(() => import('@/components/transactions/BulkUpdateModal').then(m => m.BulkUpdateModal), { ssr: false });
+// Loaded the first time Quick Add opens, so the register keeps the bundle it had.
+const QuickAddDialog = dynamic(() => import('@/components/transactions/quick-add/QuickAddDialog').then(m => m.QuickAddDialog), { ssr: false, loading: QuickAddDialogPlaceholder });
 // Reserve the chart card's height while the chunk loads so the rest of the
 // page (filter row, table) doesn't jump down when the chart hydrates.
 const ChartLoadingPlaceholder = () => (
@@ -42,6 +50,8 @@ import { tagsApi } from '@/lib/tags';
 import { Transaction, PaginationInfo, BulkUpdateData, BulkUpdateFilters, MonthlyTotal, BulkDeleteData, SearchInterpretation } from '@/types/transaction';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { useTransactionSelection } from '@/hooks/useTransactionSelection';
+import { bulkSelectionFilters } from '@/lib/bulk-selection-filters';
+import { payeeSelectionParams } from '@/lib/payee-selection';
 import { useTransactionFilters } from '@/hooks/useTransactionFilters';
 import { useSortableTable } from '@/hooks/useSortableTable';
 import {
@@ -54,9 +64,18 @@ import {
   type TransactionSortField,
 } from '@/lib/transaction-sort';
 import { useHiddenColumns } from '@/hooks/useHiddenColumns';
+import { useTransactionsRegisterSnapshot } from '@/hooks/useTransactionsRegisterSnapshot';
+import {
+  forgetTransactionsRegisterSnapshot,
+  forgetTransactionsStaticSnapshot,
+  readTransactionsStaticSnapshot,
+  registerRequestKey,
+  writeTransactionsRegisterSnapshot,
+  writeTransactionsStaticSnapshot,
+} from '@/lib/transactions-page-snapshot';
 import { useRegisterPhoneCard } from '@/hooks/useRegisterPhoneCard';
 import { BulkSelectionBanner } from '@/components/transactions/BulkSelectionBanner';
-import { Account, isLiabilityAccountType } from '@/types/account';
+import { Account, DailyAccountBalance, isLiabilityAccountType } from '@/types/account';
 import { Institution } from '@/types/institution';
 import { Category } from '@/types/category';
 import { Payee } from '@/types/payee';
@@ -67,26 +86,65 @@ import { ChartCollapseButton, CollapsedChartStrip } from '@/components/transacti
 import { useDateFormat } from '@/hooks/useDateFormat';
 import { usePreferencesStore } from '@/store/preferencesStore';
 import { useAuthStore } from '@/store/authStore';
-import { useExchangeRates } from '@/hooks/useExchangeRates';
 import { useFormModal } from '@/hooks/useFormModal';
+import { useCommandPaletteStore, type NewTransactionPayee } from '@/store/commandPaletteStore';
+import { useMobileAddAction } from '@/store/mobileAddActionStore';
+import { useTourStore } from '@/store/tourStore';
+import { useViewDefault } from '@/hooks/useViewDefault';
+import { BUILT_IN_VIEW_DEFAULTS } from '@/lib/view-defaults';
+import type { TransactionFormDraft } from '@/components/transactions/transaction-form-draft';
+import { useRetainScrollPosition } from '@/hooks/useRetainScrollPosition';
 import { useSwipeToPaginate } from '@/hooks/useSwipeToPaginate';
 import { SWIPE_PAGINATE_ATTR } from '@/hooks/swipe-gesture';
 import { AccountFormModal } from '@/components/accounts/AccountFormModal';
 import { AccountInfoWidget } from '@/components/transactions/AccountInfoWidget';
+import { AccountInfoBar } from '@/components/transactions/AccountInfoBar';
+import { FloatingPageBar } from '@/components/layout/FloatingPageBar';
+import { FloatingAddButton } from '@/components/layout/FloatingAddButton';
+import { useHasMobileTabBar, useIsLgUp } from '@/hooks/useIsMobile';
+import { useScrolledPast } from '@/hooks/useScrolledPast';
+import { useAccountSwitcherItems } from '@/hooks/useAccountSwitcherItems';
+import type { CollapsedHeaderSwitcher } from '@/store/mobileChromeStore';
 import { PayeeInfoWidget } from '@/components/transactions/PayeeInfoWidget';
 import { CategoryInfoWidget } from '@/components/transactions/CategoryInfoWidget';
 import { WidgetFilterParams } from '@/components/transactions/widget-shared';
 import { computeBalanceSummary } from '@/lib/balance-history';
+import { registerForecastHorizon, spliceRegisterForecast } from '@/lib/register-balance-forecast';
+import {
+  registerNarrowed,
+  scheduledOccurrencesOnPage,
+  toScheduledRegisterRow,
+  type ScheduledRegisterRow,
+} from '@/lib/scheduled-register-rows';
+import { isSortedByDate } from '@/lib/transaction-sort';
+import { ScheduledOccurrenceActions } from '@/components/transactions/ScheduledOccurrenceActions';
+import {
+  EMPTY_BALANCE_FORECAST_STATE,
+  readBalanceForecast,
+  type BalanceForecastState,
+} from '@/components/accounts/shared/balance-forecast-state';
+import { BalanceForecastUnavailable } from '@/components/accounts/shared/BalanceForecastUnavailable';
+import { useOverdueForecastMarkers } from '@/components/accounts/shared/useOverdueForecastMarkers';
+import {
+  FIAT_MONEY_DECIMALS,
+  getDecimalPlacesForCurrency,
+  moneyDecimalsForCurrency,
+  roundMoney,
+  sumMoney,
+} from '@/lib/format';
+import { useCurrencyDecimalsVersion } from '@/hooks/useCurrencyDecimalsVersion';
 import { ChevronDoubleRightIcon } from '@heroicons/react/24/outline';
 import { Modal } from '@/components/ui/Modal';
+import { transactionModalProps } from '@/components/transactions/transaction-modal';
 import { UnsavedChangesDialog } from '@/components/ui/UnsavedChangesDialog';
 import { PageLayout } from '@/components/layout/PageLayout';
 import { PageHeader } from '@/components/layout/PageHeader';
+import { toastTransactionsDeleted } from '@/components/transactions/deleted-toast';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 import { CARD_CLASS } from '@/components/ui/Card';
 import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
 import { createLogger } from '@/lib/logger';
-import { showErrorToast } from '@/lib/errors';
+import { isRequestTimeout, showErrorToast } from '@/lib/errors';
 import { exportToCsv } from '@/lib/csv-export';
 import { afterModalHistoryPop } from '@/lib/after-modal-history-pop';
 import { PAGE_SIZE } from '@/lib/constants';
@@ -94,9 +152,11 @@ import { budgetsApi } from '@/lib/budgets';
 import { CategoryBudgetStatus } from '@/types/budget';
 import { preferredCurrency } from '@/lib/default-currency';
 import { ViewModeToggle } from '@/components/ui/ViewModeToggle';
-import { useViewMode } from '@/store/viewModeStore';
+import { useViewMode, type ViewMode } from '@/store/viewModeStore';
+import { useRegisterCalendarMonth } from '@/hooks/useRegisterCalendarMonth';
+import { firstRegisterRowInMonth } from '@/lib/register-month-landing';
 import { useFinancialToday } from '@/hooks/useFinancialToday';
-import { docsUrl } from '@/lib/docs-links';
+import { isPayeeAbbreviationTaken } from '@/lib/payee-abbreviations';
 
 const logger = createLogger('Transactions');
 
@@ -123,18 +183,24 @@ export default function TransactionsPage() {
 function TransactionsContent() {
   const t = useTranslations('transactions');
   const tc = useTranslations('common');
+  const tr = useTranslations('reports');
+  const ta = useTranslations('accountDetail');
+  const tb = useTranslations('budgets');
   const router = useRouter();
   const { formatDate } = useDateFormat();
   const weekStartsOn = (usePreferencesStore((s) => s.preferences?.weekStartsOn) ?? 1) as 0 | 1 | 2 | 3 | 4 | 5 | 6;
   const defaultCurrency = preferredCurrency(
     usePreferencesStore((s) => s.preferences?.defaultCurrency),
   );
-  const { convertToDefault } = useExchangeRates();
   // An acting delegate never adds a warranty: every warranty write is the
   // owner's.
   const actingAsDelegate = useAuthStore((s) => s.actingAsUserId) !== null;
+  // The reference data the page last loaded, read once: a return draws the
+  // filters, pickers and register against it at once, and the mount load
+  // below refreshes it.
+  const [staticSnapshot] = useState(readTransactionsStaticSnapshot);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
-  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [accounts, setAccounts] = useState<Account[]>(staticSnapshot?.accounts ?? []);
   // Joint accounts: effective write permissions per shared account, used to
   // hide edit/delete affordances the grant does not cover.
   const jointPermissionsByAccount = useMemo(() => {
@@ -147,13 +213,23 @@ function TransactionsContent() {
     }
     return map;
   }, [accounts]);
-  const [institutions, setInstitutions] = useState<Institution[]>([]);
-  const [scheduledTransactions, setScheduledTransactions] = useState<ScheduledTransaction[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [payees, setPayees] = useState<Payee[]>([]);
-  const [tags, setTags] = useState<Tag[]>([]);
-  const [dailyBalances, setDailyBalances] = useState<Array<{ date: string; balance: number; accountId: string; currencyCode: string }>>([]);
+  const [institutions, setInstitutions] = useState<Institution[]>(staticSnapshot?.institutions ?? []);
+  const [scheduledTransactions, setScheduledTransactions] = useState<ScheduledTransaction[]>(
+    staticSnapshot?.scheduledTransactions ?? [],
+  );
+  // The schedule list failed to load: an empty list then means unknown, not
+  // "none of these schedules are yours".
+  const [schedulesUnavailable, setSchedulesUnavailable] = useState(false);
+  const [categories, setCategories] = useState<Category[]>(staticSnapshot?.categories ?? []);
+  const [payees, setPayees] = useState<Payee[]>(staticSnapshot?.payees ?? []);
+  const [tags, setTags] = useState<Tag[]>(staticSnapshot?.tags ?? []);
+  const [dailyBalances, setDailyBalances] = useState<DailyAccountBalance[]>([]);
   const [monthlyTotals, setMonthlyTotals] = useState<MonthlyTotal[]>([]);
+  // The server's balance forecast for the one account in view, when the
+  // range runs past today; `null` when the chart projects nothing (issue #3131).
+  const [balanceForecast, setBalanceForecast] = useState<BalanceForecastState | null>(null);
+  const [balanceForecastAccountId, setBalanceForecastAccountId] = useState<string | null>(null);
+  const [nextPageFirstDate, setNextPageFirstDate] = useState<string | null | undefined>(null);
   const [isLoading, setIsLoading] = useState(true);
   const { showForm, editingItem: editingTransaction, openCreate, openEdit, close, modalProps, setFormDirty, unsavedChangesDialog, formSubmitRef } = useFormModal<Transaction>();
   const { view, setView } = useViewMode('transactions');
@@ -162,6 +238,31 @@ function TransactionsContent() {
   // this day" started it. Undefined everywhere else, so the register's New
   // button keeps the remembered date it has always opened on.
   const [createOnDate, setCreateOnDate] = useState<string | undefined>(undefined);
+  const [createForPayee, setCreateForPayee] = useState<NewTransactionPayee | null>(null);
+  // Quick Add: its own dialog, the line it opens with (the command palette's),
+  // a counter that gives each opening a fresh dialog, and the entry its Full
+  // Form hands to New Transaction (`seq` makes each hand-off a new form).
+  const quickAddModal = useFormModal<never>();
+  // Drilled into from a report: the header offers the way back to it.
+  const hasReportOrigin = useReportReturnStore((s) => s.origin !== null);
+  const [quickAddOpening, setQuickAddOpening] = useState({ seq: 0, text: '' });
+  const [formDraft, setFormDraft] = useState<{ seq: number; draft: TransactionFormDraft } | null>(null);
+  // Warm Quick Add's chunk once the page is idle, so an opening rarely waits on
+  // it: the dialog owns its Modal, and swapping in the real one after
+  // QuickAddDialogPlaceholder replays the Modal's entry animation.
+  useEffect(() => {
+    // A warm-up that fails (offline, or a chunk gone after a redeploy) is
+    // harmless: the dialog loads, or reports, when it is opened.
+    const warm = () => {
+      import('@/components/transactions/quick-add/QuickAddDialog').catch(() => undefined);
+    };
+    if (typeof window.requestIdleCallback === 'function') {
+      const id = window.requestIdleCallback(warm, { timeout: 5000 });
+      return () => window.cancelIdleCallback(id);
+    }
+    const id = window.setTimeout(warm, 2000);
+    return () => window.clearTimeout(id);
+  }, []);
   // Separate modal instances for editing the account/category behind a
   // single-entity filter, reusing the same forms as their own pages.
   const accountModal = useFormModal<Account>();
@@ -179,19 +280,44 @@ function TransactionsContent() {
   const [chartCollapsed, setChartCollapsed] = useTransactionsPanelCollapsed('chart');
   const collapseChart = useCallback(() => setChartCollapsed(true), [setChartCollapsed]);
   const expandChart = useCallback(() => setChartCollapsed(false), [setChartCollapsed]);
+  const isLgUp = useIsLgUp();
+  // The Account Info bar's expand chevron. On a desktop the full widget only
+  // ever sits beside the chart, so a bar standing in for it while the chart is
+  // folded brings the chart back too; on a phone the two fold independently.
+  // Each write is made only when it changes something, so expanding never
+  // records a choice the user did not make.
+  const expandAccountInfo = useCallback(() => {
+    if (accountWidgetCollapsed) setAccountWidgetCollapsed(false);
+    if (isLgUp && chartCollapsed) setChartCollapsed(false);
+  }, [accountWidgetCollapsed, setAccountWidgetCollapsed, isLgUp, chartCollapsed, setChartCollapsed]);
   const [showBulkUpdate, setShowBulkUpdate] = useState(false);
+  const [bulkConfirmCount, setBulkConfirmCount] = useState(0);
+  const [reportReview, setReportReview] = useState<{ action: 'delete' | 'update'; data: BulkUpdateData; selectionKey: string } | null>(null);
   const [showBulkDeleteConfirm, setShowBulkDeleteConfirm] = useState(false);
   const [bulkSelectMode, setBulkSelectMode] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
 
   // Ref to track whether any modal is open (used by popstate handler to avoid conflicts)
   const modalOpenRef = useRef(false);
-  const anyModalOpen = showForm || showScheduleForm || showPayeeForm || showBulkUpdate || showBulkDeleteConfirm;
+  const anyModalOpen = showForm || showScheduleForm || showPayeeForm || showBulkUpdate || showBulkDeleteConfirm || !!reportReview;
   useLayoutEffect(() => {
     modalOpenRef.current = anyModalOpen;
   });
 
   const filters = useTransactionFilters({ accounts, categories, payees, tags, weekStartsOn });
+  // The float filter's banner: which row of Where the Float Went the register
+  // was opened on, or the whole float.
+  const budgetFloatLabel = useMemo(() => {
+    const categoryId = filters.budgetFloat?.categoryId;
+    if (!categoryId) return t('filter.budgetFloat.all');
+    const name =
+      categoryId === 'uncategorized'
+        ? tb('floatBreakdown.uncategorized')
+        : buildCategoryLabelMap(categories).get(categoryId);
+    // A row whose name is not known yet still says it is one row, never the
+    // whole float.
+    return name ? t('filter.budgetFloat.row', { name }) : t('filter.budgetFloat.oneRow');
+  }, [filters.budgetFloat, categories, t, tb]);
   // The hook's refs under local names, so they are written as refs rather than
   // as fields of the hook's return value, which must not be modified.
   const {
@@ -220,11 +346,21 @@ function TransactionsContent() {
    * (design decision 2). Derived from the same filter state the table's own
    * request reads, so the two cannot drift.
    */
+  // The payee picker's selection as the API's two lists: the payees to show,
+  // or the payees to hide (`excludePayeeIds`). One memo, read by the list, the
+  // chart, the calendar and bulk select-all alike.
+  const payeeQuery = useMemo(
+    () => payeeSelectionParams({ ids: filters.filterPayeeIds, exclude: filters.filterPayeeExclude }),
+    [filters.filterPayeeIds, filters.filterPayeeExclude],
+  );
+
   const calendarFilters = useMemo(
     () => ({
       accountIds: accountIdsForQuery,
+      reportSide: filters.reportSide,
+      budgetFloat: filters.budgetFloat,
       categoryIds: filters.filterCategoryIds.length > 0 ? filters.filterCategoryIds : undefined,
-      payeeIds: filters.filterPayeeIds.length > 0 ? filters.filterPayeeIds : undefined,
+      ...payeeQuery,
       tagIds: filters.filterTagIds.length > 0 ? filters.filterTagIds : undefined,
       search: filters.filterSearch || undefined,
       amountFrom: filters.filterAmountFrom ? parseFloat(filters.filterAmountFrom) : undefined,
@@ -244,8 +380,10 @@ function TransactionsContent() {
     }),
     [
       accountIdsForQuery,
+      filters.reportSide,
+      filters.budgetFloat,
       filters.filterCategoryIds,
-      filters.filterPayeeIds,
+      payeeQuery,
       filters.filterTagIds,
       filters.filterSearch,
       filters.filterAmountFrom,
@@ -259,6 +397,17 @@ function TransactionsContent() {
     ],
   );
 
+  // The calendar's month and the register's page follow each other (issue
+  // #2475): the calendar opens on the earliest month the page's rows fall in,
+  // and a month the reader turned to sends the register, on the way back to
+  // the table, to the page holding that month's first row. Declared here and
+  // wired up below, once the register's loader exists.
+  const calendarMonth = useRegisterCalendarMonth(
+    transactions,
+    filters.filterStartDate,
+    filters.filterEndDate,
+    financialToday,
+  );
 
   const [pagination, setPagination] = useState<PaginationInfo | null>(null);
   const [startingBalance, setStartingBalance] = useState<number | undefined>();
@@ -323,6 +472,30 @@ function TransactionsContent() {
   // Which register read is the newest; only that one may write state.
   const requestSeqRef = useRef(0);
 
+  // The request now in force, once the filters have initialised: a return
+  // draws the register's last answer only when it answered exactly this, and
+  // the reader's place is kept against it.
+  const registerKey = filters.filtersInitialized
+    ? registerRequestKey(calendarFilters, filters.filterStartDate, filters.filterEndDate, registerSort, filters.currentPage)
+    : null;
+  useTransactionsRegisterSnapshot(isLoading, registerKey, (snapshot) => {
+    setTransactions(snapshot.transactions);
+    setPagination(snapshot.pagination);
+    setStartingBalance(snapshot.startingBalance);
+    setStartingBalanceWithheld(snapshot.startingBalanceWithheld);
+    setSearchEcho(snapshot.searchEcho);
+    setRowsSort(snapshot.rowsSort);
+    setDailyBalances(snapshot.dailyBalances);
+    setMonthlyTotals(snapshot.monthlyTotals);
+    setBalanceForecast(snapshot.balanceForecast);
+    setBalanceForecastAccountId(snapshot.balanceForecastAccountId);
+    setNextPageFirstDate(snapshot.nextPageFirstDate);
+    setIsLoading(false);
+  });
+  // A deep link names its own place: the linked row scrolls itself into view,
+  // so the kept place (or the top) must not be restored over it.
+  useRetainScrollPosition(!isLoading, registerKey ?? undefined, !!filters.highlightTransactionId);
+
   const handleSortChange = useCallback(
     (field: TransactionSortField) => {
       isFilterChangeRef.current = true;
@@ -365,14 +538,25 @@ function TransactionsContent() {
     // Writes live in `run` so they land after the request, not during the effect.
     const run = async () => {
       if (staticDataLoaded.current) return;
+      // A side list that failed is drawn empty this visit, but is not kept as
+      // the answer for the next one.
+      let partial = false;
+      let schedulesFailed = false;
       try {
         const [accountsData, categoriesData, payeesData, tagsData, institutionsData, scheduledData] = await Promise.all([
           accountsApi.getAll(true),
           categoriesApi.getAll(),
           payeesApi.getAll(),
           tagsApi.getAll(),
-          institutionsApi.getAll().catch(() => [] as Institution[]),
-          scheduledTransactionsApi.getAll().catch(() => [] as ScheduledTransaction[]),
+          institutionsApi.getAll().catch(() => {
+            partial = true;
+            return [] as Institution[];
+          }),
+          scheduledTransactionsApi.getAll().catch(() => {
+            partial = true;
+            schedulesFailed = true;
+            return [] as ScheduledTransaction[];
+          }),
         ]);
         setAccounts(accountsData);
         setCategories(categoriesData);
@@ -380,6 +564,19 @@ function TransactionsContent() {
         setTags(tagsData);
         setInstitutions(institutionsData);
         setScheduledTransactions(scheduledData);
+        setSchedulesUnavailable(schedulesFailed);
+        if (partial) {
+          forgetTransactionsStaticSnapshot();
+        } else {
+          writeTransactionsStaticSnapshot({
+            accounts: accountsData,
+            categories: categoriesData,
+            payees: payeesData,
+            tags: tagsData,
+            institutions: institutionsData,
+            scheduledTransactions: scheduledData,
+          });
+        }
         staticDataLoaded.current = true;
       } catch (error) {
         showErrorToast(error, t('toasts.loadFormDataFailed'));
@@ -426,7 +623,7 @@ function TransactionsContent() {
           setSort(effectiveSort);
         }
 
-        const hasCategoryOrPayeeFilter = filters.filterCategoryIds.length > 0 || filters.filterPayeeIds.length > 0 || filters.filterTagIds.length > 0 || filters.filterSearch.length > 0;
+        const hasCategoryOrPayeeFilter = !!filters.reportSide || !!filters.budgetFloat || filters.filterCategoryIds.length > 0 || filters.filterPayeeIds.length > 0 || filters.filterTagIds.length > 0 || filters.filterSearch.length > 0;
 
         const chartParams: { startDate?: string; endDate?: string; accountIds?: string; allTime?: boolean } = {};
         if (filters.filterStartDate) chartParams.startDate = filters.filterStartDate;
@@ -443,51 +640,114 @@ function TransactionsContent() {
         const parsedAmountFrom = filters.filterAmountFrom ? parseFloat(filters.filterAmountFrom) : undefined;
         const parsedAmountTo = filters.filterAmountTo ? parseFloat(filters.filterAmountTo) : undefined;
 
+        // A chart that failed is drawn empty this visit; the register is then
+        // not kept for the next one, which would draw that emptiness again.
+        let chartFailed = false;
         const chartPromise = hasCategoryOrPayeeFilter
           ? transactionsApi.getMonthlyTotals({
+              reportSide: filters.reportSide,
+              budgetFloat: filters.budgetFloat,
               accountIds: accountIdsForQuery,
               startDate: filters.filterStartDate || undefined,
               endDate: filters.filterEndDate || undefined,
               categoryIds: filters.filterCategoryIds.length > 0 ? filters.filterCategoryIds : undefined,
-              payeeIds: filters.filterPayeeIds.length > 0 ? filters.filterPayeeIds : undefined,
+              ...payeeQuery,
               tagIds: filters.filterTagIds.length > 0 ? filters.filterTagIds : undefined,
               search: filters.filterSearch || undefined,
               amountFrom: parsedAmountFrom,
               amountTo: parsedAmountTo,
-            }).catch(() => [] as MonthlyTotal[])
+            }).catch(() => {
+              chartFailed = true;
+              return [] as MonthlyTotal[];
+            })
           : accountsApi.getDailyBalances(
               Object.keys(chartParams).length > 0 ? chartParams : undefined,
-            ).catch(() => [] as Array<{ date: string; balance: number; accountId: string; currencyCode: string }>);
+            ).catch(() => {
+              chartFailed = true;
+              return [] as DailyAccountBalance[];
+            });
+
+        // One account over a range that runs past today: the line after the
+        // chart's "Projected" divider is the server's balance forecast, which
+        // applies the scheduled occurrences from Bills & Deposits as well as
+        // the posted future-dated rows (issue #3131). Asked with the chart so
+        // the two belong to the same request.
+        const forecastDays =
+          !hasCategoryOrPayeeFilter && filters.filterAccountIds.length === 1
+            ? registerForecastHorizon(filters.filterEndDate, financialToday)
+            : null;
+        const forecastPromise =
+          forecastDays === null
+            ? Promise.resolve(undefined)
+            : Promise.resolve()
+                .then(() => accountsApi.getBalanceForecast(filters.filterAccountIds[0], forecastDays))
+                .catch((error) => {
+                  // No answer is not "nothing scheduled": the chart stops at
+                  // today and says the projection could not be loaded.
+                  logger.error('Failed to load balance forecast:', error);
+                  chartFailed = true;
+                  return null;
+                });
+
+        // Where the next page begins, which decides the scheduled rows this
+        // page lists (issue #3131): one row read at the next page's first
+        // offset, under the same filters and order; `null` past the last row.
+        // Only where the page can list scheduled rows (a forecast asked, date
+        // order, nothing narrowed), and asked beside the page itself so it
+        // adds no round trip. A deep link resolves its own page, so its probe
+        // waits for the page it landed on.
+        const probesNextPage =
+          forecastDays !== null && !registerNarrowed(calendarFilters) && isSortedByDate(effectiveSort);
+        const readNextPageFirstDate = (page: number, limit: number) =>
+          transactionsApi
+            .getAll({
+              ...calendarFilters,
+              startDate: filters.filterStartDate || undefined,
+              endDate: filters.filterEndDate || undefined,
+              page: page * limit + 1,
+              limit: 1,
+              sortBy: effectiveSort.field,
+              sortDirection: effectiveSort.direction,
+            })
+            .then((next): string | null => next.data[0]?.transactionDate ?? null)
+            .catch((error): undefined => {
+              logger.error('Failed to read where the next register page begins:', error);
+              return undefined;
+            });
+        const earlyProbe =
+          probesNextPage && !targetTransactionId
+            ? readNextPageFirstDate(safePage, PAGE_SIZE)
+            : Promise.resolve<string | null | undefined>(null);
 
         const requestedSearch = filters.filterSearch;
-        const [transactionsResponse, chartResult] = await Promise.all([
+        const [transactionsResponse, chartResult, forecastResult, earlyNextPageFirstDate] = await Promise.all([
           transactionsApi.getAll({
-            accountIds: accountIdsForQuery,
+            // The filters the export reads too: one derivation for both.
+            ...calendarFilters,
             startDate: filters.filterStartDate || undefined,
             endDate: filters.filterEndDate || undefined,
-            categoryIds: filters.filterCategoryIds.length > 0 ? filters.filterCategoryIds : undefined,
-            payeeIds: filters.filterPayeeIds.length > 0 ? filters.filterPayeeIds : undefined,
-            tagIds: filters.filterTagIds.length > 0 ? filters.filterTagIds : undefined,
-            search: filters.filterSearch || undefined,
             page: safePage,
             limit: PAGE_SIZE,
             targetTransactionId: targetTransactionId || undefined,
             sortBy: effectiveSort.field,
             sortDirection: effectiveSort.direction,
-            amountFrom: parsedAmountFrom,
-            amountTo: parsedAmountTo,
-            statuses: filters.filterStatuses.length > 0 ? filters.filterStatuses : undefined,
-            originalCurrencyCodes: filters.filterOriginalCurrencyCodes.length > 0 ? filters.filterOriginalCurrencyCodes : undefined,
-            tagKey: filters.filterTagKey || undefined,
-            tagKeyOp: filters.filterTagKeyOp,
-            tagKeyValue: filters.filterTagKeyValue || undefined,
-            hasAttachments:
-              filters.filterHasAttachments === ''
-                ? undefined
-                : filters.filterHasAttachments === 'yes',
           }),
           chartPromise,
+          forecastPromise,
+          earlyProbe,
         ]);
+        const forecastState = forecastResult === undefined ? null : readBalanceForecast(forecastResult);
+        // The account the forecast describes, so a later account switch does
+        // not draw this one's occurrences under the next account's name.
+        const forecastAccountId = forecastDays === null ? null : filters.filterAccountIds[0];
+
+        const landed = transactionsResponse.pagination;
+        const nextPageFirstDate: string | null | undefined =
+          probesNextPage && forecastState && forecastState.occurrences.length > 0 && landed.page < landed.totalPages
+            ? !targetTransactionId && landed.page === safePage && landed.limit === PAGE_SIZE
+              ? earlyNextPageFirstDate
+              : await readNextPageFirstDate(landed.page, landed.limit)
+            : null;
 
         // A reply that a newer request has already superseded is discarded whole
         // -- rows, pagination, balance, order and charts together -- rather than
@@ -522,6 +782,36 @@ function TransactionsContent() {
         } else {
           setDailyBalances(chartResult as Array<{ date: string; balance: number; accountId: string; currencyCode: string }>);
           setMonthlyTotals([]);
+        }
+        setBalanceForecast(forecastState);
+        setBalanceForecastAccountId(forecastAccountId);
+        setNextPageFirstDate(nextPageFirstDate);
+
+        // Kept for a return, under the request that produced it. A read for one
+        // row resolves its own page, so it is not a request a return repeats.
+        if (chartFailed) {
+          forgetTransactionsRegisterSnapshot();
+        } else if (!targetTransactionId) {
+          writeTransactionsRegisterSnapshot({
+            key: registerRequestKey(
+              calendarFilters,
+              filters.filterStartDate,
+              filters.filterEndDate,
+              effectiveSort,
+              safePage,
+            ),
+            transactions: transactionsResponse.data,
+            pagination: transactionsResponse.pagination,
+            startingBalance: transactionsResponse.startingBalance,
+            startingBalanceWithheld: transactionsResponse.startingBalanceWithheld,
+            searchEcho: { search: requestedSearch, interpretation: transactionsResponse.searchInterpretation },
+            rowsSort: effectiveSort,
+            dailyBalances: hasCategoryOrPayeeFilter ? [] : (chartResult as DailyAccountBalance[]),
+            monthlyTotals: hasCategoryOrPayeeFilter ? (chartResult as MonthlyTotal[]) : [],
+            balanceForecast: forecastState,
+            balanceForecastAccountId: forecastAccountId,
+            nextPageFirstDate,
+          });
         }
 
         if (targetTransactionId && transactionsResponse.pagination.page !== safePage) {
@@ -561,7 +851,44 @@ function TransactionsContent() {
       }
     };
     return run();
-  }, [accountIdsForQuery, filters.filterAccountStatus, filters.filterCategoryIds, filters.filterPayeeIds, filters.filterTagIds, filters.filterStartDate, filters.filterEndDate, filters.filterSearch, filters.filterAmountFrom, filters.filterAmountTo, filters.filterStatuses, filters.filterOriginalCurrencyCodes, filters.filterTagKey, filters.filterTagKeyOp, filters.filterTagKeyValue, filters.filterHasAttachments, t]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [accountIdsForQuery, calendarFilters, filters.filterAccountStatus, filters.filterCategoryIds, filters.filterPayeeIds, filters.filterTagIds, filters.filterStartDate, filters.filterEndDate, filters.filterSearch, filters.filterAmountFrom, filters.filterAmountTo, filters.filterStatuses, filters.filterOriginalCurrencyCodes, filters.filterTagKey, filters.filterTagKeyOp, filters.filterTagKeyValue, filters.filterHasAttachments, financialToday, t]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The switch back to the table from a calendar the reader turned: find the
+  // month's first row under the register's filters and range, and let the
+  // server resolve its page, exactly as a deep link to a row does. Only the
+  // date order can place a row (the server refuses the pair otherwise), so
+  // under any other order the register keeps its page rather than having its
+  // sort changed by a view switch. A newer switch, or a register that moved
+  // while the row was being found, supersedes the lookup.
+  const { leaveCalendar, landedOn } = calendarMonth;
+  const calendarLandingSeqRef = useRef(0);
+  const registerKeyRef = useRef(registerKey);
+  useLayoutEffect(() => {
+    registerKeyRef.current = registerKey;
+  });
+  const handleViewChange = useCallback(
+    (next: ViewMode) => {
+      const seq = ++calendarLandingSeqRef.current;
+      const month = view === 'calendar' && next !== 'calendar' ? leaveCalendar() : null;
+      setView(next);
+      if (month === null || registerSortRef.current.field !== 'date') return;
+      const keyAtSwitch = registerKeyRef.current;
+      firstRegisterRowInMonth(calendarFilters, month, filters.filterStartDate, filters.filterEndDate)
+        .then((transactionId) => {
+          if (transactionId === null) return;
+          if (seq !== calendarLandingSeqRef.current || registerKeyRef.current !== keyAtSwitch) return;
+          landedOn(month, transactionId);
+          targetTransactionIdRef.current = transactionId;
+          void loadTransactions(filters.currentPage);
+        })
+        .catch((error) => {
+          if (seq !== calendarLandingSeqRef.current) return;
+          showErrorToast(error, t('toasts.loadFailed'));
+          logger.error(error);
+        });
+    },
+    [view, leaveCalendar, landedOn, setView, calendarFilters, filters.filterStartDate, filters.filterEndDate, filters.currentPage, targetTransactionIdRef, loadTransactions, t],
+  );
 
   const loadData = useCallback(async (page: number = filters.currentPage) => {
     await loadTransactions(page);
@@ -616,6 +943,7 @@ function TransactionsContent() {
         accountIds: filters.filterAccountIds,
         categoryIds: filters.filterCategoryIds,
         payeeIds: filters.filterPayeeIds,
+        payeeExclude: filters.filterPayeeExclude,
         tagIds: filters.filterTagIds,
         startDate: filters.filterStartDate,
         endDate: filters.filterEndDate,
@@ -639,7 +967,7 @@ function TransactionsContent() {
     } else {
       loadTransactions(page);
     }
-  }, [filters.currentPage, filters.filterAccountIds, filters.filterCategoryIds, filters.filterPayeeIds, filters.filterTagIds, filters.filterStartDate, filters.filterEndDate, filters.filterSearch, filters.filterAmountFrom, filters.filterAmountTo, filters.filterStatuses, filters.filterOriginalCurrencyCodes, filters.filterTagKey, filters.filterTagKeyOp, filters.filterTagKeyValue, filters.filterHasAttachments, filters.updateUrl, loadTransactions, filters.filtersInitialized, undoRedoTick, sortRequestTick, phoneCardHoldsSortBack]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [filters.currentPage, filters.filterAccountIds, filters.filterCategoryIds, filters.filterPayeeIds, filters.filterPayeeExclude, filters.filterTagIds, filters.filterStartDate, filters.filterEndDate, filters.filterSearch, filters.filterAmountFrom, filters.filterAmountTo, filters.filterStatuses, filters.filterOriginalCurrencyCodes, filters.filterTagKey, filters.filterTagKeyOp, filters.filterTagKeyValue, filters.filterHasAttachments, filters.updateUrl, loadTransactions, filters.filtersInitialized, undoRedoTick, sortRequestTick, phoneCardHoldsSortBack]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Once the deep-linked transaction is actually on the page, let the flash
   // linger briefly then clear it, so the highlight does not stick around on
@@ -663,12 +991,101 @@ function TransactionsContent() {
 
   const handleCreateNew = () => {
     setCreateOnDate(undefined);
+    setCreateForPayee(null);
+    setFormDraft(null);
     openCreate();
   };
 
+  const openQuickAdd = (text = '') => {
+    setQuickAddOpening((prev) => ({ seq: prev.seq + 1, text }));
+    quickAddModal.openCreate();
+  };
+
+  // Full Form: Quick Add closes, then New Transaction opens with the entry,
+  // blocked or not. It opens once the closing dialog's history entry is gone,
+  // or that entry's pop would land on the form's.
+  const handleQuickAddFullForm = (draft: TransactionFormDraft) => {
+    quickAddModal.close();
+    setDuplicatingFrom(undefined);
+    setCreateOnDate(undefined);
+    setCreateForPayee(null);
+    setFormDraft((prev) => ({ seq: (prev?.seq ?? 0) + 1, draft }));
+    afterModalHistoryPop(() => openCreate());
+  };
+
+  // Below `xl` the tab bar's + opens Quick Add by default (the header button
+  // is not drawn there), and the full form is one tap further, behind Full
+  // Form; the reader can choose the form for the + instead (`mobileAddOpens`).
+  // A delegate has no Quick Add, and a running tour walks the New Transaction
+  // form from the +, so both keep it; a desktop's pinned + does too. The Quick
+  // Add tour is the exception: it walks Quick Add from the +, whatever the
+  // reader chose. The + carries the anchor of the header button it stands in for.
+  const hasMobileTabBar = useHasMobileTabBar();
+  const runningTour = useTourStore((s) => s.active?.tour ?? null);
+  const addOpens = useViewDefault('mobileAddOpens') ?? BUILT_IN_VIEW_DEFAULTS.mobileAddOpens;
+  const plusOpensQuickAdd =
+    hasMobileTabBar &&
+    !actingAsDelegate &&
+    (runningTour ? runningTour.plusOpensQuickAdd === true : addOpens === 'quickAdd');
+  useMobileAddAction(
+    t(plusOpensQuickAdd ? 'quickAdd.button' : 'page.newButton'),
+    plusOpensQuickAdd ? () => openQuickAdd() : handleCreateNew,
+    {
+      tourAnchor: plusOpensQuickAdd
+        ? TOUR_ANCHORS.quickAddButton
+        : TOUR_ANCHORS.transactionsNewButton,
+    },
+  );
+
+  // The command palette's "New transaction", on arrival or while already here.
+  const newTransactionRequest = useCommandPaletteStore((s) => s.newTransactionRequest);
+  useEffect(() => {
+    if (!newTransactionRequest) return;
+    useCommandPaletteStore.getState().clearNewTransactionRequest();
+    /* eslint-disable react-hooks/set-state-in-effect -- consuming a one-shot request from another surface */
+    setCreateOnDate(undefined);
+    setCreateForPayee(newTransactionRequest.payee);
+    setFormDraft(null);
+    /* eslint-enable react-hooks/set-state-in-effect */
+    openCreate();
+  }, [newTransactionRequest, openCreate]);
+
+  // The command palette's "Quick add" row: the line it read opens in Quick
+  // Add, which reads it again in this register's context. A delegate is never
+  // offered the row; a request that reaches one anyway is dropped.
+  const quickAddRequest = useCommandPaletteStore((s) => s.quickAddRequest);
+  const openQuickAddModal = quickAddModal.openCreate;
+  useEffect(() => {
+    if (!quickAddRequest) return;
+    useCommandPaletteStore.getState().clearQuickAddRequest();
+    if (actingAsDelegate) return;
+    /* eslint-disable react-hooks/set-state-in-effect -- consuming a one-shot request from another surface */
+    setQuickAddOpening((prev) => ({ seq: prev.seq + 1, text: quickAddRequest.text }));
+    /* eslint-enable react-hooks/set-state-in-effect */
+    openQuickAddModal();
+  }, [quickAddRequest, actingAsDelegate, openQuickAddModal]);
+
   const handleCreateOnDay = (date: string) => {
     setCreateOnDate(date);
+    setCreateForPayee(null);
+    setFormDraft(null);
     openCreate();
+  };
+
+  // A bar, or a row of a budget's float, lists just the contributing split
+  // lines. Forms need the whole split.
+  const transactionForForm = async (row: Transaction): Promise<Transaction | null> => {
+    if (!row.isSplit && !row.isTransfer) return row;
+    try {
+      return await transactionsApi.getById(row.id);
+    } catch (error) {
+      logger.error('Failed to load transaction details:', error);
+      if ((filters.reportSide || filters.budgetFloat) && row.isSplit) {
+        showErrorToast(error, t('toasts.loadFormDataFailed'));
+        return null;
+      }
+      return row;
+    }
   };
 
   const handleEdit = async (transaction: Transaction) => {
@@ -677,52 +1094,61 @@ function TransactionsContent() {
       router.push(`/investments?edit=${transaction.linkedInvestmentTransactionId}`);
       return;
     }
-    if (transaction.isTransfer || transaction.isSplit) {
-      try {
-        const fullTransaction = await transactionsApi.getById(transaction.id);
-        // The register row's warranty count is a list-only field; the form's
-        // Warranties line reads it to decide whether to fetch the list.
-        openEdit({ ...fullTransaction, warrantyCount: transaction.warrantyCount });
-      } catch (error) {
-        logger.error('Failed to load transaction details:', error);
-        openEdit(transaction);
-      }
-    } else {
-      openEdit(transaction);
-    }
+    const full = await transactionForForm(transaction);
+    if (full) openEdit({ ...full, warrantyCount: transaction.warrantyCount });
   };
 
   const handleDuplicate = async (transaction: Transaction) => {
     if (transaction.linkedInvestmentTransactionId) return;
-    if (transaction.isTransfer || transaction.isSplit) {
-      try {
-        const fullTransaction = await transactionsApi.getById(transaction.id);
-        setDuplicatingFrom(fullTransaction);
-      } catch (error) {
-        logger.error('Failed to load transaction details for duplication:', error);
-        setDuplicatingFrom(transaction);
-      }
-    } else {
-      setDuplicatingFrom(transaction);
-    }
+    const full = await transactionForForm(transaction);
+    if (!full) return;
+    setDuplicatingFrom(full);
+    setFormDraft(null);
     openCreate();
   };
 
   const handleScheduleRecurring = async (transaction: Transaction) => {
     if (transaction.linkedInvestmentTransactionId) return;
-    if (transaction.isTransfer || transaction.isSplit) {
-      try {
-        const fullTransaction = await transactionsApi.getById(transaction.id);
-        setSchedulingFrom(fullTransaction);
-      } catch (error) {
-        logger.error('Failed to load transaction details for scheduling:', error);
-        setSchedulingFrom(transaction);
-      }
-    } else {
-      setSchedulingFrom(transaction);
-    }
+    const full = await transactionForForm(transaction);
+    if (!full) return;
+    setSchedulingFrom(full);
     setShowScheduleForm(true);
   };
+
+  // "Confirm amount" on a provisional leg. No amount moves, but the row's
+  // badge goes and every balance surface's provisional count changes, so the
+  // page reloads through the path the register's delete takes (`loadAllData`:
+  // the accounts the account widget reads, the rows, and the reload key the
+  // widgets refetch on). One request per row at a time: a second click before
+  // the first answers would be refused as "not provisional" and toast an
+  // error over the success.
+  const confirmingAmountIds = useRef<Set<string>>(new Set());
+  const handleConfirmAmount = useCallback(async (transaction: Transaction) => {
+    if (confirmingAmountIds.current.has(transaction.id)) return;
+    confirmingAmountIds.current.add(transaction.id);
+    try {
+      try {
+        await transactionsApi.confirmAmount(transaction.id);
+      } catch (error) {
+        showErrorToast(error, t('provisional.confirmFailed'));
+        // The likeliest refusal is "not provisional": the leg was confirmed
+        // elsewhere (another tab, an import, an undo or redo). Reload so the
+        // row shows the server's state rather than offering the same refused
+        // action again.
+        await loadAllData();
+        return;
+      }
+      toast.success(t('provisional.confirmed'));
+      // The row is confirmed now, whatever the reload does: a reload that
+      // fails must not leave the badge and an action the server would refuse.
+      setTransactions((prev) =>
+        prev.map((tx) => (tx.id === transaction.id ? { ...tx, amountIsProvisional: false } : tx)),
+      );
+      await loadAllData();
+    } finally {
+      confirmingAmountIds.current.delete(transaction.id);
+    }
+  }, [loadAllData, t]);
 
   // Add warranty, or a linked warranty, from inside the edit window leaves the
   // page, so it goes through the window's own close: a dirty form asks first
@@ -782,6 +1208,7 @@ function TransactionsContent() {
   const handleClose = () => {
     pendingFormNavigation.current = null;
     setDuplicatingFrom(undefined);
+    setFormDraft(null);
     close();
   };
 
@@ -789,6 +1216,7 @@ function TransactionsContent() {
 
   const handleFormSuccess = () => {
     setDuplicatingFrom(undefined);
+    setFormDraft(null);
     close();
     setFormKey(prev => prev + 1);
     loadData();
@@ -828,8 +1256,8 @@ function TransactionsContent() {
     try {
       const cleanedData = {
         ...data,
-        defaultCategoryId: data.defaultCategoryId || undefined,
-        notes: data.notes || undefined,
+        defaultCategoryId: data.defaultCategoryId || null,
+        notes: data.notes || null,
       };
       const updated = await payeesApi.update(editingPayee.id, cleanedData);
       toast.success(t('toasts.payeeUpdated'));
@@ -837,6 +1265,8 @@ function TransactionsContent() {
       setEditingPayee(undefined);
       setPayees(prev => prev.map(p => p.id === updated.id ? updated : p));
     } catch (error) {
+      // The form shows a taken abbreviation on its own field.
+      if (isPayeeAbbreviationTaken(error)) throw error;
       showErrorToast(error, t('toasts.payeeUpdateFailed'));
     }
   };
@@ -883,26 +1313,23 @@ function TransactionsContent() {
     );
   }, []);
 
-  // Build current filters for bulk update selection
-  const bulkUpdateFilters = useMemo((): BulkUpdateFilters => {
-    const f: BulkUpdateFilters = {};
-    if (filters.filterAccountIds.length > 0) {
-      f.accountIds = filters.filterAccountIds;
-    } else if (filters.filteredAccounts.length > 0) {
-      f.accountIds = filters.filteredAccounts.map(a => a.id);
-    }
-    if (filters.filterCategoryIds.length > 0) f.categoryIds = filters.filterCategoryIds;
-    if (filters.filterPayeeIds.length > 0) f.payeeIds = filters.filterPayeeIds;
-    if (filters.filterTagIds.length > 0) f.tagIds = filters.filterTagIds;
-    if (filters.filterStartDate) f.startDate = filters.filterStartDate;
-    if (filters.filterEndDate) f.endDate = filters.filterEndDate;
-    if (filters.filterSearch) f.search = filters.filterSearch;
-    if (filters.filterAmountFrom) f.amountFrom = parseFloat(filters.filterAmountFrom);
-    if (filters.filterAmountTo) f.amountTo = parseFloat(filters.filterAmountTo);
-    return f;
-  }, [filters.filterAccountIds, filters.filteredAccounts, filters.filterCategoryIds, filters.filterPayeeIds, filters.filterTagIds, filters.filterStartDate, filters.filterEndDate, filters.filterSearch, filters.filterAmountFrom, filters.filterAmountTo]);
+  // The filters a select-all bulk command sends: the register's own list
+  // filters (`calendarFilters`) plus its date range, so the rows it changes
+  // are the rows the register shows and counts.
+  const bulkUpdateFilters = useMemo(
+    (): BulkUpdateFilters =>
+      bulkSelectionFilters(calendarFilters, filters.filterStartDate, filters.filterEndDate),
+    [calendarFilters, filters.filterStartDate, filters.filterEndDate],
+  );
+
+  // The currency decimals registry's version: a coin's places (and so its
+  // money precision) come from `GET /currencies`, which can answer after the
+  // series, so the figures read from it below list this as a dep.
+  const registryVersion = useCurrencyDecimalsVersion();
 
   // Derive chart currency, aggregated per-date balances, and latest per-account balances
+  // Explicitly chosen accounts are drawn even at a zero balance.
+  const showZeroBalances = filters.filterAccountIds.length > 0;
   const { chartBalances, chartCurrency, accountBalances, accountCount } = useMemo(() => {
     if (dailyBalances.length === 0) {
       return {
@@ -915,26 +1342,39 @@ function TransactionsContent() {
 
     const currencies = new Set(dailyBalances.map((r) => r.currencyCode));
     const isSingleCurrency = currencies.size === 1;
-    const displayCurrency = isSingleCurrency ? [...currencies][0] : defaultCurrency;
+    const displayCurrency = isSingleCurrency
+      ? [...currencies][0]
+      : (dailyBalances[0].convertedCurrency ?? defaultCurrency);
+    // Unconverted, the one currency's money precision (a coin's eight);
+    // converted into the reporting currency, the fiat four.
+    const chartMoneyDecimals = isSingleCurrency
+      ? moneyDecimalsForCurrency(displayCurrency)
+      : FIAT_MONEY_DECIMALS;
 
     // A day whose total needs a rate we do not have has an unknown balance, not a
     // smaller one. `null` marks the gap so the line breaks there rather than
     // drawing a straight segment through it (`connectNulls={false}`).
     const byDate = new Map<string, number | null>();
-    const latestByAccount = new Map<string, { date: string; balance: number; currencyCode: string }>();
+    const latestByAccount = new Map<string, { date: string; balance: number; convertedBalance: number | null }>();
     for (const row of dailyBalances) {
-      const amount = isSingleCurrency
-        ? row.balance
-        : convertToDefault(row.balance, row.currencyCode);
+      // Several currencies are summed in the server's conversion at each day's
+      // own rate; today's rate would redraw every past day (issue #2106).
+      const amount = isSingleCurrency ? row.balance : (row.convertedBalance ?? null);
       const running = byDate.get(row.date);
       byDate.set(
         row.date,
-        amount === null || running === null ? null : (running ?? 0) + amount,
+        amount === null || running === null
+          ? null
+          : roundMoney((running ?? 0) + amount, chartMoneyDecimals),
       );
 
       const existing = latestByAccount.get(row.accountId);
       if (!existing || existing.date < row.date) {
-        latestByAccount.set(row.accountId, { date: row.date, balance: row.balance, currencyCode: row.currencyCode });
+        latestByAccount.set(row.accountId, {
+          date: row.date,
+          balance: row.balance,
+          convertedBalance: row.convertedBalance ?? null,
+        });
       }
     }
 
@@ -946,21 +1386,44 @@ function TransactionsContent() {
     const perAccount = [...latestByAccount.entries()]
       .map(([accountId, info]) => ({
         accountId,
-        accountName: accountNameById.get(accountId) ?? 'Unknown',
-        balance: isSingleCurrency
-          ? info.balance
-          : convertToDefault(info.balance, info.currencyCode),
+        accountName: accountNameById.get(accountId) ?? t('unknownAccount'),
+        balance: isSingleCurrency ? info.balance : info.convertedBalance,
       }))
       // An unconvertible balance cannot be drawn as a bar, so it is left out
       // rather than shown at an arbitrary length.
       .filter((a): a is typeof a & { balance: number } => a.balance !== null)
-      // Hide zero-balance accounts -- they add no information to the chart.
-      // Compare at 4-decimal precision to match decimal(20,4) storage.
-      .filter((a) => Math.round(a.balance * 10000) !== 0)
+      // Hide zero-balance accounts so a scope of many emptied (often closed)
+      // accounts does not crowd the chart. Accounts the reader picked in the
+      // Accounts filter are kept: a paid-off card at zero is the answer they
+      // asked for (issue #3099). Compared at the money precision the balance
+      // is stored at, so a coin wallet holding 2,500 satoshis is not hidden
+      // as zero.
+      .filter((a) => showZeroBalances || roundMoney(a.balance, chartMoneyDecimals) !== 0)
       .sort((a, b) => b.balance - a.balance);
 
     return { chartBalances: aggregated, chartCurrency: displayCurrency, accountBalances: perAccount, accountCount: latestByAccount.size };
-  }, [dailyBalances, accounts, defaultCurrency, convertToDefault]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the registry version re-runs the read
+  }, [dailyBalances, accounts, defaultCurrency, registryVersion, showZeroBalances]);
+
+  // The Balance History line: the recorded balances, or, for one account over
+  // a range that runs past today, those through today and the server's
+  // forecast after it (issue #3131).
+  const balanceHistorySeries = useMemo(
+    () =>
+      balanceForecast === null
+        ? chartBalances
+        : spliceRegisterForecast(
+            chartBalances,
+            balanceForecast,
+            financialToday,
+            filters.filterStartDate,
+            filters.filterEndDate,
+          ),
+    [chartBalances, balanceForecast, financialToday, filters.filterStartDate, filters.filterEndDate],
+  );
+  // The overdue occurrences the forecast applies on its first projected day,
+  // marked so that day's drop has a cause, as on the account detail page.
+  const forecastMarkers = useOverdueForecastMarkers(balanceForecast ?? EMPTY_BALANCE_FORECAST_STATE);
 
   // Label appended to the Monthly Totals download filename so it reflects
   // which category/payee/tag/search the chart is scoped to. When a full list
@@ -1016,6 +1479,69 @@ function TransactionsContent() {
     );
   }, [filters.filterAccountIds, filters.selectedAccounts, accounts]);
 
+  // The scheduled occurrences the forecast applied, drawn in the register as
+  // projected rows (issue #3131). Only where the chart projects them (one
+  // account, a range past today) and the register is the account's plain
+  // ledger in date order: a category, payee, tag, search, amount or status
+  // filter narrows the rows to a subset no projection describes, and a
+  // running balance is only drawn in date order.
+  const isRegisterNarrowed = useMemo(() => registerNarrowed(calendarFilters), [calendarFilters]);
+  const scheduledOccurrences = useMemo(
+    () =>
+      balanceForecast &&
+      singleFilteredAccount &&
+      balanceForecastAccountId === singleFilteredAccount.id &&
+      !isRegisterNarrowed &&
+      isSortedByDate(rowsSort)
+        ? balanceForecast.occurrences
+        : [],
+    [balanceForecast, balanceForecastAccountId, singleFilteredAccount, isRegisterNarrowed, rowsSort],
+  );
+  const scheduledRows = useMemo<ScheduledRegisterRow[]>(() => {
+    if (scheduledOccurrences.length === 0 || !singleFilteredAccount) return [];
+    const schedulesById = new Map(scheduledTransactions.map((st) => [st.id, st]));
+    const categoryById = new Map(categories.map((category) => [category.id, category]));
+    return scheduledOccurrencesOnPage(
+      scheduledOccurrences,
+      transactions,
+      rowsSort.direction,
+      (pagination?.page ?? filters.currentPage) <= 1,
+      nextPageFirstDate,
+      filters.filterStartDate,
+      filters.filterEndDate,
+    )
+      // In time order by the day each falls on; the forecast's own order is
+      // by the day it was applied, which moves an overdue one to tomorrow.
+      .sort((a, b) => a.occurrenceDate.localeCompare(b.occurrenceDate))
+      .map((occurrence) =>
+        toScheduledRegisterRow(
+          occurrence,
+          schedulesById.get(occurrence.scheduledTransactionId) ?? null,
+          singleFilteredAccount,
+          categoryById,
+        ),
+      );
+  }, [scheduledOccurrences, singleFilteredAccount, scheduledTransactions, categories, transactions, rowsSort.direction, pagination, filters.currentPage, nextPageFirstDate, filters.filterStartDate, filters.filterEndDate]);
+  const [scheduledRowTarget, setScheduledRowTarget] = useState<ScheduledRegisterRow | null>(null);
+  // The open row with its schedule read from the current list, so a retried
+  // list reaches a dialog that opened while it was missing.
+  const scheduledRowTargetWithSchedule = useMemo(() => {
+    if (!scheduledRowTarget || scheduledRowTarget.schedule) return scheduledRowTarget;
+    const schedule = scheduledTransactions.find(
+      (st) => st.id === scheduledRowTarget.occurrence.scheduledTransactionId,
+    );
+    return schedule ? { ...scheduledRowTarget, schedule } : scheduledRowTarget;
+  }, [scheduledRowTarget, scheduledTransactions]);
+  const retryScheduledTransactions = useCallback(async () => {
+    try {
+      const data = await scheduledTransactionsApi.getAll();
+      setScheduledTransactions(data);
+      setSchedulesUnavailable(false);
+    } catch (error) {
+      logger.error('Failed to load scheduled transactions:', error);
+    }
+  }, []);
+
   // Selecting from the widget's caret is the same command as picking one
   // account in the Accounts filter, never `handleAccountFilterClick`, which
   // resets the Show Accounts toggle to All.
@@ -1027,13 +1553,42 @@ function TransactionsContent() {
     [handleArrayFilterChange, setFilterAccountIds],
   );
 
+  // Below `xl`, once the page title scrolls behind the app header, the header
+  // reads "Transactions - <account>" and offers the widget's own switcher, so
+  // the account can be changed without scrolling back up.
+  const headerSwitcherItems = useAccountSwitcherItems(
+    filters.filteredAccounts,
+    singleFilteredAccount?.id,
+  );
+  const collapsedSwitcher = useMemo<CollapsedHeaderSwitcher | undefined>(
+    () =>
+      singleFilteredAccount
+        ? {
+            currentId: singleFilteredAccount.id,
+            items: headerSwitcherItems,
+            onSelect: handleWidgetAccountSwitch,
+            triggerLabel: ta('header.switchAccount'),
+            filterPlaceholder: ta('header.switchPlaceholder'),
+            noMatchesLabel: ta('header.switchNoMatches'),
+            tall: true,
+          }
+        : undefined,
+    [singleFilteredAccount, headerSwitcherItems, handleWidgetAccountSwitch, ta],
+  );
+
   // The accounts list is fetched once per page load, so account.currentBalance
   // goes stale as transactions are added or edited. The daily-balance series is
   // refetched alongside the transactions, so the widget's balance is derived
   // from it — the exact figure the Balance History chart shows as "Current".
+  // Rounded at the currency's own places, which for a coin come from the
+  // currency decimals registry: `GET /currencies` can answer after the series,
+  // so the registry's version is a dep and a late load recomputes the figure.
   const singleAccountCurrentBalance = useMemo(
-    () => computeBalanceSummary(chartBalances)?.currentBalance,
-    [chartBalances],
+    () =>
+      computeBalanceSummary(chartBalances, getDecimalPlacesForCurrency(chartCurrency), financialToday)
+        ?.currentBalance,
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the registry version re-runs the read
+    [chartBalances, chartCurrency, registryVersion, financialToday],
   );
 
   // When the list is narrowed to exactly one payee/category, surface it so
@@ -1042,10 +1597,11 @@ function TransactionsContent() {
   // patch those lists). The category pseudo-filters aren't real entities,
   // so they render no widget.
   const singleFilteredPayee = useMemo(() => {
-    if (filters.filterPayeeIds.length !== 1) return undefined;
+    // One payee HIDDEN is every other payee, not one to describe.
+    if (filters.filterPayeeExclude || filters.filterPayeeIds.length !== 1) return undefined;
     const id = filters.filterPayeeIds[0];
     return payees.find((p) => p.id === id);
-  }, [filters.filterPayeeIds, payees]);
+  }, [filters.filterPayeeIds, filters.filterPayeeExclude, payees]);
 
   const singleFilteredCategory = useMemo(() => {
     if (filters.filterCategoryIds.length !== 1) return undefined;
@@ -1099,6 +1655,41 @@ function TransactionsContent() {
     return institutions.find((i) => i.id === widgetAccount.institutionId);
   }, [widgetAccount, institutions]);
 
+  // On a desktop, as soon as the account's name (in its widget, or in the
+  // bar the widget folds into) has scrolled behind the header, a copy of the
+  // bar floats at the top of the page, and slides away again when the name
+  // scrolls back. Below `xl` the app header's collapsed title carries the
+  // account instead.
+  // Read from this render's filter, which is what `retainedWidget` is synced
+  // to above, never from `retainedWidget` itself: on the render that switches
+  // accounts it still holds the previous one until that sync re-renders, and
+  // the `false` read there reset the watcher, so the floating bar vanished
+  // after a switch made from it (#2277).
+  const accountBandActive =
+    singleFilteredAccount !== undefined && !singleFilteredPayee && !singleFilteredCategory;
+  const [accountNameRef, accountNameScrolledAway] = useScrolledPast<HTMLHeadingElement>(
+    !hasMobileTabBar && accountBandActive,
+  );
+  // Which copy of the name is on screen: the full widget's, unless the widget
+  // is folded (or, on a desktop, folded away with the chart), then the bar's.
+  const accountWidgetShown =
+    accountBandActive && !accountWidgetCollapsed && !(chartCollapsed && isLgUp);
+  // The floating bar's chevron opens the widget and takes the reader back up
+  // to it: opening a widget that is off screen would otherwise show nothing.
+  const expandFromFloatingBar = useCallback(() => {
+    expandAccountInfo();
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
+  }, [expandAccountInfo]);
+
+  // The report scope of a register opened from a report bar: the bar's side
+  // plus the register's row filters, read from the same `calendarFilters` the
+  // list request and `bulkUpdateFilters` read.
+  const reportCategoryScope = useMemo(() => {
+    const { reportSide, statuses, originalCurrencyCodes, hasAttachments, tagKey, tagKeyOp, tagKeyValue } = calendarFilters;
+    return reportSide ? { reportSide, statuses, originalCurrencyCodes, hasAttachments, tagKey, tagKeyOp, tagKeyValue } : undefined;
+  }, [calendarFilters]);
+
   // The selection resets on the criteria the *user* chose, not on
   // `bulkUpdateFilters`: that object falls back to every visible account when
   // no account filter is set, so it changes the moment the accounts request
@@ -1111,8 +1702,9 @@ function TransactionsContent() {
         ...bulkUpdateFilters,
         accountIds: filters.filterAccountIds,
         accountStatus: filters.filterAccountStatus,
+        reportCategoryScope,
       }),
-    [bulkUpdateFilters, filters.filterAccountIds, filters.filterAccountStatus],
+    [bulkUpdateFilters, filters.filterAccountIds, filters.filterAccountStatus, reportCategoryScope],
   );
 
   const selection = useTransactionSelection(
@@ -1122,18 +1714,20 @@ function TransactionsContent() {
     selectionUserFilterKey,
   );
 
-  const handleBulkUpdate = useCallback(async (updateFields: Partial<Pick<BulkUpdateData, 'payeeId' | 'payeeName' | 'categoryId' | 'description' | 'status' | 'tagIds'>>) => {
-    const payload = selection.buildSelectionPayload();
-    // The active category filter rides along in BOTH selection modes: split
-    // lines are only recategorized when they match it, and a hand-picked
-    // selection (mode "ids") must honor the filter the user was looking
-    // through just like select-all-matching does.
-    const categoryFilterIds =
-      bulkUpdateFilters.categoryIds && bulkUpdateFilters.categoryIds.length > 0
-        ? { categoryFilterIds: bulkUpdateFilters.categoryIds }
-        : {};
-    const result = await transactionsApi.bulkUpdate({ ...payload, ...categoryFilterIds, ...updateFields } as BulkUpdateData);
+  const selectionKey = JSON.stringify([selectionUserFilterKey, selection.buildSelectionPayload()]);
+  // Drop the old confirmation as soon as its register selection changes.
+  if (reportReview && reportReview.selectionKey !== selectionKey) setReportReview(null);
 
+  // A bulk write that fails says so. One the client gave up waiting for is
+  // not a failure the server reported: it may still finish, so the person is
+  // told to look before trying again (issue #3067).
+  const showBulkWriteError = (error: unknown, fallback: string) => {
+    if (isRequestTimeout(error)) toast.error(t('bulk.toasts.timedOut'), { duration: 8000 });
+    else showErrorToast(error, fallback);
+  };
+
+  const executeBulkUpdate = async (data: BulkUpdateData) => {
+    const result = await transactionsApi.bulkUpdate(data);
     const parts = [t('bulk.toasts.updated', { count: result.updated })];
     if (result.skipped > 0) parts.push(t('bulk.toasts.skipped', { count: result.skipped }));
     const splitLinesUpdated = result.splitLinesUpdated ?? 0;
@@ -1155,61 +1749,124 @@ function TransactionsContent() {
     selection.clearSelection();
     loadAllData();
     return result;
-  }, [selection, loadAllData, t, bulkUpdateFilters.categoryIds]);
+  };
 
-  const handleBulkDelete = useCallback(async () => {
+  const handleBulkUpdate = async (updateFields: Partial<Pick<BulkUpdateData, 'payeeId' | 'payeeName' | 'categoryId' | 'description' | 'status' | 'tagIds'>>) => {
     const payload = selection.buildSelectionPayload();
-    const result = await transactionsApi.bulkDelete(payload as BulkDeleteData);
+    // The active category filter rides along in BOTH selection modes: split
+    // lines are only recategorized when they match it, and a hand-picked
+    // selection (mode "ids") must honor the filter the user was looking
+    // through just like select-all-matching does.
+    const categoryFilterIds =
+      bulkUpdateFilters.categoryIds && bulkUpdateFilters.categoryIds.length > 0
+        ? { categoryFilterIds: bulkUpdateFilters.categoryIds }
+        : {};
+    // So does the search: an is:transfer view lists a split by its transfer
+    // line alone, and the server then leaves its category lines alone
+    // (INV-REPORT-006).
+    const searchFilter = bulkUpdateFilters.search?.trim()
+      ? { searchFilter: bulkUpdateFilters.search }
+      : {};
+    // And the amount range: under a category or tag filter the register
+    // shows only a split's in-range lines, and only those are recategorized.
+    // The tag filter rides with it: it too draws a split by its lines.
+    const amountFilter = {
+      ...(bulkUpdateFilters.amountFrom !== undefined ? { amountFilterFrom: bulkUpdateFilters.amountFrom } : {}),
+      ...(bulkUpdateFilters.amountTo !== undefined ? { amountFilterTo: bulkUpdateFilters.amountTo } : {}),
+      ...(bulkUpdateFilters.tagIds && bulkUpdateFilters.tagIds.length > 0 ? { tagFilterIds: bulkUpdateFilters.tagIds } : {}),
+    };
+    // Under a budget's float, a split shows only the lines the float counts,
+    // and only those lines are recategorized, in either selection mode.
+    const floatFilter = filters.budgetFloat
+      ? { floatFilter: budgetFloatParams(filters.budgetFloat) }
+      : {};
+    const scope = reportCategoryScope
+      ? { reportCategoryScope, filters: bulkUpdateFilters }
+      : { ...categoryFilterIds, ...searchFilter, ...amountFilter, ...floatFilter };
+    const data = { ...payload, ...scope, ...updateFields };
+    if (reportCategoryScope && Object.keys(updateFields).some(key => key !== 'categoryId')) {
+      setShowBulkUpdate(false);
+      setReportReview({ action: 'update', data, selectionKey });
+      return;
+    }
+    try {
+      return await executeBulkUpdate(data);
+    } catch (error) {
+      // The dialog stays open with the person's choices; it must not come
+      // back as though nothing had been asked (issue #3067).
+      showBulkWriteError(error, t('bulk.toasts.updateFailed'));
+    }
+  };
+
+  // The count a bulk confirmation asks the person to confirm: the rows the
+  // command will act on, counted by the server through the write's own
+  // selection. The register's total can be larger -- the bulk command never
+  // touches another joint member's rows, and its uncategorized category arm
+  // takes whole rows only (INV-REGISTER-002). A report scope is
+  // the exception: its selection is the register's own query and its review
+  // previews the postings itself.
+  const countForConfirmation = async (): Promise<number | null> => {
+    if (reportCategoryScope) return selection.selectionCount;
+    try {
+      return await transactionsApi.countBulkSelection(selection.buildSelectionPayload());
+    } catch (error) {
+      showErrorToast(error, t('toasts.loadFailed'));
+      return null;
+    }
+  };
+
+  const openBulkUpdate = async () => {
+    const count = await countForConfirmation();
+    if (count === null) return;
+    setBulkConfirmCount(count);
+    setShowBulkUpdate(true);
+  };
+
+  const openBulkDelete = async () => {
+    if (reportCategoryScope) {
+      const data = { ...selection.buildSelectionPayload(), filters: bulkUpdateFilters, reportCategoryScope };
+      setReportReview({ action: 'delete', data, selectionKey });
+      return;
+    }
+    const count = await countForConfirmation();
+    if (count === null) return;
+    setBulkConfirmCount(count);
+    setShowBulkDeleteConfirm(true);
+  };
+
+  const executeBulkDelete = async (payload: BulkDeleteData) => {
+    const result = await transactionsApi.bulkDelete(payload);
 
     if (result.deleted > 0) {
-      toast.success(t('toasts.deleted', { count: result.deleted }));
+      // The record is the owner's: the route refuses an acting delegate.
+      toastTransactionsDeleted(
+        t('toasts.deleted', { count: result.deleted }),
+        actingAsDelegate ? null : t('deleted.viewLink'),
+      );
     }
 
     setShowBulkDeleteConfirm(false);
     setBulkSelectMode(false);
     selection.clearSelection();
     loadAllData();
-  }, [selection, loadAllData, t]);
+  };
 
   const handleExport = useCallback(async () => {
     setIsExporting(true);
     try {
-      const parsedAmountFrom = filters.filterAmountFrom ? parseFloat(filters.filterAmountFrom) : undefined;
-      const parsedAmountTo = filters.filterAmountTo ? parseFloat(filters.filterAmountTo) : undefined;
-
+      // The filters the register's own request reads (`calendarFilters`, every
+      // filter but the date range), so the file holds the rows the register
+      // shows and a filter added there cannot be dropped here.
       const queryParams = {
-        accountIds: accountIdsForQuery,
+        ...calendarFilters,
         startDate: filters.filterStartDate || undefined,
         endDate: filters.filterEndDate || undefined,
-        categoryIds: filters.filterCategoryIds.length > 0 ? filters.filterCategoryIds : undefined,
-        payeeIds: filters.filterPayeeIds.length > 0 ? filters.filterPayeeIds : undefined,
-        tagIds: filters.filterTagIds.length > 0 ? filters.filterTagIds : undefined,
-        search: filters.filterSearch || undefined,
-        amountFrom: parsedAmountFrom,
-        amountTo: parsedAmountTo,
-        statuses: filters.filterStatuses.length > 0 ? filters.filterStatuses : undefined,
-        originalCurrencyCodes: filters.filterOriginalCurrencyCodes.length > 0 ? filters.filterOriginalCurrencyCodes : undefined,
-        hasAttachments:
-          filters.filterHasAttachments === ''
-            ? undefined
-            : filters.filterHasAttachments === 'yes',
       };
 
-      // Fetch all pages of filtered transactions
-      const allTransactions: Transaction[] = [];
-      let page = 1;
-      let hasMore = true;
-
-      while (hasMore) {
-        const response = await transactionsApi.getAll({
-          ...queryParams,
-          page,
-          limit: PAGE_SIZE,
-        });
-        allTransactions.push(...response.data);
-        hasMore = page < response.pagination.totalPages;
-        page++;
-      }
+      // One request for every filtered row: walking the paged list from here
+      // took a request per page and ran a large ledger into the API's
+      // throttle (issue #2198).
+      const allTransactions = await transactionsApi.getAllForExport(queryParams);
 
       if (allTransactions.length === 0) {
         toast.error(t('toasts.noneToExport'));
@@ -1224,14 +1881,13 @@ function TransactionsContent() {
         let amount = Number(tx.amount);
         // Use the filtered split amount when only some splits match the
         // active filter, matching what the UI displays.
+        // Compared exactly at the row currency's money precision (four for
+        // fiat, a coin's eight).
         if (tx.isSplit && tx.splits && tx.splits.length > 0) {
-          const splitsSumCents = tx.splits.reduce(
-            (sum, s) => sum + Math.round(Number(s.amount) * 10000),
-            0,
-          );
-          const txAmountCents = Math.round(amount * 10000);
-          if (splitsSumCents !== txAmountCents) {
-            amount = splitsSumCents / 10000;
+          const decimals = moneyDecimalsForCurrency(tx.currencyCode);
+          const splitsSum = sumMoney(tx.splits.map((s) => Number(s.amount)), decimals);
+          if (splitsSum !== roundMoney(amount, decimals)) {
+            amount = splitsSum;
           }
         }
 
@@ -1241,21 +1897,25 @@ function TransactionsContent() {
         // which it is not). Each line is labelled from its own amount, so the
         // two legs of one transfer read "To" and "From" respectively.
         const transferName = tx.linkedTransaction?.account?.name;
+        // "Parent: Child", as the register shows it; the joined row carries
+        // only the category's own name.
+        const categoryLabel = (c?: { id: string; name: string } | null) =>
+          c ? (filters.categoryLabelMap.get(c.id) ?? c.name) : undefined;
         const categoryCell = tx.isSplit && tx.splits
           ? tx.splits
               .map(s =>
                 s.transferAccount
                   ? transferCsvLabel(s.transferAccount.name, s.amount)
-                  : s.category?.name || 'Uncategorized',
+                  : categoryLabel(s.category) || 'Uncategorized',
               )
               .join('; ')
           : tx.isTransfer && transferName
             // A transfer can also carry a spending category, which the register
             // shows beside the arrow; keep both rather than dropping one.
-            ? [tx.category?.name, transferCsvLabel(transferName, tx.amount)]
+            ? [categoryLabel(tx.category), transferCsvLabel(transferName, tx.amount)]
                 .filter(Boolean)
                 .join('; ')
-            : (tx.category?.name ?? '');
+            : (categoryLabel(tx.category) ?? '');
 
         return [
           tx.transactionDate,
@@ -1285,7 +1945,7 @@ function TransactionsContent() {
     } finally {
       setIsExporting(false);
     }
-  }, [accountIdsForQuery, filters.filterCategoryIds, filters.filterPayeeIds, filters.filterTagIds, filters.filterStartDate, filters.filterEndDate, filters.filterSearch, filters.filterAmountFrom, filters.filterAmountTo, filters.filterStatuses, filters.filterOriginalCurrencyCodes, filters.filterHasAttachments, t]);
+  }, [calendarFilters, filters.filterStartDate, filters.filterEndDate, filters.categoryLabelMap, t]);
 
   return (
     <PageLayout>
@@ -1293,25 +1953,90 @@ function TransactionsContent() {
         <PageHeader
           title={t('page.title')}
           subtitle={t('page.subtitle')}
-          helpUrl={docsUrl('transactions')}
-          actions={
-            <Button
-              {...tourAnchor(TOUR_ANCHORS.transactionsNewButton)}
-              onClick={handleCreateNew}
-            >
-              {t('page.newButton')}
-            </Button>
+          help='transactions'
+          // Narrowed to one account, the account's own bar pins instead.
+          floatingBar={!accountBandActive}
+          collapsedContext={singleFilteredAccount?.name}
+          collapsedSwitcher={collapsedSwitcher}
+          // The way back to the report this visit was drilled into from,
+          // left of Quick Add and drawn at every width (issue #3061).
+          actions={hasReportOrigin ? <BackToReportButton /> : undefined}
+          // Quick Add sits beside New Transaction in the slot drawn only from
+          // `xl` up: below it the tab bar's + already opens Quick Add, and a
+          // phone keeps no full-width row for either. Not offered to an
+          // acting delegate.
+          primaryAction={
+            <>
+              {!actingAsDelegate && (
+                <Button
+                  variant="outline"
+                  {...tourAnchor(TOUR_ANCHORS.quickAddButton)}
+                  onClick={() => openQuickAdd()}
+                >
+                  {t('quickAdd.button')}
+                </Button>
+              )}
+              <Button
+                {...tourAnchor(TOUR_ANCHORS.transactionsNewButton)}
+                onClick={handleCreateNew}
+              >
+                {t('page.newButton')}
+              </Button>
+            </>
           }
         />
         {(() => {
-          if (chartCollapsed) return <CollapsedChartStrip onExpand={expandChart} />;
+          // The account's widget and the slim bar it folds into. The bar
+          // replaces the widget wherever the widget is folded, and on a
+          // desktop also wherever the chart is, since the widget's height is
+          // the chart's.
+          const accountWidget =
+            retainedWidget?.kind === 'account' ? (
+              <AccountInfoWidget
+                account={retainedWidget.account}
+                currentBalance={retainedWidget.currentBalance}
+                institution={widgetInstitution}
+                scheduledTransactions={scheduledTransactions}
+                refreshKey={reloadKey}
+                // The caret offers exactly what the Accounts filter
+                // offers (its status-narrowed list) and changes the
+                // filter the way the filter's own control does, so the
+                // Show Accounts toggle and every other filter survive
+                // the switch.
+                switchableAccounts={filters.filteredAccounts}
+                onSwitchAccount={handleWidgetAccountSwitch}
+                nameRef={accountWidgetShown ? accountNameRef : undefined}
+                onEdit={() => accountModal.openEdit(retainedWidget.account)}
+                onCollapse={() => setAccountWidgetCollapsed(true)}
+              />
+            ) : null;
+          const accountBar =
+            retainedWidget?.kind === 'account' && retainedWidget.account === singleFilteredAccount ? (
+              <AccountInfoBar
+                account={retainedWidget.account}
+                currentBalance={retainedWidget.currentBalance}
+                institution={widgetInstitution}
+                switchableAccounts={filters.filteredAccounts}
+                onSwitchAccount={handleWidgetAccountSwitch}
+                nameRef={accountWidgetShown ? undefined : accountNameRef}
+                onEdit={() => accountModal.openEdit(retainedWidget.account)}
+                onExpand={expandAccountInfo}
+              />
+            ) : null;
+
+          const strip = <CollapsedChartStrip onExpand={expandChart} />;
+          // Payee and category widgets fold with the chart. The account's
+          // stays on screen (in full on a phone while it is open, as its bar
+          // on a desktop), so a folded chart still draws the band below with
+          // the strip in the chart's place.
+          if (chartCollapsed && retainedWidget?.kind !== 'account') return strip;
           const chartKind =
-            filters.filterCategoryIds.length > 0 || filters.filterPayeeIds.length > 0 || filters.filterTagIds.length > 0 || filters.filterSearch.length > 0
+            filters.reportSide || filters.budgetFloat || filters.filterCategoryIds.length > 0 || filters.filterPayeeIds.length > 0 || filters.filterTagIds.length > 0 || filters.filterSearch.length > 0
               ? 'monthlyTotals'
               : accountBalances.length > 1
                 ? 'accountBalances'
                 // Multiple accounts in scope but every one has a zero balance
-                // (e.g. only closed accounts, which are zeroed at closure): the
+                // (e.g. only closed accounts that were emptied before closing): the
                 // bar chart hides zero balances and a summed line reads as a
                 // meaningless flat line, so show a banner instead.
                 : accountCount > 1 && accountBalances.length === 0
@@ -1359,16 +2084,30 @@ function TransactionsContent() {
                   </div>
                 )
               ) : (
-                <BalanceHistoryChart
-                  data={chartBalances}
-                  isLoading={isLoading}
-                  currencyCode={chartCurrency}
-                  accountName={balanceHistoryAccountName}
-                  // Only when narrowed to a single liability account is a
-                  // negative balance expected; an aggregate of accounts is not.
-                  isLiability={isLiabilityAccountType(singleFilteredAccount?.accountType)}
-                  onCollapse={collapseChart}
-                />
+                <>
+                  {/* The recorded line still draws; only the projection is
+                      missing, so the panel says which schedule stopped it, or
+                      that it could not be loaded. */}
+                  {!isLoading && balanceForecast && (balanceForecast.withheld || balanceForecast.unavailable) && (
+                    <div className="mb-3">
+                      <BalanceForecastUnavailable
+                        gaps={balanceForecast.gaps}
+                        reason={balanceForecast.unavailable ? 'requestFailed' : 'withheld'}
+                      />
+                    </div>
+                  )}
+                  <BalanceHistoryChart
+                    data={balanceHistorySeries}
+                    isLoading={isLoading}
+                    currencyCode={chartCurrency}
+                    accountName={balanceHistoryAccountName}
+                    // Only when narrowed to a single liability account is a
+                    // negative balance expected; an aggregate of accounts is not.
+                    isLiability={isLiabilityAccountType(singleFilteredAccount?.accountType)}
+                    markers={forecastMarkers}
+                    onCollapse={collapseChart}
+                  />
+                </>
               )}
             </div>
           );
@@ -1397,19 +2136,25 @@ function TransactionsContent() {
                 : kind === 'category'
                   ? setCategoryWidgetCollapsed
                   : setAccountWidgetCollapsed;
+            // The account's folded widget is its bar, which carries its own
+            // expand chevron; the payee and category widgets leave this link.
             const showLabel =
-              kind === 'payee'
-                ? t('payeeWidget.show')
-                : kind === 'category'
-                  ? t('categoryWidget.show')
-                  : t('accountWidget.show');
+              kind === 'payee' ? t('payeeWidget.show') : t('categoryWidget.show');
             // The widget animates between expanded and collapsed rather than
             // mounting/unmounting, so both the chevron toggle and widening the
             // filter past one entity slide it out of view: its column
             // collapses width (desktop) or height (mobile) and fades, while
             // the chart flexes to fill the reclaimed space.
-            const widgetVisible = activeMatches && !collapsed;
+            // On a desktop the full account widget only sits beside the chart,
+            // so a folded chart folds it into its bar as well. The widget
+            // stays mounted either way, in the same place in the tree, so no
+            // fold remounts it and refetches what it shows.
+            const chartHidesWidget = chartCollapsed && isLgUp;
+            const widgetVisible = activeMatches && !collapsed && !chartHidesWidget;
+            const showAccountBar =
+              kind === 'account' && activeMatches && (collapsed || chartHidesWidget);
             return (
+              <>
               <div className="flex flex-col lg:flex-row lg:items-stretch">
                 <div
                   aria-hidden={!widgetVisible}
@@ -1445,26 +2190,12 @@ function TransactionsContent() {
                       onPayeeClick={filters.handlePayeeFilterClick}
                     />
                   ) : (
-                    <AccountInfoWidget
-                      account={retainedWidget.account}
-                      currentBalance={retainedWidget.currentBalance}
-                      institution={widgetInstitution}
-                      scheduledTransactions={scheduledTransactions}
-                      refreshKey={reloadKey}
-                      // The caret offers exactly what the Accounts filter
-                      // offers (its status-narrowed list) and changes the
-                      // filter the way the filter's own control does, so the
-                      // Show Accounts toggle and every other filter survive
-                      // the switch.
-                      switchableAccounts={filters.filteredAccounts}
-                      onSwitchAccount={handleWidgetAccountSwitch}
-                      onEdit={() => accountModal.openEdit(retainedWidget.account)}
-                      onCollapse={() => setAccountWidgetCollapsed(true)}
-                    />
+                    accountWidget
                   )}
                 </div>
                 <div className="lg:flex-1 min-w-0">
-                  {collapsed && activeMatches && (
+                  {showAccountBar && accountBar}
+                  {collapsed && activeMatches && kind !== 'account' && (
                     <button
                       type="button"
                       onClick={() => setCollapsed(false)}
@@ -1474,9 +2205,25 @@ function TransactionsContent() {
                       {showLabel}
                     </button>
                   )}
-                  {chart}
+                  {chartCollapsed ? strip : chart}
                 </div>
               </div>
+              {retainedWidget.kind === 'account' && activeMatches && !hasMobileTabBar && (
+                <FloatingPageBar visible={accountNameScrolledAway} testId="account-info-floating">
+                  <AccountInfoBar
+                    floating
+                    account={retainedWidget.account}
+                    currentBalance={retainedWidget.currentBalance}
+                    institution={widgetInstitution}
+                    switchableAccounts={filters.filteredAccounts}
+                    onSwitchAccount={handleWidgetAccountSwitch}
+                    onEdit={() => accountModal.openEdit(retainedWidget.account)}
+                    onExpand={expandFromFloatingBar}
+                    trailing={<FloatingAddButton />}
+                  />
+                </FloatingPageBar>
+              )}
+              </>
             );
           }
           return chart;
@@ -1486,7 +2233,7 @@ function TransactionsContent() {
         <AccountFormModal formModal={accountModal} onSaved={loadAllData} />
 
         {/* Category Edit Modal (same form as the Categories page) */}
-        <Modal isOpen={categoryModal.showForm} onClose={categoryModal.close} {...categoryModal.modalProps} maxWidth="lg" className="p-6" title={t('page.editModal.editCategoryTitle')}>
+        <Modal isOpen={categoryModal.showForm} onClose={categoryModal.close} {...categoryModal.modalProps} maxWidth="5xl" className="p-6" title={t('page.editModal.editCategoryTitle')}>
           <CategoryForm
             category={categoryModal.editingItem}
             categories={categories}
@@ -1499,12 +2246,14 @@ function TransactionsContent() {
         <UnsavedChangesDialog {...categoryModal.unsavedChangesDialog} />
 
         {/* Form Modal */}
-        <Modal isOpen={showForm} onClose={handleClose} {...modalProps} maxWidth="6xl" className="p-6 !max-w-[69rem]" title={editingTransaction ? t('page.editModal.editTitle') : duplicatingFrom ? t('page.editModal.duplicateTitle') : t('page.editModal.newTitle')}>
+        <Modal isOpen={showForm} onClose={handleClose} {...modalProps} {...transactionModalProps} title={editingTransaction ? t('page.editModal.editTitle') : duplicatingFrom ? t('page.editModal.duplicateTitle') : t('page.editModal.newTitle')}>
           <TransactionForm
-            key={`${editingTransaction?.id || 'new'}-${duplicatingFrom?.id || ''}-${filters.filterAccountIds.join(',')}-${createOnDate || ''}-${formKey}`}
+            key={`${editingTransaction?.id || 'new'}-${duplicatingFrom?.id || ''}-${filters.filterAccountIds.join(',')}-${createOnDate || ''}-${createForPayee?.id || ''}-${formDraft?.seq ?? ''}-${formKey}`}
             transaction={editingTransaction}
             duplicateFrom={duplicatingFrom}
             defaultDate={createOnDate}
+            defaultPayee={createForPayee ?? undefined}
+            draft={editingTransaction || duplicatingFrom ? undefined : formDraft?.draft}
             defaultAccountId={filters.filterAccountIds.length === 1 ? filters.filterAccountIds[0] : undefined}
             defaultCategoryId={(() => {
               if (filters.filterAccountIds.length !== 1) return undefined;
@@ -1519,12 +2268,43 @@ function TransactionsContent() {
             onAddWarranty={actingAsDelegate ? undefined : handleAddWarrantyFromForm}
             onAddWarrantyAfterCreate={actingAsDelegate ? undefined : handleAddWarrantyAfterCreate}
             onOpenWarranty={handleOpenWarrantyFromForm}
+            onWarrantyLinked={() => void loadData()}
+            onDeliveriesChanged={() => void loadData()}
           />
         </Modal>
         <UnsavedChangesDialog
           {...unsavedChangesDialog}
-          onDiscard={() => { setDuplicatingFrom(undefined); unsavedChangesDialog.onDiscard(); releaseFormNavigation(); }}
+          onDiscard={() => { setDuplicatingFrom(undefined); setFormDraft(null); unsavedChangesDialog.onDiscard(); releaseFormNavigation(); }}
           onCancel={() => { pendingFormNavigation.current = null; unsavedChangesDialog.onCancel(); }}
+        />
+
+        {/* Quick Add: mounted while open, so each opening starts from its own line */}
+        {quickAddModal.showForm && (
+          <QuickAddDialog
+            key={quickAddOpening.seq}
+            formModal={quickAddModal}
+            initialText={quickAddOpening.text}
+            contextAccountId={filters.filterAccountIds.length === 1 ? filters.filterAccountIds[0] : undefined}
+            accounts={accounts}
+            payees={payees}
+            categories={categories}
+            onSaved={() => loadData()}
+            onFullForm={handleQuickAddFullForm}
+          />
+        )}
+
+        {/* A scheduled occurrence the register lists as a projected row:
+            this occurrence, the whole schedule, post or skip (issue #3131). */}
+        <ScheduledOccurrenceActions
+          row={scheduledRowTargetWithSchedule}
+          accounts={accounts}
+          categories={categories}
+          scheduledTransactions={scheduledTransactions}
+          schedulesUnavailable={schedulesUnavailable}
+          onRetrySchedules={retryScheduledTransactions}
+          onCategoriesCreated={(created) => setCategories((prev) => [...prev, ...created])}
+          onClose={() => setScheduledRowTarget(null)}
+          onChanged={() => void loadAllData()}
         />
 
         {/* Schedule as Recurring Modal */}
@@ -1551,10 +2331,28 @@ function TransactionsContent() {
           </Modal>
         )}
 
+        {filters.budgetFloat && (
+          <div className="mb-2 flex items-center gap-2 text-sm">
+            <span>{budgetFloatLabel}</span>
+            <button type="button" className="underline" onClick={() => { filters.setCurrentPage(1); filters.setBudgetFloat(undefined); }}>
+              {tc('multiSelect.clear')}
+            </button>
+          </div>
+        )}
+        {filters.reportSide && (
+          <div className="mb-2 flex items-center gap-2 text-sm">
+            <span>{tr('page.names.income-vs-expenses')} · {tr(filters.reportSide === 'income' ? 'incomeVsExpenses.colIncome' : 'incomeVsExpenses.colExpenses')}</span>
+            <button type="button" className="underline" onClick={() => { filters.setCurrentPage(1); filters.setReportSide(undefined); }}>
+              {tc('multiSelect.clear')}
+            </button>
+          </div>
+        )}
         <TransactionFilterPanel
           filterAccountIds={filters.filterAccountIds}
           filterCategoryIds={filters.filterCategoryIds}
           filterPayeeIds={filters.filterPayeeIds}
+          filterPayeeExclude={filters.filterPayeeExclude}
+          setFilterPayeeSelection={filters.setFilterPayeeSelection}
           filterStartDate={filters.filterStartDate}
           filterEndDate={filters.filterEndDate}
           filterSearch={filters.filterSearch}
@@ -1582,7 +2380,6 @@ function TransactionsContent() {
           setFilterAccountStatus={filters.setFilterAccountStatus}
           setFilterAccountIds={filters.setFilterAccountIds}
           setFilterCategoryIds={filters.setFilterCategoryIds}
-          setFilterPayeeIds={filters.setFilterPayeeIds}
           setFilterStartDate={filters.setFilterStartDate}
           setFilterEndDate={filters.setFilterEndDate}
           setFilterSearch={filters.setFilterSearch}
@@ -1626,6 +2423,7 @@ function TransactionsContent() {
               tagKey={filters.filterTagKey}
               params={{
                 accountIds: accountIdsForQuery,
+                ...payeeQuery,
                 startDate: filters.filterStartDate || undefined,
                 endDate: filters.filterEndDate || undefined,
                 tagIds:
@@ -1653,8 +2451,8 @@ function TransactionsContent() {
             totalMatching={pagination?.total ?? 0}
             onSelectAllMatching={selection.selectAllMatchingTransactions}
             onClearSelection={() => { selection.clearSelection(); setBulkSelectMode(false); }}
-            onBulkUpdate={() => setShowBulkUpdate(true)}
-            onBulkDelete={() => setShowBulkDeleteConfirm(true)}
+            onBulkUpdate={openBulkUpdate}
+            onBulkDelete={openBulkDelete}
           />
         )}
 
@@ -1663,16 +2461,33 @@ function TransactionsContent() {
           isOpen={showBulkUpdate}
           onClose={() => setShowBulkUpdate(false)}
           onSubmit={handleBulkUpdate}
-          selectionCount={selection.selectionCount}
+          selectionCount={bulkConfirmCount}
         />
+
+        {reportReview && reportReview.selectionKey === selectionKey && (
+          <ReportBulkReview
+            action={reportReview.action}
+            initialData={reportReview.data}
+            onClose={() => setReportReview(null)}
+            onConfirm={async data => {
+              if (reportReview.action === 'delete') await executeBulkDelete(data);
+              else await executeBulkUpdate(data);
+              setReportReview(null);
+            }}
+          />
+        )}
 
         {/* Bulk Delete Confirmation */}
         <ConfirmDialog
           isOpen={showBulkDeleteConfirm}
           onCancel={() => setShowBulkDeleteConfirm(false)}
-          onConfirm={handleBulkDelete}
+          onConfirm={() =>
+            executeBulkDelete(selection.buildSelectionPayload()).catch(error =>
+              showBulkWriteError(error, t('bulk.toasts.deleteFailed')),
+            )
+          }
           title={t('page.bulkDelete.title')}
-          message={t('page.bulkDelete.message', { count: selection.selectionCount })}
+          message={t('page.bulkDelete.message', { count: bulkConfirmCount })}
           confirmLabel={tc('delete')}
           variant="danger"
         />
@@ -1687,28 +2502,39 @@ function TransactionsContent() {
             scopeAccountIds={accountIdsForQuery ?? []}
             weekStartsOn={weekStartsOn}
             today={financialToday}
+            month={calendarMonth.month}
+            onMonthChange={calendarMonth.setMonth}
             categoryColorMap={filters.categoryColorMap}
             categoryIconMap={filters.categoryIconMap}
             categoryLabelMap={filters.categoryLabelMap}
             onEditTransaction={handleEdit}
             onCreateOnDay={handleCreateOnDay}
             refreshKey={reloadKey}
-            viewToggle={<ViewModeToggle value={view} onChange={setView} />}
+            viewToggle={<ViewModeToggle value={view} onChange={handleViewChange} />}
           />
         ) : (
           <>
         {/* Transactions List */}
-        <div className={`${CARD_CLASS} overflow-hidden`}>
+        {/* `ui-register-card`: Pebble clips this card rather than hiding its
+            overflow (ui-styles-register.css), because `hidden` makes it a
+            scroll container and the Pebble inspector is `sticky` against the
+            window. Standard and Folio keep `hidden`. */}
+        <div className={`${CARD_CLASS} overflow-hidden ui-register-card`}>
           <div ref={swipeRef} {...(paginates ? { [SWIPE_PAGINATE_ATTR]: 'true' } : {})}>
           {isLoading && transactions.length === 0 ? (
             <LoadingSpinner text={t('page.loading')} />
           ) : (
             <TransactionList
               transactions={transactions}
+              scheduledRows={scheduledRows}
+              scheduledOccurrences={scheduledOccurrences}
+              scheduledForecastPoints={scheduledOccurrences.length > 0 ? balanceForecast?.points : undefined}
+              onScheduledRowClick={setScheduledRowTarget}
               jointPermissionsByAccount={jointPermissionsByAccount}
               onEdit={handleEdit}
               onDuplicate={handleDuplicate}
               onScheduleRecurring={handleScheduleRecurring}
+              onConfirmAmount={handleConfirmAmount}
               onRefresh={loadAllData}
               onTransactionUpdate={handleTransactionUpdate}
               onPayeeClick={handlePayeeView}
@@ -1720,7 +2546,7 @@ function TransactionsContent() {
               onPayeeFilterClick={filters.handlePayeeFilterClick}
               onExport={handleExport}
               isExporting={isExporting}
-              viewToggle={<ViewModeToggle value={view} onChange={setView} />}
+              viewToggle={<ViewModeToggle value={view} onChange={handleViewChange} />}
               isSingleAccountView={filters.filterAccountIds.length === 1}
               selectionMode={bulkSelectMode}
               selectedIds={selection.selectedIds}

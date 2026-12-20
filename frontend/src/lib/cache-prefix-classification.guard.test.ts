@@ -46,6 +46,10 @@ const TRANSACTION_DERIVED: ReadonlyArray<[string, string]> = [
     "each rule carries paidToDate and remaining, the category's sum over the period's transaction rows (docs/specs/payroll-deductions.md section 5.3)",
   ],
   [
+    'transactions:',
+    "the first transaction's date (getFirstTransactionDate), which a backdated transaction write moves",
+  ],
+  [
     'scheduled:',
     "schedule definitions plus their #1167 FX-derived forecast fields and, since payroll deductions, each bill's payrollDeductions figures (remaining is the category's sum over transaction rows), so a transaction write changes the forecast the read model drives; an FX-input change still drops it via invalidateScheduledFxReadModel",
   ],
@@ -57,6 +61,10 @@ const REFERENCE_DATA: ReadonlyArray<[string, string]> = [
   ['categories:', 'category tree'],
   ['institutions:', 'institution records'],
   ['tags:', 'tag records'],
+  [
+    'loan-fees:',
+    "a mortgage's fee terms (docs/specs/mortgage-fees.md); the priced fee lines live on the scheduled read model, and a transaction write cannot change a fee's terms",
+  ],
   [
     'reports:',
     'custom report DEFINITIONS, not their results -- the list of saved reports',
@@ -81,6 +89,10 @@ const REFERENCE_DATA: ReadonlyArray<[string, string]> = [
   [
     'payee-lookup:',
     "whether a payee contact lookup can run and which source would answer it -- the Google Places configuration and cap, plus whether an AI provider exists. Its own settings writes drop it, and so does every AI provider mutation, because the answer depends on both; a transaction cannot change it",
+  ],
+  [
+    'help:',
+    'the user guide bundled into the backend image; it is text from the release and no write the user can make changes it',
   ],
   [
     'bank-sync:',

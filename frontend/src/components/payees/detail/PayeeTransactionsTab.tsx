@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { useTranslations } from 'next-intl';
 import { Modal } from '@/components/ui/Modal';
+import { transactionModalProps } from '@/components/transactions/transaction-modal';
 import { Skeleton } from '@/components/ui/LoadingSkeleton';
 import { TransactionList } from '@/components/transactions/TransactionList';
 import { useFormModal } from '@/hooks/useFormModal';
@@ -12,6 +13,7 @@ import { transactionsApi } from '@/lib/transactions';
 import { createLogger } from '@/lib/logger';
 import { PAGE_SIZE } from '@/lib/constants';
 import type { PaginationInfo, Transaction } from '@/types/transaction';
+import { TransactionFormPlaceholder } from '@/components/transactions/TransactionFormPlaceholder';
 
 const logger = createLogger('PayeeTransactionsTab');
 
@@ -20,7 +22,7 @@ const TransactionForm = dynamic(
     import('@/components/transactions/TransactionForm').then(
       (m) => m.TransactionForm,
     ),
-  { ssr: false },
+  { ssr: false, loading: TransactionFormPlaceholder },
 );
 
 interface PayeeTransactionsTabProps {
@@ -197,12 +199,9 @@ export function PayeeTransactionsTab({
         isOpen={showForm}
         onClose={close}
         {...modalProps}
-        maxWidth="2xl"
-        className="p-6"
+        {...transactionModalProps}
+        title={tt('page.editModal.editTitle')}
       >
-        <h2 className="mb-4 text-2xl font-bold text-gray-900 dark:text-gray-100">
-          {tt('page.editModal.editTitle')}
-        </h2>
         {showForm && editingItem && (
           <TransactionForm
             transaction={editingItem}
@@ -213,6 +212,7 @@ export function PayeeTransactionsTab({
             onCancel={close}
             onDirtyChange={setFormDirty}
             submitRef={formSubmitRef}
+            onDeliveriesChanged={handleChanged}
           />
         )}
       </Modal>

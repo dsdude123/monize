@@ -37,7 +37,8 @@
       "withoutCategory": "Without Category"
     },
     "applyDefaultCategories": "Apply Default Categories",
-    "lookupSettings": "Payee Lookup settings"
+    "lookupSettings": "Payee Lookup settings",
+    "eyebrow": "Index of payees"
   },
   "list": {
     "columns": {
@@ -78,10 +79,18 @@
     "toasts": {
       "deleted": "Payee deleted successfully",
       "deleteFailed": "Failed to delete payee"
+    },
+    "inUse": {
+      "mergeHint": "To keep these items, merge this payee into another payee. The merge moves every item to the payee you choose.",
+      "mergeInstead": "Merge instead"
     }
   },
   "form": {
     "nameLabel": "Payee Name",
+    "abbreviationsLabel": "Abbreviations (optional)",
+    "abbreviationsPlaceholder": "hd, depot",
+    "abbreviationsTaken": "Another payee or a category already uses one of these abbreviations",
+    "abbreviationsHelp": "Short codes that bring up this payee when typed in a transaction or Quick Add. Separate them with commas; each must be unique across your payees and categories.",
     "categoryLabel": "Default Category",
     "notesLabel": "Notes (optional)",
     "websiteLabel": "Website",
@@ -115,6 +124,8 @@
     "addAsAliasLabel": "Add \"{name}\" as an alias on the target payee",
     "willLabel": "This will:",
     "willMoveTransactions": "Move all transactions from \"{source}\" to \"{target}\"",
+    "willRepointRules": "{count, plural, one {Change # rule that uses \"{source}\" to use \"{target}\" instead} other {Change # rules that use \"{source}\" to use \"{target}\" instead}}",
+    "willRepointReports": "{count, plural, one {Change # custom report that filters by \"{source}\" to filter by \"{target}\" instead} other {Change # custom reports that filter by \"{source}\" to filter by \"{target}\" instead}}",
     "willAddAlias": "Add \"{source}\" as an alias so future imports auto-match",
     "willDelete": "Delete the \"{source}\" payee",
     "merging": "Merging...",
@@ -125,7 +136,8 @@
       "aliasAdded": "alias added",
       "sourceDeleted": "\"{name}\" deleted",
       "failed": "Failed to merge payees"
-    }
+    },
+    "targetPlaceholder": "Select target payee..."
   },
   "categoryAutoAssign": {
     "title": "Auto-Assign Default Categories",
@@ -163,7 +175,8 @@
       "backfilled": "{count, plural, one {Categorized # transaction} other {Categorized # transactions}}",
       "loadFailed": "Failed to load suggestions",
       "applyFailed": "Failed to apply category assignments"
-    }
+    },
+    "transactionCount": "{count, plural, one {# transaction} other {# transactions}}"
   },
   "autoMerge": {
     "title": "Auto-Merge Payees",
@@ -256,7 +269,10 @@
       "deactivated": "{count, plural, one {Deactivated # payee} other {Deactivated # payees}}",
       "loadFailed": "Failed to load preview",
       "deactivateFailed": "Failed to deactivate payees"
-    }
+    },
+    "rangeMin": "6 months",
+    "rangeMid": "5 years",
+    "rangeMax": "10 years"
   },
   "reactivate": {
     "title": "Reactivate Payee",
@@ -289,7 +305,9 @@
     "nameRequired": "Payee name is required",
     "emailInvalid": "Enter a valid email address",
     "phoneInvalid": "Enter a valid phone number",
-    "phoneNeedsCountryCode": "Add the country code, for example +1 206 448 8762"
+    "phoneNeedsCountryCode": "Add the country code, for example +1 206 448 8762",
+    "abbreviationsTooMany": "A payee can have at most 10 abbreviations",
+    "abbreviationTooLong": "Each abbreviation can be at most 20 characters"
   },
   "defaultCategoryBackfill": {
     "allConfirmTitle": "Apply default categories?",

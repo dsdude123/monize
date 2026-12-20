@@ -31,8 +31,8 @@ vi.mock('@/hooks/useDateFormat', () => ({
   }),
 }));
 
-vi.mock('@/hooks/useDateRange', () => ({
-  useDateRange: () => ({
+vi.mock('@/hooks/useReportPeriod', () => ({
+  useReportPeriod: () => ({
     dateRange: '6m',
     setDateRange: vi.fn(),
     startDate: '',
@@ -41,6 +41,7 @@ vi.mock('@/hooks/useDateRange', () => ({
     setEndDate: vi.fn(),
     resolvedRange: { start: '2025-01-15', end: '2025-06-30' },
     isValid: true,
+    offset: 0,
   }),
 }));
 
@@ -50,12 +51,20 @@ vi.mock('@/components/ui/DateRangeSelector', () => ({
 
 const mockGetMonthly = vi.fn();
 const mockGetIncomeVsExpenses = vi.fn();
-vi.mock('@/lib/built-in-reports', () => ({
-  builtInReportsApi: {
-    getMonthlyCategoryBreakdown: (...args: unknown[]) => mockGetMonthly(...args),
-    getIncomeVsExpenses: (...args: unknown[]) => mockGetIncomeVsExpenses(...args),
-  },
-}));
+// The fixtures write monthly cells; `serveBreakdown` answers them as the
+// server does, folded to the period asked for and with its totals.
+vi.mock('@/lib/built-in-reports', async () => {
+  const { serveBreakdown } = await import('@/test/monthly-breakdown-fixture');
+  return {
+    builtInReportsApi: {
+      getMonthlyCategoryBreakdown: (...args: unknown[]) =>
+        Promise.resolve(mockGetMonthly(...args)).then((fixture) =>
+          serveBreakdown(fixture, args[0] as never),
+        ),
+      getIncomeVsExpenses: (...args: unknown[]) => mockGetIncomeVsExpenses(...args),
+    },
+  };
+});
 
 const mockGetAllAccounts = vi.fn();
 vi.mock('@/lib/accounts', () => ({
@@ -79,9 +88,9 @@ const MONTHLY = {
     {
       categoryId: 'cat-groceries',
       categoryName: 'Groceries',
-      parentId: null,
-      parentName: null,
-      parentIsIncome: null,
+      parentId: 'cat-food',
+      parentName: 'Food',
+      parentIsIncome: false,
       isIncome: false,
       valuesByMonth: { '2025-01': 100, '2025-02': 200 },
       depositTotal: 0,
@@ -89,6 +98,21 @@ const MONTHLY = {
     },
   ],
   transfers: [],
+  missingCurrencies: [],
+  excludedCount: 0,
+};
+
+// The table's own expenses equal to the funding answer's, so the Balance
+// arithmetic below reads the same either way; `MONTHLY` differs on purpose.
+const SPENT_MONTHLY = {
+  ...MONTHLY,
+  data: [
+    {
+      ...MONTHLY.data[0],
+      valuesByMonth: { '2025-01': 100, '2025-02': 8486 },
+      withdrawalTotal: 8586,
+    },
+  ],
 };
 
 const totals = { income: 6279, expenses: 8586, net: -2307, knownIncome: 6279, knownExpenses: 8586, knownNet: -2307 };
@@ -161,20 +185,68 @@ describe('MonthlyCategoryBreakdownReport funding view', () => {
   it("is today's request with no key: no account scope, no funding call, no summary", async () => {
     mockGetAllTags.mockResolvedValue([]);
     await renderReport();
-    expect(mockGetMonthly).toHaveBeenCalledWith({ startDate: '2025-01-01', endDate: '2025-06-30' });
+    expect(mockGetMonthly).toHaveBeenCalledWith({ startDate: '2025-01-01', endDate: '2025-06-30', period: 'month' });
     expect(mockGetIncomeVsExpenses).not.toHaveBeenCalled();
     expect(screen.queryByTestId('monthly-tagged-balance')).not.toBeInTheDocument();
   });
 
-  it('changes nothing with a key and a value chosen but the switch off', async () => {
+  it('filters the table by a chosen value, with no funding call while the switch is off', async () => {
     await renderReport();
     await chooseScopeHousehold();
-    expect(mockGetMonthly).toHaveBeenLastCalledWith({ startDate: '2025-01-01', endDate: '2025-06-30' });
+    await waitFor(() =>
+      expect(mockGetMonthly).toHaveBeenLastCalledWith({
+        startDate: '2025-01-01',
+        endDate: '2025-06-30',
+        period: 'month',
+        tagKey: 'scope',
+        tagValue: 'household',
+      }),
+    );
     expect(mockGetIncomeVsExpenses).not.toHaveBeenCalled();
     expect(screen.queryByTestId('monthly-tagged-balance')).not.toBeInTheDocument();
+  });
+
+  it('sends no tag filter for a key with "All values" chosen', async () => {
+    await renderReport();
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Break down by tag key'), { target: { value: 'scope' } });
+    });
+    // A key with one value is not chosen for the reader: the empty choice is "All values".
+    expect(screen.getByLabelText('Tag value')).toHaveValue('');
+    expect(screen.getByRole('option', { name: 'All values' })).toBeInTheDocument();
+    expect(mockGetMonthly).toHaveBeenLastCalledWith({ startDate: '2025-01-01', endDate: '2025-06-30', period: 'month' });
+    expect(mockGetIncomeVsExpenses).not.toHaveBeenCalled();
+  });
+
+  it('drops the tag filter again when the value goes back to "All values"', async () => {
+    await renderReport();
+    await chooseScopeHousehold();
+    await waitFor(() => expect(mockGetMonthly).toHaveBeenLastCalledWith(expect.objectContaining({ tagValue: 'household' })));
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Tag value'), { target: { value: '' } });
+    });
+    await waitFor(() =>
+      expect(mockGetMonthly).toHaveBeenLastCalledWith({ startDate: '2025-01-01', endDate: '2025-06-30', period: 'month' }),
+    );
+  });
+
+  it('keeps the tag filter on the table while the switch adds the funding view', async () => {
+    mockGetIncomeVsExpenses.mockResolvedValue(funding());
+    await renderReport();
+    await chooseScopeHousehold();
+    await turnSwitchOn();
+    await waitFor(() => expect(mockGetIncomeVsExpenses).toHaveBeenCalled());
+    expect(mockGetMonthly).toHaveBeenLastCalledWith({
+      startDate: '2025-01-01',
+      endDate: '2025-06-30',
+      period: 'month',
+      tagKey: 'scope',
+      tagValue: 'household',
+    });
   });
 
   it('shows the per-month Balance block: 3,279 + 4,516 - 8,486 = -691, -8.86%', async () => {
+    mockGetMonthly.mockResolvedValue(SPENT_MONTHLY);
     mockGetIncomeVsExpenses.mockResolvedValue(funding());
     await renderReport();
     await chooseScopeHousehold();
@@ -200,6 +272,113 @@ describe('MonthlyCategoryBreakdownReport funding view', () => {
     expect(row('Balance')).toHaveTextContent('$2900.00');
     // No tagged outflow in any month: the row is not drawn.
     expect(block.queryByText('Tagged outflows')).toBeNull();
+  });
+
+  it('shows the Balance block per year in the yearly view: 6,279 + 4,516 - 8,586 = 2,209', async () => {
+    window.localStorage.setItem('monize-reports-monthly-category-breakdown-period', '"year"');
+    mockGetMonthly.mockResolvedValue(SPENT_MONTHLY);
+    // Asked for years, the server answers one period per year, its months
+    // folded before it is read (issue #2413).
+    const year = (income: number, expenses: number) => ({
+      ...period('2025', income, expenses),
+      periodStart: '2025-01-01',
+      periodEnd: '2025-12-31',
+    });
+    mockGetIncomeVsExpenses.mockResolvedValue(
+      funding(
+        { data: [year(6279, 8586)] },
+        { data: [{ ...year(0, 0), taggedInflows: 4516, taggedOutflows: 0 }] },
+      ),
+    );
+    await renderReport();
+    await chooseScopeHousehold();
+    await turnSwitchOn();
+
+    await waitFor(() => expect(screen.getByTestId('monthly-tagged-balance').querySelector('table')).toBeTruthy());
+    expect(screen.getByText('Balance by year, including tagged transfers: household')).toBeInTheDocument();
+    const block = within(screen.getByTestId('monthly-tagged-balance'));
+    expect(block.getByText('2025')).toBeInTheDocument();
+    const row = (label: string) => block.getByText(label).closest('tr') as HTMLElement;
+    expect(row('Income')).toHaveTextContent('$6279.00');
+    expect(row('Tagged inflows')).toHaveTextContent('$4516.00');
+    expect(row('Expenses')).toHaveTextContent('$8586.00');
+    expect(row('Balance')).toHaveTextContent('$2209.00');
+    // 2,209 / (6,279 + 4,516).
+    expect(row('Balance %')).toHaveTextContent('20.46%');
+    expect(mockGetIncomeVsExpenses).toHaveBeenLastCalledWith(
+      expect.objectContaining({ bucket: 'year' }),
+    );
+  });
+
+  it("reads the Expenses row from the filtered table, not the funding answer's every expense", async () => {
+    // The table holds 100 and 200 tagged household; the funding answer's
+    // expenses (100, 8,486) are every expense in the accounts.
+    mockGetIncomeVsExpenses.mockResolvedValue(funding());
+    await renderReport();
+    await chooseScopeHousehold();
+    await turnSwitchOn();
+    await waitFor(() => expect(screen.getByTestId('monthly-tagged-balance').querySelector('table')).toBeTruthy());
+    const block = within(screen.getByTestId('monthly-tagged-balance'));
+    const cells = (label: string) =>
+      within(block.getByText(label).closest('tr') as HTMLElement).getAllByRole('cell');
+    expect(cells('Expenses')[2]).toHaveTextContent('$200.00');
+    expect(block.getByText('Expenses').closest('tr')).not.toHaveTextContent('$8486.00');
+    // 3,279 + 4,516 - 200, over 3,279 + 4,516.
+    expect(cells('Balance')[2]).toHaveTextContent('$7595.00');
+    expect(cells('Balance %')[2]).toHaveTextContent('97.43%');
+  });
+
+  it("waits for the new value's table before drawing the block again", async () => {
+    mockGetAllTags.mockResolvedValue([
+      { id: 't1', name: 'scope:household' },
+      { id: 't2', name: 'scope:work' },
+    ]);
+    mockGetIncomeVsExpenses.mockResolvedValue(
+      funding({ buckets: [funding().buckets[0], { ...funding().buckets[0], value: 'work' }] }),
+    );
+    await renderReport();
+    await chooseScopeHousehold();
+    await turnSwitchOn();
+    await waitFor(() => expect(screen.getByTestId('monthly-tagged-balance').querySelector('table')).toBeTruthy());
+
+    // The table for the new value never answers in this test.
+    mockGetMonthly.mockReturnValue(new Promise(() => {}));
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Tag value'), { target: { value: 'work' } });
+    });
+    await waitFor(() =>
+      expect(mockGetMonthly).toHaveBeenLastCalledWith(expect.objectContaining({ tagValue: 'work' })),
+    );
+    expect(screen.getByTestId('monthly-tagged-balance').querySelector('table')).toBeNull();
+  });
+
+  it("leaves the block out while the table's request has failed", async () => {
+    mockGetIncomeVsExpenses.mockResolvedValue(funding());
+    await renderReport();
+    await chooseScopeHousehold();
+    await turnSwitchOn();
+    await waitFor(() => expect(screen.getByTestId('monthly-tagged-balance').querySelector('table')).toBeTruthy());
+
+    mockGetMonthly.mockRejectedValue(new Error('boom'));
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Tag value'), { target: { value: '' } });
+    });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Tag value'), { target: { value: 'household' } });
+    });
+    await waitFor(() => expect(screen.queryByTestId('monthly-tagged-balance')).not.toBeInTheDocument());
+  });
+
+  it('marks Balance partial when the filtered table misses a rate', async () => {
+    mockGetMonthly.mockResolvedValue({ ...SPENT_MONTHLY, missingCurrencies: ['EUR'], excludedCount: 1 });
+    mockGetIncomeVsExpenses.mockResolvedValue(funding());
+    await renderReport();
+    await chooseScopeHousehold();
+    await turnSwitchOn();
+    await waitFor(() => expect(screen.getByTestId('monthly-tagged-balance').querySelector('table')).toBeTruthy());
+    const block = within(screen.getByTestId('monthly-tagged-balance'));
+    expect(block.getByText('Balance').closest('tr')).toHaveTextContent('$-691.00*');
+    expect(block.getByText('Balance %').closest('tr')).not.toHaveTextContent('-8.86');
   });
 
   it('draws the Tagged outflows row once a shown month has some', async () => {
@@ -236,6 +415,7 @@ describe('MonthlyCategoryBreakdownReport funding view', () => {
   });
 
   it('marks Balance partial, withholds the percentage and says why when a rate is missing', async () => {
+    mockGetMonthly.mockResolvedValue(SPENT_MONTHLY);
     mockGetIncomeVsExpenses.mockResolvedValue(funding({ missingCurrencies: ['EUR'], excludedCount: 1 }));
     await renderReport();
     await chooseScopeHousehold();
@@ -272,6 +452,7 @@ describe('MonthlyCategoryBreakdownReport funding view', () => {
     expect(mockGetMonthly).toHaveBeenLastCalledWith({
       startDate: '2025-01-01',
       endDate: '2025-06-30',
+      period: 'month',
       accountIds: [ACCOUNT],
     });
     await chooseScopeHousehold();

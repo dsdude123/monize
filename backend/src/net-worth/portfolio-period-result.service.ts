@@ -18,7 +18,12 @@ import {
 } from "../securities/investment-scope.util";
 import { ExchangeRateService } from "../currencies/exchange-rate.service";
 import { UserPreference } from "../users/entities/user-preference.entity";
-import { NetWorthService, isValuationCashAccount } from "./net-worth.service";
+import {
+  DailyInvestmentReading,
+  NetWorthService,
+  isValuationCashAccount,
+} from "./net-worth.service";
+import { FxAggregate } from "../common/fx-aggregate";
 import { SeriesFetchOptions, computeWithRateFill } from "./series-rate-fill";
 import {
   FlowSubtotalRow,
@@ -251,24 +256,22 @@ export class PortfolioPeriodResultService {
       endDate?: string;
       accountIds?: string[];
       displayCurrency?: string;
+      /**
+       * A report's places: the invested value at each end and the investment
+       * P&L are then read once at these places from the aggregates the daily
+       * fold and the flow fold hold, not from the four-place series
+       * (INV-REPORT-005). The Monthly Comparison asks for its own currency's.
+       */
+      reportPlaces?: number;
     } & SeriesFetchOptions,
   ): Promise<PortfolioPeriodResult> {
     const currency = await this.reportingCurrency(userId, opts.displayCurrency);
     const end = opts.endDate || todayYMD();
 
-    const window = opts.period
-      ? await this.presetWindow(userId, opts.period, end, opts.accountIds)
-      : { startDate: opts.startDate, baselineDate: opts.baselineDate };
+    const from = await this.measuredFrom(userId, opts, end);
     // A preset whose window this scope has no history for is a period that
     // cannot be measured, not one that did nothing.
-    if (window === null) return this.emptyResult(currency, end, end);
-
-    // The baseline is the earlier of the two when both are given, so a client
-    // that sends a prior close cannot narrow the window it asked to chart.
-    const from =
-      window.baselineDate && window.baselineDate < window.startDate
-        ? window.baselineDate
-        : window.startDate;
+    if (from === null) return this.emptyResult(currency, end, end);
 
     const empty = this.emptyResult(currency, from, end);
 
@@ -290,18 +293,30 @@ export class PortfolioPeriodResultService {
     // from the latest accepted close on or before it, and the price loaders
     // carry one pre-window observation, so the first point does not depend on
     // how wide a window the caller asked for.
-    const [series, flowRows, investedRows, unmeasuredFlows, pricedDays] =
+    // One opt-out for the whole answer: the value series and the flow fold
+    // read the same rates and must not disagree about whether to fetch.
+    const seriesOptions = { fetchMissing: opts.fetchMissing };
+    const [loaded, flowRows, investedRows, unmeasuredFlows, pricedDays] =
       await Promise.all([
-        this.netWorth.getDailyInvestments(
-          userId,
-          from,
-          end,
-          opts.accountIds,
-          currency,
-          // One opt-out for the whole answer: the value series and the flow fold
-          // read the same rates and must not disagree about whether to fetch.
-          { fetchMissing: opts.fetchMissing },
-        ),
+        opts.reportPlaces === undefined
+          ? this.netWorth
+              .getDailyInvestments(
+                userId,
+                from,
+                end,
+                opts.accountIds,
+                currency,
+                seriesOptions,
+              )
+              .then((points) => ({ series: points, readings: undefined }))
+          : this.netWorth.getDailyInvestmentReadings(
+              userId,
+              from,
+              end,
+              opts.accountIds,
+              currency,
+              seriesOptions,
+            ),
         loadExternalFlowSubtotals(
           (sql, params) =>
             withScopedDb(this.dataSource, (m) => m.query(sql, params)),
@@ -320,16 +335,7 @@ export class PortfolioPeriodResultService {
         // The invested part's own capital and income, over the same window and
         // the whole scope: investment rows live on the brokerage sleeves, which
         // the cash boundary above deliberately excludes.
-        loadInvestedCapitalFlowRows(
-          (sql, params) =>
-            withScopedDb(this.dataSource, (m) => m.query(sql, params)),
-          {
-            userId,
-            afterDate: from,
-            throughDate: end,
-            accountIds: scope.map((row) => row.id),
-          },
-        ),
+        this.loadInvestedRows(userId, scope, from, end),
         this.countUnmeasuredFlows(userId, from, end, {
           scope: scope.map((row) => row.id),
           cashScope,
@@ -344,18 +350,13 @@ export class PortfolioPeriodResultService {
         ),
       ]);
 
+    const series = loaded.series;
     if (series.length === 0) return empty;
 
     // The closes a share-moving leg is valued at: the SAME series the value
     // chart was built from, so `IV` and `K` move by one number for one day's
     // shares. Asked only where such a leg exists, which is the uncommon case.
-    const shareLegClose = shareLegCloseFrom(
-      await this.netWorth.loadValuationSeries(
-        shareLegSecurityIds(investedRows),
-        from,
-        end,
-      ),
-    );
+    const shareLegClose = await this.loadShareLegClose(investedRows, from, end);
 
     const { flow, invested } = await this.foldFlows(
       flowRows,
@@ -377,12 +378,22 @@ export class PortfolioPeriodResultService {
     // The same series and the same window, measured over the securities
     // alone. The uncountable-movement counts are the account result's: this
     // measure does not read where a row's cash settled.
-    const investedDecision: InvestedPeriodDecision = investedPeriodResult({
+    const fourPlaceDecision: InvestedPeriodDecision = investedPeriodResult({
       points: series,
       startIndex: 0,
       endIndex: series.length - 1,
       flowsByDay: invested.byDay,
     });
+    const investedDecision =
+      opts.reportPlaces !== undefined && loaded.readings
+        ? investedFiguresAtPlaces(
+            fourPlaceDecision,
+            loaded.readings,
+            series.slice(1).map((point) => point.date),
+            invested,
+            opts.reportPlaces,
+          )
+        : fourPlaceDecision;
 
     return {
       currency,
@@ -441,6 +452,31 @@ export class PortfolioPeriodResultService {
       ),
       fetchMissing: opts.fetchMissing,
     });
+  }
+
+  /**
+   * The close a window is measured FROM: `b`, the series' first point.
+   *
+   * Public because the per-security split of the same measure
+   * (`security-period-results.service.ts`) must open on the very day this
+   * route opens on for the same request, and one resolver is how the two
+   * cannot drift (`docs/specs/investment-performance-report-period.md`
+   * section 3). `null` is a preset this scope has no history for.
+   */
+  async measuredFrom(
+    userId: string,
+    opts: PeriodResultWindow & { accountIds?: string[] },
+    end: string,
+  ): Promise<string | null> {
+    const window = opts.period
+      ? await this.presetWindow(userId, opts.period, end, opts.accountIds)
+      : { startDate: opts.startDate, baselineDate: opts.baselineDate };
+    if (window === null) return null;
+    // The baseline is the earlier of the two when both are given, so a client
+    // that sends a prior close cannot narrow the window it asked to chart.
+    return window.baselineDate && window.baselineDate < window.startDate
+      ? window.baselineDate
+      : window.startDate;
   }
 
   /**
@@ -534,6 +570,49 @@ export class PortfolioPeriodResultService {
   }
 
   /**
+   * The invested part's own capital and income rows over `(from, end]` for the
+   * whole scope. ONE loader for the period card and the return series
+   * (`portfolio-twr-series.service.ts`), so a change to what is read here moves
+   * both and INV-PORTTWR-001 cannot drift.
+   */
+  loadInvestedRows(
+    userId: string,
+    scope: { id: string }[],
+    from: string,
+    end: string,
+  ): Promise<InvestedFlowRow[]> {
+    return loadInvestedCapitalFlowRows(
+      (sql, params) =>
+        withScopedDb(this.dataSource, (m) => m.query(sql, params)),
+      {
+        userId,
+        afterDate: from,
+        throughDate: end,
+        accountIds: scope.map((row) => row.id),
+      },
+    );
+  }
+
+  /**
+   * The closes a share-moving leg is valued at: the SAME series the value chart
+   * was built from, so `IV` and `K` move by one number for one day's shares.
+   * Shared with the return series for the same reason as `loadInvestedRows`.
+   */
+  async loadShareLegClose(
+    investedRows: InvestedFlowRow[],
+    from: string,
+    end: string,
+  ): Promise<ShareLegClose> {
+    return shareLegCloseFrom(
+      await this.netWorth.loadValuationSeries(
+        shareLegSecurityIds(investedRows),
+        from,
+        end,
+      ),
+    );
+  }
+
+  /**
    * The period's net external flow in the reporting currency, through the one
    * fold every period route shares (`period-flow-fold.util.ts`): each day's
    * subtotal converted at that day's own rate, and a subtotal that would not
@@ -545,8 +624,12 @@ export class PortfolioPeriodResultService {
    * on a successful fill the index is re-read from the database and the fold
    * re-run. Nothing is invented -- what the provider does not carry stays in
    * `missingPairs` and still withholds the result.
+   *
+   * Public because the time-weighted return series folds the same rows through
+   * the same index (`portfolio-twr-series.service.ts`): one fold, so the line
+   * and the card cannot convert a day at different rates.
    */
-  private foldFlows(
+  foldFlows(
     rows: FlowSubtotalRow[],
     investedRows: InvestedFlowRow[],
     currency: string,
@@ -680,4 +763,52 @@ export class PortfolioPeriodResultService {
       [userId],
     ) as Promise<ScopeAccount[]>;
   }
+}
+
+/**
+ * The invested figures a report prints, each read once at `places` from the
+ * aggregates it is worked out of (INV-REPORT-005): the securities' value at
+ * each end from that day's reading, and the P&L, `IV(e) - IV(b) - capital +
+ * income`, folded from the two readings and every day's flow aggregates in
+ * `(b, e]`. The four-place decision says which figures are known; a withheld
+ * figure stays withheld. Reinvested income is capital and income at once, so
+ * it is in neither side of the P&L, as in `investedPeriodResult`.
+ *
+ * Only these three money figures are re-read. The rest of the decision stays
+ * the four-place series': the return percentage (a time-weighted ratio of
+ * sub-period closes, which the Monthly Comparison rounds to two decimals and
+ * prints beside the P&L, not as a sum of it), the value change and the flow
+ * figures, which no report asking for `reportPlaces` prints.
+ */
+export function investedFiguresAtPlaces(
+  decision: InvestedPeriodDecision,
+  readings: readonly DailyInvestmentReading[],
+  flowDays: readonly string[],
+  invested: FoldedInvestedFlows,
+  places: number,
+): InvestedPeriodDecision {
+  const start = readings[0]?.securitiesValue;
+  const end = readings[readings.length - 1]?.securitiesValue;
+  if (!start || !end || !invested.exactByDay) return decision;
+  const pnl = new FxAggregate();
+  pnl.merge(end);
+  pnl.mergeNegated(start);
+  for (const date of flowDays) {
+    const day = invested.exactByDay?.get(date);
+    if (!day) continue;
+    pnl.mergeNegated(day.capitalIn);
+    pnl.merge(day.capitalOut);
+    pnl.merge(day.income);
+  }
+  return {
+    ...decision,
+    investedValueStart:
+      decision.investedValueStart === null
+        ? null
+        : start.knownSubtotalAt(places),
+    investedValueEnd:
+      decision.investedValueEnd === null ? null : end.knownSubtotalAt(places),
+    investmentPnl:
+      decision.investmentPnl === null ? null : pnl.knownSubtotalAt(places),
+  };
 }

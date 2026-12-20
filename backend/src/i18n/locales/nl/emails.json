@@ -20,6 +20,8 @@
     "typeExpense": "Uitgaven",
     "typeUnknown": "Richting onbekend",
     "amountUnavailable": "Bedrag niet beschikbaar",
+    "estimated": "Geschat",
+    "estimateUnknown": "Schatting onbekend: voer het bedrag in bij het boeken",
     "button": "Facturen &amp; Stortingen bekijken"
   },
   "mortgageReminder": {
@@ -82,7 +84,7 @@
     "labelBudgeted": "Gebudgetteerd",
     "labelSpent": "Uitgegeven",
     "labelRemaining": "Resterend",
-    "percentUsed": "{{ percent }}% gebruikt",
+    "percentUsed": "{{ percent }} gebruikt",
     "topCategories": "Topcategorieën",
     "button": "Budget-dashboard bekijken"
   },
@@ -300,10 +302,14 @@
       "flexMessage": "De flexgroep ‘{{ group }}’ heeft {{ spent }} van het gezamenlijke budget van {{ budgeted }} gebruikt ({{ percent }}%).",
       "incomeTitle": "Inkomen lager dan verwacht",
       "incomeMessage": "Je werkelijke inkomen ({{ actual }}) bedraagt {{ ratio }}% van het verwachte inkomen ({{ expected }}) op dit moment in de periode.",
+      "netActivityTitle": "Budgetactiviteit",
+      "netSpendingMessage": "Netto-uitgaven: {{ spent }}. Budget: {{ budgeted }}.",
+      "netIncomeMessage": "Netto-inkomsten: {{ actual }}. Verwachte inkomsten tot nu toe: {{ expected }}.",
       "milestoneTitle": "Budget op schema",
       "milestoneMessage": "{{ progress }}% van de periode is verstreken en je hebt pas {{ percent }}% van je totale budget gebruikt. Ga zo door!",
       "seasonalTitle": "Seizoenspiek verwacht voor {{ category }}",
-      "seasonalMessage": "Afgelopen {{ month }} gaf je {{ increase }} keer zoveel als gebruikelijk uit aan {{ category }}. Overweeg je budget aan te passen."
+      "seasonalMessage": "Afgelopen {{ month }} gaf je {{ increase }} keer zoveel als gebruikelijk uit aan {{ category }}. Overweeg je budget aan te passen.",
+      "floatLineName": "Vrij budget"
     },
     "priceMovement": {
       "title": "Melding bij koerswijziging: {{ symbol }} ({{ percent }}%)",
@@ -323,7 +329,9 @@
       "importedTitle": "{{ institution }}: nieuwe transacties geïmporteerd",
       "importedMessage": "Door de dagelijkse synchronisatie uit {{ institution }} geïmporteerde transacties: {{ imported }}.",
       "importedNoneTitle": "{{ institution }}: geen nieuwe transacties",
-      "importedNoneMessage": "De dagelijkse synchronisatie van {{ institution }} vond geen nieuwe transacties."
+      "importedNoneMessage": "De dagelijkse synchronisatie van {{ institution }} vond geen nieuwe transacties.",
+      "duplicatesHeldTitle": "{{ institution }}: mogelijke duplicaten om te controleren",
+      "duplicatesHeldMessage": "De dagelijkse synchronisatie van {{ institution }} heeft transacties tegengehouden die lijken op transacties die al in je rekeningen staan: {{ held }}. Open de instellingen voor banksynchronisatie om te beslissen wat ermee gebeurt."
     },
     "bond": {
       "maturitySoonTitle": "{{ series }} loopt af op {{ date }}",
@@ -341,6 +349,7 @@
         "RATE_UNKNOWN": "een rente waarvan ze afhangt is nog niet gepubliceerd",
         "TERMS_INCOMPLETE": "de voorwaarden van de serie zijn onvolledig",
         "PURCHASE_OUTSIDE_SALE_WINDOW": "een aankoopdatum valt buiten de verkoopperiode van de serie",
+        "PURCHASE_AFTER_MATURITY": "een aankoopdatum ligt op of na de einddatum van de serie",
         "other": "ze kan niet worden berekend uit de opgeslagen gegevens"
       },
       "benchmarkTitle": "{{ benchmark }}: nieuwe waarneming {{ observation }}",
@@ -357,6 +366,7 @@
         "observationNoPublisher": "de waarneming {{ observation }} van {{ benchmark }} is niet opgeslagen: ze is nog niet gepubliceerd of de feed is sindsdien niet opgehaald; vernieuw op de obligatiepagina",
         "terms": "de voorwaarden van {{ series }} zijn onvolledig; vernieuw de serie op de obligatiepagina",
         "purchase": "een aankoop van {{ series }} op {{ date }} valt buiten de verkoopperiode ({{ from }} tot {{ to }}); corrigeer de aankoopdatum",
+        "purchaseAfterMaturity": "een aankoop van {{ series }} op {{ date }} ligt op of na de einddatum ({{ maturity }}); corrigeer de aankoopdatum",
         "lots": "de partijen kunnen niet uit het grootboek worden afgeleid ({{ code }}); corrigeer het grootboek",
         "lotsRow": "{{ action }} van {{ date }}: de partijen kunnen niet worden afgeleid ({{ code }}); corrigeer de transactie",
         "lotsRowSeries": "{{ action }} van {{ date }}: geen serie toegewezen ({{ code }}); kies de serie bij die transactie",
@@ -389,6 +399,14 @@
       "expiringMessage": "De garantie voor {{ name }} verloopt op {{ date }}. Open hem om de documenten te bekijken of een claim vast te leggen.",
       "todayTitle": "{{ name }}: garantie verloopt vandaag",
       "todayMessage": "De garantie voor {{ name }} verloopt vandaag, {{ date }}. Open hem om de documenten te bekijken of een claim vast te leggen."
+    },
+    "security": {
+      "oauthTitle": "Nieuwe app gekoppeld: {{ clientName }}",
+      "oauthMessage": "De applicatie {{ clientName }} heeft zojuist toegang gekregen tot je Monize-account. Was jij dit niet, wijzig dan nu je wachtwoord: daarmee wordt de toegang van alle gekoppelde applicaties ingetrokken.",
+      "oauthConnectedTitle": "Nieuwe app gekoppeld aan je Monize-account",
+      "oauthConnectedMessage": "Een applicatie die zichzelf {{ clientName }} noemt, kreeg toegang en haar autorisaties gaan naar {{ destination }}. Was jij dit niet, trek de toegang dan in bij Instellingen onder “Gekoppelde apps”.",
+      "relayTitle": "Een nieuwe verbinding heeft je AI-chat beantwoord",
+      "relayMessage": "Een verbinding die je Monize AI-chat nog niet eerder had beantwoord, heeft zojuist een prompt opgehaald. Heb je deze assistent niet gekoppeld, wijzig dan je wachtwoord."
     },
     "payrollDeduction": {
       "resetTitle": "{{ category }}: bevestig het maximum voor volgend jaar",

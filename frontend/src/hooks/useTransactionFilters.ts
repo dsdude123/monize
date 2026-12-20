@@ -2,7 +2,9 @@
 
 import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { isInvestmentBrokerageAccount } from '@/lib/account-utils';
+import { useTranslations } from 'next-intl';
+import { isInvestmentBrokerageAccount, orderAccountsForPicker } from '@/lib/account-utils';
+import type { MultiSelectOption } from '@/components/ui/MultiSelect';
 import {
   buildCategoryColorMap,
   buildCategoryIconMap,
@@ -17,8 +19,23 @@ import { Account } from '@/types/account';
 import { Category } from '@/types/category';
 import { Payee } from '@/types/payee';
 import { Tag } from '@/types/tag';
-import { TransactionStatus } from '@/types/transaction';
+import { TransactionStatus, type TagKeyOp } from '@/types/transaction';
 import { isUuid } from '@/lib/uuid';
+import type { BudgetFloatFilter } from '@/lib/budget-float-filter';
+import type { IncomeExpenseSide } from '@/lib/transactions';
+import { useAccountPickerIcon } from '@/components/accounts/shared/AccountPickerIcon';
+import { withCategoryIcons } from '@/components/categories/CategoryPickerIcon';
+import { payeeOptionIcon } from '@/components/payees/withPayeeIcons';
+import { EMPTY_PAYEE_SELECTION, type PayeeSelection } from '@/lib/payee-selection';
+
+type AccountStatusFilter = 'active' | 'closed' | '';
+
+/** The Show Accounts value a link names, or `null` when it names none. */
+function accountStatusFromLink(params: Pick<URLSearchParams, 'get'>): AccountStatusFilter | null {
+  const value = params.get('accountStatus');
+  if (value === 'all') return '';
+  return value === 'active' || value === 'closed' ? value : null;
+}
 
 // LocalStorage keys for filter persistence
 const STORAGE_KEYS = {
@@ -26,6 +43,8 @@ const STORAGE_KEYS = {
   accountStatus: 'transactions.filter.accountStatus',
   categoryIds: 'transactions.filter.categoryIds',
   payeeIds: 'transactions.filter.payeeIds',
+  /** '1' when `payeeIds` holds the payees HIDDEN ("every payee but these"). */
+  payeeExclude: 'transactions.filter.payeeExclude',
   startDate: 'transactions.filter.startDate',
   endDate: 'transactions.filter.endDate',
   search: 'transactions.filter.search',
@@ -41,7 +60,7 @@ const STORAGE_KEYS = {
   hasAttachments: 'transactions.filter.hasAttachments',
 };
 
-export type TagKeyOp = 'hasValue' | 'noValue' | 'contains' | 'notContains';
+export type { TagKeyOp };
 const VALID_TAG_KEY_OPS = new Set<string>([
   'hasValue',
   'noValue',
@@ -86,6 +105,22 @@ export function clearTransactionFilterStorage(): void {
   for (const key of Object.values(STORAGE_KEYS)) {
     localStorage.removeItem(key);
   }
+}
+
+/**
+ * Run a transaction search from outside the page: the header search and the
+ * command palette. Persisted filters are wiped so the hook initializes clean
+ * (including `accountStatus`, which is not represented in the URL), and a
+ * mounted Transactions page is told to reset and apply the term.
+ */
+export function navigateToTransactionSearch(
+  term: string,
+  push: (href: string) => void,
+): void {
+  clearTransactionFilterStorage();
+  const detail: HeaderSearchEventDetail = { term };
+  window.dispatchEvent(new CustomEvent(HEADER_SEARCH_EVENT, { detail }));
+  push(`/transactions?search=${encodeURIComponent(term)}`);
 }
 
 // Helper to get filter values as array
@@ -144,6 +179,31 @@ function getStoredValue<T>(key: string, defaultValue: T): T {
   }
 }
 
+function reportSideFromLink(params: Pick<URLSearchParams, 'get'>): IncomeExpenseSide | undefined {
+  const side = params.get('reportSide');
+  return side === 'income' || side === 'expense' ? side : undefined;
+}
+
+/**
+ * The float filter a link carries (Where the Float Went, issue #2922):
+ * `floatBudgetId` names the budget, `floatCategoryId` one row of its
+ * breakdown. A malformed value drops the whole filter rather than widening a
+ * row to the whole float, and a report bar's link keeps its own scope: the
+ * two never combine (a bulk command honours one line restriction).
+ */
+export function budgetFloatFromLink(
+  params: Pick<URLSearchParams, 'get'>,
+): BudgetFloatFilter | undefined {
+  if (reportSideFromLink(params)) return undefined;
+  const budgetId = params.get('floatBudgetId');
+  if (!budgetId || !isUuid(budgetId)) return undefined;
+  const categoryId = params.get('floatCategoryId');
+  if (categoryId === null || categoryId === '') return { budgetId };
+  return categoryId === 'uncategorized' || isUuid(categoryId)
+    ? { budgetId, categoryId }
+    : undefined;
+}
+
 interface UseTransactionFiltersOptions {
   accounts: Account[];
   categories: Category[];
@@ -164,9 +224,31 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
 
   // Filters - initialize from URL params, falling back to localStorage
   const [filterAccountIds, setFilterAccountIds] = useState<string[]>([]);
-  const [filterAccountStatus, setFilterAccountStatus] = useState<'active' | 'closed' | ''>(() =>
-    getStoredValue<'active' | 'closed' | ''>(STORAGE_KEYS.accountStatus, '')
+  const [filterAccountStatus, applyAccountStatus] = useState<AccountStatusFilter>(() =>
+    getStoredValue<AccountStatusFilter>(STORAGE_KEYS.accountStatus, '')
   );
+  // The reader's own change is remembered. A link's `accountStatus` is for this
+  // visit and must not replace the Show Accounts preference the reader comes
+  // back to, so it is held apart and `updateUrl` keeps it in the URL: a reload or
+  // a Back into this page then still shows what the link did.
+  const linkedAccountStatus = useRef<AccountStatusFilter | null>(null);
+  const applyLinkedAccountStatus = useCallback((status: AccountStatusFilter) => {
+    linkedAccountStatus.current = status;
+    applyAccountStatus(status);
+  }, []);
+  const setFilterAccountStatus = useCallback((status: AccountStatusFilter) => {
+    applyAccountStatus(status);
+    localStorage.setItem(STORAGE_KEYS.accountStatus, JSON.stringify(status));
+    if (linkedAccountStatus.current === null) return;
+    // The reader has overruled the link, so a reload must not bring it back.
+    linkedAccountStatus.current = null;
+    const params = new URLSearchParams(window.location.search);
+    params.delete('accountStatus');
+    const query = params.toString();
+    router.replace(query ? `/transactions?${query}` : '/transactions', { scroll: false });
+  }, [router]);
+  const [reportSide, setReportSide] = useState<IncomeExpenseSide | undefined>(() => reportSideFromLink(searchParams));
+  const [budgetFloat, setBudgetFloat] = useState<BudgetFloatFilter | undefined>(() => budgetFloatFromLink(searchParams));
   const [rawFilterCategoryIds, setFilterCategoryIds] = useState<string[]>([]);
   // What the user ticked, with any whole type collapsed to its pseudo-id. Every
   // reader (the requests, the URL, localStorage, the chips, the picker) sees
@@ -175,7 +257,18 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
     () => canonicalizeCategoryFilter(rawFilterCategoryIds, categories),
     [rawFilterCategoryIds, categories],
   );
-  const [filterPayeeIds, setFilterPayeeIds] = useState<string[]>([]);
+  // The payee filter is a list and what it means: the payees to show, or --
+  // `exclude` -- the payees to hide, so "every payee but these" is a short
+  // list rather than every other payee's id in the URL. Every caller that
+  // sets a plain list (a row click, a deep link, a clear) means "show these".
+  const [payeeSelection, setPayeeSelection] = useState<PayeeSelection>(EMPTY_PAYEE_SELECTION);
+  const filterPayeeIds = payeeSelection.ids;
+  const filterPayeeExclude = payeeSelection.exclude;
+  const setFilterPayeeIds = useCallback((ids: string[]) => setPayeeSelection({ ids, exclude: false }), []);
+  const setFilterPayeeSelection = useCallback(
+    (ids: string[], exclude: boolean) => setPayeeSelection({ ids, exclude }),
+    [],
+  );
   const [filterStartDate, setFilterStartDate] = useState<string>('');
   const [filterEndDate, setFilterEndDate] = useState<string>('');
   const [filterSearch, setFilterSearch] = useState<string>('');
@@ -225,6 +318,8 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
     accountIds: string[];
     categoryIds: string[];
     payeeIds: string[];
+    /** `payeeIds` are the payees hidden, written as `excludePayeeIds`. */
+    payeeExclude?: boolean;
     tagIds: string[];
     startDate: string;
     endDate: string;
@@ -239,10 +334,21 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
     hasAttachments: HasAttachmentsFilter;
   }, push: boolean = false) => {
     const params = new URLSearchParams();
+    if (reportSide) params.set('reportSide', reportSide);
+    if (budgetFloat) {
+      params.set('floatBudgetId', budgetFloat.budgetId);
+      if (budgetFloat.categoryId) params.set('floatCategoryId', budgetFloat.categoryId);
+    }
     if (page > 1) params.set('page', page.toString());
+    if (linkedAccountStatus.current !== null) {
+      params.set('accountStatus', linkedAccountStatus.current || 'all');
+    }
     if (filters.accountIds.length) params.set('accountIds', filters.accountIds.join(','));
     if (filters.categoryIds.length) params.set('categoryIds', filters.categoryIds.join(','));
-    if (filters.payeeIds.length) params.set('payeeIds', filters.payeeIds.join(','));
+    // An exclude selection is written even when empty: `excludePayeeIds=`
+    // is "every payee", which a reload must restore as every box ticked.
+    if (filters.payeeExclude) params.set('excludePayeeIds', filters.payeeIds.join(','));
+    else if (filters.payeeIds.length) params.set('payeeIds', filters.payeeIds.join(','));
     if (filters.tagIds.length) params.set('tagIds', filters.tagIds.join(','));
     if (filters.startDate) params.set('startDate', filters.startDate);
     if (filters.endDate) params.set('endDate', filters.endDate);
@@ -275,15 +381,22 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
     } else {
       router.replace(newUrl, { scroll: false });
     }
-  }, [router]);
+  }, [router, reportSide, budgetFloat]);
 
   // Get display info for selected filters
   const categoryFilterLabels = useCategoryFilterLabels();
   const selectedCategories = resolveSelectedCategories(filterCategoryIds, categories, categoryFilterLabels);
 
-  const selectedPayees = filterPayeeIds
-    .map(id => payees.find(p => p.id === id))
-    .filter((p): p is Payee => p !== undefined);
+  // An "all except" list may name hundreds of payees out of thousands: one
+  // lookup table, not a scan per id.
+  const payeesById = useMemo(() => new Map(payees.map(p => [p.id, p])), [payees]);
+  const selectedPayees = useMemo(
+    () =>
+      filterPayeeIds
+        .map(id => payeesById.get(id))
+        .filter((p): p is Payee => p !== undefined),
+    [filterPayeeIds, payeesById],
+  );
 
   const selectedAccounts = filterAccountIds
     .map(id => accounts.find(a => a.id === id))
@@ -312,8 +425,10 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
   }, [accounts]);
 
   // Memoize filter option arrays
+  const accountIcon = useAccountPickerIcon();
+  const tAccountDetail = useTranslations('accountDetail');
   const categoryFilterOptions = useMemo(
-    () => buildCategoryFilterOptions(categories, categoryFilterLabels),
+    () => withCategoryIcons(buildCategoryFilterOptions(categories, categoryFilterLabels), categories),
     [categories, categoryFilterLabels],
   );
 
@@ -322,20 +437,36 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
   const categoryLabelMap = useMemo(() => buildCategoryLabelMap(categories), [categories]);
 
   const accountFilterOptions = useMemo(() => {
-    // Copy before sorting: `filteredAccounts` is a memoized array other
-    // consumers read (it is what the bulk-update account scope is derived
-    // from), and Array.prototype.sort reorders in place.
-    return [...filteredAccounts]
-      .sort((a, b) => a.name.localeCompare(b.name))
-      .map(account => ({ value: account.id, label: account.name }));
-  }, [filteredAccounts]);
+    // Favourites first, in the user's own arrangement, then the rest A-Z --
+    // the order and the "Favourites" / "Other accounts" headings of the
+    // account switcher beside this filter. `orderAccountsForPicker` returns
+    // new arrays, so `filteredAccounts` (a memo other consumers read) is
+    // left in its own order. Headings only when both sections have rows.
+    const { favourites, rest } = orderAccountsForPicker(filteredAccounts);
+    const sectioned = favourites.length > 0 && rest.length > 0;
+    const toOption = (account: Account, group: string): MultiSelectOption => ({
+      value: account.id,
+      label: account.name,
+      icon: accountIcon(account),
+      ...(sectioned ? { group } : {}),
+    });
+    return [
+      ...favourites.map(account => toOption(account, tAccountDetail('header.switchFavourites'))),
+      ...rest.map(account => toOption(account, tAccountDetail('header.switchOtherAccounts'))),
+    ];
+  }, [filteredAccounts, accountIcon, tAccountDetail]);
 
+  // Active payees, plus every payee the filter names, so a payee made
+  // inactive after it was picked or hidden can still be unticked or shown
+  // again. In "all except" mode the list is every payee: Select All means
+  // every payee there is, so an inactive one must be there to be left out.
   const payeeFilterOptions = useMemo(() => {
+    const named = new Set(filterPayeeIds);
     return payees
-      .filter(payee => payee.isActive)
+      .filter(payee => filterPayeeExclude || payee.isActive || named.has(payee.id))
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
-      .map(payee => ({ value: payee.id, label: payee.name }));
-  }, [payees]);
+      .map(payee => ({ value: payee.id, label: payee.name, icon: payeeOptionIcon(payee) }));
+  }, [payees, filterPayeeExclude, filterPayeeIds]);
 
   const tagFilterOptions = useMemo(() => {
     return [...tags]
@@ -359,7 +490,7 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
     const payeeIds = new Set(payees.map(p => p.id));
     const validSelectedIds = filterPayeeIds.filter(id => payeeIds.has(id));
     if (validSelectedIds.length !== filterPayeeIds.length) {
-      setFilterPayeeIds(validSelectedIds); // eslint-disable-line react-hooks/set-state-in-effect -- sync invalid selections after data change
+      setPayeeSelection((prev) => ({ ...prev, ids: validSelectedIds })); // eslint-disable-line react-hooks/set-state-in-effect -- sync invalid selections after data change
     }
   }, [payees, filtersInitialized]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -385,7 +516,8 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
 
   // Calculate active filter count
   const activeFilterCount = useMemo(() => {
-    let count = 0;
+    let count = reportSide ? 1 : 0;
+    if (budgetFloat) count++;
     count += filterAccountIds.length;
     count += filterCategoryIds.length;
     count += filterPayeeIds.length;
@@ -397,10 +529,15 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
     if (filterSearch) count++;
     if (filterAmountFrom) count++;
     if (filterAmountTo) count++;
-    if (filterTagKey) count++;
+    // A contains / notContains with no term yet is no condition: the server
+    // (parseTagKeyFilter) applies none, so the badge does not count one.
+    const tagKeyUnfinished =
+      (filterTagKeyOp === 'contains' || filterTagKeyOp === 'notContains') &&
+      filterTagKeyValue.trim() === '';
+    if (filterTagKey.trim() && !tagKeyUnfinished) count++;
     if (filterHasAttachments) count++;
     return count;
-  }, [filterAccountIds, filterCategoryIds, filterPayeeIds, filterTagIds, filterStatuses, filterOriginalCurrencyCodes, filterStartDate, filterEndDate, filterSearch, filterAmountFrom, filterAmountTo, filterTagKey, filterHasAttachments]);
+  }, [reportSide, budgetFloat, filterAccountIds, filterCategoryIds, filterPayeeIds, filterTagIds, filterStatuses, filterOriginalCurrencyCodes, filterStartDate, filterEndDate, filterSearch, filterAmountFrom, filterAmountTo, filterTagKey, filterTagKeyOp, filterTagKeyValue, filterHasAttachments]);
 
   // Auto-collapse filters when there are active filters, expand when none
   useEffect(() => {
@@ -417,9 +554,12 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
       searchParams.has('accountStatus') ||
       searchParams.has('categoryId') ||
       searchParams.has('categoryIds') ||
+      searchParams.has('reportSide') ||
+      searchParams.has('floatBudgetId') ||
       searchParams.has('categoryType') ||
       searchParams.has('payeeId') ||
       searchParams.has('payeeIds') ||
+      searchParams.has('excludePayeeIds') ||
       searchParams.has('startDate') ||
       searchParams.has('endDate') ||
       searchParams.has('search') ||
@@ -447,26 +587,27 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
       const id = searchParams.get('categoryId');
       return getFilterValues(STORAGE_KEYS.categoryIds, ids || id, hasAnyUrlParams);
     };
-    const getPayeeIds = () => {
+    const getPayeeSelection = (): PayeeSelection => {
+      const excluded = searchParams.get('excludePayeeIds');
+      if (excluded !== null) {
+        return { ids: excluded.split(',').map(s => s.trim()).filter(Boolean), exclude: true };
+      }
       const ids = searchParams.get('payeeIds');
       const id = searchParams.get('payeeId');
-      return getFilterValues(STORAGE_KEYS.payeeIds, ids || id, hasAnyUrlParams);
+      return {
+        ids: getFilterValues(STORAGE_KEYS.payeeIds, ids || id, hasAnyUrlParams),
+        exclude: getFilterValue(STORAGE_KEYS.payeeExclude, null, hasAnyUrlParams) === '1',
+      };
     };
 
     setFilterAccountIds(getAccountIds());
     // An explicit accountStatus param (e.g. when opening a closed account from
     // the Institutions page) overrides the stored Show Accounts filter so the
     // selected account is not pruned and its transactions are visible.
-    const accountStatusParam = searchParams.get('accountStatus');
-    if (
-      accountStatusParam === 'all' ||
-      accountStatusParam === 'active' ||
-      accountStatusParam === 'closed'
-    ) {
-      setFilterAccountStatus(accountStatusParam === 'all' ? '' : accountStatusParam);
-    }
+    const accountStatusParam = accountStatusFromLink(searchParams);
+    if (accountStatusParam !== null) applyLinkedAccountStatus(accountStatusParam);
     setFilterCategoryIds(getCategoryIds());
-    setFilterPayeeIds(getPayeeIds());
+    setPayeeSelection(getPayeeSelection());
     setFilterTagIds(getFilterValues(STORAGE_KEYS.tagIds, searchParams.get('tagIds'), hasAnyUrlParams));
     const initialStartDate = getFilterValue(STORAGE_KEYS.startDate, searchParams.get('startDate'), hasAnyUrlParams);
     const initialEndDate = getFilterValue(STORAGE_KEYS.endDate, searchParams.get('endDate'), hasAnyUrlParams);
@@ -528,13 +669,19 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
     appliedTargetRef.current = targetId;
     // Resolve the target's page from the backend rather than resetting to 1.
     isFilterChange.current = false;
-    // Note: filterAccountStatus (the Show Accounts toggle) is intentionally left
-    // untouched -- the cross-page deep-link path keeps it too (it is seeded from
-    // localStorage and only overridden by an explicit ?accountStatus param), so
-    // clearing it here would diverge and permanently wipe the user's preference.
+    // Note: filterAccountStatus (the Show Accounts toggle) is left untouched
+    // unless the link names one -- the cross-page deep-link path behaves the same
+    // (it is seeded from localStorage and only overridden by an explicit
+    // ?accountStatus param), so clearing it here would diverge and permanently
+    // wipe the user's preference.
+    const targetAccountStatus = accountStatusFromLink(searchParams);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- apply deep link from URL
+    if (targetAccountStatus !== null) applyLinkedAccountStatus(targetAccountStatus);
     setFilterAccountIds([]);
+    setReportSide(undefined);
+    setBudgetFloat(undefined);
     setFilterCategoryIds([]);
-    setFilterPayeeIds([]);
+    setPayeeSelection({ ids: [], exclude: false });
     setFilterTagIds([]);
     setFilterStartDate('');
     setFilterEndDate('');
@@ -555,7 +702,7 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
     setFilterSearch('');
     targetTransactionIdRef.current = targetId;
     setHighlightTransactionId(targetId);
-  }, [searchParams, filtersInitialized]);
+  }, [searchParams, filtersInitialized, applyLinkedAccountStatus]);
 
   // Honour a single-entity deep link (`?accountId=`/`?categoryId=`/`?payeeId=`,
   // singular) that arrives while this page is already mounted -- e.g. an AI
@@ -598,20 +745,16 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
     if (!isSpecialCategory && !isUuid(entity.id)) return;
 
     setFilterAccountIds(entity.kind === 'account' ? [entity.id] : []);
+    setReportSide(undefined);
+    setBudgetFloat(undefined);
     setFilterCategoryIds(entity.kind === 'category' ? [entity.id] : []);
-    setFilterPayeeIds(entity.kind === 'payee' ? [entity.id] : []);
+    setPayeeSelection({ ids: entity.kind === 'payee' ? [entity.id] : [], exclude: false });
     // Deep links to accounts carry `accountStatus` (e.g. `all`) so a closed
     // account is not pruned by the stored Show Accounts toggle; apply it the
     // same way the mount-time init does. Absent the param, the toggle is left
     // untouched (same rationale as the targetTransactionId watcher).
-    const accountStatusParam = searchParams.get('accountStatus');
-    if (
-      accountStatusParam === 'all' ||
-      accountStatusParam === 'active' ||
-      accountStatusParam === 'closed'
-    ) {
-      setFilterAccountStatus(accountStatusParam === 'all' ? '' : accountStatusParam);
-    }
+    const accountStatusParam = accountStatusFromLink(searchParams);
+    if (accountStatusParam !== null) applyLinkedAccountStatus(accountStatusParam);
     setFilterTagIds([]);
     setFilterStartDate('');
     setFilterEndDate('');
@@ -631,19 +774,16 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
     setSearchInput('');
     setFilterSearch('');
     setCurrentPage(1);
-  }, [searchParams, filtersInitialized]);
+  }, [searchParams, filtersInitialized, applyLinkedAccountStatus]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
   // Persist filter changes to localStorage
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.accountStatus, JSON.stringify(filterAccountStatus));
-  }, [filterAccountStatus]);
-
   useEffect(() => {
     if (!filtersInitialized) return;
     localStorage.setItem(STORAGE_KEYS.accountIds, JSON.stringify(filterAccountIds));
     localStorage.setItem(STORAGE_KEYS.categoryIds, JSON.stringify(filterCategoryIds));
     localStorage.setItem(STORAGE_KEYS.payeeIds, JSON.stringify(filterPayeeIds));
+    localStorage.setItem(STORAGE_KEYS.payeeExclude, filterPayeeExclude ? '1' : '');
     localStorage.setItem(STORAGE_KEYS.tagIds, JSON.stringify(filterTagIds));
     localStorage.setItem(STORAGE_KEYS.startDate, filterStartDate);
     localStorage.setItem(STORAGE_KEYS.endDate, filterEndDate);
@@ -657,7 +797,7 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
     localStorage.setItem(STORAGE_KEYS.tagKeyOp, filterTagKeyOp);
     localStorage.setItem(STORAGE_KEYS.tagKeyValue, filterTagKeyValue);
     localStorage.setItem(STORAGE_KEYS.hasAttachments, filterHasAttachments);
-  }, [filterAccountIds, filterCategoryIds, filterPayeeIds, filterTagIds, filterStartDate, filterEndDate, filterSearch, filterTimePeriod, filterAmountFrom, filterAmountTo, filterStatuses, filterOriginalCurrencyCodes, filterTagKey, filterTagKeyOp, filterTagKeyValue, filterHasAttachments, filtersInitialized]);
+  }, [filterAccountIds, filterCategoryIds, filterPayeeIds, filterPayeeExclude, filterTagIds, filterStartDate, filterEndDate, filterSearch, filterTimePeriod, filterAmountFrom, filterAmountTo, filterStatuses, filterOriginalCurrencyCodes, filterTagKey, filterTagKeyOp, filterTagKeyValue, filterHasAttachments, filtersInitialized]);
 
   // Helper to update array filter and mark as filter change
   const handleArrayFilterChange = useCallback(<T,>(setter: (value: T) => void, value: T) => {
@@ -706,8 +846,10 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
       isFilterChange.current = true;
       setFilterAccountIds([]);
       setFilterAccountStatus('');
+      setReportSide(undefined);
+      setBudgetFloat(undefined);
       setFilterCategoryIds([]);
-      setFilterPayeeIds([]);
+      setPayeeSelection({ ids: [], exclude: false });
       setFilterTagIds([]);
       setFilterStartDate('');
       setFilterEndDate('');
@@ -727,17 +869,24 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
     };
     window.addEventListener(HEADER_SEARCH_EVENT, handleHeaderSearch);
     return () => window.removeEventListener(HEADER_SEARCH_EVENT, handleHeaderSearch);
-  }, []);
+  }, [setFilterAccountStatus]);
 
   // Re-sync filter state when browser back/forward is pressed
   useEffect(() => {
     const handlePopstate = () => {
       const params = new URLSearchParams(window.location.search);
       syncingFromPopstateRef.current = true;
+      setReportSide(reportSideFromLink(params));
+      setBudgetFloat(budgetFloatFromLink(params));
 
       setFilterAccountIds(params.get('accountIds')?.split(',').filter(Boolean) || []);
       setFilterCategoryIds(params.get('categoryIds')?.split(',').filter(Boolean) || []);
-      setFilterPayeeIds(params.get('payeeIds')?.split(',').filter(Boolean) || []);
+      const excludedPayees = params.get('excludePayeeIds');
+      setPayeeSelection(
+        excludedPayees !== null
+          ? { ids: excludedPayees.split(',').filter(Boolean), exclude: true }
+          : { ids: params.get('payeeIds')?.split(',').filter(Boolean) || [], exclude: false },
+      );
       setFilterTagIds(params.get('tagIds')?.split(',').filter(Boolean) || []);
       setFilterStartDate(params.get('startDate') || '');
       setFilterEndDate(params.get('endDate') || '');
@@ -748,6 +897,12 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
       setFilterAmountTo(params.get('amountTo') || '');
       setFilterStatuses(sanitizeStatuses(params.get('statuses')?.split(',').filter(Boolean) || []));
       setFilterOriginalCurrencyCodes(params.get('originalCurrencyCodes')?.split(',').filter(Boolean) || []);
+      // The entry's own link, or the saved preference where it has none.
+      const linkedStatus = accountStatusFromLink(params);
+      linkedAccountStatus.current = linkedStatus;
+      applyAccountStatus(
+        linkedStatus ?? getStoredValue<AccountStatusFilter>(STORAGE_KEYS.accountStatus, ''),
+      );
       setFilterTagKey(params.get('tagKey') || '');
       setFilterTagKeyOp(sanitizeTagKeyOp(params.get('tagKeyOp') || ''));
       setFilterTagKeyValue(params.get('tagKeyValue') || '');
@@ -767,7 +922,7 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
     setFilterAccountIds([]);
     setFilterAccountStatus('');
     setFilterCategoryIds([categoryId]);
-  }, []);
+  }, [setFilterAccountStatus]);
 
   const handleDateFilterClick = useCallback((date: string) => {
     isFilterChange.current = true;
@@ -780,11 +935,11 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
     isFilterChange.current = true;
     setFilterAccountStatus('');
     setFilterAccountIds([accountId]);
-  }, []);
+  }, [setFilterAccountStatus]);
 
   const handlePayeeFilterClick = useCallback((payeeId: string) => {
     isFilterChange.current = true;
-    setFilterPayeeIds([payeeId]);
+    setPayeeSelection({ ids: [payeeId], exclude: false });
   }, []);
 
   const handleTagFilterClick = useCallback((tagId: string) => {
@@ -797,13 +952,15 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
     setFilterAccountStatus('');
     isFilterChange.current = true;
     setFilterAccountIds([linkedAccountId]);
-  }, []);
+  }, [setFilterAccountStatus]);
 
   const clearFilters = useCallback(() => {
     setCurrentPage(1);
     setFilterAccountIds([]);
+    setReportSide(undefined);
+    setBudgetFloat(undefined);
     setFilterCategoryIds([]);
-    setFilterPayeeIds([]);
+    setPayeeSelection({ ids: [], exclude: false });
     setFilterTagIds([]);
     setFilterStartDate('');
     setFilterEndDate('');
@@ -825,6 +982,7 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
     localStorage.removeItem(STORAGE_KEYS.accountIds);
     localStorage.removeItem(STORAGE_KEYS.categoryIds);
     localStorage.removeItem(STORAGE_KEYS.payeeIds);
+    localStorage.removeItem(STORAGE_KEYS.payeeExclude);
     localStorage.removeItem(STORAGE_KEYS.tagIds);
     localStorage.removeItem(STORAGE_KEYS.startDate);
     localStorage.removeItem(STORAGE_KEYS.endDate);
@@ -850,10 +1008,13 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
     currentPage, setCurrentPage,
 
     // Filter state
+    reportSide, setReportSide,
+    budgetFloat, setBudgetFloat,
     filterAccountIds, setFilterAccountIds,
     filterAccountStatus, setFilterAccountStatus,
     filterCategoryIds, setFilterCategoryIds,
     filterPayeeIds, setFilterPayeeIds,
+    filterPayeeExclude, setFilterPayeeSelection,
     filterStartDate, setFilterStartDate,
     filterEndDate, setFilterEndDate,
     filterSearch, setFilterSearch,

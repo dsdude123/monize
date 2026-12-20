@@ -31,6 +31,7 @@ import {
   isRuleField,
   isRuleOperator,
 } from '@/lib/rule-fields';
+import { splitAmountFromApi, splitAmountToApi } from '@/lib/rule-split-amount';
 import {
   createGroup,
   defaultValue,
@@ -239,6 +240,7 @@ function readConvert(
     accountId,
     // A missing flag reads as the server's default: a transfer has no category.
     clearCategory: typeof input.clearCategory === 'boolean' ? input.clearCategory : blank.clearCategory,
+    categoryId: readOptionalId(input.categoryId, repairs),
     payeeId: readOptionalId(input.payeeId, repairs),
   };
 }
@@ -261,7 +263,7 @@ function readSplitPart(input: unknown, repairs: Repairs): EditorSplitPart {
   if (typeof input.amount !== 'string') repairs.note();
   return {
     ...blank,
-    amount: typeof input.amount === 'string' ? input.amount : '',
+    ...splitAmountFromApi(typeof input.amount === 'string' ? input.amount : ''),
     kind,
     categoryId: kind === 'category' ? categoryId : '',
     transferAccountId,
@@ -318,7 +320,7 @@ function readSettleLoan(
 
 function partToApi(part: EditorSplitPart): SplitActionPart {
   return {
-    amount: part.amount,
+    amount: splitAmountToApi(part),
     ...(part.kind === 'category' && part.categoryId !== '' ? { categoryId: part.categoryId } : {}),
     ...(part.kind === 'transfer' && part.transferAccountId !== '' ? { transferAccountId: part.transferAccountId } : {}),
     ...(part.kind === 'transfer' && part.transferAccountId !== '' && part.payeeId !== '' ? { payeeId: part.payeeId } : {}),
@@ -409,6 +411,7 @@ export function actionToApi(action: EditorAction): RuleAction {
             ? { fromAccountId: action.accountId }
             : { toAccountId: action.accountId }),
         clearCategory: action.clearCategory,
+        ...(action.categoryId !== '' ? { categoryId: action.categoryId } : {}),
         ...(action.payeeId !== '' ? { payeeId: action.payeeId } : {}),
       };
     case 'split':

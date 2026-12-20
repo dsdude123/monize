@@ -34,9 +34,9 @@ Tags can be put on transactions, on the lines of a split transaction, on schedul
 
 Navigate to **Tools > Tags** to access the tag management page.
 
-![The Tags page: counts of tags with a colour and an icon above the list, each tag with its colour, icon and number of transactions](images/tags-page.png)
+![The Tags page: counts of tags with a colour and an icon above the list, each tag with its colour, icon and count of uses](images/tags-page.png)
 
-Three cards at the top count your **Total Tags**, the **Tags with Colour** and the **Tags with Icon**. **Search tags...** narrows the list by name. The list shows each tag's **Name** with its colour, its **Icon** and the number of **Transactions** that carry it; click a column header to sort by it. Click a tag's name to see its transactions on the Transactions page; click anywhere else on the row to edit it. **Edit** and **Delete** are at the end of each row (on a phone, press and hold the row, or right-click it).
+Three cards at the top count your **Total Tags**, the **Tags with Colour** and the **Tags with Icon**. **Search tags...** narrows the list by name. The list shows each tag's **Name** with its colour, its **Icon** and the **Count** of places that use it (transactions, split lines, scheduled transactions, securities, rules and saved reports); click a column header to sort by it. Click a tag's name to see its transactions on the Transactions page; click anywhere else on the row to edit it. **Edit** and **Delete** are at the end of each row (on a phone, press and hold the row, or right-click it).
 
 ### Creating a Tag
 
@@ -47,7 +47,7 @@ Three cards at the top count your **Total Tags**, the **Tags with Colour** and t
 |-------|----------|-------------|
 | **Tag Name** | Yes | Tag label (1-100 characters, must be unique) |
 | **Colour** | No | **Red**, **Orange**, **Yellow**, **Green**, **Teal**, **Blue**, **Purple**, **Pink** or **Grey**, or **No colour** |
-| **Icon** | No | Choose an icon for visual identification |
+| **Icon** | No | Choose an icon for visual identification. Search the full set, or pick from the icons suggested for the tag's name ([how the picker works](categories-and-payees.md#colours-and-icons)) |
 
 3. Click **Create Tag**
 
@@ -59,7 +59,7 @@ Click **Edit** on a tag's row (or the row itself) to modify its name, colour, or
 
 ### Deleting a Tag
 
-Click **Delete** on a tag's row and confirm. When the tag is in use, the confirmation says on how many transactions; the tag is removed from them, and the transactions themselves are not otherwise affected.
+Click **Delete** on a tag's row and confirm. When the tag is in use, the confirmation says on how many transactions; the tag is removed from them, and the transactions themselves are not otherwise affected. It also names the category tax form lines that require the tag (see [Tax form lines](categories-and-payees.md)): the tag is removed from them too, and a line left requiring no tag counts every transaction again. Undoing the delete restores the tag on those lines. A tag that a [rule](rules.md) or a saved report still names cannot be deleted: Monize does not open the confirmation, and the dialog says **Cannot delete** the tag, with a count for each kind and a link to where you can see them (**Rules** or **Reports**). Remove the tag from those first, then delete it again. The same check applies when the AI assistant is asked to delete the tag.
 
 ---
 
@@ -93,7 +93,7 @@ The same is possible in the scheduled transaction form and the security form.
 
 ### Tagging Many Transactions at Once
 
-Select several transactions on the Transactions page and use the bulk update to give all of them the same tags in one step. The bulk update replaces the tags the transactions had; see [Transactions](transactions.md).
+Select several transactions on the Transactions page and use the bulk update to give all of them the same tags in one step. The bulk update replaces the tags the transactions had. While a filter lists a split transaction by some of its lines (a category, tag or report filter, or a search), those lines take the tags rather than the whole split; see [Transactions](transactions.md).
 
 ---
 

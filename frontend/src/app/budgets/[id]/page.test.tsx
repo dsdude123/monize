@@ -5,10 +5,11 @@ import BudgetDetailPage from './page';
 
 // Mock next/navigation
 const mockPush = vi.fn();
+let mockParamsId = 'budget-1';
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: mockPush }),
   usePathname: () => '/budgets/budget-1',
-  useParams: () => ({ id: 'budget-1' }),
+  useParams: () => ({ id: mockParamsId }),
 }));
 
 // Mock next/image
@@ -99,6 +100,7 @@ const mockGetTrend = vi.fn();
 const mockDeleteBudget = vi.fn();
 const mockGetPeriodDetail = vi.fn();
 const mockGetAll = vi.fn();
+const mockGetBucketStatus = vi.fn();
 
 vi.mock('@/lib/budgets', () => ({
   budgetsApi: {
@@ -110,13 +112,7 @@ vi.mock('@/lib/budgets', () => ({
     delete: (...args: any[]) => mockDeleteBudget(...args),
     getPeriodDetail: (...args: any[]) => mockGetPeriodDetail(...args),
     getAll: (...args: any[]) => mockGetAll(...args),
-  },
-}));
-
-// Mock scheduled transactions API
-vi.mock('@/lib/scheduled-transactions', () => ({
-  scheduledTransactionsApi: {
-    getAll: vi.fn().mockResolvedValue([]),
+    getBucketStatus: (...args: any[]) => mockGetBucketStatus(...args),
   },
 }));
 
@@ -130,21 +126,19 @@ vi.mock('@/components/ui/ConfirmDialog', () => ({
     ) : null,
 }));
 
-vi.mock('@/components/budgets/utils/budget-labels', () => ({
-  STRATEGY_LABELS: {
-    FIXED: 'Fixed',
-    ROLLOVER: 'Rollover',
-    ZERO_BASED: 'Zero-Based',
-    FIFTY_THIRTY_TWENTY: '50/30/20',
-  },
-}));
-
 // Mock components
 let capturedOnCategoryClick: ((budgetCategoryId: string) => void) | undefined;
+let capturedOnFloatCategoryClick: ((categoryId: string | null) => void) | undefined;
 vi.mock('@/components/budgets/BudgetDashboard', () => ({
   BudgetDashboard: (props: any) => {
     capturedOnCategoryClick = props.onCategoryClick;
-    return <div data-testid="budget-dashboard">Dashboard</div>;
+    capturedOnFloatCategoryClick = props.onFloatCategoryClick;
+    return (
+      <div data-testid="budget-dashboard">
+        Dashboard{props.dailyFailed ? ' daily-failed' : ''}
+        {props.trendFailed ? ' trend-failed' : ''}
+      </div>
+    );
   },
 }));
 
@@ -193,8 +187,8 @@ const mockSummary = {
     name: 'February 2026',
     description: null,
     budgetType: 'MONTHLY',
-    periodStart: '2026-02-01',
-    periodEnd: '2026-02-28',
+    periodStart: '2025-09-01',
+    periodEnd: null,
     baseIncome: 6000,
     incomeLinked: false,
     strategy: 'FIXED',
@@ -210,6 +204,8 @@ const mockSummary = {
   totalIncome: 6000,
   remaining: 2100,
   percentUsed: 59.62,
+  periodStart: '2026-02-01',
+  periodEnd: '2026-02-28',
   categoryBreakdown: [
     {
       budgetCategoryId: 'bc-1',
@@ -241,6 +237,8 @@ describe('BudgetDetailPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
+    mockParamsId = 'budget-1';
+    mockGetBucketStatus.mockResolvedValue({});
     capturedOnCategoryClick = undefined;
     capturedOnPeriodChange = undefined;
     mockGetSummary.mockResolvedValue(mockSummary);
@@ -337,6 +335,49 @@ describe('BudgetDetailPage', () => {
     expect(toast.error).not.toHaveBeenCalled();
   });
 
+  it('starts the bucket status as soon as the summary answers', async () => {
+    mockGetSummary.mockResolvedValue({
+      ...mockSummary,
+      budget: { ...mockSummary.budget, strategy: 'BUCKET' },
+    });
+    // The trend never answers: the bucket status must not wait for it.
+    mockGetTrend.mockReturnValue(new Promise(() => {}));
+    render(<BudgetDetailPage />);
+
+    await waitFor(() => {
+      expect(mockGetBucketStatus).toHaveBeenCalledWith('budget-1');
+    });
+  });
+
+  it('does not let a slower load of the previous budget land over the new one', async () => {
+    let resolveFirst: (value: unknown) => void = () => {};
+    mockGetSummary.mockImplementation((id: string) =>
+      id === 'budget-1'
+        ? new Promise((resolve) => {
+            resolveFirst = resolve;
+          })
+        : Promise.resolve({
+            ...mockSummary,
+            budget: { ...mockSummary.budget, id: 'budget-2', name: 'Vacation Fund' },
+          }),
+    );
+    const { rerender } = render(<BudgetDetailPage />);
+
+    mockParamsId = 'budget-2';
+    await act(async () => {
+      rerender(<BudgetDetailPage />);
+    });
+    await waitFor(() => {
+      expect(screen.getByText('Vacation Fund')).toBeInTheDocument();
+    });
+
+    await act(async () => {
+      resolveFirst(mockSummary);
+    });
+    expect(screen.getByText('Vacation Fund')).toBeInTheDocument();
+    expect(screen.queryByText('February 2026')).toBeNull();
+  });
+
   it('calls API with correct budget ID', async () => {
     render(<BudgetDetailPage />);
 
@@ -364,6 +405,62 @@ describe('BudgetDetailPage', () => {
     expect(mockPush).toHaveBeenCalledWith(
       '/transactions?startDate=2026-02-01&endDate=2026-02-28&categoryIds=cat-groceries',
     );
+  });
+
+  describe('the float line', () => {
+    const withFloat = {
+      ...mockSummary,
+      categoryBreakdown: [
+        ...mockSummary.categoryBreakdown,
+        {
+          budgetCategoryId: 'bc-float',
+          categoryId: null,
+          categoryName: 'Float',
+          isFloat: true,
+          budgeted: 1000,
+          spent: 780,
+          remaining: 220,
+          percentUsed: 78,
+          isIncome: false,
+        },
+      ],
+    };
+
+    it('scrolls to where the float went rather than navigating', async () => {
+      mockGetSummary.mockResolvedValue(withFloat);
+      const heading = document.createElement('h2');
+      heading.id = 'budget-float-breakdown-heading';
+      heading.scrollIntoView = vi.fn();
+      document.body.appendChild(heading);
+      try {
+        render(<BudgetDetailPage />);
+        await screen.findByTestId('budget-dashboard');
+
+        capturedOnCategoryClick!('bc-float');
+
+        expect(heading.scrollIntoView).toHaveBeenCalled();
+        expect(mockPush).not.toHaveBeenCalled();
+      } finally {
+        heading.remove();
+      }
+    });
+
+    it('opens a breakdown row limited to what the float counted (issue #2922)', async () => {
+      mockGetSummary.mockResolvedValue(withFloat);
+      render(<BudgetDetailPage />);
+      await screen.findByTestId('budget-dashboard');
+
+      // The float filter, never a category filter: that one takes in every
+      // subcategory, the excluded accounts, VOID rows and deposits.
+      capturedOnFloatCategoryClick!('cat-rest');
+      expect(mockPush).toHaveBeenLastCalledWith(
+        `/transactions?accountStatus=all&startDate=2026-02-01&endDate=2026-02-28&floatBudgetId=${mockParamsId}&floatCategoryId=cat-rest`,
+      );
+      capturedOnFloatCategoryClick!(null);
+      expect(mockPush).toHaveBeenLastCalledWith(
+        `/transactions?accountStatus=all&startDate=2026-02-01&endDate=2026-02-28&floatBudgetId=${mockParamsId}&floatCategoryId=uncategorized`,
+      );
+    });
   });
 
   it('does not navigate when category is not found', async () => {
@@ -508,5 +605,13 @@ describe('BudgetDetailPage', () => {
         expect(toast.error).toHaveBeenCalled();
       });
     });
+  });
+
+  it('tells the dashboard a failed daily-spending or trend read failed', async () => {
+    mockGetDailySpending.mockRejectedValue(new Error('500'));
+    mockGetTrend.mockRejectedValue(new Error('500'));
+    render(<BudgetDetailPage />);
+
+    await waitFor(() => expect(screen.getByTestId('budget-dashboard')).toHaveTextContent('daily-failed trend-failed'));
   });
 });

@@ -1,4 +1,5 @@
 import { addDaysYMD } from "../common/date-utils";
+import { FIAT_MONEY_DECIMALS, roundMoney } from "../common/round.util";
 
 /**
  * Why an occurrence's amount could not be worked out, as a closed set so the
@@ -10,9 +11,18 @@ import { addDaysYMD } from "../common/date-utils";
  *    currency and this projection is for the destination, whose currency differs.
  *    The arriving amount is resolved at posting time and no rate is applied here,
  *    so adding the source figure would be a foreign number on this balance.
+ *  - `unknownEstimate` -- an estimated schedule (issue #2096) whose history
+ *    estimate is unknown: no payment to estimate from, or, with a pair, a
+ *    payment in a currency with no current rate.
+ *  - `unknownLoanPrincipal` -- a loan bill whose projection states the payment
+ *    but not how much of it is principal, so the credit to the loan account
+ *    (`accountName`) is unknown.
  */
 export type BalanceForecastGapReason =
-  "unresolvedSettlementRate" | "crossCurrencyTransfer";
+  | "unresolvedSettlementRate"
+  | "crossCurrencyTransfer"
+  | "unknownEstimate"
+  | "unknownLoanPrincipal";
 
 /** One schedule the projection could not price, and why. */
 export interface BalanceForecastGap {
@@ -22,6 +32,8 @@ export interface BalanceForecastGap {
   /** The pair behind the gap, when there is one to name. */
   fromCurrency: string | null;
   toCurrency: string | null;
+  /** The account whose credit is unknown, for `unknownLoanPrincipal`. */
+  accountName?: string | null;
 }
 
 /**
@@ -43,6 +55,18 @@ export interface ForecastOccurrenceInput {
   accountId: string;
   transferAccountId: string | null;
   /**
+   * A split's effective transfer lines: each credits its target account by the
+   * negated line amount, on top of the whole split moving `accountId`. A
+   * line stating `receivedAmount` (unsigned, in its target's currency)
+   * credits that instead: the line amount is in the schedule's currency,
+   * which a cross-currency target cannot be charted in (INV-SCHEDSPLITFX-003).
+   */
+  transferLines?: {
+    transferAccountId: string;
+    amount: number;
+    receivedAmount?: number | null;
+  }[];
+  /**
    * The date the occurrence is applied on: the date it falls on (an override's
    * date when one moved it), or the first projected day for one already due
    * (`forecastLanding`).
@@ -54,6 +78,22 @@ export interface ForecastOccurrenceInput {
    */
   overdue?: boolean;
   /**
+   * The occurrence's identity (its recurrence slot) and the date it actually
+   * falls on, which `dueDate` replaces with the first projected day for one
+   * already due. Carried into `applied` so the register can list the
+   * occurrence on its own date and open it for editing (issue #3131).
+   */
+  originalDate?: string;
+  occurrenceDate?: string;
+  /**
+   * What the occurrence would post as, an override's own values where it
+   * states them: carried into `applied` so a listed occurrence shows its own
+   * category and memo, not the template's (INV-OCCURRENCE-003).
+   */
+  categoryId?: string | null;
+  description?: string | null;
+  isSplit?: boolean;
+  /**
    * What this occurrence would post today, or `null` when that cannot be
    * determined. `null` is never the persisted snapshot: an occurrence nobody can
    * price makes the running balance after it unknown, so it is reported as a gap
@@ -64,6 +104,7 @@ export interface ForecastOccurrenceInput {
   gapReason?: BalanceForecastGapReason;
   gapFromCurrency?: string | null;
   gapToCurrency?: string | null;
+  gapAccountName?: string | null;
 }
 
 export interface ForecastPoint {
@@ -82,6 +123,32 @@ export interface BalanceForecastOverdue {
   count: number;
   /** Their signed net effect on this account. */
   amount: number;
+}
+
+/**
+ * One occurrence the projection applied to this account, so a surface listing
+ * the projection's rows (the Transactions register, issue #3131) lists exactly
+ * what the series added up, at the same signed amount.
+ */
+export interface AppliedForecastOccurrence {
+  scheduledTransactionId: string;
+  name: string;
+  /** The recurrence slot: the key an override for this occurrence is stored under. */
+  originalDate: string;
+  /** The date the occurrence falls on (an override's date when one moved it). */
+  occurrenceDate: string;
+  /** The day the series applied it: `occurrenceDate`, or tomorrow for one already due. */
+  appliedOn: string;
+  /** Fell due before today and was neither posted nor skipped. */
+  overdue: boolean;
+  /** Its signed effect on this account's balance, in the account's currency. */
+  amount: number;
+  /** The category it would post under: its override's own, else the schedule's. */
+  categoryId: string | null;
+  /** The memo it would post with: its override's own, else the schedule's. */
+  description: string | null;
+  /** Whether it would post as a split, by its override where one decides. */
+  isSplit: boolean;
 }
 
 /**
@@ -105,16 +172,16 @@ export function forecastLanding(
   return { date: addDaysYMD(today, 1), overdue: dueDate < today };
 }
 
-function roundCents(value: number): number {
-  return Math.round(value * 10000) / 10000;
-}
-
 /** Whether this occurrence moves money through `accountId` at all. */
 function touchesAccount(
   o: ForecastOccurrenceInput,
   accountId: string,
 ): boolean {
-  return o.accountId === accountId || o.transferAccountId === accountId;
+  return (
+    o.accountId === accountId ||
+    o.transferAccountId === accountId ||
+    !!o.transferLines?.some((l) => l.transferAccountId === accountId)
+  );
 }
 
 /**
@@ -126,10 +193,23 @@ function deltaFor(
   o: ForecastOccurrenceInput,
   accountId: string,
   amount: number,
+  decimals: number,
 ): number {
   let delta = 0;
   if (o.accountId === accountId) delta += amount;
   if (o.transferAccountId === accountId) delta += Math.abs(amount);
+  for (const l of o.transferLines ?? []) {
+    if (l.transferAccountId !== accountId) continue;
+    // A stated received amount is unsigned: it arrives when the line takes
+    // money out of the source, and leaves when the line brings money in.
+    const credit =
+      l.receivedAmount !== undefined && l.receivedAmount !== null
+        ? l.amount < 0
+          ? l.receivedAmount
+          : -l.receivedAmount
+        : -l.amount;
+    delta = roundMoney(delta + credit, decimals);
+  }
   return delta;
 }
 
@@ -149,14 +229,22 @@ export function accumulateForecastDeltas(
   occurrences: ForecastOccurrenceInput[],
   accountId: string,
   actualByDate: Map<string, number> = new Map(),
+  /**
+   * The money precision of the account's currency
+   * (`moneyDecimalsFor(currency.decimalPlaces)`): every delta is in it.
+   */
+  decimals: number = FIAT_MONEY_DECIMALS,
 ): {
   byDate: Map<string, number>;
   gaps: BalanceForecastGap[];
   overdue: { count: number; amount: number };
+  /** The priced occurrences that touch this account, in the order given. */
+  applied: AppliedForecastOccurrence[];
 } {
   const byDate = new Map(actualByDate);
   const gaps: BalanceForecastGap[] = [];
   const overdue = { count: 0, amount: 0 };
+  const applied: AppliedForecastOccurrence[] = [];
   const addGap = (o: ForecastOccurrenceInput) => {
     if (gaps.some((g) => g.scheduledTransactionId === o.scheduledTransactionId))
       return;
@@ -166,6 +254,7 @@ export function accumulateForecastDeltas(
       reason: o.gapReason ?? "unresolvedSettlementRate",
       fromCurrency: o.gapFromCurrency ?? null,
       toCurrency: o.gapToCurrency ?? null,
+      ...(o.gapAccountName !== undefined && { accountName: o.gapAccountName }),
     });
   };
 
@@ -176,18 +265,31 @@ export function accumulateForecastDeltas(
       addGap(occurrence);
       continue;
     }
-    const delta = deltaFor(occurrence, accountId, occurrence.amount);
-    if (occurrence.overdue) overdue.amount = roundCents(overdue.amount + delta);
+    const delta = deltaFor(occurrence, accountId, occurrence.amount, decimals);
+    if (occurrence.overdue)
+      overdue.amount = roundMoney(overdue.amount + delta, decimals);
+    applied.push({
+      scheduledTransactionId: occurrence.scheduledTransactionId,
+      name: occurrence.name,
+      originalDate: occurrence.originalDate ?? occurrence.dueDate,
+      occurrenceDate: occurrence.occurrenceDate ?? occurrence.dueDate,
+      appliedOn: occurrence.dueDate,
+      overdue: occurrence.overdue === true,
+      amount: delta,
+      categoryId: occurrence.categoryId ?? null,
+      description: occurrence.description ?? null,
+      isSplit: occurrence.isSplit === true,
+    });
     // A zero delta contributes nothing, and emitting it would add a flat point
     // to the series for a day on which nothing happens.
     if (delta !== 0) {
       byDate.set(
         occurrence.dueDate,
-        roundCents((byDate.get(occurrence.dueDate) ?? 0) + delta),
+        roundMoney((byDate.get(occurrence.dueDate) ?? 0) + delta, decimals),
       );
     }
   }
-  return { byDate, gaps, overdue };
+  return { byDate, gaps, overdue, applied };
 }
 
 /**
@@ -200,14 +302,16 @@ export function buildForecastSeries(
   today: string,
   horizon: string,
   deltaByDate: Map<string, number>,
+  /** The money precision of the account's currency, as for the deltas. */
+  decimals: number = FIAT_MONEY_DECIMALS,
 ): ForecastPoint[] {
   const dates = [...deltaByDate.keys()]
     .filter((d) => d > today && d <= horizon)
     .sort();
-  let balance = roundCents(startBalance);
+  let balance = roundMoney(startBalance, decimals);
   const series: ForecastPoint[] = [{ date: today, balance }];
   for (const d of dates) {
-    balance = roundCents(balance + (deltaByDate.get(d) ?? 0));
+    balance = roundMoney(balance + (deltaByDate.get(d) ?? 0), decimals);
     series.push({ date: d, balance });
   }
   return series;

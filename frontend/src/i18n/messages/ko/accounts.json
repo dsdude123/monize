@@ -14,6 +14,7 @@
   },
   "page": {
     "title": "계정",
+    "eyebrow": "계좌 명세서",
     "subtitle": "은행 계정, 신용카드 및 투자를 관리하세요",
     "newAccount": "+ 새 계정",
     "newAccountModal": "새 계정",
@@ -23,7 +24,10 @@
       "totalActiveAccounts": "총 활성 계정",
       "netWorth": "순자산가액",
       "totalAssets": "총 자산",
-      "totalLiabilities": "총 부채"
+      "totalLiabilities": "총 부채",
+      "title": "요약",
+      "show": "요약 표시",
+      "hide": "요약 숨기기"
     }
   },
   "list": {
@@ -40,12 +44,23 @@
       "searchPlaceholder": "계좌 검색...",
       "searchAriaLabel": "이름으로 계좌 검색",
       "searchClear": "검색 지우기",
+      "chipSearch": "\"{term}\"",
+      "chipAll": "전체",
+      "chipClosed": "종료",
+      "removeChip": "필터 제거: {label}",
       "activeCount": "활성 ({count})",
       "closedCount": "종료 ({count})",
       "statusLabel": "상태"
     },
     "accountCount": "{total}개 중 {filtered}개 계정",
     "groupCount": "{count, plural, one {계정 #개} other {계정 #개}}",
+    "groupBy": {
+      "label": "계좌 그룹 기준",
+      "type": "유형별",
+      "institution": "금융기관별",
+      "noInstitution": "금융기관 없음",
+      "unnamedInstitution": "이름 없는 금융기관"
+    },
     "columns": {
       "accountName": "계정명",
       "type": "유형",
@@ -87,9 +102,9 @@
       "reopenAccount": "계정 재개",
       "deleteAccount": "계정 삭제",
       "deleteTitle": "계정 영구 삭제 (거래 없음)",
-      "closeTitleDisabled": "잔액이 0이어야 종료할 수 있습니다",
+      "closeTitleDisabled": "계정을 종료하기 전에 이 계정의 증권을 매도하거나 이전하세요",
       "closeTitleEnabled": "계정 종료",
-      "closeTitleUnknownValue": "이 계좌의 합계를 계산할 수 없어 잔액이 0인지 확인할 수 없습니다",
+      "closeTitleUnknownValue": "이 계정 증권의 가치를 계산할 수 없어 보유 증권이 없는지 확인할 수 없습니다",
       "details": "상세 정보"
     },
     "jointBadge": "공동",
@@ -109,7 +124,9 @@
   },
   "confirmDialog": {
     "closeTitle": "계정 종료",
-    "closeMessage": "\"{name}\"을(를) 종료하시겠습니까? 잔액이 0이어야 계정을 종료할 수 있습니다.",
+    "closeMessage": "\"{name}\"을(를) 종료하시겠습니까? 종료된 계정은 다시 열기 전까지 변경할 수 없습니다.",
+    "closeMessageWithBalance": "\"{name}\"을(를) 종료하시겠습니까? 잔액 {balance}은(는) 계정에 남아 계속 순자산에 포함됩니다. 종료된 계정은 다시 열기 전까지 변경할 수 없으므로, 순자산에서 제외하려면 종료하기 전에 계정을 편집해 제외하세요.",
+    "closeMessageWithBalanceExcluded": "\"{name}\"을(를) 종료하시겠습니까? 잔액 {balance}은(는) 계정에 남습니다. 이 계정은 순자산에서 제외되어 있으므로 잔액이 순자산에 포함되지 않습니다. 종료된 계정은 다시 열기 전까지 변경할 수 없습니다.",
     "closeConfirm": "계정 종료",
     "closeConfirmLoading": "종료 중...",
     "deleteTitle": "계정 삭제",
@@ -134,8 +151,13 @@
   "form": {
     "accountName": "계정명",
     "accountType": "계정 유형",
+    "icon": "아이콘",
+    "iconNone": "아이콘 없음",
     "currency": "통화",
     "currencyLocked": "이 계정에 이미 거래가 있으므로 통화가 잠겨 있습니다. 변경하면 기존 잔액의 단위가 자동으로 변경됩니다.",
+    "accountTypeKindLocked": "이 계정의 거래로 인해 통화가 잠겨 있으므로 암호화폐 지갑과 법정화폐 계정 유형 간에 전환할 수 없습니다.",
+    "currencyPlaceholder": "통화를 선택하세요...",
+    "noCryptoCurrencies": "암호화폐 지갑에는 암호화폐 하나가 들어 있으며, 아직 설정된 암호화폐가 없습니다. <currencies>통화 페이지</currencies>에서 추가한 다음 여기에서 선택하세요. <guide>암호화폐를 추가하는 방법</guide>",
     "openingBalance": "초기 잔액",
     "loanAmount": "대출 금액",
     "mortgageAmount": "담보대출 금액",
@@ -152,6 +174,8 @@
     "interestRateRequired": "이자율 %",
     "description": "설명 (선택)",
     "excludeFromNetWorth": "순자산가액에서 제외",
+    "taxAdvantaged": "세제 혜택 계좌 (RRSP, IRA, HSA 등)",
+    "taxAdvantagedHint": "세금 요약은 공제 대상 이체를 세제 혜택 계좌로 돈이 들어갈 때만 집계하며, 그 계좌에서 나갈 때는 집계하지 않습니다.",
     "favourite": "즐겨찾기",
     "addToFavourites": "즐겨찾기에 추가",
     "removeFromFavourites": "즐겨찾기에서 제거",
@@ -179,6 +203,7 @@
       "mortgage": "담보대출",
       "asset": "자산",
       "cash": "현금",
+      "crypto": "암호화폐 지갑",
       "other": "기타"
     },
     "statementDueDayPlaceholder": "예: 15",
@@ -282,7 +307,8 @@
       "yearly": "매년"
     },
     "toasts": {
-      "setupComplete": "{account}의 예약 납부가 설정되었습니다"
+      "setupComplete": "{account}의 예약 납부가 설정되었습니다",
+      "setupFailed": "상환 설정에 실패했습니다"
     },
     "firstInstallment": "첫 할부금",
     "firstInstallmentHelp": "이 모기지는 고정 납입금이 없습니다. 각 할부금은 잔액, 금리, 상환 기간으로 계산됩니다. {date}에 기일이 돌아오는 할부금이며 추가 원금을 포함합니다.",
@@ -292,6 +318,11 @@
     "paymentMatching": {
       "autoPostDisabled": "자동으로 해제되었습니다. 결제 일치는 은행 자체 출금으로 이 청구서를 정산하므로 청구서가 스스로도 게시되어서는 안 됩니다.",
       "payeePatternRequired": "* 와일드카드가 포함된 수취인 패턴을 입력하세요"
+    },
+    "confidenceLevels": {
+      "high": "높음",
+      "medium": "보통",
+      "low": "낮음"
     }
   },
   "mortgageFields": {
@@ -457,6 +488,7 @@
   "validation": {
     "nameRequired": "계정명은 필수입니다",
     "currencyCodeLength": "통화 코드는 3자여야 합니다",
+    "currencyRequired": "통화를 선택하세요",
     "institutionRequired": "기관을 선택하거나 생성하세요",
     "interestRateRequired": "이자율은 필수입니다",
     "paymentAmountRequired": "납부 금액은 필수입니다",
@@ -680,7 +712,8 @@
       "retry": "다시 시도",
       "autoPost": {
         "title": "예약 결제가 여전히 자동으로 게시됩니다",
-        "body": "이 대출의 청구서에 자동 게시가 켜져 있어, 규칙이 은행 출금으로 정산한 할부금이 청구서에 의해서도 게시됩니다. 청구서 및 입금에서 해당 청구서의 자동 게시를 끄세요."
+        "body": "이 대출의 청구서에 자동 게시가 켜져 있어, 규칙이 은행 출금으로 정산한 할부금이 청구서에 의해서도 게시됩니다. 청구서 및 입금에서 해당 청구서의 자동 게시를 끄세요.",
+        "bodyOccurrence": "이 대출 청구서의 다가오는 할부금이 자동 게시로 설정되어 있어, 청구서와 규칙이 정산하는 은행 출금이 모두 그 할부금을 지불할 수 있습니다. 청구서 및 입금의 발생 편집에서 그 할부금의 자동 게시를 끄세요."
       },
       "preconditions": {
         "openingBalance": "대출의 초기 잔액은 처리할 내역이 시작되는 시점의 부채여야 합니다. 모든 할부금의 이자가 이 금액을 기준으로 계산됩니다.",
@@ -738,7 +771,9 @@
       "peakBalance": "최고 잔액",
       "utilization": "사용률",
       "balanceHistory": "잔액 내역",
-      "noHistory": "잔액 내역이 없습니다."
+      "noHistory": "잔액 내역이 없습니다.",
+      "historyLoadFailed": "잔액 내역을 불러오지 못했습니다.",
+      "peakUnknownDay": "최고 잔액을 계산할 수 없습니다. 내역에 잔액을 알 수 없는 날이 하루 이상 있습니다."
     },
     "rateHistory": {
       "scheduledUpdateTitle": "예약된 결제를 업데이트할까요?",
@@ -817,6 +852,47 @@
       "title": "이 대출은 상환 완료되지 않으므로 예상 상환일과 남은 이자를 알 수 없습니다.",
       "paymentBelowInterest": "할부금({payment})이 {rate}%에서의 월 이자(약 {interest})보다 적어 잔액이 줄지 않습니다. 이자를 충당하도록 실제 할부금(이자율 기록 항목 또는 계좌의 결제 금액)을 기록하세요.",
       "beyondHorizon": "할부금이 이자를 충당하지만 기간이 예측 범위를 넘어서므로 상환일과 남은 이자가 표시되지 않습니다."
+    }
+  },
+  "loanFees": {
+    "title": "담보대출 비용",
+    "help": "담보대출을 납부할 때마다 함께 징수되는 보험료, 세금 또는 기타 비용입니다. 각 비용은 예약 결제의 별도 항목이 되며 선택한 카테고리로 기록됩니다. 비용은 고정 금액, 현재 잔액의 비율(결제할 때마다 다시 계산) 또는 원래 잔액의 비율로 지정할 수 있으며, 결제당 또는 연간으로 부과됩니다.",
+    "panelDescription": "각 담보대출 예약 결제와 함께 징수되는 비용입니다. 저장하면 다음 결제의 항목이 업데이트됩니다.",
+    "none": "이 담보대출의 결제에는 징수되는 비용이 없습니다.",
+    "name": "비용 이름",
+    "category": "카테고리",
+    "calculation": "계산 방식",
+    "basis": "적용 기준",
+    "amount": "금액",
+    "rate": "비율",
+    "add": "비용 추가",
+    "remove": "비용 삭제",
+    "edit": "비용 편집",
+    "editTitle": "담보대출 비용",
+    "save": "비용 저장",
+    "cancel": "취소",
+    "saved": "담보대출 비용을 저장했습니다.",
+    "saveFailed": "담보대출 비용을 저장하지 못했습니다.",
+    "loading": "비용 불러오는 중...",
+    "loadFailed": "담보대출 비용을 불러오지 못했습니다.",
+    "retry": "다시 시도",
+    "unknownCategory": "알 수 없는 카테고리",
+    "unknownValue": "알 수 없음",
+    "summaryPerPayment": "결제당 {value}, {calculation}",
+    "summaryAnnual": "연간 {value}, {calculation}",
+    "calculations": {
+      "fixed": "고정 금액",
+      "percentCurrentBalance": "현재 잔액의 비율",
+      "percentOriginalBalance": "원래 잔액의 비율"
+    },
+    "bases": {
+      "perPayment": "결제당",
+      "annual": "연간"
+    },
+    "errors": {
+      "required": "필수",
+      "duplicate": "각 비용에는 이자 카테고리가 아닌 별도의 카테고리가 필요합니다",
+      "range": "100% 이하의 비율을 입력하세요"
     }
   }
 }

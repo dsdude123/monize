@@ -32,7 +32,7 @@
       "spending-by-category": "Wydatki według kategorii",
       "spending-by-payee": "Wydatki według odbiorcy",
       "monthly-spending-trend": "Trend wydatków miesięcznych",
-      "monthly-category-breakdown": "Zestawienie miesięczne",
+      "monthly-category-breakdown": "Zestawienie miesięczne i roczne",
       "income-vs-expenses": "Przychody a wydatki",
       "income-by-source": "Przychody według źródła",
       "net-worth": "Wartość netto w czasie",
@@ -82,7 +82,7 @@
       "spending-by-category": "Zobacz, na co idą Twoje pieniądze, dzięki podziałowi wydatków według kategorii w czasie.",
       "spending-by-payee": "Śledź, ile wydajesz u każdego sprzedawcy lub dostawcy w czasie.",
       "monthly-spending-trend": "Zobacz swoje wzorce wydatków z miesiąca na miesiąc, aby rozpoznać trendy.",
-      "monthly-category-breakdown": "Zobacz wydatki i przychody według kategorii w rozbiciu na poszczególne miesiące, z podsumowaniami, średnimi i oznaczeniem odchyleń.",
+      "monthly-category-breakdown": "Zobacz wydatki i przychody według kategorii w rozbiciu na poszczególne miesiące lub lata, z podsumowaniami, średnimi i oznaczeniem odchyleń.",
       "income-vs-expenses": "Porównaj przychody z wydatkami i śledź stopę oszczędności w czasie.",
       "income-by-source": "Rozłóż swoje źródła przychodów, aby zrozumieć, skąd pochodzą Twoje pieniądze.",
       "net-worth": "Śledź swoją całkowitą wartość netto, uwzględniając wszystkie konta, aktywa i zobowiązania.",
@@ -157,6 +157,7 @@
     "pdfTitle": "Salda kont",
     "colAccount": "Konto",
     "colBalance": "Saldo",
+    "colCurrency": "Waluta",
     "scopeLabel": "Pokaż",
     "scopeAll": "Aktywa i zobowiązania",
     "scopeAssets": "Tylko aktywa",
@@ -209,6 +210,7 @@
       "CREDIT_CARD": "Karta kredytowa",
       "LINE_OF_CREDIT": "Linia kredytowa",
       "CASH": "Gotówka",
+      "CRYPTO": "Portfel kryptowalutowy",
       "INVESTMENT": "Inwestycja",
       "LOAN": "Pożyczka",
       "MORTGAGE": "Kredyt hipoteczny",
@@ -249,6 +251,7 @@
     "finalScore": "Wynik końcowy",
     "categoryImpact": "Wpływ kategorii",
     "noCategories": "Brak kategorii do oceny.",
+    "nothingBudgeted": "W tym okresie nic nie było budżetowane, więc nie ma wyniku.",
     "colCategory": "Kategoria",
     "colGroup": "Grupa",
     "colPercentUsed": "% wykorzystania",
@@ -278,9 +281,6 @@
   "budgetTrend": {
     "noBudgets": "Nie znaleziono budżetów. Utwórz budżet, aby zobaczyć ten raport.",
     "noData": "Brak danych o trendzie dla tego budżetu.",
-    "months6": "6 miesięcy",
-    "months12": "12 miesięcy",
-    "months24": "24 miesiące",
     "avgBudgeted": "Śr. zaplanowano",
     "avgActual": "Śr. rzeczywiste",
     "avgVariance": "Śr. odchylenie",
@@ -316,6 +316,35 @@
     "seriesVariance": "Odchylenie",
     "tooltipVariance": "Odchylenie:"
   },
+  "budgetAnnual": {
+    "title": "Roczny budżet a wykonanie",
+    "hint": "Plan każdego miesiąca obok tego, co faktycznie się wydarzyło, z sumą częściową kategorii nadrzędnej obejmującą jej podkategorie. Wybierz wykonanie, aby zobaczyć stojące za nim transakcje.",
+    "yearLabel": "Rok",
+    "previousYear": "Poprzedni rok",
+    "nextYear": "Następny rok",
+    "showYtd": "Od początku roku",
+    "expandAll": "Rozwiń wszystko",
+    "collapseAll": "Zwiń wszystko",
+    "expandRow": "Pokaż podkategorie: {name}",
+    "collapseRow": "Ukryj podkategorie: {name}",
+    "colLine": "Kategoria",
+    "colYear": "Rok",
+    "colYtd": "Od pocz. roku",
+    "ytdThrough": "Od początku roku (do: {month})",
+    "colBudget": "Budżet",
+    "colActual": "Wykonanie",
+    "colVariance": "Odchylenie",
+    "income": "Przychody",
+    "expenses": "Wydatki",
+    "totalIncome": "Przychody łącznie",
+    "totalExpenses": "Wydatki łącznie",
+    "netCashFlow": "Przepływ netto",
+    "noLines": "Brak pozycji",
+    "ownLine": "{name} (ta kategoria)",
+    "openTransactions": "Transakcje: {name}, {period}",
+    "varianceUnknown": "Nieznane: dla wykonania brakuje kursu wymiany, wskazanego w uwadze pod tabelą.",
+    "pdfTitle": "Roczny budżet a wykonanie {year}"
+  },
   "cashFlow": {
     "totalInflows": "Wpływy łącznie",
     "totalOutflows": "Wypływy łącznie",
@@ -323,7 +352,7 @@
     "notAvailable": "Brak",
     "monthlyCashFlow": "Miesięczne przepływy pieniężne",
     "inflowsByCategory": "Wpływy według kategorii",
-    "outflowsByCategory": "Wypływy według kategorii",
+    "outflowsByCategory": "Wydatki według kategorii po uwzględnieniu zwrotów",
     "noIncome": "Brak przychodów w tym okresie",
     "noExpenses": "Brak wydatków w tym okresie",
     "seriesInflows": "Wpływy",
@@ -353,6 +382,7 @@
     "notIncome": "Nie jest dochodem",
     "noNetTagged": "Brak netto wpływów z tagiem dla tej wartości w tym okresie.",
     "monthlySummaryTitle": "Saldo według miesięcy, z przelewami z tagiem: {value}",
+    "yearlySummaryTitle": "Saldo według lat, z przelewami z tagiem: {value}",
     "fundsExpenses": "Wydatki",
     "fundsPartialNote": "Nie udało się przeliczyć części kwot (brak kursu wymiany dla {currencies}), więc saldo jest sumą częściową, a Saldo % nie jest wyświetlane.",
     "fundsPartialNoteGeneric": "Nie udało się uwzględnić części kwot, więc saldo jest sumą częściową, a Saldo % nie jest wyświetlane.",
@@ -364,9 +394,6 @@
   "categoryPerformance": {
     "noBudgets": "Nie znaleziono budżetów. Utwórz budżet, aby zobaczyć wyniki kategorii.",
     "noData": "Brak danych kategorii.",
-    "months3": "3 miesiące",
-    "months6": "6 miesięcy",
-    "months12": "12 miesięcy",
     "colCategory": "Kategoria",
     "colAvgBudget": "Śr. budżet",
     "colAvgActual": "Śr. rzeczywiste",
@@ -421,7 +448,21 @@
     "colHoldings": "Pozycje",
     "total": "Suma",
     "tooltipNative": "Natywna:",
-    "tooltipConverted": "Przeliczona:"
+    "tooltipConverted": "Przeliczona:",
+    "tooltipShare": "{percent} portfela ({count, plural, one {# pozycja} few {# pozycje} many {# pozycji} other {# pozycji}})"
+  },
+  "categoryGroupReport": {
+    "viewLabel": "Grupuj raport",
+    "byCategory": "Według kategorii",
+    "byGroup": "Według grup",
+    "groupsPlaceholder": "Grupy",
+    "colGroup": "Grupa",
+    "csvColGroup": "Grupa",
+    "noGroup": "Bez grupy",
+    "colNet": "Netto",
+    "total": "Razem",
+    "noData": "Brak przychodów i wydatków w tym okresie dla wybranych grup.",
+    "groupsNote": "Dane każdej grupy obejmują kategorie, do których ta grupa należy. Kategoria bez własnej grupy przejmuje grupę kategorii nadrzędnej."
   },
   "customReport": {
     "basicInformation": "Informacje podstawowe",
@@ -429,6 +470,10 @@
     "tableConfiguration": "Konfiguracja tabeli",
     "timePeriod": "Okres",
     "filtersOptional": "Filtry (opcjonalne)",
+    "labelCategoryGroups": "Grupy kategorii",
+    "categoryGroupsPlaceholder": "Wszystkie grupy kategorii",
+    "categoryGroupNone": "Bez grupy",
+    "categoryGroupsHelp": "Liczone są tylko pozycje, których kategoria należy do jednej z wybranych grup. Kategoria bez własnej grupy przejmuje grupę kategorii nadrzędnej. Opcja „Bez grupy” obejmuje pozycje bez grupy lub bez kategorii.",
     "aggregationOptions": "Opcje agregacji",
     "labelReportName": "Nazwa raportu",
     "labelDescription": "Opis (opcjonalnie)",
@@ -444,6 +489,9 @@
     "labelEndDate": "Data końcowa",
     "labelMetric": "Metryka",
     "labelDirection": "Kierunek",
+    "labelCategoryType": "Typ kategorii",
+    "labelTransferMeasure": "Miara przelewów",
+    "transferMeasureBudgetVariance": "Miary przelewów nie można łączyć z odchyleniem od budżetu",
     "checkboxTransfers": "Uwzględnij przelewy",
     "checkboxFavourites": "Dodaj do ulubionych",
     "sortByPlaceholder": "Domyślna",
@@ -454,15 +502,27 @@
     "descriptionPlaceholder": "Krótki opis tego, co pokazuje ten raport"
   },
   "customReportViewer": {
+    "noGroup": "Bez grupy",
+    "otherSlices": "Inne ({count})",
+    "pieMagnitudeNote": "Wielkość wycinków odpowiada wartościom bezwzględnym. Suma uwzględnia znaki kwot.",
     "notFound": "Nie znaleziono raportu",
-    "labelTimeframe": "Zakres czasu",
     "useSavedTimeframe": "Użyj zapisanego zakresu czasu",
-    "labelStartDate": "Data początkowa",
-    "labelEndDate": "Data końcowa",
     "updating": "Aktualizowanie...",
     "generating": "Generowanie raportu...",
     "noData": "Nie znaleziono danych dla wybranych kryteriów",
     "transactionCount": "{count, plural, one {# transakcja} few {# transakcje} many {# transakcji} other {# transakcji}}",
+    "measure": {
+      "netAmount": "Kwota netto",
+      "netCashMovement": "Ruch środków netto",
+      "unsignedTotal": "Suma kwot kategorii bez znaku",
+      "unsignedAverage": "Średnia kwot kategorii bez znaku",
+      "transfersOutgoing": "Przelewy wychodzące",
+      "transfersIncoming": "Przelewy przychodzące",
+      "transfersNet": "Przelewy netto"
+    },
+    "unknownKnownPart": "Nieznane ({amount} znane)",
+    "partialRow": "(częściowe: brakuje kursu wymiany)",
+    "drillGroupFilterNote": "Wiersze nie otwierają rejestru, ponieważ wyszukiwanie transakcji nie może wyrazić filtra grup kategorii tego raportu: łączy Brak grupy z innymi grupami, wskazuje grupę z * w nazwie lub wydłużyłoby wyszukiwanie ponad limit. Zmień filtr, aby je włączyć.",
     "truncatedNotice": "Ten raport osiągnął limit wierszy i pokazuje tylko najstarsze wiersze, więc jego wartości są niepełne. Zawęź okres lub filtry, aby zobaczyć wszystkie wiersze.",
     "toasts": {
       "loadFailed": "Nie udało się załadować raportu",
@@ -588,6 +648,7 @@
     "pdfTitle": "Raport zduplikowanych transakcji",
     "potentialDuplicates": "Potencjalne duplikaty",
     "groupsFound": "znalezionych grup",
+    "veryHighConfidence": "Bardzo wysoka pewność",
     "highConfidence": "Wysoka pewność",
     "mediumConfidence": "Średnia pewność",
     "potentialImpact": "Potencjalny wpływ",
@@ -595,23 +656,49 @@
     "sensitivityHigh": "Wysoka (±3 dni)",
     "sensitivityMedium": "Średnia (±1 dzień)",
     "sensitivityLow": "Niska (tylko ten sam dzień)",
+    "rangeAll": "Wszystko",
     "empty": "Nie znaleziono potencjalnych zduplikowanych transakcji. Twoje zapisy wyglądają na uporządkowane!",
-    "confidence": "Pewność: {level}",
+    "confidenceVeryHigh": "Bardzo wysoka pewność",
+    "confidenceHigh": "Wysoka pewność",
+    "confidenceMedium": "Średnia pewność",
+    "confidenceLow": "Niska pewność",
+    "reasonSameDateAmountPayeeCategory": "To samo konto, data, kwota, odbiorca i kategoria",
+    "reasonSameDateAmountPayee": "Ta sama data, kwota i odbiorca",
+    "reasonSameDateAmount": "Ta sama data i kwota",
+    "reasonSamePayeeAmountWithinDays": "{days, plural, one {Ten sam odbiorca i kwota w ciągu # dnia} few {Ten sam odbiorca i kwota w ciągu # dni} many {Ten sam odbiorca i kwota w ciągu # dni} other {Ten sam odbiorca i kwota w ciągu # dnia}}",
+    "reasonSameAmountWithinDays": "{days, plural, one {Ta sama kwota w ciągu # dnia} few {Ta sama kwota w ciągu # dni} many {Ta sama kwota w ciągu # dni} other {Ta sama kwota w ciągu # dnia}}",
     "transactionCount": "{count} transakcji",
     "unknownPayee": "Nieznany",
     "unknownAccount": "Nieznane konto",
+    "uncategorized": "Bez kategorii",
+    "splitCategory": "Podział",
+    "statusReconciled": "Uzgodniona",
+    "statusCleared": "Rozliczona",
+    "selectRow": "Zaznacz {payee} z {date}",
+    "selectDuplicatesLabel": "Zaznacz duplikaty:",
+    "selectLevel": "{level} ({count})",
+    "selectedCount": "{count, plural, =0 {Nic nie zaznaczono} one {# zaznaczona} few {# zaznaczone} many {# zaznaczonych} other {# zaznaczonej}}",
+    "clearSelection": "Wyczyść zaznaczenie",
+    "deleteSelected": "{count, plural, =0 {Usuń zaznaczone} other {Usuń zaznaczone (#)}}",
+    "deleteConfirmTitle": "Usunąć zaznaczone transakcje?",
+    "deleteConfirmMessage": "{count, plural, one {# transakcja zostanie trwale usunięta.} few {# transakcje zostaną trwale usunięte.} many {# transakcji zostanie trwale usuniętych.} other {# transakcji zostanie trwale usuniętej.}}",
+    "deleteConfirmMessageAllCopies": "{count, plural, one {# transakcja zostanie trwale usunięta.} few {# transakcje zostaną trwale usunięte.} many {# transakcji zostanie trwale usuniętych.} other {# transakcji zostanie trwale usuniętej.}} {groups, plural, one {W # grupie zaznaczono każdą kopię, więc nie zostanie żaden oryginał.} few {W # grupach zaznaczono każdą kopię, więc nie zostanie żaden oryginał.} many {W # grupach zaznaczono każdą kopię, więc nie zostanie żaden oryginał.} other {W # grupy zaznaczono każdą kopię, więc nie zostanie żaden oryginał.}}",
+    "deletedToast": "{count, plural, one {Usunięto # zduplikowaną transakcję} few {Usunięto # zduplikowane transakcje} many {Usunięto # zduplikowanych transakcji} other {Usunięto # zduplikowanej transakcji}}",
+    "deleteFailed": "Nie udało się usunąć zaznaczonych transakcji.",
     "colDate": "Data",
     "colPayee": "Odbiorca",
     "colDescription": "Opis",
+    "colCategory": "Kategoria",
     "colAccount": "Konto",
     "colAmount": "Kwota",
     "colConfidence": "Pewność",
     "colReason": "Powód",
     "howDetectedTitle": "Jak wykrywane są duplikaty:",
+    "howDetectedVeryHigh": "Bardzo wysoka: to samo konto, data, kwota, odbiorca i kategoria",
     "howDetectedHigh": "Wysoka: ta sama data, kwota i odbiorca",
     "howDetectedMedium": "Średnia: ta sama data i kwota lub ten sam odbiorca i kwota w odstępie kilku dni",
     "howDetectedLow": "Niska: ta sama kwota w zakresie dat",
-    "howDetectedNote": "Kliknij transakcję, aby otworzyć ją na stronie transakcji, gdzie możesz usunąć duplikaty."
+    "howDetectedNote": "Zaznacz kopie do usunięcia albo użyj opcji Zaznacz duplikaty, aby zaznaczyć każdą nadmiarową kopię na danym poziomie pewności, a następnie kliknij Usuń zaznaczone. W każdej grupie jedna kopia pozostaje niezaznaczona: uzgodniona, potem rozliczona, a w przeciwnym razie najwcześniejsza. Gdy w Ustawieniach włączona jest opcja Zablokuj uzgodnione transakcje, uzgodniona transakcja nie jest zaznaczana automatycznie, ponieważ nie można jej usunąć. Kliknij transakcję, aby wyświetlić ją na stronie Transakcje."
   },
   "filterBuilder": {
     "noFilters": "Brak filtrów — uwzględniono wszystkie transakcje",
@@ -626,9 +713,39 @@
     "fieldCategory": "Kategoria",
     "fieldPayee": "Odbiorca",
     "fieldTag": "Tag",
+    "fieldTagPattern": "Wzorzec tagu",
     "fieldText": "Tekst",
     "categoryUncategorized": "Bez kategorii",
-    "categoryTransfers": "Przelewy"
+    "categoryTransfers": "Przelewy",
+    "selectPlaceholder": {
+      "account": "Wybierz konto...",
+      "category": "Wybierz kategorię...",
+      "payee": "Wybierz odbiorcę...",
+      "tag": "Wybierz tag..."
+    },
+    "allPayees": "Wszyscy odbiorcy",
+    "allPayeesExcept": "Wszyscy odbiorcy oprócz {count}",
+    "onlyNoPayee": "Tylko transakcje bez odbiorcy",
+    "tagPattern": {
+      "partLabel": "Część nazwy tagu",
+      "opLabel": "Sposób porównania",
+      "termLabel": "Tekst do porównania",
+      "partName": "Nazwa tagu",
+      "partKey": "Klucz tagu",
+      "partValue": "Wartość tagu",
+      "opEquals": "jest",
+      "opStartsWith": "zaczyna się od",
+      "opEndsWith": "kończy się na",
+      "opContains": "zawiera",
+      "opWildcard": "pasuje do wzorca",
+      "termPlaceholder": "Tekst do porównania...",
+      "wildcardPlaceholder": "np. */??",
+      "wildcardHint": "We wzorcu * oznacza dowolne znaki, a ? dokładnie jeden znak.",
+      "addRule": "Dodaj regułę",
+      "removeRule": "Usuń regułę",
+      "matchSummary": "{count, plural, =0 {Żaden tag jeszcze nie pasuje.} one {Pasuje dziś # tag.} few {Pasują dziś # tagi.} many {Pasuje dziś # tagów.} other {Pasuje dziś # tagu.}} Pasujące tagi dodane później zostaną uwzględnione automatycznie.",
+      "moreTags": "+{count} więcej"
+    }
   },
   "flexGroupAnalysis": {
     "pdfTitle": "Analiza grup elastycznych",
@@ -670,10 +787,8 @@
     "pdfTitle": "Historia wskaźnika kondycji",
     "noBudgets": "Nie znaleziono budżetów. Utwórz budżet, aby zobaczyć historię wyniku kondycji.",
     "noHistory": "Brak historii wyniku kondycji.",
-    "months6": "6 miesięcy",
-    "months12": "12 miesięcy",
-    "months24": "24 miesiące",
     "currentScore": "Bieżący wynik",
+    "latestScore": "Ostatni wynik w okresie",
     "average": "Średnia",
     "best": "Najlepszy",
     "worst": "Najgorszy",
@@ -715,9 +830,30 @@
     "totalSavings": "Łączne oszczędności",
     "savingsRate": "Stopa oszczędności",
     "savingsRateTooltip": "Stopa oszczędności: {rate}%",
+    "savingsRateWithheld": "Stopa oszczędności niedostępna: brak kursu wymiany dla {currencies}. Dodaj go na stronie Waluty.",
+    "savingsRateWithheldExcluded": "Stopa oszczędności niedostępna: {count, plural, one {# kwoty nie można obliczyć i pominięto ją} few {# kwot nie można obliczyć i pominięto je} many {# kwot nie można obliczyć i pominięto je} other {# kwoty nie można obliczyć i pominięto ją}}.",
+    "colNote": "Uwaga",
     "seriesIncome": "Przychody",
     "seriesExpenses": "Wydatki",
-    "seriesSavings": "Oszczędności"
+    "seriesSavings": "Oszczędności",
+    "includeRealizedGains": "Uwzględnij zrealizowane zyski i straty kapitałowe",
+    "colOperatingResult": "Wynik operacyjny",
+    "colRealizedGains": "Zrealizowane zyski",
+    "colRealizedLosses": "Zrealizowane straty",
+    "colTotalResult": "Wynik całkowity",
+    "totalOperatingResult": "Wynik operacyjny",
+    "totalRealizedGains": "Zrealizowane zyski kapitałowe",
+    "totalRealizedLosses": "Zrealizowane straty kapitałowe",
+    "totalRealizedResult": "Całkowity wynik zrealizowany",
+    "seriesRealizedGains": "Zrealizowane zyski",
+    "seriesRealizedLosses": "Zrealizowane straty",
+    "seriesTotalResult": "Wynik całkowity",
+    "operatingResultTooltip": "Wynik operacyjny: {amount}",
+    "realizedUnknown": "Nie można obliczyć zrealizowanego zysku {count, plural, one {# sprzedaży} few {# sprzedaży} many {# sprzedaży} other {# sprzedaży}}, więc go pominięto, a zrealizowane sumy pokazują tylko znaną część. Raport Zrealizowane zyski pokazuje, czego brakuje każdej sprzedaży.",
+    "realizedUnknownSecurities": "Papiery wartościowe: {securities}.",
+    "realizedMissingRates": "Brak kursu wymiany dla {pairs}. Dodaj go na stronie Waluty.",
+    "realizedUnknownLink": "Otwórz raport Zrealizowane zyski",
+    "realizedGroupHint": "Sprzedaż nie należy do żadnej grupy kategorii, więc zrealizowane zyski są pomijane, gdy grupy kategorii są filtrowane lub grupowane."
   },
   "columnChooser": {
     "selectedColumns": "Wybrane kolumny ({count})",
@@ -781,25 +917,29 @@
     "toasts": {
       "loadFailed": "Nie udało się załadować raportu",
       "runFailed": "Nie udało się uruchomić raportu"
-    }
+    },
+    "currencyBase": "Bazowa"
   },
   "investmentPerformance": {
     "pdfTitle": "Wyniki inwestycji",
     "allAccounts": "Wszystkie konta",
     "noHoldings": "Nie znaleziono pozycji inwestycyjnych. Dodaj papiery wartościowe do kont inwestycyjnych, aby zobaczyć dane o wynikach.",
     "unknownAccount": "Nieznane konto",
+    "unknownSecurity": "Nieznany papier",
     "na": "Brak",
     "totalValue": "Wartość łączna",
     "costBasis": "Koszt nabycia",
-    "totalGainLoss": "Łączny zysk/strata",
-    "gainPartialCaption": "Tylko dla pozycji z ceną",
+    "periodGainLoss": "Zysk/Strata",
+    "measuredFromClose": "Od zamknięcia notowań {date}",
     "return": "Zwrot",
     "viewHoldings": "Pozycje",
     "viewAllocation": "Alokacja",
     "holdingsByMarketValue": "Pozycje wg wartości rynkowej",
     "holdingsDetail": "Szczegóły pozycji",
+    "holdingsDetailSubtitle": "Zysk/Strata i Zwrot dotyczą wybranego okresu i uwzględniają dywidendy oraz transakcje z tego okresu. % zmiany to sam ruch ceny.",
     "assetAllocation": "Alokacja aktywów",
     "accountCount": "({count} kont)",
+    "soldInPeriod": "(sprzedany w tym okresie)",
     "tooltipValue": "Wartość:",
     "tooltipGainLoss": "Zysk/Strata:",
     "colSecurity": "Papier wartościowy",
@@ -809,9 +949,41 @@
     "colMarketValue": "Wartość rynkowa",
     "colGainLoss": "Zysk/Strata",
     "colReturn": "Zwrot",
+    "colPriceChange": "% zmiany",
     "chartSubtitle": "Skumulowany zwrot z każdego papieru wartościowego posiadanego na tych kontach w wybranym okresie.",
+    "indexOverlayNote": "Indeksy rynkowe są rysowane liniami przerywanymi, sprowadzonymi do 0% na początku wykresu.",
     "chartLimitedNote": "Wyświetlanych jest tylko {shown} największych pozycji według wartości rynkowej (z {total} posiadanych).",
-    "rangeAll": "Wszystko"
+    "chartModeLabel": "Wykres",
+    "chartMode": {
+      "portfolio": "Portfel",
+      "account": "Według konta",
+      "security": "Według papieru wartościowego"
+    },
+    "twrTitle": "Stopa zwrotu w czasie",
+    "twrSubtitlePortfolio": "Stopa zwrotu portfela ważona czasem w wybranym okresie. Wpłaty i wypłaty nie przesuwają linii.",
+    "twrSubtitleAccounts": "Stopa zwrotu każdego konta ważona czasem w wybranym okresie. Wpłaty i wypłaty nie przesuwają linii.",
+    "twrPortfolioLine": "Portfel",
+    "twrError": "Nie udało się wczytać stopy zwrotu w czasie.",
+    "twrNoData": "Brak historii do wyświetlenia dla tego okresu.",
+    "twrWithheldTitle": "Nie narysowano",
+    "twrWithheldRow": "{label}: {reason}",
+    "twrReason": {
+      "noPrice": "brakuje ceny w części tego okresu, więc nie można obliczyć stopy zwrotu.",
+      "displayFx": "brakuje kursu walutowego w części tego okresu, więc nie można obliczyć stopy zwrotu.",
+      "noBaseline": "w tym okresie nic nie było zainwestowane, więc nie ma od czego mierzyć stopy zwrotu.",
+      "noHistory": "brak historii dla tego okresu."
+    },
+    "twrAccountsLimitedNote": "Narysowano tylko pierwsze {shown} z {total} kont.",
+    "rangeAll": "Wszystko",
+    "unattributedIncome": "Dochód niezwiązany z papierem",
+    "pdfSecurity": "{symbol} - {name}",
+    "periodLoadFailed": "Nie udało się wczytać danych za ten okres. Odśwież, aby spróbować ponownie.",
+    "periodUnpriced": "Zysk/Strata i Zwrot: Brak dla {symbols}, bo w jednym dniu tego okresu nie ma dla nich ceny. Odśwież ceny albo dodaj cenę w historii cen papieru.",
+    "periodNoRate": "Zysk/Strata i Zwrot: Brak dla {symbols}, bo ten okres wymaga kursu walut, którego nie ma w zapisanej historii. Dodaj historię kursów dla tej waluty na stronie Waluty.",
+    "priceChangeSplit": "% zmiany: Brak dla {symbols}, bo papier miał w tym okresie split, więc ceny przed nim i po nim nie są porównywalne.",
+    "priceChangeNoClose": "% zmiany: Brak dla {symbols}, bo nie ma ceny na początek lub koniec tego okresu ani wcześniej.",
+    "returnNoBase": "Zwrot: Brak dla {symbols}, bo w tym okresie nic w nie nie było zainwestowane, więc nie ma kwoty, względem której można zmierzyć zwrot.",
+    "unattributedNoRate": "Dochód niezwiązany z papierem: Brak, bo ten okres wymaga kursu walut, którego nie ma w zapisanej historii. Dodaj historię kursów dla tej waluty na stronie Waluty."
   },
   "investmentTransactions": {
     "totalTransactions": "Łączna liczba transakcji",
@@ -851,10 +1023,20 @@
     "actionCapitalGainLong": "Długoterminowy zysk kapitałowy",
     "actionRedeem": "Wykup CD/obligacji",
     "actionReturnOfCapital": "Zwrot kapitału",
-    "colCommission": "Prowizja",
+    "actionShortSell": "Krótka sprzedaż",
+    "actionBuyToCover": "Odkup krótkiej pozycji",
+    "actionCapitalGainMedium": "Średnioterminowy zysk kapitałowy",
+    "actionReinvestCapitalGainMedium": "Reinwestycja średnioterminowych zysków kapitałowych",
+    "actionMiscIncome": "Pozostałe przychody",
+    "actionMiscExpense": "Pozostałe wydatki",
+    "actionOptionGrant": "Przyznanie opcji",
+    "actionOptionVest": "Nabycie uprawnień do opcji",
+    "actionOptionExercise": "Wykonanie opcji",
+    "actionOptionExpire": "Wygaśnięcie opcji",
+    "colCommission": "Opłaty/Podatki",
     "colPriceCurrency": "Waluta ceny",
     "colAmountCurrency": "Waluta kwoty",
-    "colCommissionCurrency": "Waluta prowizji",
+    "colCommissionCurrency": "Waluta opłat/podatków",
     "truncatedNotice": "Wyświetlono tylko pierwsze {shown, plural, one {# wiersz} few {# wiersze} many {# wierszy} other {# wiersza}}. Powyższe wartości obejmują wszystkie pasujące transakcje.",
     "sortWithinCurrency": "Kwoty są podane w walucie własnej każdego papieru wartościowego, dlatego te wiersze są grupowane według waluty przed posortowaniem według wartości.",
     "csvSummaryTitle": "Podsumowanie, przeliczone",
@@ -1076,7 +1258,8 @@
     "tooltipRow10th": "10. percentyl",
     "tooltipRecurring": "Cykliczny · rok {startYear}–{endYear}",
     "tooltipRecurringOpen": "Cykliczny · rok {startYear}+",
-    "tooltipInflated": " (indeksowane inflacją)"
+    "tooltipInflated": " (indeksowane inflacją)",
+    "cashFlowFallbackName": "Przepływ pieniężny"
   },
   "monteCarloResults": {
     "colYear": "Rok",
@@ -1134,6 +1317,7 @@
     "category": "Kategoria",
     "total": "Suma",
     "avgPerMonth": "Śr./mies.",
+    "avgPerYear": "Śr./rok",
     "otherExpenses": "Pozostałe wydatki",
     "otherIncome": "Pozostałe przychody",
     "income": "Przychody",
@@ -1147,8 +1331,16 @@
     "totalTransfers": "Suma transferów",
     "transferFrom": "Z",
     "transferTo": "Do",
+    "transferCategoryOut": "{name}, wychodzące",
+    "transferCategoryIn": "{name}, przychodzące",
     "overallTotal": "Suma całkowita",
     "includeCurrentMonth": "Uwzględnij bieżący miesiąc",
+    "includeCurrentYear": "Uwzględnij bieżący rok",
+    "periodLabel": "Kolumny",
+    "periodMonthly": "Miesięcznie",
+    "periodYearly": "Rocznie",
+    "rangeAll": "Wszystko",
+    "summaryOnly": "Tylko podsumowanie",
     "csvParentColumn": "Kategoria nadrzędna"
   },
   "monthlyComparison": {
@@ -1250,6 +1442,7 @@
     "investmentResultTooltip": "Ile zarobiły Twoje inwestycje: zmiana wartości papierów wartościowych, z pominięciem zakupów, sprzedaży, wpłat, wypłat i niezainwestowanej gotówki, a z uwzględnieniem dywidend i odsetek.",
     "investmentReturnTooltip": "Stopa zwrotu ważona czasem liczona tylko dla papierów wartościowych. Pieniądze wpłacone lub wypłacone danego dnia jej nie zmieniają, a niezainwestowana gotówka nie wchodzi ani w skład wyniku, ani w skład wartości, do której się go odnosi.",
     "incompleteTooltip": "W niektórych dniach tego okresu brakuje ceny, kursu wymiany lub salda gotówkowego, dlatego wartości zależne od każdego dnia nie są wyświetlane.",
+    "pointIncomplete": "W tym punkcie brakuje ceny lub kursu wymiany, dlatego nie można obliczyć tej wartości. Sekcja Niekompletne dane w wybranym okresie pod wykresem wskazuje, czego brakuje.",
     "measuredFromClose": "Od zamknięcia notowań {date}",
     "notAvailable": "Brak",
     "intradayUnavailableTitle": "Widok śróddzienny niedostępny dla tego zestawu kont",
@@ -1330,7 +1523,21 @@
     "csvUnknownCost": "Nieznany",
     "unknownBasisReason": "Nie można obliczyć tego zysku: pozycja zawiera akcje dodane bez kosztu, więc koszt sprzedanych akcji jest nieznany. Otwórz transakcję, która je dodała, i wpisz ich cenę.",
     "knownPart": "Znana część: {amount}",
-    "unknownCostNotice": "{count, plural, one {# sprzedaż ma} few {# sprzedaże mają} many {# sprzedaży ma} other {# sprzedaży ma}} nieznany koszt, bo akcje dodano bez ceny. Dla {count, plural, one {niej} few {nich} many {nich} other {nich}} nie podano zysku, więc sumy zysków pokazują tylko znaną część."
+    "unknownCostNotice": "{count, plural, one {# sprzedaż ma} few {# sprzedaże mają} many {# sprzedaży ma} other {# sprzedaży ma}} nieznany koszt, bo akcje dodano bez ceny. Dla {count, plural, one {niej} few {nich} many {nich} other {nich}} nie podano zysku, więc sumy zysków pokazują tylko znaną część.",
+    "gainerCount": "{count, plural, one {# zysk} few {# zyski} many {# zysków} other {# zysku}}",
+    "loserCount": "{count, plural, one {# strata} few {# straty} many {# strat} other {# straty}}",
+    "byMonthTitle": "Zrealizowane zyski według miesięcy",
+    "byYearTitle": "Zrealizowane zyski według lat",
+    "colPeriod": "Okres",
+    "groupByLabel": "Grupuj według",
+    "groupBySecurity": "Papier wartościowy",
+    "groupByDate": "Data",
+    "periodLabel": "Grupowanie według daty",
+    "periodMonth": "Miesiąc",
+    "periodYear": "Rok",
+    "periodAutoTitle": "Sugerowane dla długości tego okresu",
+    "unknownGainShort": "Zysk nieznany",
+    "unknownPeriodsNote": "Dla {periods} nie narysowano słupka: {count, plural, one {zawiera sprzedaż} few {zawierają sprzedaże} many {zawierają sprzedaże} other {zawierają sprzedaże}} o nieznanym koszcie, więc nie można obliczyć zysku. Wskaż lub dotknij okres, aby zobaczyć znaną część."
   },
   "recurringExpenses": {
     "recurringExpenses": "Wydatki cykliczne",
@@ -1372,17 +1579,16 @@
     "pdfSubtitle": "Zidentyfikowano {count} cyklicznych odbiorców"
   },
   "savingsRate": {
+    "rateWithheld": "Stopa oszczędności niedostępna: dla jednej waluty brakuje kursu wymiany w tym miesiącu. Dodaj kurs na stronie Waluty.",
     "noBudgets": "Nie znaleziono budżetów. Utwórz budżet, aby zobaczyć stopę oszczędności.",
     "noData": "Brak danych o stopie oszczędności.",
     "targetLabel": "Cel:",
     "targetPrefix": "Cel {rate}%",
     "currentRate": "Bieżąca stopa",
+    "latestRate": "Ostatnia stopa w okresie",
     "averageRate": "Średnia stopa",
     "targetRate": "Stopa docelowa",
     "totalSaved": "Łącznie zaoszczędzone",
-    "months6": "6 miesięcy",
-    "months12": "12 miesięcy",
-    "months24": "24 miesiące",
     "monthlyBreakdown": "Podział miesięczny",
     "tooltipIncome": "Przychody: {amount}",
     "tooltipExpenses": "Wydatki: {amount}",
@@ -1523,7 +1729,9 @@
     "indexRegions": {
       "NORTH_AMERICA": "Ameryka Północna",
       "EUROPE": "Europa",
-      "ASIA_PACIFIC": "Azja i Pacyfik"
+      "ASIA_PACIFIC": "Azja i Pacyfik",
+      "LATIN_AMERICA": "Ameryka Łacińska",
+      "AFRICA_MIDDLE_EAST": "Afryka i Bliski Wschód"
     }
   },
   "securityTypeAllocation": {
@@ -1599,32 +1807,83 @@
   },
   "taxSummary": {
     "taxYear": "Rok podatkowy:",
-    "totalIncome": "Przychody łącznie",
-    "totalExpenses": "Wydatki łącznie",
-    "potentialDeductions": "Potencjalne odliczenia",
+    "manageFormsLink": "Zarządzaj formularzami i wierszami podatkowymi",
+    "yearRange": "{start} do {end}",
+    "heading": "Rok podatkowy {label}",
     "forReferenceOnly": "Wyłącznie poglądowo",
     "forReferenceOnlyDesc": "To podsumowanie opiera się na automatycznym wykrywaniu kategorii i może nie obejmować wszystkich transakcji istotnych podatkowo. Skonsultuj się z doradcą podatkowym w celu prawidłowego rozliczenia.",
-    "incomeBySource": "Przychody według źródła",
-    "noIncome": "Brak zarejestrowanych przychodów za rok {year}",
-    "totalIncomeLabel": "Przychody łącznie",
-    "potentiallyDeductible": "Wydatki potencjalnie podlegające odliczeniu",
-    "noDeductible": "Nie wykryto wydatków potencjalnie podlegających odliczeniu. Pojawią się tutaj kategorie zawierające słowa kluczowe takie jak \"medyczne\", \"darowizna\", \"edukacja\", \"opieka nad dzieckiem\" lub \"IKE\".",
-    "totalPotentialDeductions": "Łączne potencjalne odliczenia",
-    "allExpensesByCategory": "Wszystkie wydatki według kategorii",
-    "totalExpensesLabel": "Wydatki łącznie",
-    "csvColSection": "Sekcja",
+    "tiles": {
+      "taxableIncome": "Przychód podlegający opodatkowaniu",
+      "nonTaxableIncome": "Przychód niepodlegający opodatkowaniu",
+      "deductible": "Odliczenia do zastosowania",
+      "credit": "Ulgi podatkowe do zastosowania",
+      "taxPaid": "Zapłacony podatek",
+      "ofTotal": "z {amount} zapisanych",
+      "ofKnownTotal": "z co najmniej {amount} zapisanych"
+    },
+    "knownSubtotalOf": "{label} (znana suma częściowa)",
+    "treatments": {
+      "TAXABLE_INCOME": "Przychód podlegający opodatkowaniu",
+      "NON_TAXABLE_INCOME": "Przychód niepodlegający opodatkowaniu",
+      "DEDUCTIBLE": "Wydatki podlegające odliczeniu",
+      "CREDIT": "Ulgi podatkowe",
+      "TAX_PAID": "Zapłacony podatek",
+      "INFORMATIONAL": "Informacyjne"
+    },
+    "colName": "Formularz, pozycja i kategoria",
+    "colTotal": "Razem",
+    "colClaimable": "Do odliczenia",
+    "colReceipts": "Paragony",
+    "sectionTotal": "Razem {amount}",
+    "sectionKnownTotal": "Znana suma częściowa {amount}",
+    "sectionClaimable": "Do odliczenia {amount}",
+    "sectionKnownClaimable": "Znana suma częściowa do odliczenia {amount}",
+    "unassignedForm": "Nieprzypisane",
+    "formWithCopy": "{form} (kopia {copy})",
+    "lineWithNumber": "{number} {name}",
+    "noLine": "Brak pozycji",
+    "expand": "Pokaż: {name}",
+    "collapse": "Ukryj: {name}",
+    "coverage": "{withAttachment} z {count} z paragonami",
+    "missingReceiptsLink": "{withAttachment} z {count} z paragonami. Pokaż {missing, plural, one {# transakcję} few {# transakcje} many {# transakcji} other {# transakcji}} bez paragonu",
+    "noCoverage": "Brak transakcji w rejestrze",
+    "partialFigure": "Częściowe: brak kursu wymiany na {displayCurrency} dla: {currencies}, więc kwoty w tych walutach pominięto. Dodaj kurs na stronie Waluty.",
+    "partialFigureGeneric": "Częściowe: nie udało się przeliczyć niektórych kwot na {displayCurrency}, więc je pominięto.",
+    "untrackedHint": "{count, plural, one {# kategoria z transakcjami w okresie {label} nie jest uwzględniona} few {# kategorie z transakcjami w okresie {label} nie są uwzględnione} many {# kategorii z transakcjami w okresie {label} nie jest uwzględnionych} other {# kategorii z transakcjami w okresie {label} nie jest uwzględnionych}} w raportach podatkowych. <link>Przejrzyj kategorie</link>",
+    "uncountedTransfersHint": "{count, plural, one {# przelew podlegający odliczeniu lub uldze w okresie {label} nie jest liczony} few {# przelewy podlegające odliczeniu lub uldze w okresie {label} nie są liczone} many {# przelewów podlegających odliczeniu lub uldze w okresie {label} nie jest liczonych} other {# przelewu podlegającego odliczeniu lub uldze w okresie {label} nie jest liczone}}, ponieważ pieniądze nie trafiły na żadne z Twoich kont oznaczonych jako z ulgą podatkową. Włącz Z ulgą podatkową w ustawieniach konta RRSP, IRA, HSA lub podobnego, aby liczyć wpłaty na nie. <link>Otwórz konta</link>",
+    "requiredTagsBadge": "Tylko z tagiem {tags}",
+    "payeesBadge": {
+      "only": "Tylko dla {payees}",
+      "except": "Wszyscy odbiorcy oprócz {payees}"
+    },
+    "mixedRulesBadge": "Liczona według więcej niż jednej reguły odbiorców",
+    "inPlansBadge": "{count, plural, one {jeszcze # policzona w planie emerytalnym} few {jeszcze # policzone w planach emerytalnych} many {jeszcze # policzonych w planach emerytalnych} other {jeszcze # policzonej w planach emerytalnych}}",
+    "planBadge": "Plan emerytalny",
+    "planWindowName": "{name} ({start} do {end})",
+    "planWindowHint": "Kwoty planów emerytalnych obejmują wpłaty z własnego okresu wpłat planu, a nie z roku podatkowego. <link>Otwórz konta emerytalne</link>",
+    "emptyTitle": "Żadna kategoria uwzględniona w podatkach nie ma transakcji w okresie {label}",
+    "emptyIncludeHint": "Aby dodać kategorię do tego raportu, otwórz ją na stronie <categories>Kategorie</categories>, włącz <b>Uwzględnij w raportach podatkowych</b> i wybierz <b>Traktowanie podatkowe</b>.",
+    "emptyFormsHint": "Aby pogrupować raport tak jak zeznanie podatkowe, utwórz formularze i pozycje na stronie <forms>Formularze i pozycje podatkowe</forms>. Jej przycisk <b>Zaproponuj kategorie podatkowe</b> może też zaproponować kategorie do uwzględnienia.",
+    "emptyCategoriesAction": "Otwórz Kategorie",
+    "emptyTaxFormsAction": "Otwórz Formularze i pozycje podatkowe",
+    "csvColForm": "Formularz",
+    "csvColCopy": "Kopia",
+    "csvColLineNumber": "Numer pozycji",
+    "csvColLineName": "Nazwa pozycji",
     "csvColCategory": "Kategoria",
+    "csvColRequiredTags": "Tylko z tagiem",
+    "csvColPayees": "Liczeni odbiorcy",
+    "csvColTreatment": "Traktowanie",
+    "csvColPercentage": "Procent",
     "csvColAmount": "Kwota",
-    "csvSectionIncome": "Przychody",
-    "csvSectionDeductions": "Potencjalne odliczenia",
-    "csvSectionExpenses": "Wydatki",
-    "csvSectionTotals": "Sumy",
-    "csvTotalIncome": "Przychody łącznie",
-    "csvTotalExpenses": "Wydatki łącznie",
-    "csvTotalDeductions": "Łączne odliczenia",
-    "pdfTitlePrefix": "Podsumowanie podatkowe - ",
-    "pdfIncomeExpensesDeductions": "Przychody: {income} | Wydatki: {expenses} | Odliczenia: {deductions}",
-    "pdfTotalsLabel": "Przychody / Wydatki / Odliczenia łącznie"
+    "csvColClaimable": "Do odliczenia",
+    "csvColTransactions": "Transakcje",
+    "csvColWithReceipts": "Z paragonami",
+    "csvColMissingRates": "Brak kursu dla",
+    "csvColWindowStart": "Początek okresu planu",
+    "csvColWindowEnd": "Koniec okresu planu",
+    "pdfTitle": "Podsumowanie podatkowe {label}",
+    "pdfPartialSuffix": "{amount} (częściowe)"
   },
   "payrollDeductions": {
     "year": "Rok",
@@ -1721,6 +1980,7 @@
     },
     "csvColBillName": "Nazwa rachunku",
     "csvColDueDate": "Termin płatności",
+    "csvColKind": "Typ",
     "csvColAmount": "Kwota",
     "csvColCurrency": "Waluta",
     "csvColFrequency": "Częstotliwość",
@@ -1729,6 +1989,14 @@
     "csvStatusOverdue": "Zaległe",
     "csvStatusAuto": "Auto",
     "csvStatusManual": "Ręczne",
+    "kind": {
+      "bill": "Rachunek",
+      "deposit": "Wpłata",
+      "transfer": "Przelew",
+      "investment": "Inwestycja",
+      "reminder": "Przypomnienie",
+      "unknown": "Nieznany"
+    },
     "amountUnavailable": "Niedostępna",
     "occurrencesUnavailable": "Nie udało się wczytać prognozowanych wystąpień, więc kalendarz i kwoty poniżej są niedostępne. Same rachunki pozostają bez zmian.",
     "csvAmountUnavailable": "Niedostępna (brak aktualnego kursu wymiany)",
@@ -1736,7 +2004,8 @@
     "pdfSubtitle": "{month} | {count} aktywnych rachunków",
     "pdfActiveBills": "Aktywne rachunki",
     "pdfOverdue": "Zaległe",
-    "pdfThisMonth": "Bieżący miesiąc"
+    "pdfThisMonth": "Bieżący miesiąc",
+    "estimated": "Szacowane"
   },
   "weekendVsWeekday": {
     "noData": "Nie znaleziono transakcji wydatków w tym okresie.",
@@ -1767,11 +2036,6 @@
     "pdfAvgWeekday": "Śr. transakcja w dzień powszedni"
   },
   "yearOverYear": {
-    "compareLabel": "Porównaj:",
-    "years2": "2 lata",
-    "years3": "3 lata",
-    "years4": "4 lata",
-    "years5": "5 lat",
     "income": "Przychody",
     "expenses": "Wydatki",
     "savings": "Oszczędności",
@@ -1836,6 +2100,59 @@
     "errors": {
       "loadScenarioFailed": "Nie udało się załadować scenariusza.",
       "simulationFailed": "Symulacja nie powiodła się."
+    },
+    "metricHeader": "Wskaźnik",
+    "csvGroup": "Grupa",
+    "cached": "z pamięci podręcznej",
+    "rerun": "Uruchom ponownie",
+    "running": "Uruchamianie…",
+    "scenarioMissing": "Scenariusz już nie istnieje",
+    "retry": "Ponów",
+    "yes": "Tak",
+    "no": "Nie",
+    "truncated": "Wyświetlono pierwsze {max} z {total} scenariuszy. Jednocześnie można porównać maksymalnie {max}.",
+    "groups": {
+      "identity": "Tożsamość",
+      "inputs": "Dane wejściowe",
+      "finalDistribution": "Rozkład końcowy",
+      "finalYearBands": "Przedziały percentyli w ostatnim roku",
+      "performance": "Podsumowanie wyników",
+      "outcome": "Wynik"
+    },
+    "metrics": {
+      "withPercentile": "{label} ({percentile})",
+      "finalYearBand": "{percentile} (ostatni rok)",
+      "name": "Nazwa",
+      "lastRunAt": "Ostatnie uruchomienie",
+      "startingValue": "Wartość początkowa",
+      "yearsToRetirement": "Lata do emerytury",
+      "annualContribution": "Roczna wpłata",
+      "contributionGrowthRate": "Wzrost wpłat",
+      "yearsInRetirement": "Lata na emeryturze",
+      "annualWithdrawal": "Roczna wypłata",
+      "expectedReturn": "Oczekiwana stopa zwrotu",
+      "volatility": "Zmienność",
+      "inflationRate": "Stopa inflacji",
+      "simulationCount": "Symulacje",
+      "accountCount": "Konta",
+      "showRealValues": "Pokaż w dzisiejszej wartości",
+      "useHistoricalReturns": "Historyczne stopy zwrotu",
+      "targetValue": "Wartość docelowa",
+      "mean": "Średnia",
+      "median": "Mediana",
+      "stdev": "Odch. std.",
+      "depletionRate": "Wskaźnik wyczerpania",
+      "successRate": "Wskaźnik sukcesu",
+      "twrNominal": "Stopa zwrotu ważona czasem (nominalna)",
+      "twrReal": "Stopa zwrotu ważona czasem (realna)",
+      "endBalanceNominal": "Saldo końcowe (nominalne)",
+      "endBalanceReal": "Saldo końcowe (realne)",
+      "meanReturnNominal": "Średnia roczna stopa zwrotu (nominalna)",
+      "annualizedVolatility": "Zmienność w ujęciu rocznym",
+      "maxDrawdown": "Maksymalne obsunięcie",
+      "maxDrawdownExcludingCashflows": "Maks. obsunięcie (bez przepływów)",
+      "safeWithdrawalRate": "Bezpieczna stopa wypłat",
+      "perpetualWithdrawalRate": "Wieczysta stopa wypłat"
     }
   },
   "editReport": {
@@ -1859,7 +2176,8 @@
       "TABLE": "Tabela",
       "LINE_CHART": "Wykres liniowy",
       "BAR_CHART": "Wykres słupkowy",
-      "PIE_CHART": "Wykres kołowy"
+      "PIE_CHART": "Wykres kołowy",
+      "PIVOT_TABLE": "Tabela przestawna"
     },
     "timeframe": {
       "LAST_7_DAYS": "Ostatnie 7 dni",
@@ -1880,7 +2198,8 @@
       "MONTH": "Miesiąc",
       "WEEK": "Tydzień",
       "DAY": "Dzień",
-      "TAG": "Tag"
+      "TAG": "Tag",
+      "CATEGORY_GROUP": "Grupa kategorii"
     },
     "metric": {
       "NONE": "Bez agregacji",
@@ -1889,10 +2208,24 @@
       "AVERAGE": "Średnia kwota",
       "BUDGET_VARIANCE": "Odchylenie od budżetu"
     },
+    "transferMeasure": {
+      "NONE": "Brak (przychody i wydatki)",
+      "OUTGOING": "Przelewy wychodzące",
+      "INCOMING": "Przelewy przychodzące",
+      "NET": "Przelewy netto"
+    },
+    "categoryType": {
+      "ALL": "Wszystkie",
+      "INCOME": "Przychód",
+      "EXPENSE": "Wydatek",
+      "UNCATEGORIZED": "Bez kategorii"
+    },
     "direction": {
       "INCOME_ONLY": "Tylko przychody",
       "EXPENSES_ONLY": "Tylko wydatki",
-      "BOTH": "Oba"
+      "BOTH": "Oba",
+      "INCOMING": "Wpływy",
+      "OUTGOING": "Wypływy"
     },
     "sortDirection": {
       "ASC": "Rosnąco",
@@ -1909,8 +2242,12 @@
       "MEMO": "Notatka",
       "CATEGORY": "Kategoria",
       "ACCOUNT": "Konto",
+      "ACCOUNT_AMOUNT": "Kwota (waluta konta)",
+      "ORIGINAL_AMOUNT": "Kwota (waluta pierwotna)",
       "TAG": "Tag"
-    }
+    },
+    "accountCurrency": "Waluta konta",
+    "originalCurrency": "Waluta pierwotna"
   },
   "investmentReportLabels": {
     "groupBy": {
@@ -1922,7 +2259,175 @@
     "sortDirection": {
       "ASC": "Rosnąco",
       "DESC": "Malejąco"
-    }
+    },
+    "columns": {
+      "symbol": {
+        "label": "Symbol",
+        "description": "Symbol giełdowy spółki."
+      },
+      "name": {
+        "label": "Nazwa",
+        "description": "Nazwa inwestycji."
+      },
+      "securityType": {
+        "label": "Typ",
+        "description": "Rodzaj inwestycji, np. akcja, ETF, fundusz inwestycyjny lub obligacja."
+      },
+      "currency": {
+        "label": "Waluta",
+        "description": "Waluta, w której przedstawiono wyświetlane informacje."
+      },
+      "account": {
+        "label": "Konto",
+        "description": "Konto inwestycyjne, na którym znajduje się ten papier wartościowy."
+      },
+      "quantity": {
+        "label": "Ilość",
+        "description": "Liczba udziałów danego papieru wartościowego, które posiadasz."
+      },
+      "averageCost": {
+        "label": "Średni koszt",
+        "description": "Średni koszt jednego udziału, wraz z prowizjami, zapłacony za ten papier wartościowy."
+      },
+      "costBasis": {
+        "label": "Koszt nabycia",
+        "description": "Łączny koszt, wraz z prowizjami i opłatami, wszystkich udziałów danej inwestycji."
+      },
+      "lastPrice": {
+        "label": "Ostatnia cena",
+        "description": "Najnowsza cena, po której handlowano papierem wartościowym."
+      },
+      "marketValue": {
+        "label": "Wartość rynkowa",
+        "description": "Wartość rynkowa Twojej inwestycji według ostatniej ceny."
+      },
+      "gain": {
+        "label": "Zysk",
+        "description": "Twój zysk lub strata na tym papierze wartościowym. Bieżąca wartość rynkowa plus dochody, minus koszt nabycia."
+      },
+      "gainPercent": {
+        "label": "% Zysku",
+        "description": "Procentowy zysk lub strata z inwestycji w stosunku do jej kosztu."
+      },
+      "priceAppreciation": {
+        "label": "Wzrost ceny",
+        "description": "Twój zysk lub strata wynikające ze zmian ceny. Bieżąca wartość rynkowa minus koszt nabycia."
+      },
+      "portfolioPercent": {
+        "label": "% portfela",
+        "description": "Procent całego portfela zainwestowany w ten papier wartościowy według wartości rynkowej."
+      },
+      "open": {
+        "label": "Otwarcie",
+        "description": "Pierwsza cena, po której handlowano papierem wartościowym w danym dniu sesyjnym."
+      },
+      "dayHigh": {
+        "label": "Maks. (maksimum dnia)",
+        "description": "Najwyższa cena, po której handlowano papierem wartościowym w ciągu dnia."
+      },
+      "dayLow": {
+        "label": "Min. (minimum dnia)",
+        "description": "Najniższa cena, po której handlowano papierem wartościowym w ciągu dnia."
+      },
+      "previousClose": {
+        "label": "Zamknięcie",
+        "description": "Ostatnia cena, po której handlowano papierem wartościowym w poprzednim dniu sesyjnym."
+      },
+      "change": {
+        "label": "Zmiana",
+        "description": "Różnica na jeden udział między zamknięciem z poprzedniego dnia a najnowszą ceną."
+      },
+      "changePercent": {
+        "label": "% Zmiany",
+        "description": "Procentowa różnica między zamknięciem z poprzedniego dnia a bieżącą ceną."
+      },
+      "todaysTotalChange": {
+        "label": "Dzisiejsza łączna zmiana",
+        "description": "Twój dzisiejszy zysk lub strata: zmiana na udział od poprzedniego zamknięcia pomnożona przez liczbę Twoich udziałów."
+      },
+      "volume": {
+        "label": "Wolumen",
+        "description": "Łączna liczba jednostek inwestycji, którymi handlowano w ostatnim dniu sesyjnym."
+      },
+      "lastTransactionDate": {
+        "label": "Data ostatniej transakcji",
+        "description": "Ostatnia data, w której dokonano transakcji na tej inwestycji."
+      },
+      "income": {
+        "label": "Dochody",
+        "description": "Odsetki, dywidendy i wypłaty zysków kapitałowych otrzymane z inwestycji, zarówno wypłacone w gotówce, jak i reinwestowane."
+      },
+      "commissions": {
+        "label": "Opłaty i podatki",
+        "description": "Opłaty i podatki od każdej transakcji i wypłaty danej inwestycji. Opłaty transakcji są wliczone w jej koszt nabycia lub wpływy, więc także w zysk."
+      },
+      "purchases": {
+        "label": "Zakupy",
+        "description": "Koszt wszystkich Twoich zakupów (bez reinwestowanych dochodów) tej inwestycji."
+      },
+      "sales": {
+        "label": "Sprzedaże",
+        "description": "Łączna wartość sprzedaży tej inwestycji."
+      },
+      "reinvestments": {
+        "label": "Reinwestycje",
+        "description": "Łączne reinwestowane dochody z tej inwestycji: koszt udziałów dodanych przez każdą reinwestycję. Uwzględnione także w Dochodach."
+      },
+      "realizedGains": {
+        "label": "Zrealizowane zyski",
+        "description": "Zysk z faktycznie sprzedanych udziałów. Nie obejmuje zmiany wartości udziałów, które nadal posiadasz."
+      },
+      "exchangeRate": {
+        "label": "Kurs wymiany",
+        "description": "Kurs wymiany użyty do przeliczenia tej inwestycji na Twoją walutę bazową."
+      },
+      "lastUpdated": {
+        "label": "Ostatnia aktualizacja",
+        "description": "Data najnowszej zapisanej ceny tego papieru wartościowego."
+      },
+      "fiftyTwoWeekHigh": {
+        "label": "Maksimum 52-tygodniowe",
+        "description": "Najwyższa cena, po której handlowano papierem wartościowym w ciągu ostatnich 52 tygodni (na podstawie zapisanej historii cen)."
+      },
+      "fiftyTwoWeekLow": {
+        "label": "Minimum 52-tygodniowe",
+        "description": "Najniższa cena, po której handlowano papierem wartościowym w ciągu ostatnich 52 tygodni (na podstawie zapisanej historii cen)."
+      },
+      "totalReturn1Week": {
+        "label": "Całkowity zwrot - 1 tydzień",
+        "description": "Tygodniowy zwrot procentowy (metoda Modified Dietz): bieżąca wartość rynkowa plus dochody i sprzedaże, minus początkowa wartość rynkowa i zakupy, podzielone przez początkową wartość rynkową plus zakupy i minus sprzedaże, każde ważone liczbą dni zainwestowania."
+      },
+      "totalReturn4Weeks": {
+        "label": "Całkowity zwrot - 4 tygodnie",
+        "description": "Czterotygodniowy procentowy zwrot z inwestycji."
+      },
+      "totalReturn3Month": {
+        "label": "Całkowity zwrot - 3 miesiące",
+        "description": "Trzymiesięczny procentowy zwrot z inwestycji."
+      },
+      "totalReturn1Year": {
+        "label": "Całkowity zwrot - 1 rok",
+        "description": "Roczny procentowy zwrot z inwestycji."
+      },
+      "totalReturn3Year": {
+        "label": "Całkowity zwrot - 3 lata",
+        "description": "Trzyletni procentowy zwrot z inwestycji."
+      },
+      "totalReturnYtd": {
+        "label": "Całkowity zwrot - od początku roku",
+        "description": "Procentowy zwrot z inwestycji od początku roku."
+      },
+      "totalReturnAllDates": {
+        "label": "Całkowity zwrot - Cały okres",
+        "description": "Procentowy zwrot z inwestycji za cały okres posiadania."
+      },
+      "totalAnnualizedReturn": {
+        "label": "Całkowity zwrot w ujęciu rocznym",
+        "description": "Roczny procentowy zwrot z inwestycji, prognozowany lub uśredniony do jednego roku."
+      }
+    },
+    "removeColumn": "Usuń {column}",
+    "addColumn": "Dodaj {column}"
   },
   "monteCarloSaveAs": {
     "nameRequired": "Nazwa jest wymagana"
@@ -1946,6 +2451,9 @@
     "weightingNoPrice": "Brak ceny dla {symbols}: odśwież lub dodaj cenę na stronie papieru wartościowego.",
     "weightingNoRate": "Brak kursu wymiany dla {pairs}: dodaj go na stronie Waluty."
   },
+  "provisionalData": {
+    "notice": "Zawiera kwoty szacunkowe: {count, plural, one {# kwota w tych wartościach jest szacunkiem} few {# kwoty w tych wartościach są szacunkami} many {# kwot w tych wartościach to szacunki} other {# kwoty w tych wartościach są szacunkami}} wykonanymi przez Monize po historycznym kursie dla drugiej strony przelewu między walutami, dopóki nie zostanie zaimportowany własny plik tego konta lub kwota nie zostanie potwierdzona. Wyszukaj is:provisional w transakcjach, aby je wyświetlić."
+  },
   "sankey": {
     "help": "Pieniądze, które wpłynęły, płyną przez środek do tego, na co je wydano, co zaoszczędzono lub zainwestowano i co spłaciło długi. Domyślnie raport obejmuje Twoje otwarte konta osobiste, oszczędnościowe, gotówkowe, karty kredytowe i linie kredytowe, a przelew między dwoma z nich nie jest pokazywany. Usuń konto oszczędnościowe z filtra kont, aby zobaczyć, co na nie przelałeś. Spłata karty kredytowej nigdy nie jest spłatą długu: zakupy, które rozlicza, są już liczone jako wydatki.",
     "depthLabel": "Szczegółowość",
@@ -1957,6 +2465,8 @@
     "cardOutflows": "Przelewy wychodzące",
     "unknown": "Nieznane",
     "knownPartOnly": "Rysowana jest tylko część, którą udało się przeliczyć.",
+    "roundingNote": "Suma każdej strony jest zaokrąglana raz i rozdzielana między jej przepływy, aby diagram zgadzał się dokładnie. Dlatego kategoria może się tu różnić o najmniejszą jednostkę Twojej waluty (np. jeden grosz) od tej samej kategorii w raporcie „Wydatki według kategorii” lub „Przychody według źródła”, które zaokrąglają każdą kategorię osobno.",
+    "expenseRefund": "{category} (zwrot wydatków)",
     "netRefund": "Zwrot netto: ta podkategoria przyjęła więcej, niż wydała.",
     "excludedCount": "{count, plural, one {# kwoty nie udało się przeliczyć i pominięto ją w powyższych liczbach.} few {# kwot nie udało się przeliczyć i pominięto je w powyższych liczbach.} many {# kwot nie udało się przeliczyć i pominięto je w powyższych liczbach.} other {# kwoty nie udało się przeliczyć i pominięto je w powyższych liczbach.}}",
     "noData": "Brak dochodów, wydatków i przelewów w tym okresie",
@@ -1997,5 +2507,94 @@
   },
   "pdfExport": {
     "generatedAt": "Wygenerowano: {timestamp}"
+  },
+  "statement": {
+    "item": "Pozycja",
+    "amount": "Kwota",
+    "share": "Udział"
+  },
+  "reportValidation": {
+    "nameRequired": "Nazwa jest wymagana",
+    "transferMeasureWithBudgetVariance": "Miary przelewów nie można łączyć z odchyleniem od budżetu",
+    "customStartRequired": "Data początkowa jest wymagana dla niestandardowego okresu",
+    "customEndRequired": "Data końcowa jest wymagana dla niestandardowego okresu"
+  },
+  "securityFallback": {
+    "symbol": "Nieznany",
+    "name": "Nieznany papier wartościowy"
+  },
+  "pivot": {
+    "total": "Razem",
+    "corner": "{rows} / {columns}",
+    "swap": "Zamień wiersze i kolumny",
+    "expand": "Rozwiń: {name}",
+    "collapse": "Zwiń: {name}",
+    "knownPart": "Nieznane ({amount} znane)",
+    "partial": "(częściowo)",
+    "shareColumn": "{name} (%)",
+    "withShare": "{amount} ({share})",
+    "overlapNote": "Transakcja z więcej niż jednym pasującym tagiem pojawia się pod każdym z nich, więc te nagłówki mogą w sumie dawać więcej niż suma ogółem. Każda suma liczy każdą transakcję tylko raz.",
+    "ownPostings": "{name} (własne)",
+    "drill": "Pokaż transakcje w: {where}: {amount}",
+    "drillAll": "Pokaż wszystkie transakcje w raporcie: {amount}",
+    "special": {
+      "uncategorized": "Bez kategorii",
+      "noCategory": "Brak kategorii",
+      "noGroup": "Brak grupy",
+      "noPayee": "Brak odbiorcy",
+      "untagged": "Bez tagu",
+      "noValue": "Brak: {key}"
+    },
+    "pivotField": {
+      "CATEGORY": "Kategoria",
+      "CATEGORY_GROUP": "Grupa kategorii",
+      "PAYEE": "Odbiorca",
+      "ACCOUNT": "Konto",
+      "ACCOUNT_TYPE": "Typ konta",
+      "TAG": "Tag",
+      "TAG_KEY": "Klucz tagu",
+      "YEAR": "Rok",
+      "QUARTER": "Kwartał",
+      "MONTH": "Miesiąc",
+      "WEEK": "Tydzień"
+    },
+    "investmentPivotField": {
+      "ACCOUNT": "Konto",
+      "SECURITY": "Papier wartościowy",
+      "SECURITY_TYPE": "Typ papieru wartościowego",
+      "CURRENCY": "Waluta"
+    },
+    "sort": {
+      "LABEL_ASC": "Nazwa, od A do Z",
+      "LABEL_DESC": "Nazwa, od Z do A",
+      "TOTAL_DESC": "Suma, od najwyższej",
+      "TOTAL_ASC": "Suma, od najniższej"
+    },
+    "percentOf": {
+      "NONE": "Bez procentów",
+      "ROW": "Procent sumy wiersza",
+      "COLUMN": "Procent sumy kolumny",
+      "GRAND": "Procent sumy ogółem"
+    },
+    "form": {
+      "title": "Układ tabeli przestawnej",
+      "rows": "Wiersze",
+      "columns": "Kolumny",
+      "tagKey": "Klucz tagu",
+      "noTagKeys": "Żaden z Twoich tagów nie ma jeszcze nazwy w formie klucz:wartość. Nazywaj tagi tak jak Projekt:Wyjazd A, aby porównywać wartości klucza.",
+      "sortRows": "Sortuj wiersze według",
+      "sortColumns": "Sortuj kolumny według",
+      "percentOf": "Pokaż procenty",
+      "sameAxes": "Wybierz dla kolumn inne pole niż dla wierszy.",
+      "incomplete": "Wybierz inne pole dla wierszy i kolumn oraz klucz tagu tam, gdzie jest potrzebny.",
+      "metric": "Tabela przestawna pokazuje sumę, liczbę lub średnią.",
+      "help": "Każda komórka to wartość dla swojego wiersza i kolumny. Sumy liczą każdą transakcję tylko raz, a kategoria z podkategoriami pokazuje sumę częściową, którą możesz zwinąć.",
+      "layout": "Układ",
+      "layoutList": "Lista pozycji",
+      "layoutPivot": "Tabela przestawna",
+      "measure": "Wartość",
+      "investmentHelp": "Każda komórka sumuje wartość pozycji w swoim wierszu i kolumnie, w Twojej walucie domyślnej.",
+      "count": "Liczba pozycji"
+    }
   }
 }

@@ -1,17 +1,16 @@
 # AGENTS.md
 
-Monize is a personal finance manager (a Microsoft Money replacement). Four layers, each with its own `package.json`: `backend/` (NestJS + TypeORM), `frontend/` (Next.js App Router + React, Tailwind v4, Zustand), `database/` (`schema.sql` plus `migrations/`, PostgreSQL 16), `e2e/` (Playwright). `docs/` holds the cross-layer contracts, `helm/` the chart, `scripts/` the repo-level CI checks. Everything runs in Docker: `docker compose -f docker-compose.dev.yml up`.
+Monize is a personal finance manager (a Microsoft Money replacement). Four layers, each with its own `package.json`: `backend/` (NestJS + TypeORM), `frontend/` (Next.js App Router + React, Tailwind v4, Zustand), `database/` (`schema.sql` plus `migrations/`, PostgreSQL 18), `e2e/` (Playwright). `docs/` holds the cross-layer contracts, `helm/` the chart, `scripts/` the repo-level CI checks. Everything runs in Docker: `docker compose -f docker-compose.dev.yml up`.
 
 This is the canonical instruction file for every coding agent; `CLAUDE.md` imports it and adds only what Claude Code specifically should do. It holds the repo-wide rules and the workflow. The layer files `backend/CLAUDE.md` and `frontend/CLAUDE.md` are indexes over `docs/backend/` and `docs/frontend/`; `database/CLAUDE.md` and `e2e/CLAUDE.md` are short. Read the layer file for the layer you touch, then only the documents its table sends you to.
 
 ## How the instruction files are organised
 
-This file and the layer files are read on every task, so they hold only what nearly every task needs, each rule in one or two sentences naming the thing to use and the thing not to.
+This file and the layer files are read on every task, so they hold only what nearly every task needs, one or two sentences per rule naming the thing to use and the thing not to. `docs/agent-instructions.md` describes the tiers, the guards and where a rule goes.
 
 - **Reading.** Before working in a layer, read its `CLAUDE.md`, then only the rows of its "Read when the work touches it" table that match the task.
-- **Writing a rule.** A new rule is one line in the layer index (or one sentence in this file) plus the full entry in the matching `docs/<layer>/*.md` or contract document. If it does not fit in a sentence, it belongs in `docs/`.
-- **Never in an instruction file:** the history of the defect, issue and PR numbers, the mechanism of the guard that holds the rule, edge cases, worked examples. Those go in the `docs/` entry, the regression test's comment, or an ADR.
-- **A rule the machine enforces needs no essay.** Where a type, a lint rule or a source-scanning test holds a rule, name the abstraction to use and stop; the guard's failure message says what to use instead. `docs/guard-tests.md` says how to write one. `backend/src/common/instruction-files.spec.ts` holds every instruction file under its size ceiling and every `docs/<layer>/*.md` reachable from its index.
+- **Writing a rule.** One line in the layer index (or one sentence here) plus the full entry in the matching `docs/<layer>/*.md` or contract document; the defect's history, issue numbers, the guard's mechanism, edge cases and examples go only in that entry. If it does not fit in a sentence, it belongs in `docs/`.
+- **A rule the machine enforces needs no essay.** Name the abstraction to use and stop; the guard's failure message says the rest. `docs/guard-tests.md` says how to write one; `backend/src/common/instruction-files.spec.ts` holds every instruction file under its ceiling and every `docs/<layer>/*.md` reachable from its index.
 
 ## Commands
 
@@ -33,7 +32,7 @@ npm run test -- <pattern>                                 # focused; CI runs tes
 npm run test:cov && npm run build                         # the gate; bundle size is checked on every PR
 
 # e2e/  (stack: docker compose -f docker-compose.e2e.yml up -d --wait)
-npm test -- --workers=1                                   # whole suite; a single spec file is safe without the flag
+npm test                                                  # whole suite, in parallel; every test registers its own user
 npm run test:push                                         # push suite, playwright.push.config.ts, needs no stack
 
 # repo root
@@ -88,7 +87,7 @@ Any operation that touches multiple tables or does read-modify-write runs in one
 
 ## Financial math
 
-Money is `decimal(20,4)`. In JavaScript, never accumulate floats: sum `Math.round(Number(x) * 10000)` and divide once, or `roundMoney` every result, including a delta (`newAmount - oldAmount` is what a balance moves by). Balance updates are atomic SQL: `UPDATE accounts SET current_balance = current_balance + $1 WHERE id = $2`.
+Money columns are `NUMERIC(24,8)` and an amount's precision is `moneyDecimalsFor(currency.decimalPlaces)` (4 for every fiat, up to 8 for a coin). In JavaScript, never accumulate floats: `sumMoney(values, decimals)` or `roundMoney(x, decimals)` every result, including a delta (`newAmount - oldAmount` is what a balance moves by); units are `moneyUnits`, never `x * 10000`. Balance updates are atomic SQL: `UPDATE accounts SET current_balance = current_balance + $1 WHERE id = $2`.
 
 One sentence each; the reasoning and the guard that holds each one are in the contract documents.
 
@@ -105,7 +104,7 @@ One sentence each; the reasoning and the guard that holds each one are in the co
 - **A board of movers is one session's.** A ranked list of daily moves keeps only the rows carrying the newest `priceDate` on it (`keepNewestSession`, same file), so a holding whose feed skipped today does not rank yesterday's move against today's; a per-security readout dates each row instead.
 - **A period change is not a return.** `PortfolioPeriodResultService` answers `valueChange`, `netExternalFlows` and `investmentResult` as three figures and puts a percentage only over the result; a difference of two closes counts the reader's own deposits as performance. INV-PORTRESULT-001.
 - **Cash is not an investment.** A figure captioned as what the INVESTMENTS earned is `investmentPnl` / `investmentReturnPercent` over `securitiesValue` alone, never a measure that holds idle cash in its base. INV-PORTRESULT-002.
-- **Convert before summing.** `FxAggregate` on the server, `sumConverted` / `sumEffectiveOccurrences` on the client; a total names its currency; a missing rate and an unknown component are two different reports with two different repairs.
+- **Convert before summing.** `FxAggregate` on the server (fold parts with `merge`), `sumConverted` / `sumEffectiveOccurrences` on the client; a total names its currency; a missing rate and an unknown component are two reports with two repairs.
 - **The reporting-currency fallback is one constant.** `preferredCurrency` / `resolveUserDefaultCurrency` on the server, `preferredCurrency` on the client, `FALLBACK_DEFAULT_CURRENCY` the only literal per layer.
 - **Withholding a figure is only honest if the reader learns why, and what to do.** A message that a figure cannot be worked out names the exact thing that is missing (the security, the currency pair, the account, the dates) and where the reader obtains it; where a provider can supply it, the read path fetches it first and discloses only what is still missing; a request that failed or has not answered is said to be one, never shown as missing data. A bare `null` is a dead end. `docs/financial-calculation-contract.md` section 1.3.
 - **A subtotal is not a total (CRITICAL).** A field named `total*`, `portfolioValue`, `gain`, `tax` or `estimated*` carries a value only when every component is known; otherwise it is `null` and the partial sum, if returned, goes in its own named field. Never default a price, cost basis or rate to `0` or `1`. **`null` is not the safe answer either**: empty accounts hold zero, move zero, owe zero. Decide which of the two each branch is in before writing it.

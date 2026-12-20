@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { DEFAULT_CIPHERS } from "node:tls";
 import { ImapFlow } from "imapflow";
 import type { ImapFlowOptions } from "imapflow";
 import {
@@ -9,8 +10,9 @@ import {
 /**
  * The IMAP side of email receipts (docs/future-plans/email-receipts.md sections
  * 3 and 7). This is the ONLY file that imports `imapflow`
- * (`imap-source-scan.spec.ts` holds that), and it exposes exactly two calls:
- * test a connection, and read what arrived since a cursor.
+ * (`imap-source-scan.spec.ts` holds that), and it exposes exactly three calls:
+ * test a connection, read what arrived since a cursor, and read stored messages
+ * again by UID (the attach step, docs/specs/email-receipt-attachments.md).
  *
  * INV-RECEIPT-001, the mailbox is read and never written:
  * - the folder is opened with `readOnly: true` (EXAMINE), so the server itself
@@ -29,6 +31,8 @@ import {
  * REQUIRED (`doSTARTTLS: true`, so a server that does not offer it fails the
  * connection rather than continuing in plaintext) and runs before the login.
  * The certificate is verified; there is no switch to accept any certificate.
+ * The TLS 1.2 key exchange is never finite-field DHE (`IMAP_TLS_CIPHERS`), and
+ * nothing lowers OpenSSL's security level.
  */
 
 /**
@@ -97,6 +101,16 @@ export interface FetchSinceResult {
   readonly highestUid: string | null;
 }
 
+/**
+ * One message read again by UID: its source, or why there is none. `gone` is a
+ * UID no longer in the folder or a folder whose UIDVALIDITY changed (every
+ * stored UID then names nothing); `too_large` is over the size cap.
+ */
+export type RereadMessage =
+  | { readonly kind: "found"; readonly source: Buffer }
+  | { readonly kind: "gone" }
+  | { readonly kind: "too_large" };
+
 export interface TestConnectionResult {
   readonly messages: number;
   readonly uidValidity: string;
@@ -116,12 +130,34 @@ export abstract class ImapMailboxClient {
     cursor: MailboxCursor,
     opts: FetchSinceOptions,
   ): Promise<FetchSinceResult>;
+
+  /**
+   * Read stored messages again, in one session: each UID's source under the
+   * same size cap, or why there is none. Read-only like `fetchSince` (EXAMINE,
+   * `BODY.PEEK[]`). The answer has an entry for every UID asked about.
+   */
+  abstract fetchByUids(
+    conn: MailboxConnection,
+    uidValidity: string,
+    uids: readonly string[],
+    maxBytes: number,
+  ): Promise<Map<string, RereadMessage>>;
 }
 
 /** Time budgets (ms): connect, greeting, and socket inactivity. */
 export const IMAP_CONNECTION_TIMEOUT_MS = 30_000;
 export const IMAP_GREETING_TIMEOUT_MS = 15_000;
 export const IMAP_SOCKET_TIMEOUT_MS = 60_000;
+
+/**
+ * Node's default cipher list without finite-field Diffie-Hellman (`!kDHE`). A
+ * server that prefers DHE and sends 1024-bit parameters (Shaw's IMAP, #2166)
+ * fails OpenSSL's default security level with "dh key too small" even though
+ * it offers other key exchanges; not offering DHE lets it pick one of those
+ * (by its own preference, so Shaw picks RSA over ECDHE). A server offering
+ * only DHE is the one this refuses. TLS 1.3 suites are unaffected.
+ */
+export const IMAP_TLS_CIPHERS = `${DEFAULT_CIPHERS}:!kDHE`;
 
 /** Headroom over the per-message cap for protocol framing around a literal. */
 const LITERAL_SLACK_BYTES = 64 * 1024;
@@ -166,6 +202,7 @@ export function buildImapFlowOptions(
       ...(lookup ? { lookup } : {}),
       rejectUnauthorized: true,
       minVersion: "TLSv1.2",
+      ciphers: IMAP_TLS_CIPHERS,
     },
     // No IDLE: a poll is one short session, never a long-lived one.
     disableAutoIdle: true,
@@ -296,6 +333,47 @@ export class ImapFlowMailboxClient extends ImapMailboxClient {
         };
       },
     );
+  }
+
+  async fetchByUids(
+    conn: MailboxConnection,
+    uidValidity: string,
+    uids: readonly string[],
+    maxBytes: number,
+  ): Promise<Map<string, RereadMessage>> {
+    const cap = Math.max(Math.trunc(maxBytes), 0);
+    const out = new Map<string, RereadMessage>();
+    const asked = [...new Set(uids)];
+    for (const uid of asked) out.set(uid, { kind: "gone" });
+    const wanted = asked
+      .filter((uid) => parseUid(uid) !== null)
+      .map((uid) => Number(uid))
+      .filter((uid) => Number.isSafeInteger(uid) && uid > 0);
+    if (wanted.length === 0) return out;
+    return this.withSession(conn, cap + LITERAL_SLACK_BYTES, async (client) => {
+      const mailbox = await client.mailboxOpen(conn.folder, { readOnly: true });
+      // A changed UIDVALIDITY voids every stored UID: each is `gone`.
+      if (String(mailbox.uidValidity) !== uidValidity) return out;
+      const sizes = await this.readSizes(client, wanted);
+      for (const uid of wanted) {
+        const info = sizes.get(uid);
+        if (!info) continue;
+        if (info.size > cap) {
+          out.set(String(uid), { kind: "too_large" });
+          continue;
+        }
+        // `source: true` is BODY.PEEK[]: reading it again sets no flag either.
+        const fetched = await client.fetchOne(
+          String(uid),
+          { uid: true, source: true },
+          { uid: true },
+        );
+        if (fetched && fetched.source) {
+          out.set(String(uid), { kind: "found", source: fetched.source });
+        }
+      }
+      return out;
+    });
   }
 
   /**

@@ -1,11 +1,20 @@
+import { DataSource } from "typeorm";
+import { requestContextStorage } from "../../common/request-context";
+import { createScopedDbMocks } from "../../test-helpers/scoped-db-testing";
+import { UserPreference } from "../../users/entities/user-preference.entity";
 import {
   SharedReviewService,
   SHARED_LEDGER_TOOLS,
 } from "../../shared-expenses/shared-review.service";
 import { sharedReviewProvider } from "../../shared-expenses/__fixtures__/shared-review";
 import { Test, TestingModule } from "@nestjs/testing";
-import { BadRequestException, HttpException } from "@nestjs/common";
+import {
+  BadRequestException,
+  HttpException,
+  NotFoundException,
+} from "@nestjs/common";
 import { ToolExecutorService } from "./tool-executor.service";
+import { JointRegisterService } from "../../transactions/joint-register.service";
 import { AccountsService } from "../../accounts/accounts.service";
 import { CategoriesService } from "../../categories/categories.service";
 import { TransactionAnalyticsService } from "../../transactions/transaction-analytics.service";
@@ -34,14 +43,29 @@ import { EmailReceiptParserToolsService } from "../../email-receipts/parsers/ema
 import { SeriesFetchError } from "../../bonds/bond-adapter";
 import { BondSeriesService } from "../../bonds/bond-series.service";
 import { WarrantiesService } from "../../warranties/warranties.service";
+import { HelpService } from "../../help/help.service";
+import { TagsService } from "../../tags/tags.service";
+import { TagToolPrepService } from "../../tags/tag-tool-prep.service";
+import { TaxFormToolPrepService } from "../../tax-forms/tax-form-tool-prep.service";
+import { CategoryToolPrepService } from "../../categories/category-tool-prep.service";
+import { CategoryTaxLineToolPrepService } from "../../tax-forms/category-tax-line-tool-prep.service";
 import { LlmWarrantyList } from "../../warranties/warranty-llm-shape";
 import { TransactionRuleToolPrepService } from "../../transaction-rules/rule-tool-prep.service";
 
+jest.mock("../../common/db/scoped-db", () =>
+  jest
+    .requireActual("../../test-helpers/scoped-db-testing")
+    .scopedDbMockModule(),
+);
+
 describe("ToolExecutorService", () => {
   let service: ToolExecutorService;
+  /** The reader's number-format preferences (none: the default locale). */
+  let userPreferences: { findOne: jest.Mock };
   let sharedReview: jest.Mocked<Pick<SharedReviewService, "annotate">>;
   let analytics: Record<string, jest.Mock>;
   let accounts: Record<string, jest.Mock>;
+  let jointRegister: Record<string, jest.Mock>;
   let netWorth: Record<string, jest.Mock>;
   let budgetReports: Record<string, jest.Mock>;
   let portfolio: Record<string, jest.Mock>;
@@ -55,13 +79,18 @@ describe("ToolExecutorService", () => {
   let transfer: Record<string, jest.Mock>;
   let splitService: Record<string, jest.Mock>;
   let builtInReports: Record<string, jest.Mock>;
-  let exchangeRates: { convertOnDate: jest.Mock };
+  let exchangeRates: {
+    convertOnDate: jest.Mock;
+    getCurrencyDecimalPlaces: jest.Mock;
+  };
   let bondSeries: { fetchSeries: jest.Mock };
   let warranties: {
     getLlmWarranties: jest.MockedFunction<
       WarrantiesService["getLlmWarranties"]
     >;
   };
+  let tagsService: { getLlmTags: jest.Mock };
+  let tagPrep: Record<string, jest.Mock>;
   let attachmentPrep: Record<string, jest.Mock>;
   let attachmentStore: Record<string, jest.Mock>;
 
@@ -171,16 +200,27 @@ describe("ToolExecutorService", () => {
       resolveLlmCategoryIds: jest
         .fn()
         .mockResolvedValue({ categoryIds: ["cat-1"], unresolved: [] }),
+      // The holder-aware lookup the tool prep calls (`resolveLlmCategoryIdFor`):
+      // this double's first match, as `resolveLlmCategoryIds` answers it.
+      resolveLlmCategoryIdFor: jest.fn(async function (
+        this: { resolveLlmCategoryIds: jest.Mock },
+        userId: string,
+        name: string,
+      ) {
+        const resolved = await this.resolveLlmCategoryIds(userId, [name]);
+        return resolved?.categoryIds?.[0] ?? null;
+      }),
     };
 
     categories = {
+      resolveCategoryGroupNames: jest.fn(),
       getLlmCategories: jest.fn().mockResolvedValue({
         categories: [
           {
             id: "cat-1",
             name: "Groceries",
             parentName: "Food",
-            isIncome: false,
+            type: "expense",
             transactionCount: 12,
           },
         ],
@@ -188,6 +228,18 @@ describe("ToolExecutorService", () => {
       }),
     };
 
+    // No account is shared with the user unless a test says so.
+    jointRegister = {
+      openJointAccounts: jest.fn().mockResolvedValue([]),
+      assertMayCreate: jest.fn().mockResolvedValue(undefined),
+      // Every row is the user's own unless a test says so.
+      takesJointPath: jest.fn().mockResolvedValue(false),
+      jointRowAccess: jest.fn(),
+      previewUpdate: jest.fn(),
+      previewDelete: jest.fn(),
+      previewCreate: jest.fn(),
+      ownerCategoryNames: jest.fn().mockResolvedValue([]),
+    };
     accounts = {
       findAll: jest.fn().mockResolvedValue([
         { id: "acc-1", name: "Checking", currencyCode: "USD" },
@@ -205,6 +257,11 @@ describe("ToolExecutorService", () => {
         };
         return byName[name.toLowerCase()];
       }),
+      // The real scope rule over these doubles: no account is shared with
+      // the user as joint unless a test says so.
+      resolveLedgerReadScope: jest.fn(
+        AccountsService.prototype.resolveLedgerReadScope,
+      ),
       resolveAccountFilter: jest.fn(async (_uid: string, names?: string[]) => {
         if (!names || names.length === 0) return { accountIds: undefined };
         const byName: Record<string, string> = {
@@ -287,6 +344,10 @@ describe("ToolExecutorService", () => {
         totalAccounts: 3,
       }),
     };
+    // What `resolveLedgerReadScope` reads the joint accounts through.
+    Object.assign(accounts, {
+      jointAccounts: { jointGrantsFor: jest.fn().mockResolvedValue(new Map()) },
+    });
 
     netWorth = {
       getLlmHistory: jest.fn().mockResolvedValue([
@@ -302,6 +363,7 @@ describe("ToolExecutorService", () => {
     budgetReports = {
       getLlmBudgetStatus: jest.fn().mockResolvedValue({
         budgetName: "Default",
+        currencyCode: "USD",
         strategy: "zero_based",
         period: { start: "2026-04-01", end: "2026-04-30" },
         totalBudgeted: 3000,
@@ -309,8 +371,12 @@ describe("ToolExecutorService", () => {
         totalIncome: 5000,
         remaining: 1800,
         percentUsed: 40,
+        knownTotalSpent: 1200,
+        valuationComplete: true,
+        missingRatePairs: [],
         overBudgetCategories: [],
         nearLimitCategories: [],
+        incompleteCategories: [],
         categoryCount: 5,
       }),
     };
@@ -325,7 +391,7 @@ describe("ToolExecutorService", () => {
         previewRows: [{ status: "ok", accountName: "Brokerage" }],
         skipped: [],
       }),
-      previewUpdateInvestmentTransaction: jest
+      prepareUpdateInvestmentSingle: jest
         .fn()
         .mockResolvedValue({ ...updateInvestmentPreview }),
       prepareUpdateInvestmentBulk: jest.fn().mockResolvedValue({
@@ -361,6 +427,8 @@ describe("ToolExecutorService", () => {
         transactionCount: 3,
         totalAmount: 2325,
         totalCommission: 19.98,
+        feesByCurrency: { USD: 19.98 },
+        taxesByCurrency: {},
         incomeByCurrency: {},
         totalQuantity: 15,
         actionCounts: { BUY: 1, SELL: 1, DIVIDEND: 1 },
@@ -407,6 +475,7 @@ describe("ToolExecutorService", () => {
     portfolio = {
       getLlmSummary: jest.fn().mockResolvedValue({
         holdingCount: 0,
+        currency: "USD",
         // The real method always returns these two: they are what tells the
         // model whether the totals beside them are complete (recheck RR2-007).
         // A mock without them describes a shape the service cannot produce.
@@ -483,6 +552,12 @@ describe("ToolExecutorService", () => {
         categoryId: "cat-1",
         newCategoryName: "Dining",
       }),
+      previewTransferTagChange: jest.fn().mockResolvedValue({
+        tagNames: [],
+        newTagNames: [],
+        removeTagIds: [],
+        removeTagNames: [],
+      }),
       previewUpdate: jest.fn().mockResolvedValue({
         transactionId: "tx-1",
         accountId: "acc-1",
@@ -557,6 +632,19 @@ describe("ToolExecutorService", () => {
         payeeId: "payee-1",
         name: "Walmart",
       }),
+      previewMergePayee: jest.fn(
+        async (_u: string, row: { name: string; into: string }) => ({
+          sourcePayeeId: `id-${row.name}`,
+          sourceName: row.name,
+          targetPayeeId: `id-${row.into}`,
+          targetName: row.into,
+          addAsAlias: true,
+          aliasWillBeAdded: true,
+          transactionCount: 14,
+          ruleCount: 0,
+          reportCount: 0,
+        }),
+      ),
     };
 
     securities = {
@@ -617,7 +705,9 @@ describe("ToolExecutorService", () => {
     // Category-split validation is a no-op by default; tests that exercise an
     // invalid sum override it to throw.
     splitService = {
-      validateSplits: jest.fn(),
+      // The tool preparation validates in the account's currency, which reads
+      // that currency's places itself (`validateSplitsInCurrency`).
+      validateSplitsInCurrency: jest.fn().mockResolvedValue(undefined),
     };
 
     transfer = {
@@ -656,6 +746,40 @@ describe("ToolExecutorService", () => {
     warranties = {
       getLlmWarranties: jest.fn().mockResolvedValue(warrantyList()),
     };
+    tagsService = {
+      getLlmTags: jest.fn().mockResolvedValue({
+        tags: [
+          {
+            id: "tag-1",
+            name: "Trip",
+            color: null,
+            icon: null,
+            useCount: 3,
+            lastUsed: "2026-10-01",
+          },
+        ],
+        total: 4,
+        truncated: true,
+      }),
+    };
+    tagPrep = {
+      prepareOne: jest.fn().mockResolvedValue({
+        tagId: "tag-1",
+        currentName: "Trip",
+        name: "Travel",
+      }),
+      prepareMany: jest.fn(async (_u: string, _op: string, rows: any[]) => ({
+        okPreviews: rows.map((r) => ({
+          tagId: `id-${r.name}`,
+          name: r.name,
+          carriedCount: 1,
+        })),
+        okRows: rows.map((r) => ({ tagId: `id-${r.name}` })),
+        previewRows: rows.map((r) => ({ status: "ok", name: r.name })),
+        okIndex: rows.map((_r, i) => i),
+        skipped: [],
+      })),
+    };
 
     bondSeries = {
       fetchSeries: jest.fn().mockResolvedValue({
@@ -666,6 +790,10 @@ describe("ToolExecutorService", () => {
       }),
     };
     exchangeRates = {
+      // A BTC row at four places, the precision a coin is stored at.
+      getCurrencyDecimalPlaces: jest
+        .fn()
+        .mockResolvedValue(new Map([["BTC", 4]])),
       convertOnDate: jest.fn().mockResolvedValue({
         amount: 1500,
         fromCurrency: "CAD",
@@ -673,6 +801,7 @@ describe("ToolExecutorService", () => {
         date: "2026-09-01",
         rate: 0.7325,
         convertedAmount: 1098.75,
+        decimalPlaces: 2,
       }),
     };
     builtInReports = {
@@ -708,6 +837,22 @@ describe("ToolExecutorService", () => {
           missingRatePairs: [],
         },
       }),
+      getLlmTaxSummary: jest.fn().mockResolvedValue({
+        taxYear: {
+          year: 2026,
+          label: "2026",
+          startDate: "2026-01-01",
+          endDate: "2026-12-31",
+        },
+        currency: "USD",
+        fxComplete: true,
+        missingCurrencies: [],
+        totals: { deductible: 300 },
+        sections: [],
+        untrackedCategoryCount: 0,
+        categoryCount: 1,
+        truncated: false,
+      }),
     };
 
     attachmentPrep = {
@@ -726,10 +871,16 @@ describe("ToolExecutorService", () => {
       releaseForPrompt: jest.fn(),
     };
 
+    // The user's timezone lookup behind "today": no row, so UTC.
+    userPreferences = { findOne: jest.fn().mockResolvedValue(null) };
+    const scopedDb = createScopedDbMocks([[UserPreference, userPreferences]]);
+    scopedDb.manager.query.mockResolvedValue([]);
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         sharedReviewProvider(),
         ToolExecutorService,
+        { provide: DataSource, useValue: scopedDb.dataSource },
         { provide: AttachmentToolPrepService, useValue: attachmentPrep },
         { provide: RelayAttachmentStore, useValue: attachmentStore },
         { provide: AccountsService, useValue: accounts },
@@ -759,11 +910,19 @@ describe("ToolExecutorService", () => {
         { provide: EmailReceiptParserToolsService, useValue: {} },
         { provide: BondSeriesService, useValue: bondSeries },
         { provide: WarrantiesService, useValue: warranties },
+        { provide: HelpService, useValue: {} },
+        { provide: TagsService, useValue: tagsService },
+        { provide: TagToolPrepService, useValue: tagPrep },
+        // Exercised in tool-executor.tax-forms.spec.ts.
+        { provide: TaxFormToolPrepService, useValue: {} },
+        { provide: CategoryToolPrepService, useValue: {} },
+        { provide: CategoryTaxLineToolPrepService, useValue: {} },
         { provide: TransactionRuleToolPrepService, useValue: {} },
         // Real prep + builder wrapping the mocked services, so the executor's
         // name resolution, preview building, and pending-action construction
         // (and signing.sign assertions) still run end-to-end.
         TransactionToolPrepService,
+        { provide: JointRegisterService, useValue: jointRegister },
         PayeeToolPrepService,
         SecurityToolPrepService,
         AiActionBuilderService,
@@ -799,6 +958,26 @@ describe("ToolExecutorService", () => {
   );
 
   describe("tool routing", () => {
+    it("list_transactions defaults its range to the user's day (#2365)", async () => {
+      // 12:00 UTC on 2026-11-27 is already 2026-11-28 in Kiritimati.
+      jest.useFakeTimers({ now: new Date("2026-11-27T12:00:00Z") });
+      try {
+        await requestContextStorage.run(
+          { userId, timezone: "Pacific/Kiritimati" },
+          () => service.execute(userId, "list_transactions", {}),
+        );
+        expect(analytics.getLlmListTransactions).toHaveBeenCalledWith(
+          userId,
+          expect.objectContaining({
+            startDate: "2026-10-29",
+            endDate: "2026-11-28",
+          }),
+        );
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it("list_transactions delegates to analytics.getLlmListTransactions", async () => {
       const result = await service.execute(userId, "list_transactions", {
         startDate: "2026-01-01",
@@ -820,6 +999,42 @@ describe("ToolExecutorService", () => {
       });
       expect(result.sources[0].type).toBe("transactions");
       expect(result.summary).toContain("transactions");
+    });
+
+    it("list_transactions reads a joint account as its owner, with the owner's categories (issue #2953)", async () => {
+      accounts.resolveLedgerReadScope.mockResolvedValueOnce({
+        readAsUserId: "owner-1",
+        accountIds: ["joint-acc"],
+        jointOwnerName: "Alex Owner",
+      });
+
+      const result = await service.execute(userId, "list_transactions", {
+        startDate: "2026-01-01",
+        endDate: "2026-01-31",
+        accountNames: ["Household"],
+        categoryNames: ["Dining"],
+        includeTransactions: true,
+      });
+
+      expect(accounts.resolveLedgerReadScope).toHaveBeenCalledWith(
+        userId,
+        ["Household"],
+        "historical",
+      );
+      expect(analytics.resolveLlmCategoryIds).toHaveBeenCalledWith("owner-1", [
+        "Dining",
+      ]);
+      expect(analytics.getLlmListTransactions).toHaveBeenCalledWith(
+        "owner-1",
+        expect.objectContaining({ accountIds: ["joint-acc"] }),
+      );
+      expect(transactions.getLlmTransactionRows).toHaveBeenCalledWith(
+        "owner-1",
+        expect.objectContaining({ accountIds: ["joint-acc"] }),
+      );
+      expect(result.summary).toContain(
+        "Read from Alex Owner's account shared with the user as joint",
+      );
     });
 
     it("list_transactions returns the summary only by default (no raw rows)", async () => {
@@ -857,6 +1072,8 @@ describe("ToolExecutorService", () => {
         transfers: {
           totalInbound: 500,
           totalOutbound: 300,
+          totalsCurrency: "USD",
+          fxComplete: true,
           net: 200,
           accounts: [],
         },
@@ -871,7 +1088,85 @@ describe("ToolExecutorService", () => {
         userId,
         expect.objectContaining({ transfersOnly: true }),
       );
-      expect(result.summary).toContain("Transfers: inbound 500.00");
+      // Deliberate change: the rollup names its currency (it was a bare number).
+      expect(result.summary).toContain("Transfers: inbound 500.00 USD");
+    });
+
+    it("list_transactions says the transfer totals are withheld and what converted when a rate is missing", async () => {
+      analytics.getLlmListTransactions.mockResolvedValueOnce({
+        totalIncome: 0,
+        totalExpenses: 0,
+        netCashFlow: 0,
+        knownIncomeSubtotal: 0,
+        knownExpensesSubtotal: 0,
+        totalsCurrency: "USD",
+        fxComplete: true,
+        missingRatePairs: [],
+        transactionCount: 2,
+        groupedBy: "none",
+        transfers: {
+          totalInbound: null,
+          totalOutbound: null,
+          knownInboundSubtotal: 500,
+          knownOutboundSubtotal: 300,
+          totalsCurrency: "USD",
+          fxComplete: false,
+          missingRatePairs: ["GBP->USD"],
+          transferCount: 3,
+          provisionalCount: 0,
+          accounts: [],
+        },
+      });
+
+      const result = await service.execute(userId, "list_transactions", {
+        transfersOnly: true,
+      });
+
+      expect(result.summary).toContain(
+        "Transfers: totals withheld, no exchange rate for GBP->USD",
+      );
+      expect(result.summary).toContain(
+        "inbound 500.00 USD, outbound 300.00 USD",
+      );
+    });
+
+    it("list_transactions marks the figures that hold estimated amounts, and none that hold none", async () => {
+      analytics.getLlmListTransactions.mockResolvedValueOnce({
+        totalIncome: 80,
+        totalExpenses: 0,
+        netCashFlow: 80,
+        knownIncomeSubtotal: 80,
+        knownExpensesSubtotal: 0,
+        totalsCurrency: "EUR",
+        fxComplete: true,
+        missingRatePairs: [],
+        provisionalCount: 1,
+        transactionCount: 1,
+        groupedBy: "none",
+        transfers: {
+          totalInbound: 80,
+          totalOutbound: 100,
+          totalsCurrency: "EUR",
+          fxComplete: true,
+          transferCount: 2,
+          provisionalCount: 2,
+          accounts: [],
+        },
+      });
+
+      const result = await service.execute(userId, "list_transactions", {
+        transfersOnly: true,
+      });
+
+      expect(result.summary).toContain(
+        "Net: 80.00 EUR (includes 1 estimated amount)",
+      );
+      expect(result.summary).toContain(
+        "outbound 100.00 EUR (includes 2 estimated amounts).",
+      );
+
+      const plain = await service.execute(userId, "list_transactions", {});
+      expect(plain.summary).not.toContain("estimated");
     });
 
     it("list_transactions resolves account names to IDs", async () => {
@@ -879,9 +1174,11 @@ describe("ToolExecutorService", () => {
         accountNames: ["Checking"],
       });
 
-      expect(accounts.resolveAccountFilter).toHaveBeenCalledWith(userId, [
-        "Checking",
-      ]);
+      expect(accounts.resolveAccountFilter).toHaveBeenCalledWith(
+        userId,
+        ["Checking"],
+        "historical",
+      );
       expect(analytics.getLlmListTransactions).toHaveBeenCalledWith(
         userId,
         expect.objectContaining({ accountIds: ["acc-1"] }),
@@ -982,6 +1279,37 @@ describe("ToolExecutorService", () => {
       expect(result.summary).not.toContain("Checking:");
     });
 
+    it("list_accounts states a coin wallet at its currency row's places, not two", async () => {
+      const complete = await accounts.getLlmAccounts();
+      accounts.getLlmAccounts.mockResolvedValueOnce({
+        ...complete,
+        accounts: [
+          {
+            ...complete.accounts[0],
+            id: "acc-5",
+            name: "Wallet",
+            type: "CRYPTO",
+            currency: "BTC",
+            balance: 0.0125,
+            currentBalance: 0.0125,
+            balanceInDefaultCurrency: 1715.63,
+          },
+          complete.accounts[1],
+        ],
+      });
+
+      const result = await service.execute(userId, "list_accounts", {});
+
+      expect(result.summary).toContain("Wallet: 0.0125 BTC = 1715.63 USD");
+      expect(result.summary).toContain(
+        "Euro Savings: 1000.00 EUR = 1085.50 USD",
+      );
+      expect(exchangeRates.getCurrencyDecimalPlaces).toHaveBeenCalledWith([
+        "BTC",
+        "EUR",
+      ]);
+    });
+
     it("list_accounts withholds a net worth that is a subtotal and says why and where to fix it", async () => {
       const complete = await accounts.getLlmAccounts();
       accounts.getLlmAccounts.mockResolvedValueOnce({
@@ -1027,6 +1355,60 @@ describe("ToolExecutorService", () => {
       expect(result.summary).toContain(
         "Broker: unknown (holdings not priced); known subtotal 50.00 CAD",
       );
+    });
+
+    it("list_accounts names each joint account's owner and grant, outside the totals (issue #2953)", async () => {
+      const complete = await accounts.getLlmAccounts();
+      accounts.getLlmAccounts.mockResolvedValueOnce({
+        ...complete,
+        accounts: [
+          complete.accounts[0],
+          {
+            ...complete.accounts[0],
+            id: "joint-1",
+            name: "Household Cash",
+            type: "CASH",
+            isJoint: true,
+            ownerName: "Alex Owner",
+            jointPermissions: {
+              canCreate: true,
+              canEdit: false,
+              canDelete: false,
+            },
+          },
+          {
+            ...complete.accounts[0],
+            id: "joint-2",
+            name: "Shared Brokerage",
+            type: "INVESTMENT",
+            currency: "EUR",
+            balance: null,
+            balanceInDefaultCurrency: null,
+            isJoint: true,
+            ownerName: "Alex Owner",
+            jointPermissions: {
+              canCreate: false,
+              canEdit: false,
+              canDelete: false,
+            },
+          },
+        ],
+      });
+
+      const result = await service.execute(userId, "list_accounts", {});
+
+      expect(result.summary).toContain(
+        "Shared with the user as joint (owned by someone else; not in the totals above; transactions use the owner's categories and payees): Household Cash (owner Alex Owner; may add transactions); Shared Brokerage (owner Alex Owner; read-only; market value not available).",
+      );
+      expect(result.summary).toContain(
+        "Shared Brokerage: unknown (the owner's holdings are not valued for a shared account)",
+      );
+    });
+
+    it("list_accounts says nothing about joint accounts when the user has none", async () => {
+      const result = await service.execute(userId, "list_accounts", {});
+
+      expect(result.summary).not.toContain("joint");
     });
 
     it("list_accounts passes status, accountTypes, accountIds, and nameQuery through", async () => {
@@ -1076,6 +1458,36 @@ describe("ToolExecutorService", () => {
         type: "expense",
         search: "groc",
       });
+    });
+
+    it("dates an empty net worth history by the user's day (#2365)", async () => {
+      // 12:00 UTC on 2026-11-27 is already 2026-11-28 in Kiritimati.
+      jest.useFakeTimers({ now: new Date("2026-11-27T12:00:00Z") });
+      try {
+        netWorth.getLlmHistory.mockResolvedValue([]);
+        const result = await requestContextStorage.run(
+          { userId, timezone: "Pacific/Kiritimati" },
+          () =>
+            service.execute(userId, "generate_report", {
+              type: "net_worth_history",
+            }),
+        );
+        // The range getLlmHistory searched: twelve months back to the user's day.
+        expect(result.sources[0].dateRange).toBe("2025-11-01 to 2026-11-28");
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it("falls back to the first and last history month for a missing date", async () => {
+      netWorth.getLlmHistory.mockResolvedValue([
+        { month: "2026-01-01" },
+        { month: "2026-03-01" },
+      ]);
+      const result = await service.execute(userId, "generate_report", {
+        type: "net_worth_history",
+      });
+      expect(result.sources[0].dateRange).toBe("2026-01-01 to 2026-03-01");
     });
 
     it("generate_report type net_worth_history delegates to netWorthService.getLlmHistory", async () => {
@@ -1136,8 +1548,30 @@ describe("ToolExecutorService", () => {
 
       const result = await service.execute(userId, "list_transactions", {});
 
-      expect(result.summary).toContain("Expenses: 7650.00 PLN");
+      expect(result.summary).toContain("outgoing 7650.00 PLN");
       expect(result.summary).not.toContain("withheld");
+    });
+
+    it("list_transactions prints its totals at the currency's places (issue #2410)", async () => {
+      // BHD has three places: 1.005 printed at two read 1.00, a second
+      // rounding of a figure the server already rounded once.
+      analytics.getLlmListTransactions.mockResolvedValueOnce({
+        totalIncome: 1.005,
+        totalExpenses: 0,
+        netCashFlow: 1.005,
+        knownIncomeSubtotal: 1.005,
+        knownExpensesSubtotal: 0,
+        totalsCurrency: "BHD",
+        fxComplete: true,
+        missingRatePairs: [],
+        transactionCount: 1,
+        groupedBy: "none",
+      });
+
+      const result = await service.execute(userId, "list_transactions", {});
+
+      expect(result.summary).toContain("incoming 1.005 BHD");
+      expect(result.summary).toContain("Net: 1.005 BHD");
     });
 
     it("list_transactions says the totals are withheld, naming the pair and the fix", async () => {
@@ -1159,8 +1593,26 @@ describe("ToolExecutorService", () => {
       expect(result.summary).toContain(
         "Totals withheld: no exchange rate for USD->PLN; add it under Currencies.",
       );
-      expect(result.summary).toContain("expenses 4000.00 PLN");
-      expect(result.summary).not.toContain("Expenses: ");
+      expect(result.summary).toContain("outgoing 4000.00 PLN");
+      expect(result.summary).not.toContain("Cash flow: incoming");
+    });
+
+    it("prints the known difference when net expenses start below zero", async () => {
+      analytics.getLlmPeriodComparison.mockResolvedValueOnce({
+        period1: { total: -20, knownSubtotal: -20 },
+        period2: { total: 10, knownSubtotal: 10 },
+        totalChange: 30,
+        totalChangePercent: null,
+        totalsCurrency: "USD",
+        fxComplete: true,
+        missingRatePairs: [],
+        comparison: [],
+      });
+      const result = await service.execute(userId, "compare_periods", {});
+      expect(result.summary).toContain(
+        "Change: +30.00 USD (percentage undefined",
+      );
+      expect(result.summary).not.toContain("no exchange rate");
     });
 
     it("compare_periods names the currency of its totals", async () => {
@@ -1190,6 +1642,36 @@ describe("ToolExecutorService", () => {
       expect(result.summary).toContain("400.00 PLN");
       expect(result.summary).toContain("7650.00 PLN");
       expect(result.summary).toContain("Change: +7250.00 PLN (+1812.5%)");
+    });
+
+    it("compare_periods prints its figures at the currency's places (issue #2410)", async () => {
+      analytics.getLlmPeriodComparison.mockResolvedValueOnce({
+        period1: {
+          start: "2026-08-01",
+          end: "2026-08-31",
+          total: 1234,
+          knownSubtotal: 1234,
+        },
+        period2: {
+          start: "2026-09-01",
+          end: "2026-09-30",
+          total: 1500,
+          knownSubtotal: 1500,
+        },
+        totalChange: 266,
+        totalChangePercent: 21.56,
+        totalsCurrency: "JPY",
+        fxComplete: true,
+        missingRatePairs: [],
+        comparison: [],
+      });
+
+      const result = await service.execute(userId, "compare_periods", {});
+
+      // Whole yen, as the data carries it: never "1234.00 JPY".
+      expect(result.summary).toContain("1234 JPY");
+      expect(result.summary).toContain("Change: +266 JPY (+21.56%)");
+      expect(result.summary).not.toContain(".00 JPY");
     });
 
     it("compare_periods says the totals are withheld, naming the pair and the fix", async () => {
@@ -1224,6 +1706,38 @@ describe("ToolExecutorService", () => {
       expect(result.summary).not.toContain("null");
     });
 
+    it("compare_periods marks a period whose total holds estimated amounts", async () => {
+      analytics.getLlmPeriodComparison.mockResolvedValueOnce({
+        period1: {
+          start: "2025-12-01",
+          end: "2025-12-31",
+          total: 3000,
+          knownSubtotal: 3000,
+          provisionalCount: 0,
+        },
+        period2: {
+          start: "2026-01-01",
+          end: "2026-01-31",
+          total: 3500,
+          knownSubtotal: 3500,
+          provisionalCount: 1,
+        },
+        totalChange: 500,
+        totalChangePercent: 16.67,
+        totalsCurrency: "USD",
+        fxComplete: true,
+        missingRatePairs: [],
+        comparison: [],
+      });
+
+      const result = await service.execute(userId, "compare_periods", {});
+
+      expect(result.summary).toMatch(
+        /Period 2 \([^)]*\) \(includes 1 estimated amount\): 3500\.00 USD/,
+      );
+      expect(result.summary).not.toMatch(/Period 1 \([^)]*\) \(includes/);
+    });
+
     it("compare_periods fills in all four dates when omitted", async () => {
       await service.execute(userId, "compare_periods", {});
 
@@ -1249,9 +1763,39 @@ describe("ToolExecutorService", () => {
       expect(result.sources[0].type).toBe("portfolio");
     });
 
+    it("get_portfolio_summary names the reporting currency and prints its places (issue #2410)", async () => {
+      portfolio.getLlmSummary.mockResolvedValueOnce({
+        holdingCount: 1,
+        currency: "JPY",
+        fxComplete: true,
+        missingRatePairs: [],
+        pricesComplete: true,
+        unpricedSymbols: [],
+        valuationComplete: true,
+        totalCashValue: 0,
+        totalHoldingsValue: 1234,
+        totalCostBasis: 1000,
+        totalPortfolioValue: 1234,
+        totalGainLoss: 234,
+        totalGainLossPercent: 23.4,
+        timeWeightedReturn: null,
+        cagr: null,
+        holdings: [],
+        holdingsByAccount: [],
+        allocation: [],
+      });
+
+      const result = await service.execute(userId, "get_portfolio_summary", {});
+
+      expect(result.summary).toContain("total portfolio value 1234 JPY");
+      expect(result.summary).toContain("unrealized gain/loss +234 JPY");
+      expect(result.summary).not.toContain(".00");
+    });
+
     it("get_portfolio_summary requests the look-through when asked", async () => {
       portfolio.getLlmSummary.mockResolvedValueOnce({
         holdingCount: 1,
+        currency: "USD",
         fxComplete: true,
         missingRatePairs: [],
         pricesComplete: true,
@@ -1295,6 +1839,7 @@ describe("ToolExecutorService", () => {
       // the assistant quote a subtotal as a settled balance (recheck RR2-007).
       portfolio.getLlmSummary.mockResolvedValueOnce({
         holdingCount: 2,
+        currency: "USD",
         fxComplete: false,
         missingRatePairs: ["EUR->USD"],
         pricesComplete: true,
@@ -1325,19 +1870,26 @@ describe("ToolExecutorService", () => {
     it("get_portfolio_summary says the gain is over the priced holdings only, naming the symbol and the excluded cost (A26-M38)", async () => {
       portfolio.getLlmSummary.mockResolvedValueOnce({
         holdingCount: 2,
+        currency: "USD",
         fxComplete: true,
         missingRatePairs: [],
         pricesComplete: false,
         unpricedSymbols: ["XYZ"],
         valuationComplete: false,
         totalCashValue: 0,
-        totalHoldingsValue: 100000,
+        totalHoldingsValue: null,
+        knownHoldingsValueSubtotal: 100000,
         totalCostBasis: 130000,
         gainCostBasis: 80000,
         unpricedCostBasis: 50000,
-        totalPortfolioValue: 100000,
-        totalGainLoss: 20000,
-        totalGainLossPercent: 25,
+        totalPortfolioValue: null,
+        knownPortfolioValueSubtotal: 100000,
+        holdingsValueMissingRatePairs: [],
+        costBasisMissingRatePairs: [],
+        totalGainLoss: null,
+        knownGainLossSubtotal: 20000,
+        totalGainLossPercent: null,
+        knownGainLossPercentSubtotal: 25,
         timeWeightedReturn: null,
         cagr: null,
         holdings: [],
@@ -1350,6 +1902,50 @@ describe("ToolExecutorService", () => {
       expect(result.summary).toContain("priced holdings only");
       expect(result.summary).toContain("XYZ");
       expect(result.summary).toContain("50000.00");
+      // The null totals are named, and the partial is not quoted as a total.
+      expect(result.summary).toContain(
+        "totalHoldingsValue, totalPortfolioValue, totalGainLoss, totalGainLossPercent are null",
+      );
+      expect(result.summary).not.toContain("every total above");
+      expect(result.summary).toContain("known portfolio value (a subtotal");
+      expect(result.summary).toContain("25.00% over the valued holdings");
+    });
+
+    it("get_portfolio_summary names a cost rate, not unpriced holdings, when only the cost rate withholds the gain", async () => {
+      portfolio.getLlmSummary.mockResolvedValueOnce({
+        holdingCount: 1,
+        currency: "EUR",
+        fxComplete: false,
+        missingRatePairs: ["USD->CAD"],
+        pricesComplete: true,
+        unpricedSymbols: [],
+        valuationComplete: false,
+        totalCashValue: 0,
+        totalHoldingsValue: 900,
+        totalCostBasis: null,
+        knownCostBasisSubtotal: 0,
+        gainCostBasis: 0,
+        unpricedCostBasis: 0,
+        totalPortfolioValue: 900,
+        holdingsValueMissingRatePairs: [],
+        costBasisMissingRatePairs: ["USD->CAD"],
+        totalGainLoss: null,
+        knownGainLossSubtotal: 0,
+        totalGainLossPercent: null,
+        knownGainLossPercentSubtotal: 0,
+        timeWeightedReturn: null,
+        cagr: null,
+        holdings: [],
+        holdingsByAccount: [],
+        allocation: [],
+      });
+
+      const result = await service.execute(userId, "get_portfolio_summary", {});
+
+      expect(result.summary).toContain("USD->CAD");
+      expect(result.summary).not.toContain("priced holdings only");
+      expect(result.summary).not.toContain("excluded from it");
+      expect(result.summary).toContain("total portfolio value 900.00");
     });
 
     it("list_investment_transactions delegates to investmentTransactions.getLlmInvestmentTransactions", async () => {
@@ -1358,6 +1954,8 @@ describe("ToolExecutorService", () => {
           transactionCount: 3,
           totalAmount: 2325,
           totalCommission: 19.98,
+          feesByCurrency: { USD: 19.98 },
+          taxesByCurrency: {},
           incomeByCurrency: {},
           totalQuantity: 15,
           actionCounts: { BUY: 1, SELL: 1 },
@@ -1369,6 +1967,8 @@ describe("ToolExecutorService", () => {
               totalQuantity: 15,
               totalAmount: 2325,
               totalCommission: 19.98,
+              feesByCurrency: { USD: 19.98 },
+              taxesByCurrency: {},
               incomeByCurrency: {},
             },
           ],
@@ -1409,9 +2009,11 @@ describe("ToolExecutorService", () => {
         accountNames: ["Checking"],
       });
 
-      expect(accounts.resolveAccountFilter).toHaveBeenCalledWith(userId, [
-        "Checking",
-      ]);
+      expect(accounts.resolveAccountFilter).toHaveBeenCalledWith(
+        userId,
+        ["Checking"],
+        "historical",
+      );
       expect(
         investmentTransactions.getLlmInvestmentTransactions,
       ).toHaveBeenCalledWith(
@@ -1506,9 +2108,11 @@ describe("ToolExecutorService", () => {
         accountNames: ["Checking"],
       });
 
-      expect(accounts.resolveAccountFilter).toHaveBeenCalledWith(userId, [
-        "Checking",
-      ]);
+      expect(accounts.resolveAccountFilter).toHaveBeenCalledWith(
+        userId,
+        ["Checking"],
+        "historical",
+      );
       expect(investmentTransactions.getLlmCapitalGains).toHaveBeenCalledWith(
         userId,
         expect.objectContaining({
@@ -1527,6 +2131,167 @@ describe("ToolExecutorService", () => {
         undefined,
       );
       expect(result.sources[0].type).toBe("budget");
+    });
+
+    it.each([
+      ["EUR", 2, "1200.00 EUR of 3,000.00 EUR"],
+      ["JPY", 0, "1200 JPY of 3,000 JPY"],
+    ])(
+      "get_budget_status prints a %s budget in its own code and %i places, never $",
+      async (currencyCode, _places, expected) => {
+        budgetReports.getLlmBudgetStatus.mockResolvedValueOnce({
+          budgetName: "Home",
+          currencyCode,
+          strategy: "zero_based",
+          period: { start: "2026-04-01", end: "2026-04-30" },
+          totalBudgeted: 3000,
+          totalSpent: 1200,
+          knownTotalSpent: 1200,
+          percentUsed: 40,
+          remaining: 1800,
+          valuationComplete: true,
+          missingRatePairs: [],
+          overBudgetCategories: [],
+          nearLimitCategories: [],
+          incompleteCategories: [],
+          velocity: {
+            safeDailySpend: 50.5,
+            daysRemaining: 10,
+            upcomingBillsComplete: true,
+          },
+        } as never);
+
+        const result = await service.execute(userId, "get_budget_status", {});
+
+        expect(result.summary).not.toContain("$");
+        expect(result.summary).toContain(expected.replace("1200", "1,200"));
+        expect(result.summary).toContain(`${currencyCode}, 10 days remaining`);
+      },
+    );
+
+    it("get_budget_status prints a coin budget at the coin's own places", async () => {
+      exchangeRates.getCurrencyDecimalPlaces.mockResolvedValueOnce(
+        new Map([["BTC", 8]]),
+      );
+      budgetReports.getLlmBudgetStatus.mockResolvedValueOnce({
+        budgetName: "Sats",
+        currencyCode: "BTC",
+        strategy: "zero_based",
+        period: { start: "2026-04-01", end: "2026-04-30" },
+        totalBudgeted: 0.05,
+        totalSpent: 0.01254321,
+        knownTotalSpent: 0.01254321,
+        percentUsed: 25.1,
+        remaining: 0.03745679,
+        valuationComplete: true,
+        missingRatePairs: [],
+        overBudgetCategories: [],
+        nearLimitCategories: [],
+        incompleteCategories: [],
+        velocity: null,
+      } as never);
+
+      const result = await service.execute(userId, "get_budget_status", {});
+
+      expect(result.summary).toContain("(0.01254321 BTC of 0.05000000 BTC)");
+    });
+
+    it("get_budget_status follows the reader's number locale", async () => {
+      userPreferences.findOne.mockResolvedValueOnce({
+        userId,
+        numberFormat: "de-DE",
+        language: "en",
+      });
+      budgetReports.getLlmBudgetStatus.mockResolvedValueOnce({
+        budgetName: "Home",
+        currencyCode: "EUR",
+        strategy: "zero_based",
+        period: { start: "2026-04-01", end: "2026-04-30" },
+        totalBudgeted: 3000,
+        totalSpent: 1200.5,
+        knownTotalSpent: 1200.5,
+        percentUsed: 40,
+        remaining: 1799.5,
+        valuationComplete: true,
+        missingRatePairs: [],
+        overBudgetCategories: [],
+        nearLimitCategories: [],
+        incompleteCategories: [],
+        velocity: null,
+      } as never);
+
+      const result = await service.execute(userId, "get_budget_status", {});
+
+      expect(result.summary).toContain("(1.200,50 EUR of 3.000,00 EUR)");
+    });
+
+    it("get_budget_status says the total is unknown when a rate is missing", async () => {
+      budgetReports.getLlmBudgetStatus.mockResolvedValueOnce({
+        budgetName: "Home",
+        currencyCode: "USD",
+        period: { start: "2026-02-01", end: "2026-02-28" },
+        totalBudgeted: 1000,
+        totalSpent: null,
+        knownTotalSpent: 20,
+        percentUsed: null,
+        remaining: null,
+        valuationComplete: false,
+        missingRatePairs: ["QQQ->USD"],
+        overBudgetCategories: [],
+        incompleteCategories: [
+          {
+            category: "Groceries",
+            budgeted: 1000,
+            knownSpent: 20,
+            missingRatePairs: ["QQQ->USD"],
+          },
+        ],
+        healthScore: {
+          score: null,
+          label: null,
+          missingRatePairs: ["QQQ->USD"],
+        },
+      } as never);
+
+      const result = await service.execute(userId, "get_budget_status", {});
+
+      expect(result.summary).toContain("total spent unknown");
+      expect(result.summary).toContain("QQQ->USD");
+      expect(result.summary).not.toContain("% used");
+      expect(result.summary).toContain("1 categories with unknown figures");
+      expect(result.summary).toContain("Health score: unknown");
+    });
+
+    it("get_budget_status names both causes of an unknown safe daily spend", async () => {
+      budgetReports.getLlmBudgetStatus.mockResolvedValueOnce({
+        budgetName: "Home",
+        currencyCode: "USD",
+        period: { start: "2026-02-01", end: "2026-02-28" },
+        totalBudgeted: 1000,
+        totalSpent: 20,
+        knownTotalSpent: 20,
+        percentUsed: 2,
+        remaining: 980,
+        valuationComplete: true,
+        missingRatePairs: [],
+        overBudgetCategories: [],
+        incompleteCategories: [],
+        velocity: {
+          safeDailySpend: null,
+          upcomingBillsComplete: false,
+          spendingComplete: false,
+          spendingMissingRatePairs: ["QQQ->USD"],
+          daysRemaining: 10,
+        },
+      } as never);
+
+      const result = await service.execute(userId, "get_budget_status", {});
+
+      expect(result.summary).toContain("QQQ->USD");
+      expect(result.summary).toContain(
+        "an upcoming bill's current amount could not be determined",
+      );
+      expect(result.summary).toContain(" and ");
     });
 
     it("list_upcoming_bills delegates to scheduledTransactions.getLlmUpcomingBillsAndDeposits", async () => {
@@ -1683,9 +2448,46 @@ describe("ToolExecutorService", () => {
         userId,
         "2026-01-01",
         "2026-01-31",
+        undefined,
       );
       expect(result.sources[0].type).toBe("report");
       expect(result.summary).toContain("spending_by_category");
+    });
+
+    it("generate_report resolves categoryGroups by name and passes the group-by", async () => {
+      categories.resolveCategoryGroupNames.mockResolvedValueOnce(["g1"]);
+      await service.execute(userId, "generate_report", {
+        type: "spending_by_category",
+        startDate: "2026-01-01",
+        endDate: "2026-01-31",
+        categoryGroups: ["essentials"],
+        groupBy: "categoryGroup",
+      });
+      expect(builtInReports.getSpendingByCategory).toHaveBeenCalledWith(
+        userId,
+        "2026-01-01",
+        "2026-01-31",
+        { categoryGroupIds: ["g1"], groupBy: "categoryGroup" },
+      );
+    });
+
+    it("generate_report refuses an unknown group name and a type without groups", async () => {
+      categories.resolveCategoryGroupNames.mockRejectedValueOnce(
+        new BadRequestException('No category group named "Nope".'),
+      );
+      const unknown = await service.execute(userId, "generate_report", {
+        type: "income_vs_expenses",
+        categoryGroups: ["Nope"],
+      });
+      expect(unknown.isError).toBe(true);
+      expect(unknown.summary).toContain("Nope");
+      const wrongType = await service.execute(userId, "generate_report", {
+        type: "monthly_trend",
+        categoryGroups: ["Essentials"],
+      });
+      expect(wrongType.isError).toBe(true);
+      expect(builtInReports.getIncomeVsExpenses).not.toHaveBeenCalled();
+      expect(builtInReports.getMonthlySpendingTrend).not.toHaveBeenCalled();
     });
 
     it("generate_report names the missing rate and where to fix it in the summary (INV-FX-001)", async () => {
@@ -1711,6 +2513,72 @@ describe("ToolExecutorService", () => {
       expect(
         (result.data as { totalSpending: unknown }).totalSpending,
       ).toBeNull();
+    });
+
+    it("generate_report withholds a partial category group's total and names the group", async () => {
+      builtInReports.getSpendingByCategory.mockResolvedValueOnce({
+        data: [],
+        totalSpending: null,
+        knownSpending: 100,
+        currency: "USD",
+        missingCurrencies: ["JPY"],
+        excludedCount: 1,
+        categoryGroups: [
+          {
+            categoryGroupId: "g2",
+            categoryGroupName: "Travel",
+            total: 60,
+            missingCurrencies: ["JPY"],
+            excludedCount: 1,
+            categoryIds: ["c2"],
+          },
+          {
+            categoryGroupId: "g1",
+            categoryGroupName: "Home",
+            total: 40,
+            missingCurrencies: [],
+            excludedCount: 0,
+            categoryIds: ["c1"],
+          },
+        ],
+      });
+
+      const result = await service.execute(userId, "generate_report", {
+        type: "spending_by_category",
+        groupBy: "categoryGroup",
+      });
+
+      const groups = (
+        result.data as {
+          categoryGroups: { total: number | null; knownTotal?: number }[];
+        }
+      ).categoryGroups;
+      expect(groups[0]).toMatchObject({ total: null, knownTotal: 60 });
+      expect(groups[1]).toMatchObject({ total: 40 });
+      expect(groups[1]).not.toHaveProperty("knownTotal");
+      expect(result.summary).toContain(
+        "Group totals withheld for Travel: some of their rows had no exchange rate, and knownTotal is only the converted part.",
+      );
+    });
+
+    it("generate_report says a trading charge is also inside the investment gains (INV-CHARGE-006)", async () => {
+      builtInReports.getSpendingByCategory.mockResolvedValueOnce({
+        data: [],
+        totalSpending: 127.69,
+        knownSpending: 127.69,
+        tradingCharges: 25.25,
+        currency: "USD",
+        missingCurrencies: [],
+        excludedCount: 0,
+      });
+
+      const result = await service.execute(userId, "generate_report", {
+        type: "spending_by_category",
+      });
+
+      expect(result.summary).toContain(
+        "Of the spending, 25.25 USD is investment trading fees and taxes that are also inside investment cost basis and realized gains (tradingCharges); never add it to a gain.",
+      );
     });
 
     it("generate_report adds no withheld clause when every row converted", async () => {
@@ -1778,6 +2646,117 @@ describe("ToolExecutorService", () => {
       expect(result.summary).toContain("2 spending anomalies");
     });
 
+    it("generate_report tax_summary passes the year and the user's day to the domain service", async () => {
+      jest.useFakeTimers({ now: new Date("2026-11-27T12:00:00Z") });
+      try {
+        const result = await service.execute(userId, "generate_report", {
+          type: "tax_summary",
+          year: "2025",
+        });
+        expect(builtInReports.getLlmTaxSummary).toHaveBeenCalledWith(
+          userId,
+          2025,
+          "2026-11-27",
+        );
+        expect(result.data).toEqual(
+          await builtInReports.getLlmTaxSummary.mock.results[0].value,
+        );
+        expect(result.sources[0]).toEqual({
+          type: "report",
+          description: "Built-in report: tax_summary 2026",
+          dateRange: "2026-01-01 to 2026-12-31",
+        });
+        expect(result.summary).toBe(
+          "Tax Summary for tax year 2026 (2026-01-01 to 2026-12-31), 1 tax-included category in USD.",
+        );
+
+        await service.execute(userId, "generate_report", {
+          type: "tax_summary",
+        });
+        expect(builtInReports.getLlmTaxSummary).toHaveBeenLastCalledWith(
+          userId,
+          undefined,
+          "2026-11-27",
+        );
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it("generate_report tax_summary keeps a withheld total null and says so, naming the pair", async () => {
+      const withheld = {
+        taxYear: {
+          year: 2025,
+          label: "2025-2026",
+          startDate: "2025-04-06",
+          endDate: "2026-04-05",
+        },
+        currency: "CAD",
+        fxComplete: false,
+        missingCurrencies: ["EUR"],
+        totals: { deductible: null },
+        knownSubtotals: { deductible: 400 },
+        sections: [],
+        untrackedCategoryCount: 4,
+        uncountedTransferCount: 2,
+        categoryCount: 70,
+        truncated: true,
+        omittedCategories: 10,
+      };
+      builtInReports.getLlmTaxSummary.mockResolvedValueOnce(withheld);
+
+      const result = await service.execute(userId, "generate_report", {
+        type: "tax_summary",
+        year: 2025,
+      });
+
+      expect(result.data).toEqual(withheld);
+      expect(result.summary).toContain(
+        "Totals withheld: no exchange rate for EUR->CAD; add it under Currencies.",
+      );
+      expect(result.summary).toContain(
+        "The 60 largest categories are listed; every total includes the rest.",
+      );
+      expect(result.summary).toContain(
+        "4 categories with activity are not included on tax reports.",
+      );
+      expect(result.summary).toContain(
+        "2 deductible or credit transfers are not counted because the money did not go into one of the user's accounts marked tax-advantaged (an account setting).",
+      );
+    });
+
+    it("generate_report tax_summary says when a plan's window is not the tax year", async () => {
+      const base = await builtInReports.getLlmTaxSummary();
+      const withPlan = (aligned: boolean) => ({
+        ...base,
+        sections: [{ forms: [{ lines: [{ plans: [{ aligned }] }, {}] }] }],
+      });
+      const note = "counted over the plan's own contribution window";
+      const summaryOf = async (aligned: boolean) => {
+        builtInReports.getLlmTaxSummary.mockResolvedValueOnce(
+          withPlan(aligned),
+        );
+        return (
+          await service.execute(userId, "generate_report", {
+            type: "tax_summary",
+            year: 2025,
+          })
+        ).summary;
+      };
+
+      expect(await summaryOf(false)).toContain(note);
+      expect(await summaryOf(true)).not.toContain(note);
+    });
+
+    it("generate_report tax_summary refuses a year out of range before reading", async () => {
+      const result = await service.execute(userId, "generate_report", {
+        type: "tax_summary",
+        year: 1800,
+      });
+      expect(result.isError).toBe(true);
+      expect(builtInReports.getLlmTaxSummary).not.toHaveBeenCalled();
+    });
+
     it("generate_report type month_comparison delegates to getMonthlyComparison", async () => {
       const result = await service.execute(userId, "generate_report", {
         type: "month_comparison",
@@ -1791,6 +2770,27 @@ describe("ToolExecutorService", () => {
       expect(result.sources[0].type).toBe("monthly_comparison");
       expect(result.summary).toContain("April 2026 vs March 2026");
       expect(result.summary).not.toContain("withheld");
+    });
+
+    it("names the missing monthly cash-flow rates even when net worth is complete", async () => {
+      const complete = await builtInReports.getMonthlyComparison();
+      const partial = { missingCurrencies: ["JPY"], knownExpenses: 12 };
+      builtInReports.getMonthlyComparison.mockResolvedValueOnce({
+        ...complete,
+        incomeExpenses: { currentPartial: partial },
+        expenses: {
+          currentPartial: partial,
+          previousPartial: { missingCurrencies: ["EUR"] },
+        },
+      });
+      const result = await service.execute(userId, "generate_report", {
+        type: "month_comparison",
+        month: "2026-04",
+      });
+      expect(result.summary).toContain("JPY->USD");
+      expect(result.summary).toContain("EUR->USD");
+      expect(result.summary.match(/JPY->USD/g)).toHaveLength(1);
+      expect(result.summary).not.toContain("Net worth is withheld");
     });
 
     it("month_comparison says net worth is withheld for an incomplete month and names the pairs", async () => {
@@ -2000,6 +3000,142 @@ describe("ToolExecutorService", () => {
       });
     });
 
+    it("single create hands a foreign-currency entry to the shared preview", async () => {
+      await service.execute(userId, "manage_transactions", {
+        operation: "create",
+        items: [
+          {
+            accountName: "Checking",
+            amount: -110,
+            date: "2026-01-15",
+            originalAmount: -100,
+            originalCurrencyCode: "EUR",
+          },
+        ],
+      });
+      expect(transactions.previewCreate).toHaveBeenCalledWith(
+        userId,
+        expect.objectContaining({
+          amount: -110,
+          foreignEntry: expect.objectContaining({
+            originalAmount: -100,
+            originalCurrencyCode: "EUR",
+            exchangeRate: undefined,
+          }),
+        }),
+      );
+    });
+
+    describe("in an account shared with the user as joint (issue #2953)", () => {
+      const joint = {
+        id: "joint-acc",
+        name: "Household Cash",
+        currencyCode: "USD",
+        ownerUserId: "owner-1",
+        ownerLabel: "Alex Owner",
+      };
+      const jointPreview = {
+        accountId: "joint-acc",
+        accountName: "Household Cash",
+        amount: -12.5,
+        transactionDate: "2026-01-15",
+        payeeId: "owner-payee",
+        payeeName: "Grocer",
+        payeeMatched: true,
+        payeeWillBeCreated: false,
+        categoryId: "owner-cat",
+        categoryName: "Food",
+        description: null,
+        currencyCode: "USD",
+      };
+
+      beforeEach(() => {
+        jointRegister.openJointAccounts.mockResolvedValue([joint]);
+        jointRegister.previewCreate.mockResolvedValue(jointPreview);
+      });
+
+      it("previews through the joint register and signs a card for the joint account", async () => {
+        const result = await service.execute(userId, "manage_transactions", {
+          operation: "create",
+          items: [
+            {
+              accountName: "Household Cash",
+              amount: -12.5,
+              date: "2026-01-15",
+              payeeName: "Grocer",
+            },
+          ],
+        });
+
+        expect(jointRegister.previewCreate).toHaveBeenCalledWith(
+          userId,
+          expect.objectContaining({ accountId: "joint-acc", amount: -12.5 }),
+        );
+        expect(transactions.previewCreate).not.toHaveBeenCalled();
+        expect(result.pendingAction?.descriptor).toMatchObject({
+          type: "create_transaction",
+          userId,
+          accountId: "joint-acc",
+          payeeId: "owner-payee",
+          categoryId: "owner-cat",
+        });
+        expect(result.summary).toContain(
+          "Prepared a transaction for Household Cash (Alex Owner's account, shared with the user as joint)",
+        );
+      });
+
+      it("says when the user's own account of the same name was used, and how to reach the joint one", async () => {
+        jointRegister.openJointAccounts.mockResolvedValue([
+          { ...joint, name: "Checking" },
+        ]);
+
+        const result = await service.execute(userId, "manage_transactions", {
+          operation: "create",
+          items: [{ accountName: "Checking", amount: -1, date: "2026-01-15" }],
+        });
+
+        expect(result.pendingAction?.descriptor).toMatchObject({
+          accountId: "acc-1",
+        });
+        expect(result.summary).toContain(
+          `The user's own "Checking" was used; Alex Owner's shared account of the same name takes its id (joint-acc) as the account name.`,
+        );
+      });
+
+      it("refuses the chat's files before parking them", async () => {
+        const result = await service.execute(
+          userId,
+          "manage_transactions",
+          {
+            operation: "create",
+            items: [
+              {
+                accountName: "Household Cash",
+                amount: -12.5,
+                date: "2026-01-15",
+                attachments: [1],
+              },
+            ],
+          },
+          {
+            attachments: [
+              {
+                kind: "image",
+                mediaType: "image/png",
+                filename: "receipt.png",
+                data: Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString("base64"),
+              },
+            ],
+          },
+        );
+
+        expect(result.isError).toBe(true);
+        expect(result.summary).toContain("Files cannot be attached");
+        expect(result.pendingAction).toBeUndefined();
+        expect(attachmentStore.store).not.toHaveBeenCalled();
+      });
+    });
+
     it("single create errors on an unknown account", async () => {
       const result = await service.execute(userId, "manage_transactions", {
         operation: "create",
@@ -2026,6 +3162,24 @@ describe("ToolExecutorService", () => {
     });
 
     it("single create with splits builds a create_transaction card carrying resolved splits", async () => {
+      // previewCreate returns the amount it was given (or the one a foreign
+      // entry worked out); the lines are validated against that.
+      transactions.previewCreate.mockImplementationOnce(
+        async (_u: string, input: { amount: number }) => ({
+          accountId: "acc-1",
+          accountName: "Checking",
+          amount: input.amount,
+          transactionDate: "2026-01-15",
+          payeeId: null,
+          payeeName: null,
+          payeeMatched: false,
+          payeeWillBeCreated: false,
+          categoryId: null,
+          categoryName: null,
+          description: null,
+          currencyCode: "USD",
+        }),
+      );
       const result = await service.execute(userId, "manage_transactions", {
         operation: "create",
         items: [
@@ -2041,9 +3195,10 @@ describe("ToolExecutorService", () => {
         ],
       });
 
-      expect(splitService.validateSplits).toHaveBeenCalledWith(
+      expect(splitService.validateSplitsInCurrency).toHaveBeenCalledWith(
         expect.any(Array),
         -100,
+        "USD",
       );
       expect(transactions.create).toBeUndefined();
       expect(result.pendingAction?.type).toBe("create_transaction");
@@ -2078,7 +3233,7 @@ describe("ToolExecutorService", () => {
         ],
       });
 
-      expect(splitService.validateSplits).toHaveBeenCalled();
+      expect(splitService.validateSplitsInCurrency).toHaveBeenCalled();
       // The accompanying splits are what permit this edit on an existing
       // split transaction (Truth table B) -- previewUpdate must know.
       expect(transactions.previewUpdate).toHaveBeenCalledWith(
@@ -2096,9 +3251,9 @@ describe("ToolExecutorService", () => {
     });
 
     it("rejects an invalid split sum surfaced by validateSplits", async () => {
-      splitService.validateSplits.mockImplementationOnce(() => {
-        throw new Error("Split amounts must sum to the transaction amount");
-      });
+      splitService.validateSplitsInCurrency.mockRejectedValueOnce(
+        new Error("Split amounts must sum to the transaction amount"),
+      );
       const result = await service.execute(userId, "manage_transactions", {
         operation: "create",
         items: [
@@ -2223,6 +3378,69 @@ describe("ToolExecutorService", () => {
       });
       expect(result.pendingActions).toHaveLength(1);
       expect(result.pendingActions?.[0].type).toBe("create_transactions");
+    });
+
+    it("bulk create carries a split row's lines into the signed card and its preview row", async () => {
+      const splitRow = {
+        accountName: "Checking",
+        amount: -100,
+        date: "2026-01-15",
+        splits: [
+          { categoryName: "Groceries", amount: -60 },
+          { categoryName: "Household", amount: -40, memo: "soap" },
+        ],
+      };
+      const result = await service.execute(userId, "manage_transactions", {
+        operation: "create",
+        approvalMode: "bulk",
+        items: [
+          splitRow,
+          ...Array.from({ length: 5 }, (_, i) => ({
+            accountName: "Checking",
+            amount: -10 - i,
+            date: "2026-01-15",
+          })),
+        ],
+      });
+      const action = result.pendingActions?.[0];
+      expect(action?.type).toBe("create_transactions");
+      const descriptor = action?.descriptor as {
+        rows: Array<{ categoryId: string | null; splits?: unknown[] }>;
+      };
+      expect(descriptor.rows).toHaveLength(6);
+      expect(descriptor.rows[0].categoryId).toBeNull();
+      expect(descriptor.rows[0].splits).toEqual([
+        { categoryId: "cat-1", amount: -60, memo: null },
+        { categoryId: "cat-1", amount: -40, memo: "soap" },
+      ]);
+      expect(descriptor.rows[1].splits).toBeUndefined();
+      expect(action?.preview.rows?.[0].splits).toHaveLength(2);
+    });
+
+    it("individual create carries a split row's lines into its own card", async () => {
+      const result = await service.execute(userId, "manage_transactions", {
+        operation: "create",
+        approvalMode: "individual",
+        items: [
+          {
+            accountName: "Checking",
+            amount: -100,
+            date: "2026-01-15",
+            splits: [
+              { categoryName: "Groceries", amount: -60 },
+              { categoryName: "Household", amount: -40 },
+            ],
+          },
+          { accountName: "Checking", amount: -10, date: "2026-01-15" },
+        ],
+      });
+      const [split, plain] = result.pendingActions ?? [];
+      expect((split.descriptor as { splits?: unknown[] }).splits).toHaveLength(
+        2,
+      );
+      expect(
+        (plain.descriptor as { splits?: unknown[] }).splits,
+      ).toBeUndefined();
     });
 
     it("create of 2-5 items stays per-item by default", async () => {
@@ -2536,6 +3754,145 @@ describe("ToolExecutorService", () => {
       );
       expect(result.pendingAction?.type).toBe("update_transaction");
       expect(JSON.stringify(result.data)).not.toContain("signature-abc");
+    });
+
+    it("hands the tags to add and remove to the shared preview", async () => {
+      await service.execute(userId, "manage_transactions", {
+        operation: "update",
+        items: [
+          {
+            transactionId: TXID,
+            addTagNames: ["Trip"],
+            removeTagNames: ["Old"],
+          },
+        ],
+      });
+      expect(transactions.previewUpdate).toHaveBeenCalledWith(
+        userId,
+        TXID,
+        expect.objectContaining({
+          tagNames: ["Trip"],
+          removeTagNames: ["Old"],
+        }),
+      );
+    });
+
+    it("hands the split lines' tag changes to the shared preview", async () => {
+      const splitId = "22222222-2222-4222-8222-222222222222";
+      await service.execute(userId, "manage_transactions", {
+        operation: "update",
+        items: [
+          {
+            transactionId: TXID,
+            splitTags: [{ splitId, addTagNames: ["Trip"] }],
+          },
+        ],
+      });
+      expect(transactions.previewUpdate).toHaveBeenCalledWith(
+        userId,
+        TXID,
+        expect.objectContaining({
+          splitTags: [{ splitId, addNames: ["Trip"], removeNames: undefined }],
+        }),
+      );
+    });
+
+    describe("an empty splits list un-splits an investment's cash side", () => {
+      const unsplitPreview = {
+        transactionId: TXID,
+        accountName: "Brokerage Cash",
+        amount: -1000,
+        currencyCode: "USD",
+        transactionDate: "2026-02-01",
+        payeeName: null,
+        isReconciled: false,
+        revision: "R1",
+        lines: [
+          {
+            splitId: "s1",
+            categoryName: "Fees",
+            isTransfer: false,
+            transferAccountName: null,
+            transferLegReconciled: false,
+            amount: -10,
+            memo: null,
+          },
+          {
+            splitId: "s2",
+            categoryName: null,
+            isTransfer: true,
+            transferAccountName: "Checking",
+            transferLegReconciled: false,
+            amount: -990,
+            memo: null,
+          },
+        ],
+      };
+
+      beforeEach(() => {
+        transactions.previewUnsplitInvestmentCashLeg = jest
+          .fn()
+          .mockResolvedValue(unsplitPreview);
+      });
+
+      it("builds a delete_cash_leg_splits card from the shared preview, signed on its revision", async () => {
+        const result = await service.execute(userId, "manage_transactions", {
+          operation: "update",
+          items: [{ transactionId: TXID, splits: [] }],
+        });
+        expect(result.isError).toBeUndefined();
+        expect(
+          transactions.previewUnsplitInvestmentCashLeg,
+        ).toHaveBeenCalledWith(userId, TXID);
+        expect(transactions.previewUpdate).not.toHaveBeenCalled();
+        expect(result.pendingAction?.type).toBe("delete_cash_leg_splits");
+        expect(result.pendingAction?.descriptor).toMatchObject({
+          transactionId: TXID,
+          expectedRevision: "R1",
+        });
+        expect(result.pendingAction?.preview.cashLegSplitLines).toHaveLength(2);
+        expect(result.summary).toContain("2 split lines will be removed");
+      });
+
+      it("surfaces the precondition's refusal for a row that is not a split cash side", async () => {
+        transactions.previewUnsplitInvestmentCashLeg.mockRejectedValueOnce(
+          new BadRequestException(
+            "Only the cash side of an investment transaction is un-split this way. Edit the split lines of any other transaction in the register.",
+          ),
+        );
+        const result = await service.execute(userId, "manage_transactions", {
+          operation: "update",
+          items: [{ transactionId: TXID, splits: [] }],
+        });
+        expect(result.isError).toBe(true);
+        expect(result.pendingAction).toBeUndefined();
+        expect(JSON.stringify(result.data)).toContain("Only the cash side");
+      });
+
+      it("refuses it beside another change, an attachment included, before reading the row", async () => {
+        const result = await service.execute(userId, "manage_transactions", {
+          operation: "update",
+          items: [{ transactionId: TXID, splits: [], attachments: [1] }],
+        });
+        expect(result.isError).toBe(true);
+        expect(JSON.stringify(result.data)).toContain(
+          "single update of that transaction",
+        );
+        expect(
+          transactions.previewUnsplitInvestmentCashLeg,
+        ).not.toHaveBeenCalled();
+      });
+
+      it("is refused by the input schema on a create", async () => {
+        const result = await service.execute(userId, "manage_transactions", {
+          operation: "create",
+          items: [{ accountName: "Checking", amount: -5, splits: [] }],
+        });
+        expect(result.isError).toBe(true);
+        expect(
+          transactions.previewUnsplitInvestmentCashLeg,
+        ).not.toHaveBeenCalled();
+      });
     });
 
     it("auto-detects a transfer and builds an update_transfer card", async () => {
@@ -2970,6 +4327,121 @@ describe("ToolExecutorService", () => {
     });
   });
 
+  describe("manage_investment_transactions: charge lines and the income category", () => {
+    const TXID = "11111111-1111-4111-8111-111111111111";
+    const tax = { kind: "TAX", amount: 1.5, categoryId: "cat-wht", memo: null };
+
+    it("hands a dividend's tax line and income category to the shared prep and signs what it stated", async () => {
+      investmentTransactions.prepareCreateInvestmentSingle.mockResolvedValueOnce(
+        {
+          ...createInvestmentPreview,
+          action: "DIVIDEND",
+          quantity: null,
+          price: 10,
+          commission: 1.5,
+          totalAmount: 8.5,
+          grossAmount: 10,
+          chargeLines: [{ ...tax, categoryName: "Withholding" }],
+          incomeCategoryName: "Dividends",
+          statedCharges: [tax],
+          statedIncomeCategoryId: "cat-div",
+        },
+      );
+      const charges = [{ kind: "TAX", amount: 1.5, category: "Withholding" }];
+      const result = await service.execute(
+        userId,
+        "manage_investment_transactions",
+        {
+          operation: "create",
+          items: [
+            {
+              accountName: "Brokerage",
+              action: "DIVIDEND",
+              date: "2026-01-15",
+              security: "AAPL",
+              price: 10,
+              charges,
+              incomeCategory: "Dividends",
+            },
+          ],
+        },
+      );
+      expect(
+        investmentTransactions.prepareCreateInvestmentSingle,
+      ).toHaveBeenCalledWith(
+        userId,
+        expect.objectContaining({ charges, incomeCategory: "Dividends" }),
+      );
+      expect(result.pendingAction?.descriptor).toMatchObject({
+        charges: [tax],
+        incomeCategoryId: "cat-div",
+      });
+      expect(result.pendingAction?.preview).toMatchObject({
+        grossAmount: 10,
+        incomeCategoryName: "Dividends",
+        chargeLines: [expect.objectContaining({ categoryName: "Withholding" })],
+      });
+    });
+
+    it("a trade's two lines, and an edit that clears the income category, reach the prep", async () => {
+      const lines = [
+        { kind: "FEE", amount: 4.95, category: "Brokerage" },
+        { kind: "TAX", amount: 15 },
+      ];
+      await service.execute(userId, "manage_investment_transactions", {
+        operation: "update",
+        items: [{ transactionId: TXID, charges: lines, incomeCategory: "" }],
+      });
+      expect(
+        investmentTransactions.prepareUpdateInvestmentSingle,
+      ).toHaveBeenCalledWith(
+        userId,
+        expect.objectContaining({
+          transactionId: TXID,
+          charges: lines,
+          incomeCategory: "",
+        }),
+      );
+    });
+
+    it("refuses a malformed line before any preview", async () => {
+      const result = await service.execute(
+        userId,
+        "manage_investment_transactions",
+        {
+          operation: "create",
+          items: [
+            {
+              accountName: "Brokerage",
+              action: "BUY",
+              date: "2026-01-15",
+              security: "AAPL",
+              quantity: 1,
+              price: 1,
+              charges: [{ kind: "LEVY", amount: 1 }],
+            },
+          ],
+        },
+      );
+      expect(result.isError).toBe(true);
+      expect(
+        investmentTransactions.prepareCreateInvestmentSingle,
+      ).not.toHaveBeenCalled();
+    });
+
+    it("counts lines or an income category alone as an edit", async () => {
+      const result = await service.execute(
+        userId,
+        "manage_investment_transactions",
+        {
+          operation: "update",
+          items: [{ transactionId: TXID, incomeCategory: "Dividends" }],
+        },
+      );
+      expect(result.isError).toBeFalsy();
+    });
+  });
+
   describe("manage_investment_transactions (update, human-in-the-loop)", () => {
     const TXID = "11111111-1111-4111-8111-111111111111";
 
@@ -2984,11 +4456,14 @@ describe("ToolExecutorService", () => {
       );
 
       expect(
-        investmentTransactions.previewUpdateInvestmentTransaction,
+        investmentTransactions.prepareUpdateInvestmentSingle,
       ).toHaveBeenCalledWith(
         userId,
-        TXID,
-        expect.objectContaining({ action: "SELL", quantity: 5 }),
+        expect.objectContaining({
+          transactionId: TXID,
+          action: "SELL",
+          quantity: 5,
+        }),
       );
       expect(result.pendingAction?.type).toBe("update_investment_transaction");
       expect(result.pendingAction?.preview).toMatchObject({
@@ -2998,7 +4473,7 @@ describe("ToolExecutorService", () => {
     });
 
     it("single update surfaces a 4xx preview error", async () => {
-      investmentTransactions.previewUpdateInvestmentTransaction.mockRejectedValueOnce(
+      investmentTransactions.prepareUpdateInvestmentSingle.mockRejectedValueOnce(
         new BadRequestException("Investment transaction not found."),
       );
       const result = await service.execute(
@@ -3056,7 +4531,7 @@ describe("ToolExecutorService", () => {
     });
 
     it("bulk update (individual mode) skips failing rows and surfaces the count", async () => {
-      investmentTransactions.previewUpdateInvestmentTransaction
+      investmentTransactions.prepareUpdateInvestmentSingle
         .mockResolvedValueOnce({ ...updateInvestmentPreview })
         .mockRejectedValueOnce(new BadRequestException("bad row"));
       const result = await service.execute(
@@ -3305,6 +4780,83 @@ describe("ToolExecutorService", () => {
     });
   });
 
+  describe("list_tags", () => {
+    it("answers TagsService.getLlmTags and says the list was cut", async () => {
+      const result = await service.execute(userId, "list_tags", {
+        search: "tr",
+        limit: "1",
+      });
+      expect(tagsService.getLlmTags).toHaveBeenCalledWith(userId, {
+        search: "tr",
+        limit: 1,
+      });
+      expect(result.summary).toBe('1 tag matching "tr" (of 4).');
+      expect((result.data as any).tags[0].name).toBe("Trip");
+    });
+  });
+
+  describe("manage_tags (human-in-the-loop)", () => {
+    it("proposes one signed card for one item, writing nothing", async () => {
+      const result = await service.execute(userId, "manage_tags", {
+        operation: "update",
+        items: [{ name: "Trip", newName: "Travel" }],
+      });
+      expect(tagPrep.prepareOne).toHaveBeenCalledWith(userId, "update", {
+        name: "Trip",
+        newName: "Travel",
+      });
+      expect(result.pendingAction?.type).toBe("update_tag");
+      expect(result.pendingAction?.descriptor).toMatchObject({
+        tagId: "tag-1",
+        name: "Travel",
+      });
+      expect(result.summary).toContain('"Trip" (renaming it to "Travel")');
+      expect(JSON.stringify(result.data)).not.toContain("signature");
+    });
+
+    it("relays a refusal from the shared prep", async () => {
+      tagPrep.prepareOne.mockRejectedValueOnce(
+        new NotFoundException("Unknown tag: Trp. Did you mean: Trip?"),
+      );
+      const result = await service.execute(userId, "manage_tags", {
+        operation: "delete",
+        items: [{ name: "Trp" }],
+      });
+      expect(result.isError).toBe(true);
+      expect(result.summary).toContain("Did you mean: Trip?");
+    });
+
+    it("proposes one batch card for six items and one card each below that", async () => {
+      const six = ["A", "B", "C", "D", "E", "F"].map((name) => ({ name }));
+      const batch = await service.execute(userId, "manage_tags", {
+        operation: "delete",
+        items: six,
+      });
+      expect(batch.pendingAction?.type).toBe("batch_actions");
+      expect(batch.pendingAction?.descriptor).toMatchObject({
+        operation: "delete_tag",
+      });
+
+      const two = await service.execute(userId, "manage_tags", {
+        operation: "delete",
+        items: six.slice(0, 2),
+      });
+      expect(two.pendingActions?.map((a) => a.type)).toEqual([
+        "delete_tag",
+        "delete_tag",
+      ]);
+    });
+
+    it("refuses an update with nothing to change before preparing", async () => {
+      const result = await service.execute(userId, "manage_tags", {
+        operation: "update",
+        items: [{ name: "Trip" }],
+      });
+      expect(result.isError).toBe(true);
+      expect(tagPrep.prepareOne).not.toHaveBeenCalled();
+    });
+  });
+
   describe("manage_payees (human-in-the-loop)", () => {
     it("create returns a signed pending action", async () => {
       const result = await service.execute(userId, "manage_payees", {
@@ -3371,6 +4923,131 @@ describe("ToolExecutorService", () => {
 
       expect(payees.previewDeletePayee).toHaveBeenCalled();
       expect(result.pendingAction?.type).toBe("delete_payee");
+    });
+
+    it("update carries an alias edit and backfill onto the card and the descriptor (#3008)", async () => {
+      payees.previewUpdatePayee.mockResolvedValueOnce({
+        payeeId: "payee-1",
+        name: "Biedronka",
+        defaultCategoryId: "cat-1",
+        defaultCategoryName: "Groceries",
+        addAliases: ["BIEDRONKA*"],
+        removeAliases: [{ id: "alias-1", alias: "JMP 7495" }],
+        applyCategoryToTransactions: "uncategorized",
+        transactionsToCategorize: 270,
+      });
+
+      const result = await service.execute(userId, "manage_payees", {
+        operation: "update",
+        items: [
+          {
+            name: "Biedronka",
+            categoryName: "Groceries",
+            addAliases: ["BIEDRONKA*"],
+            removeAliases: ["JMP 7495"],
+            applyCategoryToUncategorized: true,
+          },
+        ],
+      });
+
+      expect(payees.previewUpdatePayee).toHaveBeenCalledWith(
+        userId,
+        expect.objectContaining({
+          addAliases: ["BIEDRONKA*"],
+          removeAliases: ["JMP 7495"],
+          applyCategoryToUncategorized: true,
+        }),
+      );
+      expect(result.pendingAction?.preview).toMatchObject({
+        addAliases: ["BIEDRONKA*"],
+        removeAliases: ["JMP 7495"],
+        transactionsToCategorize: 270,
+      });
+      expect(result.pendingAction?.descriptor).toMatchObject({
+        addAliases: ["BIEDRONKA*"],
+        removeAliasIds: ["alias-1"],
+        applyCategoryToTransactions: "uncategorized",
+      });
+      expect(result.summary).toContain("adding alias BIEDRONKA*");
+      expect(result.summary).toContain("categorizing 270 uncategorized");
+    });
+
+    it("merge returns a signed merge card naming what moves (#3008)", async () => {
+      const result = await service.execute(userId, "manage_payees", {
+        operation: "merge",
+        items: [{ name: "ROSSMANN 09", into: "Rossmann" }],
+      });
+
+      expect(payees.previewMergePayee).toHaveBeenCalledWith(userId, {
+        name: "ROSSMANN 09",
+        into: "Rossmann",
+        addAsAlias: undefined,
+      });
+      expect(result.pendingAction?.type).toBe("merge_payee");
+      expect(result.pendingAction?.descriptor).toMatchObject({
+        sourcePayeeId: "id-ROSSMANN 09",
+        targetPayeeId: "id-Rossmann",
+        addAsAlias: true,
+      });
+      expect(result.pendingAction?.preview).toMatchObject({
+        name: "ROSSMANN 09",
+        mergeTargetName: "Rossmann",
+        mergeTransactionCount: 14,
+        mergeAddsAlias: true,
+      });
+      expect(result.summary).toContain(
+        'merge payee "ROSSMANN 09" into "Rossmann"',
+      );
+    });
+
+    it("bulk merge returns one batch card and skips a chained merge (#3008)", async () => {
+      const result = await service.execute(userId, "manage_payees", {
+        operation: "merge",
+        items: [
+          { name: "ROSSMANN 09", into: "Rossmann" },
+          { name: "ROSSMANN 11", into: "Rossmann" },
+          { name: "Rossmann", into: "Rossmann PL" },
+        ],
+      });
+
+      expect(result.pendingAction?.type).toBe("batch_actions");
+      expect(result.pendingAction?.descriptor).toMatchObject({
+        operation: "merge_payee",
+        rows: [
+          { sourcePayeeId: "id-ROSSMANN 09", targetPayeeId: "id-Rossmann" },
+          { sourcePayeeId: "id-ROSSMANN 11", targetPayeeId: "id-Rossmann" },
+        ],
+      });
+      expect(result.summary).toContain("1 skipped");
+    });
+
+    it("individual merge returns one card per item (#3008)", async () => {
+      const result = await service.execute(userId, "manage_payees", {
+        operation: "merge",
+        items: [
+          { name: "ROSSMANN 09", into: "Rossmann" },
+          { name: "ROSSMANN 11", into: "Rossmann" },
+        ],
+        approvalMode: "individual",
+      });
+      expect(result.pendingActions?.map((a) => a.type)).toEqual([
+        "merge_payee",
+        "merge_payee",
+      ]);
+    });
+
+    it("merge reports a refused preview as a tool error, not a card (#3008)", async () => {
+      payees.previewMergePayee.mockRejectedValueOnce(
+        new BadRequestException("Cannot merge a payee into itself"),
+      );
+
+      const result = await service.execute(userId, "manage_payees", {
+        operation: "merge",
+        items: [{ name: "Rossmann", into: "Rossmann" }],
+      });
+
+      expect(result.pendingAction).toBeUndefined();
+      expect(JSON.stringify(result.data)).toContain("into itself");
     });
 
     it("bulk create returns one batch pending action", async () => {
@@ -3475,22 +5152,112 @@ describe("ToolExecutorService", () => {
       expect(securities.listSecuritiesInAccount).toHaveBeenCalledWith(
         userId,
         "acc-3",
+        "all",
       );
       expect(result.isError).toBeUndefined();
       expect(result.pendingAction).toBeUndefined();
       expect(result.data).toMatchObject({
         operation: "list",
         account: "Brokerage",
+        status: "all",
         count: 1,
         securities: [held],
       });
     });
 
-    it("errors without an accountName", async () => {
+    it("narrows the account's holdings by active state", async () => {
+      accounts.resolveBrokerageByNameOrId = jest.fn().mockResolvedValue({
+        match: { id: "acc-3", name: "Brokerage", currencyCode: "USD" },
+        candidates: [],
+      });
+      securities.listSecuritiesInAccount = jest.fn().mockResolvedValue([]);
+
+      const result = await service.execute(userId, "manage_securities", {
+        operation: "list",
+        accountName: "Brokerage",
+        status: "active",
+      });
+
+      expect(securities.listSecuritiesInAccount).toHaveBeenCalledWith(
+        userId,
+        "acc-3",
+        "active",
+      );
+      expect(result.summary).toBe("Brokerage holds 0 active securities.");
+    });
+
+    it("lists every security, by active state, without an accountName", async () => {
+      const retired = { symbol: "OLD", name: "Old Fund", isActive: false };
+      securities.listSecuritiesForLlm = jest.fn().mockResolvedValue({
+        securities: [retired],
+        totalCount: 1,
+        truncated: false,
+      });
+
+      const result = await service.execute(userId, "manage_securities", {
+        operation: "list",
+        status: "inactive",
+      });
+
+      expect(securities.listSecuritiesForLlm).toHaveBeenCalledWith(
+        userId,
+        "inactive",
+      );
+      expect(result.isError).toBeUndefined();
+      expect(result.data).toMatchObject({
+        operation: "list",
+        status: "inactive",
+        count: 1,
+        totalCount: 1,
+        truncated: false,
+        securities: [retired],
+      });
+      expect(result.summary).toBe("The user has 1 inactive security.");
+    });
+
+    it("lists every security, active or not, by default", async () => {
+      securities.listSecuritiesForLlm = jest.fn().mockResolvedValue({
+        securities: [],
+        totalCount: 0,
+        truncated: false,
+      });
+
       const result = await service.execute(userId, "manage_securities", {
         operation: "list",
       });
+
+      expect(securities.listSecuritiesForLlm).toHaveBeenCalledWith(
+        userId,
+        "all",
+      );
+      expect(result.summary).toBe("The user has 0 securities.");
+    });
+
+    it("says in the summary when the list was cut", async () => {
+      securities.listSecuritiesForLlm = jest.fn().mockResolvedValue({
+        securities: [{ symbol: "A" }, { symbol: "B" }],
+        totalCount: 250,
+        truncated: true,
+      });
+
+      const result = await service.execute(userId, "manage_securities", {
+        operation: "list",
+      });
+
+      expect(result.summary).toBe(
+        "The user has 250 securities; the first 2 by symbol are listed.",
+      );
+      expect(result.data).toMatchObject({ totalCount: 250, truncated: true });
+    });
+
+    it("refuses a status outside the enumerated filters", async () => {
+      securities.listSecuritiesForLlm = jest.fn();
+      const result = await service.execute(userId, "manage_securities", {
+        operation: "list",
+        status: "deleted",
+      });
       expect(result.isError).toBe(true);
+      expect(securities.listSecuritiesForLlm).not.toHaveBeenCalled();
     });
 
     it("errors on an unknown account", async () => {
@@ -3548,6 +5315,46 @@ describe("ToolExecutorService", () => {
       });
       expect(securities.previewUpdateSecurity).toHaveBeenCalled();
       expect(result.pendingAction?.type).toBe("update_security");
+    });
+
+    it("update carries a deactivation to the preview and the signed card", async () => {
+      securities.previewUpdateSecurity.mockResolvedValueOnce({
+        securityId: "sec-1",
+        symbol: "AAPL",
+        name: "Apple Inc.",
+        securityType: "STOCK",
+        exchange: "NASDAQ",
+        currencyCode: "USD",
+        isFavourite: false,
+        isActive: false,
+        countryWeightings: null,
+        assetWeightings: null,
+      });
+
+      const result = await service.execute(userId, "manage_securities", {
+        operation: "update",
+        items: [{ symbol: "AAPL", isActive: false }],
+      });
+
+      expect(securities.previewUpdateSecurity).toHaveBeenCalledWith(
+        userId,
+        expect.objectContaining({ query: "AAPL", isActive: false }),
+      );
+      expect(result.pendingAction?.descriptor).toMatchObject({
+        type: "update_security",
+        isActive: false,
+      });
+      expect(result.pendingAction?.preview).toMatchObject({ isActive: false });
+    });
+
+    it("update leaves the active state off a card that does not change it", async () => {
+      const result = await service.execute(userId, "manage_securities", {
+        operation: "update",
+        items: [{ symbol: "AAPL", isFavourite: true }],
+      });
+
+      expect(result.pendingAction?.descriptor).not.toHaveProperty("isActive");
+      expect(result.pendingAction?.preview).not.toHaveProperty("isActive");
     });
 
     it("update forwards a manual asset allocation as decimals", async () => {

@@ -13,16 +13,17 @@
     "summaryNetUnpriceable": "Satu atau beberapa jadwal tidak dapat dihitung nilainya",
     "summaryDueNow": "Jatuh Tempo Sekarang",
     "loadingText": "Memuat transaksi terjadwal...",
-    "chartUnavailable": "Grafik sementara tidak tersedia"
+    "chartUnavailable": "Grafik sementara tidak tersedia",
+    "eyebrow": "Berulang"
   },
   "viewTabs": {
     "filterLabel": "Jenis jadwal",
     "filterAll": "Semua ({count})",
     "filterBills": "Tagihan ({count})",
     "filterDeposits": "Setoran ({count})",
-    "todayButton": "Hari Ini",
-    "previousMonth": "Bulan sebelumnya",
-    "nextMonth": "Bulan berikutnya"
+    "chipBills": "Tagihan",
+    "chipDeposits": "Setoran",
+    "clearType": "Tampilkan semua jenis jadwal"
   },
   "form": {
     "titleNew": "Transaksi Terjadwal Baru",
@@ -55,7 +56,15 @@
     "legendAriaLabel": "Garis prakiraan",
     "tooltipTransactionForAccount": "{name} ({account})",
     "unavailableMissingRates": "Prakiraan ini tidak dapat ditampilkan dalam {displayCurrency}: tidak ada nilai tukar untuk {currencies}, dan saldo proyeksi dibangun dari setiap hari sebelumnya. Tambahkan kurs, atau pilih akun satu mata uang.",
-    "untitledTransaction": "Transaksi"
+    "untitledTransaction": "Transaksi",
+    "tooltipEstimated": "(perkiraan)",
+    "unavailableUnknownEstimates": "Perkiraan arus kas ini belum dapat ditampilkan: jumlah perkiraan salah satu tagihan di dalamnya tidak diketahui, dan saldo proyeksi dibangun dari setiap hari sebelumnya. Masukkan jumlah kejadian itu, atau nonaktifkan Perkirakan pada tagihan.",
+    "unknownEstimateItem": "{name}: {reason}",
+    "unavailableUnknownLoanPrincipal": "Prakiraan tidak dapat ditampilkan karena porsi pokok salah satu angsuran dalam periode ini belum diketahui.",
+    "unknownLoanPrincipalItem": "{name}: {reason}",
+    "loanProjectionsFailed": "Pembayaran pinjaman untuk {names} gagal dimuat.",
+    "loanProjectionsRetry": "Coba lagi",
+    "unavailableCrossCurrencyCredits": "Prakiraan ini belum dapat ditampilkan: sebagian pembayaran masuk ke akun dengan mata uang lain, dan jumlah yang diterima ditetapkan saat pembayaran dicatat, sehingga tidak dapat diproyeksikan sebelumnya. Terpengaruh: {names}."
   },
   "calendar": {
     "days": {
@@ -74,5 +83,18 @@
     "notFound": "Pembayaran terjadwal tidak ditemukan",
     "loadFailed": "Gagal memuat transaksi terjadwal",
     "overridesDeleteFailed": "Gagal menghapus penimpaan"
+  },
+  "toolbar": {
+    "showing": "Menampilkan <b>{shown}</b> dari <b>{total}</b> tagihan dan setoran",
+    "exportButton": "Ekspor",
+    "exportTitle": "Ekspor tagihan dan setoran ke CSV",
+    "exported": "{count, plural, one {Diekspor # jadwal} other {Diekspor # jadwal}}"
+  },
+  "outlook": {
+    "title": "Empat belas hari ke depan",
+    "stripLabel": "Tagihan dan setoran terjadwal selama empat belas hari ke depan: uang masuk di atas garis, uang keluar di bawahnya",
+    "today": "Hari ini",
+    "nextUpOn": "Berikutnya, {date}",
+    "daysLabel": "Empat belas hari ke depan, satu chip per hari"
   }
 }

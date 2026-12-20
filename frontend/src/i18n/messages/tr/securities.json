@@ -116,6 +116,8 @@
     "exchangeLabel": "Borsa",
     "currencyLabel": "Para Birimi",
     "currencyNotConfigured": "{code} — para birimlerinizde yok",
+    "currencyPlaceholder": "Para birimi seçin...",
+    "currencyNotReported": "Sağlayıcı bu kripto paranın para birimini bildirmedi. Kotasyonunun yapıldığı fiat para birimini seçin.",
     "quoteProviderLabel": "Fiyat Teklifi Sağlayıcısı",
     "skipPriceUpdatesLabel": "Otomatik fiyat güncellemelerini devre dışı bırak",
     "skipPriceUpdatesHelp": "Monize bu menkul kıymet için fiyat almayacak. Hiçbir sağlayıcının fiyatlayamadığı bir menkul kıymet için bunu kullanın; kendi girdiğiniz fiyatlar yine de sayılır. Farklı bir fiyat sağlayıcısı veya MSN Enstrüman Kimliği seçmek güncellemeleri yeniden açar.",
@@ -145,7 +147,8 @@
       "msn": "MSN",
       "lse": "LSE",
       "deutsche_boerse": "Deutsche Börse",
-      "bond_engine": "Tahvil motoru"
+      "bond_engine": "Tahvil motoru",
+      "html_table": "Web sayfasındaki tablo"
     },
     "types": {
       "select": "Tür seçin...",
@@ -211,7 +214,26 @@
     "bondAutoFetchHelp": "Açıkken Monize her gün bu tahvil türünün yeni serilerini resmi kaynaktan okur; böylece seriyi önceden getirmeden bir alımı kaydedebilirsiniz.",
     "bondCountryLabel": "Ülke",
     "bondCountryOther": "Diğer",
-    "bondCountryOtherInfo": "Diğer ülkelerin tahvilleri için destek, projenin <link>GitHub</link> sayfasından talep edilebilir."
+    "bondCountryOtherInfo": "Diğer ülkelerin tahvilleri için destek, projenin <link>GitHub</link> sayfasından talep edilebilir.",
+    "quoteTable": {
+      "urlLabel": "Fiyat tablosu web sayfası",
+      "urlHelp": "Sayfada, başlığında bir tarih sütunu ve bir kapanış fiyatı sütunu bulunan bir tablo olmalı.",
+      "test": "Test et",
+      "previewFailed": "Sayfa okunamadı.",
+      "summary": "{first} ile {last} arasında {count, plural, one {# gün} other {# gün}}",
+      "columns": "Kullanılan sütunlar: {columns}",
+      "currency": "Sayfada belirtilen para birimi: {currency}",
+      "noCurrency": "Sayfada para birimi yok; fiyatlar menkul kıymetin para biriminde saklanır.",
+      "skipped": "{count, plural, one {Okunamayan # satır atlandı} other {Okunamayan # satır atlandı}}",
+      "headers": {
+        "date": "Tarih",
+        "open": "Açılış",
+        "high": "Yüksek",
+        "low": "Düşük",
+        "close": "Kapanış",
+        "volume": "Hacim"
+      }
+    }
   },
   "priceForm": {
     "dateLabel": "Tarih",
@@ -276,6 +298,7 @@
     "allAccounts": "Tüm hesaplar ({shares})",
     "accountClosed": "{name} (kapalı)",
     "addTransaction": "+ İşlem ekle",
+    "inactiveLocked": "{symbol} devre dışı bırakıldığı için işlemleri eklenemez, değiştirilemez veya silinemez. Önce Menkul Kıymetler sayfasında etkinleştirin.",
     "loading": "İşlemler yükleniyor...",
     "emptyAll": "Bu menkul kıymet için işlem yok.",
     "emptyAccount": "Seçilen hesapta bu menkul kıymet için işlem yok.",
@@ -308,7 +331,17 @@
       "CAPITAL_GAIN_SHORT": "Kısa Vadeli Sermaye Kazancı",
       "CAPITAL_GAIN_LONG": "Uzun Vadeli Sermaye Kazancı",
       "REDEEM": "CD/Tahvil İtfası",
-      "RETURN_OF_CAPITAL": "Sermaye İadesi"
+      "RETURN_OF_CAPITAL": "Sermaye İadesi",
+      "SHORT_SELL": "Açığa Sat",
+      "BUY_TO_COVER": "Açığı Kapat",
+      "CAPITAL_GAIN_MEDIUM": "Orta Vadeli Sermaye Kazancı",
+      "REINVEST_CAPITAL_GAIN_MEDIUM": "Orta Vadeli Kazancı Yeniden Yatır",
+      "MISC_INCOME": "Diğer Gelir",
+      "MISC_EXPENSE": "Diğer Gider",
+      "OPTION_GRANT": "Opsiyon Tahsisi",
+      "OPTION_VEST": "Opsiyon Hak Kazanımı",
+      "OPTION_EXERCISE": "Opsiyon Kullanımı",
+      "OPTION_EXPIRE": "Opsiyon Sona Ermesi"
     },
     "toasts": {
       "loadHistoryFailed": "Geçmiş yüklenemedi",
@@ -358,7 +391,9 @@
     "nameMax": "Ad 255 karakter veya daha az olmalıdır",
     "currencyRequired": "Para birimi zorunludur",
     "bondProgramRequired": "Tahvil türü zorunludur",
-    "descriptionMax": "Açıklama en fazla 5000 karakter olabilir"
+    "descriptionMax": "Açıklama en fazla 5000 karakter olabilir",
+    "quoteUrlRequired": "Fiyat tablosunun bulunduğu sayfayı girin.",
+    "quoteUrlInvalid": "http:// veya https:// ile başlayan tam bir adres girin."
   },
   "priceValidation": {
     "dateRequired": "Tarih zorunludur",

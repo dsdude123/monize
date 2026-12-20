@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { InvestmentGainNote } from '@/components/reports/TradingChargesNote';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
 import { ReportDetailHeader } from '@/components/reports/ReportDetailHeader';
@@ -9,6 +10,7 @@ import { DateInput } from '@/components/ui/DateInput';
 import { MultiSelect } from '@/components/ui/MultiSelect';
 import { SortableHeader } from '@/components/ui/SortableHeader';
 import { ReportToolbarActions } from '@/components/reports/ReportToolbarActions';
+import { ReportToolbar } from '@/components/reports/ReportToolbar';
 import { investmentReportsApi } from '@/lib/investment-reports';
 import { accountsApi } from '@/lib/accounts';
 import { Account } from '@/types/account';
@@ -18,6 +20,7 @@ import {
   InvestmentReportRow,
   InvestmentGroupBy,
   INVESTMENT_COLUMN_MAP,
+  investmentColumnLabel,
   InvestmentColumnType,
   InvestmentCellValue,
 } from '@/types/investment-report';
@@ -25,13 +28,21 @@ import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { useDateFormat } from '@/hooks/useDateFormat';
 import { useSortableTable, compareValues } from '@/hooks/useSortableTable';
 import { exportToCsv } from '@/lib/csv-export';
+import { roundToCurrencyPlaces } from '@/lib/format';
 import { createLogger } from '@/lib/logger';
 import { getErrorMessage } from '@/lib/errors';
 import { useTranslations } from 'next-intl';
+import { useMainAccountName } from '@/hooks/useMainAccountName';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { PartialTotal } from '@/components/ui/PartialTotal';
 import type { ConvertedTotal } from '@/lib/currency-total';
 import { SEGMENTED_GROUP_CLASS, segmentClass } from '@/components/ui/segmented-control';
+import { useAccountPickerIcon } from '@/components/accounts/shared/AccountPickerIcon';
+import { CARD_CLASS } from '@/components/ui/Card';
+import { PivotTable } from '@/components/reports/PivotTable';
+import { usePivotPresentation } from '@/components/reports/usePivotPresentation';
+import { transposePivot } from '@/lib/pivot-table';
+import { pivotAxisLabel } from '@/lib/pivot-labels';
 
 const logger = createLogger('InvestmentReportViewer');
 
@@ -50,9 +61,11 @@ interface InvestmentReportViewerProps {
 export function InvestmentReportViewer({ reportId }: InvestmentReportViewerProps) {
   const t = useTranslations('reports');
   const tc = useTranslations('common');
+  const mainAccountName = useMainAccountName();
   const router = useRouter();
   const { formatNumber, formatPercent, formatCurrency, formatQuantity } = useNumberFormat();
   const { formatDate } = useDateFormat();
+  const accountIcon = useAccountPickerIcon();
   const [report, setReport] = useState<InvestmentReport | null>(null);
   const [result, setResult] = useState<InvestmentReportResult | null>(null);
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -77,6 +90,8 @@ export function InvestmentReportViewer({ reportId }: InvestmentReportViewerProps
   // Show monetary values in each holding's own currency, or convert to the
   // user's base currency.
   const [currencyMode, setCurrencyMode] = useState<'native' | 'base'>('native');
+  // Rows and columns of a pivot report swapped on screen; the export follows it.
+  const [pivotSwapped, setPivotSwapped] = useState(false);
 
   const { sortField, sortDirection, handleSort } = useSortableTable<string>(
     'reports.investment.table.sort',
@@ -232,7 +247,7 @@ export function InvestmentReportViewer({ reportId }: InvestmentReportViewerProps
     const grouped = result.groupBy !== InvestmentGroupBy.NONE;
     const headers = [
       ...(grouped ? [groupHeadings[result.groupBy]] : []),
-      ...cols.map((key) => INVESTMENT_COLUMN_MAP[key]?.label ?? key),
+      ...cols.map((key) => investmentColumnLabel(t, key)),
     ];
     const rows = result.groups.flatMap((g) =>
       g.rows.map((row) => [
@@ -241,14 +256,16 @@ export function InvestmentReportViewer({ reportId }: InvestmentReportViewerProps
           const v = row.values[key];
           if (v === null || v === undefined) return '';
           // Mirror the on-screen currency mode in the exported numbers,
-          // including the unknown marker for a row with no rate to base.
+          // including the unknown marker for a row with no rate to base. The
+          // product is a figure the client works out, so it is rounded once at
+          // the base currency's places, the figure the cell shows.
           if (
             currencyMode === 'base' &&
             INVESTMENT_COLUMN_MAP[key]?.type === 'currency'
           ) {
             return row.baseExchangeRate === null
               ? ''
-              : Number(v) * row.baseExchangeRate;
+              : roundToCurrencyPlaces(Number(v) * row.baseExchangeRate, result.baseCurrency);
           }
           return v;
         }),
@@ -257,6 +274,24 @@ export function InvestmentReportViewer({ reportId }: InvestmentReportViewerProps
     const filename = `${report?.name.replace(/[^a-zA-Z0-9]/g, '-').toLowerCase() || 'investment-report'}`;
     exportToCsv(filename, headers, rows);
   };
+
+  // A pivot report's figures are all its measure in the base currency.
+  const pivotPresentation = {
+    formatValue: (value: number) =>
+      result?.pivot?.measure === 'count' ? formatNumber(value, 0) : formatCurrency(value, result?.baseCurrency),
+    headerLabel: (_axis: unknown, header: { label: string }) => header.label,
+    fieldLabel: (axis: { field: string }) => pivotAxisLabel(t, axis, 'investmentPivotField'),
+  };
+  const resultPivot = result?.pivot ?? null;
+  const shownPivot = useMemo(
+    () => (resultPivot && pivotSwapped ? transposePivot(resultPivot) : resultPivot),
+    [resultPivot, pivotSwapped],
+  );
+  const exportName = report?.name.replace(/[^a-zA-Z0-9]/g, '-').toLowerCase() || 'investment-report';
+  const pivotView = usePivotPresentation(shownPivot, pivotPresentation, {
+    title: report?.name ?? '',
+    filename: exportName,
+  });
 
   if (isLoading) {
     return (
@@ -316,21 +351,25 @@ export function InvestmentReportViewer({ reportId }: InvestmentReportViewerProps
       />
 
       {/* Controls */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-4 sm:p-6">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div className="flex flex-wrap items-end gap-4">
+      <div className={`${CARD_CLASS} p-4 sm:p-6`}>
+        <ReportToolbar
+          align="end"
+          account={
             <div className="w-56">
               <span className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                 {t('investmentReportViewer.accountsLabel')}
               </span>
               <MultiSelect
+                menuFitsOptions
                 ariaLabel={t('investmentReportViewer.accountsLabel')}
                 placeholder={t('investmentReportViewer.accountsPlaceholder')}
-                options={accounts.map((a) => ({ value: a.id, label: a.name }))}
+                options={accounts.map((a) => ({ value: a.id, label: mainAccountName(a.name), icon: accountIcon(a) }))}
                 value={selectedAccountIds}
                 onChange={setSelectedAccountIds}
               />
             </div>
+          }
+          dateRange={
             <div className="w-48">
               <DateInput
                 label={t('investmentReportViewer.labelAsOfDate')}
@@ -339,6 +378,33 @@ export function InvestmentReportViewer({ reportId }: InvestmentReportViewerProps
                 onDateChange={(date) => setAsOfOverride(date)}
               />
             </div>
+          }
+          actions={
+            <>
+              {/* CSV only: a custom report is rows, and the viewer draws no chart
+                  to put in a PDF. */}
+              {result?.pivot ? (
+                <ReportToolbarActions
+                  onRefreshComplete={executeReport}
+                  onExportCsv={pivotView.onExportCsv}
+                  onExportPdf={pivotView.onExportPdf}
+                  disabled={isExecuting || runFailed || result.rowCount === 0}
+                  className="sm:self-auto"
+                />
+              ) : (
+                <ReportToolbarActions
+                  onRefreshComplete={executeReport}
+                  onExportCsv={handleExportCsv}
+                  disabled={isExecuting || runFailed || !result || result.rowCount === 0}
+                  className="sm:self-auto"
+                />
+              )}
+            </>
+          }
+        >
+          {/* A pivot is in the base currency throughout: its figures sum
+              holdings in different currencies. */}
+          {!result?.pivot && (
             <div>
               <span className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                 {t('investmentReportViewer.currencyLabel')}
@@ -362,20 +428,12 @@ export function InvestmentReportViewer({ reportId }: InvestmentReportViewerProps
                   aria-pressed={currencyMode === 'base'}
                   className={segmentClass(currencyMode === 'base')}
                 >
-                  {result?.baseCurrency || 'Base'}
+                  {result?.baseCurrency || t('investmentReportViewer.currencyBase')}
                 </button>
               </div>
             </div>
-          </div>
-          {/* CSV only: a custom report is rows, and the viewer draws no chart
-              to put in a PDF. */}
-          <ReportToolbarActions
-            onRefreshComplete={executeReport}
-            onExportCsv={handleExportCsv}
-            disabled={isExecuting || runFailed || !result || result.rowCount === 0}
-            className="sm:self-auto"
-          />
-        </div>
+          )}
+        </ReportToolbar>
         <p className="mt-3 text-xs text-gray-500 dark:text-gray-400">
           {asOfOverride ? (
             <button
@@ -389,7 +447,7 @@ export function InvestmentReportViewer({ reportId }: InvestmentReportViewerProps
             t('investmentReportViewer.showingLatest')
           )}
           {' · '}
-          {currencyMode === 'base' && result
+          {(currencyMode === 'base' || result?.pivot) && result
             ? t('investmentReportViewer.baseNote', { currency: result.baseCurrency })
             : t('investmentReportViewer.nativeNote')}
         </p>
@@ -415,18 +473,21 @@ export function InvestmentReportViewer({ reportId }: InvestmentReportViewerProps
             })}
           </p>
         )}
+        {/* The Fees and taxes column and the gains are the gain side of a
+            trading charge's double view (INV-CHARGE-006). */}
+        <InvestmentGainNote className="mt-1" />
       </div>
 
       {/* Results */}
       {isExecuting && !result ? (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-12">
+        <div className={`${CARD_CLASS} p-12`}>
           <div className="flex flex-col items-center justify-center">
             <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mb-4"></div>
             <p className="text-gray-500 dark:text-gray-400">{t('investmentReportViewer.generating')}</p>
           </div>
         </div>
       ) : result ? (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-4 sm:p-6">
+        <div className={`${CARD_CLASS} p-4 sm:p-6`}>
           <div className="flex items-center justify-between mb-4">
             <span className="text-sm text-gray-500 dark:text-gray-400">
               {t('investmentReportViewer.asOf', { date: formatDate(result.asOfDate) })} · {t('investmentReportViewer.holdingCount', { count: result.rowCount })}
@@ -443,6 +504,16 @@ export function InvestmentReportViewer({ reportId }: InvestmentReportViewerProps
             <div className="py-12 text-center text-gray-500 dark:text-gray-400">
               {t('investmentReportViewer.noHoldings')}
             </div>
+          ) : result.pivot ? (
+            <PivotTable
+              pivot={result.pivot}
+              {...pivotPresentation}
+              title={report.name}
+              exportFilename={exportName}
+              swapped={pivotSwapped}
+              onSwappedChange={setPivotSwapped}
+              showExport={false}
+            />
           ) : (
             <div className="overflow-x-auto">
               {/* A single table (one header, one tbody per group) so every group
@@ -463,7 +534,7 @@ export function InvestmentReportViewer({ reportId }: InvestmentReportViewerProps
                           align={numeric ? 'right' : 'left'}
                           className="px-3 py-2 text-xs font-medium text-gray-500 dark:text-gray-400 uppercase whitespace-nowrap"
                         >
-                          {col?.label ?? key}
+                          {investmentColumnLabel(t, key)}
                         </SortableHeader>
                       );
                     })}

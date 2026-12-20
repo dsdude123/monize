@@ -64,6 +64,7 @@
       "tag": "Etiqueta",
       "account": "Conta",
       "scheduled_transaction": "Agendada",
+      "scheduled_posting": "Agendada",
       "security": "Título",
       "budget": "Orçamento",
       "custom_report": "Relatório"
@@ -86,7 +87,17 @@
       "CAPITAL_GAIN_SHORT": "Rendimento de capital de curto prazo",
       "CAPITAL_GAIN_LONG": "Rendimento de capital de longo prazo",
       "REDEEM": "Resgate de CD/título",
-      "RETURN_OF_CAPITAL": "Devolução de capital"
+      "RETURN_OF_CAPITAL": "Devolução de capital",
+      "SHORT_SELL": "Venda a descoberto",
+      "BUY_TO_COVER": "Recompra para cobertura",
+      "CAPITAL_GAIN_MEDIUM": "Rendimento de capital de médio prazo",
+      "REINVEST_CAPITAL_GAIN_MEDIUM": "Reinvestimento de rendimento de médio prazo",
+      "MISC_INCOME": "Outras receitas",
+      "MISC_EXPENSE": "Outras despesas",
+      "OPTION_GRANT": "Outorga de opções",
+      "OPTION_VEST": "Aquisição de direitos de opções",
+      "OPTION_EXERCISE": "Exercício de opções",
+      "OPTION_EXPIRE": "Expiração de opções"
     },
     "descriptions": {
       "createdAccount": "Conta \"{name}\" criada",
@@ -114,6 +125,7 @@
       "createdScheduledTransaction": "Transação agendada \"{name}\" criada",
       "updatedScheduledTransaction": "Transação agendada \"{name}\" atualizada",
       "deletedScheduledTransaction": "Transação agendada \"{name}\" excluída",
+      "postedScheduledTransaction": "Transação agendada \"{name}\" lançada",
       "createdSecurity": "Título \"{symbol}\" criado",
       "updatedSecurity": "Título \"{symbol}\" atualizado",
       "deletedSecurity": "Título \"{symbol}\" excluído",
@@ -125,8 +137,12 @@
       "deletedTransaction": "Transação {payee} {amount} excluída",
       "convertedToTransfer": "Transação {payee} {amount} convertida em transferência",
       "convertedToTransaction": "Transferência {payee} {amount} convertida em transação",
+      "confirmedTransactionAmount": "Valor estimado de {payee} {amount} confirmado",
       "bulkUpdatedTransactions": "Atualização em massa de {count, plural, one {# transação} other {# transações}}",
       "createdTransfer": "Transferência {amount} de {from} para {to} criada",
+      "editedTransfer": "Transferência editada",
+      "changedTransferStatus": "Status de uma transferência alterado",
+      "deletedTransfer": "Transferência excluída",
       "createdInvestmentTransaction": "Transação {action} criada",
       "updatedInvestmentTransaction": "Transação {action} atualizada",
       "deletedInvestmentTransaction": "Transação {action} excluída",
@@ -135,11 +151,13 @@
       "ranTransactionRule": "Regra “{name}” executada em {count, plural, one {# transação} other {# transações}}"
     },
     "undonePrefix": "Desfeito: {description}",
-    "redonePrefix": "Refeito: {description}"
+    "redonePrefix": "Refeito: {description}",
+    "deletedTransactionsLink": "Transações excluídas"
   },
   "pageHeader": {
-    "helpAriaLabel": "Abrir a documentação do Monize para obter ajuda com esta seção",
-    "helpTooltip": "Abrir a documentação do Monize para obter ajuda com esta seção"
+    "helpAriaLabel": "Ajuda para esta página",
+    "helpTooltip": "Ajuda para esta página",
+    "collapsedTitleWithContext": "{title} – {context}"
   },
   "bootSplash": {
     "loading": "Carregando o Monize",

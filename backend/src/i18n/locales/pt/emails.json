@@ -20,6 +20,8 @@
     "typeExpense": "Despesa",
     "typeUnknown": "Sentido desconhecido",
     "amountUnavailable": "Valor não disponível",
+    "estimated": "Estimado",
+    "estimateUnknown": "Estimativa desconhecida: introduza o montante ao lançar",
     "button": "Ver Faturas &amp; Depósitos"
   },
   "mortgageReminder": {
@@ -82,7 +84,7 @@
     "labelBudgeted": "Orçamentado",
     "labelSpent": "Gasto",
     "labelRemaining": "Restante",
-    "percentUsed": "{{ percent }}% utilizado",
+    "percentUsed": "{{ percent }} utilizado",
     "topCategories": "Principais categorias",
     "button": "Ver painel de orçamento"
   },
@@ -300,10 +302,14 @@
       "flexMessage": "O grupo flexível «{{ group }}» utilizou {{ spent }} do orçamento conjunto de {{ budgeted }} ({{ percent }}%).",
       "incomeTitle": "Rendimento abaixo do esperado",
       "incomeMessage": "O seu rendimento real ({{ actual }}) corresponde a {{ ratio }}% do rendimento esperado ({{ expected }}) nesta fase do período.",
+      "netActivityTitle": "Atividade do orçamento",
+      "netSpendingMessage": "Despesa líquida: {{ spent }}. Orçamento: {{ budgeted }}.",
+      "netIncomeMessage": "Rendimento líquido: {{ actual }}. Rendimento previsto até à data: {{ expected }}.",
       "milestoneTitle": "Orçamento dentro do previsto",
       "milestoneMessage": "Decorreu {{ progress }}% do período e utilizou apenas {{ percent }}% do orçamento total. Continue assim!",
       "seasonalTitle": "Prevê-se um aumento sazonal em {{ category }}",
-      "seasonalMessage": "No último mês de {{ month }}, gastou {{ increase }} vezes o habitual em {{ category }}. Considere ajustar o orçamento."
+      "seasonalMessage": "No último mês de {{ month }}, gastou {{ increase }} vezes o habitual em {{ category }}. Considere ajustar o orçamento.",
+      "floatLineName": "Fundo flexível"
     },
     "priceMovement": {
       "title": "Alerta de variação do preço: {{ symbol }} ({{ percent }}%)",
@@ -323,7 +329,9 @@
       "importedTitle": "{{ institution }}: novas transações importadas",
       "importedMessage": "Transações importadas de {{ institution }} pela sincronização diária: {{ imported }}.",
       "importedNoneTitle": "{{ institution }}: sem novas transações",
-      "importedNoneMessage": "A sincronização diária de {{ institution }} não encontrou novas transações."
+      "importedNoneMessage": "A sincronização diária de {{ institution }} não encontrou novas transações.",
+      "duplicatesHeldTitle": "{{ institution }}: possíveis duplicados para rever",
+      "duplicatesHeldMessage": "A sincronização diária de {{ institution }} reteve transações que parecem outras que já estão nas suas contas: {{ held }}. Abra as definições de sincronização bancária para decidir o que fazer com elas."
     },
     "bond": {
       "maturitySoonTitle": "{{ series }} vence em {{ date }}",
@@ -341,6 +349,7 @@
         "RATE_UNKNOWN": "uma taxa de que depende ainda não está publicada",
         "TERMS_INCOMPLETE": "as condições da série estão incompletas",
         "PURCHASE_OUTSIDE_SALE_WINDOW": "uma data de compra está fora do período de venda da série",
+        "PURCHASE_AFTER_MATURITY": "uma data de compra é igual ou posterior ao vencimento da série",
         "other": "não pode ser calculado a partir dos dados guardados"
       },
       "benchmarkTitle": "{{ benchmark }}: nova observação {{ observation }}",
@@ -357,6 +366,7 @@
         "observationNoPublisher": "a observação {{ observation }} de {{ benchmark }} não está guardada: ainda não foi publicada ou o feed não foi obtido desde então; atualize na página da obrigação",
         "terms": "as condições de {{ series }} estão incompletas; atualize a série na página da obrigação",
         "purchase": "uma compra de {{ series }} em {{ date }} está fora do seu período de venda ({{ from }} a {{ to }}); corrija a data de compra",
+        "purchaseAfterMaturity": "uma compra de {{ series }} em {{ date }} é igual ou posterior ao seu vencimento ({{ maturity }}); corrija a data de compra",
         "lots": "os lotes não podem ser derivados do registo ({{ code }}); corrija o registo",
         "lotsRow": "{{ action }} de {{ date }}: não é possível derivar os lotes ({{ code }}); corrija a transação",
         "lotsRowSeries": "{{ action }} de {{ date }}: sem série atribuída ({{ code }}); escolha a série nessa transação",
@@ -389,6 +399,14 @@
       "expiringMessage": "A garantia de {{ name }} expira em {{ date }}. Abra-a para rever os documentos ou registar uma reclamação.",
       "todayTitle": "{{ name }}: a garantia expira hoje",
       "todayMessage": "A garantia de {{ name }} expira hoje, {{ date }}. Abra-a para rever os documentos ou registar uma reclamação."
+    },
+    "security": {
+      "oauthTitle": "Nova aplicação ligada: {{ clientName }}",
+      "oauthMessage": "A aplicação {{ clientName }} acabou de receber acesso à sua conta Monize. Se não foi você, altere já a sua palavra-passe: isso revoga o acesso de todas as aplicações ligadas.",
+      "oauthConnectedTitle": "Nova aplicação ligada à sua conta Monize",
+      "oauthConnectedMessage": "Foi concedido acesso a uma aplicação que se chama a si própria {{ clientName }}, e as suas autorizações são enviadas para {{ destination }}. Se não foi você, revogue-a em Definições, em «Aplicações ligadas».",
+      "relayTitle": "Uma nova ligação respondeu ao seu chat de IA",
+      "relayMessage": "Uma ligação que nunca tinha respondido ao seu chat de IA do Monize acabou de recolher um pedido. Se não ligou este assistente, altere a sua palavra-passe."
     },
     "payrollDeduction": {
       "resetTitle": "{{ category }}: confirme o máximo do próximo ano",

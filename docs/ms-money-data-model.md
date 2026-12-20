@@ -58,8 +58,13 @@ arrive as JavaScript `Date` objects and need no parsing.
 | `LOT` | Tax lots -- Money's authoritative record of share ownership |
 | `BILL` | Scheduled transaction instances |
 
-Not every table exists in every Money version. `BILL` is absent from Money 2001
-entirely, which is what crash-looped the proof of concept. Monize reads every
+Not every table exists in every Money version. `BILL` is absent from Money 2000
+and 2001 entirely, which is what crash-looped the proof of concept. Those
+versions keep a scheduled series as Money 97-99 do: a `TRN` recurrence template
+(`frq != -1`) whose `htrnSrc` names one pending instance, a `frq = -1` row dated
+at the next due date that is not in Money's register or its balance. The
+instance's `grftt` is not the Money Plus layout (0x9800 on a German Money 2000
+file, against 0x8800 on its template), so it is identified by the link. Monize reads every
 table through `getTableOrNull` and every column through a spec with a declared
 default, so an absent table yields zero rows and an absent column yields the
 default -- both reported rather than thrown (`tables/table-reader.ts`).
@@ -108,7 +113,7 @@ file. Monize's reader takes a list of column aliases, newest first.
 |-------|-------------|
 | `hcrncDef` | FK to `CRNC` -- **the file's base currency** |
 | `hcrncCur` | Display currency. Null in every file examined |
-| `lcid` | Windows locale id |
+| `lcid` | Windows locale id. It also chooses the tax-line catalogue (see TXSRC): 1033 US, 4105 US and Canada, anything else none |
 
 > **Addition.** The original has no `DHD` section. The base currency has to come
 > from here: hardcoding a fallback is what left the proof of concept importing a
@@ -121,6 +126,7 @@ file. Monize's reader takes a list of column aliases, newest first.
 | `hpay` | Primary key |
 | `szFull` | Payee name |
 | `fHidden` | Hidden flag |
+| `szAls` | Abbreviation (the payee dialog's short name); imported as one of the payee's abbreviations |
 
 Money keeps degenerate rows -- `#`, `*`, names that are empty once trimmed --
 which are internal placeholders and never real payees.
@@ -134,19 +140,31 @@ which are internal placeholders and never real payees.
 | `szFull` | Category name |
 | `hcatParent` | FK to parent category (null for the two roots, and for a classification's top-level items) |
 | `nLevel` | Depth (0 = root, and 0 for a classification's top-level items) |
-| `lType` | Income/expense classification -- see below |
-| `fTax` | Tax-related flag |
+| `lType` | Income/expense classification, and the category's Mark as -- see below |
+| `lConcept` | Category group id -- see "Category groups, marks and tax settings" below |
+| `fTax` | Include on Tax Reports. Its tax line, if any, lives in `TXSRC` and survives with it off |
+| `szAls` | Abbreviation (the dialog's short name) |
+| `mComment` | Comment |
 
 Sort by `nLevel` ascending when inserting, so parents exist before children.
 
 Every tree descends from one of two roots: `INCOME` (`hcat` 130) and `EXPENSE`
-(`hcat` 131), the only rows with `nLevel` 0 and a null `hcatParent`.
+(`hcat` 131), the only rows with `nLevel` 0 and a null `hcatParent`. The handles
+hold in every file measured whatever its language (`INGRESOS`/`GASTOS` in
+Spanish Money 99, `EINNAHMEN`/`AUSGABEN` in German Money 2000).
 
-> **Addition.** `lType` is missing from the original, and it is the clean signal
-> for income versus expense: `{2, 3}` income, `{0, 1}` expense, `-1` for the two
-> roots themselves. Cross-tabbed against root ancestry over 349 categories in
-> three Money vintages, there is no crossover. Root-ancestor classification is
-> the fallback for the roots, not the primary signal.
+> **Addition.** `lType` is missing from the original: `{2, 3}` income, `{0, 1}`
+> expense, `-1` for the two roots themselves. Cross-tabbed against root ancestry
+> over 349 categories in three Money vintages, there is no crossover, but a
+> German Money 2000 file (issue #2975) has two exceptions among Money's own
+> seeded categories: `Zins` under `EINNAHMEN` with `-1`, and `Versicherung`
+> (insurance) under `AUSGABEN` with `3`. The roots are named in the file's
+> language. So the root a category hangs from decides its side, and which root
+> is income is decided by a vote of the typed categories under each, with the
+> localised root names (`INCOME`, `INGRESOS`, `EINNAHMEN`), then the handles
+> 130 and 131, for a root the vote leaves open. Two roots put on the same side
+> are settled by their handles (`incomeByRoot` in
+> `backend/src/import/mny/map/map-reference.ts`).
 
 > **Addition.** `hct` is missing from the original too, and it is what keeps a
 > classification's items out of the category tree. Only `hct = 0` rows are
@@ -154,6 +172,81 @@ Every tree descends from one of two roots: `INCOME` (`hcat` 130) and `EXPENSE`
 > two-roots rule above holds for `hct = 0` only: a classification's top-level
 > item is also `nLevel` 0 with a null parent (`hcat` 552, "20 Spring Apartment",
 > `hct` 1, `lType` -1 in the maintainer's file).
+
+### Category groups, marks and tax settings
+
+Measured on four files: the maintainer's Money Plus file (`DHD.lcid` 4105,
+330 `CAT` rows, 72 `TXSRC` rows), Money's own `sample.mny` (1033) and the German
+Money 2000 files from issue #2975 (3079, 137 `CAT` rows, 41 `TXSRC` rows). The
+plan that records the measurements is `docs/specs/category-tax-groups.md`
+section 10; the code is `backend/src/import/mny/model/money-category-groups.ts`,
+`money-tax-lines.ts` and `map/map-category-attributes.ts`.
+
+**`CAT.lConcept` is the category group id**, from a fixed built-in list. Expense
+groups are 0-37; income groups are 32768 and up; -1 and -2 mean no group. Every
+value in all files measured falls in the list, and the ids are the same in the
+German file: only the names are translated.
+
+**The group names are not in the file.** They are a string table in Money's
+`obres.dll`: a run of records, each a u32 little-endian length (the four header
+bytes included) and latin-1 text `Name*a*b*c`, starting at "Medical/Dental
+Expenses". Record *i* is expense id *i* for 0-37 (blank at 5, 16 and 23). Income
+id 32768+*k* is record 38+*k* for *k* of 0-2 and record 39+*k* for *k* of 4 and
+above, because one record (Mid-Term or Long-Term Cap Gains) has no id of its
+own. The middle number `b` is the group's default Mark as, in `lType` codes.
+Records past Tax-Exempt Income are not used: no measured file has an id for
+them, and the index arithmetic is only evidence up to the last id seen (32782).
+Money's own `money2002.mny` is the only file that uses 32771, so that name is
+the best reading rather than a measured one.
+
+**`CAT.lType` is Mark as.** 0 Necessary, 1 Discretionary, 2 Regular income,
+3 Irregular income, -1 the two roots. No measured file has a mark that
+conflicts with its income or expense root, apart from the German exceptions
+described above.
+
+**`TXSRC` carries a category's tax line.**
+
+| Field | Description |
+|-------|-------------|
+| `srct` | Source type. 1 is a category's tax line; 3 rows name neither a category nor an account and are ignored (nine of them in `money2008.mny` and `money2001.mny`) |
+| `lHsrc` | For `srct` 1, the category's `hcat` |
+| `txn` | The tax-line refnum, edition specific |
+| `txcpy` | The form copy; 1 is the default copy |
+
+All 72 and 41 rows in the maintainer's and the German files resolve to a
+category. A category with more than one `TXSRC` row keeps the lowest `htxsrc`.
+A line can exist with `fTax` off: 7 categories in the maintainer's file and all
+41 in the German file are linked and unticked, and Monize keeps the line and
+treatment rather than dropping them.
+
+**`DHD.lcid` chooses the catalogue, because `txn` means different things per
+edition.** US Money uses TXF refnums 256-685 (`tax.tbl`, 428 refs); Canadian
+lines are 701-795 (`taxCDN.tbl`, 89 refs). The German edition reuses numbers
+from the US range with other meanings: 574 is capital income in German but
+Form 4835 "CCC loans" in US; 607 is salary in German but "Med savings contrib"
+in US. So the importer reads a refnum only through the catalogue for the file's
+locale:
+
+| `lcid` | Catalogue |
+|--------|-----------|
+| 1033 (en-US) | US |
+| 4105 (en-CA) | US and CA: Money Plus ships both and the maintainer's file uses both |
+| any other (3079 de-AT, 3082 es, 2057 en-GB, ...) | none; the lines import neutral (CT-8) |
+
+The German file's `fTax` is false on every row although 41 lines are linked,
+which is why the importer treats the line, not the flag, as the evidence that a
+category has a tax meaning.
+
+The catalogues are static TypeScript tables of refnum, form, line number, line
+name and sign (`money-tax-lines.ts`), generated once from the Money Plus
+install's `WebCache/tax.tbl` and `taxCDN.tbl`. Only refnum, form and line number
+are Money's facts: the line names are Monize's own wording, written from the
+public IRS and CRA forms (decision Q4 of the plan), not Microsoft's text.
+A US form takes its `tax.tbl` header name; Canadian headers name T1 sections,
+so every Canadian line goes on one form, "T1 General". The table carries
+1998's three-digit T1 line numbers (`1998:T1:104`); Monize writes the current
+five-digit number (`10400`) and keeps Money's own in `external_ref`. A file with no catalogue gets one form, "Microsoft Money tax lines", and
+a "Line <txn>" per distinct refnum (`external_ref` `MNY:<lcid>:<txn>`).
 
 ## CT (category types: the category tree plus each classification)
 
@@ -213,9 +306,22 @@ under the classification.
 | `dtOpen` / `dtClose` | Opened / closed dates |
 | `fClosed` | Closed flag |
 | `fFavorite` | Favourite flag |
-| `fWatch` | Watch-account flag ("Investments to Watch") -- imported as excluded from net worth |
+| `fWatch` | Watch-account flag ("Investments to Watch") -- imported as excluded from net worth. False on every row of a German Money 2000 file, whose watch account (`Anlagefavoriten`) is then recognised as the file's first account (the lowest `hacct`, which every watch account measured holds, since Money creates it with the file), and only when that account is an open investment account with no companion and nothing in it (`backend/src/import/mny/tables/watch-accounts.ts`). Money 97-99 has no `fWatch` column, and no account of theirs is recognised |
 | `hacctRel` | Linked account, meaningful for `at = 5` |
 | `mComment` | Free-text comment |
+
+**Tax-deferred and retirement settings: present, never set, not imported.**
+Every edition measured (Money 99, the German Money 2000 file from #2975, Money
+2001, 2002 and 2008, and the CD-redemption sample) has two candidate columns on
+`ACCT`, `fTaxRel` and `fRetirement` (Money 2001 onwards also has `fTaxExport`,
+true on most rows, which is the tax-export inclusion, not a tax status). Both
+are false on every row of every committed fixture, including the investment
+accounts, so which of them is Money's "tax-deferred" account setting cannot be
+told from the files. The import leaves Monize's `accounts.is_tax_advantaged`
+(issue #3002, `docs/specs/category-tax-groups.md` CT-7) at false, and the
+reader flags the account in the account form after the import. Ticking the
+setting on a test account in Money and reading which column changes would
+settle the mapping.
 
 ### Account types (`at`)
 
@@ -323,8 +429,8 @@ lot) and `TRN_XFER` (whether Money records a cash counterpart at all).
 | 16 | Remove shares / close lots | yes | — | REMOVE_SHARES, or TRANSFER_OUT when paired |
 | 24 | S-Term Cap Gains Dist, paid to cash | ? | — | CAPITAL_GAIN_SHORT + warning |
 | 26 | L-Term Cap Gains Dist, paid to cash | ? | — | CAPITAL_GAIN_LONG + warning |
-| 27 | Reinvest S-Term CG Dist | ? | — | REINVEST_CAPITAL_GAIN_SHORT + warning |
-| 29 | Reinvest L-Term CG Dist | ? | — | REINVEST_CAPITAL_GAIN_LONG + warning |
+| 27 | Reinvest S-Term CG Dist | yes | **0 of 7** | REINVEST_CAPITAL_GAIN_SHORT |
+| 29 | Reinvest L-Term CG Dist | yes | **0 of 4** | REINVEST_CAPITAL_GAIN_LONG |
 | 30 | Redeem CD/Bond | ? | — | REDEEM + warning; proceeds from `TRN.amt` less `TRN_INV.amtInt`, which becomes a linked INTEREST row |
 | 32 / 33 | Share transfer in / out | yes | — | TRANSFER_IN / TRANSFER_OUT |
 | -1 | Regular non-investment transaction | no | — | — |
@@ -334,10 +440,15 @@ observed, and issue #1149 supplies Money's own name for it ("Add Shares") --
 Monize keeps mapping it to REINVEST so the stated value survives as cost basis.
 The `act` 10 / 24 / 26 / 27 / 29 / 30 family was named by issue #1149's reporter
 against Money's own register (the labels match Money's QIF vocabulary --
-`ReinvInt`, `CGShort`, `CGLong`, `ReinvSh`, `ReinvLg`), but no file measured
-here carries one, so their `TRN_INV` shape is marked `?` above. All of these are
-listed in `MNY_UNCONFIRMED_ACTIONS`, so every transaction mapped through them
-carries a warning rather than a silent mapping. `act` 4 is the code that
+`ReinvInt`, `CGShort`, `CGLong`, `ReinvSh`, `ReinvLg`). Issue #2962 measured
+`act` 27 and 29 on a Money Plus file: they are stored exactly as the `act` 9
+reinvestment is (`grftt` 16, `TRN.amt` negative, a `TRN_INV` row with a nonzero
+`qty` and `dPrice`, no `TRN_XFER` link), every holding and balance they touched
+imported equal to Money's, and they left `MNY_UNCONFIRMED_ACTIONS`. No file
+measured here carries 10, 24, 26 or 30, so their `TRN_INV` shape is still marked
+`?` above. Those, and 5, 12 and 14, are listed in `MNY_UNCONFIRMED_ACTIONS`, so
+every transaction mapped through them carries a warning rather than a silent
+mapping. `act` 4 is the code that
 graduated: its cash-only shape was measured on both Money Plus files, issue
 #1149 named it (Money's "Interest" activity, `IntInc` in QIF), and it now maps
 to INTEREST -- it imported as DIVIDEND while the name was unknown, which
@@ -368,16 +479,17 @@ times in 1,090, while `act` 12 does so **zero** times in 92 -- exactly like the
 `fEmpMatch` set, which is what the units appear to be: an employer's side of a
 plan contribution, credited without passing through the member's cash.
 
-REINVEST is the Monize action that matches: a value and a position, no cash leg,
-cost basis preserved.
-
-Issue #1149 supplied Money's own name for the code: it is the "Add Shares"
-activity, which Money also uses for zero-quantity account true-ups and
-sub-account transfers that leave the parent account unchanged (those rows
-carry a price and a memo but move nothing, and import as valueless REINVEST
-rows). The REINVEST mapping is kept deliberately -- Monize's ADD_SHARES
-records shares with no cost, so mapping to it would discard the stated value
-that Money's Add Shares preserves as basis.
+Money's own name for the code is "Add Shares" (issue #1149), and ADD_SHARES is
+the Monize action that matches: a position, no cash leg, no income. The row's
+`TRN.amt` is the cost of the units, so the importer prices the row at
+`|amt| / qty` and Monize keeps that as cost basis (issue #2966, on the basis
+rule of `docs/specs/add-shares-cost-basis.md`). A zero `amt` -- Money
+also uses Add Shares for zero-quantity account true-ups and sub-account
+transfers, which carry a zero `dPrice` and a memo -- leaves the row unpriced,
+so its basis is unknown rather than invented. The code is no longer in
+`MNY_UNCONFIRMED_ACTIONS`: the effect is measured and the name is known.
+Until issue #2966 it imported as REINVEST to keep the basis, which counted the
+value as reinvested dividend income; rows imported that way are not rewritten.
 
 #### `act` 16 closes lots; it is not a sale
 
@@ -600,7 +712,13 @@ for foreign ones (`GB:VOD`, `US:VT`), and empty for many funds.
 > Amex index securities are `sct` 6 in Money 2001 and 2002 and `sct` 7 in Money
 > Plus, and `sct` 3 is a unit trust in one of them. Any fixed mapping mislabels
 > some file, so Monize deliberately leaves `securityType` null for the user to
-> set.
+> set. The one exception is a file numbered the Money 2000 way (an MSISAM file
+> without `BILL`): its codes 0 fund, 2 savings certificate, 3 stock, 4 bond and
+> 7 employee stock option were measured on a German Money 2000 file
+> (`MONEY2000_SECURITY_TYPE_BY_CODE`). Money 2001 files are numbered the same
+> way and cannot be told apart from Money 2000 ones, so they take that table
+> too, unmeasured; the only Money 2001 securities seen are indexes at `sct` 6,
+> which the table leaves unmapped.
 >
 > **`sct = 4` is a money-market fund, not a currency.** Money Plus's own
 > `sample.mny` files Vanguard, Merrill Lynch, Smith Barney and Woodgrove money
@@ -614,7 +732,7 @@ for foreign ones (`GB:VOD`, `US:VT`), and empty for many funds.
 > Currencies are not in `SEC` at all in any file measured -- they live in `CRNC`,
 > whose `szSymbol` always has the shape `/GBPUS`. That symbol shape is the entire
 > test Monize applies to a `SEC` row (`isCurrencyPseudoSecurity`); no `sct` code
-> is read for meaning anywhere.
+> is read to decide whether a row is a currency.
 
 ## SEC_SPLIT (stock splits)
 
@@ -677,13 +795,30 @@ file the importer was built against.
 | `cFrqInst` | Interval multiplier |
 | `dt` | Due date |
 | `dtMax` | Series end date |
-| `cInstMax` | Maximum instances |
+| `cInstMax` | Maximum instances; -1 for a series with no limit |
+| `iinstNextUnpaid` | Zero-based instance Money posts next, so also the count paid |
 | `st` | Status |
 
 **`BILL` is an accumulation of instances, not a list of bills.** One row per
 occurrence, so a long history holds thousands: 1,844 rows for roughly 20 real
 bills in the file the importer was built against. Group by `hbillHead` and
 reduce each series to one representative before doing anything else.
+
+**A finished series keeps its row.** Money hides a series with a set number of
+payments once the last is made, but the row stays, with `iinstNextUnpaid` equal
+to `cInstMax` (a paid one-time bill: 1 and 1). Issue #3080 imported those as
+active bills; `isFinished` in `map/map-bills.ts` now drops a series whose
+positive `cInstMax` its `iinstNextUnpaid` has reached. A series with no limit
+carries `cInstMax` -1 and is never finished by this test. The two columns are
+read from the series' head row (`hbill == hbillHead`) when it has one, else from
+its representative, never from whichever row happens to say so: which row Money
+keeps current has not been observed on a real file.
+
+> **Known gap.** A bounded series with payments left (12 of 12, 11 paid)
+> imports without `occurrences_remaining`, so Monize keeps scheduling it after
+> its last payment. Carrying `cInstMax - iinstNextUnpaid`, less the occurrences
+> the roll-forward to the import date skips, needs the bill writer to set the
+> column and is left to a follow-up.
 
 > **Correction.** The original records `st = 1` as "active". No file available
 > to this project has ever contained a `BILL` row, so no value of `st` has been
@@ -733,6 +868,15 @@ matching one cadence within 12%), and `map-bills.ts` prefers that answer to
 #1150 is the cost of the other order: every affected file stated "365 days
 apart" in data nothing was reading.
 
+**Not every occurrence has a row, so a gap is divided by the instances it
+spans.** Issue #3080 had monthly series (`frq` 3) holding only a few rows a year
+apart, which the dates read as yearly. Where the rows' `iinst` values are all
+known (a row without one reads -1, never 0, which is a real first instance) and
+rise strictly with their dates, each gap is divided by the `iinst`
+step between its two rows (365 days from instance 12 to 24 is twelve monthly
+gaps); otherwise every gap is one occurrence, as before. Consecutive rows step
+by 1, so a series with a row per occurrence reads exactly as it did.
+
 ## Money 97-99 (Jet 3)
 
 Money 97, 98 and 99 write a plain, unencrypted Jet 3 database under the Access
@@ -746,8 +890,27 @@ instance), and
 `TRN_INV.qty`, `TRN_INV.dPrice` and `LOT.qty` of every earlier trade in that
 security, a CD purchase carries no `qty` or `dPrice`, and `CRNC_EXCHG` holds a
 single rate per pair. The measured tables are in
-`docs/future-plans/mny-money99-import.md`; the code is
+`docs/specs/mny-money99-import.md`; the code is
 `backend/src/import/mny/model/mny-money99.ts`.
+
+## Money 2000 and 2001 (MSISAM, no `BILL`)
+
+Money 2000 and 2001 write an encrypted MSISAM file, as Money 2002 onwards do,
+but number `TRN.act` the Money 97-99 way: 0 is a purchase and 1 a sale. Read
+through the Money Plus table every sale imported as a purchase (issue #2975). A
+file is read in this numbering when it is MSISAM and has no `BILL` table
+(`actionCodesOf`). A German Money 2000 file whose author recorded each of
+Money's investment activities once measured the code of every one but the
+reinvested medium-term gain (10, inferred, because Money refused to record
+it), and each maps to a Monize action of its own:
+the short sale and cover, the medium-term gain and its reinvestment, other
+income and other expense, and the four employee stock option events among
+them. A short position moved between accounts is a pair of codes (27 and 28)
+whose share counts run opposite to a plain transfer's. The table and its
+evidence are in `backend/src/import/mny/model/mny-money2000.ts`; what each
+action does is `docs/specs/money-investment-activities.md`. Where the codes
+overlap Money 99's they agree, so Money 99 files read through the same table,
+overridden by the codes measured on Money 99 itself (`mny-money99.ts`).
 
 ## Limitations of this reference
 

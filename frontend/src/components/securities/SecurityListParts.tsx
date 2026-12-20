@@ -7,6 +7,7 @@ import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { withCurrencyCode } from '@/lib/format';
 import { UnknownAmount } from '@/components/ui/UnknownAmount';
 import type { RowAction } from '@/components/ui/row-actions/rowAction';
+import { ACTION_LABEL_KEYS } from '@/components/securities/detail/bond-labels';
 
 /**
  * The pieces of a securities row that BOTH layouts draw -- the tier table's
@@ -74,7 +75,9 @@ export function buildSecurityActions(
           icon: 'activate',
           tone: 'success',
           onClick: () => handlers.onToggleActive(security),
-          hidden: hasHoldings,
+          // Never hidden: an inactive security can come to hold shares again
+          // (a transaction edited or deleted after it was deactivated), and
+          // activating it is the way out (#2323).
         },
     {
       key: 'delete',
@@ -150,14 +153,23 @@ export function formatPriceSource(
     case 'msn_finance': return 'MSN';
     case 'lse': return 'LSE';
     case 'deutsche_boerse': return 'Deutsche Börse';
+    case 'html_table': return 'Web';
     case 'manual': return 'Manual';
-    case 'buy':
-    case 'sell':
-    case 'reinvest':
-    case 'transfer_in':
-    case 'transfer_out': return 'Txn';
-    default: return source;
+    default: return isTransactionPriceSource(source) ? 'Txn' : source;
   }
+}
+
+/**
+ * Whether a price row was derived from a trade: the backend stores such a row
+ * with its action, lower-cased, as the source (`TRANSACTION_SOURCES`), and the
+ * refinements (a short sale, a cover, a redemption) are trades too.
+ */
+const TRANSACTION_PRICE_SOURCES: ReadonlySet<string> = new Set(
+  Object.keys(ACTION_LABEL_KEYS).map((action) => action.toLowerCase()),
+);
+
+export function isTransactionPriceSource(source: string | null | undefined): boolean {
+  return !!source && TRANSACTION_PRICE_SOURCES.has(source);
 }
 
 export function priceSourceBadgeClass(source: string | null | undefined): string {
@@ -170,16 +182,14 @@ export function priceSourceBadgeClass(source: string | null | undefined): string
       return 'bg-teal-100 text-teal-700 dark:bg-teal-900 dark:text-teal-300';
     case 'deutsche_boerse':
       return 'bg-orange-100 text-orange-700 dark:bg-orange-900 dark:text-orange-300';
+    case 'html_table':
+      return 'bg-cyan-100 text-cyan-700 dark:bg-cyan-900 dark:text-cyan-300';
     case 'manual':
       return 'bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300';
-    case 'buy':
-    case 'sell':
-    case 'reinvest':
-    case 'transfer_in':
-    case 'transfer_out':
-      return 'bg-amber-100 text-amber-700 dark:bg-amber-900 dark:text-amber-300';
     default:
-      return 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300';
+      return isTransactionPriceSource(source)
+        ? 'bg-amber-100 text-amber-700 dark:bg-amber-900 dark:text-amber-300'
+        : 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300';
   }
 }
 
@@ -301,6 +311,7 @@ const PROVIDER_BADGE_CLASS: Record<string, string> = {
   lse: 'bg-teal-100 text-teal-700 dark:bg-teal-900 dark:text-teal-300',
   deutsche_boerse:
     'bg-orange-100 text-orange-700 dark:bg-orange-900 dark:text-orange-300',
+  html_table: 'bg-cyan-100 text-cyan-700 dark:bg-cyan-900 dark:text-cyan-300',
 };
 
 /**

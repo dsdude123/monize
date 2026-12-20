@@ -1,9 +1,11 @@
+import { budgetFloatParams, type BudgetFloatFilter } from '@/lib/budget-float-filter';
 import apiClient from './api';
 import type { TransactionSortField } from './transaction-sort';
 import {
   Transaction,
   TransactionSplit,
   TransactionStatus,
+  TagKeyOp,
   CreateTransactionData,
   UpdateTransactionData,
   CreateSplitData,
@@ -17,14 +19,20 @@ import {
   BulkUpdateResult,
   BulkDeleteData,
   BulkDeleteResult,
+  ReportBulkPreview,
   MonthlyTotal,
   FxFeeMonthlyTotal,
+  FxFeeTotals,
   GroupedTotal,
   RecurringChargeInfo,
   StaleUnreconciledSummary,
   RegisterFilterOptions,
+  TransactionExportRow,
+  DeletedTransactionsQuery,
+  PaginatedDeletedTransactions,
+  UnsplitCashLegPreview,
 } from '@/types/transaction';
-import { invalidateBalanceCaches } from './apiCache';
+import { dedupe, invalidateBalanceCaches } from './apiCache';
 import { API_MAX_PAGE_LIMIT } from './api-page-limits';
 
 /** Convert array filter params to comma-separated strings for the API. */
@@ -35,6 +43,8 @@ function buildFilterParams(params?: {
   categoryIds?: string[];
   payeeId?: string;
   payeeIds?: string[];
+  /** Payees hidden; rows with no payee stay (`lib/payee-selection.ts`). */
+  excludePayeeIds?: string[];
   tagIds?: string[];
   originalCurrencyCodes?: string[];
 }): Record<string, string | undefined> {
@@ -57,6 +67,9 @@ function buildFilterParams(params?: {
   } else if (params?.payeeId) {
     result.payeeId = params.payeeId;
   }
+  if (params?.excludePayeeIds && params.excludePayeeIds.length > 0) {
+    result.excludePayeeIds = params.excludePayeeIds.join(',');
+  }
 
   if (params?.tagIds && params.tagIds.length > 0) {
     result.tagIds = params.tagIds.join(',');
@@ -69,7 +82,11 @@ function buildFilterParams(params?: {
   return result;
 }
 
+export type IncomeExpenseSide = 'income' | 'expense';
+
 export interface TransactionsGetAllParams {
+  reportSide?: IncomeExpenseSide;
+  budgetFloat?: BudgetFloatFilter;
   accountId?: string;
   accountIds?: string[];
   startDate?: string;
@@ -78,6 +95,8 @@ export interface TransactionsGetAllParams {
   categoryIds?: string[];
   payeeId?: string;
   payeeIds?: string[];
+  /** Payees hidden; rows with no payee stay. */
+  excludePayeeIds?: string[];
   page?: number;
   limit?: number;
   search?: string;
@@ -91,7 +110,7 @@ export interface TransactionsGetAllParams {
   /** KEY:VALUE tag filter: the key to filter on (e.g. "country"). */
   tagKey?: string;
   /** KEY:VALUE tag filter operator. */
-  tagKeyOp?: 'hasValue' | 'noValue' | 'contains' | 'notContains';
+  tagKeyOp?: TagKeyOp;
   /** Substring term for the contains / notContains operators. */
   tagKeyValue?: string;
   /** Filter by attachment presence: true = only with, false = only without. */
@@ -105,6 +124,40 @@ export interface TransactionsGetAllParams {
   sortDirection?: 'asc' | 'desc';
 }
 
+/** The register's filters, without the paging a single page adds. */
+export type TransactionsRegisterFilterParams = Omit<
+  TransactionsGetAllParams,
+  'page' | 'limit' | 'targetTransactionId'
+>;
+
+/** The register's filters as the API reads them, shared by the list and its export. */
+function buildRegisterFilterParams(params?: TransactionsRegisterFilterParams) {
+  return {
+    ...buildFilterParams(params),
+    reportSide: params?.reportSide,
+    ...budgetFloatParams(params?.budgetFloat),
+    startDate: params?.startDate,
+    endDate: params?.endDate,
+    search: params?.search,
+    amountFrom: params?.amountFrom,
+    amountTo: params?.amountTo,
+    statuses: params?.statuses && params.statuses.length > 0 ? params.statuses.join(',') : undefined,
+    tagKey: params?.tagKey || undefined,
+    tagKeyOp: params?.tagKey ? params?.tagKeyOp : undefined,
+    tagKeyValue: params?.tagKey ? params?.tagKeyValue || undefined : undefined,
+    hasAttachments: params?.hasAttachments,
+    sortBy: params?.sortBy,
+    sortDirection: params?.sortDirection,
+  };
+}
+
+/**
+ * How long a bulk update or delete may take before this client gives up on
+ * it. A select-all can reach hundreds of rows, and the client's default 10
+ * seconds gave up on one the server was still writing (issue #3067).
+ */
+export const BULK_WRITE_TIMEOUT_MS = 120_000;
+
 export const transactionsApi = {
   // Create a new transaction
   create: async (data: CreateTransactionData): Promise<Transaction> => {
@@ -113,25 +166,20 @@ export const transactionsApi = {
     return response.data;
   },
 
+  // The audit of deleted transactions. Never cached: a delete must show on the
+  // next read, and nothing here invalidates it.
+  getDeleted: async (params?: DeletedTransactionsQuery): Promise<PaginatedDeletedTransactions> => {
+    const response = await apiClient.get<PaginatedDeletedTransactions>('/transactions/deleted', { params });
+    return response.data;
+  },
+
   // Get paginated transactions with optional filters
   getAll: async (params?: TransactionsGetAllParams): Promise<PaginatedTransactions> => {
     const apiParams = {
-      ...buildFilterParams(params),
-      startDate: params?.startDate,
-      endDate: params?.endDate,
+      ...buildRegisterFilterParams(params),
       page: params?.page,
       limit: params?.limit,
-      search: params?.search,
       targetTransactionId: params?.targetTransactionId,
-      amountFrom: params?.amountFrom,
-      amountTo: params?.amountTo,
-      statuses: params?.statuses && params.statuses.length > 0 ? params.statuses.join(',') : undefined,
-      tagKey: params?.tagKey || undefined,
-      tagKeyOp: params?.tagKey ? params?.tagKeyOp : undefined,
-      tagKeyValue: params?.tagKey ? params?.tagKeyValue || undefined : undefined,
-      hasAttachments: params?.hasAttachments,
-      sortBy: params?.sortBy,
-      sortDirection: params?.sortDirection,
     };
 
     const response = await apiClient.get<PaginatedTransactions>('/transactions', {
@@ -142,10 +190,31 @@ export const transactionsApi = {
   },
 
   /**
+   * Every transaction matching the register's filters, in one request: the
+   * server walks the pages itself. Walking `getAll` from here took one request
+   * per page, which on a large ledger ran into the API's request throttle
+   * (issue #2198). The rows carry only the fields the CSV export writes.
+   */
+  getAllForExport: async (
+    params?: TransactionsRegisterFilterParams,
+  ): Promise<TransactionExportRow[]> => {
+    const response = await apiClient.get<{ data: TransactionExportRow[] }>(
+      '/transactions/export',
+      {
+        params: buildRegisterFilterParams(params),
+        // The whole register in one response; a large ledger takes a while.
+        timeout: 300000,
+      },
+    );
+    return response.data.data;
+  },
+
+  /**
    * Fetch every transaction matching the filters by walking the paginated
    * endpoint until `hasMore=false`. The dashboard uses this for the trend
    * chart where partial-page data would render wrong totals. Defaults to
-   * the maximum page size (200) so the round-trip count stays low.
+   * the app's page size (API_MAX_PAGE_LIMIT, 200) so the round-trip count
+   * stays low.
    *
    * A page cap and an empty-page guard bound the loop: if the backend ever
    * reports `hasMore=true` without returning new rows (a count/offset bug or a
@@ -233,6 +302,15 @@ export const transactionsApi = {
     return response.data;
   },
 
+  // Confirm a provisional (estimated) amount as it stands. No amount and no
+  // balance moves, but every balance surface's provisional count does, so the
+  // cached balance reads are dropped as after any other write to a leg.
+  confirmAmount: async (id: string): Promise<Transaction> => {
+    const response = await apiClient.post<Transaction>(`/transactions/${id}/confirm-amount`);
+    invalidateBalanceCaches();
+    return response.data;
+  },
+
   // Update transaction status
   updateStatus: async (id: string, status: TransactionStatus): Promise<Transaction> => {
     const response = await apiClient.patch<Transaction>(`/transactions/${id}/status`, {
@@ -256,6 +334,12 @@ export const transactionsApi = {
     amountFrom?: number;
     amountTo?: number;
     tagIds?: string[];
+    /**
+     * A category figure (the category page): the server leaves investment
+     * cash rows out and adds the categorized charges and distributions of
+     * investment transactions. The register leaves it off.
+     */
+    investmentPostings?: boolean;
   }): Promise<TransactionSummary> => {
     const apiParams = {
       ...buildFilterParams(params),
@@ -264,6 +348,7 @@ export const transactionsApi = {
       search: params?.search,
       amountFrom: params?.amountFrom,
       amountTo: params?.amountTo,
+      ...(params?.investmentPostings ? { investmentPostings: true } : {}),
     };
 
     const response = await apiClient.get<TransactionSummary>('/transactions/summary', {
@@ -272,6 +357,23 @@ export const transactionsApi = {
     });
     return response.data;
   },
+
+  /**
+   * The date of the user's first transaction (YYYY-MM-DD), or `null` with none:
+   * how far back a report's list of earlier years reaches. The unfiltered
+   * summary's own `firstTransactionDate`, asked once and kept for ten minutes.
+   */
+  getFirstTransactionDate: async (): Promise<string | null> =>
+    dedupe(
+      'transactions:first-date',
+      async () => {
+        const response = await apiClient.get<TransactionSummary>('/transactions/summary', {
+          timeout: 60000,
+        });
+        return response.data.firstTransactionDate ?? null;
+      },
+      600_000,
+    ),
 
   // Get totals grouped by category or payee under the same filters as the summary
   getGroupedTotals: async (params: {
@@ -322,6 +424,7 @@ export const transactionsApi = {
     endDate?: string;
     categoryIds?: string[];
     payeeIds?: string[];
+    excludePayeeIds?: string[];
     tagIds?: string[];
     search?: string;
     amountFrom?: number;
@@ -378,23 +481,31 @@ export const transactionsApi = {
 
   // Get monthly transaction totals (for category/payee bar chart)
   getMonthlyTotals: async (params?: {
+    reportSide?: IncomeExpenseSide;
+    budgetFloat?: BudgetFloatFilter;
     accountIds?: string[];
     startDate?: string;
     endDate?: string;
     categoryIds?: string[];
     payeeIds?: string[];
+    excludePayeeIds?: string[];
     search?: string;
     amountFrom?: number;
     amountTo?: number;
     tagIds?: string[];
+    /** As `getSummary`'s option of the same name. */
+    investmentPostings?: boolean;
   }): Promise<MonthlyTotal[]> => {
     const apiParams = {
       ...buildFilterParams(params),
+      reportSide: params?.reportSide,
+      ...budgetFloatParams(params?.budgetFloat),
       startDate: params?.startDate,
       endDate: params?.endDate,
       search: params?.search,
       amountFrom: params?.amountFrom,
       amountTo: params?.amountTo,
+      ...(params?.investmentPostings ? { investmentPostings: true } : {}),
     };
 
     const response = await apiClient.get<MonthlyTotal[]>('/transactions/monthly-totals', {
@@ -411,6 +522,24 @@ export const transactionsApi = {
       '/transactions/fx-fee-summary',
       { params: { accountId }, timeout: 60000 },
     );
+    return response.data;
+  },
+
+  // The Foreign Currency Fees report's totals across accounts, each column,
+  // the grand total and each average read once on the server.
+  getFxFeeTotals: async (
+    accountIds: readonly string[],
+    currencyCodes?: readonly string[],
+  ): Promise<FxFeeTotals> => {
+    const response = await apiClient.get<FxFeeTotals>('/transactions/fx-fee-totals', {
+      params: {
+        accountIds: accountIds.join(','),
+        ...(currencyCodes && currencyCodes.length > 0
+          ? { currencyCodes: currencyCodes.join(',') }
+          : {}),
+      },
+      timeout: 60000,
+    });
     return response.data;
   },
 
@@ -525,6 +654,33 @@ export const transactionsApi = {
     return response.data;
   },
 
+  // What un-splitting an investment's cash side removes (the refusal
+  // INVESTMENT_CASH_LEG_SPLIT names the row). Uncached: the confirmation must
+  // list the lines as they are now.
+  previewUnsplitCashLeg: async (
+    transactionId: string,
+  ): Promise<UnsplitCashLegPreview> => {
+    const response = await apiClient.get<UnsplitCashLegPreview>(
+      `/transactions/${transactionId}/unsplit-cash-leg`,
+    );
+    return response.data;
+  },
+
+  // Remove those lines, each transfer line's transaction in the other account
+  // with it; the amount stays the trade's. `expectedRevision` is the preview's
+  // `revision`: a row changed since is refused with 409 before anything goes.
+  unsplitCashLeg: async (
+    transactionId: string,
+    expectedRevision: string | null,
+  ): Promise<Transaction> => {
+    const response = await apiClient.post<Transaction>(
+      `/transactions/${transactionId}/unsplit-cash-leg`,
+      { expectedRevision },
+    );
+    invalidateBalanceCaches();
+    return response.data;
+  },
+
   // ==================== Reconciliation Methods ====================
 
   // Get reconciliation data for an account
@@ -571,13 +727,42 @@ export const transactionsApi = {
     accountId: string,
     transactionIds: string[],
     reconciledDate: string,
+    statementBalance?: number,
   ): Promise<BulkReconcileResult> => {
     const response = await apiClient.post<BulkReconcileResult>(
       `/transactions/reconcile/${accountId}`,
-      { transactionIds, reconciledDate },
+      statementBalance === undefined
+        ? { transactionIds, reconciledDate }
+        : { transactionIds, reconciledDate, statementBalance },
     );
     invalidateBalanceCaches();
     return response.data;
+  },
+
+  previewReportBulk: async (action: 'update' | 'delete', data: BulkUpdateData): Promise<ReportBulkPreview> => {
+    const response = await apiClient.post<ReportBulkPreview>(`/transactions/bulk-${action}/preview`, data);
+    return response.data;
+  },
+
+  /**
+   * How many transactions a bulk update or delete of this selection will act
+   * on, resolved by the write's own selection on the server. A confirmation
+   * shows this, never the register's total: the bulk command is scoped more
+   * narrowly in documented cases (INV-REGISTER-002).
+   */
+  countBulkSelection: async (
+    selection: Pick<BulkUpdateData, 'mode' | 'transactionIds' | 'filters' | 'excludedIds'>,
+  ): Promise<number> => {
+    const response = await apiClient.post<{ count: number }>(
+      '/transactions/bulk-selection/count',
+      selection,
+    );
+    // The count itself writes nothing. It is read only to confirm the bulk
+    // write that follows, and balance-cache.guard.test.ts holds every POST
+    // under /transactions to dropping the cached balances; dropping them a
+    // moment before that write costs one balance re-read at most.
+    invalidateBalanceCaches();
+    return response.data.count;
   },
 
   // Bulk update transactions
@@ -585,6 +770,7 @@ export const transactionsApi = {
     const response = await apiClient.post<BulkUpdateResult>(
       '/transactions/bulk-update',
       data,
+      { timeout: BULK_WRITE_TIMEOUT_MS },
     );
     invalidateBalanceCaches();
     return response.data;
@@ -595,6 +781,7 @@ export const transactionsApi = {
     const response = await apiClient.post<BulkDeleteResult>(
       '/transactions/bulk-delete',
       data,
+      { timeout: BULK_WRITE_TIMEOUT_MS },
     );
     invalidateBalanceCaches();
     return response.data;

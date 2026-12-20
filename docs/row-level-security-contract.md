@@ -75,7 +75,7 @@ ran in `npm run test:unit` and nothing failed.
 | `currencies` | Global reference data keyed by ISO 4217 code. It carries `created_by_user_id`, but that is attribution (`NULL` = system currency), not ownership: any user may reference a custom code via `accounts.currency_code`, and a `created_by_user_id` policy would hide every system currency and break those foreign keys. Per-user visibility is already expressed by `user_currency_preferences`, which **is** policied. |
 | `exchange_rate_coverage` | What a rate provider is known to hold for one currency pair, and where the next history fill resumes. There is no owner column because there is nothing to own: Yahoo's history for `USDCAD=X` starts in December 2003 for every account on the deployment, and a per-user copy would have each reader pay their own provider calls to learn the same date. One row per pair in the canonical orientation only (`from_currency < to_currency`, INV-FX-003), held by a CHECK constraint rather than by a convention in the writer -- a rate window answers a pair, not a direction. Scoped to a provider set as well: `providers` names the ordered chain that wrote the row, and a row written under any other `FX_PROVIDERS` configuration reads as never probed and has its dates replaced, not merged, by the next fill, because what Yahoo carries says nothing about what Frankfurter does. Written under whatever context the reader's own fill runs in, which is an authenticated request; read only by that fill. Excluded from every per-user archive (`INTENTIONALLY_EXCLUDED_TABLES`) alongside `exchange_rates` itself, because a restore that replayed one deployment's provider bookkeeping onto another would suppress history the second provider does carry. |
 | `exchange_rates` | Global reference data with no owner column; written by the scheduled refresh under system context. A Microsoft Money import also inserts its file's rates, under the importing user's context, but only for dates the table holds nothing for (`ON CONFLICT ... DO NOTHING`, INV-FX-004), so one user's file cannot rewrite the rate another user converts at. |
-| `fetch_sync` | Deployment-wide leases for the jobs one replica should run per tick: the three outbound market-data fetches (exchange rates, security prices, market indexes) and the attachment relocation pass that follows a storage-provider switch. There is no owner column because there is no owner -- one USD/EUR rate and one index close serve every account -- and `job_claims`, the per-user claim table, cannot express it: its `user_id` is a `NOT NULL` foreign key to `users`. The lease is a **cost control, not a correctness mechanism**: the fetches it guards write idempotent upserts, so N replicas running produce the same rows and N times the provider bill. Written under system context by those jobs; `lease_token` identifies the holder so a worker delayed past its own expiry cannot release a lease another replica retook. Distinct from `market_index_sync`, which keeps a per-index attempt cooldown -- how often ONE index is worth re-asking for, not which replica asks. |
+| `fetch_sync` | Deployment-wide leases for the jobs one replica should run per tick: the three outbound market-data fetches (exchange rates, security prices, market indexes), the attachment relocation pass that follows a storage-provider switch, and the one-time FX history pass after an upgrade, whose `last_success_at` is also its run-once marker. There is no owner column because there is no owner -- one USD/EUR rate and one index close serve every account -- and `job_claims`, the per-user claim table, cannot express it: its `user_id` is a `NOT NULL` foreign key to `users`. The lease is a **cost control, not a correctness mechanism**: the fetches it guards write idempotent upserts, so N replicas running produce the same rows and N times the provider bill. Written under system context by those jobs; `lease_token` identifies the holder so a worker delayed past its own expiry cannot release a lease another replica retook. Distinct from `market_index_sync`, which keeps a per-index attempt cooldown -- how often ONE index is worth re-asking for, not which replica asks. |
 | `google_places_instance_usage` | The month-by-month request count against the OPERATOR's Google Places key (`GOOGLE_PLACES_API_KEY`), which pays for every user's payee contact lookups. There is no owner column because there is no owner: one key is one bill, and a per-user copy could not enforce the one cap that matters. A user who configures their own key is counted in `payee_lookup_usage`, which is policied like any user-owned table. Written under system context by the quota claim; read only by the settings status. |
 | `http_throttle_counters` | The HTTP throttler's counters in `CLUSTER_MODE=multi`. There is no owner column because there is nobody to own one: `ThrottlerGuard` is the first `APP_GUARD` and runs before `RequestContextInterceptor`, so the row is written before any identity exists, and the key is already `sha256(class-handler-throttler-tracker)` from the guard itself. An `UNLOGGED` table by design -- the rows are a cache the database itself truncates on crash recovery -- and excluded from the backup for the same reason. Written under system context by the storage; never read outside the statement that writes it. |
 | `market_index_prices` | Global market reference data. A market index has no owner and nobody holds units of it, so one S&P 500 close serves every user. The alternative -- a per-user securities row per index -- would put a fake instrument in every holdings list and multiply provider traffic by the number of accounts. |
@@ -136,15 +136,19 @@ The safety argument is:
 2. it has no owner column, so there is no tenant partition to cross;
 3. rows are addressed by opaque, high-entropy provider identifiers;
 4. the runtime role's grants on it are confined to the adapter's DML;
-5. contents are short-lived and expire.
+5. contents are short-lived and expire: every row the provider writes carries
+   an `expires_at`, a dynamically registered client included (30 days from its
+   last use, `OAUTH_CLIENT_IDLE_TTL_SECONDS`, #2177), and a daily sweep deletes
+   what has passed it.
 
-### The two permitted access paths
+### The four permitted access paths
 
-Exactly two, both in `backend/src/oauth/`:
+Exactly four, all in `backend/src/oauth/`:
 
 1. **`PostgresAdapter`** -- `upsert`, `find`, `findByUserCode`, `findByUid`,
    `consume`, `destroy`, `revokeByGrantId`. Every one is keyed by an opaque
-   provider identifier.
+   provider identifier. `upsert` of a Grant or a RefreshToken also extends its
+   own client's expiry, keyed by the `clientId` in the provider's payload.
 
 2. **`OAuthProviderService.revokeAllForUser`** -- a single parameterized
    `DELETE` keyed on `payload ->> 'accountId'`, used wherever an account's
@@ -171,7 +175,28 @@ Exactly two, both in `backend/src/oauth/`:
    the `WITH_CONTEXT_ALLOWLIST` fence for no gain. The real protection is the
    server-derived id, and saying so is more useful than dressing it up.
 
-Anything else is a defect. Both guards in section 5 fail on a third path.
+3. **`sweepOAuthPayloads`** (`postgres.adapter.ts`), run daily by
+   `OAuthProviderService.sweepExpiredPayloads` (#2177) -- batched `UPDATE`s
+   giving clients with no `expires_at` the idle TTL, then batched `DELETE`s
+   whose only predicate is `expires_at` before this process's clock. Neither
+   names an identifier, and the delete reaches only rows the provider already
+   treats as absent. Not wrapped in `withSystemContext`, for the reason path 2
+   is not.
+
+4. **`findGrantsForAccount` and `revokeGrantForAccount`** (`postgres.adapter.ts`),
+   behind Settings > Connected apps (`OAuthConnectionsService`,
+   GHSA-vmgq-326p-fprx) -- the list selects `model = 'Grant'` rows whose
+   `payload ->> 'accountId'` is the session's own subject, then the newest
+   token `iat` per grant keyed by the grant ids it just read; the revoke deletes
+   the rows carrying a `grant_id`, then the grant, each statement carrying the
+   same ownership predicate, so a grant id belonging to someone else deletes
+   nothing. The grant id comes from the request but is an opaque provider
+   identifier; the account id never does (`req.user.id`, and the global
+   `AccountDelegateGuard` closes the route to an acting delegate). The same
+   bound as path 2, and not wrapped in `withSystemContext` for the same reason.
+
+Anything else is a defect. Both guards in section 5 fail on a path from any
+other file.
 
 ### Rejected alternatives
 
@@ -342,6 +367,21 @@ only over the owner's own account, checked through the SECURITY DEFINER
 cycle as infinite recursion). Migration `20261022142820`; the cases are in
 `rls-enforcement.integration.spec.ts`, "delegation rows are issued by the owner
 only".
+
+**Nor does a read arm admit a DELETE.** DELETE consults only `USING`, so a
+`FOR ALL` policy carrying a second party's read arm lets that party delete what
+it may only read, whatever `WITH CHECK` says. Every table whose policy has the
+delegation read arm (`d.delegate_user_id = (SELECT app_real_user_id())`) also
+carries a RESTRICTIVE `<table>_owner_delete` policy, `FOR DELETE`, admitting
+only the owner's identity (`app.current_user_id`, which an acting delegate's
+session carries too) or the bypass; a restrictive policy is ANDed with the
+permissive ones, so reads, writes and row locks are unchanged. Migration
+`20261212144756`; `backend/src/common/db/rls-delegate-delete.guard.spec.ts`
+fails a table with the arm and without the policy, and
+`rls-enforcement.integration.spec.ts` ("deletes nothing of the owner's through
+a read arm") proves it under enforcement. The delegation rows themselves
+(`account_delegates`, `account_delegate_grants`) are not covered: their read
+arm is the delegate's own relationship, not the owner's data.
 
 Exempting a table is a deliberate decision, and takes four things in one change:
 

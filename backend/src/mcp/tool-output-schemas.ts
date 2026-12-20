@@ -74,6 +74,12 @@ export const listAccountsOutput = toolOutput({
   fxComplete: bool,
   pricesComplete: bool,
   valuationComplete: bool,
+  // `provisionalCount` (and `assetsProvisionalCount` /
+  // `liabilitiesProvisionalCount`, and each row's own) is how many provisional
+  // transfer amounts -- Monize's estimates until the other account's file is
+  // imported -- a figure holds. Undeclared like the `known*` subtotals: the
+  // tool is at its `tools/list` byte budget, which is shrink-only, and the
+  // loose object carries the field whole.
 });
 
 // ---------------------------------------------------------------------------
@@ -86,7 +92,11 @@ export const comparePeriodsOutput = toolOutput({
   // period `total` (and so `totalChange` / `totalChangePercent`) is null while
   // a pair has no rate; `knownSubtotal` (per period, undeclared like the
   // portfolio's return diagnostics: the tool is at its `tools/list` budget)
-  // is what did convert. These flags are the contract, not decoration.
+  // is what did convert. These flags are the contract, not decoration. Each
+  // period's `provisionalCount` (how many amounts in its total are Monize's
+  // estimates of a transfer leg awaiting the other account's import) is
+  // undeclared for the same budget; the server instructions say what it
+  // means once for every tool.
   period1: looseObject({ start: str, end: str, total: num }),
   period2: looseObject({ start: str, end: str, total: num }),
   totalChange: num,
@@ -144,6 +154,10 @@ export const listTransactionsOutput = toolOutput({
   // `knownExpensesSubtotal` carry what did convert (undeclared: the tool is at
   // its `tools/list` budget) and `missingRatePairs` the pairs to repair.
   // `byCurrency` is the unconverted view, each entry in its own currency.
+  // `provisionalCount` (how many amounts in the totals are Monize's estimates
+  // of a transfer leg awaiting the other account's import) and a raw row's
+  // `amountIsProvisional` are undeclared for the same budget; the server
+  // instructions say what they mean once for every tool.
   totalIncome: num,
   totalExpenses: num,
   netCashFlow: num,
@@ -154,6 +168,10 @@ export const listTransactionsOutput = toolOutput({
   byCurrency: z.record(z.string(), looseObject({})).optional(),
   groupedBy: strNull.optional(),
   breakdown: z.unknown().optional(),
+  // The rollup's `totalInbound` / `totalOutbound` are in its own
+  // `totalsCurrency` and null while a pair has no rate (`knownInboundSubtotal`,
+  // `knownOutboundSubtotal`, `fxComplete`, `missingRatePairs` say what
+  // converted); undeclared: the tool is at its `tools/list` budget.
   transfers: looseObject({}).optional(),
   transactions: rows().optional(),
   total: num.optional(),
@@ -215,24 +233,25 @@ export const managePayeesOutput = manageToolOutput({
 // ---------------------------------------------------------------------------
 
 /**
- * Unified `generate_report` output. The tool runs eight report types whose
+ * Unified `generate_report` output. The tool runs nine report types whose
  * payloads differ, so every field is optional and the object stays tolerant:
  * the five date-range aggregations return data/totals; 'month_comparison'
  * returns the current/previous-month bundle; 'spending_anomalies' returns
  * statistics/anomalies/counts; 'net_worth_history' returns a bare array of
- * monthly snapshots, wrapped under `items` by `toolResult`.
+ * monthly snapshots, wrapped under `items` by `toolResult`; 'tax_summary'
+ * returns the tax year's totals and sections (`tax-summary-llm.ts`).
  */
 export const generateReportOutput = toolOutput({
   sharedExpenses: sharedReview,
-  // Eight report types with different payloads. Loose, so each branch's own
-  // fields travel without eight shapes being spelled out here.
+  // Nine report types with different payloads. Loose, so each branch's own
+  // fields travel without nine shapes being spelled out here.
   data: z.array(z.unknown()).optional(),
   totals: z.unknown().optional(),
   // Nullable on purpose: every date-range report withholds its total when a
   // row could not be converted (INV-FX-001), and sends `knownSpending` /
   // `knownIncome`, `missingCurrencies` and `excludedCount` beside it. Those are
   // not declared here -- they belong to individual branches, and the loose
-  // object carries a branch's own fields to the model without eight shapes being
+  // object carries a branch's own fields to the model without nine shapes being
   // spelled out (and without the tools/list payload paying for every one of
   // them; `tools-list-budget.spec.ts` holds this tool to a byte ceiling).
   totalSpending: num.optional(),
@@ -242,6 +261,16 @@ export const generateReportOutput = toolOutput({
   statistics: looseObject({ mean: num, stdDev: num }).optional(),
   anomalies: rows().optional(),
   counts: looseObject({ high: num, medium: num, low: num }).optional(),
+  // tax_summary: a null total is withheld while `fxComplete` is false; its
+  // converted part is under `knownSubtotals`, and a node's under its own
+  // `knownTotal` / `knownClaimable`. `truncated` says category rows were left
+  // out (each node counts its own in `omittedCategories`). `sections` is
+  // undeclared, as each report's rows are; a line's `plans` there carry the
+  // contribution window (`startDate`, `endDate`) their figures cover.
+  fxComplete: bool.optional(),
+  missingCurrencies: z.array(str).optional(),
+  knownSubtotals: looseObject({}).optional(),
+  truncated: bool.optional(),
 });
 
 // ---------------------------------------------------------------------------
@@ -257,16 +286,21 @@ export const getPortfolioSummaryOutput = toolOutput({
   pricesComplete: bool,
   unpricedSymbols: z.array(str),
   valuationComplete: bool,
-  totalCashValue: num,
-  totalHoldingsValue: num,
-  totalCostBasis: num,
-  totalPortfolioValue: num,
+  // Each total is null unless every component is known; the matching
+  // `known*Subtotal` (undeclared, for the budget reason below) carries the
+  // partial sum.
+  totalCashValue: numNull,
+  totalHoldingsValue: numNull,
+  totalCostBasis: numNull,
+  totalPortfolioValue: numNull,
+  knownPortfolioValueSubtotal: num.optional(),
   // `totalGainLoss` is over the holdings that have a value (value less THEIR
   // cost), a partial figure while `valuationComplete` is false. `gainCostBasis`
   // (the cost it is over) and `unpricedCostBasis` (the cost it leaves out)
   // reach the caller through the loose object rather than the schema, for the
   // same budget reason as the fields below (A26-M38).
-  totalGainLoss: num,
+  totalGainLoss: numNull,
+  knownGainLossSubtotal: num.optional(),
   totalGainLossPercent: numNull,
   // `timeWeightedReturn` is the invested part's TWR since the first
   // transaction; `null` is withheld, never zero. It travels with
@@ -313,6 +347,9 @@ export const listInvestmentTransactionsOutput = toolOutput({
   transactionCount: num,
   totalAmount: num,
   totalCommission: num,
+  // The FEE and the TAX lines, each keyed by the currency it is in.
+  feesByCurrency: z.record(z.string(), num),
+  taxesByCurrency: z.record(z.string(), num),
   // Distributions, cash and reinvested, keyed by the currency they are in.
   incomeByCurrency: z.record(z.string(), num),
   totalQuantity: num,
@@ -441,7 +478,16 @@ export const getBudgetStatusOutput = toolOutput({
   strategy: str.optional(),
   period: looseObject({ start: str, end: str }).optional(),
   totalBudgeted: num.optional(),
+  // `num` is nullable: totalSpent, remaining, percentUsed and the income totals
+  // are null when a row had no rate to the budget currency. knownTotalSpent,
+  // valuationComplete, budgetedComplete, missingRatePairs, currencyCode (the
+  // currency of every figure) and incompleteCategories ride in the loose
+  // result undeclared (tools-list-budget.spec.ts).
   totalSpent: num.optional(),
+  // Total Budget Funding. Its two parts, categoryIncome (Actual Income) and
+  // transferFunding (transfers that fund the budget, never income), ride in
+  // the loose result unenumerated: tools/list is held to its byte budget
+  // (tools-list-budget.spec.ts), and the names say what they are.
   totalIncome: num.optional(),
   remaining: num.optional(),
   percentUsed: num.optional(),
@@ -454,12 +500,17 @@ export const getBudgetStatusOutput = toolOutput({
     // upcomingBillsComplete says so rather than leaving a bare null.
     safeDailySpend: num,
     upcomingBillsComplete: bool,
+    spendingComplete: bool.optional(),
     projectedTotal: num,
     projectedVariance: num,
     daysRemaining: num,
-    paceStatus: str,
+    paceStatus: str.nullable(),
+    projectionMissingRatePairs: z.array(str).optional(),
   }).optional(),
-  healthScore: looseObject({ score: num, label: str }).optional(),
+  healthScore: looseObject({
+    score: num,
+    label: strNull,
+  }).optional(),
   // Not-found branch.
   error: str.optional(),
   availableBudgets: z.array(str).optional(),
@@ -564,6 +615,78 @@ export const listWarrantiesOutput = toolOutput({
 });
 
 // ---------------------------------------------------------------------------
+// tags.tool.ts
+// ---------------------------------------------------------------------------
+
+/**
+ * `list_tags`: the tags (each row's `name` is what `manage_tags` and
+ * `manage_transactions` take back), how many matched, and whether `limit` cut
+ * the list.
+ */
+export const listTagsOutput = toolOutput({
+  tags: rows(),
+  total: num,
+  truncated: bool,
+});
+
+/** `manage_tags`: the shared write envelope; a single write names its tag. */
+export const manageTagsOutput = manageToolOutput({
+  id: str.optional(),
+});
+
+/** `manage_categories`: the shared write envelope (a single write names the category). */
+export const manageCategoriesOutput = manageToolOutput({
+  id: str.optional(),
+});
+
+// ---------------------------------------------------------------------------
+// tax-forms.tool.ts
+// ---------------------------------------------------------------------------
+
+/**
+ * `manage_tax_forms`: the shared write envelope (a single write names the form
+ * or line), and the `list` answer: the forms with their lines, how many
+ * matched, and whether the cap cut the list.
+ */
+export const manageTaxFormsOutput = manageToolOutput({
+  id: str.optional(),
+  forms: rows().optional(),
+  total: num.optional(),
+  truncated: bool.optional(),
+});
+
+// ---------------------------------------------------------------------------
+// category-tax-lines.tool.ts
+// ---------------------------------------------------------------------------
+
+/**
+ * `manage_category_tax_lines`: the shared write envelope (a write names the
+ * category), and the `list` answer: the category, its tax settings and its
+ * lines with the tags each requires.
+ */
+export const manageCategoryTaxLinesOutput = manageToolOutput({
+  id: str.optional(),
+  category: str.optional(),
+  taxInclude: bool.optional(),
+  treatment: str.nullable().optional(),
+  lines: rows().optional(),
+});
+
+// ---------------------------------------------------------------------------
+// help.tool.ts
+// ---------------------------------------------------------------------------
+
+/**
+ * `search_help`: whether this server has the guide, and the sections found,
+ * best first, each with the `url` a model cites. An empty list with
+ * `available` true means no section matched.
+ */
+export const searchHelpOutput = toolOutput({
+  available: bool,
+  sections: rows(),
+});
+
+// ---------------------------------------------------------------------------
 // relay.tool.ts
 // ---------------------------------------------------------------------------
 
@@ -572,6 +695,9 @@ export const getNextPromptOutput = toolOutput({
   // True when the user has gone inactive long enough that the agent should stop
   // polling and exit (only set alongside hasPrompt:false).
   stop: bool.optional(),
+  // True when another credential of this account serves the chat (only set
+  // alongside hasPrompt:false).
+  heldElsewhere: bool.optional(),
   promptId: str.optional(),
   prompt: str.optional(),
   // How to run a relay turn. Returned only with a claimed prompt, so a client

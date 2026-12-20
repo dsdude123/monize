@@ -50,7 +50,8 @@
     "retry": "Try again",
     "nextFire": "Next reminder: {date}",
     "openTarget": "Open related page",
-    "delegateUnavailable": "Switch back to your own account to manage reminders."
+    "delegateUnavailable": "Switch back to your own account to manage reminders.",
+    "eyebrow": "Notifications"
   },
   "billDue": {
     "titleOverdue": "{payee} overdue",
@@ -84,6 +85,7 @@
       "RATE_UNKNOWN": "a rate it depends on is not published yet",
       "TERMS_INCOMPLETE": "the terms of the series are incomplete",
       "PURCHASE_OUTSIDE_SALE_WINDOW": "a purchase date is outside the sale window of the series",
+      "PURCHASE_AFTER_MATURITY": "a purchase date is on or after the maturity of the series",
       "other": "it cannot be worked out from the data stored"
     },
     "benchmarkTitle": "{benchmark}: new observation {observation}",
@@ -99,6 +101,7 @@
       "observationNoPublisher": "The {observation} observation of {benchmark} is not stored: it is not published yet, or the feed has not been fetched since. Refresh on the bond page.",
       "terms": "The terms of {series} are incomplete. Refresh the series on the bond page.",
       "purchase": "A purchase of {series} on {date} is outside its sale window ({from} to {to}). Correct the purchase date.",
+      "purchaseAfterMaturity": "A purchase of {series} on {date} is on or after its maturity ({maturity}). Correct the purchase date.",
       "lots": "The lots cannot be derived from the ledger ({code}). Correct the ledger.",
       "lotsRow": "{action} on {date} makes the lots impossible to derive ({code}). Correct the transaction.",
       "lotsRowSeries": "{action} on {date} is not placed in a series ({code}). Choose the series on that transaction.",
@@ -117,7 +120,10 @@
     },
     "benchmarks": {
       "PL_CPI_GUS_YOY": "CPI, 12 months (GUS)",
-      "PL_NBP_REFERENCE": "NBP reference rate"
+      "PL_NBP_REFERENCE": "NBP reference rate",
+      "US_CPI_U_NSA": "CPI-U, all items, not seasonally adjusted (BLS)",
+      "US_TBILL_13W_MMY": "13-week Treasury bill yield",
+      "US_I_BOND_INFLATION": "Series I semiannual inflation rate (Treasury)"
     }
   },
   "emailReceiptsAttention": {
@@ -190,7 +196,9 @@
     "importedTitle": "{institution}: new transactions imported",
     "importedMessage": "Transactions imported from {institution} by the daily sync: {imported}.",
     "importedNoneTitle": "{institution}: no new transactions",
-    "importedNoneMessage": "The daily sync of {institution} found no new transactions."
+    "importedNoneMessage": "The daily sync of {institution} found no new transactions.",
+    "duplicatesHeldTitle": "{institution}: possible duplicates to review",
+    "duplicatesHeldMessage": "The daily sync of {institution} held back transactions that look like ones already in your accounts: {held}. Open bank sync settings to decide what to do with them."
   },
   "aiReview": {
     "readyTitle": "AI proposals wait for your approval",
@@ -204,6 +212,14 @@
     "todayTitle": "{name}: warranty expires today",
     "todayMessage": "The warranty for {name} expires today, {date}. Open to review its documents or record a claim."
   },
+  "security": {
+    "oauthTitle": "New app connected: {clientName}",
+    "oauthMessage": "The application {clientName} was just granted access to your Monize account. If this wasn't you, change your password now: that revokes every connected application's access.",
+    "oauthConnectedTitle": "New app connected to your Monize account",
+    "oauthConnectedMessage": "An application calling itself {clientName} was granted access, and its authorizations go to {destination}. If this wasn't you, revoke it in Settings under Connected Apps.",
+    "relayTitle": "A new connection answered your AI chat",
+    "relayMessage": "A connection that has not answered your Monize AI chat before just picked up a prompt. If you did not connect this assistant, change your password."
+  },
   "payrollDeduction": {
     "resetTitle": "{category}: confirm next year's maximum",
     "resetMessage": "The {category} deduction on {bill} resets on {date}. Update the yearly maximum if it changes; otherwise {amount} applies again."
@@ -211,5 +227,67 @@
   "shared": {
     "title": "Shared expenses",
     "message": "A shared group has an update. Open Monize to review it."
+  },
+  "native": {
+    "payments": {
+      "title": "Payment reminder",
+      "body": "A bill or scheduled payment needs your attention. Open Monize for the details."
+    },
+    "budgets": {
+      "title": "Budget alert",
+      "body": "One of your budgets needs your attention. Open Monize for the details."
+    },
+    "system": {
+      "title": "System notice",
+      "body": "Monize has a system notice for you. Open the app for the details."
+    },
+    "balances": {
+      "title": "Balance alert",
+      "body": "An account balance crossed a threshold you set. Open Monize for the details."
+    },
+    "investments": {
+      "title": "Investment movement",
+      "body": "Your investments moved today. Open Monize for the details."
+    },
+    "strategies": {
+      "title": "Strategy signal",
+      "body": "One of your strategies changed its recommendation. Open Monize for the details."
+    },
+    "bank_sync": {
+      "title": "Bank connection",
+      "body": "A bank connection needs your attention. Open Monize for the details."
+    },
+    "bank_sync_activity": {
+      "title": "Bank sync",
+      "body": "Your bank sync has news. Open Monize for the details."
+    },
+    "email_receipts": {
+      "title": "Email receipts need attention",
+      "body": "Some emails in your receipts inbox need a profile or a fix. Open Monize for the details."
+    },
+    "bonds": {
+      "title": "Bond notice",
+      "body": "One of your bonds has news. Open Monize for the details."
+    },
+    "ai_review": {
+      "title": "AI review proposals",
+      "body": "Some AI review proposals wait for your decision. Open Monize for the details."
+    },
+    "warranties": {
+      "title": "Warranty reminder",
+      "body": "One of your warranties expires soon. Open Monize for the details."
+    },
+    "shared_expenses": {
+      "title": "Shared expenses",
+      "body": "A shared group has an update. Open Monize to review it."
+    },
+    "security": {
+      "title": "Security notice",
+      "body": "Something changed in who can access your Monize account. Open Monize for the details."
+    },
+    "fallback": {
+      "title": "Monize",
+      "body": "You have a new notification in Monize."
+    }
   }
 }

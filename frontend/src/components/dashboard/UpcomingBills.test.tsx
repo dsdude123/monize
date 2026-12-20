@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent } from '@/test/render';
+import { cleanup, render, screen, fireEvent } from '@/test/render';
+import { usePreferencesStore } from '@/store/preferencesStore';
 import { UpcomingBills } from './UpcomingBills';
 import dashboardMessages from '@/i18n/messages/en/dashboard.json';
 
@@ -35,6 +36,11 @@ const { widgetConfig, mockUpdateConfig } = vi.hoisted(() => ({
   },
   mockUpdateConfig: vi.fn(),
 }));
+const uiStyle = vi.hoisted(() => ({ current: 'standard' as 'standard' | 'folio' | 'pebble' }));
+vi.mock('@/hooks/useUiStyle', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/hooks/useUiStyle')>()),
+  useUiStyle: () => uiStyle.current,
+}));
 vi.mock('@/hooks/useWidgetConfig', () => ({
   useWidgetConfig: () => ({ config: widgetConfig.current, updateConfig: mockUpdateConfig }),
 }));
@@ -64,6 +70,7 @@ describe('UpcomingBills', () => {
     mockPush.mockClear();
     mockUpdateConfig.mockClear();
     widgetConfig.current = { scope: 'dueSoon', view: 'list' };
+    uiStyle.current = 'standard';
   });
 
   afterEach(() => {
@@ -74,6 +81,18 @@ describe('UpcomingBills', () => {
     render(<UpcomingBills accounts={[]} scheduledTransactions={[]} isLoading={true} maxItems={defaultMaxItems} />);
     expect(screen.getByText('Upcoming Bills & Deposits')).toBeInTheDocument();
     expect(document.querySelector('.animate-pulse')).toBeInTheDocument();
+  });
+
+  it('says the bills failed to load, not that none are due', () => {
+    render(<UpcomingBills accounts={[]} scheduledTransactions={[]} isLoading={false} maxItems={defaultMaxItems} error />);
+    expect(screen.getByRole('alert')).toHaveTextContent(/Couldn't load your upcoming bills/);
+    expect(screen.queryByText(/No overdue or upcoming bills/)).not.toBeInTheDocument();
+  });
+
+  it('names the accounts, not the bills, when only the accounts request failed', () => {
+    render(<UpcomingBills accounts={[]} scheduledTransactions={[]} isLoading={false} maxItems={defaultMaxItems} accountsError />);
+    expect(screen.getByRole('alert')).toHaveTextContent(/Couldn't load your accounts/);
+    expect(screen.queryByText(/Couldn't load your upcoming bills/)).not.toBeInTheDocument();
   });
 
   it('renders empty state when no upcoming items', () => {
@@ -94,6 +113,38 @@ describe('UpcomingBills', () => {
     expect(screen.getByText('Tomorrow')).toBeInTheDocument();
     expect(screen.getByText('Bill')).toBeInTheDocument();
     expect(screen.getByText('Manual')).toBeInTheDocument();
+  });
+
+  it("marks the next occurrence by its own auto-post answer, not the bill's", () => {
+    const transactions = [
+      {
+        id: '1', name: 'Netflix', amount: -15.99, currencyCode: 'CAD',
+        nextDueDate: futureDateStr(1), isActive: true, autoPost: true,
+        nextOccurrenceAutoPosts: false,
+      },
+      {
+        id: '2', name: 'Hydro', amount: -80, currencyCode: 'CAD',
+        nextDueDate: futureDateStr(1), isActive: true, autoPost: false,
+        nextOccurrenceAutoPosts: true,
+      },
+    ] as any[];
+
+    render(<UpcomingBills accounts={[]} scheduledTransactions={transactions} isLoading={false} maxItems={defaultMaxItems} />);
+    expect(screen.getAllByText('Manual')).toHaveLength(1);
+  });
+
+  it('labels an estimated amount as one (issue #2096)', () => {
+    const transactions = [
+      {
+        id: '1', name: 'Heating', amount: -999, currencyCode: 'CAD',
+        effectiveAmount: -180, effectiveAmountComplete: true,
+        nextDueDate: futureDateStr(1), isActive: true, autoPost: false,
+        amountIsEstimated: true, nextOverride: null,
+      },
+    ] as any[];
+
+    render(<UpcomingBills accounts={[]} scheduledTransactions={transactions} isLoading={false} maxItems={defaultMaxItems} />);
+    expect(screen.getByText('Estimated')).toBeInTheDocument();
   });
 
   it('renders Today label for bills due today', () => {
@@ -702,6 +753,355 @@ describe('UpcomingBills', () => {
     expect(screen.queryByTitle(BELOW_ZERO_TITLE)).not.toBeInTheDocument();
   });
 
+  describe('a scheduled transfer credits its destination (issue #2365)', () => {
+    const acct = (id: string, balance: number, extra: Record<string, unknown> = {}) => ({
+      id,
+      accountType: 'CHECKING',
+      currencyCode: 'CAD',
+      currentBalance: balance,
+      futureTransactionsSum: 0,
+      ...extra,
+    });
+    const schedule = (id: string, accountId: string, amount: number, days: number, extra: Record<string, unknown> = {}) => ({
+      id,
+      name: id,
+      accountId,
+      amount,
+      currencyCode: 'CAD',
+      effectiveAmount: amount,
+      effectiveCurrencyCode: 'CAD',
+      settlementAccountId: accountId,
+      nextDueDate: futureDateStr(days),
+      isActive: true,
+      autoPost: true,
+      ...extra,
+    });
+    const transfer = (amount: number, extra: Record<string, unknown> = {}) =>
+      schedule('xfer', 'acc-sav', amount, 1, { isTransfer: true, transferAccountId: 'acc-chq', ...extra });
+    const renderWidget = (transactions: any[], accounts: any[]) =>
+      render(<UpcomingBills accounts={accounts} scheduledTransactions={transactions} isLoading={false} maxItems={defaultMaxItems} />);
+    const rent = schedule('rent', 'acc-chq', -500, 2);
+
+    it('does not flag a bill the transfer into the account covers', () => {
+      renderWidget([transfer(-1000), rent], [acct('acc-chq', 100), acct('acc-sav', 5000, { accountType: 'SAVINGS' })]);
+      expect(screen.queryByRole('img', { name: BELOW_ZERO_TITLE })).not.toBeInTheDocument();
+    });
+
+    it('still flags a bill the transfer leaves uncovered', () => {
+      renderWidget([transfer(-50), rent], [acct('acc-chq', 100), acct('acc-sav', 5000, { accountType: 'SAVINGS' })]);
+      expect(screen.getAllByRole('img', { name: BELOW_ZERO_TITLE })).toHaveLength(1);
+    });
+
+    it('skips a cross-currency credit and keeps projecting the lower bound', () => {
+      // A CAD transfer into a USD account is not credited or converted: raw, 100 + 1000 - 500
+      // would clear the bill; skipped, the bill is flagged against 100 as before transfers.
+      const usdBill = schedule('usd-bill', 'acc-chq', -500, 2, {
+        currencyCode: 'USD',
+        effectiveCurrencyCode: 'USD',
+      });
+      renderWidget(
+        [transfer(-1000), usdBill],
+        [acct('acc-chq', 100, { currencyCode: 'USD' }), acct('acc-sav', 5000, { accountType: 'SAVINGS' })],
+      );
+      expect(screen.getAllByRole('img', { name: BELOW_ZERO_TITLE })).toHaveLength(1);
+    });
+
+    it('labels a split line in the schedule currency, not the effective one', () => {
+      // Line amounts are stored in `currencyCode` (CAD); the USD effective label
+      // must not make the line a same-currency credit to a USD account.
+      const split = schedule('split', 'acc-sav', -1000, 1, {
+        isSplit: true,
+        effectiveCurrencyCode: 'USD',
+        splits: [{ amount: -1000, transferAccountId: 'acc-chq' }],
+      });
+      const usdBill = schedule('usd-bill', 'acc-chq', -500, 2, {
+        currencyCode: 'USD',
+        effectiveCurrencyCode: 'USD',
+      });
+      renderWidget(
+        [split, usdBill],
+        [acct('acc-chq', 100, { currencyCode: 'USD' }), acct('acc-sav', 5000, { accountType: 'SAVINGS' })],
+      );
+      expect(screen.getAllByRole('img', { name: BELOW_ZERO_TITLE })).toHaveLength(1);
+    });
+
+    it('credits a transfer outside its own reminder window to a later listed bill', () => {
+      const farTransfer = schedule('xfer', 'acc-sav', -1000, 5, {
+        isTransfer: true,
+        transferAccountId: 'acc-chq',
+        reminderDaysBefore: 3,
+      });
+      const wideRent = schedule('rent', 'acc-chq', -500, 6, { reminderDaysBefore: 7 });
+      renderWidget(
+        [farTransfer, wideRent],
+        [acct('acc-chq', 100), acct('acc-sav', 5000, { accountType: 'SAVINGS' })],
+      );
+      // The list still shows only what is inside its window.
+      expect(screen.getByText('rent')).toBeInTheDocument();
+      expect(screen.queryByText('xfer')).not.toBeInTheDocument();
+      expect(screen.queryByRole('img', { name: BELOW_ZERO_TITLE })).not.toBeInTheDocument();
+    });
+
+    it('credits the override lines when the next override turns a transfer into a split', () => {
+      const overridden = transfer(-1000, {
+        nextOverride: {
+          isSplit: true,
+          splits: [{ amount: -1000, transferAccountId: 'acc-other' }],
+        },
+      });
+      renderWidget(
+        [overridden, rent],
+        [
+          acct('acc-chq', 100),
+          acct('acc-other', 0),
+          acct('acc-sav', 5000, { accountType: 'SAVINGS' }),
+        ],
+      );
+      // The money went to acc-other, so the rent on acc-chq is uncovered.
+      expect(screen.getAllByRole('img', { name: BELOW_ZERO_TITLE })).toHaveLength(1);
+    });
+
+    it('credits nothing when the override splits a plain transfer into category lines only', () => {
+      const overridden = transfer(-1000, {
+        nextOverride: { isSplit: true, splits: [{ amount: -1000, categoryId: 'cat-1' }] },
+      });
+      renderWidget(
+        [overridden, rent],
+        [acct('acc-chq', 100), acct('acc-sav', 5000, { accountType: 'SAVINGS' })],
+      );
+      expect(screen.getAllByRole('img', { name: BELOW_ZERO_TITLE })).toHaveLength(1);
+    });
+
+    describe('split line credits and the override', () => {
+      const lineSplit = (nextOverride?: Record<string, unknown>) =>
+        schedule('split', 'acc-sav', -300, 1, {
+          isSplit: true,
+          splits: [{ amount: -300, transferAccountId: 'acc-chq' }],
+          ...(nextOverride && { nextOverride }),
+        });
+      const bill = schedule('bill', 'acc-chq', -350, 2);
+      const accounts = () => [acct('acc-chq', 100), acct('acc-sav', 5000, { accountType: 'SAVINGS' })];
+
+      it('skips the line credit when an override restates only the amount', () => {
+        // The posting writes the template lines under the overridden parent
+        // amount, so the stated 300 is not relied on: 100 - 350 is flagged;
+        // credited as stated it would read 50.
+        renderWidget(
+          [lineSplit({ amount: -250, effectiveAmount: -250, effectiveCurrencyCode: 'CAD' }), bill],
+          accounts(),
+        );
+        expect(screen.getAllByRole('img', { name: BELOW_ZERO_TITLE })).toHaveLength(1);
+      });
+
+      it('keeps the line credit when the override only moves the date of an estimated split', () => {
+        renderWidget(
+          [lineSplit({ overrideDate: futureDateStr(1), effectiveAmount: -250, effectiveCurrencyCode: 'CAD' }), bill],
+          accounts(),
+        );
+        expect(screen.queryByRole('img', { name: BELOW_ZERO_TITLE })).not.toBeInTheDocument();
+      });
+    });
+
+    it('still credits a plain transfer when its override says isSplit with no lines', () => {
+      // The posting then makes the plain transfer to the schedule's destination.
+      const overridden = transfer(-1000, { nextOverride: { isSplit: true, splits: [] } });
+      renderWidget(
+        [overridden, rent],
+        [acct('acc-chq', 100), acct('acc-sav', 5000, { accountType: 'SAVINGS' })],
+      );
+      expect(screen.queryByRole('img', { name: BELOW_ZERO_TITLE })).not.toBeInTheDocument();
+    });
+
+    it('applies a same-day deposit before the bill, whatever the list order', () => {
+      const manualRent = schedule('rent', 'acc-chq', -500, 1, { autoPost: false });
+      const salary = schedule('salary', 'acc-chq', 1000, 1, { autoPost: true });
+      renderWidget([manualRent, salary], [acct('acc-chq', 100)]);
+      expect(screen.queryByRole('img', { name: BELOW_ZERO_TITLE })).not.toBeInTheDocument();
+    });
+
+    it('checks a same-day pull after the deposit', () => {
+      // The manual pull lists first; the deposit still lands before it.
+      const pull = schedule('pull', 'acc-sav', 900, 1, {
+        isTransfer: true,
+        transferAccountId: 'acc-chq',
+        autoPost: false,
+      });
+      const salary = schedule('salary', 'acc-chq', 1000, 1, { autoPost: true });
+      renderWidget([pull, salary], [acct('acc-chq', 100), acct('acc-sav', 5000, { accountType: 'SAVINGS' })]);
+      expect(screen.queryByRole('img', { name: BELOW_ZERO_TITLE })).not.toBeInTheDocument();
+    });
+
+    it('credits the named brokerage row, not its linked cash account', () => {
+      // The server posts the transfer leg on the account named as destination.
+      const toBrokerage = schedule('xfer', 'acc-sav', -1000, 1, {
+        isTransfer: true,
+        transferAccountId: 'acc-brk',
+      });
+      const cashBill = schedule('cash-bill', 'acc-cash', -500, 2);
+      renderWidget(
+        [toBrokerage, cashBill],
+        [
+          acct('acc-sav', 5000, { accountType: 'SAVINGS' }),
+          acct('acc-brk', 0, { accountType: 'INVESTMENT', accountSubType: 'INVESTMENT_BROKERAGE', linkedAccountId: 'acc-cash' }),
+          acct('acc-cash', 100, { accountType: 'INVESTMENT', accountSubType: 'INVESTMENT_CASH' }),
+        ],
+      );
+      expect(screen.getAllByRole('img', { name: BELOW_ZERO_TITLE })).toHaveLength(1);
+    });
+
+    it('applies a same-day transfer credit before the bill, whatever the list order', () => {
+      // The manual bill lists first on the shared day; the payday transfer still
+      // counts toward the end-of-day balance.
+      const manualRent = schedule('rent', 'acc-chq', -500, 1, { autoPost: false });
+      const payday = transfer(-1000, { autoPost: true });
+      renderWidget([manualRent, payday], [acct('acc-chq', 100), acct('acc-sav', 5000, { accountType: 'SAVINGS' })]);
+      expect(screen.queryByRole('img', { name: BELOW_ZERO_TITLE })).not.toBeInTheDocument();
+    });
+
+    it('debits a bill outside its own reminder window that precedes a listed one', () => {
+      // 'hidden' is not listed (due in 2 days, reminder 0) but its money leaves
+      // before the listed bill, which is therefore the one that overdraws.
+      const first = schedule('first', 'acc-chq', -80, 1);
+      const hidden = schedule('hidden', 'acc-chq', -50, 2, { reminderDaysBefore: 0 });
+      const last = schedule('last', 'acc-chq', -10, 4, { reminderDaysBefore: 7 });
+      renderWidget([first, hidden, last], [acct('acc-chq', 100)]);
+      expect(screen.queryByText('hidden')).not.toBeInTheDocument();
+      expect(screen.getAllByRole('img', { name: BELOW_ZERO_TITLE })).toHaveLength(1);
+    });
+
+    describe('a schedule that recurs inside the projected window', () => {
+      const weekly = { frequency: 'WEEKLY' };
+      const lastBill = schedule('last', 'acc-chq', -10, 10, { reminderDaysBefore: 14 });
+
+      it('debits a weekly bill at every occurrence before a listed bill', () => {
+        // 100 - 60 (day 1) - 60 (day 8) is below zero before the bill on day 10,
+        // which is the row flagged; the weekly row's own next payment is safe.
+        // Counting only the next occurrence read 40 - 10 and flagged nothing.
+        const wk = schedule('wk', 'acc-chq', -60, 1, weekly);
+        renderWidget([wk, lastBill], [acct('acc-chq', 100)]);
+        expect(screen.getAllByRole('img', { name: BELOW_ZERO_TITLE })).toHaveLength(1);
+      });
+
+      it('credits a weekly transfer at every occurrence that covers a listed bill', () => {
+        // 100 + 300 (day 1) + 300 (day 8) covers the 500 bill on day 10; the next
+        // occurrence alone left 400 - 500.
+        const bill = schedule('bill', 'acc-chq', -500, 10, { reminderDaysBefore: 14 });
+        const payday = transfer(-300, { ...weekly });
+        renderWidget([payday, bill], [acct('acc-chq', 100), acct('acc-sav', 5000, { accountType: 'SAVINGS' })]);
+        expect(screen.queryByRole('img', { name: BELOW_ZERO_TITLE })).not.toBeInTheDocument();
+      });
+
+      it('applies an override that worsens only the second occurrence to that occurrence', () => {
+        // Day 8 is overridden to 100: 100 - 10 - 100 is below zero. The next
+        // occurrence's own amount (10) hid it.
+        const wk = schedule('wk', 'acc-chq', -10, 1, {
+          ...weekly,
+          futureOverrides: [
+            {
+              id: 'ov-2',
+              originalDate: futureDateStr(8),
+              overrideDate: futureDateStr(8),
+              amount: -100,
+              effectiveAmount: -100,
+            },
+          ],
+        });
+        renderWidget([wk, lastBill], [acct('acc-chq', 100)]);
+        expect(screen.getAllByRole('img', { name: BELOW_ZERO_TITLE })).toHaveLength(1);
+      });
+
+      it('flags the listed row of a weekly bill only for its own next occurrence', () => {
+        // 250 covers the day-1 payment of 200; the day-8 repeat overdraws, which
+        // is not the payment this row shows.
+        const wk = schedule('wk', 'acc-chq', -200, 1, weekly);
+        renderWidget([wk], [acct('acc-chq', 250)]);
+        expect(screen.queryByRole('img', { name: BELOW_ZERO_TITLE })).not.toBeInTheDocument();
+      });
+
+      it('counts an overdue weekly bill once, as the list shows it once', () => {
+        // Three weeks overdue: one payment of 60 from 100 leaves 40. Carrying
+        // each missed week would read 100 - 180 and flag the row.
+        const wk = schedule('wk', 'acc-chq', -60, -21, weekly);
+        renderWidget([wk], [acct('acc-chq', 100)]);
+        expect(screen.queryByRole('img', { name: BELOW_ZERO_TITLE })).not.toBeInTheDocument();
+      });
+
+      it('skips a repeat it cannot price and still flags the later bill', () => {
+        const wk = schedule('wk', 'acc-chq', -10, 1, {
+          ...weekly,
+          futureOverrides: [
+            {
+              id: 'ov-2',
+              originalDate: futureDateStr(8),
+              overrideDate: futureDateStr(8),
+              amount: null,
+              effectiveAmount: null,
+            },
+          ],
+        });
+        const bill = schedule('bill', 'acc-chq', -500, 12, { reminderDaysBefore: 14 });
+        renderWidget([wk, bill], [acct('acc-chq', 100)]);
+        expect(screen.getAllByRole('img', { name: BELOW_ZERO_TITLE })).toHaveLength(1);
+      });
+
+      it('keeps an override on the second occurrence from changing the first', () => {
+        // The day-8 occurrence is overridden to 10; day 1 still costs 60:
+        // 100 - 60 - 10 - 10 stays above zero, 100 - 60 - 60 - 10 does not.
+        const wk = schedule('wk', 'acc-chq', -60, 1, {
+          ...weekly,
+          futureOverrides: [
+            {
+              id: 'ov-2',
+              originalDate: futureDateStr(8),
+              overrideDate: futureDateStr(8),
+              amount: -10,
+              effectiveAmount: -10,
+            },
+          ],
+        });
+        renderWidget([wk, lastBill], [acct('acc-chq', 100)]);
+        expect(screen.queryByRole('img', { name: BELOW_ZERO_TITLE })).not.toBeInTheDocument();
+      });
+    });
+
+    it('flags a transfer whose positive source amount pulls its destination below zero', () => {
+      renderWidget(
+        [transfer(900)],
+        [acct('acc-chq', 100), acct('acc-sav', 5000, { accountType: 'SAVINGS' })],
+      );
+      expect(screen.getAllByRole('img', { name: BELOW_ZERO_TITLE })).toHaveLength(1);
+    });
+
+    it('an unknown credit does not stop the projection of later bills', () => {
+      // An unknown credit is an inflow not stated: skipped, so the bill is flagged against the lower bound.
+      renderWidget(
+        [transfer(-1000, { effectiveAmount: null }), rent],
+        [acct('acc-chq', 100), acct('acc-sav', 5000, { accountType: 'SAVINGS' })],
+      );
+      expect(screen.getAllByRole('img', { name: BELOW_ZERO_TITLE })).toHaveLength(1);
+    });
+
+    it('credits the destination of a split schedule transfer line', () => {
+      const split = schedule('split', 'acc-sav', -1000, 1, {
+        isSplit: true,
+        splits: [{ amount: -1000, transferAccountId: 'acc-chq' }],
+      });
+      renderWidget([split, rent], [acct('acc-chq', 100), acct('acc-sav', 5000, { accountType: 'SAVINGS' })]);
+      expect(screen.queryByRole('img', { name: BELOW_ZERO_TITLE })).not.toBeInTheDocument();
+    });
+
+    it('skips a liability destination', () => {
+      // A transfer pulling 900 from a card that already owes: its balance is
+      // expected to be negative, so it is never projected or flagged.
+      const pull = schedule('pull', 'acc-sav', 900, 1, { isTransfer: true, transferAccountId: 'acc-card' });
+      renderWidget(
+        [pull],
+        [acct('acc-sav', 5000, { accountType: 'SAVINGS' }), acct('acc-card', -100, { accountType: 'CREDIT_CARD' })],
+      );
+      expect(screen.queryByRole('img', { name: BELOW_ZERO_TITLE })).not.toBeInTheDocument();
+    });
+  });
+
   it('charges a scheduled investment to its settlement account, not the brokerage', () => {
     // The purchase spends the linked cash account to exactly zero. Projected
     // onto the brokerage -- whose own balance is not the cash the trade spends
@@ -928,5 +1328,52 @@ describe('UpcomingBills', () => {
     const manualIdx = billElements.findIndex(el => el.textContent === 'Manual Bill');
     const autoIdx = billElements.findIndex(el => el.textContent === 'Auto Bill');
     expect(manualIdx).toBeLessThan(autoIdx);
+  });
+
+  it.each(['folio', 'pebble'] as const)(
+    'lists the same occurrence, with its two-week strip, in the %s style',
+    (style) => {
+      uiStyle.current = style;
+      const transactions = [
+        {
+          id: '1', name: 'Netflix', amount: -15.99, currencyCode: 'CAD',
+          nextDueDate: futureDateStr(1), isActive: true, autoPost: false,
+        },
+      ] as any[];
+      render(<UpcomingBills accounts={[]} scheduledTransactions={transactions} isLoading={false} maxItems={defaultMaxItems} />);
+      expect(screen.getByLabelText(/The next two weeks/)).toBeInTheDocument();
+      // Pebble's day-chip dot is a tooltip trigger (aria-expanded), not the row.
+      const row = screen
+        .getAllByRole('button', { name: /Netflix/ })
+        .filter((button) => !button.hasAttribute('aria-expanded'))[0];
+      expect(row).toHaveTextContent('-$15.99');
+      fireEvent.click(row);
+      expect(mockPush).toHaveBeenCalledWith('/bills?postBillId=1');
+    },
+  );
+});
+
+describe('UpcomingBills: the user day', () => {
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    usePreferencesStore.setState({ preferences: null });
+  });
+
+  it.each([
+    ['Pacific/Auckland', '2026-03-31T20:00:00Z', 'Overdue'],
+    ['America/Los_Angeles', '2026-04-01T03:00:00Z', 'Today'],
+    ['UTC', '2026-03-31T20:00:00Z', 'Today'],
+  ])('%s labels a bill due 2026-03-31 as %s', (timezone, instant, label) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(instant));
+    usePreferencesStore.setState({ preferences: { timezone } as never });
+    widgetConfig.current = { scope: 'dueSoon', view: 'list' };
+    uiStyle.current = 'standard';
+    const transactions = [
+      { id: 'st-1', name: 'Rent', amount: -1200, currencyCode: 'CAD', nextDueDate: '2026-03-31', frequency: 'MONTHLY', isActive: true, autoPost: false, futureOverrides: [] },
+    ] as any[];
+    render(<UpcomingBills accounts={[]} scheduledTransactions={transactions} isLoading={false} maxItems={defaultMaxItems} />);
+    expect(screen.getByText(label)).toBeInTheDocument();
   });
 });

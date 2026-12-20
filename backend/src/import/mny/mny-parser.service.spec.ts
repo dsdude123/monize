@@ -15,15 +15,60 @@ import { MappedBill, MappedTransactions } from "./model/mny-import-model";
 import {
   MnyParserService,
   computeExpectedBalances,
-  todayIsoDate,
+  versionNeverWrote,
 } from "./mny-parser.service";
+import { fakeMnyDatabase } from "./__fixtures__/fake-mny-database";
+import { requestContextStorage } from "../../common/request-context";
 import { buildPreview } from "./mny-preview";
 
-describe("todayIsoDate", () => {
-  it("formats from local calendar components, not a UTC shift", () => {
-    // 23:30 local on the 5th must be the 5th, whatever the offset.
-    expect(todayIsoDate(new Date(2026, 6, 5, 23, 30))).toBe("2026-07-05");
-    expect(todayIsoDate(new Date(2026, 0, 1, 0, 5))).toBe("2026-01-01");
+describe("the parse's default as-of day, seen in the expected balances", () => {
+  // money99 holds a 78.81 row on 2026-04-01 in one account. 2026-03-31T20:00Z
+  // is 2026-04-01 08:00 in Auckland and still 2026-03-31 in UTC.
+  const parseIn = (timezone: string) => {
+    jest.useFakeTimers({ now: new Date("2026-03-31T20:00:00Z") });
+    try {
+      return requestContextStorage.run({ timezone }, () =>
+        new MnyParserService().parse({
+          buffer: readMnyFixture("money99"),
+          userDefaultCurrency: "CAD",
+        }),
+      );
+    } finally {
+      jest.useRealTimers();
+    }
+  };
+  const balance = (parsed: ReturnType<typeof parseIn>) =>
+    parsed.expectedBalances.get("acct-6") as number;
+
+  it("counts a row dated the user's today when their day is ahead of the server's", () => {
+    const auckland = balance(parseIn("Pacific/Auckland"));
+    const utc = balance(parseIn("UTC"));
+    expect(Math.round((auckland - utc) * 100) / 100).toBe(78.81);
+  });
+});
+
+describe("versionNeverWrote", () => {
+  it("keeps quiet only about the columns each version is measured to lack", () => {
+    const money99 = versionNeverWrote(fakeMnyDatabase({}, "jet3"));
+    const money2000 = versionNeverWrote(
+      fakeMnyDatabase({ TRN: { columns: ["htrn"] } }),
+    );
+    const money2002 = versionNeverWrote(
+      fakeMnyDatabase({
+        TRN: { columns: ["htrn"] },
+        BILL: { columns: ["hbill"] },
+      }),
+    );
+
+    expect(money99.has("TRN_INV.interest")).toBe(true);
+    expect(money99.has("ACCT.watch")).toBe(true);
+    // Money 2000 / 2001 write both, so a file of theirs missing one says so.
+    expect([...money2000].sort()).toEqual([
+      "CRNC.hidden",
+      "CRNC_EXCHG.historical",
+      "TRN.billSeries",
+    ]);
+    expect(money2002.size).toBe(0);
   });
 });
 
@@ -51,6 +96,7 @@ describe("computeExpectedBalances", () => {
         transactionDate: row.date,
         amount: row.amount,
         currencyCode: "USD",
+        exchangeRate: 1,
         status: row.status ?? TransactionStatus.CLEARED,
         payeeHandle: null,
         categoryHandle: null,
@@ -86,6 +132,44 @@ describe("computeExpectedBalances", () => {
     );
 
     expect(balances.get("acct-1")).toBe(84.75);
+  });
+
+  it("sums at an account's own places when the source names them, four otherwise (a coin keeps 8)", () => {
+    const rows = transactionsWith([
+      { amount: 0.33333333, date: "2026-01-02" },
+      { amount: 0.12345678, date: "2026-01-03" },
+    ]);
+    expect(
+      computeExpectedBalances(
+        accountsWith(1),
+        rows,
+        "2026-12-31",
+        undefined,
+        new Map([["acct-1", 8]]),
+      ).get("acct-1"),
+    ).toBe(1.45679011);
+    // The Money path: no places, four decimal places as before.
+    expect(
+      computeExpectedBalances(accountsWith(1), rows, "2026-12-31").get(
+        "acct-1",
+      ),
+    ).toBe(1.4568);
+  });
+
+  it("cancels a large deposit and its withdrawal exactly (Discussion #2343)", () => {
+    // 300000000000.03 * 10000 is 3000000000000300.5 in doubles, which the
+    // float scaling rounded up for the deposit and toward zero for the
+    // withdrawal, leaving the expected balance 0.0001 off.
+    const balances = computeExpectedBalances(
+      accountsWith(100),
+      transactionsWith([
+        { amount: 300_000_000_000.03, date: "2026-01-02" },
+        { amount: -300_000_000_000.03, date: "2026-01-03" },
+      ]),
+      "2026-12-31",
+    );
+
+    expect(balances.get("acct-1")).toBe(100);
   });
 
   it("excludes voided transactions, as Monize's own balance query does", () => {
@@ -270,6 +354,73 @@ describe("MnyParserService", () => {
     });
   });
 
+  describe("category groups, marks and tax lines", () => {
+    it("maps them for the categories it imports, every category when asked (money2008.mny)", () => {
+      const parsed = service.parse({
+        buffer: readMnyFixture("money2008"),
+        userDefaultCurrency: "USD",
+        options: { referencedOnlyCategories: false },
+      });
+      const attributes = parsed.categoryAttributes!;
+      const treatments = [...attributes.byHandle.values()]
+        .map((category) => category.taxTreatment)
+        .filter((treatment) => treatment !== null);
+
+      expect(attributes.editions).toEqual(["US"]);
+      expect(attributes.taxSources.linked).toBe(39);
+      expect(attributes.forms).toHaveLength(7);
+      expect(attributes.lines).toHaveLength(26);
+      expect(treatments).toHaveLength(43);
+      expect(treatments.filter((t) => t === "TAXABLE_INCOME")).toHaveLength(19);
+      expect(treatments.filter((t) => t === "DEDUCTIBLE")).toHaveLength(18);
+      expect(treatments.filter((t) => t === "TAX_PAID")).toHaveLength(6);
+      expect(attributes.groups.length).toBeGreaterThan(0);
+    });
+
+    it("maps none for a category the import leaves out", () => {
+      // money2008.mny has no banking rows, so by default no category is
+      // referenced and none is imported.
+      const parsed = service.parse({
+        buffer: readMnyFixture("money2008"),
+        userDefaultCurrency: "USD",
+      });
+
+      expect(parsed.categories.categories).toHaveLength(0);
+      expect(parsed.categoryAttributes!.byHandle.size).toBe(0);
+      expect(parsed.categoryAttributes!.forms).toEqual([]);
+    });
+
+    it("names groups and neutral lines in the language it is given, and reports the neutral lines (sample-money2000-de.mny)", () => {
+      const parsed = service.parse({
+        buffer: readMnyFixture("money2000De"),
+        userDefaultCurrency: "EUR",
+        options: { referencedOnlyCategories: false },
+        translate: (key, fallback) => `de:${key}:${fallback}`,
+      });
+      const attributes = parsed.categoryAttributes!;
+
+      expect(attributes.forms).toHaveLength(1);
+      expect(attributes.forms[0].name).toBe(
+        "de:categories.moneyTaxLines.neutralForm:Microsoft Money tax lines",
+      );
+      expect(attributes.lines).toHaveLength(21);
+      expect(attributes.taxSources.linked).toBe(41);
+      expect(
+        attributes.groups.every((group) =>
+          group.name.startsWith("de:categories.moneyGroups.g"),
+        ),
+      ).toBe(true);
+      expect(
+        [...attributes.byHandle.values()].some(
+          (category) => category.taxInclude,
+        ),
+      ).toBe(false);
+      expect(
+        parsed.warnings.filter((warning) => warning.code === "neutralTaxLine"),
+      ).toHaveLength(21);
+    });
+  });
+
   describe("money2001.mny", () => {
     it("degrades gracefully over the tables it does not have", () => {
       const parsed = service.parse({
@@ -277,19 +428,259 @@ describe("MnyParserService", () => {
         userDefaultCurrency: "CAD",
       });
 
-      // The missing BILL table is what crash-looped the PR #192 proof of concept.
-      expect(parsed.missingTables).toContain("BILL");
-      expect(parsed.warnings).toEqual(
-        expect.arrayContaining([{ code: "missingTable", subject: "BILL" }]),
+      // The missing BILL table is what crash-looped the PR #192 proof of
+      // concept. The file keeps its series in TRN instead, so the absence is
+      // not news, and neither are the columns that version never had.
+      expect(parsed.missingTables).toEqual([]);
+      expect(parsed.warnings).not.toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ code: "missingTable" }),
+        ]),
       );
+      expect(parsed.warnings).not.toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ code: "missingField" }),
+        ]),
+      );
+      expect(parsed.missingFields).toEqual(["CRNC.hidden", "TRN.billSeries"]);
       expect(parsed.accounts.accounts.length).toBeGreaterThan(0);
+    });
+  });
+
+  describe("sample-money2000-de.mny", () => {
+    // A German Money 2000 (v8.0) file the reporter of issue #2975 built with
+    // synthetic data. Ground truth is Money 2000's own account list (Test
+    // Girokonto 10,980, Sparkonto 5,500, Bargeld 155, Kreditkarte -120) and
+    // its six scheduled series. `asOf` is far in the future so a pending
+    // instance imported as a posting would move the balance.
+    const parse = () =>
+      service.parse({
+        buffer: readMnyFixture("money2000De"),
+        userDefaultCurrency: "EUR",
+        asOf: "2099-12-31",
+      });
+    const balanceOf = (
+      parsed: ReturnType<typeof parse>,
+      accountName: string,
+    ) => {
+      const account = parsed.accounts.accounts.find(
+        (candidate) => candidate.name === accountName,
+      );
+      return account === undefined
+        ? undefined
+        : parsed.expectedBalances.get(account.key);
+    };
+
+    it("imports the postings and none of the pending scheduled instances", () => {
+      const parsed = parse();
+
+      expect(
+        parsed.transactions.transactions
+          .map((row) => row.handle)
+          .sort((a, b) => (a as number) - (b as number)),
+      ).toEqual([1, 2, 3, 4, 5, 6, 7, 20]);
+      expect(balanceOf(parsed, "Test Girokonto")).toBe(10980);
+      expect(balanceOf(parsed, "Test Sparkonto")).toBe(5500);
+      expect(balanceOf(parsed, "Test Bargeld")).toBe(155);
+      expect(balanceOf(parsed, "Test Kreditkarte")).toBe(-120);
+    });
+
+    it("offers the six recurring series as bills", () => {
+      // As of the day the reporter imported it, so no series rolls forward.
+      const parsed = service.parse({
+        buffer: readMnyFixture("money2000De"),
+        userDefaultCurrency: "EUR",
+        asOf: "2026-12-10",
+      });
+
+      expect(
+        parsed.bills.bills.map((bill) => [
+          bill.name,
+          bill.amount,
+          bill.frequency,
+          bill.nextDueDate,
+        ]),
+      ).toEqual([
+        ["DB Monatlich Pension", 2500, "MONTHLY", "2027-01-01"],
+        ["DB Monatlich Miete", -850, "MONTHLY", "2027-01-05"],
+        ["DB Heizung", -75, "MONTHLY", "2027-01-08"],
+        ["DB Monatlich Strom", -95, "MONTHLY", "2027-01-15"],
+        ["DB Jährlich Haushalt", -240, "YEARLY", "2027-03-01"],
+        ["DB Jährlich Rechtsschutz", -180, "YEARLY", "2027-09-01"],
+      ]);
+    });
+
+    it("does not warn about the table and columns Money 2000 never had", () => {
+      const codes = parse().warnings.map((warning) => warning.code);
+
+      expect(codes).not.toContain("missingTable");
+      expect(codes).not.toContain("missingField");
+    });
+  });
+
+  describe("sample-money2000-de-investments.mny", () => {
+    // The issue #2975 reporter's German Money 2000 investment file: one row of
+    // each activity Money 2000 records, every trade settled through the
+    // checking account. Ground truth is the reporter's reference sheet and
+    // Money's own account list (Test-Girokonto 9,754.70, Test-Depot-A 318.00
+    // in 7 fund units and a 206.00 certificate, Test-Depot-B 0.00).
+    const parse = () =>
+      service.parse({
+        buffer: readMnyFixture("money2000DeInvestments"),
+        userDefaultCurrency: "EUR",
+        asOf: "2099-12-31",
+      });
+    const codes = (parsed: ReturnType<typeof parse>) =>
+      parsed.warnings.map((warning) => warning.code);
+    const count = (parsed: ReturnType<typeof parse>, code: string) =>
+      codes(parsed).filter((candidate) => candidate === code).length;
+
+    it("reads each activity in Money 2000's own numbering, sales as sales", () => {
+      const rows = parse()
+        .investments.transactions.filter((trade) => trade.handle !== null)
+        .sort((a, b) => (a.handle as number) - (b.handle as number))
+        .map((trade) => [
+          trade.handle,
+          trade.action,
+          trade.quantity,
+          trade.price,
+          trade.totalAmount,
+          trade.cashAmount,
+        ]);
+
+      expect(rows).toEqual([
+        [1, InvestmentAction.BUY, 2.5, 40, 101.25, -101.25],
+        [3, InvestmentAction.SELL, 2.5, 44, 108.5, 108.5],
+        // The 2:1 split rewrote this purchase: entered as 3.125 at 32.00.
+        [5, InvestmentAction.BUY, 6.25, 16, 100.75, -100.75],
+        [7, InvestmentAction.BUY, 1000, 1, 1000, -1000],
+        [9, InvestmentAction.INTEREST, null, null, 20, 20],
+        [11, InvestmentAction.DIVIDEND, null, null, 2.5, 2.5],
+        [13, InvestmentAction.REINVEST, 0.25, 16, 4, 0],
+        [14, InvestmentAction.CAPITAL_GAIN_SHORT, null, null, 1.25, 1.25],
+        [16, InvestmentAction.CAPITAL_GAIN_MEDIUM, null, null, 1.5, 1.5],
+        [18, InvestmentAction.CAPITAL_GAIN_LONG, null, null, 1.75, 1.75],
+        [20, InvestmentAction.REINVEST_CAPITAL_GAIN_SHORT, 0.125, 16, 2, 0],
+        [21, InvestmentAction.REINVEST_CAPITAL_GAIN_LONG, 0.375, 16, 6, 0],
+        // Other income and expense: the expense's amount is its one fee line.
+        [22, InvestmentAction.MISC_INCOME, null, null, 0.8, 0.8],
+        [24, InvestmentAction.MISC_EXPENSE, null, null, 0.6, -0.6],
+        [26, InvestmentAction.RETURN_OF_CAPITAL, null, null, 1, 1],
+        [28, InvestmentAction.REINVEST_INTEREST, 10, 1, 10, 0],
+        // Redeemed at par with no price in the file: priced from the total.
+        [29, InvestmentAction.REDEEM, 1010, 1, 1010, 1010],
+        [31, InvestmentAction.ADD_SHARES, 2, 16, 0, 0],
+        [32, InvestmentAction.REMOVE_SHARES, 2, null, 0, 0],
+        [33, InvestmentAction.TRANSFER_OUT, 1, null, 0, 0],
+        [34, InvestmentAction.TRANSFER_IN, 1, null, 0, 0],
+        // The short sale, the short position's move from B to A (B's count
+        // rises, A's falls) and the cover.
+        [35, InvestmentAction.SHORT_SELL, 4, 25, 99, 99],
+        [37, InvestmentAction.TRANSFER_IN, 4, null, 0, 0],
+        [38, InvestmentAction.TRANSFER_OUT, 4, null, 0, 0],
+        [39, InvestmentAction.BUY_TO_COVER, 4, 22, 89, -89],
+        // The option events: recorded, no cash, the strike as the price.
+        [41, InvestmentAction.OPTION_GRANT, 12, 15, 0, 0],
+        [42, InvestmentAction.OPTION_VEST, 12, null, 0, 0],
+        [43, InvestmentAction.OPTION_EXPIRE, 7, null, 0, 0],
+        [44, InvestmentAction.OPTION_EXERCISE, 5, 29.33745, 0, 0],
+        [46, InvestmentAction.BUY, 200, 1, 200, -200],
+        // The certificate renewal: redeemed with 6.00 interest, the 206.00
+        // reinvested in the new certificate.
+        [48, InvestmentAction.REDEEM, 200, 1, 200, 206],
+        [52, InvestmentAction.BUY, 206, 1, 206, -206],
+        [54, InvestmentAction.TRANSFER_OUT, 1, null, 0, 0],
+        [55, InvestmentAction.TRANSFER_IN, 1, null, 0, 0],
+      ]);
+    });
+
+    it("ends every account at Money's own balance and holdings", () => {
+      const parsed = parse();
+      const balance = (name: string) =>
+        parsed.expectedBalances.get(
+          parsed.accounts.accounts.find((account) => account.name === name)
+            ?.key as string,
+        );
+
+      expect(balance("Test-Girokonto")).toBe(9754.7);
+      expect(balance("Test-Depot-A - Cash")).toBe(0);
+      expect(balance("Test-Depot-B - Cash")).toBe(0);
+      expect(
+        parsed.holdingChecks.map((check) => [
+          check.lotQuantity,
+          check.replayQuantity,
+        ]),
+      ).toEqual([
+        [7, 7],
+        [206, 206],
+      ]);
+      expect(codes(parsed)).not.toContain("holdingsMismatch");
+    });
+
+    it("imports other income and expense as the fund's own rows, cash through the checking account", () => {
+      const parsed = parse();
+      const trade = (handle: number) =>
+        parsed.investments.transactions.find((row) => row.handle === handle);
+
+      // Each adopts Money's checking-account row as its cash leg.
+      expect(
+        [22, 24].map((handle) => [
+          trade(handle)?.cashTransactionId !== null,
+          trade(handle)?.incomeCategoryHandle ?? null,
+          trade(handle)?.charges?.map((line) => [line.kind, line.amount]) ??
+            null,
+        ]),
+      ).toEqual([
+        [true, 130, null],
+        [true, null, [["FEE", 0.6]]],
+      ]);
+    });
+
+    it("writes no zero-amount transfer beside the option exercise", () => {
+      const parsed = parse();
+
+      expect(
+        parsed.transactions.transactions
+          .filter((row) => row.amount === 0)
+          .map((row) => row.handle),
+      ).toEqual([]);
+    });
+
+    // The reporter's real fund imported with no type (issue #2975).
+    it("gives each security Money 2000's own type", () => {
+      expect(
+        parse()
+          .securities.securities.map((security) => [
+            security.name,
+            security.securityType,
+          ])
+          .sort(),
+      ).toEqual([
+        ["Fictional Coupon Bond", "BOND"],
+        ["Fictional Employee Option", "OPTION"],
+        ["Fictional Fractional Fund", "MUTUAL_FUND"],
+        ["Fictional Round Trip Equity", "STOCK"],
+        ["Fictional Savings Certificate #2", "GIC"],
+        ["Fictional Savings Certificate", "GIC"],
+        ["Fictional Short Equity", "STOCK"],
+      ]);
+    });
+
+    it("reports what it could not hold, and nothing it could", () => {
+      const parsed = parse();
+
+      expect(count(parsed, "unconfirmedInvestmentAction")).toBe(1);
+      expect(codes(parsed)).not.toContain("unknownInvestmentAction");
+      expect(codes(parsed)).not.toContain("missingInvestmentDetail");
+      // The split already rewrote the trades before it.
+      expect(codes(parsed)).not.toContain("securitySplitNotApplied");
     });
   });
 
   describe("sample-money99.mny", () => {
     // Ground truth is Money 99's own account list for this file, which counts
     // every posted row, future-dated ones included, so `asOf` is set past the
-    // file's last date. See docs/future-plans/mny-money99-import.md.
+    // file's last date. See docs/specs/mny-money99-import.md.
     const parse = () => {
       // The staged path: `POST /parse` reads the upload, the job re-reads the
       // same bytes. Asserting on the re-read is asserting on what imports.
@@ -357,24 +748,25 @@ describe("MnyParserService", () => {
       }
     });
 
-    it("imports other income and expenses as categorized cash rows, not trades", () => {
+    // Issue #2975: one Monize action per Money activity.
+    it("imports other income and expenses as the security's own rows", () => {
       const parsed = parse();
-      const otherIncome = parsed.transactions.transactions.find(
-        (row) => row.handle === 88,
-      );
+      const trade = (handle: number) =>
+        parsed.investments.transactions.find((row) => row.handle === handle);
 
-      expect(otherIncome).toMatchObject({
-        amount: 10,
-        isTransfer: false,
-        linkedTransactionId: null,
-      });
-      expect(otherIncome?.categoryHandle).not.toBeNull();
-      expect(handles(parsed).has(90)).toBe(true);
-      const tradeHandles = parsed.investments.transactions.map(
-        (trade) => trade.handle,
-      );
-      expect(tradeHandles).not.toContain(87);
-      expect(tradeHandles).not.toContain(89);
+      expect([trade(87)?.action, trade(87)?.cashAmount]).toEqual([
+        InvestmentAction.MISC_INCOME,
+        10,
+      ]);
+      expect(trade(87)?.incomeCategoryHandle).not.toBeNull();
+      expect([trade(89)?.action, trade(89)?.cashAmount]).toEqual([
+        InvestmentAction.MISC_EXPENSE,
+        -10,
+      ]);
+      expect(trade(89)?.charges?.map((line) => line.kind)).toEqual(["FEE"]);
+      // Their sleeve-side cash rows are the trades' own legs, written once.
+      expect(handles(parsed).has(88)).toBe(false);
+      expect(handles(parsed).has(90)).toBe(false);
     });
 
     it("offers each scheduled series once, from its paying leg", () => {
@@ -402,12 +794,19 @@ describe("MnyParserService", () => {
       ]);
     });
 
-    it("skips the stock option events with one named warning each", () => {
-      const codes = parse().warnings.map((warning) => warning.code);
+    it("imports the stock option events as rows of their own", () => {
+      const parsed = parse();
+      const codes = parsed.warnings.map((warning) => warning.code);
 
       expect(
-        codes.filter((code) => code === "stockOptionNotImported"),
-      ).toHaveLength(9);
+        parsed.investments.transactions
+          .filter((trade) => trade.action.startsWith("OPTION_"))
+          .map((trade) => [trade.action, trade.cashAmount]),
+      ).toEqual([
+        [InvestmentAction.OPTION_GRANT, 0],
+        ...Array.from({ length: 7 }, () => [InvestmentAction.OPTION_VEST, 0]),
+        [InvestmentAction.OPTION_EXPIRE, 0],
+      ]);
       expect(codes).not.toContain("unknownInvestmentAction");
       expect(codes).not.toContain("unconfirmedInvestmentAction");
     });

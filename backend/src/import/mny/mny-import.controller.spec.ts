@@ -55,7 +55,11 @@ describe("MnyImportController", () => {
       remove: jest.fn().mockResolvedValue(true),
     };
     jobs = { findOne: jest.fn().mockResolvedValue(null) };
-    importService = { start: jest.fn() };
+    importService = {
+      start: jest.fn(),
+      importAsOf: jest.fn().mockResolvedValue("2026-04-01"),
+      categoryTextTranslator: jest.fn().mockResolvedValue(undefined),
+    };
 
     controller = new MnyImportController(
       staging as unknown as MnyStagingService,
@@ -79,6 +83,7 @@ describe("MnyImportController", () => {
       expect(staging.stage).toHaveBeenCalledWith("user-1", {
         filename: "money2008.mny",
         data: expect.any(Buffer),
+        stagedAt: expect.any(Date),
       });
       expect(preview).toMatchObject({
         stagedFileId: "staged-1",
@@ -86,6 +91,50 @@ describe("MnyImportController", () => {
         baseCurrency: "USD",
       });
       expect(preview.accounts.length).toBeGreaterThan(0);
+    });
+
+    it("dates the file by the day the job will use, not the request's", async () => {
+      const parse = jest.spyOn(MnyMarketRateService.prototype, "parse");
+      try {
+        await controller.parse(
+          USER,
+          uploadedFile("money2008.mny", readMnyFixture("money2008")),
+          {},
+        );
+        const stagedAt = importService.importAsOf.mock.calls[0][1];
+        expect(stagedAt).toBeInstanceOf(Date);
+        // The day is computed from, and the row stamped with, one instant.
+        expect(staging.stage).toHaveBeenCalledWith(
+          "user-1",
+          expect.objectContaining({ stagedAt }),
+        );
+        expect(parse).toHaveBeenCalledWith(
+          expect.objectContaining({ asOf: "2026-04-01" }),
+        );
+      } finally {
+        parse.mockRestore();
+      }
+    });
+
+    it("parses with the translator the job will use, so the preview names what the job writes", async () => {
+      const translate = (_key: string, fallback: string) => `de:${fallback}`;
+      importService.categoryTextTranslator.mockResolvedValue(translate);
+      const parse = jest.spyOn(MnyMarketRateService.prototype, "parse");
+      try {
+        await controller.parse(
+          USER,
+          uploadedFile("money2008.mny", readMnyFixture("money2008")),
+          {},
+        );
+        expect(importService.categoryTextTranslator).toHaveBeenCalledWith(
+          "user-1",
+        );
+        expect(parse).toHaveBeenCalledWith(
+          expect.objectContaining({ translate }),
+        );
+      } finally {
+        parse.mockRestore();
+      }
     });
 
     it("echoes the server's option defaults, so the wizard need not guess them", () => {
@@ -255,6 +304,7 @@ describe("MnyImportController", () => {
       jobs.findOne.mockResolvedValue({
         id: "job-1",
         userId: "user-1",
+        sourceFormat: "mny",
         stagedFileId: "staged-1",
         status: "failed",
         progress: null,
@@ -282,6 +332,7 @@ describe("MnyImportController", () => {
       jobs.findOne.mockResolvedValue({
         id: "job-1",
         userId: "user-1",
+        sourceFormat: "mny",
         stagedFileId: "staged-1",
         status: "running",
         progress: { phase: "transactions", processed: 10, total: 20 },
@@ -310,6 +361,18 @@ describe("MnyImportController", () => {
         NotFoundException,
       );
     });
+
+    it("404s for a KMyMoney job, as the KMyMoney route does for a Money job", async () => {
+      jobs.findOne.mockResolvedValue({
+        id: "job-1",
+        userId: "user-1",
+        sourceFormat: "kmy",
+      } as ImportJob);
+
+      await expect(controller.findJob(USER, "job-1")).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+    });
   });
 
   describe("discard", () => {
@@ -317,7 +380,16 @@ describe("MnyImportController", () => {
       await expect(
         controller.discard(USER, "staged-1"),
       ).resolves.toBeUndefined();
-      expect(staging.remove).toHaveBeenCalledWith("user-1", "staged-1");
+      expect(staging.remove).toHaveBeenCalledWith("user-1", "staged-1", "mny");
+    });
+
+    it("asks the staging service to discard only a Money file, so a KMyMoney file is a 404", async () => {
+      staging.remove.mockResolvedValue(false);
+
+      await expect(controller.discard(USER, "kmy-file")).rejects.toThrow(
+        /Money file is no longer available/,
+      );
+      expect(staging.remove).toHaveBeenCalledWith("user-1", "kmy-file", "mny");
     });
 
     it("404s when there was nothing to discard", async () => {

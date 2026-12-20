@@ -24,7 +24,6 @@ import { userSettingsApi } from '@/lib/user-settings';
 import { AdminUser } from '@/types/auth';
 import { createLogger } from '@/lib/logger';
 import { getErrorMessage } from '@/lib/errors';
-import { docsUrl } from '@/lib/docs-links';
 
 const logger = createLogger('AdminUsers');
 
@@ -339,11 +338,11 @@ export default function AdminUsersPage() {
   return (
     <ProtectedRoute>
       <PageLayout>
-        <main className="px-4 sm:px-6 lg:px-12 pt-6 pb-8">
+        <main className="ui-settings-main px-4 sm:px-6 lg:px-12 pt-6 pb-8">
           <PageHeader
             title={t('usersPage.title')}
             subtitle={t('usersPage.userCount', { count: users.length })}
-            helpUrl={docsUrl('adminUsers')}
+            help='adminUsers'
             actions={
               <Button onClick={() => setCreateModalOpen(true)}>{t('usersPage.newUser')}</Button>
             }

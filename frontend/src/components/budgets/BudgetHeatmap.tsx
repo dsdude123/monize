@@ -1,6 +1,8 @@
 'use client';
 
 import { useMemo, useCallback, useState } from 'react';
+import { rangeAnchor } from '@/lib/date-range';
+import { useFinancialToday } from '@/hooks/useFinancialToday';
 import { useTranslations } from 'next-intl';
 import { useRouter } from 'next/navigation';
 import { useDateFormat } from '@/hooks/useDateFormat';
@@ -11,6 +13,7 @@ import {
   format,
   isSameDay,
 } from 'date-fns';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 interface DailySpending {
   date: string;
@@ -109,7 +112,8 @@ export function BudgetHeatmap({
 
   const t = useTranslations('budgets');
   const router = useRouter();
-  const today = new Date();
+  const financialToday = useFinancialToday();
+  const today = rangeAnchor({ today: financialToday });
 
   // The day whose figure the readout under the grid names. A day's amount
   // used to live only in a hover-only `title`, which a phone and a keyboard
@@ -132,7 +136,7 @@ export function BudgetHeatmap({
   }, [router]);
 
   return (
-    <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4 sm:p-6">
+    <div className={`${CARD_CLASS} p-4 sm:p-6`}>
       <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">
         {t('heatmap.title', { monthLabel })}
       </h2>

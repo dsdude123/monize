@@ -26,6 +26,37 @@ export interface MonthlyNetWorth {
    * response from an older backend mid-deploy does not carry it.
    */
   byAccountType?: Partial<Record<AccountType, number>>;
+  /**
+   * `netWorth` less the previous month's, worked out on the server from the
+   * two months' unrounded figures and rounded once, where the difference of
+   * the two rounded `netWorth`s can sit a cent off it. `null` for the series'
+   * first month; absent from an older backend mid-deploy.
+   */
+  netWorthChange?: number | null;
+  /**
+   * `netWorthChange` over the previous month's magnitude in percent, divided
+   * on the server from the two months' unrounded figures (INV-REPORT-005).
+   * `null` for the first month or over a month of exactly zero; absent from an
+   * older backend mid-deploy.
+   */
+  netWorthChangePercent?: number | null;
+  /**
+   * `netWorth` less the series' first month's, worked out on the server from
+   * the two months' unrounded figures and rounded once: the window's change.
+   * `0` for the first month; absent from an older backend mid-deploy. Read it
+   * through `netWorthWindowChange` (`lib/net-worth-change.ts`).
+   */
+  netWorthChangeFromStart?: number;
+  /**
+   * How many provisional transfer amounts (Monize's estimates, awaiting the
+   * other account's own import) are inside `netWorth` as of the month's end,
+   * and inside each side of it. The figures are unchanged by them; the count
+   * only adds a mark. Absent means no information: read with
+   * `provisionalCountOf` (`lib/provisional-amount.ts`).
+   */
+  provisionalCount?: number;
+  assetsProvisionalCount?: number;
+  liabilitiesProvisionalCount?: number;
 }
 
 export interface MonthlyInvestmentValue {
@@ -361,6 +392,106 @@ export interface PortfolioPeriodResults {
   /** The day every period is measured to. */
   asOf: string;
   periods: Partial<Record<PortfolioPeriodPreset, PortfolioPeriodResult>>;
+}
+
+/** Why a security's price change over a window is withheld. */
+export type SecurityPriceChangeReason =
+  | 'noStartClose'
+  | 'noEndClose'
+  /** Two quoted closes either side of a split are two different units. */
+  | 'splitInWindow';
+
+/**
+ * One security's share of the invested period result: the same P&L and
+ * time-weighted return `PortfolioPeriodResult` reports for the scope, over the
+ * same window, measured over this security's own positions and rows
+ * (`docs/specs/investment-performance-report-period.md`).
+ */
+export interface SecurityPeriodResult {
+  securityId: string;
+  /** Null only when the server could not read the security's own row. */
+  symbol: string | null;
+  name: string | null;
+  /** The currency `startClose` and `endClose` are quoted in. */
+  securityCurrency: string | null;
+  /** Shares held at the opening and closing close; 0 is not held. */
+  startQuantity: number;
+  endQuantity: number;
+  startClose: number | null;
+  endClose: number | null;
+  /** The quoted close's move over the window, in its own currency; not a return. */
+  priceChangePercent: number | null;
+  priceChangeReason: SecurityPriceChangeReason | null;
+  investedValueStart: number | null;
+  investedValueEnd: number | null;
+  investedValueChange: number | null;
+  investmentCapitalFlows: number | null;
+  investmentIncome: number | null;
+  /** IV(e) - IV(b) - capital + income, in the response's `currency`. */
+  investmentPnl: number | null;
+  /** The time-weighted return over the same days. */
+  investmentReturnPercent: number | null;
+  investmentReturnMethod: 'twr';
+  investedComplete: boolean;
+  investedReasons: PeriodResultReason[];
+}
+
+/** One day of the time-weighted return series. */
+export interface TwrSeriesPoint {
+  date: string;
+  /** Cumulative time-weighted return from the window's opening close, in percent. */
+  returnPercent: number;
+}
+
+/**
+ * What GET /net-worth/investments-twr-series answers: the running value of the
+ * invested part's time-weighted return, whose last point is the period
+ * result's `investmentReturnPercent` (INV-PORTTWR-001,
+ * `docs/specs/portfolio-twr-series.md`). Withheld means `points` is empty and
+ * `reasons` names why, never a partial line.
+ */
+export interface PortfolioTwrSeries {
+  currency: string;
+  startDate: string;
+  endDate: string;
+  points: TwrSeriesPoint[];
+  complete: boolean;
+  reasons: PeriodResultReason[];
+  incompleteRanges: IncompleteDataRanges;
+}
+
+/** One account's series, in `groupBy=account` mode. */
+export interface AccountTwrSeries {
+  accountId: string;
+  points: TwrSeriesPoint[];
+  complete: boolean;
+  reasons: PeriodResultReason[];
+  incompleteRanges: IncompleteDataRanges;
+}
+
+/** What GET /net-worth/investments-twr-series?groupBy=account answers. */
+export interface PortfolioTwrSeriesByAccount {
+  currency: string;
+  startDate: string;
+  endDate: string;
+  accounts: AccountTwrSeries[];
+}
+
+/** What GET /net-worth/investments-period-result/securities answers. */
+export interface SecurityPeriodResults {
+  /** The currency every money figure is in. */
+  currency: string;
+  startDate: string;
+  endDate: string;
+  /** `noValueSeries` when the window had no valued day. */
+  reasons: PeriodResultReason[];
+  securities: SecurityPeriodResult[];
+  /**
+   * What the investment rows naming no security earned over the window, so the
+   * rows still add up to the period's `investmentPnl`. Null when one of them
+   * did not convert.
+   */
+  unattributedPnl: number | null;
 }
 
 /**

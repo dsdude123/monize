@@ -134,10 +134,13 @@
       "investments": "[XX-Investments-XX]",
       "transactions": "[XX-Transactions-XX]",
       "application": "[XX-Application-XX]",
-      "defaultViews": "[XX-Default Views-XX]"
+      "defaultViews": "[XX-Default Views-XX]",
+      "mobileNavigation": "[XX-Mobile Navigation-XX]"
     },
     "themeLabel": "[XX-Theme-XX]",
     "defaultCurrencyLabel": "[XX-Default Currency-XX]",
+    "defaultCurrencyHelp": "[XX-Used to total your accounts, net worth and reports, and is the currency the Currencies page's Rate column converts to.-XX]",
+    "defaultCurrencyNoCrypto": "[XX-Cryptocurrencies are not offered here: totals and reports are always shown in a fiat currency.-XX]",
     "preferredExchangesLabel": "[XX-Preferred Exchanges (for security lookups)-XX]",
     "preferredExchangesHelp": "[XX-Select up to 3 exchanges in priority order. These will be preferred when looking up securities.-XX]",
     "exchangePriorityPlaceholder": "[XX-Priority {n}-XX]",
@@ -150,12 +153,18 @@
     "timezoneLabel": "[XX-Timezone-XX]",
     "timezonePlaceholder": "[XX-Search timezones...-XX]",
     "weekStartsOnLabel": "[XX-Week starts on-XX]",
+    "taxYearStartLabel": "[XX-Tax year starts on-XX]",
+    "taxYearStartMonthLabel": "[XX-Tax year start month-XX]",
+    "taxYearStartDayLabel": "[XX-Tax year start day-XX]",
+    "taxYearStartHelp": "[XX-The Tax Summary report covers one tax year from this date. Keep 1 January for a calendar tax year; a UK tax year starts on 6 April.-XX]",
     "showCreatedAtLabel": "[XX-Show Create Date in transaction forms-XX]",
     "showCreatedAtTooltip": "[XX-Displays the date and time a transaction was originally created on transaction forms. This is separate from the transaction date and can help you tell when an entry was actually added to Monize.-XX]",
     "showWhatsNewLabel": "[XX-Show What's New after an upgrade-XX]",
     "showWhatsNewTooltip": "[XX-Shows a summary of the release notes the first time you sign in after Monize updates to a new version. You can always reopen it by clicking the version number at the bottom of this page or on the login screen.-XX]",
     "lockReconciledLabel": "[XX-Lock reconciled transactions-XX]",
     "lockReconciledTooltip": "[XX-While this is off, Monize warns you before an edit that would change a reconciled transaction's date or amount and then lets it through. While it is on, reconciled transactions cannot be edited, deleted or unreconciled at all. Turn it off again to make a correction.-XX]",
+    "investmentDescriptionAsCashPayeeLabel": "[XX-Show investment description as cash payee-XX]",
+    "investmentDescriptionAsCashPayeeTooltip": "[XX-When on, the linked cash row of an investment transaction shows the transaction's description as its payee (for example the security's name), and the generated text such as \"Dividend: ABC 10.00\" moves to the cash row's description. Transactions without a description keep the generated payee. This applies to transactions you save after turning it on; existing cash rows are not changed.-XX]",
     "timeFormatLabel": "[XX-Time Format-XX]",
     "timeFormatOptions": {
       "h24": "[XX-24-hour (14:30)-XX]",
@@ -177,7 +186,8 @@
       "saved": "[XX-Preferences saved-XX]",
       "saveFailed": "[XX-Failed to save preferences-XX]",
       "themeSaveFailed": "[XX-Failed to save theme-XX]",
-      "colorThemeSaveFailed": "[XX-Failed to save colour theme-XX]"
+      "colorThemeSaveFailed": "[XX-Failed to save colour theme-XX]",
+      "uiStyleSaveFailed": "[XX-Failed to save UI style-XX]"
     },
     "browserLocale": "[XX-Use browser locale (auto-detect)-XX]",
     "numberFormatOptions": {
@@ -201,8 +211,25 @@
       "light": "[XX-Light-XX]",
       "dark": "[XX-Dark-XX]"
     },
+    "uiStyleLabel": "[XX-UI style-XX]",
+    "uiStyleHint": "[XX-Changes typography, shapes and table styling. Works with any colour theme.-XX]",
+    "uiStyleOptions": {
+      "standard": {
+        "name": "[XX-Standard-XX]",
+        "description": "[XX-The familiar Monize look.-XX]"
+      },
+      "folio": {
+        "name": "[XX-Folio-XX]",
+        "description": "[XX-Ledger-inspired: serif headings, ruled tables, square corners.-XX]"
+      },
+      "pebble": {
+        "name": "[XX-Pebble-XX]",
+        "description": "[XX-Bold type, rounded colour blocks and pill-shaped controls.-XX]"
+      }
+    },
     "colorThemeLabel": "[XX-Colour theme-XX]",
     "colorThemeHint": "[XX-Previews use your current light or dark mode.-XX]",
+    "colorThemeStyleHint": "[XX-Showing the colour themes made for the {style} style.-XX]",
     "colorThemeOptions": {
       "default": "[XX-Default-XX]",
       "latte": "[XX-Latte-XX]",
@@ -216,6 +243,8 @@
       "dracula": "[XX-Dracula-XX]",
       "tokyonight": "[XX-Tokyo Night-XX]",
       "rosepine": "[XX-Rosé Pine-XX]",
+      "ledger": "[XX-Ledger-XX]",
+      "studio": "[XX-Studio-XX]",
       "midnight": "[XX-Midnight-XX]",
       "highcontrast": "[XX-High contrast-XX]",
       "colorblind": "[XX-Colour-blind safe-XX]"
@@ -238,11 +267,23 @@
       "columnTables": {
         "transactions": "[XX-Transactions-XX]",
         "investmentHoldings": "[XX-Investment holdings-XX]",
-        "investmentRegister": "[XX-Investment transactions-XX]"
+        "investmentRegister": "[XX-Investment transactions-XX]",
+        "categories": "[XX-Categories-XX]"
       },
       "applyHere": "[XX-Use these defaults in this browser-XX]",
       "applyHereHelp": "[XX-Clears the view settings this browser has saved, so the defaults above take effect here too.-XX]",
       "appliedHere": "[XX-This browser now uses your default views-XX]"
+    },
+    "mobileTabs": {
+      "intro": "[XX-Choose up to three tabs for the bar at the bottom of a phone or tablet. The add button and More are always there.-XX]",
+      "slotLabel": "[XX-Tab {number}-XX]",
+      "none": "[XX-None-XX]",
+      "addOpensLabel": "[XX-The + button opens-XX]",
+      "addOpensOptions": {
+        "quickAdd": "[XX-Quick Add-XX]",
+        "fullForm": "[XX-New Transaction form-XX]"
+      },
+      "addOpensHelp": "[XX-Applies where the + button starts a new transaction: on the Transactions page, and on a page with nothing of its own to add. Quick Add has a Full Form button for the rest.-XX]"
     }
   },
   "notifications": {
@@ -322,8 +363,13 @@
       "unsupported": {
         "unsupported": "[XX-This browser cannot receive push notifications.-XX]",
         "denied": "[XX-Notifications are blocked for Monize in this browser. Allow them in the browser’s site settings, then reload this page.-XX]",
-        "ios-browser": "[XX-On iPhone and iPad, push notifications work only once Monize is installed to the Home Screen. Use Share, then Add to Home Screen, and open Monize from there.-XX]"
+        "ios-browser": "[XX-On iPhone and iPad, push notifications work only once Monize is installed to the Home Screen. Use Share, then Add to Home Screen, and open Monize from there.-XX]",
+        "shell": {
+          "electron": "[XX-Notifications are not available in the Monize desktop window. Open Monize in your browser from the tray menu (Open in browser) and push notifications keep working there.-XX]",
+          "capacitor": "[XX-Push notifications are not available in the Monize Android app yet. Open Monize in your browser to receive them.-XX]"
+        }
       },
+      "native": "[XX-The Monize desktop app shows your notifications on this PC while it is running, also with its window closed to the tray, so there is nothing to enable here. Windows’ notification settings decide how they appear.-XX]",
       "disabledReason": {
         "GONE": "[XX-No longer reachable. Enable push again in that browser.-XX]",
         "KEY_ROTATED": "[XX-Retired when this instance rotated its push key pair. Enable push again in that browser.-XX]",
@@ -393,6 +439,7 @@
         "BONDS": "[XX-Bonds-XX]",
         "AI_REVIEW": "[XX-AI review proposals-XX]",
         "WARRANTIES": "[XX-Warranty reminders-XX]",
+        "SECURITY": "[XX-Security-XX]",
         "SHARED_EXPENSES": "[XX-Shared expenses-XX]"
       },
       "channelNotApplicable": "[XX-Not applicable for this notification type-XX]",
@@ -437,7 +484,8 @@
     },
     "docs": {
       "label": "[XX-Documentation-XX]",
-      "description": "[XX-Browse the user guide.-XX]"
+      "description": "[XX-Browse the user guide.-XX]",
+      "openOnline": "[XX-Open on monize.net-XX]"
     },
     "supportBackup": {
       "label": "[XX-Create a support backup-XX]",
@@ -538,10 +586,14 @@
         "budgets": "[XX-All budgets and budget alerts-XX]",
         "monthlySummaries": "[XX-Monthly account balance summaries-XX]",
         "customReports": "[XX-Custom reports, tags, and import mappings-XX]",
-        "actionHistory": "[XX-Action history (undo/redo)-XX]"
+        "actionHistory": "[XX-Action history (undo/redo)-XX]",
+        "rules": "[XX-All transaction rules-XX]",
+        "institutions": "[XX-Financial institutions-XX]",
+        "deletedTransactions": "[XX-The record of deleted transactions-XX]"
       },
       "optionalHeading": "[XX-Optionally also delete:-XX]",
       "accountsOption": "[XX-Accounts-XX]",
+      "accountsOptionDetail": "[XX-Also deletes the investment reports and Monte Carlo scenarios that name an account.-XX]",
       "categoriesOption": "[XX-Categories-XX]",
       "payeesOption": "[XX-Payees-XX]",
       "currencyPreferencesOption": "[XX-Currency preferences-XX]",
@@ -585,7 +637,8 @@
   },
   "apiAccess": {
     "heading": "[XX-API Access-XX]",
-    "description": "[XX-Create personal access tokens to connect external AI tools like Claude Desktop via MCP.-XX]",
+    "description": "[XX-Create personal access tokens to connect external AI tools like Claude Desktop via MCP, or to call the REST API at /api/v1.-XX]",
+    "restrictedNote": "[XX-Read tokens can only read. Sign-in, security, admin, sharing, and backup endpoints are not available to tokens.-XX]",
     "createTokenButton": "[XX-Create Token-XX]",
     "mcpServerUrlLabel": "[XX-MCP Server URL-XX]",
     "mcpServerUrlHelp": "[XX-Use this URL when configuring MCP clients such as Claude Code or Claude Desktop.-XX]",
@@ -599,7 +652,7 @@
     "revokeButton": "[XX-Revoke-XX]",
     "revokeModal": {
       "title": "[XX-Revoke Token-XX]",
-      "message": "[XX-This token will immediately stop working. Any MCP connections using it will be disconnected.-XX]",
+      "message": "[XX-This token will immediately stop working. Any MCP connections or API clients using it will be disconnected.-XX]",
       "confirmLabel": "[XX-Revoke-XX]"
     },
     "createModal": {
@@ -653,6 +706,39 @@
     },
     "relative": {
       "never": "[XX-Never-XX]"
+    }
+  },
+  "connectedApps": {
+    "heading": "[XX-Connected Apps-XX]",
+    "description": "[XX-Apps you have allowed into your Monize account from its consent screen, such as AI assistants connected over MCP. Each line starts with where the app's authorizations go, because an app's name is whatever it chose to call itself. Revoke any app you do not recognize.-XX]",
+    "emptyTitle": "[XX-No connected apps-XX]",
+    "emptyDescription": "[XX-When you allow an app on Monize's consent screen, it appears here.-XX]",
+    "loadError": "[XX-Connected apps could not be loaded, so this list may not be complete.-XX]",
+    "retryButton": "[XX-Try again-XX]",
+    "callsItself": "[XX-Calls itself “{name}”-XX]",
+    "destinationUnknown": "[XX-Destination unknown-XX]",
+    "registrationExpired": "[XX-Registration expired; the app registers again when it reconnects-XX]",
+    "scopes": {
+      "read": "[XX-Read-XX]",
+      "write": "[XX-Write-XX]"
+    },
+    "connectedOn": "[XX-Connected {date}-XX]",
+    "lastUsed": "[XX-Last used {time}-XX]",
+    "notUsedYet": "[XX-Not used yet-XX]",
+    "expiresOn": "[XX-Access ends {date}-XX]",
+    "separator": "[XX- · -XX]",
+    "revokeButton": "[XX-Revoke-XX]",
+    "revokeAriaLabel": "[XX-Revoke {name}-XX]",
+    "revokeModal": {
+      "title": "[XX-Revoke this app?-XX]",
+      "message": "[XX-“{name}” loses access to your Monize account right away. To use it again, connect it again from the app.-XX]",
+      "confirmLabel": "[XX-Revoke-XX]",
+      "revoking": "[XX-Revoking...-XX]"
+    },
+    "toasts": {
+      "loadFailed": "[XX-Could not load connected apps-XX]",
+      "revoked": "[XX-App revoked-XX]",
+      "revokeFailed": "[XX-Could not revoke the app-XX]"
     }
   },
   "autoBackup": {
@@ -804,14 +890,24 @@
       "oidcRestoreButton": "[XX-Re-authenticate and Restore-XX]",
       "restoringButton": "[XX-Restoring...-XX]",
       "confirmRestoreButton": "[XX-Confirm Restore-XX]",
+      "running": {
+        "title": "[XX-Restore in progress-XX]",
+        "description": "[XX-The server is replacing your data with the backup. The result appears here when it finishes. You can leave this page; the restore keeps running, and this page shows it again when you come back.-XX]"
+      },
       "toasts": {
         "pleaseSelectFile": "[XX-Please select a backup file-XX]",
         "pleaseEnterPassword": "[XX-Please enter your password to confirm-XX]",
         "encryptedNeedsPassword": "[XX-This backup is encrypted. Enter the password it was created with in the \"Backup password\" field, then try again.-XX]",
         "failed": "[XX-Failed to restore backup-XX]",
-        "interrupted": "[XX-The restore was interrupted before the server replied. A restore is all-or-nothing, so your data is either fully restored or unchanged. Reload the page to see which before trying again.-XX]",
+        "checkingStatus": "[XX-Lost connection, checking status...-XX]",
+        "notStarted": "[XX-The connection was lost before the server started the restore. Your data was not replaced, and you can try again.-XX]",
+        "statusUnreachable": "[XX-The connection to the server was lost and it has not answered since. The restore may still be running there, so do not start another. Reload the page in a few minutes to see its status.-XX]",
+        "statusLost": "[XX-The server no longer has this restore's status. Reload the page to see which data is in place.-XX]",
+        "stalled": "[XX-The restore stopped before it finished, most likely because the server restarted. It was rolled back and your data was not replaced. You can start it again.-XX]",
         "reauthRedirect": "[XX-Taking you to your identity provider to confirm it is you. Choose the backup file again when you return.-XX]"
       },
+      "keepOriginalUuids": "[XX-Keep original UUIDs-XX]",
+      "keepOriginalUuidsHelp": "[XX-Preserve the UUIDs of records restored from this backup. A conflict with existing data stops the restore.-XX]",
       "selectedFile": "[XX-Selected: {filename}-XX]"
     },
     "restoreResult": {
@@ -834,9 +930,24 @@
         "not-attempted": "[XX-too many series in one restore; not attempted-XX]",
         "other": "[XX-unknown reason-XX]"
       },
+      "delegationRowsLost": "[XX-{count, plural, one {# shared-access entry} other {# shared-access entries}} on your accounts could not be restored: a grant, or a favorite or net-worth exclusion that another user set on one of your accounts. The account is not in the backup, or the sharing was removed. Share the account with that user again.-XX]",
+      "delegationRowsKept": "[XX-{count, plural, one {# shared-access entry was kept} other {# shared-access entries were kept}}: people you share accounts with keep their access, favorites and net-worth exclusions on the restored accounts.-XX]",
+      "severedReferences": "[XX-Some rows pointed at data that is not in the backup. They were restored without that link:-XX]",
+      "severedReferenceKind": {
+        "transactions_linked_transaction_id": "[XX-{count, plural, one {# transfer to or from another user lost its paired transaction} other {# transfers to or from another user lost their paired transactions}}. The other user's side is not in your backup.-XX]",
+        "accounts_institution_id": "[XX-{count, plural, one {# account lost its institution} other {# accounts lost their institution}}: the backup does not contain it. Choose the institution again on the account.-XX]",
+        "budget_categories_bucket_id": "[XX-{count, plural, one {# budget category lost its bucket} other {# budget categories lost their bucket}}: it counts as unassigned.-XX]",
+        "other": "[XX-{count, plural, one {# row} other {# rows}} lost a link ({name}).-XX]"
+      },
       "doneButton": "[XX-Done-XX]",
       "unlinkedBondSecuritiesList": "[XX-Affected securities: {symbols}.-XX]",
       "unlinkedBondSecuritiesMore": "[XX-and {count} more-XX]",
+      "currencyKindMismatchAccounts": "[XX-{count, plural, one {# account came back with a currency whose kind does not match its type} other {# accounts came back with a currency whose kind does not match their type}}: a cryptocurrency account needs a cryptocurrency, and every other account needs a fiat currency. On this server the currency is of the other kind. Edit the account's currency, or the currency's kind on the Currencies page.-XX]",
+      "currencyKindMismatchAccountsList": "[XX-Affected accounts: {names}.-XX]",
+      "currencyKindMismatchSecurities": "[XX-{count, plural, one {# security is priced in a cryptocurrency} other {# securities are priced in a cryptocurrency}} on this server, and a security needs a fiat currency. Edit the security's currency, or the currency's kind on the Currencies page.-XX]",
+      "currencyKindMismatchSecuritiesList": "[XX-Affected securities: {symbols}.-XX]",
+      "currencyKindMismatchMore": "[XX-and {count} more-XX]",
+      "currencyKindMismatchDefaultCurrency": "[XX-Your default currency, {code}, is a cryptocurrency on this server, but totals and reports are always shown in a fiat currency. Choose a fiat Default Currency in Settings → Preferences.-XX]",
       "counts": {
         "sharedGroups": "[XX-Shared groups-XX]",
         "sharedParticipants": "[XX-Group participants-XX]",
@@ -847,7 +958,25 @@
         "sharedPersonLinks": "[XX-Linked contacts-XX]",
         "sharedIntegrations": "[XX-Personal finance connections-XX]",
         "sharedPostings": "[XX-Personal shared-expense bookings-XX]",
-        "sharedLedgerLinks": "[XX-Linked personal transactions-XX]"
+        "sharedLedgerLinks": "[XX-Linked personal transactions-XX]",
+        "retirementPlans": "[XX-Retirement plans-XX]",
+        "retirementPlanAccounts": "[XX-Retirement plan accounts-XX]",
+        "retirementPlanLimits": "[XX-Retirement plan limits-XX]",
+        "retirementPlanKinds": "[XX-Retirement plan contribution kinds-XX]",
+        "retirementPlanYears": "[XX-Retirement plan years-XX]",
+        "retirementPlanLimitYears": "[XX-Retirement plan limit figures-XX]",
+        "budgetBuckets": "[XX-Budget buckets-XX]",
+        "budgetPeriodBuckets": "[XX-Budget period buckets-XX]",
+        "budgetCategoryMonths": "[XX-Budget monthly amounts-XX]",
+        "investmentTransactionCharges": "[XX-Investment fees and taxes-XX]",
+        "scheduledInvestmentCharges": "[XX-Scheduled investment fees and taxes-XX]",
+        "deletedTransactions": "[XX-Deleted transactions-XX]",
+        "kmySyncFiles": "[XX-KMyMoney files synced-XX]",
+        "kmySyncEntities": "[XX-KMyMoney sync links-XX]",
+        "kmySyncTransactions": "[XX-KMyMoney synced transactions-XX]",
+        "kmySyncTransactionRows": "[XX-KMyMoney synced rows-XX]",
+        "deliveries": "[XX-Package deliveries-XX]",
+        "deliveryEvents": "[XX-Delivery status updates-XX]"
       }
     },
     "storedBackups": {
@@ -1062,6 +1191,7 @@
     "sharedAccess": "[XX-Shared Access-XX]",
     "emergencyAccess": "[XX-Emergency Access-XX]",
     "apiAccess": "[XX-API Access-XX]",
+    "connectedApps": "[XX-Connected Apps-XX]",
     "aiSettings": "[XX-AI Settings-XX]",
     "emailReceipts": "[XX-Email Receipts-XX]",
     "backupRestore": "[XX-Backup & Restore-XX]",
@@ -1069,6 +1199,7 @@
     "dangerZone": "[XX-Danger Zone-XX]",
     "about": "[XX-About-XX]",
     "payeeLookup": "[XX-Payee Lookup-XX]",
+    "documents": "[XX-Documents-XX]",
     "bankSync": "[XX-Bank Sync-XX]"
   },
   "page": {
@@ -1101,6 +1232,10 @@
       "title": "[XX-Bank Sync-XX]",
       "description": "[XX-Connect your bank through Open Banking and import its booked transactions into your accounts.-XX]"
     },
+    "documentsCard": {
+      "title": "[XX-Documents-XX]",
+      "description": "[XX-Every receipt, manual, scan and statement you have uploaded, with where it is stored and what it is attached to.-XX]"
+    },
     "delegateSecurityError": "[XX-Unable to load your security settings.-XX]",
     "toasts": {
       "securityLoadFailed": "[XX-Failed to load security settings-XX]",
@@ -1118,6 +1253,14 @@
       "enabled": "[XX-Floating chat bubble enabled-XX]",
       "disabled": "[XX-Floating chat bubble disabled-XX]",
       "saveFailed": "[XX-Could not update the chat bubble setting-XX]"
+    },
+    "trivia": {
+      "title": "[XX-AI trivia-XX]",
+      "subtitle": "[XX-Fills the Trivia widget on your dashboard with facts about your net worth and investments, rebuilt each morning and worded by AI when you have a provider set up. Add the widget with Customize on the dashboard. Turned off, the widget shows no facts and no provider is asked.-XX]",
+      "toggleLabel": "[XX-Fill the dashboard's Trivia widget with AI trivia-XX]",
+      "enabled": "[XX-AI trivia enabled-XX]",
+      "disabled": "[XX-AI trivia disabled-XX]",
+      "saveFailed": "[XX-Could not update the AI trivia setting-XX]"
     },
     "demoRestricted": {
       "heading": "[XX-Restricted in Demo Mode-XX]",
@@ -1167,8 +1310,8 @@
     },
     "alreadyGranted": {
       "heading": "[XX-Emergency access already granted-XX]",
-      "description": "[XX-your designated contacts received magic links to take over the account. If this was unintended, clear the granted state below to void outstanding links.-XX]",
-      "clearButton": "[XX-Clear granted state-XX]"
+      "clearButton": "[XX-Clear granted state-XX]",
+      "descriptionWithDate": "[XX-On {date}, your designated contacts received magic links to take over the account. If this was unintended, clear the granted state below to void outstanding links.-XX]"
     },
     "loadError": "[XX-Unable to load emergency access settings.-XX]",
     "settings": {
@@ -1703,7 +1846,8 @@
       "createdLinked": "[XX-Account created and linked-XX]",
       "createdLinkFailed": "[XX-The account was created but could not be linked-XX]",
       "preview": "[XX-Preview-XX]",
-      "firstSyncPreview": "[XX-The first import is confirmed from a preview of the transactions.-XX]"
+      "firstSyncPreview": "[XX-The first import is confirmed from a preview of the transactions.-XX]",
+      "heldDuplicates": "[XX-{count, plural, one {# possible duplicate is waiting for your decision in the preview.} other {# possible duplicates are waiting for your decision in the preview.}}-XX]"
     },
     "link": {
       "title": "[XX-Link to {account}-XX]",
@@ -1741,7 +1885,9 @@
         "missing_identity": "[XX-{count, plural, one {# without a bank transaction ID} other {# without a bank transaction ID}}-XX]"
       },
       "needsPreview": "[XX-Open the preview for {accounts} and confirm the first import-XX]",
-      "withNeedsPreview": "[XX-{message}. {needsPreview}-XX]"
+      "withNeedsPreview": "[XX-{message}. {needsPreview}-XX]",
+      "heldDuplicates": "[XX-{count, plural, one {# possible duplicate is waiting for your decision in the preview} other {# possible duplicates are waiting for your decision in the preview}}-XX]",
+      "withHeldDuplicates": "[XX-{message}. {held}-XX]"
     },
     "callback": {
       "title": "[XX-Connecting your bank-XX]",
@@ -1790,6 +1936,7 @@
       "filter": {
         "all": "[XX-All-XX]",
         "new": "[XX-New-XX]",
+        "possible_duplicate": "[XX-Possible duplicates-XX]",
         "duplicate": "[XX-Already imported-XX]",
         "refused": "[XX-Refused-XX]",
         "pending": "[XX-Pending-XX]",
@@ -1799,6 +1946,7 @@
       },
       "outcome": {
         "new": "[XX-New-XX]",
+        "possible_duplicate": "[XX-Possible duplicate-XX]",
         "duplicate": "[XX-Already imported-XX]",
         "refused": "[XX-Refused-XX]",
         "pending": "[XX-Pending-XX]",
@@ -1850,8 +1998,18 @@
           "tag": "[XX-Tag from the bank's operation type: {tag}-XX]"
         }
       },
+      "download": {
+        "fresh": "[XX-Downloaded from SimpleFIN at {time}.-XX]",
+        "reused": "[XX-Showing what was downloaded from SimpleFIN at {time}; nothing was downloaded again. Transactions the bank posted since then are not listed. Downloading again uses one of SimpleFIN's daily requests.-XX]",
+        "again": "[XX-Download again-XX]"
+      },
       "historyBatch": "[XX-History batch: {from} to {to}.-XX]",
-      "historyBatchRemaining": "[XX-History batch: {from} to {to}. More history remains; preview the next batch after importing this one.-XX]"
+      "historyBatchRemaining": "[XX-History batch: {from} to {to}. More history remains; preview the next batch after importing this one.-XX]",
+      "applyDecisions": "[XX-Apply decisions-XX]",
+      "duplicates": {
+        "intro": "[XX-These transactions look like ones already in the account. Nothing is written for them until you decide what to do with each one.-XX]",
+        "summary": "[XX-Possible duplicates: {later} left for later, {merge} merged, {keep} kept, {replace} replaced, {import} imported, {except} added to exceptions-XX]"
+      }
     },
     "simplefin": {
       "title": "[XX-SimpleFIN-XX]",
@@ -1890,6 +2048,108 @@
       "stopped": "[XX-Syncing stopped-XX]",
       "resume": "[XX-Resume syncing-XX]",
       "lastKnownConnected": "[XX-SimpleFIN was connected at the last successful check.-XX]"
+    }
+  },
+  "documents": {
+    "backLink": "[XX-Back to Settings-XX]",
+    "title": "[XX-Documents-XX]",
+    "subtitle": "[XX-Every file you have uploaded, wherever it is attached.-XX]",
+    "loadFailed": "[XX-Your documents could not be loaded. Nothing has been lost; try again.-XX]",
+    "summaryFailed": "[XX-The totals could not be loaded. Nothing has been lost; try again.-XX]",
+    "retry": "[XX-Try again-XX]",
+    "sortLabel": "[XX-Sort by-XX]",
+    "empty": {
+      "title": "[XX-No documents yet-XX]",
+      "description": "[XX-Files you attach to transactions, warranties, accounts, statements and shared expenses appear here.-XX]"
+    },
+    "emptyFiltered": {
+      "title": "[XX-No documents match-XX]",
+      "description": "[XX-Change the filter or the search to see more.-XX]"
+    },
+    "summary": {
+      "heading": "[XX-Summary-XX]",
+      "totalItems": "[XX-Total items-XX]",
+      "totalSize": "[XX-Total size-XX]",
+      "totalSizeHint": "[XX-Includes the original photos kept with scans.-XX]",
+      "scanOriginals": "[XX-Scan originals-XX]",
+      "scanOriginalsValue": "[XX-{count, plural, one {# file} other {# files}}, {size}-XX]",
+      "largest": "[XX-Largest file-XX]",
+      "largestNone": "[XX-None-XX]",
+      "largestValue": "[XX-{filename} ({size})-XX]",
+      "activeProvider": "[XX-New uploads are stored in-XX]",
+      "byType": "[XX-By type-XX]",
+      "byKind": "[XX-By attached to-XX]",
+      "byLocation": "[XX-By storage location-XX]",
+      "byLocationHint": "[XX-Counts every stored file, scan originals included.-XX]",
+      "countAndSize": "[XX-{count, plural, one {# file} other {# files}}, {size}-XX]",
+      "none": "[XX-Nothing stored-XX]"
+    },
+    "typeGroups": {
+      "images": "[XX-Images-XX]",
+      "pdf": "[XX-PDF-XX]",
+      "other": "[XX-Other-XX]"
+    },
+    "providers": {
+      "database": "[XX-Database-XX]",
+      "local": "[XX-Local folder-XX]",
+      "s3": "[XX-S3 object storage-XX]"
+    },
+    "kinds": {
+      "transaction": "[XX-Transaction-XX]",
+      "warranty": "[XX-Warranty-XX]",
+      "account": "[XX-Account-XX]",
+      "account-statement": "[XX-Account statement-XX]",
+      "shared-group": "[XX-Shared group-XX]",
+      "shared-entry": "[XX-Shared expense-XX]"
+    },
+    "toolbar": {
+      "kindLabel": "[XX-Attached to-XX]",
+      "kindAll": "[XX-All-XX]",
+      "searchLabel": "[XX-Search by filename-XX]",
+      "searchPlaceholder": "[XX-Search by filename-XX]"
+    },
+    "columns": {
+      "filename": "[XX-Filename-XX]",
+      "path": "[XX-Path-XX]",
+      "attachedTo": "[XX-Attached to-XX]",
+      "size": "[XX-Size-XX]",
+      "uploaded": "[XX-Uploaded-XX]",
+      "actions": "[XX-Actions-XX]"
+    },
+    "location": {
+      "database": "[XX-Stored in the database-XX]",
+      "noPath": "[XX-No path is available for this file-XX]",
+      "withheld": "[XX-Only an administrator can see where files are stored on the server.-XX]",
+      "host": "[XX-Host path-XX]",
+      "container": "[XX-Container path-XX]",
+      "object": "[XX-Object store address-XX]"
+    },
+    "attached": {
+      "unknown": "[XX-Unknown-XX]",
+      "unavailable": "[XX-Unavailable: the item this file is attached to could not be read-XX]",
+      "transaction": "[XX-{payee}-XX]",
+      "transactionDetail": "[XX-{date} · {amount} · {account}-XX]",
+      "statement": "[XX-{account}-XX]",
+      "statementDetail": "[XX-Statement dated {date}-XX]",
+      "sharedEntry": "[XX-{title}-XX]",
+      "sharedEntryDetail": "[XX-In {group}-XX]"
+    },
+    "size": {
+      "original": "[XX-Original photo: {size}-XX]"
+    },
+    "actions": {
+      "preview": "[XX-Preview-XX]",
+      "editTransaction": "[XX-Edit transaction-XX]",
+      "viewInTransactions": "[XX-View in Transactions-XX]",
+      "openWarranty": "[XX-Open warranty-XX]",
+      "openAccount": "[XX-Open account-XX]",
+      "openSharedGroup": "[XX-Open shared group-XX]",
+      "delete": "[XX-Delete-XX]"
+    },
+    "transactionLoadFailed": "[XX-The transaction could not be loaded. Try again.-XX]",
+    "pagination": {
+      "itemName": "[XX-documents-XX]",
+      "total": "[XX-{count, plural, one {# document} other {# documents}}-XX]"
     }
   }
 }

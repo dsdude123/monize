@@ -1,0 +1,138 @@
+{
+  "title": "配送",
+  "none": "此次购买未被跟踪。",
+  "loadFailed": "无法加载配送状态。",
+  "package": "包裹 {number}",
+  "trackingNumber": "运单号 {number}",
+  "carrier": "承运商 {carrier}",
+  "noPayee": "—",
+  "status": {
+    "order_received": "已收到订单",
+    "ready_to_ship": "待发货",
+    "picked_up": "已揽收",
+    "in_transit": "运输中",
+    "out_for_delivery": "派送中",
+    "delivered": "已送达"
+  },
+  "badge": {
+    "partial": "{count} 件中已送达 {delivered} 件",
+    "ariaLabel": "配送：{label}"
+  },
+  "stepper": {
+    "reached": " （已到达）",
+    "notReached": " （未到达）"
+  },
+  "duration": {
+    "days": "{days}天{hours}小时",
+    "hours": "{hours}小时{minutes}分钟",
+    "minutes": "{minutes}分钟",
+    "lessThanMinute": "不足 1 分钟"
+  },
+  "source": {
+    "email": "电子邮件",
+    "ai": "由 AI 从电子邮件中读取",
+    "manual": "手动添加"
+  },
+  "form": {
+    "status": "状态",
+    "occurredAt": "日期和时间",
+    "occurredAtHelp": "将日期和时间留空则使用当前时间。",
+    "trackingNumber": "运单号（可选）",
+    "carrier": "承运商（可选）",
+    "cancel": "取消"
+  },
+  "actions": {
+    "track": "跟踪配送",
+    "startTracking": "开始跟踪",
+    "update": "更新状态",
+    "saveStatus": "保存状态",
+    "stop": "停止跟踪"
+  },
+  "events": {
+    "title": "配送事件",
+    "remove": "删除“{status}”事件",
+    "removeTitle": "删除此事件",
+    "timeIn": "在“{status}”状态 {duration}"
+  },
+  "stopDialog": {
+    "title": "停止跟踪？",
+    "message": "此包裹将不再被跟踪。从电子邮件读取的事件会被搁置，手动添加的事件会被删除。",
+    "confirm": "停止跟踪"
+  },
+  "toasts": {
+    "tracking": "正在跟踪此配送",
+    "trackFailed": "无法开始跟踪",
+    "updated": "状态已更新",
+    "updateFailed": "无法更新状态",
+    "stopped": "已停止跟踪",
+    "stopFailed": "无法停止跟踪",
+    "eventRemoved": "事件已删除",
+    "eventRemoveFailed": "无法删除事件"
+  },
+  "tab": {
+    "loadFailed": "无法加载您的配送信息。",
+    "packages": {
+      "title": "包裹",
+      "tabsLabel": "当前或过往包裹",
+      "current": "当前",
+      "past": "过往",
+      "emptyCurrent": "没有在途的包裹。",
+      "emptyPast": "没有过往配送。"
+    },
+    "empty": {
+      "title": "尚未跟踪任何包裹",
+      "description": "一旦邮箱中的发货邮件与某笔购买匹配，Monize 就会自动跟踪该购买。请将订单号填写在交易的参考编号中，以便邮件能够找到它。"
+    },
+    "summary": {
+      "label": "配送摘要",
+      "awaitingShipment": "等待发货",
+      "inTransit": "运输中",
+      "outForDelivery": "派送中",
+      "deliveredRecently": "已送达（最近 {days} 天）",
+      "needsAttention": "需要关注",
+      "needsAttentionHint": "近期无更新：{stale}，未匹配：{unmatched}",
+      "needsAttentionUnknown": "无法加载未匹配的邮件。",
+      "atLeast": "{count}+"
+    },
+    "statusChart": {
+      "title": "按状态划分的在途包裹",
+      "label": "在途包裹（按状态）",
+      "total": "在途",
+      "value": "{count, plural, one {# 个包裹} other {# 个包裹}}（{share}）",
+      "empty": "目前没有在途的包裹。"
+    },
+    "timeChart": {
+      "title": "各状态的平均停留时间",
+      "subtitle": "{count, plural, one {基于您最近送达的 # 个包裹} other {基于您最近送达的 # 个包裹}}。",
+      "toDeliver": "从下单到送达：平均 {days} 天",
+      "days": "{days} 天",
+      "samples": "{count, plural, one {基于 # 个包裹计时} other {基于 # 个包裹计时}}",
+      "empty": "包裹送达后，这里会显示它在每个状态停留的时间。"
+    },
+    "totalTime": {
+      "delivered": "{duration}内送达",
+      "onTheWay": "已在途{duration}"
+    },
+    "noRecentUpdate": "近期无更新",
+    "openTransaction": "打开 {payee} 的交易",
+    "progressLabel": "来自 {payee} 的包裹进度",
+    "unmatched": {
+      "title": "未匹配的邮件",
+      "description": "无法与任何购买匹配的配送邮件。",
+      "empty": "没有未匹配的配送邮件。",
+      "loadFailed": "无法加载未匹配的邮件。",
+      "from": "发件人：{sender}",
+      "reads": "识别为{status}",
+      "chooseLabel": "要关联的购买",
+      "choosePlaceholder": "选择一笔购买",
+      "candidate": "{payee}，{date}，{amount}",
+      "noCandidates": "没有可能匹配的购买",
+      "link": "关联",
+      "dismiss": "忽略",
+      "linked": "邮件已关联到该购买",
+      "linkFailed": "无法关联邮件",
+      "dismissed": "邮件已忽略",
+      "dismissFailed": "无法忽略邮件"
+    }
+  }
+}

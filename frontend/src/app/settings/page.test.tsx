@@ -133,6 +133,10 @@ vi.mock('@/lib/user-settings', () => ({
 }));
 
 // Mock exchange-rates API (settings page loads currencies dynamically)
+vi.mock('@/lib/oauth-connections', () => ({
+  oauthConnectionsApi: { list: vi.fn().mockResolvedValue([]), revoke: vi.fn() },
+}));
+
 vi.mock('@/lib/exchange-rates', () => ({
   exchangeRatesApi: {
     getCurrencies: vi.fn().mockResolvedValue([
@@ -186,7 +190,7 @@ describe('SettingsPage', () => {
     it('is not in Settings for a non-admin', async () => {
       const { container } = render(<SettingsPage />);
       await waitFor(() => {
-        expect(screen.getByText('Settings')).toBeInTheDocument();
+        expect(screen.getByRole('heading', { name: 'Settings', level: 1 })).toBeInTheDocument();
       });
 
       expect(container.querySelector('#auto-backup')).not.toBeInTheDocument();
@@ -197,7 +201,7 @@ describe('SettingsPage', () => {
       authRole.current = 'admin';
       const { container } = render(<SettingsPage />);
       await waitFor(() => {
-        expect(screen.getByText('Settings')).toBeInTheDocument();
+        expect(screen.getByRole('heading', { name: 'Settings', level: 1 })).toBeInTheDocument();
       });
 
       expect(container.querySelector('#auto-backup')).not.toBeInTheDocument();
@@ -208,7 +212,7 @@ describe('SettingsPage', () => {
   it('renders the Settings heading after loading', async () => {
     render(<SettingsPage />);
     await waitFor(() => {
-      expect(screen.getByText('Settings')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Settings', level: 1 })).toBeInTheDocument();
     });
   });
 
@@ -309,6 +313,22 @@ describe('SettingsPage', () => {
     });
   });
 
+  it('links the Documents card at the documents page, between Payee Lookup and Backup & Restore', async () => {
+    const { container } = render(<SettingsPage />);
+    await waitFor(() => {
+      const card = screen
+        .getAllByText('Documents')
+        .map((el) => el.closest('a'))
+        .find((a) => a?.getAttribute('href') === '/settings/documents' && a.closest('#documents'));
+      expect(card).toBeTruthy();
+    });
+    const anchors = Array.from(container.querySelectorAll('[id].scroll-mt-32'))
+      .filter((el) => !el.parentElement?.closest('[id].scroll-mt-32'))
+      .map((el) => el.id);
+    expect(anchors.indexOf('documents')).toBe(anchors.indexOf('payee-lookup') + 1);
+    expect(anchors.indexOf('backup-restore')).toBe(anchors.indexOf('documents') + 1);
+  });
+
   it('links the Guided Tours card at the tours page', async () => {
     render(<SettingsPage />);
     await waitFor(() => {
@@ -324,10 +344,10 @@ describe('SettingsPage', () => {
   it('wraps sections with id attributes for scroll targets', async () => {
     const { container } = render(<SettingsPage />);
     await waitFor(() => {
-      expect(screen.getByText('Settings')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Settings', level: 1 })).toBeInTheDocument();
     });
 
-    const expectedIds = ['profile', 'preferences', 'notifications', 'security', 'api-access', 'backup-restore', 'about', 'danger-zone'];
+    const expectedIds = ['profile', 'preferences', 'notifications', 'security', 'connected-apps', 'api-access', 'backup-restore', 'about', 'danger-zone'];
     for (const id of expectedIds) {
       expect(container.querySelector(`#${id}`)).toBeInTheDocument();
     }
@@ -347,7 +367,7 @@ describe('SettingsPage', () => {
   it('lays the sections out in the order the nav lists them', async () => {
     const { container } = render(<SettingsPage />);
     await waitFor(() => {
-      expect(screen.getByText('Settings')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Settings', level: 1 })).toBeInTheDocument();
     });
 
     // Top-level sections only: a section can hold its own scroll target (the
@@ -368,6 +388,10 @@ describe('SettingsPage', () => {
     // Bank Sync sits immediately below AI Settings, in both.
     expect(anchors.indexOf('bank-sync')).toBe(anchors.indexOf('ai-settings') + 1);
     expect(navIds.indexOf('Bank Sync')).toBe(navIds.indexOf('AI Settings') + 1);
+    // Documents sits between Payee Lookup and Backup & Restore, in both.
+    expect(anchors.indexOf('documents')).toBe(anchors.indexOf('payee-lookup') + 1);
+    expect(navIds.indexOf('Documents')).toBe(navIds.indexOf('Payee Lookup') + 1);
+    expect(navIds.indexOf('Backup & Restore')).toBe(navIds.indexOf('Documents') + 1);
     // Guided Tours sits immediately above About, in both.
     expect(anchors.indexOf('tours')).toBe(anchors.indexOf('about') - 1);
     expect(navIds.indexOf('Guided Tours')).toBe(navIds.indexOf('About') - 1);
@@ -376,7 +400,7 @@ describe('SettingsPage', () => {
   it('sets up IntersectionObserver for scroll spy', async () => {
     render(<SettingsPage />);
     await waitFor(() => {
-      expect(screen.getByText('Settings')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Settings', level: 1 })).toBeInTheDocument();
     });
 
     expect(IntersectionObserver).toHaveBeenCalled();
@@ -406,7 +430,7 @@ describe('SettingsPage', () => {
     });
     render(<SettingsPage />);
     await waitFor(() => {
-      expect(screen.getByText('Settings')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Settings', level: 1 })).toBeInTheDocument();
     });
     // Trigger a section nav click
     const navLinks = screen.getAllByLabelText('Settings sections');

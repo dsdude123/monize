@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { todayYMD } from "../common/date-utils";
 import { McpServer } from "@modelcontextprotocol/server";
 import { AiRelayService } from "../ai/relay/ai-relay.service";
 import { installRelayToolActivity } from "./mcp-relay-tool-activity";
@@ -19,6 +20,10 @@ import { McpAiReviewTools } from "./tools/ai-review.tool";
 import { McpEmailReceiptParserTools } from "./tools/email-receipt-parsers.tool";
 import { McpBondSeriesTools } from "./tools/bond-series.tool";
 import { McpWarrantiesTools } from "./tools/warranties.tool";
+import { McpHelpTools } from "./tools/help.tool";
+import { McpTagsTools } from "./tools/tags.tool";
+import { McpTaxFormsTools } from "./tools/tax-forms.tool";
+import { McpCategoryTaxLinesTools } from "./tools/category-tax-lines.tool";
 import { McpAccountListResource } from "./resources/account-list.resource";
 import { McpCategoryTreeResource } from "./resources/category-tree.resource";
 import { McpRecentTransactionsResource } from "./resources/recent-transactions.resource";
@@ -59,6 +64,7 @@ export class McpServerService {
     private readonly receiptParserTools: McpEmailReceiptParserTools,
     private readonly bondSeriesTools: McpBondSeriesTools,
     private readonly warrantiesTools: McpWarrantiesTools,
+    private readonly helpTools: McpHelpTools,
     private readonly relayTools: McpRelayTools,
     private readonly relayService: AiRelayService,
     private readonly requestStateCodec: McpRequestStateCodec,
@@ -71,6 +77,9 @@ export class McpServerService {
     private readonly budgetCheckPrompt: McpBudgetCheckPrompt,
     private readonly transactionLookupPrompt: McpTransactionLookupPrompt,
     private readonly spendingAnalysisPrompt: McpSpendingAnalysisPrompt,
+    private readonly tagsTools: McpTagsTools,
+    private readonly taxFormsTools: McpTaxFormsTools,
+    private readonly categoryTaxLinesTools: McpCategoryTaxLinesTools,
   ) {}
 
   /**
@@ -85,9 +94,11 @@ export class McpServerService {
   createServer(): McpServer {
     // Surface today's date so the model can resolve relative ranges ("this
     // month", "last 30 days") into YYYY-MM-DD without an extra round trip. A
-    // server is built per 2025-era session and per 2026-07-28 request, so this
-    // is never staler than the connection.
-    const today = new Date().toISOString().substring(0, 10);
+    // server is built per 2025-era session and per 2026-07-28 request. On a
+    // 2025-era session the "Today is" line is therefore fixed when the session
+    // starts (a session lives up to the session TTL), while tools compute the
+    // day per request.
+    const today = todayYMD();
     const server = new McpServer(
       { name: "monize", version: backendPkg.version },
       {
@@ -101,10 +112,11 @@ export class McpServerService {
           "- Account, category and payee NAMES resolve internally on every tool that takes them, reads and writes alike. Look an id up only where a field asks for one.",
           '- A category is named "Parent: Child"; a bare child name shared by two parents is rejected rather than guessed.',
           "- A null total means a component could not be priced or converted, never zero. Any partial sum travels beside it under its own name -- quote that as a subtotal, and say which currency a total is in.",
+          "- A provisionalCount above 0 means the figure includes amounts Monize estimated for a transfer leg until the other account's file is imported (such a row has amountIsProvisional true): quote it as including estimated amounts.",
           "- Never do arithmetic yourself: use calculate, and present a value a tool already computed as it stands.",
           "",
           "## Writing",
-          "- manage_transactions, manage_payees, manage_securities and manage_investment_transactions each take operation = create/update/delete and 1-25 items (manage_securities also takes list with an accountName).",
+          "- manage_transactions, manage_payees, manage_tags, manage_securities and manage_investment_transactions each take operation = create/update/delete and 1-25 items (manage_securities also takes list).",
           "- Every write is confirmed by the user before it is saved. By default 6 or more items are confirmed as one batch and 1-5 one at a time; approvalMode 'individual' forces one each. dryRun previews without saving.",
           "",
           "## Choosing a tool",
@@ -112,6 +124,7 @@ export class McpServerService {
           "- Net worth and balances: list_accounts.",
           "- Specific transactions: list_transactions, and only then with includeTransactions.",
           "- Upcoming bills: list_upcoming_bills. Investments: get_portfolio_summary, which includes a per-account breakdown.",
+          "- How to use Monize itself: search_help, citing each section's url.",
           "- monize://financial-summary answers a snapshot question with no tool call; monize://accounts and monize://categories resolve names to ids.",
           "",
           "## Web-chat relay",
@@ -179,6 +192,10 @@ export class McpServerService {
     this.receiptParserTools.register(server);
     this.bondSeriesTools.register(server);
     this.warrantiesTools.register(server);
+    this.helpTools.register(server);
+    this.tagsTools.register(server);
+    this.taxFormsTools.register(server);
+    this.categoryTaxLinesTools.register(server);
     this.relayTools.register(server);
 
     this.accountListResource.register(server);

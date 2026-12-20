@@ -46,6 +46,81 @@ export class IncomeExpensePeriodItem {
 
   @ApiProperty({ example: 1500.0 })
   net: number;
+
+  /**
+   * The period's realized capital gains: the sales whose gain was positive,
+   * in the response's `currency`. Present only with `includeRealizedGains`;
+   * a sale whose gain cannot be worked out is in none of the realized figures
+   * (`IncomeVsExpensesResponse.realized` names it).
+   */
+  @ApiPropertyOptional({ example: 800.0 })
+  realizedGains?: number;
+
+  /** The period's realized capital losses, a negative figure (or zero). */
+  @ApiPropertyOptional({ example: -200.0 })
+  realizedLosses?: number;
+
+  /**
+   * `net` plus the period's realized gains and losses, folded before it is
+   * read once. Present only with `includeRealizedGains`.
+   */
+  @ApiPropertyOptional({ example: 2100.0 })
+  totalResult?: number;
+}
+
+/**
+ * The window's realized capital gains and losses, and the result they make
+ * with the operating net (`net`), asked for with `includeRealizedGains`.
+ * Each total is `null` while a component is unknown, beside the part that is
+ * known, as {@link IncomeExpenseTotals} does.
+ */
+export class IncomeExpenseRealizedTotals {
+  /** Sum of the sales with a positive gain; `null` while a sale's gain is unknown. */
+  @ApiProperty({ example: 8000.0, nullable: true })
+  gains: number | null;
+
+  /** Sum of the sales with a negative gain (a negative figure). */
+  @ApiProperty({ example: -2000.0, nullable: true })
+  losses: number | null;
+
+  /** Gains plus losses. */
+  @ApiProperty({ example: 6000.0, nullable: true })
+  net: number | null;
+
+  /**
+   * The operating net plus the realized net: `null` while either the operating
+   * totals or a sale's gain is unknown.
+   */
+  @ApiProperty({ example: 11000.0, nullable: true })
+  totalResult: number | null;
+
+  @ApiProperty({ example: 8000.0 })
+  knownGains: number;
+
+  @ApiProperty({ example: -2000.0 })
+  knownLosses: number;
+
+  @ApiProperty({ example: 6000.0 })
+  knownNet: number;
+
+  @ApiProperty({ example: 11000.0 })
+  knownTotalResult: number;
+
+  /**
+   * How many sales in the window have a realized gain that cannot be worked
+   * out (a cost basis the ledger cannot state, or no exchange rate into the
+   * reporting currency). They are in none of the figures above.
+   */
+  @ApiProperty({ example: 0 })
+  unknownCount: number;
+
+  /** The symbols of the securities those sales were of, sorted. */
+  @ApiProperty({ type: [String], example: [] })
+  unknownSecurities: string[];
+
+  /** `"USD->CAD"` for each rate those sales lacked, sorted. */
+  @ApiProperty({ type: [String], example: [] })
+  missingRatePairs: string[];
 }
 
 /**
@@ -61,6 +136,22 @@ export class IncomeExpenseTagPeriodItem extends IncomeExpensePeriodItem {
   /** Tagged transfer legs in this period, negative side, as a positive magnitude. */
   @ApiProperty({ example: 1000.0 })
   taggedOutflows: number;
+
+  /**
+   * The period's Balance with this bucket's flows: the All figure's income +
+   * taggedInflows - the All figure's expenses - taggedOutflows, the four
+   * aggregates folded before it is read; the known part while a row was left
+   * out.
+   */
+  @ApiProperty({ example: 500.0 })
+  balance: number;
+
+  /**
+   * The balance over income + taggedInflows in percent, two places, divided
+   * from the unrounded figures; `null` when nothing came in.
+   */
+  @ApiProperty({ example: 12.5, nullable: true })
+  balancePercent: number | null;
 }
 
 export class IncomeExpenseTotals {
@@ -108,6 +199,36 @@ export const UNTAGGED_TAG_BUCKET_ID = "__untagged__";
  * exact same per-currency conversion and completeness path as the top-level
  * (All) figures (I4): one bucket's missing rate never blanks another's.
  */
+/**
+ * One effective category group of Income vs Expenses, asked for with
+ * `groupBy=categoryGroup` (docs/specs/category-tax-groups.md section
+ * 8.4): the figures of the rows whose category's effective group it is,
+ * through the same per-currency conversion and completeness path as the
+ * top-level figures, so the groups add up to them when every rate is known.
+ * A missing rate in one group's rows leaves only that group's period out.
+ */
+export class IncomeExpenseCategoryGroupBucket {
+  /** The group, or `null` for "No group" (and uncategorized rows). */
+  @ApiProperty({ example: "uuid-456", nullable: true })
+  categoryGroupId: string | null;
+
+  /** The group's name; `null` for "No group", which the client names. */
+  @ApiProperty({ example: "Household", nullable: true })
+  categoryGroupName: string | null;
+
+  @ApiProperty({ type: [IncomeExpensePeriodItem] })
+  data: IncomeExpensePeriodItem[];
+
+  @ApiProperty({ type: IncomeExpenseTotals })
+  totals: IncomeExpenseTotals;
+
+  @ApiProperty({ type: [String], example: [] })
+  missingCurrencies: string[];
+
+  @ApiProperty({ example: 0 })
+  excludedCount: number;
+}
+
 export class IncomeExpenseTagBucket {
   /** The tag's value, or {@link UNTAGGED_TAG_BUCKET_ID} for the reserved bucket. */
   @ApiProperty({ example: "household" })
@@ -146,6 +267,16 @@ export class IncomeExpenseTagBucket {
   /** How many aggregate rows this bucket left out, by any cause. */
   @ApiProperty({ example: 0 })
   excludedCount: number;
+
+  /**
+   * Provisional transfer legs (an imported estimate of what the other account
+   * received or sent) inside `taggedInflows` and `taggedOutflows`. The
+   * figures include them; above 0 the page says the bucket holds estimated
+   * amounts. Only a bucket carries it: the response's top-level (All)
+   * figures never hold a transfer leg (I2), so they have nothing to count.
+   */
+  @ApiProperty({ example: 0 })
+  provisionalCount: number;
 }
 
 export class IncomeVsExpensesResponse {
@@ -159,6 +290,15 @@ export class IncomeVsExpensesResponse {
 
   @ApiProperty({ type: IncomeExpenseTotals })
   totals: IncomeExpenseTotals;
+
+  /**
+   * Of the expenses, the categorized investment trading fees and taxes that
+   * are also inside an investment's cost basis or realized gain
+   * (`docs/specs/investment-charges.md` section 10, INV-CHARGE-006). `null`
+   * while the totals are; absent from a tag bucket.
+   */
+  @ApiPropertyOptional({ example: 25.25, nullable: true })
+  tradingCharges?: number | null;
 
   /** Reporting currency every figure above is expressed in. */
   @ApiProperty({ example: "CAD" })
@@ -190,4 +330,20 @@ export class IncomeVsExpensesResponse {
    */
   @ApiPropertyOptional({ type: [IncomeExpenseTagBucket] })
   buckets?: IncomeExpenseTagBucket[];
+
+  /**
+   * The figures by effective category group, named groups by name then "No
+   * group". Present only with `groupBy=categoryGroup`; the fields above keep
+   * describing the whole (filtered) window.
+   */
+  @ApiPropertyOptional({ type: [IncomeExpenseCategoryGroupBucket] })
+  categoryGroups?: IncomeExpenseCategoryGroupBucket[];
+
+  /**
+   * The window's realized capital gains and losses and the total result.
+   * Present only with `includeRealizedGains`; the fields above keep meaning
+   * the operating income and expenses.
+   */
+  @ApiPropertyOptional({ type: IncomeExpenseRealizedTotals })
+  realized?: IncomeExpenseRealizedTotals;
 }

@@ -50,7 +50,8 @@
     "retry": "다시 시도",
     "nextFire": "다음 알림: {date}",
     "openTarget": "관련 페이지 열기",
-    "delegateUnavailable": "알림을 관리하려면 본인 계정으로 돌아가세요."
+    "delegateUnavailable": "알림을 관리하려면 본인 계정으로 돌아가세요.",
+    "eyebrow": "알림"
   },
   "billDue": {
     "titleOverdue": "{payee} 결제 기한 초과",
@@ -84,6 +85,7 @@
       "RATE_UNKNOWN": "금리가 아직 공시되지 않음",
       "TERMS_INCOMPLETE": "시리즈의 조건이 불완전함",
       "PURCHASE_OUTSIDE_SALE_WINDOW": "매수일이 시리즈의 판매 기간을 벗어남",
+      "PURCHASE_AFTER_MATURITY": "매수일이 시리즈의 만기일 당일이거나 그 이후입니다",
       "other": "저장된 데이터로 계산할 수 없음"
     },
     "benchmarkTitle": "{benchmark}: 새 관측값 {observation}",
@@ -99,6 +101,7 @@
       "observationNoPublisher": "{benchmark}의 {observation} 관측값이 저장되어 있지 않습니다(아직 발표되지 않았거나 이후 피드를 가져오지 않음). 채권 페이지에서 새로고침하세요.",
       "terms": "{series}의 조건이 불완전합니다. 채권 페이지에서 시리즈를 새로고침하세요.",
       "purchase": "{date}의 {series} 매수가 판매 기간({from} ~ {to})을 벗어납니다. 매수일을 수정하세요.",
+      "purchaseAfterMaturity": "{date}의 {series} 매수는 만기({maturity}) 당일 또는 그 이후입니다. 매수일을 수정하세요.",
       "lots": "원장에서 로트를 도출할 수 없습니다({code}). 원장을 수정하세요.",
       "lotsRow": "{date} {action}: 로트를 도출할 수 없습니다({code}). 거래를 수정하세요.",
       "lotsRowSeries": "{date} {action}: 시리즈에 배정되지 않았습니다({code}). 해당 거래에서 시리즈를 선택하세요.",
@@ -117,7 +120,10 @@
     },
     "benchmarks": {
       "PL_CPI_GUS_YOY": "소비자물가지수, 12개월 (GUS)",
-      "PL_NBP_REFERENCE": "NBP 기준금리"
+      "PL_NBP_REFERENCE": "NBP 기준금리",
+      "US_CPI_U_NSA": "CPI-U, 전 품목, 계절 조정 없음 (BLS)",
+      "US_TBILL_13W_MMY": "13주 미국 재무부 단기 증권 수익률",
+      "US_I_BOND_INFLATION": "시리즈 I 반기 인플레이션율(재무부)"
     }
   },
   "portfolioMovement": {
@@ -186,7 +192,9 @@
     "importedTitle": "{institution}: 새 거래를 가져왔습니다",
     "importedMessage": "일일 동기화로 {institution}에서 가져온 거래: {imported}건.",
     "importedNoneTitle": "{institution}: 새 거래 없음",
-    "importedNoneMessage": "{institution}의 일일 동기화에서 새 거래를 찾지 못했습니다."
+    "importedNoneMessage": "{institution}의 일일 동기화에서 새 거래를 찾지 못했습니다.",
+    "duplicatesHeldTitle": "{institution}: 검토할 중복 가능 거래",
+    "duplicatesHeldMessage": "{institution}의 일일 동기화에서 계정에 이미 있는 거래와 같아 보이는 거래를 보류했습니다: {held}. 은행 동기화 설정을 열어 처리 방법을 결정하세요."
   },
   "emailReceiptsAttention": {
     "title": "이메일 영수증에 주의가 필요합니다",
@@ -204,6 +212,14 @@
     "todayTitle": "{name}: 보증이 오늘 만료됩니다",
     "todayMessage": "{name}의 보증이 오늘({date}) 만료됩니다. 열어서 문서를 검토하거나 보증 청구를 기록하세요."
   },
+  "security": {
+    "oauthTitle": "새 앱이 연결되었습니다: {clientName}",
+    "oauthMessage": "애플리케이션 {clientName}에 Monize 계정 접근 권한이 방금 부여되었습니다. 본인이 아니라면 지금 비밀번호를 변경하세요. 연결된 모든 애플리케이션의 접근 권한이 취소됩니다.",
+    "oauthConnectedTitle": "Monize 계정에 새 앱이 연결되었습니다",
+    "oauthConnectedMessage": "스스로를 {clientName}(이)라고 부르는 애플리케이션에 접근 권한이 부여되었으며, 해당 권한 부여 정보는 {destination}(으)로 전송됩니다. 본인이 아니라면 설정의 “연결된 앱”에서 취소하세요.",
+    "relayTitle": "새 연결이 AI 채팅에 응답했습니다",
+    "relayMessage": "이전에 Monize AI 채팅에 응답한 적 없는 연결이 방금 프롬프트를 가져갔습니다. 이 어시스턴트를 연결하지 않았다면 비밀번호를 변경하세요."
+  },
   "payrollDeduction": {
     "resetTitle": "{category}: 내년 상한액을 확인하세요",
     "resetMessage": "{bill}의 {category} 공제가 {date}에 초기화됩니다. 연간 상한액이 바뀌면 업데이트하세요. 그렇지 않으면 {amount}이(가) 다시 적용됩니다."
@@ -211,5 +227,67 @@
   "shared": {
     "title": "공동 지출",
     "message": "공유 그룹에 변경 사항이 있습니다. Monize를 열어 확인하세요."
+  },
+  "native": {
+    "payments": {
+      "title": "결제 알림",
+      "body": "청구서 또는 예약된 결제에 확인이 필요합니다. 자세한 내용은 Monize를 열어 확인하세요."
+    },
+    "budgets": {
+      "title": "예산 경고",
+      "body": "예산 중 하나에 확인이 필요합니다. 자세한 내용은 Monize를 열어 확인하세요."
+    },
+    "system": {
+      "title": "시스템 알림",
+      "body": "Monize에서 시스템 알림이 있습니다. 자세한 내용은 앱을 열어 확인하세요."
+    },
+    "balances": {
+      "title": "잔액 경고",
+      "body": "계좌 잔액이 설정한 기준값을 넘었습니다. 자세한 내용은 Monize를 열어 확인하세요."
+    },
+    "investments": {
+      "title": "투자 변동",
+      "body": "오늘 투자 자산에 변동이 있었습니다. 자세한 내용은 Monize를 열어 확인하세요."
+    },
+    "strategies": {
+      "title": "전략 신호",
+      "body": "전략 중 하나의 추천이 변경되었습니다. 자세한 내용은 Monize를 열어 확인하세요."
+    },
+    "bank_sync": {
+      "title": "은행 연결",
+      "body": "은행 연결에 확인이 필요합니다. 자세한 내용은 Monize를 열어 확인하세요."
+    },
+    "bank_sync_activity": {
+      "title": "은행 동기화",
+      "body": "은행 동기화에 새로운 소식이 있습니다. 자세한 내용은 Monize를 열어 확인하세요."
+    },
+    "email_receipts": {
+      "title": "이메일 영수증에 주의가 필요합니다",
+      "body": "수신함의 일부 이메일에는 프로필이 필요하거나 수정이 필요합니다. 자세한 내용은 Monize를 열어주세요."
+    },
+    "bonds": {
+      "title": "채권 알림",
+      "body": "보유 중인 채권에 새로운 소식이 있습니다. 자세한 내용은 Monize를 열어 확인하세요."
+    },
+    "ai_review": {
+      "title": "AI 검토 제안",
+      "body": "일부 AI 검토 제안이 회원님의 결정을 기다리고 있습니다. 자세한 내용은 Monize를 열어 확인하세요."
+    },
+    "warranties": {
+      "title": "보증 알림",
+      "body": "보증 중 하나가 곧 만료됩니다. 자세한 내용은 Monize를 열어 확인하세요."
+    },
+    "shared_expenses": {
+      "title": "공동 지출",
+      "body": "공유 그룹에 변경 사항이 있습니다. Monize를 열어 확인하세요."
+    },
+    "security": {
+      "title": "보안 알림",
+      "body": "Monize 계정에 접근할 수 있는 대상이 변경되었습니다. 자세한 내용은 Monize를 열어 확인하세요."
+    },
+    "fallback": {
+      "title": "Monize",
+      "body": "Monize에 새 알림이 있습니다."
+    }
   }
 }

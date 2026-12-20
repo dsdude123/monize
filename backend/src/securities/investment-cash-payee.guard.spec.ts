@@ -7,14 +7,17 @@ const SRC_ROOT = join(__dirname, "..");
 const OWNER = "securities/investment-cash-payee.util.ts";
 
 /**
- * The three writers of an investment cash leg. Each must reach the label
- * through the util rather than assembling one, and the list is asserted in
- * both directions so a fourth producer is a decision somebody made here.
+ * The writers of an investment cash leg. Each must reach the label through
+ * the util rather than assembling one, and the list is asserted in both
+ * directions so another producer is a decision somebody made here.
  */
 const PRODUCERS = [
   "securities/investment-transactions.service.ts",
   "import/import-investment-processor.service.ts",
   "import/mny/writers/write-investments.ts",
+  // The demo seed's trades post their cash legs in the pair's cash account
+  // (issue #2945), worded as the investment service words them.
+  "database/demo-seed.service.ts",
 ];
 
 function sourceFiles(dir: string): string[] {
@@ -83,11 +86,35 @@ describe("the investment cash payee label is written once", () => {
     const callers = files
       .filter((file) => rel(file) !== OWNER)
       .filter((file) =>
-        readFileSync(file, "utf8").includes("formatInvestmentCashPayeeName"),
+        readFileSync(file, "utf8").includes("resolveInvestmentCashLegText"),
       )
       .map(rel)
       .sort();
 
     expect(callers).toEqual([...PRODUCERS].sort());
+  });
+
+  it("has no writer calling the bare formatter, which would skip the description preference", () => {
+    const callers = files
+      .filter((file) => rel(file) !== OWNER)
+      .filter((file) =>
+        /\bformatInvestmentCashPayeeName\s*\(/.test(readFileSync(file, "utf8")),
+      )
+      .map(rel);
+
+    expect(callers).toEqual([]);
+  });
+
+  it("builds both the create and the in-place update of the native cash row through computeCashLeg", () => {
+    // Bulk, scheduled posting, the assistant, MCP and email receipts all reach
+    // the cash row through the service's create/update, so this is the one
+    // place the native preference is applied (#2663).
+    const source = readFileSync(
+      join(SRC_ROOT, "securities/investment-transactions.service.ts"),
+      "utf8",
+    );
+    const calls = source.match(/this\.computeCashLeg\(/g) ?? [];
+
+    expect(calls).toHaveLength(2);
   });
 });

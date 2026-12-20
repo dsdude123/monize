@@ -1,5 +1,11 @@
 'use client';
 
+import {
+  categoryFitsHolder,
+  createdCategoryTypeFor,
+  signByCategoryType,
+  type CategoryHolder,
+} from '@/lib/category-type';
 import { FALLBACK_DEFAULT_CURRENCY } from '@/lib/default-currency';
 import { useState, useEffect, useMemo, useRef, MutableRefObject } from 'react';
 import { useForm, useWatch, Controller, Resolver } from 'react-hook-form';
@@ -17,30 +23,65 @@ import { Combobox } from '@/components/ui/Combobox';
 import { MultiSelect } from '@/components/ui/MultiSelect';
 import { Modal } from '@/components/ui/Modal';
 import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
+import { InfoTooltip } from '@/components/ui/InfoTooltip';
 import { TagForm } from '@/components/tags/TagForm';
 import { SplitEditor, SplitRow, createEmptySplits, toSplitRows, toCreateSplitData } from '@/components/transactions/SplitEditor';
 import { bookSplitRowsAtMinorUnit } from '@/lib/minor-unit-booking';
 import { CurrencyPickerButton } from '@/components/transactions/CurrencyPickerButton';
+import {
+  distributeRemainderProportionally,
+  splitLinePlaces,
+  splitRemainder,
+} from '@/components/transactions/split-remainder';
+import { crossCurrencyTransferTarget } from '@/components/transactions/split-transfer-currency';
+import {
+  UnbalancedSplitDialog,
+  type UnbalancedSplitResolution,
+} from '@/components/transactions/UnbalancedSplitDialog';
 import { scheduledTransactionsApi } from '@/lib/scheduled-transactions';
+import { estimateEntryOn } from '@/lib/scheduled-effective-amount';
+import { useAmountEstimateText } from './useAmountEstimateText';
+import { useAuthStore } from '@/store/authStore';
 import { exchangeRatesApi } from '@/lib/exchange-rates';
 import { investmentsApi } from '@/lib/investments';
-import { getLocalDateString } from '@/lib/utils';
+import { getLocalDateString, parseLocalDate } from '@/lib/utils';
+import { useFinancialToday } from '@/hooks/useFinancialToday';
+import { advanceByFrequency } from '@/lib/frequency';
 import { payeesApi } from '@/lib/payees';
 import { categoriesApi } from '@/lib/categories';
 import { createCategoryFromInput } from '@/lib/category-create';
 import { accountsApi } from '@/lib/accounts';
 import { tagsApi } from '@/lib/tags';
-import { ScheduledTransaction, FrequencyType, FREQUENCY_VALUES } from '@/types/scheduled-transaction';
+import { looksLikeWebAddress } from '@/lib/external-url';
+import {
+  ScheduledTransaction,
+  ScheduleAmountEstimate,
+  FrequencyType,
+  FREQUENCY_VALUES,
+} from '@/types/scheduled-transaction';
 import { InvestmentAction, Security } from '@/types/investment';
 import { baseInvestmentAction } from '@/lib/investment-actions';
+import { chargeTotals, type ChargeLineDraft } from '@/lib/investment-charges';
+import { scheduleChargeSource, scheduleChargesPayload } from '@/lib/scheduled-investment-charges';
+import { useInvestmentChargeLines } from '@/components/investments/useInvestmentChargeLines';
+import { ScheduledInvestmentChargeFields } from './ScheduledInvestmentChargeFields';
 import { Transaction } from '@/types/transaction';
 import { Payee } from '@/types/payee';
 import { Category } from '@/types/category';
 import { Account } from '@/types/account';
 import { Tag } from '@/types/tag';
 import { useTagPickerOptions } from '@/hooks/useTagPickerOptions';
-import { buildCategoryTree } from '@/lib/categoryUtils';
-import { roundToCents, getCurrencySymbol, FX_RATE_DISPLAY_DECIMALS } from '@/lib/format';
+import { buildCategoryPickerOptions } from '@/lib/categoryUtils';
+import {
+  roundToCents,
+  roundMoney,
+  sumMoney,
+  roundToEntryPlaces,
+  entryDecimalPlaces,
+  moneyDecimalsForCurrency,
+  getCurrencySymbol,
+  FX_RATE_DISPLAY_DECIMALS,
+} from '@/lib/format';
 import { buildAccountDropdownOptions } from '@/lib/account-utils';
 import { useAccountOptionLabel } from '@/hooks/useMainAccountName';
 import { getErrorMessage } from '@/lib/errors';
@@ -54,6 +95,15 @@ import { useFormSubmitRef } from '@/hooks/useFormSubmitRef';
 import { useFormDirtyNotify } from '@/hooks/useFormDirtyNotify';
 import { FormActions } from '@/components/ui/FormActions';
 import { TRANSACTION_NOTE_MAX_LENGTH } from '@/lib/transaction-note';
+import { ExclamationTriangleIcon } from '@heroicons/react/24/outline';
+import { CustomRecurrence, normalizeCustomRecurrence } from '@/lib/custom-recurrence';
+import { customRecurrenceErrorKey } from '@/lib/custom-recurrence-edit';
+import { CustomRecurrenceEditor } from './CustomRecurrenceEditor';
+import { useCustomRecurrenceField } from './useCustomRecurrenceField';
+import { categoryPickerIcon } from '@/components/categories/CategoryPickerIcon';
+import { payeeOptionIcon } from '@/components/payees/withPayeeIcons';
+import { AccountSelect } from '@/components/accounts/shared/AccountSelect';
+import { searchIncludes } from '@/lib/helpers/search-match';
 
 const logger = createLogger('ScheduledTxForm');
 
@@ -76,6 +126,9 @@ const SCHEDULABLE_INVESTMENT_ACTIONS: InvestmentAction[] = [
   'CAPITAL_GAIN_SHORT', 'CAPITAL_GAIN_LONG', 'REDEEM',
   // A fund's regular return of capital (issue #1800).
   'RETURN_OF_CAPITAL',
+  // Money's remaining refinements (issue #2975), schedulable like their base.
+  // The other expense and the option events are not schedulable.
+  'SHORT_SELL', 'BUY_TO_COVER', 'CAPITAL_GAIN_MEDIUM', 'REINVEST_CAPITAL_GAIN_MEDIUM', 'MISC_INCOME',
 ];
 
 const buildScheduledTransactionSchema = (t: (key: string) => string) => z.object({
@@ -88,12 +141,30 @@ const buildScheduledTransactionSchema = (t: (key: string) => string) => z.object
   currencyCode: z.string().default(FALLBACK_DEFAULT_CURRENCY),
   description: optionalString,
   referenceNumber: optionalString,
+  // Where the bill is paid (issue #2647). The same check as an institution's
+  // website: a bare domain is fine (the server adds https), whitespace or a
+  // missing dot-TLD is not. The server's http(s)-only whitelist is the
+  // security control, since the post dialog renders this as a link.
+  paymentWebsite: z
+    .string()
+    .max(2048)
+    .refine(
+      (value) => value.trim() === '' || looksLikeWebAddress(value),
+      t('validation.paymentWebsiteInvalid'),
+    )
+    .optional(),
   frequency: z.enum(FREQUENCY_VALUES),
+  // The Custom rule (docs/specs/custom-recurrence.md); checked below, and sent
+  // only while the frequency is Custom.
+  customRecurrence: z.custom<CustomRecurrence | null>().nullable().optional(),
   nextDueDate: z.string().min(1, t('validation.dueDateRequired')),
   endDate: optionalString,
   occurrencesRemaining: optionalNumber,
   isActive: z.boolean().default(true),
   autoPost: z.boolean().default(false),
+  // Price each occurrence from the payee and category's payment history
+  // (issue #2096); never together with auto-post.
+  amountIsEstimated: z.boolean().default(false),
   // Bounded like the server bounds it: the value reaches a date computation, and
   // an out-of-range one used to come back as a raw 400 from a form that had
   // happily accepted it (issue #1247 review).
@@ -104,6 +175,10 @@ const buildScheduledTransactionSchema = (t: (key: string) => string) => z.object
       message: `Must be ${MAX_REMINDER_DAYS_BEFORE} days or fewer`,
     })
     .default(3),
+}).superRefine((data, ctx) => {
+  if (data.frequency !== 'CUSTOM') return;
+  const errorKey = customRecurrenceErrorKey(data.customRecurrence);
+  if (errorKey) ctx.addIssue({ code: 'custom', path: ['customRecurrence'], message: t(errorKey) });
 });
 
 type ScheduledTransactionFormData = z.infer<ReturnType<typeof buildScheduledTransactionSchema>>;
@@ -123,6 +198,12 @@ interface ScheduledTransactionFormProps {
   submitRef?: MutableRefObject<(() => void) | null>;
 }
 
+/** The rule as the API stores it, from a form value the schema has already checked. */
+function canonicalCustomRecurrence(rule: CustomRecurrence | null | undefined): CustomRecurrence | null {
+  const result = normalizeCustomRecurrence(rule);
+  return result.ok ? result.rule : null;
+}
+
 // Determine if an existing scheduled transaction is a transfer
 function isScheduledTransfer(st?: ScheduledTransaction): boolean {
   if (!st) return false;
@@ -132,6 +213,58 @@ function isScheduledTransfer(st?: ScheduledTransaction): boolean {
 // Get the transfer destination account ID from an existing transfer
 function getTransferAccountId(st?: ScheduledTransaction): string {
   return st?.transferAccountId || '';
+}
+
+/** What an estimate preview is asked for (issues #2096, #2164, #2458). */
+interface EstimateRequest {
+  accountId: string;
+  basis:
+    | { payeeId: string; categoryId: string; originalCurrencyCode?: string }
+    | { transferAccountId: string; frequency: FrequencyType };
+  nextDueDate: string;
+}
+
+/** How long the estimate's inputs must hold still before the preview is asked for. */
+const ESTIMATE_PREVIEW_DEBOUNCE_MS = 250;
+
+/**
+ * The key an estimate preview is requested and kept by, the request itself
+ * serialized, or `null` while its basis is incomplete: a transaction's payee
+ * and category (issue #2096), a transfer's destination and frequency (issue
+ * #2164, a card's statement cycle applies to a monthly transfer). A bill
+ * entered in another currency is estimated in it (issue #2458).
+ */
+function estimateRequestKeyOf(fields: {
+  transfer: boolean;
+  accountId: string | null | undefined;
+  payeeId: string | null | undefined;
+  categoryId: string | null | undefined;
+  transferAccountId: string | null | undefined;
+  frequency: FrequencyType | null | undefined;
+  nextDueDate: string | null | undefined;
+  originalCurrencyCode?: string | null;
+}): string | null {
+  if (!fields.accountId) return null;
+  let basis: EstimateRequest['basis'];
+  if (fields.transfer) {
+    if (!fields.transferAccountId || fields.transferAccountId === fields.accountId) return null;
+    basis = { transferAccountId: fields.transferAccountId, frequency: fields.frequency || 'MONTHLY' };
+  } else {
+    if (!fields.payeeId || !fields.categoryId) return null;
+    basis = {
+      payeeId: fields.payeeId,
+      categoryId: fields.categoryId,
+      ...(fields.originalCurrencyCode
+        ? { originalCurrencyCode: fields.originalCurrencyCode.toUpperCase() }
+        : {}),
+    };
+  }
+  const request: EstimateRequest = {
+    accountId: fields.accountId,
+    basis,
+    nextDueDate: fields.nextDueDate || '',
+  };
+  return JSON.stringify(request);
 }
 
 export function ScheduledTransactionForm({
@@ -146,6 +279,7 @@ export function ScheduledTransactionForm({
   submitRef,
 }: ScheduledTransactionFormProps) {
   const t = useTranslations('scheduledTransactions');
+  const tInv = useTranslations('investments');
   const accountOptionLabel = useAccountOptionLabel();
   const { defaultCurrency, formatCurrency, formatNumber, formatPrice } = useNumberFormat();
   const [isLoading, setIsLoading] = useState(false);
@@ -190,9 +324,13 @@ export function ScheduledTransactionForm({
   const [investmentPrice, setInvestmentPrice] = useState<number | ''>(
     scheduledTransaction?.investmentPrice != null ? Number(scheduledTransaction.investmentPrice) : '',
   );
-  const [investmentCommission, setInvestmentCommission] = useState<number | ''>(
-    scheduledTransaction?.investmentCommission != null ? Number(scheduledTransaction.investmentCommission) : '',
-  );
+  // The trade's template fees and taxes and its income category, held by the
+  // investment form's own state so a schedule is edited by the rules a posted
+  // row is (docs/specs/investment-charges.md 2.4). `investmentCommission` is
+  // their sum, which every total on this form reads.
+  const [chargeSource] = useState(() => scheduleChargeSource(scheduledTransaction));
+  const charges = useInvestmentChargeLines({ transaction: chargeSource });
+  const investmentCommission = charges.commission;
   const [investmentTotalAmount, setInvestmentTotalAmount] = useState<number | ''>(
     scheduledTransaction?.investmentTotalAmount != null ? Number(scheduledTransaction.investmentTotalAmount) : '',
   );
@@ -239,7 +377,7 @@ export function ScheduledTransactionForm({
   const [bookedTemplate] = useState(() =>
     scheduledTransaction?.splits && scheduledTransaction.splits.length > 0 && !isScheduledTransfer(scheduledTransaction)
       ? bookSplitRowsAtMinorUnit(
-          toSplitRows(scheduledTransaction.splits),
+          toSplitRows(scheduledTransaction.splits, { editing: true }),
           Number(scheduledTransaction.amount),
           scheduledTransaction.currencyCode,
           scheduledTransaction.splits,
@@ -250,11 +388,13 @@ export function ScheduledTransactionForm({
     bookedTemplate
       ? bookedTemplate.rows
       : scheduledTransaction?.splits && scheduledTransaction.splits.length > 0 && !isScheduledTransfer(scheduledTransaction)
-        ? toSplitRows(scheduledTransaction.splits)
+        ? toSplitRows(scheduledTransaction.splits, { editing: true })
         : templateTransaction?.splits && templateTransaction.splits.length > 0 && !templateTransaction.isTransfer
           ? toSplitRows(templateTransaction.splits)
           : []
   );
+
+  const financialToday = useFinancialToday();
 
   const {
     register,
@@ -272,17 +412,21 @@ export function ScheduledTransactionForm({
           payeeName: scheduledTransaction.payeeName || '',
           categoryId: scheduledTransaction.categoryId || '',
           amount: isScheduledTransfer(scheduledTransaction)
-            ? Math.abs(Math.round(Number(scheduledTransaction.amount) * 100) / 100)
-            : (bookedTemplate?.parentAmount ?? Math.round(Number(scheduledTransaction.amount) * 100) / 100),
+            ? Math.abs(roundToEntryPlaces(Number(scheduledTransaction.amount), scheduledTransaction.currencyCode))
+            : (bookedTemplate?.parentAmount ??
+              roundToEntryPlaces(Number(scheduledTransaction.amount), scheduledTransaction.currencyCode)),
           currencyCode: scheduledTransaction.currencyCode,
           description: scheduledTransaction.description || '',
-          referenceNumber: '',
+          referenceNumber: scheduledTransaction.referenceNumber || '',
+          paymentWebsite: scheduledTransaction.paymentWebsite || '',
           frequency: scheduledTransaction.frequency,
+          customRecurrence: scheduledTransaction.customRecurrence ?? null,
           nextDueDate: scheduledTransaction.nextDueDate.split('T')[0],
           endDate: scheduledTransaction.endDate?.split('T')[0] || '',
           occurrencesRemaining: scheduledTransaction.occurrencesRemaining ?? undefined,
           isActive: scheduledTransaction.isActive,
           autoPost: scheduledTransaction.autoPost,
+          amountIsEstimated: scheduledTransaction.amountIsEstimated === true,
           reminderDaysBefore: scheduledTransaction.reminderDaysBefore,
         }
       : templateTransaction
@@ -293,13 +437,19 @@ export function ScheduledTransactionForm({
             payeeName: templateTransaction.payeeName || '',
             categoryId: templateTransaction.categoryId || '',
             amount: templateTransaction.isTransfer
-              ? Math.abs(Math.round(Number(templateTransaction.amount) * 100) / 100)
-              : Math.round(Number(templateTransaction.amount) * 100) / 100,
+              ? Math.abs(roundToEntryPlaces(Number(templateTransaction.amount), templateTransaction.currencyCode))
+              : roundToEntryPlaces(Number(templateTransaction.amount), templateTransaction.currencyCode),
             currencyCode: templateTransaction.currencyCode,
             description: templateTransaction.description || '',
             referenceNumber: '',
+            paymentWebsite: '',
             frequency: 'MONTHLY' as FrequencyType,
-            nextDueDate: getLocalDateString(),
+            // The schedule's first occurrence is one month after the transaction
+            // it was created from, not today -- the user is scheduling its
+            // recurrence going forward, not re-dating the transaction itself.
+            nextDueDate: templateTransaction.transactionDate
+              ? getLocalDateString(advanceByFrequency(parseLocalDate(templateTransaction.transactionDate), 'MONTHLY'))
+              : financialToday,
             isActive: true,
             autoPost: false,
             reminderDaysBefore: 3,
@@ -308,7 +458,7 @@ export function ScheduledTransactionForm({
             amount: initialAmount,
             currencyCode: defaultCurrency,
             frequency: 'MONTHLY' as FrequencyType,
-            nextDueDate: getLocalDateString(),
+            nextDueDate: financialToday,
             isActive: true,
             autoPost: false,
             reminderDaysBefore: 3,
@@ -324,6 +474,8 @@ export function ScheduledTransactionForm({
   const watchedIsActive = useWatch({ control, name: 'isActive' });
   const watchedNextDueDate = useWatch({ control, name: 'nextDueDate' });
   const watchedAutoPost = useWatch({ control, name: 'autoPost' });
+  const watchedEstimate = useWatch({ control, name: 'amountIsEstimated' });
+  const watchedCustomRecurrence = useWatch({ control, name: 'customRecurrence' });
 
   // Auto-set currencyCode from the selected account
   useEffect(() => {
@@ -336,6 +488,9 @@ export function ScheduledTransactionForm({
   }, [watchedAccountId, accounts, setValue]);
 
   const currencySymbol = getCurrencySymbol(watchedCurrencyCode || defaultCurrency);
+  // A coin's amounts are entered at its own places (four while the registry
+  // has not answered); any ISO currency keeps the input's two.
+  const amountDecimalPlaces = entryDecimalPlaces(watchedCurrencyCode || defaultCurrency);
 
   // ── Foreign-currency entry ────────────────────────────────────────────────
   //
@@ -381,37 +536,120 @@ export function ScheduledTransactionForm({
     !!entryCurrency &&
     entryCurrency.toUpperCase() !== accountCurrency.toUpperCase();
 
+  // The Estimate option: a single-category schedule (issue #2096), in the
+  // account's currency or another (issue #2458), or a transfer (issue #2164),
+  // as the server allows.
+  const estimating =
+    (mode === 'transaction' || mode === 'transfer') && watchedEstimate === true;
+  const estimateText = useAmountEstimateText();
+  // A delegate does not turn the estimate on or off, and is refused its
+  // preview: it reads the owner's payments in every account (issue #2096).
+  const isActingDelegate = useAuthStore((state) => !!state.actingAsUserId);
+  // The preview is the payload of the request that produced it, keyed by what
+  // it was asked for, so a stale answer for another payee is never shown
+  // (docs/frontend/api-and-cache.md). A saved schedule's own estimate stands in
+  // until the first answer arrives.
+  const estimateRequestKey = estimating
+    ? estimateRequestKeyOf({
+        transfer: mode === 'transfer',
+        accountId: watchedAccountId,
+        payeeId: selectedPayeeId,
+        categoryId: selectedCategoryId,
+        transferAccountId: transferToAccountId,
+        frequency: watchedFrequency,
+        nextDueDate: watchedNextDueDate,
+        originalCurrencyCode: isForeign ? entryCurrency : null,
+      })
+    : null;
+  const [estimatePreview, setEstimatePreview] = useState<{
+    key: string;
+    estimate: ScheduleAmountEstimate | null;
+  } | null>(() => {
+    if (!scheduledTransaction?.amountEstimate) return null;
+    const key = estimateRequestKeyOf({
+      transfer: isScheduledTransfer(scheduledTransaction),
+      accountId: scheduledTransaction.accountId,
+      payeeId: scheduledTransaction.payeeId,
+      categoryId: scheduledTransaction.categoryId,
+      transferAccountId: scheduledTransaction.transferAccountId,
+      frequency: scheduledTransaction.frequency,
+      nextDueDate: scheduledTransaction.nextDueDate.split('T')[0],
+      originalCurrencyCode: scheduledTransaction.originalCurrencyCode,
+    });
+    return key ? { key, estimate: scheduledTransaction.amountEstimate } : null;
+  });
+  useEffect(() => {
+    if (!estimateRequestKey || isActingDelegate) return;
+    const request = JSON.parse(estimateRequestKey) as EstimateRequest;
+    let cancelled = false;
+    // Stepping the date or the frequency changes the key on every press; ask
+    // once the field has settled rather than once per step.
+    const timer = window.setTimeout(() => {
+      scheduledTransactionsApi
+        .getAmountEstimate(request.accountId, request.basis, request.nextDueDate || undefined)
+        .then((estimate) => {
+          if (!cancelled) setEstimatePreview({ key: estimateRequestKey, estimate });
+        })
+        .catch((err) => {
+          // A failed lookup is not "no history", and not a reason to drop the
+          // saved schedule's own estimate (a delegate is refused the preview):
+          // whatever was shown stays, and the save still works the estimate out
+          // on the server.
+          logger.warn?.('Failed to fetch the amount estimate', err);
+        });
+    }, ESTIMATE_PREVIEW_DEBOUNCE_MS);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [estimateRequestKey, isActingDelegate]);
+  const currentEstimate =
+    estimateRequestKey && estimatePreview?.key === estimateRequestKey
+      ? estimatePreview.estimate
+      : null;
+  const nextEstimateEntry = estimateEntryOn(currentEstimate, watchedNextDueDate || '');
+  const nextEstimateAmount = nextEstimateEntry?.amount ?? null;
+  // A foreign-currency bill's estimate in the biller's currency and the rate
+  // it was converted at (issue #2458); null while unknown.
+  const nextEstimateOriginalAmount = isForeign
+    ? (nextEstimateEntry?.originalAmount ?? null)
+    : null;
+  const estimateExchangeRate = isForeign ? (currentEstimate?.exchangeRate ?? null) : null;
+
   const fxFeePercent = selectedAccount?.fxFeePercent ?? undefined;
+  // An account-currency figure at the places the form enters it in: cents, or
+  // a coin's own (`roundToEntryPlaces`).
+  const toAccountPlaces = (amount: number) => roundToEntryPlaces(amount, accountCurrency);
   const convertedBase =
     isForeign && foreignAmount !== undefined && fxRate != null
-      ? roundToCents(foreignAmount * fxRate)
+      ? toAccountPlaces(foreignAmount * fxRate)
       : undefined;
   const fxFeeApplies =
     isForeign && convertedBase !== undefined && !!fxFeePercent && fxFeePercent > 0;
   const fxFeeAmount = fxFeeApplies
-    ? -roundToCents((Math.abs(convertedBase as number) * (fxFeePercent as number)) / 100)
+    ? -toAccountPlaces((Math.abs(convertedBase as number) * (fxFeePercent as number)) / 100)
     : 0;
   const fxTotal =
-    convertedBase !== undefined ? roundToCents(convertedBase + fxFeeAmount) : undefined;
+    convertedBase !== undefined ? toAccountPlaces(convertedBase + fxFeeAmount) : undefined;
 
   // Derive the account-currency `amount` from the foreign amount and rate,
   // folding in the account's foreign-transaction fee. Matches `recomputeFx` in
   // TransactionForm and `applyFxConversion` on the backend.
   const recomputeFx = (fAmount: number | undefined, rate: number | null) => {
     if (fAmount === undefined || rate == null) return;
-    const base = roundToCents(fAmount * rate);
+    const base = toAccountPlaces(fAmount * rate);
     const fee =
       fxFeePercent && fxFeePercent > 0
-        ? -roundToCents((Math.abs(base) * fxFeePercent) / 100)
+        ? -toAccountPlaces((Math.abs(base) * fxFeePercent) / 100)
         : 0;
-    setValue('amount', roundToCents(base + fee), {
+    setValue('amount', toAccountPlaces(base + fee), {
       shouldDirty: true,
       shouldValidate: true,
     });
   };
 
   const handleForeignAmountChange = (value: number | undefined) => {
-    const rounded = value === undefined ? undefined : roundToCents(value);
+    const rounded = value === undefined ? undefined : roundToEntryPlaces(value, entryCurrency);
     setForeignAmount(rounded);
     recomputeFx(rounded, fxRate);
   };
@@ -439,7 +677,7 @@ export function ScheduledTransactionForm({
   const resignForeignAmount = (category: Category) => {
     if (category.effectiveAutoSign === false) return;
     if (foreignAmount === undefined || foreignAmount === 0) return;
-    const signed = category.isIncome ? Math.abs(foreignAmount) : -Math.abs(foreignAmount);
+    const signed = signByCategoryType(category, foreignAmount);
     if (signed !== foreignAmount) {
       setForeignAmount(signed);
       recomputeFx(signed, fxRate);
@@ -455,7 +693,7 @@ export function ScheduledTransactionForm({
     let cancelled = false;
     setFxRateLoading(true);
     exchangeRatesApi
-      .getRateForDate(entryCurrency, accountCurrency, getLocalDateString())
+      .getRateForDate(entryCurrency, accountCurrency, financialToday)
       .then((rate) => {
         if (cancelled) return;
         setFxRate(rate);
@@ -475,22 +713,29 @@ export function ScheduledTransactionForm({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isForeign, entryCurrency, accountCurrency]);
 
-  // Memoize category options
-  const categoryOptions = useMemo(() => buildCategoryTree(categories).map(({ category }) => {
-    const parentCategory = category.parentId
-      ? categories.find(c => c.id === category.parentId)
-      : null;
-    return {
-      value: category.id,
-      label: parentCategory ? `${parentCategory.name}: ${category.name}` : category.name,
-    };
-  }), [categories]);
+  // The pickers by what holds the category (INV-CATEGORY-001): a scheduled
+  // transaction offers Income and Expense only; a scheduled transfer every
+  // type, Transfer categories first.
+  const toPickerOption = (category: Category, label: string) => ({
+    value: category.id,
+    label,
+    icon: categoryPickerIcon(category),
+  });
+  const categoryOptions = useMemo(
+    () => buildCategoryPickerOptions(categories, 'category', toPickerOption),
+    [categories],
+  );
+  const transferCategoryOptions = useMemo(
+    () => buildCategoryPickerOptions(categories, 'transfer', toPickerOption),
+    [categories],
+  );
 
-  // Memoize account options (exclude closed, asset, brokerage)
+  // Memoize account options (exclude closed and brokerage; an Asset account
+  // can carry scheduled entries such as interest or a repayment)
   const accountOptions = useMemo(() =>
     buildAccountDropdownOptions(
       accounts,
-      (a) => !a.isClosed && a.accountType !== 'ASSET' && a.accountSubType !== 'INVESTMENT_BROKERAGE',
+      (a) => !a.isClosed && a.accountSubType !== 'INVESTMENT_BROKERAGE',
       accountOptionLabel,
     ),
     [accounts, accountOptionLabel]
@@ -507,8 +752,9 @@ export function ScheduledTransactionForm({
   );
 
   // Funding account options: anything that can carry cash, except the
-  // brokerage's paired cash side and asset/brokerage accounts. Mirrors the
-  // filtering in InvestmentTransactionForm.
+  // brokerage's paired cash side, asset/brokerage accounts and crypto wallets
+  // (a coin is not the fiat a trade settles in). Mirrors the filtering in
+  // InvestmentTransactionForm.
   const fundingAccountOptions = useMemo(() =>
     buildAccountDropdownOptions(
       accounts,
@@ -516,6 +762,7 @@ export function ScheduledTransactionForm({
         !a.isClosed &&
         a.id !== watchedAccountId &&
         a.accountType !== 'ASSET' &&
+        a.accountType !== 'CRYPTO' &&
         a.accountSubType !== 'INVESTMENT_BROKERAGE' &&
         a.accountSubType !== 'INVESTMENT_CASH',
       accountOptionLabel,
@@ -540,7 +787,6 @@ export function ScheduledTransactionForm({
       (a) =>
         !a.isClosed &&
         a.id !== watchedAccountId &&
-        a.accountType !== 'ASSET' &&
         a.accountSubType !== 'INVESTMENT_BROKERAGE',
       accountOptionLabel,
     ),
@@ -552,6 +798,7 @@ export function ScheduledTransactionForm({
     payees.map((payee) => ({
       value: payee.id,
       label: payee.name,
+      icon: payeeOptionIcon(payee),
       subtitle: payee.defaultCategory?.name,
     })),
     [payees]
@@ -658,7 +905,7 @@ export function ScheduledTransactionForm({
       (investmentPrice === '' || investmentPrice === 0)
     ) {
       setInvestmentPrice(roundedMarketPrice);
-      const commission = investmentCommission === '' ? 0 : Number(investmentCommission);
+      const commission = investmentCommission;
       if (investmentTotalValue !== '') {
         setInvestmentQuantity(
           quantityFromTotal(Number(investmentTotalValue), roundedMarketPrice, investmentSign, commission),
@@ -679,7 +926,7 @@ export function ScheduledTransactionForm({
     setInvestmentTotalValue(raw);
     if (effectiveInvestmentPrice > 0) {
       const commission =
-        investmentCommission === '' ? 0 : Number(investmentCommission);
+        investmentCommission;
       setInvestmentQuantity(
         quantityFromTotal(raw, effectiveInvestmentPrice, investmentSign, commission),
       );
@@ -691,7 +938,7 @@ export function ScheduledTransactionForm({
     setInvestmentQuantity(qty);
     if (qty !== '' && effectiveInvestmentPrice > 0) {
       const commission =
-        investmentCommission === '' ? 0 : Number(investmentCommission);
+        investmentCommission;
       setInvestmentTotalValue(
         totalFromQuantity(Number(qty), effectiveInvestmentPrice, investmentSign, commission),
       );
@@ -703,7 +950,7 @@ export function ScheduledTransactionForm({
     setInvestmentPrice(price);
     if (price !== '' && Number(price) > 0) {
       const commission =
-        investmentCommission === '' ? 0 : Number(investmentCommission);
+        investmentCommission;
       // If the user has a total in mind, keep it and re-derive quantity. Otherwise
       // re-derive total from quantity * price.
       if (investmentTotalValue !== '') {
@@ -718,19 +965,24 @@ export function ScheduledTransactionForm({
     }
   };
 
-  // The commission folds into the displayed Total Value and submit persists from
-  // the same formula, so a fee change has to move the shown total too -- otherwise
-  // the user confirms one cash figure while the saved schedule uses another.
-  const handleCommissionChange = (raw: number | undefined) => {
-    const commission = raw ?? '';
-    setInvestmentCommission(commission);
-    if (investmentQuantity !== '' && effectiveInvestmentPrice > 0) {
+  // The charges fold into the displayed Total Value and submit persists from
+  // the same formula, so a change to the fees and taxes has to move the shown
+  // total too -- otherwise the user confirms one cash figure while the saved
+  // schedule uses another. A distribution's deposit is held: the schedule's
+  // amount is what arrives (docs/specs/investment-charges.md 2.4).
+  const handleChargeLinesChange = (next: ChargeLineDraft[]) => {
+    charges.setLines(next);
+    if (
+      QUANTITY_PRICE_ACTIONS.includes(baseInvestmentAction(investmentAction)) &&
+      investmentQuantity !== '' &&
+      effectiveInvestmentPrice > 0
+    ) {
       setInvestmentTotalValue(
         totalFromQuantity(
           Number(investmentQuantity),
           effectiveInvestmentPrice,
           investmentSign,
-          commission === '' ? 0 : Number(commission),
+          chargeTotals(next).total,
         ),
       );
     }
@@ -746,10 +998,10 @@ export function ScheduledTransactionForm({
     // not submitted: a security carried into INTEREST would settle the cash in
     // the security's currency, and a funding account carried out of BUY/SELL
     // would misroute it (issue #1154 review).
-    if (!SECURITY_REQUIRED_ACTIONS.includes(nextAction)) {
+    if (!SECURITY_REQUIRED_ACTIONS.includes(baseInvestmentAction(nextAction))) {
       setInvestmentSecurityId('');
     }
-    if (!FUNDING_ACCOUNT_ACTIONS.includes(nextAction)) {
+    if (!FUNDING_ACCOUNT_ACTIONS.includes(baseInvestmentAction(nextAction))) {
       setInvestmentFundingAccountId('');
     }
     if (
@@ -759,7 +1011,7 @@ export function ScheduledTransactionForm({
     ) {
       const nextSign = baseInvestmentAction(nextAction) === 'SELL' ? -1 : 1;
       const commission =
-        investmentCommission === '' ? 0 : Number(investmentCommission);
+        investmentCommission;
       setInvestmentTotalValue(
         totalFromQuantity(Number(investmentQuantity), effectiveInvestmentPrice, nextSign, commission),
       );
@@ -825,13 +1077,73 @@ export function ScheduledTransactionForm({
   }, [scheduledTransaction?.payeeId, t]);
 
   // Handle mode changes
+  // Turning the estimate on turns auto-post off (the server refuses the pair)
+  // and gives the schema a number while no estimate is known.
+  const handleEstimateChange = (next: boolean) => {
+    setValue('amountIsEstimated', next, { shouldDirty: true });
+    if (next) {
+      setValue('autoPost', false, { shouldDirty: true });
+      if (watchedAmount === undefined || watchedAmount === null) {
+        setValue('amount', 0, { shouldValidate: true });
+      }
+    }
+  };
+
+  // The Estimate toggle and the note under an estimated amount, on the
+  // Transaction tab (issue #2096) and the Transfer tab (issue #2164).
+  const renderEstimateToggle = () => (
+    <div className="flex shrink-0 flex-col">
+      <span className="mb-1 flex items-center gap-1 text-sm font-medium text-gray-700 dark:text-gray-300">
+        {t('form.estimateLabel')}
+        <InfoTooltip
+          text={
+            isActingDelegate
+              ? t('form.estimateDelegateDisabled')
+              : mode === 'transfer'
+                ? t('form.estimateTooltipTransfer')
+                : t('form.estimateTooltip')
+          }
+        />
+      </span>
+      <div className="flex flex-1 items-center">
+        <ToggleSwitch
+          checked={estimating}
+          onChange={handleEstimateChange}
+          label={t('form.estimateLabel')}
+          disabled={isLoading || isActingDelegate}
+        />
+      </div>
+    </div>
+  );
+  const renderEstimateNote = () =>
+    estimating ? (
+      <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+        {t('form.estimatedAmountNote', {
+          detail: estimateText(
+            currentEstimate,
+            {
+              payeeName: payees.find((p) => p.id === selectedPayeeId)?.name ?? null,
+              categoryName: categories.find((c) => c.id === selectedCategoryId)?.name ?? null,
+              ...(mode === 'transfer'
+                ? {
+                    transferAccountName:
+                      accounts.find((a) => a.id === transferToAccountId)?.name ?? null,
+                  }
+                : {}),
+            },
+            watchedNextDueDate || undefined,
+          ),
+        })}
+      </p>
+    ) : null;
+
   const handleModeChange = (newMode: ScheduledTransactionMode) => {
     setMode(newMode);
 
     if (newMode === 'split') {
       if (splits.length === 0) {
         const amount = watchedAmount || 0;
-        setSplits(createEmptySplits(amount));
+        setSplits(createEmptySplits(amount, watchedCurrencyCode || defaultCurrency));
       }
       setSelectedCategoryId('');
       setValue('categoryId', '', { shouldDirty: true });
@@ -868,6 +1180,16 @@ export function ScheduledTransactionForm({
       // 'transaction'
       setSplits([]);
       setTransferToAccountId('');
+      // A Transfer category goes only on a transfer: leaving one for an
+      // ordinary schedule clears it, an Income or Expense one stays
+      // (INV-CATEGORY-001; the server refuses the save otherwise).
+      const held = selectedCategoryId
+        ? categories.find((c) => c.id === selectedCategoryId)
+        : undefined;
+      if (held && !categoryFitsHolder(held, 'category')) {
+        setSelectedCategoryId('');
+        setValue('categoryId', '', { shouldDirty: true });
+      }
     }
   };
 
@@ -887,10 +1209,7 @@ export function ScheduledTransactionForm({
       setPayees(allPayees);
       return;
     }
-    const lowerQuery = query.toLowerCase();
-    const filtered = allPayees.filter((payee) =>
-      payee.name.toLowerCase().includes(lowerQuery)
-    );
+    const filtered = allPayees.filter((payee) => searchIncludes(payee.name, query));
     setPayees(filtered);
   };
 
@@ -915,13 +1234,12 @@ export function ScheduledTransactionForm({
           if (category && isForeign) {
             resignForeignAmount(category);
           } else if (category && watchedAmount !== undefined && watchedAmount !== 0) {
-            const absAmount = Math.abs(watchedAmount);
             // Automatic sign off for this category: keep the typed sign.
             const newAmount = category.effectiveAutoSign !== false
-              ? (category.isIncome ? absAmount : -absAmount)
+              ? signByCategoryType(category, watchedAmount)
               : watchedAmount;
             if (newAmount !== watchedAmount) {
-              const rounded = roundToCents(newAmount);
+              const rounded = toAccountPlaces(newAmount);
               setValue('amount', rounded, { shouldDirty: true });
             }
           }
@@ -963,13 +1281,12 @@ export function ScheduledTransactionForm({
         // conversion re-derive the account-currency amount.
         resignForeignAmount(category);
       } else if (mode !== 'transfer' && category && watchedAmount !== undefined && watchedAmount !== 0) {
-        const absAmount = Math.abs(watchedAmount);
         // Automatic sign off for this category: keep the typed sign.
         const newAmount = category.effectiveAutoSign !== false
-          ? (category.isIncome ? absAmount : -absAmount)
+          ? signByCategoryType(category, watchedAmount)
           : watchedAmount;
         if (newAmount !== watchedAmount) {
-          const rounded = roundToCents(newAmount);
+          const rounded = toAccountPlaces(newAmount);
           setValue('amount', rounded, { shouldDirty: true, shouldValidate: true });
         }
       }
@@ -983,9 +1300,21 @@ export function ScheduledTransactionForm({
   // -- the Category field, and each split line's own picker. Returns the
   // created category so a split line can assign it to the row that asked; null
   // means nothing was created (blank input, or the request failed).
-  const createCategoryFromTypedName = async (name: string): Promise<Category | null> => {
+  const createCategoryFromTypedName = async (
+    name: string,
+    holder: CategoryHolder = 'category',
+  ): Promise<Category | null> => {
     try {
-      const result = await createCategoryFromInput(name, categories);
+      // Typed on a transfer (the schedule's or a split's transfer line), the
+      // new category is a Transfer one (INV-CATEGORY-001).
+      // A charge line's picker creates an Expense category and a
+      // distribution's an Income one (INV-CHARGE-004).
+      const createdType = createdCategoryTypeFor(holder);
+      const result = await createCategoryFromInput(
+        name,
+        categories,
+        createdType ? { type: createdType } : {},
+      );
       if (!result) return null;
       setCategories((prev) => [...prev, ...result.created]);
       toast.success(t('form.toasts.categoryCreated', { name: result.displayName }));
@@ -997,15 +1326,17 @@ export function ScheduledTransactionForm({
     }
   };
 
-  const handleCategoryCreate = async (name: string) => {
-    const newCategory = await createCategoryFromTypedName(name);
+  const categoryCreateHandler = (holder: CategoryHolder) => async (name: string) => {
+    const newCategory = await createCategoryFromTypedName(name, holder);
     if (!newCategory) return;
     setSelectedCategoryId(newCategory.id);
     setValue('categoryId', newCategory.id, { shouldDirty: true, shouldValidate: true });
   };
+  const handleCategoryCreate = categoryCreateHandler('category');
+  const handleTransferCategoryCreate = categoryCreateHandler('transfer');
 
   const handleTransactionAmountChange = (amount: number) => {
-    const rounded = roundToCents(amount);
+    const rounded = toAccountPlaces(amount);
     setValue('amount', rounded, { shouldDirty: true, shouldValidate: true });
   };
 
@@ -1022,11 +1353,46 @@ export function ScheduledTransactionForm({
     setShowTagForm(false);
   };
 
-  const onSubmit = async (data: ScheduledTransactionFormData) => {
+  // A save whose split lines leave part of the amount unassigned, held while
+  // the user chooses what to do with the difference (issue #3119), as the
+  // transaction form does.
+  const [unbalancedSplit, setUnbalancedSplit] = useState<{
+    data: ScheduledTransactionFormData;
+    splitsTotal: number;
+    remaining: number;
+  } | null>(null);
+  const splitCurrencyCode = watchedCurrencyCode || defaultCurrency;
+  const splitMoneyDecimals = moneyDecimalsForCurrency(splitCurrencyCode);
+
+  // One argument only: react-hook-form passes the submit event second.
+  const onSubmit = (data: ScheduledTransactionFormData) => submitSchedule(data);
+
+  // `splitsOverride` is the lines a choice in the unassigned-amount dialog just
+  // produced, which the `splits` state of this render does not hold yet.
+  const submitSchedule = async (
+    data: ScheduledTransactionFormData,
+    splitsOverride?: SplitRow[],
+  ) => {
+    const splitLines = splitsOverride ?? splits;
     // A foreign entry without a rate would save whatever happens to be in the
     // account-currency amount field -- refuse rather than guess.
-    if (isForeign && (fxRate == null || foreignAmount === undefined)) {
+    // An estimated foreign bill sends the estimate's own figures instead,
+    // which the server works out again.
+    if (isForeign && !estimating && (fxRate == null || foreignAmount === undefined)) {
       toast.error(t('form.toasts.fxRateRequired'));
+      return;
+    }
+    // An estimated foreign bill needs a rate as well: the estimate's own, or
+    // while that is unknown the latest one the form found (issue #2458).
+    if (isForeign && estimating && estimateExchangeRate == null && fxRate == null) {
+      toast.error(t('form.toasts.fxRateRequired'));
+      return;
+    }
+
+    // An estimate is matched on the payee and the category (issue #2096); a
+    // transfer's on its destination, which the check below requires.
+    if (estimating && mode !== 'transfer' && (!selectedPayeeId || !selectedCategoryId)) {
+      toast.error(t('form.toasts.estimateNeedsPayeeAndCategory'));
       return;
     }
 
@@ -1044,14 +1410,23 @@ export function ScheduledTransactionForm({
 
     // Validate splits if in split mode
     if (mode === 'split') {
-      if (splits.length < 2) {
+      if (splitLines.length < 2) {
         toast.error(t('form.toasts.splitsMinimum'));
         return;
       }
-      const splitsTotal = splits.reduce((sum, s) => sum + (Number(s.amount) || 0), 0);
-      const remaining = Math.abs(Number(data.amount) - splitsTotal);
-      if (remaining >= 0.01) {
-        toast.error(t('form.toasts.splitsTotal'));
+      // At the server's precision (`validateSplitAmountSum`): the lines must
+      // equal the amount exactly at the split currency's money precision (four
+      // for fiat, a coin's eight), the currency the split editor enters them
+      // in. A one-cent tolerance let a 0.0049 BTC remainder through to a save
+      // the server refuses. Lines that leave part of the amount unassigned are
+      // a choice for the user (issue #3119), never saved as they stand.
+      const { splitsTotal, remaining } = splitRemainder(
+        splitLines,
+        Number(data.amount),
+        splitMoneyDecimals,
+      );
+      if (remaining !== 0) {
+        setUnbalancedSplit({ data, splitsTotal, remaining });
         return;
       }
     }
@@ -1082,6 +1457,12 @@ export function ScheduledTransactionForm({
           return;
         }
       } else if (AMOUNT_ONLY_ACTIONS.includes(baseInvestmentAction(investmentAction))) {
+        // Charges above the gross would deposit less than nothing; the server
+        // refuses it (spec 5.1), as the transaction form says before saving.
+        if (typeof investmentTotalAmount === 'number' && investmentTotalAmount < 0) {
+          toast.error(tInv('charges.exceedGross'));
+          return;
+        }
         if (
           investmentTotalAmount === '' ||
           investmentTotalAmount === undefined ||
@@ -1095,20 +1476,36 @@ export function ScheduledTransactionForm({
 
     setIsLoading(true);
     try {
-      // Strip referenceNumber (backend doesn't support it for scheduled transactions)
-      const { referenceNumber: _ref, ...formData } = data;
-
       // Build the payload based on mode
       let payload: any = {
-        ...formData,
-        endDate: useEndDate ? formData.endDate : undefined,
-        occurrencesRemaining: useOccurrences ? formData.occurrencesRemaining : undefined,
+        ...data,
+        // A cleared field is an empty string that the schema turns into
+        // undefined, and an omitted key leaves the stored value in place on
+        // update; send an explicit null so clearing it sticks.
+        description: data.description || null,
+        referenceNumber: data.referenceNumber || null,
+        paymentWebsite: data.paymentWebsite?.trim() || null,
+        endDate: useEndDate ? data.endDate || null : null,
+        occurrencesRemaining: useOccurrences ? (data.occurrencesRemaining ?? null) : null,
         tagIds: selectedTagIds.length > 0 ? selectedTagIds : [],
+        // The canonical rule while Custom; null otherwise, which clears it.
+        customRecurrence: data.frequency === 'CUSTOM' ? canonicalCustomRecurrence(data.customRecurrence) : null,
+        // Only a single-category schedule or a transfer estimates; the
+        // server replaces the amount with the next occurrence's estimate.
+        amountIsEstimated: estimating,
+        ...(estimating && {
+          autoPost: false,
+          amount: nextEstimateAmount ?? Number(data.amount ?? 0),
+        }),
       };
 
       if (mode === 'transfer') {
-        // Amount should be negative (money leaving source account)
-        const transferAmount = -Math.abs(Number(formData.amount));
+        // Amount should be negative (money leaving source account); an
+        // estimated transfer sends its next occurrence's estimate, which the
+        // server replaces with its own.
+        const transferAmount = -Math.abs(
+          Number(estimating ? (nextEstimateAmount ?? data.amount ?? 0) : data.amount),
+        );
         payload = {
           ...payload,
           amount: transferAmount,
@@ -1127,15 +1524,21 @@ export function ScheduledTransactionForm({
           transferAccountId: undefined,
           isInvestment: false,
           categoryId: undefined,
-          splits: toCreateSplitData(splits, { includeSourceIdentity: true }),
+          // An investment line states its template's fees, taxes and income
+          // category (docs/specs/investment-charges.md 2.4).
+          splits: toCreateSplitData(splitLines, {
+            includeSourceIdentity: true,
+            investmentCharges: true,
+            editing: !!scheduledTransaction,
+          }),
         };
       } else if (mode === 'investment') {
         // Estimate display amount from quantity*price (or totalAmount).
         const estQty = investmentQuantity === '' ? 0 : Number(investmentQuantity);
         const estPrice = investmentPrice === '' ? 0 : Number(investmentPrice);
         const estTotal = investmentTotalAmount === '' ? 0 : Number(investmentTotalAmount);
-        const estCommission = investmentCommission === '' ? 0 : Number(investmentCommission);
-        let displayAmount = formData.amount;
+        const estCommission = investmentCommission;
+        let displayAmount = data.amount;
         if (QUANTITY_PRICE_ACTIONS.includes(baseInvestmentAction(investmentAction))) {
           const sign = baseInvestmentAction(investmentAction) === 'SELL' ? 1 : -1;
           displayAmount = sign * (estQty * estPrice + (sign === -1 ? estCommission : -estCommission));
@@ -1158,7 +1561,8 @@ export function ScheduledTransactionForm({
           // security-specific INTEREST survives a later presentation-only edit
           // instead of being destroyed by every save (issue #1154 re-review).
           // Both membership checks are base-normalized so the Money-vocabulary
-          // refinements (REDEEM, CAPITAL_GAIN_SHORT/LONG, REINVEST_*) behave
+          // refinements (REDEEM, SHORT_SELL, BUY_TO_COVER, MISC_INCOME,
+          // CAPITAL_GAIN_*, REINVEST_*) behave
           // exactly as their base action (issue #1149).
           investmentSecurityId: SECURITY_REQUIRED_ACTIONS.includes(baseInvestmentAction(investmentAction))
             ? investmentSecurityId || undefined
@@ -1172,7 +1576,10 @@ export function ScheduledTransactionForm({
             : null,
           investmentQuantity: investmentQuantity === '' ? undefined : Number(investmentQuantity),
           investmentPrice: investmentPrice === '' ? undefined : Number(investmentPrice),
-          investmentCommission: investmentCommission === '' ? undefined : Number(investmentCommission),
+          // The fees and taxes as template lines and the income category,
+          // stated only when they say something the schedule does not hold;
+          // the server writes `investmentCommission` as their sum.
+          ...scheduleChargesPayload(charges.payloadFor(investmentAction)),
           investmentTotalAmount: investmentTotalAmount === '' ? undefined : Number(investmentTotalAmount),
           categoryId: undefined,
           payeeId: undefined,
@@ -1192,15 +1599,25 @@ export function ScheduledTransactionForm({
           // Foreign-currency entry: send the trio, or explicit nulls when the
           // schedule used to carry one and the user switched back to the
           // account currency (undefined would leave the old values in place).
-          ...(isForeign && foreignAmount !== undefined && fxRate != null
+          ...(isForeign && estimating
             ? {
-                originalAmount: foreignAmount,
+                // The next occurrence's estimate in the biller's currency,
+                // which the server replaces with its own (issue #2458); while
+                // it is unknown, the foreign amount and rate as they stand,
+                // which the server keeps.
+                originalAmount: nextEstimateOriginalAmount ?? foreignAmount ?? 0,
                 originalCurrencyCode: entryCurrency,
-                exchangeRate: fxRate,
+                exchangeRate: (estimateExchangeRate ?? fxRate) as number,
               }
-            : scheduledTransaction?.originalCurrencyCode
-              ? { originalAmount: null, originalCurrencyCode: null, exchangeRate: 1 }
-              : {}),
+            : isForeign && foreignAmount !== undefined && fxRate != null
+              ? {
+                  originalAmount: foreignAmount,
+                  originalCurrencyCode: entryCurrency,
+                  exchangeRate: fxRate,
+                }
+              : scheduledTransaction?.originalCurrencyCode
+                ? { originalAmount: null, originalCurrencyCode: null, exchangeRate: 1 }
+                : {}),
         };
       }
 
@@ -1221,10 +1638,88 @@ export function ScheduledTransactionForm({
   };
   useFormSubmitRef(submitRef, handleSubmit, onSubmit);
 
-  const frequencyOptions = FREQUENCY_VALUES.map((value) => ({
-    value,
-    label: t(`frequency.${value}`),
-  }));
+  // The unassigned-amount dialog's choice: change the amount or the lines, show
+  // the change in the form, then save through the same checks as any save.
+  // Split mode is never a foreign entry nor an estimate (`isForeign` and
+  // `estimating` need transaction or transfer mode), so the amount is the
+  // account-currency figure the lines are in.
+  const handleUnbalancedSplitResolve = async (resolution: UnbalancedSplitResolution) => {
+    const pending = unbalancedSplit;
+    setUnbalancedSplit(null);
+    if (!pending) return;
+    if (resolution === 'changeTotal') {
+      const amount = roundMoney(pending.splitsTotal, splitMoneyDecimals);
+      setValue('amount', amount, { shouldDirty: true, shouldValidate: true });
+      await submitSchedule({ ...pending.data, amount });
+      return;
+    }
+    const next = distributeRemainderProportionally(
+      splits,
+      pending.remaining,
+      splitLinePlaces(splitCurrencyCode),
+      splitMoneyDecimals,
+    );
+    setSplits(next);
+    await submitSchedule(pending.data, next);
+  };
+  // A line whose amount is tied to something else cannot take a share of the
+  // difference: an investment line's to its trade, a cross-currency transfer
+  // line's to what it delivers.
+  const canDistributeUnassigned = splits.every(
+    (split) =>
+      split.splitType !== 'investment' &&
+      !crossCurrencyTransferTarget(split, accounts, splitCurrencyCode),
+  );
+
+  const customRecurrence = useCustomRecurrenceField({
+    scheduledTransaction,
+    accounts,
+    splitTransferAccountIds:
+      mode === 'split' ? splits.map((split) => (split.splitType === 'transfer' ? split.transferAccountId : null)) : [],
+    frequency: watchedFrequency,
+    nextDueDate: watchedNextDueDate,
+    rule: watchedCustomRecurrence,
+    setRule: (rule) => setValue('customRecurrence', rule, { shouldDirty: true, shouldValidate: true }),
+  });
+  const frequencyOptions = customRecurrence.frequencyOptions;
+  const frequencyField = register('frequency', {
+    onChange: (e) => customRecurrence.onFrequencyChange(e.target.value),
+  });
+
+  // The due date, and while Custom the date the pattern posts first.
+  const renderNextDueDate = () => (
+    <div>
+      <DateInput
+        label={t('form.nextDueDateLabel')}
+        error={errors.nextDueDate?.message}
+        onDateChange={(date) => setValue('nextDueDate', date, { shouldDirty: true, shouldValidate: true })}
+        {...register('nextDueDate')}
+      />
+      {customRecurrence.occurrenceCaption && (
+        <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">{customRecurrence.occurrenceCaption}</p>
+      )}
+    </div>
+  );
+
+  // The Custom editor under the frequency, and the edited occurrences a new
+  // pattern would delete (docs/specs/custom-recurrence.md section 5).
+  const renderCustomRecurrence = () => (
+    <>
+      {customRecurrence.editorProps && <CustomRecurrenceEditor {...customRecurrence.editorProps} />}
+      {customRecurrence.editorProps && !watchedCustomRecurrence && errors.customRecurrence?.message && (
+        <p className="text-sm text-red-600 dark:text-red-400">{errors.customRecurrence.message}</p>
+      )}
+      {customRecurrence.customRefusal && (
+        <p className="text-sm text-red-600 dark:text-red-400">{customRecurrence.customRefusal}</p>
+      )}
+      {customRecurrence.orphanWarning && (
+        <p role="status" className="flex items-start gap-2 text-sm text-amber-700 dark:text-amber-400">
+          <ExclamationTriangleIcon className="h-5 w-5 shrink-0" aria-hidden="true" />
+          <span>{customRecurrence.orphanWarning}</span>
+        </p>
+      )}
+    </>
+  );
 
   // Conversion caption under the Amount field while entering another currency.
   // It says what the account will be charged today and at what rate, and is
@@ -1258,6 +1753,45 @@ export function ScheduledTransactionForm({
       )}
     </p>
   );
+
+  // An estimated foreign-currency bill (issue #2458): what the next
+  // occurrence's estimate comes to in the account's currency, at the rate the
+  // server converted it at. Nothing while the estimate is unknown: the note
+  // under the field says why.
+  const renderEstimateFxCaption = () => {
+    if (
+      nextEstimateAmount === null ||
+      nextEstimateOriginalAmount === null ||
+      estimateExchangeRate === null
+    ) {
+      return null;
+    }
+    const estimateFee =
+      fxFeePercent && fxFeePercent > 0
+        ? toAccountPlaces(nextEstimateAmount - nextEstimateOriginalAmount * estimateExchangeRate)
+        : 0;
+    return (
+      <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+        <span>
+          {t('form.fx.estimateCaption', {
+            total: formatCurrency(nextEstimateAmount, accountCurrency),
+            from: entryCurrency,
+            rate: formatNumber(estimateExchangeRate, FX_RATE_DISPLAY_DECIMALS),
+            to: accountCurrency,
+          })}
+        </span>
+        {estimateFee !== 0 && (
+          <span>
+            {' '}
+            {t('form.fx.feeCaption', {
+              percent: formatNumber(fxFeePercent as number, 2),
+              fee: formatCurrency(Math.abs(estimateFee), accountCurrency),
+            })}
+          </span>
+        )}
+      </p>
+    );
+  };
 
   // Shared End Condition section
   const renderEndCondition = (_idSuffix: string) => {
@@ -1343,16 +1877,24 @@ export function ScheduledTransactionForm({
           {t('form.activeLabel')}
         </span>
       </label>
-      <label className="flex items-center gap-2 cursor-pointer">
-        <ToggleSwitch
-          checked={!!watchedAutoPost}
-          onChange={(next) => setValue('autoPost', next, { shouldDirty: true })}
-          label={t('form.autoPostLabel')}
-        />
-        <span className="block text-sm text-gray-900 dark:text-gray-100">
-          {t('form.autoPostLabel')}
-        </span>
-      </label>
+      <span className="flex items-center gap-1">
+        <label className="flex items-center gap-2 cursor-pointer">
+          <ToggleSwitch
+            checked={!!watchedAutoPost && !estimating}
+            onChange={(next) => setValue('autoPost', next, { shouldDirty: true })}
+            label={t('form.autoPostLabel')}
+            // An estimate is a forecast a person confirms when posting, so an
+            // estimated schedule is never posted automatically (issue #2096).
+            disabled={estimating}
+          />
+          <span className="block text-sm text-gray-900 dark:text-gray-100">
+            {t('form.autoPostLabel')}
+          </span>
+        </label>
+        {estimating && (
+          <InfoTooltip text={t('form.autoPostDisabledEstimate')} placement="top" usePortal />
+        )}
+      </span>
     </div>
   );
 
@@ -1370,18 +1912,29 @@ export function ScheduledTransactionForm({
     </div>
   );
 
-  // Shared Tags section
+  // Shared Tags section, sharing its line with the payment website (issue
+  // #2647): the address the post dialog links to.
   const renderTags = () => (
     <>
-      <MultiSelect
-        label={t('form.tagsLabel')}
-        options={tagOptions}
-        value={selectedTagIds}
-        onChange={setSelectedTagIds}
-        placeholder={t('form.tagsPlaceholder')}
-        onCreateNew={() => setShowTagForm(true)}
-        createNewLabel={t('form.createTagLabel')}
-      />
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <MultiSelect
+          label={t('form.tagsLabel')}
+          options={tagOptions}
+          value={selectedTagIds}
+          onChange={setSelectedTagIds}
+          placeholder={t('form.tagsPlaceholder')}
+          onCreateNew={() => setShowTagForm(true)}
+          createNewLabel={t('form.createTagLabel')}
+        />
+        <Input
+          label={t('form.paymentWebsiteLabel')}
+          placeholder={t('form.paymentWebsitePlaceholder')}
+          inputMode="url"
+          autoComplete="url"
+          error={errors.paymentWebsite?.message}
+          {...register('paymentWebsite')}
+        />
+      </div>
       <Modal isOpen={showTagForm} onClose={() => setShowTagForm(false)} maxWidth="lg" allowOverflow pushHistory className="p-6">
         <h2 className="text-2xl font-bold text-gray-900 dark:text-gray-100 mb-4">
           {t('form.newTagTitle')}
@@ -1448,7 +2001,7 @@ export function ScheduledTransactionForm({
 
           {/* Row 2: Account, Next Due Date */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <Select
+            <AccountSelect
               label={t('form.accountLabel')}
               error={errors.accountId?.message}
               value={watchedAccountId || ''}
@@ -1458,12 +2011,7 @@ export function ScheduledTransactionForm({
               ]}
               {...register('accountId')}
             />
-            <DateInput
-              label={t('form.nextDueDateLabel')}
-              error={errors.nextDueDate?.message}
-              onDateChange={(date) => setValue('nextDueDate', date, { shouldDirty: true, shouldValidate: true })}
-              {...register('nextDueDate')}
-            />
+            {renderNextDueDate()}
           </div>
 
           {/* Row 3: Payee, Category + Split Transaction button */}
@@ -1526,6 +2074,8 @@ export function ScheduledTransactionForm({
                   value={entryCurrency}
                   accountCurrencyCode={accountCurrency}
                   onChange={handleEntryCurrencyChange}
+                  // An estimate follows the entry currency (issue #2458), so
+                  // the currency stays choosable while estimating.
                   disabled={isLoading}
                 />
                 <div className="flex-1 min-w-0">
@@ -1536,18 +2086,34 @@ export function ScheduledTransactionForm({
                         : t('form.amountLabel')
                     }
                     prefix={getCurrencySymbol(isForeign ? entryCurrency : accountCurrency)}
-                    value={isForeign ? foreignAmount : watchedAmount}
+                    decimalPlaces={entryDecimalPlaces(isForeign ? entryCurrency : accountCurrency)}
+                    // Estimating, the field shows the next occurrence's
+                    // estimate and is not edited; an unknown estimate is an
+                    // empty field, never the stored snapshot.
+                    value={
+                      estimating
+                        ? ((isForeign ? nextEstimateOriginalAmount : nextEstimateAmount) ??
+                          undefined)
+                        : isForeign
+                          ? foreignAmount
+                          : watchedAmount
+                    }
                     onChange={
                       isForeign
                         ? handleForeignAmountChange
                         : (value) => setValue('amount', value ?? 0, { shouldValidate: true })
                     }
                     allowSignToggle
+                    disabled={estimating}
                     error={errors.amount?.message}
                   />
                 </div>
+                {/* Between Amount and Reference Number, taking its width from
+                    the Amount input (issue #2096). */}
+                {renderEstimateToggle()}
               </div>
-              {isForeign && renderFxCaption()}
+              {isForeign && (estimating ? renderEstimateFxCaption() : renderFxCaption())}
+              {renderEstimateNote()}
             </div>
             <Input
               label={t('form.referenceNumberLabel')}
@@ -1565,7 +2131,7 @@ export function ScheduledTransactionForm({
               error={errors.frequency?.message}
               value={watchedFrequency || 'MONTHLY'}
               options={frequencyOptions}
-              {...register('frequency')}
+              {...frequencyField}
             />
             <Controller
               name="reminderDaysBefore"
@@ -1586,6 +2152,7 @@ export function ScheduledTransactionForm({
               )}
             />
           </div>
+          {renderCustomRecurrence()}
 
           {/* Tags */}
           {renderTags()}
@@ -1615,7 +2182,7 @@ export function ScheduledTransactionForm({
 
           {/* Row 2: Account, Next Due Date */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <Select
+            <AccountSelect
               label={t('form.accountLabel')}
               error={errors.accountId?.message}
               value={watchedAccountId || ''}
@@ -1625,12 +2192,7 @@ export function ScheduledTransactionForm({
               ]}
               {...register('accountId')}
             />
-            <DateInput
-              label={t('form.nextDueDateLabel')}
-              error={errors.nextDueDate?.message}
-              onDateChange={(date) => setValue('nextDueDate', date, { shouldDirty: true, shouldValidate: true })}
-              {...register('nextDueDate')}
-            />
+            {renderNextDueDate()}
           </div>
 
           {/* Row 3: Payee, Total Amount */}
@@ -1651,6 +2213,7 @@ export function ScheduledTransactionForm({
             <CurrencyInput
               label={t('form.totalAmountLabel')}
               prefix={currencySymbol}
+              decimalPlaces={amountDecimalPlaces}
               value={watchedAmount}
               onChange={(value) => setValue('amount', value ?? 0, { shouldValidate: true })}
               error={errors.amount?.message}
@@ -1707,6 +2270,7 @@ export function ScheduledTransactionForm({
               onConvertToRegular={handleConvertToRegular}
               onCreateCategory={createCategoryFromTypedName}
               transactionDate={watchedNextDueDate}
+              investmentCharges
             />
           </div>
 
@@ -1720,7 +2284,7 @@ export function ScheduledTransactionForm({
               error={errors.frequency?.message}
               value={watchedFrequency || 'MONTHLY'}
               options={frequencyOptions}
-              {...register('frequency')}
+              {...frequencyField}
             />
             <Controller
               name="reminderDaysBefore"
@@ -1741,6 +2305,7 @@ export function ScheduledTransactionForm({
               )}
             />
           </div>
+          {renderCustomRecurrence()}
 
           {/* ==================== Transfer Tab ==================== */}
           {renderEndCondition('Split')}
@@ -1764,17 +2329,12 @@ export function ScheduledTransactionForm({
 
           {/* Row 2: Next Due Date */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <DateInput
-              label={t('form.nextDueDateLabel')}
-              error={errors.nextDueDate?.message}
-              onDateChange={(date) => setValue('nextDueDate', date, { shouldDirty: true, shouldValidate: true })}
-              {...register('nextDueDate')}
-            />
+            {renderNextDueDate()}
           </div>
 
           {/* Row 3: From Account, To Account */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <Select
+            <AccountSelect
               label={t('form.fromAccountLabel')}
               error={errors.accountId?.message}
               value={watchedAccountId || ''}
@@ -1784,7 +2344,7 @@ export function ScheduledTransactionForm({
               ]}
               {...register('accountId')}
             />
-            <Select
+            <AccountSelect
               label={t('form.toAccountLabel')}
               value={transferToAccountId}
               onChange={(e) => setTransferToAccountId(e.target.value)}
@@ -1797,14 +2357,33 @@ export function ScheduledTransactionForm({
 
           {/* Row 4: Transfer Amount, Reference Number (mirrors the Transaction tab) */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <CurrencyInput
-              label={t('form.transferAmountLabel')}
-              prefix={currencySymbol}
-              value={watchedAmount}
-              onChange={(value) => setValue('amount', value !== undefined ? Math.abs(value) : 0, { shouldValidate: true })}
-              allowNegative={false}
-              error={errors.amount?.message}
-            />
+            <div>
+              <div className="flex items-stretch space-x-2">
+                <div className="flex-1 min-w-0">
+                  <CurrencyInput
+                    label={t('form.transferAmountLabel')}
+                    prefix={currencySymbol}
+                    decimalPlaces={amountDecimalPlaces}
+                    // Estimating, the field shows the next occurrence's
+                    // estimate (issue #2164) and is not edited; an unknown
+                    // estimate is an empty field, never the stored snapshot.
+                    value={
+                      estimating
+                        ? nextEstimateAmount != null
+                          ? Math.abs(nextEstimateAmount)
+                          : undefined
+                        : watchedAmount
+                    }
+                    onChange={(value) => setValue('amount', value !== undefined ? Math.abs(value) : 0, { shouldValidate: true })}
+                    allowNegative={false}
+                    disabled={estimating}
+                    error={errors.amount?.message}
+                  />
+                </div>
+                {renderEstimateToggle()}
+              </div>
+              {renderEstimateNote()}
+            </div>
             <Input
               label={t('form.referenceNumberLabel')}
               type="text"
@@ -1835,11 +2414,11 @@ export function ScheduledTransactionForm({
               <Combobox
                 label={t('form.transferCategoryLabel')}
                 placeholder={t('form.categoryPlaceholder')}
-                options={categoryOptions}
+                options={transferCategoryOptions}
                 value={selectedCategoryId}
                 initialDisplayValue={scheduledTransaction?.category?.name || ''}
                 onChange={handleCategoryChange}
-                onCreateNew={handleCategoryCreate}
+                onCreateNew={handleTransferCategoryCreate}
                 allowCustomValue={true}
                 valueIsId
                 error={errors.categoryId?.message}
@@ -1857,7 +2436,7 @@ export function ScheduledTransactionForm({
               error={errors.frequency?.message}
               value={watchedFrequency || 'MONTHLY'}
               options={frequencyOptions}
-              {...register('frequency')}
+              {...frequencyField}
             />
             <Controller
               name="reminderDaysBefore"
@@ -1878,6 +2457,7 @@ export function ScheduledTransactionForm({
               )}
             />
           </div>
+          {renderCustomRecurrence()}
 
           {/* Tags */}
           {renderTags()}
@@ -1907,7 +2487,7 @@ export function ScheduledTransactionForm({
 
           {/* Row 2: Account, Next Due Date */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <Select
+            <AccountSelect
               label={t('form.investmentAccountLabel')}
               error={errors.accountId?.message}
               value={watchedAccountId || ''}
@@ -1917,12 +2497,7 @@ export function ScheduledTransactionForm({
               ]}
               {...register('accountId')}
             />
-            <DateInput
-              label={t('form.nextDueDateLabel')}
-              error={errors.nextDueDate?.message}
-              onDateChange={(date) => setValue('nextDueDate', date, { shouldDirty: true, shouldValidate: true })}
-              {...register('nextDueDate')}
-            />
+            {renderNextDueDate()}
           </div>
 
           {/* Row 3: Action, Security (Security when required) */}
@@ -1949,10 +2524,11 @@ export function ScheduledTransactionForm({
             )}
           </div>
 
-          {/* Row 4: Quantity / Price / Commission (action-conditional) */}
+          {/* Row 4: Quantity / Price (action-conditional); the fees and taxes
+              are the lines of the editor below */}
           {QUANTITY_PRICE_ACTIONS.includes(baseInvestmentAction(investmentAction)) && (
             <>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <NumericInput
                   label={t('form.quantityLabel')}
                   decimalPlaces={8}
@@ -1972,13 +2548,6 @@ export function ScheduledTransactionForm({
                   value={investmentPrice === '' ? undefined : investmentPrice}
                   onChange={handlePriceChange}
                 />
-                <NumericInput
-                  label={t('form.commissionLabel')}
-                  decimalPlaces={4}
-                  min={0}
-                  value={investmentCommission === '' ? undefined : investmentCommission}
-                  onChange={handleCommissionChange}
-                />
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <CurrencyInput
@@ -1993,8 +2562,20 @@ export function ScheduledTransactionForm({
                 />
                 {FUNDING_ACCOUNT_ACTIONS.includes(baseInvestmentAction(investmentAction)) && (
                   <div>
-                    <Select
-                      label={t('form.fundingAccountLabel')}
+                    <div className="flex items-center mb-1">
+                      <label
+                        htmlFor="scheduled-funding-account"
+                        className="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                      >
+                        {t('form.fundingAccountLabel')}
+                      </label>
+                      <InfoTooltip
+                        text={t('form.fundingAccountTooltip')}
+                        learnMore="billSettlementAccount"
+                      />
+                    </div>
+                    <AccountSelect
+                      id="scheduled-funding-account"
                       value={investmentFundingAccountId}
                       onChange={(e) => setInvestmentFundingAccountId(e.target.value)}
                       options={[
@@ -2030,15 +2611,55 @@ export function ScheduledTransactionForm({
 
           {AMOUNT_ONLY_ACTIONS.includes(baseInvestmentAction(investmentAction)) && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* With fees or taxes, what the distribution paid beside what
+                  arrives. The schedule stores the deposit (its amount), and
+                  the gross follows it and the charges either way it is typed
+                  (docs/specs/investment-charges.md 2.4 and 5.2). */}
+              {investmentCommission > 0 && (
+                <CurrencyInput
+                  label={tInv('transactionForm.grossAmount')}
+                  prefix={currencySymbol}
+                  value={
+                    typeof investmentTotalAmount === 'number'
+                      ? sumMoney([investmentTotalAmount, investmentCommission], 4)
+                      : undefined
+                  }
+                  onChange={(value) =>
+                    setInvestmentTotalAmount(
+                      value === undefined ? '' : sumMoney([value, -investmentCommission], 4),
+                    )
+                  }
+                  allowNegative={false}
+                />
+              )}
               <CurrencyInput
-                label={t('form.totalAmountLabel')}
+                label={
+                  investmentCommission > 0
+                    ? tInv('transactionForm.netDeposited')
+                    : t('form.totalAmountLabel')
+                }
                 prefix={currencySymbol}
                 value={typeof investmentTotalAmount === 'number' ? investmentTotalAmount : undefined}
                 onChange={(value) => setInvestmentTotalAmount(value ?? '')}
                 allowNegative={false}
               />
+              {typeof investmentTotalAmount === 'number' && investmentTotalAmount < 0 && (
+                <p role="alert" className="text-xs text-red-600 dark:text-red-400 md:col-span-2">
+                  {tInv('charges.exceedGross')}
+                </p>
+              )}
             </div>
           )}
+
+          <ScheduledInvestmentChargeFields
+            action={investmentAction}
+            charges={charges}
+            onLinesChange={handleChargeLinesChange}
+            categories={categories}
+            onCreateCategory={createCategoryFromTypedName}
+            currencyCode={watchedCurrencyCode || defaultCurrency}
+            storedIncomeCategory={scheduledTransaction?.investmentIncomeCategory ?? null}
+          />
 
           {/* Row 4: Frequency, Remind Days Before */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -2047,7 +2668,7 @@ export function ScheduledTransactionForm({
               error={errors.frequency?.message}
               value={watchedFrequency || 'MONTHLY'}
               options={frequencyOptions}
-              {...register('frequency')}
+              {...frequencyField}
             />
             <Controller
               name="reminderDaysBefore"
@@ -2068,6 +2689,7 @@ export function ScheduledTransactionForm({
               )}
             />
           </div>
+          {renderCustomRecurrence()}
 
           {/* Tags */}
           {renderTags()}
@@ -2082,6 +2704,19 @@ export function ScheduledTransactionForm({
           {renderFooter('Inv')}
         </div>
       )}
+
+      {/* Ask what to do with an amount the split lines leave unassigned */}
+      <UnbalancedSplitDialog
+        isOpen={unbalancedSplit !== null}
+        transactionAmount={Number(unbalancedSplit?.data.amount ?? 0)}
+        splitsTotal={unbalancedSplit?.splitsTotal ?? 0}
+        remaining={unbalancedSplit?.remaining ?? 0}
+        currencyCode={splitCurrencyCode}
+        changeTotalBlocked={(unbalancedSplit?.splitsTotal ?? 0) === 0 ? 'zeroLines' : null}
+        canDistribute={canDistributeUnassigned}
+        onReturn={() => setUnbalancedSplit(null)}
+        onResolve={(resolution) => void handleUnbalancedSplitResolve(resolution)}
+      />
     </form>
   );
 }

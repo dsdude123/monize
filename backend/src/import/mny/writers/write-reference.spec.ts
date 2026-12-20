@@ -1,4 +1,5 @@
 import { EntityManager } from "typeorm";
+import { currencyKindRows } from "../../../test-helpers/currency-kind-testing";
 import {
   AccountSubType,
   AccountType,
@@ -32,8 +33,15 @@ function repoDouble(existing: unknown[] = []) {
   } as unknown as Record<string, jest.Mock>;
 }
 
+/** The `currencies` kind read (INV-CRYPTO-001) answers BTC as a coin. */
 function managerFor(repo: Record<string, jest.Mock>): EntityManager {
-  return { getRepository: jest.fn(() => repo) } as unknown as EntityManager;
+  return {
+    getRepository: jest.fn(() => repo),
+    query: jest.fn(
+      async (sql: string, params?: unknown[]) =>
+        currencyKindRows(sql, params) ?? [],
+    ),
+  } as unknown as EntityManager;
 }
 
 function account(overrides: Partial<MappedAccount> = {}): MappedAccount {
@@ -69,6 +77,17 @@ function category(overrides: Partial<MappedCategory> = {}): MappedCategory {
 }
 
 describe("writeAccounts", () => {
+  it("refuses a Money account in a CRYPTO currency before inserting it (INV-CRYPTO-001)", async () => {
+    const repo = repoDouble();
+
+    await expect(
+      writeAccounts(managerFor(repo), "user-1", [
+        account({ currencyCode: "BTC" }),
+      ]),
+    ).rejects.toThrow(/BTC is a CRYPTO currency/);
+    expect(repo.insert).not.toHaveBeenCalled();
+  });
+
   it("inserts new accounts and reports how many were created", async () => {
     const repo = repoDouble();
 
@@ -140,6 +159,52 @@ describe("writeAccounts", () => {
       ]),
     ).rejects.toThrow(/"Savings" uses EUR.*uses USD/);
     expect(repo.insert).not.toHaveBeenCalled();
+  });
+
+  it("writes the institution name a source supplies, and null otherwise", async () => {
+    const repo = repoDouble();
+
+    await writeAccounts(managerFor(repo), "user-1", [
+      account({ institutionName: "Royal Bank" }),
+      account({ key: "acct-2", handle: 2, name: "Visa" }),
+    ]);
+
+    expect(repo.insert).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "Chequing", institution: "Royal Bank" }),
+    );
+    expect(repo.insert).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "Visa", institution: null }),
+    );
+  });
+
+  it("names the KMyMoney file and key when the format is kmy and the existing account is closed", async () => {
+    const repo = repoDouble([
+      { id: "e1", name: "Savings", currencyCode: "CAD", isClosed: true },
+    ]);
+
+    await expect(
+      writeAccounts(
+        managerFor(repo),
+        "user-1",
+        [account({ name: "Savings" })],
+        "kmy",
+      ),
+    ).rejects.toThrow(/KMyMoney file cannot be merged/);
+  });
+
+  it("names the KMyMoney file when the format is kmy and the currencies differ", async () => {
+    const repo = repoDouble([
+      { id: "e1", name: "Savings", currencyCode: "EUR", isClosed: false },
+    ]);
+
+    await expect(
+      writeAccounts(
+        managerFor(repo),
+        "user-1",
+        [account({ name: "Savings", currencyCode: "USD" })],
+        "kmy",
+      ),
+    ).rejects.toThrow(/KMyMoney file account uses USD/);
   });
 
   it("refuses before any insert when a name-matched account is closed", async () => {
@@ -401,7 +466,7 @@ describe("writeCategories", () => {
 
     expect(written.created).toBe(2);
     const parentId = written.idByFullName.get("Utilities");
-    expect(inserts(query)[1]).toEqual(["user-1", "Gas", parentId, false]);
+    expect(inserts(query)[1]).toEqual(["user-1", "Gas", parentId, "expense"]);
     expect(String(query.mock.calls[0][0])).toContain("ON CONFLICT DO NOTHING");
   });
 
@@ -412,7 +477,7 @@ describe("writeCategories", () => {
       category({ name: "Salary", fullName: "Salary", isIncome: true }),
     ]);
 
-    expect(inserts(query)[0]).toEqual(["user-1", "Salary", null, true]);
+    expect(inserts(query)[0]).toEqual(["user-1", "Salary", null, "income"]);
   });
 
   it("reuses an existing category matched on name and parent", async () => {
@@ -491,7 +556,7 @@ describe("writeCategories", () => {
     ]);
 
     expect(written.created).toBe(1);
-    expect(inserts(query)[0]).toEqual(["user-1", "Orphan", null, false]);
+    expect(inserts(query)[0]).toEqual(["user-1", "Orphan", null, "expense"]);
   });
 });
 

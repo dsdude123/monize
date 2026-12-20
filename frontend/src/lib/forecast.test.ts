@@ -13,6 +13,7 @@ import {
   FutureTransaction,
   projectPayrollOccurrence,
 } from './forecast';
+import { clearCurrencyDecimals, registerCurrencyDecimals } from './currency-decimals';
 
 vi.mock('@/lib/utils', () => ({
   parseLocalDate: (dateStr: string) => {
@@ -213,6 +214,42 @@ describe('buildForecast', () => {
       expect(jan22?.balance).toBe(1600);
       expect(jan29?.balance).toBe(1400);
       expect(feb05?.balance).toBe(1200);
+    });
+  });
+
+  // --- CUSTOM frequency (docs/specs/custom-recurrence.md) ---
+  describe('CUSTOM frequency', () => {
+    it('places an occurrence on each rule date: Mondays and Fridays', () => {
+      const accounts = [makeAccount({ currentBalance: 2000 })];
+      const transactions = [makeScheduled({
+        nextDueDate: '2025-01-17',
+        startDate: '2025-01-17',
+        amount: -100,
+        frequency: 'CUSTOM',
+        customRecurrence: { unit: 'WEEK', interval: 1, weekdays: [1, 5], weekStartsOn: 1 },
+      })];
+      const result = forecastPoints(accounts, transactions, 'month', 'all');
+      const balanceOn = (date: string) => result.find(dp => dp.date === date)?.balance;
+      expect(balanceOn('2025-01-17')).toBe(1900);
+      expect(balanceOn('2025-01-19')).toBe(1900);
+      expect(balanceOn('2025-01-20')).toBe(1800);
+      expect(balanceOn('2025-01-24')).toBe(1700);
+      expect(balanceOn('2025-01-27')).toBe(1600);
+    });
+
+    it('places a Custom row whose rule is missing once, at its due date, instead of throwing', () => {
+      const accounts = [makeAccount({ currentBalance: 2000 })];
+      const transactions = [makeScheduled({
+        nextDueDate: '2025-01-17',
+        startDate: '2025-01-17',
+        amount: -100,
+        frequency: 'CUSTOM',
+        customRecurrence: null,
+      })];
+      const result = forecastPoints(accounts, transactions, 'month', 'all');
+      const balanceOn = (date: string) => result.find(dp => dp.date === date)?.balance;
+      expect(balanceOn('2025-01-17')).toBe(1900);
+      expect(balanceOn('2025-02-10')).toBe(1900);
     });
   });
 
@@ -608,19 +645,178 @@ describe('buildForecast', () => {
 
   // --- Split-based transfer detection ---
   describe('transfer detection', () => {
-    it('excludes split-based transfers in all-account mode', () => {
-      const accounts = [makeAccount({ currentBalance: 5000 })];
-      const transactions = [makeScheduled({
-        nextDueDate: '2025-01-20',
-        amount: -500,
-        frequency: 'ONCE',
-        isTransfer: false,
-        isSplit: true,
-        splits: [{ transferAccountId: 'acc-2' } as any],
-      })];
-      const result = forecastPoints(accounts, transactions, 'month', 'all');
-      const allBalances = result.map(dp => dp.balance);
-      expect(allBalances.every(b => b === 5000)).toBe(true);
+    // A split with a transfer line: category -30, transfer -70 to acc-2 (total -100).
+    const splitWithTransfer = () => makeScheduled({
+      nextDueDate: '2025-01-20',
+      amount: -100,
+      frequency: 'ONCE',
+      isSplit: true,
+      splits: [
+        { transferAccountId: null, amount: -30 } as any,
+        { transferAccountId: 'acc-2', amount: -70 } as any,
+      ],
+    });
+
+    // Was: the whole schedule was dropped as a transfer, including its real -30.
+    it('counts only the non-transfer lines of a split in all-account mode', () => {
+      const accounts = [makeAccount({ currentBalance: 1000 }), makeAccount({ id: 'acc-2', currentBalance: 1000 })];
+      const result = forecastPoints(accounts, [splitWithTransfer()], 'month', 'all');
+      expect(result[result.length - 1].balance).toBe(1970);
+    });
+
+    it('credits the transfer line to its target account', () => {
+      const accounts = [makeAccount({ id: 'acc-2', currentBalance: 1000 })];
+      const result = forecastPoints(accounts, [splitWithTransfer()], 'month', 'acc-2');
+      expect(result.find(dp => dp.date === '2025-01-20')?.balance).toBe(1070);
+    });
+
+    it('charges the source account the whole split', () => {
+      const result = forecastPoints([makeAccount({ currentBalance: 1000 })], [splitWithTransfer()], 'month', 'acc-1');
+      expect(result.find(dp => dp.date === '2025-01-20')?.balance).toBe(900);
+    });
+
+    it('reads an override that replaces the lines', () => {
+      const t = makeScheduled({
+        ...splitWithTransfer(),
+        nextOverride: {
+          overrideDate: '2025-01-20',
+          originalDate: '2025-01-20',
+          amount: -100,
+          isSplit: true,
+          splits: [
+            { transferAccountId: null, amount: -10 },
+            { transferAccountId: 'acc-2', amount: -90 },
+          ],
+        } as any,
+      });
+      const result = forecastPoints([makeAccount({ id: 'acc-2', currentBalance: 1000 })], [t], 'month', 'acc-2');
+      expect(result.find(dp => dp.date === '2025-01-20')?.balance).toBe(1090);
+    });
+
+    it('withholds the target series when the line crosses currencies', () => {
+      const t = makeScheduled({ ...splitWithTransfer(), currencyCode: 'USD' });
+      const result = buildForecast(
+        [makeAccount({ id: 'acc-2', currentBalance: 1000, currencyCode: 'CAD' } as any)],
+        [t], 'month', 'acc-2',
+      );
+      expect(result.points).toEqual([]);
+      // Its own gap: no exchange rate the reader adds makes the arriving amount known.
+      expect(result.crossCurrencyCredits).toEqual(['st-1']);
+      expect(result.missingCurrencies).toEqual([]);
+    });
+
+    describe("a line stating what the target receives (INV-SCHEDSPLITFX-003)", () => {
+      // A USD bill whose next occurrence sends 70 USD to a CAD account and
+      // states that 95.20 CAD arrives.
+      const stating = (pair: { from: string; to: string } | null) =>
+        makeScheduled({
+          ...splitWithTransfer(),
+          currencyCode: 'USD',
+          nextOverride: {
+            overrideDate: '2025-01-20',
+            originalDate: '2025-01-20',
+            amount: -100,
+            isSplit: true,
+            splits: [
+              { transferAccountId: null, amount: -30 },
+              {
+                transferAccountId: 'acc-2',
+                amount: -70,
+                transferTargetAmount: 95.2,
+                ...(pair && {
+                  transferTargetFromCurrency: pair.from,
+                  transferTargetToCurrency: pair.to,
+                }),
+              },
+            ],
+          } as any,
+        });
+      const cadTarget = () =>
+        makeAccount({ id: 'acc-2', currentBalance: 1000, currencyCode: 'CAD' } as any);
+
+      it('charts the target by the stated amount, never the line amount', () => {
+        const result = buildForecast([cadTarget()], [stating({ from: 'USD', to: 'CAD' })], 'month', 'acc-2');
+        expect(result.crossCurrencyCredits ?? []).toEqual([]);
+        expect(result.points.find(dp => dp.date === '2025-01-20')?.balance).toBe(1095.2);
+      });
+
+      it('credits it to the projected balance at a date', () => {
+        expect(
+          getProjectedBalanceAtDate(cadTarget(), '2025-01-25', [stating({ from: 'USD', to: 'CAD' })], []),
+        ).toBe(1095.2);
+      });
+
+      it('charts it in the all-accounts breakdown by account', () => {
+        const result = buildMultiAccountForecast(
+          [cadTarget()],
+          [stating({ from: 'USD', to: 'CAD' })],
+          'month',
+          ['acc-2'],
+        );
+        expect(result.crossCurrencyCredits ?? []).toEqual([]);
+      });
+
+      it.each([
+        ['stated for another pair', { from: 'USD', to: 'EUR' }],
+        ['with no recorded pair', null],
+      ])('still withholds a figure %s', (_case, pair) => {
+        const result = buildForecast([cadTarget()], [stating(pair)], 'month', 'acc-2');
+        expect(result.points).toEqual([]);
+        expect(result.crossCurrencyCredits).toEqual(['st-1']);
+        expect(getProjectedBalanceAtDate(cadTarget(), '2025-01-25', [stating(pair)], [])).toBeNull();
+      });
+    });
+
+    it('is not withheld by an occurrence whose lines no longer reach the account', () => {
+      // An unresolved-FX split, its next occurrence restated to pay acc-3 only.
+      const t = makeScheduled({
+        ...splitWithTransfer(),
+        splits: [
+          { transferAccountId: 'acc-2', amount: -70, investmentAction: 'BUY' } as any,
+        ],
+        investmentForecastAmount: null,
+        nextOverride: {
+          overrideDate: '2025-01-20',
+          originalDate: '2025-01-20',
+          amount: -100,
+          isSplit: true,
+          splits: [{ transferAccountId: 'acc-3', amount: -100 }],
+        } as any,
+      });
+      const result = buildForecast(
+        [makeAccount({ id: 'acc-2', currentBalance: 1000 })], [t], 'month', 'acc-2',
+      );
+      expect(result.points.length).toBeGreaterThan(0);
+      expect(result.missingCurrencies).toEqual([]);
+    });
+
+    it('credits a receiver whose source total is unknown, since its own line is stated', () => {
+      const t = makeScheduled({
+        ...splitWithTransfer(),
+        splits: [{ transferAccountId: 'acc-2', amount: -70, investmentAction: 'BUY' } as any],
+        investmentForecastAmount: null,
+      });
+      const result = buildForecast(
+        [makeAccount({ id: 'acc-2', currentBalance: 1000 })], [t], 'month', 'acc-2',
+      );
+      expect(result.missingCurrencies).toEqual([]);
+      expect(result.points.find(dp => dp.date === '2025-01-20')?.balance).toBe(1070);
+    });
+
+    it('finds the loan cursor by its slot, not by position, when the cursor is overdue', () => {
+      const loan = makeAccount({ id: 'acc-2', currentBalance: 1000, accountType: 'MORTGAGE' } as any);
+      // Overdue cursor (Jan 10): the carried occurrence is the cursor and keeps its credit.
+      const once = makeScheduled({ ...splitWithTransfer(), nextDueDate: '2025-01-10' });
+      expect(buildForecast([loan], [once], 'month', 'acc-2').points.length).toBeGreaterThan(0);
+      // Without overdue carry the cursor slot is not in the list at all, so the
+      // first listed occurrence (Jan 17) is NOT the cursor and is withheld.
+      const weekly = makeScheduled({ ...splitWithTransfer(), frequency: 'WEEKLY', nextDueDate: '2025-01-10' });
+      expect(getProjectedBalanceAtDate(loan, '2025-01-20', [weekly], [])).toBeNull();
+    });
+
+    it('credits an inbound line to the projected balance at a date', () => {
+      const account = makeAccount({ id: 'acc-2', currentBalance: 1000 });
+      expect(getProjectedBalanceAtDate(account, '2025-01-25', [splitWithTransfer()], [])).toBe(1070);
     });
 
     it('includes transfers when filtering by source account', () => {
@@ -1808,6 +2004,15 @@ describe('getProjectedBalanceAtDate', () => {
     vi.useRealTimers();
   });
 
+  it("reads 'today' from the user's day when it is given", () => {
+    vi.setSystemTime(new Date('2026-03-31T20:00:00Z'));
+    const account = makeAccount({ currentBalance: 5000 });
+    const scheduled = [makeScheduled({ nextDueDate: '2026-03-31', amount: -500, frequency: 'ONCE' })];
+    // Browser day Mar 31: due today, so it is counted. User day Apr 1: overdue, not carried.
+    expect(getProjectedBalanceAtDate(account, '2026-04-03', scheduled, [])).toBe(4500);
+    expect(getProjectedBalanceAtDate(account, '2026-04-03', scheduled, [], undefined, undefined, '2026-04-01')).toBe(5000);
+  });
+
   it('returns current balance when no transactions affect the account', () => {
     const account = makeAccount({ currentBalance: 5000 });
     const result = getProjectedBalanceAtDate(account, '2025-01-20', [], []);
@@ -2214,6 +2419,52 @@ describe('buildMultiAccountForecast', () => {
     expect(jan20?.balance).toBe(1300);
   });
 
+  describe('a split with a transfer line, both accounts selected', () => {
+    const splitTx = (over: Partial<ScheduledTransaction> = {}) => makeScheduled({
+      id: 'st-split', accountId: 'acc-1', amount: -100, frequency: 'ONCE', nextDueDate: '2025-01-20',
+      isSplit: true,
+      splits: [
+        { transferAccountId: null, amount: -30 } as any,
+        { transferAccountId: 'acc-2', amount: -70 } as any,
+      ],
+      ...over,
+    });
+
+    it('credits the target the line and moves the total by the category line only', () => {
+      const result = buildMultiAccountForecast([chequing, savings], [splitTx()], 'month', ['acc-1', 'acc-2']);
+      const jan20 = on(result, '2025-01-20');
+      expect(jan20?.balances).toEqual({ 'acc-1': 900, 'acc-2': 570 });
+      expect(jan20?.balance).toBe(1470);
+    });
+
+    it('withholds when the line crosses currencies', () => {
+      const result = buildMultiAccountForecast(
+        [chequing, { ...savings, currencyCode: 'USD' } as Account],
+        [splitTx({ currencyCode: 'CAD' } as any)], 'month', ['acc-1', 'acc-2'],
+      );
+      expect(result.points).toEqual([]);
+    });
+
+    it('keeps the chart for a loan schedule the server does not re-price', () => {
+      const loan = { ...savings, accountType: 'MORTGAGE' } as Account;
+      const foreign = splitTx({
+        frequency: 'WEEKLY',
+        originalCurrencyCode: 'USD',
+        originalAmount: -80,
+      } as any);
+      const result = buildMultiAccountForecast([chequing, loan], [foreign], 'month', ['acc-1', 'acc-2']);
+      expect(result.points.length).toBeGreaterThan(0);
+    });
+
+    it('credits a loan only for its next occurrence and withholds the series after it', () => {
+      const loan = { ...savings, accountType: 'MORTGAGE' } as Account;
+      const result = buildMultiAccountForecast(
+        [chequing, loan], [splitTx({ frequency: 'WEEKLY' })], 'month', ['acc-1', 'acc-2'],
+      );
+      expect(result.points).toEqual([]);
+    });
+  });
+
   it('tags each transaction with the account it moved', () => {
     const transactions = [makeScheduled({
       id: 'st-1', name: 'Rent', accountId: 'acc-1', amount: -200,
@@ -2321,7 +2572,12 @@ describe('buildMultiAccountForecast', () => {
     const result = buildMultiAccountForecast(
       accounts, [], 'month', ['acc-1', 'acc-2'], [], convert,
     );
-    expect(result).toEqual({ points: [], series: [], missingCurrencies: ['EUR'] });
+    expect(result).toEqual({
+      points: [],
+      series: [],
+      missingCurrencies: ['EUR'],
+      unknownEstimates: [],
+    });
   });
 
   it('ignores ids with no account behind them', () => {
@@ -2453,6 +2709,72 @@ describe('forecast money arithmetic (integer 1/10000 units, one rounding for dis
   });
 });
 
+describe('forecast of a coin wallet (balances at the coin\'s places, not cents)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2025, 0, 15));
+    registerCurrencyDecimals([{ code: 'BTC', decimalPlaces: 8, symbol: '₿' }]);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    clearCurrencyDecimals();
+  });
+
+  const wallet = (overrides: Partial<Account> = {}) =>
+    makeAccount({ id: 'w-1', name: 'Wallet', currencyCode: 'BTC', currentBalance: 0.01249993, ...overrides });
+  // A 2,500-satoshi network fee.
+  const spend = (accountId: string): FutureTransaction[] => [
+    { id: `ft-${accountId}`, accountId, name: 'Fee', amount: -0.000025, date: '2025-01-16' },
+  ];
+
+  it('projects the balance a posting is checked against at eight places', () => {
+    expect(getProjectedBalanceAtDate(wallet(), '2025-01-20', [], spend('w-1'))).toBe(0.01247493);
+    // A fiat account is unchanged: cents.
+    expect(
+      getProjectedBalanceAtDate(makeAccount({ currencyCode: 'CAD', currentBalance: 1.005 }), '2025-01-20', [], []),
+    ).toBe(1.01);
+  });
+
+  it('keeps eight places exact above 2^53 units', () => {
+    const big = wallet({ currentBalance: 20999999.99999999 });
+    const credit: FutureTransaction[] = [
+      { id: 'ft-1', accountId: 'w-1', name: 'Dust', amount: 0.00000001, date: '2025-01-16' },
+    ];
+    expect(getProjectedBalanceAtDate(big, '2025-01-20', [], credit)).toBe(21000000);
+  });
+
+  it('draws a single wallet\'s line and summary at eight places', () => {
+    const points = buildForecast([wallet()], [], 'week', 'w-1', spend('w-1')).points;
+    expect(points[0].balance).toBe(0.01249993);
+    expect(points.find(p => p.date === '2025-01-16')?.balance).toBe(0.01247493);
+    expect(getForecastSummary(points, 'BTC').startingBalance).toBe(0.01249993);
+  });
+
+  it('draws two wallets and their total at eight places', () => {
+    const result = buildMultiAccountForecast(
+      [wallet(), wallet({ id: 'w-2', name: 'Cold', currentBalance: 0.00747493 })],
+      [], 'week', ['w-1', 'w-2'], spend('w-2'),
+    );
+    expect(result.points[0].balances).toEqual({ 'w-1': 0.01249993, 'w-2': 0.00747493 });
+    expect(result.points[0].balance).toBe(0.01997486);
+    const after = result.points.find(p => p.date === '2025-01-16');
+    expect(after?.balances).toEqual({ 'w-1': 0.01249993, 'w-2': 0.00744993 });
+    expect(after?.balance).toBe(0.01994986);
+  });
+
+  it('rounds a converted line at cents: it is in the reader\'s fiat currency', () => {
+    const result = buildMultiAccountForecast(
+      [wallet(), makeAccount({ id: 'acc-1', currencyCode: 'CAD', currentBalance: 10 })],
+      [], 'week', ['w-1', 'acc-1'], [],
+      (amount, code) => (code === 'BTC' ? amount * 123456.789 : amount),
+    );
+    // 0.01249993 x 123456.789 = 1543.2012 at the fiat four, 1543.20 on the line.
+    expect(result.points[0].balances).toEqual({ 'w-1': 1543.2, 'acc-1': 10 });
+    expect(result.points[0].balance).toBe(1553.2);
+  });
+});
+
 /**
  * Payroll deduction rules (docs/specs/payroll-deductions.md decision 7,
  * INV-PAYROLL-003): the walk spends the server's `remaining` occurrence by
@@ -2521,6 +2843,67 @@ describe('buildForecast with payroll deductions', () => {
     const points = forecastPoints(
       [makeAccount()],
       [paycheque({ nextDueDate: '2026-12-18', payrollDeductions: [eiRule(0)] })],
+      'month',
+      'all',
+    );
+    expect(paycheques(points)).toEqual([
+      ['2026-12-18', 2500],
+      ['2027-01-01', 2436],
+    ]);
+  });
+
+  it('refills to the next period\'s maximum and spends its expected figure (spec section 11)', () => {
+    vi.setSystemTime(new Date(2026, 11, 10)); // Dec 10, 2026
+    const entered = (nextPeriod: object) => ({
+      ...eiRule(0),
+      expectedSource: 'entered' as const,
+      nextPeriod: {
+        periodStart: '2027-01-01',
+        yearlyMaximum: 1077.48,
+        expectedPerPaycheque: 64,
+        expectedSource: 'entered' as const,
+        scheduled: true,
+        ...nextPeriod,
+      },
+    });
+    const run = (rule: ReturnType<typeof entered>) =>
+      paycheques(
+        forecastPoints(
+          [makeAccount()],
+          [paycheque({ amount: 2500, nextDueDate: '2026-12-18', payrollDeductions: [rule] })],
+          'month',
+          'all',
+        ),
+      );
+    // A smaller next maximum binds on the first paycheque of 2027.
+    expect(run(entered({ yearlyMaximum: 50 }))).toEqual([
+      ['2026-12-18', 2500],
+      ['2027-01-01', 2450],
+    ]);
+    // The next period's own expected figure is what 2027 deducts.
+    expect(run(entered({ expectedPerPaycheque: 70 }))).toEqual([
+      ['2026-12-18', 2500],
+      ['2027-01-01', 2430],
+    ]);
+  });
+
+  it('projects a deduction that starts only at the reset, the current period having no figure', () => {
+    vi.setSystemTime(new Date(2026, 11, 10)); // Dec 10, 2026
+    const startsNextYear = {
+      ...eiRule(1077.48),
+      expectedPerPaycheque: null,
+      expectedSource: null,
+      nextPeriod: {
+        periodStart: '2027-01-01',
+        yearlyMaximum: 1077.48,
+        expectedPerPaycheque: 64,
+        expectedSource: 'entered' as const,
+        scheduled: true,
+      },
+    };
+    const points = forecastPoints(
+      [makeAccount()],
+      [paycheque({ amount: 2500, nextDueDate: '2026-12-18', payrollDeductions: [startsNextYear] })],
       'month',
       'all',
     );
@@ -2675,5 +3058,143 @@ describe('buildForecast with payroll deductions', () => {
       ['2026-04-24', 2446.52],
       ['2026-05-08', 2500],
     ]);
+  });
+});
+
+describe('an estimated schedule (issue #2096)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2025, 0, 15)); // Jan 15, 2025
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** A heating bill: -220 in February, -180 in March; the snapshot is -999. */
+  const heating = (overrides: Partial<ScheduledTransaction> = {}) =>
+    makeScheduled({
+      id: 'st-heat',
+      name: 'Heating',
+      amount: -999,
+      nextDueDate: '2025-02-10',
+      amountIsEstimated: true,
+      amountEstimate: {
+        status: 'estimated',
+        currencyCode: 'CAD',
+        months: {
+          '2025-02': { amount: -220, basis: 'seasonal' },
+          '2025-03': { amount: -180, basis: 'seasonal' },
+          '2025-04': { amount: -150, basis: 'seasonal' },
+        },
+        paymentCount: 12,
+        latestPaymentDate: '2025-01-10',
+        growthRate: 0.1,
+        historyMonths: 24,
+        missingPair: null,
+      },
+      ...overrides,
+    });
+
+  it("projects each occurrence at its own month's estimate, marked as one", () => {
+    const result = buildForecast([makeAccount()], [heating()], '90days', 'all');
+
+    expect(result.unknownEstimates).toEqual([]);
+    const feb = result.points.find(dp => dp.date === '2025-02-10');
+    const mar = result.points.find(dp => dp.date === '2025-03-10');
+    expect(feb?.transactions).toEqual([
+      expect.objectContaining({ amount: -220, estimated: true }),
+    ]);
+    expect(mar?.transactions).toEqual([
+      expect.objectContaining({ amount: -180, estimated: true }),
+    ]);
+    // 1000 - 220 - 180: the snapshot never moves the balance.
+    expect(mar?.balance).toBe(600);
+  });
+
+  it("keeps an override's stated amount and estimates an amountless one", () => {
+    const st = heating({
+      futureOverrides: [
+        {
+          id: 'ovr-1',
+          scheduledTransactionId: 'st-heat',
+          originalDate: '2025-02-10',
+          overrideDate: '2025-02-10',
+          amount: -250,
+          categoryId: null,
+          category: null,
+          description: null,
+          isSplit: null,
+          splits: null,
+          createdAt: '',
+          updatedAt: '',
+        },
+        {
+          id: 'ovr-2',
+          scheduledTransactionId: 'st-heat',
+          originalDate: '2025-03-10',
+          overrideDate: '2025-03-12',
+          amount: null,
+          categoryId: null,
+          category: null,
+          description: 'moved',
+          isSplit: null,
+          splits: null,
+          createdAt: '',
+          updatedAt: '',
+        },
+      ] as never,
+    });
+
+    const result = buildForecast([makeAccount()], [st], '90days', 'all');
+
+    const feb = result.points.find(dp => dp.date === '2025-02-10');
+    const mar = result.points.find(dp => dp.date === '2025-03-12');
+    expect(feb?.transactions[0]).toEqual(
+      expect.not.objectContaining({ estimated: true }),
+    );
+    expect(feb?.transactions[0].amount).toBe(-250);
+    expect(mar?.transactions[0]).toEqual(
+      expect.objectContaining({ amount: -180, estimated: true }),
+    );
+  });
+
+  it('withholds the series and names the schedule when an estimate is unknown', () => {
+    const st = heating({
+      amountEstimate: {
+        status: 'no-history',
+        currencyCode: 'CAD',
+        months: {},
+        paymentCount: 0,
+        latestPaymentDate: null,
+        growthRate: null,
+        historyMonths: 24,
+        missingPair: null,
+      },
+    });
+
+    const single = buildForecast([makeAccount()], [st], 'month', 'all');
+    expect(single).toEqual({
+      points: [],
+      missingCurrencies: [],
+      unknownEstimates: ['st-heat'],
+    });
+
+    const multi = buildMultiAccountForecast(
+      [makeAccount(), makeAccount({ id: 'acc-2', name: 'Savings' })],
+      [st],
+      'month',
+      ['acc-1', 'acc-2'],
+    );
+    expect(multi.points).toEqual([]);
+    expect(multi.unknownEstimates).toEqual(['st-heat']);
+    expect(multi.missingCurrencies).toEqual([]);
+  });
+
+  it('leaves the projected balance unknown before posting an unknown estimate', () => {
+    const st = heating({ amountEstimate: null });
+    expect(
+      getProjectedBalanceAtDate(makeAccount(), '2025-03-31', [st]),
+    ).toBeNull();
   });
 });

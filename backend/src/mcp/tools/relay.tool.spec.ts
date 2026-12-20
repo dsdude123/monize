@@ -1,17 +1,27 @@
+import { RELAY_POLL_REFUSED } from "../../ai/relay/ai-relay.service";
 import { McpRelayTools } from "./relay.tool";
 import { AiRelayService } from "../../ai/relay/ai-relay.service";
+import { SecurityNoticeService } from "../../notifications/security-notice.service";
 import { mcpTestCtx } from "../testing/mcp-test-context";
 
 type Handler = (args: any, extra: any) => Promise<any>;
 
-function register(relay: Partial<AiRelayService>) {
+function register(
+  relay: Partial<AiRelayService>,
+  notices: Partial<SecurityNoticeService> = {
+    relayCredentialFirstUse: jest.fn().mockResolvedValue(undefined),
+  },
+) {
   const handlers: Record<string, Handler> = {};
   const server = {
     registerTool: (name: string, _config: unknown, handler: Handler) => {
       handlers[name] = handler;
     },
   };
-  new McpRelayTools(relay as AiRelayService).register(server as any);
+  new McpRelayTools(
+    relay as AiRelayService,
+    notices as SecurityNoticeService,
+  ).register(server as any);
   return handlers;
 }
 
@@ -34,14 +44,60 @@ describe("McpRelayTools", () => {
         prompt: "hi",
         history: [],
       };
-      const handlers = register({
-        waitForPrompt: jest.fn().mockResolvedValue(claimed),
-      });
+      const waitForPrompt = jest.fn().mockResolvedValue(claimed);
+      const handlers = register({ waitForPrompt });
       const result = await handlers.get_next_prompt({}, ctx());
+      // The credential binds the claim (#2176), beside the session.
+      expect(waitForPrompt).toHaveBeenCalledWith("user-1", "s", "pat:t1");
       const body = parse(result);
       expect(body.hasPrompt).toBe(true);
       expect(body.promptId).toBe("p1");
       expect(body.prompt).toBe("hi");
+    });
+
+    it("announces the claiming credential once a prompt is claimed", async () => {
+      const relayCredentialFirstUse = jest.fn().mockResolvedValue(undefined);
+      const handlers = register(
+        {
+          waitForPrompt: jest
+            .fn()
+            .mockResolvedValue({ promptId: "p1", prompt: "hi", history: [] }),
+        },
+        { relayCredentialFirstUse },
+      );
+      await handlers.get_next_prompt({}, ctx());
+      expect(relayCredentialFirstUse).toHaveBeenCalledWith("user-1", "pat:t1");
+    });
+
+    it("hands the prompt over without waiting for the first-use notice", async () => {
+      // A notice that never settles must not hold the agent's turn.
+      const relayCredentialFirstUse = jest.fn(
+        () => new Promise<void>(() => {}),
+      );
+      const handlers = register(
+        {
+          waitForPrompt: jest
+            .fn()
+            .mockResolvedValue({ promptId: "p1", prompt: "hi", history: [] }),
+        },
+        { relayCredentialFirstUse },
+      );
+      const result = await handlers.get_next_prompt({}, ctx());
+      expect(parse(result).promptId).toBe("p1");
+      expect(relayCredentialFirstUse).toHaveBeenCalledWith("user-1", "pat:t1");
+    });
+
+    it("announces nothing when no prompt was claimed", async () => {
+      const relayCredentialFirstUse = jest.fn();
+      const handlers = register(
+        {
+          waitForPrompt: jest.fn().mockResolvedValue(null),
+          shouldStopForIdle: jest.fn().mockResolvedValue(false),
+        },
+        { relayCredentialFirstUse },
+      );
+      await handlers.get_next_prompt({}, ctx());
+      expect(relayCredentialFirstUse).not.toHaveBeenCalled();
     });
 
     it("includes attachment refs when the prompt carries uploads", async () => {
@@ -86,6 +142,31 @@ describe("McpRelayTools", () => {
       expect(parse(result)).toEqual({ hasPrompt: false, stop: true });
     });
 
+    it("tells a refused poll to stop because another connection serves the chat, without touching the idle clock", async () => {
+      const shouldStopForIdle = jest.fn().mockResolvedValue(true);
+      const handlers = register({
+        waitForPrompt: jest.fn().mockResolvedValue(RELAY_POLL_REFUSED),
+        shouldStopForIdle,
+      });
+      const result = await handlers.get_next_prompt({}, ctx());
+      expect(parse(result)).toEqual({
+        hasPrompt: false,
+        heldElsewhere: true,
+        stop: true,
+      });
+      expect(shouldStopForIdle).not.toHaveBeenCalled();
+    });
+
+    it("consults the idle clock for the holder's empty poll", async () => {
+      const shouldStopForIdle = jest.fn().mockResolvedValue(false);
+      const handlers = register({
+        waitForPrompt: jest.fn().mockResolvedValue(null),
+        shouldStopForIdle,
+      });
+      await handlers.get_next_prompt({}, ctx());
+      expect(shouldStopForIdle).toHaveBeenCalledWith("user-1");
+    });
+
     it("errors without user context", async () => {
       const handlers = register({});
       const result = await handlers.get_next_prompt({}, ctx(undefined));
@@ -111,7 +192,12 @@ describe("McpRelayTools", () => {
         ctx(),
       );
       expect(parse(result)).toEqual({ delivered: true });
-      expect(postResponse).toHaveBeenCalledWith("user-1", "p1", "answer");
+      expect(postResponse).toHaveBeenCalledWith(
+        "user-1",
+        "p1",
+        "answer",
+        "pat:t1",
+      );
     });
 
     it("reports delivered:false for an unknown prompt", async () => {
@@ -142,6 +228,7 @@ describe("McpRelayTools", () => {
         // The calling session, so an agent that reconnected mid-prompt re-binds
         // its relay turn instead of losing it to the old session id.
         "s",
+        "pat:t1",
       );
     });
 

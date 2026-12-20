@@ -1,8 +1,10 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@/test/render';
+import { usePreferencesStore } from '@/store/preferencesStore';
 import { BalanceHistoryChart } from './BalanceHistoryChart';
 import { computeBalanceGradient } from '@/lib/balance-history';
 import { parseLocalDate } from '@/lib/utils';
+import { clearCurrencyDecimals, registerCurrencyDecimals } from '@/lib/currency-decimals';
 
 /**
  * A day as the x coordinate the chart uses. The axis is a time scale, so a
@@ -744,6 +746,13 @@ describe('computeBalanceGradient', () => {
       expect(rounded).not.toContain(0);
     });
 
+    it('keeps the quoted values in the footer figures', () => {
+      render(<BalanceHistoryChart data={subCent} isLoading={false} precise />);
+      const footer = mockFormatCurrencyPrecise.mock.calls.map((call) => call[0]);
+      expect(footer).toContain(0.000342);
+      expect(footer).toContain(0.000411);
+    });
+
     it('still rounds a balance series to cents', () => {
       render(
         <BalanceHistoryChart
@@ -756,6 +765,49 @@ describe('computeBalanceGradient', () => {
       );
       expect(mockFormatCurrency).toHaveBeenCalled();
     });
+  });
+});
+
+describe('BalanceHistoryChart in a four-place currency', () => {
+  afterEach(() => {
+    clearCurrencyDecimals();
+  });
+
+  it('plots and summarises a coin balance at its own places, not cents', () => {
+    registerCurrencyDecimals([{ code: 'BTC', decimalPlaces: 4 }]);
+    mockFormatCurrency.mockClear();
+    render(
+      <BalanceHistoryChart
+        data={[
+          { date: '2026-01-01', balance: 0.0125 },
+          { date: '2026-01-02', balance: 0.007 },
+        ]}
+        isLoading={false}
+        currencyCode="BTC"
+      />,
+    );
+    const formatted = mockFormatCurrency.mock.calls.map((call) => call[0]);
+    // Rounded to cents, 0.0070 read 0.01 and the summary's Current 0.0100.
+    expect(formatted).toContain(0.007);
+    expect(formatted).toContain(0.0125);
+    expect(formatted).not.toContain(0.01);
+  });
+
+  it('rounds an unregistered code at Intl\'s two places', () => {
+    mockFormatCurrency.mockClear();
+    render(
+      <BalanceHistoryChart
+        data={[
+          { date: '2026-01-01', balance: 10.004 },
+          { date: '2026-01-02', balance: 12.346 },
+        ]}
+        isLoading={false}
+        currencyCode="USD"
+      />,
+    );
+    const formatted = mockFormatCurrency.mock.calls.map((call) => call[0]);
+    expect(formatted).toContain(10);
+    expect(formatted).toContain(12.35);
   });
 });
 
@@ -895,5 +947,39 @@ describe('BalanceHistoryChart with a single point', () => {
     expect(
       screen.getByTestId('x-axis').getAttribute('data-ticks')!.split(','),
     ).toHaveLength(1);
+  });
+});
+
+describe('BalanceHistoryChart: the user day', () => {
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    usePreferencesStore.setState({ preferences: null });
+  });
+
+  it.each([
+    ['Pacific/Auckland', '2026-03-31T20:00:00Z', '2026-04-01'],
+    ['America/Los_Angeles', '2026-04-01T03:00:00Z', '2026-03-31'],
+    ['UTC', '2026-03-31T20:00:00Z', '2026-03-31'],
+  ])('%s draws the history/projection divider at the user today', (timezone, instant, day) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(instant));
+    usePreferencesStore.setState({ preferences: { timezone } as never });
+    render(
+      <BalanceHistoryChart
+        data={[
+          { date: '2026-03-30', balance: 10 },
+          { date: '2026-03-31', balance: 20 },
+          { date: '2026-04-01', balance: 30 },
+          { date: '2026-04-02', balance: 40 },
+        ]}
+        isLoading={false}
+      />,
+    );
+    const xs = screen
+      .getAllByTestId('reference-line')
+      .map((l) => l.getAttribute('data-x'))
+      .filter(Boolean);
+    expect(xs).toEqual([at(day)]);
   });
 });

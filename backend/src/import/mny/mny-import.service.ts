@@ -1,13 +1,29 @@
 import {
+  categoryTypesAmong,
+  transferCategoryIdsAmong,
+} from "./writers/fit-mny-category";
+import {
   Inject,
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
   forwardRef,
 } from "@nestjs/common";
 import { DataSource, In } from "typeorm";
+import { I18nService } from "nestjs-i18n";
 import { withScopedDb } from "../../common/db/scoped-db";
-import { withUserContext } from "../../common/db/with-context";
+import { lockAbbreviationNamespace } from "../../common/db/locks";
+import {
+  withRequestSource,
+  withUserContext,
+} from "../../common/db/with-context";
+import {
+  isValidIanaTimezone,
+  todayInTimezoneOrUtc,
+} from "../../common/date-utils";
+import { getRequestTimezone } from "../../common/request-context";
+import { getStoredTimezoneOfUser } from "../../common/users-by-timezone.util";
 import { Account } from "../../accounts/entities/account.entity";
 import { Holding } from "../../securities/entities/holding.entity";
 import { HoldingsService } from "../../securities/holdings.service";
@@ -16,6 +32,7 @@ import { UsersService } from "../../users/users.service";
 import { CurrenciesService } from "../../currencies/currencies.service";
 import { roundMoney, roundToDecimals } from "../../common/round.util";
 import { tr } from "../../i18n/translate";
+import { storedLanguageTranslator } from "../stored-language-translator";
 import { ImportPostProcessingService } from "../import-post-processing.service";
 import { TransactionRulesApplierService } from "../../transaction-rules/transaction-rules-applier.service";
 import { TagsService } from "../../tags/tags.service";
@@ -28,6 +45,11 @@ import {
   importAlreadyRunningException,
 } from "./mny-import-job.service";
 import { MnyParsedFile } from "./mny-parser.service";
+import {
+  ImportSourceFormat,
+  ImportSourceParser,
+  KMY_SOURCE_PARSER,
+} from "./model/import-source";
 import { MnyMarketRateService } from "./mny-market-rates.service";
 import { MnyStagingService } from "./mny-staging.service";
 import {
@@ -58,16 +80,39 @@ import {
 } from "./writers/write-transactions";
 import { writeInvestments, writeSecurities } from "./writers/write-investments";
 import { applyImportRules } from "./writers/apply-import-rules";
+import {
+  writePayeeExtras,
+  WrittenPayeeExtras,
+} from "./writers/write-payee-extras";
 import { writeBills } from "./writers/write-bills";
 import { throttleProgress } from "./writers/progress-throttle";
 import { writeLoans } from "./writers/write-loans";
 import { writeTags } from "./writers/write-tags";
+import {
+  WrittenCategoryAttributes,
+  writeCategoryAttributes,
+} from "./writers/write-category-attributes";
+import { MoneyTextTranslator } from "./model/money-category-groups";
 import { selectedBills } from "./map/map-bills";
 import {
+  KMY_PRICE_SOURCE,
+  MNY_PRICE_SOURCE,
   writeExchangeRates,
   writeSecurityPrices,
 } from "./writers/write-prices";
 import { preferredCurrency } from "../../common/default-currency.util";
+import {
+  KmySyncSession,
+  finishKmySync,
+  mergeKmyAccounts,
+  mergeKmyCategories,
+  mergeKmyPayees,
+  mergeKmySecurities,
+  mergeKmyTags,
+  prepareKmySync,
+} from "../kmy/sync/kmy-sync-session";
+import { applyKmySyncUpdates } from "../kmy/sync/kmy-sync-update";
+import { KmySyncResult, summarizeKmySync } from "../kmy/sync/kmy-sync-summary";
 
 /**
  * Runs a `.mny` import: staged bytes in, Monize rows and a verification report
@@ -107,6 +152,8 @@ export interface WipeCredentials {
 
 export interface StartImportInput {
   readonly stagedFileId: string;
+  /** Default `mny`. A staged file of the other format is refused as missing. */
+  readonly sourceFormat?: ImportSourceFormat;
   readonly options?: Partial<MnyImportOptions>;
   readonly wipeCredentials?: WipeCredentials;
 }
@@ -129,7 +176,81 @@ export class MnyImportService {
     private holdings: HoldingsService,
     private rulesApplier: TransactionRulesApplierService,
     private tags: TagsService,
+    @Optional()
+    @Inject(KMY_SOURCE_PARSER)
+    private readonly kmyParser?: ImportSourceParser,
+    // Global in the app; absent, the names an import writes from Money's
+    // built-in text stay in English.
+    @Optional()
+    private readonly i18n?: I18nService,
   ) {}
+
+  /**
+   * Translates Money's built-in text -- category group names and neutral tax
+   * lines -- into the importing user's stored language (else the request's,
+   * else English), as the default categories are seeded. The preview and the
+   * job both parse with it, so the preview names what the job writes. A failed
+   * read only leaves the names in English.
+   */
+  async categoryTextTranslator(
+    userId: string,
+  ): Promise<MoneyTextTranslator | undefined> {
+    const i18n = this.i18n;
+    if (!i18n) {
+      return undefined;
+    }
+    try {
+      return await withScopedDb(this.dataSource, (m) =>
+        storedLanguageTranslator(m, i18n, userId),
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Could not read the language of user ${userId}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      return undefined;
+    }
+  }
+
+  /**
+   * The zone an import is dated in: the request's when valid, else the user's
+   * stored one (preference, else the cached client zone). A failed read only
+   * leaves it unset. `requestTimezone` is passed by a caller already past its
+   * request scope.
+   */
+  async resolveImportTimezone(
+    userId: string,
+    requestTimezone: string | undefined = getRequestTimezone(),
+    jobId?: string,
+  ): Promise<string | undefined> {
+    if (isValidIanaTimezone(requestTimezone)) {
+      return requestTimezone;
+    }
+    try {
+      return await withScopedDb(this.dataSource, (m) =>
+        getStoredTimezoneOfUser(m, userId),
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Could not read the timezone of user ${userId}${
+          jobId ? ` for import job ${jobId}` : ""
+        }: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return undefined;
+    }
+  }
+
+  /**
+   * The day a preview dates the file by. `at` is the instant it stages the
+   * file, so the job can derive the same day later (`runImport`).
+   * shortcut: the zone is read again at job time, so a timezone change between
+   * preview and import moves the day; store the day in a column if that matters.
+   */
+  async importAsOf(userId: string, at: Date = new Date()): Promise<string> {
+    const zone = await this.resolveImportTimezone(userId);
+    return todayInTimezoneOrUtc(zone ?? "UTC", at);
+  }
 
   /**
    * In order: validate the staged file, acquire this user's single active-import
@@ -143,12 +264,18 @@ export class MnyImportService {
    */
   async start(userId: string, input: StartImportInput): Promise<ImportJob> {
     const staged = await this.staging.findInfo(userId, input.stagedFileId);
-    if (!staged) {
+    const format: ImportSourceFormat = input.sourceFormat ?? "mny";
+    if (!staged || (staged.sourceFormat ?? "mny") !== format) {
       throw new NotFoundException(
-        tr(
-          "errors.import.mnyStagedFileMissing",
-          "The uploaded Money file is no longer available. Please upload it again.",
-        ),
+        format === "kmy"
+          ? tr(
+              "errors.import.kmyStagedFileMissing",
+              "The uploaded KMyMoney file is no longer available. Please upload it again.",
+            )
+          : tr(
+              "errors.import.mnyStagedFileMissing",
+              "The uploaded Money file is no longer available. Please upload it again.",
+            ),
       );
     }
 
@@ -164,7 +291,9 @@ export class MnyImportService {
     // The job row is the lock, so it is taken *before* the destructive wipe:
     // with the wipe first, two concurrent starts could both pass the advisory
     // check and both delete the user's data before either row existed.
-    const job = await this.jobs.create(userId, staged.id, options);
+    const job = await (format === "mny"
+      ? this.jobs.create(userId, staged.id, options)
+      : this.jobs.create(userId, staged.id, options, format));
 
     // Still outside the job body, and never with the credentials in tow:
     // `deleteData` re-authenticates, so running it in the body would mean
@@ -217,11 +346,38 @@ export class MnyImportService {
     // Unawaited on purpose (design ADR-3): the request returns the job id and
     // the wizard polls. `withUserContext` keeps an identity for the async chain
     // once the request scope is gone.
-    void withUserContext(userId, () =>
-      this.jobs.runClaimed(userId, job.id, (context) =>
-        this.runImport(userId, staged.id, options, context),
-      ),
-    ).catch(async (error) => {
+    //
+    // The identity also carries the user's timezone: the stored balances the
+    // import writes are cut at `todayYMD()`, which is the server's day without
+    // it, so a transaction dated the user's today would be left out. The zone
+    // is the request's (read here, before the request scope is gone: what the
+    // user's own requests use), else the stored one. Unlike the crons (which
+    // fall back to UTC for a determinate day) no zone stays unset here, as it
+    // does for the same user's REST calls. A failed zone read must not fail the
+    // import: it only means the zone stays unset.
+    const requestTimezone = getRequestTimezone();
+    void withUserContext(userId, async () => {
+      const timezone = await this.resolveImportTimezone(
+        userId,
+        requestTimezone,
+        job.id,
+      );
+      return withUserContext(
+        userId,
+        () =>
+          withRequestSource("import", () =>
+            this.jobs.runClaimed(userId, job.id, (context) =>
+              format === "mny"
+                ? this.runImport(userId, staged.id, options, context)
+                : this.runImport(userId, staged.id, options, context, {
+                    format,
+                    filename: staged.filename,
+                  }),
+            ),
+          ),
+        timezone,
+      );
+    }).catch(async (error) => {
       const detail = error instanceof Error ? error.message : String(error);
       this.logger.error(`Import job ${job.id} could not be started: ${detail}`);
       // `runClaimed` reports its own body's failures; reaching here means the
@@ -246,6 +402,10 @@ export class MnyImportService {
     stagedFileId: string,
     options: MnyImportOptions,
     context: JobRunContext,
+    source: {
+      readonly format: ImportSourceFormat;
+      readonly filename: string;
+    } = { format: "mny", filename: "" },
   ): Promise<MnyImportResult> {
     await context.reportProgress({
       phase: "preparing",
@@ -262,6 +422,15 @@ export class MnyImportService {
       peakRss = Math.max(peakRss, process.memoryUsage().rss);
     };
 
+    // The day the preview showed, not the day this job runs.
+    const stagedInfo = await this.staging.findInfo(userId, stagedFileId);
+    if (!stagedInfo) {
+      // Without the row there is no preview day; dating by today is the defect.
+      throw new MnyStagedFileMissingError(stagedFileId);
+    }
+    // Same zone as the preview: this job runs in the start request's zone.
+    const asOf = await this.importAsOf(userId, stagedInfo.createdAt);
+
     const bytes = await this.staging.loadBytes(userId, stagedFileId);
     if (!bytes) {
       throw new MnyStagedFileMissingError(stagedFileId);
@@ -270,15 +439,34 @@ export class MnyImportService {
     const loadedAt = Date.now();
     sampleRss();
 
-    const parsed = await this.parser.parse({
-      buffer: bytes,
-      options,
-      // Staged bytes are stored decrypted, so the password is spent on the
-      // parse request and never persisted. Decrypting them again would
-      // re-encrypt them -- see `openDecryptedMnyFile`.
-      alreadyDecrypted: true,
-      userDefaultCurrency: await this.defaultCurrency(userId),
-    });
+    const userDefaultCurrency = await this.defaultCurrency(userId);
+    let parsed: MnyParsedFile;
+    if (source.format === "kmy") {
+      if (!this.kmyParser) {
+        throw new Error("No KMyMoney parser is registered");
+      }
+      parsed = await this.kmyParser.parse({
+        userId,
+        buffer: bytes,
+        filename: source.filename,
+        options,
+        userDefaultCurrency,
+        asOf,
+      });
+    } else {
+      const translate = await this.categoryTextTranslator(userId);
+      parsed = await this.parser.parse({
+        buffer: bytes,
+        options,
+        ...(translate ? { translate } : {}),
+        // Staged bytes are stored decrypted, so the password is spent on the
+        // parse request and never persisted. Decrypting them again would
+        // re-encrypt them -- see `openDecryptedMnyFile`.
+        alreadyDecrypted: true,
+        userDefaultCurrency,
+        asOf,
+      });
+    }
     const parsedAt = Date.now();
     sampleRss();
 
@@ -305,6 +493,7 @@ export class MnyImportService {
       parsed.investments.transactions.length > 0,
       new Set(written.affectedAccountIds),
       written.settledScheduleIds,
+      new Set(written.securityIdByHandle.values()),
     );
 
     await context.reportProgress({
@@ -330,6 +519,7 @@ export class MnyImportService {
     sampleRss();
 
     this.logTiming({
+      format: source.format,
       sizeBytes,
       peakRss,
       load: loadedAt - startedAt,
@@ -361,6 +551,13 @@ export class MnyImportService {
           subject: `${holding.accountName}: ${holding.symbol}`,
           detail: `imported ${holding.importedQuantity} vs lots ${holding.lotQuantity}`,
         })),
+      // Commit-time payee refusals the preview could not see.
+      ...written.payeeExtras.warnings,
+      // Investment categories of a type their row cannot hold, which only
+      // the merge into existing categories shows.
+      ...written.investmentWarnings,
+      // Abbreviations and marks an existing category refused.
+      ...(written.categoryAttributes?.warnings ?? []),
     ];
 
     return {
@@ -376,6 +573,34 @@ export class MnyImportService {
       investmentTransactionsCreated: written.investmentTransactionsCreated,
       ...(written.bondRowsWithoutSeries > 0
         ? { bondRowsWithoutSeries: written.bondRowsWithoutSeries }
+        : {}),
+      ...(written.categoriesNotFitting > 0
+        ? { categoriesNotFitting: written.categoriesNotFitting }
+        : {}),
+      ...(written.categoryAttributes
+        ? {
+            categoryAttributes: {
+              groupsCreated: written.categoryAttributes.groupsCreated,
+              groupsReused: written.categoryAttributes.groupsReused,
+              taxFormsCreated: written.categoryAttributes.taxFormsCreated,
+              taxFormsReused: written.categoryAttributes.taxFormsReused,
+              taxFormLinesCreated:
+                written.categoryAttributes.taxFormLinesCreated,
+              taxFormLinesReused: written.categoryAttributes.taxFormLinesReused,
+              categoriesUpdated: written.categoryAttributes.categoriesUpdated,
+              taxCategoriesSet: written.categoryAttributes.taxCategoriesSet,
+              taxCategoriesKept: written.categoryAttributes.taxCategoriesKept,
+            },
+          }
+        : {}),
+      ...(parsed.sourceFormat === "kmy"
+        ? {
+            ...(parsed.kmyFile ? { fileAsOf: parsed.kmyFile.asOf } : {}),
+            payeeAliasesCreated: written.payeeExtras.aliasesCreated,
+            ...(written.kmySync ? { kmySync: written.kmySync } : {}),
+            payeeDefaultCategoriesSet: written.payeeExtras.defaultCategoriesSet,
+            payeeContactDetailsSet: written.payeeExtras.contactDetailsSet,
+          }
         : {}),
       pricesImported: written.pricesImported,
       exchangeRatesImported: written.exchangeRatesImported,
@@ -412,6 +637,7 @@ export class MnyImportService {
    * because it says which phase to blame.
    */
   private logTiming(timing: {
+    format: ImportSourceFormat;
     sizeBytes: number;
     peakRss: number;
     load: number;
@@ -427,7 +653,7 @@ export class MnyImportService {
     const ratio = (timing.peakRss / Math.max(timing.sizeBytes, 1)).toFixed(1);
 
     this.logger.log(
-      `.mny import timing: ${mib(timing.sizeBytes)} MiB file, ` +
+      `.${timing.format} import timing: ${mib(timing.sizeBytes)} MiB file, ` +
         `${timing.transactions} transactions, ${timing.investments} investment rows, ` +
         `${timing.prices} prices -- ` +
         `load ${timing.load} ms, parse ${timing.parse} ms, write ${timing.write} ms, ` +
@@ -454,38 +680,85 @@ export class MnyImportService {
     securitiesCreated: number;
     investmentTransactionsCreated: number;
     bondRowsWithoutSeries: number;
+    /** Commit-time categories an investment row could not hold (spec 7.4). */
+    investmentWarnings: readonly MnyWarning[];
+    categoriesNotFitting: number;
     billsCreated: number;
     pricesImported: number;
     exchangeRatesImported: number;
     affectedAccountIds: ReadonlySet<string>;
     /** Schedules a settlement rule claimed on, repriced after the commit. */
     settledScheduleIds: ReadonlySet<string>;
+    payeeExtras: WrittenPayeeExtras;
+    /** Money only: groups, marks and tax settings (category-tax-groups plan 10.2). */
+    categoryAttributes?: WrittenCategoryAttributes;
+    /** KMyMoney only: what the sync did (docs/specs/kmymoney-sync.md 7). */
+    kmySync?: KmySyncResult;
   }> {
     return withScopedDb(this.dataSource, async (manager) => {
+      // A file that writes payee or category abbreviations meets the namespace
+      // trigger after locking rows of its own, so its lock comes first, before
+      // any row lock this long transaction takes (PAYEE-ABBR-1).
+      if (writesAbbreviations(parsed)) {
+        await lockAbbreviationNamespace(manager, userId);
+      }
       await context.reportProgress({
         phase: "reference",
         processed: 0,
         total: parsed.accounts.accounts.length,
       });
 
-      const accounts = await writeAccounts(
-        manager,
-        userId,
-        parsed.accounts.accounts,
+      // KMyMoney: the mode, the gate, the entity maps, the locks and the
+      // classification, before the first write (docs/specs/kmymoney-sync.md
+      // 6). `file` is what the writers write: the mapped entities and the
+      // groups already in Monize taken out. A Money file is written whole.
+      const kmy: KmySyncSession | null =
+        parsed.sourceFormat === "kmy"
+          ? await prepareKmySync(manager, userId, parsed)
+          : null;
+      const file = kmy?.view ?? parsed;
+      const payeeNameByHandle =
+        kmy?.payeeNameByHandle ?? parsed.payees.nameByHandle;
+
+      const accounts = mergeKmyAccounts(
+        kmy,
+        await writeAccounts(
+          manager,
+          userId,
+          file.accounts.accounts,
+          parsed.sourceFormat ?? "mny",
+        ),
       );
-      const categories = await writeCategories(
-        manager,
-        userId,
-        parsed.categories.categories,
+      const categories = mergeKmyCategories(
+        kmy,
+        await writeCategories(
+          manager,
+          userId,
+          file.categories.categories,
+          kmy?.mapped.categoryIdByFullName,
+        ),
       );
-      const payees = await writePayees(manager, userId, parsed.payees.payees);
+      // The category dialog's other settings, onto the categories just
+      // written or matched: groups, then forms, then lines, then the
+      // categories, filling only what each row leaves blank. A KMyMoney file
+      // has none.
+      const categoryAttributes = parsed.categoryAttributes
+        ? await writeCategoryAttributes(
+            manager,
+            userId,
+            parsed.categoryAttributes,
+            categories.idByFullName,
+          )
+        : undefined;
+      const payees = mergeKmyPayees(
+        kmy,
+        await writePayees(manager, userId, file.payees.payees),
+      );
       // Money's classifications, as tags: find-or-create by name like the
       // payees, so a second import merges rather than duplicates.
-      const tags = await writeTags(
-        manager,
-        this.tags,
-        userId,
-        parsed.tags.tags,
+      const tags = mergeKmyTags(
+        kmy,
+        await writeTags(manager, this.tags, userId, file.tags.tags),
       );
 
       await context.reportProgress({
@@ -498,33 +771,60 @@ export class MnyImportService {
         parsed,
         categories.idByFullName,
       );
+      // The file's categories merged into existing ones a person made
+      // Transfer categories: no category row is written with one
+      // (`fitMnyCategory`, INV-CATEGORY-001).
+      const transferCategoryIds = await transferCategoryIdsAmong(
+        manager,
+        userId,
+        categoryIdByHandle,
+      );
       const payeeIdByHandle = this.payeeIdsByHandle(parsed, payees.idByName);
 
       // Throttled, not per chunk: a chunk report is a whole extra transaction on
       // a second pool connection, and the wizard only polls every 1500 ms.
       const reportTransactions = throttleProgress(context.reportProgress);
       const transactions = await writeTransactions(manager, userId, {
-        transactions: parsed.transactions.transactions,
+        transactions: file.transactions.transactions,
         accountIdByKey: accounts.idByKey,
         categoryIdByHandle,
+        transferCategoryIds,
         payeeIdByHandle,
-        payeeNameByHandle: parsed.payees.nameByHandle,
+        payeeNameByHandle,
         tagIdByHandle: tags.idByHandle,
         onProgress: (processed, total) =>
           reportTransactions({ phase: "transactions", processed, total }),
+        ...(parsed.moneyPlaces ? { moneyPlaces: parsed.moneyPlaces } : {}),
       });
+
+      // KMyMoney sync: the groups KMyMoney changed and Monize did not, in
+      // place, under the locks `prepareKmySync` took (spec 6.2).
+      const updated = kmy
+        ? await applyKmySyncUpdates(manager, kmy.plans, {
+            categoryIdByHandle,
+            transferCategoryIds,
+            payeeIdByHandle,
+            payeeNameByHandle,
+            tagIdByHandle: tags.idByHandle,
+            ...(parsed.moneyPlaces ? { moneyPlaces: parsed.moneyPlaces } : {}),
+          })
+        : { rows: [], affectedAccountIds: new Set<string>() };
 
       // Transaction rules (design 6.3): one bulk pass over the regular rows just
       // inserted, in this transaction. Transfers and the cash rows a trade
-      // adopts are not evaluated.
+      // adopts are not evaluated. A row a sync updated is an imported row
+      // again, so it joins the pass (spec 6.2).
       const ruleResult = await applyImportRules(
         manager,
         this.rulesApplier,
         userId,
         {
-          transactions: parsed.transactions.transactions,
-          writtenTransactionIds: transactions.writtenTransactionIds,
-          payeeNameByHandle: parsed.payees.nameByHandle,
+          transactions: [...file.transactions.transactions, ...updated.rows],
+          writtenTransactionIds: new Set([
+            ...transactions.writtenTransactionIds,
+            ...updated.rows.map((row) => row.id),
+          ]),
+          payeeNameByHandle,
           investmentCashTransactionIds: new Set(
             [...parsed.transactions.investmentCashSources.values()]
               .map((source) => source.transactionId)
@@ -533,6 +833,18 @@ export class MnyImportService {
         },
       );
 
+      // KMyMoney payee aliases, default categories and contact details, and
+      // Money payee abbreviations: after the rule pass, so this import's own
+      // rows keep the payee KMyMoney assigned (the pass resolves names through
+      // aliases). A no-op, without a query, for a payee list that carries
+      // none of them.
+      const payeeExtras = await writePayeeExtras(manager, userId, {
+        // KMyMoney sync: only the payees it did not already map (spec 6.4).
+        payees: file.payees.payees,
+        payeeIdByName: payees.idByName,
+        categoryIdByHandle,
+      });
+
       await context.reportProgress({
         phase: "investments",
         processed: 0,
@@ -540,18 +852,25 @@ export class MnyImportService {
       });
 
       const reportInvestments = throttleProgress(context.reportProgress);
-      const securities = await writeSecurities(
-        manager,
-        userId,
-        parsed.securities.securities,
+      const securities = mergeKmySecurities(
+        kmy,
+        await writeSecurities(manager, userId, file.securities.securities),
       );
       const investments = await writeInvestments(manager, userId, {
-        transactions: parsed.investments.transactions,
+        transactions: file.investments.transactions,
         accountIdByKey: accounts.idByKey,
         securityIdByHandle: securities.idByHandle,
         categoryIdByHandle,
+        transferCategoryIds,
+        // An investment row's income category and a line's category take one
+        // exact type each (INV-CHARGE-004), read after the merge above.
+        categoryTypeById: await categoryTypesAmong(
+          manager,
+          userId,
+          categoryIdByHandle,
+        ),
         payeeIdByHandle,
-        payeeNameByHandle: parsed.payees.nameByHandle,
+        payeeNameByHandle,
         symbolByHandle: new Map(
           parsed.securities.securities.map((security) => [
             security.handle,
@@ -566,6 +885,7 @@ export class MnyImportService {
         tagIdByHandle: tags.idByHandle,
         onProgress: (processed, total) =>
           reportInvestments({ phase: "investments", processed, total }),
+        ...(parsed.moneyPlaces ? { moneyPlaces: parsed.moneyPlaces } : {}),
       });
 
       // Holdings come only from the canonical rebuild, never from an importer's
@@ -583,7 +903,7 @@ export class MnyImportService {
 
       // Only the wizard's selection is written: an unchecked bill must be
       // absent from the database, never created inactive.
-      const billsToWrite = selectedBills(parsed.bills, parsed.options.bills);
+      const billsToWrite = selectedBills(file.bills, parsed.options.bills);
       await context.reportProgress({
         phase: "bills",
         processed: 0,
@@ -596,8 +916,9 @@ export class MnyImportService {
         bills: billsToWrite,
         accountIdByKey: accounts.idByKey,
         payeeIdByHandle,
-        payeeNameByHandle: parsed.payees.nameByHandle,
+        payeeNameByHandle,
         categoryIdByHandle,
+        transferCategoryIds,
         securityIdByHandle: securities.idByHandle,
         linkedKeyByKey: new Map(
           parsed.accounts.accounts
@@ -605,6 +926,7 @@ export class MnyImportService {
             .map((account) => [account.key, account.linkedKey as string]),
         ),
         tagIdByHandle: tags.idByHandle,
+        ...(parsed.moneyPlaces ? { moneyPlaces: parsed.moneyPlaces } : {}),
       });
 
       await context.reportProgress({
@@ -617,6 +939,8 @@ export class MnyImportService {
 
       // The biggest phase in a real file -- 68,000 rows in the maintainer's --
       // and so the one where an unthrottled report per chunk costs the most.
+      const priceSource =
+        parsed.sourceFormat === "kmy" ? KMY_PRICE_SOURCE : MNY_PRICE_SOURCE;
       const reportPrices = throttleProgress(context.reportProgress);
       const pricesImported = parsed.options.importPrices
         ? await writeSecurityPrices(
@@ -625,6 +949,9 @@ export class MnyImportService {
             securities.idByHandle,
             (processed, total) =>
               reportPrices({ phase: "prices", processed, total }),
+            priceSource,
+            // A sync keeps a close already stored for a date (spec 6.5).
+            kmy?.resolution.mode === "sync",
           )
         : 0;
       const exchangeRatesImported = parsed.options.importExchangeRates
@@ -632,11 +959,12 @@ export class MnyImportService {
             manager,
             parsed.rawExchangeRates,
             parsed.currencyByHandle,
+            priceSource,
           )
         : 0;
 
       await writeLoans(manager, userId, {
-        loans: parsed.loans.loans,
+        loans: file.loans.loans,
         accountIdByKey: accounts.idByKey,
         categoryIdByHandle,
       });
@@ -658,15 +986,48 @@ export class MnyImportService {
                 entry[0] !== undefined && !accounts.reusedIds.has(entry[0]),
             ),
         ),
+        ...(parsed.balancePrecision
+          ? [
+              new Map(
+                [...parsed.balancePrecision]
+                  .map(([key, rule]): [string | undefined, number] => [
+                    accounts.idByKey.get(key),
+                    rule.places,
+                  ])
+                  .filter(
+                    (entry): entry is [string, number] =>
+                      entry[0] !== undefined,
+                  ),
+              ),
+            ]
+          : []),
       );
 
       // Last, because a closed account rejects balance updates.
       await applyDeferredClosures(
         manager,
         userId,
-        parsed.accounts.accounts,
+        file.accounts.accounts,
         accounts.idByKey,
       );
+
+      // KMyMoney: record the mappings and keys, refresh and acknowledge, after
+      // every write and the rules pass (spec 4.5, 5.4, 6.1).
+      const synced = kmy
+        ? await finishKmySync(manager, userId, kmy, {
+            accountIdByKey: accounts.idByKey,
+            categoryIdByFullName: categories.idByFullName,
+            payeeIdByName: payees.idByName,
+            tagIdByHandle: tags.idByHandle,
+            securityIdByHandle: securities.idByHandle,
+            billIdByHandle: bills.idByHandle,
+            writtenTransactionIds: transactions.writtenTransactionIds,
+          })
+        : null;
+      const kmySync =
+        kmy && synced
+          ? await summarizeKmySync(manager, userId, parsed, kmy)
+          : undefined;
 
       const result = {
         accountIdByKey: accounts.idByKey,
@@ -683,6 +1044,8 @@ export class MnyImportService {
         investmentTransactionsCreated:
           investments.investmentTransactionsCreated,
         bondRowsWithoutSeries: investments.bondRowsWithoutSeries,
+        investmentWarnings: [...investments.warnings, ...(kmy?.warnings ?? [])],
+        categoriesNotFitting: transactions.categoriesNotFitting,
         billsCreated: bills.created,
         pricesImported,
         exchangeRatesImported,
@@ -693,8 +1056,14 @@ export class MnyImportService {
           // Accounts a structural rule action credited: recomputed and
           // refreshed with the rest after the commit.
           ...ruleResult.affectedAccountIds,
+          // Accounts a sync updated or added rows to in place (spec 6.2).
+          ...updated.affectedAccountIds,
+          ...(synced?.affectedAccountIds ?? []),
         ]),
         settledScheduleIds: ruleResult.settledScheduleIds,
+        payeeExtras,
+        ...(categoryAttributes ? { categoryAttributes } : {}),
+        ...(kmySync ? { kmySync } : {}),
       };
 
       // Last statement before commit, and both halves of the fence in one
@@ -709,10 +1078,14 @@ export class MnyImportService {
       // financial history. And because the checkpoint commits with the rows it
       // describes, a rollback leaves it false: past this point a stalled job
       // must not be offered Retry, because the ledger already holds this file.
+      //
+      // A KMyMoney sync records no content hash (spec 6.6): decided here, in
+      // the same transaction as the mode.
       await this.jobs.markDataCommitted(
         manager,
         context.jobId,
         context.attemptToken,
+        kmy?.resolution.mode !== "sync",
       );
 
       return result;
@@ -776,20 +1149,47 @@ export class MnyImportService {
 
     return parsed.accounts.accounts.map((account) => {
       const accountId = accountIdByKey.get(account.key) ?? null;
-      const expectedBalance = parsed.expectedBalances.get(account.key) ?? 0;
+      const expectedBalance =
+        (parsed.fileBalances ?? parsed.expectedBalances).get(account.key) ?? 0;
       const importedBalance =
         accountId === null ? 0 : (balanceById.get(accountId) ?? 0);
-      const delta = roundMoney(importedBalance - expectedBalance);
+      // KMyMoney: at the account's own places, within the exact allowance
+      // per-row rounding explains (a coin keeps eight). Money: four places,
+      // within half a cent.
+      const precision = parsed.balancePrecision?.get(account.key);
+      const delta =
+        precision === undefined
+          ? roundMoney(importedBalance - expectedBalance)
+          : roundToDecimals(
+              importedBalance - expectedBalance,
+              precision.places,
+            );
 
       return {
         accountName: account.name,
         accountType: account.accountType,
         accountId,
         expectedBalance,
+        ...(parsed.fileBalances === undefined
+          ? {}
+          : {
+              mappedBalance: parsed.expectedBalances.get(account.key) ?? 0,
+              mappedDiffers:
+                roundToDecimals(
+                  (parsed.expectedBalances.get(account.key) ?? 0) -
+                    expectedBalance,
+                  precision?.places ?? 4,
+                ) !== 0,
+              currencyCode: account.currencyCode,
+            }),
         importedBalance,
         delta,
         transactionCount: parsed.transactionCounts.get(account.key) ?? 0,
-        matches: balanceMatches(delta),
+        matches:
+          precision === undefined
+            ? balanceMatches(delta)
+            : Math.abs(delta) <=
+              roundToDecimals(precision.tolerance, precision.places),
       };
     });
   }
@@ -861,4 +1261,15 @@ export class MnyImportService {
     );
     return preferredCurrency(preference);
   }
+}
+
+/** Whether the file sets any payee or category abbreviation. */
+export function writesAbbreviations(parsed: MnyParsedFile): boolean {
+  if (parsed.payees.payees.some((p) => (p.abbreviations?.length ?? 0) > 0)) {
+    return true;
+  }
+  for (const attributes of parsed.categoryAttributes?.byHandle.values() ?? []) {
+    if (attributes.abbreviation !== null) return true;
+  }
+  return false;
 }

@@ -116,6 +116,8 @@
     "exchangeLabel": "[XX-Exchange-XX]",
     "currencyLabel": "[XX-Currency-XX]",
     "currencyNotConfigured": "[XX-{code} — not in your currencies-XX]",
+    "currencyPlaceholder": "[XX-Select currency...-XX]",
+    "currencyNotReported": "[XX-The provider did not report this coin's currency. Choose the fiat currency it is quoted in.-XX]",
     "quoteProviderLabel": "[XX-Quote Provider-XX]",
     "skipPriceUpdatesLabel": "[XX-Disable automatic price updates-XX]",
     "skipPriceUpdatesHelp": "[XX-Monize will not fetch prices for this security. Use this for a security no provider can price; prices you enter yourself still count. Choosing a different quote provider or MSN Instrument ID turns updates back on.-XX]",
@@ -145,7 +147,8 @@
       "msn": "[XX-MSN-XX]",
       "lse": "[XX-LSE-XX]",
       "deutsche_boerse": "[XX-Deutsche Börse-XX]",
-      "bond_engine": "[XX-Bond engine-XX]"
+      "bond_engine": "[XX-Bond engine-XX]",
+      "html_table": "[XX-Web page table-XX]"
     },
     "types": {
       "select": "[XX-Select type...-XX]",
@@ -211,7 +214,26 @@
     "bondAutoFetchHelp": "[XX-When on, Monize reads each new series of this bond kind from the official source every day, so you can record a purchase without fetching the series first.-XX]",
     "bondCountryLabel": "[XX-Country-XX]",
     "bondCountryOther": "[XX-Other-XX]",
-    "bondCountryOtherInfo": "[XX-Support for bonds of other countries can be requested on the project's <link>GitHub</link>.-XX]"
+    "bondCountryOtherInfo": "[XX-Support for bonds of other countries can be requested on the project's <link>GitHub</link>.-XX]",
+    "quoteTable": {
+      "urlLabel": "[XX-Price table webpage-XX]",
+      "urlHelp": "[XX-The page needs a table whose header has a date column and a closing price column.-XX]",
+      "test": "[XX-Test-XX]",
+      "previewFailed": "[XX-The page could not be read.-XX]",
+      "summary": "[XX-{count, plural, one {# day} other {# days}} from {first} to {last}-XX]",
+      "columns": "[XX-Columns used: {columns}-XX]",
+      "currency": "[XX-Currency shown on the page: {currency}-XX]",
+      "noCurrency": "[XX-The page shows no currency; prices are stored in the security's currency.-XX]",
+      "skipped": "[XX-{count, plural, one {# row could not be read and was skipped} other {# rows could not be read and were skipped}}-XX]",
+      "headers": {
+        "date": "[XX-Date-XX]",
+        "open": "[XX-Open-XX]",
+        "high": "[XX-High-XX]",
+        "low": "[XX-Low-XX]",
+        "close": "[XX-Close-XX]",
+        "volume": "[XX-Volume-XX]"
+      }
+    }
   },
   "priceForm": {
     "dateLabel": "[XX-Date-XX]",
@@ -276,6 +298,7 @@
     "allAccounts": "[XX-All accounts ({shares})-XX]",
     "accountClosed": "[XX-{name} (closed)-XX]",
     "addTransaction": "[XX-+ Add transaction-XX]",
+    "inactiveLocked": "[XX-{symbol} is deactivated, so its transactions cannot be added, changed or deleted. Activate it on the Securities page first.-XX]",
     "loading": "[XX-Loading transactions...-XX]",
     "emptyAll": "[XX-No transactions for this security.-XX]",
     "emptyAccount": "[XX-No transactions for this security in the selected account.-XX]",
@@ -308,7 +331,17 @@
       "CAPITAL_GAIN_SHORT": "[XX-Short-Term Capital Gain-XX]",
       "CAPITAL_GAIN_LONG": "[XX-Long-Term Capital Gain-XX]",
       "REDEEM": "[XX-Redeem CD/Bond-XX]",
-      "RETURN_OF_CAPITAL": "[XX-Return of Capital-XX]"
+      "RETURN_OF_CAPITAL": "[XX-Return of Capital-XX]",
+      "SHORT_SELL": "[XX-Short Sell-XX]",
+      "BUY_TO_COVER": "[XX-Buy to Cover-XX]",
+      "CAPITAL_GAIN_MEDIUM": "[XX-Medium-Term Capital Gain-XX]",
+      "REINVEST_CAPITAL_GAIN_MEDIUM": "[XX-Reinvest Medium-Term Cap Gain-XX]",
+      "MISC_INCOME": "[XX-Other Income-XX]",
+      "MISC_EXPENSE": "[XX-Other Expense-XX]",
+      "OPTION_GRANT": "[XX-Option Grant-XX]",
+      "OPTION_VEST": "[XX-Option Vest-XX]",
+      "OPTION_EXERCISE": "[XX-Option Exercise-XX]",
+      "OPTION_EXPIRE": "[XX-Option Expire-XX]"
     },
     "toasts": {
       "loadHistoryFailed": "[XX-Failed to load history-XX]",
@@ -358,7 +391,9 @@
     "nameMax": "[XX-Name must be 255 characters or less-XX]",
     "currencyRequired": "[XX-Currency is required-XX]",
     "bondProgramRequired": "[XX-Bond kind is required-XX]",
-    "descriptionMax": "[XX-Description must be 5000 characters or fewer-XX]"
+    "descriptionMax": "[XX-Description must be 5000 characters or fewer-XX]",
+    "quoteUrlRequired": "[XX-Enter the page that has the price table.-XX]",
+    "quoteUrlInvalid": "[XX-Enter a full address starting with http:// or https://.-XX]"
   },
   "priceValidation": {
     "dateRequired": "[XX-Date is required-XX]",

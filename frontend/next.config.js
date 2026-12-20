@@ -23,6 +23,14 @@ const nextConfig = {
   reactStrictMode: true,
   experimental: {
     proxyClientMaxBodySize: `${PROXY_BODY_LIMIT_MB}mb`,
+    // Turbopack's on-disk dev cache makes a restarted dev server fast, but it
+    // writes and compacts in the background, and while it does a request for
+    // an already-compiled page can stall for tens of seconds. A throwaway dev
+    // container that never restarts into that cache can set
+    // NEXT_DEV_FILESYSTEM_CACHE=false and pay none of the cost. (The e2e
+    // stack no longer runs `next dev`; it uses the production image.)
+    turbopackFileSystemCacheForDev:
+      process.env.NEXT_DEV_FILESYSTEM_CACHE !== 'false',
   },
   // Pin the dev (Turbopack) workspace root to this app so it doesn't scan the
   // whole monorepo (the backend tree) on every compile. The repo has multiple
@@ -32,7 +40,11 @@ const nextConfig = {
   output: 'standalone', // Optimized for Docker deployment
   serverExternalPackages: ['jspdf', 'jspdf-autotable', 'fflate'],
   poweredByHeader: false, // Remove X-Powered-By: Next.js header
-  serverExternalPackages: ['jspdf'],
+  // `undici` is required at run time, not bundled: the restore forward uses its
+  // own `fetch` and `Agent` (`src/lib/large-upload-proxy.ts`), and the standalone
+  // output traces it into node_modules like any other dependency. This key is
+  // the one in effect; the earlier `serverExternalPackages` above is overridden.
+  serverExternalPackages: ['jspdf', 'undici'],
   env: {
     PUBLIC_APP_URL: process.env.PUBLIC_APP_URL || 'http://localhost:3000',
     NEXT_PUBLIC_APP_VERSION: packageJson.version,

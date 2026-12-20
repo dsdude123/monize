@@ -54,10 +54,12 @@ import {
 } from "../delegation/decorators/delegate-access.decorator";
 import { DelegationService } from "../delegation/delegation.service";
 import { delegateReadableAccountScope } from "../delegation/delegate-account-scope.util";
+import { AllowPat, NoPat } from "../auth/pat-access/pat-access.decorator";
 
 @ApiTags("Payees")
 @ApiBearerAuth()
 @UseGuards(AuthGuard("jwt"))
+@AllowPat()
 @Controller("payees")
 export class PayeesController {
   constructor(
@@ -98,13 +100,24 @@ export class PayeesController {
     enum: ["active", "inactive", "all"],
     description: "Filter by active status (default: all)",
   })
+  @ApiQuery({
+    name: "usage",
+    required: false,
+    type: Boolean,
+    description:
+      "Add usageCount: every record a delete would refuse for (the Payees page)",
+  })
   @ApiResponse({ status: 200, description: "List of payees", type: [Payee] })
   @AllowDelegate()
   findAll(
     @Request() req,
     @Query("status") status?: "active" | "inactive" | "all",
+    @Query("usage", new ParseBoolPipe({ optional: true }))
+    usage?: boolean,
   ): Promise<Payee[]> {
-    return this.payeesService.findAll(req.user.id, status);
+    return this.payeesService.findAll(req.user.id, status, {
+      withUsage: usage || false,
+    });
   }
 
   @Get("search")
@@ -260,6 +273,7 @@ export class PayeesController {
    * parameter route is shadowed by it.
    */
   @Post("lookup-contact")
+  @NoPat()
   @AllowDelegate()
   @DelegateRequiresCapability("payees", "create")
   // Each call may be a paid model call on the user's provider.
@@ -515,6 +529,17 @@ export class PayeesController {
     return this.payeesService.getAliases(req.user.id, id);
   }
 
+  @Get(":id/merge-impact")
+  @ApiOperation({
+    summary:
+      "Count the rules and custom reports a merge of this payee would repoint",
+  })
+  @ApiResponse({ status: 200, description: "Rule and report counts" })
+  @ApiResponse({ status: 404, description: "Payee not found" })
+  getMergeImpact(@Request() req, @Param("id", ParseUUIDPipe) id: string) {
+    return this.payeesService.getMergeImpact(req.user.id, id);
+  }
+
   @Get(":id/detail")
   @AllowDelegate()
   @ApiOperation({ summary: "Get the payee detail page aggregate" })
@@ -534,6 +559,33 @@ export class PayeesController {
       this.delegationService,
     );
     return this.payeeDetailService.getDetail(req.user.id, id, accountScope);
+  }
+
+  @Get(":id/last-used-category")
+  @AllowDelegate()
+  @ApiOperation({
+    summary:
+      "Get the category the payee's newest categorized ordinary transaction carries",
+  })
+  @ApiResponse({
+    status: 200,
+    description: "{ categoryId } -- null when no such transaction exists",
+  })
+  @ApiResponse({ status: 404, description: "Payee not found" })
+  async getLastUsedCategory(
+    @Request() req,
+    @Param("id", ParseUUIDPipe) id: string,
+  ): Promise<{ categoryId: string | null }> {
+    // An acting delegate is answered only from accounts they may READ.
+    const accountScope = await delegateReadableAccountScope(
+      req,
+      this.delegationService,
+    );
+    return this.payeeDetailService.getLastUsedCategory(
+      req.user.id,
+      id,
+      accountScope,
+    );
   }
 
   @Get(":id/logo")
@@ -586,6 +638,7 @@ export class PayeesController {
    * differently, not errors.
    */
   @Post(":id/lookup-contact")
+  @NoPat()
   @AllowDelegate()
   @DelegateRequiresCapability("payees", "edit")
   @Throttle({ default: { ttl: 60000, limit: 10 } })
@@ -660,6 +713,11 @@ export class PayeesController {
   @Delete(":id")
   @ApiOperation({ summary: "Delete a payee" })
   @ApiResponse({ status: 200, description: "Payee deleted successfully" })
+  @ApiResponse({
+    status: 403,
+    description:
+      "An acting delegate's delete of a payee the owner's retirement plans use",
+  })
   @ApiResponse({ status: 404, description: "Payee not found" })
   @AllowDelegate()
   @DelegateRequiresCapability("payees", "delete")
@@ -667,6 +725,10 @@ export class PayeesController {
     @Request() req,
     @Param("id", ParseUUIDPipe) id: string,
   ): Promise<void> {
-    return this.payeesService.remove(req.user.id, id);
+    // A delegate may not clear the owner's retirement plan kinds' matcher
+    // (docs/specs/retirement-accounts.md decision 13): the service refuses
+    // under the payee's row lock while any kind names it.
+    const byDelegate = (req.user.realUserId ?? req.user.id) !== req.user.id;
+    return this.payeesService.remove(req.user.id, id, { byDelegate });
   }
 }

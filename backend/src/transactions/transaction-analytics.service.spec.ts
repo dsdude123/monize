@@ -1,6 +1,9 @@
 import { Test, TestingModule } from "@nestjs/testing";
+import { Tag } from "../tags/entities/tag.entity";
 import { Brackets, DataSource } from "typeorm";
 import { TransactionAnalyticsService } from "./transaction-analytics.service";
+import { ExchangeRateService } from "../currencies/exchange-rate.service";
+import { withRequestSource, withUserContext } from "../common/db/with-context";
 import { Transaction } from "./entities/transaction.entity";
 import { Category } from "../categories/entities/category.entity";
 import { UserPreference } from "../users/entities/user-preference.entity";
@@ -9,7 +12,16 @@ import {
   parseTransactionSearch,
   SearchFormats,
 } from "./transaction-search-query.util";
+import { getActiveScopedManager } from "../common/db/scoped-db";
 import { createScopedDbMocks } from "../test-helpers/scoped-db-testing";
+import { Currency } from "../currencies/entities/currency.entity";
+import { currencyPlacesRepoMock } from "../test-helpers/currency-places-testing";
+import { Account } from "../accounts/entities/account.entity";
+import { requestContextStorage } from "../common/request-context";
+import {
+  convertRateBasis,
+  transactionRateBasis,
+} from "../built-in-reports/report-currency.service";
 
 /**
  * The condition and parameters the search helper adds for `raw`, at the
@@ -34,9 +46,13 @@ jest.mock("../common/db/scoped-db", () =>
 
 describe("TransactionAnalyticsService", () => {
   let service: TransactionAnalyticsService;
+  let exchangeRates: { ensureRatesForDate: jest.Mock };
   let transactionsRepository: Record<string, jest.Mock>;
   let categoriesRepository: Record<string, jest.Mock>;
   let userPreferenceRepository: Record<string, jest.Mock>;
+  let accountsRepository: Record<string, jest.Mock>;
+  let postingReads: Record<string, unknown>[][] = [];
+  let postingQuery: jest.Mock;
   let managerMock: Record<string, jest.Mock>;
 
   const userId = "user-1";
@@ -77,6 +93,7 @@ describe("TransactionAnalyticsService", () => {
       setParameters: jest.fn().mockReturnValue(mockQueryBuilder),
       distinct: jest.fn().mockReturnValue(mockQueryBuilder),
       getRawMany: jest.fn().mockResolvedValue([]),
+      getQueryAndParameters: jest.fn().mockReturnValue(["SELECT grouped", []]),
     });
 
     transactionsRepository = {
@@ -90,12 +107,42 @@ describe("TransactionAnalyticsService", () => {
       // resolves its display name from this list, so a fixture without a
       // collision cannot show whether the right one was named.
       find: jest.fn().mockResolvedValue([
-        { id: "cat-food", name: "Food", parentId: null },
-        { id: "cat-travel", name: "Travel", parentId: null },
-        { id: "cat-bills", name: "Bills", parentId: null },
-        { id: "cat-bills-cell", name: "Cell Phone", parentId: "cat-bills" },
-        { id: "cat-biz", name: "Business", parentId: null },
-        { id: "cat-biz-cell", name: "Cell Phone", parentId: "cat-biz" },
+        {
+          id: "cat-food",
+          name: "Food",
+          parentId: null,
+          categoryType: "expense",
+        },
+        {
+          id: "cat-travel",
+          name: "Travel",
+          parentId: null,
+          categoryType: "expense",
+        },
+        {
+          id: "cat-bills",
+          name: "Bills",
+          parentId: null,
+          categoryType: "expense",
+        },
+        {
+          id: "cat-bills-cell",
+          name: "Cell Phone",
+          parentId: "cat-bills",
+          categoryType: "expense",
+        },
+        {
+          id: "cat-biz",
+          name: "Business",
+          parentId: null,
+          categoryType: "expense",
+        },
+        {
+          id: "cat-biz-cell",
+          name: "Cell Phone",
+          parentId: "cat-biz",
+          categoryType: "expense",
+        },
       ]),
     };
 
@@ -103,7 +150,18 @@ describe("TransactionAnalyticsService", () => {
       findOne: jest.fn().mockResolvedValue(null),
     };
 
+    // The FX fee summary reads its account's currency; CAD unless a case
+    // says otherwise.
+    exchangeRates = { ensureRatesForDate: jest.fn().mockResolvedValue(0) };
+    accountsRepository = {
+      findOne: jest
+        .fn()
+        .mockResolvedValue({ id: "acc-1", currencyCode: "CAD" }),
+    };
+
     const { dataSource, manager } = createScopedDbMocks([
+      [Currency, currencyPlacesRepoMock({ BTC: 8 })],
+      [Account, accountsRepository],
       [Transaction, transactionsRepository],
       [Category, categoriesRepository],
       [UserPreference, userPreferenceRepository],
@@ -113,6 +171,7 @@ describe("TransactionAnalyticsService", () => {
       providers: [
         TransactionAnalyticsService,
         { provide: DataSource, useValue: dataSource },
+        { provide: ExchangeRateService, useValue: exchangeRates },
       ],
     }).compile();
 
@@ -121,7 +180,18 @@ describe("TransactionAnalyticsService", () => {
     );
     // The exchange-rate history `buildRateIndex` loads: none unless a case
     // supplies rows.
-    managerMock = manager;
+    // The investment category postings (spec 9.4) are read on the same
+    // manager; a case states them in `postingReads`, one answer per read, and
+    // `managerMock.query` answers every other statement as before.
+    const otherReads = manager.query;
+    manager.query = jest.fn((sql: string, params?: unknown[]) =>
+      String(sql).includes("investment_transaction_charges")
+        ? Promise.resolve(postingReads.shift() ?? [])
+        : otherReads(sql, params),
+    );
+    postingQuery = manager.query;
+    managerMock = { ...manager, query: otherReads };
+    postingReads = [];
     managerMock.query.mockResolvedValue([]);
   });
 
@@ -136,6 +206,331 @@ describe("TransactionAnalyticsService", () => {
     to_currency: to,
     rate: String(rate),
     rate_date: date,
+  });
+
+  describe("a missing foreign rate is fetched before a figure is withheld", () => {
+    // A person's request: a job or an LLM tool reads stored rates only.
+    const appRequest = <T>(fn: () => T): T =>
+      withUserContext("00000000-0000-4000-8000-000000000001", () =>
+        withRequestSource("app", fn),
+      );
+    const jpyRate = () => [storedRate("JPY", "CAD", 0.01, "2026-01-10")];
+    const summaryRead = () =>
+      service.getSummary(
+        userId,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { inReportingCurrency: true },
+      );
+    const summaryOf = () => appRequest(summaryRead);
+    const jpyBucket = () => ({
+      currencyCode: "JPY",
+      fx_day: "2026-01-12",
+      fx_original_currency: null,
+      fx_exchange_rate: "1",
+      totalIncome: "0",
+      totalExpenses: "1000",
+      transactionCount: "1",
+    });
+
+    beforeEach(() => {
+      userPreferenceRepository.findOne.mockResolvedValue({
+        defaultCurrency: "CAD",
+      });
+      mockQueryBuilder.getRawMany.mockResolvedValueOnce([jpyBucket()]);
+    });
+
+    it("summary: fetches the pair and day, re-reads the history and completes the figure", async () => {
+      managerMock.query
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce(jpyRate());
+      exchangeRates.ensureRatesForDate.mockResolvedValue(30);
+
+      const result = await summaryOf();
+
+      expect(exchangeRates.ensureRatesForDate).toHaveBeenCalledWith(
+        [{ from: "JPY", to: "CAD" }],
+        "2026-01-12",
+      );
+      expect(result.converted).toMatchObject({
+        totalExpenses: 10,
+        missingCurrencies: [],
+      });
+    });
+
+    it("summary: a provider failure still withholds and names the currency, and the read does not fail", async () => {
+      managerMock.query.mockResolvedValue([]);
+      exchangeRates.ensureRatesForDate.mockRejectedValue(
+        new Error("provider down"),
+      );
+
+      const result = await summaryOf();
+
+      expect(exchangeRates.ensureRatesForDate).toHaveBeenCalledTimes(1);
+      expect(result.converted).toMatchObject({
+        totalExpenses: null,
+        missingCurrencies: ["JPY"],
+      });
+    });
+
+    it("summary: a pair the provider does not carry stays withheld", async () => {
+      managerMock.query.mockResolvedValue([]);
+      exchangeRates.ensureRatesForDate.mockResolvedValue(0);
+
+      const result = await summaryOf();
+
+      expect(result.converted?.missingCurrencies).toEqual(["JPY"]);
+    });
+
+    it("summary: a job or an LLM tool reads stored rates only", async () => {
+      managerMock.query.mockResolvedValue([]);
+
+      const result = await withUserContext(
+        "00000000-0000-4000-8000-000000000001",
+        () => withRequestSource("mcp", summaryRead),
+      );
+
+      expect(exchangeRates.ensureRatesForDate).not.toHaveBeenCalled();
+      expect(result.converted?.missingCurrencies).toEqual(["JPY"]);
+    });
+
+    it("summary: inside a caller's transaction only stored rates are read", async () => {
+      managerMock.query.mockResolvedValue([]);
+      const active = jest.mocked(getActiveScopedManager);
+      active.mockReturnValue({} as never);
+
+      try {
+        const result = await appRequest(summaryRead);
+
+        expect(exchangeRates.ensureRatesForDate).not.toHaveBeenCalled();
+        expect(result.converted?.missingCurrencies).toEqual(["JPY"]);
+      } finally {
+        active.mockReturnValue(undefined);
+      }
+    });
+
+    it("trading charges: a fetched rate completes the figure", async () => {
+      mockQueryBuilder.getRawMany.mockReset();
+      mockQueryBuilder.getRawMany.mockResolvedValueOnce([
+        { ...jpyBucket(), tradingCharges: "500" },
+      ]);
+      managerMock.query
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce(jpyRate())
+        .mockResolvedValue(jpyRate());
+      exchangeRates.ensureRatesForDate.mockResolvedValue(30);
+
+      const result = await appRequest(() =>
+        service.getSummary(
+          userId,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          { inReportingCurrency: true, withInvestmentPostings: true },
+        ),
+      );
+
+      expect(exchangeRates.ensureRatesForDate).toHaveBeenCalled();
+      expect(result.converted?.tradingCharges).toBe(5);
+    });
+
+    it("fee totals: fetches the missing rate, and withholds the month when the provider fails", async () => {
+      accountsRepository.find = jest.fn().mockResolvedValue([
+        { id: "acc-jpy", currencyCode: "JPY" },
+        { id: "acc-cad", currencyCode: "CAD" },
+      ]);
+      const fees = [
+        {
+          month: "2026-01",
+          currencyCode: "EUR",
+          txDate: "2026-01-12",
+          exchangeRate: "1.5",
+          feeTotal: "300",
+          count: "1",
+        },
+      ];
+      mockQueryBuilder.getRawMany.mockReset();
+      const feeTotals = () => {
+        mockQueryBuilder.getRawMany
+          .mockResolvedValueOnce(fees)
+          .mockResolvedValueOnce([]);
+        return appRequest(() =>
+          service.getFxFeeTotals(userId, ["acc-jpy", "acc-cad"]),
+        );
+      };
+
+      // Reporting currency CAD, fee account JPY: converted at JPY->CAD.
+      managerMock.query
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce(jpyRate());
+      exchangeRates.ensureRatesForDate.mockResolvedValue(30);
+      const fetched = await feeTotals();
+      expect(fetched.missingCurrencies).toEqual([]);
+      expect(fetched.total).toBe(3);
+
+      managerMock.query.mockReset();
+      managerMock.query.mockResolvedValue([]);
+      exchangeRates.ensureRatesForDate.mockRejectedValue(new Error("down"));
+      const failed = await feeTotals();
+      expect(failed.missingCurrencies).toEqual(["JPY"]);
+      expect(failed.total).toBeNull();
+    });
+
+    // Issue #2365: these three converted inside their read's transaction,
+    // where the fetch is switched off, so they never asked for the rate.
+    describe.each([
+      {
+        name: "grouped totals",
+        rows: [
+          {
+            id: "cat-1",
+            name: "Food",
+            categoryType: "EXPENSE",
+            currencyCode: "JPY",
+            fx_day: "2026-01-12",
+            fx_original_currency: null,
+            fx_exchange_rate: "1",
+            total: "-1000",
+            magnitude: "1000",
+            count: "1",
+            group_key: "cat-1#Food|JPY",
+          },
+        ],
+        read: async () =>
+          (await service.getGroupedTotals(userId, { groupBy: "payee" }))[0]
+            .convertedTotal,
+        expected: -10,
+      },
+      {
+        name: "tag key breakdown",
+        rows: [
+          {
+            value: "home",
+            currencyCode: "JPY",
+            fx_day: "2026-01-12",
+            fx_original_currency: null,
+            fx_exchange_rate: "1",
+            total: "1000",
+            count: "1",
+            group_key: "home|JPY",
+          },
+        ],
+        read: async () =>
+          (await service.getTransactionBreakdownByTagKey(userId, "scope"))[0]
+            .convertedTotal,
+        expected: 10,
+      },
+      {
+        name: "recurring charges",
+        rows: [
+          {
+            payeeName: "Spotify",
+            currencyCode: "JPY",
+            amounts: [1000, 1000, 1000],
+            dates: ["2025-11-12", "2025-12-12", "2026-01-12"],
+            originalCurrencies: [null, null, null],
+            exchangeRates: ["1", "1", "1"],
+            txnCount: "3",
+          },
+        ],
+        read: async () =>
+          (
+            await service.getRecurringCharges(
+              userId,
+              "2025-11-01",
+              "2026-01-31",
+              { reportingCurrency: "CAD" },
+            )
+          )[0].converted?.currentAmount,
+        expected: 10,
+      },
+    ])("$name", ({ rows, read, expected }) => {
+      let stored: unknown[] = [];
+
+      beforeEach(() => {
+        stored = [];
+        mockQueryBuilder.getRawMany.mockReset();
+        mockQueryBuilder.getRawMany.mockResolvedValue(rows);
+        // The grouped reads run as SQL of their own (`readTopGroupParts`).
+        managerMock.query.mockImplementation(async (sql: string) => {
+          if (sql.includes("WITH parts")) return rows;
+          return sql.includes("exchange_rates") ? stored : [];
+        });
+      });
+
+      it("fetches the missing rate and completes the figure", async () => {
+        exchangeRates.ensureRatesForDate.mockImplementation(async () => {
+          stored = jpyRate();
+          return 30;
+        });
+
+        expect(await appRequest(read)).toBe(expected);
+        expect(exchangeRates.ensureRatesForDate).toHaveBeenCalledWith(
+          [{ from: "JPY", to: "CAD" }],
+          "2026-01-12",
+        );
+      });
+
+      it("reads stored rates only for an LLM tool, and withholds the figure", async () => {
+        const figure = await withUserContext(
+          "00000000-0000-4000-8000-000000000001",
+          () => withRequestSource("mcp", read),
+        );
+
+        expect(figure).toBeNull();
+        expect(exchangeRates.ensureRatesForDate).not.toHaveBeenCalled();
+      });
+    });
+
+    it("fee summary: fetches the missing rate after its read", async () => {
+      accountsRepository.findOne = jest
+        .fn()
+        .mockResolvedValue({ id: "acc-jpy", currencyCode: "JPY" });
+      const fee = {
+        month: "2026-01",
+        currencyCode: "EUR",
+        txDate: "2026-01-12",
+        exchangeRate: "1.5",
+        feeTotal: "300",
+        count: "1",
+      };
+      mockQueryBuilder.getRawMany.mockReset();
+      mockQueryBuilder.getRawMany.mockResolvedValue([fee]);
+      let stored: unknown[] = [];
+      managerMock.query.mockImplementation(async (sql: string) =>
+        sql.includes("exchange_rates") ? stored : [],
+      );
+      exchangeRates.ensureRatesForDate.mockImplementation(async () => {
+        stored = jpyRate();
+        return 30;
+      });
+
+      const [row] = await appRequest(() =>
+        service.getFxFeeSummary(userId, "acc-jpy"),
+      );
+
+      expect(exchangeRates.ensureRatesForDate).toHaveBeenCalled();
+      expect(row.convertedFeeTotal).toBe(3);
+    });
   });
 
   describe("getRegisterFilterOptions", () => {
@@ -240,6 +635,444 @@ describe("TransactionAnalyticsService", () => {
         firstTransactionDate: null,
         lastTransactionDate: null,
         byCurrency: {},
+        provisionalCount: 0,
+      });
+    });
+
+    it("reports a category figure's trading charges in the reporting currency (spec 10)", async () => {
+      mockQueryBuilder.getRawMany.mockResolvedValue([]);
+      postingReads = [
+        [
+          {
+            currencyCode: "USD",
+            totalIncome: "0",
+            totalExpenses: "25.25",
+            transactionCount: 0,
+            splitIds: ["inv-1", "inv-2"],
+            tradingCharges: "20.3",
+            firstDate: "2026-01-15",
+            lastDate: "2026-01-20",
+          },
+        ],
+      ];
+
+      const result = await service.getSummary(
+        userId,
+        undefined,
+        undefined,
+        undefined,
+        ["cat-fees"],
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { inReportingCurrency: true, withInvestmentPostings: true },
+      );
+
+      expect(result.converted).toMatchObject({
+        totalExpenses: 25.25,
+        tradingCharges: 20.3,
+      });
+    });
+
+    it("adds the investment postings for a category figure, and only when asked (spec 9.4)", async () => {
+      mockQueryBuilder.getRawMany.mockResolvedValue([
+        {
+          currencyCode: "USD",
+          totalIncome: "0",
+          totalExpenses: "100",
+          transactionCount: "1",
+          firstDate: "2026-03-01",
+          lastDate: "2026-03-01",
+        },
+      ]);
+      postingReads = [
+        [
+          {
+            currencyCode: "USD",
+            totalIncome: "0",
+            totalExpenses: "25.25",
+            transactionCount: 0,
+            splitIds: ["inv-1", "inv-2"],
+            firstDate: "2026-01-15",
+            lastDate: "2026-01-20",
+          },
+        ],
+      ];
+
+      const result = await service.getSummary(
+        userId,
+        undefined,
+        undefined,
+        undefined,
+        ["cat-fees"],
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { withInvestmentPostings: true },
+      );
+
+      expect(result).toMatchObject({
+        totalExpenses: 125.25,
+        transactionCount: 3,
+        firstTransactionDate: "2026-01-15",
+      });
+      expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
+        "NOT EXISTS (SELECT 1 FROM investment_transactions it WHERE it.transaction_id = transaction.id)",
+      );
+
+      // The register's own summary reads the ledger alone.
+      postingQuery.mockClear();
+      await service.getSummary(userId, undefined, undefined, undefined, [
+        "cat-fees",
+      ]);
+      expect(
+        postingQuery.mock.calls.filter(([text]) =>
+          String(text).includes("investment_transaction_charges"),
+        ),
+      ).toEqual([]);
+    });
+
+    it("converts each foreign bucket at its rows' own dates into the reporting currency (issue #2106)", async () => {
+      userPreferenceRepository.findOne.mockResolvedValue({
+        defaultCurrency: "CAD",
+      });
+      // One read: the CAD bucket whole, the USD bucket by day (100 in January,
+      // 100 in June).
+      mockQueryBuilder.getRawMany.mockResolvedValueOnce([
+        {
+          currencyCode: "CAD",
+          fx_day: null,
+          fx_original_currency: null,
+          fx_exchange_rate: null,
+          totalIncome: "0",
+          totalExpenses: "50",
+          transactionCount: "1",
+          firstDate: "2026-03-01",
+          lastDate: "2026-03-01",
+        },
+        {
+          currencyCode: "USD",
+          fx_day: "2026-01-12",
+          fx_original_currency: null,
+          fx_exchange_rate: "1",
+          totalIncome: "0",
+          totalExpenses: "100",
+          transactionCount: "1",
+          firstDate: "2026-01-12",
+          lastDate: "2026-01-12",
+        },
+        {
+          currencyCode: "USD",
+          fx_day: "2026-06-12",
+          fx_original_currency: null,
+          fx_exchange_rate: "1",
+          totalIncome: "0",
+          totalExpenses: "100",
+          transactionCount: "1",
+          firstDate: "2026-06-12",
+          lastDate: "2026-06-12",
+        },
+      ]);
+      managerMock.query.mockResolvedValue([
+        storedRate("USD", "CAD", 1.25, "2026-01-10"),
+        storedRate("USD", "CAD", 1.4, "2026-06-10"),
+      ]);
+
+      const result = await service.getSummary(
+        userId,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { inReportingCurrency: true },
+      );
+
+      // 50 CAD + 100 USD at 1.25 + 100 USD at 1.40; at one rate it read 330.
+      expect(result.converted).toEqual({
+        currency: "CAD",
+        totalIncome: 0,
+        totalExpenses: 315,
+        netCashFlow: -315,
+        knownIncome: 0,
+        knownExpenses: 315,
+        knownNet: -315,
+        includedTransactionCount: 3,
+        excludedTransactionCount: 0,
+        provisionalCount: 0,
+        missingCurrencies: [],
+      });
+      // The per-currency view folds the day parts back together.
+      expect(result.byCurrency.USD).toEqual({
+        totalIncome: 0,
+        totalExpenses: 200,
+        netCashFlow: -200,
+        transactionCount: 2,
+      });
+      expect(result.transactionCount).toBe(3);
+      expect(result.firstTransactionDate).toBe("2026-01-12");
+      expect(result.lastTransactionDate).toBe("2026-06-12");
+      // The filtered rows are read once (issue #2130), split by day and own
+      // rate outside the reporting currency.
+      expect(mockQueryBuilder.getRawMany).toHaveBeenCalledTimes(1);
+      expect(mockQueryBuilder.setParameter).toHaveBeenCalledWith(
+        "fxReportingCurrency",
+        "CAD",
+      );
+      expect(mockQueryBuilder.addGroupBy).toHaveBeenCalledWith("fx_day");
+      expect(mockQueryBuilder.addGroupBy).toHaveBeenCalledWith(
+        "fx_exchange_rate",
+      );
+    });
+
+    it("converts a part at its own rate in the same read (INV-FX-002)", async () => {
+      userPreferenceRepository.findOne.mockResolvedValue({
+        defaultCurrency: "CAD",
+      });
+      // USD 100 settled into CAD at its own 1.30 (0.7692307692 USD per CAD).
+      mockQueryBuilder.getRawMany.mockResolvedValueOnce([
+        {
+          currencyCode: "USD",
+          fx_day: "2026-06-12",
+          fx_original_currency: "CAD",
+          fx_exchange_rate: "0.7692307692",
+          totalIncome: "0",
+          totalExpenses: "100",
+          transactionCount: "1",
+        },
+      ]);
+
+      const result = await service.getSummary(
+        userId,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { inReportingCurrency: true },
+      );
+
+      expect(result.converted?.totalExpenses).toBe(130);
+      // Its own rate reaches CAD, so no rate history is loaded.
+      expect(managerMock.query).not.toHaveBeenCalled();
+    });
+
+    it("adds no reporting-currency read unless the caller asks for it", async () => {
+      mockQueryBuilder.getRawMany.mockResolvedValueOnce([
+        {
+          currencyCode: "USD",
+          totalIncome: "0",
+          totalExpenses: "5",
+          transactionCount: "1",
+        },
+        {
+          currencyCode: "EUR",
+          totalIncome: "0",
+          totalExpenses: "5",
+          transactionCount: "1",
+        },
+      ]);
+
+      const result = await service.getSummary(userId);
+
+      expect(result).not.toHaveProperty("converted");
+      expect(mockQueryBuilder.getRawMany).toHaveBeenCalledTimes(1);
+      // Nor is the read split by day and rate.
+      expect(mockQueryBuilder.addGroupBy).not.toHaveBeenCalledWith("fx_day");
+    });
+
+    it("leaves a bucket with no admissible rate out and names it", async () => {
+      userPreferenceRepository.findOne.mockResolvedValue({
+        defaultCurrency: "CAD",
+      });
+      mockQueryBuilder.getRawMany.mockResolvedValueOnce([
+        {
+          currencyCode: "CAD",
+          fx_day: null,
+          fx_original_currency: null,
+          fx_exchange_rate: null,
+          totalIncome: "10",
+          totalExpenses: "50",
+          transactionCount: "1",
+        },
+        {
+          currencyCode: "JPY",
+          fx_day: "2026-01-12",
+          fx_original_currency: null,
+          fx_exchange_rate: "1",
+          totalIncome: "0",
+          totalExpenses: "1000",
+          transactionCount: "1",
+        },
+      ]);
+      managerMock.query.mockResolvedValue([]);
+
+      const result = await service.getSummary(
+        userId,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { inReportingCurrency: true },
+      );
+
+      expect(result.converted).toMatchObject({
+        totalIncome: null,
+        totalExpenses: null,
+        netCashFlow: null,
+        knownIncome: 10,
+        knownExpenses: 50,
+        knownNet: -40,
+        includedTransactionCount: 1,
+        excludedTransactionCount: 1,
+        missingCurrencies: ["JPY"],
+      });
+    });
+
+    it("rounds the converted totals once, across currencies and days (issue #2384)", async () => {
+      // 100.01 EUR and 100.01 GBP, each at 1.2474 into CAD, are 124.752474
+      // each: 249.504948 together, which reads 249.5049. Adding the two
+      // currencies' four-place readings came to 249.5050.
+      userPreferenceRepository.findOne.mockResolvedValue({
+        defaultCurrency: "CAD",
+      });
+      mockQueryBuilder.getRawMany.mockResolvedValueOnce(
+        ["EUR", "GBP"].map((currencyCode) => ({
+          currencyCode,
+          fx_day: "2026-01-12",
+          fx_original_currency: null,
+          fx_exchange_rate: "1",
+          totalIncome: "100.01",
+          totalExpenses: "0",
+          transactionCount: "1",
+        })),
+      );
+      managerMock.query.mockResolvedValue(
+        ["EUR", "GBP"].map((from) => ({
+          from_currency: from,
+          to_currency: "CAD",
+          rate: "1.2474",
+          rate_date: "2026-01-10",
+        })),
+      );
+
+      const result = await service.getSummary(
+        userId,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { inReportingCurrency: true },
+      );
+
+      expect(result.converted).toMatchObject({
+        totalIncome: 249.5049,
+        totalExpenses: 0,
+        netCashFlow: 249.5049,
+        knownNet: 249.5049,
+      });
+    });
+
+    it("nets a partial summary's known sides before either is rounded (issue #2409)", async () => {
+      // 100.01 EUR in and 0.00004 EUR out at 1.2474 are 124.752474 and
+      // 0.000049896 CAD: a known net of 124.752424104, which reads 124.7524.
+      // JPY has no rate, so the summary is partial; the difference of its two
+      // readings, 124.7525 and 0, was 124.7525.
+      userPreferenceRepository.findOne.mockResolvedValue({
+        defaultCurrency: "CAD",
+      });
+      mockQueryBuilder.getRawMany.mockResolvedValueOnce([
+        {
+          currencyCode: "EUR",
+          fx_day: "2026-01-12",
+          fx_original_currency: null,
+          fx_exchange_rate: "1",
+          totalIncome: "100.01",
+          totalExpenses: "0.00004",
+          transactionCount: "2",
+        },
+        {
+          currencyCode: "JPY",
+          fx_day: "2026-01-12",
+          fx_original_currency: null,
+          fx_exchange_rate: "1",
+          totalIncome: "0",
+          totalExpenses: "1000",
+          transactionCount: "1",
+        },
+      ]);
+      managerMock.query.mockResolvedValue([
+        {
+          from_currency: "EUR",
+          to_currency: "CAD",
+          rate: "1.2474",
+          rate_date: "2026-01-10",
+        },
+      ]);
+
+      const result = await service.getSummary(
+        userId,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { inReportingCurrency: true },
+      );
+
+      expect(result.converted).toMatchObject({
+        netCashFlow: null,
+        knownIncome: 124.7525,
+        knownExpenses: 0,
+        knownNet: 124.7524,
+        missingCurrencies: ["JPY"],
       });
     });
 
@@ -269,7 +1102,7 @@ describe("TransactionAnalyticsService", () => {
       expect(result.lastTransactionDate).toBe("2026-05-20");
     });
 
-    it("filters by tagIds via transaction and split tag joins", async () => {
+    it("filters by tagIds with EXISTS on the transaction and split tags", async () => {
       await service.getSummary(
         userId,
         undefined,
@@ -285,20 +1118,8 @@ describe("TransactionAnalyticsService", () => {
         ["tag-1"],
       );
 
-      expect(mockQueryBuilder.leftJoin).toHaveBeenCalledWith(
-        "transaction.tags",
-        "filterTags",
-      );
-      expect(mockQueryBuilder.leftJoin).toHaveBeenCalledWith(
-        "splits.tags",
-        "filterSplitTags",
-      );
-      expect(mockQueryBuilder.where).toHaveBeenCalledWith(
-        "filterTags.id IN (:...summaryTagIds)",
-        { summaryTagIds: ["tag-1"] },
-      );
-      expect(mockQueryBuilder.orWhere).toHaveBeenCalledWith(
-        "filterSplitTags.id IN (:...summaryTagIds)",
+      expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
+        expect.stringContaining("EXISTS (SELECT 1 FROM transaction_tags"),
         { summaryTagIds: ["tag-1"] },
       );
     });
@@ -367,9 +1188,11 @@ describe("TransactionAnalyticsService", () => {
 
       const result = await service.getSummary(userId);
 
-      expect(result.totalIncome).toBe(3000);
-      expect(result.totalExpenses).toBe(1700);
-      expect(result.netCashFlow).toBe(1300);
+      // Deliberate change: USD and EUR are unlike units, so the top-level
+      // totals are null across currencies (#2365 R3); `converted` answers.
+      expect(result.totalIncome).toBeNull();
+      expect(result.totalExpenses).toBeNull();
+      expect(result.netCashFlow).toBeNull();
       expect(result.transactionCount).toBe(25);
 
       expect(result.byCurrency.USD).toEqual({
@@ -384,6 +1207,49 @@ describe("TransactionAnalyticsService", () => {
         netCashFlow: 800,
         transactionCount: 15,
       });
+    });
+
+    it("keeps the top-level totals for a single currency (#2365 R3)", async () => {
+      mockQueryBuilder.getRawMany.mockResolvedValue([
+        {
+          currencyCode: "USD",
+          totalIncome: "1000",
+          totalExpenses: "500",
+          transactionCount: "10",
+        },
+      ]);
+      const one = await service.getSummary(userId);
+      expect(one.totalIncome).toBe(1000);
+      expect(one.totalExpenses).toBe(500);
+      expect(one.netCashFlow).toBe(500);
+    });
+
+    it("rounds a net at its currency's places, never a bare float delta", async () => {
+      // 0.3 - 0.1 is 0.19999999999999998 in doubles.
+      mockQueryBuilder.getRawMany.mockResolvedValue([
+        {
+          currencyCode: "USD",
+          totalIncome: "0.3",
+          totalExpenses: "0.1",
+          transactionCount: "2",
+        },
+      ]);
+      const usd = await service.getSummary(userId);
+      expect(usd.netCashFlow).toBe(0.2);
+      expect(usd.byCurrency.USD.netCashFlow).toBe(0.2);
+
+      // A coin keeps its eight places.
+      mockQueryBuilder.getRawMany.mockResolvedValue([
+        {
+          currencyCode: "BTC",
+          totalIncome: "0.00000003",
+          totalExpenses: "0.00000001",
+          transactionCount: "2",
+        },
+      ]);
+      const btc = await service.getSummary(userId);
+      expect(btc.netCashFlow).toBe(0.00000002);
+      expect(btc.byCurrency.BTC.netCashFlow).toBe(0.00000002);
     });
 
     it("handles null values in raw query results", async () => {
@@ -493,6 +1359,80 @@ describe("TransactionAnalyticsService", () => {
       expect(mockQueryBuilder.groupBy).toHaveBeenCalledWith(
         "transaction.currencyCode",
       );
+    });
+
+    describe("provisionalCount (provisional-amounts design section 6, P5)", () => {
+      it("counts each part's provisional legs, whole rows only", async () => {
+        mockQueryBuilder.getRawMany.mockResolvedValueOnce([
+          {
+            currencyCode: "EUR",
+            totalIncome: "80",
+            totalExpenses: "0",
+            transactionCount: "1",
+            provisionalCount: "1",
+          },
+        ]);
+
+        const result = await service.getSummary(userId);
+
+        expect(mockQueryBuilder.addSelect).toHaveBeenCalledWith(
+          "COUNT(DISTINCT transaction.id) FILTER (WHERE splits.id IS NULL AND transaction.amountIsProvisional = true)",
+          "provisionalCount",
+        );
+        expect(result.provisionalCount).toBe(1);
+        expect(result.totalIncome).toBe(80);
+      });
+
+      it("counts in the converted figures only the buckets that converted (design section 8)", async () => {
+        userPreferenceRepository.findOne.mockResolvedValue({
+          defaultCurrency: "EUR",
+        });
+        mockQueryBuilder.getRawMany.mockResolvedValueOnce([
+          {
+            currencyCode: "EUR",
+            fx_day: null,
+            totalIncome: "80",
+            totalExpenses: "0",
+            transactionCount: "1",
+            provisionalCount: "1",
+          },
+          {
+            currencyCode: "USD",
+            fx_day: "2026-01-12",
+            fx_exchange_rate: "1",
+            totalIncome: "0",
+            totalExpenses: "112.5",
+            transactionCount: "1",
+            provisionalCount: "1",
+          },
+        ]);
+        // No USD rate on file: the USD bucket is in no converted figure.
+        managerMock.query.mockResolvedValue([]);
+
+        const result = await service.getSummary(
+          userId,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          { inReportingCurrency: true },
+        );
+
+        expect(result.provisionalCount).toBe(2);
+        expect(result.converted).toMatchObject({
+          missingCurrencies: ["USD"],
+          knownIncome: 80,
+          provisionalCount: 1,
+        });
+      });
     });
 
     describe("account exclusion", () => {
@@ -706,12 +1646,12 @@ describe("TransactionAnalyticsService", () => {
 
         expect(categoriesRepository.find).toHaveBeenCalledWith({
           where: { userId },
-          select: ["id", "parentId", "isIncome"],
+          select: ["id", "parentId", "categoryType"],
         });
 
         // Should pass category IDs inline via Brackets
         expect(mockQueryBuilder.where).toHaveBeenCalledWith(
-          "transaction.categoryId IN (:...summaryCategoryIds)",
+          "transaction.categoryId = ANY(:summaryCategoryIds)",
           {
             summaryCategoryIds: expect.arrayContaining([
               "cat-1",
@@ -757,7 +1697,7 @@ describe("TransactionAnalyticsService", () => {
           expect.any(Brackets),
         );
         expect(mockQueryBuilder.where).toHaveBeenCalledWith(
-          "transaction.isTransfer = true",
+          "(transaction.isTransfer = true OR splits.transferAccountId IS NOT NULL)",
         );
       });
 
@@ -782,7 +1722,7 @@ describe("TransactionAnalyticsService", () => {
         );
         // Transfer and category conditions use orWhere
         expect(mockQueryBuilder.orWhere).toHaveBeenCalledWith(
-          "transaction.isTransfer = true",
+          "(transaction.isTransfer = true OR splits.transferAccountId IS NOT NULL)",
         );
 
         // Splits join for regular categories
@@ -828,7 +1768,7 @@ describe("TransactionAnalyticsService", () => {
         );
         // Should count distinct transactions to avoid double-counting
         expect(mockQueryBuilder.addSelect).toHaveBeenCalledWith(
-          "COUNT(DISTINCT transaction.id)",
+          expect.stringContaining("COUNT(DISTINCT transaction.id)"),
           "transactionCount",
         );
       });
@@ -851,7 +1791,7 @@ describe("TransactionAnalyticsService", () => {
           "totalExpenses",
         );
         expect(mockQueryBuilder.addSelect).toHaveBeenCalledWith(
-          "COUNT(DISTINCT transaction.id)",
+          expect.stringContaining("COUNT(DISTINCT transaction.id)"),
           "transactionCount",
         );
       });
@@ -885,12 +1825,57 @@ describe("TransactionAnalyticsService", () => {
         );
       });
 
-      it("filters out transfer splits to exclude them from totals", async () => {
+      it("leaves transfer splits out only with the whole transfer rows", async () => {
         await service.getSummary(userId);
+        expect(mockQueryBuilder.andWhere).not.toHaveBeenCalledWith(
+          "(splits.transferAccountId IS NULL OR splits.id IS NULL)",
+        );
 
+        mockQueryBuilder.andWhere.mockClear();
+        await service.getSummary(
+          userId,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          true,
+        );
+        expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
+          "transaction.isTransfer = false",
+        );
         expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
           "(splits.transferAccountId IS NULL OR splits.id IS NULL)",
         );
+      });
+
+      it("counts a split once across the parts its lines sit in", async () => {
+        mockQueryBuilder.getRawMany.mockResolvedValue([
+          {
+            currencyCode: "USD",
+            totalIncome: "0",
+            totalExpenses: "60",
+            transactionCount: "1",
+            splitIds: ["split-1"],
+          },
+          {
+            currencyCode: "USD",
+            totalIncome: "0",
+            totalExpenses: "100",
+            transactionCount: "0",
+            splitIds: ["split-1"],
+          },
+        ]);
+
+        const result = await service.getSummary(userId);
+
+        expect(result.totalExpenses).toBe(160);
+        expect(result.transactionCount).toBe(2);
+        expect(result.byCurrency.USD.transactionCount).toBe(2);
       });
 
       it("deduplicates category IDs including children", async () => {
@@ -933,8 +1918,32 @@ describe("TransactionAnalyticsService", () => {
         );
 
         expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
-          "transaction.payeeId IN (:...payeeIds)",
-          { payeeIds: ["payee-1", "payee-2"] },
+          "transaction.payeeId = ANY(:payeeFilterInclude)",
+          { payeeFilterInclude: ["payee-1", "payee-2"] },
+        );
+      });
+
+      it("hides excluded payees but keeps rows with no payee", async () => {
+        await service.getSummary(
+          userId,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          { excludePayeeIds: ["payee-3"] },
+        );
+
+        expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
+          "(transaction.payeeId IS NULL OR transaction.payeeId <> ALL(:payeeFilterExclude))",
+          { payeeFilterExclude: ["payee-3"] },
         );
       });
 
@@ -949,7 +1958,7 @@ describe("TransactionAnalyticsService", () => {
         );
 
         expect(mockQueryBuilder.andWhere).not.toHaveBeenCalledWith(
-          "transaction.payeeId IN (:...payeeIds)",
+          "transaction.payeeId = ANY(:payeeFilterInclude)",
           expect.anything(),
         );
       });
@@ -1102,8 +2111,8 @@ describe("TransactionAnalyticsService", () => {
           { endDate: "2026-12-31" },
         );
         expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
-          "transaction.payeeId IN (:...payeeIds)",
-          { payeeIds: ["payee-1"] },
+          "transaction.payeeId = ANY(:payeeFilterInclude)",
+          { payeeFilterInclude: ["payee-1"] },
         );
         expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
           ...expectedSearch("rent", {
@@ -1150,7 +2159,7 @@ describe("TransactionAnalyticsService", () => {
         ]);
 
         expect(mockQueryBuilder.where).toHaveBeenCalledWith(
-          "transaction.categoryId IN (:...summaryCategoryIds)",
+          "transaction.categoryId = ANY(:summaryCategoryIds)",
           { summaryCategoryIds: ["cat-1"] },
         );
       });
@@ -1169,7 +2178,7 @@ describe("TransactionAnalyticsService", () => {
         ]);
 
         expect(mockQueryBuilder.where).toHaveBeenCalledWith(
-          "transaction.categoryId IN (:...summaryCategoryIds)",
+          "transaction.categoryId = ANY(:summaryCategoryIds)",
           {
             summaryCategoryIds: expect.arrayContaining([
               "root",
@@ -1196,7 +2205,7 @@ describe("TransactionAnalyticsService", () => {
         ]);
 
         expect(mockQueryBuilder.where).toHaveBeenCalledWith(
-          "transaction.categoryId IN (:...summaryCategoryIds)",
+          "transaction.categoryId = ANY(:summaryCategoryIds)",
           {
             summaryCategoryIds: expect.arrayContaining([
               "cat-a",
@@ -1242,19 +2251,80 @@ describe("TransactionAnalyticsService", () => {
       await service.getTransfersByAccount(userId, "2026-01-01", "2026-01-31");
 
       expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
-        "t.isTransfer = true",
+        "((splits.id IS NULL AND transaction.isTransfer = true) OR splits.transferAccountId IS NOT NULL)",
       );
       expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
-        "t.transactionDate >= :startDate",
+        "transaction.transactionDate >= :startDate",
         { startDate: "2026-01-01" },
       );
       expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
-        "t.transactionDate <= :endDate",
+        "transaction.transactionDate <= :endDate",
         { endDate: "2026-01-31" },
       );
       expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
-        "t.status != 'VOID'",
+        "(transaction.status IS NULL OR transaction.status != :balanceAffectingVoid)",
+        { balanceAffectingVoid: "VOID" },
       );
+      expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
+        "transaction.parentTransactionId IS NULL",
+      );
+    });
+
+    it("counts each account's provisional legs, and in the total only those that converted", async () => {
+      const rows = (eurDay: string | null) => [
+        {
+          accountId: "acc-usd",
+          accountName: "US Chequing",
+          currencyCode: "USD",
+          inbound: "0",
+          outbound: "100",
+          count: "1",
+          provisionalCount: "0",
+        },
+        {
+          accountId: "acc-eur",
+          accountName: "Euro Savings",
+          currencyCode: "EUR",
+          inbound: "80",
+          outbound: "0",
+          count: "1",
+          provisionalCount: "1",
+          fx_day: eurDay,
+        },
+      ];
+      mockQueryBuilder.getRawMany.mockResolvedValue(rows("2026-01-15"));
+      managerMock.query.mockResolvedValue([
+        storedRate("EUR", "USD", 1.25, "2026-01-10"),
+      ]);
+
+      const result = await service.getTransfersByAccount(
+        userId,
+        "2026-01-01",
+        "2026-01-31",
+      );
+
+      expect(mockQueryBuilder.addSelect).toHaveBeenCalledWith(
+        "COUNT(DISTINCT transaction.id) FILTER (WHERE splits.id IS NULL AND transaction.amountIsProvisional = true)",
+        "provisionalCount",
+      );
+      // Accounts come back sorted by name: Euro Savings, then US Chequing.
+      expect(result.accounts.map((a) => a.provisionalCount)).toEqual([1, 0]);
+      expect(result.provisionalCount).toBe(1);
+
+      // Deliberate change (docs/specs/provisional-amounts.md section 8): with
+      // no EUR->USD rate the EUR row is outside the subtotal and its count.
+      managerMock.query.mockReset();
+      managerMock.query.mockResolvedValue([]);
+      const unconverted = await service.getTransfersByAccount(
+        userId,
+        "2026-01-01",
+        "2026-01-31",
+      );
+      expect(unconverted.accounts.map((a) => a.provisionalCount)).toEqual([
+        1, 0,
+      ]);
+      expect(unconverted.provisionalCount).toBe(0);
+      expect(unconverted.fxComplete).toBe(false);
     });
 
     it("aggregates inbound, outbound, net, and count per account", async () => {
@@ -1298,6 +2368,169 @@ describe("TransactionAnalyticsService", () => {
       expect(result.transferCount).toBe(6);
     });
 
+    it("keeps a BTC wallet's transfers at its eight places (INV-MONEY-001)", async () => {
+      mockQueryBuilder.getRawMany.mockResolvedValue([
+        {
+          accountId: "acc-wallet",
+          accountName: "Wallet",
+          currencyCode: "BTC",
+          inbound: "0.01249993",
+          outbound: "0.00502500",
+          count: "2",
+        },
+      ]);
+
+      const result = await service.getTransfersByAccount(
+        userId,
+        "2026-01-01",
+        "2026-01-31",
+      );
+
+      // At the fiat four places the inbound read 0.0125 and the outbound 0.005.
+      expect(result.accounts[0]).toMatchObject({
+        currency: "BTC",
+        inbound: 0.01249993,
+        outbound: 0.005025,
+        net: 0.00747493,
+      });
+      // Deliberate change: a BTC wallet with no BTC->USD rate has no converted
+      // total (it was the raw BTC sum); the native figures stay on the row.
+      expect(result.totalInbound).toBeNull();
+      expect(result.totalOutbound).toBeNull();
+      expect(result.fxComplete).toBe(false);
+      expect(result.missingRatePairs).toEqual(["BTC->USD"]);
+    });
+
+    it("converts the rollup per row into the default currency, or withholds it with the known subtotal and the gap", async () => {
+      // USD reporting (no preference row); EUR has a rate, GBP has none.
+      const raw = (
+        accountId: string,
+        currencyCode: string,
+        inbound: string,
+        outbound: string,
+        extra: Record<string, unknown> = {},
+      ) => ({
+        accountId,
+        accountName: accountId,
+        currencyCode,
+        inbound,
+        outbound,
+        count: "1",
+        ...(currencyCode === "USD" ? {} : { fx_day: "2026-01-15" }),
+        ...extra,
+      });
+      const answer = () =>
+        managerMock.query.mockResolvedValue([
+          storedRate("EUR", "USD", 1.25, "2026-01-10"),
+        ]);
+
+      answer();
+      mockQueryBuilder.getRawMany.mockResolvedValue([
+        raw("a-usd", "USD", "100", "0"),
+        raw("a-eur", "EUR", "80", "40"),
+      ]);
+      const complete = await service.getTransfersByAccount(
+        userId,
+        "2026-01-01",
+        "2026-01-31",
+      );
+      expect(complete).toMatchObject({
+        totalInbound: 200,
+        totalOutbound: 50,
+        knownInboundSubtotal: 200,
+        knownOutboundSubtotal: 50,
+        totalsCurrency: "USD",
+        fxComplete: true,
+        missingRatePairs: [],
+      });
+      // Per-account rows stay in their own currency.
+      expect(
+        complete.accounts.find((a) => a.accountId === "a-eur"),
+      ).toMatchObject({ currency: "EUR", inbound: 80, outbound: 40 });
+
+      // A row carrying its own rate converts at it, not at the market rate
+      // (INV-FX-002): 100 EUR settled at 2 EUR per USD is 50 USD.
+      managerMock.query.mockReset();
+      answer();
+      mockQueryBuilder.getRawMany.mockResolvedValue([
+        raw("a-eur", "EUR", "100", "0", {
+          fx_original_currency: "USD",
+          fx_exchange_rate: "2.00000000",
+        }),
+      ]);
+      const own = await service.getTransfersByAccount(
+        userId,
+        "2026-01-01",
+        "2026-01-31",
+      );
+      expect(own.totalInbound).toBe(50);
+
+      managerMock.query.mockReset();
+      answer();
+      mockQueryBuilder.getRawMany.mockResolvedValue([
+        raw("a-usd", "USD", "100", "0"),
+        raw("a-eur", "EUR", "80", "40"),
+        raw("a-gbp", "GBP", "10", "5"),
+      ]);
+      const partial = await service.getTransfersByAccount(
+        userId,
+        "2026-01-01",
+        "2026-01-31",
+      );
+      expect(partial).toMatchObject({
+        totalInbound: null,
+        totalOutbound: null,
+        knownInboundSubtotal: 200,
+        knownOutboundSubtotal: 50,
+        totalsCurrency: "USD",
+        fxComplete: false,
+        missingRatePairs: ["GBP->USD"],
+      });
+    });
+
+    it("reads the rollup totals at the default currency's places (BTC 8, JPY 0)", async () => {
+      const row = {
+        accountId: "a-eur",
+        accountName: "a-eur",
+        currencyCode: "EUR",
+        inbound: "1",
+        outbound: "0",
+        count: "1",
+        fx_day: "2026-01-15",
+      };
+      mockQueryBuilder.getRawMany.mockResolvedValue([row]);
+
+      // 1 EUR at 0.00001234567 BTC per EUR keeps eight places in BTC.
+      userPreferenceRepository.findOne.mockResolvedValue({
+        defaultCurrency: "BTC",
+      });
+      managerMock.query.mockResolvedValue([
+        storedRate("EUR", "BTC", 0.00001234567, "2026-01-10"),
+      ]);
+      const btc = await service.getTransfersByAccount(
+        userId,
+        "2026-01-01",
+        "2026-01-31",
+      );
+      expect(btc.totalsCurrency).toBe("BTC");
+      expect(btc.totalInbound).toBe(0.00001235);
+
+      // 1 EUR at 157.4 JPY per EUR is whole yen.
+      userPreferenceRepository.findOne.mockResolvedValue({
+        defaultCurrency: "JPY",
+      });
+      managerMock.query.mockReset();
+      managerMock.query.mockResolvedValue([
+        storedRate("EUR", "JPY", 157.4, "2026-01-10"),
+      ]);
+      const jpy = await service.getTransfersByAccount(
+        userId,
+        "2026-01-01",
+        "2026-01-31",
+      );
+      expect(jpy.totalInbound).toBe(157);
+    });
+
     it("selects the account id for deep-links and maps a missing id to null", async () => {
       mockQueryBuilder.getRawMany.mockResolvedValue([
         {
@@ -1316,7 +2549,7 @@ describe("TransactionAnalyticsService", () => {
       );
 
       expect(mockQueryBuilder.addSelect).toHaveBeenCalledWith(
-        "transferAccount.id",
+        "summaryAccount.id",
         "accountId",
       );
       expect(result.accounts[0].accountId).toBeNull();
@@ -1331,9 +2564,61 @@ describe("TransactionAnalyticsService", () => {
       ]);
 
       expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
-        "t.accountId IN (:...accountIds)",
+        "transaction.accountId IN (:...accountIds)",
         { accountIds: ["acc-1", "acc-2"] },
       );
+    });
+
+    it("merges split transfer lines per account and currency", async () => {
+      mockQueryBuilder.getRawMany.mockResolvedValue([
+        {
+          accountId: "acc-1",
+          accountName: "Chequing",
+          currencyCode: "USD",
+          inbound: "0",
+          outbound: "100",
+          count: "1",
+        },
+        {
+          accountId: "acc-1",
+          accountName: "Chequing",
+          currencyCode: "USD",
+          inbound: "5.25",
+          outbound: "100",
+          count: "1",
+        },
+        {
+          accountId: "acc-2",
+          accountName: "Mortgage",
+          currencyCode: "USD",
+          inbound: "0",
+          outbound: "40",
+          count: "2",
+        },
+      ]);
+
+      const result = await service.getTransfersByAccount(
+        userId,
+        "2026-01-01",
+        "2026-01-31",
+        ["acc-1", "acc-2"],
+      );
+
+      expect(result.accounts).toEqual([
+        expect.objectContaining({
+          accountId: "acc-1",
+          inbound: 5.25,
+          outbound: 200,
+          transferCount: 2,
+        }),
+        expect.objectContaining({
+          accountId: "acc-2",
+          outbound: 40,
+          transferCount: 2,
+        }),
+      ]);
+      expect(result.totalOutbound).toBe(240);
+      expect(result.transferCount).toBe(4);
     });
 
     it("returns zeroed totals when there are no transfers", async () => {
@@ -1368,6 +2653,49 @@ describe("TransactionAnalyticsService", () => {
       expect(result).toEqual([]);
     });
 
+    it("adds a category's investment postings to their months when asked (spec 9.4)", async () => {
+      mockQueryBuilder.getRawMany.mockResolvedValue([
+        { ...usdDay("2025-01", "2025-01-10"), total: "-100", count: "1" },
+      ]);
+      postingReads = [
+        [
+          {
+            ...usdDay("2025-01", "2025-01-15"),
+            total: "-20.3",
+            count: 0,
+            splitIds: ["inv-1"],
+          },
+          {
+            ...usdDay("2025-02", "2025-02-15"),
+            total: "-4.95",
+            count: 0,
+            splitIds: ["inv-2"],
+          },
+        ],
+      ];
+
+      const result = await service.getMonthlyTotals(
+        userId,
+        undefined,
+        undefined,
+        undefined,
+        ["cat-fees"],
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { withInvestmentPostings: true },
+      );
+
+      expect(result).toEqual([
+        expect.objectContaining({ month: "2025-01", total: -120.3, count: 2 }),
+        expect.objectContaining({ month: "2025-02", total: -4.95, count: 1 }),
+      ]);
+    });
+
     it("returns monthly totals sorted by month", async () => {
       mockQueryBuilder.getRawMany.mockResolvedValue([
         { ...usdDay("2025-01", "2025-01-10"), total: "-500.50", count: "10" },
@@ -1378,9 +2706,69 @@ describe("TransactionAnalyticsService", () => {
       const result = await service.getMonthlyTotals(userId);
 
       expect(result).toEqual([
-        { month: "2025-01", currency: "USD", total: -500.5, count: 10 },
-        { month: "2025-02", currency: "USD", total: -300.25, count: 8 },
-        { month: "2025-03", currency: "USD", total: 200, count: 5 },
+        {
+          month: "2025-01",
+          currency: "USD",
+          total: -500.5,
+          count: 10,
+          provisionalCount: 0,
+        },
+        {
+          month: "2025-02",
+          currency: "USD",
+          total: -300.25,
+          count: 8,
+          provisionalCount: 0,
+        },
+        {
+          month: "2025-03",
+          currency: "USD",
+          total: 200,
+          count: 5,
+          provisionalCount: 0,
+        },
+      ]);
+    });
+
+    it("counts a split once across the parts its lines sit in", async () => {
+      mockQueryBuilder.getRawMany.mockResolvedValue([
+        {
+          ...usdDay("2025-01", "2025-01-10"),
+          total: "-60",
+          count: "2",
+          splitIds: ["split-1"],
+        },
+        {
+          ...usdDay("2025-01", "2025-01-10"),
+          total: "-100",
+          count: "0",
+          splitIds: ["split-1", "split-2"],
+        },
+        {
+          ...usdDay("2025-02", "2025-02-10"),
+          total: "-40",
+          count: "1",
+          splitIds: null,
+        },
+      ]);
+
+      const result = await service.getMonthlyTotals(userId);
+
+      expect(result).toEqual([
+        {
+          month: "2025-01",
+          currency: "USD",
+          total: -160,
+          count: 4,
+          provisionalCount: 0,
+        },
+        {
+          month: "2025-02",
+          currency: "USD",
+          total: -40,
+          count: 1,
+          provisionalCount: 0,
+        },
       ]);
     });
 
@@ -1406,6 +2794,7 @@ describe("TransactionAnalyticsService", () => {
         currency: "USD",
         total: 0,
         count: 0,
+        provisionalCount: 0,
       });
     });
 
@@ -1427,7 +2816,13 @@ describe("TransactionAnalyticsService", () => {
       const result = await service.getMonthlyTotals(userId);
 
       expect(result).toEqual([
-        { month: "2025-01", currency: "USD", total: -20, count: 2 },
+        {
+          month: "2025-01",
+          currency: "USD",
+          total: -20,
+          count: 2,
+          provisionalCount: 0,
+        },
       ]);
     });
 
@@ -1452,6 +2847,7 @@ describe("TransactionAnalyticsService", () => {
           total: null,
           knownSubtotal: -10,
           count: 2,
+          provisionalCount: 0,
         },
       ]);
     });
@@ -1470,15 +2866,108 @@ describe("TransactionAnalyticsService", () => {
       const result = await service.getMonthlyTotals(userId);
 
       expect(result).toEqual([
-        { month: "2025-01", currency: "EUR", total: -5, count: 1 },
+        {
+          month: "2025-01",
+          currency: "EUR",
+          total: -5,
+          count: 1,
+          provisionalCount: 0,
+        },
       ]);
     });
 
-    it("leaves voided rows out of the monthly totals", async () => {
+    it("converts a part at its own rate, reading no rate history (INV-FX-002)", async () => {
+      userPreferenceRepository.findOne.mockResolvedValue({
+        defaultCurrency: "EUR",
+      });
+      // USD 125 settled at 1.25 USD per EUR: EUR 100, whatever the market said.
+      mockQueryBuilder.getRawMany.mockResolvedValue([
+        {
+          month: "2025-12",
+          currencyCode: "EUR",
+          txDate: "2025-12-02",
+          total: "-50",
+          count: "1",
+        },
+        {
+          month: "2025-12",
+          currencyCode: "USD",
+          txDate: "2025-12-31",
+          fx_original_currency: "EUR",
+          fx_exchange_rate: "1.25000000",
+          total: "-125",
+          count: "1",
+        },
+      ]);
+
+      const result = await service.getMonthlyTotals(userId);
+
+      expect(result).toEqual([
+        {
+          month: "2025-12",
+          currency: "EUR",
+          total: -150,
+          count: 2,
+          provisionalCount: 0,
+        },
+      ]);
+      expect(mockQueryBuilder.addGroupBy).toHaveBeenCalledWith(
+        "fx_exchange_rate",
+      );
+      expect(managerMock.query).not.toHaveBeenCalled();
+    });
+
+    it("counts a month's provisional legs over the parts that converted (design section 8)", async () => {
+      mockQueryBuilder.getRawMany.mockResolvedValue([
+        {
+          ...usdDay("2025-01", "2025-01-10"),
+          total: "80",
+          count: "1",
+          provisionalCount: "1",
+        },
+        // No EUR rate on file: this part is outside January's known subtotal.
+        {
+          month: "2025-01",
+          currencyCode: "EUR",
+          txDate: "2025-01-12",
+          total: "-5",
+          count: "1",
+          provisionalCount: "1",
+        },
+        {
+          ...usdDay("2025-02", "2025-02-10"),
+          total: "-40",
+          count: "1",
+        },
+      ]);
+
+      const result = await service.getMonthlyTotals(userId);
+
+      expect(mockQueryBuilder.addSelect).toHaveBeenCalledWith(
+        "COUNT(DISTINCT transaction.id) FILTER (WHERE splits.id IS NULL AND transaction.amountIsProvisional = true)",
+        "provisionalCount",
+      );
+      expect(
+        result.map((r) => [
+          r.month,
+          r.knownSubtotal ?? r.total,
+          r.provisionalCount,
+        ]),
+      ).toEqual([
+        ["2025-01", 80, 1],
+        ["2025-02", -40, 0],
+      ]);
+    });
+
+    it("leaves voided rows and legacy split children out of the monthly totals", async () => {
       await service.getMonthlyTotals(userId);
 
       expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
-        "(transaction.status IS NULL OR transaction.status != 'VOID')",
+        "(transaction.status IS NULL OR transaction.status != :balanceAffectingVoid)",
+        { balanceAffectingVoid: "VOID" },
+      );
+      expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
+        "transaction.parentTransactionId IS NULL",
       );
     });
 
@@ -1527,16 +3016,31 @@ describe("TransactionAnalyticsService", () => {
       );
     });
 
-    it("keeps whole transfers but excludes transfer split lines (matching getSummary)", async () => {
+    it("reads a split's transfer line at its counterpart row, beside whole legs", async () => {
+      await requestContextStorage.run({ userId }, () =>
+        service.getMonthlyTotals(userId),
+      );
+
+      const transferRate = mockQueryBuilder.addSelect.mock.calls.find(
+        ([, alias]) => alias === "fx_transfer_rate",
+      );
+      expect(transferRate?.[0]).toContain("COALESCE(");
+      expect(transferRate?.[0]).toContain(
+        '"splits".transfer_account_id IS NOT NULL',
+      );
+      expect(transferRate?.[0]).toContain('"transaction".is_transfer');
+    });
+
+    it("keeps whole transfers and a split's transfer lines", async () => {
       await service.getMonthlyTotals(userId);
 
       // Whole transfer transactions are still counted.
       expect(mockQueryBuilder.andWhere).not.toHaveBeenCalledWith(
         "transaction.isTransfer = false",
       );
-      // Transfer split lines are excluded so the chart totals/counts reconcile
-      // with the category/payee summary, which shares this query builder.
-      expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
+      // So is a split's transfer line, the outgoing side of a transfer whose
+      // incoming row the chart counts (issue #2337).
+      expect(mockQueryBuilder.andWhere).not.toHaveBeenCalledWith(
         "(splits.transferAccountId IS NULL OR splits.id IS NULL)",
       );
     });
@@ -1579,7 +3083,7 @@ describe("TransactionAnalyticsService", () => {
       ]);
 
       expect(mockQueryBuilder.where).toHaveBeenCalledWith(
-        "transaction.categoryId IN (:...summaryCategoryIds)",
+        "transaction.categoryId = ANY(:summaryCategoryIds)",
         {
           summaryCategoryIds: expect.arrayContaining(["cat-1", "cat-child"]),
         },
@@ -1602,7 +3106,7 @@ describe("TransactionAnalyticsService", () => {
       );
       // Should count distinct transactions
       expect(mockQueryBuilder.addSelect).toHaveBeenCalledWith(
-        "COUNT(DISTINCT transaction.id)",
+        expect.stringContaining("COUNT(DISTINCT transaction.id)"),
         "count",
       );
     });
@@ -1630,8 +3134,8 @@ describe("TransactionAnalyticsService", () => {
       );
 
       expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
-        "transaction.payeeId IN (:...payeeIds)",
-        { payeeIds: ["payee-1"] },
+        "transaction.payeeId = ANY(:payeeFilterInclude)",
+        { payeeFilterInclude: ["payee-1"] },
       );
     });
 
@@ -1655,7 +3159,7 @@ describe("TransactionAnalyticsService", () => {
     });
 
     describe("tagIds filter", () => {
-      it("joins both transaction tags and split tags when tagIds provided", async () => {
+      it("tests both transaction tags and split tags when tagIds provided", async () => {
         await service.getMonthlyTotals(
           userId,
           undefined,
@@ -1673,13 +3177,9 @@ describe("TransactionAnalyticsService", () => {
           "transaction.splits",
           "splits",
         );
-        expect(mockQueryBuilder.leftJoin).toHaveBeenCalledWith(
-          "transaction.tags",
-          "filterTags",
-        );
-        expect(mockQueryBuilder.leftJoin).toHaveBeenCalledWith(
-          "splits.tags",
-          "filterSplitTags",
+        expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
+          expect.stringContaining("transaction_split_tags"),
+          { summaryTagIds: ["tag-1"] },
         );
       });
 
@@ -1698,14 +3198,7 @@ describe("TransactionAnalyticsService", () => {
         );
 
         expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
-          expect.any(Brackets),
-        );
-        expect(mockQueryBuilder.where).toHaveBeenCalledWith(
-          "filterTags.id IN (:...summaryTagIds)",
-          { summaryTagIds: ["tag-1", "tag-2"] },
-        );
-        expect(mockQueryBuilder.orWhere).toHaveBeenCalledWith(
-          "filterSplitTags.id IN (:...summaryTagIds)",
+          expect.stringMatching(/EXISTS.*transaction_tags.* OR .*EXISTS/),
           { summaryTagIds: ["tag-1", "tag-2"] },
         );
       });
@@ -1731,7 +3224,7 @@ describe("TransactionAnalyticsService", () => {
           "total",
         );
         expect(mockQueryBuilder.addSelect).toHaveBeenCalledWith(
-          "COUNT(DISTINCT transaction.id)",
+          expect.stringContaining("COUNT(DISTINCT transaction.id)"),
           "count",
         );
       });
@@ -1796,19 +3289,23 @@ describe("TransactionAnalyticsService", () => {
           [],
         );
 
-        expect(mockQueryBuilder.leftJoin).not.toHaveBeenCalledWith(
-          "transaction.tags",
-          "filterTags",
-        );
+        expect(
+          mockQueryBuilder.andWhere.mock.calls.some(
+            ([c]: unknown[]) =>
+              typeof c === "string" && c.includes("transaction_tags"),
+          ),
+        ).toBe(false);
       });
 
       it("does not apply tag filter when tagIds is undefined", async () => {
         await service.getMonthlyTotals(userId);
 
-        expect(mockQueryBuilder.leftJoin).not.toHaveBeenCalledWith(
-          "transaction.tags",
-          "filterTags",
-        );
+        expect(
+          mockQueryBuilder.andWhere.mock.calls.some(
+            ([c]: unknown[]) =>
+              typeof c === "string" && c.includes("transaction_tags"),
+          ),
+        ).toBe(false);
       });
     });
   });
@@ -2072,6 +3569,165 @@ describe("TransactionAnalyticsService", () => {
     });
   });
 
+  describe("resolveLlmCategoryIdFor", () => {
+    // INV-CATEGORY-001: a model's category lands where it fits, and a name
+    // ambiguous among the categories asked is never guessed from another group.
+    const savings = {
+      id: "id-savings",
+      name: "Savings",
+      parentId: null,
+      categoryType: "transfer",
+    };
+    const brokerage = {
+      id: "id-brokerage",
+      name: "Brokerage",
+      parentId: null,
+      categoryType: "transfer",
+    };
+    const savingsMove = {
+      id: "id-savings-move",
+      name: "Move",
+      parentId: "id-savings",
+      categoryType: "transfer",
+    };
+    const brokerageMove = {
+      id: "id-brokerage-move",
+      name: "Move",
+      parentId: "id-brokerage",
+      categoryType: "transfer",
+    };
+    const fees = {
+      id: "id-fees",
+      name: "Fees",
+      parentId: null,
+      categoryType: "expense",
+    };
+    const feesMove = {
+      id: "id-fees-move",
+      name: "Move",
+      parentId: "id-fees",
+      categoryType: "expense",
+    };
+    const refunds = {
+      id: "id-refunds",
+      name: "Refunds",
+      parentId: null,
+      categoryType: "income",
+    };
+    const refundsMove = {
+      id: "id-refunds-move",
+      name: "Move",
+      parentId: "id-refunds",
+      categoryType: "income",
+    };
+    const rent = {
+      id: "id-rent",
+      name: "Rent",
+      parentId: null,
+      categoryType: "expense",
+    };
+    const rentTransfer = {
+      id: "id-rent-t",
+      name: "Rent",
+      parentId: null,
+      categoryType: "transfer",
+    };
+
+    it("on a transfer, prefers the Transfer category a name names", async () => {
+      categoriesRepository.find.mockResolvedValue([rent, rentTransfer]);
+      await expect(
+        service.resolveLlmCategoryIdFor(userId, "Rent", "transfer"),
+      ).resolves.toBe("id-rent-t");
+    });
+
+    it("on a transfer, never resolves a name ambiguous among Transfer categories to another type's", async () => {
+      categoriesRepository.find.mockResolvedValue([
+        savings,
+        brokerage,
+        savingsMove,
+        brokerageMove,
+        fees,
+        feesMove,
+      ]);
+      await expect(
+        service.resolveLlmCategoryIdFor(userId, "Move", "transfer"),
+      ).resolves.toBeNull();
+    });
+
+    it("on an ordinary row, never reports an ambiguous name as a Transfer category", async () => {
+      categoriesRepository.find.mockResolvedValue([
+        fees,
+        feesMove,
+        refunds,
+        refundsMove,
+        savings,
+        savingsMove,
+      ]);
+      await expect(
+        service.resolveLlmCategoryIdFor(userId, "Move", "category"),
+      ).resolves.toBeNull();
+    });
+
+    it("on an ordinary row, refuses an exact Transfer path rather than a same-named Expense leaf", async () => {
+      const transfersRoot = {
+        id: "id-transfers",
+        name: "Transfers",
+        parentId: null,
+        categoryType: "transfer",
+      };
+      const transferSavings = {
+        id: "id-t-savings",
+        name: "Savings",
+        parentId: "id-transfers",
+        categoryType: "transfer",
+      };
+      const banking = {
+        id: "id-banking",
+        name: "Banking",
+        parentId: null,
+        categoryType: "expense",
+      };
+      const bankingSavings = {
+        id: "id-b-savings",
+        name: "Savings",
+        parentId: "id-banking",
+        categoryType: "expense",
+      };
+      categoriesRepository.find.mockResolvedValue([
+        transfersRoot,
+        transferSavings,
+        banking,
+        bankingSavings,
+      ]);
+      await expect(
+        service.resolveLlmCategoryIdFor(
+          userId,
+          "Transfers: Savings",
+          "category",
+        ),
+      ).rejects.toThrow(/Transfer category/);
+      // On a transfer, an exact Expense path is that category, not a
+      // Transfer category of the same last segment.
+      await expect(
+        service.resolveLlmCategoryIdFor(userId, "Banking: Savings", "transfer"),
+      ).resolves.toBe("id-b-savings");
+      // A bare name both share is chosen by the row's type.
+      await expect(
+        service.resolveLlmCategoryIdFor(userId, "Savings", "transfer"),
+      ).resolves.toBe("id-t-savings");
+      await expect(
+        service.resolveLlmCategoryIdFor(userId, "Savings", "category"),
+      ).resolves.toBe("id-b-savings");
+    });
+
+    it("on an ordinary row, refuses a name that names only a Transfer category", async () => {
+      categoriesRepository.find.mockResolvedValue([savings, fees]);
+      await expect(
+        service.resolveLlmCategoryIdFor(userId, "Savings", "category"),
+      ).rejects.toThrow(/Transfer category/);
+    });
+  });
+
   describe("getLlmQueryTransactions", () => {
     it("returns summary fields without breakdown when groupBy is not set", async () => {
       mockQueryBuilder.getRawMany.mockResolvedValue([
@@ -2176,6 +3832,114 @@ describe("TransactionAnalyticsService", () => {
         .map((c) => c[0])
         .join(" | ");
       expect(allWhereCalls).toContain("ILIKE");
+    });
+  });
+
+  describe("getLlmFlowTotals", () => {
+    const TRANSFER_SPLITS_OUT =
+      "(splits.transferAccountId IS NULL OR splits.id IS NULL)";
+
+    it("counts a split's transfer lines when transfers are in scope", async () => {
+      mockQueryBuilder.getRawMany.mockResolvedValue([]);
+
+      await service.getLlmFlowTotals(userId, {
+        startDate: "2026-01-01",
+        endDate: "2026-01-31",
+        excludeTransfers: false,
+      });
+
+      expect(mockQueryBuilder.andWhere).not.toHaveBeenCalledWith(
+        "transaction.isTransfer = false",
+      );
+      expect(mockQueryBuilder.andWhere).not.toHaveBeenCalledWith(
+        TRANSFER_SPLITS_OUT,
+      );
+    });
+
+    it("nets income and expenses before either is rounded (issues #2384, #2410)", async () => {
+      // 1.00 EUR in and 0.004 EUR out at 1.2474 are 1.2474 and 0.0049896
+      // CAD: a net of 1.2424104, which reads 1.24 at CAD's two places. The
+      // difference of the two readings, 1.25 and 0.00, was 1.25.
+      userPreferenceRepository.findOne.mockResolvedValue({
+        defaultCurrency: "CAD",
+      });
+      mockQueryBuilder.getRawMany.mockResolvedValue([
+        {
+          currencyCode: "EUR",
+          txDate: "2026-01-12",
+          fx_original_currency: null,
+          fx_exchange_rate: "1",
+          totalIncome: "1.00",
+          totalExpenses: "0.004",
+        },
+      ]);
+      managerMock.query.mockResolvedValue([
+        storedRate("EUR", "CAD", 1.2474, "2026-01-10"),
+      ]);
+
+      const result = await service.getLlmFlowTotals(userId, {
+        startDate: "2026-01-01",
+        endDate: "2026-01-31",
+      });
+
+      expect(result.totalIncome).toBe(1.25);
+      expect(result.totalExpenses).toBe(0);
+      expect(result.netCashFlow).toBe(1.24);
+    });
+
+    it("counts the provisional legs of the parts that converted (design section 8)", async () => {
+      userPreferenceRepository.findOne.mockResolvedValue({
+        defaultCurrency: "EUR",
+      });
+      mockQueryBuilder.getRawMany.mockResolvedValue([
+        {
+          currencyCode: "EUR",
+          txDate: "2026-01-12",
+          totalIncome: "80",
+          totalExpenses: "0",
+          provisionalCount: "1",
+        },
+        // No USD rate on file: in neither known subtotal, so not counted.
+        {
+          currencyCode: "USD",
+          txDate: "2026-01-12",
+          fx_exchange_rate: "1",
+          totalIncome: "0",
+          totalExpenses: "112.5",
+          provisionalCount: "1",
+        },
+      ]);
+      managerMock.query.mockResolvedValue([]);
+
+      const result = await service.getLlmFlowTotals(userId, {
+        startDate: "2026-01-01",
+        endDate: "2026-01-31",
+        excludeTransfers: false,
+      });
+
+      expect(mockQueryBuilder.addSelect).toHaveBeenCalledWith(
+        "COUNT(DISTINCT transaction.id) FILTER (WHERE splits.id IS NULL AND transaction.amountIsProvisional = true)",
+        "provisionalCount",
+      );
+      expect(result.fxComplete).toBe(false);
+      expect(result.knownIncomeSubtotal).toBe(80);
+      expect(result.provisionalCount).toBe(1);
+    });
+
+    it("leaves every transfer out by default", async () => {
+      mockQueryBuilder.getRawMany.mockResolvedValue([]);
+
+      await service.getLlmFlowTotals(userId, {
+        startDate: "2026-01-01",
+        endDate: "2026-01-31",
+      });
+
+      expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
+        "transaction.isTransfer = false",
+      );
+      expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
+        TRANSFER_SPLITS_OUT,
+      );
     });
   });
 
@@ -2352,15 +4116,15 @@ describe("TransactionAnalyticsService", () => {
       });
 
       expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
-        "transaction.payeeId IN (:...payeeIds)",
-        { payeeIds: ["payee-1"] },
+        "transaction.payeeId = ANY(:payeeFilterInclude)",
+        { payeeFilterInclude: ["payee-1"] },
       );
       expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
-        "transaction.amount >= :amountFrom",
+        "COALESCE(splits.amount, transaction.amount) >= :amountFrom",
         { amountFrom: -100 },
       );
       expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
-        "transaction.amount <= :amountTo",
+        "COALESCE(splits.amount, transaction.amount) <= :amountTo",
         { amountTo: -10 },
       );
       expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
@@ -2408,7 +4172,8 @@ describe("TransactionAnalyticsService", () => {
       const calls = (mockQueryBuilder.andWhere.mock.calls as any[][])
         .map((c) => c[0])
         .join(" | ");
-      expect(calls).toMatch(/< 0/);
+      expect(calls).toContain("expenseCategory.category_type = 'expense'");
+      expect(calls).toContain("COALESCE(ts.amount, t.amount) <> 0");
     });
 
     it("applies the income direction to the breakdown query", async () => {
@@ -2447,6 +4212,14 @@ describe("TransactionAnalyticsService", () => {
       });
       return result.breakdown as any[];
     }
+
+    it("reads each group's figure once at the reporting currency's places (issue #2410)", async () => {
+      const rows = await runWithGroupBy("month", [
+        { period: "2026-01", total: "-12.345", count: "5" },
+      ]);
+
+      expect(rows[0].total).toBe(-12.35);
+    });
 
     it("groups by category and sorts by total descending", async () => {
       const rows = await runWithGroupBy("category", [
@@ -2563,7 +4336,8 @@ describe("TransactionAnalyticsService", () => {
       const calls = (mockQueryBuilder.andWhere.mock.calls as any[][])
         .map((c) => c[0])
         .join(" | ");
-      expect(calls).toMatch(/< 0/);
+      expect(calls).toContain("expenseCategory.category_type = 'expense'");
+      expect(calls).toContain("COALESCE(ts.amount, t.amount) <> 0");
     });
 
     it("nets a refund into its category instead of adding it", async () => {
@@ -2601,10 +4375,13 @@ describe("TransactionAnalyticsService", () => {
         .join(" | ");
       expect(selects).toContain("SUM(-COALESCE(ts.amount, t.amount))");
       expect(selects).not.toContain("SUM(ABS(");
-      // A category whose credits exceed its debits is not a spending row.
+      // A classified refund remains part of category spending.
       expect(
         (result.breakdown as any[]).map((r) => [r.categoryId, r.total]),
-      ).toEqual([["cat-food", 70]]);
+      ).toEqual([
+        ["cat-food", 70],
+        ["cat-travel", -20],
+      ]);
     });
 
     it("nets a correction into its income category and drops a net-negative one", async () => {
@@ -2698,6 +4475,110 @@ describe("TransactionAnalyticsService", () => {
       expect(result.comparison[0].change).toBe(50);
     });
 
+    it("counts each period's provisional legs beside its total", async () => {
+      mockQueryBuilder.getRawMany
+        .mockResolvedValueOnce([
+          row({
+            categoryId: "cat-food",
+            total: "100",
+            count: "5",
+            provisionalCount: "1",
+          }),
+        ])
+        .mockResolvedValueOnce([
+          row({ categoryId: "cat-food", total: "150", count: "8" }),
+        ]);
+
+      const result = await service.getLlmPeriodComparison(userId, periods);
+
+      expect(mockQueryBuilder.addSelect).toHaveBeenCalledWith(
+        "COUNT(DISTINCT t.id) FILTER (WHERE ts.id IS NULL AND t.amountIsProvisional = true)",
+        "provisionalCount",
+      );
+      expect(result.period1.provisionalCount).toBe(1);
+      expect(result.period2.provisionalCount).toBe(0);
+    });
+
+    it("reads each figure and each change once at the reporting currency's places (issue #2410)", async () => {
+      // 100.004 and 150.005 read 100.00 and 150.01; their exact change,
+      // 50.001, reads 50.00, where the difference of the readings is 50.01.
+      // Its percentage is 50.001 over 100.004, 50.00 (rule 8); the two
+      // readings' 50.01 over 100.00 would be 50.01.
+      mockQueryBuilder.getRawMany
+        .mockResolvedValueOnce([
+          row({ categoryId: "cat-food", total: "100.004", count: "5" }),
+        ])
+        .mockResolvedValueOnce([
+          row({ categoryId: "cat-food", total: "150.005", count: "8" }),
+        ]);
+
+      const result = await service.getLlmPeriodComparison(userId, periods);
+
+      expect(result.period1.total).toBe(100);
+      expect(result.period2.total).toBe(150.01);
+      expect(result.totalChange).toBe(50);
+      expect(result.totalChangePercent).toBe(50);
+      expect(result.comparison[0]).toMatchObject({
+        period1Amount: 100,
+        period2Amount: 150.01,
+        change: 50,
+        changePercent: 50,
+      });
+    });
+
+    it("divides nothing by a first period that reads 0.00: the row is new (100) and the total 0 (issue #2410)", async () => {
+      // 0.003 shows as 0.00 and is no base: a change over it is "new", not
+      // 3,333,233%.
+      mockQueryBuilder.getRawMany
+        .mockResolvedValueOnce([
+          row({ categoryId: "cat-food", total: "0.003", count: "1" }),
+        ])
+        .mockResolvedValueOnce([
+          row({ categoryId: "cat-food", total: "100", count: "1" }),
+        ]);
+
+      const result = await service.getLlmPeriodComparison(userId, periods);
+
+      expect(result.period1.total).toBe(0);
+      expect(result.comparison[0].changePercent).toBe(100);
+      expect(result.totalChangePercent).toBe(0);
+    });
+
+    it("converts a part at its own rate, reading no rate history (INV-FX-002)", async () => {
+      userPreferenceRepository.findOne.mockResolvedValue({
+        defaultCurrency: "EUR",
+      });
+      mockQueryBuilder.getRawMany
+        .mockResolvedValueOnce([
+          // USD 125 settled at 1.25 USD per EUR: EUR 100.
+          row({
+            categoryId: "cat-food",
+            total: "125",
+            count: "1",
+            fx_original_currency: "EUR",
+            fx_exchange_rate: "1.25000000",
+          }),
+        ])
+        .mockResolvedValueOnce([
+          row({
+            currencyCode: "EUR",
+            categoryId: "cat-food",
+            total: "150",
+            count: "1",
+          }),
+        ]);
+
+      const result = await service.getLlmPeriodComparison(userId, periods);
+
+      expect(result.period1.total).toBe(100);
+      expect(result.period2.total).toBe(150);
+      expect(result.fxComplete).toBe(true);
+      expect(mockQueryBuilder.addGroupBy).toHaveBeenCalledWith(
+        "fx_exchange_rate",
+      );
+      expect(managerMock.query).not.toHaveBeenCalled();
+    });
+
     it("converts each part at the rate for its own date into the default currency", async () => {
       userPreferenceRepository.findOne.mockResolvedValue({
         defaultCurrency: "PLN",
@@ -2742,6 +4623,7 @@ describe("TransactionAnalyticsService", () => {
       expect(result.totalChangePercent).toBe(1812.5);
       expect(result.comparison).toEqual([
         {
+          groupKey: "category:cat-food",
           label: "Food",
           period1Amount: 400,
           period2Amount: 7650,
@@ -2796,8 +4678,13 @@ describe("TransactionAnalyticsService", () => {
       expect(result.period2.knownSubtotal).toBe(4000);
       expect(result.totalChange).toBeNull();
       expect(result.totalChangePercent).toBeNull();
-      // The row still shows what converted, never the foreign amount as is.
-      expect(result.comparison[0].period2Amount).toBe(4000);
+      expect(result.comparison[0]).toMatchObject({
+        period1Amount: 400,
+        period2Amount: null,
+        period2KnownSubtotal: 4000,
+        change: null,
+        changePercent: null,
+      });
     });
 
     it("does not price a date with a rate struck after it", async () => {
@@ -2834,14 +4721,14 @@ describe("TransactionAnalyticsService", () => {
         .mockResolvedValueOnce([
           // Food: 120 spent, 20 refunded -> 100 net (the SQL sums -amount).
           row({ categoryId: "cat-food", total: "100", count: "6" }),
-          // Travel was refunded in full and more: not a row in a spend report.
+          // Travel refunds exceed purchases, reducing the overall spending.
           row({ categoryId: "cat-travel", total: "-30", count: "2" }),
         ]);
 
       const result = await service.getLlmPeriodComparison(userId, periods);
 
-      expect(result.comparison.map((c) => c.label)).toEqual(["Food"]);
-      expect(result.period2.total).toBe(100);
+      expect(result.comparison.map((c) => c.label)).toEqual(["Travel", "Food"]);
+      expect(result.period2.total).toBe(70);
       const selected = (mockQueryBuilder.addSelect.mock.calls as any[][]).map(
         (c) => c[0],
       );
@@ -2851,6 +4738,23 @@ describe("TransactionAnalyticsService", () => {
       );
       expect(wheres).toContain("COALESCE(ts.amount, t.amount) <> 0");
       expect(wheres).not.toContain("COALESCE(ts.amount, t.amount) < 0");
+    });
+
+    it("omits expense growth against a net refund but keeps its signed change", async () => {
+      mockQueryBuilder.getRawMany
+        .mockResolvedValueOnce([
+          row({ categoryId: "cat-travel", total: "-10", count: "1" }),
+        ])
+        .mockResolvedValueOnce([
+          row({ categoryId: "cat-travel", total: "90", count: "1" }),
+        ]);
+      const result = await service.getLlmPeriodComparison(userId, periods);
+      expect(result.comparison[0]).toMatchObject({
+        change: 100,
+        changePercent: null,
+      });
+      expect(result.totalChange).toBe(100);
+      expect(result.totalChangePercent).toBeNull();
     });
 
     it("returns 100% change when period1 is zero but period2 is non-zero", async () => {
@@ -2901,6 +4805,32 @@ describe("TransactionAnalyticsService", () => {
       const labels = result.comparison.map((c) => c.label);
       expect(labels).toContain("Costco");
       expect(labels).toContain("Other (aggregated)");
+    });
+
+    it("keeps a named merchant separate from a hidden group with the same label", async () => {
+      const label = "Other (aggregated)";
+      mockQueryBuilder.getRawMany
+        .mockResolvedValueOnce([
+          row({ label, total: "60", count: "3" }),
+          row({ label: "Books", total: "30", count: "3" }),
+          row({ label: "Newspaper", total: "5", count: "1" }),
+        ])
+        .mockResolvedValueOnce([
+          row({ label, total: "90", count: "4" }),
+          row({ label: "Books", total: "30", count: "2" }),
+          row({ label: "New shop", total: "45", count: "3" }),
+        ]);
+      const result = await service.getLlmPeriodComparison(userId, {
+        ...periods,
+        groupBy: "payee",
+      });
+      expect(result.comparison).toMatchObject([
+        { label: "New shop", period1Amount: 0, period2Amount: 45 },
+        { label, period1Amount: 60, period2Amount: 90 },
+        { label, period1Amount: 35, period2Amount: 30 },
+      ]);
+      expect(result.period1.total).toBe(95);
+      expect(result.period2.total).toBe(165);
     });
 
     it("supports income direction", async () => {
@@ -3048,6 +4978,164 @@ describe("TransactionAnalyticsService", () => {
           count: 6,
         },
       ]);
+    });
+
+    describe("a row carrying its own rate (INV-FX-002)", () => {
+      // EUR 100 charged to a USD card as USD 125 (1 EUR = 1.25 USD) on a day
+      // the market said 1.175: the row's own rate converts it, as Spending by
+      // Category does, not the market's EUR 106.383 (discussion #2105).
+      const ownRateRow = {
+        currencyCode: "USD",
+        txDate: "2025-12-31",
+        fx_original_currency: "EUR",
+        fx_exchange_rate: "1.25000000",
+      };
+      const reportRule = () =>
+        convertRateBasis(
+          125,
+          transactionRateBasis(
+            {
+              currencyCode: "USD",
+              transactionDate: "2025-12-31",
+              originalCurrencyCode: "EUR",
+              exchangeRate: "1.25000000",
+            },
+            "EUR",
+          ),
+          "EUR",
+          new Map(),
+        );
+
+      beforeEach(() => {
+        userPreferenceRepository.findOne.mockResolvedValue({
+          defaultCurrency: "EUR",
+        });
+        managerMock.query.mockResolvedValue([
+          storedRate("EUR", "USD", 1.175, "2025-12-31"),
+        ]);
+      });
+
+      it("converts the totals at the row's own rate, the reports' figure", async () => {
+        mockQueryBuilder.getRawMany.mockResolvedValue([
+          { ...ownRateRow, totalIncome: "0", totalExpenses: "125" },
+        ]);
+
+        const result = await service.getLlmListTransactions(userId, {
+          startDate: "2025-12-01",
+          endDate: "2025-12-31",
+        });
+
+        expect(result.fxComplete).toBe(true);
+        expect(result.totalExpenses).toBe(100);
+        expect(result.totalExpenses).toBe(reportRule());
+        // Each foreign part is grouped by the rate it settled at.
+        expect(mockQueryBuilder.addSelect).toHaveBeenCalledWith(
+          "CASE WHEN transaction.currencyCode <> :fxReportingCurrency THEN transaction.exchangeRate END",
+          "fx_exchange_rate",
+        );
+        expect(mockQueryBuilder.addGroupBy).toHaveBeenCalledWith(
+          "fx_exchange_rate",
+        );
+        expect(mockQueryBuilder.setParameter).toHaveBeenCalledWith(
+          "fxReportingCurrency",
+          "EUR",
+        );
+        // Its own rate reaches EUR, so no market history is read.
+        expect(managerMock.query).not.toHaveBeenCalled();
+      });
+
+      it("filters the postings by the exact category ids the ledger rows match (spec 9.4)", async () => {
+        mockQueryBuilder.getRawMany.mockResolvedValue([]);
+        postingReads = [
+          [
+            {
+              categoryId: "cat-fees",
+              total: "4.95",
+              count: "1",
+              currencyCode: "USD",
+              txDate: "2025-12-05",
+            },
+          ],
+        ];
+
+        const result = await service.getLlmQueryTransactions(userId, {
+          startDate: "2025-12-01",
+          endDate: "2025-12-31",
+          groupBy: "category",
+          direction: "expenses",
+          categoryIds: ["cat-fees"],
+        });
+
+        const [, params] = postingQuery.mock.calls.find(([text]) =>
+          String(text).includes("investment_transaction_charges"),
+        )!;
+        // No subtree expansion: the breakdown's ledger filter is exact.
+        expect(params).toContainEqual(["cat-fees"]);
+        expect(result.breakdown).toEqual([
+          expect.objectContaining({ categoryId: "cat-fees" }),
+        ]);
+      });
+
+      it("converts a breakdown row at its own rate", async () => {
+        mockQueryBuilder.getRawMany.mockResolvedValue([
+          { ...ownRateRow, categoryId: "cat-travel", total: "125", count: "1" },
+        ]);
+
+        const result = await service.getLlmQueryTransactions(userId, {
+          startDate: "2025-12-01",
+          endDate: "2025-12-31",
+          groupBy: "category",
+          direction: "expenses",
+        });
+
+        expect(result.breakdown).toEqual([
+          expect.objectContaining({ categoryId: "cat-travel", total: 100 }),
+        ]);
+        expect(mockQueryBuilder.addSelect).toHaveBeenCalledWith(
+          "CASE WHEN t.currencyCode <> :fxReportingCurrency THEN t.originalCurrencyCode END",
+          "fx_original_currency",
+        );
+      });
+
+      it("converts a foreign entry recorded at exactly 1:1 at 1, not the market's 1.175", async () => {
+        // EUR 100 charged as USD 100 (issue #2344): EUR 100, never EUR 85.11.
+        mockQueryBuilder.getRawMany.mockResolvedValue([
+          {
+            ...ownRateRow,
+            fx_exchange_rate: "1.00000000",
+            totalIncome: "0",
+            totalExpenses: "100",
+          },
+        ]);
+
+        const result = await service.getLlmListTransactions(userId, {
+          startDate: "2025-12-01",
+          endDate: "2025-12-31",
+        });
+
+        expect(result.fxComplete).toBe(true);
+        expect(result.totalExpenses).toBe(100);
+        expect(managerMock.query).not.toHaveBeenCalled();
+      });
+
+      it("takes the market rate for a row with no foreign entry", async () => {
+        mockQueryBuilder.getRawMany.mockResolvedValue([
+          {
+            ...ownRateRow,
+            fx_original_currency: null,
+            fx_exchange_rate: "1.00000000",
+            totalIncome: "0",
+            totalExpenses: "117.5",
+          },
+        ]);
+
+        const result = await service.getLlmListTransactions(userId, {
+          startDate: "2025-12-01",
+          endDate: "2025-12-31",
+        });
+
+        expect(result.totalExpenses).toBe(100);
+      });
     });
 
     it("needs no rate for a zero amount", async () => {
@@ -3258,6 +5346,111 @@ describe("TransactionAnalyticsService", () => {
       expect(mockQueryBuilder.having).toHaveBeenCalledWith("COUNT(*) >= 3");
     });
 
+    it("detects a charge per currency and says which", async () => {
+      mockQueryBuilder.getRawMany.mockResolvedValue([
+        {
+          payeeName: "Spotify",
+          currencyCode: "USD",
+          amounts: [10, 10, 10],
+          dates: ["2025-10-01", "2025-11-01", "2025-12-01"],
+          txnCount: "3",
+        },
+      ]);
+
+      const result = await service.getRecurringCharges(userId, start, end);
+
+      // A payee billed in two currencies is two series, never one whose
+      // "price change" is a change of unit (issue #2155).
+      expect(mockQueryBuilder.addGroupBy).toHaveBeenCalledWith(
+        "t.currencyCode",
+      );
+      expect(result[0].currencyCode).toBe("USD");
+      // No reporting currency asked for, so nothing converted and no rate read.
+      expect(result[0].converted).toBeUndefined();
+      expect(managerMock.query).not.toHaveBeenCalled();
+    });
+
+    it("orders every per-occurrence array the same way, ties included", async () => {
+      await service.getRecurringCharges(userId, start, end);
+
+      const arrays = (mockQueryBuilder.addSelect.mock.calls as any[][])
+        .map((c) => c[0] as string)
+        .filter((sql) => sql.startsWith("ARRAY_AGG("));
+      expect(arrays).toHaveLength(4);
+      // Two charges on one day keep their own amount, date and rate.
+      for (const sql of arrays) {
+        expect(sql).toMatch(/ORDER BY t\.transactionDate ASC, t\.id ASC\)$/);
+      }
+    });
+
+    describe("with a reporting currency", () => {
+      const usdCharge = {
+        payeeName: "Spotify",
+        currencyCode: "USD",
+        amounts: [12.5, 12.5, 13.2],
+        dates: ["2025-10-01", "2025-11-03", "2025-12-01"],
+        // The latest settled into EUR at its own 1.10 USD per EUR; the
+        // previous is a plain USD row whose default 1 is not a rate.
+        originalCurrencies: [null, null, "EUR"],
+        exchangeRates: ["1", "1", "1.10000000"],
+        txnCount: "3",
+      };
+
+      it("converts the latest at its own rate and the previous at its date's", async () => {
+        mockQueryBuilder.getRawMany.mockResolvedValue([usdCharge]);
+        // EUR->USD 1.25 struck on the previous occurrence's day, and a later
+        // 1.30 that must not reach it (INV-FX-001's look-ahead clause).
+        managerMock.query.mockResolvedValue([
+          storedRate("EUR", "USD", 1.25, "2025-11-03"),
+          storedRate("EUR", "USD", 1.3, "2025-11-20"),
+        ]);
+
+        const result = await service.getRecurringCharges(userId, start, end, {
+          reportingCurrency: "EUR",
+        });
+
+        expect(result[0].currentAmount).toBe(13.2);
+        expect(result[0].converted).toEqual({
+          currency: "EUR",
+          // 13.20 / 1.10, never 13.20 / 1.30 and never 13.20 itself.
+          currentAmount: 12,
+          // 12.50 / 1.25 on its own date.
+          previousAmount: 10,
+        });
+      });
+
+      it("reports an occurrence with no rate as unknown, not the native amount", async () => {
+        mockQueryBuilder.getRawMany.mockResolvedValue([usdCharge]);
+
+        const result = await service.getRecurringCharges(userId, start, end, {
+          reportingCurrency: "EUR",
+        });
+
+        expect(result[0].converted).toEqual({
+          currency: "EUR",
+          currentAmount: 12,
+          previousAmount: null,
+        });
+      });
+
+      it("needs no rate for a charge already in the reporting currency", async () => {
+        mockQueryBuilder.getRawMany.mockResolvedValue([
+          { ...usdCharge, currencyCode: "EUR" },
+        ]);
+
+        const result = await service.getRecurringCharges(userId, start, end, {
+          reportingCurrency: "EUR",
+        });
+
+        expect(result[0].converted).toEqual({
+          currency: "EUR",
+          currentAmount: 13.2,
+          previousAmount: 12.5,
+        });
+        expect(managerMock.query).not.toHaveBeenCalled();
+      });
+    });
+
     it("accepts an account and payees together", async () => {
       // Neither option supersedes the other; the payee surfaces send one id,
       // the account panel sends an account, and nothing stops a caller
@@ -3279,6 +5472,147 @@ describe("TransactionAnalyticsService", () => {
   });
 
   describe("getGroupedTotals", () => {
+    /**
+     * `readTopGroupParts` runs the grouped read as SQL of its own on the
+     * manager. Serve it from the query builder's mocked rows, each keyed as the
+     * read keys its group and bounded to the largest `limit` groups as the SQL
+     * bounds them; every other `query` is the rate history in `rates`.
+     */
+    let rates: unknown[] = [];
+    const givenRates = (rows: unknown[]) => {
+      rates = rows;
+    };
+    const routeGroupedRead = () => {
+      rates = [];
+      managerMock.query.mockImplementation(
+        async (sql: string, params: unknown[] = []) => {
+          if (!sql.includes("WITH parts")) return rates;
+          const magnitude = /SUM\(parts\."(\w+)"\)/.exec(sql)?.[1] ?? "total";
+          const limit = params[params.length - 1] as number;
+          const rows = (
+            (await mockQueryBuilder.getRawMany()) as Record<string, any>[]
+          ).map((row) => ({
+            ...row,
+            group_key:
+              "value" in row
+                ? `${row.value}|${row.currencyCode}`
+                : `${row.id ?? ""}#${row.name ?? ""}|${row.currencyCode}`,
+          }));
+          const sizes = new Map<string, number>();
+          for (const row of rows) {
+            sizes.set(
+              row.group_key,
+              (sizes.get(row.group_key) ?? 0) +
+                Math.abs(Number(row[magnitude])),
+            );
+          }
+          const kept = new Set(
+            [...sizes.entries()]
+              .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
+              .slice(0, limit)
+              .map(([key]) => key),
+          );
+          return rows.filter((row) => kept.has(row.group_key));
+        },
+      );
+    };
+
+    beforeEach(routeGroupedRead);
+
+    it("adds the investment category postings to their categories, whole, and leaves linked cash rows out (spec 9.4)", async () => {
+      userPreferenceRepository.findOne.mockResolvedValue({
+        defaultCurrency: "CAD",
+      });
+      const ledger = (id: string, name: string, total: string) => ({
+        id,
+        name,
+        currencyCode: "CAD",
+        total,
+        magnitude: total.replace("-", ""),
+        count: "1",
+        group_key: `${id}#${name}|CAD`,
+      });
+      mockQueryBuilder.getRawMany
+        // The top read: Taxes is outside the top one.
+        .mockResolvedValueOnce([
+          ledger("cat-1", "Groceries", "-100"),
+          ledger("cat-2", "Taxes", "-5"),
+        ])
+        // The ledger parts of the categories the postings reach.
+        .mockResolvedValueOnce([
+          ledger("cat-1", "Groceries", "-100"),
+          ledger("cat-2", "Taxes", "-5"),
+        ]);
+      const posting = (
+        id: string,
+        name: string,
+        total: string,
+        inv: string,
+      ) => ({
+        id,
+        name,
+        categoryType: "expense",
+        currencyCode: "CAD",
+        total,
+        magnitude: total.replace("-", ""),
+        count: 0,
+        splitIds: [inv],
+        provisionalCount: 0,
+        group_key: `${id}#${name}|CAD`,
+      });
+      postingReads = [
+        [
+          posting("cat-1", "Groceries", "-20.3", "inv-1"),
+          posting("cat-2", "Taxes", "-100", "inv-2"),
+        ],
+      ];
+
+      const result = await service.getGroupedTotals(userId, {
+        groupBy: "category",
+        limit: 1,
+      });
+
+      // Taxes comes to 105 with its posting and Groceries to 120.3, so
+      // Groceries keeps the one place, counted with its posting's transaction.
+      expect(result).toEqual([
+        expect.objectContaining({ id: "cat-1", total: -120.3, count: 2 }),
+      ]);
+      expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
+        "NOT EXISTS (SELECT 1 FROM investment_transactions it WHERE it.transaction_id = transaction.id)",
+      );
+      const [sql, params] = postingQuery.mock.calls.find(([text]) =>
+        String(text).includes("investment_transaction_charges"),
+      )!;
+      expect(String(sql)).toContain("p.user_id = $1");
+      expect(params).toEqual([userId, "CAD"]);
+    });
+
+    it("takes an unreconciled posting from before a cycle's start, as the ledger half does", async () => {
+      await service.getGroupedTotals(userId, {
+        groupBy: "category",
+        startDate: "2026-06-01",
+        includeUnreconciledBeforeStart: true,
+      });
+      const [sql, params] = postingQuery.mock.calls.find(([text]) =>
+        String(text).includes("investment_transaction_charges"),
+      )!;
+      expect(String(sql)).toContain("p.status IS DISTINCT FROM 'RECONCILED'");
+      expect(String(sql)).not.toContain("p.transaction_date >= $3\n");
+      expect(params).toContain("2026-06-01");
+    });
+
+    it("reads no posting for a filter a posting has no field for", async () => {
+      await service.getGroupedTotals(userId, {
+        groupBy: "category",
+        payeeIds: ["payee-1"],
+      });
+      expect(
+        postingQuery.mock.calls.filter(([text]) =>
+          String(text).includes("investment_transaction_charges"),
+        ),
+      ).toEqual([]);
+    });
+
     it("widens the ownership predicate by the authorized joint ids", async () => {
       await service.getGroupedTotals(userId, {
         groupBy: "payee",
@@ -3292,12 +5626,17 @@ describe("TransactionAnalyticsService", () => {
     });
 
     it("groups by category with split-aware id and name expressions", async () => {
+      userPreferenceRepository.findOne.mockResolvedValue({
+        defaultCurrency: "CAD",
+      });
       mockQueryBuilder.getRawMany.mockResolvedValue([
         {
           id: "cat-1",
           name: "Groceries",
+          categoryType: "expense",
           currencyCode: "CAD",
           total: "-450.7512",
+          magnitude: "450.7512",
           count: "12",
         },
         {
@@ -3305,6 +5644,7 @@ describe("TransactionAnalyticsService", () => {
           name: null,
           currencyCode: "CAD",
           total: "-25.25",
+          magnitude: "25.25",
           count: "2",
         },
       ]);
@@ -3330,18 +5670,221 @@ describe("TransactionAnalyticsService", () => {
       expect(mockQueryBuilder.where).toHaveBeenCalledWith(
         "COALESCE(splits.categoryId, transaction.categoryId) IS NOT NULL",
       );
+      // A split's transfer line is a transfer too, not uncategorised.
       expect(mockQueryBuilder.orWhere).toHaveBeenCalledWith(
-        "transaction.isTransfer = false",
+        "transaction.isTransfer = false AND splits.transferAccountId IS NULL",
+      );
+      // The group's type labels a Transfer category's group a transfer
+      // (docs/specs/transfer-categories.md section 9).
+      expect(mockQueryBuilder.addSelect).toHaveBeenCalledWith(
+        "COALESCE(groupSplitCat.categoryType, groupCat.categoryType)",
+        "categoryType",
       );
       expect(result).toEqual([
         {
           id: "cat-1",
           name: "Groceries",
+          categoryType: "expense",
           currencyCode: "CAD",
           total: -450.7512,
           count: 12,
+          provisionalCount: 0,
+          convertedCurrency: "CAD",
+          convertedTotal: -450.7512,
         },
-        { id: null, name: null, currencyCode: "CAD", total: -25.25, count: 2 },
+        {
+          id: null,
+          name: null,
+          categoryType: null,
+          currencyCode: "CAD",
+          total: -25.25,
+          count: 2,
+          provisionalCount: 0,
+          convertedCurrency: "CAD",
+          convertedTotal: -25.25,
+        },
+      ]);
+    });
+
+    it("keeps free-text payees apart when converting them (issue #2106)", async () => {
+      userPreferenceRepository.findOne.mockResolvedValue({
+        defaultCurrency: "CAD",
+      });
+      const part = (name: string, total: string) => ({
+        id: null,
+        name,
+        currencyCode: "USD",
+        fx_day: "2026-01-12",
+        fx_original_currency: null,
+        fx_exchange_rate: "1",
+        total,
+        magnitude: total.replace("-", ""),
+        count: "1",
+      });
+      mockQueryBuilder.getRawMany.mockResolvedValueOnce([
+        part("Cafe A", "-10"),
+        part("Shop B", "-90"),
+      ]);
+      givenRates([storedRate("USD", "CAD", 1.25, "2026-01-10")]);
+
+      const result = await service.getGroupedTotals(userId, {
+        groupBy: "payee",
+      });
+
+      // Largest first, as the read used to order them.
+      expect(result.map((r) => [r.name, r.convertedTotal])).toEqual([
+        ["Shop B", -112.5],
+        ["Cafe A", -12.5],
+      ]);
+    });
+
+    it("counts each group's provisional legs over its parts", async () => {
+      userPreferenceRepository.findOne.mockResolvedValue({
+        defaultCurrency: "CAD",
+      });
+      const part = (id: string | null, provisionalCount: string) => ({
+        id,
+        name: id === null ? null : "Groceries",
+        currencyCode: "CAD",
+        total: "80",
+        magnitude: "80",
+        count: "1",
+        provisionalCount,
+      });
+      mockQueryBuilder.getRawMany.mockResolvedValueOnce([
+        part("cat-1", "1"),
+        part("cat-1", "1"),
+        part(null, "0"),
+      ]);
+
+      const result = await service.getGroupedTotals(userId, {
+        groupBy: "category",
+      });
+
+      expect(mockQueryBuilder.addSelect).toHaveBeenCalledWith(
+        "COUNT(DISTINCT transaction.id) FILTER (WHERE splits.id IS NULL AND transaction.amountIsProvisional = true)",
+        "provisionalCount",
+      );
+      expect(result.map((r) => [r.id, r.provisionalCount])).toEqual([
+        ["cat-1", 2],
+        [null, 0],
+      ]);
+    });
+
+    it("converts a foreign group at its rows' own rates and dates (issue #2106)", async () => {
+      userPreferenceRepository.findOne.mockResolvedValue({
+        defaultCurrency: "CAD",
+      });
+      const part = (
+        id: string | null,
+        day: string,
+        total: string,
+        own?: { currency: string; rate: string },
+      ) => ({
+        id,
+        name: id === null ? null : "Groceries",
+        currencyCode: "USD",
+        fx_day: day,
+        fx_original_currency: own?.currency ?? null,
+        fx_exchange_rate: own?.rate ?? "1",
+        total,
+        magnitude: total.replace("-", ""),
+        count: "1",
+      });
+      mockQueryBuilder.getRawMany.mockResolvedValueOnce([
+        part("cat-1", "2026-01-12", "-100"),
+        // Settled into CAD at its own 1.30: 130 CAD, whatever the market said.
+        part("cat-1", "2026-06-12", "-100", {
+          currency: "CAD",
+          rate: "0.7692307692",
+        }),
+        part("cat-1", "2026-06-12", "-100"),
+        part(null, "2026-01-12", "-10"),
+      ]);
+      givenRates([
+        storedRate("USD", "CAD", 1.25, "2026-01-10"),
+        storedRate("USD", "CAD", 1.4, "2026-06-10"),
+      ]);
+
+      const result = await service.getGroupedTotals(userId, {
+        groupBy: "category",
+      });
+
+      expect(result).toEqual([
+        {
+          id: "cat-1",
+          name: "Groceries",
+          categoryType: null,
+          currencyCode: "USD",
+          total: -300,
+          count: 3,
+          provisionalCount: 0,
+          convertedCurrency: "CAD",
+          convertedTotal: -395,
+        },
+        {
+          id: null,
+          name: null,
+          categoryType: null,
+          currencyCode: "USD",
+          total: -10,
+          count: 1,
+          provisionalCount: 0,
+          convertedCurrency: "CAD",
+          convertedTotal: -12.5,
+        },
+      ]);
+      // One read of the filtered rows (issue #2130), split by day and own
+      // rate outside the reporting currency.
+      expect(mockQueryBuilder.getRawMany).toHaveBeenCalledTimes(1);
+      expect(mockQueryBuilder.setParameter).toHaveBeenCalledWith(
+        "fxReportingCurrency",
+        "CAD",
+      );
+    });
+
+    it("withholds a group's converted total while a part has no rate", async () => {
+      userPreferenceRepository.findOne.mockResolvedValue({
+        defaultCurrency: "CAD",
+      });
+      mockQueryBuilder.getRawMany.mockResolvedValueOnce([
+        {
+          id: "cat-1",
+          name: "Groceries",
+          currencyCode: "USD",
+          fx_day: "2026-01-12",
+          fx_original_currency: null,
+          fx_exchange_rate: "1",
+          total: "-100",
+          magnitude: "100",
+          count: "1",
+        },
+        // No rate on or before this day.
+        {
+          id: "cat-1",
+          name: "Groceries",
+          currencyCode: "USD",
+          fx_day: "2025-01-12",
+          fx_original_currency: null,
+          fx_exchange_rate: "1",
+          total: "20",
+          magnitude: "20",
+          count: "1",
+        },
+      ]);
+      givenRates([storedRate("USD", "CAD", 1.25, "2026-01-10")]);
+
+      const result = await service.getGroupedTotals(userId, {
+        groupBy: "category",
+      });
+
+      expect(result).toEqual([
+        expect.objectContaining({
+          id: "cat-1",
+          total: -80,
+          count: 2,
+          convertedTotal: null,
+        }),
       ]);
     });
 
@@ -3369,19 +5912,68 @@ describe("TransactionAnalyticsService", () => {
     });
 
     it("orders by absolute total and clamps the limit", async () => {
-      await service.getGroupedTotals(userId, {
+      // 600 payees in the reporting currency, the smallest first.
+      const rows = Array.from({ length: 600 }, (_, i) => ({
+        id: `payee-${i}`,
+        name: `Payee ${i}`,
+        currencyCode: "USD",
+        fx_day: null,
+        fx_original_currency: null,
+        fx_exchange_rate: null,
+        total: String(-(i + 1)),
+        magnitude: String(i + 1),
+        count: "1",
+      }));
+      mockQueryBuilder.getRawMany.mockResolvedValue(rows);
+
+      const clamped = await service.getGroupedTotals(userId, {
         groupBy: "payee",
         limit: 9999,
       });
 
-      expect(mockQueryBuilder.orderBy).toHaveBeenCalledWith(
+      expect(mockQueryBuilder.addSelect).toHaveBeenCalledWith(
         "SUM(ABS(COALESCE(splits.amount, transaction.amount)))",
-        "DESC",
+        "magnitude",
       );
-      expect(mockQueryBuilder.limit).toHaveBeenCalledWith(500);
+      expect(clamped).toHaveLength(500);
+      expect(clamped[0].id).toBe("payee-599");
+      expect(clamped[499].id).toBe("payee-100");
 
-      await service.getGroupedTotals(userId, { groupBy: "payee" });
-      expect(mockQueryBuilder.limit).toHaveBeenCalledWith(100);
+      const byDefault = await service.getGroupedTotals(userId, {
+        groupBy: "payee",
+      });
+      expect(byDefault).toHaveLength(100);
+    });
+
+    it("ranks a group by the magnitude of all its parts", async () => {
+      userPreferenceRepository.findOne.mockResolvedValue({
+        defaultCurrency: "CAD",
+      });
+      const part = (id: string, day: string, magnitude: string) => ({
+        id,
+        name: id,
+        currencyCode: "USD",
+        fx_day: day,
+        fx_original_currency: null,
+        fx_exchange_rate: "1",
+        total: `-${magnitude}`,
+        magnitude,
+        count: "1",
+      });
+      // "split" is 30 + 30 over two days: larger than "single"'s 50 once
+      // folded, though each of its parts is smaller.
+      mockQueryBuilder.getRawMany.mockResolvedValueOnce([
+        part("single", "2026-01-12", "50"),
+        part("split", "2026-01-12", "30"),
+        part("split", "2026-01-13", "30"),
+      ]);
+
+      const result = await service.getGroupedTotals(userId, {
+        groupBy: "payee",
+        limit: 1,
+      });
+
+      expect(result.map((r) => [r.id, r.total])).toEqual([["split", -60]]);
     });
 
     it("returns an empty array when nothing matches", async () => {
@@ -3431,10 +6023,72 @@ describe("TransactionAnalyticsService", () => {
   });
 
   describe("getTransactionBreakdownByTagKey", () => {
+    /**
+     * `readTopGroupParts` runs the grouped read as SQL of its own on the
+     * manager. Serve it from the query builder's mocked rows, each keyed as the
+     * read keys its group and bounded to the largest `limit` groups as the SQL
+     * bounds them; every other `query` is the rate history in `rates`.
+     */
+    let rates: unknown[] = [];
+    const givenRates = (rows: unknown[]) => {
+      rates = rows;
+    };
+    const routeGroupedRead = () => {
+      rates = [];
+      managerMock.query.mockImplementation(
+        async (sql: string, params: unknown[] = []) => {
+          if (!sql.includes("WITH parts")) return rates;
+          const magnitude = /SUM\(parts\."(\w+)"\)/.exec(sql)?.[1] ?? "total";
+          const limit = params[params.length - 1] as number;
+          const rows = (
+            (await mockQueryBuilder.getRawMany()) as Record<string, any>[]
+          ).map((row) => ({
+            ...row,
+            group_key:
+              "value" in row
+                ? `${row.value}|${row.currencyCode}`
+                : `${row.id ?? ""}#${row.name ?? ""}|${row.currencyCode}`,
+          }));
+          const sizes = new Map<string, number>();
+          for (const row of rows) {
+            sizes.set(
+              row.group_key,
+              (sizes.get(row.group_key) ?? 0) +
+                Math.abs(Number(row[magnitude])),
+            );
+          }
+          const kept = new Set(
+            [...sizes.entries()]
+              .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
+              .slice(0, limit)
+              .map(([key]) => key),
+          );
+          return rows.filter((row) => kept.has(row.group_key));
+        },
+      );
+    };
+
+    beforeEach(routeGroupedRead);
+
     it("maps per-currency rows keyed by the parsed tag value", async () => {
+      userPreferenceRepository.findOne.mockResolvedValue({
+        defaultCurrency: "CAD",
+      });
       mockQueryBuilder.getRawMany.mockResolvedValue([
-        { value: "usa", currencyCode: "CAD", total: "200", count: "2" },
-        { value: "poland", currencyCode: "CAD", total: "100", count: "1" },
+        {
+          value: "poland",
+          currencyCode: "CAD",
+          total: "100",
+          magnitude: "100",
+          count: "1",
+        },
+        {
+          value: "usa",
+          currencyCode: "CAD",
+          total: "200",
+          magnitude: "200",
+          count: "2",
+        },
       ]);
 
       const result = await service.getTransactionBreakdownByTagKey(
@@ -3444,23 +6098,86 @@ describe("TransactionAnalyticsService", () => {
       );
 
       expect(result).toEqual([
-        { id: "usa", name: "usa", currencyCode: "CAD", total: 200, count: 2 },
+        {
+          id: "usa",
+          name: "usa",
+          currencyCode: "CAD",
+          total: 200,
+          count: 2,
+          provisionalCount: 0,
+          convertedCurrency: "CAD",
+          convertedTotal: 200,
+        },
         {
           id: "poland",
           name: "poland",
           currencyCode: "CAD",
           total: 100,
           count: 1,
+          provisionalCount: 0,
+          convertedCurrency: "CAD",
+          convertedTotal: 100,
         },
       ]);
-      // Joins the transaction's tags and groups by value + currency.
+      // Each value counts its provisional legs, as the grouped totals do.
+      expect(mockQueryBuilder.addSelect).toHaveBeenCalledWith(
+        "COUNT(DISTINCT transaction.id) FILTER (WHERE splits.id IS NULL AND transaction.amountIsProvisional = true)",
+        "provisionalCount",
+      );
+      // Joins the posting's tags -- its row's and a split line's own -- and
+      // groups by value + currency (INV-REPORT-006).
       expect(mockQueryBuilder.innerJoin).toHaveBeenCalledWith(
-        "transaction.tags",
+        Tag,
         "brkTag",
+        expect.stringContaining("transaction_split_tags"),
       );
       expect(mockQueryBuilder.addGroupBy).toHaveBeenCalledWith(
         "transaction.currencyCode",
       );
+    });
+
+    it("converts a foreign value's parts at their own dates in the one read", async () => {
+      userPreferenceRepository.findOne.mockResolvedValue({
+        defaultCurrency: "CAD",
+      });
+      const part = (day: string, total: string) => ({
+        value: "usa",
+        currencyCode: "USD",
+        fx_day: day,
+        fx_original_currency: null,
+        fx_exchange_rate: "1",
+        total,
+        magnitude: total,
+        count: "1",
+      });
+      mockQueryBuilder.getRawMany.mockResolvedValueOnce([
+        part("2026-01-12", "100"),
+        part("2026-06-12", "100"),
+      ]);
+      givenRates([
+        storedRate("USD", "CAD", 1.25, "2026-01-10"),
+        storedRate("USD", "CAD", 1.4, "2026-06-10"),
+      ]);
+
+      const result = await service.getTransactionBreakdownByTagKey(
+        "user-1",
+        "country",
+        {},
+      );
+
+      expect(result).toEqual([
+        {
+          id: "usa",
+          name: "usa",
+          currencyCode: "USD",
+          total: 200,
+          count: 2,
+          provisionalCount: 0,
+          convertedCurrency: "CAD",
+          convertedTotal: 265,
+        },
+      ]);
+      expect(mockQueryBuilder.getRawMany).toHaveBeenCalledTimes(1);
     });
 
     it("binds the key (never interpolates it)", async () => {
@@ -3485,6 +6202,9 @@ describe("TransactionAnalyticsService", () => {
     });
 
     it("maps monthly rows per paid currency with numeric fee totals", async () => {
+      userPreferenceRepository.findOne.mockResolvedValue({
+        defaultCurrency: "CAD",
+      });
       mockQueryBuilder.getRawMany.mockResolvedValue([
         { month: "2026-01", currencyCode: "EUR", feeTotal: "12.5", count: "3" },
         { month: "2026-01", currencyCode: "USD", feeTotal: "0", count: "2" },
@@ -3493,11 +6213,115 @@ describe("TransactionAnalyticsService", () => {
 
       const result = await service.getFxFeeSummary(userId, "acc-1");
 
+      // The account is in the reporting currency, so the fee is its own figure.
+      const same = { convertedCurrency: "CAD" };
       expect(result).toEqual([
-        { month: "2026-01", currencyCode: "EUR", feeTotal: 12.5, count: 3 },
-        { month: "2026-01", currencyCode: "USD", feeTotal: 0, count: 2 },
-        { month: "2026-02", currencyCode: "EUR", feeTotal: 4.25, count: 1 },
+        {
+          month: "2026-01",
+          currencyCode: "EUR",
+          feeTotal: 12.5,
+          count: 3,
+          ...same,
+          convertedFeeTotal: 12.5,
+        },
+        {
+          month: "2026-01",
+          currencyCode: "USD",
+          feeTotal: 0,
+          count: 2,
+          ...same,
+          convertedFeeTotal: 0,
+        },
+        {
+          month: "2026-02",
+          currencyCode: "EUR",
+          feeTotal: 4.25,
+          count: 1,
+          ...same,
+          convertedFeeTotal: 4.25,
+        },
       ]);
+    });
+
+    it("converts a foreign account's fees at each transaction's own date (issue #2106)", async () => {
+      userPreferenceRepository.findOne.mockResolvedValue({
+        defaultCurrency: "USD",
+      });
+      mockQueryBuilder.getRawMany
+        .mockResolvedValueOnce([
+          { month: "2026-01", currencyCode: "EUR", feeTotal: "20", count: "2" },
+        ])
+        .mockResolvedValueOnce([
+          {
+            month: "2026-01",
+            currencyCode: "EUR",
+            txDate: "2026-01-05",
+            exchangeRate: "1.5",
+            feeTotal: "10",
+          },
+          {
+            month: "2026-01",
+            currencyCode: "EUR",
+            txDate: "2026-01-25",
+            exchangeRate: "1.5",
+            feeTotal: "10",
+          },
+        ]);
+      managerMock.query.mockResolvedValue([
+        storedRate("USD", "CAD", 1.25, "2026-01-04"),
+        storedRate("USD", "CAD", 1.6, "2026-01-24"),
+      ]);
+
+      const result = await service.getFxFeeSummary(userId, "acc-1");
+
+      // 10 CAD at 1.25 plus 10 CAD at 1.60 per USD.
+      expect(result).toEqual([
+        {
+          month: "2026-01",
+          currencyCode: "EUR",
+          feeTotal: 20,
+          count: 2,
+          convertedCurrency: "USD",
+          convertedFeeTotal: 14.25,
+        },
+      ]);
+    });
+
+    it("reads a converted fee total once at the reporting currency's places (issue #2413)", async () => {
+      userPreferenceRepository.findOne.mockResolvedValue({
+        defaultCurrency: "USD",
+      });
+      mockQueryBuilder.getRawMany
+        .mockResolvedValueOnce([
+          {
+            month: "2026-01",
+            currencyCode: "EUR",
+            feeTotal: "3.1312",
+            count: "1",
+          },
+        ])
+        .mockResolvedValueOnce([
+          {
+            month: "2026-01",
+            currencyCode: "EUR",
+            txDate: "2026-01-05",
+            exchangeRate: "1.5",
+            feeTotal: "3.1312",
+          },
+        ]);
+      managerMock.query.mockResolvedValue([
+        storedRate("USD", "CAD", 1.25, "2026-01-04"),
+      ]);
+
+      const result = await service.getFxFeeSummary(userId, "acc-1");
+
+      // 3.1312 CAD at 1.25 is 2.50496 USD, read once at USD's two places:
+      // 2.50, where four places then two read 2.505 and 2.51. No page adds
+      // these rows any more; the report's totals come from getFxFeeTotals.
+      // The fee in the account's own currency is the posted figure and keeps
+      // its precision.
+      expect(result[0].convertedFeeTotal).toBe(2.5);
+      expect(result[0].feeTotal).toBe(3.1312);
     });
 
     it("scopes to the user and account and excludes void and child rows", async () => {
@@ -3540,11 +6364,183 @@ describe("TransactionAnalyticsService", () => {
       const expr = feeSelect[0] as string;
       // The fee is folded into amount for both ordinary and split entries.
       expect(expr).toContain(
-        "ROUND(transaction.originalAmount * transaction.exchangeRate, 4) - transaction.amount",
+        "ROUND(transaction.originalAmount * transaction.exchangeRate, CAST(:feeDecimals AS int)) - transaction.amount",
+      );
+      // A fiat account re-derives the base at the four places it always did.
+      expect(mockQueryBuilder.setParameter).toHaveBeenCalledWith(
+        "feeDecimals",
+        4,
       );
       // No dependency on any fee-split join.
       expect(expr).not.toContain("fxFeeSplit");
       expect(mockQueryBuilder.leftJoin).not.toHaveBeenCalled();
+    });
+
+    it("re-derives a BTC account's fee at the coin's eight places (INV-MONEY-001)", async () => {
+      accountsRepository.findOne.mockResolvedValue({
+        id: "acc-1",
+        currencyCode: "BTC",
+      });
+      mockQueryBuilder.getRawMany.mockResolvedValue([
+        {
+          month: "2026-03",
+          currencyCode: "CAD",
+          feeTotal: "0.00002500",
+          count: "1",
+        },
+      ]);
+
+      const result = await service.getFxFeeSummary(userId, "acc-1");
+
+      expect(mockQueryBuilder.setParameter).toHaveBeenCalledWith(
+        "feeDecimals",
+        8,
+      );
+      // A 2,500-sat fee, which four places read as zero.
+      expect(result).toMatchObject([
+        { month: "2026-03", currencyCode: "CAD", feeTotal: 0.000025, count: 1 },
+      ]);
+    });
+  });
+
+  describe("getFxFeeTotals", () => {
+    const feeRow = (month: string, txDate: string, feeTotal: string) => ({
+      month,
+      currencyCode: "EUR",
+      txDate,
+      exchangeRate: "1.5",
+      feeTotal,
+      count: "1",
+    });
+
+    // Three CAD fees of 3.1312 at 1.25 CAD per USD are 2.50496 USD each: the
+    // page added the three rows' readings into a quarter and a grand total of
+    // 7.50 where the fees come to 7.51 (issue #2413).
+    it("folds every fee before reading a column, the total or an average", async () => {
+      userPreferenceRepository.findOne.mockResolvedValue({
+        defaultCurrency: "USD",
+      });
+      accountsRepository.find = jest.fn().mockResolvedValue([
+        { id: "acc-cad", currencyCode: "CAD" },
+        { id: "acc-usd", currencyCode: "USD" },
+      ]);
+      mockQueryBuilder.getRawMany
+        .mockResolvedValueOnce([
+          feeRow("2026-01", "2026-01-05", "3.1312"),
+          feeRow("2026-02", "2026-02-05", "3.1312"),
+          feeRow("2026-03", "2026-03-05", "3.1312"),
+        ])
+        .mockResolvedValueOnce([]);
+      managerMock.query.mockResolvedValue([
+        storedRate("USD", "CAD", 1.25, "2026-01-04"),
+        storedRate("USD", "CAD", 1.25, "2026-02-04"),
+        storedRate("USD", "CAD", 1.25, "2026-03-04"),
+      ]);
+
+      const result = await service.getFxFeeTotals(userId, [
+        "acc-cad",
+        "acc-usd",
+      ]);
+
+      expect(result.currency).toBe("USD");
+      expect(result.total).toBe(7.51);
+      expect(result.count).toBe(3);
+      expect(
+        result.byGranularity.month.buckets.map((bucket) => bucket.total),
+      ).toEqual([2.5, 2.5, 2.5]);
+      expect(result.byGranularity.quarter.buckets[0].total).toBe(7.51);
+      expect(result.missingCurrencies).toEqual([]);
+      expect(result.excludedCount).toBe(0);
+    });
+
+    it("keeps one shared account currency unconverted", async () => {
+      userPreferenceRepository.findOne.mockResolvedValue({
+        defaultCurrency: "USD",
+      });
+      accountsRepository.find = jest.fn().mockResolvedValue([
+        { id: "acc-1", currencyCode: "CAD" },
+        { id: "acc-2", currencyCode: "CAD" },
+      ]);
+      mockQueryBuilder.getRawMany
+        .mockResolvedValueOnce([feeRow("2026-01", "2026-01-05", "1.005")])
+        .mockResolvedValueOnce([feeRow("2026-01", "2026-01-09", "1.005")]);
+
+      const result = await service.getFxFeeTotals(userId, ["acc-1", "acc-2"]);
+
+      expect(result.currency).toBe("CAD");
+      expect(result.total).toBe(2.01);
+      expect(result.byGranularity.month.buckets).toEqual([
+        {
+          key: "2026-01",
+          periodStart: "2026-01-01",
+          total: 2.01,
+          knownTotal: 2.01,
+          count: 2,
+        },
+      ]);
+      expect(managerMock.query).not.toHaveBeenCalled();
+    });
+
+    it("leaves out a month's fees with no rate, naming the account's currency", async () => {
+      userPreferenceRepository.findOne.mockResolvedValue({
+        defaultCurrency: "USD",
+      });
+      accountsRepository.find = jest.fn().mockResolvedValue([
+        { id: "acc-cad", currencyCode: "CAD" },
+        { id: "acc-usd", currencyCode: "USD" },
+      ]);
+      mockQueryBuilder.getRawMany
+        .mockResolvedValueOnce([feeRow("2026-01", "2026-01-05", "5")])
+        .mockResolvedValueOnce([feeRow("2026-01", "2026-01-05", "2")]);
+
+      const result = await service.getFxFeeTotals(userId, [
+        "acc-cad",
+        "acc-usd",
+      ]);
+
+      // The USD fee alone is a subtotal: no figure over January is a total.
+      expect(result.total).toBeNull();
+      expect(result.knownTotal).toBe(2);
+      expect(result.byGranularity.month.buckets).toEqual([
+        expect.objectContaining({ key: "2026-01", total: null, knownTotal: 2 }),
+      ]);
+      expect(result.byGranularity.month.periodAverage).toBeNull();
+      expect(result.byGranularity.month.knownPeriodAverage).toBe(2);
+      expect(result.missingCurrencies).toEqual(["CAD"]);
+      expect(result.excludedCount).toBe(1);
+      expect(JSON.stringify(result)).not.toContain('"knownTotal":7');
+    });
+
+    it("narrows to the paid currencies asked for and scopes to the user", async () => {
+      accountsRepository.find = jest
+        .fn()
+        .mockResolvedValue([{ id: "acc-1", currencyCode: "CAD" }]);
+
+      await service.getFxFeeTotals(userId, ["acc-1"], ["EUR"]);
+
+      expect(accountsRepository.find).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ userId }),
+        }),
+      );
+      expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
+        "transaction.originalCurrencyCode IN (:...currencyCodes)",
+        { currencyCodes: ["EUR"] },
+      );
+      expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
+        "transaction.status != :voidStatus",
+        { voidStatus: "VOID" },
+      );
+    });
+
+    it("answers no figures for no accounts without reading any", async () => {
+      accountsRepository.find = jest.fn();
+
+      const result = await service.getFxFeeTotals(userId, []);
+
+      expect(accountsRepository.find).not.toHaveBeenCalled();
+      expect(result.total).toBe(0);
+      expect(result.byGranularity.year.buckets).toEqual([]);
     });
   });
 });

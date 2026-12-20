@@ -49,6 +49,10 @@ export const NOTIFICATION_EMAIL_MESSAGES = {
   "bankSync.importedNoneTitle": "{{ institution }}: no new transactions",
   "bankSync.importedNoneMessage":
     "The daily sync of {{ institution }} found no new transactions.",
+  "bankSync.duplicatesHeldTitle":
+    "{{ institution }}: possible duplicates to review",
+  "bankSync.duplicatesHeldMessage":
+    "The daily sync of {{ institution }} held back transactions that look like ones already in your accounts: {{ held }}. Open bank sync settings to decide what to do with them.",
   "emailReceiptsAttention.title": "Email receipts need attention",
   "emailReceiptsAttention.message":
     "Your receipts inbox holds {{ noParser }} without a profile and {{ parseFailed }} that their profile did not recognize. Open to review.",
@@ -64,6 +68,15 @@ export const NOTIFICATION_EMAIL_MESSAGES = {
   "warranty.todayTitle": "{{ name }}: warranty expires today",
   "warranty.todayMessage":
     "The warranty for {{ name }} expires today, {{ date }}. Open to review its documents or record a claim.",
+  "security.oauthTitle": "New app connected: {{ clientName }}",
+  "security.oauthMessage":
+    "The application {{ clientName }} was just granted access to your Monize account. If this wasn't you, change your password now: that revokes every connected application's access.",
+  "security.oauthConnectedTitle": "New app connected to your Monize account",
+  "security.oauthConnectedMessage":
+    "An application calling itself {{ clientName }} was granted access, and its authorizations go to {{ destination }}. If this wasn't you, revoke it in Settings under Connected Apps.",
+  "security.relayTitle": "A new connection answered your AI chat",
+  "security.relayMessage":
+    "A connection that has not answered your Monize AI chat before just picked up a prompt. If you did not connect this assistant, change your password.",
   "payrollDeduction.resetTitle": "{{ category }}: confirm next year's maximum",
   "payrollDeduction.resetMessage":
     "The {{ category }} deduction on {{ bill }} resets on {{ date }}. Update the yearly maximum if it changes; otherwise {{ amount }} applies again.",
@@ -107,6 +120,7 @@ export const NOTIFICATION_EMAIL_MESSAGES = {
   "system.scheduledPostFailed.title": "{{ name }} could not be posted",
   "system.scheduledPostFailed.message":
     "Your scheduled transaction due {{ date }} did not post automatically: {{ error }}. You can post it manually from Bills.",
+  "budget.floatLineName": "Float",
   "budget.overTitle": "{{ category }} is over budget",
   "budget.overMessage":
     "You have spent {{ amount }} of your {{ limit }} budget for {{ category }} ({{ percent }}%).",
@@ -122,7 +136,12 @@ export const NOTIFICATION_EMAIL_MESSAGES = {
     'The "{{ group }}" flex group has used {{ spent }} of its combined {{ budgeted }} budget ({{ percent }}%).',
   "budget.incomeTitle": "Income below expected",
   "budget.incomeMessage":
-    "Your actual income ({{ actual }}) is at {{ ratio }}% of expected income ({{ expected }}) at this point in the period.",
+    "Your total budget funding ({{ actual }}) is at {{ ratio }}% of expected income ({{ expected }}) at this point in the period.",
+  "budget.netActivityTitle": "Budget activity",
+  "budget.netSpendingMessage":
+    "Net spending: {{ spent }}. Budget: {{ budgeted }}.",
+  "budget.netIncomeMessage":
+    "Net budget funding: {{ actual }}. Expected income to date: {{ expected }}.",
   "budget.milestoneTitle": "Budget on track",
   "budget.milestoneMessage":
     "You are {{ progress }}% through the period and have only used {{ percent }}% of your total budget. Keep it up!",
@@ -149,6 +168,8 @@ export const NOTIFICATION_EMAIL_MESSAGES = {
   "bond.reason.TERMS_INCOMPLETE": "the terms of the series are incomplete",
   "bond.reason.PURCHASE_OUTSIDE_SALE_WINDOW":
     "a purchase date is outside the sale window of the series",
+  "bond.reason.PURCHASE_AFTER_MATURITY":
+    "a purchase date is on or after the maturity of the series",
   "bond.reason.other": "it cannot be worked out from the data stored",
   "bond.benchmarkTitle": "{{ benchmark }}: new observation {{ observation }}",
   "bond.benchmarkMessage":
@@ -168,6 +189,8 @@ export const NOTIFICATION_EMAIL_MESSAGES = {
     "the terms of {{ series }} are incomplete; refresh the series on the bond page",
   "bond.cause.purchase":
     "a purchase of {{ series }} on {{ date }} is outside its sale window ({{ from }} to {{ to }}); correct the purchase date",
+  "bond.cause.purchaseAfterMaturity":
+    "a purchase of {{ series }} on {{ date }} is on or after its maturity ({{ maturity }}); correct the purchase date",
   "bond.cause.lots":
     "the lots cannot be derived from the ledger ({{ code }}); correct the ledger",
   "bond.cause.lotsRow":

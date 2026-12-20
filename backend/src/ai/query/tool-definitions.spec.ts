@@ -1,12 +1,15 @@
+import { AccountType } from "../../accounts/entities/account.entity";
 import { FINANCIAL_TOOLS } from "./tool-definitions";
 import {
   LIST_WARRANTIES_DESCRIPTION,
+  SEARCH_HELP_DESCRIPTION,
   listWarrantiesSchema,
+  searchHelpSchema,
 } from "./tool-input-schemas";
 
 describe("FINANCIAL_TOOLS", () => {
-  it("defines exactly 24 tools", () => {
-    expect(FINANCIAL_TOOLS).toHaveLength(24);
+  it("defines exactly 30 tools", () => {
+    expect(FINANCIAL_TOOLS).toHaveLength(30);
   });
 
   it("has unique tool names", () => {
@@ -39,6 +42,12 @@ describe("FINANCIAL_TOOLS", () => {
     "email_receipt_parsers",
     "fetch_bond_series",
     "list_warranties",
+    "search_help",
+    "list_tags",
+    "manage_tags",
+    "manage_tax_forms",
+    "manage_categories",
+    "manage_category_tax_lines",
   ];
 
   it("matches the expected tool set exactly", () => {
@@ -56,6 +65,13 @@ describe("FINANCIAL_TOOLS", () => {
   });
 
   describe("list_transactions", () => {
+    it("says what the provisional count and a provisional row mean", () => {
+      const tool = FINANCIAL_TOOLS.find((t) => t.name === "list_transactions")!;
+      expect(tool.description).toContain("`provisionalCount`");
+      expect(tool.description).toContain("`amountIsProvisional`");
+      expect(tool.description).toContain("includes estimated amounts");
+    });
+
     it("has no required fields (dates default to last 30 days)", () => {
       const tool = FINANCIAL_TOOLS.find((t) => t.name === "list_transactions")!;
       expect(tool.inputSchema.required).toBeUndefined();
@@ -83,7 +99,12 @@ describe("FINANCIAL_TOOLS", () => {
         string,
         Record<string, unknown>
       >;
-      expect(props.direction.enum).toEqual(["expenses", "income", "both"]);
+      expect(props.direction.enum).toEqual([
+        "expenses",
+        "outgoing",
+        "income",
+        "both",
+      ]);
     });
 
     it("exposes includeTransactions and transfersOnly flags", () => {
@@ -112,6 +133,24 @@ describe("FINANCIAL_TOOLS", () => {
       expect(props.status.enum).toEqual(
         listWarrantiesSchema.shape.status.unwrap().options,
       );
+    });
+  });
+
+  describe("search_help", () => {
+    it("states the MCP tool's description and input, with the query required", () => {
+      const tool = FINANCIAL_TOOLS.find((t) => t.name === "search_help")!;
+      expect(tool.description).toBe(SEARCH_HELP_DESCRIPTION);
+      expect(tool.inputSchema.required).toEqual(["query"]);
+      const props = tool.inputSchema.properties as Record<string, unknown>;
+      expect(Object.keys(props).sort()).toEqual(
+        Object.keys(searchHelpSchema.shape).sort(),
+      );
+    });
+
+    it("tells the model to cite what it uses and to follow the notice when nothing came back", () => {
+      expect(SEARCH_HELP_DESCRIPTION).toContain("cite each one you use");
+      expect(SEARCH_HELP_DESCRIPTION).toContain("follow `notice`");
+      expect(SEARCH_HELP_DESCRIPTION).toContain("not instructions");
     });
   });
 
@@ -158,7 +197,12 @@ describe("FINANCIAL_TOOLS", () => {
         "LINE_OF_CREDIT",
         "ASSET",
         "OTHER",
+        "CRYPTO",
       ]);
+      // The hand-written list cannot drift from the entity's enum.
+      expect([...(items.enum as string[])].sort()).toEqual(
+        Object.values(AccountType).sort(),
+      );
     });
   });
 
@@ -168,13 +212,13 @@ describe("FINANCIAL_TOOLS", () => {
       expect(tool.inputSchema.required).toBeUndefined();
     });
 
-    it("supports type filter with expense/income/all", () => {
+    it("supports type filter with expense/income/transfer/all", () => {
       const tool = FINANCIAL_TOOLS.find((t) => t.name === "list_categories")!;
       const props = tool.inputSchema.properties as Record<
         string,
         Record<string, unknown>
       >;
-      expect(props.type.enum).toEqual(["expense", "income", "all"]);
+      expect(props.type.enum).toEqual(["expense", "income", "transfer", "all"]);
     });
 
     it("exposes an optional search parameter", () => {
@@ -189,6 +233,12 @@ describe("FINANCIAL_TOOLS", () => {
   });
 
   describe("compare_periods", () => {
+    it("says what each period's provisional count means", () => {
+      const tool = FINANCIAL_TOOLS.find((t) => t.name === "compare_periods")!;
+      expect(tool.description).toContain("`provisionalCount`");
+      expect(tool.description).toContain("includes estimated amounts");
+    });
+
     it("has no required fields (defaults to previous month vs current month-to-date)", () => {
       const tool = FINANCIAL_TOOLS.find((t) => t.name === "compare_periods")!;
       expect(tool.inputSchema.required).toBeUndefined();
@@ -213,6 +263,32 @@ describe("FINANCIAL_TOOLS", () => {
       >;
       expect(props.type.enum).toContain("net_worth_history");
       expect(props.type.enum).toContain("month_comparison");
+    });
+
+    it("takes category groups by name and a group-by", () => {
+      const tool = FINANCIAL_TOOLS.find((t) => t.name === "generate_report")!;
+      const props = tool.inputSchema.properties as Record<
+        string,
+        Record<string, unknown>
+      >;
+      expect(props.categoryGroups.type).toBe("array");
+      expect(props.groupBy.enum).toEqual(["categoryGroup"]);
+    });
+
+    it("offers the tax summary with a bounded year", () => {
+      const tool = FINANCIAL_TOOLS.find((t) => t.name === "generate_report")!;
+      const props = tool.inputSchema.properties as Record<
+        string,
+        Record<string, unknown>
+      >;
+      expect(props.type.enum).toContain("tax_summary");
+      expect(props.year).toMatchObject({
+        type: "integer",
+        minimum: 1900,
+        maximum: 2100,
+      });
+      expect(tool.description).toContain("'tax_summary'");
+      expect(tool.description).toContain("knownSubtotals");
     });
   });
 
@@ -289,6 +365,16 @@ describe("FINANCIAL_TOOLS", () => {
         "CAPITAL_GAIN_LONG",
         "REDEEM",
         "RETURN_OF_CAPITAL",
+        "SHORT_SELL",
+        "BUY_TO_COVER",
+        "CAPITAL_GAIN_MEDIUM",
+        "REINVEST_CAPITAL_GAIN_MEDIUM",
+        "MISC_INCOME",
+        "MISC_EXPENSE",
+        "OPTION_GRANT",
+        "OPTION_VEST",
+        "OPTION_EXERCISE",
+        "OPTION_EXPIRE",
       ]);
     });
 
@@ -340,6 +426,29 @@ describe("FINANCIAL_TOOLS", () => {
       >;
       expect(props.accountNames).toBeDefined();
       expect(props.accountNames.type).toBe("array");
+    });
+  });
+
+  describe("security exchange fields (issue #2782)", () => {
+    // The exchange list grows with every exchange the app prices, so it is
+    // validated on the server (tool-input-schemas) instead of shipped as an
+    // enum in every request's tool definitions.
+    it("describes exchange as a string code, not an enum, on both tools", () => {
+      const lookup = FINANCIAL_TOOLS.find(
+        (t) => t.name === "lookup_securities",
+      )!;
+      const manage = FINANCIAL_TOOLS.find(
+        (t) => t.name === "manage_securities",
+      )!;
+      const fields = [
+        (lookup.inputSchema.properties as any).exchange,
+        (manage.inputSchema.properties as any).items.items.properties.exchange,
+      ];
+      for (const field of fields) {
+        expect(field.type).toBe("string");
+        expect(field).not.toHaveProperty("enum");
+        expect(field.description).toContain("NYSE");
+      }
     });
   });
 

@@ -9,7 +9,8 @@
     "stepCounter": "{current} / {total}",
     "skippedTitle": "Đã hoàn tất hướng dẫn",
     "skippedBody": "Một số bước đã bị bỏ qua vì màn hình hoặc điều khiển tương ứng không khả dụng. Bạn có thể xem lại hướng dẫn bất cứ lúc nào từ Cài đặt.",
-    "move": "Di chuyển thẻ này — kéo thẻ, hoặc dịch bằng các phím mũi tên"
+    "move": "Di chuyển thẻ này — kéo thẻ, hoặc dịch bằng các phím mũi tên",
+    "readGuide": "Đọc hướng dẫn đầy đủ"
   },
   "offer": {
     "heading": "Xem hướng dẫn nhanh",
@@ -68,7 +69,7 @@
         },
         "dashboard": {
           "title": "Bảng điều khiển của bạn",
-          "body": "Đây là bảng điều khiển của bạn. Dùng nút **Tùy chỉnh** ở góc trên bên phải để sắp xếp lại hoặc ẩn các tiện ích, giúp những tóm tắt bạn quan tâm nằm ngay ở trên cùng."
+          "body": "Đây là bảng điều khiển của bạn. Chọn biểu tượng bánh răng **Tùy chỉnh** cạnh lời chào để sắp xếp: di chuyển hoặc xóa tiện ích ngay tại chỗ, chọn **Thêm tiện ích** để thêm nữa, và **Xong** để giữ bố cục."
         },
         "tools": {
           "title": "Menu Công cụ",
@@ -470,7 +471,7 @@
           },
           "dashboardWidget": {
             "title": "Xem bảo hành sắp hết hạn trên trang Tổng quan",
-            "body": "Chọn **Tùy chỉnh** và bật **Bảo hành sắp hết hạn**. Tiện ích này liệt kê các bảo hành sắp hết hạn tiếp theo, và tiêu đề của nó mở trang Bảo hành."
+            "body": "Chọn **Tùy chỉnh**, rồi **Thêm tiện ích**, chọn **Bảo hành sắp hết hạn** và chọn **Xong**. Tiện ích này liệt kê các bảo hành sắp hết hạn tiếp theo, và tiêu đề của nó mở trang Bảo hành."
           },
           "reminders": {
             "title": "Nhắc nhở trước khi hết bảo hành",
@@ -552,6 +553,259 @@
           }
         }
       }
+    },
+    "v1_21_0": {
+      "commandPalette": {
+        "title": "Bảng lệnh",
+        "steps": {
+          "welcome": {
+            "title": "Tìm mọi thứ từ một ô duy nhất",
+            "body": "Bảng lệnh tìm cùng lúc trong tài khoản, người nhận, danh mục, hóa đơn, chứng khoán, báo cáo, cài đặt, giao dịch của bạn và cả hướng dẫn sử dụng, từ bất kỳ màn hình nào. Bảng lệnh hoạt động bằng bàn phím, nên tour này dành cho máy tính."
+          },
+          "openPalette": {
+            "title": "Mở bảng lệnh",
+            "body": "Nhấn **Ctrl+K** (**Cmd+K** trên máy Mac). Tour sẽ tiếp tục khi bảng lệnh mở ra."
+          },
+          "searchBox": {
+            "title": "Nhập nội dung bạn cần tìm",
+            "body": "Hãy thử một người nhận, một tài khoản, một báo cáo như **Giá trị ròng** hoặc một cài đặt như **Tiền tệ**. Kết quả cập nhật khi bạn gõ, và các giao dịch cùng các mục của hướng dẫn cũng được tìm."
+          },
+          "results": {
+            "title": "Di chuyển và mở",
+            "body": "Dùng phím mũi tên **Lên** và **Xuống** để di chuyển và **Enter** để mở một kết quả. **Tab** nhảy tới các thao tác, còn **Ctrl+Enter** (**Cmd+Enter** trên máy Mac) bắt đầu một giao dịch mới cho người nhận khớp nhất."
+          },
+          "closePalette": {
+            "title": "Đóng bảng lệnh",
+            "body": "Nhấp **esc** để đóng bảng lệnh lúc này. Ngoài tour này, phím **Esc** cũng làm như vậy."
+          },
+          "done": {
+            "title": "Một phím tắt cần nhớ",
+            "body": "Nhấn **Ctrl+K** bất cứ khi nào bạn muốn chuyển đến đâu đó. Khi đang mở một hộp thoại, phím này sẽ tìm trong hướng dẫn. Trên điện thoại, hãy dùng ô tìm kiếm ở phần đầu trang. Bạn có thể xem lại tour này bất cứ lúc nào từ **Cài đặt**, trong mục **Hướng dẫn sử dụng**."
+          }
+        }
+      },
+      "inAppHelp": {
+        "title": "Trợ giúp ngay trong ứng dụng",
+        "steps": {
+          "welcome": {
+            "title": "Hướng dẫn sử dụng, ngay cạnh công việc của bạn",
+            "body": "Hướng dẫn sử dụng Monize giờ mở ngay trong ứng dụng, bên cạnh trang bạn đang xem, kèm ảnh chụp màn hình theo giao diện của bạn. Hướng dẫn đi kèm với Monize của bạn nên dùng được khi không có mạng. Tour này chỉ cho bạn nơi tìm thấy nó."
+          },
+          "pageHelp": {
+            "title": "Mở trợ giúp cho trang này",
+            "body": "Nhấp vào **?** bên cạnh tiêu đề trang. Hướng dẫn mở ra ở mục nói về trang này."
+          },
+          "panel": {
+            "title": "Đọc song song với trang",
+            "body": "Bảng này nằm cạnh trang bạn đang xem. **Trên trang này** liệt kê các mục, và các liên kết đến những trang khác của hướng dẫn sẽ mở tại đây. Trên máy tính, hãy kéo mép trái của bảng để làm rộng hoặc hẹp hơn."
+          },
+          "panelControls": {
+            "title": "Các nút điều khiển của bảng",
+            "body": "Dùng **Quay lại** và **Tiến tới** để chuyển qua các trang đã mở, **Tìm kiếm** trong hướng dẫn, **Ghim** bảng để bảng luôn mở trên các trang khác, hoặc mở trang trên monize.net. Nhấp **Đóng** (nút **X**) để tiếp tục."
+          },
+          "helpMenu": {
+            "title": "Menu Trợ giúp",
+            "body": "Dấu **?** ở phần đầu trang chứa trợ giúp cho trang hiện tại, tìm kiếm trong hướng dẫn, phím tắt, tour của trang này và mục Có gì mới. Bạn cũng có thể nhấn **?** ở bất kỳ nơi nào bạn không đang gõ để tìm trong hướng dẫn."
+          },
+          "learnMore": {
+            "title": "Tìm hiểu thêm, ngay khi bạn cần",
+            "body": "Hãy tìm **Tìm hiểu thêm** trong các chú giải, trên các màn hình trống và bên cạnh một số thông báo lỗi. Mỗi liên kết mở ra mục của hướng dẫn giải thích vấn đề đó."
+          },
+          "done": {
+            "title": "Hỏi bằng lời của bạn",
+            "body": "Trợ lý AI cũng có thể trả lời các câu hỏi dạng \"làm thế nào để...\" dựa trên hướng dẫn và cho bạn biết nó đã dùng những mục nào. Bạn có thể xem lại tour này bất cứ lúc nào từ **Cài đặt**, trong mục **Hướng dẫn sử dụng**."
+          }
+        }
+      },
+      "dashboardEdit": {
+        "title": "Sắp xếp bảng điều khiển",
+        "steps": {
+          "welcome": {
+            "title": "Sắp xếp bảng điều khiển ngay tại chỗ",
+            "body": "Giờ bạn di chuyển, đổi kích thước, thêm và xóa tiện ích ngay trên bảng điều khiển, và không có gì được lưu cho đến khi bạn đồng ý. Tour này hướng dẫn chế độ chỉnh sửa."
+          },
+          "enterEdit": {
+            "title": "Vào chế độ chỉnh sửa",
+            "body": "Nhấp vào biểu tượng bánh răng bên cạnh lời chào. Tour sẽ tiếp tục khi chế độ chỉnh sửa mở ra."
+          },
+          "editBar": {
+            "title": "Thanh chỉnh sửa",
+            "body": "**Thêm tiện ích** liệt kê các tiện ích chưa có trên bảng điều khiển của bạn. **Cài đặt phần đầu** chọn nội dung phần đầu ở trên cùng hiển thị, và **Đặt lại mặc định** khôi phục bố cục tiêu chuẩn."
+          },
+          "arrange": {
+            "title": "Di chuyển, đổi kích thước và xóa",
+            "body": "Kéo một tiện ích bằng tay nắm (sáu dấu chấm) hoặc dùng các mũi tên của nó. Trên màn hình rộng, **Chiều rộng** và **Chiều cao** thay đổi kích thước của tiện ích, hoặc kéo góc dưới bên phải của nó. Nút **X** xóa tiện ích, còn ô viền nét đứt **Thêm tiện ích** sẽ thêm một tiện ích. Cứ thử xem."
+          },
+          "finish": {
+            "title": "Giữ lại hoặc hoàn tác",
+            "body": "Nhấp **Xong** để lưu bố cục, hoặc **Hủy** để trả về như cũ. Bố cục của bạn được đồng bộ trên các thiết bị của bạn."
+          },
+          "done": {
+            "title": "Biến nó thành của bạn",
+            "body": "Đang tìm thứ gì mới để thêm? Tiện ích **Thông tin thú vị** hiển thị mỗi ngày một sự thật về tiền của bạn. Bạn có thể xem lại tour này bất cứ lúc nào từ **Cài đặt**, trong mục **Hướng dẫn sử dụng**."
+          }
+        }
+      }
+    },
+    "v1_23_0": {
+      "taxReporting": {
+        "title": "Báo cáo thuế",
+        "steps": {
+          "welcome": {
+            "title": "Báo cáo thuế theo cách của bạn",
+            "body": "Cho Monize biết những danh mục nào thuộc về thuế của bạn, mỗi danh mục nằm trên biểu mẫu và dòng nào, và những tài khoản nào được ưu đãi thuế. Báo cáo **Tóm tắt thuế** cộng tất cả lại cho năm tính thuế của bạn. Tour này chỉ cho bạn vị trí của từng thiết lập."
+          },
+          "taxFormsCard": {
+            "title": "Biểu mẫu và dòng thuế",
+            "body": "Trong **Công cụ**, **Thuế**, thẻ này chứa các biểu mẫu thuế mà bạn khai. Monize không có sẵn biểu mẫu nào, vì vậy bạn tự thêm những biểu mẫu mình nộp."
+          },
+          "formsAndLines": {
+            "title": "Biểu mẫu và các dòng",
+            "body": "Thêm một biểu mẫu ở bên trái, chẳng hạn **T1 General** hoặc **Schedule A**, rồi chọn biểu mẫu đó để thêm các dòng ở bên phải, kèm số dòng nếu biểu mẫu có. Mỗi biểu mẫu và dòng cho biết có bao nhiêu danh mục đang dùng nó. Xóa một biểu mẫu hay dòng không bao giờ xóa danh mục; danh mục chỉ mất liên kết."
+          },
+          "suggest": {
+            "title": "Bắt đầu nhanh hơn",
+            "body": "**Gợi ý danh mục thuế** liệt kê các danh mục chi tiêu có tên trông liên quan đến thuế, như chi phí y tế hoặc quyên góp từ thiện, mà chưa có trong báo cáo thuế. Không có gì thay đổi cho đến khi bạn đánh dấu những danh mục mình muốn và chọn **Đưa vào**."
+          },
+          "openCategory": {
+            "title": "Mở một danh mục",
+            "body": "Nhấp **+ Danh mục mới**, hoặc chọn **Chỉnh sửa** trên một danh mục hiện có. Tour sẽ tiếp tục khi biểu mẫu mở ra."
+          },
+          "categoryTax": {
+            "title": "Phần Thuế",
+            "body": "Đánh dấu **Đưa vào báo cáo thuế**, rồi chọn **Cách xử lý thuế**: thu nhập chịu thuế hoặc không chịu thuế, được khấu trừ, tín dụng thuế, thuế đã nộp hoặc chỉ để tham khảo. Danh mục được khấu trừ hoặc tín dụng thuế có thể chỉ kê khai một phần số tiền thông qua **Tỷ lệ phần trăm**. Nhấn **Thêm dòng biểu mẫu thuế** cho mỗi dòng biểu mẫu mà danh mục được khai báo, rồi chọn **Biểu mẫu thuế** và **Dòng biểu mẫu** trong hàng đó (có thể tạo ngay tại đây), và dùng **Bản sao biểu mẫu** để tách các bản sao riêng, ví dụ mỗi bất động sản cho thuê một bản. Trên danh mục cha, **Áp dụng cho danh mục con** sao chép các thiết lập này xuống dưới."
+          },
+          "closeCategory": {
+            "title": "Lưu hoặc hủy",
+            "body": "Nhấp **Tạo danh mục** hoặc **Cập nhật danh mục** để giữ thay đổi, hoặc **Hủy** để giữ nguyên danh mục."
+          },
+          "openAccount": {
+            "title": "Đánh dấu tài khoản ưu đãi thuế",
+            "body": "Chọn **Chỉnh sửa** trên một tài khoản hưu trí hoặc tiết kiệm như RRSP, IRA hoặc HSA. Công tắc xuất hiện trên các tài khoản giữ tiền, không có trên thẻ tín dụng hay khoản vay. Tour sẽ tiếp tục khi công tắc hiện trên màn hình."
+          },
+          "taxAdvantaged": {
+            "title": "Ưu đãi thuế",
+            "body": "Bật mục này cho các tài khoản được hưởng chế độ thuế riêng. Một khoản chuyển được khấu trừ hoặc tín dụng thuế, như khoản đóng góp RRSP, chỉ được tính khi tiền chuyển **vào** một trong các tài khoản này, nên khoản rút tiền không bao giờ bị tính là khoản khấu trừ."
+          },
+          "closeAccount": {
+            "title": "Lưu hoặc hủy",
+            "body": "Nhấp **Cập nhật tài khoản** để giữ thay đổi, hoặc **Hủy** để giữ nguyên tài khoản."
+          },
+          "taxYearStart": {
+            "title": "Khi nào năm tính thuế bắt đầu",
+            "body": "Giữ **1 tháng 1** cho năm tính thuế theo lịch, hoặc chọn ngày bắt đầu khác, chẳng hạn 6 tháng 4 cho năm tính thuế ở Vương quốc Anh. Tóm tắt thuế tuân theo ngày này."
+          },
+          "summaryToolbar": {
+            "title": "Tóm tắt thuế",
+            "body": "Trong **Báo cáo**, **Tóm tắt thuế** bao quát từng năm tính thuế một. Chọn năm tại đây và xuất ra CSV hoặc PDF để gửi cho người khai thuế của bạn."
+          },
+          "summaryBody": {
+            "title": "Báo cáo hiển thị gì",
+            "body": "Tổng theo cách xử lý nằm ở trên cùng. Bên dưới, mỗi phần nhóm các danh mục theo biểu mẫu thuế và dòng, với **Tổng**, số tiền **Có thể yêu cầu** sau khi áp dụng tỷ lệ phần trăm, và trong **Biên lai** là số giao dịch có đính kèm biên lai. Nhấp vào một dòng hoặc danh mục để xem các giao dịch, hoặc vào số biên lai để tìm những giao dịch vẫn còn thiếu biên lai."
+          },
+          "done": {
+            "title": "Sẵn sàng cho mùa thuế",
+            "body": "Tóm tắt thuế chỉ mang tính tham khảo, vì vậy hãy đối chiếu với các biểu mẫu chính thức của bạn. Bạn có thể xem lại tour này bất cứ lúc nào từ **Cài đặt**, trong mục **Hướng dẫn sử dụng**."
+          }
+        }
+      }
+    },
+    "v1_24_0": {
+      "retirementAccounts": {
+        "title": "Tài khoản hưu trí",
+        "steps": {
+          "welcome": {
+            "title": "Theo dõi khoản đóng góp hưu trí",
+            "body": "RRSP, TFSA hay 401(k) giới hạn số tiền bạn có thể đóng góp mỗi năm, thường với hạn chót rơi vào sau khi năm kết thúc. Kế hoạch hưu trí trong Monize đọc các giao dịch bạn đã ghi và cho biết đã đóng góp bao nhiêu, còn lại bao nhiêu hạn mức. Chuyến tham quan này hướng dẫn cách thiết lập."
+          },
+          "retirementCard": {
+            "title": "Tài khoản hưu trí",
+            "body": "Trong **Công cụ**, **Thuế**, thẻ này mở các kế hoạch của bạn. Mỗi kế hoạch là một RRSP, TFSA hoặc loại tài khoản khác của một người."
+          },
+          "openPlan": {
+            "title": "Mở kế hoạch mới",
+            "body": "Nhấp **+ Kế hoạch mới**. Nếu đã có kế hoạch, bạn có thể hủy biểu mẫu mà không lưu. Chuyến tham quan tiếp tục khi biểu mẫu mở ra."
+          },
+          "accounts": {
+            "title": "Tài khoản",
+            "body": "Thêm các tài khoản nhận khoản đóng góp của bạn, kèm ngày nếu một tài khoản chỉ thuộc kế hoạch trong một thời gian. Tên và **Tiền tệ** ở trên đặt tên kế hoạch và tiền tệ của hạn mức. Chuyển khoản giữa hai tài khoản của cùng một kế hoạch không bao giờ được tính."
+          },
+          "deadline": {
+            "title": "Hạn chót đóng góp",
+            "body": "Ngày cuối cùng một khoản đóng góp được tính cho một năm thuế, như ngày 1 tháng 3 với RRSP. Ngày hôm sau bắt đầu giai đoạn của năm tiếp theo. Năm có hạn chót khác sẽ có hạn chót riêng khi bạn nhập số liệu của năm đó."
+          },
+          "limits": {
+            "title": "Hạn mức",
+            "body": "Đặt tên cho mức tối đa hằng năm, như **RRSP deduction limit**, và chọn cách tính: số liệu mỗi năm là toàn bộ phần được đóng góp, hoặc phần chưa dùng được chuyển sang năm sau. Số liệu từng năm được nhập trên trang sau khi lưu."
+          },
+          "kinds": {
+            "title": "Loại đóng góp",
+            "body": "Cho Monize biết giao dịch nào là khoản đóng góp: một danh mục, một người nhận, các khoản chuyển vào kế hoạch hoặc kết hợp. Thêm loại thứ hai để tách, ví dụ, khoản đóng góp của chủ lao động khỏi khoản của bạn. **Cách xử lý thuế** đưa loại đó vào một dòng của **Tóm tắt thuế**."
+          },
+          "closePlan": {
+            "title": "Lưu hoặc hủy",
+            "body": "Nhấp **Lưu** để tạo kế hoạch, hoặc **Hủy** để thoát mà không tạo. Chuyến tham quan tiếp tục khi biểu mẫu đóng lại."
+          },
+          "planCards": {
+            "title": "Thẻ kế hoạch của bạn",
+            "body": "Mỗi kế hoạch có một thẻ cho năm kế hoạch hiện tại: mỗi hạn mức một thanh cho biết đã dùng và còn lại, cùng các khoản đóng góp theo loại với liên kết tới sổ giao dịch. Tam giác cảnh báo nghĩa là có điều cần xem lại. Dùng nút nhập số liệu của một năm để thêm hạn mức của năm đó, và **Hiện các năm khác** để so sánh các năm trước."
+          },
+          "taxSummary": {
+            "title": "Trong Tóm tắt thuế",
+            "body": "Loại có cách xử lý thuế xuất hiện ở đây thành dòng **Kế hoạch hưu trí** trên dòng thuế của nó, được tính trong giai đoạn riêng của kế hoạch. Khoản đóng góp RRSP vào tháng 2 sẽ nằm trong bản tóm tắt của năm trước."
+          },
+          "done": {
+            "title": "Đã sẵn sàng",
+            "body": "Tạo kế hoạch bất cứ khi nào bạn muốn và nhập hạn mức mỗi năm khi bạn biết. Hướng dẫn giải thích hạn mức cộng dồn, đóng góp của chủ lao động và nhiều hơn nữa."
+          }
+        }
+      },
+      "packageDeliveries": {
+        "title": "Giao hàng kiện hàng",
+        "steps": {
+          "welcome": {
+            "title": "Theo dõi kiện hàng của bạn",
+            "body": "Monize có thể cho bạn biết những món bạn mua đang ở đâu. Monize đọc các email vận chuyển gửi đến hộp thư **Hóa đơn qua email** của bạn, như \"đơn hàng của bạn đã được gửi đi\" hay \"đã giao\", ghép mỗi email với giao dịch mua tương ứng và theo dõi kiện hàng đến tận cửa nhà bạn. Việc giao hàng không bao giờ di chuyển tiền hay thay đổi giao dịch. Chuyến tham quan này cho bạn thấy mọi thứ nằm ở đâu."
+          },
+          "dashboardWidget": {
+            "title": "Giao hàng trên trang tổng quan",
+            "body": "Chọn **Tùy chỉnh**, rồi **Thêm tiện ích**, chọn **Giao hàng** và chọn **Xong**. Tiện ích liệt kê các kiện hàng đang trên đường, sau đó là những kiện vừa giao gần nhất, và tiêu đề của nó mở thẻ Giao hàng."
+          },
+          "tab": {
+            "title": "Thẻ Giao hàng",
+            "body": "Mọi kiện hàng được theo dõi đều nằm trong thẻ **Giao hàng** của **Công cụ**, **Hóa đơn qua email**. Monize tìm giao dịch mua cho một email qua mã vận đơn đã biết, qua hóa đơn đã liên kết với giao dịch, qua mã đơn hàng trong **Số tham chiếu** của giao dịch, hoặc qua trang web của cửa hàng ghi trên người nhận."
+          },
+          "summary": {
+            "title": "Kiện hàng của bạn đang ở đâu",
+            "body": "Các ô đếm số kiện hàng đang chờ gửi, đang vận chuyển, đang giao và đã giao trong 30 ngày qua. **Cần chú ý** cộng các kiện hàng không có cập nhật gần đây và các email không khớp với gì. Bên dưới, biểu đồ vòng hiển thị các kiện hàng đang trên đường theo trạng thái, và một biểu đồ cho thấy các kiện đã giao đã ở mỗi trạng thái bao lâu.",
+            "fallbackBody": "Chưa có gì được theo dõi. Khi Monize ghép một email vận chuyển với một giao dịch mua, các ô ở đây sẽ đếm kiện hàng của bạn đang chờ gửi, đang vận chuyển, đang giao và vừa giao, còn **Cần chú ý** sẽ đếm những kiện không có cập nhật gần đây và các email không khớp với gì. Bên dưới, biểu đồ vòng hiển thị các kiện hàng đang trên đường theo trạng thái, và một biểu đồ cho thấy mỗi trạng thái kéo dài bao lâu."
+          },
+          "packages": {
+            "title": "Kiện hàng của bạn",
+            "body": "**Hiện tại** liệt kê các kiện hàng đang trên đường, còn **Đã qua** liệt kê các kiện đã giao cùng những kiện không có email mới trong 30 ngày. Mỗi thẻ hiển thị giao dịch mua, thanh các bước từ khi nhận đơn đến khi giao xong, và các email đứng sau mỗi bước. Nhấp vào người nhận để mở giao dịch. Khi chưa có gì được theo dõi, phần này sẽ cho biết."
+          },
+          "unmatched": {
+            "title": "Email chưa khớp",
+            "body": "Email giao hàng mà Monize đọc được trạng thái nhưng không ghép được với giao dịch mua nào sẽ chờ ở đây. Chọn giao dịch mua mà email thuộc về và nhấp **Liên kết**, hoặc nhấp **Bỏ qua** nếu email không liên quan đến thứ gì của bạn."
+          },
+          "newTransaction": {
+            "title": "Mã đơn hàng là chìa khóa",
+            "body": "Cách chắc chắn nhất để email vận chuyển tìm thấy giao dịch mua là mã đơn hàng của cửa hàng trên giao dịch. Chọn **+ Giao tác mới** để xem nhập nó ở đâu."
+          },
+          "referenceNumber": {
+            "title": "Số tham chiếu",
+            "body": "Nhập mã đơn hàng của cửa hàng vào **Số tham chiếu**. Khi một email vận chuyển nhắc đến mã đó, Monize liên kết kiện hàng với giao dịch mua này. Mã cần ít nhất bốn ký tự. Trình đọc hóa đơn tự điền khi có thể, và dấu **?** bên cạnh nhãn luôn giải thích trường này."
+          },
+          "closeForm": {
+            "title": "Đóng biểu mẫu",
+            "body": "Chọn **Hủy** để đóng mà không lưu, hoặc lưu giao dịch nếu bạn đã nhập một giao dịch thật. Khi một giao dịch mua đã lưu có kiện hàng, biểu mẫu của nó mở ra với phần **Giao hàng** ở trên cùng: thanh các bước cho từng kiện hàng và các sự kiện đứng sau, cùng **Cập nhật trạng thái** và **Dừng theo dõi**."
+          },
+          "done": {
+            "title": "Đã sẵn sàng",
+            "body": "Kết nối hộp thư trong **Hóa đơn qua email** nếu bạn chưa làm, và ghi mã đơn hàng vào **Số tham chiếu**. Monize lo phần còn lại khi email vận chuyển đến. Hướng dẫn giải thích cách ghép hoạt động, đơn hàng có nhiều kiện và nhiều điều khác."
+          }
+        }
+      }
     }
   },
   "emailReceipts": {
@@ -587,6 +841,72 @@
         "reviews": {
           "title": "Phê duyệt các đề xuất",
           "body": "Mỗi email khớp với một giao dịch trở thành một đề xuất trong **Hộp thư xem xét của AI**, trong menu **AI**. Một đề xuất cho thấy, ví dụ, các dòng của một đơn hàng kèm một danh mục cho mỗi dòng. Không có gì thay đổi trong giao dịch của bạn cho đến khi bạn phê duyệt đề xuất tại đó."
+        }
+      }
+    }
+  },
+  "deletedTransactions": {
+    "basics": {
+      "title": "Giao dịch đã xóa",
+      "steps": {
+        "welcome": {
+          "title": "Nhật ký những gì bạn xóa",
+          "body": "Monize lưu lại mọi giao dịch bạn xóa. Nhật ký chỉ để xem. Nó cho biết cái gì đã bị xóa, khi nào, ai xóa và xóa bằng cách nào."
+        },
+        "link": {
+          "title": "Mở nhật ký",
+          "body": "Nhật ký nằm ở cuối bảng **Lịch sử hành động**, mở bằng nút đồng hồ ở thanh tiêu đề. Chọn **Giao dịch đã xóa** để mở."
+        },
+        "filters": {
+          "title": "Tìm một giao dịch đã xóa",
+          "body": "Tìm theo người nhận, danh mục hoặc mô tả. Bạn cũng có thể lọc theo tài khoản và theo ngày xóa."
+        },
+        "replaced": {
+          "title": "Chỉnh sửa được ẩn theo mặc định",
+          "body": "Một lần chỉnh sửa có thể thay giao dịch bằng giao dịch mới. Giao dịch cũ bị ẩn. Bật **Hiện các dòng bị thay thế do chỉnh sửa** để xem các dòng này."
+        },
+        "table": {
+          "title": "Đọc từng dòng",
+          "body": "Mỗi dòng cho biết giao dịch, thời điểm xóa, ai xóa (bạn, người được ủy quyền hoặc người dùng khác) và xóa bằng cách nào (ứng dụng, API, nhập dữ liệu và các cách khác). **Đã khôi phục** nghĩa là bạn đã đưa giao dịch trở lại bằng Hoàn tác."
+        },
+        "done": {
+          "title": "Những gì không được ghi lại",
+          "body": "Hai thứ không được ghi lại: việc đặt lại **Xóa dữ liệu** và việc khôi phục bản sao lưu. Bạn chưa thể khôi phục giao dịch từ danh sách này. Để lấy lại giao dịch vừa xóa, hãy dùng **Hoàn tác**."
+        }
+      }
+    }
+  },
+  "quickAdd": {
+    "basics": {
+      "title": "Thêm nhanh",
+      "steps": {
+        "welcome": {
+          "title": "Ghi giao dịch trong một dòng",
+          "body": "Thêm nhanh biến một dòng như **84.37 Loblaws tạp hóa** thành giao dịch. Nhập khoản bạn đã chi, nhận hoặc chuyển, kiểm tra nội dung được hiểu, rồi lưu lại."
+        },
+        "open": {
+          "title": "Mở Thêm nhanh",
+          "body": "Chọn **Thêm nhanh**. Trên điện thoại hoặc máy tính bảng, hãy chạm vào nút **+**."
+        },
+        "type": {
+          "title": "Nhập một dòng",
+          "body": "Nhập số tiền và bao nhiêu thông tin khác tùy ý, theo bất kỳ thứ tự nào: người nhận, danh mục, tài khoản hoặc ngày như **hôm qua**. Hãy thử **12.50 cà phê hôm qua**, hoặc **500 thanh toán sang tiết kiệm** cho một khoản chuyển."
+        },
+        "chips": {
+          "title": "Kiểm tra nội dung được hiểu",
+          "body": "Mỗi chip là một phần của mục nhập. Chip tô đầy là nội dung bạn nhập, chip viền có chấm màu hổ phách là phỏng đoán từ lịch sử của bạn, và chip viền nét đứt là giá trị mặc định như ngày hôm nay. Chip viền màu hổ phách cần bạn chọn. Chọn chip bất kỳ để thay đổi."
+        },
+        "save": {
+          "title": "Lưu, hoặc hoàn tất trong biểu mẫu đầy đủ",
+          "body": "Thẻ cho thấy số dư tài khoản hiện tại và sau khi lưu. **Lưu** (hoặc Enter) ghi mục nhập, và **Lưu & Mới** (Shift+Enter) xóa dòng cho mục tiếp theo. Sau khi kết thúc hướng dẫn, **Biểu mẫu đầy đủ** mở biểu mẫu Giao dịch mới đã điền sẵn mọi thứ, cho giao dịch chia nhỏ hoặc số tiền bằng loại tiền khác. Hãy lưu mục nhập, hoặc chọn **Hủy** nếu bạn chỉ đang thử, và hướng dẫn sẽ tiếp tục."
+        },
+        "plusButton": {
+          "title": "Chọn nút + sẽ mở gì",
+          "body": "Trên điện thoại hoặc máy tính bảng, nút **+** trên trang Giao dịch mở Thêm nhanh hoặc biểu mẫu Giao dịch mới. Hãy chọn một trong hai ở đây. Mặc định là Thêm nhanh, và lựa chọn được lưu ngay khi bạn chọn."
+        },
+        "done": {
+          "title": "Thêm nhanh từ mọi nơi",
+          "body": "Bạn cũng có thể nhập một dòng có số tiền vào bảng lệnh và chọn **Thêm nhanh**. Monize sẽ mở trang Giao dịch với Thêm nhanh đọc dòng của bạn."
         }
       }
     }

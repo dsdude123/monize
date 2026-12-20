@@ -10,6 +10,8 @@
   "all": "Усі",
   "emptyGroups": "Ваші перші спільні витрати починаються тут",
   "emptyGroupsHelp": "Створіть групу та додайте імена. Запрошуйте людей, коли вони хочуть приєднатися.",
+  "noMatchingGroups": "Немає відповідних груп",
+  "noMatchingGroupsHelp": "Очистьте пошук або перемкніться між активними та архівними групами.",
   "groupName": "Назва групи",
   "myName": "Ваше ім’я",
   "currency": "Валюта",
@@ -53,6 +55,8 @@
   "searchEntries": "Пошук описів і приміток",
   "emptyEntries": "Витрат ще немає",
   "emptyEntriesHelp": "Додайте першу купюру. Частка та позиція кожного буде розрахована за вас.",
+  "noMatchingEntries": "Немає відповідних витрат",
+  "noMatchingEntriesHelp": "Очистьте пошук або фільтри, щоб побачити всі витрати.",
   "entryTitle": "Опис",
   "amount": "Сума",
   "date": "Дата",
@@ -153,6 +157,8 @@
   "payee": "Мій одержувач (необов'язково)",
   "choose": "Виберіть…",
   "none": "Немає",
+  "linkedPayee": "Пов'язаний одержувач",
+  "actions": "Дії",
   "bookPreview": "Переглянути зміни",
   "acceptBooking": "Зберегти в моїх фінансах",
   "unlink": "Вилучити з моїх фінансів",
@@ -373,9 +379,10 @@
   "releaseShare": "Прибрати фіксовану частку: {name}",
   "splitAmountNeeded": "Введіть додатну суму витрати, щоб побачити вартість для кожного. Перед збереженням витрату буде перевірено ще раз.",
   "otherRepayment": "Записати інше повернення боргу",
+  "statusCount": "{status} ({count, number})",
   "groupCount": "{count, plural, one {# група} few {# групи} many {# груп} other {# групи}}",
   "entryCount": "{count, plural, one {# запис} few {# записи} many {# записів} other {# запису}}",
   "saveChanges": "Зберегти зміни",
   "searchGroups": "Пошук груп",
-  "statusCount": "{status} ({count, number})"
+  "eyebrow": "Групові рахунки"
 }

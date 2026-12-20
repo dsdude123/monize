@@ -1,7 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import {
   IsString,
-  IsNumber,
   IsOptional,
   IsUUID,
   IsBoolean,
@@ -12,12 +11,15 @@ import {
   MaxLength,
   Min,
   Max,
+  ValidateIf,
 } from "class-validator";
-import { Type } from "class-transformer";
+import { Transform, Type } from "class-transformer";
 import { SanitizeHtml } from "../../common/decorators/sanitize-html.decorator";
 import { InvestmentSplitDto } from "../../transactions/dto/create-transaction-split.dto";
 import { SplitKind } from "../../transactions/entities/split-kind.enum";
 import { TRANSACTION_NOTE_MAX_LENGTH } from "../../common/transaction-note";
+import { IsMoneyAmount } from "../../common/validators/is-money-amount.validator";
+import { IsShareQuantity } from "../../common/validators/is-share-quantity.validator";
 
 export class OverrideSplitDto {
   // Stable id of the override split this row continues (issue #1167 F4). Echoed
@@ -68,10 +70,27 @@ export class OverrideSplitDto {
   investment?: InvestmentSplitDto;
 
   @ApiProperty({ description: "Amount for this split" })
-  @IsNumber({ maxDecimalPlaces: 4 })
+  @IsMoneyAmount()
   @Min(-999999999999)
   @Max(999999999999)
   amount: number;
+
+  // What this transfer line says arrives, unsigned, in the target account's
+  // currency (INV-SCHEDSPLITFX-001). The currency pair it belongs to is derived
+  // on the server from the two accounts; a request cannot name it.
+  @ApiPropertyOptional({
+    description:
+      "Amount received by the target account, in its currency; cross-currency transfer lines only",
+  })
+  @IsOptional()
+  // An emptied field is `null`, whichever way a client spells it: an empty
+  // string skips the validators below and must not reach the service as one.
+  @Transform(({ value }: { value: unknown }) => (value === "" ? null : value))
+  @ValidateIf((_o, v) => v !== null && v !== "")
+  @IsMoneyAmount()
+  @Min(0)
+  @Max(999999999999)
+  transferTargetAmount?: number | null;
 
   @ApiPropertyOptional({ description: "Memo for this split" })
   @IsOptional()
@@ -98,7 +117,7 @@ export class CreateScheduledTransactionOverrideDto {
 
   @ApiPropertyOptional({ description: "Overridden amount" })
   @IsOptional()
-  @IsNumber({ maxDecimalPlaces: 4 })
+  @IsMoneyAmount()
   @Min(-999999999999)
   @Max(999999999999)
   amount?: number | null;
@@ -134,14 +153,14 @@ export class CreateScheduledTransactionOverrideDto {
 
   @ApiPropertyOptional({ description: "Per-occurrence investment quantity" })
   @IsOptional()
-  @IsNumber({ maxDecimalPlaces: 8 })
+  @IsShareQuantity()
   @Min(0)
   @Max(999999999999)
   investmentQuantity?: number | null;
 
   @ApiPropertyOptional({ description: "Per-occurrence investment price" })
   @IsOptional()
-  @IsNumber({ maxDecimalPlaces: 10 })
+  @IsMoneyAmount(10)
   @Min(0)
   @Max(999999999999)
   investmentPrice?: number | null;
@@ -151,10 +170,18 @@ export class CreateScheduledTransactionOverrideDto {
       "Per-occurrence investment total amount (for DIVIDEND/INTEREST/CAPITAL_GAIN)",
   })
   @IsOptional()
-  @IsNumber({ maxDecimalPlaces: 4 })
+  @IsMoneyAmount(4)
   @Min(-999999999999)
   @Max(999999999999)
   investmentTotalAmount?: number | null;
+
+  @ApiPropertyOptional({
+    description:
+      "This occurrence's auto-post choice: null follows the schedule, true posts it automatically, false leaves it for manual posting",
+  })
+  @IsOptional()
+  @IsBoolean()
+  autoPost?: boolean | null;
 }
 
 export class UpdateScheduledTransactionOverrideDto {
@@ -173,7 +200,7 @@ export class UpdateScheduledTransactionOverrideDto {
 
   @ApiPropertyOptional({ description: "Overridden amount" })
   @IsOptional()
-  @IsNumber({ maxDecimalPlaces: 4 })
+  @IsMoneyAmount()
   @Min(-999999999999)
   @Max(999999999999)
   amount?: number | null;
@@ -209,14 +236,14 @@ export class UpdateScheduledTransactionOverrideDto {
 
   @ApiPropertyOptional({ description: "Per-occurrence investment quantity" })
   @IsOptional()
-  @IsNumber({ maxDecimalPlaces: 8 })
+  @IsShareQuantity()
   @Min(0)
   @Max(999999999999)
   investmentQuantity?: number | null;
 
   @ApiPropertyOptional({ description: "Per-occurrence investment price" })
   @IsOptional()
-  @IsNumber({ maxDecimalPlaces: 10 })
+  @IsMoneyAmount(10)
   @Min(0)
   @Max(999999999999)
   investmentPrice?: number | null;
@@ -226,10 +253,18 @@ export class UpdateScheduledTransactionOverrideDto {
       "Per-occurrence investment total amount (for DIVIDEND/INTEREST/CAPITAL_GAIN)",
   })
   @IsOptional()
-  @IsNumber({ maxDecimalPlaces: 4 })
+  @IsMoneyAmount(4)
   @Min(-999999999999)
   @Max(999999999999)
   investmentTotalAmount?: number | null;
+
+  @ApiPropertyOptional({
+    description:
+      "This occurrence's auto-post choice: null follows the schedule, true posts it automatically, false leaves it for manual posting",
+  })
+  @IsOptional()
+  @IsBoolean()
+  autoPost?: boolean | null;
 }
 
 export class ScheduledTransactionOverrideResponseDto {
@@ -268,6 +303,9 @@ export class ScheduledTransactionOverrideResponseDto {
 
   @ApiPropertyOptional()
   investmentTotalAmount: number | null;
+
+  @ApiPropertyOptional()
+  autoPost: boolean | null;
 
   @ApiProperty()
   createdAt: Date;

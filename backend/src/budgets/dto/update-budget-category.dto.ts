@@ -4,10 +4,12 @@ import {
   IsBoolean,
   IsNumber,
   IsEnum,
+  IsUUID,
   MaxLength,
   Min,
   Max,
   IsInt,
+  ValidateIf,
 } from "class-validator";
 import { ApiPropertyOptional } from "@nestjs/swagger";
 import { SanitizeHtml } from "../../common/decorators/sanitize-html.decorator";
@@ -42,7 +44,15 @@ export class UpdateBudgetCategoryDto {
   isIncome?: boolean;
 
   @ApiPropertyOptional({
-    description: "Rollover type for unused budget",
+    description:
+      "Also count every subcategory no closer line covers (a category line only)",
+  })
+  @IsOptional()
+  @IsBoolean()
+  includeSubcategories?: boolean;
+
+  @ApiPropertyOptional({
+    description: "Rollover setting (expense lines carry the signed balance)",
     enum: RolloverType,
   })
   @IsOptional()
@@ -50,7 +60,7 @@ export class UpdateBudgetCategoryDto {
   rolloverType?: RolloverType;
 
   @ApiPropertyOptional({
-    description: "Maximum rollover accumulation (null for unlimited)",
+    description: "Maximum positive rollover (null for unlimited)",
   })
   @IsOptional()
   @IsNumber()
@@ -98,4 +108,14 @@ export class UpdateBudgetCategoryDto {
   @Min(0)
   @Max(1000)
   sortOrder?: number;
+
+  @ApiPropertyOptional({
+    description:
+      "Bucket of this budget the line belongs to (null clears; a non-income line only)",
+    nullable: true,
+  })
+  @IsOptional()
+  @ValidateIf((_o, v) => v !== null)
+  @IsUUID()
+  bucketId?: string | null;
 }

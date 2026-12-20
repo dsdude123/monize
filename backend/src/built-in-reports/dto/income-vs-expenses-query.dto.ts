@@ -3,17 +3,23 @@ import { Transform } from "class-transformer";
 import {
   ArrayMaxSize,
   IsArray,
+  IsBoolean,
   IsIn,
   IsInt,
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   Max,
   MaxLength,
   Min,
 } from "class-validator";
 import { ReportQueryDto } from "./report-query.dto";
 import { splitCsv } from "../../common/helpers/split-csv";
+import {
+  CATEGORY_GROUP_FILTER_ID,
+  MAX_CATEGORY_GROUP_FILTER_IDS,
+} from "../../reports/category-group-scope";
 
 /** Surrounding whitespace is a paste artifact, never part of a tag key. */
 const trimmed = ({ value }: { value: unknown }) =>
@@ -61,11 +67,11 @@ export class IncomeVsExpensesQueryDto extends ReportQueryDto {
 
   @ApiPropertyOptional({
     description: "Width of one bar. Defaults to month.",
-    enum: ["month", "week"],
+    enum: ["month", "week", "year"],
   })
   @IsOptional()
-  @IsIn(["month", "week"])
-  bucket?: "month" | "week";
+  @IsIn(["month", "week", "year"])
+  bucket?: "month" | "week" | "year";
 
   @ApiPropertyOptional({
     description:
@@ -95,4 +101,50 @@ export class IncomeVsExpensesQueryDto extends ReportQueryDto {
   @IsString()
   @MaxLength(100)
   tagKey?: string;
+
+  @ApiPropertyOptional({
+    description:
+      "Category group ids (comma-separated) to restrict every figure to, " +
+      "matched against each row's effective group; 'none' matches rows with " +
+      "no group or no category.",
+    type: [String],
+  })
+  @IsOptional()
+  @Transform(splitCsv)
+  @IsArray()
+  @ArrayMaxSize(MAX_CATEGORY_GROUP_FILTER_IDS)
+  @IsString({ each: true })
+  @Matches(CATEGORY_GROUP_FILTER_ID, {
+    each: true,
+    message: "categoryGroupIds must hold category group UUIDs or 'none'",
+  })
+  categoryGroupIds?: string[];
+
+  @ApiPropertyOptional({
+    description:
+      "categoryGroup adds categoryGroups, the figures by effective category " +
+      "group. Absent renders today's response unchanged.",
+    enum: ["categoryGroup"],
+  })
+  @IsOptional()
+  @IsIn(["categoryGroup"])
+  groupBy?: "categoryGroup";
+
+  /**
+   * Add the realized capital gains and losses of the sales in the window
+   * (`realized` on the response and the realized fields of each period),
+   * through the same replay the Realized Gains report reads. Absent or false
+   * renders today's response unchanged; unrealized gains are never included.
+   */
+  @ApiPropertyOptional({
+    description:
+      "Add the window's realized capital gains and losses beside income and " +
+      "expenses. Defaults to false.",
+  })
+  @IsOptional()
+  @Transform(({ value }) =>
+    value === "true" ? true : value === "false" || value === "" ? false : value,
+  )
+  @IsBoolean()
+  includeRealizedGains?: boolean;
 }

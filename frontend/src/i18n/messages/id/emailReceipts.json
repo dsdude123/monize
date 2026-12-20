@@ -5,7 +5,8 @@
   },
   "page": {
     "title": "Struk Surel",
-    "subtitle": "Baca konfirmasi pesanan dari kotak surel dan ubah menjadi transaksi dengan rincian item: apa yang terhubung, apa yang terjadi pada setiap surel, dan apa yang menunggu Anda"
+    "subtitle": "Baca konfirmasi pesanan dari kotak surel dan ubah menjadi transaksi dengan rincian item: apa yang terhubung, apa yang terjadi pada setiap surel, dan apa yang menunggu Anda",
+    "eyebrow": "Kotak masuk tanda terima"
   },
   "mailbox": {
     "heading": "Kotak surel",
@@ -93,9 +94,11 @@
         "automatic": "Pemeriksaan meminta AI menangani struk yang cocok yang tidak dapat dibaca lengkap oleh profil yang disetujui mana pun, dan membuat draf profil untuk pengirim yang belum memilikinya."
       },
       "autoApplyLabel": "Terapkan usulan secara otomatis",
-      "autoApplyHelp": "Nonaktif secara default. Usulan diterapkan tanpa bertanya hanya jika semua hal berikut terpenuhi: profil yang disetujui membaca seluruh surel, transaksi ditemukan lewat nomor pesanan atau referensi, atau lewat jumlah dan penerima yang persis sama, dengan satu kandidat saja, dan usulan itu pas sampai ke sen. Konfirmasi perdagangan dicatat tanpa bertanya hanya jika profil perdagangannya sudah disetujui, profil itu membaca seluruh perdagangan, harganya cocok dengan jumlah saham dan total (dividen tunai yang hanya menyebut jumlahnya tidak memiliki apa pun untuk diperiksa), dan akun Anda belum memuat perdagangan yang sama. Semua yang lain menunggu persetujuan Anda.",
+      "autoApplyHelp": "Nonaktif secara default. Usulan yang kategori itemnya dipilih oleh AI selalu menunggu persetujuan Anda. Usulan diterapkan tanpa bertanya hanya jika semua hal berikut terpenuhi: profil yang disetujui membaca seluruh surel, transaksi ditemukan lewat nomor pesanan atau referensi, atau lewat jumlah dan penerima yang persis sama, dengan satu kandidat saja, dan usulan itu pas sampai ke sen. Konfirmasi perdagangan dicatat tanpa bertanya hanya jika profil perdagangannya sudah disetujui, profil itu membaca seluruh perdagangan, harganya cocok dengan jumlah saham dan total (dividen tunai yang hanya menyebut jumlahnya tidak memiliki apa pun untuk diperiksa), dan akun Anda belum memuat perdagangan yang sama. Semua yang lain menunggu persetujuan Anda.",
       "profileLimitLabel": "Hitung usulan profil dalam batas harian AI",
-      "profileLimitHelp": "Aktif secara default: perubahan yang diusulkan profil dari sebuah surel dihitung dalam batas harian perubahan yang diusulkan AI, seperti usulan AI lainnya. Nonaktifkan bila satu kelompok besar surel tersimpan akan menghabiskan batas. Hanya usulan dari profil yang dikecualikan; setiap usulan tetap menunggu persetujuan Anda."
+      "profileLimitHelp": "Aktif secara default: perubahan yang diusulkan profil dari sebuah surel dihitung dalam batas harian perubahan yang diusulkan AI, seperti usulan AI lainnya. Nonaktifkan bila satu kelompok besar surel tersimpan akan menghabiskan batas. Hanya usulan dari profil yang dikecualikan; setiap usulan tetap menunggu persetujuan Anda.",
+      "attachPdfsLabel": "Lampirkan struk PDF ke transaksi setelah disetujui",
+      "attachPdfsHelp": "Aktif secara bawaan: setelah Anda menyetujui usulan sebuah email, PDF yang dibawanya (faktur, konfirmasi pesanan) dibaca lagi dari kotak surat dan dilampirkan ke transaksi. Hanya email yang dibaca selama ini aktif yang dilampirkan; menonaktifkannya tidak melampirkan apa pun yang baru."
     },
     "status": {
       "lastPolled": "Pemeriksaan terakhir",
@@ -200,6 +203,7 @@
     "columns": {
       "name": "Profil",
       "status": "Status",
+      "type": "Jenis",
       "payee": "Penerima",
       "actions": "Tindakan"
     },
@@ -256,7 +260,8 @@
       "later": "Nanti saja"
     },
     "reparse": "Urai ulang surel ({count})",
-    "kindTrade": "Transaksi pialang",
+    "kindTrade": "Transaksi Pialang",
+    "kindOrder": "Tanda Terima Pesanan",
     "discardIgnore": "Mengabaikan surelnya",
     "discardDelete": "Menghapus surelnya"
   },
@@ -285,6 +290,17 @@
     "saveFailed": "Profil tidak dapat disimpan",
     "conflict": "Profil ini diubah di tempat lain sejak Anda membukanya. Muat ulang untuk melihat versi saat ini. Perubahan Anda di sini tidak tersimpan.",
     "conflictReload": "Muat ulang profil",
+    "required": {
+      "heading": "Profil belum dapat disimpan. Perbaiki ini terlebih dahulu:",
+      "item": "{field}: {problem}",
+      "nameMissing": "Masukkan nama untuk profil.",
+      "domainsMissing": "Masukkan setidaknya satu domain pengirim, misalnya shop.example.com.",
+      "domainsInvalid": "Bukan nama domain: {values}. Masukkan domain seperti shop.example.com, satu per baris.",
+      "domainsTooMany": "Masukkan paling banyak {max} domain pengirim.",
+      "subjectTooMany": "Masukkan paling banyak {max} kata subjek.",
+      "subjectTooLong": "Setiap kata subjek paling panjang {max} karakter.",
+      "server": "Server menolak kolom ini. Alasannya ada di bawah formulir."
+    },
     "patterns": {
       "sourceLabel": "Sumber baris",
       "sourceHint": "Tampilan surel mana yang dicocokkan dengan pola di bawah. Teks adalah bagian teks surel, satu baris untuk setiap pergantian baris. HTML membaca bagian HTML: setiap blok dan setiap sel tabel menjadi barisnya sendiri, sehingga nama produk yang dipecah teks menjadi beberapa baris tetap utuh. Tampilan Baris pada surel menunjukkan persis apa yang dihasilkan tiap sumber.",
@@ -391,10 +407,10 @@
         "waitIfLineHint": "Surel dengan salah satu baris ini ditahan dan dibaca lagi nanti, misalnya eksekusi sebagian."
       },
       "fieldsHeading": "Transaksinya",
-      "fieldsHelp": "Jenis transaksi, kode saham, dan total atau harga wajib ada, begitu juga jumlah saham kecuali untuk dividen tunai. Jenisnya dibaca dari teksnya: Dividend atau Distribution adalah dividen tunai, Reinvest atau DRIP dividen yang diinvestasikan kembali, selain itu Buy atau Sell. Setiap kolom menerima pola, satu per baris, dicoba berurutan.",
+      "fieldsHelp": "Jenis transaksi, sekuritas, dan total atau harga wajib ada, begitu juga jumlah saham kecuali untuk dividen tunai. Jenisnya dibaca dari teksnya: Dividend atau Distribution adalah dividen tunai, Reinvest atau DRIP dividen yang diinvestasikan kembali, selain itu Buy atau Sell. Setiap kolom menerima pola, satu per baris, dicoba berurutan.",
       "fields": {
         "tradeAction": "Pola jenis transaksi",
-        "tradeSymbol": "Pola kode saham",
+        "tradeSymbol": "Pola sekuritas",
         "tradeQuantity": "Pola jumlah saham",
         "tradeTotal": "Pola total transaksi",
         "tradePrice": "Pola harga per saham",
@@ -406,7 +422,7 @@
       "amountsHelp": "Total adalah jumlah yang dieksekusi, termasuk komisi untuk pembelian atau dividen yang diinvestasikan kembali; untuk dividen tunai, total adalah jumlah yang dibayarkan. Harga (untuk dividen, jumlah per saham) adalah pemeriksaan silang, dan bersama jumlah saham memberi total jika surel tidak menyebutkannya. Jumlah yang menyebut mata uangnya (US$, C$, USD, €) juga menetapkan mata uang transaksi.",
       "rulesHeading": "Aturan akun",
       "rulesHelp": "Ke akun mana transaksi dicatat. Aturan dicoba berurutan terhadap teks akun yang dibaca pola akun, dan aturan pertama yang berlaku menang; {star} adalah teks apa pun. Aturan dengan mata uang hanya berlaku untuk transaksi dalam mata uang itu, jadi dua akun yang ditulis pialang dengan cara sama, seperti RRSP CAD dan RRSP USD yang sama-sama tampil sebagai RRSP, adalah dua aturan dengan teks sama dan mata uang berbeda. Jika surel tidak mencantumkan teks akun, hanya aturan dengan teks {star} yang bisa berlaku. Akun bawaan menangani sisanya.",
-      "currencyOrder": "Mata uang transaksi diambil, berurutan: dari jumlahnya sendiri jika menyebut satu (US$, C$, USD, €), lalu dari penanda mata uang pertama di bawah yang cocok dengan baris surel, lalu dari mata uang sekuritas Anda untuk kode saham itu. Aturan dengan mata uang tidak pernah menebak: jika tidak satu pun dari ketiganya menyebut mata uang, surel menunggu Anda alih-alih dicatat ke salah satu akun.",
+      "currencyOrder": "Mata uang transaksi diambil, berurutan: dari jumlahnya sendiri jika menyebut satu (US$, C$, USD, €), lalu dari penanda mata uang pertama di bawah yang cocok dengan baris surel, lalu dari mata uang sekuritas Anda. Aturan dengan mata uang tidak pernah menebak: jika tidak satu pun dari ketiganya menyebut mata uang, surel menunggu Anda alih-alih dicatat ke salah satu akun.",
       "ruleMatchLabel": "Teks akun aturan {rule}",
       "ruleMatchPlaceholder": "Teks akun, misalnya RRSP",
       "ruleCurrencyLabel": "Mata uang aturan {rule}",
@@ -449,6 +465,42 @@
       "ignoreHelp": "Setiap surel yang cocok dengan profil ini diabaikan saat tiba: surel tersebut tidak mengusulkan apa pun. Untuk pengirim yang surelnya tidak pernah ingin Anda urus.",
       "deleteHelp": "Setiap surel yang cocok dengan profil ini dihapus dari Monize saat tiba (tetap ada di kotak surel Anda). Surel yang dihapus tidak dapat dikembalikan.",
       "noReading": "Profil ini tidak membaca apa pun, jadi tidak memerlukan pola, kategori, atau pencocokan. Domain pengirim dan kata subjek di atas menentukan surel mana yang diambilnya."
+    },
+    "preview": {
+      "label": "Pratinjau surel",
+      "show": "Tampilkan surel",
+      "hide": "Sembunyikan surel",
+      "heading": "Surel saat Anda menulis profil",
+      "help": "Pilih surel tersimpan. Apa yang dibaca setiap pola ditandai di dalamnya saat Anda mengetik: bidang yang sedang Anda ubah berwarna kuning tua, yang lain biru. Tidak ada yang ditulis.",
+      "from": "Dari",
+      "subject": "Subjek",
+      "viewLabel": "Tampilkan surel sebagai",
+      "viewHtml": "HTML",
+      "viewText": "Teks",
+      "reading": "Membaca ulang surel...",
+      "upToDate": "Terbaru",
+      "upToDateUnfinished": "Terbaru. Bagian profil yang belum selesai tidak ditandai.",
+      "legend": {
+        "label": "Apa yang dibaca profil. Pilih satu untuk menemukannya di surel.",
+        "items": "{count, plural, one {# item} other {# item}}",
+        "section": "Bagian item",
+        "fees": "Biaya"
+      },
+      "refused": "Tanda berasal dari versi profil sebelumnya: server tidak dapat membacanya seperti sekarang.",
+      "failed": "Surel tidak dapat dibaca ulang, jadi tanda berasal dari versi profil sebelumnya.",
+      "refusedFirst": "Server tidak dapat membaca profil seperti sekarang, jadi belum ada yang ditandai.",
+      "failedFirst": "Surel tidak dapat dibaca dengan profil ini, jadi belum ada yang ditandai.",
+      "emailFailed": "Surel ini tidak dapat dimuat.",
+      "frameTitle": "Surel dengan tanda pada apa yang dibaca profil",
+      "missingLines": "{count, plural, one {Baris {lines} ditandai} other {Baris {lines} ditandai}} hanya di tampilan Teks: HTML surel ini tidak memuat{count, plural, one {nya} other {nya}}.",
+      "noLines": "Surel ini tidak memiliki baris untuk dibaca.",
+      "noHtmlLines": "Profil ini membaca bagian HTML, dan surel ini tidak memilikinya.",
+      "linesLabel": "Baris yang dibaca profil, bernomor"
+    },
+    "invalidDialog": {
+      "title": "Profil ini belum dapat disimpan",
+      "body": "Ada yang dibutuhkan profil yang belum ada atau tidak valid. Itu dicantumkan di bawah formulir. Apa yang dibaca bagian yang sudah selesai tetap ditandai di surel.",
+      "show": "Tampilkan yang perlu diperbaiki"
     }
   },
   "problems": {
@@ -513,7 +565,7 @@
       "aiCategories": "Kategori AI",
       "trade": "Bagian transaksi",
       "tradeAction": "Pola jenis transaksi",
-      "tradeSymbol": "Pola kode saham",
+      "tradeSymbol": "Pola sekuritas",
       "tradeQuantity": "Pola jumlah saham",
       "tradeTotal": "Pola total transaksi",
       "tradePrice": "Pola harga per saham",
@@ -578,7 +630,7 @@
   },
   "test": {
     "heading": "Uji dengan surel tersimpan",
-    "help": "Membaca surel tersimpan dengan pola di atas, baik sudah disimpan maupun belum, dan menampilkan apa yang akan ditemukan serta transaksi mana yang akan cocok. Tidak ada yang ditulis.",
+    "help": "Membaca surel yang dipilih di pratinjau dengan profil seperti sekarang, baik sudah disimpan maupun belum, dan menampilkan apa yang akan ditemukan serta transaksi mana yang akan cocok. Tidak ada yang ditulis.",
     "loadFailed": "Surel tersimpan tidak dapat dimuat, jadi belum ada yang dapat diuji.",
     "noReceipts": "Belum ada surel yang tersimpan. Periksa kotak surel terlebih dahulu.",
     "receiptLabel": "Surel",
@@ -631,7 +683,7 @@
         "reference": "Referensi",
         "linkKey": "Kunci tautan",
         "action": "Jenis transaksi",
-        "symbol": "Kode",
+        "symbol": "Sekuritas",
         "quantity": "Saham",
         "price": "Harga",
         "commission": "Komisi",
@@ -662,7 +714,9 @@
         "amount_payee": "Jumlah dan penerima",
         "amount_date": "Jumlah dan tanggal"
       }
-    }
+    },
+    "testing": "Menguji {subject} dari {sender} ({date})",
+    "chooseInPreview": "Pilih surel di pratinjau untuk menguji profil padanya."
   },
   "parsed": {
     "notFound": "Tidak ditemukan",
@@ -738,7 +792,8 @@
     "expired": "Kedaluwarsa",
     "pending_ai": "Menunggu AI",
     "request_missing": "Permintaan hilang",
-    "component": "Menunggu pembayarannya"
+    "component": "Menunggu pembayarannya",
+    "tracking": "Dilacak"
   },
   "receipts": {
     "loading": "Memuat surel",
@@ -826,6 +881,7 @@
       "approved": "Usulan disetujui",
       "approveFailed": "Usulan tidak dapat disetujui",
       "reprocessed": "Surel diproses ulang",
+      "reprocessedTracking": "Email diproses ulang: dicocokkan dengan transaksi, pengirimannya kini dilacak",
       "reprocessFailed": "Surel tidak dapat diproses ulang",
       "ignored": "Surel dikecualikan",
       "ignoreFailed": "Surel tidak dapat dikecualikan",
@@ -1008,7 +1064,7 @@
       "schema_org": "Tidak perlu profil: pesanan dibaca dari data terstruktur (schema.org) di surel.",
       "item_amount_missing": "Sebuah item tidak memiliki jumlah, dan surel tidak memiliki total tunggal untuk diberikan kepadanya.",
       "trade_no_action": "Profil tidak menemukan pembelian, penjualan, dividen, atau reinvestasi di surel ini.",
-      "trade_no_symbol": "Profil tidak menemukan simbol ticker di surel ini.",
+      "trade_no_symbol": "Profil tidak menemukan sekuritas di surel ini.",
       "trade_no_quantity": "Profil tidak menemukan jumlah saham di surel ini, yang diperlukan untuk pembelian, penjualan, atau dividen yang diinvestasikan kembali.",
       "trade_no_amount": "Profil tidak menemukan total maupun harga di surel ini.",
       "trade_no_account": "Profil tidak dapat menentukan akun mana yang dimaksud perdagangan ini.",
@@ -1080,11 +1136,33 @@
     "tradeTransactionSummary": "{action, select, BUY {Membeli {quantity} {symbol} seharga {total} pada {date}.} SELL {Menjual {quantity} {symbol} seharga {total} pada {date}.} DIVIDEND {Dividen dari {symbol} sebesar {total} pada {date}.} REINVEST {Menginvestasikan kembali dividen ke {quantity} {symbol} seharga {total} pada {date}.} other {{quantity} {symbol} seharga {total} pada {date}.}}",
     "noTradeTransaction": "Belum ada: transaksi dicatat saat Anda menyetujui usulannya, atau ditautkan ke transaksi yang sudah ada di buku besar Anda.",
     "candidateShares": "{quantity} saham",
-    "tradeNoCandidates": "Tidak ada transaksi investasi dengan akun, jenis transaksi, dan kode ini dalam seminggu dari hari transaksi yang bebas untuk ditautkan. Jika Anda mencatatnya sendiri, periksa akun dan tanggalnya; jika tidak, setujui usulannya di kotak tinjauan.",
+    "tradeNoCandidates": "Tidak ada transaksi investasi dengan akun, jenis transaksi, dan sekuritas ini dalam seminggu dari hari transaksi yang bebas untuk ditautkan. Jika Anda mencatatnya sendiri, periksa akun dan tanggalnya; jika tidak, setujui usulannya di kotak tinjauan.",
     "aiTradeHeading": "Transaksi yang diusulkan agen AI",
     "aiTradeReader": "Tidak ada: agen AI membacanya sebagai transaksi",
     "noAiTradeTransaction": "Belum ada: transaksi dicatat saat Anda menyetujui usulan agen AI.",
-    "tradeProposalHeading": "Yang akan dicatat oleh usulannya"
+    "tradeProposalHeading": "Yang akan dicatat oleh usulannya",
+    "pdfs": {
+      "heading": "Lampiran PDF",
+      "beforeApproval": "{count, plural, other {Email ini membawa # PDF. PDF dilampirkan ke transaksi setelah Anda menyetujui usulannya.}}",
+      "waiting": "{count, plural, other {Menunggu kotak surat: # PDF dari email ini dilampirkan ke transaksi pada pemeriksaan kotak surat berikutnya.}}",
+      "switchedOff": "Melampirkan PDF dinonaktifkan untuk kotak surat ini, jadi PDF email tidak dilampirkan. Aktifkan Lampirkan struk PDF ke transaksi setelah disetujui di tab Kotak surel untuk melampirkannya.",
+      "attached": "{count, plural, other {# PDF dari email ini sudah dilampirkan ke transaksi.}}",
+      "reasons": {
+        "attachment_cap": "Tidak semua PDF dilampirkan: transaksi sudah memiliki lampiran sebanyak yang dapat ditampungnya. Hapus salah satu lampirannya, lalu tekan Lampirkan lagi.",
+        "part_rejected": "Tidak semua PDF dilampirkan: sebuah file lebih dari 10 MB, bukan PDF, atau tidak lagi cocok dengan email seperti saat pertama dibaca. Unduh dari email dan lampirkan ke transaksi secara manual.",
+        "message_gone": "Email tidak lagi ada di folder kotak surat (dihapus atau dipindahkan), jadi PDF-nya tidak dapat dibaca lagi. Kembalikan ke folder dan tekan Lampirkan lagi, atau, jika Anda masih menyimpannya di tempat lain atau pengirim dapat mengirimnya ulang, lampirkan PDF-nya ke transaksi secara manual.",
+        "mailbox_unreachable": "Kotak surat tidak dapat dijangkau setelah beberapa percobaan, jadi PDF tidak dilampirkan. Periksa koneksi kotak surat, lalu tekan Lampirkan lagi."
+      },
+      "statusFallback": {
+        "partial": "Tidak semua PDF dilampirkan.",
+        "unavailable": "PDF tidak dapat dibaca lagi dari kotak surat.",
+        "failed": "PDF tidak dapat dilampirkan."
+      },
+      "attachAgain": "Lampirkan lagi",
+      "attachRan": "Kotak surat telah dibaca lagi; email ini menampilkan hasilnya.",
+      "attachBusy": "Kotak surat sedang diperiksa; PDF dilampirkan setelah pemeriksaan itu selesai.",
+      "attachFailed": "PDF tidak dapat dilampirkan lagi."
+    }
   },
   "picker": {
     "heading": "Pilih transaksi",
@@ -1142,7 +1220,7 @@
   "recognize": {
     "title": "Kenali dengan AI",
     "tradeTitle": "Kenali sebagai perdagangan dengan AI",
-    "tradeMessage": "AI akan membaca surel ini sebagai konfirmasi perdagangan pialang dan mengusulkan transaksi investasi yang dilaporkannya (akun, beli, jual, dividen tunai, atau dividen yang diinvestasikan kembali, ticker, saham, dan total). Tidak ada yang disimpan sampai Anda menyetujuinya.",
+    "tradeMessage": "AI akan membaca surel ini sebagai konfirmasi perdagangan pialang dan mengusulkan transaksi investasi yang dilaporkannya (akun, beli, jual, dividen tunai, atau dividen yang diinvestasikan kembali, sekuritas, saham, dan total). Tidak ada yang disimpan sampai Anda menyetujuinya.",
     "tradeConfirm": "Kenali sebagai perdagangan",
     "transactionSummary": "{date}, {amount}, {payee}",
     "noPayee": "tanpa penerima",
@@ -1172,7 +1250,8 @@
       "overview": "Ringkasan",
       "emails": "Surel",
       "profiles": "Profil",
-      "mailbox": "Kotak surel"
+      "mailbox": "Kotak surel",
+      "deliveries": "Pengiriman"
     },
     "demoRestricted": {
       "heading": "Dibatasi di Mode Demo",
@@ -1202,6 +1281,7 @@
       "body": "Permintaan gagal, jadi apa pun yang tidak tampil di sini jangan dianggap kosong. Coba lagi.",
       "retry": "Coba lagi"
     },
+    "emailCount": "{count, plural, one {{formatted} surel} other {{formatted} surel}}",
     "mailbox": {
       "title": "Kotak surel",
       "none": "Belum ada kotak surel yang terhubung.",
@@ -1222,29 +1302,36 @@
       "lastError": "Galat terakhir: {error}"
     },
     "emails": {
-      "title": "Surel",
-      "stored": "tersimpan",
-      "processable": "{count, plural, one {# surel dapat diproses ulang} other {# surel dapat diproses ulang}}.",
+      "title": "Surel tersimpan",
       "open": "Buka surel"
     },
+    "processable": {
+      "title": "Dapat diproses ulang",
+      "help": "Surel yang menunggu dibaca, atau yang belum memiliki hasil yang masih dapat diubah oleh profil atau transaksi baru."
+    },
     "proposals": {
-      "title": "Usulan",
-      "waiting": "menunggu persetujuan Anda",
+      "title": "Usulan menunggu",
       "review": "Tinjau usulan",
       "open": "Buka kotak masuk peninjauan"
     },
     "profiles": {
-      "title": "Profil",
-      "approved": "disetujui",
-      "drafts": "{count, plural, one {# draf menunggu persetujuan Anda} other {# draf menunggu persetujuan Anda}}.",
+      "title": "Profil disetujui",
+      "drafts": "{count, plural, one {{formatted} draf menunggu persetujuan Anda} other {{formatted} draf menunggu persetujuan Anda}}.",
       "manage": "Buka profil"
+    },
+    "status": {
+      "title": "Surel menurut status",
+      "total": "Tersimpan",
+      "tooltip": "{count} ({share} dari surel tersimpan)",
+      "none": "Belum ada surel yang tersimpan.",
+      "noneBody": "Surel muncul di sini setelah kotak surel dibaca atau surel arsip diimpor."
     },
     "uncovered": {
       "title": "Pengirim tanpa profil",
       "help": "Surel dari pengirim ini tidak dibaca oleh profil mana pun. Buat profil untuk salah satunya: panduan di tab Profil akan memandu Anda.",
       "none": "Setiap pengirim surel tersimpan sudah tercakup oleh sebuah profil.",
-      "row": "{domain} ({count, plural, one {# surel} other {# surel}})",
-      "create": "Buat profil"
+      "create": "Buat profil",
+      "createFor": "Buat profil untuk {domain}"
     }
   },
   "wizard": {
@@ -1428,12 +1515,16 @@
     "proposalPrice": "Harga: {price} per saham",
     "proposalDividendPerShare": "Jumlah per saham: {price}",
     "proposalCommission": "Komisi: {commission}",
+    "proposalGross": "Dividen bruto, sebelum biaya dan pajak: {amount}",
+    "proposalFee": "Biaya: {amount}",
+    "proposalTax": "Pajak: {amount}",
+    "proposalChargeDetail": "{kind, select, TAX {Pajak} other {Biaya}}: {amount} ({detail})",
     "proposalReview": "Tidak ada yang dicatat sebelum Anda menyetujuinya.",
     "proposalReviewLink": "Tinjau di kotak masuk",
     "aiWaiting": "Agen AI belum mengusulkan transaksi ini. Usulannya akan muncul di sini dan di kotak masuk tinjauan.",
     "aiBooked": "Dicatat dari usulan agen AI: lihat transaksi di atas.",
     "aiNoProposal": "Tidak ada usulan agen AI yang menunggu untuk email ini.",
-    "currencyFrom": "Mata uang: {currency}, {source, select, amount {disebut oleh jumlahnya} marker {dari penanda mata uang profil} other {dari sekuritas Anda untuk kode saham itu}}",
+    "currencyFrom": "Mata uang: {currency}, {source, select, amount {disebut oleh jumlahnya} marker {dari penanda mata uang profil} other {dari sekuritas Anda}}",
     "bookTo": "Dicatat ke: {account}",
     "bookToNotTradable": "Dicatat ke {account}, yang bukan akun pialang yang terbuka, jadi transaksi tidak dapat dicatat di sana.",
     "bookToUnknown": "Dicatat ke akun yang tidak ada di daftar Anda, jadi transaksi tidak dapat dicatat di sana."

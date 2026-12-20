@@ -97,6 +97,63 @@ describe("InvestmentReportDataService", () => {
     expect(rows).toEqual([]);
   });
 
+  it("folds a sub-0.0001 purchase into the replayed position (M-5)", async () => {
+    securitiesRepository.find.mockResolvedValue([
+      {
+        id: "sec1",
+        symbol: "BTC",
+        name: "Coin",
+        securityType: "CRYPTO",
+        currencyCode: "USD",
+      },
+    ]);
+    txRepository.find.mockResolvedValue([
+      makeTx({
+        transactionDate: "2024-01-10",
+        quantity: 0.00005,
+        price: 100000,
+        totalAmount: 5,
+      }),
+      makeTx({
+        transactionDate: "2024-01-11",
+        quantity: 1,
+        price: 100,
+        totalAmount: 100,
+      }),
+      // After the as-of date, so the replayed state (not the holdings table)
+      // supplies the position.
+      makeTx({
+        transactionDate: "2024-07-01",
+        quantity: 0,
+        action: InvestmentAction.DIVIDEND,
+        totalAmount: 1,
+      }),
+    ]);
+    manager.query.mockResolvedValue([]);
+
+    const { rows } = await service.computeHoldings(
+      "u1",
+      ["acc1"],
+      "2024-06-10",
+      "USD",
+    );
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0].values.quantity).toBeCloseTo(1.00005, 8);
+    expect(rows[0].values.costBasis).toBe(105);
+  });
+
+  it("defaults the as-of date from prices bounded by the user's today", async () => {
+    manager.query.mockResolvedValue([{ d: null }]);
+
+    await service.getLatestMarketDay("u1", ["acc1"]);
+
+    const [sql, params] = manager.query.mock.calls[0];
+    expect(sql).toContain("sp.price_date <= $3::date");
+    expect(sql).toContain("LEAST(MAX(sp.price_date), $3::date)");
+    expect(params[2]).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+
   it("computes position, valuation, change and analytics for a holding", async () => {
     securitiesRepository.find.mockResolvedValue([
       {
@@ -520,6 +577,177 @@ describe("InvestmentReportDataService", () => {
     expect(rows[0].values.costBasis).toBe(1600); // 10*100 + 5*120
     expect(rows[0].values.marketValue).toBe(1950); // 15 * 130
     expect(rows[0].values.account).toBe("Multiple accounts");
+  });
+
+  describe("an internal transfer between reported accounts (L-15)", () => {
+    const fixture = (): void => {
+      accountsRepository.find.mockResolvedValue([
+        { id: "acc1", name: "A" },
+        { id: "acc2", name: "B" },
+      ]);
+      securitiesRepository.find.mockResolvedValue([
+        {
+          id: "sec1",
+          symbol: "AAA",
+          name: "Alpha Inc",
+          securityType: "STOCK",
+          currencyCode: "USD",
+        },
+      ]);
+      holdingsRepository.find.mockResolvedValue([
+        holding({ accountId: "acc2", quantity: 10, averageCost: 30 }),
+      ]);
+      txRepository.find.mockResolvedValue([
+        makeTx({
+          id: "b1",
+          accountId: "acc1",
+          transactionDate: "2024-01-01",
+          quantity: 100,
+          price: 10,
+          totalAmount: 1000,
+          createdAt: new Date("2024-01-01T10:00:00Z"),
+        }),
+        makeTx({
+          id: "b2",
+          accountId: "acc2",
+          transactionDate: "2024-01-02",
+          quantity: 100,
+          price: 20,
+          totalAmount: 2000,
+          createdAt: new Date("2024-01-02T10:00:00Z"),
+        }),
+        makeTx({
+          id: "out1",
+          accountId: "acc1",
+          action: InvestmentAction.TRANSFER_OUT,
+          transactionDate: "2024-02-01",
+          quantity: 100,
+          price: 10,
+          totalAmount: 1000,
+          linkedTransactionId: "in1",
+          createdAt: new Date("2024-02-01T10:00:00Z"),
+        }),
+        makeTx({
+          id: "in1",
+          accountId: "acc2",
+          action: InvestmentAction.TRANSFER_IN,
+          transactionDate: "2024-02-01",
+          quantity: 100,
+          price: 10,
+          totalAmount: 1000,
+          linkedTransactionId: "out1",
+          createdAt: new Date("2024-02-01T10:00:01Z"),
+        }),
+        makeTx({
+          id: "s1",
+          accountId: "acc2",
+          action: InvestmentAction.SELL,
+          transactionDate: "2024-03-01",
+          quantity: 200,
+          price: 30,
+          totalAmount: 6000,
+          createdAt: new Date("2024-03-01T10:00:00Z"),
+        }),
+        makeTx({
+          id: "b3",
+          accountId: "acc2",
+          transactionDate: "2024-04-01",
+          quantity: 10,
+          price: 30,
+          totalAmount: 300,
+          createdAt: new Date("2024-04-01T10:00:00Z"),
+        }),
+      ]);
+      manager.query.mockResolvedValue([priceRow({ close_price: "30" })]);
+    };
+
+    it("does not change the merged basis, so realized gain is 3,000", async () => {
+      fixture();
+      const { rows } = await service.computeHoldings(
+        "u1",
+        ["acc1", "acc2"],
+        "2024-06-10",
+        "USD",
+        true,
+      );
+      expect(rows).toHaveLength(1);
+      expect(rows[0].values.realizedGains).toBe(3000);
+    });
+
+    it("leaves the per-account report unchanged", async () => {
+      fixture();
+      const { rows } = await service.computeHoldings(
+        "u1",
+        ["acc1", "acc2"],
+        "2024-06-10",
+        "USD",
+      );
+      expect(rows).toHaveLength(1);
+      expect(rows[0].values.account).toBe("B");
+      // acc2 alone: basis 2000 + carried 1000, sold 200 for 6000.
+      expect(rows[0].values.realizedGains).toBe(3000);
+    });
+
+    it("still applies a REDEEM linked to its accrued-interest companion", async () => {
+      // The link also pairs a redemption with its interest row; neither is a
+      // transfer, so the merged report must not skip them.
+      accountsRepository.find.mockResolvedValue([{ id: "acc1", name: "A" }]);
+      securitiesRepository.find.mockResolvedValue([
+        {
+          id: "sec1",
+          symbol: "BND",
+          name: "Bond",
+          securityType: "BOND",
+          currencyCode: "USD",
+        },
+      ]);
+      holdingsRepository.find.mockResolvedValue([
+        holding({ accountId: "acc1", quantity: 10, averageCost: 100 }),
+      ]);
+      txRepository.find.mockResolvedValue([
+        makeTx({
+          id: "b1",
+          accountId: "acc1",
+          transactionDate: "2024-01-01",
+          quantity: 20,
+          price: 100,
+          totalAmount: 2000,
+          createdAt: new Date("2024-01-01T10:00:00Z"),
+        }),
+        makeTx({
+          id: "r1",
+          accountId: "acc1",
+          action: InvestmentAction.REDEEM,
+          transactionDate: "2024-02-01",
+          quantity: 10,
+          price: 150,
+          totalAmount: 1500,
+          linkedTransactionId: "i1",
+          createdAt: new Date("2024-02-01T10:00:00Z"),
+        }),
+        makeTx({
+          id: "i1",
+          accountId: "acc1",
+          action: InvestmentAction.INTEREST,
+          transactionDate: "2024-02-01",
+          quantity: 0,
+          price: 0,
+          totalAmount: 25,
+          linkedTransactionId: "r1",
+          createdAt: new Date("2024-02-01T10:00:00Z"),
+        }),
+      ]);
+      manager.query.mockResolvedValue([priceRow({ close_price: "100" })]);
+      const { rows } = await service.computeHoldings(
+        "u1",
+        ["acc1"],
+        "2024-06-10",
+        "USD",
+        true,
+      );
+      expect(rows).toHaveLength(1);
+      expect(rows[0].values.realizedGains).toBe(500);
+    });
   });
 
   it("keeps securities separate across accounts by default (account name per row)", async () => {
@@ -1156,6 +1384,67 @@ describe("InvestmentReportDataService", () => {
     expect(rows[0].values.sales).toBe(6000);
   });
 
+  it.each([
+    // Add Shares example 2: 100 @ 40 and 100 @ 50 average 45; the sale of
+    // 100 at 60 realizes 1,500, and no income is recorded.
+    [40, { costBasis: 4500, averageCost: 45, realizedGains: 1500 }],
+    // Example 1, and a stored 0 replays exactly as no price.
+    [null, { costBasis: null, averageCost: null, realizedGains: null }],
+    [0, { costBasis: null, averageCost: null, realizedGains: null }],
+  ])(
+    "states the basis of shares added at a price of %p as the other replays do",
+    async (price, expected) => {
+      securitiesRepository.find.mockResolvedValue([
+        {
+          id: "sec1",
+          symbol: "AAA",
+          name: "Alpha",
+          securityType: "STOCK",
+          currencyCode: "USD",
+        },
+      ]);
+      holdingsRepository.find.mockResolvedValue([
+        holding({ quantity: 100, averageCost: 45 }),
+      ]);
+      txRepository.find.mockResolvedValue([
+        makeTx({
+          action: InvestmentAction.ADD_SHARES,
+          transactionDate: "2024-01-05",
+          quantity: 100,
+          price,
+          totalAmount: 0,
+        }),
+        makeTx({
+          action: InvestmentAction.BUY,
+          transactionDate: "2024-01-10",
+          quantity: 100,
+          price: 50,
+          totalAmount: 5000,
+        }),
+        makeTx({
+          action: InvestmentAction.SELL,
+          transactionDate: "2024-06-05",
+          quantity: 100,
+          price: 60,
+          totalAmount: 6000,
+        }),
+      ]);
+      manager.query.mockResolvedValue([
+        priceRow({ price_date: "2024-06-10", close_price: "60" }),
+      ]);
+
+      const { rows } = await service.computeHoldings(
+        "u1",
+        ["acc1"],
+        "2024-06-10",
+        "USD",
+      );
+      const v = rows[0].values;
+
+      expect(v).toMatchObject({ ...expected, income: 0, sales: 6000 });
+    },
+  );
+
   it("treats a return of capital as capital paid back, not income (#1800)", async () => {
     securitiesRepository.find.mockResolvedValue([
       {
@@ -1204,6 +1493,98 @@ describe("InvestmentReportDataService", () => {
     // 2,000 at the window's start became 800 of shares plus 1,200 of cash
     // paid back: no return, where leaving the cash out read it as -60%.
     expect(v.totalReturn1Week).toBe(0);
+  });
+
+  it("realizes a covered short's gain and keeps only the long remainder's cost (spec 2.1)", async () => {
+    securitiesRepository.find.mockResolvedValue([
+      {
+        id: "sec1",
+        symbol: "AAA",
+        name: "Alpha",
+        securityType: "STOCK",
+        currencyCode: "USD",
+      },
+    ]);
+    holdingsRepository.find.mockResolvedValue([
+      holding({ quantity: 5, averageCost: 40 }),
+    ]);
+    txRepository.find.mockResolvedValue([
+      makeTx({
+        action: InvestmentAction.SHORT_SELL,
+        transactionDate: "2024-01-10",
+        quantity: 10,
+        price: 50,
+        totalAmount: 500,
+      }),
+      // Ten cover the short at 40, 100 below the credit; five are bought.
+      makeTx({
+        action: InvestmentAction.BUY_TO_COVER,
+        transactionDate: "2024-03-01",
+        quantity: 15,
+        price: 40,
+        totalAmount: 600,
+      }),
+    ]);
+    manager.query.mockResolvedValue([
+      priceRow({ price_date: "2024-06-10", close_price: "40" }),
+    ]);
+
+    const { rows } = await service.computeHoldings(
+      "u1",
+      ["acc1"],
+      "2024-06-10",
+      "USD",
+    );
+    const v = rows[0].values;
+    expect(v.realizedGains).toBe(100);
+  });
+
+  it("reads an other expense charged to a position as a cost in its return", async () => {
+    securitiesRepository.find.mockResolvedValue([
+      {
+        id: "sec1",
+        symbol: "AAA",
+        name: "Alpha",
+        securityType: "STOCK",
+        currencyCode: "USD",
+      },
+    ]);
+    holdingsRepository.find.mockResolvedValue([
+      holding({ quantity: 10, averageCost: 100 }),
+    ]);
+    txRepository.find.mockResolvedValue([
+      makeTx({
+        action: InvestmentAction.BUY,
+        transactionDate: "2024-01-10",
+        quantity: 10,
+        price: 100,
+        totalAmount: 1000,
+      }),
+      // A custody fee of 50 charged to the position inside the week.
+      makeTx({
+        action: InvestmentAction.MISC_EXPENSE,
+        transactionDate: "2024-06-05",
+        quantity: null,
+        price: null,
+        commission: 50,
+        totalAmount: 50,
+      }),
+    ]);
+    manager.query.mockResolvedValue([
+      priceRow({ price_date: "2024-06-01", close_price: "100" }),
+      priceRow({ price_date: "2024-06-10", close_price: "100" }),
+    ]);
+
+    const { rows } = await service.computeHoldings(
+      "u1",
+      ["acc1"],
+      "2024-06-10",
+      "USD",
+    );
+    // An unchanged price less 50 paid on 1,000 held is a loss, not nothing,
+    // over the week and since the purchase alike.
+    expect(rows[0].values.totalReturn1Week).toBeLessThan(0);
+    expect(rows[0].values.gain).toBe(-50);
   });
 
   it("keeps an imported reinvest that carries a total but no price in Reinvestments and Income", async () => {

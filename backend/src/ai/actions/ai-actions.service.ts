@@ -7,9 +7,12 @@ import {
   Injectable,
   Logger,
 } from "@nestjs/common";
+import { withRequestSource } from "../../common/db/with-context";
+import type { RequestSource } from "../../common/request-context";
 import { createHash, timingSafeEqual } from "crypto";
 import { plainToInstance } from "class-transformer";
-import { validateOrReject } from "class-validator";
+import { ValidationError, validateOrReject } from "class-validator";
+import { JointRegisterService } from "../../transactions/joint-register.service";
 import { TransactionsService } from "../../transactions/transactions.service";
 import {
   AttachmentsService,
@@ -24,8 +27,13 @@ import { CreateTransactionDto } from "../../transactions/dto/create-transaction.
 import { UpdateTransactionDto } from "../../transactions/dto/update-transaction.dto";
 import { CreatePayeeDto } from "../../payees/dto/create-payee.dto";
 import { UpdatePayeeDto } from "../../payees/dto/update-payee.dto";
+import { MergePayeeDto } from "../../payees/dto/merge-payee.dto";
 import { CreateInvestmentTransactionDto } from "../../securities/dto/create-investment-transaction.dto";
 import { UpdateInvestmentTransactionDto } from "../../securities/dto/update-investment-transaction.dto";
+import {
+  createInvestmentCommitArgs,
+  updateInvestmentCommitArgs,
+} from "./investment-commit-args";
 import { CreateSecurityDto } from "../../securities/dto/create-security.dto";
 import { CreateTransactionRuleDto } from "../../transaction-rules/dto/create-transaction-rule.dto";
 import { UpdateTransactionRuleDto } from "../../transaction-rules/dto/update-transaction-rule.dto";
@@ -34,10 +42,20 @@ import type { RuleRunResult } from "../../transaction-rules/rule-run.types";
 import { TransactionRulesService } from "../../transaction-rules/transaction-rules.service";
 import { TransactionRulesRunService } from "../../transaction-rules/transaction-rules-run.service";
 import { UpdateSecurityDto } from "../../securities/dto/update-security.dto";
+import { TagsService } from "../../tags/tags.service";
+import { CreateTagDto } from "../../tags/dto/create-tag.dto";
+import { UpdateTagDto } from "../../tags/dto/update-tag.dto";
+import { TaxFormsService } from "../../tax-forms/tax-forms.service";
+import { TaxFormLinesService } from "../../tax-forms/tax-form-lines.service";
+import { CategoriesService } from "../../categories/categories.service";
+import { UpdateCategoryDto } from "../../categories/dto/update-category.dto";
+import { commitTaxFormRow, taxFormWrites } from "./tax-form-commit";
+import { commitCategoryRow } from "../../categories/category-tool-commit";
 import { tr } from "../../i18n/translate";
 import { isPostCommitFailure } from "../../common/post-commit-failure";
 import { AiActionSigningService } from "./ai-action-signing.service";
 import { AiWriteLimiter } from "./ai-write-limiter";
+import { commitPayeeEdit, mergePayeeCommitArgs } from "./payee-commit-args";
 import {
   AI_ACTION_TYPES,
   AiActionDescriptor,
@@ -45,6 +63,7 @@ import {
   CreatePayeeDescriptor,
   UpdatePayeeDescriptor,
   DeletePayeeDescriptor,
+  MergePayeeDescriptor,
   CreateSecurityDescriptor,
   UpdateSecurityDescriptor,
   DeleteSecurityDescriptor,
@@ -54,6 +73,7 @@ import {
   CreateInvestmentTransactionsDescriptor,
   UpdateTransactionDescriptor,
   DeleteTransactionDescriptor,
+  DeleteCashLegSplitsDescriptor,
   UpdateInvestmentTransactionDescriptor,
   DeleteInvestmentTransactionDescriptor,
   CreateTransferDescriptor,
@@ -67,6 +87,7 @@ import {
   BatchCreatePayeeRow,
   BatchUpdatePayeeRow,
   BatchDeletePayeeRow,
+  BatchMergePayeeRow,
   BatchCreateSecurityRow,
   BatchUpdateSecurityRow,
   BatchDeleteSecurityRow,
@@ -78,7 +99,22 @@ import {
   MAX_BULK_ACTION_ROWS,
   AttachmentRefDescriptor,
   toSplitDtoRows,
+  BatchCreateTagRow,
+  BatchUpdateTagRow,
+  BatchDeleteTagRow,
+  BatchTaxFormRow,
+  TaxFormActionType,
+  TaxFormDescriptor,
+  UpdateCategoryTaxLinesDescriptor,
+  isTaxFormActionType,
+  BatchCategoryRow,
+  CategoryActionType,
 } from "./ai-action.types";
+import {
+  updateTransactionCommitArgs,
+  updateTransferCommitArgs,
+} from "./edit-commit-args";
+import { foreignEntryWriteFields } from "../../transactions/foreign-entry-preview";
 import { CreateTransferDto } from "../../transactions/dto/create-transfer.dto";
 import { UpdateTransferDto } from "../../transactions/dto/update-transfer.dto";
 import { BulkCreateSkip } from "../../common/bulk-create.types";
@@ -139,9 +175,30 @@ export class AiActionsService {
     private readonly aiReviewRequests: AiReviewRequestsService,
     @Inject(forwardRef(() => ScheduledTransactionsService))
     private readonly scheduledTransactionsService: ScheduledTransactionsService,
+    private readonly tagsService: TagsService,
+    // A create lands in the caller's own account or one shared with them as
+    // joint; `createInAccount` takes the path the account needs (#2953).
+    @Inject(forwardRef(() => JointRegisterService))
+    private readonly jointRegister: JointRegisterService,
+    private readonly taxFormsService: TaxFormsService,
+    private readonly taxFormLinesService: TaxFormLinesService,
+    // `manage_categories` and `manage_category_tax_lines` (issue #3021): an
+    // approved category card commits through it.
+    @Inject(forwardRef(() => CategoriesService))
+    private readonly categoriesService: CategoriesService,
   ) {}
 
   async confirm(
+    userId: string,
+    dto: ConfirmAiActionDto,
+    /** The deleted-transactions audit source; the assistant's own by default. */
+    source: RequestSource = "assistant",
+  ): Promise<ConfirmActionResult> {
+    // Every caller (the route, the review approval) records the same source.
+    return withRequestSource(source, () => this.confirmAction(userId, dto));
+  }
+
+  private async confirmAction(
     userId: string,
     dto: ConfirmAiActionDto,
   ): Promise<ConfirmActionResult> {
@@ -248,7 +305,7 @@ export class AiActionsService {
         await this.writeLimiter.record(
           userId,
           descriptor.type,
-          result.count ?? 1,
+          this.committedWriteCount(descriptor as AiActionDescriptor, result),
         );
       }
       return result;
@@ -334,6 +391,9 @@ export class AiActionsService {
    * for singular actions. Used to pre-check the daily write cap.
    */
   private proposedWriteCount(descriptor: AiActionDescriptor): number {
+    // A form created with its lines writes each line too.
+    const taxForm = this.taxFormWriteRows(descriptor);
+    if (taxForm) return taxFormWrites(taxForm.type, taxForm.rows);
     if (
       descriptor.type === "create_transactions" ||
       descriptor.type === "create_investment_transactions" ||
@@ -342,6 +402,47 @@ export class AiActionsService {
       return descriptor.rows.length;
     }
     return 1;
+  }
+
+  /**
+   * How many writes a confirmed descriptor made, for the daily cap: the
+   * entities created (`count`, a bulk action's committed rows), except that a
+   * form created with its lines counts each line, over the rows that were not
+   * skipped.
+   */
+  private committedWriteCount(
+    descriptor: AiActionDescriptor,
+    result: ConfirmActionResult,
+  ): number {
+    const taxForm = this.taxFormWriteRows(descriptor);
+    if (!taxForm || taxForm.type !== "create_tax_form") {
+      return result.count ?? 1;
+    }
+    const skipped = new Set((result.skipped ?? []).map((s) => s.index));
+    return taxFormWrites(
+      taxForm.type,
+      taxForm.rows.filter((_row, index) => !skipped.has(index)),
+    );
+  }
+
+  /** A tax form descriptor's rows (one for a single card), or null for any other. */
+  private taxFormWriteRows(
+    descriptor: AiActionDescriptor,
+  ): { type: TaxFormActionType; rows: BatchTaxFormRow[] } | null {
+    if (descriptor.type === "batch_actions") {
+      return isTaxFormActionType(descriptor.operation)
+        ? {
+            type: descriptor.operation,
+            rows: descriptor.rows.slice(
+              0,
+              MAX_BULK_ACTION_ROWS,
+            ) as BatchTaxFormRow[],
+          }
+        : null;
+    }
+    return isTaxFormActionType(descriptor.type)
+      ? { type: descriptor.type, rows: [descriptor as TaxFormDescriptor] }
+      : null;
   }
 
   private async execute(
@@ -359,6 +460,8 @@ export class AiActionsService {
         return this.executeUpdatePayee(userId, descriptor);
       case "delete_payee":
         return this.executeDeletePayee(userId, descriptor);
+      case "merge_payee":
+        return this.executeMergePayee(userId, descriptor);
       case "create_security":
         return this.executeCreateSecurity(userId, descriptor);
       case "update_security":
@@ -375,6 +478,8 @@ export class AiActionsService {
         return this.executeUpdateTransaction(userId, descriptor);
       case "delete_transaction":
         return this.executeDeleteTransaction(userId, descriptor);
+      case "delete_cash_leg_splits":
+        return this.executeDeleteCashLegSplits(userId, descriptor);
       case "update_investment_transaction":
         return this.executeUpdateInvestmentTransaction(userId, descriptor);
       case "delete_investment_transaction":
@@ -393,7 +498,140 @@ export class AiActionsService {
         return this.executeDeleteTransactionRule(userId, descriptor);
       case "run_transaction_rule":
         return this.executeRunTransactionRule(userId, descriptor);
+      case "create_tag":
+      case "update_tag":
+      case "delete_tag":
+        return {
+          type: descriptor.type,
+          id: await this.executeTagRow(userId, descriptor.type, descriptor),
+        };
+      case "create_tax_form":
+      case "update_tax_form":
+      case "delete_tax_form":
+      case "create_tax_form_line":
+      case "update_tax_form_line":
+      case "delete_tax_form_line":
+        // The row fields are the descriptor's; the envelope is not read.
+        return {
+          type: descriptor.type,
+          id: await this.executeTaxFormRow(userId, descriptor.type, descriptor),
+        };
+      case "create_category":
+      case "update_category":
+      case "delete_category":
+        return {
+          type: descriptor.type,
+          id: await this.executeCategoryRow(
+            userId,
+            descriptor.type,
+            descriptor,
+          ),
+        };
+      case "update_category_tax_lines":
+        return this.executeUpdateCategoryTaxLines(userId, descriptor);
     }
+  }
+
+  /** One category write, singular or a batch row (`commitCategoryRow`). */
+  private executeCategoryRow(
+    userId: string,
+    type: CategoryActionType,
+    row: BatchCategoryRow,
+  ): Promise<string> {
+    return commitCategoryRow(
+      {
+        categories: this.categoriesService,
+        validate: (cls, plain) => this.toValidatedDto(cls, plain),
+      },
+      userId,
+      type,
+      row,
+    );
+  }
+
+  /**
+   * A category's tax form lines as the card leaves them (issue #3021),
+   * through the category update with the REST DTO's validation. The update
+   * refuses, writing nothing, when the stored lines are no longer the ones
+   * the card read, and records the change for undo.
+   */
+  private async executeUpdateCategoryTaxLines(
+    userId: string,
+    descriptor: UpdateCategoryTaxLinesDescriptor,
+  ): Promise<ConfirmActionResult> {
+    const dto = await this.toValidatedDto(UpdateCategoryDto, {
+      taxLines: descriptor.taxLines.map((line) => ({
+        taxFormId: line.taxFormId,
+        taxFormLineId: line.taxFormLineId,
+        taxFormCopy: line.taxFormCopy,
+        requiredTagIds: line.requiredTagIds,
+        // Absent on a card prepared before issue #3047: the line keeps its
+        // stored treatment.
+        taxTreatment: line.taxTreatment,
+        taxPercentage: line.taxPercentage,
+        payeeMode: line.payeeMode,
+        payeeIds: line.payeeIds,
+      })),
+    });
+    const saved = await this.categoriesService.update(
+      userId,
+      descriptor.categoryId,
+      dto,
+      { expectedTaxLines: descriptor.expectedTaxLines },
+    );
+    return { type: descriptor.type, id: saved.id };
+  }
+
+  /** One tax form or line write, singular or a batch row (`commitTaxFormRow`). */
+  private executeTaxFormRow(
+    userId: string,
+    type: TaxFormActionType,
+    row: BatchTaxFormRow,
+  ): Promise<string> {
+    return commitTaxFormRow(
+      {
+        taxForms: this.taxFormsService,
+        taxFormLines: this.taxFormLinesService,
+        validate: (cls, plain) => this.toValidatedDto(cls, plain),
+      },
+      userId,
+      type,
+      row,
+    );
+  }
+
+  /**
+   * One tag write, singular or a batch row, through `TagsService` (which
+   * refuses a taken name and a tag that is not the user's inside its own
+   * transaction) with the REST DTOs' validation. Returns the tag's id.
+   */
+  private async executeTagRow(
+    userId: string,
+    type: "create_tag" | "update_tag" | "delete_tag",
+    row: BatchCreateTagRow | BatchUpdateTagRow | BatchDeleteTagRow,
+  ): Promise<string> {
+    if (type === "create_tag") {
+      const r = row as BatchCreateTagRow;
+      const dto = await this.toValidatedDto(CreateTagDto, {
+        name: r.name,
+        ...(r.color ? { color: r.color } : {}),
+        ...(r.icon ? { icon: r.icon } : {}),
+      });
+      return (await this.tagsService.create(userId, dto)).id;
+    }
+    if (type === "update_tag") {
+      const r = row as BatchUpdateTagRow;
+      const dto = await this.toValidatedDto(UpdateTagDto, {
+        ...(r.name !== undefined ? { name: r.name } : {}),
+        // null clears a colour or an icon (TagsService.update stores null).
+        ...(r.color !== undefined ? { color: r.color } : {}),
+        ...(r.icon !== undefined ? { icon: r.icon } : {}),
+      });
+      return (await this.tagsService.update(userId, r.tagId, dto)).id;
+    }
+    const r = row as BatchDeleteTagRow;
+    await this.tagsService.remove(userId, r.tagId);
+    return r.tagId;
   }
 
   // The rule executors commit through TransactionRulesService and
@@ -503,20 +741,14 @@ export class AiActionsService {
     descriptor: UpdateTransferDescriptor,
   ): Promise<ConfirmActionResult> {
     const payeeId = await this.resolveTransferPayeeId(userId, descriptor);
-    const dto = await this.toValidatedDto(UpdateTransferDto, {
-      amount: descriptor.amount,
-      transactionDate: descriptor.transactionDate,
-      exchangeRate: descriptor.exchangeRate,
-      toAmount: descriptor.toAmount,
-      description: descriptor.description ?? undefined,
-      payeeId,
-      payeeName: descriptor.payeeName ?? undefined,
-      categoryId: descriptor.categoryId,
-    });
+    const args = updateTransferCommitArgs(descriptor, payeeId);
+    const dto = await this.toValidatedDto(UpdateTransferDto, { ...args.dto });
     const result = await this.transactionsService.updateTransfer(
       userId,
       descriptor.transactionId,
       dto,
+      undefined,
+      args.tagChange,
     );
     return { type: "update_transfer", id: result.fromTransaction.id };
   }
@@ -563,14 +795,21 @@ export class AiActionsService {
     // is signature-verified and assertBulkRowCount already rejects oversize
     // input. Defense-in-depth; also clears CodeQL's loop-bound-injection flag.
     const rowCount = Math.min(descriptor.rows.length, MAX_BULK_ACTION_ROWS);
+    // Delete only: ids a delete took with it (the other leg of a transfer, a
+    // split parent's legs), so a later selected row is not deleted twice.
+    const removedIds = new Set<string>();
     for (let i = 0; i < rowCount; i++) {
       try {
         const id = await this.executeBatchRow(
           userId,
           descriptor.operation,
           descriptor.rows[i],
+          removedIds,
         );
-        ids.push(id);
+        // A delete row id listed twice counts once.
+        if (descriptor.operation !== "delete" || !ids.includes(id)) {
+          ids.push(id);
+        }
       } catch {
         skipped.push({ index: i, reason: this.bulkRowInvalidReason() });
       }
@@ -583,35 +822,37 @@ export class AiActionsService {
     userId: string,
     operation: BatchActionsDescriptor["operation"],
     row: BatchActionsDescriptor["rows"][number],
+    removedIds: Set<string>,
   ): Promise<string> {
     switch (operation) {
       case "update": {
         const r = row as BatchUpdateTransactionRow;
+        // A row replacing a split set carries its categories in `splits`; the
+        // parent holds none. Same mapping as the singular descriptor, and the
+        // splits ride in the SAME dto so the row commits once.
+        const args = updateTransactionCommitArgs(r);
         const dto = await this.toValidatedDto(UpdateTransactionDto, {
-          accountId: r.accountId,
-          transactionDate: r.transactionDate,
-          amount: r.amount,
-          currencyCode: r.currencyCode,
-          payeeId: r.payeeId ?? undefined,
-          payeeName: r.payeeName ?? undefined,
-          // A row replacing a split set carries its categories in `splits`;
-          // the parent holds none. Same rule as the singular descriptor, and
-          // the splits ride in the SAME dto so the row commits once.
-          categoryId: r.splits ? undefined : (r.categoryId ?? undefined),
-          description: r.description ?? undefined,
-          splits: r.splits ? toSplitDtoRows(r.splits) : undefined,
+          ...args.dto,
         });
-        const transaction = await this.transactionsService.update(
+        const transaction = await this.jointRegister.updateInAccount(
           userId,
           r.transactionId,
           dto,
-          { createPayeeIfMissing: r.createPayee === true },
+          args.options,
         );
         return transaction.id;
       }
       case "delete": {
         const r = row as BatchDeleteTransactionRow;
-        await this.transactionsService.removeAny(userId, r.transactionId);
+        if (!removedIds.has(r.transactionId)) {
+          for (const gone of await this.jointRegister.removeInAccount(
+            userId,
+            r.transactionId,
+            { reportRemoved: true },
+          )) {
+            removedIds.add(gone);
+          }
+        }
         return r.transactionId;
       }
       case "create_transfer": {
@@ -646,12 +887,16 @@ export class AiActionsService {
           currencyCode: r.currencyCode,
           payeeId: r.payeeId ?? undefined,
           payeeName: r.payeeName ?? undefined,
-          categoryId: r.categoryId ?? undefined,
+          categoryId: r.splits ? undefined : (r.categoryId ?? undefined),
           description: r.description ?? undefined,
+          ...foreignEntryWriteFields(r),
+          splits: r.splits ? toSplitDtoRows(r.splits) : undefined,
         });
-        const transaction = await this.transactionsService.create(userId, dto, {
-          createPayeeIfMissing: r.createPayee === true,
-        });
+        const transaction = await this.jointRegister.createInAccount(
+          userId,
+          dto,
+          { createPayeeIfMissing: r.createPayee === true },
+        );
         return transaction.id;
       }
       case "update_investment": {
@@ -660,17 +905,7 @@ export class AiActionsService {
         // (matching the singular executor), so update() never takes the move
         // path.
         const dto = await this.toValidatedDto(UpdateInvestmentTransactionDto, {
-          action: r.action,
-          transactionDate: r.transactionDate,
-          securityId: r.securityId ?? undefined,
-          fundingAccountId: r.fundingAccountId ?? undefined,
-          quantity: r.quantity ?? undefined,
-          price: r.price ?? undefined,
-          commission: r.commission,
-          accruedInterest: r.accruedInterest,
-          exchangeRate: r.exchangeRate,
-          description: r.description ?? undefined,
-          bondInstrumentId: r.bondInstrumentId ?? undefined,
+          ...updateInvestmentCommitArgs(r),
         });
         const transaction = await this.investmentTransactionsService.update(
           userId,
@@ -702,21 +937,26 @@ export class AiActionsService {
       }
       case "update_payee": {
         const r = row as BatchUpdatePayeeRow;
-        const dto = await this.toValidatedDto(UpdatePayeeDto, {
-          name: r.name,
-          defaultCategoryId: r.defaultCategoryId,
-          website: r.website,
-          address: r.address,
-          email: r.email,
-          phone: r.phone,
-        });
-        const payee = await this.payeesService.update(userId, r.payeeId, dto);
+        const payee = await commitPayeeEdit(
+          this.payeesService,
+          userId,
+          r,
+          (dto) => this.toValidatedDto(UpdatePayeeDto, dto),
+        );
         return payee.id;
       }
       case "delete_payee": {
         const r = row as BatchDeletePayeeRow;
         await this.payeesService.remove(userId, r.payeeId);
         return r.payeeId;
+      }
+      case "merge_payee": {
+        const r = row as BatchMergePayeeRow;
+        await this.payeesService.mergePayees(
+          userId,
+          await this.toValidatedDto(MergePayeeDto, mergePayeeCommitArgs(r)),
+        );
+        return r.targetPayeeId;
       }
       case "create_security": {
         const r = row as BatchCreateSecurityRow;
@@ -740,6 +980,7 @@ export class AiActionsService {
           exchange: r.exchange ?? undefined,
           currencyCode: r.currencyCode,
           isFavourite: r.isFavourite,
+          ...(r.isActive !== undefined ? { isActive: r.isActive } : {}),
           ...(r.countryWeightings !== undefined
             ? { countryWeightings: r.countryWeightings ?? [] }
             : {}),
@@ -759,6 +1000,33 @@ export class AiActionsService {
         await this.securitiesService.remove(userId, r.securityId);
         return r.securityId;
       }
+      case "create_tag":
+      case "update_tag":
+      case "delete_tag":
+        return this.executeTagRow(
+          userId,
+          operation,
+          row as BatchCreateTagRow | BatchUpdateTagRow | BatchDeleteTagRow,
+        );
+      case "create_tax_form":
+      case "update_tax_form":
+      case "delete_tax_form":
+      case "create_tax_form_line":
+      case "update_tax_form_line":
+      case "delete_tax_form_line":
+        return this.executeTaxFormRow(
+          userId,
+          operation,
+          row as BatchTaxFormRow,
+        );
+      case "create_category":
+      case "update_category":
+      case "delete_category":
+        return this.executeCategoryRow(
+          userId,
+          operation,
+          row as BatchCategoryRow,
+        );
     }
   }
 
@@ -770,41 +1038,23 @@ export class AiActionsService {
       userId,
       descriptor.attachments,
     );
+    const args = updateTransactionCommitArgs(descriptor);
     const dto = await this.toValidatedDto(UpdateTransactionDto, {
-      accountId: descriptor.accountId,
-      transactionDate: descriptor.transactionDate,
-      amount: descriptor.amount,
-      currencyCode: descriptor.currencyCode,
-      payeeId: descriptor.payeeId ?? undefined,
-      payeeName: descriptor.payeeName ?? undefined,
-      // When replacing the split set the parent keeps no single category.
-      categoryId: descriptor.splits
-        ? undefined
-        : (descriptor.categoryId ?? undefined),
-      description: descriptor.description ?? undefined,
-      // Only when the card sets one: a key present but undefined would clear it.
-      ...(descriptor.referenceNumber === undefined
-        ? {}
-        : { referenceNumber: descriptor.referenceNumber }),
-      // Splits ride inside the same DTO so update() rebuilds the set in the
-      // same transaction, under the same row lock, as the scalar fields
-      // (invariant I1) -- never as a separate follow-up write.
-      splits: descriptor.splits ? toSplitDtoRows(descriptor.splits) : undefined,
+      ...args.dto,
     });
     // An edit that answers an AI review request marks it applied in the write's
     // own transaction, under the row lock and before anything is written: a
     // request that was dismissed or expired since the card was built refuses the
     // edit (409) with nothing changed, and the two commit or roll back together.
     const reviewRequestId = descriptor.aiReviewRequestId;
-    const transaction = await this.transactionsService.update(
+    // Through the door a joint row takes (#2953); a review request's hook
+    // belongs to the user's own rows.
+    const transaction = await this.jointRegister.updateInAccount(
       userId,
       descriptor.transactionId,
       dto,
       {
-        createPayeeIfMissing: descriptor.createPayee === true,
-        ...(descriptor.tagNames?.length
-          ? { addTagNames: descriptor.tagNames }
-          : {}),
+        ...args.options,
         ...(typeof reviewRequestId === "string"
           ? {
               beforeWrite: (m) =>
@@ -826,8 +1076,22 @@ export class AiActionsService {
     userId: string,
     descriptor: DeleteTransactionDescriptor,
   ): Promise<ConfirmActionResult> {
-    await this.transactionsService.removeAny(userId, descriptor.transactionId);
+    await this.jointRegister.removeInAccount(userId, descriptor.transactionId);
     return { type: "delete_transaction", id: descriptor.transactionId };
+  }
+
+  private async executeDeleteCashLegSplits(
+    userId: string,
+    descriptor: DeleteCashLegSplitsDescriptor,
+  ): Promise<ConfirmActionResult> {
+    // The one write every surface calls; it refuses (409) a row that changed
+    // after the card was built.
+    const transaction = await this.transactionsService.unsplitInvestmentCashLeg(
+      userId,
+      descriptor.transactionId,
+      { expectedRevision: descriptor.expectedRevision },
+    );
+    return { type: "delete_cash_leg_splits", id: transaction.id };
   }
 
   private async executeUpdateInvestmentTransaction(
@@ -837,17 +1101,7 @@ export class AiActionsService {
     // accountId is omitted: the edit keeps the transaction on its account, and
     // passing it could trigger the account-move path in update().
     const dto = await this.toValidatedDto(UpdateInvestmentTransactionDto, {
-      action: descriptor.action,
-      transactionDate: descriptor.transactionDate,
-      securityId: descriptor.securityId ?? undefined,
-      fundingAccountId: descriptor.fundingAccountId ?? undefined,
-      quantity: descriptor.quantity ?? undefined,
-      price: descriptor.price ?? undefined,
-      commission: descriptor.commission,
-      accruedInterest: descriptor.accruedInterest,
-      exchangeRate: descriptor.exchangeRate,
-      description: descriptor.description ?? undefined,
-      bondInstrumentId: descriptor.bondInstrumentId ?? undefined,
+      ...updateInvestmentCommitArgs(descriptor),
     });
     const transaction = await this.investmentTransactionsService.update(
       userId,
@@ -954,9 +1208,10 @@ export class AiActionsService {
         ? undefined
         : (descriptor.categoryId ?? undefined),
       description: descriptor.description ?? undefined,
+      ...foreignEntryWriteFields(descriptor),
       splits: descriptor.splits ? toSplitDtoRows(descriptor.splits) : undefined,
     });
-    const transaction = await this.transactionsService.create(userId, dto, {
+    const transaction = await this.jointRegister.createInAccount(userId, dto, {
       createPayeeIfMissing: descriptor.createPayee === true,
     });
     await this.persistAttachments(userId, transaction.id, files, refIds);
@@ -1002,21 +1257,27 @@ export class AiActionsService {
     userId: string,
     descriptor: UpdatePayeeDescriptor,
   ): Promise<ConfirmActionResult> {
-    const dto = await this.toValidatedDto(UpdatePayeeDto, {
-      name: descriptor.name,
-      defaultCategoryId: descriptor.defaultCategoryId,
-      // Raw: undefined leaves the stored address alone, null clears it.
-      website: descriptor.website,
-      address: descriptor.address,
-      email: descriptor.email,
-      phone: descriptor.phone,
-    });
-    const payee = await this.payeesService.update(
+    const payee = await commitPayeeEdit(
+      this.payeesService,
       userId,
-      descriptor.payeeId,
-      dto,
+      descriptor,
+      (dto) => this.toValidatedDto(UpdatePayeeDto, dto),
     );
     return { type: "update_payee", id: payee.id };
+  }
+
+  private async executeMergePayee(
+    userId: string,
+    descriptor: MergePayeeDescriptor,
+  ): Promise<ConfirmActionResult> {
+    await this.payeesService.mergePayees(
+      userId,
+      await this.toValidatedDto(
+        MergePayeeDto,
+        mergePayeeCommitArgs(descriptor),
+      ),
+    );
+    return { type: "merge_payee", id: descriptor.targetPayeeId };
   }
 
   private async executeDeletePayee(
@@ -1054,6 +1315,9 @@ export class AiActionsService {
       exchange: descriptor.exchange ?? undefined,
       currencyCode: descriptor.currencyCode,
       isFavourite: descriptor.isFavourite,
+      ...(descriptor.isActive !== undefined
+        ? { isActive: descriptor.isActive }
+        : {}),
       countryWeightings: descriptor.countryWeightings ?? [],
       assetWeightings: descriptor.assetWeightings ?? [],
     });
@@ -1077,22 +1341,10 @@ export class AiActionsService {
     userId: string,
     descriptor: CreateInvestmentTransactionDescriptor,
   ): Promise<ConfirmActionResult> {
+    // A trade email's card signs the executed total, so it is stored as the
+    // email gave it, not re-derived from the price (INV-TRADE-001).
     const dto = await this.toValidatedDto(CreateInvestmentTransactionDto, {
-      accountId: descriptor.accountId,
-      action: descriptor.action,
-      transactionDate: descriptor.transactionDate,
-      securityId: descriptor.securityId ?? undefined,
-      fundingAccountId: descriptor.fundingAccountId ?? undefined,
-      quantity: descriptor.quantity ?? undefined,
-      price: descriptor.price ?? undefined,
-      // A trade email's card signs the executed total, so it is stored as the
-      // email gave it, not re-derived from the price (INV-TRADE-001).
-      totalAmount: descriptor.totalAmount ?? undefined,
-      commission: descriptor.commission,
-      accruedInterest: descriptor.accruedInterest,
-      exchangeRate: descriptor.exchangeRate,
-      description: descriptor.description ?? undefined,
-      bondInstrumentId: descriptor.bondInstrumentId ?? undefined,
+      ...createInvestmentCommitArgs(descriptor),
     });
     const reviewRequestId = descriptor.aiReviewRequestId;
     if (typeof reviewRequestId !== "string") {
@@ -1230,8 +1482,11 @@ export class AiActionsService {
         currencyCode: row.currencyCode,
         payeeId: row.payeeId ?? undefined,
         payeeName: row.payeeName ?? undefined,
-        categoryId: row.categoryId ?? undefined,
+        // A split row's categories live in `splits`; the parent has none.
+        categoryId: row.splits ? undefined : (row.categoryId ?? undefined),
         description: row.description ?? undefined,
+        ...foreignEntryWriteFields(row),
+        splits: row.splits ? toSplitDtoRows(row.splits) : undefined,
       });
       if (validated) {
         toCreate.push({
@@ -1244,7 +1499,12 @@ export class AiActionsService {
       }
     }
 
-    const result = await this.transactionsService.createBulk(userId, toCreate);
+    const result = await this.transactionsService.createBulk(
+      userId,
+      toCreate,
+      (dto, options) =>
+        this.jointRegister.createInAccount(userId, dto, options),
+    );
     for (const s of result.skipped) {
       skipped.push({ index: originalIndex[s.index], reason: s.reason });
     }
@@ -1270,20 +1530,7 @@ export class AiActionsService {
       const row = descriptor.rows[i];
       const validated = await this.tryValidatedDto(
         CreateInvestmentTransactionDto,
-        {
-          accountId: row.accountId,
-          action: row.action,
-          transactionDate: row.transactionDate,
-          securityId: row.securityId ?? undefined,
-          fundingAccountId: row.fundingAccountId ?? undefined,
-          quantity: row.quantity ?? undefined,
-          price: row.price ?? undefined,
-          commission: row.commission,
-          accruedInterest: row.accruedInterest,
-          exchangeRate: row.exchangeRate,
-          description: row.description ?? undefined,
-          bondInstrumentId: row.bondInstrumentId ?? undefined,
-        },
+        { ...createInvestmentCommitArgs(row) },
       );
       if (validated) {
         toCreate.push(validated);
@@ -1365,7 +1612,14 @@ export class AiActionsService {
         whitelist: true,
         forbidNonWhitelisted: true,
       });
-    } catch {
+    } catch (errors) {
+      // The person sees one generic refusal; the log names what refused it, so
+      // a descriptor the preview signed but the write's DTO rejects is
+      // diagnosable (#3005). Property and constraint names only: the values
+      // are the person's financial data.
+      this.logger.warn(
+        `${cls.name} rejected a confirmed AI action: ${describeValidationFailure(errors)}`,
+      );
       throw new BadRequestException(
         tr(
           "errors.ai.actionConfirmFailed",
@@ -1382,6 +1636,30 @@ export class AiActionsService {
       "This action could not be verified.",
     );
   }
+}
+
+/**
+ * `property: constraint, ...` for each failing field of a `validateOrReject`
+ * rejection, nested children as `parent.child`. Never the values.
+ */
+export function describeValidationFailure(errors: unknown): string {
+  if (!Array.isArray(errors)) return "unknown validation failure";
+  const parts: string[] = [];
+  const walk = (list: readonly ValidationError[], prefix: string): void => {
+    for (const error of list) {
+      const path = prefix ? `${prefix}.${error.property}` : error.property;
+      const constraints = Object.keys(error.constraints ?? {});
+      if (constraints.length > 0) {
+        parts.push(`${path}: ${constraints.join(", ")}`);
+      }
+      if (error.children?.length) walk(error.children, path);
+    }
+  };
+  walk(
+    errors.filter((e): e is ValidationError => e instanceof ValidationError),
+    "",
+  );
+  return parts.length > 0 ? parts.join("; ") : "unknown validation failure";
 }
 
 /**

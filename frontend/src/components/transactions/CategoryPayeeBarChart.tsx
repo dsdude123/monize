@@ -28,6 +28,7 @@ import { useChartDateFormat } from '@/hooks/useChartDateFormat';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { ChartDownloadButton } from '@/components/ui/ChartDownloadButton';
 import { ChartCollapseButton } from '@/components/transactions/ChartCollapseControls';
+import { CHART_GRID_PROPS, CHART_TOOLTIP_CLASS } from '@/lib/chart-style';
 
 // Desktop switches the bar-top value labels to vertical (and widens the top
 // margin) once there are more than this many bars, before wide horizontal
@@ -52,6 +53,14 @@ const AVG_LABEL_KEY: Record<Granularity, string> = {
   month: 'monthlyAvg',
   quarter: 'quarterlyAvg',
   year: 'yearlyAvg',
+};
+
+// Chart title switches to match the active bucket size, so it reflects the
+// timescale actually shown rather than always reading "Monthly Totals".
+const TITLE_KEY: Record<Granularity, string> = {
+  month: 'titleMonthly',
+  quarter: 'titleQuarterly',
+  year: 'titleYearly',
 };
 
 // Quarter number (1-4) from a 'YYYY-MM-DD' period start.
@@ -87,7 +96,7 @@ function MonthlyTotalTooltip({
   if (active && payload?.[0]) {
     const data = payload[0].payload;
     return (
-      <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg p-3">
+      <div className={CHART_TOOLTIP_CLASS}>
         <p className="font-medium text-gray-900 dark:text-gray-100 mb-1">
           {data.label}
         </p>
@@ -124,7 +133,6 @@ export const CategoryPayeeBarChart = memo(function CategoryPayeeBarChart({
   onCollapse,
 }: CategoryPayeeBarChartProps) {
   const t = useTranslations('transactions');
-  const chartTitle = t('charts.monthlyTotals.title');
   const { formatCurrency, formatCurrencyAxis, formatNumber } = useNumberFormat();
   // The server names the currency its totals are in; the user default otherwise.
   const currency = data.find((d) => d.currency)?.currency;
@@ -138,7 +146,6 @@ export const CategoryPayeeBarChart = memo(function CategoryPayeeBarChart({
   );
   const formatChartDate = useChartDateFormat();
   const chartRef = useRef<HTMLDivElement>(null);
-  const downloadFilename = filterLabel ? `${chartTitle} - ${filterLabel}` : chartTitle;
   const isMobile = useIsMobile();
 
   const [granularityMode, setGranularityMode] = useState<GranularityMode>('auto');
@@ -148,6 +155,11 @@ export const CategoryPayeeBarChart = memo(function CategoryPayeeBarChart({
   );
   const granularity: Granularity =
     granularityMode === 'auto' ? autoGranularity : granularityMode;
+
+  // Names the timescale actually shown (Monthly/Quarterly/Yearly), not a
+  // fixed "Monthly Totals" regardless of the active bucket size.
+  const chartTitle = t(`charts.monthlyTotals.${TITLE_KEY[granularity]}`);
+  const downloadFilename = filterLabel ? `${chartTitle} - ${filterLabel}` : chartTitle;
 
   // Full label for the tooltip (e.g. "January 2024", "Q1 2024", "2024").
   const bucketFullLabel = useCallback(
@@ -343,7 +355,7 @@ export const CategoryPayeeBarChart = memo(function CategoryPayeeBarChart({
           >
             {/* The token carries its own dark override, so the dark-variant
                 stroke class this used to need alongside it is gone. */}
-            <CartesianGrid strokeDasharray="3 3" stroke={chartColors.grid} />
+            <CartesianGrid {...CHART_GRID_PROPS} />
             <XAxis
               dataKey="periodStart"
               tick={{ fill: chartColors.axis, fontSize: isMobile ? 10 : 12 }}

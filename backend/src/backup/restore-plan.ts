@@ -86,7 +86,18 @@ export const RESTORE_PLAN: ReadonlyArray<RestoreStep> = [
     countKey: "calendarDayNotes",
     scopeToUser: true,
   },
+  // Before `categories`, which references all three (ON DELETE SET NULL); a
+  // line after the form it belongs to (NOT NULL, ON DELETE CASCADE).
+  { table: "category_groups", countKey: "categoryGroups", scopeToUser: true },
+  { table: "tax_forms", countKey: "taxForms", scopeToUser: true },
+  { table: "tax_form_lines", countKey: "taxFormLines", scopeToUser: true },
   { table: "categories", countKey: "categories", scopeToUser: true },
+  // After the categories, forms and lines each link references (CASCADE).
+  {
+    table: "category_tax_lines",
+    countKey: "categoryTaxLines",
+    scopeToUser: true,
+  },
   { table: "payees", countKey: "payees", scopeToUser: true },
   { table: "payee_aliases", countKey: "payeeAliases", scopeToUser: true },
   { table: "institutions", countKey: "institutions", scopeToUser: true },
@@ -117,6 +128,52 @@ export const RESTORE_PLAN: ReadonlyArray<RestoreStep> = [
   },
   { table: "shared_postings", countKey: "sharedPostings", scopeToUser: true },
   { table: "tags", countKey: "tags", scopeToUser: true },
+  // After the category tax lines and the tags each row references (CASCADE).
+  {
+    table: "category_tax_line_tags",
+    countKey: "categoryTaxLineTags",
+    scopeToUser: true,
+  },
+  // After the category tax lines and the payees each row references (CASCADE).
+  {
+    table: "category_tax_line_payees",
+    countKey: "categoryTaxLinePayees",
+    scopeToUser: true,
+  },
+  // After the plan tables' parents: the accounts, categories, payees, tax
+  // form lines and tags each row references (CASCADE or SET NULL). A plan
+  // first, then what hangs from it, then the kinds (limit, category, payee,
+  // form and line) and the limit years that reference those.
+  {
+    table: "retirement_plans",
+    countKey: "retirementPlans",
+    scopeToUser: true,
+  },
+  {
+    table: "retirement_plan_accounts",
+    countKey: "retirementPlanAccounts",
+    scopeToUser: true,
+  },
+  {
+    table: "retirement_plan_limits",
+    countKey: "retirementPlanLimits",
+    scopeToUser: true,
+  },
+  {
+    table: "retirement_plan_kinds",
+    countKey: "retirementPlanKinds",
+    scopeToUser: true,
+  },
+  {
+    table: "retirement_plan_years",
+    countKey: "retirementPlanYears",
+    scopeToUser: true,
+  },
+  {
+    table: "retirement_plan_limit_years",
+    countKey: "retirementPlanLimitYears",
+    scopeToUser: true,
+  },
   {
     // Only references users(id): the account, payee, category and tag ids a
     // rule names are inside its JSONB, rewritten by the restore's id remap.
@@ -152,6 +209,13 @@ export const RESTORE_PLAN: ReadonlyArray<RestoreStep> = [
     countKey: "scheduledTransactionSplitTags",
     scopeToUser: false,
   },
+  {
+    // After `scheduled_transactions`, `scheduled_transaction_splits` (both
+    // NOT NULL or nullable, ON DELETE CASCADE) and `categories`.
+    table: "scheduled_investment_charges",
+    countKey: "scheduledInvestmentCharges",
+    scopeToUser: true,
+  },
   { table: "securities", countKey: "securities", scopeToUser: true },
   { table: "security_prices", countKey: "securityPrices", scopeToUser: false },
   {
@@ -184,6 +248,13 @@ export const RESTORE_PLAN: ReadonlyArray<RestoreStep> = [
     scopeToUser: true,
   },
   {
+    // After `payroll_deduction_rules`, which it references (NOT NULL,
+    // ON DELETE CASCADE).
+    table: "payroll_deduction_rule_periods",
+    countKey: "payrollDeductionRulePeriods",
+    scopeToUser: true,
+  },
+  {
     table: "transaction_splits",
     countKey: "transactionSplits",
     scopeToUser: false,
@@ -197,6 +268,18 @@ export const RESTORE_PLAN: ReadonlyArray<RestoreStep> = [
     scopeToUser: true,
   },
   { table: "warranty_claims", countKey: "warrantyClaims", scopeToUser: true },
+  // After `transactions`, which a delivery references (NOT NULL, ON DELETE
+  // CASCADE); an event after its delivery (nullable, ON DELETE CASCADE).
+  { table: "deliveries", countKey: "deliveries", scopeToUser: true },
+  { table: "delivery_events", countKey: "deliveryEvents", scopeToUser: true },
+  {
+    // After `accounts`, which it references (NOT NULL, ON DELETE CASCADE),
+    // and before `transaction_attachments`, whose rows can name a statement
+    // as their parent.
+    table: "account_statements",
+    countKey: "accountStatements",
+    scopeToUser: true,
+  },
   {
     table: "transaction_attachments",
     countKey: "transactionAttachments",
@@ -226,21 +309,54 @@ export const RESTORE_PLAN: ReadonlyArray<RestoreStep> = [
     scopeToUser: true,
   },
   {
+    // After `investment_transactions` (NOT NULL, ON DELETE CASCADE) and
+    // `categories`. The commission of the row it belongs to is the sum of its
+    // lines, checked at the restore's commit (INV-CHARGE-001).
+    table: "investment_transaction_charges",
+    countKey: "investmentTransactionCharges",
+    scopeToUser: true,
+  },
+  {
     table: "loan_rate_changes",
     countKey: "loanRateChanges",
+    scopeToUser: true,
+  },
+  {
+    // After `accounts` and `categories`, both of which it references
+    // (NOT NULL, ON DELETE CASCADE).
+    table: "loan_fees",
+    countKey: "loanFees",
     scopeToUser: true,
   },
   { table: "loan_scenarios", countKey: "loanScenarios", scopeToUser: true },
   { table: "budgets", countKey: "budgets", scopeToUser: true },
   {
+    // Before budget_categories: a line's bucket_id references it.
+    table: "budget_buckets",
+    countKey: "budgetBuckets",
+    scopeToUser: false,
+  },
+  {
     table: "budget_categories",
     countKey: "budgetCategories",
+    scopeToUser: false,
+  },
+  {
+    // After budget_categories, whose id it references.
+    table: "budget_category_months",
+    countKey: "budgetCategoryMonths",
     scopeToUser: false,
   },
   { table: "budget_periods", countKey: "budgetPeriods", scopeToUser: false },
   {
     table: "budget_period_categories",
     countKey: "budgetPeriodCategories",
+    scopeToUser: false,
+  },
+  {
+    // After budget_periods and budget_buckets, both of which it references.
+    table: "budget_period_buckets",
+    countKey: "budgetPeriodBuckets",
     scopeToUser: false,
   },
   { table: "notifications", countKey: "notifications", scopeToUser: true },
@@ -330,6 +446,33 @@ export const RESTORE_PLAN: ReadonlyArray<RestoreStep> = [
   {
     table: "gem_strategy_signals",
     countKey: "gemStrategySignals",
+    scopeToUser: true,
+  },
+  // KMyMoney sync keys: after every row they reference (accounts, categories,
+  // payees, tags, securities, schedules, transactions, investment rows),
+  // parents before children.
+  { table: "kmy_sync_files", countKey: "kmySyncFiles", scopeToUser: true },
+  {
+    table: "kmy_sync_entities",
+    countKey: "kmySyncEntities",
+    scopeToUser: true,
+  },
+  {
+    table: "kmy_sync_transactions",
+    countKey: "kmySyncTransactions",
+    scopeToUser: true,
+  },
+  {
+    table: "kmy_sync_transaction_rows",
+    countKey: "kmySyncTransactionRows",
+    scopeToUser: true,
+  },
+  // The deleted-transactions audit: references only `users`, so any position is
+  // FK-safe. Last, so the restore's own transaction inserts cannot match a
+  // record by id (the AFTER INSERT trigger stamps `restored_at`).
+  {
+    table: "deleted_transactions",
+    countKey: "deletedTransactions",
     scopeToUser: true,
   },
 ];

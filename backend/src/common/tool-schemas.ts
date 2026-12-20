@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { formatDateYMDLocal } from "./date-utils";
+import { addDaysYMD } from "./date-utils";
+import {
+  SECURITY_EXCHANGES,
+  SecurityExchange,
+} from "../securities/security-enums";
 
 /**
  * Shared Zod primitives for tool inputs exposed to LLMs, used by both
@@ -59,6 +63,51 @@ export const booleanArg = () =>
  */
 export const bondSeriesCodeSchema = z.string().trim().min(1).max(40);
 
+/** Canonical exchange codes keyed by their upper-case spelling. */
+const EXCHANGE_BY_UPPER = new Map<string, SecurityExchange>(
+  SECURITY_EXCHANGES.map((code) => [code.toUpperCase(), code]),
+);
+
+/** True when `value` is exactly one of the canonical `SECURITY_EXCHANGES`. */
+function isSecurityExchange(value: unknown): value is SecurityExchange {
+  return (
+    typeof value === "string" &&
+    EXCHANGE_BY_UPPER.get(value.toUpperCase()) === value
+  );
+}
+
+/**
+ * The tool error a model gets for an exchange that is not canonical. It lists
+ * every valid code, so the model corrects itself in one round trip.
+ */
+export const INVALID_SECURITY_EXCHANGE_MESSAGE = `Not a canonical exchange code. Use one of: ${SECURITY_EXCHANGES.join(", ")}.`;
+
+/**
+ * A security exchange a model names on a tool call, validated against
+ * `SECURITY_EXCHANGES` on the server rather than listed in the tool schema.
+ *
+ * Spelling the list out as a `z.enum` put every code in `tools/list`, which
+ * rides in the model's context on every request, and the list grows with each
+ * exchange the app learns to price (issue #2782). This serializes to a plain
+ * `{"type": "string"}`, so adding an exchange costs no `tools/list` bytes; an
+ * unknown value (or a non-string) is refused with
+ * `INVALID_SECURITY_EXCHANGE_MESSAGE`, and the
+ * canonical spelling of a code written in another case ("nyse", "FRANKFURT")
+ * is accepted, since the model no longer sees the exact spelling up front.
+ */
+export const securityExchangeArg = () =>
+  z.preprocess(
+    (value) =>
+      typeof value === "string"
+        ? (EXCHANGE_BY_UPPER.get(value.trim().toUpperCase()) ?? value)
+        : value,
+    z
+      .string({ error: INVALID_SECURITY_EXCHANGE_MESSAGE })
+      .refine(isSecurityExchange, {
+        error: INVALID_SECURITY_EXCHANGE_MESSAGE,
+      }),
+  );
+
 const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
 
 export const isoDateSchema = z
@@ -72,30 +121,37 @@ export const isoDateSchema = z
  * value and the user doesn't see a failed tool call for a cosmetic
  * difference.
  */
+function normalizeDirection(val: unknown, debit: "outgoing" | "expenses") {
+  if (typeof val !== "string") return val;
+  const normalized = val.toLowerCase().trim();
+  const aliases: Record<string, string> = {
+    expense: "expenses",
+    expenditure: "expenses",
+    expenditures: "expenses",
+    spending: "expenses",
+    out: debit,
+    outgoing: debit,
+    debit,
+    debits: debit,
+    earnings: "income",
+    revenue: "income",
+    in: "income",
+    incoming: "income",
+    credit: "income",
+    credits: "income",
+    all: "both",
+    any: "both",
+  };
+  return aliases[normalized] ?? normalized;
+}
+
+export const listDirectionSchema = z.preprocess(
+  (val) => normalizeDirection(val, "outgoing"),
+  z.enum(["expenses", "outgoing", "income", "both"]),
+);
+
 export const directionSchema = z.preprocess(
-  (val) => {
-    if (typeof val !== "string") return val;
-    const normalized = val.toLowerCase().trim();
-    const aliases: Record<string, string> = {
-      expense: "expenses",
-      expenditure: "expenses",
-      expenditures: "expenses",
-      spending: "expenses",
-      out: "expenses",
-      outgoing: "expenses",
-      debit: "expenses",
-      debits: "expenses",
-      earnings: "income",
-      revenue: "income",
-      in: "income",
-      incoming: "income",
-      credit: "income",
-      credits: "income",
-      all: "both",
-      any: "both",
-    };
-    return aliases[normalized] ?? normalized;
-  },
+  (val) => normalizeDirection(val, "expenses"),
   z.enum(["expenses", "income", "both"]),
 );
 
@@ -124,15 +180,19 @@ export const DEFAULT_TOP_N = 10;
  * days (inclusive of today). Used when the model omits a date range.
  */
 export function getDefaultDateRange(
+  today: string,
   lookbackDays: number = DEFAULT_LOOKBACK_DAYS,
 ): { startDate: string; endDate: string } {
-  const end = new Date();
-  const start = new Date();
-  start.setDate(start.getDate() - lookbackDays);
-  return {
-    startDate: formatDateYMDLocal(start),
-    endDate: formatDateYMDLocal(end),
-  };
+  return { startDate: addDaysYMD(today, -lookbackDays), endDate: today };
+}
+
+/** First day of the month `monthsBack` before the month of `today` (YYYY-MM-DD). */
+function firstOfMonthBefore(today: string, monthsBack: number): string {
+  const index = Number(today.slice(0, 4)) * 12 + Number(today.slice(5, 7)) - 1;
+  const target = index - monthsBack;
+  const y = Math.floor(target / 12);
+  const m = (target % 12) + 1;
+  return `${y}-${String(m).padStart(2, "0")}-01`;
 }
 
 export interface ComparePeriods {
@@ -148,17 +208,14 @@ export interface ComparePeriods {
  * period in compare_periods -- treated as all-or-nothing because
  * mixing user-supplied dates with computed ones would be surprising.
  */
-export function getDefaultComparePeriods(): ComparePeriods {
-  const now = new Date();
-  const currentStart = new Date(now.getFullYear(), now.getMonth(), 1);
-  const prevStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-  // Day 0 of the current month = last day of the previous month
-  const prevEnd = new Date(now.getFullYear(), now.getMonth(), 0);
+export function getDefaultComparePeriods(today: string): ComparePeriods {
+  const currentStart = firstOfMonthBefore(today, 0);
   return {
-    period1Start: formatDateYMDLocal(prevStart),
-    period1End: formatDateYMDLocal(prevEnd),
-    period2Start: formatDateYMDLocal(currentStart),
-    period2End: formatDateYMDLocal(now),
+    period1Start: firstOfMonthBefore(today, 1),
+    // The day before the current month starts = last day of the previous month
+    period1End: addDaysYMD(currentStart, -1),
+    period2Start: currentStart,
+    period2End: today,
   };
 }
 
@@ -171,12 +228,15 @@ export function getDefaultComparePeriods(): ComparePeriods {
  * Used by both the AI tool executor and the MCP tool adapter so the
  * surfaces stay in lockstep.
  */
-export function resolveComparePeriods(input: {
-  period1Start?: string | null;
-  period1End?: string | null;
-  period2Start?: string | null;
-  period2End?: string | null;
-}): ComparePeriods {
+export function resolveComparePeriods(
+  input: {
+    period1Start?: string | null;
+    period1End?: string | null;
+    period2Start?: string | null;
+    period2End?: string | null;
+  },
+  today: string,
+): ComparePeriods {
   const hasAllPeriods = Boolean(
     input.period1Start &&
     input.period1End &&
@@ -191,7 +251,7 @@ export function resolveComparePeriods(input: {
       period2End: input.period2End as string,
     };
   }
-  return getDefaultComparePeriods();
+  return getDefaultComparePeriods(today);
 }
 
 /**
@@ -199,8 +259,6 @@ export function resolveComparePeriods(input: {
  * Used as the default for the generate_report month_comparison type so
  * reports run against a month that has already closed.
  */
-export function getDefaultPreviousMonth(): string {
-  const now = new Date();
-  const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-  return `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, "0")}`;
+export function getDefaultPreviousMonth(today: string): string {
+  return firstOfMonthBefore(today, 1).slice(0, 7);
 }

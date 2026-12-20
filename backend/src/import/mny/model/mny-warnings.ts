@@ -24,6 +24,8 @@ export const MNY_WARNING_CODES = [
   "categoryFlattened",
   /** `CAT.lType` was outside the confirmed set; income/expense came from the tree. */
   "categoryTypeInferred",
+  /** `CAT.lType` named the other side from the root it sits under; the tree won. */
+  "categoryTypeOverridden",
   /** A payee named `#`, `*` or blank: Money's degenerate rows, never imported. */
   "degeneratePayeeSkipped",
   /**
@@ -57,10 +59,10 @@ export const MNY_WARNING_CODES = [
   /** `TRN.act` held a code outside the known set; the investment row is skipped. */
   "unknownInvestmentAction",
   /**
-   * A Money 97-99 employee stock option grant, vesting or expiry. It moves no
-   * cash and no shares, and Monize has no model for an unexercised option.
+   * A distribution with no amount of its own whose commission is above its
+   * shares times its price: a negative deposit, so the row is skipped.
    */
-  "stockOptionNotImported",
+  "chargesExceedGross",
   /** The row was mapped through an action whose meaning is inferred, not observed. */
   "unconfirmedInvestmentAction",
   /** A security-carrying `TRN` row with no `TRN_INV` detail and no way to infer one. */
@@ -105,6 +107,191 @@ export const MNY_WARNING_CODES = [
    * Monize's rate history and provider instead.
    */
   "crossCurrencyTradeMarketRate",
+  /**
+   * `CAT.lType` gave a Mark as that does not fit the category's resolved type
+   * (an income mark on an expense category), or a code outside 0-3; the
+   * category imports without a mark (category-tax-groups plan section 6).
+   */
+  "categoryMarkDropped",
+  /** `CAT.lConcept` named a group id outside Money's built-in list; the category imports with no group. */
+  "unknownCategoryGroup",
+  /**
+   * Two categories share an abbreviation (`CAT.szAls`), ignoring case; the one
+   * with the lowest `hcat` keeps it and the others import without one.
+   */
+  "duplicateCategoryAbbreviation",
+  /**
+   * A category's abbreviation (`CAT.szAls`) is longer than the 20 characters
+   * Monize stores; the category imports without one.
+   */
+  "categoryAbbreviationTooLong",
+  /**
+   * A payee's abbreviation (`PAY.szAls`) is held by another payee of the file
+   * (the lowest `hpay` keeps it), or, at commit, by another Monize payee or a
+   * category (payee and category abbreviations share one namespace); the
+   * payee imports without it.
+   */
+  "duplicatePayeeAbbreviation",
+  /**
+   * A payee's abbreviation (`PAY.szAls`) is longer than the 20 characters
+   * Monize stores; the payee imports without it.
+   */
+  "payeeAbbreviationTooLong",
+  /**
+   * A payee would hold more than ten abbreviations: same-name Money payees
+   * pooling theirs, or codes from the file joining a Monize payee's own. The
+   * codes past ten are left out.
+   */
+  "payeeAbbreviationLimit",
+  /**
+   * A category had more than one `TXSRC` row and only the lowest `htxsrc`
+   * was kept. No longer raised: every link is imported (issue #3016); kept
+   * so a report saved before then still reads.
+   */
+  "duplicateCategoryTaxLine",
+  /**
+   * A category has more `TXSRC` rows than a category can hold
+   * (`MAX_CATEGORY_TAX_LINES`); the first, in `htxsrc` order, are kept.
+   */
+  "categoryTaxLineLimit",
+  /**
+   * A tax line whose meaning this file's edition of Money does not tell
+   * (no catalogue for its `DHD.lcid`, or a refnum the catalogue lacks). It
+   * imports as a neutral "Line <n>" on the form "Microsoft Money tax lines",
+   * for the user to rename (plan section 10.4).
+   */
+  "neutralTaxLine",
+  /** A KMyMoney account or security uses a currency code Monize cannot hold; its rows are skipped. */
+  "unsupportedCurrencyCode",
+  /** A transaction with a single split cannot balance and is imported as far as it can be. */
+  "singleSplitTransaction",
+  /** A transaction's splits do not add up to zero; the residual is reported, not hidden. */
+  "unbalancedTransaction",
+  /** Two transactions share a (post date, id) pair; the later one replaces the earlier. */
+  "duplicateTransactionId",
+  /** A split names a payee id no PAYEE element defines; it imports without a payee. */
+  "unknownPayeeReference",
+  /** A split on an equity account imports as a category. */
+  "equitySplitAsCategory",
+  /** KMyMoney's account tree ran deeper than Monize's account structure; the hierarchy is flattened. */
+  "accountHierarchyFlattened",
+  /** An asset-loan account imports as an asset. */
+  "assetLoanAsAsset",
+  /** A currency trading account imports as an ordinary account. */
+  "currencyTradingAccount",
+  /** An investment account has no brokerage cash account; a cash side is synthesized. */
+  "brokerageAccountNotFound",
+  /** The brokerage account's currency differs from the investment account's. */
+  "brokerageCurrencyMismatch",
+  /** A stock account has no investment parent; its rows import as cash. */
+  "stockAccountWithoutInvestment",
+  /** A security was not imported, so rows that reference it are not either. */
+  "securityNotImported",
+  /** An investment transaction shape Monize cannot express imports as a cash row. */
+  "investmentImportedAsCash",
+  /** An investment transaction carries an extra asset split that is ignored. */
+  "investmentExtraAssetSplit",
+  /** An income action carries a share count, which is ignored. */
+  "investmentSharesOnIncomeAction",
+  /** A transaction holds several stock-split splits; only the first is applied. */
+  "multipleStockSplits",
+  /** A stock-split action inside a multi-split transaction is imported as cash. */
+  "splitActionInMultiSplit",
+  /** A trade is funded from an equity account. */
+  "tradeFundedFromEquity",
+  /** Shares were added with no cost recorded. */
+  "sharesAddedWithoutCost",
+  /** A stock-split ratio was rounded to the quantity precision. */
+  "stockSplitRatioRounded",
+  /** Rounding the split with the security's method gives a different share count than Monize's. */
+  "stockSplitRoundingDiffers",
+  /** A stock-split ratio is implausible and was imported as written. */
+  "stockSplitRatioSuspicious",
+  /** A price row's currency differs from its security's trading currency; it is skipped. */
+  "priceCurrencyMismatch",
+  /** Exchange rates for currencies the import never uses were skipped. */
+  "unusedCurrencyRatesSkipped",
+  /** A loan's interest rate is not imported: an asset loan's, or one that could not be read. */
+  "loanInterestRateNotImported",
+  /** A loan's payment schedule was simplified to Monize's loan model. */
+  "loanScheduleSimplified",
+  /** A scheduled investment transaction is not imported. */
+  "investmentScheduleNotImported",
+  /** A schedule's auto-enter setting is not imported. */
+  "scheduleAutoEnterNotImported",
+  /** A schedule's weekend-adjustment rule is not imported. */
+  "scheduleWeekendRuleDropped",
+  /** A schedule is overdue as of the import date. */
+  "scheduleOverdue",
+  /** The file's cost centers are not imported. */
+  "costCentersNotImported",
+  /** The file's budgets are not imported. */
+  "budgetsNotImported",
+  /** The file's reports are not imported. */
+  "reportsNotImported",
+  /** The file's online jobs are not imported. */
+  "onlineJobsNotImported",
+  /** The file's online banking settings are not imported. */
+  "onlineBankingNotImported",
+  /** Account numbers are not imported. */
+  "accountNumbersNotImported",
+  /** Payee details with no Monize field, or contact details Monize could not read, are not imported. */
+  "payeeDetailsNotImported",
+  /** A number could not be parsed and was read as zero. */
+  "unparsableNumber",
+  /** An auto-calculate sentinel appeared in a posted split and was read as zero. */
+  "autoCalcInPostedSplit",
+  /** An account's imported rows sum to something other than the file's own balance. */
+  "mappedBalanceDiffers",
+  /** A holding's imported share count differs from KMyMoney's own replay. */
+  "holdingsReplayDiffers",
+  /** A KMyMoney payee has matching turned off; Monize's exact-name tier still links its name. */
+  "payeeMatchingDisabled",
+  /** A KMyMoney payee matching key Monize cannot reproduce exactly; it was not imported. */
+  "payeeMatchKeyNotImported",
+  /** A case-sensitive KMyMoney matching key was imported as an alias, which ignores case. */
+  "payeeMatchCaseWidened",
+  /** A matching key clashes with another payee's alias or name; it was not imported. */
+  "payeeMatchKeyConflict",
+  /** An imported alias can match the same text as another payee's alias. */
+  "payeeMatchKeyOverlap",
+  /** A payee's default category is not a category Monize can use; it was not imported. */
+  "payeeDefaultCategoryNotImported",
+  /** An existing payee already had its own default category or contact details; they were kept. */
+  "payeeDetailsKept",
+  /** A KMyMoney name too long for Monize was replaced, and the whole name did not fit in the payee's notes or the account's description. */
+  "originalNameCut",
+  /** A KMyMoney cross-currency transfer has no exchange rate in its amounts or the file's prices. */
+  "crossCurrencyTransferRateMissing",
+  /** A holding's imported trade totals do not add up to the file's stock values (spec 6.1). */
+  "tradeAmountsDiffer",
+  /** A KMyMoney transaction with a stock split that fits no investment activity; imported as a split row with the share movement embedded (spec 5.7.7). */
+  "investmentTransactionUnclassified",
+  /** Two splits of a KMyMoney transaction on one account; imported as separate rows, not a transfer to itself. */
+  "sameAccountTransferUnlinked",
+  /** A KMyMoney account's reconciliation history (statement dates and balances) is not imported. */
+  "reconciliationHistoryNotImported",
+  /** A removal and an addition of the same shares were paired into a transfer between brokerage accounts. */
+  "securityTransferInferred",
+  /** A share count finer than eight decimal places was rounded. */
+  "sharesRounded",
+  /** A KMyMoney loan's original amount or term could not be read; it was not imported. */
+  "loanTermsNotImported",
+  /**
+   * A category the file gives an investment transaction that its row cannot
+   * hold (`docs/specs/investment-charges.md` sections 7.4 and 11.4): one on
+   * an action that takes no income category, a fee's category that is not an
+   * Expense category, an income category that is not an Income one, or a
+   * second income category beside the first. The row imports with its
+   * amounts unchanged and without that category.
+   */
+  "investmentCategoryNotHeld",
+  /**
+   * KMyMoney sync: one half of a share transfer is new and the other was
+   * written by an earlier sync, so the new half is written unpaired
+   * (docs/specs/kmymoney-sync.md 5.6).
+   */
+  "kmySyncTransferPartnerSynced",
 ] as const;
 
 export type MnyWarningCode = (typeof MNY_WARNING_CODES)[number];

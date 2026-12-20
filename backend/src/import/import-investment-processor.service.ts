@@ -1,3 +1,16 @@
+import {
+  actionTakesIncomeCategory,
+  assertChargesWithinGross,
+  isCashDistribution,
+  resolveImportedCharges,
+} from "../securities/investment-charges.util";
+import { InvestmentChargeKind } from "../securities/entities/investment-transaction-charge.entity";
+import { writeImportedChargeLines } from "../securities/investment-charge-lines";
+import {
+  categoryIdForCategoryRow,
+  categoryIdForInvestmentHolder,
+  categoryRowFit,
+} from "../categories/category-row-gate";
 import { statusFromQifFlags } from "./qif-status.util";
 import { Injectable, Logger } from "@nestjs/common";
 import { Account, AccountSubType } from "../accounts/entities/account.entity";
@@ -13,22 +26,45 @@ import {
 import {
   ImportContext,
   bondStateOf,
+  currencyMoneyDecimals,
   recordSkippedRow,
   resolveImportedSeriesMemo,
   updateAccountBalance,
 } from "./import-context";
-import { roundMoney, roundToDecimals } from "../common/round.util";
+import { assertAmountPrecision } from "../common/amount-precision.util";
+import {
+  FIAT_MONEY_DECIMALS,
+  roundMoney,
+  roundToDecimals,
+} from "../common/round.util";
 import { resolveFxRateOrNull } from "../common/fx-entry.util";
 import { ExchangeRateService } from "../currencies/exchange-rate.service";
-import { baseInvestmentAction } from "../securities/investment-replay.util";
+import {
+  baseInvestmentAction,
+  OPTION_EVENT_ACTIONS,
+} from "../securities/investment-replay.util";
 import {
   deriveInvestmentTotal,
   derivePriceFromTotal,
 } from "../securities/investment-amount.util";
 import {
   formatInvestmentActionLabel,
-  formatInvestmentCashPayeeName,
+  resolveInvestmentCashLegText,
 } from "../securities/investment-cash-payee.util";
+import { isDescriptionCashPayeeEnabled } from "../securities/investment-cash-payee-preference";
+import { isQifCashTransfer } from "./qif-cash-transfer-action";
+import { qifCashOnlySign, qifInvestmentAction } from "./qif-investment-actions";
+import { assertSecuritiesActiveIn } from "../securities/inactive-security.util";
+
+/** Actions whose direction the action itself names (each has an opposite). */
+const DIRECTED_QUANTITY_ACTIONS: ReadonlySet<string> = new Set([
+  InvestmentAction.BUY,
+  InvestmentAction.SELL,
+  InvestmentAction.TRANSFER_IN,
+  InvestmentAction.TRANSFER_OUT,
+  InvestmentAction.ADD_SHARES,
+  InvestmentAction.REMOVE_SHARES,
+]);
 
 @Injectable()
 export class ImportInvestmentProcessorService {
@@ -53,16 +89,20 @@ export class ImportInvestmentProcessorService {
    * because it silently moves a real balance by the wrong number.
    */
   private async resolveCashAmountInAccountCurrency(
+    ctx: ImportContext,
     amount: number,
     securityCurrencyCode: string | null,
     cashAccountCurrencyCode: string,
     transactionDate: string | Date,
   ): Promise<{ amount: number; exchangeRate: number } | null> {
+    // The result is in the cash account's currency, so it rounds at that
+    // currency's money precision.
+    const decimals = await currencyMoneyDecimals(ctx, cashAccountCurrencyCode);
     if (
       !securityCurrencyCode ||
       securityCurrencyCode === cashAccountCurrencyCode
     ) {
-      return { amount: roundMoney(amount), exchangeRate: 1 };
+      return { amount: roundMoney(amount, decimals), exchangeRate: 1 };
     }
 
     const dateStr =
@@ -79,7 +119,10 @@ export class ImportInvestmentProcessorService {
     if (rate === null) return null;
 
     const exchangeRate = rate;
-    return { amount: roundMoney(amount * exchangeRate), exchangeRate };
+    return {
+      amount: roundMoney(amount * exchangeRate, decimals),
+      exchangeRate,
+    };
   }
 
   async processTransaction(ctx: ImportContext, qifTx: any): Promise<void> {
@@ -94,70 +137,55 @@ export class ImportInvestmentProcessorService {
     // they must be routed through the cash transfer path as well.
     const qifActionRaw = (qifTx.action || "").toLowerCase();
     if (
-      qifActionRaw === "xin" ||
-      qifActionRaw === "xout" ||
-      (qifActionRaw === "cash" && qifTx.isTransfer && qifTx.transferAccount) ||
-      ((qifActionRaw === "withdrwx" || qifActionRaw === "contribx") &&
-        qifTx.isTransfer &&
-        qifTx.transferAccount)
+      isQifCashTransfer(
+        qifActionRaw,
+        qifTx.isTransfer ? qifTx.transferAccount : null,
+      )
     ) {
-      // WithdrwX means money leaving the account (like XOut)
-      if (qifActionRaw === "withdrwx") {
+      // Withdrw(X) means money leaving the account (like XOut)
+      if (qifActionRaw === "withdrwx" || qifActionRaw === "withdrw") {
         qifTx.action = "xout";
-      } else if (qifActionRaw === "contribx") {
+      } else if (qifActionRaw === "contribx" || qifActionRaw === "contrib") {
         qifTx.action = "xin";
       }
       await this.processCashTransfer(ctx, qifTx);
       return;
     }
 
-    const actionMap: Record<string, InvestmentAction> = {
-      buy: InvestmentAction.BUY,
-      sell: InvestmentAction.SELL,
-      div: InvestmentAction.DIVIDEND,
-      intinc: InvestmentAction.INTEREST,
-      // Quicken/Money distinguish the term of a capital-gain distribution and
-      // whether it was reinvested; Monize carries the full vocabulary (issue
-      // #1149), so nothing is collapsed. CGMid/ReinvMd have no Monize term
-      // refinement and keep the base action.
-      cglong: InvestmentAction.CAPITAL_GAIN_LONG,
-      cgshort: InvestmentAction.CAPITAL_GAIN_SHORT,
-      cgmid: InvestmentAction.CAPITAL_GAIN,
-      stksplit: InvestmentAction.SPLIT,
-      shrsin: InvestmentAction.TRANSFER_IN,
-      shrsout: InvestmentAction.TRANSFER_OUT,
-      reinvdiv: InvestmentAction.REINVEST,
-      reinvint: InvestmentAction.REINVEST_INTEREST,
-      reinvlg: InvestmentAction.REINVEST_CAPITAL_GAIN_LONG,
-      reinvsh: InvestmentAction.REINVEST_CAPITAL_GAIN_SHORT,
-      reinvmd: InvestmentAction.REINVEST,
-      // Quicken-specific actions
-      withdrw: InvestmentAction.SELL,
-      contrib: InvestmentAction.BUY,
-      margint: InvestmentAction.INTEREST,
-      miscexp: InvestmentAction.INTEREST,
-      miscinc: InvestmentAction.INTEREST,
-      // Return of capital is not a dividend: it comes off the basis (#1800).
-      rtrncap: InvestmentAction.RETURN_OF_CAPITAL,
-      shtsell: InvestmentAction.SELL,
-      cvrshrt: InvestmentAction.BUY,
-      xin: InvestmentAction.TRANSFER_IN,
-      xout: InvestmentAction.TRANSFER_OUT,
-      cash: InvestmentAction.INTEREST,
-      exercise: InvestmentAction.BUY,
-      expire: InvestmentAction.REMOVE_SHARES,
-      grant: InvestmentAction.ADD_SHARES,
-      vest: InvestmentAction.ADD_SHARES,
-      // Emitted by the CSV parser (CANONICAL_TO_QIF_ACTION in csv-parser.ts)
-      // for uncosted share adjustments; not part of the QIF vocabulary.
-      addshares: InvestmentAction.ADD_SHARES,
-      removeshares: InvestmentAction.REMOVE_SHARES,
-    };
+    // Quicken's cash-only actions have no Monize investment action: they are
+    // plain cash transactions in the cash account and write no investment row.
+    // (Withdrw/Contrib naming a mapped account were routed above as transfers.)
+    const hasSecurity = Boolean(qifTx.security);
+    const cashOnlySign = qifCashOnlySign(qifActionRaw, hasSecurity);
+    if (cashOnlySign !== undefined) {
+      const amount = qifTx.amount || 0;
+      await this.processCashTransfer(
+        ctx,
+        {
+          ...qifTx,
+          action: "cashonly",
+          isTransfer: false,
+          transferAccount: null,
+          // Quicken writes these amounts unsigned; Cash keeps the file's sign.
+          amount: cashOnlySign === 0 ? amount : cashOnlySign * Math.abs(amount),
+        },
+        (qifTx.category && ctx.categoryMap.get(qifTx.category)) || null,
+      );
+      return;
+    }
 
     const qifAction = (qifTx.action || "").toLowerCase();
-    const baseAction = qifAction.replace(/x$/, "");
-    const action =
-      actionMap[baseAction] || actionMap[qifAction] || InvestmentAction.BUY;
+    const mapped = qifInvestmentAction(qifAction, hasSecurity);
+    // A named action the map does not know (NReprice, NStkDiv, a typo) is
+    // refused, not stored as a BUY that spends cash. The row's savepoint rolls
+    // back and the file's errorMessages name it. An empty action (no N line)
+    // keeps the BUY default.
+    if (!mapped && qifAction !== "") {
+      throw new Error(
+        `Unknown investment action "${qifTx.action}" (amount ${qifTx.amount ?? 0}); the row was not imported`,
+      );
+    }
+    const action = mapped || InvestmentAction.BUY;
 
     // Resolve security
     let securityId = qifTx.security
@@ -167,14 +195,99 @@ export class ImportInvestmentProcessorService {
     if (!securityId && qifTx.security) {
       securityId = await this.autoCreateSecurity(ctx, qifTx.security);
     }
+    // A row for a deactivated security is refused, as every other write of
+    // one is (#2323); the row's savepoint rolls it back and the file names it.
+    await assertSecuritiesActiveIn(ctx.manager, ctx.userId, [securityId]);
 
     // Calculate amounts
-    const quantity = qifTx.quantity || 0;
+    // An action with an opposite carries the direction, so its share count is
+    // stored unsigned; any other row (a split's ratio, a reinvestment whose
+    // negative count reverses one) keeps the file's sign.
+    const rawQuantity = qifTx.quantity || 0;
+    const quantity = DIRECTED_QUANTITY_ACTIONS.has(baseInvestmentAction(action))
+      ? Math.abs(rawQuantity)
+      : rawQuantity;
     let price = qifTx.price || 0;
-    const commission = qifTx.commission || 0;
+    // A distribution's income category is the file's `L` category, mapped as
+    // every other row's is, when it is the person's Income category
+    // (INV-CHARGE-004). A mapped category of another type is left off, the row
+    // imports with none and is counted in `incomeCategoriesNotFitting` so the
+    // summary says why; a category the wizard created for the file is Expense
+    // unless its parent is Income, so it is left off unless created under an
+    // Income parent. One the person left unmapped is left off as before. This
+    // never refuses the row. Any other action takes none
+    // (`actionTakesIncomeCategory`).
+    const mappedIncomeCategoryId =
+      actionTakesIncomeCategory(action) && qifTx.category && !qifTx.isTransfer
+        ? (ctx.categoryMap.get(qifTx.category) ?? null)
+        : null;
+    const incomeCategoryId = await categoryIdForInvestmentHolder(
+      ctx.manager,
+      ctx.userId,
+      mappedIncomeCategoryId,
+      "investmentIncome",
+    );
+    // The file's charges under the same-action rules every importer applies
+    // (resolveImportedCharges, INV-CHARGE-003): a CSV's commission and tax
+    // columns as a FEE and a TAX line, else the one commission (QIF `O`) as
+    // one FEE line, none on an action that takes none. A file names no
+    // category for either.
+    // An other expense (MiscExp naming a security) is one charge line of the
+    // whole amount, under the file's category when it is an Expense one
+    // (INV-CHARGE-004), else uncategorized; never a refusal.
+    const expenseCategoryId =
+      action === InvestmentAction.MISC_EXPENSE
+        ? await categoryIdForInvestmentHolder(
+            ctx.manager,
+            ctx.userId,
+            qifTx.category && !qifTx.isTransfer
+              ? (ctx.categoryMap.get(qifTx.category) ?? null)
+              : null,
+            "investmentCharge",
+          )
+        : null;
+    const charges =
+      action === InvestmentAction.MISC_EXPENSE
+        ? resolveImportedCharges({
+            action,
+            charges: [
+              {
+                kind: InvestmentChargeKind.FEE,
+                amount: roundMoney(
+                  Math.abs(qifTx.amount || 0),
+                  FIAT_MONEY_DECIMALS,
+                ),
+                categoryId: expenseCategoryId,
+                memo: null,
+              },
+            ],
+          })
+        : resolveImportedCharges({
+            action,
+            commission: qifTx.commission || 0,
+            incomeCategoryId,
+            ...(Array.isArray(qifTx.charges)
+              ? {
+                  charges: (
+                    qifTx.charges as {
+                      kind: InvestmentChargeKind;
+                      amount: number;
+                    }[]
+                  ).map((line) => ({
+                    kind: line.kind,
+                    amount: line.amount,
+                    categoryId: null,
+                    memo: null,
+                  })),
+                }
+              : {}),
+          });
+    const commission = charges.commission;
     // A QIF `T`/`$` amount is what the trade actually came to.
+    // The trade total is in the security's currency, fiat by construction
+    // (INV-CRYPTO-001), so it rounds at the fiat precision.
     const sourceTotal = qifTx.amount
-      ? roundMoney(Math.abs(qifTx.amount))
+      ? roundMoney(Math.abs(qifTx.amount), FIAT_MONEY_DECIMALS)
       : null;
     let totalAmount =
       sourceTotal ?? roundToDecimals(quantity * price + commission, 2);
@@ -204,13 +317,33 @@ export class ImportInvestmentProcessorService {
           commission,
         });
       }
+    } else if (isCashDistribution(action) && sourceTotal === null) {
+      // A distribution the file gives no amount for: its total is the net
+      // that arrived, the gross less its commission (INV-CHARGE-002). The
+      // commission used to be added here, as it is for an acquisition, which
+      // every income reader would now add a second time.
+      totalAmount = deriveInvestmentTotal({
+        action,
+        quantity,
+        price,
+        commission,
+      });
+    } else if (base === InvestmentAction.MISC_EXPENSE) {
+      // Its total is its charges: the cash it paid out.
+      totalAmount = commission;
     } else if (
       base === InvestmentAction.SPLIT ||
       base === InvestmentAction.ADD_SHARES ||
-      base === InvestmentAction.REMOVE_SHARES
+      base === InvestmentAction.REMOVE_SHARES ||
+      OPTION_EVENT_ACTIONS.includes(base as InvestmentAction)
     ) {
       totalAmount = 0;
     }
+    // A distribution whose derived net is below zero states charges above
+    // what it paid: no deposit can be negative, so the row is refused as the
+    // API refuses it (spec 7.3), its savepoint rolls it back and the file
+    // names it. A stated amount is never negative here.
+    assertChargesWithinGross(action, totalAmount, commission);
 
     // The parsed cleared/reconciled/void state, through the same derivation
     // the regular processor uses. This path used to hard-code CLEARED on both
@@ -247,8 +380,19 @@ export class ImportInvestmentProcessorService {
     investmentTx.totalAmount = totalAmount;
     investmentTx.description = qifTx.memo || qifTx.payee || null;
     investmentTx.status = status;
+    investmentTx.incomeCategoryId = charges.incomeCategoryId;
 
     await ctx.manager.save(investmentTx);
+    // The lines `charges` decided, whose sum is the commission stored above
+    // (INV-CHARGE-001).
+    await writeImportedChargeLines(ctx.manager, ctx.userId, [
+      {
+        id: investmentTx.id,
+        action: investmentTx.action,
+        commission: investmentTx.commission,
+        charges: charges.lines,
+      },
+    ]);
 
     // Handle cash transaction
     await this.processCashTransaction(
@@ -267,6 +411,20 @@ export class ImportInvestmentProcessorService {
     if (series.unresolved) {
       ctx.importResult.bondRowsWithoutSeries =
         (ctx.importResult.bondRowsWithoutSeries ?? 0) + 1;
+    }
+    if (mappedIncomeCategoryId !== null && incomeCategoryId === null) {
+      ctx.importResult.incomeCategoriesNotFitting =
+        (ctx.importResult.incomeCategoriesNotFitting ?? 0) + 1;
+    }
+    // An option event is a record (docs/specs/money-investment-activities.md
+    // invariant 7): an amount the file gave it moved nothing here, so the
+    // person is told rather than finding a balance off by it.
+    if (
+      OPTION_EVENT_ACTIONS.includes(action) &&
+      Math.abs(Number(qifTx.amount) || 0) > 0
+    ) {
+      ctx.importResult.optionEventsWithAmount =
+        (ctx.importResult.optionEventsWithAmount ?? 0) + 1;
     }
 
     // Holdings are NOT written per row. An import arrives in file order, which
@@ -345,6 +503,7 @@ export class ImportInvestmentProcessorService {
   private async processCashTransfer(
     ctx: ImportContext,
     qifTx: any,
+    categoryId: string | null = null,
   ): Promise<void> {
     // Determine the cash account to credit/debit.
     // For brokerage accounts with a linked cash account, cash goes there.
@@ -376,6 +535,15 @@ export class ImportInvestmentProcessorService {
     // Shared derivation -- unlike the old inline ternary this honours a
     // source-flagged void, so a cancelled transfer never lands live.
     const status = statusFromQifFlags(qifTx);
+
+    // The cash leg is an amount in the cash account's currency: refused, not
+    // rounded, when the file carries more places than that currency does.
+    const cashDecimals = await currencyMoneyDecimals(ctx, cashCurrencyCode);
+    assertAmountPrecision(
+      cashAmount,
+      { code: cashCurrencyCode, decimalPlaces: cashDecimals },
+      "amount",
+    );
 
     let transferAccountId: string | null =
       qifTx.isTransfer && qifTx.transferAccount
@@ -438,6 +606,22 @@ export class ImportInvestmentProcessorService {
       }
     }
 
+    // A cash-only row is a category row: a Transfer category the file's
+    // category maps to is left off, the row imported uncategorized and counted
+    // (INV-CATEGORY-001). A transfer takes a category of any type.
+    const fittedCategoryId = transferAccountId
+      ? categoryId
+      : await categoryIdForCategoryRow(ctx.manager, ctx.userId, categoryId);
+    // Counted only for a Transfer category, which is what the notice says
+    // (the same cached lookup).
+    if (
+      categoryId &&
+      !fittedCategoryId &&
+      (await categoryRowFit(ctx.manager, ctx.userId, categoryId)) === "transfer"
+    ) {
+      ctx.importResult.categoriesNotFitting =
+        (ctx.importResult.categoriesNotFitting ?? 0) + 1;
+    }
     const cashTx = ctx.manager.create(Transaction, {
       userId: ctx.userId,
       accountId: cashAccountId,
@@ -447,10 +631,18 @@ export class ImportInvestmentProcessorService {
       description: qifTx.memo || null,
       status,
       currencyCode: cashCurrencyCode,
+      categoryId: fittedCategoryId,
       isTransfer: !!transferAccountId,
     });
     const savedCashTx = await ctx.manager.save(cashTx);
-    await updateAccountBalance(ctx.manager, cashAccountId, cashAmount);
+    // A VOID row moves no balance (INV-TRANSFER-001), but still takes the
+    // closed-account refusal the call makes.
+    await updateAccountBalance(
+      ctx.manager,
+      cashAccountId,
+      status === TransactionStatus.VOID ? 0 : cashAmount,
+      cashDecimals,
+    );
 
     if (transferAccountId) {
       ctx.affectedAccountIds.add(transferAccountId);
@@ -465,6 +657,7 @@ export class ImportInvestmentProcessorService {
       // P5-003 shape); convert it, or leave the cash leg standing alone
       // rather than moving the target's balance by a mislabelled number.
       const counterpart = await this.resolveCashAmountInAccountCurrency(
+        ctx,
         -cashAmount,
         cashCurrencyCode,
         targetCurrency,
@@ -502,10 +695,13 @@ export class ImportInvestmentProcessorService {
         await ctx.manager.update(Transaction, savedCashTx.id, {
           linkedTransactionId: savedLinkedTx.id,
         });
+        // A VOID row moves no balance (INV-TRANSFER-001), but still takes the
+        // closed-account refusal the call makes.
         await updateAccountBalance(
           ctx.manager,
           transferAccountId,
-          counterpart.amount,
+          status === TransactionStatus.VOID ? 0 : counterpart.amount,
+          await currencyMoneyDecimals(ctx, targetCurrency),
         );
       }
     }
@@ -546,6 +742,7 @@ export class ImportInvestmentProcessorService {
       InvestmentAction.INTEREST,
       InvestmentAction.CAPITAL_GAIN,
       InvestmentAction.RETURN_OF_CAPITAL,
+      InvestmentAction.MISC_EXPENSE,
     ];
 
     // Base-normalized: REDEEM and the term'd gain distributions move cash as
@@ -558,8 +755,12 @@ export class ImportInvestmentProcessorService {
       return;
     }
 
+    // Money out for a purchase (a cover included) and an other expense.
+    const base = baseInvestmentAction(action);
     const cashAmountInSecurityCurrency =
-      action === InvestmentAction.BUY ? -totalAmount : totalAmount;
+      base === InvestmentAction.BUY || base === InvestmentAction.MISC_EXPENSE
+        ? -totalAmount
+        : totalAmount;
 
     let securitySymbol = "Unknown";
     let securityCurrency: string | null = null;
@@ -576,20 +777,24 @@ export class ImportInvestmentProcessorService {
     // The label is rendered in the security's currency, because the price and
     // total it quotes are denominated there -- this used to hard-code a `$`
     // over an amount the very next block converts out of that currency.
-    const payeeName = formatInvestmentCashPayeeName({
-      action,
-      symbol: securitySymbol,
-      quantity,
-      price,
-      totalAmount,
-      currencyCode: securityCurrency ?? cashAccountCurrency,
-    });
+    const { payeeName, description: cashDescription } =
+      resolveInvestmentCashLegText(
+        {
+          action,
+          symbol: securitySymbol,
+          quantity,
+          price,
+          totalAmount,
+          currencyCode: securityCurrency ?? cashAccountCurrency,
+        },
+        investmentTx.description,
+        await isDescriptionCashPayeeEnabled(ctx.manager, ctx.userId),
+      );
     const actionLabel = formatInvestmentActionLabel(action);
-
-    const isCrossAccountTransfer = cashAccountId !== ctx.accountId;
 
     // The cash leg lives in the cash account, so it is denominated there.
     const converted = await this.resolveCashAmountInAccountCurrency(
+      ctx,
       cashAmountInSecurityCurrency,
       securityCurrency,
       cashAccountCurrency,
@@ -610,6 +815,13 @@ export class ImportInvestmentProcessorService {
     }
     const cashAmount = converted.amount;
 
+    // One plain row in the cash account, referenced by the investment row's
+    // `transaction_id`: the shape `InvestmentTransactionsService.create` and
+    // the Money writer produce. A brokerage with a linked cash account used to
+    // get a transfer pair instead, with the investment row pointing at the
+    // brokerage-side counterpart. An edit tears down the row `transaction_id`
+    // names and writes a fresh cash leg, so it deleted the counterpart, left
+    // the real cash row orphaned and added a second one beside it (#2436).
     const cashTx = new Transaction();
     cashTx.userId = ctx.userId;
     cashTx.accountId = cashAccountId;
@@ -619,69 +831,28 @@ export class ImportInvestmentProcessorService {
     cashTx.exchangeRate = converted.exchangeRate;
     cashTx.payeeName = payeeName;
     cashTx.payeeId = null;
-    cashTx.description = investmentTx.description;
+    cashTx.description = cashDescription;
     // The cash leg is the same event as the investment row, so it carries the
     // row's own parsed status rather than a hard-coded CLEARED.
     cashTx.status = investmentTx.status ?? TransactionStatus.UNRECONCILED;
-    cashTx.isTransfer = isCrossAccountTransfer;
+    cashTx.isTransfer = false;
 
     const savedCashTx = await ctx.manager.save(cashTx);
 
-    // Create linked transaction on the brokerage side so the target account
-    // is visible from both sides of the transfer
-    if (isCrossAccountTransfer) {
-      // The counterpart lives in the brokerage account, so it is denominated
-      // there. `-cashAmount` is a number in the CASH account's currency;
-      // labelling it with the brokerage's code wrote a row claiming EUR that
-      // was actually CAD (the P5-003 shape this importer's cash leg already
-      // avoids) -- convert it, or leave the cash leg standing alone rather
-      // than posting a mislabelled amount.
-      const counterpart = await this.resolveCashAmountInAccountCurrency(
-        -cashAmount,
-        cashAccountCurrency,
-        ctx.account.currencyCode,
-        investmentTx.transactionDate,
-      );
-      if (counterpart === null) {
-        const pair = `${cashAccountCurrency} -> ${ctx.account.currencyCode}`;
-        const message = `No exchange rate for ${pair}: the brokerage-side counterpart of ${actionLabel} ${securitySymbol} was not created; the cash movement stands alone. Import an exchange rate for that pair and re-import, or record the counterpart manually.`;
-        ctx.importResult.warnings = [
-          ...(ctx.importResult.warnings ?? []),
-          message,
-        ];
-        this.logger.warn(message);
-        savedCashTx.isTransfer = false;
-        await ctx.manager.save(savedCashTx);
-        investmentTx.transactionId = savedCashTx.id;
-      } else {
-        const brokerageTx = new Transaction();
-        brokerageTx.userId = ctx.userId;
-        brokerageTx.accountId = ctx.accountId;
-        brokerageTx.transactionDate = investmentTx.transactionDate;
-        brokerageTx.amount = counterpart.amount;
-        brokerageTx.currencyCode = ctx.account.currencyCode;
-        brokerageTx.exchangeRate = counterpart.exchangeRate;
-        brokerageTx.payeeName = payeeName;
-        brokerageTx.payeeId = null;
-        brokerageTx.description = investmentTx.description;
-        brokerageTx.status =
-          investmentTx.status ?? TransactionStatus.UNRECONCILED;
-        brokerageTx.isTransfer = true;
-        brokerageTx.linkedTransactionId = savedCashTx.id;
-
-        const savedBrokerageTx = await ctx.manager.save(brokerageTx);
-
-        savedCashTx.linkedTransactionId = savedBrokerageTx.id;
-        await ctx.manager.save(savedCashTx);
-
-        investmentTx.transactionId = savedBrokerageTx.id;
-      }
-    } else {
-      investmentTx.transactionId = savedCashTx.id;
-    }
-
+    investmentTx.transactionId = savedCashTx.id;
+    // The row carries the rate its cash leg was converted at, as a natively
+    // entered one does, so an edit re-derives the same cash amount instead of
+    // converting at the column's default of 1 (INV-FX-002).
+    investmentTx.exchangeRate = converted.exchangeRate;
     await ctx.manager.save(investmentTx);
 
-    await updateAccountBalance(ctx.manager, cashAccountId, cashAmount);
+    // A VOID row moves no balance (INV-TRANSFER-001), but still takes the
+    // closed-account refusal the call makes.
+    await updateAccountBalance(
+      ctx.manager,
+      cashAccountId,
+      cashTx.status === TransactionStatus.VOID ? 0 : cashAmount,
+      await currencyMoneyDecimals(ctx, cashAccountCurrency),
+    );
   }
 }

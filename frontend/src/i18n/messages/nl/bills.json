@@ -13,16 +13,17 @@
     "summaryNetUnpriceable": "Een of meer schema's konden niet worden gewaardeerd",
     "summaryDueNow": "Nu verschuldigd",
     "loadingText": "Geplande transacties laden...",
-    "chartUnavailable": "Grafiek tijdelijk niet beschikbaar"
+    "chartUnavailable": "Grafiek tijdelijk niet beschikbaar",
+    "eyebrow": "Terugkerend"
   },
   "viewTabs": {
     "filterLabel": "Schematype",
     "filterAll": "Alle ({count})",
     "filterBills": "Facturen ({count})",
     "filterDeposits": "Stortingen ({count})",
-    "todayButton": "Vandaag",
-    "previousMonth": "Vorige maand",
-    "nextMonth": "Volgende maand"
+    "chipBills": "Facturen",
+    "chipDeposits": "Stortingen",
+    "clearType": "Alle schematypen tonen"
   },
   "form": {
     "titleNew": "Nieuwe geplande transactie",
@@ -55,7 +56,15 @@
     "legendAriaLabel": "Prognoselijnen",
     "tooltipTransactionForAccount": "{name} ({account})",
     "unavailableMissingRates": "Deze prognose kan niet worden getoond in {displayCurrency}: er is geen wisselkoers beschikbaar voor {currencies}, en een geprojecteerd saldo bouwt voort op elke eerdere dag. Voeg een koers toe, of kies een rekening met één valuta.",
-    "untitledTransaction": "Transactie"
+    "untitledTransaction": "Transactie",
+    "tooltipEstimated": "(geschat)",
+    "unavailableUnknownEstimates": "Deze prognose kan nog niet worden getoond: het geschatte bedrag van een rekening erin is onbekend, en een geprojecteerd saldo bouwt voort op elke dag ervoor. Voer het bedrag van die keer in, of zet Schatten uit bij de rekening.",
+    "unknownEstimateItem": "{name}: {reason}",
+    "unavailableUnknownLoanPrincipal": "De prognose is niet beschikbaar omdat het aflossingsdeel van een termijn in deze periode onbekend is.",
+    "unknownLoanPrincipalItem": "{name}: {reason}",
+    "loanProjectionsFailed": "De leningbetalingen voor {names} konden niet worden geladen.",
+    "loanProjectionsRetry": "Opnieuw proberen",
+    "unavailableCrossCurrencyCredits": "Deze prognose kan nog niet worden getoond: een deel van een betaling gaat naar een rekening in een andere valuta, en het bedrag dat daar aankomt wordt vastgesteld wanneer de betaling wordt geboekt, dus het kan niet vooraf worden geprojecteerd. Betrokken: {names}."
   },
   "calendar": {
     "days": {
@@ -74,5 +83,18 @@
     "notFound": "Geplande betaling niet gevonden",
     "loadFailed": "Geplande transacties laden mislukt",
     "overridesDeleteFailed": "Overschrijvingen verwijderen mislukt"
+  },
+  "toolbar": {
+    "showing": "<b>{shown}</b> van <b>{total}</b> facturen en stortingen weergegeven",
+    "exportButton": "Exporteren",
+    "exportTitle": "Facturen en stortingen exporteren naar CSV",
+    "exported": "{count, plural, one {# schema geëxporteerd} other {# schema's geëxporteerd}}"
+  },
+  "outlook": {
+    "title": "De komende veertien dagen",
+    "stripLabel": "Geplande rekeningen en stortingen in de komende veertien dagen: inkomend geld boven de lijn, uitgaand geld eronder",
+    "today": "Vandaag",
+    "nextUpOn": "Eerstvolgende, {date}",
+    "daysLabel": "De komende veertien dagen, één chip per dag"
   }
 }

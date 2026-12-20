@@ -1,5 +1,6 @@
 {
   "title": "Reconcile Account",
+  "eyebrow": "Reconciliation sheet",
   "subtitle": "Match your records against your bank statement",
   "subtitleActive": "Reconciling: {name}",
   "setup": {
@@ -10,6 +11,15 @@
     "statementDateLabel": "Statement Date",
     "statementBalanceLabel": "Statement Ending Balance",
     "start": "Start Reconciliation"
+  },
+  "previousStatement": {
+    "balance": "Previous statement ({date}) ended at {amount}. This statement should open at that balance.",
+    "balanceShort": "Previous: {amount} on {date}",
+    "noBalance": "The previous statement ({date}) was recorded without an ending balance.",
+    "noBalanceShort": "Previous ({date}): no balance recorded",
+    "none": "No earlier statement is recorded for this account.",
+    "loadFailed": "Could not load the previous statement.",
+    "retry": "Try again"
   },
   "summary": {
     "statementBalance": "Statement Balance",
@@ -52,7 +62,13 @@
     "noPayment": "No scheduled payment was found for this account. Would you like to create one for the reconciled balance of <b>{amount}</b>?",
     "createPayment": "Create Scheduled Payment",
     "backToAccounts": "Back to Accounts",
-    "reconcileAnother": "Reconcile Another Account"
+    "reconcileAnother": "Reconcile Another Account",
+    "viewStatements": "View this account's statements"
+  },
+  "statementFiles": {
+    "hint": "Keep the statement dated {date} with this account. Adding a file records the statement.",
+    "add": "Add statement files",
+    "ensureFailed": "Failed to record the statement"
   },
   "toasts": {
     "loadAccountsFailed": "Failed to load accounts",
@@ -76,6 +92,8 @@
     "title": "Delete Transaction",
     "message": "Delete this transaction? It will be removed from the account and from this reconciliation.",
     "transferTitle": "Delete Transfer",
+    "splitLegTitle": "Remove Transfer from Split",
+    "splitLegMessage": "This transfer is one line of a split transaction {hasPayee, select, true {with {payee} } other {}}dated {date}. Deleting it removes only this line and re-totals the split. The split and its other lines stay. It is also removed from this reconciliation.",
     "transferMessage": "Delete this transfer? Both sides of it are removed, in this account and in the other one."
   },
   "stale": {

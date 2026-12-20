@@ -1,6 +1,6 @@
 {
   "name": "monize-backend",
-  "version": "1.19.0",
+  "version": "1.23.0",
   "description": "Personal Finance Management System - Backend API",
   "author": "",
   "private": true,
@@ -37,90 +37,91 @@
     "backup:peak-rss": "ts-node -r tsconfig-paths/register src/backup/restore-peak-rss.harness.ts",
     "push:client": "node scripts/unifiedpush-client/cli.cjs",
     "push:client:test": "node --test scripts/unifiedpush-client/*.test.cjs",
-    "push:tls:test": "node --test scripts/push-private-tls.test.cjs"
+    "push:tls:test": "node --test scripts/push-private-tls.test.cjs",
+    "coverage:merge:test": "node --test scripts/merge-coverage.test.cjs"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.135.0",
-    "@aws-sdk/client-s3": "^3.1152.0",
+    "@anthropic-ai/sdk": "^1.17.0",
+    "@aws-sdk/client-s3": "^3.1185.0",
     "@kenjiuno/msgreader": "1.29.0",
-    "@modelcontextprotocol/node": "^2.1.1",
+    "@modelcontextprotocol/node": "^2.1.2",
     "@modelcontextprotocol/server": "^2.0.0",
-    "@nestjs/common": "^12.1.3",
-    "@nestjs/config": "^12.0.1",
-    "@nestjs/core": "^12.1.3",
-    "@nestjs/jwt": "^12.0.3",
-    "@nestjs/passport": "^12.0.0",
-    "@nestjs/platform-express": "^12.1.3",
-    "@nestjs/schedule": "^12.0.2",
-    "@nestjs/swagger": "^12.0.2",
-    "@nestjs/throttler": "^6.7.1",
-    "@nestjs/typeorm": "^12.0.2",
+    "@nestjs/common": "^12.6.3",
+    "@nestjs/config": "^12.1.1",
+    "@nestjs/core": "^12.6.3",
+    "@nestjs/jwt": "^12.0.5",
+    "@nestjs/passport": "^12.0.2",
+    "@nestjs/platform-express": "^12.6.3",
+    "@nestjs/schedule": "^12.0.4",
+    "@nestjs/swagger": "^12.1.3",
+    "@nestjs/throttler": "^6.8.0",
+    "@nestjs/typeorm": "^12.0.3",
     "bcryptjs": "^3.0.3",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
     "cookie-parser": "^1.4.7",
     "date-fns": "^4.4.0",
-    "fflate": "0.8.3",
+    "fflate": "0.8.4",
     "he": "^2.0.0",
     "helmet": "^8.3.0",
     "htmlparser2": "^12.0.0",
     "http_ece": "1.2.1",
-    "imapflow": "^2.5.6",
-    "libphonenumber-js": "^1.13.15",
-    "mailparser": "^3.9.38",
-    "mdb-reader": "^3.2.0",
+    "imapflow": "^2.12.2",
+    "libphonenumber-js": "^1.13.18",
+    "mailparser": "^3.15.2",
+    "mdb-reader": "^3.2.2",
     "nestjs-i18n": "^10.8.5",
-    "nodemailer": "^10.0.15",
-    "oidc-provider": "^9.12.2",
-    "openai": "^7.39.0",
-    "openid-client": "^6.8.8",
-    "otplib": "^13.5.0",
+    "nodemailer": "^10.4.0",
+    "oidc-provider": "^9.16.1",
+    "openai": "^7.71.0",
+    "openid-client": "^6.9.1",
+    "otplib": "^13.6.0",
     "passport": "^0.7.0",
     "passport-jwt": "^4.0.1",
-    "pdfjs-dist": "6.4.299",
+    "pdfjs-dist": "6.5.438",
     "pg": "^8.23.1",
     "qrcode": "^1.5.4",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
     "typeorm": "^0.3.31",
     "ua-parser-js": "^2.0.10",
-    "undici": "^8.11.2",
-    "web-push": "^3.6.7",
+    "undici": "^8.14.1",
+    "web-push": "^4.0.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@modelcontextprotocol/client": "^2.3.1",
-    "@nestjs/cli": "^12.0.7",
-    "@nestjs/schematics": "^12.0.7",
-    "@nestjs/testing": "^12.1.3",
+    "@modelcontextprotocol/client": "^2.4.0",
+    "@nestjs/cli": "^12.0.15",
+    "@nestjs/schematics": "^12.0.17",
+    "@nestjs/testing": "^12.6.3",
     "@types/cookie-parser": "^1.4.10",
     "@types/express": "^5.0.6",
     "@types/he": "^1.2.3",
     "@types/jest": "^30.0.0",
-    "@types/mailparser": "^3.9.0",
+    "@types/mailparser": "^3.10.0",
     "@types/multer": "^2.3.0",
-    "@types/node": "^26.6.5",
+    "@types/node": "^26.6.11",
     "@types/nodemailer": "^8.0.2",
-    "@types/oidc-provider": "^9.12.1",
-    "@types/passport-jwt": "^4.0.1",
+    "@types/oidc-provider": "^9.16.0",
+    "@types/passport-jwt": "^4.0.2",
     "@types/qrcode": "^1.5.6",
     "@types/ua-parser-js": "^0.7.39",
     "@types/web-push": "^3.6.4",
-    "@typescript-eslint/eslint-plugin": "^8.71.2",
-    "@typescript-eslint/parser": "^8.71.2",
-    "eslint": "^10.13.0",
-    "eslint-config-prettier": "^10.1.8",
+    "@typescript-eslint/eslint-plugin": "^8.74.0",
+    "@typescript-eslint/parser": "^8.74.0",
+    "eslint": "^10.16.0",
+    "eslint-config-prettier": "^10.1.9",
     "eslint-plugin-prettier": "^5.5.7",
     "jest": "^30.5.2",
-    "prettier": "^3.9.10",
-    "supertest": "^7.3.1",
+    "prettier": "^3.10.2",
+    "supertest": "^7.3.2",
     "ts-jest": "^29.4.15",
     "ts-loader": "^9.6.2",
     "ts-node": "^10.9.2",
     "tsconfig-paths": "^4.2.0",
     "typescript": "~6.0.3",
-    "typescript-eslint": "^8.71.2"
+    "typescript-eslint": "^8.74.0"
   },
   "overrides": {
     "@hono/node-server": "^2.0.5",
@@ -136,8 +137,8 @@
     "nestjs-i18n": {
       "chokidar": "^4.0.3"
     },
-    "glob": "^14.0.2",
-    "minimatch": "^11.0.1"
+    "glob": "^14.0.6",
+    "minimatch": "^11.0.10"
   },
   "jest": {
     "workerIdleMemoryLimit": "1GB",
@@ -152,7 +153,12 @@
     ],
     "testRegex": ".*\\.spec\\.ts$",
     "setupFiles": [
-      "<rootDir>/src/test-helpers/silence-nest-logger.setup.ts"
+      "<rootDir>/src/test-helpers/silence-nest-logger.setup.ts",
+      "<rootDir>/src/test-helpers/fast-password-hashing.setup.ts",
+      "<rootDir>/src/test-helpers/no-network.setup.ts"
+    ],
+    "setupFilesAfterEnv": [
+      "<rootDir>/src/test-helpers/no-network.after-env.ts"
     ],
     "transform": {
       "^.+\\.(t|j|mj)s$": [
@@ -189,7 +195,7 @@
     ],
     "coverageDirectory": "./coverage",
     "transformIgnorePatterns": [
-      "node_modules/(?!(@scure|@otplib|otplib|@noble|openid-client|oauth4webapi|jose|uuid|mdb-reader|@nestjs|he|htmlparser2|domhandler|domutils|dom-serializer|domelementtype|entities)/)"
+      "node_modules/(?!(@scure|@otplib|otplib|@noble|openid-client|oauth4webapi|jose|uuid|mdb-reader|@nestjs|he|htmlparser2|domhandler|domutils|dom-serializer|domelementtype|entities|web-push|https-proxy-agent|agent-base|proxy-agent-negotiate)/)"
     ],
     "coverageThreshold": {
       "global": {
@@ -199,6 +205,7 @@
         "statements": 94
       }
     },
-    "testEnvironment": "node"
+    "testEnvironment": "node",
+    "testSequencer": "<rootDir>/test/sharding/sequencer.cjs"
   }
 }

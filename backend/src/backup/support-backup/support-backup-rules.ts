@@ -8,8 +8,15 @@ import {
   scale,
   scaleQty,
 } from "./support-backup-rule-kinds";
+import { BUDGET_RULES } from "./support-backup-rules.budgets";
+import { CATEGORY_TAX_RULES } from "./support-backup-rules.category-tax";
+import { KMY_SYNC_RULES } from "./support-backup-rules.kmy-sync";
+import { LOAN_RULES } from "./support-backup-rules.loans";
+import { ACCOUNT_RULES } from "./support-backup-rules.accounts";
+import { RETIREMENT_PLAN_RULES } from "./support-backup-rules.retirement-plans";
 import { PLANNING_RULES } from "./support-backup-rules.planning";
 import { WARRANTY_RULES } from "./support-backup-rules.warranties";
+import { DELIVERY_RULES } from "./support-backup-rules.deliveries";
 
 /**
  * Per-column de-identification rules for the support backup. This registry is
@@ -30,6 +37,7 @@ export { ALWAYS_EXCLUDED_TABLES } from "./support-backup-exclusions";
 
 export const RULES: Record<string, TableRules> = {
   ...SHARED_RULES,
+  ...KMY_SYNC_RULES,
   // How many Google Places requests a month cost, and nothing else: a user id
   // (kept as an FK everywhere here), a YYYY-MM, and a counter. Nothing about
   // it names a payee, so nothing needs masking -- and the count is exactly
@@ -47,6 +55,9 @@ export const RULES: Record<string, TableRules> = {
     is_active: keep,
     created_by_user_id: keep,
     created_at: keep,
+    kind: keep,
+    // A public market ticker (`BTC-EUR`), not anything the user wrote.
+    quote_symbol: keep,
   },
   // A note is the user's own writing about their own day: whatever they put in
   // it, a support copy has no use for the text and every reason not to carry
@@ -73,6 +84,7 @@ export const RULES: Record<string, TableRules> = {
     number_format: keep,
     theme: keep,
     color_theme: keep,
+    ui_style: keep,
     timezone: konst("UTC"),
     notification_email: keep,
     two_factor_enabled: keep,
@@ -95,11 +107,15 @@ export const RULES: Record<string, TableRules> = {
     default_quote_provider: keep,
     recent_transactions_limit: keep,
     ai_bubble_enabled: keep,
+    ai_trivia_enabled: keep,
     lock_reconciled_transactions: keep,
     payee_contact_lookup_enabled: keep,
+    investment_description_as_cash_payee: keep,
     language: keep,
     last_client_timezone: drop, // location hint
     default_map_provider: keep,
+    tax_year_start_month: keep,
+    tax_year_start_day: keep,
     created_at: keep,
     updated_at: keep,
   },
@@ -117,10 +133,19 @@ export const RULES: Record<string, TableRules> = {
     description: drop,
     icon: keep,
     color: keep,
-    is_income: keep,
+    category_type: keep,
     auto_sign: keep,
     is_system: keep,
     created_at: keep,
+    category_group_id: keep,
+    budget_mark: keep,
+    abbreviation: drop, // a short form of the masked name
+    tax_include: keep,
+    tax_treatment: keep,
+    tax_percentage: keep,
+    tax_form_id: keep,
+    tax_form_line_id: keep,
+    tax_form_copy: drop, // free text ("Rental: Main St")
   },
   payees: {
     id: keep,
@@ -146,6 +171,8 @@ export const RULES: Record<string, TableRules> = {
     contact_lookup_source: keep,
     is_active: keep,
     created_at: keep,
+    // A short form of the masked name ("hd" for Home Depot); NOT NULL.
+    abbreviations: konst([]),
   },
   payee_aliases: {
     id: keep,
@@ -181,6 +208,7 @@ export const RULES: Record<string, TableRules> = {
     account_number: drop,
     institution: mask, // legacy free-text institution name
     institution_id: keep,
+    icon: keep, // a Lucide icon name, like categories.icon
     opening_balance: scale,
     current_balance: scale, // refined by reconciliation
     credit_limit: scale,
@@ -197,6 +225,7 @@ export const RULES: Record<string, TableRules> = {
     is_favourite: keep,
     favourite_sort_order: keep,
     exclude_from_net_worth: keep,
+    is_tax_advantaged: keep,
     payment_amount: scale,
     extra_payment_amount: scale, // money like payment_amount, scaled the same way
     payment_frequency: keep,
@@ -300,6 +329,7 @@ export const RULES: Record<string, TableRules> = {
     external_id: drop, // the API caller's key, often a bank's own row id
     created_at: keep,
     updated_at: keep,
+    amount_is_provisional: keep, // a flag; the amount itself is scaled
   },
   transaction_splits: {
     id: keep,
@@ -328,6 +358,8 @@ export const RULES: Record<string, TableRules> = {
     original_currency_code: keep, // public reference value
     exchange_rate: keep, // public FX rate
     description: drop,
+    reference_number: drop,
+    payment_website: drop, // a public URL names the biller the masked payee hides
     frequency: keep,
     next_due_date: keep,
     start_date: keep,
@@ -336,6 +368,8 @@ export const RULES: Record<string, TableRules> = {
     total_occurrences: keep,
     is_active: keep,
     auto_post: keep,
+    // Whose write the template is (INV-RULE-001): a flag, nothing to mask.
+    written_by_delegate: keep,
     reminder_days_before: keep,
     last_posted_date: keep,
     is_split: keep,
@@ -352,9 +386,13 @@ export const RULES: Record<string, TableRules> = {
     investment_exchange_rate: keep,
     investment_exchange_rate_from_currency: keep, // currency code, structure
     investment_exchange_rate_to_currency: keep,
+    // A foreign key to the user's own (masked) category.
+    investment_income_category_id: keep,
     tag_ids: keep, // UUID array, covered by id remap
     created_at: keep,
     updated_at: keep,
+    amount_is_estimated: keep, // flag
+    custom_recurrence: keep, // weekdays, month days or MM-DD dates: structure
   },
   scheduled_transaction_splits: {
     id: keep,
@@ -372,6 +410,8 @@ export const RULES: Record<string, TableRules> = {
     investment_exchange_rate: keep,
     investment_exchange_rate_from_currency: keep, // currency code, structure
     investment_exchange_rate_to_currency: keep,
+    // A foreign key to the user's own (masked) category.
+    investment_income_category_id: keep,
     created_at: keep,
   },
   scheduled_transaction_overrides: {
@@ -387,6 +427,10 @@ export const RULES: Record<string, TableRules> = {
     investment_quantity: scaleQty,
     investment_price: keep,
     investment_total_amount: scale,
+    // This occurrence's auto-post choice: a flag, nothing to mask.
+    auto_post: keep,
+    // Whose write the override is (INV-RULE-001): a flag, nothing to mask.
+    written_by_delegate: keep,
     created_at: keep,
     updated_at: keep,
   },
@@ -426,6 +470,17 @@ export const RULES: Record<string, TableRules> = {
     created_at: keep,
     updated_at: keep,
   },
+  // A rule's figures from one period on: structure plus the same two amounts.
+  payroll_deduction_rule_periods: {
+    id: keep,
+    user_id: keep,
+    rule_id: keep,
+    period_start: keep,
+    yearly_maximum: scale,
+    expected_per_paycheque: scale,
+    created_at: keep,
+    updated_at: keep,
+  },
   securities: {
     id: keep,
     user_id: keep,
@@ -456,6 +511,7 @@ export const RULES: Record<string, TableRules> = {
     website: drop, // a public URL names the instrument the masked symbol hides
     ir_website: drop,
     msn_instrument_id: drop, // would identify a masked ticker
+    quote_url: drop, // the quote page names the instrument the masked symbol hides
     historical_backfill_attempted_at: keep,
     // The id is derived from the program, so keeping it would name the bond the
     // masked symbol hides, and the copy's quantities are scaled by a fractional
@@ -478,6 +534,7 @@ export const RULES: Record<string, TableRules> = {
     volume: keep,
     source: keep,
     quoted_at: keep, // when the quote was struck; price_date beside it is kept too
+    refreshed_at: keep, // when a refresh last wrote the row
     created_at: keep,
   },
   security_documents: {
@@ -525,101 +582,51 @@ export const RULES: Record<string, TableRules> = {
     // Derived from the series code, so keeping it would name the bond the masked
     // symbol hides (the same reason securities.bond_program_id is dropped).
     bond_instrument_id: drop,
+    // A foreign key to the user's own (masked) category.
+    income_category_id: keep,
     created_at: keep,
     updated_at: keep,
   },
-  loan_rate_changes: {
+  // A row's fees and taxes. The amounts scale like the commission they sum
+  // to, which `reconcile` then recomputes from the scaled lines so the two
+  // still agree to the last place (INV-CHARGE-001).
+  investment_transaction_charges: {
     id: keep,
     user_id: keep,
-    account_id: keep,
-    effective_date: keep,
-    annual_rate: keep, // public rate
-    new_payment_amount: scale,
-    source: keep,
-    note: drop,
-    created_at: keep,
-    updated_at: keep,
-  },
-  loan_scenarios: {
-    id: keep,
-    user_id: keep,
-    account_id: keep,
-    name: mask,
-    recurring_extra_amount: scale,
-    recurring_extra_mode: keep,
-    recurring_extra_frequency: keep,
-    recurring_extra_start_date: keep,
-    recurring_extra_end_date: keep,
-    target_monthly_payment: scale,
-    target_monthly_payment_mode: keep,
-    target_monthly_payment_start_date: keep,
-    target_monthly_payment_end_date: keep,
-    lump_sums: jsonb("lumpSums"),
-    created_at: keep,
-    updated_at: keep,
-  },
-  security_tags: { security_id: keep, tag_id: keep },
-  budgets: {
-    id: keep,
-    user_id: keep,
-    name: mask,
-    description: drop,
-    budget_type: keep,
-    period_start: keep,
-    period_end: keep,
-    base_income: scale,
-    income_linked: keep,
-    strategy: keep,
-    is_active: keep,
-    currency_code: keep,
-    config: keep, // inventoried: flags/percentages/UUIDs only, no amounts
-    created_at: keep,
-    updated_at: keep,
-  },
-  budget_categories: {
-    id: keep,
-    budget_id: keep,
-    category_id: keep,
-    transfer_account_id: keep,
-    is_transfer: keep,
-    category_group: keep,
+    investment_transaction_id: keep,
+    kind: keep,
     amount: scale,
-    is_income: keep,
-    rollover_type: keep,
-    rollover_cap: scale,
-    flex_group: mask, // user-authored group name
-    alert_warn_percent: keep,
-    alert_critical_percent: keep,
-    notes: drop,
+    category_id: keep,
+    memo: drop,
+    sort_order: keep,
+    needs_review: keep,
+    created_at: keep,
+    updated_at: keep,
+  },
+  // A scheduled trade's template fees and taxes. Scaled like the
+  // investment_commission they sum to, which `reconcile` recomputes from the
+  // scaled lines.
+  scheduled_investment_charges: {
+    id: keep,
+    user_id: keep,
+    scheduled_transaction_id: keep,
+    scheduled_transaction_split_id: keep,
+    kind: keep,
+    amount: scale,
+    category_id: keep,
+    memo: drop,
     sort_order: keep,
     created_at: keep,
     updated_at: keep,
   },
-  budget_periods: {
-    id: keep,
-    budget_id: keep,
-    period_start: keep,
-    period_end: keep,
-    actual_income: scale,
-    actual_expenses: scale,
-    total_budgeted: scale,
-    status: keep,
-    created_at: keep,
-    updated_at: keep,
-  },
-  budget_period_categories: {
-    id: keep,
-    budget_period_id: keep,
-    budget_category_id: keep,
-    category_id: keep,
-    budgeted_amount: scale,
-    rollover_in: scale,
-    actual_amount: scale,
-    effective_budget: scale,
-    rollover_out: scale,
-    created_at: keep,
-    updated_at: keep,
-  },
+  // The loan tables, in their own file (support-backup-rules.loans.ts),
+  // spread where they stood so the registry's order is unchanged.
+  ...LOAN_RULES,
+  ...ACCOUNT_RULES, // account statements (support-backup-rules.accounts.ts)
+  security_tags: { security_id: keep, tag_id: keep },
+  // The budget tables, in their own file (support-backup-rules.budgets.ts),
+  // spread where they stood so the registry's order is unchanged.
+  ...BUDGET_RULES,
   notifications: {
     id: keep,
     user_id: keep,
@@ -699,7 +706,7 @@ export const RULES: Record<string, TableRules> = {
     timeframe_type: keep,
     group_by: keep,
     filters: jsonb("reportFilters"),
-    config: keep, // enums/dates only
+    config: jsonb("reportConfig"), // enums/dates; a pivot's tag key masked
     is_favourite: keep,
     sort_order: keep,
     created_at: keep,
@@ -761,6 +768,12 @@ export const RULES: Record<string, TableRules> = {
   ...PLANNING_RULES,
   // The warranty tables, likewise in their own file.
   ...WARRANTY_RULES,
+  // The delivery tracking tables, likewise.
+  ...DELIVERY_RULES,
+  // Category groups and tax forms, likewise.
+  ...CATEGORY_TAX_RULES,
+  // The retirement plan tables, likewise.
+  ...RETIREMENT_PLAN_RULES,
 };
 
 /**

@@ -1,4 +1,5 @@
 import { SplitKind } from "../../../transactions/entities/split-kind.enum";
+import { UNSCHEDULABLE_ACTIONS } from "../../../scheduled-transactions/scheduled-investment-actions";
 import {
   MappedAccounts,
   MappedBill,
@@ -13,7 +14,7 @@ import {
   FrequencyType,
   calculateNextDueDate,
 } from "../../../common/recurrence";
-import { CADENCE_DAYS, inferFrequencyFromDueDates } from "./bill-cadence";
+import { CADENCE_DAYS, inferFrequencyFromInstances } from "./bill-cadence";
 import { MnyBill, MnyPayee, MnyTransaction } from "../model/mny-rows";
 import { MnyWarning } from "../model/mny-warnings";
 import { transactionTagHandles } from "./map-classifications";
@@ -238,6 +239,49 @@ function representativeOf(
 }
 
 /**
+ * The row whose limit and payment count speak for the whole series: its head
+ * (`hbill == hbillHead`) when the series has one, else the representative.
+ *
+ * A series can hold many rows, and an older copy of the series' state is not
+ * the authority on it. The head is the row the others point at, so a finished
+ * head ends the series even when its latest-dated row still reads 11 of 12,
+ * and an unbounded head keeps it running whatever a stray row claims. Which
+ * row Money keeps current has not been observed on a real file (issue #3080),
+ * so the representative only answers for a series with no head row.
+ */
+function seriesAuthority(
+  instances: readonly MnyBill[],
+  representative: MnyBill,
+): MnyBill {
+  return (
+    instances.find(
+      (bill) => bill.series !== null && bill.handle === bill.series,
+    ) ?? representative
+  );
+}
+
+/**
+ * Whether a bounded series has posted every instance it runs for.
+ *
+ * Money hides a series with a set number of payments once the last one is
+ * made, but keeps its `BILL` row: `iinstNextUnpaid` (zero-based, so also the
+ * count paid) has reached `cInstMax`. Issue #3080 imported those as active
+ * bills. A series with no limit carries `cInstMax` -1, and a file without the
+ * columns reads 0 and -1, so only a positive limit can end a series here. The
+ * answer is read from `seriesAuthority`, never from any row that says so.
+ */
+export function isFinished(
+  instances: readonly MnyBill[],
+  representative: MnyBill,
+): boolean {
+  const authority = seriesAuthority(instances, representative);
+  return (
+    authority.maxInstances > 0 &&
+    authority.nextUnpaidInstance >= authority.maxInstances
+  );
+}
+
+/**
  * Whether a series' schedule falls inside the active horizon, measured from the
  * file's own present (`anchor`) rather than the wall clock.
  *
@@ -260,7 +304,6 @@ function isActive(
   if (representative.endsOn !== null && representative.endsOn < anchor) {
     return false;
   }
-
   // A one-off that has already fallen due is spent, not a schedule.
   if (mapping === null || mapping.frequency === "ONCE") {
     return nextDue >= anchor;
@@ -366,9 +409,11 @@ function mapInvestmentTemplate(
   }
   const action = mapInvestmentAction(
     template.action,
-    context.input.transactions.format,
+    context.input.transactions.actionCodes,
   );
-  if (action === null) {
+  // An action no schedule takes is reported as an unusable bill, as an
+  // unknown one is, rather than written as a schedule the app refuses.
+  if (action === null || UNSCHEDULABLE_ACTIONS.has(action)) {
     return null;
   }
   const detail =
@@ -425,8 +470,13 @@ export function resolveSeriesFrequency(
     representative.frequency,
     representative.occurrencesPerUnit,
   );
-  const observed = inferFrequencyFromDueDates(
-    instances.map((instance) => instance.nextDue),
+  const observed = inferFrequencyFromInstances(
+    instances.map((instance) => ({
+      date: instance.nextDue,
+      // A row without `iinst` reads -1; it cannot say how many occurrences
+      // its gap spans, so the series falls back to one per gap.
+      instance: instance.instance >= 0 ? instance.instance : null,
+    })),
   );
 
   if (observed === null || coded?.frequency === observed) {
@@ -634,6 +684,9 @@ export function mapBills(input: MapBillsInput): MappedBills {
   for (const instances of bySeries.values()) {
     const representative = representativeOf(instances, anchor);
     if (representative === null) {
+      continue;
+    }
+    if (isFinished(instances, representative)) {
       continue;
     }
     const mapping = resolveSeriesFrequency(representative, instances);

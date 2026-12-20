@@ -4,6 +4,7 @@ import { screen, fireEvent } from '@testing-library/react';
 import { CsvTransferRules } from './CsvTransferRules';
 import { CsvTransferRule } from '@/lib/import';
 import { Account } from '@/types/account';
+import { selectOptionValues } from '@/test/icon-select';
 
 function makeAccount(overrides: Partial<Account> & { id: string; name: string }): Account {
   return {
@@ -11,7 +12,7 @@ function makeAccount(overrides: Partial<Account> & { id: string; name: string })
     linkedAccountId: null, description: null, currencyCode: 'CAD',
     accountNumber: null, institution: null, institutionId: null, openingBalance: 0, currentBalance: 0,
     creditLimit: null, interestRate: null, isClosed: false, closedDate: null,
-    isFavourite: false, favouriteSortOrder: 0, excludeFromNetWorth: false, statementDueDay: null, statementSettlementDay: null,
+    isFavourite: false, favouriteSortOrder: 0, excludeFromNetWorth: false, isTaxAdvantaged: false, statementDueDay: null, statementSettlementDay: null,
     paymentAmount: null, paymentFrequency: null, paymentStartDate: null,
     sourceAccountId: null, principalCategoryId: null, interestCategoryId: null, overpaymentCategoryId: null, overpaymentMemo: null, overpaymentPayeeId: null, fxFeePercent: null,
     scheduledTransactionId: null, assetCategoryId: null, dateAcquired: null, linkedLoanAccountId: null,
@@ -153,5 +154,21 @@ describe('CsvTransferRules', () => {
     expect(options[0]).toHaveTextContent('Select account...');
     expect(options[1]).toHaveTextContent('Chequing');
     expect(options[2]).toHaveTextContent('Savings');
+  });
+
+  it('offers two accounts that share a name once, since a rule names its account by name', () => {
+    const rules: CsvTransferRule[] = [{ type: 'payee', pattern: 'X', accountName: '' }];
+    render(
+      <CsvTransferRules
+        rules={rules}
+        onChange={onChange}
+        accounts={[
+          makeAccount({ id: '1', name: 'Chequing' }),
+          makeAccount({ id: '9', name: 'Chequing', institution: 'Other Bank' }),
+        ]}
+      />,
+    );
+    const select = document.querySelector<HTMLSelectElement>('select[data-icon-select-native]')!;
+    expect(selectOptionValues(select)).toEqual(['', 'Chequing']);
   });
 });

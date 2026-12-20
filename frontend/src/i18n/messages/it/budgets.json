@@ -6,13 +6,16 @@
       "WANT": "Desideri",
       "SAVING": "Risparmio"
     },
-    "target": "Obiettivo: {percent}%",
-    "budgeted": "Nel budget: {percent}% ({amount})"
+    "target": "Obiettivo: {percent}",
+    "budgeted": "Nel budget: {percent} ({amount})"
   },
   "categoryForm": {
     "editTitle": "Modifica: {name}",
     "budgetAmount": "Importo budget",
+    "includeSubcategories": "Includi sottocategorie",
+    "includeSubcategoriesTooltip": "Conta anche la spesa di ogni sottocategoria di questa categoria che non ha una propria riga di budget. Una sottocategoria con una propria riga mantiene la sua spesa su quella riga, quindi nulla viene contato due volte.",
     "rolloverType": "Tipo di riporto",
+    "rolloverTypeTooltip": "Un avanzo in una categoria di spesa aumenta il budget del periodo successivo. Uno sforamento lo riduce. Il limite di riporto si applica solo agli avanzi.",
     "rolloverCap": "Limite riporto (facoltativo)",
     "rolloverCapPlaceholder": "Nessun limite",
     "flexGroup": "Gruppo flessibile (facoltativo)",
@@ -29,13 +32,16 @@
       "ANNUAL": "Riporto annuale"
     },
     "groupOptions": {
-      "none": "Nessuno",
+      "inherit": "Eredita ({group})",
+      "inheritNone": "Eredita (nessuno)",
       "NEED": "Necessità",
       "WANT": "Desiderio",
       "SAVING": "Risparmio"
     },
     "saving": "Salvataggio...",
-    "remove": "Rimuovi dal budget"
+    "remove": "Rimuovi dal budget",
+    "bucket": "Busta",
+    "bucketUnassigned": "Non assegnato"
   },
   "categoryList": {
     "title": "Budget per categoria",
@@ -57,9 +63,12 @@
     "overPace": "Oltre il ritmo",
     "underPace": "Sotto il ritmo",
     "onPace": "In ritmo",
+    "includesSubcategories": "Incl. sottocategorie",
     "rollover": "Riporto: {type}",
     "remaining": "{amount} rimanente",
-    "over": "{amount} in eccesso"
+    "over": "{amount} in eccesso",
+    "leftWord": "rimanente",
+    "overWord": "oltre"
   },
   "categoryTrend": {
     "title": "Trend per categoria",
@@ -93,7 +102,8 @@
       "FIXED": "Fisso",
       "ROLLOVER": "Con riporto",
       "ZERO_BASED": "A base zero",
-      "FIFTY_THIRTY_TWENTY": "50/30/20"
+      "FIFTY_THIRTY_TWENTY": "50/30/20",
+      "BUCKET": "Busta"
     }
   },
   "healthGauge": {
@@ -128,11 +138,12 @@
       "carriedIn": "Riportato in entrata:",
       "carriedOut": "Riportato in uscita:"
     },
+    "noPositiveFunding": "La percentuale di utilizzo richiede un budget positivo.",
     "overallUsage": "Utilizzo complessivo del budget",
     "expenseCategories": "Categorie di uscite",
     "incomeCategories": "Categorie di entrate",
     "categorySublabel": "{count} categorie",
-    "rolloverBadge": "+{amount} riportato",
+    "rolloverBadge": "{amount} riportato",
     "underBudgetLabel": "{amount} sotto il budget",
     "overBudgetLabel": "{amount} oltre il budget",
     "carriedForward": "{amount} riportato al periodo successivo",
@@ -145,8 +156,8 @@
     "projected": "{label} (Previsto)"
   },
   "progressBar": {
-    "ariaLabel": "{percent}% utilizzato",
-    "paceMarkerTitle": "Ritmo previsto: {percent}%"
+    "ariaLabel": "{percent} utilizzato",
+    "paceMarkerTitle": "Ritmo previsto: {percent}"
   },
   "scenarioPlanner": {
     "title": "Pianificatore scenari ipotetici",
@@ -159,7 +170,12 @@
     "savingsChange": "Variazione risparmio",
     "original": "Originale: {amount}"
   },
+  "partialSpent": {
+    "reason": "Non c'è alcun tasso di cambio per {pairs}, quindi le spese in quelle valute non sono conteggiate. Aggiungi il tasso nella pagina Valute.",
+    "known": "Spesa convertita finora: {amount}."
+  },
   "summaryCards": {
+    "ariaLabel": "Totali del budget",
     "totalBudget": "Budget totale",
     "spent": "Speso",
     "remaining": "Rimanente",
@@ -185,6 +201,7 @@
   },
   "velocity": {
     "title": "Velocità di spesa",
+    "titleTooltip": "Il tuo tasso di consumo giornaliero e il ritmo di spesa sicuro, proiettati fino alla fine del periodo. Realmente disponibile sottrae le bollette programmate ancora da arrivare, così un budget che sembra avere ancora margine non viene speso per denaro già dovuto.",
     "dailyBurnRate": "Tasso di consumo giornaliero",
     "safeToSpend": "Disponibile da spendere",
     "projectedMonthEnd": "Proiezione fine mese",
@@ -198,7 +215,9 @@
       "under": "Sotto il ritmo del budget",
       "on_track": "In linea",
       "over": "Oltre il ritmo del budget"
-    }
+    },
+    "perDay": "{amount}/giorno",
+    "perDaySuffix": "/giorno"
   },
   "wizard": {
     "steps": {
@@ -216,6 +235,8 @@
     "analysisPeriodHint": "Quanti mesi di cronologia delle transazioni analizzare per suggerire gli importi del budget?",
     "budgetProfile": "Profilo budget",
     "analyzeButton": "Analizza le mie spese",
+    "skipButton": "Salta l'analisi",
+    "skipHint": "Preferisci inserire i tuoi importi? Salta l'analisi per elencare tutte le categorie e tutti i conti senza nulla compilato.",
     "analysisPeriods": {
       "3": "3 mesi",
       "6": "6 mesi",
@@ -237,6 +258,10 @@
       "FIFTY_THIRTY_TWENTY": {
         "label": "50/30/20",
         "description": "50% necessità, 30% desideri, 20% risparmio. Le categorie sono etichettate per gruppo."
+      },
+      "BUCKET": {
+        "label": "Busta",
+        "description": "Le entrate sono divise in poche buste con un nome. Tieni d'occhio ogni busta, non ogni categoria."
       }
     },
     "profiles": {
@@ -254,16 +279,47 @@
       }
     },
     "toasts": {
-      "analyzeFailed": "Analisi delle spese non riuscita"
+      "analyzeFailed": "Analisi delle spese non riuscita",
+      "skipFailed": "Impossibile caricare categorie e conti"
     }
+  },
+  "lineNames": {
+    "transfersFrom": "Trasferimenti da {name}",
+    "unknown": "Sconosciuto",
+    "float": "Fondo flessibile"
+  },
+  "transferIncomeForm": {
+    "hint": "Il denaro in entrata da questo conto conta come reddito del budget, meno quanto vi viene restituito.",
+    "account": "Conto di origine",
+    "accountPlaceholder": "Scegli un conto",
+    "accountRequired": "Scegli il conto da cui arrivano i trasferimenti",
+    "amount": "Importo previsto",
+    "submit": "Aggiungi"
+  },
+  "addCategoryForm": {
+    "hint": "Scegli una categoria da mettere a budget. Una categoria principale può contare anche la spesa delle sue sottocategorie.",
+    "category": "Categoria",
+    "categoryPlaceholder": "Scegli una categoria",
+    "categoryRequired": "Scegli la categoria da mettere a budget",
+    "amount": "Importo previsto",
+    "percentOfIncome": "Percentuale delle entrate",
+    "submit": "Aggiungi"
+  },
+  "transfersInAsIncome": {
+    "label": "Conta come reddito i trasferimenti in entrata dai conti esclusi",
+    "hint": "Il denaro trasferito da un conto escluso ai conti di questo budget conta come reddito, meno quanto vi viene restituito. Un conto con una propria riga di trasferimento viene contato su quella riga.",
+    "noExcludedAccounts": "Questo budget non esclude ancora alcun conto, quindi non viene contato nulla."
   },
   "wizardCategories": {
     "title": "Revisione categorie",
     "noAnalysis": "Nessun dato di analisi. Torna indietro ed esegui prima l'analisi.",
+    "skippedHint": "Nessuna spesa è stata analizzata. Spunta ogni riga che vuoi nel budget e inserisci il relativo importo.",
     "tableHeaders": {
       "income": "Entrate",
       "expenses": "Uscite",
       "transfers": "Trasferimenti / Risparmio",
+      "transferCategories": "Categorie di trasferimento",
+      "transfersIn": "Trasferimenti in entrata (reddito)",
       "trendMedian": "Trend / Mediana",
       "amount": "Importo"
     },
@@ -273,6 +329,7 @@
       "transfers": "Trasferimenti",
       "remaining": "Rimanente"
     },
+    "transfersInHint": "Il denaro in entrata da un conto selezionato conta come reddito, meno quanto vi viene restituito. Seleziona solo i conti da cui ricavi un reddito, come una riserva di risparmio.",
     "allocation503020": "Allocazione 50/30/20",
     "allocationTarget": "(obiettivo {percent}%)",
     "nextButton": "Avanti: Configura",
@@ -280,7 +337,16 @@
       "COMFORTABLE": "Comodo",
       "ON_TRACK": "In linea",
       "AGGRESSIVE": "Aggressivo"
-    }
+    },
+    "groupShort": {
+      "NEED": "N",
+      "WANT": "D",
+      "SAVING": "R"
+    },
+    "fixedBadge": "Fisso",
+    "includeSubcategories": "Incl. sottocategorie",
+    "includeSubcategoriesOf": "Includi le sottocategorie di {name}",
+    "combineInto": "Unisci in {name}"
   },
   "wizardStrategy": {
     "title": "Configura il tuo budget",
@@ -290,7 +356,8 @@
       "rolloverRules": "Regole di riporto",
       "alertThresholds": "Soglie di avviso",
       "flexGroups": "Gruppi flessibili",
-      "excludedAccounts": "Conti esclusi"
+      "excludedAccounts": "Conti esclusi",
+      "float": "Fondo flessibile"
     },
     "budgetNameLabel": "Nome budget",
     "budgetNameRequired": "Il nome del budget è obbligatorio",
@@ -303,7 +370,8 @@
       "FIXED": "Imposta importi per categoria. Il budget non speso si azzera a ogni periodo.",
       "ROLLOVER": "Il budget non speso viene riportato in base alle regole di riporto per categoria.",
       "ZERO_BASED": "Ogni euro di entrate è assegnato. Entrate meno uscite deve essere uguale a zero.",
-      "FIFTY_THIRTY_TWENTY": "Categorie raggruppate come Necessità (50%), Desideri (30%), Risparmio (20%)."
+      "FIFTY_THIRTY_TWENTY": "Categorie raggruppate come Necessità (50%), Desideri (30%), Risparmio (20%).",
+      "BUCKET": "Entrate divise in buste con un nome. Ogni categoria appartiene a una busta."
     },
     "linkBudgetToIncome": "Collega il budget alle entrate",
     "linkBudgetToIncomeHint": "Gli importi per categoria diventano percentuali delle tue entrate di base",
@@ -311,6 +379,7 @@
     "estimatedFromAnalysis": "Stimato dall'analisi: {amount}/mese",
     "defaultRolloverType": "Tipo di riporto predefinito",
     "rolloverHint": "Imposta il valore predefinito per tutte le categorie. Puoi personalizzare le singole categorie dopo aver creato il budget.",
+    "rolloverTooltip": "Un avanzo in una categoria di spesa aumenta il budget del periodo successivo. Uno sforamento lo riduce. Il limite di riporto si applica solo agli avanzi.",
     "rolloverOptions": {
       "NONE": "Nessuno -- Si azzera ogni periodo",
       "MONTHLY": "Mensile -- Riportato ogni mese",
@@ -330,6 +399,7 @@
     },
     "flexGroupPlaceholder": "es. Svago",
     "excludedAccountsHint": "Le transazioni dai conti esclusi non verranno conteggiate nei totali del budget.",
+    "excludedAccountsTooltip": "Escludere un conto rimuove le sue transazioni solo dalle spese, dalle entrate, dal riporto e dal punteggio di salute di questo budget. Continuano ad apparire normalmente nelle tue transazioni e nei report, e in qualsiasi altro budget che non esclude il conto.",
     "excludedCount": "{count} {count, plural, one {conto escluso} other {conti esclusi}}",
     "categoriesAndTransfers": "{categories} categorie e {transfers} trasferimenti selezionati",
     "budgetTypeOptions": {
@@ -337,7 +407,12 @@
       "ANNUAL": "Annuale",
       "PAY_PERIOD": "Periodo di paga"
     },
-    "nextButton": "Avanti: Revisione"
+    "nextButton": "Avanti: Revisione",
+    "addFloat": "Aggiungi un fondo flessibile",
+    "addFloatHint": "Un importo per tutto ciò che non metti a budget per categoria: la spesa in ogni categoria non selezionata e la spesa senza categoria.",
+    "floatPercent": "Fondo flessibile (% delle entrate)",
+    "floatSuggested": "Suggerimento: {amount}, la tua spesa mensile media nel periodo analizzato nelle categorie che questo budget lascia fuori e senza categoria.",
+    "useFloatSuggestion": "Usa il suggerimento"
   },
   "wizardReview": {
     "title": "Revisione del budget",
@@ -349,8 +424,10 @@
       "rollover": "Riporto",
       "alerts": "Avvisi",
       "incomeLinked": "Entrate collegate",
-      "excludedAccounts": "Conti esclusi"
+      "excludedAccounts": "Conti esclusi",
+      "transfersInAsIncome": "Trasferimenti in entrata"
     },
+    "transfersInAsIncomeOn": "Quelli dai conti esclusi contano come reddito",
     "rolloverOff": "Disattivato",
     "alertsValue": "Avviso {warn}% / Critico {critical}%",
     "accountCount": "{count} {count, plural, one {conto} other {conti}}",
@@ -369,7 +446,8 @@
     "categoryTypes": {
       "income": "Entrate",
       "expense": "Uscite",
-      "transfer": "Trasferimento"
+      "transfer": "Trasferimento",
+      "transferIn": "Trasferimento in entrata"
     },
     "createButton": "Crea budget",
     "categoryCount": "{count} categorie",
@@ -377,6 +455,20 @@
     "toasts": {
       "created": "Budget creato con successo",
       "failed": "Impossibile creare il budget"
+    },
+    "perMonth": "{amount}/mese"
+  },
+  "wizardBuckets": {
+    "title": "Buste",
+    "description": "Dividi le tue entrate in buste, poi scegli una busta per ogni spesa e trasferimento qui sotto.",
+    "selectLabel": "Busta per {name}",
+    "unassigned": "Non assegnato",
+    "tallyTitle": "Righe per busta",
+    "tallyValue": "{count, plural, one {# riga} other {# righe}} · {amount}",
+    "review": {
+      "lineCount": "{count, plural, one {# riga} other {# righe}}",
+      "unassigned": "{count, plural, one {# riga di spesa o trasferimento non è} other {# righe di spesa o trasferimento non sono}} in nessuna busta. Puoi comunque creare il budget e assegnarle più tardi dalla sua pagina di modifica.",
+      "noBuckets": "Questo budget non ha ancora buste. Puoi comunque crearlo e aggiungere buste più tardi dalla sua pagina di modifica."
     }
   },
   "zeroBasedBar": {
@@ -460,11 +552,29 @@
           "Richiede di classificare ogni spesa per gruppo"
         ],
         "bestFor": "Chi vuole un approccio equilibrato e basato su regole semplici senza monitorare ogni categoria individualmente."
+      },
+      "BUCKET": {
+        "title": "Budget a buste",
+        "description": "Le entrate sono divise in poche buste con un nome, ciascuna con un obiettivo che è una quota delle entrate o un importo fisso. Ogni categoria appartiene a una busta, quindi tieni d'occhio la busta invece di ogni categoria. Una busta può riportare ciò che resta al periodo successivo.",
+        "pros": [
+          "Meno numeri da controllare",
+          "Flessibile all'interno di ogni busta",
+          "Le buste di risparmio possono crescere nel tempo",
+          "Funziona con spese irregolari all'interno di una busta"
+        ],
+        "cons": [
+          "Meno dettaglio per ogni categoria",
+          "Richiede di assegnare le categorie alle buste",
+          "Gli obiettivi in percentuale richiedono entrate note",
+          "I saldi riportati richiedono un controllo ogni tanto"
+        ],
+        "bestFor": "Chi trova i budget per categoria troppo minuziosi ma vuole più struttura del 50/30/20."
       }
     }
   },
   "pages": {
     "list": {
+      "eyebrow": "Libro dei budget",
       "title": "Budget",
       "subtitle": "Gestisci i tuoi budget e monitora le spese",
       "newBudget": "+ Nuovo budget",
@@ -508,7 +618,9 @@
         "deleteFailed": "Impossibile eliminare il budget",
         "loadFailed": "Impossibile caricare il budget",
         "periodFailed": "Impossibile caricare il periodo"
-      }
+      },
+      "subtitle": "Budget {strategy} - {currency}",
+      "annualPlan": "Piano annuale"
     },
     "edit": {
       "subtitlePrefix": "Modifica: ",
@@ -517,6 +629,12 @@
       "budgetSettings": "Impostazioni budget",
       "categoryAllocations": "Allocazioni per categoria",
       "income": "Entrate",
+      "addTransferIncome": "Aggiungi reddito da trasferimento",
+      "addTransferIncomeTitle": "Aggiungi reddito da trasferimento",
+      "addCategory": "Aggiungi categoria",
+      "addCategoryTitle": "Aggiungi categoria",
+      "outsideTransferIncome": "Trasferimenti da conti esterni a questo budget",
+      "outsideTransferIncomeHint": "Contato in questo periodo perché il budget conta come reddito i trasferimenti in entrata dai suoi conti esclusi.",
       "expensesWithCount": "Uscite ({count})",
       "resetsEachPeriod": "Si azzera ogni periodo",
       "percentUsed": "{percent}% utilizzato",
@@ -534,8 +652,18 @@
         "categoryFailed": "Impossibile aggiornare la categoria",
         "loadFailed": "Impossibile caricare il budget",
         "categoryRemoved": "Categoria rimossa dal budget",
-        "categoryRemoveFailed": "Impossibile rimuovere la categoria"
-      }
+        "categoryRemoveFailed": "Impossibile rimuovere la categoria",
+        "transferIncomeAdded": "Reddito da trasferimento aggiunto",
+        "transferIncomeFailed": "Impossibile aggiungere il reddito da trasferimento",
+        "categoryAdded": "Categoria aggiunta al budget",
+        "categoryAddFailed": "Impossibile aggiungere la categoria",
+        "floatAdded": "Fondo flessibile aggiunto al budget",
+        "floatAddFailed": "Impossibile aggiungere il fondo flessibile"
+      },
+      "buckets": "Buste",
+      "unassignedBucket": "Non assegnato",
+      "addFloat": "Aggiungi fondo flessibile",
+      "addFloatTitle": "Aggiungi un fondo flessibile"
     }
   },
   "validation": {
@@ -546,5 +674,213 @@
   "categoryValidation": {
     "amountMin": "L'importo deve essere 0 o maggiore",
     "mustBeNumber": "Deve essere un numero"
+  },
+  "bucketEditor": {
+    "presetLabel": "Parti da un modello",
+    "presets": {
+      "THREE": "Tre buste",
+      "FOUR": "Quattro buste (60/10/10/20)",
+      "SCRATCH": "Parti da zero"
+    },
+    "presetBucketNames": {
+      "fixedCosts": "Spese fisse",
+      "everydaySpending": "Spese quotidiane",
+      "savings": "Risparmio",
+      "dailyExpenses": "Spese di ogni giorno",
+      "splurge": "Sfizi",
+      "longTermGoals": "Obiettivi a lungo termine",
+      "safetyAndDebt": "Sicurezza e debiti"
+    },
+    "listLabel": "Buste",
+    "empty": {
+      "title": "Ancora nessuna busta",
+      "description": "Parti da un modello o aggiungi una busta, poi assegna a ognuna le sue categorie."
+    },
+    "add": "Aggiungi busta",
+    "limitReached": "Un budget può avere al massimo {max} buste.",
+    "newTitle": "Nuova busta",
+    "editTitle": "Modifica {name}",
+    "summary": "Gli obiettivi in percentuale sommano a {percent}. Gli obiettivi in importo sommano a {amount}.",
+    "row": {
+      "percentTarget": "{percent} delle entrate",
+      "amountTarget": "{amount} per periodo",
+      "noCarry": "Riparte da zero a ogni periodo",
+      "carries": "Viene riportata",
+      "carriesUpTo": "Viene riportata, fino a {cap}",
+      "caption": "{target} · {carry}",
+      "edit": "Modifica",
+      "delete": "Elimina",
+      "editLabel": "Modifica {name}",
+      "deleteLabel": "Elimina {name}"
+    },
+    "targetTypes": {
+      "PERCENT": "Percentuale delle entrate",
+      "AMOUNT": "Importo fisso"
+    },
+    "form": {
+      "name": "Nome",
+      "namePlaceholder": "es. Risparmio",
+      "targetType": "Obiettivo",
+      "targetTypeTooltip": "Un obiettivo in percentuale è una quota delle entrate del budget: le entrate ricevute in questo periodo per un budget collegato alle entrate, altrimenti le entrate di base, altrimenti gli importi delle categorie di entrata. Un importo fisso è uguale a ogni periodo.",
+      "targetPercent": "Percentuale delle entrate",
+      "targetAmount": "Importo per periodo",
+      "carryOver": "Riporta il saldo",
+      "carryOverTooltip": "Un saldo positivo aumenta la prossima assegnazione alla busta. Un saldo negativo la riduce. Il limite di riporto si applica solo ai saldi positivi.",
+      "carryCap": "Limite di riporto (facoltativo)",
+      "carryCapPlaceholder": "Nessun limite",
+      "save": "Salva",
+      "saveChanges": "Salva modifiche"
+    },
+    "validation": {
+      "nameRequired": "Inserisci un nome",
+      "nameMax": "Un nome può avere al massimo {max} caratteri",
+      "nameDuplicate": "Un'altra busta ha già questo nome",
+      "targetRequired": "Inserisci un obiettivo",
+      "percentRange": "Un obiettivo in percentuale deve essere maggiore di 0 e al massimo 100",
+      "percentDecimals": "Un obiettivo in percentuale può avere al massimo due decimali",
+      "amountPositive": "Un obiettivo in importo deve essere maggiore di 0",
+      "capNeedsCarryOver": "Un limite di riporto richiede che il riporto sia attivo",
+      "capPositive": "Un limite di riporto deve essere maggiore di 0"
+    },
+    "delete": {
+      "title": "Elimina busta",
+      "message": "Eliminare la busta \"{name}\"? Le sue categorie risulteranno non assegnate.",
+      "confirm": "Elimina"
+    },
+    "replace": {
+      "title": "Sostituisci buste",
+      "message": "Sostituire le buste attuali con \"{preset}\"? Le buste attuali vengono eliminate e le loro categorie risulteranno non assegnate.",
+      "clearMessage": "Eliminare tutte le buste e ripartire da zero? Le loro categorie risulteranno non assegnate.",
+      "confirm": "Sostituisci"
+    },
+    "toasts": {
+      "created": "Busta aggiunta",
+      "updated": "Busta aggiornata",
+      "deleted": "Busta eliminata",
+      "saveFailed": "Impossibile salvare la busta",
+      "deleteFailed": "Impossibile eliminare la busta",
+      "presetApplied": "Modello applicato",
+      "presetFailed": "Impossibile applicare il modello"
+    }
+  },
+  "bucketSummary": {
+    "title": "Ripartizione per buste",
+    "loading": "Caricamento della ripartizione per buste",
+    "loadFailed": "Impossibile caricare la ripartizione per buste. Riprova tra un momento.",
+    "emptyTitle": "Ancora nessuna busta",
+    "emptyDescription": "Aggiungi buste per dividere le tue entrate in quote con un nome.",
+    "emptyAction": "Aggiungi buste",
+    "income": "Entrate delle buste",
+    "incomeUnknown": "Sconosciuto",
+    "incomeSource": {
+      "ACTUAL": "In base alle entrate effettive di questo periodo",
+      "BASE_INCOME": "In base alle entrate di base del budget",
+      "INCOME_LINES": "In base alle categorie di entrata pianificate",
+      "NONE": "Nessuna entrata trovata"
+    },
+    "totalAllocated": "Totale assegnato",
+    "allocatedSoFar": "Assegnato finora",
+    "allocatedSoFarHint": "Alcune buste non hanno ancora un importo noto, quindi questa cifra è parziale.",
+    "unallocated": "Non allocato",
+    "unallocatedUnknown": "Sconosciuto",
+    "overAllocatedHint": "Sovrassegnato: le buste sommano più delle tue entrate.",
+    "targetPercent": "{percent} delle entrate",
+    "targetAmount": "{amount} per periodo",
+    "carriedIn": "{amount} riportati",
+    "spent": "Speso",
+    "available": "Disponibile",
+    "overspent": "In eccesso di spesa",
+    "categories": "{count, plural, one {# categoria} other {# categorie}}",
+    "allocationUnknown": "Imposta le entrate di base del budget o aggiungi una categoria di entrata.",
+    "allocationUnknownAction": "Modifica budget",
+    "unassignedTitle": "Non assegnato",
+    "unassignedDescription": "{count, plural, one {# riga di categoria non è} other {# righe di categoria non sono}} in nessuna busta.",
+    "unassignedPlanned": "Pianificato",
+    "unassignedAction": "Assegnale"
+  },
+  "periodBuckets": {
+    "title": "Buste",
+    "name": "Busta",
+    "target": "Obiettivo",
+    "allocated": "Assegnato",
+    "allocatedUnknown": "Sconosciuto",
+    "carriedIn": "Riportato in entrata",
+    "spent": "Speso",
+    "carriedOut": "Riportato in uscita",
+    "targetPercent": "{percent} delle entrate",
+    "targetAmount": "{amount} per periodo"
+  },
+  "funding": {
+    "actualIncome": "Entrate effettive",
+    "transferFunding": "Finanziamento da trasferimenti",
+    "totalFunding": "Finanziamento totale del budget",
+    "hint": "Il finanziamento da trasferimenti è denaro spostato dai tuoi conti. Finanzia il budget ma non è un'entrata nei tuoi report.",
+    "thisPeriod": "Questo periodo",
+    "parts": "Entrate effettive {income}, finanziamento da trasferimenti {transfers}"
+  },
+  "amountPeriod": {
+    "ANNUAL": "All’anno. Ogni mese ne pianifica un dodicesimo.",
+    "PAY_PERIOD": "Per periodo di paga. Ogni mese pianifica i periodi di paga di un anno divisi per dodici."
+  },
+  "floatForm": {
+    "hint": "Il fondo flessibile copre la spesa che nessun'altra riga di questo budget conteggia: ogni categoria senza una riga propria e la spesa senza categoria.",
+    "amount": "Importo del fondo flessibile",
+    "rolloverHint": "Un fondo flessibile con riporto porta nel periodo successivo ciò che resta, o ciò che è stato speso in eccesso.",
+    "submit": "Aggiungi"
+  },
+  "floatBreakdown": {
+    "title": "Dove è andato il fondo flessibile",
+    "tooltip": "Spesa nelle categorie che nessun'altra riga di questo budget conteggia e spesa senza categoria. I rimborsi si compensano nella loro categoria.",
+    "category": "Categoria",
+    "spent": "Speso",
+    "uncategorized": "Senza categoria",
+    "empty": "In questo periodo non è stato conteggiato nulla sul fondo flessibile.",
+    "skippedInflows": "Depositi senza categoria esclusi dal fondo flessibile: {count}. Un deposito senza categoria può essere un'entrata anziché un rimborso."
+  },
+  "plan": {
+    "title": "Piano annuale",
+    "subtitle": "{name} ({currency})",
+    "backToBudget": "Torna al budget",
+    "hint": "Pianifica ogni riga mese per mese. Un importo in grigio è l'importo mensile proprio della riga; scrivici sopra per pianificare quel mese in modo diverso, oppure svuota una cella per tornare all'importo della riga. Le modifiche vengono mantenute finché non salvi.",
+    "yearLabel": "Anno",
+    "previousYear": "Anno precedente",
+    "nextYear": "Anno successivo",
+    "colLine": "Riga",
+    "colYear": "Anno",
+    "income": "Entrate",
+    "expenses": "Uscite",
+    "noLines": "Nessuna riga",
+    "totalIncome": "Totale entrate",
+    "totalExpenses": "Totale uscite",
+    "netCashFlow": "Flusso di cassa netto",
+    "selectLine": "Seleziona {name}",
+    "selectAll": "Seleziona tutte le righe",
+    "cellLabel": "{name}, {month}",
+    "rollsOver": "Con riporto",
+    "fill": "Imposta importo",
+    "copyActuals": "Copia effettivi",
+    "discard": "Scarta modifiche",
+    "save": "Salva piano",
+    "saved": "Piano salvato",
+    "saveFailed": "Impossibile salvare il piano",
+    "unsaved": "{count, plural, one {# modifica non salvata} other {# modifiche non salvate}}",
+    "fillTitle": "Imposta un importo",
+    "fillHint": "{count, plural, one {Imposta l'importo della riga selezionata in ogni mese dell'intervallo.} other {Imposta l'importo delle # righe selezionate in ogni mese dell'intervallo.}}",
+    "copyTitle": "Copia gli effettivi nel piano",
+    "copyHint": "{count, plural, one {Pianifica ogni mese dell'intervallo con ciò che è effettivamente accaduto in quel mese, per la riga selezionata.} other {Pianifica ogni mese dell'intervallo con ciò che è effettivamente accaduto in quel mese, per le # righe selezionate.}}",
+    "amount": "Importo",
+    "source": "Origine degli effettivi",
+    "sourceThisYear": "Quest'anno",
+    "sourceLastYear": "Gli stessi mesi dell'anno scorso",
+    "fromMonth": "Da",
+    "toMonth": "A",
+    "fillApply": "Imposta importo",
+    "copyApply": "Copia effettivi",
+    "copyFailed": "Impossibile caricare gli effettivi",
+    "copySkippedUnknown": "{count, plural, one {# mese è stato lasciato com'era: il suo effettivo è sconosciuto perché manca un tasso di cambio.} other {# mesi sono stati lasciati com'erano: i loro effettivi sono sconosciuti perché manca un tasso di cambio.}}",
+    "copySkippedFuture": "{count, plural, one {# mese è stato lasciato com'era: non è ancora concluso, quindi non ha un effettivo da copiare.} other {# mesi sono stati lasciati com'erano: non sono ancora conclusi, quindi non hanno effettivi da copiare.}}",
+    "notFixedTitle": "Gli importi mensili richiedono un budget Fisso",
+    "notFixedDescription": "Un piano annuale può essere tenuto solo su un budget mensile Fisso non collegato alle entrate. Cambia la strategia del budget in Fisso per pianificarne i mesi.",
+    "editBudget": "Modifica budget"
   }
 }

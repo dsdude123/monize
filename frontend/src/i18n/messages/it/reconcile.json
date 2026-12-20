@@ -1,5 +1,6 @@
 {
   "title": "Riconcilia conto",
+  "eyebrow": "Foglio di riconciliazione",
   "subtitle": "Confronta i tuoi dati con l'estratto conto bancario",
   "subtitleActive": "Riconciliazione in corso: {name}",
   "setup": {
@@ -10,6 +11,15 @@
     "statementDateLabel": "Data estratto conto",
     "statementBalanceLabel": "Saldo finale estratto conto",
     "start": "Avvia riconciliazione"
+  },
+  "previousStatement": {
+    "balance": "L'estratto conto precedente ({date}) si è chiuso a {amount}. Questo estratto conto dovrebbe aprirsi con quel saldo.",
+    "balanceShort": "Precedente: {amount} il {date}",
+    "noBalance": "L'estratto conto precedente ({date}) è stato registrato senza saldo finale.",
+    "noBalanceShort": "Precedente ({date}): nessun saldo registrato",
+    "none": "Per questo conto non è registrato alcun estratto conto precedente.",
+    "loadFailed": "Impossibile caricare l'estratto conto precedente.",
+    "retry": "Riprova"
   },
   "summary": {
     "statementBalance": "Saldo estratto conto",
@@ -52,7 +62,13 @@
     "noPayment": "Nessun pagamento pianificato trovato per questo conto. Vuoi crearne uno per il saldo riconciliato di <b>{amount}</b>?",
     "createPayment": "Crea pagamento pianificato",
     "backToAccounts": "Torna ai conti",
-    "reconcileAnother": "Riconcilia un altro conto"
+    "reconcileAnother": "Riconcilia un altro conto",
+    "viewStatements": "Vedi gli estratti conto di questo conto"
+  },
+  "statementFiles": {
+    "hint": "Conserva l'estratto conto del {date} con questo conto. Aggiungere un file registra l'estratto conto.",
+    "add": "Aggiungi file dell'estratto conto",
+    "ensureFailed": "Impossibile registrare l'estratto conto"
   },
   "toasts": {
     "loadAccountsFailed": "Caricamento conti non riuscito",
@@ -76,6 +92,8 @@
     "title": "Elimina transazione",
     "message": "Eliminare questa transazione? Verrà rimossa dal conto e da questa riconciliazione.",
     "transferTitle": "Elimina trasferimento",
+    "splitLegTitle": "Rimuovi trasferimento dalla suddivisione",
+    "splitLegMessage": "Questo trasferimento è una riga di una transazione suddivisa {hasPayee, select, true {con {payee} } other {}}del {date}. L'eliminazione rimuove solo questa riga e ricalcola il totale della suddivisione. La suddivisione e le sue altre righe restano. Viene rimosso anche da questa riconciliazione.",
     "transferMessage": "Eliminare questo trasferimento? Entrambi i lati vengono rimossi, in questo conto e nell'altro."
   },
   "stale": {

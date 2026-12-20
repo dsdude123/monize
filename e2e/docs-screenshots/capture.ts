@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   test,
   type Browser,
@@ -6,6 +7,7 @@ import {
   type Page,
 } from "@playwright/test";
 import { apiFor, dismissNotificationPrompt, shoot } from "../readme/session";
+import type { ApiClient } from "../helpers/api";
 import {
   DESKTOP_CONTEXT,
   DOCS_IMAGE_DIR,
@@ -58,23 +60,39 @@ export async function openDocsSession(
  * Save the picture for the current theme: the viewport, or just `element`.
  * The e2e stack serves the development build, whose Next.js indicator would
  * otherwise sit in the corner of every picture.
+ *
+ * A desktop page pins a bar to the top once its title scrolls away
+ * (`FloatingPageBar`, marked `data-floating-page-bar`), and a picture
+ * scrolled to a card under the header would have it across the card's top
+ * edge. It is hidden unless `floatingBars` says the picture is of it.
  */
 export async function docShot(
   page: Page,
   name: string,
   element?: Locator,
+  { floatingBars = false }: { floatingBars?: boolean } = {},
 ): Promise<void> {
   await page.addStyleTag({
     content: "nextjs-portal { display: none !important; }",
   });
+  if (!floatingBars) {
+    await page.addStyleTag({
+      content: "[data-floating-page-bar] { display: none !important; }",
+    });
+  }
   const file = theme() === "light" ? `${name}.light` : name;
   await shoot(page, file, { dir: DOCS_IMAGE_DIR, element });
 }
 
-/** The card (`Card`, a dashboard widget, a page section) that holds `inner`. */
+/**
+ * The card (`Card`, a dashboard widget, a page section) that holds `inner`, by
+ * the `ui-card` marker `CARD_CLASS` carries. Not by its corner class: the UI
+ * styles made the radius a token (`rounded-(--ui-radius-card)`), and the
+ * `rounded-lg` this used to look for matched no card at all.
+ */
 export function cardOf(inner: Locator): Locator {
   return inner.locator(
-    'xpath=ancestor::div[contains(concat(" ", normalize-space(@class), " "), " rounded-lg ")][1]',
+    'xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " ui-card ")][1]',
   );
 }
 
@@ -102,4 +120,67 @@ export async function openAdminSession(
   await loginUser(page, DOCS_ADMIN.email, DOCS_ADMIN.password);
   await page.close();
   return context;
+}
+
+/** A documentation user of its own, for a picture that replaces or fills a whole profile. */
+export interface DocsUser {
+  email: string;
+  firstName: string;
+  lastName: string;
+  password: string;
+}
+
+/** Run `fn` with an API client signed in as DOCS_ADMIN. */
+async function asAdmin<T>(
+  browser: Browser,
+  fn: (api: ApiClient) => Promise<T>,
+): Promise<T> {
+  const admin = await openAdminSession(browser);
+  try {
+    const page = await admin.newPage();
+    await page.goto("/dashboard");
+    return await fn(apiFor(page));
+  } finally {
+    await admin.close();
+  }
+}
+
+/** Each capture owns only the account it created, including during parallel runs. */
+export async function openFreshDocsUser(browser: Browser, user: DocsUser) {
+  const email = user.email.replace("@", `+${randomUUID()}@`);
+  const created = await asAdmin(browser, (api) =>
+    api.post<{ id: string; upgraded: boolean }>("/admin/users", {
+      ...user,
+      email,
+      role: "user",
+    }),
+  );
+  if (!created.id || created.upgraded) {
+    throw new Error("Expected a new documentation account.");
+  }
+
+  let context: BrowserContext | undefined;
+  const close = async () => {
+    try {
+      await context?.close();
+    } finally {
+      await asAdmin(browser, (api) => api.delete(`/admin/users/${created.id}`));
+    }
+  };
+  try {
+    context = await browser.newContext({
+      ...DESKTOP_CONTEXT,
+      colorScheme: theme(),
+    });
+    const page = await context.newPage();
+    await loginUser(page, email, user.password);
+    await dismissNotificationPrompt(page);
+    await apiFor(page).patch("/users/preferences", { theme: "system" });
+    await page.evaluate(() => window.localStorage.removeItem("monize-theme"));
+    await page.close();
+    return { context, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
 }

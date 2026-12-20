@@ -64,6 +64,7 @@
       "tag": "Tag",
       "account": "Konto",
       "scheduled_transaction": "Zaplanowana",
+      "scheduled_posting": "Zaplanowana",
       "security": "Papier wartościowy",
       "budget": "Budżet",
       "custom_report": "Raport"
@@ -86,7 +87,17 @@
       "CAPITAL_GAIN_SHORT": "Krótkoterminowy zysk kapitałowy",
       "CAPITAL_GAIN_LONG": "Długoterminowy zysk kapitałowy",
       "REDEEM": "Wykup CD/obligacji",
-      "RETURN_OF_CAPITAL": "Zwrot kapitału"
+      "RETURN_OF_CAPITAL": "Zwrot kapitału",
+      "SHORT_SELL": "Krótka sprzedaż",
+      "BUY_TO_COVER": "Odkup krótkiej pozycji",
+      "CAPITAL_GAIN_MEDIUM": "Średnioterminowy zysk kapitałowy",
+      "REINVEST_CAPITAL_GAIN_MEDIUM": "Reinwestycja średnioterminowych zysków kapitałowych",
+      "MISC_INCOME": "Pozostałe przychody",
+      "MISC_EXPENSE": "Pozostałe wydatki",
+      "OPTION_GRANT": "Przyznanie opcji",
+      "OPTION_VEST": "Nabycie uprawnień do opcji",
+      "OPTION_EXERCISE": "Wykonanie opcji",
+      "OPTION_EXPIRE": "Wygaśnięcie opcji"
     },
     "descriptions": {
       "createdAccount": "Utworzono konto \"{name}\"",
@@ -114,6 +125,7 @@
       "createdScheduledTransaction": "Utworzono zaplanowaną transakcję \"{name}\"",
       "updatedScheduledTransaction": "Zaktualizowano zaplanowaną transakcję \"{name}\"",
       "deletedScheduledTransaction": "Usunięto zaplanowaną transakcję \"{name}\"",
+      "postedScheduledTransaction": "Zaksięgowano zaplanowaną transakcję \"{name}\"",
       "createdSecurity": "Utworzono papier wartościowy \"{symbol}\"",
       "updatedSecurity": "Zaktualizowano papier wartościowy \"{symbol}\"",
       "deletedSecurity": "Usunięto papier wartościowy \"{symbol}\"",
@@ -125,8 +137,12 @@
       "deletedTransaction": "Usunięto transakcję {payee} {amount}",
       "convertedToTransfer": "Transakcja {payee} {amount} przekonwertowana na przelew",
       "convertedToTransaction": "Przelew {payee} {amount} przekonwertowany na transakcję",
+      "confirmedTransactionAmount": "Potwierdzono szacowaną kwotę {payee} {amount}",
       "bulkUpdatedTransactions": "Zbiorczo zaktualizowano {count, plural, one {# transakcję} few {# transakcje} many {# transakcji} other {# transakcji}}",
       "createdTransfer": "Utworzono przelew {amount} z {from} do {to}",
+      "editedTransfer": "Edytowano przelew",
+      "changedTransferStatus": "Zmieniono status przelewu",
+      "deletedTransfer": "Usunięto przelew",
       "createdInvestmentTransaction": "Utworzono transakcję {action}",
       "updatedInvestmentTransaction": "Zaktualizowano transakcję {action}",
       "deletedInvestmentTransaction": "Usunięto transakcję {action}",
@@ -135,11 +151,13 @@
       "ranTransactionRule": "Uruchomiono regułę „{name}” dla {count, plural, one {# transakcji} few {# transakcji} many {# transakcji} other {# transakcji}}"
     },
     "undonePrefix": "Cofnięto: {description}",
-    "redonePrefix": "Ponowiono: {description}"
+    "redonePrefix": "Ponowiono: {description}",
+    "deletedTransactionsLink": "Usunięte transakcje"
   },
   "pageHeader": {
-    "helpAriaLabel": "Otwórz dokumentację Monize, aby uzyskać pomoc dotyczącą tej sekcji",
-    "helpTooltip": "Otwórz dokumentację Monize, aby uzyskać pomoc dotyczącą tej sekcji"
+    "helpAriaLabel": "Pomoc dotycząca tej strony",
+    "helpTooltip": "Pomoc dotycząca tej strony",
+    "collapsedTitleWithContext": "{title} – {context}"
   },
   "bootSplash": {
     "loading": "Ładowanie Monize",

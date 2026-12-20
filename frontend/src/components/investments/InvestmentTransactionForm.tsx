@@ -8,12 +8,16 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import toast from 'react-hot-toast';
 import { Input } from '@/components/ui/Input';
+import { Button } from '@/components/ui/Button';
 import { DateInput } from '@/components/ui/DateInput';
 import { CurrencyInput } from '@/components/ui/CurrencyInput';
 import { NumericInput } from '@/components/ui/NumericInput';
+import { InfoTooltip } from '@/components/ui/InfoTooltip';
 import { Select } from '@/components/ui/Select';
+import { Combobox } from '@/components/ui/Combobox';
 import { Modal } from '@/components/ui/Modal';
 import { SecurityForm } from '@/components/securities/SecurityForm';
+import { securityFormModalProps } from '@/components/securities/security-form-modal';
 import {
   BOND_SERIES_ERROR_CODES,
   BondSeriesSelect,
@@ -21,6 +25,8 @@ import {
   useBondSeriesOptions,
 } from './BondSeriesSelect';
 import { BondRedemptionInfo } from './BondRedemptionInfo';
+import { BondAuctionFinder } from './BondAuctionFinder';
+import { BondUnitHint } from './BondUnitHint';
 import {
   redemptionRequestKey,
   useBondRedemptionSplit,
@@ -48,11 +54,18 @@ import {
   FX_RATE_DISPLAY_DECIMALS,
 } from '@/lib/format';
 import { getErrorCode, getErrorMessage } from '@/lib/errors';
+import { offerUnsplitForRefusal } from '@/store/unsplitCashLegStore';
 import {
+  actionTakesChargeLines,
+  actionTakesIncomeCategory,
   baseInvestmentAction,
+  cashDistributionGross,
+  isOptionEvent,
+  OPTION_EVENT_ACTIONS,
   redemptionTotalWithInterest,
   supportsAccruedInterest,
 } from '@/lib/investment-actions';
+import { useFinancialToday } from '@/hooks/useFinancialToday';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { exchangeRatesApi } from '@/lib/exchange-rates';
 import { useDateFormat } from '@/hooks/useDateFormat';
@@ -65,6 +78,22 @@ import {
   useTransactionSubmitMode,
 } from '@/hooks/useTransactionSubmitMode';
 import { TRANSACTION_NOTE_MAX_LENGTH } from '@/lib/transaction-note';
+import { accountSelectOption } from '@/lib/account-utils';
+import { AccountSelect } from '@/components/accounts/shared/AccountSelect';
+import { useForeignCurrencyLabel } from '@/hooks/useMainAccountName';
+import { RecentInvestmentTransactionsPopover } from './RecentInvestmentTransactionsPopover';
+import { InvestmentChargesEditor } from './InvestmentChargesEditor';
+import { useInvestmentChargeLines } from './useInvestmentChargeLines';
+import { useInvestmentCategories } from './useInvestmentCategories';
+import { buildCategoryPickerOptions } from '@/lib/categoryUtils';
+import { categoryPickerIcon } from '@/components/categories/CategoryPickerIcon';
+import {
+  chargeTotals,
+  statedChargesTotal,
+  withRemainderLine,
+  withoutRemainderLine,
+  type ChargeLineDraft,
+} from '@/lib/investment-charges';
 
 const logger = createLogger('InvestmentTxForm');
 
@@ -82,6 +111,9 @@ export const buildInvestmentTransactionSchema = (t: (key: string) => string) => 
     'TRANSFER_IN', 'TRANSFER_OUT', 'REINVEST', 'ADD_SHARES', 'REMOVE_SHARES',
     'REINVEST_INTEREST', 'REINVEST_CAPITAL_GAIN_SHORT', 'REINVEST_CAPITAL_GAIN_LONG',
     'CAPITAL_GAIN_SHORT', 'CAPITAL_GAIN_LONG', 'REDEEM', 'RETURN_OF_CAPITAL',
+    'SHORT_SELL', 'BUY_TO_COVER', 'CAPITAL_GAIN_MEDIUM', 'REINVEST_CAPITAL_GAIN_MEDIUM',
+    'MISC_INCOME', 'MISC_EXPENSE', 'OPTION_GRANT', 'OPTION_VEST', 'OPTION_EXERCISE',
+    'OPTION_EXPIRE',
     'TRANSFER',
   ]),
   transactionDate: z.string().min(1, t('validation.dateRequired')),
@@ -95,7 +127,6 @@ export const buildInvestmentTransactionSchema = (t: (key: string) => string) => 
   destinationAccountId: z.string().optional(),
   quantity: z.coerce.number().min(0).optional(),
   price: z.coerce.number().min(0).optional(),
-  commission: z.coerce.number().min(0).optional(),
   accruedInterest: z.coerce.number().min(0).optional(),
   exchangeRate: z.coerce.number().gt(0).optional(),
   description: z.string().optional(),
@@ -128,6 +159,12 @@ interface InvestmentTransactionFormProps {
   accounts: Account[];
   allAccounts?: Account[];  // All accounts for funding dropdown (if not provided, uses accounts)
   transaction?: InvestmentTransaction;
+  /**
+   * A row to copy into a NEW entry (the register's Duplicate). The form is in
+   * create mode: the source row is never written, the date is today and the
+   * status starts unreconciled. Ignored when `transaction` is set.
+   */
+  duplicateFrom?: InvestmentTransaction;
   defaultAccountId?: string;
   /**
    * The day a new trade is filed under, `YYYY-MM-DD`.
@@ -152,23 +189,67 @@ interface InvestmentTransactionFormProps {
   onCreateAndNew?: () => void;
 }
 
+/** What the Transaction Type select holds: a stored action, or the create-only 'TRANSFER'. */
+type InvestmentFormAction = InvestmentTransactionFormData['action'];
+
 interface InvestmentTransactionFormFieldsProps
   extends InvestmentTransactionFormProps {
-  /** Set by the wrapper below; carries the account the entry was filed against. */
-  onCreateAnother?: (accountId: string) => void;
+  /**
+   * Set by the wrapper below; carries the account the entry was filed against
+   * and the transaction type it was saved as.
+   */
+  onCreateAnother?: (accountId: string, action: InvestmentFormAction) => void;
+  /** The type a new entry starts as: the one just saved, after "Create & New". */
+  defaultAction?: InvestmentFormAction;
+}
+
+/**
+ * How a security reads in the Security field and its list: symbol and name,
+ * with its currency when that is not the reader's default.
+ */
+const securityOptionLabel = (
+  s: Pick<Security, 'symbol' | 'name' | 'currencyCode'>,
+  foreignCurrencyLabel: (label: string, currencyCode: string) => string,
+): string => foreignCurrencyLabel(`${s.symbol} - ${s.name}`, s.currencyCode);
+
+/**
+ * What a "+ Create" typed into the Security field prefills the new security
+ * with: a single word reads as a ticker, anything with a space as its name.
+ */
+export function securityDefaultsFromTypedText(text: string): Partial<CreateSecurityData> {
+  const trimmed = text.trim();
+  if (!trimmed) return {};
+  return /\s/.test(trimmed) ? { name: trimmed } : { symbol: trimmed.toUpperCase() };
 }
 
 // Actions that require a security selection. Transfers (the combined create
 // action and the TRANSFER_IN/TRANSFER_OUT edit legs) render their own security
 // + quantity + cost fields via `transferMode`, so they're excluded here.
 // Every list below is written over base actions and consulted through
-// `actionIn`, so a Money-vocabulary refinement (REDEEM, CAPITAL_GAIN_SHORT/
-// LONG, REINVEST_*) behaves exactly as its base without each list restating
-// the whole family.
+// `actionIn`, so a Money-vocabulary refinement (REDEEM, SHORT_SELL,
+// BUY_TO_COVER, MISC_INCOME, CAPITAL_GAIN_*, REINVEST_*) behaves exactly as its
+// base without each list restating the whole family.
 const actionIn = (action: InvestmentAction, list: InvestmentAction[]): boolean =>
   list.includes(baseInvestmentAction(action));
 
-const securityRequiredActions: InvestmentAction[] = ['BUY', 'SELL', 'DIVIDEND', 'CAPITAL_GAIN', 'RETURN_OF_CAPITAL', 'SPLIT', 'REINVEST', 'ADD_SHARES', 'REMOVE_SHARES'];
+const securityRequiredActions: InvestmentAction[] = [
+  'BUY',
+  'SELL',
+  'DIVIDEND',
+  'CAPITAL_GAIN',
+  'RETURN_OF_CAPITAL',
+  'SPLIT',
+  'REINVEST',
+  'ADD_SHARES',
+  'REMOVE_SHARES',
+  // An option event records what happened to one option security.
+  ...OPTION_EVENT_ACTIONS,
+];
+
+// Interest may name the security it was paid on, as Microsoft Money does for a
+// bond's coupon, and an other expense the security it was paid for. It is
+// optional: a row without one stays a plain account-level row.
+const optionalSecurityActions: InvestmentAction[] = ['INTEREST', 'MISC_EXPENSE'];
 
 // Actions that require quantity and price
 const quantityPriceActions: InvestmentAction[] = ['BUY', 'SELL', 'REINVEST'];
@@ -179,8 +260,9 @@ const quantityOnlyActions: InvestmentAction[] = ['ADD_SHARES', 'REMOVE_SHARES'];
 // Actions that only need an amount (no quantity/price)
 const amountOnlyActions: InvestmentAction[] = ['DIVIDEND', 'INTEREST', 'CAPITAL_GAIN', 'RETURN_OF_CAPITAL'];
 
-// Actions that can have an external funding account (where funds come from/go to)
-const fundingAccountActions: InvestmentAction[] = ['BUY', 'SELL'];
+// Actions that can have an external funding account (where funds come from/go
+// to). An other expense is paid from one, as a purchase is.
+const fundingAccountActions: InvestmentAction[] = ['BUY', 'SELL', 'MISC_EXPENSE'];
 
 // Actions that deposit cash into an account and can target a destination cash
 // account other than the brokerage's linked cash account (e.g. a dividend paid
@@ -196,6 +278,7 @@ const cashPostingActions: InvestmentAction[] = [
   'INTEREST',
   'CAPITAL_GAIN',
   'RETURN_OF_CAPITAL',
+  'MISC_EXPENSE',
 ];
 
 /**
@@ -224,10 +307,50 @@ function deriveSplitOldSharesDefault(
   return deriveSplitNewSharesDefault(storedQuantity) === undefined ? undefined : 1;
 }
 
+/**
+ * What a new entry copies from an existing row, shared by Duplicate and the
+ * history button's quick-fill so the two cannot copy different things.
+ *
+ * Left out on purpose: the account and the date (each caller decides those),
+ * the status (a copy starts unreconciled), the exchange rate (it belongs to the
+ * source's trade date, so the new date's rate is looked up, INV-FX-001) and the
+ * bond series (the form re-derives it from the new date). A transfer leg comes
+ * back as the create-only 'TRANSFER', the one way a new transfer is entered.
+ */
+function copiedFieldsFrom(source: InvestmentTransaction) {
+  const isTransferLeg = source.action === 'TRANSFER_IN' || source.action === 'TRANSFER_OUT';
+  const amountOnly = actionIn(source.action, amountOnlyActions);
+  const isSplitRow = source.action === 'SPLIT';
+  return {
+    action: (isTransferLeg ? 'TRANSFER' : source.action) as InvestmentFormAction,
+    securityId: source.securityId || source.security?.id || '',
+    fundingAccountId: isTransferLeg ? '' : source.fundingAccountId || '',
+    quantity: amountOnly ? undefined : (source.quantity ?? undefined),
+    // An amount-only action keeps its gross in the price field. A copy takes
+    // its source's fees and taxes as lines of its own
+    // (`useInvestmentChargeLines`), so it copies the gross too and deposits
+    // what the source did. A negative commission (an imported rebate) is no
+    // line and cannot be stated on a new row, so such a copy starts from the
+    // deposit.
+    price: amountOnly
+      ? Number(source.commission) < 0
+        ? Math.abs(Number(source.totalAmount) || 0)
+        : cashDistributionGross(source)
+      : (source.price ?? undefined),
+    accruedInterest: supportsAccruedInterest(source.action)
+      ? source.accruedInterest
+      : undefined,
+    description: source.description || '',
+    splitNewShares: isSplitRow ? deriveSplitNewSharesDefault(source.quantity) : undefined,
+    splitOldShares: isSplitRow ? deriveSplitOldSharesDefault(source.quantity) : undefined,
+  };
+}
+
 function InvestmentTransactionFormFields({
   accounts,
   allAccounts,
   transaction,
+  duplicateFrom: duplicateFromProp,
   defaultAccountId,
   defaultDate,
   onSuccess,
@@ -236,13 +359,19 @@ function InvestmentTransactionFormFields({
   onConversionStateChange,
   submitRef,
   onCreateAnother,
+  defaultAction,
 }: InvestmentTransactionFormFieldsProps) {
   const t = useTranslations('investments');
+  const foreignCurrencyLabel = useForeignCurrencyLabel();
   // Status strings are shared with the cash register's form.
   const tStatus = useTranslations('transactions');
   // Embedded inside a split transaction: the parent owns account, date and
   // status; the backend refuses direct changes to them.
   const isEmbedded = !!transaction?.transactionSplitId;
+  // Editing wins over duplicating; a duplicate is otherwise a create.
+  const duplicateFrom = transaction ? undefined : duplicateFromProp;
+  // The row whose security the form opens on, whether edited or copied.
+  const initSource = transaction ?? duplicateFrom;
   const actionLabels: Record<InvestmentAction, string> = {
     BUY: t('transactionForm.actionBuy'),
     SELL: t('transactionForm.actionSell'),
@@ -257,14 +386,26 @@ function InvestmentTransactionFormFields({
     REMOVE_SHARES: t('transactionForm.actionRemoveShares'),
     REINVEST_INTEREST: t('transactionForm.actionReinvestInterest'),
     REINVEST_CAPITAL_GAIN_SHORT: t('transactionForm.actionReinvestCapitalGainShort'),
+    REINVEST_CAPITAL_GAIN_MEDIUM: t('transactionForm.actionReinvestCapitalGainMedium'),
     REINVEST_CAPITAL_GAIN_LONG: t('transactionForm.actionReinvestCapitalGainLong'),
     CAPITAL_GAIN_SHORT: t('transactionForm.actionCapitalGainShort'),
+    CAPITAL_GAIN_MEDIUM: t('transactionForm.actionCapitalGainMedium'),
     CAPITAL_GAIN_LONG: t('transactionForm.actionCapitalGainLong'),
     REDEEM: t('transactionForm.actionRedeem'),
+    SHORT_SELL: t('transactionForm.actionShortSell'),
+    BUY_TO_COVER: t('transactionForm.actionBuyToCover'),
+    MISC_INCOME: t('transactionForm.actionMiscIncome'),
     RETURN_OF_CAPITAL: t('transactionForm.actionReturnOfCapital'),
+    MISC_EXPENSE: t('transactionForm.actionMiscExpense'),
+    OPTION_GRANT: t('transactionForm.actionOptionGrant'),
+    OPTION_VEST: t('transactionForm.actionOptionVest'),
+    OPTION_EXERCISE: t('transactionForm.actionOptionExercise'),
+    OPTION_EXPIRE: t('transactionForm.actionOptionExpire'),
   };
-  const { defaultCurrency, formatCurrency, formatShareQuantity, formatPrice } = useNumberFormat();
+  const { defaultCurrency, formatCurrency, formatShareQuantity, formatPrice, formatNumber } =
+    useNumberFormat();
   const { formatDate } = useDateFormat();
+  const userToday = useFinancialToday();
   const [isLoading, setIsLoading] = useState(false);
   // What the submit button does once a *new* transaction has been created.
   // Kept under its own key: entering a batch of trades and entering a batch of
@@ -273,11 +414,25 @@ function InvestmentTransactionFormFields({
     INVESTMENT_TRANSACTION_SUBMIT_MODE_KEY,
   );
   const canCreateAnother = !transaction && !!onCreateAnother;
+  // The history button fills a fresh entry; an edit or a duplicate already
+  // carries a row of its own, as in the cash form.
+  const canQuickFill = !transaction && !duplicateFrom;
+  const [showRecentPopover, setShowRecentPopover] = useState(false);
+  const historyButtonRef = useRef<HTMLButtonElement>(null);
   const [securities, setSecurities] = useState<Security[]>([]);
   const [securitiesLoaded, setSecuritiesLoaded] = useState(false);
-  const [showSecurityModal, setShowSecurityModal] = useState(false);
+  // The new-security dialog, opened from the Security field's "+ Create";
+  // `null` is closed, otherwise the values the typed text prefills.
+  const [newSecurityDefaults, setNewSecurityDefaults] =
+    useState<Partial<CreateSecurityData> | null>(null);
   // The server's refusal about the bond series, said under the series select.
   const [bondSeriesError, setBondSeriesError] = useState<string | null>(null);
+  // What choosing an auction changed, said under the finder while that series
+  // is still the one chosen.
+  const [auctionNote, setAuctionNote] = useState<{
+    instrumentId: string;
+    lines: string[];
+  } | null>(null);
   // Holding state replayed up to the SPLIT's transaction date, used for the
   // "Before" line in the holding preview. Null means "no holding history at
   // that date" (don't render the preview).
@@ -305,13 +460,15 @@ function InvestmentTransactionFormFields({
   );
 
   // All accounts that can be used as funding source/destination (sorted)
-  // Excludes brokerage accounts, cash accounts, and asset accounts
+  // Excludes brokerage accounts, cash accounts, asset accounts and crypto
+  // wallets (a coin is not the fiat a trade settles in)
   const fundingAccounts = useMemo(
     () => [...(allAccounts || accounts)]
       .filter((a) =>
         a.accountSubType !== 'INVESTMENT_BROKERAGE' &&
         a.accountType !== 'CASH' &&
-        a.accountType !== 'ASSET'
+        a.accountType !== 'ASSET' &&
+        a.accountType !== 'CRYPTO'
       )
       .sort((a, b) => a.name.localeCompare(b.name)),
     [allAccounts, accounts]
@@ -352,11 +509,13 @@ function InvestmentTransactionFormFields({
           // known to react-hook-form from the first render.
           destinationAccountId: '',
           quantity: transaction.quantity ?? 0,
-          // For amount-only actions, use totalAmount as the price field value
+          // An amount-only action keeps its amount in the price field: the
+          // gross, which is what the server derives the net from by taking the
+          // row's charges off it. Loading the stored total (the net) here would
+          // take the charges off a second time on the next save.
           price: actionIn(transaction.action, amountOnlyActions)
-            ? (transaction.totalAmount ?? 0)
+            ? cashDistributionGross(transaction)
             : (transaction.price ?? 0),
-          commission: transaction.commission ?? 0,
           accruedInterest: transaction.accruedInterest ?? 0,
           exchangeRate: transaction.exchangeRate ?? 1,
           description: transaction.description || '',
@@ -379,26 +538,46 @@ function InvestmentTransactionFormFields({
               ? deriveSplitOldSharesDefault(transaction.quantity)
               : undefined,
         }
-      : {
-          accountId: defaultAccountId || '',
-          action: 'BUY',
-          transactionDate:
-            defaultDate ||
-            getRememberedTransactionDate(LAST_INVESTMENT_TRANSACTION_DATE_KEY),
-          fundingAccountId: '',
-          destinationAccountId: '',
-          quantity: undefined,
-          price: undefined,
-          commission: undefined,
-          exchangeRate: undefined,
-          description: '',
-          status: TransactionStatus.UNRECONCILED,
-          splitNewShares: undefined,
-          splitOldShares: undefined,
-        },
+      : duplicateFrom
+        ? {
+            ...copiedFieldsFrom(duplicateFrom),
+            // A transfer is entered from its source: the OUT leg's account is
+            // the source, the IN leg's the destination; the other side is read
+            // from the paired leg once it loads.
+            accountId: duplicateFrom.action === 'TRANSFER_IN' ? '' : duplicateFrom.accountId,
+            destinationAccountId:
+              duplicateFrom.action === 'TRANSFER_IN' ? duplicateFrom.accountId : '',
+            transactionDate: userToday,
+            exchangeRate: undefined,
+            status: TransactionStatus.UNRECONCILED,
+          }
+        : {
+            accountId: defaultAccountId || '',
+            action: defaultAction ?? 'BUY',
+            transactionDate:
+              defaultDate ||
+              getRememberedTransactionDate(LAST_INVESTMENT_TRANSACTION_DATE_KEY, userToday),
+            fundingAccountId: '',
+            destinationAccountId: '',
+            quantity: undefined,
+            price: undefined,
+            exchangeRate: undefined,
+            description: '',
+            status: TransactionStatus.UNRECONCILED,
+            splitNewShares: undefined,
+            splitOldShares: undefined,
+          },
   });
 
-  useFormDirtyNotify(isDirty, onDirtyChange);
+  // The fees and taxes, the income category and the categories their pickers
+  // offer. Kept beside the form's fields rather than in them: a list of lines
+  // is not a field, and what the request states about it is decided by value
+  // against the row (`useInvestmentChargeLines`).
+  const charges = useInvestmentChargeLines({ transaction, duplicateFrom });
+  const { categories: categoryList, createCategory } = useInvestmentCategories();
+  const chargesTotal = charges.commission;
+
+  useFormDirtyNotify(isDirty || charges.changed, onDirtyChange);
 
   const watchedAccountId = useWatch({ control, name: 'accountId' });
   const watchedAction = useWatch({ control, name: 'action' }) as InvestmentAction;
@@ -429,7 +608,6 @@ function InvestmentTransactionFormFields({
   const watchedFundingAccountId = useWatch({ control, name: 'fundingAccountId' });
   const watchedQuantity = Number(useWatch({ control, name: 'quantity' })) || 0;
   const watchedPrice = Number(useWatch({ control, name: 'price' })) || 0;
-  const watchedCommission = Number(useWatch({ control, name: 'commission' })) || 0;
   const watchedAccruedInterest = Number(useWatch({ control, name: 'accruedInterest' })) || 0;
   const watchedExchangeRate = Number(useWatch({ control, name: 'exchangeRate' })) || 0;
   const watchedTransactionDate = useWatch({ control, name: 'transactionDate' });
@@ -439,6 +617,10 @@ function InvestmentTransactionFormFields({
     watchedSplitOldShares > 0 ? watchedSplitNewShares / watchedSplitOldShares : 0;
 
   const allAccountsSource = allAccounts || accounts;
+  const accountsById = useMemo(
+    () => new Map(allAccountsSource.map((a) => [a.id, a])),
+    [allAccountsSource],
+  );
 
   // Derive currency from selected account
   const accountCurrency = useMemo(() => {
@@ -503,6 +685,7 @@ function InvestmentTransactionFormFields({
       storedInstrumentId: storedBondInstrumentId,
     },
   );
+  const bondProgramIdNow = securities.find((s) => s.id === watchedSecurityId)?.bondProgramId;
   // The reader's pick; '' is the default of the kind: the series the server
   // infers from the date (an acquisition) or the oldest lots (a removal).
   const bondSeriesValue = watchedBondInstrumentId ?? '';
@@ -561,6 +744,11 @@ function InvestmentTransactionFormFields({
   // The opened row's own answer is suppressed once (it seeds the ref); every
   // later answer, including a return to the opened quantity, fills.
   const lastFilledKey = useRef<string | null>(openRedemptionKey);
+  // The charges as last rendered, for an answer that arrives between renders.
+  const chargesTotalRef = useRef(chargesTotal);
+  useEffect(() => {
+    chargesTotalRef.current = chargesTotal;
+  });
   useEffect(() => {
     const { key, split } = redemption;
     if (key === null || split === null) return;
@@ -579,7 +767,7 @@ function InvestmentTransactionFormFields({
       // the interest being added on top. A typed price means qty x price in cash.
       const basis = typedPriceBasis.current;
       if (!basis) return;
-      const commission = Number(getValues('commission') ?? 0);
+      const commission = chargesTotalRef.current;
       const gross =
         basis.kind === 'price'
           ? quantity * basis.value - Number(split.interest)
@@ -607,24 +795,30 @@ function InvestmentTransactionFormFields({
 
   // Calculate total amount
   const totalAmount = useMemo(() => {
+    // An other expense is its fees and taxes and nothing else.
+    if (watchedAction === 'MISC_EXPENSE') return chargesTotal;
+    // An option event moves no cash.
+    if (isOptionEvent(watchedAction)) return 0;
     if (actionIn(watchedAction, quantityPriceActions)) {
       const subtotal = roundToDecimals(watchedQuantity * watchedPrice, 4);
       if (baseInvestmentAction(watchedAction) === 'BUY' || baseInvestmentAction(watchedAction) === 'REINVEST') {
-        return roundToDecimals(subtotal + watchedCommission, 4);
+        return roundToDecimals(subtotal + chargesTotal, 4);
       }
-      const proceeds = roundToDecimals(subtotal - watchedCommission, 4);
+      const proceeds = roundToDecimals(subtotal - chargesTotal, 4);
       // The accrued interest arrives with the proceeds, so the figure the user
       // approves is what the cash account will actually receive.
       return supportsAccruedInterest(watchedAction)
         ? redemptionTotalWithInterest(proceeds, watchedAccruedInterest)
         : proceeds;
     }
-    return watchedPrice; // For amount-only actions, price is used as the amount
+    // An amount-only action: the gross is what the distribution paid, and
+    // the total is the net that arrives, the gross less the fees and taxes.
+    return roundToDecimals(watchedPrice - chargesTotal, 4);
   }, [
     watchedAction,
     watchedQuantity,
     watchedPrice,
-    watchedCommission,
+    chargesTotal,
     watchedAccruedInterest,
   ]);
 
@@ -738,36 +932,119 @@ function InvestmentTransactionFormFields({
   );
 
   /**
-   * The user typed the total, so the total is the fact and the price follows
-   * it -- the inverse of the `totalAmount` memo above, at the price column's
-   * own ten decimals (INV-TRADE-001).
+   * The user typed the total, so the total is the fact (INV-TRADE-001).
+   *
+   * When the person typed the price as well, quantity x price is what the
+   * shares cost and the remainder is a charge, the way a broker's confirmation
+   * reads (#2267): 10 x 100 for a total of 1,005 is a 5 fee, not a price of
+   * 100.50. What the person's own fees and taxes do not account for is held by
+   * one Fee line the form writes itself (`docs/specs/investment-charges.md`
+   * section 5.2): created, resized as the total changes, and removed when the
+   * remainder reaches zero. A line the person typed is never changed, and the
+   * typed price is kept as typed, so a keystroke that passed through a smaller
+   * total does not lose it.
+   *
+   * Otherwise (no typed price, a total the person's lines already exceed, or
+   * a redemption whose total carries the engine's accrued interest) the price
+   * follows the total, net of the person's own lines -- the inverse of the
+   * `totalAmount` memo above, at the price column's own ten decimals.
    *
    * Nothing to derive without shares to divide by, and a total smaller than
-   * the commission would imply a negative price, which is not a price; both
-   * leave the fields as they are rather than writing a figure nobody meant.
+   * the charges would imply a negative price, which is not a price; both leave
+   * the fields as they are rather than writing a figure nobody meant.
    */
   const handleTotalAmountChange = (value: number | undefined) => {
     if (value === undefined || value === null) return;
     if (!watchedQuantity) return;
+    const base = baseInvestmentAction(watchedAction);
+    const buySide = base === 'BUY' || base === 'REINVEST';
+    const basis = typedPriceBasis.current;
+    const typedPrice =
+      basis?.kind === 'price' && basis.value > 0 && !supportsAccruedInterest(watchedAction)
+        ? basis.value
+        : null;
+    // The person's own lines. A stored rebate (a negative commission an import
+    // recorded, which no line states) stays in the arithmetic only while the
+    // lines are as loaded: writing a remainder line restates them and drops
+    // it, as the server does (spec 11.2).
+    const stated = statedChargesTotal(charges.lines);
+    // The lines once the form's remainder line is gone, and the rebate they
+    // carry then: a remainder line on screen hides a rebate its removal
+    // brings back.
+    const personLines = withoutRemainderLine(charges.lines);
+    const rebateWithout = charges.rebateFor(personLines);
+    if (typedPrice !== null) {
+      const subtotal = roundToDecimals(watchedQuantity * typedPrice, 4);
+      const remainder = roundToDecimals(
+        (buySide ? value - subtotal : subtotal - value) - stated,
+        4,
+      );
+      if (remainder > 0 || (remainder === 0 && rebateWithout === 0)) {
+        if (watchedPrice !== typedPrice) {
+          setValue('price', typedPrice, { shouldDirty: true, shouldValidate: true });
+        }
+        charges.setLines(withRemainderLine(charges.lines, remainder));
+        return;
+      }
+    }
     const proceeds = supportsAccruedInterest(watchedAction)
       ? value - watchedAccruedInterest
       : value;
-    const base = baseInvestmentAction(watchedAction);
-    const gross =
-      base === 'BUY' || base === 'REINVEST'
-        ? proceeds - watchedCommission
-        : proceeds + watchedCommission;
+    // With no remainder line left, the charges are the person's lines plus a
+    // rebate the untouched lines still carry.
+    const charged = roundToDecimals(stated + rebateWithout, 4);
+    const gross = buySide ? proceeds - charged : proceeds + charged;
     if (!(gross > 0)) return;
+    charges.setLines(personLines);
     priceEditedByPerson.current = true;
-    typedPriceBasis.current = { kind: 'total', value };
+    if (typedPrice === null) typedPriceBasis.current = { kind: 'total', value };
     setValue('price', roundToDecimals(gross / watchedQuantity, 10), {
       shouldDirty: true,
       shouldValidate: true,
     });
   };
 
+  /**
+   * Which of a cash distribution's two figures the person typed last: the
+   * gross (the amount field) or the net (the summary's Net deposited). The
+   * other follows the charges (spec 5.2): with the gross fixed the net is the
+   * gross less the charges; with the net fixed the gross is the net plus them.
+   */
+  const distributionAnchor = useRef<'gross' | 'net'>('gross');
+
+  /** Replace the lines, keeping a typed net where it was. */
+  const applyChargeLines = (next: ChargeLineDraft[]) => {
+    if (actionIn(watchedAction, amountOnlyActions) && distributionAnchor.current === 'net') {
+      const net = roundToDecimals(watchedPrice - chargesTotal, 4);
+      // What `next` will take off once on screen, a rebate it brings back
+      // included (lines returned to as loaded carry the stored rebate again).
+      const nextCharges = chargeTotals(next).total + charges.rebateFor(next);
+      setValue('price', roundToDecimals(net + nextCharges, 4), {
+        shouldDirty: true,
+        shouldValidate: true,
+      });
+    }
+    charges.setLines(next);
+  };
+
+  /**
+   * The person typed the net a distribution deposited: the gross follows. A
+   * negative net is not a deposit; the field shows one only while the charges
+   * exceed the gross, and leaving it must not rewrite the gross.
+   */
+  const handleNetAmountChange = (value: number | undefined) => {
+    if (value === undefined || value === null || value < 0) return;
+    distributionAnchor.current = 'net';
+    setValue('price', roundToDecimals(value + chargesTotal, 4), {
+      shouldDirty: true,
+      shouldValidate: true,
+    });
+  };
+
   const handleConvertedAmountChange = (value: number | undefined) => {
-    if (!needsConversion || totalAmount === 0) return;
+    // Nothing to derive a rate from without a positive total; a negative one
+    // (charges above a distribution's gross) clamps to zero on blur.
+    if (!needsConversion || totalAmount <= 0) return;
     if (value === undefined || value === null) return;
     const newRate = roundToDecimals(value / totalAmount, 10);
     rateEditedRef.current = true;
@@ -779,8 +1056,8 @@ function InvestmentTransactionFormFields({
     const loadSecurities = async () => {
       try {
         const data = await investmentsApi.getSecurities();
-        if (transaction?.security && !data.some((s) => s.id === transaction.security!.id)) {
-          data.push(transaction.security);
+        if (initSource?.security && !data.some((s) => s.id === initSource.security!.id)) {
+          data.push(initSource.security);
         }
         setSecurities(data);
       } catch (error) {
@@ -969,27 +1246,100 @@ function InvestmentTransactionFormFields({
         .filter((h) => Number(h.quantity) >= 0.0001 && h.security)
         .map((h) => ({
           value: h.securityId,
-          label: `${h.security.symbol} - ${h.security.name} (${h.security.currencyCode})`,
+          label: securityOptionLabel(h.security, foreignCurrencyLabel),
         })),
-    [transferSourceHoldings],
+    [transferSourceHoldings, foreignCurrencyLabel],
   );
 
-  // Re-sync form values when editing and securities are loaded
+  // Re-sync form values when editing (or duplicating) and securities are loaded
   useEffect(() => {
-    if (transaction && securities.length > 0) {
-      const securityId = transaction.securityId || transaction.security?.id;
+    if (initSource && securities.length > 0) {
+      const securityId = initSource.securityId || initSource.security?.id;
       if (securityId) {
         setValue('securityId', securityId);
       }
     }
-  }, [transaction, securities, setValue]);
+  }, [initSource, securities, setValue]);
+
+  // A duplicated transfer leg names one side of the pair; the other side is
+  // the paired leg's account. Read once, into whichever side the copy lacks.
+  useEffect(() => {
+    if (
+      !duplicateFrom?.linkedTransactionId ||
+      (duplicateFrom.action !== 'TRANSFER_IN' && duplicateFrom.action !== 'TRANSFER_OUT')
+    ) {
+      return;
+    }
+    let cancelled = false;
+    investmentsApi
+      .getTransaction(duplicateFrom.linkedTransactionId)
+      .then((linked) => {
+        if (cancelled) return;
+        setValue(
+          duplicateFrom.action === 'TRANSFER_OUT' ? 'destinationAccountId' : 'accountId',
+          linked.accountId,
+        );
+      })
+      .catch((error) => {
+        if (!cancelled) logger.error('Failed to load the duplicated transfer\'s paired leg:', error);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [duplicateFrom, setValue]);
+
+  /**
+   * Fill the entry from a row picked in the history popover beside the
+   * account, as the cash form's history does: the row's action, security,
+   * amounts, funding account and memo; never the account or the date on
+   * screen, which are the entry's own (the account is what the list was
+   * scoped to, and the source row's date is when THAT trade happened). Only
+   * an empty account is filled, from the picked row. Status
+   * starts unreconciled. A transfer leg becomes a new Transfer from the
+   * account on screen, its destination left to choose.
+   */
+  const selectedSecurity = securities.find((s) => s.id === watchedSecurityId);
+  const selectedSecurityLabel = selectedSecurity
+    ? securityOptionLabel(selectedSecurity, foreignCurrencyLabel)
+    : undefined;
+
+  const handleQuickFill = (source: InvestmentTransaction) => {
+    const copied = copiedFieldsFrom(source);
+    if (source.security && !securities.some((s) => s.id === source.security!.id)) {
+      setSecurities((prev) => [...prev, source.security!]);
+    }
+    const dirty = { shouldDirty: true, shouldValidate: true } as const;
+    // With no account chosen the list spans every account, so the picked row
+    // names one; a transfer's IN leg names the destination, not the source.
+    if (!getValues('accountId') && source.action !== 'TRANSFER_IN') {
+      setValue('accountId', source.accountId, dirty);
+    }
+    setValue('action', copied.action, dirty);
+    setValue('securityId', copied.securityId, dirty);
+    setValue('fundingAccountId', copied.fundingAccountId, { shouldDirty: true });
+    setValue('quantity', copied.quantity, dirty);
+    setValue('price', copied.price, dirty);
+    charges.copyFrom(source);
+    setValue('accruedInterest', copied.accruedInterest, dirty);
+    setValue('splitNewShares', copied.splitNewShares, dirty);
+    setValue('splitOldShares', copied.splitOldShares, dirty);
+    setValue('description', copied.description, { shouldDirty: true });
+    setValue('status', TransactionStatus.UNRECONCILED, { shouldDirty: true });
+    // What the person had typed belonged to the entry being replaced, the
+    // exchange rate included: the new row's pair and date are looked up again.
+    rateEditedRef.current = false;
+    priceEditedByPerson.current = false;
+    interestEditedByPerson.current = false;
+    typedPriceBasis.current = null;
+    distributionAnchor.current = 'gross';
+  };
 
   const handleSecurityCreated = async (data: CreateSecurityData) => {
     try {
       const created = await investmentsApi.createSecurity(data);
       setSecurities((prev) => [...prev, created]);
-      setValue('securityId', created.id);
-      setShowSecurityModal(false);
+      setValue('securityId', created.id, { shouldDirty: true, shouldValidate: true });
+      setNewSecurityDefaults(null);
       toast.success(t('transactionForm.toastSecurityCreated'));
     } catch (error) {
       toast.error(getErrorMessage(error, t('transactionForm.toastSecurityCreateFailed')));
@@ -1019,12 +1369,13 @@ function InvestmentTransactionFormFields({
   /**
    * Hand back to the host after a successful *create*. With "Create & New"
    * selected the form restarts in place (the wrapper remounts it, pre-filled
-   * with this account and the date just used) and the modal stays open;
+   * with this account, the transaction type and the date just used) and the
+   * modal stays open;
    * otherwise this is the ordinary `onSuccess` that closes it.
    */
-  const finishAfterCreate = (accountId: string) => {
+  const finishAfterCreate = (accountId: string, action: InvestmentFormAction) => {
     if (canCreateAnother && submitMode === 'new') {
-      onCreateAnother?.(accountId);
+      onCreateAnother?.(accountId, action);
       return;
     }
     onSuccess?.();
@@ -1080,7 +1431,7 @@ function InvestmentTransactionFormFields({
           LAST_INVESTMENT_TRANSACTION_DATE_KEY,
           data.transactionDate,
         );
-        finishAfterCreate(data.accountId);
+        finishAfterCreate(data.accountId, data.action);
         return;
       }
 
@@ -1162,9 +1513,16 @@ function InvestmentTransactionFormFields({
 
       const action = data.action as InvestmentAction;
       // A transfer in or an added holding names its series: the server has no
-      // date to infer it from, so the form does not send it without one.
+      // date to infer it from, so the form does not send it without one. Nor
+      // does a purchase of a program sold by auction: no sale window holds the
+      // date, so the server could not infer one either.
       if (bondSeries?.kind === 'select' && !bondSeriesValue) {
         setBondSeriesError(t('transactionForm.bondSeries.required'));
+        setIsLoading(false);
+        return;
+      }
+      if (bondSeries?.kind === 'acquire' && bondSeries.listsAuctions && !bondSeriesValue) {
+        setBondSeriesError(t('transactionForm.bondSeries.auctionRequired'));
         setIsLoading(false);
         return;
       }
@@ -1192,38 +1550,79 @@ function InvestmentTransactionFormFields({
         setIsLoading(false);
         return;
       }
+      // A distribution whose charges exceed its gross would deposit less than
+      // nothing. The server refuses it (spec 5.1); saying so here keeps the
+      // person on the form with the reason, rather than a validation error
+      // about a negative total they never typed.
+      if (actionIn(action, amountOnlyActions) && storedTotalAmount < 0) {
+        toast.error(t('charges.exceedGross'));
+        setIsLoading(false);
+        return;
+      }
+      // An other expense is its charge lines: one with none would pay nothing.
+      if (action === 'MISC_EXPENSE' && !(chargesTotal > 0)) {
+        toast.error(t('transactionForm.toastMiscExpenseChargeRequired'));
+        setIsLoading(false);
+        return;
+      }
+      const isOption = isOptionEvent(action);
       const payload = {
         accountId: data.accountId,
         action,
         transactionDate: data.transactionDate,
         securityId: actionIn(action, securityRequiredActions) || isUnpairedTransferIn
           ? data.securityId
-          : undefined,
-        fundingAccountId:
-          (actionIn(action, fundingAccountActions) ||
-            actionIn(action, cashDestinationActions)) &&
-          data.fundingAccountId
-            ? data.fundingAccountId
+          : actionIn(action, optionalSecurityActions) && data.securityId
+            ? data.securityId
             : undefined,
+        // Empty is "Linked cash (default)"; null clears a previously chosen
+        // account, an omitted key would leave it in place on update.
+        fundingAccountId:
+          actionIn(action, fundingAccountActions) ||
+          actionIn(action, cashDestinationActions)
+            ? data.fundingAccountId || null
+            : undefined,
+        // An option event's count and strike are optional: blank is left out
+        // of a new row and sent as null on an edit, so emptying either clears
+        // it.
         quantity: isSplit
           ? ratio
           : (actionIn(action, quantityPriceActions) || actionIn(action, quantityOnlyActions))
             ? data.quantity
-            : undefined,
-        price: actionIn(action, quantityOnlyActions)
+            : isOption
+              ? (data.quantity && data.quantity > 0 ? data.quantity : transaction ? null : undefined)
+              // An other expense has neither: an edit into one clears what the
+              // row carried before.
+              : action === 'MISC_EXPENSE' && transaction
+                ? null
+                : undefined,
+        price: action === 'MISC_EXPENSE'
+          ? (transaction ? null : undefined)
+          : action === 'REMOVE_SHARES'
           ? undefined
-          : isSplit
-            ? (data.price && data.price > 0 ? data.price : undefined)
-            : data.price,
-        commission: actionIn(action, quantityOnlyActions) || isSplit
-          ? undefined
-          : data.commission,
+          : isOption
+            ? (data.price && data.price > 0 ? data.price : transaction ? null : undefined)
+            : action === 'ADD_SHARES'
+              // On an edit a blank cost is sent as 0: the server leaves an
+              // omitted price as stored, and stores a 0 on Add Shares unpriced,
+              // so this is how a person removes a cost they had entered.
+              ? (data.price && data.price > 0 ? data.price : transaction ? 0 : undefined)
+              : isSplit
+                ? (data.price && data.price > 0 ? data.price : undefined)
+                : data.price,
+        // The fees and taxes as lines, and the income category, each sent
+        // only when it says something the row does not: an unedited save
+        // states neither, and no `commission` is ever sent beside them, so
+        // the server keeps the lines exactly as stored (spec 7.2). A row
+        // edited into an action that takes none gives them up.
+        ...charges.payloadFor(action),
         // What the trade came to, sent as the fact it is: the server stores it
         // as given and derives the price from it, so the figure the user
-        // approved on screen is the figure in the ledger. Only the actions
-        // whose total is a quantity times a price have one.
+        // approved on screen is the figure in the ledger. A cash distribution
+        // sends its net, the gross on screen less its charges (spec 5.2).
         totalAmount:
-          actionIn(action, quantityPriceActions) && !isSplit
+          (actionIn(action, quantityPriceActions) && !isSplit) ||
+          actionIn(action, amountOnlyActions)
             ? storedTotalAmount
             : undefined,
         // Always sent for a redemption, including as 0: an omitted field means
@@ -1245,7 +1644,17 @@ function InvestmentTransactionFormFields({
       };
 
       if (transaction) {
-        await investmentsApi.updateTransaction(transaction.id, payload);
+        // An omitted securityId means "unchanged" to the server, so emptying the
+        // field on an Interest row that had a security has to say so with null,
+        // or the bond would stay on the row (INV-INTEREST-001).
+        const clearsOptionalSecurity =
+          actionIn(action, optionalSecurityActions) &&
+          !data.securityId &&
+          !!originalSecurityId;
+        await investmentsApi.updateTransaction(
+          transaction.id,
+          clearsOptionalSecurity ? { ...payload, securityId: null } : payload,
+        );
         toast.success(t('transactionForm.toastUpdated'));
         onSuccess?.();
       } else {
@@ -1255,7 +1664,7 @@ function InvestmentTransactionFormFields({
           LAST_INVESTMENT_TRANSACTION_DATE_KEY,
           data.transactionDate,
         );
-        finishAfterCreate(data.accountId);
+        finishAfterCreate(data.accountId, data.action);
       }
     } catch (error) {
       const message = getErrorMessage(error, t('transactionForm.toastSaveFailed'));
@@ -1263,7 +1672,8 @@ function InvestmentTransactionFormFields({
       if (bondSeries && code && (BOND_SERIES_ERROR_CODES as readonly string[]).includes(code)) {
         setBondSeriesError(message);
       }
-      toast.error(message);
+      // A split cash side is offered its un-split; the form stays open to save again.
+      if (!offerUnsplitForRefusal(error)) toast.error(message);
     } finally {
       setIsLoading(false);
     }
@@ -1272,9 +1682,14 @@ function InvestmentTransactionFormFields({
   useFormSubmitRef(submitRef, handleSubmit, onSubmit);
 
   const needsSecurity = actionIn(watchedAction, securityRequiredActions);
+  const offersOptionalSecurity = actionIn(watchedAction, optionalSecurityActions);
   const needsQuantityPrice = actionIn(watchedAction, quantityPriceActions);
   const isQuantityOnly = actionIn(watchedAction, quantityOnlyActions);
   const isAmountOnly = actionIn(watchedAction, amountOnlyActions);
+  // An other expense: no shares and no price, its amount is its charge lines.
+  const isMiscExpense = watchedAction === 'MISC_EXPENSE';
+  // An option event: an optional count and strike, and nothing else.
+  const isOptionEventAction = isOptionEvent(watchedAction);
   const isSplit = watchedAction === 'SPLIT';
   // An individual posted transfer leg (TRANSFER_IN/TRANSFER_OUT). These only
   // appear when editing an existing transfer; the create flow uses the
@@ -1323,22 +1738,137 @@ function InvestmentTransactionFormFields({
     };
   }, [isSplit, splitHoldingAt, splitRatio]);
 
+  // Fees and taxes on every action that takes them; a transfer takes none.
+  const showsCharges = !transferMode && !isTransfer && actionTakesChargeLines(watchedAction);
+  const takesIncomeCategory = !transferMode && actionTakesIncomeCategory(watchedAction);
+  const incomeCategoryOptions = buildCategoryPickerOptions(
+    categoryList ?? [],
+    'investmentIncome',
+    (category, label) => ({ value: category.id, label, icon: categoryPickerIcon(category) }),
+  );
+  const incomeCategoryPicker = (
+    <Combobox
+      label={t('transactionForm.incomeCategory')}
+      aria-label={t('transactionForm.incomeCategory')}
+      placeholder={t('transactionForm.incomeCategoryPlaceholder')}
+      options={incomeCategoryOptions}
+      value={charges.incomeCategoryId ?? ''}
+      initialDisplayValue={
+        (charges.incomeCategoryId &&
+          (categoryList?.find((c) => c.id === charges.incomeCategoryId)?.name ??
+            (initSource?.incomeCategoryId === charges.incomeCategoryId
+              ? initSource?.incomeCategory?.name
+              : undefined))) ||
+        ''
+      }
+      onChange={(id) => charges.setIncomeCategoryId(id || null)}
+      onCreateNew={async (name) => {
+        const created = await createCategory(name, 'investmentIncome');
+        if (created) charges.setIncomeCategoryId(created.id);
+      }}
+      allowCustomValue
+      valueIsId
+      usePortal
+    />
+  );
+
+  // What a trade's total is made of: the shares at their price, then the fees
+  // and the taxes (taken off a sale's proceeds, added to a purchase's cost),
+  // then a redemption's accrued interest.
+  const chargeSign = baseInvestmentAction(watchedAction) === 'SELL' ? '-' : '+';
+  const tradeCaption = [
+    t('transactionForm.sharesAtPrice', {
+      shares: formatShareQuantity(watchedQuantity),
+      symbol: currencySymbol,
+      price: formatPrice(watchedPrice),
+    }),
+    charges.totals.fees > 0 &&
+      t('transactionForm.summaryFeesSuffix', {
+        sign: chargeSign,
+        amount: formatCurrency(charges.totals.fees, transactionCurrency),
+      }),
+    charges.totals.taxes > 0 &&
+      t('transactionForm.summaryTaxesSuffix', {
+        sign: chargeSign,
+        amount: formatCurrency(charges.totals.taxes, transactionCurrency),
+      }),
+    supportsAccruedInterest(watchedAction) &&
+      watchedAccruedInterest > 0 &&
+      t('transactionForm.summaryAccruedInterestSuffix', {
+        amount: formatCurrency(watchedAccruedInterest, transactionCurrency),
+      }),
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   return (
     <>
     <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-      {/* Account Selection */}
-      <Select
-        label={transferMode ? t('transactionForm.fromAccount') : t('transactionForm.brokerageAccount')}
-        error={errors.accountId?.message}
-        options={[
-          { value: '', label: t('transactionForm.selectAccount') },
-          ...brokerageAccounts.map((a) => ({
-            value: a.id,
-            label: `${a.name} (${a.currencyCode})`,
-          })),
-        ]}
-        {...register('accountId')}
-      />
+      {/* Account Selection, with the history of what was entered in it */}
+      <div className="flex items-stretch space-x-2">
+        <div className="flex-1 min-w-0">
+          <AccountSelect
+            label={transferMode ? t('transactionForm.fromAccount') : t('transactionForm.brokerageAccount')}
+            error={errors.accountId?.message}
+            value={watchedAccountId || ''}
+            options={[
+              { value: '', label: t('transactionForm.selectAccount') },
+              ...brokerageAccounts.map((a) =>
+                accountSelectOption(a, foreignCurrencyLabel(a.name, a.currencyCode)),
+              ),
+            ]}
+            {...register('accountId')}
+          />
+        </div>
+        {canQuickFill && (
+          // mt-6 clears the select's label line, as the cash form's history
+          // button clears the Payee label; the row's stretch gives the height.
+          <Button
+            ref={historyButtonRef}
+            variant="outline"
+            size="sm"
+            type="button"
+            onClick={() => setShowRecentPopover((open) => !open)}
+            aria-label={
+              watchedSecurityId
+                ? t('transactionForm.ariaHistoryForSecurity')
+                : t('transactionForm.ariaHistory')
+            }
+            aria-haspopup="dialog"
+            aria-expanded={showRecentPopover}
+            title={t('transactionForm.historyTitle')}
+            className="flex-shrink-0 mt-6 px-2.5"
+          >
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              viewBox="0 0 20 20"
+              fill="currentColor"
+              className="h-5 w-5"
+              aria-hidden="true"
+            >
+              <path
+                fillRule="evenodd"
+                d="M10 18a8 8 0 100-16 8 8 0 000 16zm.75-13a.75.75 0 00-1.5 0v5c0 .2.08.39.22.53l3 3a.75.75 0 101.06-1.06L10.75 9.69V5z"
+                clipRule="evenodd"
+              />
+            </svg>
+          </Button>
+        )}
+        {canQuickFill && showRecentPopover && (
+          <RecentInvestmentTransactionsPopover
+            anchorRef={historyButtonRef}
+            accountId={watchedAccountId || undefined}
+            securityId={watchedSecurityId || undefined}
+            securityLabel={selectedSecurityLabel}
+            accountNameFor={(id) => accountsById.get(id)?.name}
+            onSelect={(row) => {
+              handleQuickFill(row);
+              setShowRecentPopover(false);
+            }}
+            onClose={() => setShowRecentPopover(false)}
+          />
+        )}
+      </div>
 
       {/* Date and Transaction Type */}
       <div className="grid grid-cols-2 gap-4">
@@ -1361,14 +1891,16 @@ function InvestmentTransactionFormFields({
 
       {/* Funding Account - for Buy/Sell to specify where funds come from/go to */}
       {canHaveFundingAccount && (
-        <Select
-          label={baseInvestmentAction(watchedAction) === 'BUY' ? t('transactionForm.fundsFrom') : t('transactionForm.fundsTo')}
+        <AccountSelect
+          label={
+            baseInvestmentAction(watchedAction) === 'BUY' || isMiscExpense
+              ? t('transactionForm.fundsFrom')
+              : t('transactionForm.fundsTo')
+          }
+          value={watchedFundingAccountId || ''}
           options={[
             { value: '', label: t('transactionForm.linkedCashDefault') },
-            ...fundingAccounts.map((a) => ({
-              value: a.id,
-              label: a.name,
-            })),
+            ...fundingAccounts.map((a) => accountSelectOption(a, a.name)),
           ]}
           {...register('fundingAccountId')}
         />
@@ -1376,14 +1908,14 @@ function InvestmentTransactionFormFields({
 
       {/* Destination Cash Account - for Dividend/Interest/Capital Gain */}
       {canHaveCashDestination && (
-        <Select
+        <AccountSelect
           label={t('transactionForm.depositTo')}
+          value={watchedFundingAccountId || ''}
           options={[
             { value: '', label: t('transactionForm.linkedCashDefault') },
-            ...cashDestinationAccountsList.map((a) => ({
-              value: a.id,
-              label: `${a.name} (${a.currencyCode})`,
-            })),
+            ...cashDestinationAccountsList.map((a) =>
+              accountSelectOption(a, foreignCurrencyLabel(a.name, a.currencyCode)),
+            ),
           ]}
           {...register('fundingAccountId')}
         />
@@ -1396,7 +1928,7 @@ function InvestmentTransactionFormFields({
           uncontrolled select would silently drop a value not yet in its
           options (the cause of the blank "To Account" on TRANSFER_IN). */}
       {transferMode && (
-        <Select
+        <AccountSelect
           label={t('transactionForm.toAccount')}
           error={errors.destinationAccountId?.message}
           value={watchedDestinationAccountId || ''}
@@ -1408,52 +1940,57 @@ function InvestmentTransactionFormFields({
           }
           options={[
             { value: '', label: t('transactionForm.selectAccount') },
-            ...destinationAccounts.map((a) => ({
-              value: a.id,
-              label: `${a.name} (${a.currencyCode})`,
-            })),
+            ...destinationAccounts.map((a) =>
+              accountSelectOption(a, foreignCurrencyLabel(a.name, a.currencyCode)),
+            ),
           ]}
         />
       )}
 
-      {/* Security Selection - only for actions that need it */}
-      {(needsSecurity || transferMode || isUnpairedTransferIn) && (
-        <div className="space-y-2">
-          <Select
-            label={t('transactionForm.security')}
-            error={errors.securityId?.message}
-            options={[
-              {
-                value: '',
-                label: isTransfer
-                  ? watchedAccountId
-                    ? transferSecurityOptions.length > 0
-                      ? t('transactionForm.selectSecurity')
-                      : t('transactionForm.noSecuritiesHeld')
-                    : t('transactionForm.selectFromAccountFirst')
-                  : t('transactionForm.selectSecurity'),
-              },
-              ...(isTransfer
-                ? transferSecurityOptions
-                : securities.map((s) => ({
-                    value: s.id,
-                    label: `${s.symbol} - ${s.name} (${s.currencyCode})`,
-                  }))),
-            ]}
-            {...register('securityId')}
-          />
-          {/* Transfers can only move securities already held, so adding a new
-              one here makes no sense. */}
-          {!transferMode && (
-            <button
-              type="button"
-              onClick={() => setShowSecurityModal(true)}
-              className="text-sm text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
-            >
-              {t('transactionForm.addNewSecurity')}
-            </button>
-          )}
-        </div>
+      {/* Security Selection - only for actions that need it. The same picker
+          as the cash form's Payee and Category: type to filter, or "+ Create"
+          a security that does not exist yet. A transfer can only move a
+          security the source account holds, so it offers no Create. */}
+      {(needsSecurity || offersOptionalSecurity || transferMode || isUnpairedTransferIn) && (
+        <Combobox
+          label={t('transactionForm.security')}
+          aria-label={t('transactionForm.security')}
+          placeholder={
+            isTransfer
+              ? watchedAccountId
+                ? transferSecurityOptions.length > 0
+                  ? t('transactionForm.selectSecurity')
+                  : t('transactionForm.noSecuritiesHeld')
+                : t('transactionForm.selectFromAccountFirst')
+              : transferMode
+                ? t('transactionForm.selectSecurity')
+                : offersOptionalSecurity
+                  ? t('transactionForm.selectSecurityOptional')
+                  : t('transactionForm.selectOrCreateSecurity')
+          }
+          options={
+            isTransfer
+              ? transferSecurityOptions
+              : securities.map((s) => ({
+                  value: s.id,
+                  label: securityOptionLabel(s, foreignCurrencyLabel),
+                }))
+          }
+          value={watchedSecurityId || ''}
+          initialDisplayValue={initSource?.security ? securityOptionLabel(initSource.security, foreignCurrencyLabel) : ''}
+          onChange={(securityId) =>
+            setValue('securityId', securityId, { shouldDirty: true, shouldValidate: true })
+          }
+          onCreateNew={
+            transferMode || offersOptionalSecurity
+              ? undefined
+              : (text) => setNewSecurityDefaults(securityDefaultsFromTypedText(text))
+          }
+          allowCustomValue={!transferMode && !offersOptionalSecurity}
+          valueIsId
+          usePortal
+          error={errors.securityId?.message}
+        />
       )}
 
       {/* The series a share-moving row of a bond program acts on */}
@@ -1469,9 +2006,76 @@ function InvestmentTransactionFormFields({
         />
       )}
 
-      {/* Quantity and Price - for buy/sell/reinvest */}
+      {/* A program sold by auction: the auctions around the date, to choose from */}
+      {bondSeries &&
+        !transferMode &&
+        bondSeries.listsAuctions &&
+        (bondSeries.kind === 'acquire' || bondSeries.kind === 'select') &&
+        watchedSecurityId && (
+          <div className="space-y-1">
+            <BondAuctionFinder
+              securityId={watchedSecurityId}
+              date={watchedTransactionDate}
+              series={bondSeries}
+              onPick={(instrumentId, auction) => {
+                setBondSeriesError(null);
+                setValue('bondInstrumentId', instrumentId, { shouldDirty: true });
+                const lines = [
+                  t('transactionForm.bondAuctions.picked', {
+                    identifier: auction.identifier,
+                    issue: formatDate(auction.issueDate),
+                  }),
+                ];
+                // An auction purchase settles on the issue date.
+                if (auction.issueDate !== watchedTransactionDate) {
+                  setValue('transactionDate', auction.issueDate, {
+                    shouldDirty: true,
+                    shouldValidate: true,
+                  });
+                  lines.push(
+                    t('transactionForm.bondAuctions.dateSet', {
+                      date: formatDate(auction.issueDate),
+                    }),
+                  );
+                }
+                // The auction price per 100 is the price of one unit of 100 of
+                // face value; an indexed principal's price includes the
+                // inflation adjustment the auction price does not, so it is
+                // left to the person.
+                if (
+                  needsQuantityPrice &&
+                  !watchedPrice &&
+                  auction.pricePer100 !== null &&
+                  bondSeries.program?.indexedPrincipal !== true
+                ) {
+                  const price = Number(auction.pricePer100);
+                  priceEditedByPerson.current = true;
+                  typedPriceBasis.current = { kind: 'price', value: price };
+                  setValue('price', price, { shouldDirty: true, shouldValidate: true });
+                  lines.push(
+                    t('transactionForm.bondAuctions.priceSet', {
+                      price: formatNumber(price, 6),
+                    }),
+                  );
+                }
+                setAuctionNote({ instrumentId, lines });
+              }}
+            />
+            {auctionNote !== null && auctionNote.instrumentId === bondSeriesValue && (
+              <div role="status" className="text-sm text-gray-700 dark:text-gray-300">
+                {auctionNote.lines.map((line) => (
+                  <p key={line}>{line}</p>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+      {/* Quantity and Price on one line - for buy/sell/reinvest and every
+          refinement of them (a redemption is a SELL); the fees and taxes are
+          their own editor below */}
       {needsQuantityPrice && (
-        <div className={`grid gap-4 ${needsConversion ? 'grid-cols-3' : 'grid-cols-2'}`}>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <NumericInput
             label={t('transactionForm.quantityShares')}
             value={watchedQuantity || undefined}
@@ -1493,29 +2097,70 @@ function InvestmentTransactionFormFields({
             min={0}
             error={errors.price?.message}
           />
-          {needsConversion && (
-            <CurrencyInput
-              label={t('transactionForm.commissionFees')}
-              prefix={currencySymbol}
-              value={watchedCommission || undefined}
-              onChange={(value) => setValue('commission', value, { shouldValidate: true })}
-              error={errors.commission?.message}
-              allowNegative={false}
-            />
+        </div>
+      )}
+
+      {/* A reinvestment's income category, under its shares */}
+      {needsQuantityPrice && takesIncomeCategory && incomeCategoryPicker}
+
+      {/* Quantity only - for add/remove shares. Add Shares may also state a
+          cost per share (its cost basis); blank leaves the cost unknown. */}
+      {isQuantityOnly && (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <NumericInput
+            label={t('transactionForm.quantityShares')}
+            value={watchedQuantity || undefined}
+            onChange={(value) => setValue('quantity', value, { shouldValidate: true })}
+            decimalPlaces={8}
+            min={0}
+            error={errors.quantity?.message}
+          />
+          {watchedAction === 'ADD_SHARES' && (
+            <div>
+              <NumericInput
+                label={t('transactionForm.costPerShareOptional')}
+                prefix={currencySymbol}
+                value={watchedPrice || undefined}
+                onChange={(value) => setValue('price', value, { shouldValidate: true })}
+                decimalPlaces={6}
+                min={0}
+                error={errors.price?.message}
+              />
+              <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                {t('transactionForm.costPerShareHelp')}
+              </p>
+            </div>
           )}
         </div>
       )}
 
-      {/* Quantity only - for add/remove shares (no price, no cost basis impact) */}
-      {isQuantityOnly && (
-        <NumericInput
-          label={t('transactionForm.quantityShares')}
-          value={watchedQuantity || undefined}
-          onChange={(value) => setValue('quantity', value, { shouldValidate: true })}
-          decimalPlaces={8}
-          min={0}
-          error={errors.quantity?.message}
-        />
+      {/* An option event - how many options and at what strike, both
+          optional; it moves no cash and no shares */}
+      {isOptionEventAction && (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <NumericInput
+            label={t('transactionForm.optionQuantity')}
+            value={watchedQuantity || undefined}
+            onChange={(value) => setValue('quantity', value, { shouldValidate: true })}
+            decimalPlaces={8}
+            min={0}
+            error={errors.quantity?.message}
+          />
+          <NumericInput
+            label={t('transactionForm.strikePrice')}
+            prefix={currencySymbol}
+            value={watchedPrice || undefined}
+            onChange={(value) => setValue('price', value, { shouldValidate: true })}
+            decimalPlaces={6}
+            min={0}
+            error={errors.price?.message}
+          />
+        </div>
+      )}
+
+      {/* What one unit of a program-linked bond is, under the quantity */}
+      {bondSeries && !transferMode && (needsQuantityPrice || isQuantityOnly) && (
+        <BondUnitHint programId={bondProgramIdNow} />
       )}
 
       {/* Stock split - new shares vs old shares + optional new price */}
@@ -1606,16 +2251,80 @@ function InvestmentTransactionFormFields({
         </div>
       )}
 
-      {/* Amount - for dividend/interest/capital gain/return of capital */}
+      {/* Gross amount - for dividend/interest/capital gain/return of capital,
+          with the income category beside it on an income action */}
       {isAmountOnly && (
-        <CurrencyInput
-          label={t('transactionForm.amount')}
-          prefix={currencySymbol}
-          value={watchedPrice || undefined}
-          onChange={(value) => setValue('price', value, { shouldValidate: true })}
-          error={errors.price?.message}
-          allowNegative={false}
-        />
+        <div className={`grid grid-cols-1 gap-4 ${takesIncomeCategory ? 'sm:grid-cols-2' : ''}`}>
+          <CurrencyInput
+            label={t('transactionForm.grossAmount')}
+            prefix={currencySymbol}
+            value={watchedPrice || undefined}
+            onChange={(value) => {
+              distributionAnchor.current = 'gross';
+              setValue('price', value, { shouldValidate: true });
+            }}
+            error={errors.price?.message}
+            allowNegative={false}
+          />
+          {takesIncomeCategory && incomeCategoryPicker}
+        </div>
+      )}
+
+      {/* A distribution whose charge was recorded before charges reduced a
+          distribution's amount (spec 11.3): what happened, and the repairs */}
+      {isAmountOnly && charges.awaitingReview && (
+        <div
+          role="note"
+          data-testid="charge-review-note"
+          className="space-y-2 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-200"
+        >
+          <p>
+            {t('charges.reviewNote', {
+              charge: formatCurrency(chargesTotal, transactionCurrency),
+              // The deposit the row stored, whatever has been typed since.
+              net: formatCurrency(Math.abs(Number(transaction?.totalAmount) || 0), transactionCurrency),
+            })}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={charges.markReviewed}>
+              {t('charges.reviewKeep')}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                // The stored amount was the gross: the net falls by the charge.
+                distributionAnchor.current = 'gross';
+                setValue('price', roundToDecimals(watchedPrice - chargesTotal, 4), {
+                  shouldDirty: true,
+                  shouldValidate: true,
+                });
+                charges.markReviewed();
+              }}
+            >
+              {t('charges.reviewLowerNet')}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                // No charge was paid: the deposit stays, and the gross is it
+                // plus whatever other lines the row still holds.
+                const remaining = charges.lines.filter((line) => !line.needsReview);
+                distributionAnchor.current = 'net';
+                setValue('price', roundToDecimals(totalAmount + chargeTotals(remaining).total, 4), {
+                  shouldDirty: true,
+                  shouldValidate: true,
+                });
+                charges.setLines(remaining);
+              }}
+            >
+              {t('charges.reviewRemove')}
+            </Button>
+          </div>
+        </div>
       )}
 
       {/* A return of capital is not income; say what it does instead. */}
@@ -1623,6 +2332,24 @@ function InvestmentTransactionFormFields({
         <div className="rounded border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800 dark:border-blue-800 dark:bg-blue-900/20 dark:text-blue-200">
           {t('transactionForm.returnOfCapitalNote')}
         </div>
+      )}
+
+      {/* Neither has a figure of its own to type; say where it comes from. */}
+      {(isMiscExpense || isOptionEventAction) && (
+        <div className="rounded border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800 dark:border-blue-800 dark:bg-blue-900/20 dark:text-blue-200">
+          {isMiscExpense ? t('transactionForm.miscExpenseNote') : t('transactionForm.optionEventNote')}
+        </div>
+      )}
+
+      {/* Fees and taxes - every action that takes them */}
+      {showsCharges && (
+        <InvestmentChargesEditor
+          lines={charges.lines}
+          onChange={applyChargeLines}
+          categories={categoryList ?? []}
+          onCreateCategory={(name) => createCategory(name, 'investmentCharge')}
+          currencyCode={transactionCurrency}
+        />
       )}
 
       {/* Quantity and cost basis - for a transfer between accounts */}
@@ -1670,18 +2397,6 @@ function InvestmentTransactionFormFields({
             {t('transactionForm.transferCostNote')}
           </div>
         </div>
-      )}
-
-      {/* Commission - rendered inline with qty/price when conversion is shown */}
-      {needsQuantityPrice && !needsConversion && (
-        <CurrencyInput
-          label={t('transactionForm.commissionFees')}
-          prefix={currencySymbol}
-          value={watchedCommission || undefined}
-          onChange={(value) => setValue('commission', value, { shouldValidate: true })}
-          error={errors.commission?.message}
-          allowNegative={false}
-        />
       )}
 
       {/* Accrued interest -- a redemption alone pays it, and it rides on the
@@ -1743,7 +2458,7 @@ function InvestmentTransactionFormFields({
       </div>
 
       {/* Currency Conversion - when security currency differs from cash account currency */}
-      {needsConversion && (needsQuantityPrice || isAmountOnly) && (
+      {needsConversion && (needsQuantityPrice || isAmountOnly || isMiscExpense) && (
         <div className="space-y-3 rounded-lg border border-blue-200 bg-blue-50 p-4 dark:border-blue-800 dark:bg-blue-900/20">
           <div className="text-sm font-medium text-gray-700 dark:text-gray-300">
             {t('transactionForm.currencyConversion', { from: transactionCurrency, to: cashCurrency })}
@@ -1804,40 +2519,93 @@ function InvestmentTransactionFormFields({
         </div>
       )}
 
-      {/* Total Amount Display - meaningless for a transfer (no cash moves) */}
-      {(needsQuantityPrice || isAmountOnly) && !isTransferLeg && (
-        <div className="bg-gray-100 dark:bg-gray-700 rounded-lg p-4">
-          {needsQuantityPrice ? (
+      {/* Total Amount Display - meaningless for a transfer (no cash moves).
+          Less vertical padding than horizontal: the summary is a footer to
+          the fields above, not a section of its own. */}
+      {(needsQuantityPrice || isAmountOnly || isMiscExpense) && !isTransferLeg && (
+        <div data-testid="total-amount-summary" className="bg-gray-100 dark:bg-gray-700 rounded-lg px-4 py-2.5">
+          {isMiscExpense ? (
+            // An other expense pays its fees and taxes, so its total is their
+            // sum and nothing to type.
+            <div className="flex justify-between items-center text-sm font-medium text-gray-700 dark:text-gray-300">
+              <span>{t('transactionForm.totalAmount')}</span>
+              <span data-testid="misc-expense-total">{formatCurrency(totalAmount, transactionCurrency)}</span>
+            </div>
+          ) : needsQuantityPrice ? (
             // Editable, and authoritative when it is the field being edited:
             // a statement states what a sale came to, and typing a price
             // rounded to the cent instead throws the remainder away (141
             // shares for 820.91 becomes 141 x 5.82 = 820.62). Price and total
             // each follow the other, exactly as the exchange rate and the
             // converted amount above do.
-            <NumericInput
-              label={t('transactionForm.totalAmount')}
-              prefix={currencySymbol}
-              value={totalAmount || undefined}
-              onChange={handleTotalAmountChange}
-              decimalPlaces={4}
-              min={0}
-            />
+            <div>
+              <div className="flex items-center mb-1">
+                <label
+                  htmlFor="investment-total-amount"
+                  className="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                >
+                  {t('transactionForm.totalAmount')}
+                </label>
+                <InfoTooltip
+                  text={t('transactionForm.totalAmountTooltip')}
+                  learnMore="investmentTradeTotal"
+                />
+              </div>
+              <NumericInput
+                id="investment-total-amount"
+                prefix={currencySymbol}
+                value={totalAmount || undefined}
+                onChange={handleTotalAmountChange}
+                decimalPlaces={4}
+                min={0}
+              />
+            </div>
           ) : (
-            <div className="flex justify-between items-center">
-              <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
-                {t('transactionForm.totalAmount')}
-              </span>
-              <span className="text-lg font-semibold text-gray-900 dark:text-gray-100">
-                {formatCurrency(totalAmount, transactionCurrency)}
-              </span>
+            // A cash distribution: what it paid, what came off it, and what
+            // arrived. The net is editable and authoritative when typed: the
+            // gross then follows the charges (spec 5.2).
+            <div data-testid="distribution-summary" className="space-y-1">
+              <div className="flex justify-between items-center text-sm text-gray-700 dark:text-gray-300">
+                <span>{t('transactionForm.summaryGross')}</span>
+                <span>{formatCurrency(watchedPrice, transactionCurrency)}</span>
+              </div>
+              <div className="flex justify-between items-center text-sm text-gray-700 dark:text-gray-300">
+                <span>{t('transactionForm.summaryTaxes')}</span>
+                <span>{formatCurrency(charges.totals.taxes, transactionCurrency)}</span>
+              </div>
+              <div className="flex justify-between items-center text-sm text-gray-700 dark:text-gray-300">
+                <span>{t('transactionForm.summaryFees')}</span>
+                <span>{formatCurrency(charges.totals.fees, transactionCurrency)}</span>
+              </div>
+              <div className="flex items-center justify-between gap-4 border-t border-gray-200 pt-1 dark:border-gray-600">
+                <label
+                  htmlFor="investment-net-amount"
+                  className="text-sm font-medium text-gray-700 dark:text-gray-300"
+                >
+                  {t('transactionForm.netDeposited')}
+                </label>
+                <div className="w-40">
+                  {/* No `min`: a field that clamps a negative net to zero on
+                      blur would report that as an edit. */}
+                  <NumericInput
+                    id="investment-net-amount"
+                    prefix={currencySymbol}
+                    value={totalAmount}
+                    onChange={handleNetAmountChange}
+                    decimalPlaces={4}
+                  />
+                </div>
+              </div>
+              {totalAmount < 0 && (
+                <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+                  {t('charges.exceedGross')}
+                </p>
+              )}
             </div>
           )}
           {needsQuantityPrice && (
             <div className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-              {t('transactionForm.sharesAtPrice', { shares: formatShareQuantity(watchedQuantity), symbol: currencySymbol, price: formatPrice(watchedPrice) })}
-              {watchedCommission > 0 && ` ${baseInvestmentAction(watchedAction) === 'SELL' ? '-' : '+'} ${formatCurrency(watchedCommission, transactionCurrency)} ${t('transactionForm.commissionSuffix')}`}
-              {supportsAccruedInterest(watchedAction) && watchedAccruedInterest > 0 &&
-                ` + ${formatCurrency(watchedAccruedInterest, transactionCurrency)} ${t('transactionForm.accruedInterestSuffix')}`}
+              {tradeCaption}
             </div>
           )}
           {needsConversion && (
@@ -1872,13 +2640,16 @@ function InvestmentTransactionFormFields({
       />
     </form>
 
-    <Modal isOpen={showSecurityModal} onClose={() => setShowSecurityModal(false)} maxWidth="lg" className="p-6">
-      <h2 className="text-2xl font-bold text-gray-900 dark:text-gray-100 mb-4">
-        {t('transactionForm.newSecurity')}
-      </h2>
+    <Modal
+      isOpen={newSecurityDefaults !== null}
+      onClose={() => setNewSecurityDefaults(null)}
+      {...securityFormModalProps}
+      title={t('transactionForm.newSecurity')}
+    >
       <SecurityForm
+        defaults={newSecurityDefaults ?? undefined}
         onSubmit={handleSecurityCreated}
-        onCancel={() => setShowSecurityModal(false)}
+        onCancel={() => setNewSecurityDefaults(null)}
       />
     </Modal>
     </>
@@ -1894,17 +2665,21 @@ function InvestmentTransactionFormFields({
  * derived state -- the action, the security, the split-ratio pair, the holding
  * preview, the transfer's linked leg -- so it is restarted by remounting it
  * under a new key rather than by a field-by-field reset that would quietly miss
- * one of them. The account just used is passed back in as the default (the date
- * comes from the same remembered value a fresh open reads), so the next entry
- * starts where the last one left off.
+ * one of them. The account and the transaction type just used are passed back
+ * in as the defaults (the date comes from the same remembered value a fresh
+ * open reads), so the next entry starts where the last one left off.
  */
 export function InvestmentTransactionForm(props: InvestmentTransactionFormProps) {
   const { onCreateAndNew, defaultAccountId } = props;
-  const [restart, setRestart] = useState<{ n: number; accountId: string } | null>(null);
+  const [restart, setRestart] = useState<{
+    n: number;
+    accountId: string;
+    action: InvestmentFormAction;
+  } | null>(null);
 
   const handleCreateAnother = useCallback(
-    (accountId: string) => {
-      setRestart((prev) => ({ n: (prev?.n ?? 0) + 1, accountId }));
+    (accountId: string, action: InvestmentFormAction) => {
+      setRestart((prev) => ({ n: (prev?.n ?? 0) + 1, accountId, action }));
       onCreateAndNew?.();
     },
     [onCreateAndNew],
@@ -1914,7 +2689,10 @@ export function InvestmentTransactionForm(props: InvestmentTransactionFormProps)
     <InvestmentTransactionFormFields
       {...props}
       key={restart?.n ?? 0}
+      // "Create & New" after a duplicate starts a blank entry, not a second copy.
+      duplicateFrom={restart ? undefined : props.duplicateFrom}
       defaultAccountId={restart?.accountId ?? defaultAccountId}
+      defaultAction={restart?.action}
       onCreateAnother={onCreateAndNew ? handleCreateAnother : undefined}
     />
   );

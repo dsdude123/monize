@@ -44,6 +44,8 @@ export type NotificationType =
   | 'BANK_SYNC_CONSENT_EXPIRED'
   | 'BANK_SYNC_FAILED'
   | 'BANK_SYNC_IMPORTED'
+  // The daily sync held possible duplicates back for the person to decide.
+  | 'BANK_SYNC_DUPLICATES_HELD'
   // Receipts inbox emails with no profile or that their profile did not recognize
   // (EMAIL_RECEIPTS). Financial, not system.
   | 'EMAIL_RECEIPTS_ATTENTION'
@@ -66,6 +68,11 @@ export type NotificationType =
   // A payroll deduction rule resets in two months (PAYMENTS): confirm next
   // period's maximum. The data carries the names, the reset date and the maximum.
   | 'PAYROLL_DEDUCTION_RESET_DUE'
+  // Who can reach the account changed (SECURITY): an OAuth client was granted
+  // access (data: clientName), or a credential answered the AI chat relay for
+  // the first time (data: credentialKind).
+  | 'OAUTH_CLIENT_AUTHORIZED'
+  | 'RELAY_CREDENTIAL_FIRST_USE'
   | 'SHARED_EXPENSE_UPDATED';
 
 /** How urgent, and how it is drawn. */
@@ -111,6 +118,7 @@ export type NotificationCategory =
   | 'BONDS'
   | 'AI_REVIEW'
   | 'WARRANTIES'
+  | 'SECURITY'
   | "SHARED_EXPENSES";
 
 export interface Notification {

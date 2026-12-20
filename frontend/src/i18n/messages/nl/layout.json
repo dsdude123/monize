@@ -64,6 +64,7 @@
       "tag": "Label",
       "account": "Rekening",
       "scheduled_transaction": "Gepland",
+      "scheduled_posting": "Gepland",
       "security": "Waardepapier",
       "budget": "Budget",
       "custom_report": "Rapport"
@@ -86,7 +87,17 @@
       "CAPITAL_GAIN_SHORT": "Kortetermijnkapitaalwinst",
       "CAPITAL_GAIN_LONG": "Langetermijnkapitaalwinst",
       "REDEEM": "CD/obligatie aflossen",
-      "RETURN_OF_CAPITAL": "Kapitaalterugbetaling"
+      "RETURN_OF_CAPITAL": "Kapitaalterugbetaling",
+      "SHORT_SELL": "Short verkopen",
+      "BUY_TO_COVER": "Dekkingsaankoop",
+      "CAPITAL_GAIN_MEDIUM": "Middellangetermijnkapitaalwinst",
+      "REINVEST_CAPITAL_GAIN_MEDIUM": "Middellangetermijnwinst herbeleggen",
+      "MISC_INCOME": "Overige inkomsten",
+      "MISC_EXPENSE": "Overige uitgaven",
+      "OPTION_GRANT": "Toekenning van opties",
+      "OPTION_VEST": "Vesting van opties",
+      "OPTION_EXERCISE": "Uitoefening van opties",
+      "OPTION_EXPIRE": "Verval van opties"
     },
     "descriptions": {
       "createdAccount": "Rekening \"{name}\" aangemaakt",
@@ -114,6 +125,7 @@
       "createdScheduledTransaction": "Geplande transactie \"{name}\" aangemaakt",
       "updatedScheduledTransaction": "Geplande transactie \"{name}\" bijgewerkt",
       "deletedScheduledTransaction": "Geplande transactie \"{name}\" verwijderd",
+      "postedScheduledTransaction": "Geplande transactie \"{name}\" geboekt",
       "createdSecurity": "Waardepapier \"{symbol}\" aangemaakt",
       "updatedSecurity": "Waardepapier \"{symbol}\" bijgewerkt",
       "deletedSecurity": "Waardepapier \"{symbol}\" verwijderd",
@@ -125,8 +137,12 @@
       "deletedTransaction": "Transactie {payee} {amount} verwijderd",
       "convertedToTransfer": "Transactie {payee} {amount} omgezet naar een overboeking",
       "convertedToTransaction": "Overboeking {payee} {amount} omgezet naar een transactie",
+      "confirmedTransactionAmount": "Geschat bedrag van {payee} {amount} bevestigd",
       "bulkUpdatedTransactions": "{count, plural, one {# transactie} other {# transacties}} in bulk bijgewerkt",
       "createdTransfer": "Overboeking {amount} van {from} naar {to} aangemaakt",
+      "editedTransfer": "Overboeking bewerkt",
+      "changedTransferStatus": "Status van een overboeking gewijzigd",
+      "deletedTransfer": "Overboeking verwijderd",
       "createdInvestmentTransaction": "{action}-transactie aangemaakt",
       "updatedInvestmentTransaction": "{action}-transactie bijgewerkt",
       "deletedInvestmentTransaction": "{action}-transactie verwijderd",
@@ -135,11 +151,13 @@
       "ranTransactionRule": "Regel “{name}” uitgevoerd op {count, plural, one {# transactie} other {# transacties}}"
     },
     "undonePrefix": "Ongedaan gemaakt: {description}",
-    "redonePrefix": "Opnieuw gedaan: {description}"
+    "redonePrefix": "Opnieuw gedaan: {description}",
+    "deletedTransactionsLink": "Verwijderde transacties"
   },
   "pageHeader": {
-    "helpAriaLabel": "Open de Monize-documentatie voor hulp bij dit gedeelte",
-    "helpTooltip": "Open de Monize-documentatie voor hulp bij dit gedeelte"
+    "helpAriaLabel": "Help voor deze pagina",
+    "helpTooltip": "Help voor deze pagina",
+    "collapsedTitleWithContext": "{title} – {context}"
   },
   "bootSplash": {
     "loading": "Monize wordt geladen",

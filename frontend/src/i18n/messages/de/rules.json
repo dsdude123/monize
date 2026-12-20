@@ -4,7 +4,8 @@
     "subtitle": "Tags, Kategorien und Zahlungsempfänger automatisch ergänzen, wenn eine Transaktion angelegt oder importiert wird",
     "createButton": "Regel erstellen",
     "loading": "Regeln werden geladen...",
-    "totalCount": "{count, plural, one {# Regel} other {# Regeln}}"
+    "totalCount": "{count, plural, one {# Regel} other {# Regeln}}",
+    "eyebrow": "Automatisierung"
   },
   "empty": {
     "title": "Noch keine Regeln",
@@ -232,10 +233,16 @@
       "directionFrom": "Einnahme: Das Geld kommt von einem anderen Konto",
       "clearCategory": "Kategorie entfernen",
       "clearCategoryHelp": "Eine Überweisung hat keine Kategorie. Deaktivieren, um die vorhandene Kategorie der Transaktion zu behalten.",
+      "convertCategory": "Kategorie für die Überweisung (optional)",
       "splitPayee": "Zahlungsempfänger der Transaktion (optional)",
-      "splitHint": "Jeder Teil übernimmt seinen Betrag aus einer Erfassung in den Mustern oben oder nimmt den Rest. Die Teile müssen zusammen den Betrag der Transaktion ergeben, sonst lässt die Regel sie unverändert.",
-      "splitNoCaptures": "Es ist noch keine Erfassung definiert. Setzen Sie in einem Muster oben einen Namen in geschweifte Klammern, zum Beispiel PRINCIPAL: {example}, um ihn hier als Betrag zu verwenden.",
+      "splitHint": "Jeder Teil übernimmt einen festen Betrag, einen Prozentsatz der Buchung, einen Betrag aus einer Erfassung in den Mustern oben oder den Rest. Die Teile müssen zusammen den Betrag der Buchung ergeben, sonst lässt die Regel sie unverändert.",
+      "splitNoCaptures": "Um einen Betrag aus dem Text der Buchung zu übernehmen, setzen Sie in einem Muster oben einen Namen in geschweifte Klammern, zum Beispiel PRINCIPAL: {example}, und wählen Sie ihn hier als Betrag.",
       "partAmountPlaceholder": "Betrag wählen ...",
+      "partFixed": "Ein fester Betrag",
+      "partPercent": "Ein Prozentsatz der Buchung",
+      "partFixedValue": "Fester Betrag",
+      "partPercentValue": "Prozentsatz",
+      "partPercentSuffix": "%",
       "partRest": "Der Rest",
       "partAccount": "Konto",
       "partPayee": "Zahlungsempfänger der anderen Seite (optional)",
@@ -248,6 +255,8 @@
       "splitGuidePart1": "Teil 1: {first} als Überweisung auf das Darlehenskonto",
       "splitGuidePart2": "Teil 2: {second} als Kategorie „Darlehen: Zinsen“",
       "splitGuideResult": "Ergebnis für -1500,75: -1200,50 auf das Darlehenskonto überwiesen und -300,25 Zinsaufwand.",
+      "splitGuideFixedTitle": "Ohne Beträge im Text",
+      "splitGuideFixed": "Wählen Sie für einen Teil „Ein fester Betrag“ oder „Ein Prozentsatz der Buchung“ und geben Sie die Zahl ein, und „Der Rest“ für den Teil, der den verbleibenden Betrag übernimmt. Sind alle Teile Prozentsätze, müssen sie genau 100 % ergeben; andernfalls müssen sie weniger als 100 % ergeben und ein Teil muss den Rest übernehmen. Beispiel für -150.00: 100.00 als Versicherung, 30.00 als Gebühren und der Rest, -20.00, als Sonstiges.",
       "splitGuideTip": "Tipp: Lege unter „Aktiv zwischen“ ein Startdatum fest, damit ältere abgeglichene Transaktionen nicht geändert werden, und nutze vor dem Speichern den Bereich Test.",
       "convertGuide": "Eine Ausgabe wird zu einer Überweisung auf das gewählte Konto, eine Einnahme zu einer Überweisung von diesem Konto. Nur der Kontostand des anderen Kontos ändert sich. Tipp: Nutze „Aktiv zwischen“, damit ältere Transaktionen nicht geändert werden.",
       "splitGuideName1": "tilgung",
@@ -277,7 +286,8 @@
         "interestCategory": "Zinskategorie (optional)",
         "interestCategoryPlaceholder": "Die eigene Zinskategorie des Darlehens",
         "autoPostTitle": "Die geplante Zahlung des Darlehens bucht sich selbst",
-        "autoPostBody": "Die automatische Buchung ist für die geplante Zahlung dieses Darlehens aktiviert, sodass sie und die Bankabbuchung, die diese Regel begleicht, dieselbe Rate bezahlen würden. Schalte die automatische Buchung der geplanten Zahlung aus."
+        "autoPostBody": "Die automatische Buchung ist für die geplante Zahlung dieses Darlehens aktiviert, sodass sie und die Bankabbuchung, die diese Regel begleicht, dieselbe Rate bezahlen würden. Schalte die automatische Buchung der geplanten Zahlung aus.",
+        "autoPostBodyOccurrence": "Eine anstehende Rate der geplanten Zahlung dieses Darlehens ist auf automatische Buchung gestellt, sodass sie und die Bankabbuchung, die diese Regel begleicht, sie beide bezahlen könnten. Schalte die automatische Buchung dieser Rate unter „Ausführung bearbeiten“ aus."
       }
     },
     "actionTypes": {
@@ -347,6 +357,7 @@
         "UNKNOWN_CAPTURE": "Dies verwendet eine Erfassung, die keine Bedingung dieser Regel definiert.",
         "LOOKS_LIKE_REGEX": "Reguläre Ausdrücke werden nicht unterstützt: | \\ und kurze Klammerklassen wie [xy] gelten als gewöhnliche Zeichen, daher trifft ein als Regex geschriebenes Muster nie das Gemeinte. Um einen von mehreren Texten zu treffen, fügen Sie eine Gruppe „Eine dieser“ hinzu und legen Sie darin für jeden Text eine Bedingung an.",
         "PATTERN_WITHOUT_WILDCARD": "Ohne * muss dieses Muster dem gesamten Text entsprechen. Verwenden Sie „ist“ für den ganzen Text, „enthält“ für einen Teil davon oder setzen Sie * um den Text, zum Beispiel *Kaffee*.",
+        "SPLIT_PERCENT_TOTAL": "Sind alle Teile Prozentsätze, müssen sie genau 100 % ergeben. Andernfalls müssen sie weniger als 100 % ergeben und ein Teil muss den Rest übernehmen.",
         "REFERENCE_NOT_FOUND": "Ein hier gewählter Eintrag existiert nicht mehr. Wählen Sie einen anderen.",
         "NAME_REQUIRED": "Geben Sie einen Namen für die Regel ein.",
         "UNKNOWN": "Dieser Teil ist ungültig."
@@ -456,7 +467,7 @@
     },
     "skipReasons": {
       "reconciled_locked": "sie ist abgeglichen und gesperrt",
-      "transfer_leg_category": "sie ist eine Überweisung und hat keine Kategorie",
+      "transfer_category_on_category_row": "sie ist keine Überweisung, und eine Überweisungskategorie kann nur für eine Überweisung verwendet werden",
       "split_category": "sie ist aufgeteilt, die Kategorie gehört daher zu den Teilbuchungen",
       "cross_owner_transfer_payee": "sie ist eine Überweisung an einen anderen Eigentümer, dessen Zahlungsempfänger diese Regel nicht ändern darf",
       "empty_render": "der Text einer Aktion ist dafür leer geworden",
@@ -471,6 +482,7 @@
       "transfer_account_unavailable": "das Überweisungskonto ist nicht verfügbar (gelöscht oder nicht Ihres)",
       "transfer_currency_mismatch": "das Überweisungskonto hat eine andere Währung",
       "split_amount_unparseable": "ein Betrag in ihrem Text ließ sich nicht als Zahl lesen",
+      "split_amount_precision": "ein Betrag hat mehr Nachkommastellen, als seine Währung führt",
       "split_sum_mismatch": "die Teile ergeben zusammen nicht ihren Betrag",
       "split_too_few_parts": "nach dem Weglassen von Nullbeträgen bleiben weniger als zwei Teile übrig",
       "row_from_scheduled_posting": "sie wurde aus der geplanten Zahlung des Darlehens gebucht, die die Rate bereits bezahlt hat",
@@ -516,6 +528,7 @@
     },
     "errors": {
       "PREVIEW_CHANGED": "Die Buchungen oder die Regel haben sich seit der Vorschau geändert. Prüfe die neue Vorschau und führe erneut aus.",
+      "PREVIEW_CHANGED_TARGET_ACCOUNT": "Ein Konto, auf das diese Regel Geld bucht, wurde seit der Vorschau geschlossen oder entfernt. Prüfen Sie die neue Vorschau und führen Sie die Regel erneut aus.",
       "RUN_TOO_LARGE": "Diese Ausführung ändert zu viele Buchungen, um in einem Schritt rückgängig gemacht zu werden. Schränke die Konten oder den Zeitraum ein und versuche es erneut.",
       "INVALID_RULE": "Diese Regel ist nicht gültig und kann daher nicht ausgeführt werden. Öffne sie und repariere sie zuerst.",
       "DATE_RANGE_INVALID": "Das Startdatum darf nicht nach dem Enddatum liegen.",

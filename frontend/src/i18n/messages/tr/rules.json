@@ -4,7 +4,8 @@
     "subtitle": "Bir işlem oluşturulduğunda veya içe aktarıldığında etiketleri, kategorileri ve alıcıları otomatik doldurun",
     "createButton": "Kural oluştur",
     "loading": "Kurallar yükleniyor...",
-    "totalCount": "{count, plural, one {# kural} other {# kural}}"
+    "totalCount": "{count, plural, one {# kural} other {# kural}}",
+    "eyebrow": "Otomasyon"
   },
   "empty": {
     "title": "Henüz kural yok",
@@ -232,10 +233,16 @@
       "directionFrom": "Gelir: para başka bir hesaptan gelir",
       "clearCategory": "Kategoriyi temizle",
       "clearCategoryHelp": "Havalenin kategorisi olmaz. İşlemin mevcut kategorisini korumak için kapatın.",
+      "convertCategory": "Transfer için kategori (isteğe bağlı)",
       "splitPayee": "İşlemin alıcısı (isteğe bağlı)",
-      "splitHint": "Her parça tutarını yukarıdaki desenlerdeki bir yakalamadan alır ya da kalanı alır. Parçaların toplamı işlem tutarına eşit olmalıdır, aksi halde kural işleme dokunmaz.",
-      "splitNoCaptures": "Henüz tanımlı bir yakalama yok. Tutar olarak kullanmak için yukarıdaki bir desende küme parantezi içine bir ad yazın, örneğin PRINCIPAL: {example}.",
+      "splitHint": "Her parça sabit bir tutar, işlemin bir yüzdesi, yukarıdaki desenlerdeki bir yakalamadan bir tutar ya da kalanı alır. Parçaların toplamı işlem tutarına eşit olmalıdır, aksi halde kural işlemi değiştirmez.",
+      "splitNoCaptures": "İşlemin metninden bir tutar almak için yukarıdaki bir desende bir adı süslü parantez içine yazın, örneğin PRINCIPAL: {example}, ve burada tutar olarak seçin.",
       "partAmountPlaceholder": "Tutarı seçin...",
+      "partFixed": "Sabit bir tutar",
+      "partPercent": "İşlemin bir yüzdesi",
+      "partFixedValue": "Sabit tutar",
+      "partPercentValue": "Yüzde",
+      "partPercentSuffix": "%",
       "partRest": "Kalan",
       "partAccount": "Hesap",
       "partPayee": "Diğer tarafın alıcısı (isteğe bağlı)",
@@ -248,6 +255,8 @@
       "splitGuidePart1": "Parça 1: {first} kredi hesabına transfer olarak",
       "splitGuidePart2": "Parça 2: {second} “Krediler: Faiz” kategorisi olarak",
       "splitGuideResult": "-1500,75 için sonuç: kredi hesabına -1200,50 transfer edilir ve -300,25 faiz gideri yazılır.",
+      "splitGuideFixedTitle": "Metinde tutar yoksa",
+      "splitGuideFixed": "Bir parça için “Sabit bir tutar” veya “İşlemin bir yüzdesi” seçip sayıyı yazın, geriye kalanı alacak parça için “Kalan” seçin. Tüm parçalar yüzde ise toplamları tam olarak %100 olmalıdır; aksi halde toplamları %100'den az olmalı ve bir parça kalanı almalıdır. Örneğin -150.00 için: 100.00 Sigorta, 30.00 Ücretler ve kalan -20.00 Diğer olarak.",
       "splitGuideTip": "İpucu: eski mutabakatı yapılmış işlemler değişmesin diye “Şu tarihler arasında etkin” alanında bir başlangıç tarihi belirleyin ve kaydetmeden önce Test panelini kullanın.",
       "convertGuide": "Bir gider, seçtiğiniz hesaba transfere; bir gelir ise o hesaptan transfere dönüşür. Yalnızca diğer hesabın bakiyesi değişir. İpucu: eski işlemler değişmesin diye “Şu tarihler arasında etkin” alanını kullanın.",
       "splitGuideName1": "anapara",
@@ -277,7 +286,8 @@
         "interestCategory": "Faiz kategorisi (isteğe bağlı)",
         "interestCategoryPlaceholder": "Kredinin kendi faiz kategorisi",
         "autoPostTitle": "Kredinin zamanlanmış ödemesi kendini kaydeder",
-        "autoPostBody": "Bu kredinin zamanlanmış ödemesi için otomatik kayıt açık, bu nedenle o ödeme ile bu kuralın karşıladığı banka çekimi aynı taksidi öder. Zamanlanmış ödemede otomatik kaydı kapatın."
+        "autoPostBody": "Bu kredinin zamanlanmış ödemesi için otomatik kayıt açık, bu nedenle o ödeme ile bu kuralın karşıladığı banka çekimi aynı taksidi öder. Zamanlanmış ödemede otomatik kaydı kapatın.",
+        "autoPostBodyOccurrence": "Bu kredinin zamanlanmış ödemesinin yaklaşan bir taksidi otomatik kayda ayarlı, bu nedenle o taksit ile bu kuralın karşıladığı banka çekimi onu ikisi birden ödeyebilir. Tekrarı Düzenle penceresinde o taksidin otomatik kaydını kapatın."
       }
     },
     "actionTypes": {
@@ -347,6 +357,7 @@
         "UNKNOWN_CAPTURE": "Bu, bu kuralın hiçbir koşulunun tanımlamadığı bir yakalama kullanıyor.",
         "LOOKS_LIKE_REGEX": "Düzenli ifadeler desteklenmez: | \\ ve [xy] gibi kısa köşeli parantez sınıfları sıradan karakterler olarak eşleştirilir, bu yüzden regex olarak yazılmış bir desen amaçlananla asla eşleşmez. Birkaç metinden biriyle eşleşmek için “Bunlardan herhangi biri” grubu ekleyin ve her metin için içine bir koşul koyun.",
         "PATTERN_WITHOUT_WILDCARD": "* olmadan bu desen metnin tamamına eşit olmalıdır. Metnin tamamı için “şudur”, bir parçası için “şunu içerir” işlecini kullanın ya da metnin etrafına * koyun, örneğin *kahve*.",
+        "SPLIT_PERCENT_TOTAL": "Tüm parçalar yüzde ise toplamları tam olarak %100 olmalıdır. Aksi halde toplamları %100'den az olmalı ve bir parça kalanı almalıdır.",
         "REFERENCE_NOT_FOUND": "Burada seçilen bir öğe artık yok. Başka bir öğe seçin.",
         "NAME_REQUIRED": "Kural için bir ad girin.",
         "UNKNOWN": "Bu bölüm geçersiz."
@@ -456,7 +467,7 @@
     },
     "skipReasons": {
       "reconciled_locked": "mutabık kılınmış ve kilitli",
-      "transfer_leg_category": "bir transfer ve transferlerin kategorisi yok",
+      "transfer_category_on_category_row": "bir transfer değildir ve transfer kategorisi yalnızca bir transferde kullanılabilir",
       "split_category": "bölünmüş, bu yüzden kategori bölümlere ait",
       "cross_owner_transfer_payee": "başka bir sahibe yapılan bir transfer ve bu kural onun alıcısını değiştiremez",
       "empty_render": "bir eylemin metni bunun için boş çıktı",
@@ -471,6 +482,7 @@
       "transfer_account_unavailable": "havale hesabı kullanılamıyor (silinmiş ya da size ait değil)",
       "transfer_currency_mismatch": "havale hesabı başka bir para birimi kullanıyor",
       "split_amount_unparseable": "metnindeki bir tutar sayı olarak okunamadı",
+      "split_amount_precision": "bir tutarın ondalık basamağı para biriminin desteklediğinden fazla",
       "split_sum_mismatch": "parçaların toplamı tutarına eşit değil",
       "split_too_few_parts": "sıfır tutarlar çıkarıldığında ikiden az parça kalıyor",
       "row_from_scheduled_posting": "kredinin taksidi zaten ödeyen zamanlanmış ödemesinden kaydedildi",
@@ -516,6 +528,7 @@
     },
     "errors": {
       "PREVIEW_CHANGED": "Önizlemeden sonra işlemler veya kural değişti. Yeni önizlemeyi inceleyin ve yeniden çalıştırın.",
+      "PREVIEW_CHANGED_TARGET_ACCOUNT": "Bu kuralın para aktardığı bir hesap önizlemeden sonra kapatıldı veya kaldırıldı. Yeni önizlemeyi inceleyin ve yeniden çalıştırın.",
       "RUN_TOO_LARGE": "Bu çalıştırma, tek adımda geri alınamayacak kadar çok işlemi değiştiriyor. Hesapları veya tarihleri daraltıp yeniden deneyin.",
       "INVALID_RULE": "Bu kural geçerli değil, bu yüzden çalıştırılamaz. Önce kuralı açıp onarın.",
       "DATE_RANGE_INVALID": "Başlangıç tarihi bitiş tarihinden sonra olamaz.",

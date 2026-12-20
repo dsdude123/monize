@@ -11,6 +11,17 @@ export interface DemoAccount {
   description: string;
   institution?: string;
   isFavourite?: boolean;
+  /**
+   * A Lucide icon name (`accounts.icon`), drawn instead of the institution's
+   * logo. Set on the accounts with no institution, and on the Vacation Fund
+   * to tell it apart from the other EQ Bank account.
+   */
+  icon?: string;
+  /**
+   * `accounts.is_tax_advantaged`: the Tax Summary counts the RRSP
+   * contribution only because the RRSP is flagged (CT-7, issue #3002).
+   */
+  isTaxAdvantaged?: boolean;
   // Investment account pair flag
   isInvestmentPair?: boolean;
   // Debt payment fields
@@ -55,6 +66,7 @@ export const demoAccounts: DemoAccount[] = [
     interestRate: 3.25,
     description: "Travel savings goal",
     institution: "EQ Bank",
+    icon: "tree-palm",
   },
   {
     key: "visa",
@@ -105,6 +117,7 @@ export const demoAccounts: DemoAccount[] = [
     description: "Long-term retirement investments",
     institution: "Questrade",
     isInvestmentPair: true,
+    isTaxAdvantaged: true,
   },
   {
     key: "tfsa",
@@ -115,6 +128,7 @@ export const demoAccounts: DemoAccount[] = [
     description: "Tax-free investment account",
     institution: "Questrade",
     isInvestmentPair: true,
+    isTaxAdvantaged: true,
   },
   {
     key: "us_stocks",
@@ -133,6 +147,17 @@ export const demoAccounts: DemoAccount[] = [
     currency: "CAD",
     openingBalance: 150.0,
     description: "Cash on hand",
+    icon: "wallet",
+  },
+  {
+    key: "crypto",
+    type: "CRYPTO",
+    name: "Bitcoin Wallet",
+    currency: "BTC",
+    openingBalance: 0,
+    description: "Hardware wallet",
+    icon: "bitcoin",
+    isFavourite: false,
   },
   {
     key: "home",
@@ -141,6 +166,7 @@ export const demoAccounts: DemoAccount[] = [
     currency: "CAD",
     openingBalance: 650000.0,
     description: "Estimated market value of primary residence",
+    icon: "house",
   },
   {
     key: "vehicle",
@@ -149,5 +175,6 @@ export const demoAccounts: DemoAccount[] = [
     currency: "CAD",
     openingBalance: 28000.0,
     description: "2022 Honda CR-V",
+    icon: "car-front",
   },
 ];

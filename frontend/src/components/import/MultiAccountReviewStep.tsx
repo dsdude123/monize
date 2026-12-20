@@ -5,6 +5,8 @@ import { Button } from '@/components/ui/Button';
 import { Select } from '@/components/ui/Select';
 import { ParsedQifMultiAccountResponse, DateFormat, DATE_FORMAT_OPTIONS } from '@/lib/import';
 import { ImportStep } from '@/app/import/import-utils';
+import { UnreadableAmountsNotice } from './UnreadableAmountsNotice';
+import { UnreadableDatesNotice } from './UnreadableDatesNotice';
 
 interface MultiAccountReviewStepProps {
   multiAccountData: ParsedQifMultiAccountResponse;
@@ -40,7 +42,9 @@ export function MultiAccountReviewStep({
 }: MultiAccountReviewStepProps) {
   const t = useTranslations('import');
   const { categoryDefs, tagDefs = [], accounts, totalTransactionCount } = multiAccountData;
+  // income-flag-ok: the parsed file's own income/expense flag
   const incomeCategories = categoryDefs.filter((c) => c.isIncome);
+  // income-flag-ok: the parsed file's own income/expense flag
   const expenseCategories = categoryDefs.filter((c) => !c.isIncome);
   // The file names no type for these; the import is not offered until the
   // user has chosen one for each, rather than assume chequing.
@@ -65,15 +69,36 @@ export function MultiAccountReviewStep({
       <p className="text-sm text-muted-foreground mb-6">
         {t('multiAccountReview.description', {
           accounts: accounts.length,
-          accountsPlural: accounts.length !== 1 ? 's' : '',
           categories: categoryDefs.length,
-          categoriesPlural: categoryDefs.length !== 1 ? 'ies' : 'y',
-          tagsSection: tagDefs.length > 0 ? t('multiAccountReview.tagsSection', { count: tagDefs.length, tagsPlural: tagDefs.length !== 1 ? 's' : '' }) : '',
+          tagsSection: tagDefs.length > 0 ? t('multiAccountReview.tagsSection', { count: tagDefs.length }) : '',
           transactions: totalTransactionCount,
-          transactionsPlural: totalTransactionCount !== 1 ? 's' : '',
           tagsCreated: tagDefs.length > 0 ? t('multiAccountReview.tagsCreated') : '',
         })}
       </p>
+
+      {/* The preview read the dates under the detected format; under another selected format the unreadable ones are known only after the import. */}
+      {dateFormat !== multiAccountData.detectedDateFormat && (
+        <div className="mb-6 rounded-lg p-4 bg-amber-50 dark:bg-amber-900/20 text-sm text-amber-800 dark:text-amber-300">
+          {t('multiAccountReview.unreadableDatesAfterImport', { format: dateFormat })}
+        </div>
+      )}
+      {dateFormat === multiAccountData.detectedDateFormat && (multiAccountData.unreadableDates?.count ?? 0) > 0 && (
+        <div className="mb-6">
+          <UnreadableDatesNotice
+            importFiles={[{ fileName: '', fileType: 'qif', parsedData: multiAccountData }]}
+            showFileNames={false}
+          />
+        </div>
+      )}
+
+      {(multiAccountData.unreadableAmounts?.count ?? 0) > 0 && (
+        <div className="mb-6">
+          <UnreadableAmountsNotice
+            importFiles={[{ fileName: '', fileType: 'qif', parsedData: multiAccountData }]}
+            showFileNames={false}
+          />
+        </div>
+      )}
 
       {/* Settings */}
       <div className="mb-6 grid grid-cols-2 gap-4">
@@ -127,11 +152,11 @@ export function MultiAccountReviewStep({
               </div>
               <div className="text-right">
                 <span className="text-sm text-muted-foreground">
-                  {t('multiAccountReview.transactionCount', { count: acc.transactionCount, plural: acc.transactionCount !== 1 ? 's' : '' })}
+                  {t('multiAccountReview.transactionCount', { count: acc.transactionCount })}
                 </span>
                 {acc.dateRange.start && (
                   <span className="text-xs text-muted-foreground ml-2">
-                    {acc.dateRange.start} to {acc.dateRange.end}
+                    {t('multiAccountReview.dateRange', { start: acc.dateRange.start, end: acc.dateRange.end })}
                   </span>
                 )}
               </div>
@@ -226,7 +251,7 @@ export function MultiAccountReviewStep({
       {hasSecuritiesToMap && (
         <div className="mb-6 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
           <p className="text-sm text-amber-800 dark:text-amber-300">
-            {t('multiAccountReview.securitiesNotice', { count: multiAccountData.securities.length, plural: multiAccountData.securities.length !== 1 ? 'ies' : 'y' })}
+            {t('multiAccountReview.securitiesNotice', { count: multiAccountData.securities.length })}
           </p>
         </div>
       )}

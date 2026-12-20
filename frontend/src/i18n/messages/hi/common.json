@@ -10,6 +10,8 @@
     "versionLabel": "संस्करण {version}",
     "expandAll": "सभी विस्तृत करें",
     "collapseAll": "सभी संक्षिप्त करें",
+    "changeCount": "{count, plural, one {# बदलाव} other {# बदलाव}}",
+    "otherSections": "सुधार और विवरण",
     "viewFullNotes": "पूरे रिलीज़ नोट्स देखें",
     "dontShowAgain": "इसे दोबारा न दिखाएं",
     "showNextLogin": "अगली बार साइन इन करने पर दिखाएं",
@@ -18,6 +20,7 @@
     "englishOnly": "नीचे दिए गए रिलीज़ नोट्स केवल अंग्रेज़ी में हैं। निर्देशित टूर सहित Monize आपकी भाषा सेटिंग का पालन करता है।"
   },
   "transferPayee": "{direction, select, to {{name} को ट्रांसफर} other {{name} से ट्रांसफर}}",
+  "transferBadge": "ट्रांसफर",
   "save": "सहेजें",
   "cancel": "रद्द करें",
   "delete": "हटाएं",
@@ -77,7 +80,13 @@
   "dateRange": {
     "custom": "कस्टम",
     "startDate": "प्रारंभ तिथि",
-    "endDate": "समाप्ति तिथि"
+    "endDate": "समाप्ति तिथि",
+    "previousPeriod": "पिछली अवधि",
+    "nextPeriod": "अगली अवधि",
+    "choosePeriod": "अवधि: {period}. दूसरी चुनें",
+    "periods": "अवधियाँ",
+    "startYear": "प्रारंभ वर्ष",
+    "endYear": "समाप्ति वर्ष"
   },
   "colorPicker": {
     "custom": "कस्टम:",
@@ -130,7 +139,13 @@
     "clear": "साफ़ करें",
     "clearSearch": "खोज साफ़ करें",
     "noOptions": "कोई विकल्प नहीं मिला",
-    "selectedCount": "{count} चयनित"
+    "selectedCount": "{count} चयनित",
+    "all": "सभी",
+    "allExcept": "{count} को छोड़कर सभी",
+    "allExcluded": "कोई नहीं",
+    "tooMany": "बहुत अधिक चुने गए। {max} या उससे कम चुनें।",
+    "tooManyUseSelectAll": "बहुत अधिक चुने गए। सभी चुनें का उपयोग करें, फिर जिन्हें आप नहीं चाहते उनका चयन हटाएँ।",
+    "tooManyClearSearch": "बहुत अधिक चुने गए। खोज साफ़ करें, सभी चुनें का उपयोग करें, फिर जिन्हें आप नहीं चाहते उनका चयन हटाएँ।"
   },
   "categoryFilter": {
     "uncategorized": "अवर्गीकृत",
@@ -140,7 +155,24 @@
   },
   "combobox": {
     "createOption": "\"{value}\" बनाएं",
-    "deleteOption": "\"{value}\" हटाएँ"
+    "deleteOption": "\"{value}\" हटाएँ",
+    "selectOrType": "चुनें या टाइप करें...",
+    "aliasMatch": "उपनाम: {keyword}"
+  },
+  "iconSelect": {
+    "filter": "खोजें...",
+    "noMatches": "कोई मिलान नहीं"
+  },
+  "iconPicker": {
+    "searchLabel": "आइकन खोजें",
+    "searchPlaceholder": "आइकन खोजें, जैसे भोजन या कार",
+    "suggested": "सुझाए गए",
+    "common": "सामान्य",
+    "loading": "आइकन लोड हो रहे हैं...",
+    "searchHint": "सभी {count, number} आइकन खोजने के लिए टाइप करें।",
+    "results": "{count, plural, one {# आइकन} other {# आइकन}}",
+    "resultsTruncated": "{count, number} में से {shown, number} आइकन दिखाए जा रहे हैं। सूची छोटी करने के लिए टाइप करते रहें।",
+    "noResults": "“{query}” से कोई आइकन मेल नहीं खाता।"
   },
   "passwordInput": {
     "show": "इनपुट दिखाएं",
@@ -150,7 +182,13 @@
     "openCalculator": "कैलकुलेटर खोलें",
     "calculator": "कैलकुलेटर",
     "toggleSign": "चिह्न बदलें",
-    "apply": "लागू करें"
+    "apply": "लागू करें",
+    "operators": {
+      "plus": "जोड़ ऑपरेटर जोड़ें",
+      "minus": "घटाव ऑपरेटर जोड़ें",
+      "multiply": "गुणा ऑपरेटर जोड़ें",
+      "divide": "भाग ऑपरेटर जोड़ें"
+    }
   },
   "dateInput": {
     "shortcutsTitle": "कीबोर्ड शॉर्टकट",
@@ -176,6 +214,7 @@
     "CASH": "नकद",
     "LINE_OF_CREDIT": "क्रेडिट लाइन",
     "ASSET": "संपत्ति",
+    "CRYPTO": "क्रिप्टो वॉलेट",
     "OTHER": "अन्य"
   },
   "accountFilter": {
@@ -255,6 +294,10 @@
     "explanation": "आंशिक कुल: {count, plural, one {# राशि} other {# राशियाँ}} को शामिल नहीं किया जा सका, इसलिए दिखाया गया आंकड़ा उन्हें बाहर रखता है। {currencies} के लिए {displayCurrency} में कोई दर उपलब्ध नहीं है।",
     "explanationExcluded": "आंशिक कुल: {count, plural, one {# राशि} other {# राशियाँ}} की गणना नहीं की जा सकी, इसलिए दिखाया गया आंकड़ा उन्हें शामिल नहीं करता।"
   },
+  "provisionalTotal": {
+    "srSuffix": "(अनुमानित राशियाँ शामिल हैं)",
+    "explanation": "अनुमानित राशियाँ शामिल हैं: इस आँकड़े में {count, plural, one {# राशि एक अनुमान है} other {# राशियाँ अनुमान हैं}}, जो Monize ने किसी अंतर-मुद्रा ट्रांसफ़र के दूसरे पक्ष के लिए ऐतिहासिक विनिमय दर पर लगाया। हर एक तब तक अनुमान रहता है जब तक उस खाते की अपनी फ़ाइल आयात नहीं होती या राशि की पुष्टि नहीं होती। उन्हें देखने के लिए लेनदेन में is:provisional खोजें।"
+  },
   "unknownAmount": {
     "marker": "—",
     "srLabel": "राशि उपलब्ध नहीं",
@@ -274,5 +317,49 @@
   },
   "scheduledOverdue": {
     "included": "{count, plural, one {# अतिदेय निर्धारित लेनदेन} other {# अतिदेय निर्धारित लेनदेन}} शामिल"
+  },
+  "recordInUse": {
+    "intro": "जब तक ये आइटम इसका उपयोग करते हैं, इसे हटाया नहीं जा सकता। देखने के लिए किसी एक को खोलें:",
+    "kinds": {
+      "transactions": "{count, plural, one {# लेन-देन} other {# लेन-देन}}",
+      "scheduledTransactions": "{count, plural, one {# निर्धारित लेन-देन} other {# निर्धारित लेन-देन}}",
+      "warranties": "{count, plural, one {# वारंटी} other {# वारंटी}}",
+      "emailReceiptParsers": "{count, plural, one {# ईमेल रसीद प्रोफ़ाइल} other {# ईमेल रसीद प्रोफ़ाइल}}",
+      "aiReviewProposals": "{count, plural, one {# लंबित एआई समीक्षा प्रस्ताव} other {# लंबित एआई समीक्षा प्रस्ताव}}",
+      "loanOverpaymentPayee": "{count, plural, one {# ऋण खाता (अतिरिक्त भुगतान का प्राप्तकर्ता)} other {# ऋण खाते (अतिरिक्त भुगतान का प्राप्तकर्ता)}}",
+      "sharedPeople": "{count, plural, one {# साझा खर्च का व्यक्ति} other {# साझा खर्च के व्यक्ति}}",
+      "sharedPostings": "{count, plural, one {# साझा खर्च की प्रविष्टि} other {# साझा खर्च की प्रविष्टियाँ}}",
+      "categoryTaxLines": "{count, plural, one {# श्रेणी कर फ़ॉर्म पंक्ति (इस प्राप्तकर्ता को गिनती है या छोड़ती है)} other {# श्रेणी कर फ़ॉर्म पंक्तियाँ (इस प्राप्तकर्ता को गिनती हैं या छोड़ती हैं)}}",
+      "rules": "{count, plural, one {# नियम} other {# नियम}}",
+      "subcategories": "{count, plural, one {# उपश्रेणी} other {# उपश्रेणियाँ}}",
+      "budgetLines": "{count, plural, one {# बजट पंक्ति} other {# बजट पंक्तियाँ}}",
+      "budgetPeriods": "{count, plural, one {# बजट अवधि} other {# बजट अवधियाँ}}",
+      "payrollDeductionRules": "{count, plural, one {# वेतन कटौती नियम} other {# वेतन कटौती नियम}}",
+      "loanFees": "{count, plural, one {# ऋण शुल्क} other {# ऋण शुल्क}}",
+      "loanAccounts": "{count, plural, one {# ऋण खाता} other {# ऋण खाते}}",
+      "customReports": "{count, plural, one {# कस्टम रिपोर्ट} other {# कस्टम रिपोर्ट}}",
+      "monteCarloScenarios": "{count, plural, one {# मोंटे कार्लो परिदृश्य} other {# मोंटे कार्लो परिदृश्य}}",
+      "investmentReports": "{count, plural, one {# निवेश रिपोर्ट} other {# निवेश रिपोर्ट}}",
+      "holdings": "{count, plural, one {# होल्डिंग} other {# होल्डिंग}}",
+      "investmentTransactions": "{count, plural, one {# निवेश लेन-देन} other {# निवेश लेन-देन}}",
+      "gemStrategies": "{count, plural, one {# GEM रणनीति} other {# GEM रणनीतियाँ}}",
+      "securityDocuments": "{count, plural, one {# प्रतिभूति दस्तावेज़} other {# प्रतिभूति दस्तावेज़}}",
+      "bankSyncLinks": "{count, plural, one {# बैंक सिंक लिंक} other {# बैंक सिंक लिंक}}",
+      "sharedIntegrations": "{count, plural, one {# साझा-खर्च इंटीग्रेशन} other {# साझा-खर्च इंटीग्रेशन}}",
+      "linkedAccounts": "{count, plural, one {# लिंक किया गया खाता} other {# लिंक किए गए खाते}}",
+      "securities": "{count, plural, one {# प्रतिभूति} other {# प्रतिभूतियाँ}}"
+    },
+    "title": "\"{name}\" हटाया नहीं जा सकता",
+    "close": "बंद करें"
+  },
+  "notFoundPage": {
+    "title": "पेज नहीं मिला",
+    "description": "आप जो पेज ढूंढ रहे हैं वह मौजूद नहीं है या स्थानांतरित कर दिया गया है।",
+    "goToDashboard": "डैशबोर्ड पर जाएं",
+    "signIn": "साइन इन करें"
+  },
+  "tradingCharges": {
+    "categoryNote": "इसमें से {amount} निवेश ट्रेडिंग शुल्क और कर हैं, जो आपकी निवेश लागत आधार और प्राप्त लाभ में भी शामिल हैं।",
+    "gainNote": "लाभ और लागत आधार निवेश शुल्क और करों के बाद हैं। जिस शुल्क या कर को आप कोई श्रेणी देते हैं, वह आपकी श्रेणी रिपोर्टों में भी दिखाई देता है।"
   }
 }

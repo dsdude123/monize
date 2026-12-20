@@ -1,6 +1,13 @@
 import { Injectable } from "@nestjs/common";
-import { SpendingReportsService } from "./spending-reports.service";
-import { IncomeReportsService } from "./income-reports.service";
+import {
+  SpendingReportsService,
+  type SpendingByCategoryOptions,
+} from "./spending-reports.service";
+import type { YearOverYearWindow } from "./year-over-year-window";
+import {
+  IncomeReportsService,
+  type IncomeVsExpensesOptions,
+} from "./income-reports.service";
 import { ComparisonReportsService } from "./comparison-reports.service";
 import {
   AnomalyReportsService,
@@ -8,14 +15,15 @@ import {
   SPENDING_ANOMALY_DEFAULT_THRESHOLD,
 } from "./anomaly-reports.service";
 import { TaxRecurringReportsService } from "./tax-recurring-reports.service";
+import { isActingForAnotherUser } from "../common/request-context";
+import { type LlmTaxSummary, toLlmTaxSummary } from "./tax-summary-llm";
 import { DataQualityReportsService } from "./data-quality-reports.service";
 import { MonthlyComparisonService } from "./monthly-comparison.service";
 import { MonthlyCategoryBreakdownService } from "./monthly-category-breakdown.service";
+import type { MonthlyCategoryBreakdownOptions } from "./monthly-category-breakdown-options";
 import { CashFlowSankeyService } from "./cash-flow-sankey.service";
-import type {
-  IncomeExpenseBucket,
-  WeekStartsOn,
-} from "./income-expense-buckets";
+import { InvestmentTransactionsService } from "../securities/investment-transactions.service";
+import { realizedSaleOf } from "./income-realized-result";
 import {
   SpendingByCategoryResponse,
   SpendingByPayeeResponse,
@@ -50,18 +58,14 @@ export class BuiltInReportsService {
     private monthlyComparison: MonthlyComparisonService,
     private monthlyCategoryBreakdown: MonthlyCategoryBreakdownService,
     private cashFlowSankey: CashFlowSankeyService,
+    private investmentTransactions: InvestmentTransactionsService,
   ) {}
 
   getSpendingByCategory(
     userId: string,
     startDate: string | undefined,
     endDate: string,
-    options?: {
-      rollupToParent?: boolean;
-      accountIds?: string[];
-      tagKey?: string;
-      tagValue?: string;
-    },
+    options?: SpendingByCategoryOptions,
   ): Promise<SpendingByCategoryResponse> {
     return this.spendingReports.getSpendingByCategory(
       userId,
@@ -105,24 +109,43 @@ export class BuiltInReportsService {
     );
   }
 
-  getIncomeVsExpenses(
+  /**
+   * With `includeRealizedGains`, the window's realized sales are read from the
+   * replay the Realized Gains report reads (`getRealizedGains`, which takes a
+   * brokerage's linked cash account as the brokerage) over the same accounts,
+   * and the response adds them beside the operating figures (issue #3076).
+   */
+  async getIncomeVsExpenses(
     userId: string,
     startDate: string | undefined,
     endDate: string,
-    options?: {
-      accountIds?: string[];
-      bucket?: IncomeExpenseBucket;
-      weekStartsOn?: WeekStartsOn;
-      tagKey?: string;
-      transferScopeAccountIds?: string[];
+    options?: Omit<IncomeVsExpensesOptions, "realizedSales"> & {
+      includeRealizedGains?: boolean;
     },
   ): Promise<IncomeVsExpensesResponse> {
-    return this.incomeReports.getIncomeVsExpenses(
-      userId,
-      startDate,
-      endDate,
-      options,
-    );
+    const { includeRealizedGains, ...rest } = options ?? {};
+    // A sale belongs to no category group: under a group filter or the group
+    // breakdown its gain would be added to a net that leaves out every other
+    // group, so the realized figures are not asked for there.
+    const groupScoped =
+      (rest.categoryGroupIds?.length ?? 0) > 0 || rest.groupBy !== undefined;
+    const realizedSales =
+      includeRealizedGains && !groupScoped
+        ? (
+            await this.investmentTransactions.getRealizedGains(userId, {
+              accountIds:
+                rest.accountIds && rest.accountIds.length > 0
+                  ? rest.accountIds
+                  : undefined,
+              startDate,
+              endDate,
+            })
+          ).map(realizedSaleOf)
+        : undefined;
+    return this.incomeReports.getIncomeVsExpenses(userId, startDate, endDate, {
+      ...rest,
+      ...(realizedSales ? { realizedSales } : {}),
+    });
   }
 
   getCashFlowSankey(
@@ -141,9 +164,9 @@ export class BuiltInReportsService {
 
   getYearOverYear(
     userId: string,
-    yearsToCompare: number,
+    window: YearOverYearWindow,
   ): Promise<YearOverYearResponse> {
-    return this.comparisonReports.getYearOverYear(userId, yearsToCompare);
+    return this.comparisonReports.getYearOverYear(userId, window);
   }
 
   getWeekendVsWeekday(
@@ -168,6 +191,24 @@ export class BuiltInReportsService {
 
   getTaxSummary(userId: string, year: number): Promise<TaxSummaryResponse> {
     return this.taxRecurringReports.getTaxSummary(userId, year);
+  }
+
+  /**
+   * The Tax Summary as the AI Assistant and the MCP `generate_report`
+   * `tax_summary` read it (`tax-summary-llm.ts`): tax year `year`, or the one
+   * `today` (the user's day) falls in when it is omitted. A delegate acting
+   * for the owner reads every figure and no retirement plan's name.
+   */
+  async getLlmTaxSummary(
+    userId: string,
+    year: number | undefined,
+    today: string,
+  ): Promise<LlmTaxSummary> {
+    return toLlmTaxSummary(
+      await this.taxRecurringReports.getTaxSummary(userId, year, today),
+      undefined,
+      { hidePlanNames: isActingForAnotherUser(userId) },
+    );
   }
 
   getRecurringExpenses(
@@ -233,7 +274,7 @@ export class BuiltInReportsService {
     userId: string,
     startDate: string | undefined,
     endDate: string,
-    options?: { accountIds?: string[] },
+    options?: MonthlyCategoryBreakdownOptions,
   ): Promise<MonthlyCategoryBreakdownResponse> {
     return this.monthlyCategoryBreakdown.getMonthlyCategoryBreakdown(
       userId,

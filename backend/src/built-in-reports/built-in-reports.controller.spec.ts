@@ -1,6 +1,7 @@
 import { Test, TestingModule } from "@nestjs/testing";
 import { BuiltInReportsController } from "./built-in-reports.controller";
 import { BuiltInReportsService } from "./built-in-reports.service";
+import { requestContextStorage } from "../common/request-context";
 
 describe("BuiltInReportsController", () => {
   let controller: BuiltInReportsController;
@@ -106,6 +107,64 @@ describe("BuiltInReportsController", () => {
           tagKey: "scope",
           tagValue: "household",
         },
+      );
+    });
+  });
+
+  describe("category group options", () => {
+    const groupQuery = {
+      startDate: "2024-01-01",
+      endDate: "2024-12-31",
+      categoryGroupIds: ["none"],
+      groupBy: "categoryGroup",
+    };
+
+    it("passes Spending by Category's group filter and grouping through", async () => {
+      mockService.getSpendingByCategory.mockResolvedValue({ data: [] });
+
+      await controller.getSpendingByCategory(mockReq, groupQuery as any);
+
+      expect(mockService.getSpendingByCategory).toHaveBeenCalledWith(
+        "user-1",
+        "2024-01-01",
+        "2024-12-31",
+        expect.objectContaining({
+          categoryGroupIds: ["none"],
+          groupBy: "categoryGroup",
+        }),
+      );
+    });
+
+    it("passes Income vs Expenses' group filter and grouping through", async () => {
+      mockService.getIncomeVsExpenses.mockResolvedValue({ data: [] });
+
+      await controller.getIncomeVsExpenses(mockReq, groupQuery as any);
+
+      expect(mockService.getIncomeVsExpenses).toHaveBeenCalledWith(
+        "user-1",
+        "2024-01-01",
+        "2024-12-31",
+        expect.objectContaining({
+          categoryGroupIds: ["none"],
+          groupBy: "categoryGroup",
+        }),
+      );
+    });
+
+    it("passes Income vs Expenses' realized gains switch through", async () => {
+      mockService.getIncomeVsExpenses.mockResolvedValue({ data: [] });
+
+      await controller.getIncomeVsExpenses(mockReq, {
+        startDate: "2024-01-01",
+        endDate: "2024-12-31",
+        includeRealizedGains: true,
+      } as any);
+
+      expect(mockService.getIncomeVsExpenses).toHaveBeenCalledWith(
+        "user-1",
+        "2024-01-01",
+        "2024-12-31",
+        expect.objectContaining({ includeRealizedGains: true }),
       );
     });
   });
@@ -350,30 +409,87 @@ describe("BuiltInReportsController", () => {
   });
 
   describe("getYearOverYear()", () => {
-    it("delegates to service with userId and parsed yearsToCompare", async () => {
+    const thisYear = new Date().getFullYear();
+
+    it("delegates to service with userId and the years yearsToCompare counts back", async () => {
       const expected = { years: [] };
       mockService.getYearOverYear.mockResolvedValue(expected);
 
-      const result = await controller.getYearOverYear(mockReq, "3");
+      const result = await controller.getYearOverYear(mockReq, {
+        yearsToCompare: "3",
+      });
 
       expect(result).toEqual(expected);
-      expect(mockService.getYearOverYear).toHaveBeenCalledWith("user-1", 3);
+      expect(mockService.getYearOverYear).toHaveBeenCalledWith("user-1", {
+        startYear: thisYear - 2,
+        endYear: thisYear,
+      });
     });
 
-    it("defaults yearsToCompare to 2 when not provided", async () => {
+    it("ends on the user's year, not the server's, at a year boundary", async () => {
+      mockService.getYearOverYear.mockResolvedValue({ years: [] });
+      jest.useFakeTimers({ now: new Date("2026-12-31T20:00:00Z") });
+      try {
+        // Auckland is already 2027-01-01.
+        await requestContextStorage.run(
+          { userId: "user-1", timezone: "Pacific/Auckland" },
+          async () => {
+            await controller.getYearOverYear(mockReq);
+            await controller.getTaxSummary(mockReq, "");
+          },
+        );
+        expect(mockService.getYearOverYear).toHaveBeenCalledWith("user-1", {
+          startYear: 2026,
+          endYear: 2027,
+        });
+        expect(mockService.getTaxSummary).toHaveBeenCalledWith("user-1", 2027);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it("defaults to two years ending this year when nothing is provided", async () => {
       mockService.getYearOverYear.mockResolvedValue({ years: [] });
 
       await controller.getYearOverYear(mockReq);
 
-      expect(mockService.getYearOverYear).toHaveBeenCalledWith("user-1", 2);
+      expect(mockService.getYearOverYear).toHaveBeenCalledWith("user-1", {
+        startYear: thisYear - 1,
+        endYear: thisYear,
+      });
     });
 
     it("falls back to 2 when yearsToCompare is not a number", async () => {
       mockService.getYearOverYear.mockResolvedValue({ years: [] });
 
-      await controller.getYearOverYear(mockReq, "abc");
+      await controller.getYearOverYear(mockReq, { yearsToCompare: "abc" });
 
-      expect(mockService.getYearOverYear).toHaveBeenCalledWith("user-1", 2);
+      expect(mockService.getYearOverYear).toHaveBeenCalledWith("user-1", {
+        startYear: thisYear - 1,
+        endYear: thisYear,
+      });
+    });
+
+    it("passes a stepped-back window and All Time through", async () => {
+      mockService.getYearOverYear.mockResolvedValue({ years: [] });
+
+      await controller.getYearOverYear(mockReq, {
+        yearsToCompare: "2",
+        endYear: 2024,
+      });
+      expect(mockService.getYearOverYear).toHaveBeenLastCalledWith("user-1", {
+        startYear: 2023,
+        endYear: 2024,
+      });
+
+      await controller.getYearOverYear(mockReq, {
+        allTime: true,
+        endYear: 2026,
+      });
+      expect(mockService.getYearOverYear).toHaveBeenLastCalledWith("user-1", {
+        startYear: null,
+        endYear: 2026,
+      });
     });
   });
 
@@ -675,6 +791,30 @@ describe("BuiltInReportsController", () => {
         "2024-01-01",
         "2024-12-31",
         { accountIds: ["acct-1"] },
+      );
+    });
+
+    it("passes the period and the tag filter through", async () => {
+      mockService.getMonthlyCategoryBreakdown.mockResolvedValue({});
+
+      await controller.getMonthlyCategoryBreakdown(mockReq, {
+        startDate: "2024-01-01",
+        endDate: "2024-12-31",
+        period: "year",
+        tagKey: "cc",
+        tagValue: "home",
+      } as any);
+
+      expect(mockService.getMonthlyCategoryBreakdown).toHaveBeenCalledWith(
+        "user-1",
+        "2024-01-01",
+        "2024-12-31",
+        {
+          accountIds: undefined,
+          period: "year",
+          tagKey: "cc",
+          tagValue: "home",
+        },
       );
     });
   });
