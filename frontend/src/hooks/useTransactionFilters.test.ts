@@ -10,7 +10,8 @@ vi.mock('next/navigation', () => ({
   useSearchParams: () => mockSearchParams,
 }));
 
-vi.mock('@/lib/account-utils', () => ({
+vi.mock('@/lib/account-utils', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/account-utils')>()),
   isInvestmentBrokerageAccount: () => false,
 }));
 
@@ -26,12 +27,12 @@ vi.mock('@/lib/categoryUtils', async (importOriginal) => {
   };
 });
 
-import { useTransactionFilters } from './useTransactionFilters';
+import { budgetFloatFromLink, useTransactionFilters } from './useTransactionFilters';
 
-const incomeCategory = { id: 'cat-salary', name: 'Salary', isIncome: true, parentId: null };
-const incomeCategory2 = { id: 'cat-bonus', name: 'Bonus', isIncome: true, parentId: null };
-const expenseCategory = { id: 'cat-food', name: 'Food', isIncome: false, parentId: null };
-const expenseCategory2 = { id: 'cat-rent', name: 'Rent', isIncome: false, parentId: null };
+const incomeCategory = { id: 'cat-salary', name: 'Salary', categoryType: 'income' as const, parentId: null };
+const incomeCategory2 = { id: 'cat-bonus', name: 'Bonus', categoryType: 'income' as const, parentId: null };
+const expenseCategory = { id: 'cat-food', name: 'Food', categoryType: 'expense' as const, parentId: null };
+const expenseCategory2 = { id: 'cat-rent', name: 'Rent', categoryType: 'expense' as const, parentId: null };
 
 const allCategories = [incomeCategory, incomeCategory2, expenseCategory, expenseCategory2] as any[];
 
@@ -88,7 +89,7 @@ describe('useTransactionFilters - category type canonicalisation', () => {
   const manyCategories = Array.from({ length: 300 }, (_, i) => ({
     id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
     name: `Category ${i}`,
-    isIncome: i % 3 === 0,
+    categoryType: i % 3 === 0 ? ('income' as const) : ('expense' as const),
     parentId: null,
   })) as any[];
 
@@ -124,7 +125,7 @@ describe('useTransactionFilters - category type canonicalisation', () => {
   it('collapses an oversized list stored before the fix once categories load', () => {
     localStorage.setItem(
       'transactions.filter.categoryIds',
-      JSON.stringify(manyCategories.filter((c) => c.isIncome).map((c) => c.id)),
+      JSON.stringify(manyCategories.filter((c) => c.categoryType === 'income').map((c) => c.id)),
     );
     const { result } = renderHook(() =>
       useTransactionFilters({ ...defaultOptions, categories: manyCategories }),
@@ -193,6 +194,43 @@ describe('useTransactionFilters - URL/localStorage initialization', () => {
     expect(result.current.filterPayeeIds).toEqual(['p1']);
   });
 
+  it('reads excludePayeeIds as the payees hidden, an empty one as every payee', () => {
+    mockSearchParams = new URLSearchParams('excludePayeeIds=p1,p2');
+    const { result } = renderHook(() => useTransactionFilters(defaultOptions));
+    expect(result.current.filterPayeeIds).toEqual(['p1', 'p2']);
+    expect(result.current.filterPayeeExclude).toBe(true);
+
+    mockSearchParams = new URLSearchParams('excludePayeeIds=');
+    const { result: all } = renderHook(() => useTransactionFilters(defaultOptions));
+    expect(all.current.filterPayeeIds).toEqual([]);
+    expect(all.current.filterPayeeExclude).toBe(true);
+  });
+
+  it('writes an exclude selection as excludePayeeIds, even when it hides nobody', () => {
+    const { result } = renderHook(() => useTransactionFilters(defaultOptions));
+    const base = {
+      accountIds: [], categoryIds: [], tagIds: [], startDate: '', endDate: '', search: '',
+      amountFrom: '', amountTo: '', statuses: [], originalCurrencyCodes: [],
+      tagKey: '', tagKeyOp: 'hasValue', tagKeyValue: '', hasAttachments: '', payeeIds: [],
+    } as Parameters<ReturnType<typeof useTransactionFilters>['updateUrl']>[1];
+    act(() => result.current.updateUrl(1, { ...base, payeeIds: ['p1'], payeeExclude: true }));
+    let url = new URL(mockReplace.mock.calls.at(-1)?.[0], 'http://localhost');
+    expect(url.searchParams.get('excludePayeeIds')).toBe('p1');
+    expect(url.searchParams.has('payeeIds')).toBe(false);
+
+    act(() => result.current.updateUrl(1, { ...base, payeeIds: [], payeeExclude: true }));
+    url = new URL(mockReplace.mock.calls.at(-1)?.[0], 'http://localhost');
+    expect(url.searchParams.get('excludePayeeIds')).toBe('');
+  });
+
+  it('a plain payee list (a row click) leaves the exclude mode', () => {
+    mockSearchParams = new URLSearchParams('excludePayeeIds=p1');
+    const { result } = renderHook(() => useTransactionFilters(defaultOptions));
+    act(() => result.current.handlePayeeFilterClick('p2'));
+    expect(result.current.filterPayeeIds).toEqual(['p2']);
+    expect(result.current.filterPayeeExclude).toBe(false);
+  });
+
   it('initializes timePeriod to custom when start/end dates are in URL', () => {
     mockSearchParams = new URLSearchParams('startDate=2024-01-01&endDate=2024-12-31');
     const { result } = renderHook(() => useTransactionFilters(defaultOptions));
@@ -219,6 +257,138 @@ describe('useTransactionFilters - URL/localStorage initialization', () => {
     const { result } = renderHook(() => useTransactionFilters(defaultOptions));
     expect(result.current.highlightTransactionId).toBeNull();
     expect(result.current.targetTransactionIdRef.current).toBeNull();
+  });
+
+  it('honours an explicit accountStatus on a soft-navigation deep link', () => {
+    const id = '33333333-3333-4333-8333-333333333333';
+    localStorage.setItem('transactions.filter.accountStatus', JSON.stringify('closed'));
+    mockSearchParams = new URLSearchParams('accountIds=acc-1');
+    const { result, rerender } = renderHook(() => useTransactionFilters(defaultOptions));
+    expect(result.current.filterAccountStatus).toBe('closed');
+
+    act(() => {
+      mockSearchParams = new URLSearchParams(`targetTransactionId=${id}&accountStatus=all`);
+      rerender();
+    });
+
+    expect(result.current.highlightTransactionId).toBe(id);
+    expect(result.current.filterAccountStatus).toBe('');
+    // For this visit only: the saved preference is what the next visit reads.
+    expect(localStorage.getItem('transactions.filter.accountStatus')).toBe('"closed"');
+  });
+
+  const FILTERS = {
+    accountIds: ['acc-1'],
+    categoryIds: [],
+    payeeIds: [],
+    tagIds: [],
+    startDate: '',
+    endDate: '',
+    search: '',
+    amountFrom: '',
+    amountTo: '',
+    statuses: [],
+    originalCurrencyCodes: [],
+    tagKey: '',
+    tagKeyOp: 'hasValue',
+    tagKeyValue: '',
+    hasAttachments: '',
+  } as Parameters<ReturnType<typeof useTransactionFilters>['updateUrl']>[1];
+
+  it.each(['income', 'expense'])('retains the %s report side when paging and clears it with the filters', (side) => {
+    mockSearchParams = new URLSearchParams({ reportSide: side, startDate: '2025-09-01' });
+    const { result } = renderHook(() => useTransactionFilters(defaultOptions));
+    expect(result.current.reportSide).toBe(side);
+    expect(result.current.filterCategoryIds).toEqual([]);
+    act(() => result.current.updateUrl(2, FILTERS));
+    const url = new URL(mockReplace.mock.calls.at(-1)?.[0], 'http://localhost');
+    expect(url.searchParams.get('reportSide')).toBe(side);
+    expect(url.searchParams.get('page')).toBe('2');
+    act(() => result.current.clearFilters());
+    expect(result.current.reportSide).toBeUndefined();
+  });
+
+  it('keeps a budget float row when paging, counts it, and clears it with the filters (issue #2922)', () => {
+    mockSearchParams = new URLSearchParams({
+      floatBudgetId: '11111111-2222-4333-8444-555555555555',
+      floatCategoryId: '66666666-7777-4888-8999-aaaaaaaaaaaa',
+      startDate: '2026-01-01',
+    });
+    const { result } = renderHook(() => useTransactionFilters(defaultOptions));
+    expect(result.current.budgetFloat).toEqual({ budgetId: '11111111-2222-4333-8444-555555555555', categoryId: '66666666-7777-4888-8999-aaaaaaaaaaaa' });
+    // The link's own filters replace the stored ones; the float is one of them.
+    expect(result.current.filterCategoryIds).toEqual([]);
+    expect(result.current.activeFilterCount).toBe(2);
+    act(() => result.current.updateUrl(2, FILTERS));
+    const url = new URL(mockReplace.mock.calls.at(-1)?.[0], 'http://localhost');
+    expect(url.searchParams.get('floatBudgetId')).toBe('11111111-2222-4333-8444-555555555555');
+    expect(url.searchParams.get('floatCategoryId')).toBe('66666666-7777-4888-8999-aaaaaaaaaaaa');
+    act(() => result.current.clearFilters());
+    expect(result.current.budgetFloat).toBeUndefined();
+  });
+
+  it.each([
+    [{ floatBudgetId: 'not-a-uuid' }, undefined],
+    [{ floatCategoryId: '66666666-7777-4888-8999-aaaaaaaaaaaa' }, undefined],
+    [{ floatBudgetId: '11111111-2222-4333-8444-555555555555', floatCategoryId: 'Restaurants' }, undefined],
+    [{ floatBudgetId: '11111111-2222-4333-8444-555555555555', reportSide: 'expense' }, undefined],
+    [{ floatBudgetId: '11111111-2222-4333-8444-555555555555' }, { budgetId: '11111111-2222-4333-8444-555555555555' }],
+    [{ floatBudgetId: '11111111-2222-4333-8444-555555555555', floatCategoryId: 'uncategorized' }, { budgetId: '11111111-2222-4333-8444-555555555555', categoryId: 'uncategorized' }],
+  ])('reads the float filter from a link: %o', (params, expected) => {
+    expect(budgetFloatFromLink(new URLSearchParams(params))).toEqual(expected);
+  });
+
+  it('keeps a link-applied Show Accounts in the rewritten URL, so a reload still honours it', () => {
+    mockReplace.mockClear();
+    localStorage.setItem('transactions.filter.accountStatus', JSON.stringify('active'));
+    mockSearchParams = new URLSearchParams('accountIds=acc-1&accountStatus=all');
+    const { result } = renderHook(() => useTransactionFilters(defaultOptions));
+    act(() => result.current.updateUrl(1, FILTERS));
+    expect(mockReplace.mock.calls.at(-1)?.[0]).toContain('accountStatus=all');
+  });
+
+  it('adds no accountStatus to the URL when no link set one', () => {
+    mockReplace.mockClear();
+    mockSearchParams = new URLSearchParams('accountIds=acc-1');
+    const { result } = renderHook(() => useTransactionFilters(defaultOptions));
+    act(() => result.current.updateUrl(1, FILTERS));
+    expect(mockReplace.mock.calls.at(-1)?.[0]).not.toContain('accountStatus');
+  });
+
+  it('takes the link out of the URL once the reader overrules it', () => {
+    mockReplace.mockClear();
+    mockSearchParams = new URLSearchParams('accountIds=acc-1&accountStatus=all');
+    window.history.replaceState(null, '', '/transactions?accountIds=acc-1&accountStatus=all');
+    const { result } = renderHook(() => useTransactionFilters(defaultOptions));
+    act(() => result.current.setFilterAccountStatus('active'));
+    expect(mockReplace).toHaveBeenLastCalledWith('/transactions?accountIds=acc-1', { scroll: false });
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('goes back to the saved preference on Back to an entry with no link', () => {
+    localStorage.setItem('transactions.filter.accountStatus', JSON.stringify('active'));
+    mockSearchParams = new URLSearchParams('accountIds=acc-1&accountStatus=all');
+    const { result } = renderHook(() => useTransactionFilters(defaultOptions));
+    expect(result.current.filterAccountStatus).toBe('');
+    window.history.replaceState(null, '', '/transactions?accountIds=acc-1');
+    act(() => {
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    expect(result.current.filterAccountStatus).toBe('active');
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('saves the Show Accounts choice the reader makes after a link applied one', () => {
+    localStorage.setItem('transactions.filter.accountStatus', JSON.stringify('closed'));
+    mockSearchParams = new URLSearchParams('accountStatus=all');
+    const { result } = renderHook(() => useTransactionFilters(defaultOptions));
+    expect(localStorage.getItem('transactions.filter.accountStatus')).toBe('"closed"');
+
+    act(() => {
+      result.current.setFilterAccountStatus('active');
+    });
+
+    expect(localStorage.getItem('transactions.filter.accountStatus')).toBe('"active"');
   });
 
   it('applies a targetTransactionId that arrives via soft navigation while mounted', () => {
@@ -366,6 +536,7 @@ describe('useTransactionFilters - entity deep-link watcher', () => {
 
     expect(result.current.filterAccountIds).toEqual([accountUuid]);
     expect(result.current.filterAccountStatus).toBe('');
+    expect(localStorage.getItem('transactions.filter.accountStatus')).toBe('"active"');
   });
 
   it('applies a categoryId deep link, including the special pseudo-categories', () => {
@@ -544,11 +715,53 @@ describe('useTransactionFilters - derived data and options', () => {
     expect(unsorted.map(a => a.id)).toEqual(['a3', 'a1']);
   });
 
+  it('lists favourite accounts first under the switcher\'s section headings', () => {
+    const mixed = [
+      { id: 'a1', name: 'Alpha Bank', isClosed: false, isFavourite: false } as any,
+      { id: 'a2', name: 'Zebra Credit Union', isClosed: false, isFavourite: true, favouriteSortOrder: 1 } as any,
+      { id: 'a3', name: 'Mid Savings', isClosed: false, isFavourite: true, favouriteSortOrder: 0 } as any,
+    ];
+    const { result } = renderHook(() =>
+      useTransactionFilters({ ...defaultOptions, accounts: mixed } as any),
+    );
+
+    expect(
+      result.current.accountFilterOptions.map(o => [o.label, o.group]),
+    ).toEqual([
+      ['Mid Savings', 'Favourites'],
+      ['Zebra Credit Union', 'Favourites'],
+      ['Alpha Bank', 'Other accounts'],
+    ]);
+  });
+
+  it('leaves the account list unsectioned when nothing is a favourite', () => {
+    const { result } = renderHook(() =>
+      useTransactionFilters({
+        ...defaultOptions,
+        accounts: [{ id: 'a1', name: 'Alpha Bank', isClosed: false } as any],
+      } as any),
+    );
+
+    expect(result.current.accountFilterOptions[0].group).toBeUndefined();
+  });
+
   it('sorts payees alphabetically and excludes inactive', () => {
     const { result } = renderHook(() => useTransactionFilters({ ...defaultOptions, payees } as any));
     const labels = result.current.payeeFilterOptions.map(o => o.label);
     expect(labels).toEqual(['Alpha', 'Beta']);
     expect(labels.includes('Gamma')).toBe(false);
+  });
+
+  it('offers an inactive payee the filter names, and every payee in "all except" mode', () => {
+    const { result } = renderHook(() => useTransactionFilters({ ...defaultOptions, payees } as any));
+    act(() => result.current.setFilterPayeeSelection(['p3'], false));
+    expect(result.current.payeeFilterOptions.map(o => o.label)).toEqual(['Alpha', 'Beta', 'Gamma']);
+
+    act(() => result.current.setFilterPayeeSelection([], true));
+    expect(result.current.payeeFilterOptions.map(o => o.label)).toEqual(['Alpha', 'Beta', 'Gamma']);
+
+    act(() => result.current.setFilterPayeeSelection([], false));
+    expect(result.current.payeeFilterOptions.map(o => o.label)).toEqual(['Alpha', 'Beta']);
   });
 
   it('sorts tag options alphabetically', () => {
@@ -582,6 +795,38 @@ describe('useTransactionFilters - derived data and options', () => {
     mockSearchParams = new URLSearchParams('startDate=2024-01-01&endDate=2024-12-31&search=foo&amountFrom=1&amountTo=2&accountIds=a1');
     const { result } = renderHook(() => useTransactionFilters({ ...defaultOptions, accounts } as any));
     expect(result.current.activeFilterCount).toBe(6);
+  });
+
+  it('does not count a tag-key contains / notContains until it has a term, as the server reads it', () => {
+    const { result } = renderHook(() => useTransactionFilters(defaultOptions));
+    act(() => {
+      result.current.setFilterTagKey('country');
+    });
+    // hasValue (the default) needs no term.
+    expect(result.current.activeFilterCount).toBe(1);
+
+    act(() => {
+      result.current.setFilterTagKeyOp('notContains');
+    });
+    expect(result.current.activeFilterCount).toBe(0);
+
+    act(() => {
+      result.current.setFilterTagKeyValue('   ');
+    });
+    expect(result.current.activeFilterCount).toBe(0);
+
+    act(() => {
+      result.current.setFilterTagKeyValue('usa');
+    });
+    expect(result.current.activeFilterCount).toBe(1);
+  });
+
+  it('does not count a whitespace-only tag key', () => {
+    const { result } = renderHook(() => useTransactionFilters(defaultOptions));
+    act(() => {
+      result.current.setFilterTagKey('   ');
+    });
+    expect(result.current.activeFilterCount).toBe(0);
   });
 });
 

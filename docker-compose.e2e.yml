@@ -2,8 +2,8 @@
 #
 # Unlike docker-compose.dev.yml this file:
 #   - inlines every env value (no .env required) using throwaway test defaults
-#   - does NOT bind-mount host source; the development image targets already
-#     bake in the source + node_modules, so runs are reproducible in CI
+#   - does NOT bind-mount host source; both test images already contain the
+#     compiled application, so runs are reproducible in CI
 #   - exposes healthchecks on every service so `docker compose up --wait`
 #     blocks until the app is actually ready to serve traffic
 #
@@ -67,7 +67,7 @@ x-backend: &backend
   build:
     context: .
     dockerfile: backend/Dockerfile
-    target: development
+    target: e2e
   image: monize-e2e-backend:local
   depends_on:
     postgres:
@@ -78,16 +78,13 @@ x-backend: &backend
     # Automatic backups. One volume for both replicas: this is what makes
     # BACKUP_SHARED_VOLUME=true above a fact rather than a claim.
     - backup-data:/data/backups
-  # Build once, then run the compiled output directly. `start:dev` (nest
-  # --watch) would recompile the whole app a second time, roughly doubling
-  # boot time on a 2-core CI runner -- and E2E needs no file watching.
-  #
+  # The image already contains the compiled backend.
   # Both replicas run db-init and db-migrate. That is deliberate: they take the
   # lifecycle advisory lock and re-read their state after acquiring it
   # (backend/src/common/db/advisory-locks.ts), so two containers starting
   # together against one database is itself part of what the cluster shard
   # proves.
-  command: sh -c "npm run build && node dist/db-init.js && node dist/db-migrate.js && node dist/main.js"
+  command: sh -c "node dist/db-init.js && node dist/db-migrate.js && node dist/main.js"
   healthcheck:
     test:
       ["CMD-SHELL", "wget -q -O /dev/null http://localhost:3000/api/v1/health || exit 1"]
@@ -98,12 +95,26 @@ x-backend: &backend
 
 services:
   postgres:
-    image: mirror.gcr.io/library/postgres:16-alpine@sha256:16bc17c64a573ef34162af9298258d1aec548232985b33ed7b1eac33ba35c229
+    image: mirror.gcr.io/library/postgres:18-alpine@sha256:b6972e1115a4ff8eba5d7f7d19184926d1e16d7d1136ae1e1a7ebf286da0f015
     environment:
       POSTGRES_DB: monize
       POSTGRES_USER: monize_user
       POSTGRES_PASSWORD: monize_password
       POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=en_US.UTF-8"
+    # Throwaway data, as in the integration jobs (.github/workflows/ci.yml): the
+    # data directory lives in memory and nothing waits on a disk flush. From
+    # PostgreSQL 18 PGDATA is /var/lib/postgresql/18/docker, so the tmpfs is the
+    # parent directory.
+    tmpfs:
+      - /var/lib/postgresql
+    command:
+      - postgres
+      - -c
+      - fsync=off
+      - -c
+      - synchronous_commit=off
+      - -c
+      - full_page_writes=off
     networks:
       - e2e-network
     healthcheck:
@@ -160,16 +171,26 @@ services:
       timeout: 5s
       retries: 20
 
+  # The production standalone `next build` output plus the CI bundle report.
+  # Under the dev server every shard compiled each page on its
+  # first visit and ran React's development checks on every render, so test
+  # time went to the compiler: its stalls were the suite's first-attempt
+  # failures, and the 10s service-worker fallback fired against pages still
+  # compiling. CI builds the image once for all test jobs.
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
-      target: development
+      target: production
+      args:
+        REPORT_BUNDLE_SIZES: "true"
+    # Pinned like the backend's, so CI can build it once, `docker save` it and
+    # load it in every E2E shard under the name this file expects.
+    image: monize-e2e-frontend:local
     depends_on:
       backend:
         condition: service_healthy
     environment:
-      NODE_ENV: development
       # The single backend by default; the load balancer in the cluster shard.
       # Not a `depends_on` on api-lb: that service lives in a profile, and a
       # dependency across a profile boundary is a startup-order hazard for the
@@ -181,9 +202,11 @@ services:
       - "3001:3000"
     networks:
       - e2e-network
+    # 127.0.0.1 for the reason api-lb gives: the standalone server binds
+    # HOSTNAME=0.0.0.0, IPv4 only, and `localhost` resolves to ::1 first here.
     healthcheck:
       test:
-        ["CMD-SHELL", "wget -q -O /dev/null http://localhost:3000/login || exit 1"]
+        ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/login || exit 1"]
       interval: 10s
       timeout: 10s
       retries: 50

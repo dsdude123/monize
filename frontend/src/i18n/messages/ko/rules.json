@@ -4,7 +4,8 @@
     "subtitle": "거래가 생성되거나 가져올 때 태그, 카테고리, 수취인을 자동으로 채웁니다",
     "createButton": "규칙 만들기",
     "loading": "규칙을 불러오는 중...",
-    "totalCount": "{count, plural, other {규칙 #개}}"
+    "totalCount": "{count, plural, other {규칙 #개}}",
+    "eyebrow": "자동화"
   },
   "empty": {
     "title": "아직 규칙이 없습니다",
@@ -232,10 +233,16 @@
       "directionFrom": "수입: 돈이 다른 계좌에서 옵니다",
       "clearCategory": "카테고리 지우기",
       "clearCategoryHelp": "이체에는 카테고리가 없습니다. 거래가 이미 가진 카테고리를 유지하려면 끄세요.",
+      "convertCategory": "이체 카테고리(선택 사항)",
       "splitPayee": "거래의 수취인(선택)",
-      "splitHint": "각 부분은 위 패턴의 캡처에서 금액을 가져오거나 나머지를 가져갑니다. 부분의 합이 거래 금액과 같아야 하며, 그렇지 않으면 규칙이 거래를 그대로 둡니다.",
-      "splitNoCaptures": "아직 정의된 캡처가 없습니다. 위 패턴에서 이름을 중괄호로 묶으면(예: PRINCIPAL: {example}) 여기서 금액으로 사용할 수 있습니다.",
+      "splitHint": "각 부분은 고정 금액, 거래의 비율, 위 패턴의 캡처에서 가져온 금액, 또는 나머지를 가져갑니다. 부분의 합이 거래 금액과 같아야 하며, 그렇지 않으면 규칙이 거래를 그대로 둡니다.",
+      "splitNoCaptures": "거래 텍스트에서 금액을 가져오려면 위 패턴에 이름을 중괄호로 넣고(예: PRINCIPAL: {example}) 여기에서 금액으로 선택하세요.",
       "partAmountPlaceholder": "금액 선택...",
+      "partFixed": "고정 금액",
+      "partPercent": "거래의 비율",
+      "partFixedValue": "고정 금액",
+      "partPercentValue": "비율",
+      "partPercentSuffix": "%",
       "partRest": "나머지",
       "partAccount": "계좌",
       "partPayee": "다른 쪽의 수취인(선택)",
@@ -248,6 +255,8 @@
       "splitGuidePart1": "부분 1: {first}을(를) 대출 계좌로의 이체로",
       "splitGuidePart2": "부분 2: {second}을(를) “대출: 이자” 카테고리로",
       "splitGuideResult": "-1500.75의 결과: -1200.50이 대출 계좌로 이체되고 -300.25는 이자 지출이 됩니다.",
+      "splitGuideFixedTitle": "텍스트에 금액이 없을 때",
+      "splitGuideFixed": "부분에 “고정 금액” 또는 “거래의 비율”을 선택하고 숫자를 입력하며, 남은 금액을 가져갈 부분에는 “나머지”를 선택하세요. 모든 부분이 비율이면 합계가 정확히 100%여야 하고, 그렇지 않으면 합계가 100% 미만이고 한 부분이 나머지를 가져가야 합니다. 예를 들어 -150.00의 경우: 100.00은 보험, 30.00은 수수료, 나머지 -20.00은 기타로 나눕니다.",
       "splitGuideTip": "팁: 이미 대조된 예전 거래가 바뀌지 않도록 “적용 기간”에 시작일을 설정하고, 저장하기 전에 테스트 패널을 사용하세요.",
       "convertGuide": "지출은 선택한 계좌로의 이체가 되고, 수입은 그 계좌에서의 이체가 됩니다. 상대 계좌의 잔액만 변경됩니다. 팁: 예전 거래가 바뀌지 않도록 “적용 기간”을 사용하세요.",
       "splitGuideName1": "wongeum",
@@ -277,7 +286,8 @@
         "interestCategory": "이자 범주(선택 사항)",
         "interestCategoryPlaceholder": "대출 자체의 이자 범주",
         "autoPostTitle": "대출의 예약된 결제가 자동으로 등록됩니다",
-        "autoPostBody": "이 대출의 예약된 결제는 자동 등록이 켜져 있어, 그것과 이 규칙이 처리하는 은행 출금이 같은 할부금을 지불하게 됩니다. 예약된 결제의 자동 등록을 끄세요."
+        "autoPostBody": "이 대출의 예약된 결제는 자동 등록이 켜져 있어, 그것과 이 규칙이 처리하는 은행 출금이 같은 할부금을 지불하게 됩니다. 예약된 결제의 자동 등록을 끄세요.",
+        "autoPostBodyOccurrence": "이 대출의 예약된 결제 중 다가오는 할부금이 자동 등록으로 설정되어 있어, 그것과 이 규칙이 처리하는 은행 출금이 모두 그 할부금을 지불할 수 있습니다. 발생 편집에서 그 할부금의 자동 등록을 끄세요."
       }
     },
     "actionTypes": {
@@ -347,6 +357,7 @@
         "UNKNOWN_CAPTURE": "이 규칙의 어떤 조건도 정의하지 않은 캡처를 사용합니다.",
         "LOOKS_LIKE_REGEX": "정규식은 지원하지 않습니다. | \\ 및 [xy] 같은 짧은 대괄호 클래스는 일반 문자로 취급되므로 정규식으로 쓴 패턴은 의도한 대상과 일치하지 않습니다. 여러 텍스트 중 하나와 일치시키려면 “다음 중 하나라도” 그룹을 추가하고 텍스트마다 조건을 하나씩 넣으세요.",
         "PATTERN_WITHOUT_WILDCARD": "*가 없으면 이 패턴은 텍스트 전체와 같아야 합니다. 텍스트 전체에는 “다음과 같음”, 일부에는 “다음을 포함함” 연산자를 쓰거나 텍스트를 *로 감싸세요. 예: *커피*",
+        "SPLIT_PERCENT_TOTAL": "모든 부분이 비율이면 합계가 정확히 100%여야 합니다. 그렇지 않으면 합계가 100% 미만이고 한 부분이 나머지를 가져가야 합니다.",
         "REFERENCE_NOT_FOUND": "여기에서 선택한 항목이 더 이상 존재하지 않습니다. 다른 항목을 선택하세요.",
         "NAME_REQUIRED": "규칙 이름을 입력하세요.",
         "UNKNOWN": "이 부분은 올바르지 않습니다."
@@ -456,7 +467,7 @@
     },
     "skipReasons": {
       "reconciled_locked": "조정되어 잠겨 있습니다",
-      "transfer_leg_category": "이체이며 이체에는 카테고리가 없습니다",
+      "transfer_category_on_category_row": "이체가 아니며, 이체 카테고리는 이체에만 사용할 수 있습니다",
       "split_category": "분할되어 있어 카테고리가 분할 항목에 속합니다",
       "cross_owner_transfer_payee": "다른 소유자에게 보내는 이체이며, 이 규칙으로 그 수취인을 변경할 수 없습니다",
       "empty_render": "작업의 텍스트가 비어 버렸기 때문",
@@ -471,6 +482,7 @@
       "transfer_account_unavailable": "이체 계좌를 사용할 수 없습니다(삭제되었거나 내 계좌가 아님)",
       "transfer_currency_mismatch": "이체 계좌의 통화가 다릅니다",
       "split_amount_unparseable": "텍스트의 금액을 숫자로 읽을 수 없습니다",
+      "split_amount_precision": "금액의 소수 자릿수가 통화의 자릿수보다 많습니다",
       "split_sum_mismatch": "부분의 합이 금액과 맞지 않습니다",
       "split_too_few_parts": "0 금액을 제외하면 부분이 2개 미만입니다",
       "row_from_scheduled_posting": "대출의 예약된 결제에서 등록되어 그 할부금이 이미 지불되었기 때문",
@@ -516,6 +528,7 @@
     },
     "errors": {
       "PREVIEW_CHANGED": "미리보기 이후 거래 또는 규칙이 변경되었습니다. 새 미리보기를 확인하고 다시 실행하세요.",
+      "PREVIEW_CHANGED_TARGET_ACCOUNT": "미리보기 이후 이 규칙이 돈을 옮기는 계좌가 해지되었거나 삭제되었습니다. 새 미리보기를 확인한 후 다시 실행하세요.",
       "RUN_TOO_LARGE": "이 실행은 변경하는 거래가 너무 많아 한 번에 되돌릴 수 없습니다. 계정이나 날짜를 좁혀서 다시 시도하세요.",
       "INVALID_RULE": "이 규칙은 유효하지 않아 실행할 수 없습니다. 먼저 규칙을 열어 복구하세요.",
       "DATE_RANGE_INVALID": "시작일은 종료일보다 늦을 수 없습니다.",

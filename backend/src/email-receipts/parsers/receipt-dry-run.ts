@@ -37,8 +37,7 @@ import { loadReceiptCandidates } from "../pipeline/receipt-candidates";
 import { ReceiptSourceLines } from "../pipeline/receipt-source-lines";
 import { readTradeEmail } from "../pipeline/trade-reading";
 import type { DraftComponentReader } from "./component-draft";
-
-const MONEY_UNITS = 10_000;
+import { FIAT_MONEY_DECIMALS, moneyUnits } from "../../common/round.util";
 
 /** The parts of a stored email a dry run reads. */
 export interface DryRunReceipt {
@@ -162,6 +161,10 @@ const EMPTY_TRACE: ReceiptTrace = {
  * candidates to the component search: the user's stored emails read with the
  * unsaved component profiles, which replace the stored component of the same email
  * and are chosen among exactly as stored ones are (linked receipts spec 10a).
+ *
+ * `options.match: false` (the profile editor's live preview) stops before the
+ * bank-transaction search: the reading, the settlement join and the component
+ * reads are the same, and the result says no candidates were considered.
  */
 export async function dryRunReceipt(
   m: EntityManager,
@@ -170,6 +173,7 @@ export async function dryRunReceipt(
   receipt: DryRunReceipt,
   payee: DryRunPayee | null,
   componentDrafts?: DraftComponentReader,
+  options: { match?: boolean } = {},
 ): Promise<ReceiptDryRun> {
   if (definition.trade) {
     return dryRunTrade(m, userId, definition, definition.trade, receipt);
@@ -261,6 +265,20 @@ export async function dryRunReceipt(
         several: part?.several ?? 0,
       };
     });
+  }
+  if (options.match === false) {
+    return {
+      parsed,
+      trace: read.trace,
+      outcome: read.outcome,
+      effectiveDate,
+      purchaseDate,
+      matchConfig,
+      candidates: [],
+      match: { kind: "unmatched", considered: 0, attempts: [] },
+      hit: undefined,
+      ...(links ? { links } : {}),
+    };
   }
   const candidates = await loadReceiptCandidates(
     m,
@@ -466,7 +484,8 @@ export function compareWithExpected(
   const paid = receiptMatchAmount(parsed);
   const total =
     paid !== null &&
-    Math.abs(Math.round(Math.abs(expected.amount) * MONEY_UNITS) - paid) <=
-      matchConfig.toleranceUnits;
+    Math.abs(
+      moneyUnits(Math.abs(expected.amount), FIAT_MONEY_DECIMALS) - paid,
+    ) <= matchConfig.toleranceUnits;
   return { date, total, agrees: date && total };
 }

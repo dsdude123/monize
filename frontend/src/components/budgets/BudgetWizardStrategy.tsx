@@ -8,12 +8,18 @@ import { DateInput } from '@/components/ui/DateInput';
 import { CurrencyInput } from '@/components/ui/CurrencyInput';
 import { NumericInput } from '@/components/ui/NumericInput';
 import { Select } from '@/components/ui/Select';
-import { STRATEGY_LABELS } from './utils/budget-labels';
+import { InfoTooltip } from '@/components/ui/InfoTooltip';
+import { strategyLabel } from './utils/budget-labels';
+import { TransfersInAsIncomeToggle } from './TransfersInAsIncomeToggle';
 import { getCurrencySymbol } from '@/lib/format';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import type { WizardState } from './BudgetWizard';
 import type { RolloverType } from '@/types/budget';
 import type { Account } from '@/types/account';
+import { CARD_CLASS } from '@/components/ui/Card';
+import { wizardCategoryRows } from './utils/wizard-rollups';
+import { BudgetWizardFloat } from './BudgetWizardFloat';
+import { floatAmountAsPercent, suggestedFloatAmount } from './utils/wizard-float';
 
 interface BudgetWizardStrategyProps {
   state: WizardState;
@@ -47,7 +53,7 @@ export function BudgetWizardStrategy({
   const expenseCategories = useMemo(() => {
     const result: Array<{ id: string; name: string; flexGroup: string | null }> = [];
     if (!state.analysisResult) return result;
-    for (const cat of state.analysisResult.categories) {
+    for (const cat of wizardCategoryRows(state.analysisResult, state.foldedCategoryIds)) {
       if (cat.isIncome) continue;
       const selected = state.selectedCategories.get(cat.categoryId);
       if (!selected) continue;
@@ -58,7 +64,25 @@ export function BudgetWizardStrategy({
       });
     }
     return result;
-  }, [state.analysisResult, state.selectedCategories]);
+  }, [state.analysisResult, state.foldedCategoryIds, state.selectedCategories]);
+
+  // What the float would have counted over the analysis: the Expense
+  // categories left without a line and the uncategorized outflows.
+  const floatSuggestion = useMemo(() => {
+    const amount = suggestedFloatAmount(
+      state.analysisResult,
+      state.selectedCategories,
+      state.currencyCode,
+    );
+    if (amount === null || !state.incomeLinked) return amount;
+    return floatAmountAsPercent(amount, state.baseIncome);
+  }, [
+    state.analysisResult,
+    state.selectedCategories,
+    state.currencyCode,
+    state.incomeLinked,
+    state.baseIncome,
+  ]);
 
   const handleRolloverChange = (rolloverType: string) => {
     const newRollover = rolloverType as RolloverType;
@@ -123,6 +147,7 @@ export function BudgetWizardStrategy({
         incomeLinked: checked,
         selectedCategories: updatedCategories,
         selectedTransfers: updatedTransfers,
+        ...(state.float ? { float: { ...state.float, amount: convert(state.float.amount) } } : {}),
       });
     } else {
       updateState({ incomeLinked: checked });
@@ -156,7 +181,7 @@ export function BudgetWizardStrategy({
       </h3>
 
       {/* Budget Details */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6 space-y-4">
+      <div className={`${CARD_CLASS} p-6 space-y-4`}>
         <h4 className="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wide">
           {t('wizardStrategy.sections.budgetDetails')}
         </h4>
@@ -199,7 +224,7 @@ export function BudgetWizardStrategy({
         {/* Strategy summary */}
         <div className="bg-blue-50 dark:bg-blue-900/20 rounded-lg p-4">
           <div className="text-sm font-medium text-blue-700 dark:text-blue-300">
-            {t('wizardStrategy.strategyPrefix', { strategy: state.strategy ? (STRATEGY_LABELS[state.strategy] ?? state.strategy) : t('wizardStrategy.strategyNotSelected') })}
+            {t('wizardStrategy.strategyPrefix', { strategy: state.strategy ? strategyLabel(t, state.strategy) : t('wizardStrategy.strategyNotSelected') })}
           </div>
           <div className="text-sm text-blue-600 dark:text-blue-400 mt-1">
             {state.strategy && t(`wizardStrategy.strategyDescriptions.${state.strategy}`)}
@@ -208,7 +233,7 @@ export function BudgetWizardStrategy({
       </div>
 
       {/* Income Linking */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6 space-y-4">
+      <div className={`${CARD_CLASS} p-6 space-y-4`}>
         <h4 className="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wide">
           {t('wizardStrategy.sections.income')}
         </h4>
@@ -249,9 +274,10 @@ export function BudgetWizardStrategy({
       </div>
 
       {/* Rollover Rules */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6 space-y-4">
-        <h4 className="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wide">
+      <div className={`${CARD_CLASS} p-6 space-y-4`}>
+        <h4 className="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wide flex items-center">
           {t('wizardStrategy.sections.rolloverRules')}
+          <InfoTooltip text={t('wizardStrategy.rolloverTooltip')} learnMore="budgetRollover" />
         </h4>
 
         <Select
@@ -266,8 +292,17 @@ export function BudgetWizardStrategy({
         </p>
       </div>
 
+      {/* Float */}
+      <BudgetWizardFloat
+        float={state.float ?? null}
+        currencyCode={state.currencyCode}
+        incomeLinked={state.incomeLinked}
+        suggestedAmount={floatSuggestion}
+        onChange={(float) => updateState({ float })}
+      />
+
       {/* Alert Thresholds */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6 space-y-4">
+      <div className={`${CARD_CLASS} p-6 space-y-4`}>
         <h4 className="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wide">
           {t('wizardStrategy.sections.alertThresholds')}
         </h4>
@@ -321,7 +356,7 @@ export function BudgetWizardStrategy({
 
       {/* Flex Groups */}
       {expenseCategories.length > 0 && (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6 space-y-4">
+        <div className={`${CARD_CLASS} p-6 space-y-4`}>
           <div className="flex items-center justify-between">
             <h4 className="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wide">
               {t('wizardStrategy.sections.flexGroups')}
@@ -384,9 +419,10 @@ export function BudgetWizardStrategy({
 
       {/* Excluded Accounts */}
       {activeAccounts.length > 0 && (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6 space-y-4">
-          <h4 className="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wide">
+        <div className={`${CARD_CLASS} p-6 space-y-4`}>
+          <h4 className="text-sm font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wide flex items-center">
             {t('wizardStrategy.sections.excludedAccounts')}
+            <InfoTooltip text={t('wizardStrategy.excludedAccountsTooltip')} learnMore="budgetExcludedAccounts" />
           </h4>
 
           <p className="text-xs text-gray-500 dark:text-gray-400">
@@ -425,12 +461,23 @@ export function BudgetWizardStrategy({
               {t('wizardStrategy.excludedCount', { count: state.excludedAccountIds.length })}
             </div>
           )}
+
+          <TransfersInAsIncomeToggle
+            checked={state.transfersInAsIncome}
+            onChange={(checked) => updateState({ transfersInAsIncome: checked })}
+            excludedCount={state.excludedAccountIds.length}
+          />
         </div>
       )}
 
       {/* Category count */}
       <div className="text-sm text-gray-500 dark:text-gray-400 text-center">
-        {t('wizardStrategy.categoriesAndTransfers', { categories: String(state.selectedCategories.size), transfers: String(state.selectedTransfers.size) })}
+        {t('wizardStrategy.categoriesAndTransfers', {
+          categories: String(state.selectedCategories.size),
+          transfers: String(
+            state.selectedTransfers.size + (state.selectedIncomeTransfers?.size ?? 0),
+          ),
+        })}
       </div>
 
       {/* Actions */}

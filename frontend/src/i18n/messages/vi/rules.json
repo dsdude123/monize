@@ -4,7 +4,8 @@
     "subtitle": "Tự động điền thẻ, danh mục và người nhận khi một giao dịch được tạo hoặc nhập",
     "createButton": "Tạo quy tắc",
     "loading": "Đang tải quy tắc...",
-    "totalCount": "{count, plural, other {# quy tắc}}"
+    "totalCount": "{count, plural, other {# quy tắc}}",
+    "eyebrow": "Tự động hóa"
   },
   "empty": {
     "title": "Chưa có quy tắc nào",
@@ -232,10 +233,16 @@
       "directionFrom": "Thu: tiền đến từ tài khoản khác",
       "clearCategory": "Xóa danh mục",
       "clearCategoryHelp": "Giao dịch chuyển khoản không có danh mục. Tắt để giữ danh mục mà giao dịch đã có.",
+      "convertCategory": "Danh mục cho khoản chuyển (tùy chọn)",
       "splitPayee": "Người nhận của giao dịch (tùy chọn)",
-      "splitHint": "Mỗi phần lấy số tiền từ một giá trị bắt được trong các mẫu ở trên, hoặc lấy phần còn lại. Các phần phải cộng lại bằng số tiền của giao dịch, nếu không quy tắc sẽ bỏ qua giao dịch đó.",
-      "splitNoCaptures": "Chưa có giá trị bắt nào được định nghĩa. Hãy đặt một tên trong dấu ngoặc nhọn ở một mẫu phía trên, ví dụ PRINCIPAL: {example}, để dùng làm số tiền ở đây.",
+      "splitHint": "Mỗi phần lấy một số tiền cố định, một tỷ lệ phần trăm của giao dịch, số tiền từ một giá trị bắt được trong các mẫu ở trên, hoặc phần còn lại. Tổng các phần phải bằng số tiền của giao dịch, nếu không quy tắc sẽ giữ nguyên giao dịch.",
+      "splitNoCaptures": "Để lấy số tiền từ văn bản của giao dịch, hãy đặt một tên trong dấu ngoặc nhọn ở một mẫu phía trên, ví dụ PRINCIPAL: {example}, rồi chọn nó làm số tiền ở đây.",
       "partAmountPlaceholder": "Chọn số tiền...",
+      "partFixed": "Số tiền cố định",
+      "partPercent": "Tỷ lệ phần trăm của giao dịch",
+      "partFixedValue": "Số tiền cố định",
+      "partPercentValue": "Tỷ lệ phần trăm",
+      "partPercentSuffix": "%",
       "partRest": "Phần còn lại",
       "partAccount": "Tài khoản",
       "partPayee": "Người nhận của phía còn lại (tùy chọn)",
@@ -248,6 +255,8 @@
       "splitGuidePart1": "Phần 1: {first} dưới dạng chuyển khoản sang tài khoản khoản vay",
       "splitGuidePart2": "Phần 2: {second} dưới dạng danh mục “Khoản vay: Lãi”",
       "splitGuideResult": "Kết quả cho -1500,75: -1200,50 được chuyển sang tài khoản khoản vay và -300,25 chi phí lãi.",
+      "splitGuideFixedTitle": "Khi văn bản không có số tiền",
+      "splitGuideFixed": "Chọn “Số tiền cố định” hoặc “Tỷ lệ phần trăm của giao dịch” cho một phần và nhập số, và “Phần còn lại” cho phần nhận số tiền còn lại. Khi mọi phần đều là tỷ lệ phần trăm, tổng của chúng phải đúng bằng 100%; nếu không, tổng phải nhỏ hơn 100% và một phần phải lấy phần còn lại. Ví dụ, với -150.00: 100.00 vào Bảo hiểm, 30.00 vào Phí và phần còn lại, -20.00, vào Khác.",
       "splitGuideTip": "Mẹo: đặt ngày bắt đầu trong “Hoạt động trong khoảng” để không thay đổi các giao dịch cũ đã đối chiếu, và dùng bảng Kiểm tra trước khi lưu.",
       "convertGuide": "Một khoản chi trở thành chuyển khoản sang tài khoản bạn chọn, và một khoản thu trở thành chuyển khoản từ tài khoản đó. Chỉ số dư của tài khoản kia thay đổi. Mẹo: dùng “Hoạt động trong khoảng” để không thay đổi các giao dịch cũ.",
       "splitGuideName1": "goc",
@@ -277,7 +286,8 @@
         "interestCategory": "Danh mục lãi (không bắt buộc)",
         "interestCategoryPlaceholder": "Danh mục lãi riêng của khoản vay",
         "autoPostTitle": "Khoản thanh toán theo lịch của khoản vay tự đăng",
-        "autoPostBody": "Tự động đăng đang được bật cho khoản thanh toán theo lịch của khoản vay này, vì vậy nó và khoản ghi nợ ngân hàng mà quy tắc này thanh toán sẽ cùng trả cho một kỳ trả góp. Hãy tắt tự động đăng trên khoản thanh toán theo lịch."
+        "autoPostBody": "Tự động đăng đang được bật cho khoản thanh toán theo lịch của khoản vay này, vì vậy nó và khoản ghi nợ ngân hàng mà quy tắc này thanh toán sẽ cùng trả cho một kỳ trả góp. Hãy tắt tự động đăng trên khoản thanh toán theo lịch.",
+        "autoPostBodyOccurrence": "Một kỳ trả góp sắp tới của khoản thanh toán theo lịch của khoản vay này được đặt tự đăng, vì vậy nó và khoản ghi nợ ngân hàng mà quy tắc này thanh toán đều có thể trả kỳ đó. Hãy tắt tự động đăng cho kỳ đó trong Chỉnh sửa lần xuất hiện."
       }
     },
     "actionTypes": {
@@ -347,6 +357,7 @@
         "UNKNOWN_CAPTURE": "Mục này dùng một giá trị bắt mà không điều kiện nào của quy tắc này định nghĩa.",
         "LOOKS_LIKE_REGEX": "Biểu thức chính quy không được hỗ trợ: | \\ và các lớp ngoặc vuông ngắn như [xy] được coi là ký tự thông thường, nên mẫu viết như regex không bao giờ khớp với ý định. Để khớp một trong nhiều văn bản, hãy thêm nhóm “Bất kỳ điều nào sau đây” và đặt vào đó một điều kiện cho mỗi văn bản.",
         "PATTERN_WITHOUT_WILDCARD": "Không có * thì mẫu này phải bằng toàn bộ văn bản. Dùng toán tử “là” cho toàn bộ văn bản, “chứa” cho một phần, hoặc đặt * quanh văn bản, ví dụ *cà phê*.",
+        "SPLIT_PERCENT_TOTAL": "Khi mọi phần đều là tỷ lệ phần trăm, tổng của chúng phải đúng bằng 100%. Nếu không, tổng phải nhỏ hơn 100% và một phần phải lấy phần còn lại.",
         "REFERENCE_NOT_FOUND": "Một mục được chọn ở đây không còn tồn tại. Hãy chọn mục khác.",
         "NAME_REQUIRED": "Hãy nhập tên cho quy tắc.",
         "UNKNOWN": "Phần này không hợp lệ."
@@ -456,7 +467,7 @@
     },
     "skipReasons": {
       "reconciled_locked": "đã đối chiếu và bị khóa",
-      "transfer_leg_category": "là giao dịch chuyển khoản, không có danh mục",
+      "transfer_category_on_category_row": "đây không phải là chuyển khoản, và danh mục chuyển khoản chỉ dùng được cho chuyển khoản",
       "split_category": "đã được chia nhỏ nên danh mục thuộc về các phần chia",
       "cross_owner_transfer_payee": "là chuyển khoản cho chủ sở hữu khác, người nhận của nó quy tắc này không được thay đổi",
       "empty_render": "văn bản của một hành động bị trống đối với nó",
@@ -471,6 +482,7 @@
       "transfer_account_unavailable": "tài khoản chuyển khoản không khả dụng (đã bị xóa hoặc không phải của bạn)",
       "transfer_currency_mismatch": "tài khoản chuyển khoản dùng loại tiền tệ khác",
       "split_amount_unparseable": "không đọc được một số tiền trong văn bản của nó thành số",
+      "split_amount_precision": "một số tiền có nhiều chữ số thập phân hơn đơn vị tiền tệ của nó cho phép",
       "split_sum_mismatch": "các phần cộng lại không bằng số tiền của nó",
       "split_too_few_parts": "còn ít hơn hai phần sau khi bỏ các số tiền bằng 0",
       "row_from_scheduled_posting": "nó đã được đăng từ khoản thanh toán theo lịch của khoản vay, khoản này đã thanh toán kỳ trả góp đó",
@@ -516,6 +528,7 @@
     },
     "errors": {
       "PREVIEW_CHANGED": "Các giao dịch hoặc quy tắc đã thay đổi kể từ bản xem trước. Hãy xem bản xem trước mới và chạy lại.",
+      "PREVIEW_CHANGED_TARGET_ACCOUNT": "Một tài khoản mà quy tắc này chuyển tiền vào đã bị đóng hoặc xóa kể từ bản xem trước. Hãy xem lại bản xem trước mới và chạy lại.",
       "RUN_TOO_LARGE": "Lần chạy này thay đổi quá nhiều giao dịch để hoàn tác trong một bước. Hãy thu hẹp tài khoản hoặc ngày rồi thử lại.",
       "INVALID_RULE": "Quy tắc này không hợp lệ nên không thể chạy. Hãy mở và sửa nó trước.",
       "DATE_RANGE_INVALID": "Ngày bắt đầu không được sau ngày kết thúc.",

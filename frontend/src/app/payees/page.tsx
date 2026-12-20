@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import toast from 'react-hot-toast';
 import { useOnUndoRedo } from '@/hooks/useOnUndoRedo';
@@ -34,9 +35,12 @@ import { useFormModal } from '@/hooks/useFormModal';
 import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
 import { createLogger } from '@/lib/logger';
 import { getErrorMessage } from '@/lib/errors';
+import { isPayeeAbbreviationTaken } from '@/lib/payee-abbreviations';
 import { PAGE_SIZE } from '@/lib/constants';
 import { useHighlightParam } from '@/hooks/useHighlightTarget';
-import { docsUrl } from '@/lib/docs-links';
+import { useMobileAddAction } from '@/store/mobileAddActionStore';
+import { searchIncludes } from '@/lib/helpers/search-match';
+import { parsePayeeListState, payeeListQuery, rememberPayeeListQuery } from '@/lib/payeeListUrl';
 
 const logger = createLogger('Payees');
 
@@ -61,10 +65,15 @@ function PayeesContent() {
   const [showAutoMerge, setShowAutoMerge] = useState(false);
   const [showApplyDefaults, setShowApplyDefaults] = useState(false);
   const [showLookupSettings, setShowLookupSettings] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<PayeeStatusFilter>('active');
-  const [categoryFilter, setCategoryFilter] = useState<PayeeCategoryFilter>('all');
-  const [currentPage, setCurrentPage] = useState(1);
+  // Page, search and filters start from the URL, so Back from a payee's detail
+  // page returns to the same page of the same list.
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const [initialListState] = useState(() => parsePayeeListState(searchParams));
+  const [searchQuery, setSearchQuery] = useState(initialListState.search);
+  const [statusFilter, setStatusFilter] = useState<PayeeStatusFilter>(initialListState.status);
+  const [categoryFilter, setCategoryFilter] = useState<PayeeCategoryFilter>(initialListState.category);
+  const [currentPage, setCurrentPage] = useState(initialListState.page);
   const [sortField, setSortField] = useLocalStorage<SortField>('monize-payees-sort-field', 'name');
   const [sortDirection, setSortDirection] = useLocalStorage<SortDirection>('monize-payees-sort-dir', 'asc');
   const [mergePayee, setMergePayee] = useState<Payee | null>(null);
@@ -76,7 +85,7 @@ function PayeesContent() {
     const run = async () => {
       try {
         const [payeesData, categoriesData] = await Promise.all([
-          payeesApi.getAll('all'),
+          payeesApi.getAll('all', { withUsage: true }),
           categoriesApi.getAll(),
         ]);
         setPayees(payeesData);
@@ -112,7 +121,7 @@ function PayeesContent() {
         defaultCategoryId: formData.defaultCategoryId === '' || formData.defaultCategoryId === undefined
           ? null
           : formData.defaultCategoryId,
-        notes: formData.notes || undefined,
+        notes: formData.notes || null,
       };
 
       if (editingItem) {
@@ -147,7 +156,10 @@ function PayeesContent() {
         setPayees(prev => [{ ...created, aliasCount }, ...prev]);
       }
     } catch (error) {
-      toast.error(getErrorMessage(error, editingItem ? t('page.toasts.updateFailed') : t('page.toasts.createFailed')));
+      // The form shows a taken abbreviation on its own field.
+      if (!isPayeeAbbreviationTaken(error)) {
+        toast.error(getErrorMessage(error, editingItem ? t('page.toasts.updateFailed') : t('page.toasts.createFailed')));
+      }
       throw error;
     }
   };
@@ -156,7 +168,8 @@ function PayeesContent() {
     try {
       const reactivated = await payeesApi.reactivatePayee(payeeId);
       toast.success(t('page.toasts.reactivated', { name: reactivated.name }));
-      setPayees(prev => prev.map(p => p.id === reactivated.id ? reactivated : p));
+      // The response carries no list-only counts; keep the ones the row had.
+      setPayees(prev => prev.map(p => p.id === reactivated.id ? { ...p, ...reactivated } : p));
     } catch (error) {
       toast.error(getErrorMessage(error, t('page.toasts.reactivateFailed')));
       logger.error(error);
@@ -226,7 +239,7 @@ function PayeesContent() {
   const filteredPayees = useMemo(() => {
     if (!searchQuery) return categoryFilteredPayees;
     return categoryFilteredPayees.filter((p) =>
-      p.name.toLowerCase().includes(searchQuery.toLowerCase())
+      searchIncludes(p.name, searchQuery)
     );
   }, [categoryFilteredPayees, searchQuery]);
 
@@ -240,7 +253,8 @@ function PayeesContent() {
         const catB = b.defaultCategory ? (categoryLabelMap.get(b.defaultCategory.id) ?? b.defaultCategory.name) : '';
         comparison = catA.localeCompare(catB, undefined, { sensitivity: 'base' });
       } else if (sortField === 'count') {
-        comparison = (a.transactionCount ?? 0) - (b.transactionCount ?? 0);
+        // The column shows usageCount, so it is what orders (and pages) the list.
+        comparison = (a.usageCount ?? a.transactionCount ?? 0) - (b.usageCount ?? b.transactionCount ?? 0);
       } else if (sortField === 'aliases') {
         comparison = (a.aliasCount ?? 0) - (b.aliasCount ?? 0);
       } else if (sortField === 'lastUsed') {
@@ -253,10 +267,24 @@ function PayeesContent() {
   }, [filteredPayees, sortField, sortDirection, categoryLabelMap]);
 
   const totalPages = Math.ceil(sortedPayees.length / PAGE_SIZE);
+  // A page from the URL can be past the end once the list has loaded (payees
+  // merged or deleted since): show the last page instead of an empty one.
+  const displayPage = isLoading ? currentPage : Math.min(currentPage, Math.max(totalPages, 1));
   const paginatedPayees = useMemo(() => {
-    const start = (currentPage - 1) * PAGE_SIZE;
+    const start = (displayPage - 1) * PAGE_SIZE;
     return sortedPayees.slice(start, start + PAGE_SIZE);
-  }, [sortedPayees, currentPage]);
+  }, [sortedPayees, displayPage]);
+
+  // Keep the URL in step with the list, rewriting it in place so paging does
+  // not pile up history entries. The URL the page arrived on is left alone.
+  const listQuery = payeeListQuery({ page: displayPage, search: searchQuery, status: statusFilter, category: categoryFilter });
+  const writtenQueryRef = useRef(payeeListQuery(initialListState));
+  useEffect(() => {
+    rememberPayeeListQuery(listQuery);
+    if (listQuery === writtenQueryRef.current) return;
+    writtenQueryRef.current = listQuery;
+    router.replace(listQuery ? `/payees?${listQuery}` : '/payees', { scroll: false });
+  }, [listQuery, router]);
 
   const handleSort = useCallback((field: SortField) => {
     if (sortField === field) {
@@ -311,13 +339,16 @@ function PayeesContent() {
   const payeesWithoutCategory = payees.length - payeesWithCategory;
   const payeesWithUncategorizedTx = payees.filter((p) => (p.uncategorizedCount ?? 0) > 0).length;
 
+  useMobileAddAction(t('page.newPayee'), openCreate);
+
   return (
     <PageLayout>
       <main className="px-4 sm:px-6 lg:px-12 pt-6 pb-8">
         <PageHeader
           title={t('page.title')}
+          eyebrow={t('page.eyebrow')}
           subtitle={t('page.subtitle')}
-          helpUrl={docsUrl('payees')}
+          help='payees'
           actions={
             <>
               {/* The four bulk operations live behind one trigger: they are
@@ -364,6 +395,7 @@ function PayeesContent() {
         {/* Summary Cards */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
           <SummaryCard
+            lead
             label={t('page.summary.totalPayees')}
             value={payees.length}
             icon={SummaryIcons.users}
@@ -500,7 +532,7 @@ function PayeesContent() {
         {totalPages > 1 && (
           <div className="mt-4">
             <Pagination
-              currentPage={currentPage}
+              currentPage={displayPage}
               totalPages={totalPages}
               totalItems={sortedPayees.length}
               pageSize={PAGE_SIZE}

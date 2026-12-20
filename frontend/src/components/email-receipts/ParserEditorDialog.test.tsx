@@ -6,12 +6,20 @@ import { ParserEditorDialog } from './ParserEditorDialog';
 import { makeParser, makeReceipt, PARSED_RECEIPT } from './email-receipts-fixtures';
 import type { ReceiptParserLookupsState } from '@/hooks/useReceiptParserLookups';
 import { usePreferencesStore } from '@/store/preferencesStore';
+import { getSelectByLabel, selectOptionLabels } from '@/test/icon-select';
 
-const api = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn(), test: vi.fn(), list: vi.fn() }));
+const api = vi.hoisted(() => ({
+  create: vi.fn(),
+  update: vi.fn(),
+  test: vi.fn(),
+  read: vi.fn(),
+  list: vi.fn(),
+  get: vi.fn(),
+}));
 vi.mock('@/lib/email-receipts-api', () => ({
   emailReceiptsApi: {
-    parsers: { create: api.create, update: api.update, test: api.test },
-    receipts: { list: api.list },
+    parsers: { create: api.create, update: api.update, test: api.test, read: api.read },
+    receipts: { list: api.list, get: api.get },
   },
 }));
 vi.mock('@/lib/logger', () => ({
@@ -64,6 +72,10 @@ async function renderEditor(props: Partial<Parameters<typeof ParserEditorDialog>
     );
   });
   await act(async () => {});
+  // Modal focuses its first control on the next frame; let that happen before the test moves focus.
+  await act(async () => {
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  });
 }
 
 async function type(label: string, value: string) {
@@ -90,26 +102,167 @@ async function save() {
   await act(async () => {});
 }
 
-function axiosError(status: number, message: string) {
-  return new AxiosError(message, String(status), undefined, undefined, { status, data: { message } } as never);
+/** Save found the profile invalid: the popup says so, and closing it goes to what is wrong. */
+async function dismissInvalid() {
+  const dialog = screen.getByRole('dialog', { name: 'This profile cannot be saved yet' });
+  await act(async () => {
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Show what to fix' }));
+  });
+  expect(screen.queryByRole('dialog', { name: 'This profile cannot be saved yet' })).not.toBeInTheDocument();
+}
+
+function axiosError(status: number, message: string | string[]) {
+  // A DTO refusal answers `message` as a list; the error's own text is always a string.
+  const text = Array.isArray(message) ? message.join('. ') : message;
+  return new AxiosError(text, String(status), undefined, undefined, { status, data: { message } } as never);
 }
 
 describe('ParserEditorDialog', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     api.list.mockResolvedValue([makeReceipt()]);
+    api.get.mockResolvedValue({
+      ...makeReceipt(),
+      bodyText: 'Order 1\nTotal 9.99',
+      bodyHtml: null,
+      lines: { text: ['Order 1', 'Total 9.99'], html: null },
+    });
+    api.read.mockResolvedValue({ parsed: PARSED_RECEIPT, outcome: 'read' });
+  });
+
+  describe('the email beside the form', () => {
+    const totalTrace = {
+      orderId: null,
+      reference: null,
+      total: { entry: 0, pattern: 'Total {amount}', line: { line: 2, text: 'Total 9.99' }, value: { line: 2, start: 6, end: 10 } },
+      paid: null,
+      shipping: null,
+      discount: null,
+      payee: null,
+      requireLine: null,
+      skipIfLine: null,
+      waitIfLine: null,
+      items: [],
+    };
+
+    const waitForRead = async () => {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 450));
+      });
+    };
+
+    it('reads the chosen email with the form as it is, and draws the field being edited strongly', async () => {
+      api.read.mockResolvedValue({ parsed: PARSED_RECEIPT, trace: totalTrace, outcome: 'read' });
+      await renderEditor({ initialReceiptId: 'r-1' });
+      await waitForRead();
+      expect(api.read).toHaveBeenCalledWith(expect.objectContaining({ receiptId: 'r-1' }), expect.anything());
+      const legend = screen.getByRole('list', { name: /What the profile read/ });
+      const chip = within(legend).getByRole('button', { name: 'Total' });
+      expect(chip).toHaveAttribute('aria-pressed', 'false');
+
+      await act(async () => {
+        document.getElementById('parser-total')?.focus();
+      });
+      expect(chip).toHaveAttribute('aria-pressed', 'true');
+
+      // A box that reads nothing in the email leaves every field drawn alike.
+      await act(async () => {
+        (screen.getByLabelText('Name') as HTMLInputElement).focus();
+      });
+      expect(chip).toHaveAttribute('aria-pressed', 'false');
+    });
+
+    it('names an email older than the newest ones from the preview’s own load of it, fetched once', async () => {
+      api.list.mockResolvedValue([makeReceipt({ id: 'r-new', subject: 'Newest order' })]);
+      api.get.mockResolvedValue({
+        ...makeReceipt({ id: 'r-old', subject: 'An older order' }),
+        bodyText: 'Total 9.99',
+        bodyHtml: null,
+        lines: { text: ['Total 9.99'], html: null },
+      });
+      await renderEditor({ initialReceiptId: 'r-old' });
+      expect(screen.getByText(/Testing An older order/)).toBeInTheDocument();
+      expect((screen.getByLabelText('Email') as HTMLSelectElement).value).toBe('r-old');
+      expect(api.get).toHaveBeenCalledTimes(1);
+    });
+
+    it('tests the email chosen beside the form', async () => {
+      api.test.mockResolvedValue({ parsed: PARSED_RECEIPT, match: { kind: 'unmatched' }, candidateCount: 0, transaction: null });
+      await renderEditor({ initialReceiptId: 'r-1' });
+      expect(screen.getByText(/Testing Your order 123 from orders@allegro\.pl/)).toBeInTheDocument();
+    });
   });
 
   describe('a new profile', () => {
-    it('is titled as new and cannot be saved without a name and a sender domain', async () => {
+    it('is titled as new and keeps Save pressable without a name and a sender domain', async () => {
       await renderEditor();
       expect(screen.getByRole('dialog', { name: 'New profile' })).toBeInTheDocument();
-      const saveButton = screen.getByRole('button', { name: 'Save profile' });
-      expect(saveButton).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Save profile' })).toBeEnabled();
+      // Nothing is flagged before Save is pressed.
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.getByLabelText('Name')).not.toHaveAttribute('aria-invalid');
+    });
+
+    it('says what is missing when Save is pressed, flags each field in red and goes to the first', async () => {
+      await renderEditor();
+      await save();
+      expect(api.create).not.toHaveBeenCalled();
+      const alert = screen.getByRole('alert');
+      expect(alert).toHaveTextContent('The profile cannot be saved yet. Fix these first:');
+      expect(alert).toHaveTextContent('Name: Enter a name for the profile.');
+      expect(alert).toHaveTextContent('Sender domains: Enter at least one sender domain, such as shop.example.com.');
+
+      const name = screen.getByLabelText('Name');
+      const domains = screen.getByLabelText('Sender domains');
+      expect(name).toHaveAttribute('aria-invalid', 'true');
+      expect(name.className).toContain('border-red-300');
+      expect(domains).toHaveAttribute('aria-invalid', 'true');
+      expect(domains.className).toContain('border-red-300');
+      await dismissInvalid();
+      expect(document.activeElement).toBe(name);
+
+      // Each problem clears as its field is fixed; the summary's entry takes the reader to its field.
       await type('Name', 'Allegro');
-      expect(saveButton).toBeDisabled();
+      expect(name).not.toHaveAttribute('aria-invalid');
+      expect(alert).not.toHaveTextContent('Name: Enter a name');
+      await act(async () => {
+        fireEvent.click(within(alert).getByRole('button', { name: /Sender domains:/ }));
+      });
+      expect(document.activeElement).toBe(domains);
       await type('Sender domains', 'allegro.pl');
-      expect(saveButton).toBeEnabled();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('names a sender domain that is not one before asking the server, and goes to it', async () => {
+      await renderEditor();
+      await type('Name', 'Allegro');
+      await type('Sender domains', 'allegro.pl\nnot a domain');
+      await save();
+      expect(api.create).not.toHaveBeenCalled();
+      expect(screen.getByRole('alert')).toHaveTextContent('Sender domains: Not a domain name: not, a, domain.');
+      await dismissInvalid();
+      expect(document.activeElement).toBe(screen.getByLabelText('Sender domains'));
+    });
+
+    it('accepts a pasted sender address and a trailing dot, as the server does', async () => {
+      api.create.mockResolvedValue(makeParser());
+      await renderEditor();
+      await type('Name', 'Allegro');
+      await type('Sender domains', 'orders@Allegro.PL.');
+      await save();
+      expect(api.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses more subject words than the server takes', async () => {
+      await renderEditor();
+      await type('Name', 'Allegro');
+      await type('Sender domains', 'allegro.pl');
+      await type('Subject contains', Array.from({ length: 11 }, (_, i) => `word${i}`).join('\n'));
+      await save();
+      expect(api.create).not.toHaveBeenCalled();
+      expect(screen.getByRole('alert')).toHaveTextContent('Subject contains: Enter at most 10 subject words.');
+      await dismissInvalid();
+      expect(document.activeElement).toBe(screen.getByLabelText('Subject contains'));
     });
 
     it('builds the definition from every field and creates the profile', async () => {
@@ -466,9 +619,18 @@ describe('ParserEditorDialog', () => {
       expect(screen.getByText(/The JSON is not valid yet, so the form cannot be shown/)).toBeInTheDocument();
       expect(screen.getByText('The JSON is not valid, so there is nothing to test yet.')).toBeInTheDocument();
       expect(mode('Form')).toBeDisabled();
-      expect(screen.getByRole('button', { name: 'Save profile' })).toBeDisabled();
+      await save();
+      expect(api.update).not.toHaveBeenCalled();
+      const box = screen.getByLabelText('Profile definition (JSON)');
+      expect(box).toHaveAttribute('aria-invalid', 'true');
+      await dismissInvalid();
+      expect(document.activeElement).toBe(box);
+      expect(screen.getByText(/The profile cannot be saved yet/).closest('[role="alert"]')).toHaveTextContent(
+        'Profile definition (JSON): This is not valid JSON',
+      );
       await type('Profile definition (JSON)', '[1]');
-      expect(screen.getByRole('button', { name: 'Save profile' })).toBeDisabled();
+      await save();
+      expect(api.update).not.toHaveBeenCalled();
     });
 
     it('tests the JSON as it is now, not the form', async () => {
@@ -522,6 +684,12 @@ describe('ParserEditorDialog', () => {
       expect(within(alert).getByText(/Item patterns, line 1: captures both the line total and the unit price/)).toBeInTheDocument();
       expect(within(alert).queryByText(/capture_missing/)).not.toBeInTheDocument();
       expect(onSaved).not.toHaveBeenCalled();
+      // A popup says the profile is invalid; closing it brings the list into view.
+      const scrolled = vi.fn();
+      (alert.parentElement as HTMLElement).scrollIntoView = scrolled;
+      await dismissInvalid();
+      expect(scrolled).toHaveBeenCalled();
+      expect(screen.getByRole('alert')).toBe(alert);
       // What was typed is still there.
       expect((screen.getByLabelText('Total patterns') as HTMLTextAreaElement).value).toBe('Total');
     });
@@ -531,6 +699,32 @@ describe('ParserEditorDialog', () => {
       await renderEditor();
       await fillAndSave();
       expect(screen.getByRole('alert')).toHaveTextContent('At most 200 profiles can be saved. Delete one first.');
+      // Not an invalid profile: no popup.
+      expect(screen.queryByRole('dialog', { name: 'This profile cannot be saved yet' })).not.toBeInTheDocument();
+    });
+
+    it('shows a DTO refusal, whose message is a list, instead of failing silently', async () => {
+      api.create.mockRejectedValue(
+        axiosError(400, ['each value of fromDomains must be a host name such as shop.example.com']),
+      );
+      await renderEditor();
+      await fillAndSave();
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'each value of fromDomains must be a host name such as shop.example.com',
+      );
+      // The field the refusal names is flagged and focused.
+      const domains = screen.getByLabelText('Sender domains');
+      expect(domains).toHaveAttribute('aria-invalid', 'true');
+      expect(screen.getByText('The server refused this field. The reason is under the form.')).toBeInTheDocument();
+      await dismissInvalid();
+      expect(document.activeElement).toBe(domains);
+    });
+
+    it('does not take a definition problem about a name for the profile name', async () => {
+      api.create.mockRejectedValue(axiosError(400, 'The profile definition is not valid: items.single.name: empty'));
+      await renderEditor();
+      await fillAndSave();
+      expect(screen.getByLabelText('Name')).not.toHaveAttribute('aria-invalid');
     });
 
     it('clears the refusal when the next save starts', async () => {
@@ -587,11 +781,10 @@ describe('ParserEditorDialog', () => {
   });
 
   describe('a brokerage trade profile', () => {
-    const optionTexts = (label: string) =>
-      within(screen.getByLabelText(label)).getAllByRole('option').map((option) => option.textContent);
+    const optionTexts = (label: string) => selectOptionLabels(getSelectByLabel(label));
     const choose = async (label: string, value: string) => {
       await act(async () => {
-        fireEvent.change(screen.getByLabelText(label), { target: { value } });
+        fireEvent.change(getSelectByLabel(label), { target: { value } });
       });
     };
     const clickButton = async (name: string) => {
@@ -612,7 +805,7 @@ describe('ParserEditorDialog', () => {
       for (const gone of ['Payee', 'Total patterns', 'Item patterns', 'Default category', 'Reference patterns', 'Tag name']) {
         expect(screen.queryByLabelText(gone)).not.toBeInTheDocument();
       }
-      for (const shown of ['Lines source', 'Required lines', 'Action patterns', 'Ticker patterns', 'Share count patterns', 'Trade total patterns', 'Account patterns', 'Default account']) {
+      for (const shown of ['Lines source', 'Required lines', 'Action patterns', 'Security patterns', 'Share count patterns', 'Trade total patterns', 'Account patterns', 'Default account']) {
         expect(screen.getByLabelText(shown)).toBeInTheDocument();
       }
       expect(screen.getByText(/the amount itself when it names one/)).toBeInTheDocument();
@@ -636,7 +829,7 @@ describe('ParserEditorDialog', () => {
       await type('Sender domains', 'broker.example');
       await type('Required lines', '*has been filled*');
       await type('Action patterns', 'You {action} *');
-      await type('Ticker patterns', 'Symbol: {symbol}');
+      await type('Security patterns', 'Symbol: {symbol}');
       await type('Share count patterns', 'Shares: {quantity}');
       await type('Trade total patterns', 'Total: {amount}');
       await type('Account patterns', 'Account: {account}');
@@ -711,7 +904,7 @@ describe('ParserEditorDialog', () => {
       expect(screen.getByRole('button', { name: 'Form' })).toHaveAttribute('aria-pressed', 'true');
       expect(screen.queryByRole('button', { name: 'Brokerage trade' })).not.toBeInTheDocument();
       expect((screen.getByLabelText('Currency of rule 1') as HTMLSelectElement).value).toBe('GBP');
-      expect((screen.getByLabelText('Account of rule 1') as HTMLSelectElement).value).toBe(RRSP_CASH);
+      expect(getSelectByLabel('Account of rule 1').value).toBe(RRSP_CASH);
       expect(optionTexts('Account of rule 1')).toContain('RRSP Cash (not an open brokerage account)');
       expect(optionTexts('Default account')).toContain('An account not in your list');
       const notes = screen.getAllByRole('note').map((note) => note.textContent);
@@ -729,5 +922,73 @@ describe('ParserEditorDialog', () => {
     });
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(api.create).not.toHaveBeenCalled();
+  });
+
+  describe('closing with unsaved edits', () => {
+    const backdrop = () => document.querySelector('.backdrop-blur-sm') as HTMLElement;
+    // UnsavedChangesDialog draws its own heading, so the dialog is found by it.
+    const unsavedPrompt = () => screen.queryByText('Unsaved Changes')?.closest('[role="dialog"]') ?? null;
+
+    it('asks before Cancel drops them, and stays open when asked to', async () => {
+      await renderEditor();
+      await type('Name', 'Allegro');
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      });
+      expect(onClose).not.toHaveBeenCalled();
+      const prompt = unsavedPrompt() as HTMLElement;
+      expect(prompt).toBeInTheDocument();
+      await act(async () => {
+        fireEvent.click(within(prompt).getByRole('button', { name: 'Cancel' }));
+      });
+      expect(unsavedPrompt()).toBeNull();
+      expect(onClose).not.toHaveBeenCalled();
+      expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Allegro');
+    });
+
+    it('asks before a click outside the dialog drops them, and closes on Discard', async () => {
+      await renderEditor({ parser: makeParser() });
+      await type('Sender domains', 'other.example.com');
+      await act(async () => {
+        fireEvent.click(backdrop());
+      });
+      expect(onClose).not.toHaveBeenCalled();
+      const prompt = unsavedPrompt() as HTMLElement;
+      expect(prompt).toBeInTheDocument();
+      await act(async () => {
+        fireEvent.click(within(prompt).getByRole('button', { name: 'Discard' }));
+      });
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(api.update).not.toHaveBeenCalled();
+    });
+
+    it('saves from the prompt, and shows what is missing instead when the profile cannot be saved', async () => {
+      await renderEditor();
+      await type('Name', 'Allegro');
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      });
+      await act(async () => {
+        fireEvent.click(within(unsavedPrompt() as HTMLElement).getByRole('button', { name: 'Save' }));
+      });
+      await act(async () => {});
+      expect(api.create).not.toHaveBeenCalled();
+      expect(screen.getByText(/The profile cannot be saved yet/)).toBeInTheDocument();
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('closes at once after a mode switch or an edit put back, which changes nothing', async () => {
+      await renderEditor();
+      await type('Name', 'Allegro');
+      await type('Name', '');
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'JSON' }));
+      });
+      await act(async () => {
+        fireEvent.click(backdrop());
+      });
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(unsavedPrompt()).toBeNull();
+    });
   });
 });

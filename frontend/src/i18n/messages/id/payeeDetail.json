@@ -78,6 +78,7 @@
     "wasAmount": "sebelumnya {amount}",
     "usualDay": "Biasanya sekitar tanggal {day} setiap bulan",
     "nextBill": "Tagihan Berikutnya",
+    "nextBillLoadFailed": "Tagihan berikutnya tidak dapat dimuat.",
     "viewBills": "Lihat di Tagihan & Setoran"
   },
   "keyInfo": {
@@ -92,6 +93,7 @@
     "aliases": "Alias",
     "largestTransaction": "Transaksi Terbesar",
     "largestValue": "{amount} pada {date}",
+    "largestUnknownRates": "Tidak diketahui: tidak ada kurs dari {currencies} ke {reportingCurrency}. Tambahkan atau segarkan kurs di halaman Mata Uang.",
     "overpaymentFor": "Penerima Pembayaran Ekstra untuk",
     "website": "Situs web",
     "address": "Alamat",

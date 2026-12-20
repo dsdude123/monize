@@ -116,6 +116,8 @@
     "exchangeLabel": "Beurs",
     "currencyLabel": "Valuta",
     "currencyNotConfigured": "{code} — niet in uw valuta's",
+    "currencyPlaceholder": "Selecteer valuta...",
+    "currencyNotReported": "De aanbieder heeft de valuta van deze coin niet doorgegeven. Kies de fiatvaluta waarin deze wordt genoteerd.",
     "quoteProviderLabel": "Koersprovider",
     "skipPriceUpdatesLabel": "Automatische koersupdates uitschakelen",
     "skipPriceUpdatesHelp": "Monize haalt geen koersen op voor dit effect. Gebruik dit voor een effect dat geen enkele aanbieder kan noteren; koersen die u zelf invoert tellen nog steeds mee. Een andere koersaanbieder of MSN-instrument-ID kiezen zet de updates weer aan.",
@@ -145,7 +147,8 @@
       "msn": "MSN",
       "lse": "LSE",
       "deutsche_boerse": "Deutsche Börse",
-      "bond_engine": "Obligatie-engine"
+      "bond_engine": "Obligatie-engine",
+      "html_table": "Tabel op webpagina"
     },
     "types": {
       "select": "Selecteer type...",
@@ -211,7 +214,26 @@
     "bondAutoFetchHelp": "Indien ingeschakeld leest Monize elke dag nieuwe series van deze obligatiesoort uit de officiële bron, zodat u een aankoop kunt vastleggen zonder de serie eerst op te halen.",
     "bondCountryLabel": "Land",
     "bondCountryOther": "Overig",
-    "bondCountryOtherInfo": "Ondersteuning voor obligaties van andere landen kan worden aangevraagd op de <link>GitHub van het project</link>."
+    "bondCountryOtherInfo": "Ondersteuning voor obligaties van andere landen kan worden aangevraagd op de <link>GitHub van het project</link>.",
+    "quoteTable": {
+      "urlLabel": "Webpagina met koerstabel",
+      "urlHelp": "De pagina heeft een tabel nodig waarvan de kop een datumkolom en een slotkoerskolom heeft.",
+      "test": "Testen",
+      "previewFailed": "De pagina kon niet worden gelezen.",
+      "summary": "{count, plural, one {# dag} other {# dagen}} van {first} tot {last}",
+      "columns": "Gebruikte kolommen: {columns}",
+      "currency": "Valuta op de pagina: {currency}",
+      "noCurrency": "De pagina noemt geen valuta; koersen worden opgeslagen in de valuta van het effect.",
+      "skipped": "{count, plural, one {# onleesbare rij overgeslagen} other {# onleesbare rijen overgeslagen}}",
+      "headers": {
+        "date": "Datum",
+        "open": "Open",
+        "high": "Hoog",
+        "low": "Laag",
+        "close": "Slot",
+        "volume": "Volume"
+      }
+    }
   },
   "priceForm": {
     "dateLabel": "Datum",
@@ -276,6 +298,7 @@
     "allAccounts": "Alle rekeningen ({shares})",
     "accountClosed": "{name} (gesloten)",
     "addTransaction": "+ Transactie toevoegen",
+    "inactiveLocked": "{symbol} is gedeactiveerd, dus de transacties ervan kunnen niet worden toegevoegd, gewijzigd of verwijderd. Activeer het eerst op de pagina Waardepapieren.",
     "loading": "Transacties laden...",
     "emptyAll": "Geen transacties voor dit waardepapier.",
     "emptyAccount": "Geen transacties voor dit waardepapier op de geselecteerde rekening.",
@@ -308,7 +331,17 @@
       "CAPITAL_GAIN_SHORT": "Kortetermijnkapitaalwinst",
       "CAPITAL_GAIN_LONG": "Langetermijnkapitaalwinst",
       "REDEEM": "CD/obligatie aflossen",
-      "RETURN_OF_CAPITAL": "Kapitaalterugbetaling"
+      "RETURN_OF_CAPITAL": "Kapitaalterugbetaling",
+      "SHORT_SELL": "Short verkopen",
+      "BUY_TO_COVER": "Dekkingsaankoop",
+      "CAPITAL_GAIN_MEDIUM": "Middellangetermijnkapitaalwinst",
+      "REINVEST_CAPITAL_GAIN_MEDIUM": "Middellangetermijnwinst herbeleggen",
+      "MISC_INCOME": "Overige inkomsten",
+      "MISC_EXPENSE": "Overige uitgaven",
+      "OPTION_GRANT": "Toekenning van opties",
+      "OPTION_VEST": "Vesting van opties",
+      "OPTION_EXERCISE": "Uitoefening van opties",
+      "OPTION_EXPIRE": "Verval van opties"
     },
     "toasts": {
       "loadHistoryFailed": "Historie laden mislukt",
@@ -358,7 +391,9 @@
     "nameMax": "Naam mag maximaal 255 tekens bevatten",
     "currencyRequired": "Valuta is verplicht",
     "bondProgramRequired": "Obligatiesoort is verplicht",
-    "descriptionMax": "De omschrijving mag maximaal 5000 tekens bevatten"
+    "descriptionMax": "De omschrijving mag maximaal 5000 tekens bevatten",
+    "quoteUrlRequired": "Voer de pagina met de koerstabel in.",
+    "quoteUrlInvalid": "Voer een volledig adres in dat begint met http:// of https://."
   },
   "priceValidation": {
     "dateRequired": "Datum is verplicht",

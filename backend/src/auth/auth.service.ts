@@ -5,6 +5,7 @@ import {
   BadRequestException,
   ConflictException,
   Logger,
+  OnModuleInit,
 } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
 import { ConfigService } from "@nestjs/config";
@@ -17,6 +18,11 @@ import {
   Repository,
 } from "typeorm";
 import * as bcrypt from "bcryptjs";
+import {
+  decoyPasswordHash,
+  PASSWORD_HASH_ROUNDS,
+  verifyPassword,
+} from "./password-verification";
 import * as crypto from "crypto";
 
 import { User } from "../users/entities/user.entity";
@@ -34,13 +40,22 @@ import {
   oidcLinkTemplate,
 } from "../notifications/email-templates";
 import { TokenService } from "./token.service";
-import { TwoFactorService } from "./two-factor.service";
+import { TWO_FACTOR_LOCK_SCOPE, TwoFactorService } from "./two-factor.service";
 import { AuthEmailService } from "./auth-email.service";
 import { DelegationService } from "../delegation/delegation.service";
 import { BackupEncryptionService } from "../backup/backup-encryption.service";
 import { withSystemContext } from "../common/db/with-context";
 import { withScopedDb } from "../common/db/scoped-db";
 import { recordFailedLogin } from "./login-lockout";
+import { AuthAttemptCounterService } from "./auth-attempt-counter.service";
+import {
+  LOGIN_DEVICE_FAILURE_LIMIT,
+  LOGIN_DEVICE_SCOPE,
+  LOGIN_DEVICE_WINDOW_MS,
+  issueLoginDeviceCookie,
+  loginDeviceCookieName,
+  verifyLoginDeviceCookie,
+} from "./login-device";
 import {
   revokeOAuthGrantsAfterCommit,
   revokeStandingCredentials,
@@ -51,6 +66,7 @@ import { I18nService } from "nestjs-i18n";
 import { emailTranslator } from "../i18n/email-translator";
 import { resolveUserEmailLocale } from "../i18n/resolve-user-email-locale";
 import { isTwoFactorActive } from "./two-factor-state";
+import { commitDelegateClaim, provesDelegatePassword } from "./delegate-claim";
 import {
   localPasswordUsable,
   oidcPasswordLoginAllowed,
@@ -76,11 +92,12 @@ function adoptOidcIdentity(
 }
 
 @Injectable()
-export class AuthService {
+export class AuthService implements OnModuleInit {
   private readonly logger = new Logger(AuthService.name);
   private jwtSecret: string;
   /** Derived key for CSRF HMAC -- cryptographically isolated from the JWT signing key */
   private csrfKey: string;
+  private loginDeviceKey: string;
   private readonly oidcPasswordLogin: boolean;
 
   constructor(
@@ -95,10 +112,20 @@ export class AuthService {
     private delegationService: DelegationService,
     private readonly i18n: I18nService,
     private readonly moduleRef: ModuleRef,
+    private readonly attemptCounters: AuthAttemptCounterService,
   ) {
     this.jwtSecret = this.configService.get<string>("JWT_SECRET")!;
     this.csrfKey = derivePurposeKey(this.jwtSecret, "csrf-token");
+    this.loginDeviceKey = derivePurposeKey(this.jwtSecret, "login-device");
     this.oidcPasswordLogin = oidcPasswordLoginAllowed(this.configService);
+  }
+
+  /**
+   * Make the sign-in decoy hash at boot, so the first sign-in for an unknown
+   * address does not pay for it and take twice as long as a wrong password.
+   */
+  onModuleInit(): void {
+    void decoyPasswordHash();
   }
 
   /**
@@ -140,6 +167,78 @@ export class AuthService {
   /** Get the derived CSRF key for use by the controller */
   getCsrfKey(): string {
     return this.csrfKey;
+  }
+
+  /**
+   * The `login_device_*` cookie marking this browser as known for `userId`
+   * (`./login-device`, #2181), bound to the current password hash; `null` for
+   * an account that cannot sign in with a password.
+   */
+  async issueLoginDeviceCookie(
+    userId: string,
+  ): Promise<{ name: string; value: string } | null> {
+    const row = await withSystemContext(() =>
+      this.scoped(User, (repo) =>
+        repo.findOne({
+          where: { id: userId },
+          select: { id: true, passwordHash: true, authProvider: true },
+        }),
+      ),
+    );
+    // No password sign-in, no password lock to be spared: the same refusal
+    // the login makes for an SSO account without the fallback.
+    if (!row?.passwordHash) return null;
+    if (row.authProvider === "oidc" && !this.oidcPasswordLogin) return null;
+    return {
+      name: loginDeviceCookieName(this.loginDeviceKey, userId),
+      value: issueLoginDeviceCookie(
+        this.loginDeviceKey,
+        userId,
+        row.passwordHash,
+      ),
+    };
+  }
+
+  /**
+   * Under a lock, whether this login comes from a browser that signed in to
+   * the account before and may still try its password (#2181,
+   * `./login-device`). Returns the device's budget key, or `null` to refuse.
+   *
+   * - The cookie must verify for this account and its current password hash.
+   * - A lock the 2FA budget set holds: only someone who knew the password could
+   *   cause it, so a stranger cannot use it against the owner.
+   * - The device's budget is reserved before the password is checked (CONC-010)
+   *   and a success resets it, so a concurrent burst on one copied cookie
+   *   cannot read past `LOGIN_DEVICE_FAILURE_LIMIT`.
+   */
+  private async sparedKnownDevice(
+    user: User,
+    cookies: Record<string, unknown> | undefined,
+  ): Promise<string | null> {
+    const cookie =
+      cookies?.[loginDeviceCookieName(this.loginDeviceKey, user.id)];
+    if (
+      typeof cookie !== "string" ||
+      !verifyLoginDeviceCookie(
+        this.loginDeviceKey,
+        user.id,
+        user.passwordHash!,
+        cookie,
+      )
+    ) {
+      return null;
+    }
+    if ((await this.attemptCounters.peek(TWO_FACTOR_LOCK_SCOPE, user.id)) > 0) {
+      return null;
+    }
+    const key = hashToken(cookie);
+    const { count } = await this.attemptCounters.increment(
+      LOGIN_DEVICE_SCOPE,
+      key,
+      LOGIN_DEVICE_WINDOW_MS,
+      "sliding",
+    );
+    return count > LOGIN_DEVICE_FAILURE_LIMIT ? null : key;
   }
 
   /**
@@ -197,6 +296,26 @@ export class AuthService {
   private recordFailedAttempt(userId: string) {
     return withScopedDb(this.dataSource, (manager) =>
       recordFailedLogin(manager, userId),
+    );
+  }
+
+  private delegateClaimPasswordRequired(): UnauthorizedException {
+    return new UnauthorizedException(
+      tr(
+        "errors.auth.delegateClaimPasswordRequired",
+        "An account with this email already exists as a shared user. " +
+          "Provide the temporary password your administrator gave you " +
+          "to claim it.",
+      ),
+    );
+  }
+
+  private delegateClaimRequiresTwoFactor(): ForbiddenException {
+    return new ForbiddenException(
+      tr(
+        "errors.auth.delegateClaimRequiresTwoFactorSignIn",
+        "This shared account uses two-factor authentication. Sign in with your password and authentication code instead of registering.",
+      ),
     );
   }
 
@@ -280,42 +399,22 @@ export class AuthService {
       // password" prompt (currentPassword), or the new-account password
       // they typed up front happens to be the same value -- in which
       // case the front end doesn't need to ask for it a second time.
-      const newPasswordMatches = await bcrypt.compare(
-        password,
-        delegatePasswordHash,
-      );
-      let claimOk = newPasswordMatches;
-      if (!claimOk) {
-        const supplied = (currentPassword ?? "").trim();
-        claimOk =
-          supplied.length > 0 &&
-          (await bcrypt.compare(supplied, delegatePasswordHash));
-      }
-      if (!claimOk) {
+      const proof = { password, currentPassword };
+      if (!(await provesDelegatePassword(proof, delegatePasswordHash))) {
         // Committed on its own, so the throw below cannot roll it back.
         await this.recordFailedAttempt(existingUser.id);
-        throw new UnauthorizedException(
-          tr(
-            "errors.auth.delegateClaimPasswordRequired",
-            "An account with this email already exists as a shared user. " +
-              "Provide the temporary password your administrator gave you " +
-              "to claim it.",
-          ),
-        );
+        throw this.delegateClaimPasswordRequired();
       }
 
       // A second factor is not proven by the password alone; claiming would
-      // issue tokens without it, so a 2FA delegate signs in instead.
+      // issue tokens without it, so a 2FA delegate signs in instead. Asked
+      // here before the breach lookup and the hash, and again on the locked
+      // row.
       const claimPreferences = await this.scoped(UserPreference, (repo) =>
         repo.findOne({ where: { userId: existingUser.id } }),
       );
       if (isTwoFactorActive(claimPreferences, existingUser)) {
-        throw new ForbiddenException(
-          tr(
-            "errors.auth.delegateClaimRequiresTwoFactorSignIn",
-            "This shared account uses two-factor authentication. Sign in with your password and authentication code instead of registering.",
-          ),
-        );
+        throw this.delegateClaimRequiresTwoFactor();
       }
 
       const breached = await this.passwordBreachService.isBreached(password);
@@ -327,29 +426,54 @@ export class AuthService {
           ),
         );
       }
+      const newPasswordHash = await bcrypt.hash(password, PASSWORD_HASH_ROUNDS);
 
-      existingUser.passwordHash = await bcrypt.hash(password, 12);
-      if (firstName) existingUser.firstName = firstName;
-      if (lastName) existingUser.lastName = lastName;
-      existingUser.mustChangePassword = false;
-      existingUser.resetToken = null;
-      existingUser.resetTokenExpiry = null;
-      existingUser.failedLoginAttempts = 0;
-      existingUser.lockedUntil = null;
-      // The row being claimed was provisioned by an account owner for this
-      // email and the claimant proved they hold the password the owner gave
-      // them, so the address is already trusted -- the claimant can sign in
-      // immediately without an email-verification step.
-      existingUser.emailVerified = true;
-      // Promote out of the owner-managed delegate state -- the user is
-      // claiming the row as their own account from here on, so they
-      // should show up in admin User Management and see a "self"
-      // context in the delegate banner even before they have any
-      // accounts of their own.
-      existingUser.isDelegateOnly = false;
-      const upgraded = await this.scoped(User, (repo) =>
-        repo.save(existingUser),
+      // Everything above read the row unlocked; an owner's reset can rotate
+      // the password before this point. The write re-decides on the locked
+      // row and writes only the claim's columns (`./delegate-claim`).
+      const outcome = await withScopedDb(this.dataSource, (manager) =>
+        commitDelegateClaim(manager, {
+          userId: existingUser.id,
+          email: normalizedEmail,
+          verifiedHash: delegatePasswordHash,
+          proof,
+          newPasswordHash,
+          firstName,
+          lastName,
+          isPureDelegate: async (id) =>
+            (await this.delegationService.isDelegateUser(id)) &&
+            !(await this.delegationService.isFullAccount(id)),
+        }),
       );
+      if (outcome.kind === "notClaimable") {
+        throw new ConflictException(
+          tr(
+            "errors.auth.unableToCompleteRegistration",
+            "Unable to complete registration",
+          ),
+        );
+      }
+      if (outcome.kind === "locked") {
+        this.logger.warn(
+          `Delegate claim refused: account locked for user ${existingUser.id}`,
+        );
+        throw new ForbiddenException(
+          tr(
+            "errors.auth.accountTemporarilyLocked",
+            "Account is temporarily locked due to too many failed login attempts. Please try again later.",
+          ),
+        );
+      }
+      if (outcome.kind === "wrongPassword") {
+        this.logger.warn(
+          `Delegate claim refused: password changed before the write for user ${existingUser.id}`,
+        );
+        throw this.delegateClaimPasswordRequired();
+      }
+      if (outcome.kind === "twoFactorActive") {
+        throw this.delegateClaimRequiresTwoFactor();
+      }
+      const upgraded = outcome.user;
 
       const { accessToken, refreshToken } =
         await this.tokenService.generateTokenPair(upgraded);
@@ -372,8 +496,7 @@ export class AuthService {
     }
 
     // Hash password
-    const saltRounds = 12;
-    const passwordHash = await bcrypt.hash(password, saltRounds);
+    const passwordHash = await bcrypt.hash(password, PASSWORD_HASH_ROUNDS);
 
     // Capture the browser-detected UI language (resolved by the proxy and
     // forwarded as x-locale) so it is persisted at account creation and the
@@ -458,10 +581,16 @@ export class AuthService {
     loginDto: LoginDto,
     trustedDeviceRef?: string,
     userAgent?: string,
+    loginDeviceCookies?: Record<string, unknown>,
   ) {
     // RLS: pre-identity path -- see the note on register(). System context.
     return withSystemContext(() =>
-      this.loginWithinContext(loginDto, trustedDeviceRef, userAgent),
+      this.loginWithinContext(
+        loginDto,
+        trustedDeviceRef,
+        userAgent,
+        loginDeviceCookies,
+      ),
     );
   }
 
@@ -469,6 +598,7 @@ export class AuthService {
     loginDto: LoginDto,
     trustedDeviceRef?: string,
     userAgent?: string,
+    loginDeviceCookies?: Record<string, unknown>,
   ) {
     const { email: rawEmail, password, rememberMe } = loginDto;
     const email = rawEmail.toLowerCase().trim();
@@ -479,7 +609,11 @@ export class AuthService {
       }),
     );
 
+    // Every refusal below spends the one bcrypt comparison a wrong password
+    // costs, so the response time does not tell an attacker whether the
+    // address has an account, an SSO-only login or a lock (#2885).
     if (!user || !user.passwordHash) {
+      await verifyPassword(password, null);
       this.logger.warn("Login failed: no matching account");
       throw new UnauthorizedException(
         tr("errors.auth.invalidCredentials", "Invalid credentials"),
@@ -492,6 +626,7 @@ export class AuthService {
     // the password plus the normal lockout and 2FA challenge below is the
     // fallback sign-in.
     if (user.authProvider === "oidc" && !this.oidcPasswordLogin) {
+      await verifyPassword(password, user.passwordHash);
       this.logger.warn(
         `Login failed: password sign-in refused for SSO user ${user.id}`,
       );
@@ -500,20 +635,38 @@ export class AuthService {
       );
     }
 
-    // Check account lockout
+    // Check account lockout. Under it, a browser that signed in before goes on
+    // to the password check on a budget of its own and does not feed the lock,
+    // so strangers failing from any number of IPs cannot shut the owner out of
+    // it (#2181). An unlocked account takes no detour: no cookie, no write.
+    let knownDeviceKey: string | null = null;
     if (user.lockedUntil && user.lockedUntil > new Date()) {
-      this.logger.warn(`Login failed: account locked for user ${user.id}`);
-      throw new ForbiddenException(
-        tr(
-          "errors.auth.accountTemporarilyLocked",
-          "Account is temporarily locked due to too many failed login attempts. Please try again later.",
-        ),
+      knownDeviceKey = await this.sparedKnownDevice(user, loginDeviceCookies);
+      if (!knownDeviceKey) {
+        await verifyPassword(password, user.passwordHash);
+        this.logger.warn(`Login failed: account locked for user ${user.id}`);
+        throw new ForbiddenException(
+          tr(
+            "errors.auth.accountTemporarilyLocked",
+            "Account is temporarily locked due to too many failed login attempts. Please try again later.",
+          ),
+        );
+      }
+    }
+
+    const credentialsMatch = await verifyPassword(password, user.passwordHash);
+
+    if (!credentialsMatch && knownDeviceKey) {
+      // Counted on the device's own budget; the lock already stands.
+      this.logger.warn(
+        `Login failed: invalid password from a known device for user ${user.id}`,
+      );
+      throw new UnauthorizedException(
+        tr("errors.auth.invalidCredentials", "Invalid credentials"),
       );
     }
 
-    const isPasswordValid = await bcrypt.compare(password, user.passwordHash);
-
-    if (!isPasswordValid) {
+    if (!credentialsMatch) {
       this.logger.warn(`Login failed: invalid password for user ${user.id}`);
       // Increment the counter and apply the lockout in one guarded statement,
       // deriving both from what the database committed rather than from the
@@ -574,18 +727,26 @@ export class AuthService {
     // standing after a proven-correct password, and the old `if` could also skip
     // the reset entirely because the snapshot said there was nothing to clear.
     // A correct password is authoritative about the attempts before it.
-    await withScopedDb(this.dataSource, (manager) =>
-      manager.query(
-        `UPDATE users
-            SET failed_login_attempts = 0, locked_until = NULL
-          WHERE id = $1
-            AND (failed_login_attempts <> 0 OR locked_until IS NOT NULL)`,
-        [user.id],
-      ),
-    );
-    // Keep the snapshot in step: sanitizeUser and generateTokenPair read it.
-    user.failedLoginAttempts = 0;
-    user.lockedUntil = null;
+    //
+    // Except past a lock on a known device: the lock is the strangers' count,
+    // and clearing it would hand them a fresh allowance every time the owner
+    // signs in (#2181). The device's own budget resets.
+    if (knownDeviceKey) {
+      await this.attemptCounters.reset(LOGIN_DEVICE_SCOPE, knownDeviceKey);
+    } else {
+      await withScopedDb(this.dataSource, (manager) =>
+        manager.query(
+          `UPDATE users
+              SET failed_login_attempts = 0, locked_until = NULL
+            WHERE id = $1
+              AND (failed_login_attempts <> 0 OR locked_until IS NOT NULL)`,
+          [user.id],
+        ),
+      );
+      // Keep the snapshot in step: sanitizeUser and generateTokenPair read it.
+      user.failedLoginAttempts = 0;
+      user.lockedUntil = null;
+    }
 
     // Hard email-verification gate: a local account that self-registered while
     // SMTP was enabled must confirm its email before it can sign in. The

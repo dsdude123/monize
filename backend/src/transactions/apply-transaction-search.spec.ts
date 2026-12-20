@@ -116,9 +116,48 @@ describe("applyTransactionSearch", () => {
     expect(parsed?.terms[0].ignored).toBe("empty");
     expect(andWhere).not.toHaveBeenCalled();
   });
+
+  it.each([
+    [
+      "is:provisional",
+      "COALESCE(transaction.amount_is_provisional = true, FALSE)",
+    ],
+    [
+      "-is:provisional",
+      "NOT COALESCE(transaction.amount_is_provisional = true, FALSE)",
+    ],
+  ])("%s filters on the provisional column", async (input, fragment) => {
+    const { m } = managerWith(null);
+    const { qb, andWhere } = queryBuilder();
+    await applyTransactionSearch(m, qb, input, options);
+    expect(andWhere).toHaveBeenCalledTimes(1);
+    expect(andWhere.mock.calls[0][0]).toContain(fragment);
+    expect(andWhere.mock.calls[0][0]).not.toContain("PENDING IMPORT");
+  });
 });
 
 describe("searchInterpretation", () => {
+  it("echoes a value list's alternatives beside its first value", () => {
+    const parsed = parseTransactionSearch('group:="Home"|"Work" ref:=10');
+    expect(searchInterpretation(parsed).terms).toEqual([
+      {
+        field: "group",
+        op: "exact",
+        value: "Home",
+        values: ["Home", "Work"],
+        negated: false,
+        raw: 'group:="Home"|"Work"',
+      },
+      {
+        field: "ref",
+        op: "exact",
+        value: "10",
+        negated: false,
+        raw: "ref:=10",
+      },
+    ]);
+  });
+
   it("echoes every term as read, without the builder-internal reading", () => {
     const parsed = parseTransactionSearch(
       "costco -cat:gas #10 date:2026-03 amount:>abc ref:",
@@ -186,6 +225,29 @@ describe("searchInterpretation", () => {
         raw: "-has:warranties",
         ignored: "malformed",
       }),
+    ]);
+  });
+
+  it("echoes is:provisional and its negation like is:transfer", () => {
+    const parsed = parseTransactionSearch("is:provisional -is:provisional", {
+      numberFormat: "en-US",
+      dateFormat: "YYYY-MM-DD",
+    });
+    expect(searchInterpretation(parsed).terms).toEqual([
+      {
+        field: "is",
+        op: "eq",
+        value: "provisional",
+        negated: false,
+        raw: "is:provisional",
+      },
+      {
+        field: "is",
+        op: "eq",
+        value: "provisional",
+        negated: true,
+        raw: "-is:provisional",
+      },
     ]);
   });
 });

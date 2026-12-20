@@ -210,13 +210,29 @@ describe("ScheduledEffectiveAmountService", () => {
       ).not.toHaveBeenCalled();
     });
 
-    it("rounds the stored amount to money precision", async () => {
+    it("normalizes the stored amount's float residue at the column scale", async () => {
       const resolved = await service.resolveOne(
         userId,
-        plainSchedule({ amount: -1200.00004 as unknown as number }),
+        plainSchedule({ amount: -1200.000000000004 as unknown as number }),
       );
 
       expect(resolved.base.amount).toBe(-1200);
+    });
+
+    it("keeps a BTC schedule's eight places: the amount posting will write (INV-MONEY-001)", async () => {
+      // A stored amount was held to its currency's precision when written, so
+      // the effective amount is the stored one; at four places this 2,500-sat
+      // fee read as zero.
+      const resolved = await service.resolveOne(
+        userId,
+        plainSchedule({
+          amount: -0.000025 as unknown as number,
+          currencyCode: "BTC",
+        }),
+      );
+
+      expect(resolved.base.amount).toBe(-0.000025);
+      expect(resolved.base.currencyCode).toBe("BTC");
     });
   });
 
@@ -322,6 +338,63 @@ describe("ScheduledEffectiveAmountService", () => {
       // Neither the base occurrence nor the old rate's figure.
       expect(occurrence.effective.amount).not.toBe(-750);
       expect(occurrence.effective.amount).not.toBe(-1350);
+    });
+
+    describe("charge lines (docs/specs/investment-charges.md 2.4)", () => {
+      /** A quarterly dividend: 10.00 gross, a 2.50 tax line, so 7.50 lands. */
+      const dividendWithTax = (extra: Partial<ScheduledTransaction> = {}) =>
+        investmentSchedule({
+          amount: 7.5,
+          investmentAction: InvestmentAction.DIVIDEND,
+          investmentFundingAccountId: null,
+          investmentQuantity: null,
+          investmentPrice: null,
+          investmentTotalAmount: 7.5,
+          // The sum of the template lines: TAX 1.50, TAX 1.00.
+          investmentCommission: 2.5,
+          ...extra,
+        } as Partial<ScheduledTransaction>);
+
+      it("projects a dividend's deposit net of its tax, at the current rate", async () => {
+        currencyPairChangedToUsd();
+
+        const resolved = await service.resolveOne(userId, dividendWithTax());
+
+        // 7.50 x 1.35: the deposit, never the 10.00 gross.
+        expect(resolved.base.amount).toBe(10.125);
+        expect(resolved.base.complete).toBe(true);
+      });
+
+      it("projects an override's own deposit net of the template's tax", async () => {
+        currencyPairChangedToUsd();
+
+        const resolved = await service.resolveOne(
+          userId,
+          dividendWithTax({
+            nextOverride: override({ investmentTotalAmount: 8.5 }),
+          } as Partial<ScheduledTransaction>),
+        );
+
+        // The override states the deposit; the tax is not taken off twice.
+        expect(resolved.overrides.get("ovr-1")!.effective.amount).toBe(11.475);
+      });
+
+      it("adds a BUY's template charges to an override's quantity x price", async () => {
+        currencyPairChangedToUsd();
+
+        const resolved = await service.resolveOne(
+          userId,
+          investmentSchedule({
+            investmentCommission: 20.3,
+            nextOverride: override({ investmentQuantity: 5 }),
+          } as Partial<ScheduledTransaction>),
+        );
+
+        // (5 x 100 + 20.30) x 1.35, what the posting's BUY settles.
+        expect(resolved.overrides.get("ovr-1")!.effective.amount).toBe(
+          -702.405,
+        );
+      });
     });
 
     it("marks an investment override unavailable when the current rate is unknown", async () => {

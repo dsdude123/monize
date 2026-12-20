@@ -37,7 +37,8 @@
       "withoutCategory": "Kategorisiz"
     },
     "applyDefaultCategories": "Varsayılan Kategorileri Uygula",
-    "lookupSettings": "Alacaklı arama ayarları"
+    "lookupSettings": "Alacaklı arama ayarları",
+    "eyebrow": "Alacaklı dizini"
   },
   "list": {
     "columns": {
@@ -78,10 +79,18 @@
     "toasts": {
       "deleted": "Alacaklı başarıyla silindi",
       "deleteFailed": "Alacaklı silinemedi"
+    },
+    "inUse": {
+      "mergeHint": "Bu öğeleri korumak için bu alıcıyı başka bir alıcıyla birleştirin. Birleştirme, tüm öğeleri seçtiğiniz alıcıya taşır.",
+      "mergeInstead": "Bunun yerine birleştir"
     }
   },
   "form": {
     "nameLabel": "Alacaklı Adı",
+    "abbreviationsLabel": "Kısaltmalar (isteğe bağlı)",
+    "abbreviationsPlaceholder": "hd, depot",
+    "abbreviationsTaken": "Bu kısaltmalardan biri zaten başka bir alacaklı veya kategori tarafından kullanılıyor",
+    "abbreviationsHelp": "Bir işlemde veya Hızlı Ekle’de yazıldığında bu alacaklıyı getiren kısa kodlar. Virgülle ayırın; her biri tüm alacaklılarınız ve kategorileriniz arasında benzersiz olmalıdır.",
     "categoryLabel": "Varsayılan Kategori",
     "notesLabel": "Notlar (isteğe bağlı)",
     "websiteLabel": "Web sitesi",
@@ -115,6 +124,8 @@
     "addAsAliasLabel": "\"{name}\"i hedef alacaklıya takma ad olarak ekle",
     "willLabel": "Bu işlem şunları yapacak:",
     "willMoveTransactions": "\"{source}\"daki tüm işlemleri \"{target}\"a taşı",
+    "willRepointRules": "{count, plural, one {\"{source}\" kullanan # kuralı \"{target}\" kullanacak şekilde değiştir} other {\"{source}\" kullanan # kuralı \"{target}\" kullanacak şekilde değiştir}}",
+    "willRepointReports": "{count, plural, one {\"{source}\" ile filtreleyen # özel raporu \"{target}\" ile filtreleyecek şekilde değiştir} other {\"{source}\" ile filtreleyen # özel raporu \"{target}\" ile filtreleyecek şekilde değiştir}}",
     "willAddAlias": "Gelecekteki içe aktarmaların otomatik eşleşmesi için \"{source}\"u takma ad olarak ekle",
     "willDelete": "\"{source}\" alacaklısını sil",
     "merging": "Birleştiriliyor...",
@@ -125,7 +136,8 @@
       "aliasAdded": "takma ad eklendi",
       "sourceDeleted": "\"{name}\" silindi",
       "failed": "Alacaklılar birleştirilemedi"
-    }
+    },
+    "targetPlaceholder": "Hedef alacaklıyı seçin..."
   },
   "categoryAutoAssign": {
     "title": "Varsayılan Kategorileri Otomatik Ata",
@@ -163,7 +175,8 @@
       "backfilled": "{count, plural, one {# işlem kategorize edildi} other {# işlem kategorize edildi}}",
       "loadFailed": "Öneriler yüklenemedi",
       "applyFailed": "Kategori atamaları uygulanamadı"
-    }
+    },
+    "transactionCount": "{count, plural, one {# işlem} other {# işlem}}"
   },
   "autoMerge": {
     "title": "Alacaklıları Otomatik Birleştir",
@@ -256,7 +269,10 @@
       "deactivated": "{count, plural, one {# alacaklı devre dışı bırakıldı} other {# alacaklı devre dışı bırakıldı}}",
       "loadFailed": "Önizleme yüklenemedi",
       "deactivateFailed": "Alacaklılar devre dışı bırakılamadı"
-    }
+    },
+    "rangeMin": "6 ay",
+    "rangeMid": "5 yıl",
+    "rangeMax": "10 yıl"
   },
   "reactivate": {
     "title": "Alacaklıyı Yeniden Etkinleştir",
@@ -289,7 +305,9 @@
     "nameRequired": "Alacaklı adı gereklidir",
     "emailInvalid": "Geçerli bir e-posta adresi girin",
     "phoneInvalid": "Geçerli bir telefon numarası girin",
-    "phoneNeedsCountryCode": "Ülke kodunu ekleyin, örneğin +1 206 448 8762"
+    "phoneNeedsCountryCode": "Ülke kodunu ekleyin, örneğin +1 206 448 8762",
+    "abbreviationsTooMany": "Bir alacaklının en fazla 10 kısaltması olabilir",
+    "abbreviationTooLong": "Her kısaltma en fazla 20 karakter olabilir"
   },
   "defaultCategoryBackfill": {
     "allConfirmTitle": "Varsayılan kategoriler uygulansin mı?",

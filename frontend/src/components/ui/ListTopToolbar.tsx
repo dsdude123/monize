@@ -41,16 +41,26 @@ interface ListTopToolbarProps {
   /**
    * The Table / Calendar switch for the screen this list is the table half of.
    *
-   * It rides beside the "Showing 1-25 of 90" line at the left-hand end of the
-   * bar rather than with the buttons on the right: what the reader is looking
-   * at -- these rows, this many of them -- and the control that changes which
-   * shape they are looking at read as one statement, and it leaves the
-   * right-hand end to the controls that act on the list as drawn (export,
-   * density) and the pager. With no pager to sit beside it stays with the
-   * buttons, which is the only place left. Absent on a list whose screen offers no
+   * It leads the bar, at the left-hand end in front of the "Showing 1-25 of
+   * 90" line, rather than riding with the buttons on the right: the control
+   * that changes which shape the reader is looking at and what they are
+   * looking at -- these rows, this many of them -- read as one statement, the
+   * switch stands where the calendar's own toolbar has it, and the right-hand
+   * end is left to the controls that act on the list as drawn (export,
+   * density) and the pager. With no count beside it (an empty register) it
+   * still holds the left-hand end. Absent on a list whose screen offers no
    * calendar.
    */
   viewToggle?: React.ReactNode;
+  /**
+   * The count line for a list that is not paged ("Showing 5 of 12 bills and
+   * deposits"), already translated. Read only when no paging props are given:
+   * it then sits where the pager's own count line would, just right of the
+   * switch, and the buttons move to the right-hand end. Below
+   * `sm` the line is hidden, so the switch and the buttons share one row:
+   * the switch at the left-hand end, the buttons flush right.
+   */
+  summary?: React.ReactNode;
 }
 
 /**
@@ -76,6 +86,7 @@ export function ListTopToolbar({
   itemName,
   actions,
   viewToggle,
+  summary,
 }: ListTopToolbarProps) {
   const buttons = (
     <div className="flex items-center gap-1 flex-shrink-0">
@@ -92,7 +103,7 @@ export function ListTopToolbar({
     onPageChange !== undefined;
 
   return (
-    <div className="flex items-center justify-end p-2 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800">
+    <div className="ui-list-toolbar flex items-center justify-end p-2 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800">
       {showPagination ? (
         <div className="flex-1">
           <Pagination
@@ -104,14 +115,24 @@ export function ListTopToolbar({
             itemName={itemName}
             minimal
             infoRight={buttons}
-            infoAfter={viewToggle}
+            infoBefore={viewToggle}
           />
         </div>
-      ) : (
-        <div className="flex items-center gap-1 flex-shrink-0">
+      ) : summary !== undefined ? (
+        <div className="flex flex-1 items-center justify-between gap-2 sm:flex-wrap">
+          <div className="flex items-center gap-2">
+            {viewToggle}
+            <div className="hidden sm:block text-sm text-gray-700 dark:text-gray-300">{summary}</div>
+          </div>
           {buttons}
-          {viewToggle}
         </div>
+      ) : viewToggle ? (
+        <div className="flex flex-1 items-center justify-between gap-2">
+          {viewToggle}
+          {buttons}
+        </div>
+      ) : (
+        buttons
       )}
     </div>
   );

@@ -1,8 +1,10 @@
 'use client';
 
+import { categoryTypeOf } from '@/lib/category-type';
 import { useMemo } from 'react';
 import { useTranslations } from 'next-intl';
 import { SummaryCardGrid, SummaryCardItem } from '@/components/accounts/shared/SummaryCardGrid';
+import { TradingChargesNote } from '@/components/reports/TradingChargesNote';
 import { useDateFormat } from '@/hooks/useDateFormat';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { countElapsedPeriods } from '@/lib/chart-buckets';
@@ -34,6 +36,12 @@ interface CategorySummaryCardsProps {
   isMultiCurrency: boolean;
   /** The Transactions card opens the page's Transactions tab. */
   onTransactionsClick: () => void;
+  /**
+   * This year's categorized fees and taxes on trades, inside the this-year
+   * figure and also inside a cost basis or a realized gain (INV-CHARGE-006),
+   * in the currency the server converted them to; the lead card discloses it.
+   */
+  thisYearTradingCharges?: { amount: number | null | undefined; currency: string } | null;
 }
 
 /**
@@ -50,6 +58,7 @@ export function CategorySummaryCards({
   currencyStrategy,
   isMultiCurrency,
   onTransactionsClick,
+  thisYearTradingCharges = null,
 }: CategorySummaryCardsProps) {
   const t = useTranslations('categoryDetail');
   const { formatCurrency, formatSignedPercent, formatNumber } = useNumberFormat();
@@ -57,7 +66,8 @@ export function CategorySummaryCards({
 
   const { stats, category } = detail;
   const displayCurrency = currencyStrategy.displayCurrency;
-  const isIncome = category.isIncome;
+  const type = categoryTypeOf(category);
+  const isIncome = type === 'income';
 
   const headlineOf = (totals: CategoryPeriodTotals | null) =>
     totals === null ? null : netEntityTotal(totals, isIncome);
@@ -96,33 +106,97 @@ export function CategorySummaryCards({
 
   const firstYear = stats.firstTransactionDate?.slice(0, 4) ?? null;
 
+  // The double view of a trading charge (INV-CHARGE-006), on the figure it is
+  // part of: "Of this" is this year's.
+  const tradingCharges = thisYearTradingCharges?.amount;
+  const tradingChargesNote =
+    thisYearTradingCharges && typeof tradingCharges === 'number' && tradingCharges !== 0 ? (
+      <TradingChargesNote
+        as="span"
+        compact
+        amount={tradingCharges}
+        currency={thisYearTradingCharges.currency}
+      />
+    ) : null;
+
   const convertedNote = isMultiCurrency
     ? t('summary.convertedNote', { currency: displayCurrency })
     : undefined;
 
-  const cards: SummaryCardItem[] = [
+  // A Transfer category holds transfer legs, a named flow: what left, what
+  // arrived and their signed net this year, never spent or received
+  // (docs/specs/transfer-categories.md section 9). The legs' signs are the
+  // summary's buckets: money out is its expenses, money in its income.
+  const transferCards: SummaryCardItem[] = [
     {
-      label: isIncome ? t('summary.receivedThisYear') : t('summary.spentThisYear'),
-      value: thisYear !== null ? formatCurrency(thisYear, displayCurrency) : '—',
-      valueClass: isIncome
-        ? 'text-green-600 dark:text-green-400'
-        : 'text-red-600 dark:text-red-400',
-      note: yoyNote ?? convertedNote,
+      lead: true,
+      label: t('summary.outgoingThisYear'),
+      value:
+        thisYearTotals !== null
+          ? formatCurrency(thisYearTotals.expenses, displayCurrency)
+          : '—',
+      valueClass: 'text-blue-600 dark:text-blue-400',
+      note: convertedNote,
     },
     {
-      label: t('summary.monthlyAverage'),
+      label: t('summary.incomingThisYear'),
       value:
-        monthlyAverage !== null ? formatCurrency(monthlyAverage, monthlyTotals.find((m) => m.currency)?.currency ?? displayCurrency) : '—',
-      note: monthlyAverageUnknown ? t('summary.partialRatesNote') : convertedNote,
-    },
-    {
-      label: t('summary.averageTransaction'),
-      value:
-        averageTransaction !== null
-          ? formatCurrency(averageTransaction, displayCurrency)
+        thisYearTotals !== null
+          ? formatCurrency(thisYearTotals.income, displayCurrency)
           : '—',
       note: convertedNote,
     },
+    {
+      label: t('summary.netThisYear'),
+      value:
+        thisYearTotals !== null
+          ? formatCurrency(thisYearTotals.net, displayCurrency)
+          : '—',
+      note: convertedNote,
+    },
+  ];
+
+  const headlineCards: SummaryCardItem[] = type === 'transfer'
+    ? transferCards
+    : [
+        {
+          lead: true,
+          label:
+            type === 'income'
+              ? t('summary.receivedThisYear')
+              : t('summary.spentThisYear'),
+          value: thisYear !== null ? formatCurrency(thisYear, displayCurrency) : '—',
+          valueClass:
+            type === 'income'
+              ? 'text-green-600 dark:text-green-400'
+              : 'text-red-600 dark:text-red-400',
+          note: tradingChargesNote ? (
+            <>
+              {yoyNote ?? convertedNote}
+              {tradingChargesNote}
+            </>
+          ) : (
+            yoyNote ?? convertedNote
+          ),
+        },
+        {
+          label: t('summary.monthlyAverage'),
+          value:
+            monthlyAverage !== null ? formatCurrency(monthlyAverage, monthlyTotals.find((m) => m.currency)?.currency ?? displayCurrency) : '—',
+          note: monthlyAverageUnknown ? t('summary.partialRatesNote') : convertedNote,
+        },
+        {
+          label: t('summary.averageTransaction'),
+          value:
+            averageTransaction !== null
+              ? formatCurrency(averageTransaction, displayCurrency)
+              : '—',
+          note: convertedNote,
+        },
+      ];
+
+  const cards: SummaryCardItem[] = [
+    ...headlineCards,
     {
       label: t('summary.transactions'),
       value: formatNumber(stats.transactionCount, 0),

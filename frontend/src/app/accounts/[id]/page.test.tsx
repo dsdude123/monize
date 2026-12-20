@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, act, fireEvent } from '@/test/render';
 import AccountDetailPage from './page';
+import { notifyAutoPriceRefresh } from '@/lib/autoPriceRefreshSignal';
 import { Account } from '@/types/account';
 
 const mockPush = vi.fn();
@@ -82,6 +83,14 @@ vi.mock('@/lib/accounts', () => ({
   },
 }));
 
+// The investment body has its own tests; here it only reports the refresh key
+// the page hands it, which is how a price refresh reaches it.
+vi.mock('@/components/accounts/investment-detail/InvestmentDetailView', () => ({
+  InvestmentDetailView: ({ refreshKey }: { refreshKey?: number }) => (
+    <div data-testid="investment-detail" data-refresh-key={refreshKey} />
+  ),
+}));
+
 // The line-of-credit view renders the register's balance-history chart; keep
 // it light here (it has its own tests).
 vi.mock('@/components/transactions/BalanceHistoryChart', () => ({
@@ -94,6 +103,20 @@ vi.mock('@/components/transactions/BalanceHistoryChart', () => ({
 vi.mock('@/components/accounts/shared/ForeignCurrencyFeesSection', () => ({
   ForeignCurrencyFeesSection: ({ account }: { account: Account }) => (
     <div data-testid="fx-fees-section" data-account-id={account.id} />
+  ),
+}));
+
+// The documents section lists the account's files itself (it has its own
+// tests, including the owner-only rule); here only that the page mounts it.
+vi.mock('@/components/accounts/shared/AccountDocumentsSection', () => ({
+  AccountDocumentsSection: ({ account }: { account: Account }) => (
+    <div data-testid="account-documents-section" data-account-id={account.id} />
+  ),
+}));
+
+vi.mock('@/components/accounts/shared/AccountStatementsSection', () => ({
+  AccountStatementsSection: ({ account }: { account: Account }) => (
+    <div data-testid="account-statements-section" data-account-id={account.id} />
   ),
 }));
 
@@ -341,6 +364,35 @@ describe('AccountDetailPage', () => {
     const section = screen.getByTestId('fx-fees-section');
     expect(section).toBeInTheDocument();
     expect(section).toHaveAttribute('data-account-id', 'loan-1');
+  });
+
+  it.each([
+    ['LOAN', 'loan'],
+    ['CHEQUING', 'banking'],
+    ['INVESTMENT', 'investment'],
+  ])('mounts the account documents section after the foreign-currency section for a %s account (%s view)', async (accountType) => {
+    mockGetById.mockResolvedValue(makeAccount({ accountType: accountType as Account['accountType'] }));
+
+    await renderPage();
+
+    const documents = screen.getByTestId('account-documents-section');
+    expect(documents).toHaveAttribute('data-account-id', 'loan-1');
+    // Right after the foreign-currency section, as the design places it.
+    expect(screen.getByTestId('fx-fees-section').nextElementSibling).toBe(documents);
+  });
+
+  it.each([
+    ['LOAN', 'loan'],
+    ['CHEQUING', 'banking'],
+    ['INVESTMENT', 'investment'],
+  ])('mounts the statements section right after the documents section for a %s account (%s view)', async (accountType) => {
+    mockGetById.mockResolvedValue(makeAccount({ accountType: accountType as Account['accountType'] }));
+
+    await renderPage();
+
+    const statements = screen.getByTestId('account-statements-section');
+    expect(statements).toHaveAttribute('data-account-id', 'loan-1');
+    expect(screen.getByTestId('account-documents-section').nextElementSibling).toBe(statements);
   });
 
   it('surfaces a scenarios load failure instead of a silent empty list (issue: saved scenario "gone" but re-save hits 409)', async () => {
@@ -641,6 +693,25 @@ describe('AccountDetailPage', () => {
 
     expect(screen.getByRole('button', { name: 'Refresh' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Open in Investments' })).toBeInTheDocument();
+  });
+
+  it('re-reads the investment body after an automatic price refresh', async () => {
+    mockGetById.mockResolvedValue(makeAccount({
+      id: 'brok-1',
+      name: 'TFSA - Brokerage',
+      accountType: 'INVESTMENT',
+      accountSubType: 'INVESTMENT_BROKERAGE',
+      isClosed: false,
+    }));
+    await renderPage();
+    const body = screen.getByTestId('investment-detail');
+    const before = Number(body.getAttribute('data-refresh-key'));
+
+    await act(async () => {
+      notifyAutoPriceRefresh('2026-11-23T15:00:00Z');
+    });
+
+    expect(Number(screen.getByTestId('investment-detail').getAttribute('data-refresh-key'))).toBe(before + 1);
   });
 
   it('drops the investments link for a closed investment account', async () => {

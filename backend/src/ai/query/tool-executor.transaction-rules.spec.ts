@@ -7,6 +7,7 @@ import { AiActionSigningService } from "../actions/ai-action-signing.service";
 import { AccountsService } from "../../accounts/accounts.service";
 import { CategoriesService } from "../../categories/categories.service";
 import { TransactionAnalyticsService } from "../../transactions/transaction-analytics.service";
+import { DataSource } from "typeorm";
 import { NetWorthService } from "../../net-worth/net-worth.service";
 import { BudgetReportsService } from "../../budgets/budget-reports.service";
 import { PortfolioService } from "../../securities/portfolio.service";
@@ -26,6 +27,12 @@ import { AiReviewWorkService } from "../../ai-review/ai-review-work.service";
 import { EmailReceiptParserToolsService } from "../../email-receipts/parsers/email-receipt-parser-tools.service";
 import { BondSeriesService } from "../../bonds/bond-series.service";
 import { WarrantiesService } from "../../warranties/warranties.service";
+import { HelpService } from "../../help/help.service";
+import { TagsService } from "../../tags/tags.service";
+import { TagToolPrepService } from "../../tags/tag-tool-prep.service";
+import { TaxFormToolPrepService } from "../../tax-forms/tax-form-tool-prep.service";
+import { CategoryToolPrepService } from "../../categories/category-tool-prep.service";
+import { CategoryTaxLineToolPrepService } from "../../tax-forms/category-tax-line-tool-prep.service";
 import { TransactionRuleToolPrepService } from "../../transaction-rules/rule-tool-prep.service";
 
 const USER = "user-1";
@@ -121,6 +128,7 @@ describe("ToolExecutorService transaction rule tools", () => {
       CategoriesService,
       TransactionAnalyticsService,
       NetWorthService,
+      DataSource,
       BudgetReportsService,
       PortfolioService,
       SecuritiesService,
@@ -146,6 +154,12 @@ describe("ToolExecutorService transaction rule tools", () => {
         { provide: EmailReceiptParserToolsService, useValue: {} },
         { provide: BondSeriesService, useValue: {} },
         { provide: WarrantiesService, useValue: {} },
+        { provide: HelpService, useValue: {} },
+        { provide: TagsService, useValue: {} },
+        { provide: TagToolPrepService, useValue: {} },
+        { provide: TaxFormToolPrepService, useValue: {} },
+        { provide: CategoryToolPrepService, useValue: {} },
+        { provide: CategoryTaxLineToolPrepService, useValue: {} },
         { provide: TransactionRuleToolPrepService, useValue: prep },
         ...unused,
       ],

@@ -10,7 +10,7 @@ This page covers the **Email Receipts** hub (its tabs, the emails it has read, t
 
 ## How It Works
 
-- **Where it lives.** **Email Receipts** is under **Tools** in the main menu, with four tabs: **Overview**, **Mailbox**, **Profiles** and **Emails**. The Settings page has an **Email Receipts** card that leads to it, and **Settings > Email Receipts** opens the **Mailbox** tab.
+- **Where it lives.** **Email Receipts** is under **Tools** in the main menu, with five tabs: **Overview**, **Mailbox**, **Profiles**, **Emails** and **Deliveries**, where the packages the shipping emails track are listed (see [Delivery tracking](deliveries.md#the-deliveries-tab)). The Settings page has an **Email Receipts** card that leads to it, and **Settings > Email Receipts** opens the **Mailbox** tab.
 - **What it reads.** Order confirmations are read from a dedicated mailbox over IMAP. Monize **only reads** it: it never changes, moves or deletes a message, and it opens the folder read-only. Old emails can also be uploaded as files (see [Importing Archived Emails](#importing-archived-emails)).
 - **How often.** With *Read the mailbox automatically* on, the folder is read every 15 minutes. **Poll now** reads it on demand at any time.
 - **Use a dedicated mailbox.** Every message in the folder is read, so it should hold nothing but order confirmations. With Gmail the natural "dedicated mailbox" is a **label**: create a filter that applies a label such as `Receipts` to the shops' confirmations, and point Monize at that label. Gmail labels appear to IMAP as folders (a nested label is written `Parent/Child`).
@@ -33,15 +33,14 @@ Each email goes through the same steps:
 
 ### Overview
 
-![The Overview tab: the mailbox's state, the number of stored emails, the proposals waiting for approval, the approved profiles, and the senders without a profile](images/email-receipts-overview.png)
+![The Overview tab: the mailbox's state, four coloured counts, a donut of the stored emails by status and a bar per sender without a profile](images/email-receipts-overview.png)
 
 The **Overview** tab sums up the state of things:
 
-- **Mailbox**: whether it is **Polling**, **Polling is off**, its **Last poll failed** or it is **Not connected**, how it signs in, and its last successful poll or last error.
-- **Emails**: how many are stored, and how many can be processed again.
-- **Proposals**: how many wait for your approval, with **Review the proposals**.
-- **Profiles**: how many are approved, and how many drafts wait for your approval.
-- **Senders without a profile**: each sender domain whose emails no profile reads, with **Create a profile**, which opens the [profile wizard](#creating-a-profile-with-the-wizard) for it.
+- **Mailbox**: a strip coloured by its state, green while it is **Polling**, red when its **Last poll failed** or it is **Not connected**, grey when **Polling is off**; with how it signs in and its last successful poll or last error.
+- **Stored emails**, **Can be processed again**, **Proposals waiting** and **Approved profiles**: four counts, each with the way to act on it (**Open the emails**, **Review the proposals**, **Open the profiles**). The profiles count also says how many drafts wait for your approval.
+- **Emails by status**: a donut of the stored emails, each status named beside its slice with its count and the total in the middle. The names are those of the Emails tab's filter. On a narrow screen the names move to a list under the donut.
+- **Senders without a profile**: a bar per sender domain whose emails no profile reads, longest for the sender with the most emails, with **Create a profile**, which opens the [profile wizard](#creating-a-profile-with-the-wizard) for it.
 
 Until a mailbox is connected, emails are stored and a profile is approved, the tab opens with **Get started with email receipts**: four steps (connect a mailbox, fetch the emails, create a profile for a sender, review the proposals), each with a link to where it is done.
 
@@ -63,6 +62,7 @@ The **Emails** tab lists every email Monize has read, newest first, with the tra
 | **Waiting for the AI** | The email was handed to the AI and its answer has not arrived |
 | **Applied**, **Dismissed**, **Expired** | What became of its proposal |
 | **Waiting for its repayment** | A purchase email waiting for the repayment that pays for it (see [Linked Profiles](#linked-profiles-buy-now-pay-later)) |
+| **Tracking** | A shipping or order email Monize matched to a purchase, by its order number (**Ref #**), tracking number or sender; the row links to that purchase, and its package shows in the transaction (see [Delivery tracking](deliveries.md)). Monize links it on its own and the link stays until you remove the event or stop tracking the package. An order confirmation that is also an applied receipt shows **Applied** and **Tracking** side by side |
 | **Ignored**, **Skipped** | Ignored by you or by its profile; skipped because it was too large or could not be decoded |
 
 Above the list:
@@ -71,13 +71,24 @@ Above the list:
 - **Filter by state**, each state with its count (**In review** groups the emails with an open proposal).
 - **Sender domain** narrows the list to one sender and its sub-domains.
 
-Each row's actions depend on its state: **Approve** a proposal from here, **Choose transaction** for an email with none, **Prepare a profile with AI** or **Create profile** for a sender without one, **View** the email, and under **More actions**: **Reprocess**, **Recognize with AI**, **Ignore** and delete. A reprocessed email is read again with the profiles as they are now.
+Each row's actions depend on its state: **Approve** a proposal from here, **Choose transaction** for an email with none, **Prepare a profile with AI** or **Create profile** for a sender without one, **View** the email, and under **More actions**: **Reprocess**, **Recognize with AI**, **Ignore** and delete. A reprocessed email is read again with the profiles as they are now, and read again for a delivery: if it now matches a purchase (for example because you entered its order number in the transaction's **Ref #**), it shows as **Tracking**, linked to that purchase. Reprocess also brings back an email whose delivery event you removed or stopped tracking.
 
 **Selecting emails.** Tick emails (or **Select all emails on this list**, then **Select all N matching this filter**) to act on many at once: **Reprocess**, **Restore ignored**, **Approve proposals**, **Ignore** or **Delete**. **Deselect by** takes emails out of a large selection by state, by sender, or by the day they arrived. Deleting a stored email does not touch the mailbox, and a later poll does not fetch it again.
 
 #### An Email's Details
 
 **View** opens the email: its sender, the day it arrived (and the day the shop sent it, for a forwarded email), its **State**, the **Profile** that read it (or **Structured data**), how the transaction was **Matched by**, and the transaction itself. **What the profile read** lists the order number, the items with their categories, and the total. The email can be shown as **HTML** (remote images are not loaded), as **Text**, or as the numbered **Lines** a profile's patterns are matched against. When several transactions fit, the dialog lists them under **Transactions that fit** with **Link to this transaction**.
+
+**PDF attachments** says what became of the PDFs the email carries (an invoice, an order confirmation): attached to the transaction once you approve the proposal, waiting for the mailbox, attached, or why some were not. Monize keeps no copy of a PDF; it reads the email again from the mailbox after you approve and attaches each PDF to the transaction like a file you uploaded, so it is part of the transaction from then on (deleting the email or the mailbox does not remove it). In the transaction's attachments, such a PDF shows **From email:** and the subject, which opens the email here.
+
+| What the email says | What to do |
+|---------------------|------------|
+| The transaction already holds as many attachments as it can | Remove one of its attachments (a transaction holds up to 10), then **Attach again**. |
+| A file was over 10 MB, was not a PDF, or no longer matched the email | Download it from the email and attach it to the transaction by hand. |
+| The email is no longer in the mailbox | Download the PDFs from the email wherever you kept it and attach them by hand, or put the email back in the folder and **Attach again**. |
+| The mailbox could not be reached after several attempts | Check the mailbox's connection (the **Last error** on the **Mailbox** tab), then **Attach again**. |
+
+Emails read before this feature, emails from **Import archived emails** and emails read while **Attach PDF receipts to the transaction after approval** is off are not attached. While that switch is off, nothing is attached at all, and an approved email says so instead of waiting. A trade confirmation's PDFs are not attached either: an investment transaction takes no attachment.
 
 ![An email's details: the Best Buy order read by its profile, matched by amount and payee to the bank transaction, with the items and the categories it proposes](images/email-receipts-email-detail.png)
 
@@ -122,7 +133,19 @@ The **Profiles** tab lists every profile with its **Status** (**Draft** or **App
 - **Matching**: the **Strategies, in the order tried** (order number, reference, amount and payee, amount and date), where to look for the order number or reference, the **Days before the purchase** and **Days after the purchase** a transaction may be dated, and the **Amount tolerance**.
 - **Proposal**: a tag to add to the transactions the profile splits, and whether the AI may choose the category of items no rule matches.
 
-**Form** and **JSON** at the top switch between the form and the profile's JSON definition (a definition that uses something the form cannot show opens as JSON). The test panel runs the profile, as it is in the editor, over a stored email you choose: what it read, line by line, and which transaction it would match.
+**Form** and **JSON** at the top switch between the form and the profile's JSON definition (a definition that uses something the form cannot show opens as JSON).
+
+**The email beside the form.** Choose a stored email under **The email as you write the profile** (on a wide screen it sits to the right of the form and stays in view as you scroll; on a narrow one it sits above the form, and **Hide the email** folds it away). As you type, the editor reads the email again with the profile as it is, saved or not, and marks what each pattern reads, for order receipts and trade profiles alike:
+
+- The field you are editing is drawn in amber and scrolled into view; every other field's lines are tinted blue, with the value each one captured in a stronger fill.
+- A labelled entry's label is underlined, each line item is tinted green (alternating, so two adjacent items stay apart), and the lines that start and stop the item section are outlined. **Subject contains** and **Sender domains** mark the subject and the sender.
+- **HTML** shows the email as it was sent, with the marks drawn into it. **Text** shows the numbered lines the profile's patterns read (the text, or the lines of the HTML part when **Lines source** says so), so the numbers agree with the test panel's "Matched by" list. A line that a text-reading profile reads but the email's HTML does not hold is named under the email, and can be seen in **Text**.
+- The chips above the email list what the profile read; choose one to find it in the email.
+- The chips appear one by one as the profile is built: a part that is not finished yet (a pattern half typed, a trade with no amount or account yet) is left out of the reading, and every finished part is still read and marked. The status beside **HTML** and **Text** says when something was left out; what is wrong is listed when you save. Nothing is written.
+
+The test panel tests the same email: **Test** shows what the profile read, line by line, and which transaction it would match.
+
+**Save profile** can be pressed at any time. When the profile cannot be saved yet, a popup says so; **Show what to fix** closes it and moves to the problem. Something missing or wrong in the fields at the top (no name, no sender domain, an entry that is not a domain name, too many subject words, JSON that does not parse) is listed above the buttons, each field is outlined in red and the first one is focused; click an entry in the list to go to its field. Each one clears as it is fixed. A pattern or section the server refuses is listed under the form in red, and the field it names is outlined too; the chips for the parts that are valid stay shown above the email. Closing the editor with unsaved changes (**Cancel**, a click outside it, Escape or Back) asks first: **Discard** them, **Save** them, or **Cancel** to keep editing.
 
 ![The profile editor for Best Buy's order confirmations: the sender domain, the patterns for the order number, the total and the items, and the default category](images/email-receipts-profile-editor.png)
 
@@ -214,6 +237,9 @@ With this path the user never types a password into Monize: they sign in at Goog
 
 The **Connect with Google** button appears only after the administrator has registered an OAuth client and set both of its environment variables. One client serves every user of the deployment.
 
+> [!NOTE]
+> **Monize for Windows:** **Connect with Google** and **Connect with Microsoft** are not available, because they need those server settings. Use [Gmail with an app password](#gmail-with-an-app-password) or [any other IMAP server](#any-other-imap-server).
+
 ### For the administrator
 
 Decide the **audience** first, using the table above: **Internal** if your deployment belongs to a Google Workspace organisation and everyone who will connect is in it; otherwise **External**, which stays in **Testing** with its 7-day expiry.
@@ -303,8 +329,9 @@ The **Mailbox** tab holds the connection and these settings. They are the same f
 | **Folder** | The folder to read. It is opened read-only. Changing it starts reading the new folder from the beginning. |
 | **Read the mailbox automatically** | When on, Monize reads the mailbox every 15 minutes. Turning it off does not disconnect the mailbox, and **Poll now** reads it whether this is on or off. |
 | **AI mode** | **Off**: the poll never calls the AI for receipts. **On demand**: the poll never calls the AI, but you can ask the assistant yourself with **Recognize with AI** or **Prepare a profile with AI**. **Automatic**: the poll asks the AI about a matched receipt that no approved profile could read completely, and drafts a profile for a sender that has none. Every AI answer is a proposal you approve. |
-| **Apply proposals automatically** | Off by default. A proposal is applied without asking only when an approved profile read the whole email, the transaction was found by an order number or reference, or by exact amount and payee with a single candidate, and the proposal adds up to the cent. A trade confirmation is booked without asking only when its approved trade profile read the whole trade, the price agrees with the shares and the total, and your ledger does not already hold the trade. Everything else waits for your approval. |
+| **Apply proposals automatically** | Off by default. A proposal whose item categories the AI chose always waits for your approval. A proposal is applied without asking only when an approved profile read the whole email, the transaction was found by an order number or reference, or by exact amount and payee with a single candidate, and the proposal adds up to the cent. A trade confirmation is booked without asking only when its approved trade profile read the whole trade, the price agrees with the shares and the total, and your ledger does not already hold the trade. Everything else waits for your approval. |
 | **Count profile proposals toward the daily AI limit** | On by default. Turn it off when a large batch of stored emails would otherwise use up the daily limit of AI-proposed changes. Every proposal still waits for your approval. |
+| **Attach PDF receipts to the transaction after approval** | On by default. Once you approve an email's proposal, the PDFs it carries are read again from the mailbox and attached to the transaction (see [An Email's Details](#an-emails-details)). Only emails read while this is on are attached. |
 
 The status block shows the **Last poll**, the **Last successful poll** and the **Last error**, and offers **Poll now** and **Delete mailbox**. **Poll now** reports how many emails it saved, skipped and processed, with *View the saved emails*. Deleting the mailbox removes the settings and every stored email from Monize; the emails in the mailbox itself are not touched.
 

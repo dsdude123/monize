@@ -16,20 +16,19 @@ vi.mock('@/hooks/useNumberFormat', async () => {
 });
 vi.mock('@/hooks/useExchangeRates', () => ({
   useExchangeRates: () => ({
-    convertToDefault: (amount: number, _currency: string) => amount,
     defaultCurrency: 'CAD',
   }),
 }));
 
 // The selection the mocked range hook reports; a test moves it and re-renders.
 const mockRange = { end: '2026-01-01' };
-vi.mock('@/hooks/useDateRange', () => {
+vi.mock('@/hooks/useReportPeriod', () => {
   const resolvedRange = {
     start: '2025-01-01',
     get end() { return mockRange.end; },
   };
   return {
-    useDateRange: () => ({
+    useReportPeriod: () => ({
       dateRange: '1y',
       setDateRange: vi.fn(),
       startDate: '',
@@ -48,7 +47,8 @@ vi.mock('@/hooks/useDateFormat', () => ({
   }),
 }));
 
-vi.mock('@/lib/utils', () => ({
+vi.mock('@/lib/utils', async (importOriginal) => ({
+  formatChartDate: (await importOriginal<typeof import('@/lib/utils')>()).formatChartDate,
   parseLocalDate: (d: string) => new Date(d + 'T00:00:00'),
   cn: (...inputs: any[]) => inputs.flat(Infinity).filter(Boolean).join(' '),
 }));
@@ -60,7 +60,8 @@ vi.mock('@/components/ui/DateRangeSelector', () => ({
 vi.mock('@/components/ui/ExportDropdown', () => ({
   ExportDropdown: ({ onExportCsv, onExportPdf, disabled }: any) => (
     <div data-testid="export-dropdown">
-      <button data-testid="export-csv" onClick={onExportCsv}>CSV</button>
+      {/* Disabled as the real one is, so a test can wait for the data. */}
+      <button data-testid="export-csv" onClick={onExportCsv} disabled={disabled === true}>CSV</button>
       <button data-testid="export-pdf" onClick={onExportPdf} data-disabled={String(disabled === true)}>PDF</button>
     </div>
   ),
@@ -105,7 +106,25 @@ vi.mock('@/lib/logger', () => ({
   }),
 }));
 
-const gainEntry = (overrides: Partial<Record<string, unknown>> = {}) => ({
+// The server's reporting-currency figures default to the native ones (a CAD
+// reader of CAD accounts); a case that is about conversion states its own.
+const gainEntry = (overrides: Partial<Record<string, unknown>> = {}) => {
+  const entry = {
+    ...gainEntryNative(),
+    ...overrides,
+  } as Record<string, unknown>;
+  return {
+    inReportingCurrency: {
+      currency: 'CAD',
+      proceeds: entry.proceeds,
+      costBasis: entry.costBasis,
+      realizedGain: entry.realizedGain,
+    },
+    ...entry,
+  };
+};
+
+const gainEntryNative = () => ({
   transactionId: 'sell-1',
   transactionDate: '2025-06-15',
   accountId: 'acc-1',
@@ -121,7 +140,6 @@ const gainEntry = (overrides: Partial<Record<string, unknown>> = {}) => ({
   proceeds: 5500,
   costBasis: 5000,
   realizedGain: 500,
-  ...overrides,
 });
 
 describe('RealizedGainsReport', () => {
@@ -169,6 +187,8 @@ describe('RealizedGainsReport', () => {
     expect(screen.getByText('Cost Basis')).toBeInTheDocument();
     expect(screen.getByText('Realized Gain/Loss')).toBeInTheDocument();
     expect(screen.getByText('Securities Sold')).toBeInTheDocument();
+    // INV-CHARGE-006: the gain side of a categorized trading charge.
+    expect(screen.getByTestId('investment-gain-note')).toHaveTextContent(/after investment fees and taxes/);
   });
 
   describe('a sale of unknown cost', () => {
@@ -216,13 +236,151 @@ describe('RealizedGainsReport', () => {
       mockGetInvestmentAccounts.mockResolvedValue([]);
       render(<RealizedGainsReport />);
       await waitFor(() => {
-        expect(screen.getByTestId('export-csv')).toBeInTheDocument();
+        expect(screen.getByTestId('export-csv')).toBeEnabled();
       });
       await act(async () => {
         fireEvent.click(screen.getByTestId('export-csv'));
       });
       const rows = mockExportToCsv.mock.calls[0][2] as (string | number)[][];
       expect(rows[0].slice(3, 6)).toEqual([3500, 'Unknown', 'Unknown']);
+    });
+  });
+
+  // INV-REPORT-005: the server sends a sale's figures unrounded so the page
+  // reads its totals once; the CSV writes the screen's figure, rounded once.
+  describe('unrounded sales (issue #2925)', () => {
+    const sales = () => [
+      gainEntry({ proceeds: 1.00249, costBasis: 0.5, realizedGain: 0.50249 }),
+      gainEntry({ transactionId: 'sell-2', proceeds: 1.00249, costBasis: 0.5, realizedGain: 0.50249 }),
+    ];
+
+    it('totals the sales once, where four-place rows would read a cent high', async () => {
+      mockGetRealizedGains.mockResolvedValue(sales());
+      mockGetInvestmentAccounts.mockResolvedValue([]);
+      render(<RealizedGainsReport />);
+      const card = (await screen.findByText('Total Proceeds')).parentElement as HTMLElement;
+      // 2.00498 reads $2.00; two four-place readings of 1.0025 read $2.01.
+      expect(within(card).getByText('$2.00')).toBeInTheDocument();
+    });
+
+    it("writes each sale's figure at the display currency's places", async () => {
+      mockGetRealizedGains.mockResolvedValue(sales());
+      mockGetInvestmentAccounts.mockResolvedValue([]);
+      render(<RealizedGainsReport />);
+      await waitFor(() => {
+        expect(screen.getByTestId('export-csv')).toBeEnabled();
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('export-csv'));
+      });
+      const rows = mockExportToCsv.mock.calls[0][2] as (string | number)[][];
+      expect(rows[0].slice(3, 6)).toEqual([1, 0.5, 0.5]);
+    });
+  });
+
+  describe('totals the page builds (issue #2414)', () => {
+    // Two sales of one security whose proceeds add to 2.0149999999999997 in
+    // doubles: the float sum read $2.01 where the exact sum, 2.015, reads $2.02.
+    const driftingSales = () => [
+      gainEntry({ proceeds: 1.0007, costBasis: 0.5, realizedGain: 0.5007 }),
+      gainEntry({ transactionId: 'sell-2', proceeds: 1.0143, costBasis: 0.5, realizedGain: 0.5143 }),
+    ];
+
+    it('reads each total once from the exact sum of the sales', async () => {
+      mockGetRealizedGains.mockResolvedValue(driftingSales());
+      mockGetInvestmentAccounts.mockResolvedValue([]);
+      render(<RealizedGainsReport />);
+      const card = (await screen.findByText('Total Proceeds')).parentElement as HTMLElement;
+      expect(within(card).getByText('$2.02')).toBeInTheDocument();
+      await act(async () => {
+        fireEvent.click(screen.getByTitle('Table'));
+      });
+      // The security's row and the footer both read the single rounding.
+      expect(screen.getAllByText('$2.02').length).toBeGreaterThanOrEqual(3);
+      expect(screen.queryByText('$2.01')).not.toBeInTheDocument();
+    });
+
+    it('folds the securities by their exact sums, not their readings', async () => {
+      // Each security gains 0.005, which reads $0.01; the two together are 0.01.
+      mockGetRealizedGains.mockResolvedValue([
+        gainEntry({ proceeds: 1.005, costBasis: 1, realizedGain: 0.005 }),
+        gainEntry({
+          transactionId: 'sell-2',
+          symbol: 'MSFT',
+          securityName: 'Microsoft Corp.',
+          proceeds: 1.005,
+          costBasis: 1,
+          realizedGain: 0.005,
+        }),
+      ]);
+      mockGetInvestmentAccounts.mockResolvedValue([]);
+      render(<RealizedGainsReport />);
+      await screen.findByText('Total Proceeds');
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('export-pdf'));
+      });
+      await waitFor(() => expect(mockExportToPdf).toHaveBeenCalledTimes(1));
+      const { tableData } = mockExportToPdf.mock.calls[0][0];
+      expect(tableData.totalRow.slice(3, 6)).toEqual(['$2.01', '$2.00', '$0.01']);
+    });
+
+    it("marks a security's own row partial when one of its sales had no rate", async () => {
+      mockGetRealizedGains.mockResolvedValue([
+        gainEntry(),
+        gainEntry({
+          transactionId: 'sell-2',
+          inReportingCurrency: {
+            currency: 'CAD',
+            proceeds: null,
+            costBasis: null,
+            realizedGain: null,
+            missingRatePairs: ['EUR->CAD'],
+          },
+        }),
+        gainEntry({
+          transactionId: 'sell-3',
+          symbol: 'MSFT',
+          securityName: 'Microsoft Corp.',
+        }),
+      ]);
+      mockGetInvestmentAccounts.mockResolvedValue([]);
+      render(<RealizedGainsReport />);
+      await screen.findByText('Total Proceeds');
+      await act(async () => {
+        fireEvent.click(screen.getByTitle('Table'));
+      });
+      const row = (symbol: string) =>
+        screen.getAllByText(symbol).map((el) => el.closest('tr')).find((tr) => tr?.closest('tbody'))!;
+      // AAPL left a sale out: each of its three figures is marked.
+      expect(within(row('AAPL')).getAllByTestId('partial-total-marker')).toHaveLength(3);
+      // MSFT is whole.
+      expect(within(row('MSFT')).queryByTestId('partial-total-marker')).not.toBeInTheDocument();
+    });
+
+    it('marks the totals partial when a sale had no rate', async () => {
+      mockGetRealizedGains.mockResolvedValue([
+        gainEntry(),
+        gainEntry({
+          transactionId: 'sell-2',
+          inReportingCurrency: {
+            currency: 'CAD',
+            proceeds: null,
+            costBasis: null,
+            realizedGain: null,
+            missingRatePairs: ['EUR->CAD'],
+          },
+        }),
+      ]);
+      mockGetInvestmentAccounts.mockResolvedValue([]);
+      render(<RealizedGainsReport />);
+      const card = (await screen.findByText('Total Proceeds')).parentElement as HTMLElement;
+      expect(within(card).getByTestId('partial-total-marker')).toBeInTheDocument();
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('export-pdf'));
+      });
+      await waitFor(() => expect(mockExportToPdf).toHaveBeenCalledTimes(1));
+      const { tableData } = mockExportToPdf.mock.calls[0][0];
+      expect(tableData.totalRow[3]).toBe('$5500.00 (partial total)');
     });
   });
 
@@ -423,7 +581,7 @@ describe('RealizedGainsReport', () => {
     mockGetInvestmentAccounts.mockResolvedValue([]);
     render(<RealizedGainsReport />);
     await waitFor(() => {
-      expect(screen.getByTestId('export-csv')).toBeInTheDocument();
+      expect(screen.getByTestId('export-csv')).toBeEnabled();
     });
     await act(async () => {
       fireEvent.click(screen.getByTestId('export-csv'));
@@ -442,7 +600,7 @@ describe('RealizedGainsReport', () => {
     mockGetInvestmentAccounts.mockResolvedValue([]);
     render(<RealizedGainsReport />);
     await waitFor(() => {
-      expect(screen.getByTestId('export-csv')).toBeInTheDocument();
+      expect(screen.getByTestId('export-csv')).toBeEnabled();
     });
     await act(async () => {
       fireEvent.click(screen.getByTestId('export-csv'));
@@ -460,7 +618,7 @@ describe('RealizedGainsReport', () => {
     mockGetInvestmentAccounts.mockResolvedValue([]);
     render(<RealizedGainsReport />);
     await waitFor(() => {
-      expect(screen.getByTestId('export-csv')).toBeInTheDocument();
+      expect(screen.getByTestId('export-csv')).toBeEnabled();
     });
     await act(async () => {
       fireEvent.click(screen.getByTestId('export-csv'));
@@ -488,6 +646,29 @@ describe('RealizedGainsReport', () => {
         }),
       );
     });
+  });
+
+  it('formats the PDF table and total row as the screen does, keeping the CSV numbers raw', async () => {
+    // 2.50498 read once at two places, as the server sends it.
+    mockGetRealizedGains.mockResolvedValue([
+      gainEntry({ proceeds: 2.5, costBasis: 1, realizedGain: 1.5 }),
+    ]);
+    mockGetInvestmentAccounts.mockResolvedValue([]);
+    render(<RealizedGainsReport />);
+    await waitFor(() => {
+      expect(screen.getByTestId('export-pdf')).toBeInTheDocument();
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('export-pdf'));
+    });
+    await waitFor(() => expect(mockExportToPdf).toHaveBeenCalledTimes(1));
+    const { tableData } = mockExportToPdf.mock.calls[0][0];
+    expect(tableData.rows[0].slice(3, 6)).toEqual(['$2.50', '$1.00', '$1.50']);
+    expect(tableData.totalRow.slice(3, 6)).toEqual(['$2.50', '$1.00', '$1.50']);
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('export-csv'));
+    });
+    expect((mockExportToCsv.mock.calls[0][2] as unknown[][])[0].slice(3, 6)).toEqual([2.5, 1, 1.5]);
   });
 
   it('uses Unknown symbol and name for entries with no symbol/securityName', async () => {
@@ -586,17 +767,48 @@ describe('RealizedGainsReport', () => {
     expect(screen.queryByText('$5500.00 CAD')).not.toBeInTheDocument();
   });
 
-  it('uses convertToDefault when no account is selected (All Accounts)', async () => {
+  it("names the pair the server could not resolve, not the account's currency (issue #2106)", async () => {
     mockGetInvestmentAccounts.mockResolvedValue([]);
     mockGetRealizedGains.mockResolvedValue([
-      gainEntry({ accountCurrencyCode: 'USD', proceeds: 1000, costBasis: 800, realizedGain: 200 }),
+      gainEntry({
+        accountCurrencyCode: 'USD',
+        securityCurrencyCode: 'EUR',
+        inReportingCurrency: {
+          currency: 'CAD',
+          proceeds: null,
+          costBasis: null,
+          realizedGain: null,
+          missingRatePairs: ['EUR->CAD'],
+        },
+      }),
+    ]);
+    render(<RealizedGainsReport />);
+
+    const note = await screen.findByText(/EUR/, { selector: 'p' });
+    expect(note.textContent).not.toMatch(/\bUSD\b/);
+  });
+
+  it("reads the server's reporting-currency figures for All Accounts (issue #2106)", async () => {
+    mockGetInvestmentAccounts.mockResolvedValue([]);
+    // 1,000 USD of proceeds against an 800 USD basis; in CAD the basis is what
+    // the shares cost when bought (1,040) and the proceeds what the sale paid
+    // (1,400), so the gain is 360 CAD -- not 200 at any one rate.
+    mockGetRealizedGains.mockResolvedValue([
+      gainEntry({
+        accountCurrencyCode: 'USD',
+        proceeds: 1000,
+        costBasis: 800,
+        realizedGain: 200,
+        inReportingCurrency: { currency: 'CAD', proceeds: 1400, costBasis: 1040, realizedGain: 360 },
+      }),
     ]);
     render(<RealizedGainsReport />);
     await waitFor(() => {
       expect(screen.getByText('Total Proceeds')).toBeInTheDocument();
     });
-    // No account selected -> toDisplay calls convertToDefault (which is identity in mock)
-    expect(screen.getByText(/Sell Transactions/)).toBeInTheDocument();
+    expect(screen.getAllByText('$1400.00').length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/\$360\.00/).length).toBeGreaterThan(0);
+    expect(screen.queryByText('$1000.00')).not.toBeInTheDocument();
   });
 
   it('exercises sort headers on security and sells tables', async () => {
@@ -679,5 +891,150 @@ describe('RealizedGainsReport: a reload is not the previous answer', () => {
   it('disables the export while the next request is pending', async () => {
     await loadThenChangeRange(() => new Promise(() => {}));
     expect(screen.getByTestId('export-pdf')).toHaveAttribute('data-disabled', 'true');
+  });
+});
+
+describe('RealizedGainsReport grouping (issue #3097)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockRange.end = '2026-01-01';
+  });
+
+  const twoMonths = () => [
+    gainEntry(),
+    gainEntry({
+      transactionId: 'sell-2',
+      transactionDate: '2025-06-28',
+      symbol: 'MSFT',
+      securityName: 'Microsoft Corp.',
+      proceeds: 3300,
+      costBasis: 3000,
+      realizedGain: 300,
+    }),
+    gainEntry({
+      transactionId: 'sell-3',
+      transactionDate: '2025-08-02',
+      proceeds: 1000,
+      costBasis: 1200,
+      realizedGain: -200,
+    }),
+  ];
+
+  const renderLoaded = async (entries: unknown[]) => {
+    mockGetRealizedGains.mockResolvedValue(entries);
+    mockGetInvestmentAccounts.mockResolvedValue([]);
+    render(<RealizedGainsReport />);
+    await waitFor(() => {
+      expect(screen.getByRole('group', { name: 'Group by' })).toBeInTheDocument();
+    });
+    await waitFor(() => {
+      expect(screen.getByText('Realized Gains by Security')).toBeInTheDocument();
+    });
+  };
+
+  it('puts the view switch just left of refresh/export, and the grouping on a row of its own', async () => {
+    await renderLoaded(twoMonths());
+    const grouping = screen.getByRole('group', { name: 'Group by' });
+    const viewToggle = screen.getByTitle('Table').parentElement as HTMLElement;
+    const toolbar = document.querySelector('[data-report-toolbar]') as HTMLElement;
+    const leading = toolbar.querySelector('[data-report-toolbar-leading]') as HTMLElement;
+    const trailing = toolbar.querySelector('[data-report-toolbar-trailing]') as HTMLElement;
+    // First row: account and range at the left; the view switch, then directly
+    // the refresh/export actions, at the right (issues #3097, #3098).
+    expect(leading).toContainElement(screen.getByTestId('date-range-selector'));
+    expect(trailing).toContainElement(viewToggle);
+    const actions = viewToggle.nextElementSibling as HTMLElement;
+    expect(actions).toContainElement(screen.getByTestId('export-dropdown'));
+    expect(trailing.className).toMatch(/sm:ml-auto/);
+    // The grouping is on the second row, not the first.
+    expect(toolbar.querySelector('[data-report-toolbar-secondary]')).toContainElement(grouping);
+    expect(leading).not.toContainElement(grouping);
+    expect(trailing).not.toContainElement(grouping);
+  });
+
+  it('groups by security by default and offers no month/year choice', async () => {
+    await renderLoaded(twoMonths());
+    const grouping = screen.getByRole('group', { name: 'Group by' });
+    expect(within(grouping).getByRole('button', { name: 'Security' })).toHaveAttribute('aria-pressed', 'true');
+    // The month/year choice keeps its space, hidden, so the row does not reflow.
+    expect(screen.queryByRole('group', { name: 'Date grouping' })).not.toBeInTheDocument();
+    const periods = document.querySelector('[aria-label="Date grouping"]') as HTMLElement;
+    expect(periods).not.toBeNull();
+    expect(periods).toHaveAttribute('aria-hidden', 'true');
+    expect(periods.className).toMatch(/\binvisible\b/);
+    for (const button of within(periods).getAllByRole('button', { hidden: true })) {
+      expect(button).toBeDisabled();
+    }
+  });
+
+  it('tells a month of unknown gain apart from a month with no sales', async () => {
+    await renderLoaded([
+      gainEntry({ transactionDate: '2025-06-15', costBasis: null, realizedGain: null }),
+      gainEntry({ transactionId: 'sell-2', transactionDate: '2025-08-02' }),
+    ]);
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole('group', { name: 'Group by' })).getByRole('button', { name: 'Date' }));
+    });
+    const periods = screen.getByRole('group', { name: 'Date grouping' });
+    expect(periods).not.toHaveAttribute('aria-hidden');
+    expect(periods.className).not.toMatch(/\binvisible\b/);
+    // June holds a sale of unknown cost; July had no sales and is not named.
+    const note = screen.getByTestId('unknown-periods-note');
+    expect(note).toHaveTextContent(/No bar is drawn for Jun 2025: it holds a sale of unknown cost/);
+    expect(note).not.toHaveTextContent('Jul 2025');
+  });
+
+  it('groups the summary by month, summing each month across securities', async () => {
+    await renderLoaded(twoMonths());
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole('group', { name: 'Group by' })).getByRole('button', { name: 'Date' }));
+    });
+    // A short span defaults to months.
+    const periods = screen.getByRole('group', { name: 'Date grouping' });
+    expect(within(periods).getByRole('button', { name: 'Month' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText('Realized Gains by Month')).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTitle('Table'));
+    });
+    const table = screen.getAllByRole('table')[0];
+    expect(within(table).getAllByText('Period').length).toBeGreaterThan(0);
+    // June: AAPL 500 + MSFT 300; August: -200. No security names.
+    const june = within(table).getByText('Jun 2025').closest('tr') as HTMLElement;
+    expect(within(june).getByText('+$800.00')).toBeInTheDocument();
+    expect(within(june).getByText('$8800.00')).toBeInTheDocument();
+    const august = within(table).getByText('Aug 2025').closest('tr') as HTMLElement;
+    expect(within(august).getByText('$-200.00')).toBeInTheDocument();
+    expect(within(table).queryByText('Apple Inc.')).not.toBeInTheDocument();
+  });
+
+  it('groups by year when the reader picks it', async () => {
+    await renderLoaded(twoMonths());
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole('group', { name: 'Group by' })).getByRole('button', { name: 'Date' }));
+    });
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole('group', { name: 'Date grouping' })).getByRole('button', { name: 'Year' }));
+    });
+    expect(screen.getByText('Realized Gains by Year')).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByTitle('Table'));
+    });
+    const table = screen.getAllByRole('table')[0];
+    const year = within(table).getByText('2025').closest('tr') as HTMLElement;
+    expect(within(year).getByText('+$600.00')).toBeInTheDocument();
+  });
+
+  it('defaults to years when the sales span more than two years', async () => {
+    await renderLoaded([
+      gainEntry({ transactionDate: '2021-03-01' }),
+      gainEntry({ transactionId: 'sell-2', transactionDate: '2025-06-15' }),
+    ]);
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole('group', { name: 'Group by' })).getByRole('button', { name: 'Date' }));
+    });
+    const periods = screen.getByRole('group', { name: 'Date grouping' });
+    expect(within(periods).getByRole('button', { name: 'Year' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText('Realized Gains by Year')).toBeInTheDocument();
   });
 });

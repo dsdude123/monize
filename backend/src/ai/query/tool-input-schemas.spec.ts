@@ -2,6 +2,7 @@
 // AiQueryDto module, whose class-transformer decorators need reflect-metadata
 // at load time (Nest loads it for us everywhere else).
 import "reflect-metadata";
+import { AccountType } from "../../accounts/entities/account.entity";
 import {
   validateToolInput,
   listTransactionsSchema,
@@ -50,6 +51,48 @@ describe("tool-input-schemas", () => {
       });
 
       expect(result.success).toBe(true);
+    });
+
+    it("refuses a manage_securities create with an unknown exchange, listing the valid codes", () => {
+      const result = validateToolInput("manage_securities", {
+        operation: "create",
+        items: [{ query: "Shopify", exchange: "TSE" }],
+      });
+
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error).toContain("items.0.exchange");
+        expect(result.error).toContain("NYSE");
+        expect(result.error).toContain("TSX-V");
+      }
+    });
+
+    it("accepts a manage_securities create with a canonical exchange", () => {
+      const result = validateToolInput("manage_securities", {
+        operation: "create",
+        items: [{ query: "SAP", exchange: "xetra" }],
+      });
+
+      expect(result.success).toBe(true);
+      if (result.success) {
+        const items = result.data.items as Array<{ exchange?: string }>;
+        expect(items[0].exchange).toBe("XETRA");
+      }
+    });
+
+    it("refuses a lookup_securities exchange outside the canonical codes", () => {
+      expect(
+        validateToolInput("lookup_securities", {
+          search: "apple",
+          exchange: "NYSEE",
+        }).success,
+      ).toBe(false);
+      expect(
+        validateToolInput("lookup_securities", {
+          search: "apple",
+          exchange: "NASDAQ",
+        }).success,
+      ).toBe(true);
     });
 
     it("rejects an asset weight outside 0-100", () => {
@@ -196,10 +239,13 @@ describe("tool-input-schemas", () => {
     });
 
     it("normalizes common direction aliases to canonical values", () => {
-      const cases: Array<[string, "expenses" | "income" | "both"]> = [
+      const cases: Array<
+        [string, "expenses" | "outgoing" | "income" | "both"]
+      > = [
         ["expense", "expenses"],
         ["spending", "expenses"],
-        ["debit", "expenses"],
+        ["debit", "outgoing"],
+        ["outgoing", "outgoing"],
         ["EXPENSES", "expenses"],
         ["earnings", "income"],
         ["revenue", "income"],
@@ -291,6 +337,14 @@ describe("tool-input-schemas", () => {
       });
       expect(result.success).toBe(false);
     });
+
+    it("accepts every AccountType at once, CRYPTO included", () => {
+      const result = listAccountsSchema.safeParse({
+        accountTypes: Object.values(AccountType),
+      });
+      expect(Object.values(AccountType)).toContain("CRYPTO");
+      expect(result.success).toBe(true);
+    });
   });
 
   describe("getCategoriesSchema", () => {
@@ -307,8 +361,13 @@ describe("tool-input-schemas", () => {
     });
 
     it("rejects unknown type values", () => {
-      const result = getCategoriesSchema.safeParse({ type: "transfer" });
+      const result = getCategoriesSchema.safeParse({ type: "savings" });
       expect(result.success).toBe(false);
+    });
+
+    it("accepts the transfer type", () => {
+      const result = getCategoriesSchema.safeParse({ type: "transfer" });
+      expect(result.success).toBe(true);
     });
 
     it("accepts a search string", () => {
@@ -883,12 +942,25 @@ describe("tool-input-schemas", () => {
       expect(result.success).toBe(false);
     });
 
-    it("rejects negative values", () => {
+    it.each(["bar", "line", "area"])("preserves signed %s values", (type) => {
+      const data = [{ label: "Net spending", value: -20 }];
+      expect(
+        renderChartSchema.parse({ ...validInput, type, data }).data,
+      ).toEqual(data);
+    });
+
+    it("rejects negative pie slices", () => {
       const result = renderChartSchema.safeParse({
         ...validInput,
+        type: "pie",
         data: [{ label: "Groceries", value: -10 }],
       });
-      expect(result.success).toBe(false);
+      expect(result.error?.issues).toEqual([
+        expect.objectContaining({
+          code: "too_small",
+          path: ["data", 0, "value"],
+        }),
+      ]);
     });
 
     it("rejects NaN values", () => {
@@ -951,6 +1023,239 @@ describe("tool-input-schemas", () => {
       if (!result.success) {
         expect(result.error).toContain("Invalid input");
       }
+    });
+  });
+
+  describe("manageTransactionsSchema (split line counts)", () => {
+    const TXID = "11111111-1111-4111-8111-111111111111";
+    const oneLine = [{ categoryName: "Dining", amount: -5 }];
+
+    it("accepts an empty list on an update, the un-split of an investment's cash side", () => {
+      expect(
+        manageTransactionsSchema.safeParse({
+          operation: "update",
+          items: [{ transactionId: TXID, splits: [] }],
+        }).success,
+      ).toBe(true);
+    });
+
+    it("refuses an empty list on a create, and a single line on either", () => {
+      for (const [operation, splits] of [
+        ["create", []],
+        ["create", oneLine],
+        ["update", oneLine],
+      ] as const) {
+        const parsed = manageTransactionsSchema.safeParse({
+          operation,
+          items: [
+            operation === "create"
+              ? { accountName: "Checking", amount: -5, splits }
+              : { transactionId: TXID, splits },
+          ],
+        });
+        expect(parsed.success).toBe(false);
+      }
+    });
+  });
+
+  describe("manageTransactionsSchema (foreign-currency entries)", () => {
+    const TXID = "11111111-1111-4111-8111-111111111111";
+
+    it("accepts a create with an original amount in place of the amount", () => {
+      expect(
+        manageTransactionsSchema.safeParse({
+          operation: "create",
+          items: [
+            {
+              accountName: "Checking",
+              date: "2026-01-15",
+              originalAmount: -100,
+              originalCurrencyCode: "EUR",
+            },
+          ],
+        }).success,
+      ).toBe(true);
+      expect(
+        manageTransactionsSchema.safeParse({
+          operation: "create",
+          items: [{ accountName: "Checking", date: "2026-01-15" }],
+        }).success,
+      ).toBe(false);
+    });
+
+    it("counts a change to the entry alone as an edit", () => {
+      expect(
+        manageTransactionsSchema.safeParse({
+          operation: "update",
+          items: [{ transactionId: TXID, exchangeRate: 1.1 }],
+        }).success,
+      ).toBe(true);
+      expect(
+        manageTransactionsSchema.safeParse({
+          operation: "update",
+          items: [{ transactionId: TXID, originalCurrencyCode: "USD" }],
+        }).success,
+      ).toBe(true);
+    });
+
+    it("refuses a currency code that is not three letters long", () => {
+      expect(
+        manageTransactionsSchema.safeParse({
+          operation: "update",
+          items: [{ transactionId: TXID, originalCurrencyCode: "EURO" }],
+        }).success,
+      ).toBe(false);
+    });
+  });
+
+  describe("manageTransactionsSchema (tags)", () => {
+    const TXID = "11111111-1111-4111-8111-111111111111";
+
+    it("accepts a tag-only update as a change on its own", () => {
+      expect(
+        manageTransactionsSchema.safeParse({
+          operation: "update",
+          items: [{ transactionId: TXID, addTagNames: ["Trip"] }],
+        }).success,
+      ).toBe(true);
+      expect(
+        manageTransactionsSchema.safeParse({
+          operation: "update",
+          items: [{ transactionId: TXID, removeTagNames: ["Old"] }],
+        }).success,
+      ).toBe(true);
+    });
+
+    it("does not count empty tag lists as a change", () => {
+      expect(
+        manageTransactionsSchema.safeParse({
+          operation: "update",
+          items: [{ transactionId: TXID, addTagNames: [] }],
+        }).success,
+      ).toBe(false);
+    });
+
+    it("refuses tags on a create or a delete, where they would be dropped", () => {
+      expect(
+        manageTransactionsSchema.safeParse({
+          operation: "create",
+          items: [
+            {
+              accountName: "Checking",
+              amount: -10,
+              date: "2026-01-15",
+              addTagNames: ["Trip"],
+            },
+          ],
+        }).success,
+      ).toBe(false);
+      expect(
+        manageTransactionsSchema.safeParse({
+          operation: "delete",
+          items: [{ transactionId: TXID, removeTagNames: ["Old"] }],
+        }).success,
+      ).toBe(false);
+    });
+
+    it("accepts splitTags as a change on its own, on an update only", () => {
+      const splitTags = [{ splitId: TXID, addTagNames: ["Trip"] }];
+      expect(
+        manageTransactionsSchema.safeParse({
+          operation: "update",
+          items: [{ transactionId: TXID, splitTags }],
+        }).success,
+      ).toBe(true);
+      expect(
+        manageTransactionsSchema.safeParse({
+          operation: "update",
+          items: [
+            {
+              transactionId: TXID,
+              splitTags: [{ splitId: TXID, addTagNames: [] }],
+            },
+          ],
+        }).success,
+      ).toBe(false);
+      expect(
+        manageTransactionsSchema.safeParse({
+          operation: "delete",
+          items: [{ transactionId: TXID, splitTags }],
+        }).success,
+      ).toBe(false);
+    });
+
+    it("refuses a splitTags entry that names no tag, even beside another change", () => {
+      const result = manageTransactionsSchema.safeParse({
+        operation: "update",
+        items: [
+          {
+            transactionId: TXID,
+            description: "x",
+            splitTags: [{ splitId: TXID }],
+          },
+        ],
+      });
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error.issues[0].message).toMatch(/names no tag/);
+      }
+    });
+
+    it("refuses splitTags beside a splits replacement, and a splitId that is not one", () => {
+      expect(
+        manageTransactionsSchema.safeParse({
+          operation: "update",
+          items: [
+            {
+              transactionId: TXID,
+              splits: [
+                { categoryName: "A", amount: -1 },
+                { categoryName: "B", amount: -1 },
+              ],
+              splitTags: [{ splitId: TXID, removeTagNames: ["Old"] }],
+            },
+          ],
+        }).success,
+      ).toBe(false);
+      expect(
+        manageTransactionsSchema.safeParse({
+          operation: "update",
+          items: [
+            {
+              transactionId: TXID,
+              splitTags: [{ splitId: "line-1", addTagNames: ["Trip"] }],
+            },
+          ],
+        }).success,
+      ).toBe(false);
+    });
+
+    it("bounds the names and takes a split line's splitId", () => {
+      expect(
+        manageTransactionsSchema.safeParse({
+          operation: "update",
+          items: [
+            {
+              transactionId: TXID,
+              addTagNames: Array.from({ length: 21 }, (_, i) => `T${i}`),
+            },
+          ],
+        }).success,
+      ).toBe(false);
+      expect(
+        manageTransactionsSchema.safeParse({
+          operation: "update",
+          items: [
+            {
+              transactionId: TXID,
+              splits: [
+                { categoryName: "A", amount: -1, splitId: TXID },
+                { categoryName: "B", amount: -1 },
+              ],
+            },
+          ],
+        }).success,
+      ).toBe(true);
     });
   });
 
@@ -1021,6 +1326,39 @@ describe("tool-input-schemas", () => {
           items: [{ ...createItem, attachments: [1, 2, 3, 4, 5, 6] }],
         }).success,
       ).toBe(false);
+    });
+  });
+
+  describe("manageTransactionsSchema (amount precision)", () => {
+    const item = (amount: number) => ({
+      accountName: "Wallet",
+      amount,
+      date: "2026-01-15",
+    });
+    const parse = (amount: number) =>
+      manageTransactionsSchema.safeParse({
+        operation: "create",
+        items: [item(amount)],
+      });
+
+    it("accepts a coin amount of 8 decimal places", () => {
+      expect(parse(-0.000025).success).toBe(true);
+      expect(parse(1.23456789).success).toBe(true);
+    });
+
+    it("keeps accepting a fiat amount of 2 or 4 places", () => {
+      expect(parse(-12.5).success).toBe(true);
+      expect(parse(-12.3457).success).toBe(true);
+    });
+
+    it("refuses 9 decimal places", () => {
+      const result = parse(0.123456789);
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(JSON.stringify(result.error.issues)).toContain(
+          "amount supports at most 8 decimal places",
+        );
+      }
     });
   });
 

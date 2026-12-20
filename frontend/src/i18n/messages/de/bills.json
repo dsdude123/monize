@@ -13,16 +13,17 @@
     "summaryNetUnpriceable": "Ein oder mehrere Zeitpläne konnten nicht bewertet werden",
     "summaryDueNow": "Jetzt fällig",
     "loadingText": "Terminierte Buchungen werden geladen...",
-    "chartUnavailable": "Diagramm vorübergehend nicht verfügbar"
+    "chartUnavailable": "Diagramm vorübergehend nicht verfügbar",
+    "eyebrow": "Wiederkehrend"
   },
   "viewTabs": {
     "filterLabel": "Zeitplantyp",
     "filterAll": "Alle ({count})",
     "filterBills": "Rechnungen ({count})",
     "filterDeposits": "Einzahlungen ({count})",
-    "todayButton": "Heute",
-    "previousMonth": "Vorheriger Monat",
-    "nextMonth": "Nächster Monat"
+    "chipBills": "Rechnungen",
+    "chipDeposits": "Einzahlungen",
+    "clearType": "Alle Zeitplantypen anzeigen"
   },
   "form": {
     "titleNew": "Neue terminierte Buchung",
@@ -55,7 +56,15 @@
     "legendAriaLabel": "Prognoselinien",
     "tooltipTransactionForAccount": "{name} ({account})",
     "unavailableMissingRates": "Diese Prognose kann nicht in {displayCurrency} angezeigt werden: Für {currencies} ist kein Wechselkurs verfügbar, und ein prognostizierter Saldo baut auf jedem vorherigen Tag auf. Fügen Sie einen Kurs hinzu, oder wählen Sie ein Konto mit nur einer Währung.",
-    "untitledTransaction": "Buchung"
+    "untitledTransaction": "Buchung",
+    "tooltipEstimated": "(geschätzt)",
+    "unavailableUnknownEstimates": "Diese Prognose kann noch nicht angezeigt werden: Der geschätzte Betrag einer Rechnung darin ist unbekannt, und ein prognostizierter Saldo baut auf jedem Tag davor auf. Geben Sie den Betrag dieses Termins ein oder schalten Sie Schätzen bei der Rechnung aus.",
+    "unknownEstimateItem": "{name}: {reason}",
+    "unavailableUnknownLoanPrincipal": "Die Prognose ist nicht verfügbar, weil der Tilgungsanteil einer Kreditrate in diesem Zeitraum unbekannt ist.",
+    "unknownLoanPrincipalItem": "{name}: {reason}",
+    "loanProjectionsFailed": "Die Kreditzahlungen für {names} konnten nicht geladen werden.",
+    "loanProjectionsRetry": "Erneut versuchen",
+    "unavailableCrossCurrencyCredits": "Diese Prognose kann noch nicht angezeigt werden: Ein Teil einer Zahlung geht auf ein Konto in einer anderen Währung, und der dort ankommende Betrag wird erst bei der Buchung festgelegt, sodass er nicht im Voraus prognostiziert werden kann. Betroffen: {names}."
   },
   "calendar": {
     "days": {
@@ -74,5 +83,18 @@
     "notFound": "Terminierte Zahlung nicht gefunden",
     "loadFailed": "Terminierte Buchungen konnten nicht geladen werden",
     "overridesDeleteFailed": "Überschreibungen konnten nicht gelöscht werden"
+  },
+  "toolbar": {
+    "showing": "<b>{shown}</b> von <b>{total}</b> Rechnungen und Einzahlungen",
+    "exportButton": "Exportieren",
+    "exportTitle": "Rechnungen und Einzahlungen als CSV exportieren",
+    "exported": "{count, plural, one {# Zeitplan exportiert} other {# Zeitpläne exportiert}}"
+  },
+  "outlook": {
+    "title": "Die nächsten vierzehn Tage",
+    "stripLabel": "Geplante Rechnungen und Einzahlungen in den nächsten vierzehn Tagen: Geldeingänge über der Linie, Geldausgänge darunter",
+    "today": "Heute",
+    "nextUpOn": "Als Nächstes, {date}",
+    "daysLabel": "Die nächsten vierzehn Tage, ein Chip pro Tag"
   }
 }

@@ -76,6 +76,10 @@ INV-LOAN-002's entry names the missing source scan while its row said `--`.
 | INV-IMPORT-001 one active import | supporting | -- | required | **required** | required | supporting | -- | optional |
 | INV-IMPORT-002 retry never doubles | supporting | -- | required | required | -- | **required** | -- | required |
 | INV-IMPORT-003 category collision | supporting | -- | required | **required** | -- | -- | -- | -- |
+| INV-IMPORT-004 possible duplicate needs a decision | required | -- | **required** | supporting | -- | -- | -- | -- |
+| INV-IMPORT-005 KMyMoney transaction written once per sync file | supporting | -- | required | required (not yet met) | -- | **required (not yet met)** | -- | optional |
+| INV-IMPORT-006 sync never overwrites a Monize change | required | -- | required | **required (not yet met)** | -- | -- | -- | optional |
+| INV-IMPORT-007 an import never invents a tax meaning | required | -- | **required** | -- | -- | -- | -- | -- |
 | INV-BANKSYNC-001 imported at most once | supporting | -- | **required** | required | supporting | -- | -- | -- |
 | INV-BANKSYNC-002 key never leaves the server | **required** | supporting | -- | -- | -- | -- | -- | -- |
 | INV-BANKSYNC-003 account currency or nothing | **required** | -- | required | -- | -- | -- | -- | -- |
@@ -84,8 +88,17 @@ INV-LOAN-002's entry names the missing source scan while its row said `--`.
 | INV-BALANCE-001 balance equals ledger | supporting | -- | required | **required** | optional | required | -- | required |
 | INV-HOLDING-001 holding replay | supporting | -- | required | **required** | optional | required | -- | optional |
 | INV-HOLDING-002 one reducer | required | **required** | supporting | -- | -- | -- | -- | required |
+| INV-HOLDING-003 deactivated security frozen | required | **required** | supporting | required (not yet met) | -- | -- | -- | -- |
 | INV-TRANSFER-001 both legs | required | -- | required | optional | -- | -- | -- | required |
+| INV-ACCOUNTDELETE-001 a delete takes nothing it was not asked to | supporting | -- | **required** | required | -- | -- | -- | -- |
+| INV-SPLITFX-001 a split line credits what arrived | **required** | -- | required | -- | -- | -- | -- | optional |
+| INV-SPLITFX-002 a recorded received amount survives a rewrite | required | -- | **required** | -- | -- | -- | -- | optional |
+| INV-SPLITFX-003 only the owner reads a line's counterpart | required | -- | **required** | -- | -- | -- | -- | -- |
+| INV-SCHEDSPLITFX-001 a posted occurrence credits what was stated | required | -- | **required** | -- | -- | -- | -- | optional |
+| INV-SCHEDSPLITFX-002 an override's figure belongs to one pair | **required** | -- | required | -- | -- | -- | -- | -- |
+| INV-SCHEDSPLITFX-003 the occurrence reports its received amount | **required** | -- | -- | -- | -- | -- | -- | -- |
 | INV-REGISTER-001 one balance per row | required | required | **required** | -- | -- | -- | -- | supporting |
+| INV-REGISTER-002 select-all reaches no hidden row | required | -- | **required** | -- | -- | -- | -- | optional |
 | INV-REDEEM-001 accrued interest | required | **required** | required | -- | -- | -- | -- | optional |
 | INV-RECONCILE-001 reconciled lock | supporting | **required** | required | required | -- | -- | -- | optional |
 | INV-DELEGATION-001 grant re-checked where written | supporting | -- | required | **required** | -- | -- | -- | -- |
@@ -94,16 +107,30 @@ INV-LOAN-002's entry names the missing source scan while its row said `--`.
 | INV-FX-003 one stored orientation per pair | **required** | **required** | required (owed by the contract release) | -- | -- | -- | -- | -- |
 | INV-FX-004 a user's rate never rewrites the global history | **required** | supporting | optional | -- | -- | -- | -- | -- |
 | INV-FX-005 a stored rate names its provider; outage is not an empty answer | **required** | **required** | -- | -- | -- | -- | optional | -- |
-| INV-PRICE-001 price in the security's currency | **required** | supporting | required (not yet met) | -- | -- | -- | **required** | optional |
+| INV-FX-006 a provisional amount is the column, never the description | required | **required** | **required** | -- | -- | -- | -- | optional |
+| INV-FX-007 a request never sets or edits the provisional flag | required | **required** | **required** | -- | -- | -- | -- | -- |
+| INV-FX-008 a provisional leg is a transfer leg | required | -- | **required** | -- | -- | -- | -- | -- |
+| INV-FX-009 a figure with an estimate says so | required | -- | **required** | -- | -- | -- | -- | optional |
+| INV-FX-010 confirming replaces the estimate | required | -- | **required** | -- | -- | -- | -- | optional |
+| INV-FX-011 undo restores the provisional flag | required | -- | **required** | -- | -- | -- | -- | -- |
+| INV-CRYPTO-001 an account's type and its currency's kind agree | **required** | -- | required | **required** | -- | -- | -- | -- |
+| INV-CRYPTO-002 a coin is priced only through its pair | **required** | -- | -- | -- | -- | -- | -- | -- |
+| INV-MONEY-001 precision is the currency's | **required** | **required** | **required** (`backend/test/integration/money-precision.integration.spec.ts`) | -- | -- | -- | -- | -- |
+| INV-PRICE-001 price in the security's currency | **required** | supporting | required (transaction-derived path: `backend/test/integration/transaction-price-currency.integration.spec.ts`; a refused refresh leaving the previous row: not yet met) | -- | -- | -- | **required** | optional |
 | INV-TRADE-001 executed total is the fact | **required** | -- | required | -- | -- | -- | -- | optional |
 | INV-PORTRESULT-001 period change is not a return | **required** | -- | optional | -- | -- | -- | -- | optional |
 | INV-PORTRESULT-002 cash is not an investment | **required** | **required** | **required** | -- | -- | -- | -- | optional |
+| INV-PORTTWR-001 the return line ends where the card ends | **required** | -- | optional | -- | -- | -- | -- | optional |
 | INV-INTRADAY-001 an intraday bar holds what its own day held | **required** | -- | supporting | -- | -- | -- | -- | optional |
 | INV-PORTCHART-001 a portfolio chart opens and closes on its figures' closes | **required** | -- | supporting | -- | -- | -- | -- | optional |
 | INV-REPORT-001 report account scope | supporting | **required** | **required** | -- | -- | -- | -- | optional |
 | INV-REPORT-002 chart reduction | **required** | **required** | -- | -- | -- | -- | -- | -- |
 | INV-REPORT-003 a transfer leg is a named flow | **required** | -- | required | -- | -- | -- | -- | optional |
 | INV-REPORT-004 a category's cost is its signed sum | required | -- | **required** | -- | -- | -- | -- | -- |
+| INV-REPORT-005 a report figure is rounded once | **required** | required | -- | -- | -- | -- | -- | -- |
+| INV-REPORT-006 a split line reads as its whole row | supporting | -- | **required** | -- | -- | -- | -- | -- |
+| INV-REPORT-007 a liability in credit is held, not owed | **required** | -- | -- | -- | -- | -- | -- | -- |
+| INV-REPORT-008 a pivot counts a posting once per total | **required** | -- | -- | -- | -- | -- | -- | -- |
 | INV-SANKEY-001 the Sankey closes | **required** | -- | required | -- | -- | -- | -- | -- |
 | INV-SANKEY-002 a leg counts once, by scope and class | required | -- | **required** | -- | -- | -- | -- | -- |
 | INV-SANKEY-003 linkage and VOID out of every branch | supporting | **required** | required | -- | -- | -- | -- | -- |
@@ -119,6 +146,7 @@ INV-LOAN-002's entry names the missing source scan while its row said `--`.
 | INV-LOAN-008 one settlement per occurrence | **required** | -- | **required** | required | -- | -- | -- | optional |
 | INV-LOAN-009 dated annuity payment | **required** | required | **required** | -- | -- | -- | -- | optional |
 | INV-LOAN-010 interest category and template line move together | **required** | -- | **required** | -- | -- | -- | -- | optional |
+| INV-LOAN-011 a mortgage fee line is priced from its own terms | **required** | -- | required | -- | -- | -- | -- | optional |
 | INV-LOAN-HISTORY-001 ledger-backed loan interest | **required** | required | -- | -- | -- | -- | -- | optional |
 | INV-BOND-001 immutable bond terms | -- | -- | **required** | -- | -- | -- | -- | -- |
 | INV-BOND-002 missing rate is unknown | **required** | -- | supporting | -- | -- | -- | -- | -- |
@@ -127,6 +155,7 @@ INV-LOAN-002's entry names the missing source scan while its row said `--`.
 | INV-BOND-005 bond-engine-only prices | required | **required** | **required** | -- | -- | -- | -- | -- |
 | INV-BOND-006 terms only from the official source or an administrator | **required** | required | **required** | **required** | -- | -- | -- | -- |
 | INV-BOND-007 a program-linked security's rows name a series (dated acquisitions inferred, transfers and grants explicit, removals checked at write time, imports may store NULL) | **required** | **required** | **required** | **required** | -- | -- | -- | -- |
+| INV-INTEREST-001 interest paid on a security is stored on that security | **required** | -- | -- | -- | -- | -- | -- | -- |
 | INV-BOND-008 no country's bond data is fetched or stored without a person's action | **required** | **required** | **required** | -- | -- | -- | -- | -- |
 | INV-BOND-009 a redemption's cash is returned principal plus interest | **required** | -- | required | -- | -- | -- | -- | -- |
 | INV-BOND-010 a bond holding's current value is its own account's lots | **required** | **required** | -- | -- | -- | -- | -- | -- |
@@ -138,12 +167,14 @@ INV-LOAN-002's entry names the missing source scan while its row said `--`.
 | INV-OCCURRENCE-001 one effect | supporting | -- | required | required | **required** | required | -- | required |
 | INV-OCCURRENCE-002 override price | required | -- | -- | -- | -- | -- | -- | required |
 | INV-OCCURRENCE-003 one effective occurrence | **required** | **required** | -- | -- | -- | -- | optional | optional |
+| INV-OCCURRENCE-004 an estimated occurrence is its month's estimate | **required** | -- | -- | -- | -- | -- | -- | optional |
 | INV-CLAIM-001 single-use claim | supporting | -- | required | **required** | optional | optional | -- | required |
 | INV-AUTH-001 refresh rotation | supporting | -- | required | **required** | -- | -- | -- | optional |
 | INV-AUTH-002 login counter | supporting | -- | required | **required** | -- | -- | -- | -- |
 | INV-AUTH-003 OIDC round trip | required | -- | required | -- | -- | -- | required | required |
 | INV-AUTH-004 truthful logout | supporting | -- | required | -- | -- | **required** | -- | required |
 | INV-AUTH-005 password replacement revokes credentials | **required** | -- | required | -- | -- | -- | -- | optional |
+| INV-AUTH-006 a personal access token reaches only opted-in routes | **required** | **required** | -- | -- | -- | -- | -- | required |
 | INV-ACTIVITY-001 activity attribution | supporting | -- | **required** | -- | -- | -- | -- | -- |
 | INV-PROFILE-001 allowlist | required | **required** | supporting | -- | -- | -- | -- | -- |
 | INV-DISPLAY-001 reader's number locale | **required** | **required** | -- | -- | -- | -- | -- | optional |
@@ -152,6 +183,7 @@ INV-LOAN-002's entry names the missing source scan while its row said `--`.
 | INV-MCP-002 transport answers MCP | **required** | -- | -- | -- | -- | -- | -- | optional |
 | INV-MCP-003 confirmation binding | **required** | **required** | -- | -- | -- | -- | -- | -- |
 | INV-MCP-004 answered before written | **required** | **required** | -- | -- | -- | -- | -- | -- |
+| INV-MCP-005 an unanswered confirmation never deletes or writes in bulk | **required** | **required** | -- | -- | -- | -- | -- | -- |
 | INV-CURRENCY-001 currency delete | supporting | **required** | required | required | -- | -- | -- | optional |
 | INV-ATTACHMENT-001 bytes present | supporting | -- | required | optional | -- | **required** | **required** | required |
 | INV-ATTACHMENT-002 scan pair is one | **required** | **required** | **required** | -- | -- | -- | -- | **required** |
@@ -170,6 +202,7 @@ INV-LOAN-002's entry names the missing source scan while its row said `--`.
 | INV-BACKUP-007 store and egress are two places | **required** | -- | -- | -- | -- | -- | -- | -- |
 | INV-BACKUP-008 no recoverable password stored | **required** | -- | -- | -- | -- | -- | -- | -- |
 | INV-BACKUP-009 restore stays inside the user's rows | **required** | **required** | **required** | -- | -- | -- | -- | -- |
+| INV-BACKUP-010 restore outcome outlives its request | **required** | -- | **required** | required | -- | -- | -- | -- |
 | INV-PUSH-001 subscription ownership | required | -- | **required** | required (not yet met) | -- | -- | -- | optional |
 | INV-PUSH-002 private key stays server-side | supporting | **required** | -- | -- | -- | -- | -- | -- |
 | INV-PUSH-006 channel offered only while usable | **required** | -- | optional | -- | -- | -- | -- | -- |
@@ -187,7 +220,7 @@ INV-LOAN-002's entry names the missing source scan while its row said `--`.
 | INV-NOTIFY-001 one notification writer | supporting | **required** | -- | -- | -- | -- | -- | -- |
 | INV-DISPATCH-001 seam never writes | supporting | **required** | -- | -- | -- | -- | -- | -- |
 | INV-DISPATCH-002 in-app row always written | **required** | -- | optional | -- | -- | -- | -- | -- |
-| INV-DISPATCH-003 throttle gates fan-out only | **required** | -- | optional | required (not yet met) | optional | -- | -- | -- |
+| INV-DISPATCH-003 throttle gates fan-out only | **required** | -- | optional | required | optional | -- | -- | -- |
 | INV-DISPATCH-004 delivery failure never surfaces | **required** | -- | -- | -- | -- | required | -- | -- |
 | INV-PORTMOVE-007 flow priced on its own date | **required** | supporting | **required** | -- | -- | -- | -- | optional |
 | INV-PORTMOVE-008 late close restates the baseline | **required** | supporting | optional | -- | -- | -- | -- | optional |
@@ -196,6 +229,7 @@ INV-LOAN-002's entry names the missing source scan while its row said `--`.
 | INV-DAYNOTE-001 one note covering a day | supporting | -- | required | **required** (not yet met) | -- | -- | -- | optional |
 | INV-PAYEE-001 lookup never overwrites | **required** | supporting | optional | optional | -- | -- | -- | -- |
 | INV-PAYEE-002 Google Places monthly cap | optional | supporting | **required** | -- | -- | -- | -- | -- |
+| INV-PAYEE-003 merge moves every payee reference | required | **required** | **required** | -- | -- | -- | -- | -- |
 | INV-RELEASE-001 one revision | required | -- | -- | -- | -- | -- | -- | workflow self-test |
 | INV-MIGRATION-001 numeric prefix order, collision-free prefix | required | **required** | supporting | -- | -- | -- | -- | -- |
 | INV-HA-001 a replica serves only while what it shares is reachable | **required** | -- | -- | -- | optional | -- | -- | required (not yet met) |
@@ -203,6 +237,24 @@ INV-LOAN-002's entry names the missing source scan while its row said `--`.
 | INV-HA-003 a single-use artifact is spent once | supporting | -- | required | **required** | optional | required | -- | optional |
 | INV-HA-004 one OIDC signing key set | supporting | -- | required | optional | **required** | -- | -- | optional |
 | INV-HA-005 one claimant, one answer | supporting | -- | required | **required** | **required** | -- | -- | optional |
+| INV-CATEGORY-001 a Transfer category only on a transfer row | required | **required** | **required** | required | -- | -- | -- | optional |
+| INV-CATEGORY-002 one category per transfer | supporting | supporting | **required** | supporting | -- | -- | -- | optional |
+| INV-CATEGORY-003 a category's type is its parent's | required | -- | **required** | -- | -- | -- | -- | -- |
+| INV-CATEGORY-004 an expense is a category of type expense | required | **required** | -- | -- | -- | -- | -- | -- |
+| INV-CATEGORY-005 a mark and treatment fit the type | required | required | **required** | -- | -- | -- | -- | -- |
+| INV-CATEGORY-006 a category's tax lines each belong to their form | supporting | -- | **required** | -- | -- | -- | -- | -- |
+| INV-CATEGORY-007 a percentage only on deductible or credit | supporting | -- | **required** | -- | -- | -- | -- | -- |
+| INV-CATEGORY-008 unticking keeps the tax settings | required | required | **required** | -- | -- | -- | -- | -- |
+| INV-CATEGORY-009 an abbreviation names one category | supporting | -- | **required** | -- | -- | -- | -- | -- |
+| INV-CATEGORY-010 a line's effective group in one place | **required** | required | supporting | -- | -- | -- | -- | -- |
+| INV-CATEGORY-011 groups, forms and lines read by a grantee | -- | -- | **required** | -- | -- | -- | -- | -- |
+| INV-TAXSUM-001 a transfer counts once, on its outgoing leg | supporting | -- | **required** | -- | -- | -- | -- | -- |
+| INV-CHARGE-001 commission is the sum of the charge lines | required | required | **required** | -- | -- | -- | -- | -- |
+| INV-CHARGE-002 a distribution deposits gross less charges | **required** | -- | required | -- | -- | -- | -- | optional |
+| INV-CHARGE-003 lines and income category per action, on every entry point | required | required | **required** | -- | -- | -- | -- | optional |
+| INV-CHARGE-004 a line holds an expense category, a distribution an income one | required | required | **required** | required | -- | -- | -- | -- |
+| INV-CHARGE-005 investment categories count once, through one query | supporting | required | **required** | -- | -- | -- | -- | optional |
+| INV-CHARGE-006 a trading charge is in its category and inside the gain | supporting | -- | **required** | -- | -- | -- | -- | optional |
 | INV-RULE-001 a rule moves only a structural action's counterpart | **required** | -- | **required** | -- | -- | -- | -- | -- |
 | INV-RULE-003 a rule run commits only the plan that was previewed | **required** | -- | **required** | -- | -- | -- | -- | -- |
 | INV-RULE-004 a rule runs only inside its active window | **required** | -- | **required** | -- | -- | -- | -- | -- |
@@ -222,16 +274,35 @@ INV-LOAN-002's entry names the missing source scan while its row said `--`.
 | INV-SEARCH-004 search never inflates an aggregate | -- | -- | **required** | -- | -- | -- | -- | -- |
 | INV-SEARCH-005 assistant totals and rows agree | -- | required | **required** | -- | -- | -- | -- | -- |
 | INV-WTY-001 a warranty never moves money | -- | **required** | -- | -- | -- | -- | -- | -- |
-| INV-WTY-002 every warranty status is the server's | **required** | required (not yet met) | -- | -- | -- | -- | -- | optional |
+| INV-WTY-002 every warranty status is the server's | **required** | required | -- | -- | -- | -- | -- | optional |
 | INV-WTY-003 an attachment has exactly one parent | required | required | **required** | -- | -- | -- | -- | optional |
 | INV-WTY-004 one warranty reminder per threshold | required | -- | required | **required** | -- | -- | -- | -- |
 | INV-WTY-005 a warranty refusal before the write | required | -- | **required** | -- | -- | -- | -- | -- |
 | INV-WTY-006 an import's preview and commit agree | **required** | -- | required | -- | -- | -- | -- | -- |
 | INV-WTY-007 no transaction through a warranty | required | -- | **required** | -- | -- | -- | -- | -- |
+| INV-STATEMENT-001 one statement per account and date, recorded with the reconcile | required | -- | **required** | -- | -- | -- | -- | optional |
+| INV-BUDGET-001 one function for every bucket figure | **required** | -- | -- | -- | -- | -- | -- | -- |
+| INV-BUDGET-002 a line's bucket is its own budget's | required | -- | **required** | -- | -- | -- | -- | -- |
+| INV-BUDGET-003 a closed period's buckets are frozen and carry once | required | -- | **required** | supporting | -- | -- | -- | -- |
+| INV-BUDGET-004 a row counts on at most one budget line | **required** | -- | **required** | -- | -- | -- | -- | -- |
+| INV-BUDGET-005 the float counts what no line counts | required | -- | **required** | -- | -- | -- | -- | -- |
+| INV-BUDGET-006 one float line, shaped as a float | required | -- | **required** | -- | -- | -- | -- | -- |
+| INV-BUDGET-007 a line plans its month amount in that month | required | **required** | **required** | **required** | -- | -- | -- | -- |
 | INV-PAYROLL-001 a deduction rule never writes the ledger | -- | **required** | -- | -- | -- | -- | -- | -- |
-| INV-PAYROLL-002 a post caps a ruled line and re-sums | **required** | -- | required (not yet met) | -- | -- | -- | -- | -- |
+| INV-PAYROLL-002 a post caps a ruled line and re-sums | **required** | -- | required | required | -- | -- | -- | -- |
 | INV-PAYROLL-003 posting and projection cap alike | **required** | -- | required (not yet met) | -- | -- | -- | -- | optional |
 | INV-PAYROLL-004 one reset reminder per rule and date | required | -- | required (not yet met) | **required (not yet met)** | -- | -- | -- | -- |
+| INV-RETIRE-001 a retirement plan never writes the ledger | -- | **required** | -- | -- | -- | -- | -- | -- |
+| INV-RETIRE-002 a row counts in one plan, kind and year | required | -- | **required** | **required** | -- | -- | -- | -- |
+| INV-RETIRE-003 a plan's windows partition the calendar | **required** | -- | required | -- | -- | -- | -- | -- |
+| INV-RETIRE-004 one function for a kind's rows | -- | -- | **required** | -- | -- | -- | -- | -- |
+| INV-RETIRE-005 a row a treated kind counts is in no category's tax figure | required | -- | **required** | -- | -- | -- | -- | -- |
+| INV-RETIRE-006 unknown is never zero or room | **required** | -- | required | -- | -- | -- | -- | -- |
+| INV-DELIVERY-001 status and time follow the remaining events | **required** | -- | required | required (not yet met) | -- | -- | -- | -- |
+| INV-DELIVERY-002 at most one event per stored email | required | -- | **required** | required | -- | -- | -- | -- |
+| INV-DELIVERY-003 tracking never writes the ledger | -- | **required** | -- | -- | -- | -- | -- | -- |
+| INV-DELIVERY-004 an event links only to its owner's transaction | required | -- | **required** | -- | -- | -- | -- | -- |
+| INV-DELIVERY-005 dismissed or removed email events never rematch | required | -- | **required (not yet met)** | -- | -- | -- | -- | -- |
 | SE-001 allocation conservation | **required** | -- | **required** | supporting | -- | -- | -- | required |
 | SE-002 participant history and one invitation claimant | required | -- | required | **required** | -- | -- | -- | optional |
 | SE-003 membership is not private access | required | required | **required** | optional | -- | -- | -- | optional |
@@ -362,6 +433,13 @@ foreign key and UUID column in `database/schema.sql`, and only a real database
 shows that a UUID spelling the remap missed is the same row to PostgreSQL --
 `backup-restore.integration.spec.ts`, "a crafted file naming another user's
 rows".
+`INV-BACKUP-010` is held by the unit specs (`restore-run.service.spec.ts` for
+how an outcome is recorded and that `track` never rejects,
+`backup.controller.restore.spec.ts` for the 202 at acceptance and the refusal before
+it) and by `restore-runs.integration.spec.ts`, which only a real database can
+answer: the partial unique index lets one of two concurrent starts run, the
+owner alone reads the row under RLS, a late commit is not overwritten as
+failed, and the sweep purges only runs that finished over a day ago.
 
 ## 4. CI ownership
 
@@ -370,18 +448,31 @@ Every required test must be reachable by a named job. The jobs that exist in
 
 | Job | Runs | Owns |
 | --- | --- | --- |
-| `Backend Lint & Type Check` | eslint, tsc | the RLS lint bans, ban lists |
-| `Backend Unit Tests` | `npm run test:unit -- --coverage` | unit, source scans in `backend/src` |
-| `Backend Integration Tests` | `npm run test:integration` | PG integration, two-connection, two-instance, failpoint, provider round trip |
-| `Frontend Unit Tests` | `npm run test:cov` | unit, source scans in `frontend/src` |
+| `Backend Lint & Type Check` | eslint, tsc, `npm run build` | the RLS lint bans, ban lists, the production build |
+| `Backend Unit Tests (shard N/2)` | `npm run test:unit -- --coverage --shard=N/2`, thresholds off | unit, source scans in `backend/src` |
+| `Backend Unit Tests` | `node scripts/merge-coverage.cjs` over the two shards | the backend coverage thresholds |
+| `Backend Integration Tests (shard N/4)` | `npm run test:integration -- --shard=N/4`, 4 shards, each with its own postgres | PG integration, two-connection, two-instance, failpoint, provider round trip |
+| `Frontend Unit Tests (shard N/4)` | `vitest run --coverage --shard=N/4`, thresholds off | unit, source scans in `frontend/src` |
+| `Frontend Unit Tests` | `vitest run --merge-reports --coverage` over the four shards | the frontend coverage thresholds |
 | `Frontend Lint & Type Check` | eslint, tsc | frontend conventions |
 | `Schema vs Migrations Drift` | `scripts/verify-schema.sh` | migration replay is a no-op on `schema.sql` |
 | `E2E Tests (shard N/4)` | Playwright, 4 shards | user-visible outcomes, browser cache state |
-| `Lighthouse audit` | Lighthouse CI | accessibility and performance budgets |
+| `Lighthouse audit` | Lighthouse CI on applicable pull requests, using the shared `test-images` artifact | accessibility and performance budgets |
+| `Frontend Bundle Size` | Reads metrics from the shared frontend image on pull requests | sizes of the original Next.js static and standalone output |
+
+The Jest and Vitest shards split by recorded duration, not by file count:
+`backend/test/sharding/sequencer.cjs` and `frontend/test-sharding/sequencer.ts`
+pack files longest first onto the lightest shard, from the timing tables
+committed beside them, so every shard computes the same partition.
+`backend/src/common/test-sharding.guard.spec.ts` fails a workflow whose matrix
+does not run every shard index it partitions into, and a partition that drops
+or repeats a file. Stale timings cost balance, never coverage; refresh them
+with `node scripts/update-test-timings.mjs`, which takes each file's median
+over the last five successful runs' `shard-timings-*` artifacts.
 
 Two structural points about this table:
 
-**One job owns six test kinds.** `Backend Integration Tests` is where
+**One job owns six test kinds.** `Backend Integration Tests` (all four shards) is where
 two-connection, two-instance, failpoint and provider round-trip tests all live,
 because they all need a real database. That makes it the single most important
 job in the pipeline and the one whose silent failure is most costly -- which
@@ -495,6 +586,7 @@ scans:
 | Profile response | an entity column absent from the response allowlist | `backend/src/users/user-profile.spec.ts` |
 | Currency references | an FK to `currency_code` in `schema.sql` that the in-use check does not cover | `backend/src/currencies/currency-references.spec.ts` |
 | Cache families | a cache prefix in `src/` that declares itself neither transaction-derived nor reference data | `frontend/src/lib/cache-prefix-classification.guard.test.ts` |
+| Category classification | a writer of `budget_mark` or `tax_treatment` with no fit check (INV-CATEGORY-005), a path that nulls a tax column on untick (INV-CATEGORY-008), a second computation of a budget line's effective group (INV-CATEGORY-010) | `backend/src/common/category-classification.guard.spec.ts` |
 
 Each had to be born with the fix rather than alone: a guard introduced against
 still-broken code either breaks the suite or needs a baseline-exception list,
@@ -559,10 +651,10 @@ a time, with a back-off, never compose's parallel pull.
   coverage threshold, because a threshold over a subset means nothing. The full
   `test:cov` gate stays CI's, which runs it before merge. The rule is held by
   `backend/src/common/test-changed.guard.spec.ts`.
-- `--workers=1` for the whole E2E suite. `playwright.config.ts` sets one worker
-  only when `CI` is set, and `e2e/tests/zz-danger-zone.spec.ts` deletes the
-  shared account -- the `zz-` prefix orders it last, which only means anything
-  serially. A single spec file is safe without the flag.
+- The E2E suite runs `fullyParallel` (two workers in CI, half the cores
+  locally): every test registers its own user, and
+  `e2e/tests/zz-danger-zone.spec.ts` deletes only that user, so no test depends
+  on another's order.
 - `scripts/verify-schema.sh` reproduces the drift job locally and needs only
   Docker.
 

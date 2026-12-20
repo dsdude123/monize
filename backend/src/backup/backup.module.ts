@@ -5,6 +5,7 @@ import { AutoBackupController } from "./auto-backup.controller";
 import { BackupService } from "./backup.service";
 import { BackupExportService } from "./backup-export.service";
 import { BackupRestoreService } from "./backup-restore.service";
+import { RestoreRunService } from "./restore-run.service";
 import { BackupAttachmentTransferService } from "./backup-attachment-transfer.service";
 import { BackupRestoreDatabaseService } from "./backup-restore-database.service";
 import { BackupBondSeriesRecoveryService } from "./backup-bond-series-recovery.service";
@@ -27,6 +28,8 @@ import { AttachmentsModule } from "../attachments/attachments.module";
 import { SystemAlertsModule } from "../system-alerts/system-alerts.module";
 import { NotificationsModule } from "../notifications/notifications.module";
 import { BondsModule } from "../bonds/bonds.module";
+import { CurrenciesModule } from "../currencies/currencies.module";
+import { NetWorthModule } from "../net-worth/net-worth.module";
 
 @Module({
   imports: [
@@ -44,6 +47,13 @@ import { BondsModule } from "../bonds/bonds.module";
     // BackupRestoreService recomputes the engine prices of a restored bond link,
     // and its series recovery fetches a referenced series (BondSeriesService).
     BondsModule,
+    // The restore tells the crypto exchange rate adapter to re-read
+    // `currencies` after it commits (CryptoFxProvider), and pulls the rate
+    // history the restored accounts need (RateHistoryCatchUpService).
+    CurrenciesModule,
+    // The restore recomputes the restored accounts' snapshots once that
+    // history has landed (NetWorthService).
+    NetWorthModule,
   ],
   controllers: [
     BackupController,
@@ -76,6 +86,8 @@ import { BondsModule } from "../bonds/bonds.module";
     // itself is now the facade over the first two.
     BackupExportService,
     BackupRestoreService,
+    // The pollable status of a restore and its hourly sweep (issue #3077).
+    RestoreRunService,
     BackupAttachmentTransferService,
     BackupRestoreDatabaseService,
     // Fetches the bond series a restored file references and the catalog lacks.

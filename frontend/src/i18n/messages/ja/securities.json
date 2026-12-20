@@ -116,6 +116,8 @@
     "exchangeLabel": "取引所",
     "currencyLabel": "通貨",
     "currencyNotConfigured": "{code} — 登録した通貨にありません",
+    "currencyPlaceholder": "通貨を選択...",
+    "currencyNotReported": "プロバイダーがこの暗号資産の通貨を報告しませんでした。この銘柄が建値されている法定通貨を選択してください。",
     "quoteProviderLabel": "株価プロバイダー",
     "skipPriceUpdatesLabel": "価格の自動更新を無効にする",
     "skipPriceUpdatesHelp": "Monize はこの銘柄の価格を取得しません。どのプロバイダーも価格を提供できない銘柄に使用してください。自分で入力した価格は引き続き反映されます。別の相場プロバイダーまたは MSN 銘柄 ID を選択すると、更新が再び有効になります。",
@@ -145,7 +147,8 @@
       "msn": "MSN",
       "lse": "LSE",
       "deutsche_boerse": "Deutsche Börse",
-      "bond_engine": "債券エンジン"
+      "bond_engine": "債券エンジン",
+      "html_table": "Webページの表"
     },
     "types": {
       "select": "種類を選択...",
@@ -211,7 +214,26 @@
     "bondAutoFetchHelp": "オンにすると、Monize は毎日、この債券の種類の新しいシリーズを公式ソースから読み取ります。シリーズを先に取得しなくても購入を記録できます。",
     "bondCountryLabel": "国",
     "bondCountryOther": "その他",
-    "bondCountryOtherInfo": "他の国の債券への対応は、プロジェクトの<link>GitHub</link>でリクエストできます。"
+    "bondCountryOtherInfo": "他の国の債券への対応は、プロジェクトの<link>GitHub</link>でリクエストできます。",
+    "quoteTable": {
+      "urlLabel": "価格表のウェブページ",
+      "urlHelp": "ページには、見出し行に日付列と終値列がある表が必要です。",
+      "test": "テスト",
+      "previewFailed": "ページを読み込めませんでした。",
+      "summary": "{first}から{last}までの{count, plural, other {#日分}}",
+      "columns": "使用した列: {columns}",
+      "currency": "ページに表示された通貨: {currency}",
+      "noCurrency": "ページに通貨の表示がありません。価格は銘柄の通貨で保存されます。",
+      "skipped": "{count, plural, other {読み取れない#行をスキップしました}}",
+      "headers": {
+        "date": "日付",
+        "open": "始値",
+        "high": "高値",
+        "low": "安値",
+        "close": "終値",
+        "volume": "出来高"
+      }
+    }
   },
   "priceForm": {
     "dateLabel": "日付",
@@ -276,6 +298,7 @@
     "allAccounts": "すべての勘定科目（{shares} 株）",
     "accountClosed": "{name}（閉鎖済み）",
     "addTransaction": "+ 取引を追加",
+    "inactiveLocked": "{symbol} は非アクティブのため、その取引を追加、変更、削除できません。先に有価証券ページで有効にしてください。",
     "loading": "取引を読み込み中...",
     "emptyAll": "この有価証券の取引はありません。",
     "emptyAccount": "選択した勘定科目にこの有価証券の取引はありません。",
@@ -308,7 +331,17 @@
       "CAPITAL_GAIN_SHORT": "短期キャピタルゲイン",
       "CAPITAL_GAIN_LONG": "長期キャピタルゲイン",
       "REDEEM": "CD・債券の償還",
-      "RETURN_OF_CAPITAL": "資本の払い戻し"
+      "RETURN_OF_CAPITAL": "資本の払い戻し",
+      "SHORT_SELL": "空売り",
+      "BUY_TO_COVER": "買い戻し",
+      "CAPITAL_GAIN_MEDIUM": "中期キャピタルゲイン",
+      "REINVEST_CAPITAL_GAIN_MEDIUM": "中期キャピタルゲインの再投資",
+      "MISC_INCOME": "その他の収入",
+      "MISC_EXPENSE": "その他の支出",
+      "OPTION_GRANT": "オプション付与",
+      "OPTION_VEST": "オプション権利確定",
+      "OPTION_EXERCISE": "オプション行使",
+      "OPTION_EXPIRE": "オプション失効"
     },
     "toasts": {
       "loadHistoryFailed": "履歴の読み込みに失敗しました",
@@ -358,7 +391,9 @@
     "nameMax": "名前は 255 文字以内にしてください",
     "currencyRequired": "通貨は必須です",
     "bondProgramRequired": "債券の種類は必須です",
-    "descriptionMax": "説明は5000文字以内である必要があります"
+    "descriptionMax": "説明は5000文字以内である必要があります",
+    "quoteUrlRequired": "価格表のあるページを入力してください。",
+    "quoteUrlInvalid": "http:// または https:// で始まる完全なアドレスを入力してください。"
   },
   "priceValidation": {
     "dateRequired": "日付は必須です",

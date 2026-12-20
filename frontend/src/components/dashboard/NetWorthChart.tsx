@@ -13,6 +13,7 @@ import {
 import { chartColors } from '@/lib/chart-colors';
 import { netWorthApi } from '@/lib/net-worth';
 import { resolveRangePreset } from '@/lib/date-range';
+import { useFinancialToday } from '@/hooks/useFinancialToday';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { useChartDateFormat } from '@/hooks/useChartDateFormat';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
@@ -20,13 +21,17 @@ import { useReportData } from '@/hooks/useReportData';
 import { useWidgetConfig } from '@/hooks/useWidgetConfig';
 import { ChartViewIcon } from '@/components/ui/ChartViewToggle';
 import { PartialTotal } from '@/components/ui/PartialTotal';
+import { provisionalCountOf } from '@/lib/provisional-amount';
 import { UnknownAmount } from '@/components/ui/UnknownAmount';
 import { partialTotalFor } from '@/lib/net-worth-completeness';
+import { netWorthWindowChange } from '@/lib/net-worth-change';
+import { moneyDecimalsForCurrency } from '@/lib/format';
 import { DateRangeSelector } from '@/components/ui/DateRangeSelector';
 import { NetWorthByAccountTypeChart } from '@/components/reports/NetWorthByAccountTypeChart';
 import { WidgetCard, WidgetConfigRow, WidgetMessage } from './WidgetCard';
 import { WidgetSegmentedControl } from './WidgetSegmentedControl';
 import { NET_WORTH_DEFAULT, NET_WORTH_RANGES, NetWorthConfig } from './widget-config';
+import { CHART_TOOLTIP_CLASS } from '@/lib/chart-style';
 
 const WIDGET_ID = 'net-worth';
 /** Past this many months the axis names each January by its year alone. */
@@ -39,7 +44,9 @@ function NetWorthCompositionTooltip({
   labels,
 }: {
   active?: boolean;
-  payload?: Array<{ payload: { name: string; assets: number | null; liabilities: number | null } }>;
+  payload?: Array<{
+    payload: { name: string; assets: number | null; liabilities: number | null; netWorth: number | null };
+  }>;
   formatCurrency: (v: number) => string;
   labels: { assets: string; liabilities: string; netWorth: string; partialMonth: string };
 }) {
@@ -47,9 +54,9 @@ function NetWorthCompositionTooltip({
   if (active && payload && payload.length) {
     const d = payload[0].payload;
     // A month the server could not fully convert has no split to print.
-    if (d.assets === null || d.liabilities === null) {
+    if (d.assets === null || d.liabilities === null || d.netWorth === null) {
       return (
-        <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg p-3">
+        <div className={CHART_TOOLTIP_CLASS}>
           <p className="font-medium text-gray-900 dark:text-gray-100">{d.name}</p>
           <p className="text-sm text-gray-600 dark:text-gray-400 max-w-56">{labels.partialMonth}</p>
         </div>
@@ -58,7 +65,7 @@ function NetWorthCompositionTooltip({
     const total = d.assets + d.liabilities;
     const pct = (v: number) => (total > 0 ? formatPercent((v / total) * 100, 1) : '0%');
     return (
-      <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg p-3">
+      <div className={CHART_TOOLTIP_CLASS}>
         <p className="font-medium text-gray-900 dark:text-gray-100">{d.name}</p>
         <p className="text-sm" style={{ color: chartColors.income }}>
           {labels.assets}: {formatCurrency(d.assets)} ({pct(d.assets)})
@@ -67,7 +74,10 @@ function NetWorthCompositionTooltip({
           {labels.liabilities}: {formatCurrency(d.liabilities)} ({pct(d.liabilities)})
         </p>
         <p className="text-sm text-gray-600 dark:text-gray-400 mt-1 pt-1 border-t border-gray-100 dark:border-gray-700">
-          {labels.netWorth}: {formatCurrency(d.assets - d.liabilities)}
+          {/* The month's own net worth, never the difference of the two
+              sides above it (docs/specs/report-rounding-and-aggregation.md
+              rule 4). */}
+          {labels.netWorth}: {formatCurrency(d.netWorth)}
         </p>
       </div>
     );
@@ -76,18 +86,34 @@ function NetWorthCompositionTooltip({
 }
 
 interface NetWorthChartProps {
+  /** This copy's instance key, which its settings are stored under; the widget's own id by default. */
+  widgetId?: string;
   isLoading: boolean;
+  /**
+   * Bumped by the dashboard when a price refresh wrote new prices: the
+   * investment accounts' share of every month is valued from them.
+   */
+  refreshKey?: number;
 }
 
-export function NetWorthChart({ isLoading }: NetWorthChartProps) {
+export function NetWorthChart({ widgetId = WIDGET_ID, isLoading, refreshKey = 0 }: NetWorthChartProps) {
   const t = useTranslations('dashboard');
   const { formatCurrencyCompact: formatCurrency, formatCurrencyLabel, formatPercent, defaultCurrency } = useNumberFormat();
   const formatChartDate = useChartDateFormat();
-  const [chartType, setChartType] = useLocalStorage<'bar' | 'stacked'>(
+  const { config, updateConfig } = useWidgetConfig<NetWorthConfig>(widgetId, NET_WORTH_DEFAULT);
+  // The first copy's bar or stacked view is a choice of this browser, as it
+  // always was. A later copy keeps it in its own settings, which are deleted
+  // with the copy, so a copy added again under its key starts at `bar`.
+  const [storedChartType, setStoredChartType] = useLocalStorage<'bar' | 'stacked'>(
     'dashboard.net-worth.chartType',
     'bar',
   );
-  const { config, updateConfig } = useWidgetConfig<NetWorthConfig>(WIDGET_ID, NET_WORTH_DEFAULT);
+  const isFirstCopy = widgetId === WIDGET_ID;
+  const chartType = isFirstCopy ? storedChartType : config.chartType === 'stacked' ? 'stacked' : 'bar';
+  const setChartType = (next: 'bar' | 'stacked') => {
+    if (isFirstCopy) setStoredChartType(next);
+    else void updateConfig({ chartType: next });
+  };
   const tCommon = useTranslations('common');
   const tReports = useTranslations('reports');
   const compositionLabels = {
@@ -99,12 +125,16 @@ export function NetWorthChart({ isLoading }: NetWorthChartProps) {
 
   // The widget's own window, so a longer one than the dashboard loads for the
   // other widgets does not hold them up.
-  const { data, isLoading: dataLoading, error } = useReportData(
+  // A reload after a price refresh asks the same question again, so the chart
+  // already drawn stays until the new answer lands.
+  const today = useFinancialToday();
+  const { data, dataKey, isLoading: dataLoading, error } = useReportData(
     () => {
-      const { start, end } = resolveRangePreset(config.range, { alignment: 'month' });
+      const { start, end } = resolveRangePreset(config.range, { alignment: 'month', today });
       return netWorthApi.getMonthly({ startDate: start || undefined, endDate: end });
     },
-    [config.range],
+    [config.range, refreshKey, today],
+    { requestKey: config.range },
   );
 
   // A month with `fxComplete === false` holds SUBTOTALS. It is drawn as `null`
@@ -118,32 +148,34 @@ export function NetWorthChart({ isLoading }: NetWorthChartProps) {
         month: d.month,
         key: d.month,
         name: formatChartDate(`${d.month}-01`, 'MMM yyyy'),
-        netWorth: partial ? null : Math.round(d.netWorth),
-        assets: partial ? null : Math.round(d.assets),
-        liabilities: partial ? null : Math.round(d.liabilities),
+        // The server's figures as they arrive: the tooltip reads them, so
+        // they are not rounded to whole units for the bars.
+        netWorth: partial ? null : d.netWorth,
+        assets: partial ? null : d.assets,
+        liabilities: partial ? null : d.liabilities,
         byAccountType: partial ? undefined : d.byAccountType,
       };
     }),
   [data, formatChartDate]);
 
   const summary = useMemo(() => {
-    if (!data || data.length === 0) return null;
+    // The server's change from the first month, not a difference of readings.
+    const windowChange = netWorthWindowChange(data ?? [], moneyDecimalsForCurrency(defaultCurrency));
+    if (!data || windowChange === null) return null;
     const last = data[data.length - 1];
-    const first = data[0];
-    const current = Math.round(last.netWorth);
-    const initial = Math.round(first.netWorth);
-    const change = current - initial;
-    const changePercent = initial !== 0 ? (change / Math.abs(initial)) * 100 : 0;
+    const current = last.netWorth;
     return {
       current,
-      change,
-      changePercent,
+      change: windowChange.amount,
+      changePercent: windowChange.percent,
       // The headline is the latest month's: marked when it is a subtotal.
       currentTotal: partialTotalFor(current, last.fxComplete, last.missingRatePairs),
+      // The estimates inside it, marked beside the figure (never withheld).
+      currentProvisionalCount: provisionalCountOf(last.provisionalCount),
       // A change measured from or to a subtotal is not a change.
-      changeKnown: last.fxComplete !== false && first.fxComplete !== false,
+      changeKnown: windowChange.known,
     };
-  }, [data]);
+  }, [data, defaultCurrency]);
 
   // A long window names each January by its year; a shorter one each month.
   const yearTicks = chartData.length > YEAR_TICKS_AFTER;
@@ -182,14 +214,14 @@ export function NetWorthChart({ isLoading }: NetWorthChartProps) {
     </>
   );
 
-  const loading = isLoading || dataLoading || (data === null && !error);
+  const loading = isLoading || (dataLoading && dataKey !== config.range) || (data === null && !error);
   const isPositive = summary ? summary.change >= 0 : true;
 
   return (
     <WidgetCard
       title={t('netWorth.title')}
       titleHref="/reports/net-worth"
-      widgetId={WIDGET_ID}
+      widgetId={widgetId}
       headerRight={
         <>
           <span className="hidden sm:inline text-sm text-gray-500 dark:text-gray-400">{rangeLabel(config.range)}</span>
@@ -215,10 +247,9 @@ export function NetWorthChart({ isLoading }: NetWorthChartProps) {
       }
       configControls={configControls}
       configTitle={t('netWorth.title')}
-      minHeightClass="lg:min-h-[500px]"
     >
       {loading ? (
-        <div className="animate-pulse space-y-3">
+        <div className="animate-pulse skeleton-shimmer space-y-3">
           <div className="h-8 bg-gray-200 dark:bg-gray-700 rounded w-1/3" />
           <div className="h-40 bg-gray-200 dark:bg-gray-700 rounded" />
         </div>
@@ -232,7 +263,11 @@ export function NetWorthChart({ isLoading }: NetWorthChartProps) {
             <div className={`text-2xl font-bold ${
               summary.current >= 0 ? 'text-gray-900 dark:text-gray-100' : 'text-red-600 dark:text-red-400'
             }`}>
-              <PartialTotal total={summary.currentTotal} displayCurrency={defaultCurrency}>
+              <PartialTotal
+                total={summary.currentTotal}
+                displayCurrency={defaultCurrency}
+                provisionalCount={summary.currentProvisionalCount}
+              >
                 {formatCurrency(summary.current)}
               </PartialTotal>
             </div>

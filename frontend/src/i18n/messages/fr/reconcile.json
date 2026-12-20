@@ -1,5 +1,6 @@
 {
   "title": "Rapprocher le compte",
+  "eyebrow": "Feuille de rapprochement",
   "subtitle": "Comparez vos enregistrements avec votre relevé bancaire",
   "subtitleActive": "Rapprochement en cours : {name}",
   "setup": {
@@ -10,6 +11,15 @@
     "statementDateLabel": "Date du relevé",
     "statementBalanceLabel": "Solde de fin de relevé",
     "start": "Démarrer le rapprochement"
+  },
+  "previousStatement": {
+    "balance": "Le relevé précédent ({date}) s'est terminé à {amount}. Ce relevé devrait s'ouvrir à ce solde.",
+    "balanceShort": "Précédent : {amount} au {date}",
+    "noBalance": "Le relevé précédent ({date}) a été enregistré sans solde de fin.",
+    "noBalanceShort": "Précédent ({date}) : aucun solde enregistré",
+    "none": "Aucun relevé antérieur n'est enregistré pour ce compte.",
+    "loadFailed": "Impossible de charger le relevé précédent.",
+    "retry": "Réessayer"
   },
   "summary": {
     "statementBalance": "Solde du relevé",
@@ -52,7 +62,13 @@
     "noPayment": "Aucun paiement récurrent n'a été trouvé pour ce compte. Souhaitez-vous en créer un pour le solde rapproché de <b>{amount}</b> ?",
     "createPayment": "Créer un paiement récurrent",
     "backToAccounts": "Retour aux comptes",
-    "reconcileAnother": "Rapprocher un autre compte"
+    "reconcileAnother": "Rapprocher un autre compte",
+    "viewStatements": "Voir les relevés de ce compte"
+  },
+  "statementFiles": {
+    "hint": "Conservez le relevé du {date} avec ce compte. L'ajout d'un fichier enregistre le relevé.",
+    "add": "Ajouter des fichiers de relevé",
+    "ensureFailed": "Échec de l'enregistrement du relevé"
   },
   "toasts": {
     "loadAccountsFailed": "Échec du chargement des comptes",
@@ -76,6 +92,8 @@
     "title": "Supprimer la transaction",
     "message": "Supprimer cette transaction ? Elle sera retirée du compte et de ce rapprochement.",
     "transferTitle": "Supprimer le virement",
+    "splitLegTitle": "Retirer le virement de la ventilation",
+    "splitLegMessage": "Ce virement est une ligne d'une opération ventilée {hasPayee, select, true {avec {payee} } other {}}du {date}. La suppression retire uniquement cette ligne et recalcule le total de la ventilation. La ventilation et ses autres lignes sont conservées. Elle est aussi retirée de ce rapprochement.",
     "transferMessage": "Supprimer ce virement ? Ses deux côtés sont retirés, dans ce compte et dans l'autre."
   },
   "stale": {

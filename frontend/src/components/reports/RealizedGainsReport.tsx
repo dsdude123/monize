@@ -1,23 +1,17 @@
 'use client';
 
+import { InvestmentGainNote } from '@/components/reports/TradingChargesNote';
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useTranslations } from 'next-intl';
-import { gainLossColor } from '@/lib/format';
+import { gainLossColor, getDecimalPlacesForCurrency, roundToCurrencyPlaces } from '@/lib/format';
+import { isComplete, type ConvertedTotal } from '@/lib/currency-total';
+import { foldPageSums, pageSumSign } from '@/lib/page-total';
+import { PartialTotal } from '@/components/ui/PartialTotal';
 import { Skeleton } from '@/components/ui/LoadingSkeleton';
 import { useReportData } from '@/hooks/useReportData';
 import { usePersistedAccountFilter } from '@/hooks/usePersistedAccountFilter';
 import { ReportError } from '@/components/reports/ReportError';
-import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-} from 'recharts';
 import { format } from 'date-fns';
-import { chartColors } from '@/lib/chart-colors';
 import { investmentsApi } from '@/lib/investments';
 import { RealizedGainEntry } from '@/types/investment';
 import { UnknownAmount } from '@/components/ui/UnknownAmount';
@@ -25,9 +19,11 @@ import { Account } from '@/types/account';
 import { parseLocalDate } from '@/lib/utils';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { useExchangeRates } from '@/hooks/useExchangeRates';
-import { useDateRange } from '@/hooks/useDateRange';
+import { useReportPeriod } from '@/hooks/useReportPeriod';
+import { REPORT_RANGES_TREND } from '@/lib/report-period';
 import { DateRangeSelector } from '@/components/ui/DateRangeSelector';
 import { ReportToolbarActions } from '@/components/reports/ReportToolbarActions';
+import { ReportToolbar } from '@/components/reports/ReportToolbar';
 import { ReportAccountMultiSelect } from '@/components/reports/ReportAccountMultiSelect';
 import { exportToCsv } from '@/lib/csv-export';
 import { SortableHeader } from '@/components/ui/SortableHeader';
@@ -43,6 +39,18 @@ import { useDateFormat } from '@/hooks/useDateFormat';
 import { createLogger } from '@/lib/logger';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ChartViewToggle } from '@/components/ui/ChartViewToggle';
+import { CARD_CLASS } from '@/components/ui/Card';
+import { useChartDateFormat } from '@/hooks/useChartDateFormat';
+import {
+  defaultRealizedGainPeriod,
+  groupRealizedGains,
+  periodKeyFor,
+  type RealizedGainField,
+  type RealizedGainGrouping,
+  type RealizedGainPeriod,
+} from '@/lib/realized-gain-groups';
+import { RealizedGainsChart } from '@/components/reports/RealizedGainsChart';
+import { RealizedGainsGroupingControl } from '@/components/reports/RealizedGainsGroupingControl';
 
 const logger = createLogger('RealizedGainsReport');
 
@@ -54,35 +62,6 @@ const HEADER_CLASS =
 const FIGURE_CELL =
   'p-0 text-right text-xs whitespace-nowrap sm:table-cell sm:px-4 sm:py-3 sm:text-sm';
 
-function CustomTooltip({ active, payload, fmtValue }: {
-  active?: boolean;
-  payload?: Array<{ value: number; payload: { symbol: string } }>;
-  fmtValue: (v: number) => string;
-}) {
-  if (!active || !payload?.length) return null;
-  const data = payload[0];
-  const value = data.value;
-  return (
-    <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg p-3">
-      <p className="font-medium text-gray-900 dark:text-gray-100">{data.payload.symbol}</p>
-      <p className={`text-sm ${gainLossColor(value)}`}>
-        {value >= 0 ? '+' : ''}{fmtValue(value)}
-      </p>
-    </div>
-  );
-}
-
-interface SecurityGain {
-  symbol: string;
-  name: string;
-  totalProceeds: number;
-  totalCostBasis: number;
-  realizedGain: number;
-  transactionCount: number;
-  /** Sales of unknown cost, left out of the figures above, which are then a subtotal. */
-  unknownCount: number;
-}
-
 const ACCOUNTS_STORAGE_KEY = 'monize-reports-realized-gains-accounts';
 
 export function RealizedGainsReport() {
@@ -90,21 +69,24 @@ export function RealizedGainsReport() {
   const tCommon = useTranslations('common');
   const {
     formatCurrency: formatCurrencyFull,
-    formatCurrencyAxis,
     formatNumber,
     formatPercent,
     formatShareQuantity,
   } = useNumberFormat();
   const { formatDate } = useDateFormat();
-  const { defaultCurrency, convertToDefault } = useExchangeRates();
+  const { defaultCurrency } = useExchangeRates();
   const [accounts, setAccounts] = useState<Account[]>([]);
   // Persisted so the report opens on the accounts the user last chose.
   const [selectedAccountIds, setSelectedAccountIds] = usePersistedAccountFilter(
     ACCOUNTS_STORAGE_KEY,
     accounts,
   );
-  const { dateRange, setDateRange, resolvedRange, isValid } = useDateRange({ defaultRange: '1y', alignment: 'month' });
+  const { dateRange, setDateRange, resolvedRange, isValid, startDate, setStartDate, endDate, setEndDate, periodNav } = useReportPeriod({ defaultRange: '1y', alignment: 'month' });
   const [viewType, setViewType] = useState<'chart' | 'table'>('chart');
+  const [grouping, setGrouping] = useState<RealizedGainGrouping>('security');
+  // `null` follows the sales' span; a pick overrides it (issue #3097).
+  const [chosenPeriod, setChosenPeriod] = useState<RealizedGainPeriod | null>(null);
+  const formatChartDate = useChartDateFormat();
   const isSingleAccount = selectedAccountIds.length === 1;
   const securityGainsSort = useSortableTable<SecurityGainsSortField>(
     'reports.realized-gains.securities.sort',
@@ -119,7 +101,10 @@ export function RealizedGainsReport() {
     SecurityGainsSortField,
     SortColumn<SecurityGainsSortField>
   > = {
-    symbol: { field: 'symbol', label: t('realizedGains.colSecurity') },
+    symbol: {
+      field: 'symbol',
+      label: grouping === 'date' ? t('realizedGains.colPeriod') : t('realizedGains.colSecurity'),
+    },
     transactionCount: { field: 'transactionCount', label: t('realizedGains.colTrades'), align: 'right' },
     totalProceeds: { field: 'totalProceeds', label: t('realizedGains.colProceeds'), align: 'right' },
     totalCostBasis: { field: 'totalCostBasis', label: t('realizedGains.colCostBasis'), align: 'right' },
@@ -145,13 +130,18 @@ export function RealizedGainsReport() {
   const displayCurrency = selectedAccount?.currencyCode || defaultCurrency;
   const isForeign = displayCurrency !== defaultCurrency;
 
-  // Backend returns each figure in the holding account's currency. Convert to
-  // the default currency when viewing All Accounts or several accounts;
-  // otherwise (a single account) pass through in its native currency.
-  const toDisplay = useCallback((amount: number, accountCurrencyCode: string | null): number | null => {
-    if (isSingleAccount) return amount;
-    return convertToDefault(amount, accountCurrencyCode || defaultCurrency);
-  }, [isSingleAccount, defaultCurrency, convertToDefault]);
+  // Backend returns each figure in the holding account's currency, and the
+  // same disposal in the reporting currency (`inReportingCurrency`): the
+  // proceeds at the sale's own rate and the basis at each purchase's. A single
+  // account reads its native figures; All Accounts or several read the
+  // reporting-currency ones, never both converted at today's rate (issue #2106).
+  const toDisplay = useCallback(
+    (entry: RealizedGainEntry, field: RealizedGainField): number | null => {
+      if (isSingleAccount) return entry[field];
+      return entry.inReportingCurrency?.[field] ?? null;
+    },
+    [isSingleAccount],
+  );
 
   const fmtValue = useCallback((value: number): string => {
     if (isForeign) {
@@ -203,47 +193,58 @@ export function RealizedGainsReport() {
 
   const entries = useMemo<RealizedGainEntry[]>(() => response ?? [], [response]);
 
-  const securityGains = useMemo((): SecurityGain[] => {
-    const map = new Map<string, SecurityGain>();
+  // The page groups the sales by security, so the per-security and grand
+  // totals exist only here: each is the exact sum of the sales' own figures,
+  // read once at the display currency's places, and a grand total folds the
+  // securities' exact sums, never their readings
+  // (`docs/specs/report-rounding-and-aggregation.md` section 7).
+  const places = getDecimalPlacesForCurrency(displayCurrency);
 
-    entries.forEach((entry) => {
-      const symbol = entry.symbol || 'Unknown';
-      const name = entry.securityName || 'Unknown Security';
+  const securityGains = useMemo(
+    () =>
+      groupRealizedGains(entries, {
+        keyOf: (entry) => ({
+          key: entry.symbol || t('securityFallback.symbol'),
+          name: entry.securityName || t('securityFallback.name'),
+        }),
+        toDisplay,
+        places,
+        fallbackCurrency: defaultCurrency,
+      }),
+    [entries, toDisplay, places, defaultCurrency, t],
+  );
 
-      let bucket = map.get(symbol);
-      if (!bucket) {
-        bucket = {
-          symbol,
-          name,
-          totalProceeds: 0,
-          totalCostBasis: 0,
-          realizedGain: 0,
-          transactionCount: 0,
-          unknownCount: 0,
-        };
-        map.set(symbol, bucket);
-      }
+  // The span picks month or year until the reader picks one, by the
+  // Transactions chart's rule.
+  const autoPeriod = useMemo(
+    () => defaultRealizedGainPeriod(entries.map((e) => e.transactionDate)),
+    [entries],
+  );
+  const period = chosenPeriod ?? autoPeriod;
 
-      // Shares of unknown cost: the gain is unknown, never proceeds against 0.
-      if (entry.costBasis === null || entry.realizedGain === null) {
-        bucket.unknownCount += 1;
-        return;
-      }
-      const proceeds = toDisplay(entry.proceeds, entry.accountCurrencyCode);
-      const costBasis = toDisplay(entry.costBasis, entry.accountCurrencyCode);
-      const realizedGain = toDisplay(entry.realizedGain, entry.accountCurrencyCode);
-      // A gain is proceeds minus basis: if either side cannot be converted the
-      // gain is unknown, and adding the half that converted would report a
-      // profit or loss that never happened.
-      if (proceeds === null || costBasis === null || realizedGain === null) return;
-      bucket.totalProceeds += proceeds;
-      bucket.totalCostBasis += costBasis;
-      bucket.realizedGain += realizedGain;
-      bucket.transactionCount += 1;
-    });
+  const periodGains = useMemo(
+    () =>
+      groupRealizedGains(entries, {
+        keyOf: (entry) => ({ key: periodKeyFor(entry.transactionDate, period), name: '' }),
+        toDisplay,
+        places,
+        fallbackCurrency: defaultCurrency,
+      }),
+    [entries, period, toDisplay, places, defaultCurrency],
+  );
 
-    return Array.from(map.values());
-  }, [entries, toDisplay]);
+  // A row's label: the symbol, or the month or year it covers.
+  const groupLabel = useCallback(
+    ({ key }: { key: string }): string => {
+      if (grouping === 'security') return key;
+      return period === 'year'
+        ? key
+        : formatChartDate(`${key}-01`, 'MMM yyyy');
+    },
+    [grouping, period, formatChartDate],
+  );
+
+  const groupRows = grouping === 'date' ? periodGains : securityGains;
 
   // Lots securityGains had to drop because a side could not be converted
   // (mirrors its exclusion rule), so the per-symbol and grand totals are
@@ -253,11 +254,18 @@ export function RealizedGainsReport() {
     let excludedCount = 0;
     for (const entry of entries) {
       if (entry.costBasis === null || entry.realizedGain === null) continue;
-      const proceeds = toDisplay(entry.proceeds, entry.accountCurrencyCode);
-      const costBasis = toDisplay(entry.costBasis, entry.accountCurrencyCode);
-      const realizedGain = toDisplay(entry.realizedGain, entry.accountCurrencyCode);
+      const proceeds = toDisplay(entry, 'proceeds');
+      const costBasis = toDisplay(entry, 'costBasis');
+      const realizedGain = toDisplay(entry, 'realizedGain');
       if (proceeds === null || costBasis === null || realizedGain === null) {
-        missing.add(entry.accountCurrencyCode || defaultCurrency);
+        // The pair the server could not resolve names the currency to add; a
+        // backend that names none falls back to the holding account's.
+        const pairs = entry.inReportingCurrency?.missingRatePairs ?? [];
+        if (pairs.length > 0) {
+          for (const pair of pairs) missing.add(pair.split('->')[0]);
+        } else {
+          missing.add(entry.accountCurrencyCode || defaultCurrency);
+        }
         excludedCount += 1;
       }
     }
@@ -265,12 +273,12 @@ export function RealizedGainsReport() {
   }, [entries, toDisplay, defaultCurrency]);
 
   const sortedSecurityGains = useMemo(() => {
-    const sorted = [...securityGains];
+    const sorted = [...groupRows];
     sorted.sort((a, b) => {
       let comparison = 0;
       switch (securityGainsSort.sortField) {
         case 'symbol':
-          comparison = compareValues(a.symbol, b.symbol);
+          comparison = compareValues(a.key, b.key);
           break;
         case 'transactionCount':
           comparison = compareValues(a.transactionCount, b.transactionCount);
@@ -288,31 +296,43 @@ export function RealizedGainsReport() {
       return securityGainsSort.sortDirection === 'asc' ? comparison : -comparison;
     });
     return sorted;
-  }, [securityGains, securityGainsSort.sortField, securityGainsSort.sortDirection]);
-
-  const chartData = useMemo(() => {
-    return securityGains
-      .filter((sg) => sg.unknownCount === 0 && sg.realizedGain !== 0)
-      .map((sg) => ({
-        symbol: sg.symbol,
-        gain: Math.round(sg.realizedGain * 100) / 100,
-      }));
-  }, [securityGains]);
+  }, [groupRows, securityGainsSort.sortField, securityGainsSort.sortDirection]);
 
   const totals = useMemo(() => {
-    let totalProceeds = 0, totalCostBasis = 0, totalGain = 0, totalTransactions = 0, gainers = 0, losers = 0, unknownCount = 0;
+    let totalTransactions = 0, gainers = 0, losers = 0, unknownCount = 0;
     for (const sg of securityGains) {
       unknownCount += sg.unknownCount;
-      totalProceeds += sg.totalProceeds;
-      totalCostBasis += sg.totalCostBasis;
-      totalGain += sg.realizedGain;
       totalTransactions += sg.transactionCount;
       if (sg.unknownCount > 0) continue;
-      if (sg.realizedGain > 0) gainers++;
-      else if (sg.realizedGain < 0) losers++;
+      const sign = pageSumSign(sg.sums.realizedGain);
+      if (sign > 0) gainers++;
+      else if (sign < 0) losers++;
     }
-    return { totalProceeds, totalCostBasis, totalGain, totalTransactions, gainers, losers, unknownCount };
-  }, [securityGains]);
+    const proceeds = foldPageSums(securityGains.map((sg) => sg.sums.proceeds), places);
+    const costBasis = foldPageSums(securityGains.map((sg) => sg.sums.costBasis), places);
+    const gain = foldPageSums(securityGains.map((sg) => sg.sums.realizedGain), places);
+    return {
+      totalProceeds: proceeds.value,
+      totalCostBasis: costBasis.value,
+      totalGain: gain.value,
+      totalTransactions,
+      gainers,
+      losers,
+      unknownCount,
+    };
+  }, [securityGains, places]);
+
+  // What the three totals leave out: the sales of unknown cost, and the sales
+  // a side of which had no rate. Non-empty marks each total a subtotal.
+  const totalsGap = useMemo(
+    (): ConvertedTotal => ({
+      value: 0,
+      missingCurrencies: gainsGaps.missingCurrencies,
+      excludedCount: gainsGaps.excludedCount + totals.unknownCount,
+    }),
+    [gainsGaps, totals.unknownCount],
+  );
+  const partialSuffix = isComplete(totalsGap) ? '' : ` ${tCommon('partialTotal.srSuffix')}`;
 
   const sortedEntries = useMemo(() => {
     const sorted = [...entries];
@@ -337,8 +357,8 @@ export function RealizedGainsReport() {
           break;
         case 'proceeds':
           comparison = compareValues(
-            toDisplay(a.proceeds, a.accountCurrencyCode),
-            toDisplay(b.proceeds, b.accountCurrencyCode),
+            toDisplay(a, 'proceeds'),
+            toDisplay(b, 'proceeds'),
           );
           break;
       }
@@ -347,14 +367,16 @@ export function RealizedGainsReport() {
     return sorted;
   }, [entries, sellTransactionsSort.sortField, sellTransactionsSort.sortDirection, toDisplay]);
 
-  const getExportData = useCallback(() => {
+  // The CSV writes each amount as the server's number; the PDF is read by a
+  // person and formats it as the tables on screen do (`fmtValue`).
+  const getExportData = useCallback((surface: 'csv' | 'pdf') => {
     const headers = [t('realizedGains.csvColSecurity'), t('realizedGains.csvColDateSold'), t('realizedGains.csvColQuantity'), t('realizedGains.csvColProceeds'), t('realizedGains.csvColCostBasis'), t('realizedGains.csvColGainLoss'), t('realizedGains.csvColReturn')];
     const rows: (string | number)[][] = sortedEntries.map((entry) => {
-      const proceeds = toDisplay(entry.proceeds, entry.accountCurrencyCode);
+      const proceeds = toDisplay(entry, 'proceeds');
       const costBasis =
-        entry.costBasis === null ? null : toDisplay(entry.costBasis, entry.accountCurrencyCode);
+        entry.costBasis === null ? null : toDisplay(entry, 'costBasis');
       const gain =
-        entry.realizedGain === null ? null : toDisplay(entry.realizedGain, entry.accountCurrencyCode);
+        entry.realizedGain === null ? null : toDisplay(entry, 'realizedGain');
       const unknownCost = entry.costBasis === null || entry.realizedGain === null;
       // An export cell that cannot be converted says so; a spreadsheet reading a
       // blank or a native-currency figure in a display-currency column is worse
@@ -364,75 +386,76 @@ export function RealizedGainsReport() {
         costBasis !== null && gain !== null && costBasis !== 0
           ? formatPercent((gain / costBasis) * 100, 2)
           : '-';
+      // The server sends a sale's figures unrounded so the page's totals read
+      // once (INV-REPORT-005); a cell writes the screen's figure, rounded once
+      // at the display currency's places (the export precision).
+      const money = (value: number | null) =>
+        value === null
+          ? unknown
+          : surface === 'pdf'
+            ? fmtValue(value)
+            : roundToCurrencyPlaces(value, displayCurrency);
       return [
         entry.symbol || 'N/A',
         format(parseLocalDate(entry.transactionDate), 'yyyy-MM-dd'),
         entry.quantity,
-        proceeds ?? unknown,
-        costBasis ?? unknown,
-        gain ?? unknown,
+        money(proceeds),
+        money(costBasis),
+        money(gain),
         returnPct,
       ];
     });
     return { headers, rows };
-  }, [sortedEntries, toDisplay, formatPercent, t]);
+  }, [sortedEntries, toDisplay, formatPercent, fmtValue, t, displayCurrency]);
 
   const handleExportCsv = useCallback(() => {
-    const { headers, rows } = getExportData();
+    const { headers, rows } = getExportData('csv');
     exportToCsv('realized-gains', headers, rows);
   }, [getExportData]);
 
   const handleExportPdf = useCallback(async () => {
     const { exportToPdf } = await import('@/lib/pdf-export');
-    const { headers, rows } = getExportData();
+    const { headers, rows } = getExportData('pdf');
     const unknownGain = t('realizedGains.csvUnknownCost');
-    const totalRow: (string | number)[] = [t('realizedGains.total'), '', '', totals.totalProceeds, totals.totalCostBasis, totals.unknownCount > 0 ? unknownGain : totals.totalGain, ''];
+    // A subtotal is marked as one in the document too.
+    const totalRow: (string | number)[] = [t('realizedGains.total'), '', '', `${fmtValue(totals.totalProceeds)}${partialSuffix}`, `${fmtValue(totals.totalCostBasis)}${partialSuffix}`, totals.unknownCount > 0 ? unknownGain : `${fmtValue(totals.totalGain)}${partialSuffix}`, ''];
     await exportToPdf({
       title: t('realizedGains.pdfTitle'),
       subtitle: t('realizedGains.pdfSubtitle', { count: securityGains.length, gain: totals.unknownCount > 0 ? unknownGain : fmtValue(totals.totalGain) }),
       summaryCards: [
-        { label: t('realizedGains.totalProceeds'), value: fmtValue(totals.totalProceeds), color: '#111827' },
-        { label: t('realizedGains.costBasis'), value: fmtValue(totals.totalCostBasis), color: '#111827' },
-        { label: t('realizedGains.realizedGainLoss'), value: totals.unknownCount > 0 ? unknownGain : `${totals.totalGain >= 0 ? '+' : ''}${fmtValue(totals.totalGain)}`, color: totals.unknownCount > 0 || totals.totalGain >= 0 ? '#16a34a' : '#dc2626' },
+        { label: t('realizedGains.totalProceeds'), value: `${fmtValue(totals.totalProceeds)}${partialSuffix}`, color: '#111827' },
+        { label: t('realizedGains.costBasis'), value: `${fmtValue(totals.totalCostBasis)}${partialSuffix}`, color: '#111827' },
+        { label: t('realizedGains.realizedGainLoss'), value: totals.unknownCount > 0 ? unknownGain : `${totals.totalGain >= 0 ? '+' : ''}${fmtValue(totals.totalGain)}${partialSuffix}`, color: totals.unknownCount > 0 || totals.totalGain >= 0 ? '#16a34a' : '#dc2626' },
       ],
       tableData: { headers, rows, totalRow },
       filename: 'realized-gains',
     });
    
-  }, [getExportData, securityGains.length, fmtValue, totals, t]);
-
-  if (error) {
-    return <ReportError onRetry={reload} />;
-  }
-
-  if (isLoading && !response) {
-    return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
-        <div className="space-y-4">
-          <Skeleton className="h-8 w-1/3" />
-          <Skeleton className="h-64 w-full" />
-        </div>
-      </div>
-    );
-  }
+  }, [getExportData, securityGains.length, fmtValue, totals, partialSuffix, t]);
 
   return (
     <div className="space-y-6">
+      {!error && !(isLoading && !response) && (
+        <>
       {/* Summary Cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+        <div className={`${CARD_CLASS} ui-rep-tile p-4`}>
           <div className="text-sm text-gray-500 dark:text-gray-400">{t('realizedGains.totalProceeds')}</div>
           <div className="text-xl font-bold text-gray-900 dark:text-gray-100">
-            {fmtValue(totals.totalProceeds)}
+            <PartialTotal total={totalsGap} displayCurrency={displayCurrency}>
+              {fmtValue(totals.totalProceeds)}
+            </PartialTotal>
           </div>
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+        <div className={`${CARD_CLASS} ui-rep-tile p-4`}>
           <div className="text-sm text-gray-500 dark:text-gray-400">{t('realizedGains.costBasis')}</div>
           <div className="text-xl font-bold text-gray-900 dark:text-gray-100">
-            {fmtValue(totals.totalCostBasis)}
+            <PartialTotal total={totalsGap} displayCurrency={displayCurrency}>
+              {fmtValue(totals.totalCostBasis)}
+            </PartialTotal>
           </div>
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+        <div className={`${CARD_CLASS} ui-rep-tile p-4`}>
           <div className="text-sm text-gray-500 dark:text-gray-400">{t('realizedGains.realizedGainLoss')}</div>
           {totals.unknownCount > 0 ? (
             <>
@@ -445,22 +468,27 @@ export function RealizedGainsReport() {
             </>
           ) : (
             <div className={`text-xl font-bold ${gainLossColor(totals.totalGain)}`}>
-              {totals.totalGain >= 0 ? '+' : ''}{fmtValue(totals.totalGain)}
+              <PartialTotal total={totalsGap} displayCurrency={displayCurrency}>
+                {totals.totalGain >= 0 ? '+' : ''}{fmtValue(totals.totalGain)}
+              </PartialTotal>
             </div>
           )}
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+        <div className={`${CARD_CLASS} ui-rep-tile p-4`}>
           <div className="text-sm text-gray-500 dark:text-gray-400">{t('realizedGains.securitiesSold')}</div>
           <div className="text-xl font-bold text-gray-900 dark:text-gray-100">
             {securityGains.length}
             <span className="text-sm font-normal text-gray-500 dark:text-gray-400 ml-2">
-              {totals.gainers > 0 && <span className="text-green-600 dark:text-green-400">{totals.gainers} gain</span>}
+              {totals.gainers > 0 && <span className="text-green-600 dark:text-green-400">{t('realizedGains.gainerCount', { count: totals.gainers })}</span>}
               {totals.gainers > 0 && totals.losers > 0 && ' / '}
-              {totals.losers > 0 && <span className="text-red-600 dark:text-red-400">{totals.losers} loss</span>}
+              {totals.losers > 0 && <span className="text-red-600 dark:text-red-400">{t('realizedGains.loserCount', { count: totals.losers })}</span>}
             </span>
           </div>
         </div>
       </div>
+
+      {/* The gain side of a trading charge's double view (INV-CHARGE-006). */}
+      <InvestmentGainNote />
 
       {gainsGaps.missingCurrencies.length > 0 && (
         <p className="text-xs text-amber-600 dark:text-amber-400">
@@ -477,72 +505,87 @@ export function RealizedGainsReport() {
           {t('realizedGains.unknownCostNotice', { count: totals.unknownCount })}
         </p>
       )}
+        </>
+      )}
 
       {/* Controls */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
-        <div className="flex flex-wrap gap-3 items-center">
-          {/* Full width on a phone, the toolbar's fixed width from `sm` up. */}
-          <ReportAccountMultiSelect
-            accounts={accounts}
-            value={selectedAccountIds}
-            onChange={setSelectedAccountIds}
-            className="w-full sm:w-48"
+      <div className={`${CARD_CLASS} p-4`}>
+        <ReportToolbar
+          account={
+            <ReportAccountMultiSelect
+              accounts={accounts}
+              value={selectedAccountIds}
+              onChange={setSelectedAccountIds}
+              className="w-full sm:w-48"
+            />
+          }
+          dateRange={
+            <DateRangeSelector
+              ranges={REPORT_RANGES_TREND}
+              value={dateRange}
+              onChange={setDateRange}
+              periodNav={periodNav}
+              showCustom
+              customStartDate={startDate}
+              onCustomStartDateChange={setStartDate}
+              customEndDate={endDate}
+              onCustomEndDateChange={setEndDate}
+            />
+          }
+          view={
+            <ChartViewToggle
+              value={viewType === 'chart' ? 'bar' : 'table'}
+              onChange={(v) => setViewType(v === 'table' ? 'table' : 'chart')}
+              options={['bar', 'table']}
+              className="sm:shrink-0"
+            />
+          }
+          actions={
+            <ReportToolbarActions
+              onRefreshComplete={reload}
+              onExportCsv={handleExportCsv}
+              onExportPdf={handleExportPdf}
+              disabled={isLoading || !!error || entries.length === 0}
+            />
+          }
+        >
+          {/* The grouping is the report's other control: the toolbar's second
+              row (issues #3097, #3098). */}
+          <RealizedGainsGroupingControl
+            grouping={grouping}
+            onGroupingChange={setGrouping}
+            period={period}
+            autoPeriod={autoPeriod}
+            onPeriodChange={setChosenPeriod}
           />
-          <DateRangeSelector
-            ranges={['6m', '1y', '2y', 'all']}
-            value={dateRange}
-            onChange={setDateRange}
-          />
-          {/* `ml-auto` only from `sm` up: on a phone every group is a row of
-              its own, and pushing this one right left it hanging under two
-              left-aligned rows. */}
-          <ChartViewToggle
-            value={viewType === 'chart' ? 'bar' : 'table'}
-            onChange={(v) => setViewType(v === 'table' ? 'table' : 'chart')}
-            options={['bar', 'table']}
-            className="sm:ml-auto sm:shrink-0"
-          />
-          <ReportToolbarActions
-            onRefreshComplete={reload}
-            onExportCsv={handleExportCsv}
-            onExportPdf={handleExportPdf}
-            disabled={isLoading || !!error || entries.length === 0}
-          />
-        </div>
+        </ReportToolbar>
       </div>
+      {error ? (
+        <ReportError onRetry={reload} />
+      ) : isLoading && !response ? (
+        <div className={`${CARD_CLASS} p-6`}>
+          <div className="space-y-4">
+            <Skeleton className="h-8 w-1/3" />
+            <Skeleton className="h-64 w-full" />
+          </div>
+        </div>
+      ) : (
+        <>
 
       {entries.length === 0 ? (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
+        <div className={`${CARD_CLASS} p-6`}>
           <EmptyState title={t('realizedGains.noTransactions')} />
         </div>
       ) : viewType === 'chart' ? (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 px-2 py-4 sm:p-6">
-          <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">
-            {t('realizedGains.bySecurityTitle')}
-          </h3>
-          {chartData.length === 0 ? (
-            <EmptyState title={t('realizedGains.noGainsLosses')} />
-          ) : (
-            <div className="h-80">
-              <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-                <BarChart data={chartData} layout="vertical" margin={{ left: 0, right: 10 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke={chartColors.grid} />
-                  <XAxis type="number" tickFormatter={formatCurrencyAxis} />
-                  <YAxis type="category" dataKey="symbol" width={60} tick={{ fontSize: 12 }} />
-                  <Tooltip content={<CustomTooltip fmtValue={fmtValue} />} />
-                  <Bar
-                    dataKey="gain"
-                    name={t('realizedGains.realizedGainLoss')}
-                    fill={chartColors.income}
-                    radius={[0, 4, 4, 0]}
-                  />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          )}
-        </div>
+        <RealizedGainsChart
+          groups={groupRows}
+          grouping={grouping}
+          period={period}
+          labelFor={groupLabel}
+          fmtValue={fmtValue}
+        />
       ) : (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 overflow-hidden">
+        <div className={`${CARD_CLASS} overflow-hidden`}>
           <div className="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
             <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100">
               {t('realizedGains.detailTitle')}
@@ -584,17 +627,19 @@ export function RealizedGainsReport() {
               <tbody role="rowgroup" className="block divide-y divide-gray-200 dark:divide-gray-700 sm:table-row-group">
                 {sortedSecurityGains.map((sg) => (
                   <tr
-                    key={sg.symbol}
+                    key={sg.key}
                     role="row"
                     className="grid grid-cols-2 items-start gap-x-3 gap-y-1.5 px-4 py-3 hover:bg-gray-50 dark:hover:bg-gray-700/50 sm:table-row sm:p-0"
                   >
                     <td role="cell" className="col-start-1 row-start-1 min-w-0 p-0 sm:table-cell sm:px-4 sm:py-3">
                       <div className="font-medium text-gray-900 dark:text-gray-100">
-                        {sg.symbol}
+                        {groupLabel(sg)}
                       </div>
-                      <div className="break-words text-sm text-gray-500 dark:text-gray-400 sm:break-normal">
-                        {sg.name}
-                      </div>
+                      {sg.name && (
+                        <div className="break-words text-sm text-gray-500 dark:text-gray-400 sm:break-normal">
+                          {sg.name}
+                        </div>
+                      )}
                     </td>
                     <td role="cell" className={`col-start-2 row-start-1 text-gray-900 dark:text-gray-100 ${FIGURE_CELL}`}>
                       <CellLabel className={CAPTION_CLASS}>{securityGainColumns.transactionCount.label}</CellLabel>
@@ -602,11 +647,15 @@ export function RealizedGainsReport() {
                     </td>
                     <td role="cell" className={`col-start-1 row-start-2 text-gray-900 dark:text-gray-100 ${FIGURE_CELL}`}>
                       <CellLabel className={CAPTION_CLASS}>{securityGainColumns.totalProceeds.label}</CellLabel>
-                      {fmtValue(sg.totalProceeds)}
+                      <PartialTotal total={sg.gap} displayCurrency={displayCurrency}>
+                        {fmtValue(sg.totalProceeds)}
+                      </PartialTotal>
                     </td>
                     <td role="cell" className={`col-start-2 row-start-2 text-gray-900 dark:text-gray-100 ${FIGURE_CELL}`}>
                       <CellLabel className={CAPTION_CLASS}>{securityGainColumns.totalCostBasis.label}</CellLabel>
-                      {fmtValue(sg.totalCostBasis)}
+                      <PartialTotal total={sg.gap} displayCurrency={displayCurrency}>
+                        {fmtValue(sg.totalCostBasis)}
+                      </PartialTotal>
                     </td>
                     <td role="cell" className={`col-start-1 col-span-2 row-start-3 font-medium ${gainLossColor(sg.realizedGain)} ${FIGURE_CELL}`}>
                       <CellLabel className={CAPTION_CLASS}>{securityGainColumns.realizedGain.label}</CellLabel>
@@ -618,7 +667,9 @@ export function RealizedGainsReport() {
                           </span>
                         </>
                       ) : (
-                        <>{sg.realizedGain >= 0 ? '+' : ''}{fmtValue(sg.realizedGain)}</>
+                        <PartialTotal total={sg.gap} displayCurrency={displayCurrency}>
+                          {sg.realizedGain >= 0 ? '+' : ''}{fmtValue(sg.realizedGain)}
+                        </PartialTotal>
                       )}
                     </td>
                   </tr>
@@ -635,11 +686,15 @@ export function RealizedGainsReport() {
                   </td>
                   <td role="cell" className={`col-start-1 row-start-2 font-semibold text-gray-900 dark:text-gray-100 ${FIGURE_CELL}`}>
                     <CellLabel className={CAPTION_CLASS}>{securityGainColumns.totalProceeds.label}</CellLabel>
-                    {fmtValue(totals.totalProceeds)}
+                    <PartialTotal total={totalsGap} displayCurrency={displayCurrency}>
+                      {fmtValue(totals.totalProceeds)}
+                    </PartialTotal>
                   </td>
                   <td role="cell" className={`col-start-2 row-start-2 font-semibold text-gray-900 dark:text-gray-100 ${FIGURE_CELL}`}>
                     <CellLabel className={CAPTION_CLASS}>{securityGainColumns.totalCostBasis.label}</CellLabel>
-                    {fmtValue(totals.totalCostBasis)}
+                    <PartialTotal total={totalsGap} displayCurrency={displayCurrency}>
+                      {fmtValue(totals.totalCostBasis)}
+                    </PartialTotal>
                   </td>
                   <td role="cell" className={`col-start-1 col-span-2 row-start-3 font-bold ${gainLossColor(totals.totalGain)} ${FIGURE_CELL}`}>
                     <CellLabel className={CAPTION_CLASS}>{securityGainColumns.realizedGain.label}</CellLabel>
@@ -651,7 +706,9 @@ export function RealizedGainsReport() {
                         </span>
                       </>
                     ) : (
-                      <>{totals.totalGain >= 0 ? '+' : ''}{fmtValue(totals.totalGain)}</>
+                      <PartialTotal total={totalsGap} displayCurrency={displayCurrency}>
+                        {totals.totalGain >= 0 ? '+' : ''}{fmtValue(totals.totalGain)}
+                      </PartialTotal>
                     )}
                   </td>
                 </tr>
@@ -663,7 +720,7 @@ export function RealizedGainsReport() {
 
       {/* Individual Transactions */}
       {entries.length > 0 && (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 overflow-hidden">
+        <div className={`${CARD_CLASS} overflow-hidden`}>
           <div className="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
             <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100">
               {t('realizedGains.sellTransactions', { count: entries.length })}
@@ -743,7 +800,7 @@ export function RealizedGainsReport() {
                     <td role="cell" className={`col-start-1 col-span-2 row-start-3 font-medium text-gray-900 dark:text-gray-100 ${FIGURE_CELL}`}>
                       <CellLabel className={CAPTION_CLASS}>{sellTransactionColumns.proceeds.label}</CellLabel>
                       {(() => {
-                        const proceeds = toDisplay(entry.proceeds, entry.accountCurrencyCode);
+                        const proceeds = toDisplay(entry, 'proceeds');
                         return proceeds === null
                           ? t('realizedGains.csvNoRate')
                           : fmtValue(proceeds);
@@ -756,6 +813,8 @@ export function RealizedGainsReport() {
             </table>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

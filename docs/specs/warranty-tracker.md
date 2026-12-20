@@ -55,7 +55,7 @@ and never contributes to a balance, a report or a total.
 |---|---|---|
 | A purchase in the ledger | `Transaction` (`backend/src/transactions/entities/transaction.entity.ts`): `transactionDate`, `payeeId`, `payeeName`, `description`, `amount`, `currencyCode`; `transactionsApi.getById` (`frontend/src/lib/transactions.ts`) | The prefill source when a warranty is created from a row. |
 | Files on a transaction | `transaction_attachments`, `attachment_blobs` (`database/schema.sql`), `AttachmentsService` (`backend/src/attachments/attachments.service.ts`), `attachmentsApi` (`frontend/src/lib/attachments.ts`), `AttachmentsSection.tsx`, `AttachmentPreviewDialog.tsx`, `ScanDocumentControl.tsx` (`frontend/src/components/transactions/`) | Bound to `transaction_id NOT NULL` today; generalised by decision 7. Ownership is `user_id`; the blob policy, the tombstone trigger, `AttachmentOrphanSweeperService` and `AttachmentStorageMigratorService` are keyed by attachment id and do not change. |
-| The register's per-row counts | `attachmentCount` enrichment in `TransactionsService` (`backend/src/transactions/transactions.service.ts`), `AttachmentBadge` in `TransactionRow.tsx` | `warrantyCount` joins it, one more grouped count over the page's ids. |
+| The register's per-row counts | `attachmentCount` enrichment in `TransactionsService` (`backend/src/transactions/transactions.service.ts`), `AttachmentBadge` (`frontend/src/components/transactions/AttachmentBadge.tsx`) | `warrantyCount` joins it, one more grouped count over the page's ids. |
 | `has:attachment` search | `transaction-search.util.ts` (`backend/src/transactions/`) | `has:warranty` is the same shape. |
 | Vendor | `payees` (`backend/src/payees/entities/payee.entity.ts`), `usePayeeDisplay` (`frontend/src/hooks/usePayeeDisplay.ts`) | A warranty carries `payee_id` plus a free-text `vendor_name`, as a transaction does. |
 | The one date input, the one money input | `DateInput.tsx`, `CurrencyInput.tsx`, `CurrencyPickerButton.tsx` (`frontend/src/components/ui/`, `frontend/src/components/transactions/`) | `docs/frontend/forms-and-formatting.md`. |
@@ -126,7 +126,14 @@ and never contributes to a balance, a report or a total.
    (`attachmentReachableFromTransactionSql` / `reachedTransactionIdSql` in
    `backend/src/attachments/attachment-parent.ts`); each listed row names its
    warranty (`warrantyName`). The row still has one parent, the warranty, and
-   the cap is still counted per parent.
+   the cap is still counted per parent. **The mirror holds for the warranty**
+   (issue 2818): to its owner, a warranty's documents are its own rows plus
+   the linked purchase's own attachments, reached through the same column
+   (`attachmentReachableFromWarrantySql` / `warrantyReachesAttachmentJoinSql`)
+   and never copied; its `documentCount` counts them, Add Existing neither
+   offers nor copies them, and unlinking the purchase takes them out of the
+   list. A delegate's list stays the warranty's own rows, because a
+   transaction's attachment keeps its owner-only download.
 8. **Claims are a child table.** `warranty_claims` carries `claim_date`,
    `status` (`open | approved | denied | resolved`), `description`,
    `resolution` and `resolved_on`. A claim never changes the warranty's status.
@@ -219,6 +226,23 @@ specific than the text above or than sections 6 and 10:
   a new document is stored as `other`, and the owner changes it with the
   row's picker. The upload route and `attachmentsApi.upload` still accept a
   `documentKind` for a caller that knows it.
+- **A linked purchase's attachment takes its kind on the warranty page**
+  (issue 2840): the rows under "From the linked purchase" carry the same
+  picker as the warranty's own documents, and `updateDocumentKind` accepts a
+  transaction's attachment when one of the caller's warranties reaches it
+  through `warrantyReachesAttachmentJoinSql`, the join the warranty's list
+  reads. The kind is stored on the attachment's own row (it keeps its one
+  parent, the transaction), so every warranty linked to that purchase reads
+  the same kind; a copy made by Add Existing starts from it (the dialog's
+  type picker opens at it when it is not `other`, and at `receipt` when it
+  is), and publishing the attachment to a shared group carries it into the
+  shared document (`SharedDocumentsService`, `dto.documentKind ?? source.kind`,
+  the publish dialog sending none); unlinking the purchase leaves the kind on
+  the row. The reaching warranty is read
+  `FOR SHARE`, so an unlink racing the change waits for it or refuses it. A
+  transaction's attachment no warranty of the caller's reaches is still
+  refused, the hidden original of a scan pair is not found on its own, and the
+  register still offers no picker (W4).
 
 ## 4. Definitions
 
@@ -237,8 +261,8 @@ specific than the text above or than sections 6 and 10:
 
 | ID | Statement | Mechanism |
 |---|---|---|
-| WTY-001 | A warranty never writes a ledger row, a balance or a holding | `warranties.guard.spec.ts` scans `backend/src/warranties/` and fails an import of `TransactionsService`, an `AccountsService` writer, `HoldingsService` or `InvestmentTransactionsService`; the failure message names this ID. |
-| WTY-002 | Every status a surface prints is the server's, from one function | `warrantyStatus` is the only place the date comparison lives; the list, detail, widget, cron and AI shapes carry `status` and `daysLeft`; a component formats and never compares dates. `ui-conventions.test.ts` already holds the "a widget's breakdown is the endpoint's own" rule. |
+| WTY-001 | A warranty never writes a ledger row, a balance or a holding | `warranties.guard.spec.ts` scans `backend/src/warranties/` and fails an import of `TransactionsService`, an `AccountsService` writer, `HoldingsService` or `InvestmentTransactionsService`, and a write to `transactions`, `transaction_splits`, `accounts`, `holdings` or `investment_transactions` through a repository, the EntityManager, a query builder or raw SQL; the failure message names this ID. |
+| WTY-002 | Every status a surface prints is the server's, from one function | `warrantyStatus` is the only place the date comparison lives; the list, detail, widget, cron and AI shapes carry `status` and `daysLeft`; a component formats and never compares dates (`warranty-status.guard.test.ts` scans every warranty surface). `ui-conventions.test.ts` already holds the "a widget's breakdown is the endpoint's own" rule. |
 | WTY-003 | An attachment has exactly one parent | `chk_attachment_one_parent` on the table; `AttachmentsService.create` and `findAllFor` take an `AttachmentParent` discriminated union (`{ kind: 'transaction', id }` or `{ kind: 'warranty', id }`), never two ids; the controller has one route per parent. |
 | WTY-004 | Each threshold notifies once per (warranty, `expires_on`, threshold), across replicas | `dedupeKey = "wty:exp:<warrantyId>:<expiresOn>:<threshold>"` on the notification row (INV-NOTIFY-001); the threshold is the smallest mark at or above days left (`consentReminderThreshold`'s rule), so a missed day does not fire a burst; a replica that loses the insert gets `null` and sends nothing. |
 | WTY-005 | A refusal happens before the write | The linked transaction and payee are loaded by `(id, userId)` inside the `withScopedDb` transaction that inserts or updates; a foreign id is a 404 and nothing is written; the integration test asserts the row count. |
@@ -264,7 +288,7 @@ CREATE TABLE IF NOT EXISTS warranties (
   purchase_date DATE NOT NULL,
   expires_on DATE,
   is_lifetime BOOLEAN NOT NULL DEFAULT false,
-  purchase_price NUMERIC(20,4) CHECK (purchase_price IS NULL OR purchase_price >= 0),
+  purchase_price NUMERIC(24,8) CHECK (purchase_price IS NULL OR purchase_price >= 0),
   currency_code VARCHAR(3) REFERENCES currencies(code),
   product_url VARCHAR(500),
   notes VARCHAR(2000),
@@ -528,14 +552,24 @@ tick (the smallest mark at or above 20 is 30), then the 7-day one.
   `ScanDocumentControl`, both parent-agnostic today), a Claims section
   (`WarrantyClaimList.tsx`, `WarrantyClaimForm.tsx`), and the linked
   transaction row linking to `/transactions?targetTransactionId=<id>` (the
-  existing flash deep link). A warranties layout wraps the section in
+  existing flash deep link). The owner links, changes or unlinks the
+  purchase there (issue #2595): `WarrantyLinkTransactionDialog.tsx` lists
+  the owner's parent rows around the purchase date and `PATCH`es
+  `transactionId`, and Unlink sends `null` after a `ConfirmDialog`; the
+  server's `assertOwnedTransaction` stays the refusal (WTY-005). A
+  warranties layout wraps the section in
   `DelegateSectionGuard section="warranties"`.
 - Register: `TransactionRow` shows
   `WarrantyBadge` (`ShieldCheckIcon`, count) beside `AttachmentBadge` when
   `warrantyCount > 0`, on the phone card and the table alike;
   `TransactionForm` renders `TransactionWarrantiesLine.tsx` beside
-  `AttachmentsSection` (fetches only when `warrantyCount > 0`; offers Add
-  warranty), hidden on a joint row as attachments are.
+  `AttachmentsSection` (fetches only when `warrantyCount > 0` or after a link
+  made there; offers Add warranty, and Link Existing through
+  `TransactionLinkWarrantyDialog.tsx` on a saved row `isLinkablePurchase`
+  admits, where the host passes `onWarrantyLinked` to refresh its count; a
+  warranty linked elsewhere moves only after a `ConfirmDialog`, as decision 4
+  allows one purchase per warranty), hidden on a joint row as attachments
+  are.
 - `frontend/src/lib/attachments.ts`: `list(parent)` and `upload(parent, file,
   original?, documentKind?)` over `AttachmentParent = { transactionId } |
   { warrantyId }`; `Attachment` gains `warrantyId: string | null` and
@@ -567,7 +601,7 @@ tick (the smallest mark at or above 20 is 30), then the 7-day one.
 | Expiry helper | term in years, months, days; month-end clamping (example 2); zero term refused |
 | Status (WTY-002) | truth table A, one test per row; `today` from the user's timezone at a day boundary |
 | Ownership (WTY-005) | foreign transaction id and foreign payee id are 404 inside the transaction; integration test asserts no row written |
-| Attachments (WTY-003) | CHECK refuses zero and two parents; create with a warranty parent stores both halves of a scan pair under it; the cap counts per parent; a linked warranty's document is in the transaction's list (with `warrantyName`), the register count, `has:attachment` and `loadAttachmentPresence`, archived or not, and an unlinked warranty's in none of them; deleting the warranty drops it from the count; a kind change reaches both halves of a scan pair and refuses a transaction's attachment; download by a delegate without the section is refused; delete cascades with the warranty and tombstones the bytes |
+| Attachments (WTY-003) | CHECK refuses zero and two parents; create with a warranty parent stores both halves of a scan pair under it; the cap counts per parent; a linked warranty's document is in the transaction's list (with `warrantyName`), the register count, `has:attachment` and `loadAttachmentPresence`, archived or not, and an unlinked warranty's in none of them; deleting the warranty drops it from the count; a kind change reaches both halves of a scan pair, sets the kind of a purchase attachment its warranty reaches, and refuses a transaction's attachment no warranty reaches; download by a delegate without the section is refused; delete cascades with the warranty and tombstones the bytes |
 | Claims | CRUD under the parent's ownership; a claim on a foreign warranty is 404 |
 | Delegation (WTY-007) | truth table C, one test per row; write routes refuse a delegate; the Tools link appears only with the section |
 | Reminders (WTY-004) | truth table B; two concurrent ticks produce one row (the two-connection test `docs/verification-contract.md` asks for); a changed `expires_on` re-fires (example 4); archived and lifetime skipped; category `WARRANTIES` resolves in-app on and email per preference |
@@ -589,7 +623,9 @@ tick (the smallest mark at or above 20 is 30), then the 7-day one.
 - No write tool on the AI surfaces (decision 11).
 - No warranty on a split line; the link is to the parent row (decision 5).
 - No automatic warranty from an email receipt (W3).
-- `document_kind` is not offered on a transaction's attachments (W4).
+- `document_kind` is not offered on a transaction's attachments in the register
+  (W4); a linked warranty's page offers it on the purchase's attachments it
+  lists (issue 2840).
 
 ## 13. Open questions
 

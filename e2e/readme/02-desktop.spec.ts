@@ -29,8 +29,9 @@ const scrollTo = (locator: Locator, gap = 16) => scrollUnderHeader(page, locator
 
 test('dashboard', async () => {
   await open(page, '/dashboard');
-  await expect(page.getByRole('heading', { name: /Welcome/ })).toBeVisible();
-  await expect(page.getByText('Car Insurance').first()).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Good (morning|afternoon|evening)|Welcome/ })).toBeVisible();
+  // A label the widget always draws: the seed's dates move which bills are on it.
+  await expect(page.getByText('All upcoming').first()).toBeVisible();
   await chartDrawn(page);
   await shoot(page, 'dashboard');
 });
@@ -48,6 +49,8 @@ test('transactions, calendar view', async () => {
   await page.getByRole('button', { name: 'Calendar', exact: true }).click();
   const grid = page.getByRole('grid');
   await expect(grid).toBeVisible();
+  // The calendar opens on a month the register's page covers, not always this one.
+  await page.getByRole('button', { name: 'Today', exact: true }).click();
   for (let i = 0; i < showcaseMonth().monthsBack; i++) {
     await page.getByRole('button', { name: 'Previous month' }).click();
   }

@@ -116,6 +116,78 @@ describe('EntitySwitcher', () => {
     expect(screen.getByRole('menuitem', { name: /Thing number 3/ })).toBeInTheDocument();
   });
 
+  it("draws an item's icon before its name, hidden from assistive technology", () => {
+    open([
+      item('item-1', 'Alpha'),
+      { ...item('item-2', 'Beta'), icon: <span data-testid="beta-icon">B</span> },
+    ]);
+    const row = screen.getByRole('menuitem', { name: 'Beta' });
+    const icon = within(row).getByTestId('beta-icon');
+    expect(icon.parentElement).toHaveAttribute('aria-hidden', 'true');
+    expect(row.firstElementChild).toBe(icon.parentElement);
+  });
+
+  describe('showCurrent', () => {
+    function openShowingCurrent(items: EntitySwitcherItem[], currentId: string) {
+      const onSelect = vi.fn();
+      render(
+        <EntitySwitcher
+          currentId={currentId}
+          items={items}
+          onSelect={onSelect}
+          showCurrent
+          {...LABELS}
+        />,
+      );
+      fireEvent.click(screen.getByRole('button', { name: LABELS.triggerLabel }));
+      return { onSelect };
+    }
+
+    it('lists the current one too, marked as current', () => {
+      openShowingCurrent(two, 'item-1');
+      expect(screen.getByRole('menuitem', { name: /Alpha/ })).toHaveAttribute(
+        'aria-current',
+        'true',
+      );
+      expect(screen.getByRole('menuitem', { name: /Beta/ })).not.toHaveAttribute(
+        'aria-current',
+      );
+    });
+
+    it('only closes when the current one is picked', () => {
+      const { onSelect } = openShowingCurrent(two, 'item-1');
+      fireEvent.click(screen.getByRole('menuitem', { name: /Alpha/ }));
+      expect(onSelect).not.toHaveBeenCalled();
+      expect(screen.queryByRole('menu')).toBeNull();
+    });
+
+    it('opens scrolled so the current row is centred in the list', () => {
+      // jsdom has no layout, so give the list and the row the geometry a
+      // browser would: a 100px-tall list whose current row sits 400px down.
+      const offsetTop = vi
+        .spyOn(HTMLElement.prototype, 'offsetTop', 'get')
+        .mockImplementation(function (this: HTMLElement) {
+          return this.getAttribute('aria-current') === 'true' ? 400 : 0;
+        });
+      const offsetHeight = vi
+        .spyOn(HTMLElement.prototype, 'offsetHeight', 'get')
+        .mockReturnValue(20);
+      const clientHeight = vi
+        .spyOn(HTMLElement.prototype, 'clientHeight', 'get')
+        .mockReturnValue(100);
+      try {
+        openShowingCurrent(many(30), 'item-20');
+        const list = screen.getByRole('menu').lastElementChild as HTMLElement;
+        // 400 - (100 - 20) / 2
+        expect(list.scrollTop).toBe(360);
+      } finally {
+        offsetTop.mockRestore();
+        offsetHeight.mockRestore();
+        clientHeight.mockRestore();
+      }
+    });
+  });
+
   describe('grouped items', () => {
     /** Two sections, deliberately interleaved in the input array. */
     const grouped: EntitySwitcherItem[] = [
@@ -214,6 +286,31 @@ describe('EntitySwitcher', () => {
       expect(placed.bottom).toBe(800 - 700 + 4);
       expect(placed.top).toBeUndefined();
       expect(placed.maxHeight).toBeLessThanOrEqual(700);
+    });
+
+    it('stops a menu below the caret at its usual height by default', () => {
+      const placed = placeMenu({ left: 40, top: 16, bottom: 40 }, 1280, 1000);
+      expect(placed.maxHeight).toBe(336);
+    });
+
+    it('lets a tall menu take all the room below the caret, inside the margin', () => {
+      // A desktop reader with thirty accounts sees them without scrolling the list.
+      const placed = placeMenu({ left: 40, top: 16, bottom: 40 }, 1280, 1000, Infinity);
+      expect(placed.maxHeight).toBe(1000 - 40 - 4 - VIEWPORT_MARGIN);
+    });
+
+    it('draws a tall menu taller than the default one in a roomy viewport', () => {
+      const originalHeight = window.innerHeight;
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 1000 });
+      try {
+        render(
+          <EntitySwitcher currentId="item-0" items={many(30)} onSelect={vi.fn()} tall {...LABELS} />,
+        );
+        fireEvent.click(screen.getByRole('button', { name: LABELS.triggerLabel }));
+        expect(Number.parseFloat(screen.getByRole('menu').style.maxHeight)).toBeGreaterThan(336);
+      } finally {
+        Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalHeight });
+      }
     });
 
     it('renders the menu in a portal, so a clipping or transformed ancestor cannot cut it off', () => {

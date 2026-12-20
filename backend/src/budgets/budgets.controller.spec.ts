@@ -4,6 +4,12 @@ import { BudgetsService } from "./budgets.service";
 import { BudgetPeriodService } from "./budget-period.service";
 import { BudgetGeneratorService } from "./budget-generator.service";
 import { BudgetReportsService } from "./budget-reports.service";
+import { BudgetBucketsService } from "./budget-buckets.service";
+import { BudgetPlanService } from "./budget-plan.service";
+import { BudgetAnnualReportService } from "./budget-annual-report.service";
+import { ParseUUIDPipe } from "@nestjs/common";
+import { ROUTE_ARGS_METADATA } from "@nestjs/common/constants";
+import { ALLOW_DELEGATE_KEY } from "../delegation/decorators/delegate-access.decorator";
 
 describe("BudgetsController", () => {
   let controller: BudgetsController;
@@ -17,16 +23,24 @@ describe("BudgetsController", () => {
   let mockBudgetReportsService: Partial<
     Record<keyof BudgetReportsService, jest.Mock>
   >;
+  let mockBudgetBucketsService: Partial<
+    Record<keyof BudgetBucketsService, jest.Mock>
+  >;
+  let mockBudgetPlanService: { savePlan: jest.Mock };
+  let mockBudgetAnnualReportService: { getAnnualReport: jest.Mock };
   const mockReq = { user: { id: "user-1" } };
 
   beforeEach(async () => {
     mockBudgetsService = {
       create: jest.fn(),
       findAll: jest.fn(),
+      findAllWithGroups: jest.fn(),
       findOne: jest.fn(),
+      findOneWithGroups: jest.fn(),
       update: jest.fn(),
       remove: jest.fn(),
       addCategory: jest.fn(),
+      addTransferIncomeLine: jest.fn(),
       updateCategory: jest.fn(),
       removeCategory: jest.fn(),
       bulkUpdateCategories: jest.fn(),
@@ -35,6 +49,16 @@ describe("BudgetsController", () => {
       getDashboardSummary: jest.fn(),
       getCategoryBudgetStatus: jest.fn(),
     };
+
+    mockBudgetBucketsService = {
+      findAll: jest.fn(),
+      create: jest.fn(),
+      update: jest.fn(),
+      remove: jest.fn(),
+    };
+
+    mockBudgetPlanService = { savePlan: jest.fn() };
+    mockBudgetAnnualReportService = { getAnnualReport: jest.fn() };
 
     mockBudgetPeriodService = {
       findAll: jest.fn(),
@@ -53,6 +77,7 @@ describe("BudgetsController", () => {
       getHealthScore: jest.fn(),
       getSeasonalPatterns: jest.fn(),
       getFlexGroupStatus: jest.fn(),
+      getBucketStatus: jest.fn(),
       getDailySpending: jest.fn(),
       getSavingsRate: jest.fn(),
       getHealthScoreHistory: jest.fn(),
@@ -71,10 +96,140 @@ describe("BudgetsController", () => {
           provide: BudgetReportsService,
           useValue: mockBudgetReportsService,
         },
+        { provide: BudgetBucketsService, useValue: mockBudgetBucketsService },
+        { provide: BudgetPlanService, useValue: mockBudgetPlanService },
+        {
+          provide: BudgetAnnualReportService,
+          useValue: mockBudgetAnnualReportService,
+        },
       ],
     }).compile();
 
     controller = module.get<BudgetsController>(BudgetsController);
+  });
+
+  describe("monthly plan and annual report (docs/specs/budget-monthly-plan.md)", () => {
+    const proto = BudgetsController.prototype as unknown as Record<
+      string,
+      (...args: never[]) => unknown
+    >;
+
+    it("savePlan forwards the cells, and only the annual report is open to a delegate", async () => {
+      mockBudgetPlanService.savePlan.mockResolvedValue("saved");
+      const cells = [
+        { budgetCategoryId: "line-1", month: "2027-04", amount: 4000 },
+      ];
+      await expect(
+        controller.savePlan(mockReq, "budget-1", { cells }),
+      ).resolves.toBe("saved");
+      expect(mockBudgetPlanService.savePlan).toHaveBeenCalledWith(
+        "user-1",
+        "budget-1",
+        cells,
+      );
+      expect(
+        Reflect.getMetadata(ALLOW_DELEGATE_KEY, proto.savePlan),
+      ).toBeUndefined();
+      expect(
+        Reflect.getMetadata(ALLOW_DELEGATE_KEY, proto.getAnnualReport),
+      ).toBe(true);
+    });
+
+    it("getAnnualReport forwards the year", async () => {
+      mockBudgetAnnualReportService.getAnnualReport.mockResolvedValue("report");
+      await expect(
+        controller.getAnnualReport(mockReq, "budget-1", { year: 2027 }),
+      ).resolves.toBe("report");
+      expect(
+        mockBudgetAnnualReportService.getAnnualReport,
+      ).toHaveBeenCalledWith("user-1", "budget-1", 2027);
+    });
+  });
+
+  describe("bucket routes", () => {
+    const proto = BudgetsController.prototype as unknown as Record<
+      string,
+      (...args: never[]) => unknown
+    >;
+    // The pipes Nest attaches to each @Param argument of a handler.
+    const paramPipes = (method: string): Record<string, unknown[]> => {
+      const args = Reflect.getMetadata(
+        ROUTE_ARGS_METADATA,
+        BudgetsController,
+        method,
+      ) as Record<string, { data: string; pipes: unknown[] }>;
+      return Object.fromEntries(
+        Object.values(args)
+          .filter((a) => a.data !== undefined)
+          .map((a) => [a.data, a.pipes]),
+      );
+    };
+
+    it.each([
+      ["findBuckets", ["id"]],
+      ["createBucket", ["id"]],
+      ["updateBucket", ["id", "bucketId"]],
+      ["removeBucket", ["id", "bucketId"]],
+    ])("%s pins ParseUUIDPipe on every id", (method, params) => {
+      const pipes = paramPipes(method);
+      expect(Object.keys(pipes).sort()).toEqual([...params].sort());
+      for (const p of params) expect(pipes[p]).toContain(ParseUUIDPipe);
+    });
+
+    it("only the GET is open to a delegate", () => {
+      expect(Reflect.getMetadata(ALLOW_DELEGATE_KEY, proto.findBuckets)).toBe(
+        true,
+      );
+      for (const m of ["createBucket", "updateBucket", "removeBucket"]) {
+        expect(
+          Reflect.getMetadata(ALLOW_DELEGATE_KEY, proto[m]),
+        ).toBeUndefined();
+      }
+    });
+
+    it("findBuckets delegates with userId and id", () => {
+      mockBudgetBucketsService.findAll!.mockReturnValue("list");
+      expect(controller.findBuckets(mockReq, "b-1")).toBe("list");
+      expect(mockBudgetBucketsService.findAll).toHaveBeenCalledWith(
+        "user-1",
+        "b-1",
+      );
+    });
+
+    it("createBucket delegates with userId, id and dto", () => {
+      const dto = { name: "Needs" } as never;
+      mockBudgetBucketsService.create!.mockReturnValue("made");
+      expect(controller.createBucket(mockReq, "b-1", dto)).toBe("made");
+      expect(mockBudgetBucketsService.create).toHaveBeenCalledWith(
+        "user-1",
+        "b-1",
+        dto,
+      );
+    });
+
+    it("updateBucket delegates with both ids", () => {
+      const dto = { sortOrder: 1 } as never;
+      mockBudgetBucketsService.update!.mockReturnValue("changed");
+      expect(controller.updateBucket(mockReq, "b-1", "k-1", dto)).toBe(
+        "changed",
+      );
+      expect(mockBudgetBucketsService.update).toHaveBeenCalledWith(
+        "user-1",
+        "b-1",
+        "k-1",
+        dto,
+      );
+    });
+
+    it("removeBucket delegates with both ids", () => {
+      mockBudgetBucketsService.remove!.mockReturnValue("gone");
+      expect(controller.removeBucket(mockReq, "b-1", "k-1")).toBe("gone");
+      expect(mockBudgetBucketsService.remove).toHaveBeenCalledWith(
+        "user-1",
+        "b-1",
+        "k-1",
+      );
+    });
   });
 
   describe("create()", () => {
@@ -95,23 +250,25 @@ describe("BudgetsController", () => {
 
   describe("findAll()", () => {
     it("delegates to budgetsService.findAll with userId", () => {
-      mockBudgetsService.findAll!.mockReturnValue("budgets");
+      mockBudgetsService.findAllWithGroups!.mockReturnValue("budgets");
 
       const result = controller.findAll(mockReq);
 
       expect(result).toBe("budgets");
-      expect(mockBudgetsService.findAll).toHaveBeenCalledWith("user-1");
+      expect(mockBudgetsService.findAllWithGroups).toHaveBeenCalledWith(
+        "user-1",
+      );
     });
   });
 
   describe("findOne()", () => {
     it("delegates to budgetsService.findOne with userId and id", () => {
-      mockBudgetsService.findOne!.mockReturnValue("budget");
+      mockBudgetsService.findOneWithGroups!.mockReturnValue("budget");
 
       const result = controller.findOne(mockReq, "budget-1");
 
       expect(result).toBe("budget");
-      expect(mockBudgetsService.findOne).toHaveBeenCalledWith(
+      expect(mockBudgetsService.findOneWithGroups).toHaveBeenCalledWith(
         "user-1",
         "budget-1",
       );
@@ -144,6 +301,22 @@ describe("BudgetsController", () => {
       expect(mockBudgetsService.remove).toHaveBeenCalledWith(
         "user-1",
         "budget-1",
+      );
+    });
+  });
+
+  describe("addTransferIncomeLine()", () => {
+    it("delegates to budgetsService.addTransferIncomeLine with the JWT's user", () => {
+      const dto = { transferAccountId: "acct-hisa", amount: 2000 };
+      mockBudgetsService.addTransferIncomeLine!.mockReturnValue("added");
+
+      const result = controller.addTransferIncomeLine(mockReq, "budget-1", dto);
+
+      expect(result).toBe("added");
+      expect(mockBudgetsService.addTransferIncomeLine).toHaveBeenCalledWith(
+        mockReq.user.id,
+        "budget-1",
+        dto,
       );
     });
   });
@@ -343,6 +516,7 @@ describe("BudgetsController", () => {
         "user-1",
         "budget-1",
         6,
+        undefined,
       );
     });
 
@@ -358,6 +532,36 @@ describe("BudgetsController", () => {
         "user-1",
         "budget-1",
         12,
+        undefined,
+      );
+    });
+
+    it("passes a startMonth/endMonth window through, empty fields read as absent", () => {
+      mockBudgetReportsService.getTrend!.mockReturnValue("trend-window");
+
+      controller.getTrend(mockReq, "budget-1", {
+        months: 6,
+        startMonth: "2021-12",
+        endMonth: "2026-11",
+      } as any);
+      controller.getTrend(mockReq, "budget-1", {
+        startMonth: "",
+        endMonth: "2026-11",
+      } as any);
+
+      expect(mockBudgetReportsService.getTrend).toHaveBeenNthCalledWith(
+        1,
+        "user-1",
+        "budget-1",
+        6,
+        { startMonth: "2021-12", endMonth: "2026-11" },
+      );
+      expect(mockBudgetReportsService.getTrend).toHaveBeenNthCalledWith(
+        2,
+        "user-1",
+        "budget-1",
+        6,
+        { startMonth: undefined, endMonth: "2026-11" },
       );
     });
   });
@@ -375,6 +579,7 @@ describe("BudgetsController", () => {
         "budget-1",
         3,
         ["cat-1", "cat-2"],
+        undefined,
       );
     });
   });
@@ -383,12 +588,28 @@ describe("BudgetsController", () => {
     it("delegates to budgetReportsService.getHealthScore", () => {
       mockBudgetReportsService.getHealthScore!.mockReturnValue("health");
 
-      const result = controller.getHealthScore(mockReq, "budget-1");
+      const result = controller.getHealthScore(mockReq, "budget-1", {});
 
       expect(result).toBe("health");
       expect(mockBudgetReportsService.getHealthScore).toHaveBeenCalledWith(
         "user-1",
         "budget-1",
+        undefined,
+      );
+    });
+
+    it("passes a month window through", () => {
+      mockBudgetReportsService.getHealthScore!.mockReturnValue("health");
+
+      controller.getHealthScore(mockReq, "budget-1", {
+        startMonth: "2026-09",
+        endMonth: "2026-11",
+      });
+
+      expect(mockBudgetReportsService.getHealthScore).toHaveBeenCalledWith(
+        "user-1",
+        "budget-1",
+        { startMonth: "2026-09", endMonth: "2026-11" },
       );
     });
   });
@@ -417,6 +638,38 @@ describe("BudgetsController", () => {
 
       expect(result).toBe("flex-groups");
       expect(mockBudgetReportsService.getFlexGroupStatus).toHaveBeenCalledWith(
+        "user-1",
+        "budget-1",
+      );
+    });
+  });
+
+  describe("getBucketStatus()", () => {
+    it("pins ParseUUIDPipe on the id and is open to a delegate", () => {
+      const args = Reflect.getMetadata(
+        ROUTE_ARGS_METADATA,
+        BudgetsController,
+        "getBucketStatus",
+      ) as Record<string, { data: string; pipes: unknown[] }>;
+      const idArg = Object.values(args).find((a) => a.data === "id");
+      expect(idArg?.pipes).toContain(ParseUUIDPipe);
+      expect(
+        Reflect.getMetadata(
+          ALLOW_DELEGATE_KEY,
+          BudgetsController.prototype.getBucketStatus,
+        ),
+      ).toBe(true);
+    });
+
+    it("delegates to budgetReportsService.getBucketStatus", () => {
+      mockBudgetReportsService.getBucketStatus!.mockReturnValue(
+        "bucket-status",
+      );
+
+      const result = controller.getBucketStatus(mockReq, "budget-1");
+
+      expect(result).toBe("bucket-status");
+      expect(mockBudgetReportsService.getBucketStatus).toHaveBeenCalledWith(
         "user-1",
         "budget-1",
       );
@@ -484,6 +737,7 @@ describe("BudgetsController", () => {
         "user-1",
         "budget-1",
         12,
+        undefined,
       );
     });
 
@@ -499,6 +753,7 @@ describe("BudgetsController", () => {
         "user-1",
         "budget-1",
         6,
+        undefined,
       );
     });
   });
@@ -516,7 +771,7 @@ describe("BudgetsController", () => {
       expect(result).toBe("hist");
       expect(
         mockBudgetReportsService.getHealthScoreHistory,
-      ).toHaveBeenCalledWith("user-1", "budget-1", 12);
+      ).toHaveBeenCalledWith("user-1", "budget-1", 12, undefined);
     });
 
     it("forwards specified months", () => {
@@ -529,7 +784,7 @@ describe("BudgetsController", () => {
       expect(result).toBe("h-3");
       expect(
         mockBudgetReportsService.getHealthScoreHistory,
-      ).toHaveBeenCalledWith("user-1", "budget-1", 3);
+      ).toHaveBeenCalledWith("user-1", "budget-1", 3, undefined);
     });
   });
 
@@ -544,6 +799,7 @@ describe("BudgetsController", () => {
         "budget-1",
         6,
         undefined,
+        undefined,
       );
     });
   });
@@ -556,6 +812,7 @@ describe("BudgetsController", () => {
         "user-1",
         "budget-1",
         12,
+        undefined,
       );
     });
 
@@ -566,6 +823,7 @@ describe("BudgetsController", () => {
         "user-1",
         "budget-1",
         6,
+        undefined,
       );
     });
   });

@@ -23,6 +23,8 @@ codec tests; they contain no real personal financial data.
 | `sample-cd-redemption.mny` | Money Plus / Sunset | new (SHA-1 digest) | none |
 | `sample-money99.mny` | Money 99 | none (plain Jet 3) | none |
 | `sample-money99-investments.mny` | Money 99 | none (plain Jet 3) | none |
+| `sample-money2000-de.mny` | Money 2000 (German v8.0) | old | none |
+| `sample-money2000-de-investments.mny` | Money 2000 (German v8.0) | old | none |
 
 `sample-money99.mny` is a Money 99 (Spanish locale) file with fabricated data, built by
 the author of the community converter
@@ -45,6 +47,32 @@ Recording that split rewrote every earlier AMZN trade in place (quantities
 doubled, prices halved), which is why the two files' AMZN rows differ. The
 balances `mny-parser.service.spec.ts` asserts for it are the sums of Money's own
 register rows per account, not yet Money 99's account list.
+
+`sample-money2000-de.mny` is a German-language (Austrian edition) Money 2000
+v8.0 file with fabricated data, built by the reporter of issue #2975 and
+attached there for debugging and regression testing. It has no `BILL` table:
+four EUR accounts, eight postings including one transfer and one recorded
+occurrence of a series, and six scheduled series (four monthly, two yearly)
+kept as `TRN` templates, each with its pending instance. Money 2000's own
+account list is the ground truth `mny-parser.service.spec.ts` asserts (Test
+Girokonto 10,980, Sparkonto 5,500, Bargeld 155, Kreditkarte -120). Its seeded
+category tree is German (`EINNAHMEN` / `AUSGABEN`) and its watch account,
+`Anlagefavoriten`, carries `fWatch = false`.
+
+`sample-money2000-de-investments.mny` is the same reporter's investment file
+(issue #2975), with fictional securities and data, built to show how Money 2000
+stores each investment activity after a real file imported every sale as a
+purchase. It holds one row of 28 of Money 2000's 29 activities (all but
+"Mittelfr. Kursgewinne wieder anl.", which Money refused to record) plus a 2:1
+fund split and an account move, in a checking account and two brokerage
+accounts, every trade settled through the checking account. The reporter's
+reference lists each row's German label, quantity, price, fee and cash, and
+Money's own account list is the ground truth `mny-parser.service.spec.ts` and
+the integration suite assert: Test-Girokonto 9,754.70, Test-Depot-A 318.00
+(7 fund units at 16.00 and a 206.00 savings certificate), Test-Depot-B 0.00.
+Its trades are numbered as Money 99's are, not as Money Plus's
+(`model/mny-money2000.ts`), and the split rewrote the earlier fund purchase in
+place (3.125 at 32.00 became 6.25 at 16.00), as Money 99 does.
 
 `sample-cd-redemption.mny` was purpose-built for Monize with synthetic data and
 contains no personal financial data. Its "Sample 3-month CD" activity is a
@@ -77,4 +105,6 @@ jackcess-encrypt authors. See <https://www.apache.org/licenses/LICENSE-2.0>.
 They are retained here under that licence. `sample-cd-redemption.mny` is part of
 Monize and is licensed under the repository's AGPL-3.0-only licence, as is
 `sample-money99.mny` and `sample-money99-investments.mny`, contributed for that
-purpose.
+purpose. `sample-money2000-de.mny` and `sample-money2000-de-investments.mny`
+were attached to issue #2975 by their author for debugging and regression
+testing, and are held under the same licence.

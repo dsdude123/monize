@@ -3,17 +3,10 @@
 import { useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
-import {
-  EntitySwitcher,
-  type EntitySwitcherItem,
-} from '@/components/ui/EntitySwitcher';
+import type { EntitySwitcherItem } from '@/components/ui/EntitySwitcher';
+import type { CollapsedHeaderSwitcher } from '@/store/mobileChromeStore';
 import { REPORT_CATEGORIES } from '@/components/reports/report-definitions';
 import { useReportCatalog } from '@/components/reports/useReportCatalog';
-
-interface ReportSwitcherProps {
-  /** The report on screen; it is not offered as a destination. */
-  currentId: string;
-}
 
 /**
  * The caret beside a report's title that jumps straight to another report,
@@ -29,11 +22,22 @@ interface ReportSwitcherProps {
  * star reorders the menu without a reload. A favourite is shown once, at the
  * top; its category section keeps only the remaining reports.
  *
+ * The report on screen is listed too, highlighted, and the menu opens scrolled
+ * to it: on Investment Performance the other Investment reports are what the
+ * reader is most likely after, and they sit right beside it. For that reason
+ * the current report is always filed under its own category, even when it is
+ * starred -- shown in Favourites it would open the menu at the top, away from
+ * its siblings.
+ *
  * Picking a report navigates, and the route is built here rather than by each
  * caller: an id in this menu *is* a path under `/reports/`, and two call sites
  * spelling that out separately is one of them getting it wrong later.
+ *
+ * Returns `EntitySwitcher`'s props, memoized, so a report header draws the
+ * caret with `<EntitySwitcher {...switcher} />` and hands the very same menu
+ * to the app header's collapsed title.
  */
-export function ReportSwitcher({ currentId }: ReportSwitcherProps) {
+export function useReportSwitcher(currentId: string): CollapsedHeaderSwitcher {
   const t = useTranslations('reports');
   const router = useRouter();
   const { reports } = useReportCatalog();
@@ -61,26 +65,38 @@ export function ReportSwitcher({ currentId }: ReportSwitcherProps) {
     // so the top section reads in the same order as the rest of the menu.
     const favourites = REPORT_CATEGORIES.flatMap((category) =>
       reports
-        .filter((report) => report.category === category && report.isFavourite)
+        .filter(
+          (report) =>
+            report.category === category &&
+            report.isFavourite &&
+            report.id !== currentId,
+        )
         .map((report) => toItem(report, favouritesLabel)),
     );
-    // The remaining (non-favourite) reports, filed under their own section.
+    // The remaining (non-favourite) reports, plus the current one, filed under
+    // their own section.
     const rest = REPORT_CATEGORIES.flatMap((category) =>
       reports
-        .filter((report) => report.category === category && !report.isFavourite)
+        .filter(
+          (report) =>
+            report.category === category &&
+            (!report.isFavourite || report.id === currentId),
+        )
         .map((report) => toItem(report, label(category))),
     );
     return [...favourites, ...rest];
-  }, [reports, t]);
+  }, [reports, t, currentId]);
 
-  return (
-    <EntitySwitcher
-      currentId={currentId}
-      items={items}
-      onSelect={(id) => router.push(`/reports/${id}`)}
-      triggerLabel={t('detailHeader.switchReport')}
-      filterPlaceholder={t('detailHeader.switchPlaceholder')}
-      noMatchesLabel={t('detailHeader.switchNoMatches')}
-    />
+  return useMemo(
+    () => ({
+      currentId,
+      showCurrent: true,
+      items,
+      onSelect: (id: string) => router.push(`/reports/${id}`),
+      triggerLabel: t('detailHeader.switchReport'),
+      filterPlaceholder: t('detailHeader.switchPlaceholder'),
+      noMatchesLabel: t('detailHeader.switchNoMatches'),
+    }),
+    [currentId, items, router, t],
   );
 }

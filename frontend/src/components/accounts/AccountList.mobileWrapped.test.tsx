@@ -1,3 +1,4 @@
+import { exactly } from '@/test/exact-conversion';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, within } from '@/test/render';
 import { AccountList } from './AccountList';
@@ -85,7 +86,7 @@ function createAccount(overrides: Partial<Account> = {}): Account {
     closedDate: null,
     isFavourite: false,
     favouriteSortOrder: 0,
-    excludeFromNetWorth: false,
+    excludeFromNetWorth: false, isTaxAdvantaged: false,
     paymentAmount: null,
     paymentFrequency: null,
     paymentStartDate: null,
@@ -124,7 +125,7 @@ function renderList(accounts: Account[]) {
       onEdit={vi.fn()}
       onRefresh={vi.fn()}
       defaultCurrency="CAD"
-      convertToDefault={convertToDefault}
+      convertToDefault={convertToDefault} conversionToDefault={exactly(convertToDefault)}
     />,
   );
 }
@@ -146,6 +147,8 @@ describe('the accounts list on a phone', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
+    // The closed-row cases were written when the list opened on All.
+    localStorage.setItem('accounts.filter.statusChoice', JSON.stringify(''));
     useDensityStore.setState({ densities: {} });
   });
 

@@ -1,3 +1,9 @@
+import { todayYMD } from "../common/date-utils";
+import {
+  budgetPaceWindow,
+  projectBudgetSpending,
+  type BudgetPaceInput,
+} from "./budget-velocity";
 import { Injectable, Logger } from "@nestjs/common";
 import { Cron } from "@nestjs/schedule";
 import { DataSource, In } from "typeorm";
@@ -7,6 +13,7 @@ import { I18nService } from "nestjs-i18n";
 import { emailTranslator } from "../i18n/email-translator";
 import { DEFAULT_LOCALE } from "../i18n/config";
 import { withSystemContext, withUserContext } from "../common/db/with-context";
+import { getUsersByEffectiveTimezone } from "../common/users-by-timezone.util";
 import {
   JobClaimService,
   JobClaimType,
@@ -36,14 +43,23 @@ import {
   budgetWeeklyDigestTemplate,
 } from "../notifications/email-templates";
 import {
+  effectiveLineBudget,
+  loadExpenseRolloverIn,
+} from "./budget-rollover.util";
+import {
   getCurrentMonthPeriodDates,
   PeriodDateRange,
 } from "./budget-date.utils";
 import {
   queryCategorySpending,
+  resolveBudgetIncome,
+  resolveBudgetLineBudgeted,
   resolveCategoryName,
   resolveCategorySpent,
+  resolveCategorySpentAggregate,
+  resolveOutsideTransferIncomeAggregate,
 } from "./budget-spending.util";
+import { budgetFunding, isTransferFundingLine } from "./budget-funding.util";
 import { FALLBACK_DEFAULT_CURRENCY } from "../common/default-currency.util";
 import {
   NumberT,
@@ -51,6 +67,7 @@ import {
   numberFormatterFor,
 } from "../common/number-locale.util";
 import { roundMoney, sumMoney } from "../common/round.util";
+import { FxAggregate } from "../common/fx-aggregate";
 
 interface SeasonalProfile {
   budgetCategoryId: string;
@@ -68,11 +85,24 @@ interface CategoryActual {
   currencyCode: string;
   budgeted: number;
   spent: number;
+  /**
+   * `spent` as an aggregate: the alerts' totals fold these and read once,
+   * never adding the lines' four-place readings (INV-REPORT-005). Absent
+   * reads as `spent`.
+   */
+  spentAggregate?: FxAggregate;
   percentUsed: number;
   isIncome: boolean;
+  /**
+   * An income line whose actual is Transfer Funding (`isTransferFundingLine`);
+   * absent reads as Actual Income.
+   */
+  isTransferFunding?: boolean;
   alertWarnPercent: number;
   alertCriticalPercent: number;
   flexGroup: string | null;
+  /** The float line: its copy names it in the recipient's language. */
+  isFloat?: boolean;
 }
 
 interface AlertCandidate {
@@ -146,6 +176,7 @@ export class BudgetAlertService {
             where: { isActive: true },
             relations: [
               "categories",
+              "categories.monthAmounts",
               "categories.category",
               "categories.category.parent",
               "categories.transferAccount",
@@ -159,14 +190,21 @@ export class BudgetAlertService {
         return;
       }
 
+      // The user's own day, so "current period" is October at 18:00 PDT on
+      // the 31st, not November (issue #2073) -- same bucket-once pattern as
+      // `getUsersByEffectiveTimezone`'s other callers.
+      const timezoneByUserId = await this.buildTimezoneLookup();
+
       let alertsCreated = 0;
       let emailsSent = 0;
 
       for (const budget of activeBudgets) {
         try {
           // RLS: per-user body keeps the user's RLS net.
-          const result = await withUserContext(budget.userId, () =>
-            this.processAlerts(budget),
+          const result = await withUserContext(
+            budget.userId,
+            () => this.processAlerts(budget),
+            timezoneByUserId.get(budget.userId),
           );
           alertsCreated += result.alertsCreated;
           emailsSent += result.emailsSent;
@@ -201,6 +239,7 @@ export class BudgetAlertService {
             where: { isActive: true },
             relations: [
               "categories",
+              "categories.monthAmounts",
               "categories.category",
               "categories.category.parent",
               "categories.transferAccount",
@@ -226,6 +265,10 @@ export class BudgetAlertService {
         budgetsByUser.set(budget.userId, existing);
       }
 
+      // The user's own day, so the digest's "current period" matches what the
+      // app itself shows them (issue #2073), distinct from `runDate` below.
+      const timezoneByUserId = await this.buildTimezoneLookup();
+
       // The run's date, read ONCE for every user. It is the digest's claim
       // key, and a run that spans midnight while reading the date per user
       // claims the early users under one key and the rest under another --
@@ -243,8 +286,10 @@ export class BudgetAlertService {
       for (const [userId, userBudgets] of budgetsByUser) {
         try {
           // RLS: per-user body keeps the user's RLS net.
-          const sent = await withUserContext(userId, () =>
-            this.sendDigestForUser(userId, userBudgets, runDate),
+          const sent = await withUserContext(
+            userId,
+            () => this.sendDigestForUser(userId, userBudgets, runDate),
+            timezoneByUserId.get(userId),
           );
           if (sent) {
             sentCount++;
@@ -280,11 +325,17 @@ export class BudgetAlertService {
       return { alertsCreated: 0, emailsSent: 0 };
     }
 
-    const actuals = await this.computeCategoryActuals(
+    const todayStr = todayYMD();
+    const {
+      lines: actuals,
+      outsideTransferIncome,
+      paceByLine,
+    } = await this.computeCategoryActuals(
       budget.userId,
       budget,
       periodStart,
       periodEnd,
+      todayStr,
     );
 
     // Every figure below is read by this budget's owner, so it is rendered in
@@ -297,21 +348,11 @@ export class BudgetAlertService {
     );
     const n = numberFormatterFor(prefs?.numberFormat, prefs?.language);
 
-    const today = new Date();
-    const startDate = new Date(periodStart);
-    const endDate = new Date(periodEnd);
-    // periodEnd is the inclusive last day, so the period spans one more day.
-    const totalDays =
-      Math.ceil(
-        (endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24),
-      ) + 1;
-    const daysElapsed = Math.max(
-      1,
-      Math.ceil(
-        (today.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24),
-      ),
+    const { totalDays, daysElapsed, daysRemaining } = budgetPaceWindow(
+      periodStart,
+      periodEnd,
+      todayStr,
     );
-    const daysRemaining = Math.max(0, totalDays - daysElapsed);
     const periodProgress = daysElapsed / totalDays;
 
     const candidates: AlertCandidate[] = [];
@@ -331,10 +372,11 @@ export class BudgetAlertService {
     for (const cat of expenseActuals) {
       if (cat.budgeted <= 0 || daysElapsed < 3) continue;
 
+      const line = paceByLine?.get(cat.budgetCategoryId);
+      if (!line) continue;
       const velocityAlert = this.checkVelocityAlert(
         cat,
-        daysElapsed,
-        totalDays,
+        projectBudgetSpending([line], daysElapsed, daysRemaining),
         n,
       );
       if (velocityAlert) {
@@ -353,6 +395,7 @@ export class BudgetAlertService {
         budget.baseIncome,
         periodProgress,
         n,
+        { outsideTransferIncome, currencyCode: budget.currencyCode },
       );
       if (incomeAlert) {
         candidates.push({ ...incomeAlert, budgetId: budget.id });
@@ -492,6 +535,7 @@ export class BudgetAlertService {
         message: `You have spent ${n.formatCurrency(cat.spent, cat.currencyCode)} of your ${n.formatCurrency(cat.budgeted, cat.currencyCode)} budget for ${cat.categoryName} (${n.formatPercent(cat.percentUsed, 1)}).`,
         data: {
           categoryName: cat.categoryName,
+          ...(cat.isFloat ? { isFloat: true } : {}),
           percent: cat.percentUsed,
           amount: cat.spent,
           limit: cat.budgeted,
@@ -507,6 +551,7 @@ export class BudgetAlertService {
         message: `You have used ${n.formatPercent(cat.percentUsed, 1)} of your ${cat.categoryName} budget (${n.formatCurrency(cat.spent, cat.currencyCode)} of ${n.formatCurrency(cat.budgeted, cat.currencyCode)}).`,
         data: {
           categoryName: cat.categoryName,
+          ...(cat.isFloat ? { isFloat: true } : {}),
           percent: cat.percentUsed,
           amount: cat.spent,
           limit: cat.budgeted,
@@ -523,6 +568,7 @@ export class BudgetAlertService {
         message: `You have used ${n.formatPercent(cat.percentUsed, 1)} of your ${cat.categoryName} budget (${n.formatCurrency(cat.spent, cat.currencyCode)} of ${n.formatCurrency(cat.budgeted, cat.currencyCode)}).`,
         data: {
           categoryName: cat.categoryName,
+          ...(cat.isFloat ? { isFloat: true } : {}),
           percent: cat.percentUsed,
           amount: cat.spent,
           limit: cat.budgeted,
@@ -536,12 +582,11 @@ export class BudgetAlertService {
 
   checkVelocityAlert(
     cat: CategoryActual,
-    daysElapsed: number,
-    totalDays: number,
+    projection: { dailyBurnRate: number | null; projectedTotal: number | null },
     n: NumberT = defaultNumberT,
   ): AlertCandidate | null {
-    const dailyRate = cat.spent / daysElapsed;
-    const projectedTotal = dailyRate * totalDays;
+    const { dailyBurnRate: dailyRate, projectedTotal } = projection;
+    if (dailyRate === null || projectedTotal === null) return null;
     const projectedPercent = (projectedTotal / cat.budgeted) * 100;
 
     if (projectedPercent > 110 && cat.percentUsed < 100) {
@@ -554,6 +599,7 @@ export class BudgetAlertService {
         message: `At your current pace, ${cat.categoryName} is projected to reach ${n.formatCurrency(projectedTotal, cat.currencyCode)} by the end of the period (budget: ${n.formatCurrency(cat.budgeted, cat.currencyCode)}).`,
         data: {
           categoryName: cat.categoryName,
+          ...(cat.isFloat ? { isFloat: true } : {}),
           projectedTotal: roundMoney(projectedTotal),
           budgeted: cat.budgeted,
           dailyRate: roundMoney(dailyRate),
@@ -570,23 +616,22 @@ export class BudgetAlertService {
     n: NumberT = defaultNumberT,
   ): AlertCandidate[] {
     const alerts: AlertCandidate[] = [];
-    const flexGroups = new Map<
-      string,
-      { totalBudgeted: number; totalSpent: number; currencyCode: string }
-    >();
-
+    const members = new Map<string, CategoryActual[]>();
     for (const cat of actuals) {
       if (!cat.flexGroup) continue;
-
-      const group = flexGroups.get(cat.flexGroup) || {
-        totalBudgeted: 0,
-        totalSpent: 0,
-        currencyCode: cat.currencyCode,
-      };
-      group.totalBudgeted += cat.budgeted;
-      group.totalSpent += cat.spent;
-      flexGroups.set(cat.flexGroup, group);
+      members.set(cat.flexGroup, [...(members.get(cat.flexGroup) ?? []), cat]);
     }
+    // Each group's figures one reading of its lines' sums (INV-REPORT-005).
+    const flexGroups = new Map(
+      [...members].map(([name, cats]) => [
+        name,
+        {
+          totalBudgeted: sumMoney(cats.map((c) => c.budgeted)),
+          totalSpent: sumSpent(cats),
+          currencyCode: cats[0].currencyCode,
+        },
+      ]),
+    );
 
     for (const [groupName, group] of flexGroups) {
       if (group.totalBudgeted <= 0) continue;
@@ -618,12 +663,40 @@ export class BudgetAlertService {
     expectedIncome: number,
     periodProgress: number,
     n: NumberT = defaultNumberT,
+    /**
+     * The income no line carries (`config.transfersInAsIncome`, issue #2141)
+     * and the budget's currency, which names the figure when no line does.
+     */
+    budgetIncome: {
+      outsideTransferIncome: number | FxAggregate;
+      currencyCode: string;
+    } = {
+      outsideTransferIncome: 0,
+      currencyCode: "",
+    },
   ): AlertCandidate | null {
     if (periodProgress < 0.5) return null;
 
-    const totalActualIncome = sumMoney(incomeActuals.map((cat) => cat.spent));
+    // Total Budget Funding, the figure this alert has always compared, with
+    // its two parts beside it (docs/specs/transfer-categories.md section 6.2).
+    const {
+      totalIncome: totalActualIncome,
+      categoryIncome,
+      transferFunding,
+    } = budgetFunding(
+      incomeActuals.map((cat) => ({
+        actual: cat.spent,
+        isTransferFunding: cat.isTransferFunding === true,
+        aggregate: cat.spentAggregate,
+      })),
+      budgetIncome.outsideTransferIncome,
+    );
     const expectedSoFar = expectedIncome * periodProgress;
     const incomeRatio = totalActualIncome / expectedSoFar;
+    const currencyCode =
+      budgetIncome.currencyCode ||
+      incomeActuals[0]?.currencyCode ||
+      FALLBACK_DEFAULT_CURRENCY;
 
     if (incomeRatio < 0.8) {
       return {
@@ -632,15 +705,14 @@ export class BudgetAlertService {
         type: NotificationType.INCOME_SHORTFALL,
         severity: NotificationSeverity.CRITICAL,
         title: "Income below expected",
-        message: `Your actual income (${n.formatCurrency(
-          totalActualIncome,
-          incomeActuals[0]?.currencyCode || FALLBACK_DEFAULT_CURRENCY,
-        )}) is below ${n.formatPercent(Math.round(incomeRatio * 100), 0)} of expected income (${n.formatCurrency(
-          expectedSoFar,
-          incomeActuals[0]?.currencyCode || FALLBACK_DEFAULT_CURRENCY,
-        )}) at this point in the period.`,
+        message:
+          totalActualIncome < 0
+            ? `Net budget funding: ${n.formatCurrency(totalActualIncome, currencyCode)}. Expected income to date: ${n.formatCurrency(expectedSoFar, currencyCode)}.`
+            : `Your total budget funding (${n.formatCurrency(totalActualIncome, currencyCode)}) is at ${n.formatPercent(Math.round(incomeRatio * 100), 0)} of expected income (${n.formatCurrency(expectedSoFar, currencyCode)}) at this point in the period.`,
         data: {
           actualIncome: totalActualIncome,
+          categoryIncome,
+          transferFunding,
           expectedIncome: expectedSoFar,
           fullPeriodExpected: expectedIncome,
           ratio: Math.round(incomeRatio * 100),
@@ -660,21 +732,28 @@ export class BudgetAlertService {
     if (periodProgress < 0.5 || daysRemaining <= 0) return [];
 
     const totalBudgeted = sumMoney(actuals.map((c) => c.budgeted));
-    const totalSpent = sumMoney(actuals.map((c) => c.spent));
+    const totalSpent = sumSpent(actuals);
 
     if (totalBudgeted <= 0) return [];
 
     const overallPercent = (totalSpent / totalBudgeted) * 100;
 
     if (overallPercent < 60) {
+      const currency = actuals[0].currencyCode;
       return [
         {
           budgetId: "",
           budgetCategoryId: null,
           type: NotificationType.POSITIVE_MILESTONE,
-          severity: NotificationSeverity.SUCCESS,
-          title: "Budget on track",
-          message: `You are ${n.formatPercent(Math.round(periodProgress * 100), 0)} through the period and have only used ${n.formatPercent(overallPercent, 1)} of your total budget. Keep it up!`,
+          severity:
+            totalSpent < 0
+              ? NotificationSeverity.INFO
+              : NotificationSeverity.SUCCESS,
+          title: totalSpent < 0 ? "Budget activity" : "Budget on track",
+          message:
+            totalSpent < 0
+              ? `Net spending: ${n.formatCurrency(totalSpent, currency)}. Budget: ${n.formatCurrency(totalBudgeted, currency)}.`
+              : `You are ${n.formatPercent(Math.round(periodProgress * 100), 0)} through the period and have only used ${n.formatPercent(overallPercent, 1)} of your total budget. Keep it up!`,
           data: {
             periodProgress: Math.round(periodProgress * 100),
             percentUsed: Math.round(overallPercent * 10) / 10,
@@ -1022,9 +1101,9 @@ export class BudgetAlertService {
 
     if (profiles.length === 0) return [];
 
-    const nextMonth = new Date();
-    nextMonth.setMonth(nextMonth.getMonth() + 1);
-    const nextMonthNum = nextMonth.getMonth() + 1;
+    // Next month on the user's calendar (the cron seeds their zone).
+    const [, todayMonth] = todayYMD().split("-").map(Number);
+    const nextMonthNum = (todayMonth % 12) + 1;
 
     const alerts: AlertCandidate[] = [];
 
@@ -1158,36 +1237,85 @@ export class BudgetAlertService {
     return getCurrentMonthPeriodDates();
   }
 
+  /**
+   * Inverts `getUsersByEffectiveTimezone`'s bucketing into a per-user lookup,
+   * so each `withUserContext` call below carries the zone `todayYMD()` (and
+   * so `getCurrentPeriodDates()`) needs to name the user's own current period
+   * rather than falling back to the server's local date (issue #2073).
+   */
+  private async buildTimezoneLookup(): Promise<Map<string, string>> {
+    const usersByTz = await withSystemContext(() =>
+      getUsersByEffectiveTimezone(this.dataSource),
+    );
+    const timezoneByUserId = new Map<string, string>();
+    for (const [tz, userIds] of usersByTz) {
+      for (const userId of userIds) {
+        timezoneByUserId.set(userId, tz);
+      }
+    }
+    return timezoneByUserId;
+  }
+
   private async computeCategoryActuals(
     userId: string,
     budget: Budget,
     periodStart: string,
     periodEnd: string,
-  ): Promise<CategoryActual[]> {
+    paceThrough?: string,
+  ): Promise<{
+    lines: CategoryActual[];
+    /** The toggle's income as an aggregate, folded into the funding totals. */
+    outsideTransferIncome: FxAggregate;
+    paceByLine?: ReadonlyMap<string, BudgetPaceInput>;
+  }> {
     const budgetCategories = budget.categories || [];
 
     if (budgetCategories.length === 0) {
-      return [];
+      return { lines: [], outsideTransferIncome: new FxAggregate() };
     }
 
     // The two spending queries share one scoped transaction so the direct and
     // split halves of a category's total come from the same snapshot.
-    const { spendingMap, transferSpendingMap } = await withScopedDb(
+    const { spending, rolloverIn } = await withScopedDb(
       this.dataSource,
-      (m) =>
-        queryCategorySpending(
+      async (m) => {
+        const spending = await queryCategorySpending(
           m.getRepository(Transaction),
           m.getRepository(TransactionSplit),
           userId,
           budgetCategories,
           periodStart,
           periodEnd,
-        ),
+          budget.id,
+          paceThrough,
+        );
+        const rolloverIn = await loadExpenseRolloverIn(m, budget, periodStart);
+        return { spending, rolloverIn };
+      },
     );
 
-    return budgetCategories.map((bc) => {
-      const budgeted = Number(bc.amount);
-      const spent = resolveCategorySpent(bc, spendingMap, transferSpendingMap);
+    // An income-linked budget's expense line holds a percentage of the
+    // period's income, not an amount: resolve it the way the budget page does
+    // (`BudgetsService.computeCategoryActuals`), or a 30% line reads as $30.
+    const actualIncome = budget.incomeLinked
+      ? resolveBudgetIncome(budgetCategories, spending)
+      : 0;
+
+    const lines = budgetCategories.map((bc) => {
+      const planned = resolveBudgetLineBudgeted(
+        bc,
+        budget,
+        actualIncome,
+        periodStart,
+      );
+      const budgeted = effectiveLineBudget(planned, rolloverIn.get(bc.id));
+      const spentAggregate = resolveCategorySpentAggregate(bc, spending);
+      const spent = resolveCategorySpent(
+        bc,
+        spending.spendingMap,
+        spending.transferSpendingMap,
+        spending.transferIncomeMap,
+      );
       const categoryName = resolveCategoryName(bc);
       const percentUsed =
         budgeted > 0 ? Math.round((spent / budgeted) * 10000) / 100 : 0;
@@ -1199,12 +1327,32 @@ export class BudgetAlertService {
         currencyCode: budget.currencyCode,
         budgeted,
         spent,
+        spentAggregate,
         percentUsed,
         isIncome: bc.isIncome,
+        isTransferFunding: isTransferFundingLine(bc),
         alertWarnPercent: bc.alertWarnPercent,
         alertCriticalPercent: bc.alertCriticalPercent,
         flexGroup: bc.flexGroup,
+        isFloat: bc.isFloat === true,
       };
     });
+    return {
+      lines,
+      paceByLine: spending.paceByLine,
+      outsideTransferIncome: resolveOutsideTransferIncomeAggregate(spending),
+    };
   }
+}
+
+/** The lines' spent folded exactly and read once at money precision. */
+function sumSpent(lines: readonly CategoryActual[]): number {
+  return FxAggregate.sum(
+    lines.map((line) => {
+      if (line.spentAggregate) return line.spentAggregate;
+      const exact = new FxAggregate();
+      if (line.spent !== 0) exact.addConverted(line.spent);
+      return exact;
+    }),
+  ).knownSubtotal;
 }

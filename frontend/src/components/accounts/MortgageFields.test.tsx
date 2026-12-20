@@ -4,8 +4,10 @@ import { MortgageFields } from './MortgageFields';
 import { Account, MortgageType } from '@/types/account';
 import { Category } from '@/types/category';
 
-vi.mock('@/lib/categoryUtils', () => ({
+vi.mock('@/lib/categoryUtils', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/categoryUtils')>()),
   buildCategoryTree: (cats: any[]) => cats.map((c: any) => ({ category: c, depth: 0 })),
+  buildCategoryLabelMap: (cats: any[]) => new Map(cats.map((c: any) => [c.id, c.name])),
 }));
 
 vi.mock('@/components/ui/Combobox', () => ({
@@ -62,7 +64,7 @@ const mockAccounts: Account[] = [
     linkedAccountId: null, name: 'Main Chequing', description: null, currencyCode: 'CAD',
     accountNumber: null, institution: null, institutionId: null, openingBalance: 5000, currentBalance: 5000,
     creditLimit: null, interestRate: null, isClosed: false, closedDate: null,
-    isFavourite: false, favouriteSortOrder: 0, excludeFromNetWorth: false, paymentAmount: null, paymentFrequency: null, paymentStartDate: null,
+    isFavourite: false, favouriteSortOrder: 0, excludeFromNetWorth: false, isTaxAdvantaged: false, paymentAmount: null, paymentFrequency: null, paymentStartDate: null,
     sourceAccountId: null, principalCategoryId: null, interestCategoryId: null, overpaymentCategoryId: null, overpaymentMemo: null, overpaymentPayeeId: null, fxFeePercent: null,
     scheduledTransactionId: null, assetCategoryId: null, dateAcquired: null, linkedLoanAccountId: null,
     mortgageType: 'ANNUITY',
@@ -76,7 +78,7 @@ const mockAccounts: Account[] = [
     linkedAccountId: null, name: 'Savings', description: null, currencyCode: 'CAD',
     accountNumber: null, institution: null, institutionId: null, openingBalance: 10000, currentBalance: 10000,
     creditLimit: null, interestRate: null, isClosed: false, closedDate: null,
-    isFavourite: false, favouriteSortOrder: 0, excludeFromNetWorth: false, paymentAmount: null, paymentFrequency: null, paymentStartDate: null,
+    isFavourite: false, favouriteSortOrder: 0, excludeFromNetWorth: false, isTaxAdvantaged: false, paymentAmount: null, paymentFrequency: null, paymentStartDate: null,
     sourceAccountId: null, principalCategoryId: null, interestCategoryId: null, overpaymentCategoryId: null, overpaymentMemo: null, overpaymentPayeeId: null, fxFeePercent: null,
     scheduledTransactionId: null, assetCategoryId: null, dateAcquired: null, linkedLoanAccountId: null,
     mortgageType: 'ANNUITY',
@@ -91,12 +93,12 @@ const mockCategories: Category[] = [
   {
     id: 'cat-1', userId: 'user-1', parentId: null, parent: null, children: [],
     name: 'Interest Expenses', description: null, icon: null, color: null, effectiveColor: null, effectiveIcon: null, autoSign: null, effectiveAutoSign: true,
-    isIncome: false, isSystem: false, createdAt: '2024-01-01T00:00:00Z',
+    categoryType: 'expense', isSystem: false, createdAt: '2024-01-01T00:00:00Z',
   },
   {
     id: 'cat-2', userId: 'user-1', parentId: null, parent: null, children: [],
     name: 'Mortgage Interest', description: null, icon: null, color: null, effectiveColor: null, effectiveIcon: null, autoSign: null, effectiveAutoSign: true,
-    isIncome: false, isSystem: false, createdAt: '2024-01-01T00:00:00Z',
+    categoryType: 'expense', isSystem: false, createdAt: '2024-01-01T00:00:00Z',
   },
 ];
 
@@ -159,6 +161,67 @@ describe('MortgageFields', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  describe('fees (docs/specs/mortgage-fees.md)', () => {
+    const fee = {
+      key: 'k-1',
+      categoryId: 'cat-2',
+      name: 'Property tax',
+      calculation: 'FIXED' as const,
+      basis: 'ANNUAL' as const,
+      value: 3600,
+    };
+
+    it('offers the fee editor on create and adds a row', () => {
+      const onLoanFeesChange = vi.fn();
+      render(<MortgageFields {...defaultProps} loanFees={[]} onLoanFeesChange={onLoanFeesChange} />);
+      expect(screen.getByText('Mortgage fees')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Add a fee' }));
+      expect(onLoanFeesChange).toHaveBeenCalledWith([
+        expect.objectContaining({ calculation: 'FIXED', basis: 'PER_PAYMENT', value: undefined }),
+      ]);
+    });
+
+    it('switches a fee to a percentage and clears its value', () => {
+      const onLoanFeesChange = vi.fn();
+      render(<MortgageFields {...defaultProps} loanFees={[fee]} onLoanFeesChange={onLoanFeesChange} />);
+      fireEvent.change(screen.getByLabelText('Calculated as'), {
+        target: { value: 'PERCENT_CURRENT_BALANCE' },
+      });
+      expect(onLoanFeesChange).toHaveBeenCalledWith([
+        { ...fee, calculation: 'PERCENT_CURRENT_BALANCE', value: undefined },
+      ]);
+    });
+
+    it('combines fees with payment matching without a conflict warning', () => {
+      render(
+        <MortgageFields
+          {...defaultProps}
+          paymentMatchingEnabled
+          loanFees={[fee]}
+          onLoanFeesChange={vi.fn()}
+        />,
+      );
+      expect(screen.queryByText(/cannot settle a payment that includes fees/)).not.toBeInTheDocument();
+    });
+
+    it('places the fees last, after the payment recognition fields', () => {
+      render(<MortgageFields {...defaultProps} loanFees={[]} onLoanFeesChange={vi.fn()} />);
+      const interest = screen.getByText('Interest Category');
+      const fees = screen.getByText('Mortgage fees');
+      expect(interest.compareDocumentPosition(fees) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it('offers no fee editor on edit', () => {
+      render(<MortgageFields {...defaultProps} isEditing loanFees={[]} onLoanFeesChange={vi.fn()} />);
+      expect(screen.queryByText('Mortgage fees')).not.toBeInTheDocument();
+    });
+
+    it('offers no fee editor without the fee props', () => {
+      render(<MortgageFields {...defaultProps} />);
+      expect(screen.queryByText('Mortgage fees')).not.toBeInTheDocument();
+    });
   });
 
   it('renders the heading and all form fields', () => {

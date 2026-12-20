@@ -6,8 +6,7 @@ import { Modal } from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Cog6ToothIcon } from '@heroicons/react/24/outline';
-import { WidgetIconPuck, WidgetTitle } from './widget-meta';
-import type { DashboardWidgetId } from './widget-registry';
+import { WidgetIconPuck, WidgetTitle, widgetIdOfInstanceKey } from './widget-meta';
 import { useWidgetConfig } from '@/hooks/useWidgetConfig';
 import {
   WidgetIdentityConfig,
@@ -44,8 +43,6 @@ interface WidgetCardProps {
   configTitle?: string;
   /** Card body (chart, skeleton, or empty state). */
   children: ReactNode;
-  /** Tailwind min-height for the card. Charts default to a tall card. */
-  minHeightClass?: string;
   className?: string;
 }
 
@@ -65,7 +62,6 @@ export function WidgetCard({
   configControls,
   configTitle,
   children,
-  minHeightClass = 'lg:min-h-[540px]',
   className = '',
 }: WidgetCardProps) {
   const t = useTranslations('dashboard');
@@ -79,25 +75,28 @@ export function WidgetCard({
   const displayTitle = (identityEnabled && identity.displayName?.trim()) || title;
   const description = identityEnabled ? identity.description?.trim() : undefined;
   const hasGear = !!configControls || identityEnabled;
+  // `widgetId` is the copy's instance key; the icon is the widget's own.
+  const iconId = widgetId ? widgetIdOfInstanceKey(widgetId) : null;
 
   return (
     <Card
       padding="md"
-      // The card fills its row through the grid's own stretch, and never
-      // through `h-full`: `height: 100%` on an item of an auto-sized row is a
-      // percentage of a track the item is itself supposed to size, and WebKit
-      // sizes that row without the item's own content in it. The card then
+      // The card fills its grid item through the grid's own stretch, and
+      // never through `h-full`: `height: 100%` in an auto-sized row is a
+      // percentage of a track the card is itself supposed to size, and WebKit
+      // sizes that row without the card's own content in it. The card then
       // keeps the height its neighbour set while its own content -- the pie
-      // chart's opened Other list -- spills out of the box (issue #1382).
-      className={`${minHeightClass} flex flex-col ${className}`}
+      // chart's opened Other list -- spills out of the box (issue #1382). Its
+      // height floor is the grid item's (`DashboardGridItem`), not its own.
+      className={`flex flex-col ${className}`}
     >
       {/* The header wraps rather than squeezing the title: a widget whose
           header-right carries a figure, a range and a button needs more width
           than a phone has beside a title, and a truncated title names no
           widget. Above the wrap the row is unchanged. */}
-      <div className="flex flex-wrap items-start justify-between gap-2 mb-4">
+      <div className="ui-widget-head flex flex-wrap items-start justify-between gap-2 mb-4">
         <div className="flex min-w-0 items-start gap-2.5">
-          {widgetId && <WidgetIconPuck id={widgetId as DashboardWidgetId} />}
+          {iconId && <WidgetIconPuck id={iconId} />}
           <div className="min-w-0">
             <WidgetTitle href={titleHref}>{displayTitle}</WidgetTitle>
             {description && (

@@ -19,6 +19,7 @@ import {
   type LoanSettlementsState,
 } from '@/components/accounts/loan-detail/PaymentMatchingPanel';
 import { ComparisonSummaryCards } from '@/components/accounts/loan-detail/ComparisonSummaryCards';
+import { LoanFeesPanel } from '@/components/accounts/loan-detail/LoanFeesPanel';
 import { SavedScenariosPanel } from '@/components/accounts/loan-detail/SavedScenariosPanel';
 import {
   hasKnownInterestSaved,
@@ -58,6 +59,7 @@ import type { LoanProjectionAnchor } from '@/types/scheduled-transaction';
 import type { Transaction } from '@/types/transaction';
 import type { LoanScenario } from '@/types/loan-scenario';
 import type { LoanRateChange } from '@/types/loan-rate-change';
+import { FIAT_MONEY_DECIMALS, sumMoney } from '@/lib/format';
 
 interface LoanDetailViewProps {
   account: Account;
@@ -400,6 +402,12 @@ export function LoanDetailView({
       onChanged={paymentMatching.onChanged}
     />
   ) : null;
+  // A mortgage's fees (docs/specs/mortgage-fees.md), beside the payment
+  // matching panel: both describe what the scheduled payment collects.
+  const loanFeesPanel =
+    account.accountType === 'MORTGAGE' ? (
+      <LoanFeesPanel key={`fees-${account.id}`} account={account} onChanged={paymentMatching?.onChanged} />
+    ) : null;
 
   return (
     <div className="space-y-6" ref={viewRef}>
@@ -438,6 +446,7 @@ export function LoanDetailView({
             onUseMortgageType={onUseMortgageType}
           />
           {paymentMatchingPanel}
+          {loanFeesPanel}
           <div className="w-full">
             <OverpaymentSimulator
               accountId={account.id}
@@ -526,6 +535,7 @@ export function LoanDetailView({
             onUseMortgageType={onUseMortgageType}
           />
           {paymentMatchingPanel}
+          {loanFeesPanel}
         </>
       )}
     </div>
@@ -596,7 +606,10 @@ function buildLoanReportTables({
   if (scheduleRows.length > 0) {
     const showExtra = scheduleRows.some((row) => row.extraPrincipal > 0);
     const sum = (field: 'payment' | 'interest' | 'principal' | 'extraPrincipal') =>
-      scheduleRows.reduce((acc, row) => acc + Math.round(Number(row[field]) * 10000), 0) / 10000;
+      sumMoney(
+        scheduleRows.map((row) => Number(row[field])),
+        FIAT_MONEY_DECIMALS,
+      );
     const rows: CellValue[][] = scheduleRows.map((row) => [
       row.paymentNumber,
       day(row.date),

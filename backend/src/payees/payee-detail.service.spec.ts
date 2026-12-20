@@ -12,6 +12,9 @@ import {
   DataSourceMock,
   ManagerMock,
 } from "../test-helpers/scoped-db-testing";
+import { Currency } from "../currencies/entities/currency.entity";
+import { UserPreference } from "../users/entities/user-preference.entity";
+import { currencyPlacesRepoMock } from "../test-helpers/currency-places-testing";
 
 jest.mock("../common/db/scoped-db", () =>
   jest.requireActual("../test-helpers/scoped-db-testing").scopedDbMockModule(),
@@ -51,7 +54,9 @@ describe("PayeeDetailService", () => {
       addGroupBy: jest.fn().mockReturnThis(),
       orderBy: jest.fn().mockReturnThis(),
       addOrderBy: jest.fn().mockReturnThis(),
+      setParameter: jest.fn().mockReturnThis(),
       limit: jest.fn().mockReturnThis(),
+      distinctOn: jest.fn().mockReturnThis(),
       getRawOne: jest.fn().mockResolvedValue(undefined),
       getRawMany: jest.fn().mockResolvedValue([]),
       ...overrides,
@@ -81,12 +86,14 @@ describe("PayeeDetailService", () => {
         queryBuilder({
           getRawMany: jest.fn().mockResolvedValue(options.accountRows ?? []),
         }),
-      )
-      .mockImplementationOnce(() =>
-        queryBuilder({
-          getRawOne: jest.fn().mockResolvedValue(options.largestRow),
-        }),
       );
+    txManager.createQueryBuilder.mockImplementationOnce(() =>
+      queryBuilder({
+        getRawMany: jest
+          .fn()
+          .mockResolvedValue(options.largestRow ? [options.largestRow] : []),
+      }),
+    );
     txManager.count.mockResolvedValue(options.uncategorizedCount ?? 0);
     aliasRepository.count.mockResolvedValue(options.aliasCount ?? 0);
     accountRepository.find.mockResolvedValue(options.overpaymentAccounts ?? []);
@@ -100,8 +107,14 @@ describe("PayeeDetailService", () => {
     accountRepository = { find: jest.fn().mockResolvedValue([]) };
 
     const { manager, dataSource } = createScopedDbMocks([
+      [Currency, currencyPlacesRepoMock({ BTC: 8 })],
       [PayeeAlias, aliasRepository],
       [Account, accountRepository],
+      // The reader reports in CAD, the fixtures' fiat currency.
+      [
+        UserPreference,
+        { findOne: jest.fn().mockResolvedValue({ defaultCurrency: "CAD" }) },
+      ],
     ]);
     txManager = manager;
     mockDataSource = dataSource;
@@ -178,6 +191,8 @@ describe("PayeeDetailService", () => {
           accountType: "CHEQUING",
           currencyCode: "CAD",
           transactionCount: "37",
+          // An imported estimate among the account's rows.
+          provisionalCount: "1",
           total: "-1234.56789",
           lastTransactionDate: "2026-06-30",
         },
@@ -204,6 +219,9 @@ describe("PayeeDetailService", () => {
         transactionCount: 37,
         total: -1234.5679,
         lastTransactionDate: "2026-06-30",
+        convertedCurrency: "CAD",
+        convertedTotal: -1234.5679,
+        provisionalCount: 1,
       },
       {
         accountId: "acct-2",
@@ -213,8 +231,152 @@ describe("PayeeDetailService", () => {
         transactionCount: 4,
         total: -89.5,
         lastTransactionDate: null,
+        convertedCurrency: "CAD",
+        convertedTotal: -89.5,
+        provisionalCount: 0,
       },
     ]);
+  });
+
+  it("keeps a BTC account's total and largest row at its eight places (INV-MONEY-001)", async () => {
+    txManager.query.mockResolvedValue([
+      {
+        from_currency: "BTC",
+        to_currency: "CAD",
+        rate: "100000",
+        rate_date: "2026-06-29",
+      },
+    ]);
+    given({
+      accountRows: [
+        // A foreign account's rows come split by day and own rate.
+        {
+          accountId: "acct-btc",
+          accountName: "Wallet",
+          accountType: "CRYPTO",
+          currencyCode: "BTC",
+          transactionCount: "2",
+          total: "-0.00045710",
+          lastTransactionDate: "2026-06-30",
+          fx_day: "2026-06-30",
+          fx_original_currency: null,
+          fx_exchange_rate: "1",
+        },
+        {
+          accountId: "acct-1",
+          accountName: "Chequing",
+          accountType: "CHEQUING",
+          currencyCode: "CAD",
+          transactionCount: "1",
+          total: "-12.34567",
+          lastTransactionDate: "2026-06-30",
+        },
+      ],
+      largestRow: {
+        id: "tx-btc",
+        transactionDate: "2026-06-30",
+        amount: "-0.00043210",
+        currencyCode: "BTC",
+        description: undefined,
+        accountId: "acct-btc",
+        accountName: "Wallet",
+      },
+    });
+
+    const detail = await service.getDetail(USER_ID, PAYEE_ID);
+
+    // The coin keeps its satoshis; the fiat figure still rounds at four.
+    expect(detail.accounts.map((a) => a.total)).toEqual([-0.0004571, -12.3457]);
+    // Into CAD at the coin's rate on its own day (issue #2106).
+    expect(detail.accounts.map((a) => a.convertedTotal)).toEqual([
+      -45.71, -12.3457,
+    ]);
+    expect(detail.largestTransaction?.amount).toBe(-0.0004321);
+  });
+
+  it("folds a foreign account's day parts back into one row from the one read (issue #2130)", async () => {
+    txManager.query.mockResolvedValue([
+      {
+        from_currency: "CAD",
+        to_currency: "USD",
+        rate: "0.8",
+        rate_date: "2026-01-10",
+      },
+      {
+        from_currency: "CAD",
+        to_currency: "USD",
+        rate: "0.7142857143",
+        rate_date: "2026-06-10",
+      },
+    ]);
+    const part = (
+      day: string,
+      count: string,
+      total: string,
+      own?: { currency: string; rate: string },
+      provisional = "0",
+    ) => ({
+      accountId: "acct-us",
+      accountName: "US Card",
+      accountType: "CREDIT_CARD",
+      currencyCode: "USD",
+      transactionCount: count,
+      total,
+      lastTransactionDate: day,
+      fx_day: day,
+      fx_original_currency: own?.currency ?? null,
+      fx_exchange_rate: own?.rate ?? "1",
+      provisionalCount: provisional,
+    });
+    given({
+      accountRows: [
+        {
+          accountId: "acct-1",
+          accountName: "Chequing",
+          accountType: "CHEQUING",
+          currencyCode: "CAD",
+          transactionCount: "2",
+          total: "-10",
+          lastTransactionDate: "2026-03-01",
+          fx_day: null,
+          fx_original_currency: null,
+          fx_exchange_rate: null,
+        },
+        // Two imported estimates, one in each market-rate part.
+        part("2026-01-12", "1", "-100", undefined, "1"),
+        part("2026-06-12", "1", "-100", undefined, "1"),
+        // Settled into CAD at its own 1.30 (0.7692307692 USD per CAD).
+        part("2026-06-12", "1", "-100", {
+          currency: "CAD",
+          rate: "0.7692307692",
+        }),
+      ],
+    });
+
+    const detail = await service.getDetail(USER_ID, PAYEE_ID);
+
+    // 100 at 1.25, 100 at 1.40 and 100 at its own 1.30; most rows first.
+    expect(detail.accounts).toEqual([
+      {
+        accountId: "acct-us",
+        accountName: "US Card",
+        accountType: "CREDIT_CARD",
+        currencyCode: "USD",
+        transactionCount: 3,
+        total: -300,
+        lastTransactionDate: "2026-06-12",
+        convertedCurrency: "CAD",
+        convertedTotal: -395,
+        provisionalCount: 2,
+      },
+      expect.objectContaining({
+        accountId: "acct-1",
+        transactionCount: 2,
+        convertedTotal: -10,
+      }),
+    ]);
+    // Stats, breakdown and largest transaction: no second breakdown read.
+    expect(txManager.createQueryBuilder).toHaveBeenCalledTimes(3);
   });
 
   it("maps the largest transaction and defaults its description to null", async () => {

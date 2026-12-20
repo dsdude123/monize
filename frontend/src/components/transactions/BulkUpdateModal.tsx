@@ -18,13 +18,15 @@ import { useTagPickerOptions } from '@/hooks/useTagPickerOptions';
 import { categoriesApi } from '@/lib/categories';
 import { payeesApi } from '@/lib/payees';
 import { tagsApi } from '@/lib/tags';
-import { buildCategoryTree } from '@/lib/categoryUtils';
+import { buildCategoryPickerOptions } from '@/lib/categoryUtils';
 import { TRANSACTION_NOTE_MAX_LENGTH } from '@/lib/transaction-note';
+import { categoryPickerIcon } from '@/components/categories/CategoryPickerIcon';
+import { payeeOptionIcon } from '@/components/payees/withPayeeIcons';
 
 interface BulkUpdateModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSubmit: (data: Partial<Pick<BulkUpdateData, 'payeeId' | 'payeeName' | 'categoryId' | 'description' | 'status' | 'tagIds'>>) => Promise<BulkUpdateResult>;
+  onSubmit: (data: Partial<Pick<BulkUpdateData, 'payeeId' | 'payeeName' | 'categoryId' | 'description' | 'status' | 'tagIds'>>) => Promise<BulkUpdateResult | void>;
   selectionCount: number;
 }
 
@@ -103,23 +105,24 @@ export function BulkUpdateModal({
     }
   }, [isOpen, reset]);
 
-  const categoryTree = useMemo(() => buildCategoryTree(categories), [categories]);
-
-  const categoryOptions = useMemo(() =>
-    categoryTree.map(({ category }) => {
-      const parentCategory = category.parentId
-        ? categories.find(c => c.id === category.parentId)
-        : null;
-      return {
+  // A selection may mix transfers and ordinary rows, so every type is offered,
+  // Transfer categories first; the server skips each row a category does not
+  // fit and says why (INV-CATEGORY-001).
+  const categoryOptions = useMemo(
+    () =>
+      buildCategoryPickerOptions(categories, 'transfer', (category, label) => ({
         value: category.id,
-        label: parentCategory ? `${parentCategory.name}: ${category.name}` : category.name,
-      };
-    }), [categoryTree, categories]);
+        label,
+        icon: categoryPickerIcon(category),
+      })),
+    [categories],
+  );
 
   const payeeOptions = useMemo(() =>
     payees.map(payee => ({
       value: payee.id,
       label: payee.name,
+      icon: payeeOptionIcon(payee),
     })), [payees]);
 
   const statusOptions = [
@@ -184,6 +187,8 @@ export function BulkUpdateModal({
   // Info notes about side effects of the enabled fields
   const showTransferNote = enablePayee;
   const showSplitNote = enableCategory;
+  // Tags on a split go to the lines the register's filter shows (issue #3031).
+  const showSplitTagsNote = enableTags;
 
   return (
     <Modal
@@ -296,7 +301,7 @@ export function BulkUpdateModal({
         </div>
 
         {/* Info notes */}
-        {(showTransferNote || showSplitNote) && (
+        {(showTransferNote || showSplitNote || showSplitTagsNote) && (
           <div className="mt-4 space-y-1">
             {showTransferNote && (
               <p className="text-xs text-gray-500 dark:text-gray-400">
@@ -306,6 +311,11 @@ export function BulkUpdateModal({
             {showSplitNote && (
               <p className="text-xs text-gray-500 dark:text-gray-400">
                 {t('bulk.modal.notes.split')}
+              </p>
+            )}
+            {showSplitTagsNote && (
+              <p className="text-xs text-gray-500 dark:text-gray-400">
+                {t('bulk.modal.notes.splitTags')}
               </p>
             )}
           </div>

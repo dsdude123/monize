@@ -132,6 +132,7 @@ describe('PayrollDeductionsPage', () => {
     expect(screen.getByText('$64.00')).toBeInTheDocument();
     expect(screen.getByText("From the bill's line")).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Back to Taxes' })).toHaveAttribute('href', '/taxes');
+    expect(screen.getByRole('button', { name: 'Switch to another tax tool' })).toBeInTheDocument();
   });
 
   it('keeps the year-to-date table collapsed until asked, then shows paid, maximum and remaining', async () => {
@@ -183,6 +184,10 @@ describe('PayrollDeductionsPage', () => {
     mockList.mockResolvedValue([]);
     await renderPage();
     expect(screen.getByText('No deduction rules yet')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'How this works' })).toHaveAttribute(
+      'href',
+      'https://www.monize.net/docs/taxes#creating-deduction-rules',
+    );
     expect(screen.queryByRole('button', { name: /year-to-date/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Create Your First Rule' }));
     expect(screen.getByTestId('rule-form')).toBeInTheDocument();
@@ -199,6 +204,15 @@ describe('PayrollDeductionsPage', () => {
     expect(mockCreateMany).toHaveBeenCalledWith(FORM_PAYLOAD);
     expect(toast.success).toHaveBeenCalledWith('2 deduction rules created');
     await waitFor(() => expect(mockList).toHaveBeenCalledTimes(2));
+  });
+
+  it('lets the dialog scroll, so the Save and Cancel buttons stay reachable on a phone', async () => {
+    await renderPage();
+    fireEvent.click(screen.getByRole('button', { name: '+ New Rule' }));
+    // overflow-visible would clip a form taller than the viewport with no way to scroll it (#2714).
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.className).toContain('overflow-y-auto');
+    expect(dialog.className).not.toContain('overflow-visible');
   });
 
   it('edits the chosen rule', async () => {

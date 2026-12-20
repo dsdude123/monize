@@ -36,6 +36,7 @@
     "income": "収入",
     "expense": "支出",
     "budgetThisMonth": "今月の予算",
+    "budgetThisMonthIncludedIn": "今月の予算({name}に計上)",
     "budgetProgress": "{budgeted} 中 {spent}",
     "transactions": "取引",
     "averageAmount": "平均金額",
@@ -49,7 +50,9 @@
     "editAria": "カテゴリを編集",
     "collapseAria": "カテゴリ情報を非表示",
     "show": "カテゴリ情報を表示",
-    "amountUnavailable": "レートなし"
+    "amountUnavailable": "レートなし",
+    "transfer": "振替",
+    "totalTransferred": "振替合計"
   },
   "accountWidget": {
     "currentBalance": "現在残高",
@@ -73,6 +76,7 @@
     "statementDue": "支払期日",
     "closed": "閉鎖済み",
     "editAria": "口座設定を編集",
+    "reconcileAria": "口座を照合",
     "collapseAria": "口座情報を非表示",
     "showAccountNumber": "口座番号を表示",
     "hideAccountNumber": "口座番号を非表示",
@@ -85,6 +89,7 @@
     "title": "取引",
     "subtitle": "収入と支出を管理する",
     "newButton": "+ 新規取引",
+    "backToReport": "レポートに戻る",
     "editModal": {
       "editTitle": "取引を編集",
       "duplicateTitle": "取引を複製",
@@ -124,7 +129,10 @@
       "balance": "残高",
       "attachments": "添付ファイル",
       "status": "状態",
-      "actions": "操作"
+      "statusHelp": "未照合、決済済み、照合済みは銀行の取引明細書と一致させるための段階です。無効は取引を取り消しますが記録は残り、口座残高には影響しなくなります。",
+      "actions": "操作",
+      "payment": "支払い",
+      "deposit": "入金"
     },
     "sort": {
       "balanceHiddenHint": "残高を表示するには日付で並べ替えてください",
@@ -149,7 +157,11 @@
       "transferTitle": "振替を削除",
       "transactionTitle": "取引を削除",
       "transferMessage": "この振替を削除してもよろしいですか？リンクされた両方の取引が削除されます。",
+      "splitLegTitle": "分割から振替を削除",
+      "splitLegMessage": "この振替は、{date}の分割取引{hasPayee, select, true {({payee})} other {}}の1行です。削除すると、この行だけが削除され、分割の合計が再計算されます。分割とその他の行は残ります。",
       "transactionMessage": "この取引を削除してもよろしいですか？この操作は元に戻せません。",
+      "investmentTitle": "投資取引を削除",
+      "investmentMessage": "これは投資取引の現金側の取引です。削除すると投資取引も削除され、保有銘柄への影響も取り消されます。この操作は元に戻せません。",
       "success": "取引を削除しました",
       "transferSuccess": "振替を削除しました",
       "error": "取引の削除に失敗しました",
@@ -169,7 +181,8 @@
       "voidDense": "無",
       "pendingDense": "○",
       "pending": "保留中",
-      "cycleTitle": "クリックして状態を切り替え"
+      "cycleTitle": "クリックして状態を切り替え",
+      "closedAccountTitle": "この口座は閉鎖されています。取引のステータスを変更するには口座を再開してください。"
     },
     "row": {
       "viewPayeeTitle": "{name} の詳細を表示",
@@ -181,16 +194,53 @@
       "filterByCategory": "{name}でフィルター",
       "filterByTag": "タグ{name}でフィルター",
       "transfer": "振替",
-      "transferTitle": "{direction} {name}への振替",
+      "transferTitle": "{direction, select, to {{name}への振替} other {{name}からの振替}}",
       "split": "分割",
       "uncategorized": "未分類",
       "splitMore": "+{count}件",
       "filteredAmountTitle": "フィルター適用金額（取引全体: {amount}）",
       "viewButton": "表示",
       "editButton": "編集",
-      "deleteButton": "削除"
+      "deleteButton": "削除",
+      "viewInAccountTitle": "クリックして{name}で表示",
+      "splitWithCount": "分割（{count}）",
+      "splitTooltipHeading": "{count, plural, one {分割行 # 件} other {分割行 # 件}}",
+      "splitTooltipLine": "{label}: {amount}",
+      "splitTooltipLineMemo": "{label}: {amount}（{memo}）",
+      "splitAmountUnknown": "金額不明",
+      "overBudgetTitle": "予算超過：{percent} 使用（{spent} / {budgeted}）",
+      "approachingLimitTitle": "上限に近づいています：{percent} 使用（残り {remaining}）",
+      "overBudgetTitleIn": "{name}：予算超過、{percent} 使用（{spent} / {budgeted}）",
+      "approachingLimitTitleIn": "{name}：上限に近づいています、{percent} 使用（残り {remaining}）"
     },
-    "itemNamePlural": "件の取引"
+    "itemNamePlural": "件の取引",
+    "folio": {
+      "entriesShown": "{count, plural, other {#件を表示中}}",
+      "legendCleared": "決済済み",
+      "legendReconciled": "照合済み",
+      "markCleared": "決",
+      "markReconciled": "照"
+    },
+    "pebble": {
+      "inspectorLabel": "選択中の取引",
+      "balanceAfter": "取引後の残高",
+      "splits": "分割明細",
+      "splitTags": "分割明細のタグ",
+      "transactionTags": "取引のタグ",
+      "yesterday": "昨日"
+    },
+    "dayHeading": {
+      "closingBalance": "日末残高",
+      "continuedPrevious": "前のページに続きます",
+      "continuedNext": "次のページに続きます"
+    },
+    "scheduled": {
+      "badge": "予定",
+      "badgeTitle": "請求・入金からの予測です。まだ記帳されていません。",
+      "overdue": "期限超過",
+      "overdueTitle": "この日が期日でしたが、記帳もスキップもされていません。予測残高では明日に計上されます。",
+      "optionsTitle": "この予定の支払いを変更"
+    }
   },
   "row": {
     "copyOptions": {
@@ -212,6 +262,14 @@
     "duplicate": "複製",
     "scheduleRecurring": "定期取引としてスケジュール",
     "delete": "削除"
+  },
+  "provisional": {
+    "label": "推定金額",
+    "tooltip": "Monize は、この振替のもう一方の口座側をインポートした際に、過去の為替レートでこの金額を推定しました。この口座自身のファイルがインポートされるか、金額を確定するまで推定のままです。",
+    "confirmAction": "金額を確定",
+    "confirmActionTitle": "この金額を実際に受け取った、または支払った金額として確定します",
+    "confirmed": "金額を確定しました",
+    "confirmFailed": "金額を確定できませんでした"
   },
   "filter": {
     "favourites": "お気に入り:",
@@ -250,6 +308,8 @@
       "yes": "はい",
       "no": "いいえ"
     },
+    "allPayeesExcept": "{count} 件を除くすべての支払先",
+    "onlyNoPayee": "受取人のない取引のみ",
     "placeholders": {
       "accounts": "すべての口座",
       "payees": "すべての支払先",
@@ -271,6 +331,8 @@
     "chips": {
       "removeAccount": "{name}フィルターを削除",
       "removePayee": "{name}フィルターを削除",
+      "notPayee": "除外: {name}",
+      "restorePayee": "{name} を再表示",
       "removeCategory": "{name}フィルターを削除",
       "removeTag": "{name}フィルターを削除",
       "removeDate": "日付フィルターを削除",
@@ -307,9 +369,22 @@
       "yearToDate": "今年初めから",
       "lastYear": "昨年",
       "custom": "カスタム"
+    },
+    "budgetFloat": {
+      "all": "予算の自由枠に計上されるもの",
+      "row": "予算の自由枠に計上されるもの: {name}",
+      "oneRow": "予算の自由枠に計上されるもののうち 1 つのカテゴリ"
     }
   },
   "bulk": {
+    "review": {
+      "whole": "非表示の明細を含む取引全体に適用されます：{fields}。",
+      "category": "カテゴリの変更は条件に一致する明細にのみ適用されます。",
+      "tags": "タグの変更は条件に一致する明細にのみ適用されます。",
+      "match": "レポートに表示",
+      "hidden": "レポートでは非表示",
+      "exclude": "取引を除外"
+    },
     "banner": {
       "selected": "{count, plural, one {# 件の取引が選択されています} other {# 件の取引が選択されています}}",
       "selectAllMatching": "一致する{count}件の取引をすべて選択",
@@ -337,13 +412,17 @@
       },
       "notes": {
         "transfer": "振替取引はリンクされた対応分も更新されます。",
-        "split": "分割取引：新しいカテゴリは分割行に適用されます（カテゴリフィルターが有効な場合は、フィルターに一致する行のみ）。振替行と投資行は変更されません。"
+        "split": "分割取引：新しいカテゴリは分割行に適用されます（カテゴリフィルターが有効な場合は、フィルターに一致する行のみ）。振替行と投資行は変更されません。",
+        "splitTags": "分割取引：フィルター（カテゴリ、タグ、レポートのフィルター、または検索）で一部の分割行だけが表示されている場合、タグはその分割行に付き、取引自体のタグはそのままです。そのようなフィルターがない場合は、取引全体にタグが付きます。"
       }
     },
     "toasts": {
       "updated": "{count, plural, one {# 件の取引を更新しました} other {# 件の取引を更新しました}}",
       "skipped": "{count, plural, one {# 件の取引をスキップしました} other {# 件の取引をスキップしました}}",
-      "splitLines": "{count, plural, one {# 件の分割行のカテゴリを変更しました} other {# 件の分割行のカテゴリを変更しました}}"
+      "splitLines": "{count, plural, one {# 件の分割行のカテゴリを変更しました} other {# 件の分割行のカテゴリを変更しました}}",
+      "updateFailed": "取引を更新できませんでした",
+      "deleteFailed": "取引を削除できませんでした",
+      "timedOut": "予想より時間がかかっていますが、まだ完了する可能性があります。もう一度試す前に、1 分ほど待ってからページを再読み込みして完了したか確認してください。"
     }
   },
   "form": {
@@ -373,6 +452,9 @@
       "payeeOptional": "支払先（任意）",
       "categoryOptional": "カテゴリ（任意）"
     },
+    "fieldHelp": {
+      "referenceNumber": "注文番号、小切手番号、または確認番号。ショップの注文番号はここに入力してください。メールレシートはこの番号で発送メールをこの購入に照合し、荷物の配送をこの取引で追跡します。"
+    },
     "placeholders": {
       "selectAccount": "口座を選択...",
       "selectDestinationAccount": "振替先口座を選択...",
@@ -400,6 +482,18 @@
     "submitOptions": "作成後の動作を選択",
     "submitUpdate": "{mode}を更新",
     "submitConvert": "{mode}に変換",
+    "unbalancedSplit": {
+      "title": "未割り当ての分割金額",
+      "message": "取引金額は {total} ですが、分割行の合計は {splitsTotal} です。{remaining} が未割り当てです。",
+      "question": "未割り当ての {remaining} をどうしますか？",
+      "returnToEditor": "戻って分割行を編集する",
+      "changeTotal": "取引金額を {splitsTotal} に変更する",
+      "changeTotalUnavailableForeign": "金額が別の通貨で入力されている間は使用できません。代わりにその通貨の金額を変更してください。",
+      "changeTotalUnavailableZero": "分割行の合計がゼロの間は使用できません。",
+      "distribute": "{remaining} を分割行の金額に比例して配分する",
+      "distributeUnavailable": "投資の行、または別の通貨への振替の行がある間は使用できません。",
+      "confirm": "OK"
+    },
     "reconciledConfirm": {
       "title": "照合済みの取引を編集しますか？",
       "message": "この取引は照合済みです。変更すると完了した照合に影響します。それでも変更を保存しますか？",
@@ -421,7 +515,7 @@
       "optionLabel": "{name} ({currency}) — {owner}"
     },
     "crossOwnerLockedNote": "この振替の相手側は、共有が解除された口座にあります。金額、日付、口座はロックされていますが、この取引自体の詳細は引き続き編集できます。",
-    "transferCategoryNote": "任意。この振替は引き続き収入や支出として計上されませんが、このカテゴリを設定すると月次カテゴリ内訳に表示されます（例: 毎月の投資拠出）。",
+    "transferCategoryNote": "任意。振替は引き続き収入にも支出にもカウントされません。振替カテゴリを選ぶと、月別カテゴリ内訳のそのカテゴリの下に表示されます（例：毎月の投資積立）。収入または支出カテゴリはこれまでどおりカウントされます。",
     "amountReceivedNote": "通貨変換後の受取金額",
     "splitTransaction": "取引を分割",
     "splitDisabledDuringTour": "ガイド付きツアー中は利用できません",
@@ -448,7 +542,9 @@
       "categoryCreateFailed": "カテゴリの作成に失敗しました",
       "tagCreated": "タグ「{name}」を作成しました",
       "fxRateRequired": "外貨取引を保存する前に、為替レートまたは換算後の金額を入力してください。",
-      "jointPayeeCreateNotGranted": "口座の所有者から支払先を作成する権限が付与されていません。既存の支払先から選択してください。"
+      "jointPayeeCreateNotGranted": "口座の所有者から支払先を作成する権限が付与されていません。既存の支払先から選択してください。",
+      "jointReferenceDataNotOwners": "共有口座では所有者の支払先とカテゴリを使用します。この口座に表示されている一覧から支払先とカテゴリを選び直してください。",
+      "jointMoveHasTags": "タグは個人のものなので、タグ付きの取引は共有口座に移動できません。自分の口座に戻してタグを外して保存してから、移動してください。"
     },
     "ariaHistory": "最近の取引を表示",
     "ariaHistoryForPayee": "この支払先の最近の取引を表示",
@@ -481,12 +577,36 @@
       "expires": "{date} に期限切れ",
       "loading": "保証を読み込み中",
       "loadError": "この取引の保証を読み込めませんでした。",
-      "empty": "保証はまだありません"
+      "empty": "保証はまだありません",
+      "linkExisting": "既存の保証をリンク",
+      "link": {
+        "title": "保証をリンク",
+        "help": "既存の保証を選んでこの取引にリンクします。保証は 1 件の購入にのみリンクされるため、別の取引にリンクされている保証はこちらに移動します。",
+        "searchPlaceholder": "保証を検索",
+        "loadFailed": "保証を読み込めませんでした。",
+        "retry": "再試行",
+        "empty": "リンクできる他の保証はありません。代わりに追加してください。",
+        "emptySearch": "検索に一致する保証はありません。",
+        "bought": "{date} に購入",
+        "boughtFrom": "{date} に {vendor} で購入",
+        "linkedElsewhere": "別の購入にリンクされています。リンクするとこちらに移動します。",
+        "linkRow": "{name} をリンク",
+        "linkButton": "リンク",
+        "hasMore": "最初の {count} 件を表示しています。検索して目的の保証を見つけてください。",
+        "failed": "保証をリンクできませんでした。",
+        "linked": "保証をリンクしました",
+        "moveTitle": "保証を移動",
+        "moveMessage": "「{name}」は別の購入にリンクされています。代わりにこの取引にリンクしますか？元の購入には表示されなくなります。",
+        "moveConfirm": "ここに移動"
+      }
     },
-    "conversionLockedNote": "この振替は分割取引または他の所有者の口座に属しているため、ここでは振替のままにしかできません。分割から変更するか、削除して必要な項目を作成してください。"
+    "conversionLockedNote": "この振替は分割取引または他の所有者の口座に属しているため、ここでは振替のままにしかできません。分割から変更するか、削除して必要な項目を作成してください。",
+    "modeGroupLabel": "取引の種類",
+    "entryHint": "Tabでフィールドを移動します。Escで閉じます。"
   },
   "splitEditor": {
     "header": "分割の詳細",
+    "headerTooltip": "各行はカテゴリ、別口座への振替、または投資のいずれかです。各行の合計は取引の総額と一致する必要があります。均等配分と比例配分は残りの金額を自動的に振り分けます。",
     "distributeProportionally": "比例配分",
     "distributeProportionallyTitle": "各分割の金額に基づいて残額を比例配分します",
     "distributeEvenly": "均等配分",
@@ -511,6 +631,9 @@
       "ariaAmountsIn": "{code} で分割金額を表示・編集"
     },
     "splitLabel": "分割{number}",
+    "accountForSplit": "分割 {number} の口座",
+    "transferCategoryForSplit": "分割 {number} のカテゴリ",
+    "transferCategoryPlaceholder": "カテゴリ（任意）",
     "columns": {
       "type": "種類",
       "categoryAccount": "カテゴリ / 口座",
@@ -547,9 +670,11 @@
     "pricePlaceholder": "価格",
     "commissionPlaceholder": "手数料",
     "amountOnlyPlaceholder": "金額",
+    "grossPlaceholder": "総額",
     "ratePlaceholder": "1 {from} あたりの {to}",
     "ariaRate": "為替レート（1 {from} あたりの {to}）",
     "rateHint": "数量・価格・手数料は {from} 建てです。このレートで現金への影響を {to} に換算します。",
+    "rateHintCharges": "数量・価格・手数料・税金は {from} 建てです。このレートで現金への影響を {to} に換算します。",
     "rateUnresolved": "{from} から {to} へのレートがありません。入力してください — レートがないと現金への影響を計算できず、2 つの通貨は等価ではありません。"
   },
   "charts": {
@@ -568,7 +693,9 @@
       "message": "選択したすべての口座の残高がゼロのため、表示する残高チャートはありません。"
     },
     "monthlyTotals": {
-      "title": "月次合計",
+      "titleMonthly": "月次合計",
+      "titleQuarterly": "四半期合計",
+      "titleYearly": "年次合計",
       "noData": "取引データがありません",
       "monthlyAvg": "月次平均",
       "quarterlyAvg": "四半期平均",
@@ -633,12 +760,16 @@
     "open": "検索構文",
     "title": "検索構文",
     "fields": "フィールド: payee, memo, cat, tag, account, ref, amount, date, status, is, has。例を選ぶと検索ボックスに入力されます。",
+    "investmentFields": "フィールド: symbol, action, memo, account, amount, quantity (qty), price, date, status, has (fees, taxes, charges, memo)。例を選ぶと検索ボックスに入力されます。",
     "examples": {
       "allWords": "すべての語がどこかに一致",
       "phrase": "この語句に完全一致",
       "exclude": "refund に一致するものを除外",
       "fieldContains": "支払先に costco を含む",
       "fieldExact": "支払先が Costco と完全一致",
+      "groupContains": "カテゴリグループに「固定費」を含む。空白を含む名前は引用符で囲みます",
+      "noGroup": "グループのないカテゴリ",
+      "groupAnyOf": "カテゴリグループが Home または Travel と完全一致。引用符で囲んだ名前を | でつなぎます",
       "reference": "小切手番号または参照番号がちょうど 10",
       "wildcard": "参照番号が 10 で始まる",
       "amountOver": "金額が 100 を超える",
@@ -647,6 +778,19 @@
       "isSplit": "分割取引",
       "hasAttachment": "添付ファイルあり",
       "hasWarranty": "保証あり"
+    },
+    "investmentExamples": {
+      "anywhere": "シンボル、銘柄名、アクション、メモに apple を含む",
+      "hasFees": "手数料あり",
+      "hasTaxes": "税金あり",
+      "noCharges": "手数料も税金もなし",
+      "symbol": "シンボルまたは銘柄名に aapl を含む",
+      "action": "すべての再投資",
+      "quantity": "100 株以上",
+      "priceRange": "価格が 10 から 20",
+      "amountOver": "合計が 1000 を超える",
+      "datePeriod": "2026年3月のいずれかの日",
+      "memo": "メモに year end を含む"
     }
   },
   "searchInterpretation": {
@@ -656,10 +800,16 @@
     "empty": "{raw}(空のため無視)",
     "status": "ステータスが {value}",
     "any": "いずれかの項目に「{value}」",
+    "listItem": "「{value}」",
+    "anyOf": {
+      "contains": "{field}に{values}を含む",
+      "exact": "{field}が{values}"
+    },
     "fields": {
       "payee": "支払先",
       "memo": "メモ",
       "cat": "カテゴリ",
+      "group": "カテゴリグループ",
       "tag": "タグ",
       "account": "口座",
       "ref": "参照番号",
@@ -667,7 +817,11 @@
       "date": "日付",
       "status": "ステータス",
       "is": "種類",
-      "has": "あり"
+      "has": "あり",
+      "symbol": "シンボル",
+      "action": "アクション",
+      "quantity": "数量",
+      "price": "価格"
     },
     "ops": {
       "contains": "{field}に「{value}」を含む",
@@ -684,15 +838,199 @@
       "is": {
         "transfer": "振替",
         "split": "分割取引",
-        "uncategorized": "未分類"
+        "uncategorized": "未分類",
+        "provisional": "見積額"
       },
       "has": {
         "attachment": "添付ファイルあり",
         "warranty": "保証あり",
         "ref": "参照番号あり",
         "memo": "メモあり",
-        "tag": "タグあり"
+        "tag": "タグあり",
+        "fees": "手数料あり",
+        "taxes": "税金あり",
+        "charges": "手数料または税金あり"
       }
     }
+  },
+  "quickAdd": {
+    "button": "クイック追加",
+    "title": "クイック追加",
+    "description": "使った金額、受け取った金額、移した金額を入力します。例: 84.37 Loblaws 食料品。読み取り結果の任意の部分を選ぶと変更できます。",
+    "inputLabel": "入力",
+    "placeholder": "例: 84.37 Loblaws 食料品",
+    "readAs": "読み取り結果",
+    "memoLabel": "説明:",
+    "reading": "入力を読み取っています...",
+    "readFailed": "入力を読み取れませんでした",
+    "tooLong": "この行は長すぎて読み取れません。短くしてから続けてください。",
+    "tryAgain": "再試行",
+    "pinRefused": {
+      "title": "選択した項目が利用できなくなりました",
+      "description": "チップで選択した口座、支払先、カテゴリがその後に閉鎖または削除されました。変更をクリアして、入力を読み取り直してください。",
+      "clearChanges": "変更をクリア"
+    },
+    "fullForm": "詳細フォーム",
+    "save": "保存",
+    "saveAndNew": "保存して新規",
+    "saveAndNewDescription": "保存して、次の入力のために入力欄をクリアします。",
+    "cannotSave": "この入力はこのままでは保存できません。「詳細フォーム」で完成させてください。",
+    "kinds": {
+      "payment": "支払い",
+      "deposit": "入金",
+      "transfer": "振替"
+    },
+    "fields": {
+      "kind": "種類"
+    },
+    "chipName": {
+      "typed": "{field}: {value}",
+      "guessed": "{field}: {value}、推測",
+      "assumed": "{field}: {value}、未入力",
+      "missing": "{field}: 不足",
+      "matches": "{field}: {value}、{count, plural, other {#件の一致}}",
+      "new": "{field}: {value}、新規の支払先"
+    },
+    "need": {
+      "missing": "不足",
+      "matches": "{count, plural, other {#件の一致}}",
+      "new": "新規"
+    },
+    "cleared": {
+      "payee": "支払先なし",
+      "category": "カテゴリなし"
+    },
+    "editor": {
+      "alternatives": "ほかの候補",
+      "done": "完了",
+      "categoryPlaceholder": "カテゴリを選択..."
+    },
+    "balance": {
+      "after": "{account}: 現在 {current}、保存後 {after}",
+      "movesOn": "{account}: 現在 {current}。残高は{date}に変わります。",
+      "current": "{account}: 現在 {current}",
+      "nowLabel": "現在",
+      "afterLabel": "保存後",
+      "movesOnNote": "{date} に変動"
+    },
+    "blockers": {
+      "missingAmount": "金額を入力してください。",
+      "zeroAmount": "金額をゼロにはできません。",
+      "amountPrecision": "金額の小数桁数が、口座の通貨で入力できる桁数を超えています。",
+      "missingAccount": "口座を選択してください。",
+      "ambiguousAccount": "複数の口座が一致します。1つ選択してください。",
+      "missingToAccount": "送金先の口座を選択してください。",
+      "sameAccount": "振替には異なる2つの口座が必要です。",
+      "amountTooLarge": "金額が1件の取引で扱える上限を超えています。",
+      "foreignCurrency": "金額が口座と異なる通貨です。入力するには「詳細フォーム」を使ってください。",
+      "crossCurrencyTransfer": "2つの口座の通貨が異なります。この振替には「詳細フォーム」を使ってください。",
+      "unknown": "この入力はここでは保存できません。「詳細フォーム」で完成させてください。"
+    },
+    "assumedNote": "破線のフィールドは入力されていません。自動で入力されたので、内容を確認してください。",
+    "hints": {
+      "enter": "Enterで保存",
+      "shiftEnter": "Shift Enterで保存して続けて入力",
+      "tab": "Tabでフィールドを移動",
+      "esc": "Escで閉じる"
+    }
+  },
+  "deleted": {
+    "title": "削除済みの取引",
+    "subtitle": "削除した取引の記録です。閲覧のみ可能です。",
+    "columns": {
+      "date": "日付",
+      "account": "口座",
+      "payee": "支払先",
+      "category": "カテゴリ",
+      "amount": "金額",
+      "deletedAt": "削除日時",
+      "deletedBy": "削除者",
+      "via": "経由",
+      "status": "状態"
+    },
+    "filters": {
+      "searchPlaceholder": "支払先、カテゴリ、説明で検索...",
+      "account": "口座",
+      "allAccounts": "すべての口座",
+      "from": "削除日(開始)",
+      "to": "削除日(終了)",
+      "showReplaced": "編集で置き換えられた行を表示"
+    },
+    "by": {
+      "self": "自分",
+      "delegate": "代理人",
+      "other": "別のユーザー"
+    },
+    "via": {
+      "app": "アプリ",
+      "api": "API",
+      "mcp": "MCP",
+      "assistant": "AIアシスタント",
+      "import": "インポート",
+      "bank_sync": "銀行同期",
+      "system": "システム"
+    },
+    "unknown": "不明",
+    "accountDeleted": "削除された口座",
+    "restoredAt": "{date}に復元",
+    "replaced": "編集で置き換え",
+    "deletedCaption": "{date}に{by}が{via}から削除",
+    "forbiddenTitle": "利用できません",
+    "forbiddenBody": "削除済みの取引は口座の所有者のみ表示できます。表示するには自分のデータに戻してください。",
+    "loadFailedTitle": "削除済みの取引を読み込めませんでした",
+    "loadFailedBody": "接続を確認して、もう一度お試しください。",
+    "tryAgain": "再試行",
+    "loading": "削除済みの取引を読み込み中...",
+    "emptyTitle": "削除済みの取引はありません",
+    "emptyBody": "削除した取引はここに表示されます。",
+    "itemName": "件の削除済み取引",
+    "count": "{count, plural, other {削除済みの取引 #件}}",
+    "filteredEmptyTitle": "これらの絞り込みに一致する削除済みの取引はありません",
+    "filteredEmptyBody": "絞り込みを変更または解除すると、さらに表示されます。",
+    "dateRangeHint": "「削除日(開始)」は「削除日(終了)」より後にできません。",
+    "accountsFailed": "口座を読み込めませんでした。",
+    "accountCategoryCaption": "{account} · {category}",
+    "amountWithCode": "{amount} {code}",
+    "viewLink": "削除済みの取引を表示"
+  },
+  "unsplitCashLeg": {
+    "title": "現金取引の分割を解除",
+    "question": "この投資取引の現金側は複数の行に分割されているため、分割を解除するまで投資取引を変更または削除できません。これらの行を削除しますか？金額は投資取引の金額のまま変わりません。",
+    "account": "口座",
+    "date": "日付",
+    "payee": "支払先",
+    "amount": "金額",
+    "amountUnchanged": "{amount}（変更なし）",
+    "linesRemoved": "削除される行",
+    "categoryLine": "{category}: {amount}",
+    "transferLine": "{account} との振替: {amount}",
+    "lineWithMemo": "{line}（{memo}）",
+    "uncategorized": "未分類",
+    "transferNote": "振替行の相手口座側の取引も一緒に削除されます。",
+    "reconciledNote": "この取引は照合済みです。分割を解除すると完了した照合が変わります。",
+    "cancel": "キャンセル",
+    "close": "閉じる",
+    "confirm": "分割を解除",
+    "loadFailed": "分割行を読み込めませんでした",
+    "success": "現金取引の分割を解除しました。変更をもう一度行ってください。",
+    "failed": "現金取引の分割を解除できませんでした",
+    "changedSincePreview": "明細が表示された後にこの取引が変更されたため、何も削除されませんでした。現在の明細を確認し、もう一度「分割を解除」を選択してください。",
+    "otherAccount": "別の口座",
+    "progress": "現金取引 {current} / {total}",
+    "reconciledLegNote": "振替明細とともに削除される {account} の取引は照合済みです。削除すると、その口座の完了した照合が変わります。"
+  },
+  "unknownAccount": "不明",
+  "scheduledActions": {
+    "title": "予定: {name}",
+    "intro": "請求・入金のスケジュールの{date}の回です。まだ記帳されていません。",
+    "overdueIntro": "この回は{date}が期日でしたが、まだ記帳もスキップもされていません。",
+    "occurrence": "この回のみ変更",
+    "occurrenceHint": "{date}の回のみを変更します。請求・入金で1回分を編集するのと同じです。",
+    "schedule": "スケジュール全体を変更",
+    "scheduleHint": "スケジュール自体を変更し、今後のすべての回に反映されます。",
+    "post": "今すぐ記帳",
+    "skip": "この回をスキップ",
+    "notOwn": "このスケジュールは口座の所有者のものです。所有者だけが自分の請求・入金ページから変更できます。",
+    "loadFailed": "予定の支払いを開けませんでした。もう一度お試しください。"
   }
 }

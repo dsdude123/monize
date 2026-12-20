@@ -2,15 +2,23 @@ import { EntityManager } from "typeorm";
 import { Transaction } from "../transactions/entities/transaction.entity";
 import { TransactionSplit } from "../transactions/entities/transaction-split.entity";
 import { BudgetCategory } from "./entities/budget-category.entity";
-import { getMonthEndYMD } from "../common/date-utils";
+import {
+  getMonthEndYMD,
+  localDateForColumn,
+  todayYMD,
+} from "../common/date-utils";
 import {
   queryCategorySpendingBuckets,
-  resolveCategorySpent,
+  resolveCategorySpentAggregate,
 } from "./budget-spending.util";
+import { FxAggregate } from "../common/fx-aggregate";
 
 /** What a per-month spending sweep knows, and what it could not convert. */
 export interface MonthlyCategorySpent {
-  /** categoryId -> calendar month (1-12) -> net spent in the budget currency. */
+  /**
+   * categoryId -> calendar month (1-12) -> net spent in the budget currency,
+   * unrounded: a caller reads it once at its own places (INV-REPORT-005).
+   */
   byCategory: Map<string, Map<number, number>>;
   /** Categories with a month that had a row with no rate: a subtotal. */
   incompleteCategoryIds: Set<string>;
@@ -24,15 +32,18 @@ export interface MonthlyCategorySpent {
  * own: signed net within the category, converted into the budget's currency,
  * the budget's excluded accounts left out, and a row with no rate reported
  * rather than added unconverted. A category with no row in a month has no entry
- * for it. One query on the caller's scoped manager.
+ * for it. One query on the caller's scoped manager. A float line has no
+ * category history of its own and is left out (docs/specs/budget-float-line.md
+ * section 12), so its reads never run here.
  */
 export async function queryMonthlyCategorySpent(
   m: EntityManager,
   userId: string,
   budgetCategories: BudgetCategory[],
-  today: Date = new Date(),
+  // The user's day (request or cron-context zone), never the server's.
+  today: Date = localDateForColumn(todayYMD()),
 ): Promise<MonthlyCategorySpent> {
-  const byCategory = new Map<string, Map<number, number>>();
+  const aggregates = new Map<string, Map<number, FxAggregate>>();
   const incompleteCategoryIds = new Set<string>();
   const pairs = new Set<string>();
 
@@ -45,7 +56,7 @@ export async function queryMonthlyCategorySpent(
     m.getRepository(Transaction),
     m.getRepository(TransactionSplit),
     userId,
-    budgetCategories,
+    budgetCategories.filter((bc) => bc.isFloat !== true),
     `${first.getFullYear()}-${String(first.getMonth() + 1).padStart(2, "0")}-01`,
     getMonthEndYMD(last.getFullYear(), last.getMonth() + 1),
     (txDate) => txDate.slice(0, 7),
@@ -64,18 +75,23 @@ export async function queryMonthlyCategorySpent(
       const incomplete = spending.incompleteCategoryIds.has(catId);
       if (!spending.spendingMap.has(catId) && !incomplete) continue;
       if (incomplete) incompleteCategoryIds.add(catId);
-      const monthMap = byCategory.get(catId) ?? new Map<number, number>();
-      byCategory.set(catId, monthMap);
-      monthMap.set(
-        month,
-        (monthMap.get(month) ?? 0) +
-          resolveCategorySpent(
-            bc,
-            spending.spendingMap,
-            spending.transferSpendingMap,
-          ),
-      );
+      const monthMap = aggregates.get(catId) ?? new Map<number, FxAggregate>();
+      aggregates.set(catId, monthMap);
+      const monthAgg = monthMap.get(month) ?? new FxAggregate();
+      monthAgg.merge(resolveCategorySpentAggregate(bc, spending));
+      monthMap.set(month, monthAgg);
     }
+  }
+
+  // Each month's lines folded exactly, then handed over unrounded.
+  const byCategory = new Map<string, Map<number, number>>();
+  for (const [catId, months] of aggregates) {
+    byCategory.set(
+      catId,
+      new Map(
+        [...months].map(([month, agg]) => [month, agg.unroundedSubtotal]),
+      ),
+    );
   }
 
   return {

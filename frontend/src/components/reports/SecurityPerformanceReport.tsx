@@ -3,7 +3,7 @@
 import { useState, useMemo, useRef } from 'react';
 import { useTranslations } from 'next-intl';
 import { useMainAccountName } from '@/hooks/useMainAccountName';
-import { gainLossColor, sumMoney } from '@/lib/format';
+import { gainLossColor, moneyDecimalsForCurrency, sumMoney } from '@/lib/format';
 import {
   baseInvestmentAction,
   incomeBaseKind,
@@ -34,6 +34,7 @@ import { useDateFormat } from '@/hooks/useDateFormat';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { useExchangeRates } from '@/hooks/useExchangeRates';
 import { ReportToolbarActions } from '@/components/reports/ReportToolbarActions';
+import { ReportToolbar } from '@/components/reports/ReportToolbar';
 import { SortableHeader } from '@/components/ui/SortableHeader';
 import { CAPTION_CLASS, CellLabel, PHONE_HEADER_CLASS, TH_CLASS } from '@/components/ui/Table';
 import type {
@@ -46,24 +47,22 @@ import { renderChartFlagDot, ChartFlagShadowFilter } from '@/components/investme
 import { buildTimeAxisTicks } from '@/lib/chart-time-axis';
 import { SecurityComparisonChart, SecurityComparisonChartHandle } from '@/components/reports/SecurityComparisonChart';
 import { MultiSelect, MultiSelectOption } from '@/components/ui/MultiSelect';
+import { useMarketIndexPicker } from '@/hooks/useMarketIndexPicker';
 import { DateRangeSelector } from '@/components/ui/DateRangeSelector';
-import { useDateRange } from '@/hooks/useDateRange';
-import { CHART_RANGES } from '@/lib/security-detail';
+import { useReportPeriod } from '@/hooks/useReportPeriod';
+import { useFinancialToday } from '@/hooks/useFinancialToday';
+import { rangeAnchor } from '@/lib/date-range';
+import { REPORT_RANGES_MARKET, isSteppablePeriod } from '@/lib/report-period';
+import { previousCalendarDay } from '@/components/investments/portfolio-change-baseline';
 import { MarketIndex } from '@/types/investment';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { SEGMENTED_GROUP_CLASS, segmentClass } from '@/components/ui/segmented-control';
+import { CHART_GRID_PROPS, CHART_TOOLTIP_CLASS } from '@/lib/chart-style';
+import { ChartActiveDot } from '@/components/ui/ChartActiveDot';
+import { ChartAreaGradient } from '@/components/ui/ChartAreaGradient';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 const MAX_PAGES = 50;
-
-/** Regions in the order the index picker groups them. */
-const INDEX_REGIONS = ['NORTH_AMERICA', 'EUROPE', 'ASIA_PACIFIC'] as const;
-
-/**
- * Marks a picker row as a region heading rather than an index. `MultiSelect`
- * puts a group's own value into the selection once every child is chosen, so
- * the two have to be told apart before the selection reaches the API.
- */
-const INDEX_GROUP_PREFIX = 'region:';
 
 type TradeSortField = 'date' | 'account' | 'action' | 'shares' | 'price' | 'total';
 type DividendSortField = 'date' | 'account' | 'type' | 'amount';
@@ -126,7 +125,6 @@ function sumDividends(rows: InvestmentTransaction[]): number {
 export function SecurityPerformanceReport() {
   const t = useTranslations('reports');
   const tc = useTranslations('common');
-  const ti = useTranslations('marketIndexes');
   const formatChartDate = useChartDateFormat();
   // Both history tables print a calendar date and a share count, so both go
   // through the preference seams -- `formatDate` for the date's arrangement and
@@ -148,41 +146,37 @@ export function SecurityPerformanceReport() {
   // the single-security deep dive (stats, tabs, PDF); two or more switch to the
   // performance-comparison chart. Empty shows the initial prompt.
   const [selectedSecurityIds, setSelectedSecurityIds] = useState<string[]>([]);
-  // Benchmarks overlaid on the chart. Selecting one switches to the
-  // percent-return comparison: an index level and a share price cannot share a
-  // currency axis, and giving each its own invites the reader to compare two
-  // independently-scaled lines.
-  const [selectedIndexCodes, setSelectedIndexCodes] = useState<string[]>([]);
   const [viewType, setViewType] = useState<'chart' | 'transactions' | 'dividends'>('chart');
   // The chart's window. Persisted per user, like the security detail page's.
-  const { dateRange, setDateRange, startDate, setStartDate, endDate, setEndDate, resolvedRange } =
-    useDateRange({
-      defaultRange: '1y',
-      storageKey: 'reports.security-performance.range',
-    });
+  const {
+    dateRange,
+    setDateRange,
+    startDate,
+    setStartDate,
+    endDate,
+    setEndDate,
+    resolvedRange: period,
+    periodNav,
+  } = useReportPeriod({
+    defaultRange: '1y',
+    storageKey: 'reports.security-performance.range',
+  });
+  // A calendar period is drawn from the close before it opens, so its first
+  // move is inside the chart (1D is that day's move: two closes). Custom and
+  // All open on their own first day.
+  const resolvedRange = useMemo(
+    () =>
+      isSteppablePeriod(dateRange) && period.start
+        ? { start: previousCalendarDay(period.start), end: period.end }
+        : period,
+    [dateRange, period],
+  );
   // Bumped on a manual price refresh so the comparison chart re-fetches its
   // (separately loaded) per-security price history.
   const [allRefreshKey, setAllRefreshKey] = useState(0);
   // Whether the comparison chart (which owns its own request) holds the
   // current selection's answer; it reports it, the toolbar below reads it.
   const [comparisonExportable, setComparisonExportable] = useState(false);
-  // The region rows in the index picker are grouping, not instruments:
-  // `MultiSelect` adds a group's own value to the selection once all its
-  // children are chosen, and sending `region:EUROPE` to the API would be
-  // rejected as an unknown index code. The prefix is this component's own
-  // construction (see `indexOptions`), so stripping it here needs no catalog.
-  const activeIndexCodes = useMemo(
-    () => selectedIndexCodes.filter((code) => !code.startsWith(INDEX_GROUP_PREFIX)),
-    [selectedIndexCodes],
-  );
-  const hasIndexOverlay = activeIndexCodes.length > 0;
-  // Two or more instruments on one chart, or one measured against a benchmark:
-  // either way the honest axis is percent return rebased to the window start.
-  const isComparison = selectedSecurityIds.length + activeIndexCodes.length > 1;
-  const isSingle = selectedSecurityIds.length === 1 && !hasIndexOverlay;
-  // The single selected security's id (empty in the prompt/comparison modes),
-  // which drives the per-security detail fetch and panels below.
-  const selectedSecurityId = isSingle ? selectedSecurityIds[0] : '';
   // Avg-cost bubble the user has temporarily dismissed, keyed by value (mirrors
   // the high/low flag bubbles) so it re-shows when a different security's avg
   // cost differs.
@@ -224,6 +218,20 @@ export function SecurityPerformanceReport() {
     () => baseData?.marketIndexes ?? [],
     [baseData],
   );
+  // Benchmarks overlaid on the chart. Selecting one switches to the
+  // percent-return comparison: an index level and a share price cannot share a
+  // currency axis, and giving each its own invites the reader to compare two
+  // independently-scaled lines.
+  const { indexOptions, selectedIndexCodes, setSelectedIndexCodes, activeIndexCodes } =
+    useMarketIndexPicker(marketIndexes);
+  const hasIndexOverlay = activeIndexCodes.length > 0;
+  // Two or more instruments on one chart, or one measured against a benchmark:
+  // either way the honest axis is percent return rebased to the window start.
+  const isComparison = selectedSecurityIds.length + activeIndexCodes.length > 1;
+  const isSingle = selectedSecurityIds.length === 1 && !hasIndexOverlay;
+  // The single selected security's id (empty in the prompt/comparison modes),
+  // which drives the per-security detail fetch and panels below.
+  const selectedSecurityId = isSingle ? selectedSecurityIds[0] : '';
 
   const selectedSecurity = securities.find((s) => s.id === selectedSecurityId);
 
@@ -236,46 +244,6 @@ export function SecurityPerformanceReport() {
         .sort((a, b) => a.symbol.localeCompare(b.symbol))
         .map((sec) => ({ value: sec.id, label: `${sec.symbol} - ${sec.name}` })),
     [securities],
-  );
-
-  /** An index's localized name, falling back to what the catalog called it. */
-  const indexLabel = (index: MarketIndex) => {
-    const key = `names.${index.code}` as Parameters<typeof ti>[0];
-    const localized = ti(key);
-    return localized === key ? index.defaultName : localized;
-  };
-
-  /**
-   * Benchmarks, grouped by region.
-   *
-   * **Every catalog entry is offered, including one we hold no prices for yet.**
-   * Hiding those looked like courtesy and was a deadlock: an index's history is
-   * fetched when it is first selected, so filtering on stored coverage meant a
-   * fresh deployment showed an empty picker and nothing could ever fill it. The
-   * comparison already answers an unpriced benchmark honestly -- it comes back
-   * in `excluded` with a reason -- which is the right place for that to be
-   * handled.
-   */
-  const indexOptions = useMemo<MultiSelectOption[]>(
-    () =>
-      INDEX_REGIONS.flatMap((region) => {
-        const inRegion = marketIndexes
-          .filter((index) => index.region === region)
-          .sort((a, b) => a.defaultName.localeCompare(b.defaultName));
-        if (inRegion.length === 0) return [];
-        return [
-          {
-            value: `${INDEX_GROUP_PREFIX}${region}`,
-            label: t(`securityPerformance.indexRegions.${region}` as Parameters<typeof t>[0]),
-            children: inRegion.map((index) => ({
-              value: index.code,
-              label: indexLabel(index),
-            })),
-          },
-        ];
-      }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [marketIndexes, t, ti],
   );
 
   const accountNameById = useMemo(() => {
@@ -350,13 +318,24 @@ export function SecurityPerformanceReport() {
   }, [holdings, selectedSecurityId]);
 
   // Performance stats
+  const today = useFinancialToday();
   const stats = useMemo(() => {
     if (!selectedHolding) return null;
 
     const costBasis = selectedHolding.costBasis;
     // An unpriced holding has an unknown value, not a value of 0 and a -100% return.
     const currentValue = selectedHolding.marketValue ?? null;
-    const totalReturn = currentValue === null ? null : currentValue - costBasis;
+    // The single difference of the two figures the cards show, worked out
+    // exactly at the currency's money precision: 1.0050 less 0.5000 is
+    // 0.5049999999999999 in doubles, which reads $0.50, where it is 0.505 and
+    // reads $0.51 (issue #2414).
+    const totalReturn =
+      currentValue === null
+        ? null
+        : sumMoney(
+            [currentValue, -costBasis],
+            moneyDecimalsForCurrency(selectedHolding.currencyCode),
+          );
     const totalReturnPercent =
       totalReturn === null ? null : costBasis > 0 ? (totalReturn / costBasis) * 100 : 0;
 
@@ -371,7 +350,7 @@ export function SecurityPerformanceReport() {
     const singleAcquisition = buyTx.length === 1 && transactions.length === 1;
     if (singleAcquisition && currentValue !== null && costBasis > 0) {
       const firstBuyDate = parseLocalDate(buyTx[0].transactionDate);
-      const daysDiff = differenceInDays(new Date(), firstBuyDate);
+      const daysDiff = differenceInDays(rangeAnchor({ today }), firstBuyDate);
       if (daysDiff > 365) {
         const years = daysDiff / 365.25;
         annualizedReturn = (Math.pow(currentValue / costBasis, 1 / years) - 1) * 100;
@@ -391,7 +370,7 @@ export function SecurityPerformanceReport() {
       symbol: selectedHolding.symbol,
       singleAcquisition,
     };
-  }, [selectedHolding, transactions]);
+  }, [selectedHolding, transactions, today]);
 
   // Price chart with buy/sell markers
   const chartData = useMemo((): PriceChartPoint[] => {
@@ -630,15 +609,9 @@ export function SecurityPerformanceReport() {
       {/* Security and benchmark selectors, and the chart's window -- always
           rendered so focus inside DateInput survives reloads. The load and
           error states belong to the body below, not to the whole report. */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4 space-y-4">
-        <div className="flex flex-wrap gap-4 items-center justify-between">
-          <div className="flex w-full flex-wrap gap-2 items-center sm:w-auto">
-            {/* From `sm` up, sized to their longest option rather than to the
-                current selection: these two sit in the toolbar, and a control
-                that stretches on every pick drags the range selector around
-                under the cursor. On a phone there is no room for that -- the
-                longest security name is wider than the screen -- so each takes
-                the full line and the selected name truncates. */}
+      <div className={`${CARD_CLASS} p-4`}>
+        <ReportToolbar
+          account={
             <div className="w-full sm:w-auto sm:min-w-[250px]">
               <MultiSelect
                 ariaLabel={t('securityPerformance.selectSecuritiesPlaceholder')}
@@ -649,16 +622,49 @@ export function SecurityPerformanceReport() {
                 sizeToLongestOption
               />
             </div>
-            <div className="w-full sm:w-auto sm:min-w-[250px]">
-              <MultiSelect
-                ariaLabel={t('securityPerformance.selectIndexesPlaceholder')}
-                options={indexOptions}
-                value={selectedIndexCodes}
-                onChange={setSelectedIndexCodes}
-                placeholder={t('securityPerformance.selectIndexesPlaceholder')}
-                sizeToLongestOption
+          }
+          dateRange={
+            <DateRangeSelector
+              ranges={REPORT_RANGES_MARKET}
+              value={dateRange}
+              onChange={setDateRange}
+              periodNav={periodNav}
+              showCustom
+              customStartDate={startDate}
+              onCustomStartDateChange={setStartDate}
+              customEndDate={endDate}
+              onCustomEndDateChange={setEndDate}
+              size="sm"
+            />
+          }
+          actions={
+            <>
+              {/* The export is disabled rather than absent until a security is
+                  picked: a button that appears on selection moves the row under
+                  the reader's thumb on a phone. */}
+              <ReportToolbarActions
+                onRefreshComplete={() => { reloadBase(); reloadDetail(); setAllRefreshKey((k) => k + 1); }}
+                onExportPdf={handleExportPdf}
+                disabled={exportUnavailable}
               />
-            </div>
+            </>
+          }
+        >
+          {/* From `sm` up, sized to their longest option rather than to the
+              current selection: these two sit in the toolbar, and a control
+              that stretches on every pick drags the range selector around
+              under the cursor. On a phone there is no room for that -- the
+              longest security name is wider than the screen -- so each takes
+              the full line and the selected name truncates. */}
+          <div className="w-full sm:w-auto sm:min-w-[250px]">
+            <MultiSelect
+              ariaLabel={t('securityPerformance.selectIndexesPlaceholder')}
+              options={indexOptions}
+              value={selectedIndexCodes}
+              onChange={setSelectedIndexCodes}
+              placeholder={t('securityPerformance.selectIndexesPlaceholder')}
+              sizeToLongestOption
+            />
           </div>
           {isSingle && (
             <div
@@ -692,52 +698,30 @@ export function SecurityPerformanceReport() {
               </button>
             </div>
           )}
-          {/* The export is disabled rather than absent until a security is
-              picked: a button that appears on selection moves the row under
-              the reader's thumb on a phone. */}
-          <ReportToolbarActions
-            onRefreshComplete={() => { reloadBase(); reloadDetail(); setAllRefreshKey((k) => k + 1); }}
-            onExportPdf={handleExportPdf}
-            disabled={exportUnavailable}
-          />
-        </div>
-
-        {/*
-          The window governs the chart alone. The stats cards report the
-          position as it stands now and the tables are history records; scoping
-          either to a window would answer a question nobody asked -- a "cost
-          basis over the last month" is not a cost basis. The note says so
-          rather than leaving the reader to work it out.
-        */}
-        <div className="flex flex-wrap gap-3 items-center justify-between">
-          <DateRangeSelector
-            ranges={CHART_RANGES}
-            value={dateRange}
-            onChange={setDateRange}
-            showCustom
-            customStartDate={startDate}
-            onCustomStartDateChange={setStartDate}
-            customEndDate={endDate}
-            onCustomEndDateChange={setEndDate}
-            size="sm"
-          />
+          {/*
+            The window governs the chart alone. The stats cards report the
+            position as it stands now and the tables are history records; scoping
+            either to a window would answer a question nobody asked -- a "cost
+            basis over the last month" is not a cost basis. The note says so
+            rather than leaving the reader to work it out.
+          */}
           <p className="text-xs text-gray-400 dark:text-gray-500">
             {t('securityPerformance.timeframeChartOnlyNote')}
           </p>
-        </div>
+        </ReportToolbar>
       </div>
 
       {error ? (
         <ReportError onRetry={reloadBase} />
       ) : isLoading ? (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
+        <div className={`${CARD_CLASS} p-6`}>
           <div className="space-y-4">
             <Skeleton className="h-8 w-1/3" />
             <Skeleton className="h-64 w-full" />
           </div>
         </div>
       ) : selectedSecurityIds.length + activeIndexCodes.length === 0 ? (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-8 text-center">
+        <div className={`${CARD_CLASS} p-8 text-center`}>
           <p className="text-gray-500 dark:text-gray-400">
             {t('securityPerformance.selectPrompt')}
           </p>
@@ -753,7 +737,7 @@ export function SecurityPerformanceReport() {
           onExportableChange={setComparisonExportable}
         />
       ) : isLoadingDetail ? (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
+        <div className={`${CARD_CLASS} p-6`}>
           <div className="space-y-4">
             <Skeleton className="h-8 w-1/3" />
             <Skeleton className="h-64 w-full" />
@@ -763,7 +747,7 @@ export function SecurityPerformanceReport() {
         <>
           {/* Security Info */}
           {selectedSecurity && (
-            <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+            <div className={`${CARD_CLASS} p-4`}>
               <div className="flex flex-wrap gap-6 items-center">
                 <div>
                   <div className="text-xl font-bold text-gray-900 dark:text-gray-100">{selectedSecurity.symbol}</div>
@@ -794,7 +778,7 @@ export function SecurityPerformanceReport() {
           {/* Stats Cards */}
           {stats && (
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-              <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+              <div className={`${CARD_CLASS} ui-rep-tile p-4`}>
                 <div className="text-sm text-gray-500 dark:text-gray-400">{t('securityPerformance.currentValue')}</div>
                 <div className="text-xl font-bold text-gray-900 dark:text-gray-100">
                   {stats.currentValue !== null ? formatCurrencyFull(stats.currentValue, displayCurrency) : '-'}
@@ -808,7 +792,7 @@ export function SecurityPerformanceReport() {
                   )}
                 </div>
               </div>
-              <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+              <div className={`${CARD_CLASS} ui-rep-tile p-4`}>
                 <div className="text-sm text-gray-500 dark:text-gray-400">{t('securityPerformance.costBasis')}</div>
                 <div className="text-xl font-bold text-gray-900 dark:text-gray-100">
                   {formatCurrencyFull(stats.costBasis, displayCurrency)}
@@ -834,7 +818,7 @@ export function SecurityPerformanceReport() {
                   </>
                 )}
               </div>
-              <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+              <div className={`${CARD_CLASS} ui-rep-tile p-4`}>
                 <div className="text-sm text-gray-500 dark:text-gray-400">{t('securityPerformance.annualizedReturn')}</div>
                 <div className={`text-xl font-bold ${stats.annualizedReturn !== null ? gainLossColor(stats.annualizedReturn) : 'text-gray-400'}`}>
                   {stats.annualizedReturn !== null
@@ -850,7 +834,7 @@ export function SecurityPerformanceReport() {
 
           {viewType === 'chart' ? (
             /* Price Chart */
-            <div ref={chartRef} className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 px-2 py-4 sm:p-6">
+            <div ref={chartRef} className={`${CARD_CLASS} px-2 py-4 sm:p-6`}>
               <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">
                 {t('securityPerformance.priceHistory', { symbol: selectedSecurity?.symbol ?? '' })}
               </h3>
@@ -859,13 +843,10 @@ export function SecurityPerformanceReport() {
                   <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                     <AreaChart data={chartData}>
                       <defs>
-                        <linearGradient id="priceGradient" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor={chartColors.primary} stopOpacity={0.3} />
-                          <stop offset="95%" stopColor={chartColors.primary} stopOpacity={0} />
-                        </linearGradient>
+                        <ChartAreaGradient id="priceGradient" color={chartColors.primary} />
                       </defs>
                       <ChartFlagShadowFilter />
-                      <CartesianGrid strokeDasharray="3 3" stroke={chartColors.grid} />
+                      <CartesianGrid {...CHART_GRID_PROPS} />
                       <XAxis
                         dataKey="ts"
                         type="number"
@@ -884,7 +865,7 @@ export function SecurityPerformanceReport() {
                           if (!active || !payload?.length) return null;
                           const d = payload[0].payload as PriceChartPoint;
                           return (
-                            <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg p-3">
+                            <div className={CHART_TOOLTIP_CLASS}>
                               <p className="font-medium text-gray-900 dark:text-gray-100">{d.label}</p>
                               <p className="text-sm text-blue-600 dark:text-blue-400">
                                 {t('securityPerformance.closePrice', { price: formatCurrencyFull(d.close, displayCurrency) })}
@@ -896,6 +877,7 @@ export function SecurityPerformanceReport() {
                         }}
                       />
                       <Area
+                        activeDot={ChartActiveDot}
                         type="monotone"
                         dataKey="close"
                         stroke={chartColors.primary}
@@ -973,7 +955,7 @@ export function SecurityPerformanceReport() {
             </div>
           ) : viewType === 'transactions' ? (
             /* Transaction History */
-            <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 overflow-hidden">
+            <div className={`${CARD_CLASS} overflow-hidden`}>
               <div className="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
                 <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100">
                   {t('securityPerformance.transactionHistory', { symbol: selectedSecurity?.symbol ?? '' })}
@@ -1084,7 +1066,7 @@ export function SecurityPerformanceReport() {
             </div>
           ) : (
             /* Dividend History */
-            <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 overflow-hidden">
+            <div className={`${CARD_CLASS} overflow-hidden`}>
               <div className="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
                 <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100">
                   {t('securityPerformance.dividendHistory', { symbol: selectedSecurity?.symbol ?? '' })}

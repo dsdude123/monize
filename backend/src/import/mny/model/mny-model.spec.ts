@@ -200,7 +200,7 @@ describe("mapInvestmentAction", () => {
     [MNY_ACTION.INTEREST, InvestmentAction.INTEREST],
     [MNY_ACTION.REINVEST, InvestmentAction.REINVEST],
     [MNY_ACTION.REINVEST_INTEREST, InvestmentAction.REINVEST_INTEREST],
-    [MNY_ACTION.CONTRIBUTION, InvestmentAction.REINVEST],
+    [MNY_ACTION.CONTRIBUTION, InvestmentAction.ADD_SHARES],
     [MNY_ACTION.REINVEST_ALT, InvestmentAction.REINVEST],
     [MNY_ACTION.CAPITAL_GAIN, InvestmentAction.CAPITAL_GAIN],
     [MNY_ACTION.ST_CAPITAL_GAINS_DIST, InvestmentAction.CAPITAL_GAIN_SHORT],
@@ -218,17 +218,17 @@ describe("mapInvestmentAction", () => {
     [MNY_ACTION.TRANSFER_IN, InvestmentAction.TRANSFER_IN],
     [MNY_ACTION.TRANSFER_OUT, InvestmentAction.TRANSFER_OUT],
   ])("maps act %p to %s", (act, expected) => {
-    expect(mapInvestmentAction(act, "msisam")).toBe(expected);
+    expect(mapInvestmentAction(act, "moneyPlus")).toBe(expected);
   });
 
   it("maps act 4 to INTEREST, never DIVIDEND", () => {
     // Money's "Interest" activity lands on tax reports as interest income
     // (issue #1149); while the code's name was unknown it imported as
     // DIVIDEND, which misfiled every fixed-income interest payment.
-    expect(mapInvestmentAction(MNY_ACTION.INTEREST, "msisam")).toBe(
+    expect(mapInvestmentAction(MNY_ACTION.INTEREST, "moneyPlus")).toBe(
       InvestmentAction.INTEREST,
     );
-    expect(mapInvestmentAction(MNY_ACTION.INTEREST, "msisam")).not.toBe(
+    expect(mapInvestmentAction(MNY_ACTION.INTEREST, "moneyPlus")).not.toBe(
       InvestmentAction.DIVIDEND,
     );
   });
@@ -239,13 +239,13 @@ describe("mapInvestmentAction", () => {
     // REINVEST/CAPITAL_GAIN/SELL at import time would lose the distinction
     // permanently -- the refinements behave like their base but keep the kind.
     expect(
-      mapInvestmentAction(MNY_ACTION.ST_CAPITAL_GAINS_DIST, "msisam"),
+      mapInvestmentAction(MNY_ACTION.ST_CAPITAL_GAINS_DIST, "moneyPlus"),
     ).not.toBe(InvestmentAction.CAPITAL_GAIN);
     expect(
-      mapInvestmentAction(MNY_ACTION.LT_CAPITAL_GAINS_DIST, "msisam"),
+      mapInvestmentAction(MNY_ACTION.LT_CAPITAL_GAINS_DIST, "moneyPlus"),
     ).not.toBe(InvestmentAction.CAPITAL_GAIN);
     expect(
-      mapInvestmentAction(MNY_ACTION.REINVEST_INTEREST, "msisam"),
+      mapInvestmentAction(MNY_ACTION.REINVEST_INTEREST, "moneyPlus"),
     ).not.toBe(InvestmentAction.REINVEST);
   });
 
@@ -253,7 +253,7 @@ describe("mapInvestmentAction", () => {
     // "Redeem CD/Bond" is a disposal with real proceeds -- the cash figure,
     // accrued interest included, has to reach the cash sleeve. REMOVE_SHARES
     // would zero the total and lose the proceeds (issue #1149).
-    expect(mapInvestmentAction(MNY_ACTION.REDEEM_CD_BOND, "msisam")).toBe(
+    expect(mapInvestmentAction(MNY_ACTION.REDEEM_CD_BOND, "moneyPlus")).toBe(
       InvestmentAction.REDEEM,
     );
   });
@@ -261,11 +261,11 @@ describe("mapInvestmentAction", () => {
   it("maps act 16 to REMOVE_SHARES, never SELL", () => {
     // Mapping it to SELL closes lots against a fabricated sale price and
     // corrupts average cost -- PR #192 issue 4.
-    expect(mapInvestmentAction(MNY_ACTION.REMOVE_SHARES_LEGACY, "msisam")).toBe(
-      InvestmentAction.REMOVE_SHARES,
-    );
     expect(
-      mapInvestmentAction(MNY_ACTION.REMOVE_SHARES_LEGACY, "msisam"),
+      mapInvestmentAction(MNY_ACTION.REMOVE_SHARES_LEGACY, "moneyPlus"),
+    ).toBe(InvestmentAction.REMOVE_SHARES);
+    expect(
+      mapInvestmentAction(MNY_ACTION.REMOVE_SHARES_LEGACY, "moneyPlus"),
     ).not.toBe(InvestmentAction.SELL);
   });
 
@@ -276,7 +276,7 @@ describe("mapInvestmentAction", () => {
       // lot, and nothing names them, so nothing says what they do to a
       // position. They are skipped and warned about rather than guessed at.
       // (10 sat in this list until issue #1149 named it "Reinvest Interest".)
-      expect(mapInvestmentAction(act, "msisam")).toBeNull();
+      expect(mapInvestmentAction(act, "moneyPlus")).toBeNull();
     },
   );
 
@@ -285,10 +285,10 @@ describe("mapInvestmentAction", () => {
     // LOT disagrees -- act 1 opens 3,520 lots in the maintainer's file and
     // closes none -- so every purchase imported as a sale, no cash ever left
     // a brokerage sleeve, and holdings replayed negative.
-    expect(mapInvestmentAction(MNY_ACTION.BUY, "msisam")).toBe(
+    expect(mapInvestmentAction(MNY_ACTION.BUY, "moneyPlus")).toBe(
       InvestmentAction.BUY,
     );
-    expect(mapInvestmentAction(MNY_ACTION.BUY, "msisam")).not.toBe(
+    expect(mapInvestmentAction(MNY_ACTION.BUY, "moneyPlus")).not.toBe(
       InvestmentAction.SELL,
     );
   });
@@ -301,13 +301,13 @@ describe("mapInvestmentAction", () => {
       MNY_ACTION.CONTRIBUTION,
       MNY_ACTION.TRANSFER_IN,
     ]) {
-      expect(mapInvestmentAction(act, "msisam")).not.toBeNull();
+      expect(mapInvestmentAction(act, "moneyPlus")).not.toBeNull();
       expect([
         InvestmentAction.BUY,
         InvestmentAction.REINVEST,
         InvestmentAction.TRANSFER_IN,
         InvestmentAction.ADD_SHARES,
-      ]).toContain(mapInvestmentAction(act, "msisam"));
+      ]).toContain(mapInvestmentAction(act, "moneyPlus"));
     }
   });
 
@@ -321,45 +321,46 @@ describe("mapInvestmentAction", () => {
         InvestmentAction.SELL,
         InvestmentAction.REMOVE_SHARES,
         InvestmentAction.TRANSFER_OUT,
-      ]).toContain(mapInvestmentAction(act, "msisam"));
+      ]).toContain(mapInvestmentAction(act, "moneyPlus"));
     }
   });
 
   it("flags the inferred action codes so mappers can warn", () => {
     // act 4 is deliberately absent: its cash-only behaviour was measured on
     // both Money Plus files and issue #1149 supplied Money's name for it, so
-    // nothing about it is assumed any more. The issue-#1149 family (10, 24,
-    // 26, 27, 29, 30) stays flagged until a file measures its TRN_INV shape.
+    // nothing about it is assumed any more. So are 27 and 29: issue #2962's
+    // Money Plus file stores them exactly as it stores act 9. The rest of the
+    // issue-#1149 family (10, 24, 26, 30) stays flagged until a file measures
+    // its TRN_INV shape.
     expect([...MNY_UNCONFIRMED_ACTIONS].sort((a, b) => a - b)).toEqual([
       MNY_ACTION.REINVEST_ALT,
       MNY_ACTION.REINVEST_INTEREST,
-      MNY_ACTION.CONTRIBUTION,
       MNY_ACTION.CAPITAL_GAIN,
       MNY_ACTION.ST_CAPITAL_GAINS_DIST,
       MNY_ACTION.LT_CAPITAL_GAINS_DIST,
-      MNY_ACTION.REINVEST_ST_CAPITAL_GAINS,
-      MNY_ACTION.REINVEST_LT_CAPITAL_GAINS,
       MNY_ACTION.REDEEM_CD_BOND,
     ]);
   });
 
   it("knows that cash distributions carry no TRN_INV row", () => {
     // Iterating TRN_INV instead of TRN drops every cash dividend.
-    expect(hasInvestmentDetail(MNY_ACTION.DIVIDEND, "msisam")).toBe(false);
-    expect(hasInvestmentDetail(MNY_ACTION.INTEREST, "msisam")).toBe(false);
+    expect(hasInvestmentDetail(MNY_ACTION.DIVIDEND, "moneyPlus")).toBe(false);
+    expect(hasInvestmentDetail(MNY_ACTION.INTEREST, "moneyPlus")).toBe(false);
     expect(
-      hasInvestmentDetail(MNY_ACTION.ST_CAPITAL_GAINS_DIST, "msisam"),
+      hasInvestmentDetail(MNY_ACTION.ST_CAPITAL_GAINS_DIST, "moneyPlus"),
     ).toBe(false);
     expect(
-      hasInvestmentDetail(MNY_ACTION.LT_CAPITAL_GAINS_DIST, "msisam"),
+      hasInvestmentDetail(MNY_ACTION.LT_CAPITAL_GAINS_DIST, "moneyPlus"),
     ).toBe(false);
-    expect(hasInvestmentDetail(MNY_ACTION.BUY, "msisam")).toBe(true);
-    expect(hasInvestmentDetail(MNY_ACTION.SELL, "msisam")).toBe(true);
+    expect(hasInvestmentDetail(MNY_ACTION.BUY, "moneyPlus")).toBe(true);
+    expect(hasInvestmentDetail(MNY_ACTION.SELL, "moneyPlus")).toBe(true);
     // The reinvested distributions buy shares, so their detail is expected.
-    expect(hasInvestmentDetail(MNY_ACTION.REINVEST_INTEREST, "msisam")).toBe(
+    expect(hasInvestmentDetail(MNY_ACTION.REINVEST_INTEREST, "moneyPlus")).toBe(
       true,
     );
-    expect(hasInvestmentDetail(MNY_ACTION.REDEEM_CD_BOND, "msisam")).toBe(true);
+    expect(hasInvestmentDetail(MNY_ACTION.REDEEM_CD_BOND, "moneyPlus")).toBe(
+      true,
+    );
   });
 });
 
@@ -429,18 +430,20 @@ describe("isIncomeCategoryType", () => {
   });
 
   it.each([[MNY_CATEGORY_TYPE.ROOT], [7]])(
-    "returns null for lType %p so the caller walks to the root",
+    "returns null for lType %p, which says nothing of the side",
     (categoryType) => {
       expect(isIncomeCategoryType(categoryType)).toBeNull();
     },
   );
 
   it("agrees with the root ancestor for every category in every fixture", () => {
-    // The evidence behind the constant: categories across four Money vintages,
+    // The evidence behind the constant: categories across five Money vintages,
     // no crossover between the lType groups and the two roots. Money names
-    // the roots in the file's language: `sample-money99.mny` is Spanish.
-    const INCOME_ROOT_NAMES = new Set(["INCOME", "INGRESOS"]);
+    // the roots in the file's language: `sample-money99.mny` is Spanish and
+    // `sample-money2000-de.mny` German.
+    const INCOME_ROOT_NAMES = new Set(["INCOME", "INGRESOS", "EINNAHMEN"]);
     let checked = 0;
+    const crossovers: string[] = [];
 
     for (const fixture of ALL_FIXTURES) {
       const { categories } = tablesOf(fixture).reference;
@@ -456,16 +459,27 @@ describe("isIncomeCategoryType", () => {
 
         const fromType = isIncomeCategoryType(category.categoryType);
         if (fromType !== null) {
-          expect(fromType).toBe(INCOME_ROOT_NAMES.has(root.name));
+          if (fromType !== INCOME_ROOT_NAMES.has(root.name)) {
+            crossovers.push(`${fixture}:${category.name}`);
+          }
           checked++;
         } else {
-          // Only the roots themselves are unclassifiable.
+          // The roots are unclassifiable, and so is the odd category Money
+          // seeded without a type: German Money 2000's `Zins`, under
+          // Einnahmen. The mapper has to infer those.
           expect(category.categoryType).toBe(MNY_CATEGORY_TYPE.ROOT);
         }
       }
     }
 
     expect(checked).toBeGreaterThan(300);
+    // One crossover in Money's seeded tree: German Money 2000 files its
+    // `Versicherung` (insurance) under Ausgaben with an income code, in both
+    // German files.
+    expect(crossovers).toEqual([
+      "money2000De:Versicherung",
+      "money2000DeInvestments:Versicherung",
+    ]);
   });
 });
 
@@ -523,9 +537,25 @@ describe("mapFrequency", () => {
     // EVERY2YEARS were added for the last two picker entries that had no type.
     // A frequency added here without a Money cadence, or a cadence that starts
     // sharing a type with another, shows up as a duplicate or a gap.
+    // CUSTOM is the one Monize frequency Money has no cadence for: a rule of
+    // chosen days has no fixed cycle (`FREQUENCY_CYCLE_DAYS.CUSTOM` is 0), so
+    // no `(frq, cFrqInst)` pair can name it.
     expect(MONEY_CADENCES.map((row) => row[3]).sort()).toEqual(
-      Object.keys(FREQUENCY_CYCLE_DAYS).sort(),
+      Object.keys(FREQUENCY_CYCLE_DAYS)
+        .filter((frequency) => frequency !== FrequencyType.CUSTOM)
+        .sort(),
     );
+  });
+
+  it("never maps a Money cadence to CUSTOM, which has no cycle", () => {
+    expect(FREQUENCY_CYCLE_DAYS.CUSTOM).toBe(0);
+    for (const unit of Object.values(MNY_FREQUENCY)) {
+      for (const rate of [0.25, 0.5, 1, 2, 3, 4, 52, 365]) {
+        expect(mapFrequency(unit, rate)?.frequency).not.toBe(
+          FrequencyType.CUSTOM,
+        );
+      }
+    }
   });
 
   it("reads cFrqInst as a rate, not as an interval (twice a month)", () => {

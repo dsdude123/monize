@@ -60,6 +60,19 @@ describe("usePortfolioPeriodResult", () => {
     );
   });
 
+  it("asks nothing while skipped, and asks once it is not", async () => {
+    const { result: hook, rerender } = renderHook(
+      ({ skip }) => usePortfolioPeriodResult({ ...base, range: "1y", skip }),
+      { initialProps: { skip: true } },
+    );
+    expect(hook.current.periodResult).toBeNull();
+    expect(netWorthApi.getInvestmentsPeriodResult).not.toHaveBeenCalled();
+
+    rerender({ skip: false });
+    await waitFor(() => expect(hook.current.periodResult).not.toBeNull());
+    expect(netWorthApi.getInvestmentsPeriodResult).toHaveBeenCalledTimes(1);
+  });
+
   it("names the window rather than dating it, so the drawn window cannot widen it", async () => {
     // The chart DRAWS 1Y from a day before the anniversary so the first
     // plotted close precedes the year. Measuring over that window reports a
@@ -189,9 +202,8 @@ describe("usePortfolioPeriodResult", () => {
         range: "1y",
       }),
     );
-    await waitFor(() =>
-      expect(netWorthApi.getInvestmentsPeriodResult).toHaveBeenCalled(),
-    );
+    expect(hook.current.failed).toBe(false);
+    await waitFor(() => expect(hook.current.failed).toBe(true));
     expect(hook.current.periodResult).toBeNull();
   });
 
@@ -213,6 +225,54 @@ describe("usePortfolioPeriodResult", () => {
     );
     range = "3m";
     rerender();
+    expect(hook.current.periodResult).toBeNull();
+  });
+
+  it("keeps the previous answer while a reload of the same window is in flight", async () => {
+    let reloadKey = 0;
+    const { result: hook, rerender } = renderHook(() =>
+      usePortfolioPeriodResult({ ...base, range: "1y", reloadKey }),
+    );
+    await waitFor(() =>
+      expect(hook.current.periodResult?.valueChange).toBe(10000),
+    );
+
+    // A price refresh moved the key: the figure on screen stays until the
+    // new answer lands, rather than dropping back to its placeholder.
+    let answer: (value: PortfolioPeriodResult) => void = () => {};
+    vi.mocked(netWorthApi.getInvestmentsPeriodResult).mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    reloadKey = 1;
+    rerender();
+    expect(netWorthApi.getInvestmentsPeriodResult).toHaveBeenCalledTimes(2);
+    expect(hook.current.periodResult?.valueChange).toBe(10000);
+    expect(hook.current.failed).toBe(false);
+
+    answer(result({ valueChange: 12000 }));
+    await waitFor(() =>
+      expect(hook.current.periodResult?.valueChange).toBe(12000),
+    );
+  });
+
+  it("does not carry a failed answer into a reload", async () => {
+    vi.mocked(netWorthApi.getInvestmentsPeriodResult).mockRejectedValue(
+      new Error("period unavailable"),
+    );
+    let reloadKey = 0;
+    const { result: hook, rerender } = renderHook(() =>
+      usePortfolioPeriodResult({ ...base, range: "1y", reloadKey }),
+    );
+    await waitFor(() => expect(hook.current.failed).toBe(true));
+
+    vi.mocked(netWorthApi.getInvestmentsPeriodResult).mockImplementation(
+      () => new Promise(() => {}),
+    );
+    reloadKey = 1;
+    rerender();
+    expect(hook.current.failed).toBe(false);
     expect(hook.current.periodResult).toBeNull();
   });
 

@@ -1,5 +1,8 @@
-import { Injectable } from "@nestjs/common";
-import { describeSkippedRows } from "../../common/bulk-create.types";
+import { Injectable, Logger } from "@nestjs/common";
+import {
+  bulkSkipReason,
+  describeSkippedRows,
+} from "../../common/bulk-create.types";
 import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/server";
 import type {
@@ -24,8 +27,9 @@ import {
 } from "../../securities/investment-transactions.service";
 import { InvestmentAction } from "../../securities/entities/investment-transaction.entity";
 import {
-  SECURITY_EXCHANGES,
+  SECURITY_ACTIVE_FILTERS,
   SECURITY_TYPES,
+  SecurityActiveFilter,
 } from "../../securities/security-enums";
 import { AiRelayService } from "../../ai/relay/ai-relay.service";
 import { AiActionBuilderService } from "../../ai/actions/ai-action-builder.service";
@@ -33,8 +37,23 @@ import {
   ApprovalMode,
   PendingAiAction,
   BondRedemptionSplitPreview,
+  CreateInvestmentTransactionsDescriptor,
   resolveApprovalMode,
 } from "../../ai/actions/ai-action.types";
+import {
+  createInvestmentCommitArgs,
+  updateInvestmentCommitArgs,
+} from "../../ai/actions/investment-commit-args";
+import {
+  INVESTMENT_TOOL_CATEGORY_MAX_LENGTH,
+  type InvestmentChargePreviewLine,
+  type ToolChargeLineInput,
+} from "../../securities/investment-tool-charges";
+import { InvestmentChargeKind } from "../../securities/entities/investment-transaction-charge.entity";
+import {
+  INVESTMENT_CHARGE_MEMO_MAX_LENGTH,
+  MAX_INVESTMENT_CHARGE_LINES,
+} from "../../securities/investment-charges.util";
 import { RELAY_PREVIEW_SHOWN, emitRelayCard } from "../mcp-relay-confirm";
 import {
   resolveUserContext,
@@ -71,10 +90,17 @@ import {
   numberArg,
   booleanArg,
   bondSeriesCodeSchema,
+  securityExchangeArg,
 } from "../../common/tool-schemas";
 import { TRANSACTION_NOTE_MAX_LENGTH } from "../../common/transaction-note";
 
 type ManageInvOperation = "create" | "update" | "delete";
+
+/** The confirmation line for an edit that (de)activates; empty when it does not. */
+function activeStateLine(isActive: boolean | undefined): string {
+  if (isActive === undefined) return "";
+  return `\nStatus: ${isActive ? "Active" : "Inactive"}`;
+}
 type ManageSecOperation = "create" | "update" | "delete" | "list";
 
 interface ManageInvItem {
@@ -91,6 +117,8 @@ interface ManageInvItem {
   exchangeRate?: number;
   description?: string;
   bondSeriesCode?: string;
+  charges?: ToolChargeLineInput[];
+  incomeCategory?: string | null;
   // update / delete
   transactionId?: string;
 }
@@ -102,6 +130,8 @@ interface ManageSecItem {
   securityType?: string;
   exchange?: string;
   isFavourite?: boolean;
+  // update only: false deactivates, true reactivates.
+  isActive?: boolean;
   currencyCode?: string;
   // update only: manual country allocation, weights as PERCENTAGES (0-100).
   countryWeightings?: { name: string; weight: number }[];
@@ -112,6 +142,8 @@ interface ManageSecItem {
 
 @Injectable()
 export class McpInvestmentsTools {
+  private readonly logger = new Logger(McpInvestmentsTools.name);
+
   constructor(
     private readonly portfolioService: PortfolioService,
     private readonly investmentTransactionsService: InvestmentTransactionsService,
@@ -130,12 +162,9 @@ export class McpInvestmentsTools {
         title: "Portfolio summary",
         annotations: READ_ONLY,
         description:
-          "Portfolio overview: holdings, cost basis, gains and allocation, " +
-          "plus a per-account breakdown in holdingsByAccount -- so use it for " +
-          "single-account holdings questions too. Check valuationComplete " +
-          "before quoting any total: false means a price or an exchange rate " +
-          "was unavailable, and the figure is a subtotal, not a total. " +
-          "includeLookThrough adds country and asset-class exposure.",
+          "Holdings, gains, allocation, holdingsByAccount per account. " +
+          "A total* is null if unknown; its partial sum is known*Subtotal. " +
+          "includeLookThrough adds country/asset-class exposure.",
         inputSchema: z.object({
           accountNames: z
             .array(z.string().max(100))
@@ -181,8 +210,8 @@ export class McpInvestmentsTools {
         title: "List investment transactions",
         annotations: READ_ONLY,
         description:
-          "Brokerage trades, income, splits, transfers and share adjustments " +
-          "by account, symbol, action and date, optionally grouped. A VOID " +
+          "Trades, income, splits, transfers and share adjustments " +
+          "by account, symbol, action and date. A VOID " +
           "row is listed but in no total. incomeByCurrency includes " +
           "reinvested income.",
         inputSchema: z.object({
@@ -192,7 +221,7 @@ export class McpInvestmentsTools {
             .array(z.string().max(100))
             .max(50)
             .optional()
-            .describe("Account names."),
+            .describe("Account names or IDs (open or closed)."),
           symbols: z
             .array(z.string().min(1).max(20))
             .max(50)
@@ -200,7 +229,7 @@ export class McpInvestmentsTools {
             .describe("Tickers, case-insensitive."),
           actions: z
             .array(z.nativeEnum(InvestmentAction))
-            .max(18)
+            .max(28)
             .optional()
             .describe("Narrow to these actions."),
           groupBy: z
@@ -220,6 +249,7 @@ export class McpInvestmentsTools {
           const accountFilter = await this.accountsService.resolveAccountFilter(
             user.userId,
             args.accountNames,
+            "historical",
           );
           if (accountFilter.error) return toolError(accountFilter.error);
           const accountIds = accountFilter.accountIds;
@@ -264,9 +294,7 @@ export class McpInvestmentsTools {
             .array(z.string().max(100))
             .max(50)
             .optional()
-            .describe(
-              "Optional investment account names (resolved internally).",
-            ),
+            .describe("Account names or IDs (open or closed)."),
           symbols: z
             .array(z.string().min(1).max(20))
             .max(50)
@@ -289,6 +317,7 @@ export class McpInvestmentsTools {
           const accountFilter = await this.accountsService.resolveAccountFilter(
             user.userId,
             args.accountNames,
+            "historical",
           );
           if (accountFilter.error) return toolError(accountFilter.error);
           const accountIds = accountFilter.accountIds;
@@ -328,10 +357,11 @@ export class McpInvestmentsTools {
             .min(1)
             .max(100)
             .describe("Ticker symbol or company name to look up."),
-          exchange: z
-            .enum(SECURITY_EXCHANGES)
+          exchange: securityExchangeArg()
             .optional()
-            .describe("Narrows the search. Omit to search everywhere."),
+            .describe(
+              "An exchange code, e.g. NYSE, TSX, LSE; narrows the search. Omit to search everywhere.",
+            ),
           provider: z
             .enum(["yahoo", "msn", "auto"])
             .optional()
@@ -367,23 +397,22 @@ export class McpInvestmentsTools {
         title: "Manage securities",
         annotations: WRITE,
         description:
-          "List, create, edit or delete securities. list takes accountName " +
-          "(name or id) and returns what it holds, with no items. A create " +
-          "is validated against the price provider, which supplies the " +
-          "official symbol, name, exchange, type and currency -- do not " +
-          "invent them; pass `exchange` only to disambiguate a symbol listed " +
-          "in more than one place. An update identifies the security by " +
-          "symbol or name. A delete fails while it has holdings or " +
-          "transactions.",
+          "List, create, edit or delete securities. list (no items) returns " +
+          "accountName's holdings, else every security; status filters by state. " +
+          "A create is looked up with the price provider, " +
+          "which supplies symbol, name, exchange, type and currency (never " +
+          "invent them); pass `exchange` only for a dual-listed symbol. An " +
+          "update finds it by symbol or name; isActive false deactivates, " +
+          "refused while shares are held. A delete fails while it has " +
+          "holdings or transactions.",
         inputSchema: z.object({
-          operation: z
-            .enum(["list", "create", "update", "delete"])
-            .describe("list: accountName's holdings. Others: every item."),
+          operation: z.enum(["list", "create", "update", "delete"]),
           accountName: z
             .string()
             .max(100)
             .optional()
             .describe("list: name or id."),
+          status: z.enum(SECURITY_ACTIVE_FILTERS).optional(),
           items: z
             .array(
               z.object({
@@ -399,14 +428,16 @@ export class McpInvestmentsTools {
                   .max(100)
                   .optional()
                   .describe("update/delete: ticker or name."),
-                exchange: z
-                  .enum(SECURITY_EXCHANGES)
+                exchange: securityExchangeArg()
                   .optional()
-                  .describe("create: disambiguates. update: the new one."),
+                  .describe(
+                    "An exchange code, e.g. NYSE, TSX, LSE. create: disambiguates. update: the new one.",
+                  ),
                 securityType: z.enum(SECURITY_TYPES).optional(),
                 isFavourite: booleanArg()
                   .optional()
                   .describe("Pin to favourites."),
+                isActive: booleanArg().optional(),
                 currencyCode: z
                   .string()
                   .regex(/^[A-Za-z]{3}$/)
@@ -420,9 +451,7 @@ export class McpInvestmentsTools {
                         .min(1)
                         .max(100)
                         .describe("Country name, canonical where possible."),
-                      weight: numberArg(z.number().min(0).max(100)).describe(
-                        "Percent, 0-100.",
-                      ),
+                      weight: numberArg(z.number().min(0).max(100)),
                     }),
                   )
                   .max(60)
@@ -438,9 +467,7 @@ export class McpInvestmentsTools {
                         .min(1)
                         .max(100)
                         .describe("Asset class name, free text."),
-                      weight: numberArg(z.number().min(0).max(100)).describe(
-                        "Percent, 0-100.",
-                      ),
+                      weight: numberArg(z.number().min(0).max(100)),
                     }),
                   )
                   .max(60)
@@ -470,9 +497,10 @@ export class McpInvestmentsTools {
 
         if (operation === "list") {
           try {
-            return await this.listSecuritiesInAccount(
+            return await this.listSecurities(
               user.userId,
               args.accountName,
+              (args.status ?? "all") as SecurityActiveFilter,
             );
           } catch (err: unknown) {
             return safeToolError(err);
@@ -571,11 +599,39 @@ export class McpInvestmentsTools {
               price: numberArg(z.number().min(0).max(999999999999))
                 .optional()
                 .describe(
-                  "Price per share, or the total cash for an income row with no quantity.",
+                  "Price per share; with no quantity, a distribution's gross before fees and taxes.",
                 ),
               commission: numberArg(z.number().min(0).max(999999999999))
                 .optional()
-                .describe("Commission or fee. Defaults to 0."),
+                .describe(
+                  "Commission or fee, default 0. Taken off a distribution's deposit.",
+                ),
+              charges: z
+                .array(
+                  z.object({
+                    kind: z.nativeEnum(InvestmentChargeKind),
+                    amount: numberArg(z.number().min(0).max(999999999999)),
+                    category: z
+                      .string()
+                      .max(INVESTMENT_TOOL_CATEGORY_MAX_LENGTH)
+                      .optional(),
+                    memo: z
+                      .string()
+                      .max(INVESTMENT_CHARGE_MEMO_MAX_LENGTH)
+                      .optional(),
+                  }),
+                )
+                .max(MAX_INVESTMENT_CHARGE_LINES)
+                .optional()
+                .describe(
+                  "Fees and taxes (category: an Expense one), in place of commission. An update's replace the row's.",
+                ),
+              incomeCategory: z
+                .string()
+                .max(INVESTMENT_TOOL_CATEGORY_MAX_LENGTH)
+                .nullable()
+                .optional()
+                .describe("A distribution's Income category."),
               accruedInterest: numberArg(z.number().min(0).max(999999999999))
                 .optional()
                 .describe(
@@ -667,6 +723,8 @@ export class McpInvestmentsTools {
       exchangeRate: item.exchangeRate,
       description: item.description,
       bondSeriesCode: item.bondSeriesCode,
+      charges: item.charges,
+      incomeCategory: item.incomeCategory,
     };
   }
 
@@ -683,6 +741,8 @@ export class McpInvestmentsTools {
       exchangeRate: item.exchangeRate,
       description: item.description,
       bondSeriesCode: item.bondSeriesCode,
+      charges: item.charges,
+      incomeCategory: item.incomeCategory,
     };
   }
 
@@ -725,22 +785,8 @@ export class McpInvestmentsTools {
           "Cancelled: the confirmation was declined, so no investment transaction was created.",
         );
       }
-      const tx = await this.investmentTransactionsService.create(userId, {
-        accountId: preview.accountId,
-        action: preview.action,
-        transactionDate: preview.transactionDate,
-        securityId: preview.securityId ?? undefined,
-        fundingAccountId: preview.fundingAccountId ?? undefined,
-        quantity: preview.quantity ?? undefined,
-        price: preview.price ?? undefined,
-        commission: preview.commission,
-        accruedInterest: preview.accruedInterest,
-        exchangeRate: preview.exchangeRate,
-        description: preview.description ?? undefined,
-        bondInstrumentId: preview.bondInstrumentId ?? undefined,
-      });
-      await this.writeLimiter.record(userId, "create_investment_transaction");
-      return toolResult({ id: tx.id, date: tx.transactionDate, count: 1 });
+      const id = await this.commitCard(userId, action);
+      return toolResult({ id, date: preview.transactionDate, count: 1 });
     }
 
     const bulk =
@@ -790,22 +836,10 @@ export class McpInvestmentsTools {
         "Cancelled: the confirmation was declined, so nothing was created.",
       );
     }
+    const signed = action.descriptor as CreateInvestmentTransactionsDescriptor;
     const result = await this.investmentTransactionsService.createBulk(
       userId,
-      bulk.okPreviews.map((preview) => ({
-        accountId: preview.accountId,
-        action: preview.action,
-        transactionDate: preview.transactionDate,
-        securityId: preview.securityId ?? undefined,
-        fundingAccountId: preview.fundingAccountId ?? undefined,
-        quantity: preview.quantity ?? undefined,
-        price: preview.price ?? undefined,
-        commission: preview.commission,
-        accruedInterest: preview.accruedInterest,
-        exchangeRate: preview.exchangeRate,
-        description: preview.description ?? undefined,
-        bondInstrumentId: preview.bondInstrumentId ?? undefined,
-      })),
+      signed.rows.map((row) => createInvestmentCommitArgs(row)),
     );
     const skipped = [...bulk.skipped];
     for (const s of result.skipped) {
@@ -832,9 +866,8 @@ export class McpInvestmentsTools {
 
     if (single) {
       const preview =
-        await this.investmentTransactionsService.previewUpdateInvestmentTransaction(
+        await this.investmentTransactionsService.prepareUpdateInvestmentSingle(
           userId,
-          items[0].transactionId as string,
           this.toInvUpdateRow(items[0]),
         );
       const budget = await this.writeLimiter.reserve(userId, 1);
@@ -856,6 +889,7 @@ export class McpInvestmentsTools {
           "Apply this investment transaction edit?",
           ...this.editLines(preview),
         ].join("\n"),
+        action.descriptor,
       );
       if (isAsk(confirmation)) return confirmation.ask;
       if (confirmation === "declined") {
@@ -863,25 +897,8 @@ export class McpInvestmentsTools {
           "Cancelled: the confirmation was declined, so the investment transaction was not changed.",
         );
       }
-      const tx = await this.investmentTransactionsService.update(
-        userId,
-        preview.transactionId,
-        {
-          action: preview.action,
-          transactionDate: preview.transactionDate,
-          securityId: preview.securityId ?? undefined,
-          fundingAccountId: preview.fundingAccountId ?? undefined,
-          quantity: preview.quantity ?? undefined,
-          price: preview.price ?? undefined,
-          commission: preview.commission,
-          accruedInterest: preview.accruedInterest,
-          exchangeRate: preview.exchangeRate,
-          description: preview.description ?? undefined,
-          bondInstrumentId: preview.bondInstrumentId ?? undefined,
-        },
-      );
-      await this.writeLimiter.record(userId, "update_investment_transaction");
-      return toolResult({ id: tx.id, count: 1 });
+      const id = await this.commitCard(userId, action);
+      return toolResult({ id, count: 1 });
     }
 
     if (approvalMode === "individual") {
@@ -890,9 +907,8 @@ export class McpInvestmentsTools {
       for (let i = 0; i < items.length; i++) {
         try {
           const preview =
-            await this.investmentTransactionsService.previewUpdateInvestmentTransaction(
+            await this.investmentTransactionsService.prepareUpdateInvestmentSingle(
               userId,
-              items[i].transactionId as string,
               this.toInvUpdateRow(items[i]),
             );
           cards.push(
@@ -947,29 +963,36 @@ export class McpInvestmentsTools {
       return toolError(
         "Cancelled: the confirmation was declined, so nothing was changed.",
       );
+    // Best-effort per row, as the assistant's confirm is: a row that throws is
+    // skipped by its original item index and the other rows stay committed.
     const ids: string[] = [];
-    for (const row of bulk.okRows) {
-      const tx = await this.investmentTransactionsService.update(
-        userId,
-        row.transactionId,
-        {
-          action: row.action,
-          transactionDate: row.transactionDate,
-          securityId: row.securityId ?? undefined,
-          fundingAccountId: row.fundingAccountId ?? undefined,
-          quantity: row.quantity ?? undefined,
-          price: row.price ?? undefined,
-          commission: row.commission,
-          accruedInterest: row.accruedInterest,
-          exchangeRate: row.exchangeRate,
-          description: row.description ?? undefined,
-          bondInstrumentId: row.bondInstrumentId ?? undefined,
-        },
-      );
-      ids.push(tx.id);
+    const skipped = [...bulk.skipped];
+    for (let i = 0; i < bulk.okRows.length; i++) {
+      const row = bulk.okRows[i];
+      let txId: string;
+      try {
+        const tx = await this.investmentTransactionsService.update(
+          userId,
+          row.transactionId,
+          updateInvestmentCommitArgs(row),
+        );
+        txId = tx.id;
+      } catch (err) {
+        this.logger.warn(
+          `Bulk row ${bulk.okIndex[i]} skipped at commit: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        skipped.push({ index: bulk.okIndex[i], reason: bulkSkipReason(err) });
+        continue;
+      }
+      ids.push(txId);
       await this.writeLimiter.record(userId, "update_investment_transaction");
     }
-    return toolResult({ ids, count: ids.length, skipped: bulk.skipped });
+    if (ids.length === 0) {
+      return toolError(
+        `None of the investment transaction edits could be saved.${describeSkippedRows(skipped, items.length)}`,
+      );
+    }
+    return toolResult({ ids, count: ids.length, skipped });
   }
 
   private async manageInvDelete(
@@ -1008,6 +1031,7 @@ export class McpInvestmentsTools {
           `Type: ${preview.action}`,
           `Date: ${preview.transactionDate}`,
         ].join("\n"),
+        action.descriptor,
       );
       if (isAsk(confirmation)) return confirmation.ask;
       if (confirmation === "declined") {
@@ -1144,20 +1168,10 @@ export class McpInvestmentsTools {
     const d = card.descriptor;
     switch (d.type) {
       case "create_investment_transaction": {
-        const tx = await this.investmentTransactionsService.create(userId, {
-          accountId: d.accountId,
-          action: d.action,
-          transactionDate: d.transactionDate,
-          securityId: d.securityId ?? undefined,
-          fundingAccountId: d.fundingAccountId ?? undefined,
-          quantity: d.quantity ?? undefined,
-          price: d.price ?? undefined,
-          commission: d.commission,
-          accruedInterest: d.accruedInterest,
-          exchangeRate: d.exchangeRate,
-          description: d.description ?? undefined,
-          bondInstrumentId: d.bondInstrumentId ?? undefined,
-        });
+        const tx = await this.investmentTransactionsService.create(
+          userId,
+          createInvestmentCommitArgs(d),
+        );
         await this.writeLimiter.record(userId, "create_investment_transaction");
         return tx.id;
       }
@@ -1165,19 +1179,7 @@ export class McpInvestmentsTools {
         const tx = await this.investmentTransactionsService.update(
           userId,
           d.transactionId,
-          {
-            action: d.action,
-            transactionDate: d.transactionDate,
-            securityId: d.securityId ?? undefined,
-            fundingAccountId: d.fundingAccountId ?? undefined,
-            quantity: d.quantity ?? undefined,
-            price: d.price ?? undefined,
-            commission: d.commission,
-            accruedInterest: d.accruedInterest,
-            exchangeRate: d.exchangeRate,
-            description: d.description ?? undefined,
-            bondInstrumentId: d.bondInstrumentId ?? undefined,
-          },
+          updateInvestmentCommitArgs(d),
         );
         await this.writeLimiter.record(userId, "update_investment_transaction");
         return tx.id;
@@ -1225,6 +1227,9 @@ export class McpInvestmentsTools {
     accruedInterest?: number;
     bondSeriesCode?: string | null;
     redemptionSplit?: BondRedemptionSplitPreview | null;
+    grossAmount?: number | null;
+    chargeLines?: InvestmentChargePreviewLine[];
+    incomeCategoryName?: string | null;
   }): string[] {
     return ["Create this investment transaction?", ...this.editLines(preview)];
   }
@@ -1245,6 +1250,9 @@ export class McpInvestmentsTools {
     accruedInterest?: number;
     bondSeriesCode?: string | null;
     redemptionSplit?: BondRedemptionSplitPreview | null;
+    grossAmount?: number | null;
+    chargeLines?: InvestmentChargePreviewLine[];
+    incomeCategoryName?: string | null;
   }): string[] {
     const lines: string[] = [
       `Account: ${preview.accountName}`,
@@ -1261,7 +1269,19 @@ export class McpInvestmentsTools {
     }
     if (preview.quantity !== null) lines.push(`Quantity: ${preview.quantity}`);
     if (preview.price !== null) lines.push(`Price: ${preview.price}`);
+    if (preview.grossAmount !== null && preview.grossAmount !== undefined) {
+      lines.push(`Gross: ${preview.grossAmount}`);
+    }
+    // Each fee and tax the row will hold, then their sum (spec section 13).
+    for (const line of preview.chargeLines ?? []) {
+      const label = line.kind === "TAX" ? "Tax" : "Fee";
+      const named = [line.categoryName, line.memo].filter(Boolean).join(", ");
+      lines.push(`${label}: ${line.amount}${named ? ` (${named})` : ""}`);
+    }
     if (preview.commission) lines.push(`Commission: ${preview.commission}`);
+    if (preview.incomeCategoryName) {
+      lines.push(`Income category: ${preview.incomeCategoryName}`);
+    }
     if (preview.accruedInterest) {
       lines.push(`Accrued interest: ${preview.accruedInterest}`);
     }
@@ -1300,12 +1320,24 @@ export class McpInvestmentsTools {
   // manage_securities helpers
   // -------------------------------------------------------------------------
 
-  private async listSecuritiesInAccount(
+  private async listSecurities(
     userId: string,
     accountName: string | undefined,
+    status: SecurityActiveFilter,
   ) {
     if (!accountName?.trim()) {
-      return toolError("list needs accountName.");
+      const list = await this.securitiesService.listSecuritiesForLlm(
+        userId,
+        status,
+      );
+      return toolResult({
+        operation: "list",
+        status,
+        count: list.securities.length,
+        totalCount: list.totalCount,
+        truncated: list.truncated,
+        securities: list.securities,
+      });
     }
     const { match, candidates } =
       await this.accountsService.resolveBrokerageByNameOrId(
@@ -1322,10 +1354,12 @@ export class McpInvestmentsTools {
     const securities = await this.securitiesService.listSecuritiesInAccount(
       userId,
       match.id,
+      status,
     );
     return toolResult({
       operation: "list",
       account: match.name,
+      status,
       count: securities.length,
       securities,
     });
@@ -1347,6 +1381,7 @@ export class McpInvestmentsTools {
       securityType: item.securityType,
       exchange: item.exchange,
       isFavourite: item.isFavourite,
+      isActive: item.isActive,
       currencyCode: item.currencyCode,
       countryWeightings: item.countryWeightings,
       assetWeightings: item.assetWeightings,
@@ -1524,7 +1559,7 @@ export class McpInvestmentsTools {
         ctx,
         userId,
         action,
-        `Apply this security edit?\nSymbol: ${preview.symbol}\nType: ${preview.securityType ?? "(none)"}\nExchange: ${preview.exchange ?? "(none)"}\nCurrency: ${preview.currencyCode}`,
+        `Apply this security edit?\nSymbol: ${preview.symbol}\nType: ${preview.securityType ?? "(none)"}\nExchange: ${preview.exchange ?? "(none)"}\nCurrency: ${preview.currencyCode}${activeStateLine(preview.isActive)}`,
       );
       if (outcome === "relay") return toolResult(RELAY_PREVIEW_SHOWN);
       if (outcome === "declined")
@@ -1715,6 +1750,7 @@ export class McpInvestmentsTools {
       exchange: string | null;
       currencyCode: string;
       isFavourite: boolean;
+      isActive?: boolean;
       countryWeightings?: { name: string; weight: number }[] | null;
       assetWeightings?: { name: string; weight: number }[] | null;
     },
@@ -1727,6 +1763,9 @@ export class McpInvestmentsTools {
         exchange: preview.exchange ?? undefined,
         currencyCode: preview.currencyCode,
         isFavourite: preview.isFavourite,
+        ...(preview.isActive !== undefined
+          ? { isActive: preview.isActive }
+          : {}),
         countryWeightings: preview.countryWeightings ?? [],
         assetWeightings: preview.assetWeightings ?? [],
       },
@@ -1778,7 +1817,7 @@ export class McpInvestmentsTools {
       case "delete_security":
         return `Delete this security?\nSymbol: ${p.symbol}\nName: ${p.securityName}`;
       case "update_security":
-        return `Apply this security edit?\nSymbol: ${p.symbol}\nType: ${p.securityType ?? "(none)"}\nCurrency: ${p.securityCurrency}`;
+        return `Apply this security edit?\nSymbol: ${p.symbol}\nType: ${p.securityType ?? "(none)"}\nCurrency: ${p.securityCurrency}${activeStateLine(p.isActive)}`;
       default:
         return `Create this security?\nSymbol: ${p.symbol}\nName: ${p.securityName}\nCurrency: ${p.securityCurrency}`;
     }

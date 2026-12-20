@@ -1,3 +1,4 @@
+import { MONEY_SCALE, sumMoney } from "../common/round.util";
 import { InvestmentAction } from "./entities/investment-transaction.entity";
 
 /**
@@ -21,6 +22,11 @@ const BASE_ACTION_BY_REFINEMENT: ReadonlyMap<
   [InvestmentAction.CAPITAL_GAIN_SHORT, InvestmentAction.CAPITAL_GAIN],
   [InvestmentAction.CAPITAL_GAIN_LONG, InvestmentAction.CAPITAL_GAIN],
   [InvestmentAction.REDEEM, InvestmentAction.SELL],
+  [InvestmentAction.CAPITAL_GAIN_MEDIUM, InvestmentAction.CAPITAL_GAIN],
+  [InvestmentAction.REINVEST_CAPITAL_GAIN_MEDIUM, InvestmentAction.REINVEST],
+  [InvestmentAction.MISC_INCOME, InvestmentAction.DIVIDEND],
+  [InvestmentAction.SHORT_SELL, InvestmentAction.SELL],
+  [InvestmentAction.BUY_TO_COVER, InvestmentAction.BUY],
 ]);
 
 /**
@@ -31,6 +37,19 @@ export function baseInvestmentAction(
   action: InvestmentAction | string,
 ): InvestmentAction | string {
   return BASE_ACTION_BY_REFINEMENT.get(action) ?? action;
+}
+
+/**
+ * Every action whose base is one of `bases`, refinements included, for a
+ * list written over base actions (a raw-SQL `= ANY($n)`, a lookup set) that a
+ * new refinement must not fall out of.
+ */
+export function actionsWithBase(
+  bases: readonly (InvestmentAction | string)[],
+): InvestmentAction[] {
+  return Object.values(InvestmentAction).filter((action) =>
+    bases.includes(baseInvestmentAction(action)),
+  );
 }
 
 /**
@@ -65,10 +84,16 @@ export const INVESTMENT_REPLAY_ORDER_SQL =
  * Both legs of a transfer are written in one transaction, so `created_at` -- a
  * statement timestamp -- is identical on the pair and the SQL order between
  * them is whatever the plan happens to produce. The OUT leg has to be seen
- * first, because it is what tells the IN leg what the shares cost. Only the two
- * legs are reordered: the comparator returns 0 for everything else at the same
- * instant, and `sort` is stable, so nothing else moves. The input is not
- * modified.
+ * first, because it is what tells the IN leg what the shares cost. Only the
+ * legs are reordered: within one instant, the places the transfer legs hold are
+ * filled again with the OUT legs first and then the IN legs, each in the order
+ * they came, and every other row keeps its place. The input is not modified.
+ *
+ * Not a comparator that ranks every OUT leg ahead of every other row and every
+ * IN leg behind: that order is not transitive, so the sort was free to put an
+ * unrelated row of the same instant on the wrong side of a leg -- a cover of a
+ * short moved in ahead of the IN leg that hands over its credit, as one Money
+ * import writes them (`docs/specs/money-investment-activities.md` section 2.2).
  *
  * Every fold that hands a transferred-in lot the basis its source released
  * reads its rows through this, so the carry cannot depend on which leg the
@@ -81,20 +106,37 @@ export function orderTransferOutBeforeIn<
     action: InvestmentAction | string;
   },
 >(rows: readonly T[]): T[] {
-  const legRank = (action: InvestmentAction | string): number =>
-    action === InvestmentAction.TRANSFER_OUT
-      ? -1
-      : action === InvestmentAction.TRANSFER_IN
-        ? 1
-        : 0;
-  return [...rows].sort((a, b) => {
+  // Stable, so rows of one instant keep the order they came in.
+  const sorted = [...rows].sort((a, b) => {
     if (a.transactionDate !== b.transactionDate) {
       return a.transactionDate < b.transactionDate ? -1 : 1;
     }
-    const created = Number(a.createdAt) - Number(b.createdAt);
-    if (created !== 0) return created;
-    return legRank(a.action) - legRank(b.action);
+    return Number(a.createdAt) - Number(b.createdAt);
   });
+  const isLeg = (row: T) =>
+    row.action === InvestmentAction.TRANSFER_OUT ||
+    row.action === InvestmentAction.TRANSFER_IN;
+  const ordered: T[] = [];
+  let start = 0;
+  while (start < sorted.length) {
+    let end = start + 1;
+    while (
+      end < sorted.length &&
+      sorted[end].transactionDate === sorted[start].transactionDate &&
+      Number(sorted[end].createdAt) === Number(sorted[start].createdAt)
+    ) {
+      end += 1;
+    }
+    const run = sorted.slice(start, end);
+    const legs = [
+      ...run.filter((row) => row.action === InvestmentAction.TRANSFER_OUT),
+      ...run.filter((row) => row.action === InvestmentAction.TRANSFER_IN),
+    ];
+    let next = 0;
+    for (const row of run) ordered.push(isLeg(row) ? legs[next++] : row);
+    start = end;
+  }
+  return ordered;
 }
 
 /**
@@ -144,8 +186,8 @@ export function applyActionToQuantity(
     case InvestmentAction.SPLIT:
       return quantity > 0 ? currentQuantity * quantity : currentQuantity;
     default:
-      // DIVIDEND / INTEREST / CAPITAL_GAIN / RETURN_OF_CAPITAL move cash, not
-      // shares.
+      // DIVIDEND / INTEREST / CAPITAL_GAIN / RETURN_OF_CAPITAL / MISC_EXPENSE
+      // move cash, not shares; the OPTION_* events move neither.
       return currentQuantity;
   }
 }
@@ -168,7 +210,10 @@ export const SHARE_MOVING_ACTIONS: readonly InvestmentAction[] = [
   InvestmentAction.REINVEST_INTEREST,
   InvestmentAction.REINVEST_CAPITAL_GAIN_SHORT,
   InvestmentAction.REINVEST_CAPITAL_GAIN_LONG,
+  InvestmentAction.REINVEST_CAPITAL_GAIN_MEDIUM,
   InvestmentAction.REDEEM,
+  InvestmentAction.SHORT_SELL,
+  InvestmentAction.BUY_TO_COVER,
 ];
 
 /**
@@ -188,7 +233,10 @@ export const MARKET_PRICED_TRADE_ACTIONS: readonly InvestmentAction[] = [
   InvestmentAction.REINVEST_INTEREST,
   InvestmentAction.REINVEST_CAPITAL_GAIN_SHORT,
   InvestmentAction.REINVEST_CAPITAL_GAIN_LONG,
+  InvestmentAction.REINVEST_CAPITAL_GAIN_MEDIUM,
   InvestmentAction.REDEEM,
+  InvestmentAction.SHORT_SELL,
+  InvestmentAction.BUY_TO_COVER,
 ];
 
 /**
@@ -202,6 +250,8 @@ export const CASH_INCOME_ACTIONS: readonly InvestmentAction[] = [
   InvestmentAction.CAPITAL_GAIN,
   InvestmentAction.CAPITAL_GAIN_SHORT,
   InvestmentAction.CAPITAL_GAIN_LONG,
+  InvestmentAction.CAPITAL_GAIN_MEDIUM,
+  InvestmentAction.MISC_INCOME,
 ];
 
 /**
@@ -228,6 +278,10 @@ const INCOME_KIND_BY_REINVEST_ACTION: ReadonlyMap<
   [
     InvestmentAction.REINVEST_CAPITAL_GAIN_LONG,
     InvestmentAction.CAPITAL_GAIN_LONG,
+  ],
+  [
+    InvestmentAction.REINVEST_CAPITAL_GAIN_MEDIUM,
+    InvestmentAction.CAPITAL_GAIN_MEDIUM,
   ],
 ]);
 
@@ -274,9 +328,22 @@ export function reinvestedIncomeAmount(tx: {
 }
 
 /**
- * The income one row records, in the security's currency: a cash distribution's
- * `totalAmount`, a reinvested one's {@link reinvestedIncomeAmount}, and 0 for a
- * row that records no income.
+ * The income one row records, in the security's currency: the GROSS, what the
+ * security paid before any fee or tax came off it
+ * (`docs/specs/investment-charges.md` section 5.3, INV-CHARGE-002).
+ *
+ * A cash distribution's `totalAmount` is the net that was deposited, so its
+ * gross is `totalAmount + commission`, a sum of two stored money figures and
+ * never `quantity x price`. A reinvested distribution's is
+ * {@link reinvestedIncomeAmount}, which already holds its charges. 0 for a row
+ * that records no income.
+ *
+ * This is the figure for a surface that reports income: the Dividend Income
+ * and Security Performance reports, the investment report's Income, security
+ * detail dividends, the assistant's `incomeByCurrency`. A figure that measures
+ * a gain or a return reads {@link investmentIncomeReceived} instead: the
+ * charge of a cash distribution is in no cost basis, so a result that counted
+ * the gross would report money that never arrived.
  *
  * A legacy reinvest with neither a total nor a price counts 0: the cost basis
  * leaves the same row out (`acquisitionCost` returns `null`), and a gain read
@@ -284,6 +351,37 @@ export function reinvestedIncomeAmount(tx: {
  * A VOID row is the caller's to drop, as every total over these rows does.
  */
 export function investmentIncomeAmount(tx: {
+  action: InvestmentAction | string;
+  quantity?: number | string | null;
+  price?: number | string | null;
+  commission?: number | string | null;
+  totalAmount?: number | string | null;
+}): number {
+  if (CASH_INCOME_ACTIONS.includes(tx.action as InvestmentAction)) {
+    // At the columns' own scale: two stored figures added exactly.
+    return sumMoney(
+      [Number(tx.totalAmount) || 0, Number(tx.commission) || 0],
+      MONEY_SCALE,
+    );
+  }
+  if (INCOME_KIND_BY_REINVEST_ACTION.has(tx.action)) {
+    return reinvestedIncomeAmount(tx) ?? 0;
+  }
+  return 0;
+}
+
+/**
+ * The income one row actually delivered, in the security's currency: the NET.
+ * A cash distribution's `totalAmount`, the deposit; a reinvested one's
+ * {@link reinvestedIncomeAmount}, unchanged, because its charges are in its
+ * cost and `value + income - cost` already nets them; 0 for a row that records
+ * no income.
+ *
+ * The figure for anything that measures a gain or a return: a gain read as
+ * `value + income - cost`, a period return, Net Invested, a time- or
+ * money-weighted return (spec 5.3).
+ */
+export function investmentIncomeReceived(tx: {
   action: InvestmentAction | string;
   quantity?: number | string | null;
   price?: number | string | null;
@@ -319,7 +417,9 @@ export function investmentIncomeAmount(tx: {
  *   the capital figure, so the result they add up to is unchanged; the return
  *   chains read neither, because its shares are already in the day's value and
  *   no value crossed the boundary.
- * - `none` -- SPLIT moves no value (it is a ratio).
+ * - `none` -- SPLIT moves no value (it is a ratio); an OPTION_* event records
+ *   what happened to an option and moves nothing; MISC_EXPENSE is paid from
+ *   the cash beside the securities, so it leaves the cash part, not this one.
  *
  * RETURN_OF_CAPITAL is `capitalOut`: the security pays back part of what was
  * invested in it, so value leaves the invested part as cash without being
@@ -351,6 +451,11 @@ export const INVESTED_FLOW_KIND_BY_BASE_ACTION: ReadonlyMap<
   [InvestmentAction.CAPITAL_GAIN, "income" as const],
   [InvestmentAction.REINVEST, "reinvestedIncome" as const],
   [InvestmentAction.SPLIT, "none" as const],
+  [InvestmentAction.MISC_EXPENSE, "none" as const],
+  [InvestmentAction.OPTION_GRANT, "none" as const],
+  [InvestmentAction.OPTION_VEST, "none" as const],
+  [InvestmentAction.OPTION_EXERCISE, "none" as const],
+  [InvestmentAction.OPTION_EXPIRE, "none" as const],
 ]);
 
 /** What `action` does to the invested part; `none` for anything that moves no value. */
@@ -386,7 +491,46 @@ export const FUNDING_ACCOUNT_ACTIONS: ReadonlySet<InvestmentAction> = new Set([
   InvestmentAction.BUY,
   InvestmentAction.SELL,
   InvestmentAction.REDEEM,
+  InvestmentAction.SHORT_SELL,
+  InvestmentAction.BUY_TO_COVER,
 ]);
+
+/**
+ * The base actions a row must name a security for: every action that moves
+ * shares or a basis, and the option events, which record what happened to
+ * one option. A refinement requires what its base does. The cash actions do
+ * not (a dividend or interest may arrive with no security named).
+ */
+const SECURITY_REQUIRED_BASE_ACTIONS: ReadonlySet<InvestmentAction | string> =
+  new Set([
+    InvestmentAction.BUY,
+    InvestmentAction.SELL,
+    InvestmentAction.SPLIT,
+    InvestmentAction.REINVEST,
+    InvestmentAction.ADD_SHARES,
+    InvestmentAction.REMOVE_SHARES,
+    // A return of capital reduces one security's basis, so it must name it.
+    InvestmentAction.RETURN_OF_CAPITAL,
+    InvestmentAction.OPTION_GRANT,
+    InvestmentAction.OPTION_VEST,
+    InvestmentAction.OPTION_EXERCISE,
+    InvestmentAction.OPTION_EXPIRE,
+  ]);
+
+/** Whether a row of `action` must name a security. */
+export function actionRequiresSecurity(
+  action: InvestmentAction | string,
+): boolean {
+  return SECURITY_REQUIRED_BASE_ACTIONS.has(baseInvestmentAction(action));
+}
+
+/** The option events: they record history and move neither cash nor shares. */
+export const OPTION_EVENT_ACTIONS: readonly InvestmentAction[] = [
+  InvestmentAction.OPTION_GRANT,
+  InvestmentAction.OPTION_VEST,
+  InvestmentAction.OPTION_EXERCISE,
+  InvestmentAction.OPTION_EXPIRE,
+];
 
 /**
  * What a return of capital paid back, unsigned, or `null` when the row cannot
@@ -466,17 +610,62 @@ export function basisAfterReturnOfCapital(
 }
 
 /**
- * Whether an action adds shares to a position without supplying a cost for
- * them. Basis-carrying replays must record that the basis they computed is
- * incomplete rather than treating the shares as free.
+ * Whether a row moves shares without the ledger saying what they cost: a
+ * `REMOVE_SHARES`, or an `ADD_SHARES` with no positive per-share `price`.
+ * Basis-carrying replays record that the basis they computed is incomplete
+ * rather than treating the shares as free.
+ *
+ * A priced `ADD_SHARES` is not one of them: its `price` is the cost basis of
+ * the shares it adds (an employer match, a gift, shares brought in from
+ * another broker), so it is an acquisition of `acquisitionCost(row)` with no
+ * cash leg. A stored `0` is the legacy blank, not a free lot, and stays
+ * unknown, exactly as `acquisitionCost` reads it.
+ *
+ * The one place the price test is written: every replay (the holdings
+ * rebuild, the as-of replay, the basis fold, the period flows, the investment
+ * report) switches on this or `isPricedShareAddition`, so they cannot
+ * disagree about the same row (INV-HOLDING-002,
+ * `docs/specs/add-shares-cost-basis.md`).
  */
-export function isQuantityOnlyAction(
-  action: InvestmentAction | string,
-): boolean {
+export function isUnknownCostShareMovement(tx: {
+  action: InvestmentAction | string;
+  price?: number | string | null;
+}): boolean {
+  if (tx.action === InvestmentAction.REMOVE_SHARES) return true;
+  if (tx.action !== InvestmentAction.ADD_SHARES) return false;
+  return !hasPositivePrice(tx.price);
+}
+
+/**
+ * Whether a row is an `ADD_SHARES` that states its cost basis: an acquisition
+ * of `acquisitionCost(row)`, with no cash leg and no income.
+ */
+export function isPricedShareAddition(tx: {
+  action: InvestmentAction | string;
+  price?: number | string | null;
+}): boolean {
   return (
-    action === InvestmentAction.ADD_SHARES ||
-    action === InvestmentAction.REMOVE_SHARES
+    tx.action === InvestmentAction.ADD_SHARES && !isUnknownCostShareMovement(tx)
   );
+}
+
+/**
+ * The price an `ADD_SHARES` write stores: a positive price as given, and
+ * anything else (absent, `0`) as `null`, so a row whose cost is unknown is
+ * never stored as a free one. Other actions keep the price they were given.
+ */
+export function storedShareAdditionPrice(
+  action: InvestmentAction | string,
+  price: number | null | undefined,
+): number | null | undefined {
+  if (action !== InvestmentAction.ADD_SHARES) return price;
+  return hasPositivePrice(price) ? price : null;
+}
+
+function hasPositivePrice(price: number | string | null | undefined): boolean {
+  if (price === null || price === undefined) return false;
+  const value = Number(price);
+  return Number.isFinite(value) && value > 0;
 }
 
 /**
@@ -548,6 +737,15 @@ export function acquisitionCost(tx: {
  * residue of the fold rather than a share somebody owns.
  */
 export const HOLDING_QUANTITY_EPSILON = 0.00000001;
+
+/**
+ * From this many shares up, a stored holding is a position the user holds:
+ * the predicate the portfolio views apply (`|quantity| >= 0.0001`) before they
+ * show or value a holding. Anything smaller is a residue the Investments page
+ * never shows, so a check that refuses on a held position (closing an account)
+ * uses this rather than "non-zero", or it refuses over shares nobody can see.
+ */
+export const HELD_QUANTITY_THRESHOLD = 0.0001;
 
 /**
  * The `holdings` row a rebuild writes for a replayed position, or `null` when a

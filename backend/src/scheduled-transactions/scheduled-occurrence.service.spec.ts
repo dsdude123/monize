@@ -1,6 +1,17 @@
 import { Test, TestingModule } from "@nestjs/testing";
+import { Currency } from "../currencies/entities/currency.entity";
+import { currencyPlacesRepoMock } from "../test-helpers/currency-places-testing";
 import { DataSource } from "typeorm";
-import { ScheduledOccurrenceService } from "./scheduled-occurrence.service";
+import {
+  nonTransferAmount,
+  ResolvedScheduledOccurrence,
+  ScheduledOccurrenceService,
+} from "./scheduled-occurrence.service";
+import {
+  ScheduleAmountEstimate,
+  ScheduledAmountEstimateService,
+} from "./scheduled-amount-estimate.service";
+import { buildEstimateProfile } from "./amount-estimate";
 import { ScheduledEffectiveAmountService } from "./scheduled-effective-amount.service";
 import {
   LoanOccurrencesProjection,
@@ -8,6 +19,7 @@ import {
 } from "./scheduled-transaction-loan.service";
 import { LoanOccurrence } from "../loan-installments/project-loan-occurrences";
 import { ScheduledTransaction } from "./entities/scheduled-transaction.entity";
+import { Account } from "../accounts/entities/account.entity";
 import { ScheduledTransactionOverride } from "./entities/scheduled-transaction-override.entity";
 import { InvestmentTransactionsService } from "../securities/investment-transactions.service";
 import {
@@ -63,9 +75,11 @@ describe("ScheduledOccurrenceService", () => {
   let service: ScheduledOccurrenceService;
   let scheduledRepo: Record<string, jest.Mock>;
   let overridesRepo: Record<string, jest.Mock>;
+  let accountsRepo: Record<string, jest.Mock>;
   let dataSource: DataSourceMock;
   let fx: InvestmentFxMock;
   let loanService: { projectLoanOccurrencesMany: jest.Mock };
+  let estimates: { estimateMany: jest.Mock };
 
   const userId = "user-1";
 
@@ -88,9 +102,12 @@ describe("ScheduledOccurrenceService", () => {
   beforeEach(async () => {
     scheduledRepo = { createQueryBuilder: jest.fn() };
     overridesRepo = { find: jest.fn().mockResolvedValue([]) };
+    accountsRepo = { find: jest.fn().mockResolvedValue([]) };
     ({ dataSource } = createScopedDbMocks([
+      [Account, accountsRepo as never],
       [ScheduledTransaction, scheduledRepo as never],
       [ScheduledTransactionOverride, overridesRepo as never],
+      [Currency, currencyPlacesRepoMock()],
     ]));
     // The security is USD now, and USD -> CAD is 1.35 -- the state that makes the
     // persisted 1.50 snapshot wrong.
@@ -108,6 +125,15 @@ describe("ScheduledOccurrenceService", () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         ScheduledOccurrenceService,
+        // No estimated schedule unless a test says so (issue #2096); the
+        // estimate's own arithmetic is `amount-estimate.spec.ts`'s.
+        {
+          provide: ScheduledAmountEstimateService,
+          useValue: {
+            estimateMany: jest.fn().mockResolvedValue(new Map()),
+            estimateFor: jest.fn(),
+          },
+        },
         // The real resolver over a stubbed FX source: the amounts asserted here
         // ARE its output, so a double of it would test nothing.
         ScheduledEffectiveAmountService,
@@ -121,6 +147,7 @@ describe("ScheduledOccurrenceService", () => {
     }).compile();
 
     service = module.get(ScheduledOccurrenceService);
+    estimates = module.get(ScheduledAmountEstimateService);
   });
 
   it("prices every occurrence at the current rate, never the persisted snapshot", async () => {
@@ -262,7 +289,10 @@ describe("ScheduledOccurrenceService", () => {
     );
 
     const predicates = qb.andWhere.mock.calls.map((c) => String(c[0]));
-    expect(predicates).toContain("st.autoPost = :autoPost");
+    // `manualOnly` does not narrow the read on the schedule's `auto_post`: an
+    // occurrence's override can opt it in or out, so it is decided on the
+    // resolved occurrence (`autoPosts`), not in SQL.
+    expect(predicates.some((p) => p.includes("autoPost"))).toBe(false);
     // The outflow narrowing keeps every FX-sensitive row whatever its stored
     // sign: a bare `st.amount < 0` drops a mixed-sign split parent whose
     // effective amount has crossed zero (the behaviour tests below).
@@ -326,6 +356,161 @@ describe("ScheduledOccurrenceService", () => {
    * counted a re-priced inflow as a bill in one direction and dropped a real
    * outflow in the other.
    */
+  describe("a transfer line's stated received amount (INV-SCHEDSPLITFX-003)", () => {
+    const splitSchedule = (): ScheduledTransaction =>
+      investmentSchedule({
+        id: "st-split-fx",
+        accountId: "cad-1",
+        name: "Rent and savings",
+        amount: -100,
+        isInvestment: false,
+        investmentAction: null,
+        investmentSecurityId: null,
+        isSplit: true,
+        splits: [
+          {
+            id: "sp-1",
+            kind: "transfer",
+            transferAccountId: "usd-1",
+            amount: -40,
+          },
+          { id: "sp-2", kind: "category", categoryId: "cat-1", amount: -60 },
+        ],
+      } as unknown as Partial<ScheduledTransaction>);
+
+    const overrideStating = (
+      pair: { from: string; to: string } | null,
+    ): ScheduledTransactionOverride =>
+      ({
+        id: "ovr-fx",
+        scheduledTransactionId: "st-split-fx",
+        originalDate: "2026-03-15",
+        overrideDate: "2026-03-15",
+        amount: -100,
+        isSplit: true,
+        splits: [
+          {
+            id: "os-1",
+            categoryId: null,
+            transferAccountId: "usd-1",
+            amount: -40,
+            transferTargetAmount: 28.75,
+            ...(pair && {
+              transferTargetFromCurrency: pair.from,
+              transferTargetToCurrency: pair.to,
+            }),
+          },
+          { id: "os-2", categoryId: "cat-1", amount: -60 },
+        ],
+      }) as unknown as ScheduledTransactionOverride;
+
+    const accounts = (source: string, target: string) =>
+      accountsRepo.find.mockResolvedValue([
+        { id: "cad-1", currencyCode: source },
+        { id: "usd-1", currencyCode: target },
+      ]);
+
+    const linesOf = async () =>
+      (
+        await service.expand(userId, [splitSchedule()], {
+          through: "2026-04-30",
+        })
+      ).map((o) => o.transferLines);
+
+    it("resolves each occurrence's memo and split flag from its override, else the template", async () => {
+      overridesRepo.find.mockResolvedValue([
+        {
+          id: "ovr-unsplit",
+          scheduledTransactionId: "st-split-fx",
+          originalDate: "2026-03-15",
+          overrideDate: "2026-03-15",
+          amount: -100,
+          description: "Rent only",
+          isSplit: false,
+          splits: null,
+        } as unknown as ScheduledTransactionOverride,
+      ]);
+      accounts("CAD", "CAD");
+
+      const occurrences = await service.expand(
+        userId,
+        [
+          {
+            ...splitSchedule(),
+            description: "Monthly",
+          } as ScheduledTransaction,
+        ],
+        { through: "2026-04-30" },
+      );
+
+      expect(
+        occurrences.map((o) => [o.originalDate, o.description, o.isSplit]),
+      ).toEqual([
+        ["2026-03-15", "Rent only", false],
+        ["2026-04-15", "Monthly", true],
+      ]);
+    });
+
+    it("carries the override line's figure in the target's currency, and none for the template's lines", async () => {
+      overridesRepo.find.mockResolvedValue([
+        overrideStating({ from: "CAD", to: "USD" }),
+      ]);
+      accounts("CAD", "USD");
+
+      expect(await linesOf()).toEqual([
+        [
+          {
+            transferAccountId: "usd-1",
+            amount: -40,
+            categoryId: null,
+            receivedAmount: 28.75,
+            receivedCurrencyCode: "USD",
+          },
+        ],
+        // The next slot has no override: the template states nothing.
+        [{ transferAccountId: "usd-1", amount: -40, categoryId: null }],
+      ]);
+    });
+
+    it("ignores a figure once the pair it was stated for has moved", async () => {
+      overridesRepo.find.mockResolvedValue([
+        overrideStating({ from: "CAD", to: "USD" }),
+      ]);
+      // The target is a EUR account now: 28.75 was never a EUR figure.
+      accounts("CAD", "EUR");
+
+      expect((await linesOf())[0]).toEqual([
+        { transferAccountId: "usd-1", amount: -40, categoryId: null },
+      ]);
+    });
+
+    it("never trusts a figure with no recorded pair", async () => {
+      overridesRepo.find.mockResolvedValue([overrideStating(null)]);
+      accounts("CAD", "USD");
+
+      expect((await linesOf())[0]).toEqual([
+        { transferAccountId: "usd-1", amount: -40, categoryId: null },
+      ]);
+    });
+
+    it("matches account ids whatever case the override stored them in", async () => {
+      const override = overrideStating({ from: "CAD", to: "USD" });
+      override.splits![0].transferAccountId = "USD-1";
+      overridesRepo.find.mockResolvedValue([override]);
+      accounts("CAD", "USD");
+
+      expect((await linesOf())[0][0]).toMatchObject({
+        receivedAmount: 28.75,
+        receivedCurrencyCode: "USD",
+      });
+    });
+
+    it("reads no account when no override states a figure", async () => {
+      await linesOf();
+      expect(accountsRepo.find).not.toHaveBeenCalled();
+    });
+  });
+
   describe("mixed-sign split parent direction", () => {
     /**
      * An ordinary child beside an embedded SELL of 10 x 100. The SELL's stored
@@ -714,6 +899,7 @@ describe("ScheduledOccurrenceService", () => {
       principal: null,
       interest: null,
       extraPrincipal: null,
+      fees: null,
       unpaidInterest: null,
       annualRate: null,
       debtBefore: null,
@@ -873,6 +1059,87 @@ describe("ScheduledOccurrenceService", () => {
       ]);
     });
 
+    it("keeps the category of the transfer line the priced loan line replaces", async () => {
+      loanService.projectLoanOccurrencesMany.mockResolvedValue(
+        projection([
+          row("2023-02-03", 584.59, { principal: 167.92, extraPrincipal: 0 }),
+          row("2023-03-03", 584.59, { principal: 168.4, extraPrincipal: 0 }),
+        ]),
+      );
+
+      const occurrences = await service.expand(
+        userId,
+        [
+          mortgageBill({
+            splits: [
+              {
+                transferAccountId: "mortgage-1",
+                categoryId: "cat-principal",
+                amount: -167.92,
+              },
+              {
+                transferAccountId: null,
+                categoryId: "cat-int",
+                amount: -416.67,
+              },
+            ],
+          } as Partial<ScheduledTransaction>),
+        ],
+        { through: "2023-03-31" },
+      );
+
+      expect(occurrences.map((o) => o.transferLines)).toEqual([
+        [
+          {
+            transferAccountId: "mortgage-1",
+            amount: -167.92,
+            categoryId: "cat-principal",
+          },
+        ],
+        [
+          {
+            transferAccountId: "mortgage-1",
+            amount: -168.4,
+            categoryId: "cat-principal",
+          },
+        ],
+      ]);
+    });
+
+    describe("nonTransferAmount with unpriced transfer lines", () => {
+      const unpriced = (
+        transferAccountId: string | null,
+        loanAccountId: string | null = null,
+      ) =>
+        ({
+          amount: -100,
+          transferLinesUnknown: true,
+          loanAccountId,
+          moneyDecimals: 4,
+          transferLines: transferAccountId
+            ? [{ transferAccountId, amount: -70, categoryId: null }]
+            : [],
+        }) as unknown as ResolvedScheduledOccurrence;
+
+      it("withholds the amount while an unpriced line is not the consumer's spending", () => {
+        expect(nonTransferAmount(unpriced("acc-2"))).toBeNull();
+        expect(nonTransferAmount(unpriced(null))).toBeNull();
+        expect(nonTransferAmount(unpriced("acc-2"), () => false)).toBeNull();
+      });
+
+      it("returns the whole amount when the consumer keeps every line, the loan's own account included", () => {
+        const keep = (line: { transferAccountId: string }) =>
+          line.transferAccountId === "acc-2" ||
+          line.transferAccountId === "loan-1";
+
+        expect(nonTransferAmount(unpriced("acc-2"), keep)).toBe(-100);
+        expect(nonTransferAmount(unpriced("acc-2", "loan-1"), keep)).toBe(-100);
+        expect(
+          nonTransferAmount(unpriced("acc-2", "other-loan"), keep),
+        ).toBeNull();
+      });
+    });
+
     it("reports an occurrence the projection cannot price as unknown, never as the template", async () => {
       loanService.projectLoanOccurrencesMany.mockResolvedValue(
         projection([
@@ -968,6 +1235,250 @@ describe("ScheduledOccurrenceService", () => {
         ["2023-02-03", -584.59],
         ["2023-03-03", -212.4],
       ]);
+    });
+  });
+
+  describe("an estimated schedule (issue #2096)", () => {
+    const today = "2026-11-09";
+    /** A heating bill whose January costs 220 and whose July costs 55. */
+    const seasonalEstimate = (): ScheduleAmountEstimate => ({
+      status: "estimated",
+      currencyCode: "CAD",
+      missingPair: null,
+      floors: [],
+      profile: buildEstimateProfile(
+        [
+          { date: "2025-12-15", amount: -180 },
+          { date: "2026-01-15", amount: -220 },
+          { date: "2026-07-15", amount: -55 },
+        ],
+        today,
+        2,
+      ),
+    });
+    const heatingBill = (
+      overrides: Partial<ScheduledTransaction> = {},
+    ): ScheduledTransaction =>
+      ({
+        id: "st-heat",
+        userId: "user-1",
+        accountId: "chequing-1",
+        name: "Heating",
+        payeeId: "payee-1",
+        categoryId: "cat-1",
+        // The stored snapshot, which no occurrence may show.
+        amount: -999,
+        currencyCode: "CAD",
+        frequency: "MONTHLY",
+        nextDueDate: "2026-12-15",
+        endDate: null,
+        occurrencesRemaining: null,
+        isActive: true,
+        isSplit: false,
+        isTransfer: false,
+        isInvestment: false,
+        amountIsEstimated: true,
+        splits: [],
+        ...overrides,
+      }) as unknown as ScheduledTransaction;
+
+    it("prices each occurrence at its own month's estimate", async () => {
+      estimates.estimateMany.mockResolvedValue(
+        new Map([["st-heat", seasonalEstimate()]]),
+      );
+
+      const occurrences = await service.expand(userId, [heatingBill()], {
+        through: "2027-01-31",
+      });
+
+      // One year of history is neither seasonal nor trending, so every month
+      // is the latest year's mean: (-180 - 220 - 55) / 3 = -151.67.
+      expect(occurrences.map((o) => [o.dueDate, o.amount])).toEqual([
+        ["2026-12-15", -151.67],
+        ["2027-01-15", -151.67],
+      ]);
+      expect(occurrences.every((o) => o.estimated && o.complete)).toBe(true);
+      expect(occurrences[0].estimateStatus).toBe("estimated");
+      expect(estimates.estimateMany).toHaveBeenCalledWith(
+        userId,
+        new Map([
+          [
+            "st-heat",
+            { payeeId: "payee-1", categoryId: "cat-1", currencyCode: "CAD" },
+          ],
+        ]),
+      );
+    });
+
+    it("varies by month once the history is seasonal", async () => {
+      const seasonal: ScheduleAmountEstimate = {
+        ...seasonalEstimate(),
+        // A quarterly bill both years bill the same way: January dear,
+        // July cheap.
+        profile: buildEstimateProfile(
+          ["2025", "2026"].flatMap((year) => [
+            { date: `${year}-01-15`, amount: -200 },
+            { date: `${year}-04-15`, amount: -120 },
+            { date: `${year}-07-15`, amount: -50 },
+            { date: `${year}-10-15`, amount: -130 },
+          ]),
+          today,
+          2,
+        ),
+      };
+      estimates.estimateMany.mockResolvedValue(
+        new Map([["st-heat", seasonal]]),
+      );
+
+      const occurrences = await service.expand(
+        userId,
+        [heatingBill({ nextDueDate: "2027-01-15" } as never)],
+        { through: "2027-07-31" },
+      );
+
+      const byMonth = new Map(
+        occurrences.map((o) => [o.dueDate.slice(0, 7), o.amount]),
+      );
+      expect(byMonth.get("2027-01")).toBe(-200);
+      expect(byMonth.get("2027-07")).toBe(-50);
+    });
+
+    it("keeps an override's stated amount and estimates an amountless one", async () => {
+      estimates.estimateMany.mockResolvedValue(
+        new Map([["st-heat", seasonalEstimate()]]),
+      );
+      overridesRepo.find.mockResolvedValue([
+        {
+          id: "ovr-stated",
+          scheduledTransactionId: "st-heat",
+          originalDate: "2026-12-15",
+          overrideDate: "2026-12-15",
+          amount: -175,
+        },
+        {
+          id: "ovr-moved",
+          scheduledTransactionId: "st-heat",
+          originalDate: "2027-01-15",
+          overrideDate: "2027-01-20",
+          amount: null,
+        },
+      ]);
+
+      const occurrences = await service.expand(userId, [heatingBill()], {
+        through: "2027-01-31",
+      });
+
+      expect(occurrences[0]).toMatchObject({
+        overrideId: "ovr-stated",
+        amount: -175,
+        estimated: false,
+      });
+      expect(occurrences[1]).toMatchObject({
+        overrideId: "ovr-moved",
+        dueDate: "2027-01-20",
+        amount: -151.67,
+        estimated: true,
+      });
+    });
+
+    it("prices an estimated transfer's next occurrence through its balance floor, wherever an override moved it (issue #2164)", async () => {
+      estimates.estimateMany.mockResolvedValue(
+        new Map([
+          [
+            "st-heat",
+            {
+              ...seasonalEstimate(),
+              // The card owes 2,000 for the occurrence moved to Dec 18.
+              floors: [
+                { after: "2026-12-17", through: "2026-12-18", owed: 2000 },
+              ],
+            },
+          ],
+        ]),
+      );
+      overridesRepo.find.mockResolvedValue([
+        {
+          id: "ovr-moved",
+          scheduledTransactionId: "st-heat",
+          originalDate: "2026-12-15",
+          overrideDate: "2026-12-18",
+          amount: null,
+        },
+      ]);
+
+      const occurrences = await service.expand(
+        userId,
+        [
+          heatingBill({
+            isTransfer: true,
+            transferAccountId: "card-1",
+          } as never),
+        ],
+        { through: "2027-01-31" },
+      );
+
+      expect(occurrences.map((o) => [o.dueDate, o.amount])).toEqual([
+        ["2026-12-18", -2000],
+        ["2027-01-15", -151.67],
+      ]);
+      expect(estimates.estimateMany).toHaveBeenCalledWith(
+        userId,
+        new Map([
+          [
+            "st-heat",
+            {
+              payeeId: "payee-1",
+              categoryId: "cat-1",
+              currencyCode: "CAD",
+              transfer: {
+                accountId: "chequing-1",
+                transferAccountId: "card-1",
+                frequency: "MONTHLY",
+                nextOccurrenceDueDate: "2026-12-18",
+              },
+            },
+          ],
+        ]),
+      );
+    });
+
+    it("reports an unknown estimate as unknown, never the snapshot", async () => {
+      estimates.estimateMany.mockResolvedValue(
+        new Map([
+          [
+            "st-heat",
+            {
+              status: "missing-rate",
+              currencyCode: "CAD",
+              profile: null,
+              missingPair: { from: "USD", to: "CAD" },
+            },
+          ],
+        ]),
+      );
+
+      const [occurrence] = await service.expand(userId, [heatingBill()], {
+        through: "2026-12-31",
+      });
+
+      expect(occurrence).toMatchObject({
+        amount: null,
+        directionAmount: null,
+        complete: false,
+        estimated: true,
+        estimateStatus: "missing-rate",
+      });
+    });
+
+    it("asks for no estimate when no schedule is estimated", async () => {
+      await service.expand(
+        userId,
+        [heatingBill({ amountIsEstimated: false })],
+        {
+          through: "2026-12-31",
+        },
+      );
+      expect(estimates.estimateMany).not.toHaveBeenCalled();
     });
   });
 });

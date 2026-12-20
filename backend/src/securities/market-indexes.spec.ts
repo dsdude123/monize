@@ -18,7 +18,13 @@ describe("market index catalog", () => {
   it("is not empty and covers every region", () => {
     expect(MARKET_INDEXES.length).toBeGreaterThan(0);
     expect(new Set(MARKET_INDEXES.map((index) => index.region))).toEqual(
-      new Set(["NORTH_AMERICA", "EUROPE", "ASIA_PACIFIC"]),
+      new Set([
+        "NORTH_AMERICA",
+        "EUROPE",
+        "ASIA_PACIFIC",
+        "AFRICA_MIDDLE_EAST",
+        "LATIN_AMERICA",
+      ]),
     );
   });
 
@@ -70,11 +76,86 @@ describe("market index catalog", () => {
       MARKET_INDEXES.flatMap((index) => [...index.exchanges]),
     );
     // The exchanges deliberately left without one, so adding an exchange is a
-    // decision about its benchmark rather than a silent omission.
+    // decision about its benchmark rather than a silent omission. CRYPTO has
+    // none: the catalog is equity indexes, and a coin is benchmarked against
+    // whichever of them the reader picks, as any other holding can be. PRA and
+    // BUD have no index symbol on Yahoo, and WSE's (WIG20.WA) answers only its
+    // latest bar. QSE has
+    // no index symbol on Yahoo; TADAWUL (^TASI.SR), DFM (DFMGI.AE) and CAI
+    // (^CASE30) have one that answers only its latest bar, with no daily
+    // history to draw.
+    // Also left out, for want of daily history: SET, HOSE: ^SET.BK and
+    // ^VNINDEX.VN answer only their latest bar. TWO has no index symbol.
+    // Also left out, for want of daily history: BUE, SGO: ^MERV and
+    // SPIPSA.SN answer one stale bar.
     const withoutBenchmark = SECURITY_EXCHANGES.filter(
       (exchange) => !covered.has(exchange),
     );
-    expect(withoutBenchmark).toEqual([]);
+    expect(withoutBenchmark).toEqual([
+      "BUE",
+      "SGO",
+      "WSE",
+      "PRA",
+      "BUD",
+      "SET",
+      "TWO",
+      "HOSE",
+      "TADAWUL",
+      "QSE",
+      "DFM",
+      "CAI",
+      "CRYPTO",
+    ]);
+  });
+
+  it.each([
+    ["SMI", "^SSMI", "CHF", "SIX"],
+    ["IBEX_35", "^IBEX", "EUR", "BME"],
+    ["BEL_20", "^BFX", "EUR", "BRU"],
+    ["PSI", "PSI20.LS", "EUR", "LIS"],
+    ["ISEQ_ALL_SHARE", "^ISEQ", "EUR", "DUB"],
+    ["OSEBX", "OSEBX.OL", "NOK", "OSL"],
+    ["OMXC25", "^OMXC25", "DKK", "CPH"],
+    ["OMXH25", "^OMXH25", "EUR", "HEL"],
+    ["ATX", "^ATX", "EUR", "VIE"],
+    ["BIST_100", "XU100.IS", "TRY", "IST"],
+    ["ATHENS_GENERAL", "GD.AT", "EUR", "ATH"],
+  ])(
+    "offers %s as a European benchmark",
+    (code, symbol, currency, exchange) => {
+      expect(marketIndexByCode(code)).toMatchObject({
+        yahooSymbol: symbol,
+        currencyCode: currency,
+        region: "EUROPE",
+        exchanges: [exchange],
+      });
+    },
+  );
+
+  it.each([
+    ["NZX_50", "^NZ50", "NZD", "NZX"],
+    ["JAKARTA_COMPOSITE", "^JKSE", "IDR", "IDX"],
+    ["KLCI", "^KLSE", "MYR", "KLS"],
+    ["KOSDAQ_COMPOSITE", "^KQ11", "KRW", "KOSDAQ"],
+  ])("offers %s under ASIA_PACIFIC", (code, symbol, currency, exchange) => {
+    expect(marketIndexByCode(code)).toMatchObject({
+      yahooSymbol: symbol,
+      currencyCode: currency,
+      region: "ASIA_PACIFIC",
+      exchanges: [exchange],
+    });
+  });
+
+  it.each([
+    ["IBOVESPA", "^BVSP", "BRL", "BVMF"],
+    ["IPC_MEXICO", "^MXX", "MXN", "BMV"],
+  ])("offers %s under LATIN_AMERICA", (code, symbol, currency, exchange) => {
+    expect(marketIndexByCode(code)).toMatchObject({
+      yahooSymbol: symbol,
+      currencyCode: currency,
+      region: "LATIN_AMERICA",
+      exchanges: [exchange],
+    });
   });
 
   it("resolves a code and refuses one it does not know", () => {

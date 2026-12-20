@@ -4,6 +4,8 @@ import { NetWorthController } from "./net-worth.controller";
 import { NetWorthService } from "./net-worth.service";
 import { PortfolioPeriodResultService } from "./portfolio-period-result.service";
 import { PortfolioPeriodResultsBatchService } from "./portfolio-period-results-batch.service";
+import { SecurityPeriodResultsService } from "./security-period-results.service";
+import { PortfolioTwrSeriesService } from "./portfolio-twr-series.service";
 import { DelegationService } from "../delegation/delegation.service";
 import { JointAccountsService } from "../delegation/joint-accounts.service";
 
@@ -15,6 +17,12 @@ describe("NetWorthController", () => {
   >;
   let mockPeriodResults: Partial<
     Record<keyof PortfolioPeriodResultsBatchService, jest.Mock>
+  >;
+  let mockSecurityPeriodResults: Partial<
+    Record<keyof SecurityPeriodResultsService, jest.Mock>
+  >;
+  let mockTwrSeries: Partial<
+    Record<keyof PortfolioTwrSeriesService, jest.Mock>
   >;
   let delegationService: Record<string, jest.Mock>;
   let jointAccounts: Record<string, jest.Mock>;
@@ -28,12 +36,15 @@ describe("NetWorthController", () => {
       getMonthlyNetWorth: jest.fn(),
       getMonthlyInvestments: jest.fn(),
       getDailyInvestments: jest.fn(),
+      getDailyInvestmentsReport: jest.fn(),
       getSampledInvestments: jest.fn(),
       getInvestmentBreakdown: jest.fn(),
       recalculateAllAccounts: jest.fn(),
     };
     mockPeriodResult = { getPeriodResult: jest.fn() };
     mockPeriodResults = { getPeriodResults: jest.fn() };
+    mockSecurityPeriodResults = { getSecurityPeriodResults: jest.fn() };
+    mockTwrSeries = { getSeries: jest.fn(), getSeriesByAccount: jest.fn() };
     delegationService = {
       readableAccountIds: jest.fn().mockResolvedValue([]),
     };
@@ -57,6 +68,11 @@ describe("NetWorthController", () => {
           provide: PortfolioPeriodResultsBatchService,
           useValue: mockPeriodResults,
         },
+        {
+          provide: SecurityPeriodResultsService,
+          useValue: mockSecurityPeriodResults,
+        },
+        { provide: PortfolioTwrSeriesService, useValue: mockTwrSeries },
         { provide: DelegationService, useValue: delegationService },
         { provide: JointAccountsService, useValue: jointAccounts },
       ],
@@ -292,6 +308,74 @@ describe("NetWorthController", () => {
     });
   });
 
+  describe("getSecurityPeriodResults()", () => {
+    it("names the window the way the portfolio route does", async () => {
+      mockSecurityPeriodResults.getSecurityPeriodResults!.mockReturnValue(
+        "rows",
+      );
+
+      const result = await controller.getSecurityPeriodResults(
+        mockReq,
+        "2026-01-02",
+        undefined,
+        "2026-01-01",
+        UUID_A,
+        "cad",
+        "ytd",
+      );
+
+      expect(result).toBe("rows");
+      expect(
+        mockSecurityPeriodResults.getSecurityPeriodResults,
+      ).toHaveBeenCalledWith("user-1", {
+        period: "ytd",
+        endDate: undefined,
+        accountIds: [UUID_A],
+        displayCurrency: "CAD",
+      });
+    });
+
+    it("passes a dated window, baseline included, for a range with no preset", async () => {
+      // MTD: the period opens on the 1st, measured from the month before.
+      await controller.getSecurityPeriodResults(
+        mockReq,
+        "2026-09-01",
+        "2026-09-17",
+        "2026-08-31",
+      );
+
+      expect(
+        mockSecurityPeriodResults.getSecurityPeriodResults,
+      ).toHaveBeenCalledWith("user-1", {
+        startDate: "2026-09-01",
+        endDate: "2026-09-17",
+        baselineDate: "2026-08-31",
+        accountIds: undefined,
+        displayCurrency: undefined,
+      });
+    });
+
+    it.each([
+      ["no window", [undefined]],
+      [
+        "an unknown preset",
+        [undefined, undefined, undefined, undefined, undefined, "6m"],
+      ],
+      ["a malformed baseline", ["2026-09-01", undefined, "31/08/2026"]],
+      ["a malformed account id", ["2026-09-01", undefined, undefined, "nope"]],
+    ])("refuses %s, as its sibling does", async (_label, args) => {
+      await expect(
+        controller.getSecurityPeriodResults(
+          mockReq,
+          ...(args as Array<string | undefined>),
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(
+        mockSecurityPeriodResults.getSecurityPeriodResults,
+      ).not.toHaveBeenCalled();
+    });
+  });
+
   describe("getPeriodResults()", () => {
     it("passes the presets and the scope through", async () => {
       mockPeriodResults.getPeriodResults!.mockReturnValue("results");
@@ -441,7 +525,7 @@ describe("NetWorthController", () => {
 
   describe("getDailyInvestments()", () => {
     it("delegates to netWorthService.getDailyInvestments with userId, dates, and parsed accountIds", async () => {
-      mockNetWorthService.getDailyInvestments!.mockReturnValue("daily");
+      mockNetWorthService.getDailyInvestmentsReport!.mockReturnValue("daily");
 
       const result = await controller.getDailyInvestments(
         mockReq,
@@ -452,7 +536,9 @@ describe("NetWorthController", () => {
       );
 
       expect(result).toBe("daily");
-      expect(mockNetWorthService.getDailyInvestments).toHaveBeenCalledWith(
+      expect(
+        mockNetWorthService.getDailyInvestmentsReport,
+      ).toHaveBeenCalledWith(
         "user-1",
         "2025-02-01",
         "2025-03-04",
@@ -462,7 +548,7 @@ describe("NetWorthController", () => {
     });
 
     it("passes undefined accountIds when not provided", async () => {
-      mockNetWorthService.getDailyInvestments!.mockReturnValue("daily");
+      mockNetWorthService.getDailyInvestmentsReport!.mockReturnValue("daily");
 
       await controller.getDailyInvestments(
         mockReq,
@@ -472,7 +558,9 @@ describe("NetWorthController", () => {
         undefined,
       );
 
-      expect(mockNetWorthService.getDailyInvestments).toHaveBeenCalledWith(
+      expect(
+        mockNetWorthService.getDailyInvestmentsReport,
+      ).toHaveBeenCalledWith(
         "user-1",
         "2025-02-01",
         "2025-03-04",
@@ -482,7 +570,7 @@ describe("NetWorthController", () => {
     });
 
     it("scopes accountIds to readable accounts for an acting delegate", async () => {
-      mockNetWorthService.getDailyInvestments!.mockReturnValue("ok");
+      mockNetWorthService.getDailyInvestmentsReport!.mockReturnValue("ok");
       delegationService.readableAccountIds.mockResolvedValue([UUID_A]);
       const actReq = {
         user: { id: "owner-1", isActing: true, delegationId: "d-1" },
@@ -496,7 +584,9 @@ describe("NetWorthController", () => {
         undefined,
       );
 
-      expect(mockNetWorthService.getDailyInvestments).toHaveBeenCalledWith(
+      expect(
+        mockNetWorthService.getDailyInvestmentsReport,
+      ).toHaveBeenCalledWith(
         "owner-1",
         undefined,
         undefined,
@@ -554,7 +644,9 @@ describe("NetWorthController", () => {
           displayCurrency: "CAD",
         },
       );
-      expect(mockNetWorthService.getDailyInvestments).not.toHaveBeenCalled();
+      expect(
+        mockNetWorthService.getDailyInvestmentsReport,
+      ).not.toHaveBeenCalled();
     });
 
     it("throws on an unknown sampling", async () => {
@@ -702,6 +794,14 @@ describe("NetWorthController", () => {
         controller.getMonthlyNetWorth(mockReq, "2024-01-01", "bad"),
       ).rejects.toThrow(/endDate/);
     });
+    it("refuses a repeated endDate key (an array) before it reaches the service", async () => {
+      await expect(
+        controller.getMonthlyNetWorth(mockReq, undefined, [
+          "2024-01-01",
+        ] as unknown as string),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(mockNetWorthService.getMonthlyNetWorth).not.toHaveBeenCalled();
+    });
   });
 
   describe("getMonthlyInvestments edge cases", () => {
@@ -749,7 +849,7 @@ describe("NetWorthController", () => {
 
   describe("getDailyInvestments edge cases", () => {
     it("uppercases and slices currency to 3 chars", async () => {
-      mockNetWorthService.getDailyInvestments!.mockReturnValue("ok");
+      mockNetWorthService.getDailyInvestmentsReport!.mockReturnValue("ok");
       await controller.getDailyInvestments(
         mockReq,
         undefined,
@@ -757,19 +857,241 @@ describe("NetWorthController", () => {
         undefined,
         "eurmixed",
       );
-      expect(mockNetWorthService.getDailyInvestments).toHaveBeenCalledWith(
-        "user-1",
-        undefined,
-        undefined,
-        undefined,
-        "EUR",
-      );
+      expect(
+        mockNetWorthService.getDailyInvestmentsReport,
+      ).toHaveBeenCalledWith("user-1", undefined, undefined, undefined, "EUR");
     });
 
     it("throws on invalid endDate", async () => {
       await expect(
         controller.getDailyInvestments(mockReq, undefined, "bad-date"),
       ).rejects.toThrow(/endDate/);
+    });
+  });
+  describe("getTwrSeries()", () => {
+    it("answers the portfolio series for a named window, as the period route resolves it", async () => {
+      mockTwrSeries.getSeries!.mockReturnValue("series");
+
+      const result = await controller.getTwrSeries(
+        mockReq,
+        undefined,
+        undefined,
+        undefined,
+        UUID_A,
+        "cad",
+        "1y",
+      );
+
+      expect(result).toBe("series");
+      expect(mockTwrSeries.getSeries).toHaveBeenCalledWith("user-1", {
+        period: "1y",
+        endDate: undefined,
+        accountIds: [UUID_A],
+        displayCurrency: "CAD",
+      });
+      expect(mockTwrSeries.getSeriesByAccount).not.toHaveBeenCalled();
+    });
+
+    it("groupBy=portfolio is the default and may be named", async () => {
+      mockTwrSeries.getSeries!.mockReturnValue("series");
+      await controller.getTwrSeries(
+        mockReq,
+        "2026-01-02",
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        "portfolio",
+      );
+      expect(mockTwrSeries.getSeries).toHaveBeenCalledWith("user-1", {
+        startDate: "2026-01-02",
+        endDate: undefined,
+        baselineDate: undefined,
+        accountIds: undefined,
+        displayCurrency: undefined,
+      });
+    });
+
+    it("groupBy=account answers one series per named account", async () => {
+      mockTwrSeries.getSeriesByAccount!.mockReturnValue("by-account");
+
+      const result = await controller.getTwrSeries(
+        mockReq,
+        undefined,
+        undefined,
+        undefined,
+        `${UUID_A},${UUID_B}`,
+        undefined,
+        "3m",
+        "account",
+      );
+
+      expect(result).toBe("by-account");
+      expect(mockTwrSeries.getSeriesByAccount).toHaveBeenCalledWith("user-1", {
+        period: "3m",
+        endDate: undefined,
+        accountIds: [UUID_A, UUID_B],
+        requestedAccountIds: [UUID_A, UUID_B],
+        displayCurrency: undefined,
+      });
+      expect(mockTwrSeries.getSeries).not.toHaveBeenCalled();
+    });
+
+    it("groupBy=account names a delegate's unreadable accounts without measuring them", async () => {
+      delegationService.readableAccountIds.mockResolvedValue([UUID_A]);
+      await controller.getTwrSeries(
+        { user: { id: "owner-1", isActing: true, delegationId: "d-1" } },
+        undefined,
+        undefined,
+        undefined,
+        `${UUID_A},${UUID_B}`,
+        undefined,
+        "1y",
+        "account",
+      );
+      expect(mockTwrSeries.getSeriesByAccount).toHaveBeenCalledWith(
+        "owner-1",
+        expect.objectContaining({
+          accountIds: [UUID_A],
+          requestedAccountIds: [UUID_A, UUID_B],
+        }),
+      );
+    });
+
+    it("groupBy=account never answers the no-readable-account sentinel", async () => {
+      delegationService.readableAccountIds.mockResolvedValue([]);
+      await controller.getTwrSeries(
+        { user: { id: "owner-1", isActing: true, delegationId: "d-1" } },
+        undefined,
+        undefined,
+        undefined,
+        UUID_A,
+        undefined,
+        "1y",
+        "account",
+      );
+      expect(mockTwrSeries.getSeriesByAccount).toHaveBeenCalledWith(
+        "owner-1",
+        expect.objectContaining({
+          accountIds: [],
+          requestedAccountIds: [UUID_A],
+        }),
+      );
+    });
+
+    it("refuses an unknown groupBy", async () => {
+      await expect(
+        controller.getTwrSeries(
+          mockReq,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          "1y",
+          "security",
+        ),
+      ).rejects.toThrow(/groupBy/);
+      expect(mockTwrSeries.getSeries).not.toHaveBeenCalled();
+    });
+
+    it("groupBy=account needs at least one account: naming none would mean every account", async () => {
+      await expect(
+        controller.getTwrSeries(
+          mockReq,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          "1y",
+          "account",
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(mockTwrSeries.getSeriesByAccount).not.toHaveBeenCalled();
+    });
+
+    it("groupBy=account is bounded, one valuation per account", async () => {
+      const ids = Array.from(
+        { length: 26 },
+        (_, i) =>
+          `a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c${String(i).padStart(2, "0")}`,
+      );
+      await expect(
+        controller.getTwrSeries(
+          mockReq,
+          undefined,
+          undefined,
+          undefined,
+          ids.join(","),
+          undefined,
+          "1y",
+          "account",
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(mockTwrSeries.getSeriesByAccount).not.toHaveBeenCalled();
+    });
+
+    it("groupBy=account counts distinct accounts: a repeated id is one", async () => {
+      const id = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c00";
+      await controller.getTwrSeries(
+        mockReq,
+        undefined,
+        undefined,
+        undefined,
+        [...Array.from({ length: 30 }, () => id), id.toUpperCase()].join(","),
+        undefined,
+        "1y",
+        "account",
+      );
+      expect(mockTwrSeries.getSeriesByAccount).toHaveBeenCalledTimes(1);
+      expect(mockTwrSeries.getSeriesByAccount).toHaveBeenCalledWith(
+        "user-1",
+        expect.objectContaining({
+          accountIds: [id],
+          requestedAccountIds: [id],
+        }),
+      );
+    });
+
+    it("refuses a malformed account id and a malformed window before reading anything", async () => {
+      await expect(
+        controller.getTwrSeries(
+          mockReq,
+          undefined,
+          undefined,
+          undefined,
+          "not-a-uuid",
+          undefined,
+          "1y",
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        controller.getTwrSeries(mockReq, undefined, undefined, undefined),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(mockTwrSeries.getSeries).not.toHaveBeenCalled();
+    });
+
+    it("limits an acting delegate to the accounts they may read", async () => {
+      delegationService.readableAccountIds.mockResolvedValue([UUID_A]);
+      mockTwrSeries.getSeriesByAccount!.mockReturnValue("ok");
+
+      await controller.getTwrSeries(
+        { user: { id: "owner-1", isActing: true, delegationId: "d-1" } },
+        undefined,
+        undefined,
+        undefined,
+        `${UUID_A},${UUID_B}`,
+        undefined,
+        "1y",
+        "account",
+      );
+
+      expect(mockTwrSeries.getSeriesByAccount).toHaveBeenCalledWith(
+        "owner-1",
+        expect.objectContaining({ accountIds: [UUID_A] }),
+      );
     });
   });
 });

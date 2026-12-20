@@ -1,7 +1,13 @@
+import { accountCarriesBalanceSql } from "./account-carries-balance";
 import { Test, TestingModule } from "@nestjs/testing";
 import { DataSource } from "typeorm";
 
 import { createScopedDbMocks } from "../test-helpers/scoped-db-testing";
+import {
+  ProvisionalLegFixture,
+  isProvisionalCountQuery,
+  provisionalCountRows,
+} from "../test-helpers/provisional-count-testing";
 
 import { DailyBalanceTotalsService } from "./daily-balance-totals.service";
 import { AccountsService } from "./accounts.service";
@@ -39,6 +45,7 @@ describe("DailyBalanceTotalsService", () => {
   let forecastService: { getBalanceForecast: jest.Mock };
   let accountRows: FakeRow[];
   let rateRows: FakeRow[];
+  let provisionalLegs: ProvisionalLegFixture[];
   let preference: { defaultCurrency?: string | null } | null;
   let queries: Array<{ sql: string; params: unknown[] }>;
 
@@ -48,6 +55,7 @@ describe("DailyBalanceTotalsService", () => {
     queries = [];
     accountRows = [];
     rateRows = [];
+    provisionalLegs = [];
     preference = { defaultCurrency: "CAD" };
     accountsService = { getDailyBalances: jest.fn().mockResolvedValue([]) };
     forecastService = { getBalanceForecast: jest.fn() };
@@ -57,6 +65,9 @@ describe("DailyBalanceTotalsService", () => {
     mocks.manager.query.mockImplementation(
       async (sql: string, params: unknown[]) => {
         queries.push({ sql, params });
+        if (isProvisionalCountQuery(sql)) {
+          return provisionalCountRows(provisionalLegs, params);
+        }
         if (sql.includes("FROM accounts")) return accountRows;
         if (sql.includes("FROM exchange_rates")) return rateRows;
         throw new Error(`unexpected query: ${sql}`);
@@ -113,6 +124,50 @@ describe("DailyBalanceTotalsService", () => {
     complete: true,
     gaps: [],
     overdue: null,
+    occurrences: [],
+  });
+
+  describe("withReportingCurrency (issue #2106)", () => {
+    it("converts each per-account row at its own day's rate, and a future day at today's", async () => {
+      rateRows = [
+        rate("USD", "CAD", 1.25, "2026-01-10"),
+        rate("USD", "CAD", 1.4, "2026-06-14"),
+      ];
+
+      const rows = await service.withReportingCurrency("user-1", [
+        balance("savings", "2026-01-12", 100, "USD"),
+        balance("savings", "2026-06-15", 100, "USD"),
+        balance("savings", "2026-06-30", 100, "USD"),
+        balance("chequing", "2026-01-12", 50, "CAD"),
+      ]);
+
+      expect(rows.map((r) => r.convertedBalance)).toEqual([125, 140, 140, 50]);
+      expect(rows.every((r) => r.convertedCurrency === "CAD")).toBe(true);
+      // The row keeps its own balance and currency beside the converted one.
+      expect(rows[0]).toMatchObject({ balance: 100, currencyCode: "USD" });
+    });
+
+    it("answers null, not the row's own amount, without an admissible rate", async () => {
+      rateRows = [rate("USD", "CAD", 1.4, "2026-06-14")];
+
+      const rows = await service.withReportingCurrency("user-1", [
+        balance("savings", "2026-01-12", 100, "USD"),
+      ]);
+
+      expect(rows[0].convertedBalance).toBeNull();
+    });
+
+    it("loads no rates for a reporting-currency scope, and nothing for no rows", async () => {
+      const rows = await service.withReportingCurrency("user-1", [
+        balance("chequing", "2026-01-12", 50, "CAD"),
+      ]);
+
+      expect(rows[0].convertedBalance).toBe(50);
+      expect(queries.some((q) => q.sql.includes("exchange_rates"))).toBe(false);
+      await expect(
+        service.withReportingCurrency("user-1", []),
+      ).resolves.toEqual([]);
+    });
   });
 
   describe("table A: history", () => {
@@ -140,6 +195,7 @@ describe("DailyBalanceTotalsService", () => {
         date: "2026-06-15",
         total: 2599.56,
         knownSubtotal: 2599.56,
+        provisionalCount: 0,
         isProjected: false,
         missingRatePairs: [],
       });
@@ -237,6 +293,109 @@ describe("DailyBalanceTotalsService", () => {
         false,
         [],
       );
+    });
+  });
+
+  describe("provisional amounts (design section 6, P5)", () => {
+    it("counts each day's legs dated on or before it, summed over the scope", async () => {
+      accountRows = [account("chequing", "CAD"), account("savings", "CAD")];
+      accountsService.getDailyBalances.mockResolvedValue([
+        balance("chequing", "2026-06-13", 100, "CAD"),
+        balance("savings", "2026-06-13", 10, "CAD"),
+        balance("chequing", "2026-06-14", 180, "CAD"),
+        balance("savings", "2026-06-14", 10, "CAD"),
+      ]);
+      provisionalLegs = [
+        { account_id: "chequing", transaction_date: "2026-06-01" },
+        { account_id: "chequing", transaction_date: "2026-06-14" },
+        { account_id: "savings", transaction_date: "2026-06-13" },
+      ];
+
+      const res = await service.getDailyBalanceTotals(
+        "user-1",
+        "2026-06-13",
+        "2026-06-14",
+      );
+
+      // The totals are the balances, unchanged; the count travels beside them.
+      expect(
+        res.days.map((d) => [d.date, d.total, d.provisionalCount]),
+      ).toEqual([
+        ["2026-06-13", 110, 2],
+        ["2026-06-14", 190, 3],
+      ]);
+      const countCall = queries.find((q) => isProvisionalCountQuery(q.sql));
+      expect(countCall?.params).toEqual([
+        ["chequing", "savings"],
+        ["2026-06-13", "2026-06-14"],
+        null,
+      ]);
+    });
+
+    it("counts a future-dated leg only from the projected day it is in", async () => {
+      accountRows = [account("chequing", "CAD")];
+      accountsService.getDailyBalances.mockResolvedValue([
+        balance("chequing", TODAY, 2600, "CAD"),
+      ]);
+      forecastService.getBalanceForecast.mockResolvedValue(
+        completeForecast("chequing", "CAD", [
+          { date: TODAY, balance: 2600 },
+          { date: "2026-06-17", balance: 2680 },
+        ]),
+      );
+      provisionalLegs = [
+        { account_id: "chequing", transaction_date: "2026-06-17" },
+      ];
+
+      const res = await service.getDailyBalanceTotals(
+        "user-1",
+        TODAY,
+        "2026-06-17",
+      );
+
+      expect(res.days.map((d) => [d.date, d.provisionalCount])).toEqual([
+        [TODAY, 0],
+        ["2026-06-16", 0],
+        ["2026-06-17", 1],
+      ]);
+    });
+
+    it("leaves out an account whose balance did not convert, as the subtotal does", async () => {
+      accountRows = [account("chequing", "CAD"), account("savings", "USD")];
+      rateRows = [];
+      accountsService.getDailyBalances.mockResolvedValue([
+        balance("chequing", "2026-06-14", 100, "CAD"),
+        balance("savings", "2026-06-14", 1000, "USD"),
+      ]);
+      provisionalLegs = [
+        { account_id: "chequing", transaction_date: "2026-06-14" },
+        { account_id: "savings", transaction_date: "2026-06-14" },
+      ];
+
+      const res = await service.getDailyBalanceTotals(
+        "user-1",
+        "2026-06-14",
+        "2026-06-14",
+        undefined,
+        "CAD",
+      );
+
+      expect(res.days[0]).toMatchObject({
+        total: null,
+        knownSubtotal: 100,
+        provisionalCount: 1,
+      });
+    });
+
+    it("counts nothing on an empty scope", async () => {
+      accountRows = [];
+      const res = await service.getDailyBalanceTotals(
+        "user-1",
+        "2026-06-14",
+        "2026-06-14",
+      );
+      expect(res.days[0].provisionalCount).toBe(0);
+      expect(queries.some((q) => isProvisionalCountQuery(q.sql))).toBe(false);
     });
   });
 
@@ -449,7 +608,8 @@ describe("DailyBalanceTotalsService", () => {
       );
 
       const scopeQuery = queries.find((q) => q.sql.includes("FROM accounts"))!;
-      expect(scopeQuery.sql).toContain("is_closed = false");
+      // Open accounts, and a closed one still holding a balance.
+      expect(scopeQuery.sql).toContain(accountCarriesBalanceSql());
       expect(scopeQuery.sql).toContain("user_id = $1 OR id = ANY($3::UUID[])");
       expect(scopeQuery.params).toEqual(["user-1", ["chequing"], ["joint-1"]]);
     });

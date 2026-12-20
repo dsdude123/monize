@@ -1,6 +1,8 @@
 'use client';
 
 import { useState, useCallback, memo } from 'react';
+import { useRouter } from 'next/navigation';
+import { useAuthStore } from '@/store/authStore';
 import { useTranslations } from 'next-intl';
 import { CurrencyInfo, CurrencyUsage } from '@/lib/exchange-rates';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
@@ -8,7 +10,7 @@ import { exchangeRatesApi } from '@/lib/exchange-rates';
 import toast from 'react-hot-toast';
 import { createLogger } from '@/lib/logger';
 import { getErrorMessage } from '@/lib/errors';
-import { FX_RATE_DISPLAY_DECIMALS } from '@/lib/format';
+import { FX_RATE_DISPLAY_DECIMALS, resolveCurrencySymbol } from '@/lib/format';
 
 import { DensityLevel, useTableDensity } from '@/hooks/useTableDensity';
 import { useDensityPreference } from '@/store/densityStore';
@@ -23,6 +25,7 @@ import { useIsMobile } from '@/hooks/useIsMobile';
 import { CellLabel, SortableTh, Th } from '@/components/ui/Table';
 import { Badge } from '@/components/ui/Badge';
 import { InfoTooltip } from '@/components/ui/InfoTooltip';
+import { HelpLink } from '@/components/help/HelpLink';
 
 export type CurrencySortField = 'code' | 'name' | 'symbol' | 'decimals' | 'rate';
 export type SortDirection = 'asc' | 'desc';
@@ -71,6 +74,39 @@ function DefaultCurrencyBadge({ isDefault }: { isDefault: boolean }) {
     <Badge variant="blue" className="ml-2">
       {t('list.defaultBadge')}
     </Badge>
+  );
+}
+
+/** The "Crypto" marker on a cryptocurrency, in both layouts. */
+function CryptoKindBadge({ currency }: { currency: CurrencyInfo }) {
+  const t = useTranslations('currencies');
+  if (currency.kind !== 'CRYPTO') return null;
+  return (
+    <Badge variant="amber" className="ml-2">
+      {t('list.cryptoBadge')}
+    </Badge>
+  );
+}
+
+/**
+ * A cryptocurrency's price symbol (`BTC-EUR`), or the note that it has none and
+ * so no exchange rate; nothing for a fiat currency.
+ */
+function CurrencyQuoteSymbol({ currency, className = '' }: { currency: CurrencyInfo; className?: string }) {
+  const t = useTranslations('currencies');
+  const th = useTranslations('help');
+  if (currency.kind !== 'CRYPTO') return null;
+  return currency.quoteSymbol ? (
+    <span className={`text-xs font-mono text-gray-500 dark:text-gray-400 ${className}`}>
+      {currency.quoteSymbol}
+    </span>
+  ) : (
+    <span className={`text-xs text-amber-700 dark:text-amber-400 ${className}`}>
+      {t('list.noPriceSymbol')}{' '}
+      <HelpLink link="currencyPriceSymbol" className="underline hover:text-amber-900 dark:hover:text-amber-200">
+        {th('learnMore')}
+      </HelpLink>
+    </span>
   );
 }
 
@@ -139,15 +175,30 @@ function CurrencyUsageText({
 function CurrencyRateValue({
   exchangeRate,
   isDefault,
+  currencyCode,
+  defaultCurrency,
 }: {
   exchangeRate: number | null;
   isDefault: boolean;
+  currencyCode: string;
+  defaultCurrency: string;
 }) {
+  const t = useTranslations('currencies');
   if (isDefault) {
     return <span className="text-gray-400 dark:text-gray-500">-</span>;
   }
   if (!exchangeRate) {
-    return <span className="text-gray-400 dark:text-gray-500">N/A</span>;
+    return (
+      <span className="inline-flex items-center gap-1 text-gray-400 dark:text-gray-500">
+        N/A
+        <InfoTooltip
+          text={t('list.rateMissing', { from: currencyCode, to: defaultCurrency })}
+          align="right"
+          usePortal
+          learnMore="currencyRateHistory"
+        />
+      </span>
+    );
   }
   return <span>{exchangeRate.toFixed(FX_RATE_DISPLAY_DECIMALS)}</span>;
 }
@@ -157,14 +208,15 @@ interface CurrencyActionLabels {
   activate: string;
   deactivate: string;
   delete: string;
-  rateHistory: string;
+  details: string;
 }
 
 interface CurrencyActionHandlers {
   onEdit: (currency: CurrencyInfo) => void;
   onToggleActive: (currency: CurrencyInfo) => void;
   onDelete: (currency: CurrencyInfo) => void;
-  onRateHistory: (currency: CurrencyInfo) => void;
+  /** Opens the detail page; absent for a delegate, who cannot open it. */
+  onDetails?: (currency: CurrencyInfo) => void;
 }
 
 /**
@@ -191,16 +243,14 @@ function buildCurrencyActions(
       hidden: currency.isSystem,
     },
     {
-      // Its own action, not a corner of the edit dialog: the built-in
-      // currencies (the ones whose history usually needs extending) have no
-      // edit action at all, and 1 is not a stored rate, so the reporting
-      // currency itself has no pair to have history for.
-      key: 'rateHistory',
-      label: labels.rateHistory,
+      // The detail page holds the rate history and its gap fill. Offered for
+      // the reporting currency too, whose page still counts its transactions.
+      key: 'details',
+      label: labels.details,
       icon: 'view',
       tone: 'view',
-      onClick: () => handlers.onRateHistory(currency),
-      hidden: isDefault,
+      onClick: () => handlers.onDetails?.(currency),
+      hidden: !handlers.onDetails,
     },
     currency.isActive
       ? {
@@ -238,7 +288,6 @@ interface CurrencyListProps {
   getRate: (fromCurrency: string, toCurrency?: string) => number | null;
   onEdit: (currency: CurrencyInfo) => void;
   onToggleActive: (currency: CurrencyInfo) => void;
-  onRateHistory: (currency: CurrencyInfo) => void;
   onRefresh: () => void;
   sortField?: CurrencySortField;
   sortDirection?: SortDirection;
@@ -255,8 +304,11 @@ interface CurrencyRowProps {
   onEdit: (currency: CurrencyInfo) => void;
   onToggleActive: (currency: CurrencyInfo) => void;
   onDelete: (currency: CurrencyInfo) => void;
-  onRateHistory: (currency: CurrencyInfo) => void;
+  /** Opens the detail page; absent for a delegate, who cannot open it. */
+  onDetails?: (currency: CurrencyInfo) => void;
   getRowHandlers: (currency: CurrencyInfo) => LongPressRowHandlers;
+  /** A click opens the detail page; false for a delegate, who cannot open it. */
+  opensDetail: boolean;
   index: number;
   /**
    * Render the row as a wrapped card instead of the tier table's cells. The
@@ -294,8 +346,9 @@ const CurrencyRow = memo(function CurrencyRow({
   onEdit,
   onToggleActive,
   onDelete,
-  onRateHistory,
+  onDetails,
   getRowHandlers,
+  opensDetail,
   index,
   wrapped = false,
 }: CurrencyRowProps) {
@@ -309,8 +362,8 @@ const CurrencyRow = memo(function CurrencyRow({
     currency,
     totalUsage,
     isDefault,
-    { edit: tc('actions.edit'), activate: t('list.actions.activate'), deactivate: t('list.actions.deactivate'), delete: tc('actions.delete'), rateHistory: t('rateHistory.title') },
-    { onEdit, onToggleActive, onDelete, onRateHistory },
+    { edit: tc('actions.edit'), activate: t('list.actions.activate'), deactivate: t('list.actions.deactivate'), delete: tc('actions.delete'), details: t('list.actions.details') },
+    { onEdit, onToggleActive, onDelete, onDetails },
     { includeDelete: false },
   );
 
@@ -322,7 +375,7 @@ const CurrencyRow = memo(function CurrencyRow({
   if (wrapped) {
     return (
       <tr
-        className="hover:bg-gray-100 dark:hover:bg-gray-800 select-none bg-white dark:bg-gray-900"
+        className={`hover:bg-gray-100 dark:hover:bg-gray-800 ${opensDetail ? 'cursor-pointer ' : ''}select-none bg-white dark:bg-gray-900`}
         {...getRowHandlers(currency)}
       >
         <td className="p-0">
@@ -360,7 +413,9 @@ const CurrencyRow = memo(function CurrencyRow({
                   {currency.name}
                 </span>
                 <DefaultCurrencyBadge isDefault={isDefault} />
+                <CryptoKindBadge currency={currency} />
                 <CurrencyStatusPill currency={currency} density={density} className="ml-2" />
+                <CurrencyQuoteSymbol currency={currency} className="basis-full" />
               </div>
               {/* The key figure, on the right of line 1. `whitespace-nowrap`
                   because a locale that groups with a space would otherwise wrap
@@ -373,6 +428,8 @@ const CurrencyRow = memo(function CurrencyRow({
                   <CurrencyRateValue
                     exchangeRate={exchangeRate}
                     isDefault={isDefault}
+                    currencyCode={currency.code}
+                    defaultCurrency={defaultCurrency}
                   />
                 </div>
               </div>
@@ -383,7 +440,9 @@ const CurrencyRow = memo(function CurrencyRow({
               <div className="col-span-3 grid grid-cols-[auto_auto_minmax(0,1fr)] items-start gap-x-4">
                 <div>
                   <CellLabel>{t('list.columns.symbol')}</CellLabel>
-                  <div className="text-sm text-gray-600 dark:text-gray-400">{currency.symbol}</div>
+                  <div className="text-sm text-gray-600 dark:text-gray-400">
+                    {resolveCurrencySymbol(currency.symbol, currency.code)}
+                  </div>
                 </div>
                 <div>
                   <CellLabel>{t('list.columns.decimals')}</CellLabel>
@@ -407,15 +466,21 @@ const CurrencyRow = memo(function CurrencyRow({
 
   return (
     <tr
-      className={`hover:bg-gray-100 dark:hover:bg-gray-800 select-none ${density !== 'normal' && index % 2 === 1 ? 'bg-gray-50 dark:bg-table-stripe-dark' : 'bg-white dark:bg-gray-900'}`}
+      className={`hover:bg-gray-100 dark:hover:bg-gray-800 ${opensDetail ? 'cursor-pointer ' : ''}select-none ${density !== 'normal' && index % 2 === 1 ? 'bg-gray-50 dark:bg-table-stripe-dark' : 'bg-white dark:bg-gray-900'}`}
       {...getRowHandlers(currency)}
     >
       {/* Code */}
       <td className={`${cellPadding} whitespace-nowrap`}>
-        <span className="text-sm font-mono font-semibold text-gray-900 dark:text-gray-100">
+        <span className="ui-sym text-sm font-mono font-semibold text-gray-900 dark:text-gray-100">
           {currency.code}
         </span>
         <DefaultCurrencyBadge isDefault={isDefault} />
+        <CryptoKindBadge currency={currency} />
+        {currency.kind === 'CRYPTO' && (
+          <div>
+            <CurrencyQuoteSymbol currency={currency} />
+          </div>
+        )}
       </td>
       {/* Name - hidden on mobile */}
       <td className={`${cellPadding} whitespace-nowrap text-sm text-gray-700 dark:text-gray-300 hidden sm:table-cell`}>
@@ -423,7 +488,7 @@ const CurrencyRow = memo(function CurrencyRow({
       </td>
       {/* Symbol */}
       <td className={`${cellPadding} whitespace-nowrap text-sm text-gray-600 dark:text-gray-400 text-center`}>
-        {currency.symbol}
+        {resolveCurrencySymbol(currency.symbol, currency.code)}
       </td>
       {/* Decimals - hidden in compact/dense */}
       {density === 'normal' && (
@@ -440,6 +505,8 @@ const CurrencyRow = memo(function CurrencyRow({
         <CurrencyRateValue
           exchangeRate={exchangeRate}
           isDefault={isDefault}
+          currencyCode={currency.code}
+          defaultCurrency={defaultCurrency}
         />
       </td>
       {/* Status */}
@@ -461,7 +528,6 @@ export function CurrencyList({
   getRate,
   onEdit,
   onToggleActive,
-  onRateHistory,
   onRefresh,
   sortField: propSortField,
   sortDirection: propSortDirection,
@@ -495,8 +561,21 @@ export function CurrencyList({
   // Long-press opens a per-row action sheet on mobile (and via right-click).
   const [contextCurrency, setContextCurrency] = useState<CurrencyInfo | null>(null);
 
+  // A row click opens the currency's detail page; editing stays one step away
+  // in the row actions -- the primary-click decision the payees, accounts and
+  // securities lists made. Not for a delegate: the page's figures come from
+  // the owner's ledger through routes the server does not open to a delegate,
+  // so the click would land on an error.
+  const router = useRouter();
+  const isDelegateView = useAuthStore((s) => !!s.actingAsUserId);
+  const handleViewDetails = useCallback(
+    (currency: CurrencyInfo) => router.push(`/currencies/${currency.code}`),
+    [router],
+  );
+
   const { getRowHandlers } = useLongPress<CurrencyInfo>({
     onLongPress: setContextCurrency,
+    onClick: isDelegateView ? undefined : handleViewDetails,
   });
 
   const { cellPadding, headerPadding } = useTableDensity(density);
@@ -542,6 +621,7 @@ export function CurrencyList({
         }
         title={t('list.empty.title')}
         description={t('list.empty.subtitle')}
+        help="currencies"
       />
     );
   }
@@ -624,6 +704,7 @@ export function CurrencyList({
                     text={t('list.rateHelp', { currency: defaultCurrency })}
                     align="right"
                     usePortal
+                    learnMore="currencyHomeRate"
                   />
                 }
               >
@@ -649,8 +730,9 @@ export function CurrencyList({
                 onEdit={onEdit}
                 onToggleActive={onToggleActive}
                 onDelete={setDeleteCurrency}
-                onRateHistory={onRateHistory}
+                onDetails={isDelegateView ? undefined : handleViewDetails}
                 getRowHandlers={getRowHandlers}
+                opensDetail={!isDelegateView}
                 index={index}
                 wrapped={wrapped}
               />
@@ -669,8 +751,13 @@ export function CurrencyList({
               contextCurrency,
               (usage[contextCurrency.code]?.accounts || 0) + (usage[contextCurrency.code]?.securities || 0),
               contextCurrency.code === defaultCurrency,
-              { edit: t('list.contextMenu.editCurrency'), activate: t('list.contextMenu.activate'), deactivate: t('list.contextMenu.deactivate'), delete: t('list.contextMenu.deleteCurrency'), rateHistory: t('rateHistory.title') },
-              { onEdit, onToggleActive, onDelete: setDeleteCurrency, onRateHistory },
+              { edit: t('list.contextMenu.editCurrency'), activate: t('list.contextMenu.activate'), deactivate: t('list.contextMenu.deactivate'), delete: t('list.contextMenu.deleteCurrency'), details: t('list.actions.details') },
+              {
+                onEdit,
+                onToggleActive,
+                onDelete: setDeleteCurrency,
+                onDetails: isDelegateView ? undefined : handleViewDetails,
+              },
               { includeDelete: true },
             )
           : []}

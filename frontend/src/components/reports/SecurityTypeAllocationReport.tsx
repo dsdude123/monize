@@ -1,5 +1,6 @@
 'use client';
 
+import type { FxConversion } from '@/lib/fx-conversion';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useTranslations } from 'next-intl';
 import { Skeleton } from '@/components/ui/LoadingSkeleton';
@@ -21,6 +22,7 @@ import { Account } from '@/types/account';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { useExchangeRates } from '@/hooks/useExchangeRates';
 import { ReportToolbarActions } from '@/components/reports/ReportToolbarActions';
+import { ReportToolbar } from '@/components/reports/ReportToolbar';
 import { ReportAccountMultiSelect } from '@/components/reports/ReportAccountMultiSelect';
 import { resolvePdfColor } from '@/components/reports/resolve-pdf-color';
 import { SortableHeader } from '@/components/ui/SortableHeader';
@@ -34,7 +36,11 @@ import { PartialTotal } from '@/components/ui/PartialTotal';
 import { useSortableTable, compareValues } from '@/hooks/useSortableTable';
 import { createLogger } from '@/lib/logger';
 import { aggregateHoldingsBySecurity, AggregatedHolding } from '@/lib/aggregate-holdings';
+import { getDecimalPlacesForCurrency } from '@/lib/format';
+import { foldPageSums, pageRatio, pageSum, pageSumSign } from '@/lib/page-total';
 import { ChevronDownIcon } from '@heroicons/react/24/outline';
+import { CHART_TOOLTIP_CLASS } from '@/lib/chart-style';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 const logger = createLogger('SecurityTypeAllocationReport');
 
@@ -227,7 +233,7 @@ function CustomTooltip({ active, payload, formatCurrencyFull, getHoldingsLabel }
   if (!active || !payload?.length) return null;
   const d = payload[0].payload;
   return (
-    <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg p-3">
+    <div className={CHART_TOOLTIP_CLASS}>
       <p className="font-medium text-gray-900 dark:text-gray-100">{d.label}</p>
       <p className="text-sm text-gray-600 dark:text-gray-400">{formatCurrencyFull(d.totalValue)} ({formatPercent(d.percentage, 1)})</p>
       <p className="text-sm text-gray-500 dark:text-gray-400">{getHoldingsLabel(d.count)}</p>
@@ -242,7 +248,7 @@ export function SecurityTypeAllocationReport() {
   const tDashboard = useTranslations('dashboard');
   const tCommon = useTranslations('common');
   const { formatCurrencyCompact: formatCurrency, formatCurrency: formatCurrencyFull, formatPercent } = useNumberFormat();
-  const { defaultCurrency, convertToDefault } = useExchangeRates();
+  const { defaultCurrency, convertToDefault, conversionToDefault } = useExchangeRates();
   const [accounts, setAccounts] = useState<Account[]>([]);
   // Persisted so the report opens on the accounts the user last chose.
   const [selectedAccountIds, setSelectedAccountIds] = usePersistedAccountFilter(
@@ -278,64 +284,80 @@ export function SecurityTypeAllocationReport() {
     [summaryData],
   );
 
-  const allocationData = useMemo((): TypeAllocation[] => {
+  // The page groups the holdings by type, so each type's value and the total
+  // exist only here: the exact sum of the converted holdings read once at the
+  // display currency's places, the total folding the types' exact sums, and
+  // each share divided from the exact sums (rule 8), never from the readings
+  // (`docs/specs/report-rounding-and-aggregation.md` section 7).
+  const places = getDecimalPlacesForCurrency(defaultCurrency);
+
+  const { allocationData, totalSum } = useMemo(() => {
     // Aggregate holdings by security first so the same symbol held across
     // multiple accounts appears as a single row under its security type.
     const aggregated = aggregateHoldingsBySecurity(holdings);
 
-    const typeMap = new Map<string, { totalValue: number; holdings: AggregatedHolding[] }>();
+    const typeMap = new Map<string, { values: FxConversion[]; holdings: AggregatedHolding[] }>();
     aggregated.forEach((h) => {
       const type = h.securityType || 'OTHER';
       // An unpriced holding and an unconvertible one both leave the allocation:
       // `?? 0` folded the first in as a zero, re-weighting every other type.
       if (h.marketValue === null || h.marketValue === undefined) return;
-      const converted = convertToDefault(h.marketValue, h.currencyCode);
+      // Folded exactly from the value and its rate (INV-REPORT-005).
+      const converted = conversionToDefault(h.marketValue, h.currencyCode);
       if (converted === null) return;
 
       let existing = typeMap.get(type);
       if (!existing) {
-        existing = { totalValue: 0, holdings: [] };
+        existing = { values: [], holdings: [] };
         typeMap.set(type, existing);
       }
-      existing.totalValue += converted;
+      existing.values.push(converted);
       existing.holdings.push(h);
     });
 
-    const totalValue = Array.from(typeMap.values()).reduce((sum, v) => sum + v.totalValue, 0);
+    const typeSums = new Map(
+      Array.from(typeMap.entries()).map(([type, data]) => [type, pageSum(data.values, places)]),
+    );
+    const total = foldPageSums(Array.from(typeSums.values()), places);
     let colorIndex = 0;
 
-    return Array.from(typeMap.entries())
-      .map(([type, data]) => ({
-        type,
-        label: isKnownSecurityType(type)
-          ? tDashboard(`securityTypeAllocation.types.${type}`)
-          : type,
-        totalValue: data.totalValue,
-        percentage: totalValue > 0 ? (data.totalValue / totalValue) * 100 : 0,
-        count: data.holdings.length,
-        color: getColor(type, colorIndex++),
-        holdings: [...data.holdings].sort((a, b) => {
-          // An unpriced or unconvertible holding has an unknown value, not a
-          // zero: it sorts after every known one rather than as the smallest.
-          const value = (h: (typeof data.holdings)[number]) =>
-            h.marketValue === null || h.marketValue === undefined
-              ? null
-              : convertToDefault(h.marketValue, h.currencyCode);
-          const va = value(a);
-          const vb = value(b);
-          if (va === null && vb === null) return 0;
-          if (va === null) return 1;
-          if (vb === null) return -1;
-          return vb - va;
-        }),
-      }))
+    const rows: TypeAllocation[] = Array.from(typeMap.entries())
+      .map(([type, data]) => {
+        const sum = typeSums.get(type) ?? pageSum([], places);
+        return {
+          type,
+          label: isKnownSecurityType(type)
+            ? tDashboard(`securityTypeAllocation.types.${type}`)
+            : type,
+          totalValue: sum.value,
+          percentage: pageSumSign(total) > 0 ? (pageRatio(sum, total) ?? 0) * 100 : 0,
+          count: data.holdings.length,
+          color: getColor(type, colorIndex++),
+          holdings: [...data.holdings].sort((a, b) => {
+            // An unpriced or unconvertible holding has an unknown value, not a
+            // zero: it sorts after every known one rather than as the smallest.
+            const value = (h: (typeof data.holdings)[number]) =>
+              h.marketValue === null || h.marketValue === undefined
+                ? null
+                : convertToDefault(h.marketValue, h.currencyCode);
+            const va = value(a);
+            const vb = value(b);
+            if (va === null && vb === null) return 0;
+            if (va === null) return 1;
+            if (vb === null) return -1;
+            return vb - va;
+          }),
+        };
+      })
       .sort((a, b) => b.totalValue - a.totalValue);
-  }, [holdings, convertToDefault, tDashboard]);
+    return { allocationData: rows, totalSum: total };
+  }, [holdings, convertToDefault, conversionToDefault, tDashboard, places]);
 
-  const totalPortfolioValue = useMemo(
-    () => allocationData.reduce((sum, a) => sum + a.totalValue, 0),
-    [allocationData],
-  );
+  const totalPortfolioValue = totalSum.value;
+
+  /** A holding's share of the total, from the exact sums (rule 8). */
+  const holdingShare = (value: number): number | null =>
+    pageSumSign(totalSum) > 0 ? (pageRatio(pageSum([value], places), totalSum) ?? 0) * 100 : null;
 
   // The footer, the summary card and the PDF all report this one number, and
   // each of the three used to sum it for itself.
@@ -448,7 +470,7 @@ export function SecurityTypeAllocationReport() {
   if (isLoading && !summaryData) {
     return (
       <div className="space-y-6">
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
+        <div className={`${CARD_CLASS} p-6`}>
           <div className="space-y-4">
             <Skeleton className="h-8 w-1/3" />
             <Skeleton className="h-64 w-full" />
@@ -460,7 +482,7 @@ export function SecurityTypeAllocationReport() {
 
   if (allocationData.length === 0) {
     return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-8 text-center">
+      <div className={`${CARD_CLASS} p-8 text-center`}>
         <p className="text-gray-500 dark:text-gray-400">
           {t('securityTypeAllocation.noData')}
         </p>
@@ -471,30 +493,32 @@ export function SecurityTypeAllocationReport() {
   return (
     <div className="space-y-6">
       {/* Account Filter */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
-        <div className="flex flex-wrap gap-3 items-center justify-between">
-          {/* Full width on a phone, the toolbar's fixed width from `sm` up:
-              at `w-48` an account name has nowhere to go. */}
-          <div className="flex w-full flex-wrap gap-3 items-center sm:w-auto">
-            <ReportAccountMultiSelect
-              accounts={accounts}
-              value={selectedAccountIds}
-              onChange={setSelectedAccountIds}
-              mode="portfolio"
-              className="w-full sm:w-48"
+      <div className={`${CARD_CLASS} p-4`}>
+        <ReportToolbar
+          account={
+            <div className="flex w-full flex-wrap gap-3 items-center sm:w-auto">
+              <ReportAccountMultiSelect
+                accounts={accounts}
+                value={selectedAccountIds}
+                onChange={setSelectedAccountIds}
+                mode="portfolio"
+                className="w-full sm:w-48"
+              />
+            </div>
+          }
+          actions={
+            <ReportToolbarActions
+              onRefreshComplete={loadData}
+              onExportPdf={handleExportPdf}
+              disabled={isLoading || !!error}
             />
-          </div>
-          <ReportToolbarActions
-            onRefreshComplete={loadData}
-            onExportPdf={handleExportPdf}
-            disabled={isLoading || !!error}
-          />
-        </div>
+          }
+        />
       </div>
 
       {/* Summary Cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2 sm:gap-4">
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-3 sm:p-4">
+        <div className={`${CARD_CLASS} ui-rep-tile p-3 sm:p-4`}>
           <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400">{t('securityTypeAllocation.totalPortfolio')}</p>
           <p className="text-lg sm:text-xl font-bold text-gray-900 dark:text-gray-100">
             <PartialTotal
@@ -505,19 +529,19 @@ export function SecurityTypeAllocationReport() {
             </PartialTotal>
           </p>
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-3 sm:p-4">
+        <div className={`${CARD_CLASS} ui-rep-tile p-3 sm:p-4`}>
           <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400">{t('securityTypeAllocation.assetTypes')}</p>
           <p className="text-lg sm:text-xl font-bold text-gray-900 dark:text-gray-100">
             {allocationData.length}
           </p>
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-3 sm:p-4">
+        <div className={`${CARD_CLASS} ui-rep-tile p-3 sm:p-4`}>
           <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400">{t('securityTypeAllocation.totalHoldings')}</p>
           <p className="text-lg sm:text-xl font-bold text-gray-900 dark:text-gray-100">
             {totalHoldingsCount}
           </p>
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-3 sm:p-4">
+        <div className={`${CARD_CLASS} ui-rep-tile p-3 sm:p-4`}>
           <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400">{t('securityTypeAllocation.largestType')}</p>
           <p className="text-lg sm:text-xl font-bold text-gray-900 dark:text-gray-100">
             {allocationData[0]?.label || '-'}
@@ -526,7 +550,7 @@ export function SecurityTypeAllocationReport() {
       </div>
 
       {/* Pie Chart */}
-      <div ref={chartRef} className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 px-2 py-4 sm:p-6">
+      <div ref={chartRef} className={`${CARD_CLASS} px-2 py-4 sm:p-6`}>
         <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">
           {t('securityTypeAllocation.assetTypeAllocation')}
         </h3>
@@ -593,7 +617,7 @@ export function SecurityTypeAllocationReport() {
           user hears the column order rather than the painted one: the WCAG 1.3.2
           tension mechanism A carries. The captions limit the cost, since every
           value names its own column. */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 overflow-hidden">
+      <div className={`${CARD_CLASS} overflow-hidden`}>
         <div className="overflow-x-auto">
           <table role="table" className="block min-w-full divide-y divide-gray-200 dark:divide-gray-700 sm:table">
             <thead role="rowgroup" className="block bg-gray-50 dark:bg-gray-900/50 sm:table-header-group">
@@ -707,6 +731,7 @@ export function SecurityTypeAllocationReport() {
                       h.marketValue === null || h.marketValue === undefined
                         ? null
                         : convertToDefault(h.marketValue, h.currencyCode);
+                    const share = value === null ? null : holdingShare(value);
                     return (
                     <tr
                       key={h.securityId}
@@ -738,9 +763,7 @@ export function SecurityTypeAllocationReport() {
                       </td>
                       <td role="cell" className={`${CHILD_CELL_PLACEMENT.percentage} text-gray-500 dark:text-gray-500 ${CHILD_FIGURE_CELL}`}>
                         <CellLabel className={CAPTION_CLASS}>{columns.percentage.label}</CellLabel>
-                        {value === null || totalPortfolioValue <= 0
-                          ? '-'
-                          : formatPercent((value / totalPortfolioValue) * 100, 1)}
+                        {share === null ? '-' : formatPercent(share, 1)}
                       </td>
                       {/* This cell holds a share quantity rather than the type
                           row's count of holdings, so its phone caption names

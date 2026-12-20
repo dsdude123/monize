@@ -14,6 +14,7 @@
   },
   "page": {
     "title": "Hesaplar",
+    "eyebrow": "Hesap özeti",
     "subtitle": "Banka hesaplarınızı, kredi kartlarınızı ve yatırımlarınızı yönetin",
     "newAccount": "+ Yeni Hesap",
     "newAccountModal": "Yeni Hesap",
@@ -23,7 +24,10 @@
       "totalActiveAccounts": "Toplam Aktif Hesaplar",
       "netWorth": "Net Değer",
       "totalAssets": "Toplam Varlıklar",
-      "totalLiabilities": "Toplam Borçlar"
+      "totalLiabilities": "Toplam Borçlar",
+      "title": "Özet",
+      "show": "Özeti göster",
+      "hide": "Özeti gizle"
     }
   },
   "list": {
@@ -40,12 +44,23 @@
       "searchPlaceholder": "Hesap ara...",
       "searchAriaLabel": "Hesapları ada göre ara",
       "searchClear": "Aramayı temizle",
+      "chipSearch": "\"{term}\"",
+      "chipAll": "Tümü",
+      "chipClosed": "Kapalı",
+      "removeChip": "Filtreyi kaldır: {label}",
       "activeCount": "Aktif ({count})",
       "closedCount": "Kapalı ({count})",
       "statusLabel": "Durum"
     },
     "accountCount": "{total} hesaptan {filtered} tanesi",
     "groupCount": "{count, plural, one {# hesap} other {# hesap}}",
+    "groupBy": {
+      "label": "Hesapları gruplandır",
+      "type": "Türe Göre",
+      "institution": "Kuruma Göre",
+      "noInstitution": "Kurum Yok",
+      "unnamedInstitution": "Adsız Kurum"
+    },
     "columns": {
       "accountName": "Hesap Adı",
       "type": "Tür",
@@ -87,9 +102,9 @@
       "reopenAccount": "Hesabı Yeniden Aç",
       "deleteAccount": "Hesabı Sil",
       "deleteTitle": "Hesabı kalıcı olarak sil (işlem yok)",
-      "closeTitleDisabled": "Hesabı kapatmak için bakiyenin sıfır olması gerekir",
+      "closeTitleDisabled": "Kapatmadan önce bu hesaptaki menkul kıymetleri satın veya aktarın",
       "closeTitleEnabled": "Hesabı kapat",
-      "closeTitleUnknownValue": "Bu hesabın toplamı hesaplanamadığı için boş olduğu doğrulanamıyor",
+      "closeTitleUnknownValue": "Bu hesaptaki menkul kıymetlerin değeri hesaplanamıyor, bu nedenle hesapta hiç menkul kıymet kalmadığı doğrulanamıyor",
       "details": "Ayrıntılar"
     },
     "jointBadge": "Ortak",
@@ -109,7 +124,9 @@
   },
   "confirmDialog": {
     "closeTitle": "Hesabı Kapat",
-    "closeMessage": "\"{name}\" hesabını kapatmak istediğinizden emin misiniz? Hesabın kapatılabilmesi için bakiyenin sıfır olması gerekir.",
+    "closeMessage": "\"{name}\" hesabını kapatmak istediğinizden emin misiniz? Kapatılan bir hesap, yeniden açılana kadar değiştirilemez.",
+    "closeMessageWithBalance": "\"{name}\" hesabını kapatmak istediğinizden emin misiniz? {balance} tutarındaki bakiyesi hesapta kalır ve net varlığınıza sayılmaya devam eder. Kapatılan bir hesap yeniden açılana kadar değiştirilemez; bu nedenle net varlık dışında bırakmak için kapatmadan önce hesabı düzenleyip hariç tutun.",
+    "closeMessageWithBalanceExcluded": "\"{name}\" hesabını kapatmak istediğinizden emin misiniz? {balance} tutarındaki bakiyesi hesapta kalır. Hesap net varlık dışında tutulduğu için bakiye orada sayılmaz. Kapatılan bir hesap, yeniden açılana kadar değiştirilemez.",
     "closeConfirm": "Hesabı Kapat",
     "closeConfirmLoading": "Kapatılıyor...",
     "deleteTitle": "Hesabı Sil",
@@ -134,8 +151,13 @@
   "form": {
     "accountName": "Hesap Adı",
     "accountType": "Hesap Türü",
+    "icon": "Simge",
+    "iconNone": "Simge yok",
     "currency": "Para Birimi",
     "currencyLocked": "Bu hesapta zaten işlemler bulunduğundan para birimi kilitlidir. Değiştirmek mevcut bakiyeleri sessizce yeniden adlandırır.",
+    "accountTypeKindLocked": "Para birimi bu hesabın işlemleri nedeniyle kilitli olduğundan, hesap Kripto Cüzdan ile itibari para hesap türü arasında geçiş yapamaz.",
+    "currencyPlaceholder": "Para birimi seçin...",
+    "noCryptoCurrencies": "Bir kripto cüzdan tek bir kripto para tutar ve henüz hiçbiri ayarlanmamış. <currencies>Para Birimleri sayfasından</currencies> bir tane ekleyin, ardından burada seçin. <guide>Kripto para nasıl eklenir</guide>",
     "openingBalance": "Açılış Bakiyesi",
     "loanAmount": "Kredi Tutarı",
     "mortgageAmount": "İpotek Tutarı",
@@ -152,6 +174,8 @@
     "interestRateRequired": "Faiz Oranı %",
     "description": "Açıklama (isteğe bağlı)",
     "excludeFromNetWorth": "Net Değerden Hariç Tut",
+    "taxAdvantaged": "Vergi avantajlı (RRSP, IRA, HSA...)",
+    "taxAdvantagedHint": "Vergi Özeti, indirilebilir bir transferi yalnızca parayı vergi avantajlı bir hesaba taşıdığında sayar, hesaptan çıktığında asla saymaz.",
     "favourite": "Favori",
     "addToFavourites": "Favorilere ekle",
     "removeFromFavourites": "Favorilerden kaldır",
@@ -179,6 +203,7 @@
       "mortgage": "İpotek",
       "asset": "Varlık",
       "cash": "Nakit",
+      "crypto": "Kripto Cüzdan",
       "other": "Diğer"
     },
     "statementDueDayPlaceholder": "ör. 15",
@@ -282,7 +307,8 @@
       "yearly": "Yıllık"
     },
     "toasts": {
-      "setupComplete": "{account} için zamanlanmış ödemeler ayarlandı"
+      "setupComplete": "{account} için zamanlanmış ödemeler ayarlandı",
+      "setupFailed": "Ödemeler ayarlanamadı"
     },
     "firstInstallment": "İlk Taksit",
     "firstInstallmentHelp": "Bu konut kredisinin sabit bir ödemesi yok: her taksit bakiye, faiz oranı ve amortisman süresinden hesaplanır. Bu, ek anapara dahil {date} vadeli taksittir.",
@@ -292,6 +318,11 @@
     "paymentMatching": {
       "autoPostDisabled": "Otomatik olarak kapatıldı: ödeme eşleştirme bu faturayı bankanın kendi çekimiyle kapatır, bu nedenle faturanın kendisi de ayrıca işlenmemelidir.",
       "payeePatternRequired": "* joker karakteri içeren bir alacaklı deseni girin"
+    },
+    "confidenceLevels": {
+      "high": "Yüksek",
+      "medium": "Orta",
+      "low": "Düşük"
     }
   },
   "mortgageFields": {
@@ -457,6 +488,7 @@
   "validation": {
     "nameRequired": "Hesap adı zorunludur",
     "currencyCodeLength": "Para birimi kodu 3 karakter olmalıdır",
+    "currencyRequired": "Bir para birimi seçin",
     "institutionRequired": "Lütfen bir kurum seçin veya oluşturun",
     "interestRateRequired": "Faiz oranı zorunludur",
     "paymentAmountRequired": "Ödeme tutarı zorunludur",
@@ -680,7 +712,8 @@
       "retry": "Tekrar dene",
       "autoPost": {
         "title": "Zamanlanmış ödeme hâlâ kendini kaydediyor",
-        "body": "Bu kredinin faturası için otomatik kayıt açık, bu nedenle kuralın bankanın çekiminden kapattığı bir taksit fatura tarafından da kaydedilir. Faturalar ve Mevduatlar bölümünde faturanın otomatik kaydını kapatın."
+        "body": "Bu kredinin faturası için otomatik kayıt açık, bu nedenle kuralın bankanın çekiminden kapattığı bir taksit fatura tarafından da kaydedilir. Faturalar ve Mevduatlar bölümünde faturanın otomatik kaydını kapatın.",
+        "bodyOccurrence": "Bu kredinin faturasının yaklaşan bir taksidi kendi kendine kaydedilecek şekilde ayarlı, bu nedenle fatura ve kuralın kapattığı banka çekimi onu ikisi birden ödeyebilir. Faturalar ve Mevduatlar bölümündeki Tekrarı Düzenle penceresinde o taksidin otomatik kaydını kapatın."
       },
       "preconditions": {
         "openingBalance": "Kredinin açılış bakiyesi, işlenen geçmişin başındaki borç olmalıdır; her taksidin faizi bunun üzerinden hesaplanır.",
@@ -738,7 +771,9 @@
       "peakBalance": "En Yüksek Bakiye",
       "utilization": "Kullanım",
       "balanceHistory": "Bakiye Geçmişi",
-      "noHistory": "Bakiye geçmişi yok."
+      "noHistory": "Bakiye geçmişi yok.",
+      "historyLoadFailed": "Bakiye geçmişi yüklenemedi.",
+      "peakUnknownDay": "En yüksek bakiye hesaplanamıyor: geçmişteki en az bir günün bakiyesi bilinmiyor."
     },
     "rateHistory": {
       "scheduledUpdateTitle": "Planlanan ödeme güncellensin mi?",
@@ -817,6 +852,47 @@
       "title": "Bu kredi kapanmıyor, bu yüzden tahmini kapanış tarihi ve kalan faiz bilinmiyor.",
       "paymentBelowInterest": "Taksit ({payment}), {rate}% oranında aylık faizin (yaklaşık {interest}) altında, bu yüzden bakiye hiç düşmüyor. Faizi karşılaması için gerçek taksiti kaydedin (faiz geçmişi kaydı veya hesabın ödeme tutarı).",
       "beyondHorizon": "Taksit faizi karşılıyor ancak vade projeksiyon ufkunu aşıyor, bu yüzden kapanış tarihi ve kalan faiz gösterilmiyor."
+    }
+  },
+  "loanFees": {
+    "title": "İpotek ücretleri",
+    "help": "Her ipotek ödemesiyle birlikte tahsil edilen sigorta, vergi veya diğer ücretler. Her ücret, zamanlanmış ödemenin ayrı bir satırı olur ve seçtiğiniz kategoriye kaydedilir. Bir ücret sabit bir tutar, güncel bakiyenin yüzdesi (her ödemede yeniden hesaplanır) veya orijinal bakiyenin yüzdesi olabilir ve ödeme başına ya da yıllık olarak alınır.",
+    "panelDescription": "Her zamanlanmış ipotek ödemesiyle birlikte tahsil edilen ücretler. Kaydetmek bir sonraki ödemenin satırlarını günceller.",
+    "none": "Bu ipoteğin ödemesiyle hiçbir ücret tahsil edilmiyor.",
+    "name": "Ücret adı",
+    "category": "Kategori",
+    "calculation": "Hesaplama şekli",
+    "basis": "Değerin uygulanışı",
+    "amount": "Tutar",
+    "rate": "Oran",
+    "add": "Ücret ekle",
+    "remove": "Ücreti kaldır",
+    "edit": "Ücretleri düzenle",
+    "editTitle": "İpotek ücretleri",
+    "save": "Ücretleri kaydet",
+    "cancel": "İptal",
+    "saved": "İpotek ücretleri kaydedildi.",
+    "saveFailed": "İpotek ücretleri kaydedilemedi.",
+    "loading": "Ücretler yükleniyor...",
+    "loadFailed": "İpotek ücretleri yüklenemedi.",
+    "retry": "Tekrar dene",
+    "unknownCategory": "Bilinmeyen kategori",
+    "unknownValue": "bilinmiyor",
+    "summaryPerPayment": "Ödeme başına {value}, {calculation}",
+    "summaryAnnual": "Yıllık {value}, {calculation}",
+    "calculations": {
+      "fixed": "Sabit tutar",
+      "percentCurrentBalance": "Güncel bakiyenin yüzdesi",
+      "percentOriginalBalance": "Orijinal bakiyenin yüzdesi"
+    },
+    "bases": {
+      "perPayment": "Ödeme başına",
+      "annual": "Yıllık"
+    },
+    "errors": {
+      "required": "Zorunlu",
+      "duplicate": "Her ücretin faiz kategorisinden farklı, kendine ait bir kategorisi olmalıdır",
+      "range": "En fazla %100 olan bir oran girin"
     }
   }
 }

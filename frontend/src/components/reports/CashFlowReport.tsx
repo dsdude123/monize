@@ -1,8 +1,11 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { TradingChargesNote } from "@/components/reports/TradingChargesNote";
+import { buildReportRegisterHref } from '@/lib/transactions-href';
+import { useMemo, useRef } from "react";
+import { useReportState } from "@/hooks/useReportState";
 import { Skeleton } from '@/components/ui/LoadingSkeleton';
-import { useRouter } from "next/navigation";
+import { useReportRouter } from "@/hooks/useReportRouter";
 import {
   BarChart,
   Bar,
@@ -28,10 +31,12 @@ import {
 } from "@/types/built-in-reports";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useChartDateFormat } from "@/hooks/useChartDateFormat";
-import { useDateRange } from "@/hooks/useDateRange";
+import { useReportPeriod } from "@/hooks/useReportPeriod";
+import { REPORT_RANGES_SPENDING } from "@/lib/report-period";
 import { useReportData } from "@/hooks/useReportData";
 import { DateRangeSelector } from "@/components/ui/DateRangeSelector";
 import { ReportToolbarActions } from '@/components/reports/ReportToolbarActions';
+import { ReportToolbar } from '@/components/reports/ReportToolbar';
 import { ChartTooltip } from "@/components/reports/ChartTooltip";
 import { ReportError } from "@/components/reports/ReportError";
 import { chartColors } from "@/lib/chart-colors";
@@ -49,6 +54,8 @@ import { periodBalanceFields, taggedBalanceWindow } from "@/lib/tagged-balance";
 import { useTaggedFlowBucket } from "@/hooks/useTaggedFlowBucket";
 import { useLocalStorage } from "@/hooks/useLocalStorage";
 import { flowBarStack } from "@/lib/tagged-flow-stack";
+import { CHART_GRID_PROPS } from '@/lib/chart-style';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 const ACCOUNTS_STORAGE_KEY = 'monize-reports-cash-flow-accounts';
 const INCLUDE_TRANSFERS_STORAGE_KEY = 'monize-reports-cash-flow-stack-tagged';
@@ -116,7 +123,7 @@ function CashFlowTooltip({
 
 export function CashFlowReport() {
   const t = useTranslations('reports');
-  const router = useRouter();
+  const router = useReportRouter();
   const chartRef = useRef<HTMLDivElement>(null);
   const { formatCurrencyCompact: formatCurrency, formatCurrencyAxis, formatPercent } =
     useNumberFormat();
@@ -131,12 +138,13 @@ export function CashFlowReport() {
     setEndDate,
     resolvedRange,
     isValid,
-  } = useDateRange({ defaultRange: "6m", alignment: "month" });
+    periodNav,
+  } = useReportPeriod({ defaultRange: "6m", alignment: 'month' });
   const tagKeys = useTagKeys();
-  const [tagKey, setTagKey] = useState('');
+  const [tagKey, setTagKey] = useReportState('tag-key', '');
   // Which tag-key bucket is selected. Owned here so the main chart can follow
   // the tab; TagKeyBreakdownBuckets is controlled by it.
-  const [activeBucketValue, setActiveBucketValue] = useState('');
+  const [activeBucketValue, setActiveBucketValue] = useReportState('tag-value', '');
 
   const { start: rangeStart, end: rangeEnd } = resolvedRange;
 
@@ -226,17 +234,20 @@ export function CashFlowReport() {
         return {
           name: item.period,
           fullName: formatChartDate(parseISO(item.periodStart), "MMM yyyy"),
-          Income: Math.round(item.income),
-          Expenses: Math.round(item.expenses),
-          Net: Math.round(item.net),
+          // The server's figures as they arrive: the tooltip reads them, and a
+          // tagged outflow under half a unit rounded to 0 dropped out of it
+          // (docs/specs/report-rounding-and-aggregation.md rule 8).
+          Income: item.income,
+          Expenses: item.expenses,
+          Net: item.net,
           ...(balanceView ? periodBalanceFields(item, flowsByPeriod.get(item.period)) : {}),
           // Flows ride beside the bars and never enter income, expenses or net
           // (INV-REPORT-003). A period the bucket has no row for had no tagged
           // transfer in it, which is a known zero.
           ...(flowBucket
             ? {
-                TaggedInflows: Math.round(flowsByPeriod.get(item.period)?.taggedInflows ?? 0),
-                TaggedOutflows: Math.round(flowsByPeriod.get(item.period)?.taggedOutflows ?? 0),
+                TaggedInflows: flowsByPeriod.get(item.period)?.taggedInflows ?? 0,
+                TaggedOutflows: flowsByPeriod.get(item.period)?.taggedOutflows ?? 0,
               }
             : {}),
           // The dates the bucket covers come from the server that chose it.
@@ -275,6 +286,27 @@ export function CashFlowReport() {
       net: figure(cashFlow.totals.net, cashFlow.totals.knownNet),
     };
   }, [response]);
+  // The PDF's two category tables each total their own rows, so each total is
+  // the one its own endpoint settled over those rows, with that endpoint's
+  // completeness: the cash-flow totals come from another read and can sit a
+  // unit off the rows printed above them.
+  const categoryTotals = useMemo(() => {
+    if (!response) return null;
+    const figure = (
+      value: number | null,
+      known: number,
+      report: { missingCurrencies?: readonly string[]; excludedCount?: number },
+    ): ConvertedTotal => {
+      if (value !== null) return { value, missingCurrencies: [], excludedCount: 0 };
+      const withheld = reportTotal(known, report);
+      return isComplete(withheld) ? { ...withheld, excludedCount: 1 } : withheld;
+    };
+    const { incomeResponse, spendingResponse } = response;
+    return {
+      income: figure(incomeResponse.totalIncome, incomeResponse.knownIncome, incomeResponse),
+      expenses: figure(spendingResponse.totalSpending, spendingResponse.knownSpending, spendingResponse),
+    };
+  }, [response]);
   const { noteFor, cellFor } = usePartialTotalNote();
   const reportingCurrency = response?.cashFlowResponse.currency ?? defaultCurrency;
   // The Balance view's window figure and what it is built from: the part of the
@@ -308,7 +340,7 @@ export function CashFlowReport() {
   const handleExportPdf = async () => {
     // The toolbar is disabled without a response; this is the same refusal for a
     // caller that gets here another way, so no document carries three zeros.
-    if (!totals) return;
+    if (!totals || !categoryTotals) return;
     const { exportToPdf } = await import("@/lib/pdf-export");
 
     const inflowRows = incomeItems.map((item) => [item.categoryName, formatCurrency(item.total)]);
@@ -338,13 +370,13 @@ export function CashFlowReport() {
           title: t('cashFlow.inflowsByCategory'),
           headers: ["Category", "Amount"],
           rows: inflowRows,
-          totalRow: [t('cashFlow.totalInflows'), cellFor(formatCurrency(totals.income.value), totals.income)],
+          totalRow: [t('cashFlow.totalInflows'), cellFor(formatCurrency(categoryTotals.income.value), categoryTotals.income)],
         }] : []),
         ...(outflowRows.length > 0 ? [{
           title: t('cashFlow.outflowsByCategory'),
           headers: ["Category", "Amount"],
           rows: outflowRows,
-          totalRow: [t('cashFlow.totalOutflows'), cellFor(formatCurrency(totals.expenses.value), totals.expenses)],
+          totalRow: [t('spendingByCategory.totalExpenses'), cellFor(formatCurrency(categoryTotals.expenses.value), categoryTotals.expenses)],
         }] : []),
       ],
       filename: "cash-flow",
@@ -357,7 +389,7 @@ export function CashFlowReport() {
     const item = monthlyData.find((d) => d.name === label);
     if (item?.monthStart && item?.monthEnd) {
       router.push(
-        `/transactions?startDate=${item.monthStart}&endDate=${item.monthEnd}`,
+        buildReportRegisterHref(selectedAccountIds, { startDate: item.monthStart, endDate: item.monthEnd }),
       );
     }
   };
@@ -365,11 +397,7 @@ export function CashFlowReport() {
   const handleCategoryClick = (categoryId: string | null) => {
     if (!categoryId) return;
     const { start, end } = resolvedRange;
-    const params = new URLSearchParams();
-    params.set("categoryId", categoryId);
-    if (start) params.set("startDate", start);
-    if (end) params.set("endDate", end);
-    router.push(`/transactions?${params.toString()}`);
+    router.push(buildReportRegisterHref(selectedAccountIds, { categoryId, startDate: start, endDate: end }));
   };
 
   // Loading and error render inside this tree, never as an early return: a
@@ -392,41 +420,58 @@ export function CashFlowReport() {
       ) : (
       <CashFlowSummaryCards totals={totals} reportingCurrency={reportingCurrency} balance={balance} />
       )}
+      {/* The expenses card is Spending by Category's figure: a categorized fee
+          or tax on a trade is in it and also inside a cost basis or a realized
+          gain (INV-CHARGE-006). */}
+      {!dataUnavailable && (
+        <TradingChargesNote
+          amount={response?.spendingResponse.tradingCharges}
+          currency={reportingCurrency}
+        />
+      )}
 
       {/* Controls -- always rendered so focus inside DateInput survives reloads.
           It sits between the cards and the chart, and both of those change with
           the data, so it can only stay mounted if this is the one tree the
           component ever returns. */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
-        <div className="flex flex-wrap gap-4 items-center justify-between">
-          <ReportAccountMultiSelect
-            accounts={offeredAccounts}
-            value={selectedAccountIds}
-            onChange={setSelectedAccountIds}
-            filter={nonInvestmentAccounts}
-          />
-          <DateRangeSelector
-            ranges={["3m", "6m", "1y"]}
-            value={dateRange}
-            onChange={setDateRange}
-            showCustom
-            customStartDate={startDate}
-            onCustomStartDateChange={setStartDate}
-            customEndDate={endDate}
-            onCustomEndDateChange={setEndDate}
-          />
+      <div className={`${CARD_CLASS} p-4`}>
+        <ReportToolbar
+          account={
+            <ReportAccountMultiSelect
+              accounts={offeredAccounts}
+              value={selectedAccountIds}
+              onChange={setSelectedAccountIds}
+              filter={nonInvestmentAccounts}
+            />
+          }
+          dateRange={
+            <DateRangeSelector
+              ranges={REPORT_RANGES_SPENDING}
+              value={dateRange}
+              onChange={setDateRange}
+              periodNav={periodNav}
+              showCustom
+              customStartDate={startDate}
+              onCustomStartDateChange={setStartDate}
+              customEndDate={endDate}
+              onCustomEndDateChange={setEndDate}
+            />
+          }
+          actions={
+            <ReportToolbarActions onExportPdf={handleExportPdf} disabled={exportDisabled} />
+          }
+        >
           <TagKeyBreakdownSelect tagKeys={tagKeys} value={tagKey} onChange={setTagKey} />
           {showFlows && (
             <IncludeTaggedTransfersToggle checked={balanceView} onChange={setIncludeTransfersPref} />
           )}
-          <ReportToolbarActions onExportPdf={handleExportPdf} disabled={exportDisabled} />
-        </div>
+        </ReportToolbar>
       </div>
 
       {error ? (
         <ReportError onRetry={reload} />
       ) : isLoading ? (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
+        <div className={`${CARD_CLASS} p-6`}>
           <div className="space-y-4">
             <Skeleton className="h-8 w-1/3" />
             <Skeleton className="h-64 w-full" />
@@ -435,7 +480,7 @@ export function CashFlowReport() {
       ) : (
         <>
       {/* Monthly Chart */}
-      <div ref={chartRef} className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 px-2 py-4 sm:p-6">
+      <div ref={chartRef} className={`${CARD_CLASS} px-2 py-4 sm:p-6`}>
         <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4 px-1 sm:px-0">
           {t('cashFlow.monthlyCashFlow')}
         </h3>
@@ -447,7 +492,7 @@ export function CashFlowReport() {
               onClick={handleChartClick}
               style={{ cursor: "pointer" }}
             >
-              <CartesianGrid strokeDasharray="3 3" stroke={chartColors.grid} />
+              <CartesianGrid {...CHART_GRID_PROPS} />
               <XAxis
                 dataKey="name"
                 tick={{ fontSize: 12 }}
@@ -512,7 +557,7 @@ export function CashFlowReport() {
       {/* Breakdown Tables */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Inflows */}
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 overflow-hidden">
+        <div className={`${CARD_CLASS} overflow-hidden`}>
           <div className="px-6 py-4 bg-green-50 dark:bg-green-900/20 border-b border-gray-200 dark:border-gray-700">
             <h3 className="text-lg font-semibold text-green-700 dark:text-green-300">
               {t('cashFlow.inflowsByCategory')}
@@ -543,7 +588,7 @@ export function CashFlowReport() {
         </div>
 
         {/* Outflows */}
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 overflow-hidden">
+        <div className={`${CARD_CLASS} overflow-hidden`}>
           <div className="px-6 py-4 bg-red-50 dark:bg-red-900/20 border-b border-gray-200 dark:border-gray-700">
             <h3 className="text-lg font-semibold text-red-700 dark:text-red-300">
               {t('cashFlow.outflowsByCategory')}
@@ -564,7 +609,7 @@ export function CashFlowReport() {
                   <span className="text-gray-900 dark:text-gray-100">
                     {item.categoryName}
                   </span>
-                  <span className="font-medium text-red-600 dark:text-red-400">
+                  <span className="font-medium text-gray-900 dark:text-gray-100">
                     {formatCurrency(item.total)}
                   </span>
                 </div>

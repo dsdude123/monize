@@ -7,6 +7,7 @@ import {
   SimulationResult,
 } from "./dto/simulation-result.dto";
 import { roundMoney } from "../common/round.util";
+import { todayYMD } from "../common/date-utils";
 
 export interface CashFlowSpec {
   /** Signed amount: positive = income, negative = expense. */
@@ -386,7 +387,7 @@ export class MonteCarloSimulationService {
   }
 
   private makeYearLabels(totalYears: number): string[] {
-    const baseYear = new Date().getFullYear();
+    const baseYear = Number(todayYMD().slice(0, 4));
     const labels: string[] = [];
     for (let i = 1; i <= totalYears; i++) {
       labels.push(String(baseYear + i));
@@ -452,6 +453,8 @@ export class MonteCarloSimulationService {
  *   `[startYear, endYear ?? totalYears]`.
  * - When `inflationAdjust` is true, the contribution scales by
  *   `(1 + inflation)^(t - startYear)` so its real value stays flat.
+ *   A ONE_TIME flow fires only at `t === startYear`, so the factor is 1:
+ *   it ignores `inflationAdjust` (nominal at its own year).
  */
 function sumExtraCashFlows(
   t: number,

@@ -14,6 +14,10 @@ Do not take the pattern from the most recently merged feature. A recent screen i
 
 Rules that describe the majority of today's code bind new and changed code. Where the minority has not been converted yet, that is debt too, not a second accepted pattern.
 
+## A public page has no app frame
+
+A page reachable without a session is listed once, in `PUBLIC_PATHS` (`frontend/src/lib/public-paths.ts`), and draws its own screen with `AuthShell`; `SwipeShell` reads that list, so a public page never gets the header, tab bar or assistant. Do not give `SwipeShell` a list of its own: the frame's widgets ask for the signed-in user's data, the 401 fails its refresh and sends the visitor to `/login`, and a hand-kept copy that missed `/emergency-access/claim` left no emergency contact able to claim access. Its only additions are the signed-in steps of the sign-in flow (`/setup-2fa`, `/change-password`); `SwipeShell.test.tsx` checks every public path.
+
 ## A dialog looks like New Transaction
 
 | Do | Do not |
@@ -29,9 +33,9 @@ Rules that describe the majority of today's code bind new and changed code. Wher
 
 **Layout of a form dialog** (the New Transaction dialog in `app/transactions/page.tsx` and `TransactionForm.tsx`):
 
-- **Panel.** `Modal` keeps `padding="none"`; the panel's `p-6` comes through `className`. The title is `mb-4` above the form, and the form body is `space-y-4`. A host of `TransactionForm` passes `maxWidth="6xl" className="p-6 !max-w-[69rem]"`, as Transactions, Reconcile, Bills and the foreign-currency fees surfaces do, so the dialog has one size wherever it opens. Not every host does yet (see [Known debt](#known-debt)).
-- **Fields.** One column on a phone, two or three from `md:` (`grid grid-cols-1 md:grid-cols-2 gap-4`). The whole panel scrolls (`max-h-[90vh]`); no inner scroll box.
-- **Button row.** `FormActions`: right-aligned, `pt-4` above it, not sticky. Cancel (`outline`, disabled while submitting) first, the primary last. A secondary save mode uses `SplitSubmitButton`, as New Transaction does, with the plain create first and "... & New" second; do not add a separate button or flow for it.
+- **Panel.** `Modal` keeps `padding="none"`; the panel's `p-6` comes through `className`. The title is `mb-4` above the form, and the form body is `space-y-4`. A form dialog has one size wherever it opens: a host of `TransactionForm` spreads `transactionModalProps` (`components/transactions/transaction-modal.ts`), of `InvestmentTransactionForm` `investmentTransactionModalProps(needsConversion)` (`components/investments/investment-transaction-modal.ts`, fed by the form's `onConversionStateChange`), and of `SecurityForm` `securityFormModalProps` (`components/securities/security-form-modal.ts`), and passes no `maxWidth` or `className` of its own (`components/form-modal-size.guard.test.ts`). It also opens at its full height: a host that loads `TransactionForm` with `next/dynamic` passes `loading: TransactionFormPlaceholder` (`components/transactions/TransactionFormPlaceholder.tsx`, the form's rows as skeletons), never a bare `{ ssr: false }` that draws the dialog as a title bar until the chunk arrives (`components/transactions/transaction-form-placeholder.guard.test.ts`). Quick Add's dialog owns its `Modal`, so its host passes `loading: QuickAddDialogPlaceholder` (`components/transactions/quick-add/QuickAddDialogPlaceholder.tsx`, the same `Modal` over the empty dialog's rows), held by the same guard. A picker holds its height while it has nothing to show: `IconSelect` draws a non-breaking space in place of a missing label.
+- **Fields.** One column on a phone, two or three from `md:` (`grid grid-cols-1 md:grid-cols-2 gap-4`). The panel grows with its content up to the viewport less the backdrop's inset (`max-h-[calc(100dvh-2rem)]`, set by `Modal`; never a smaller `vh` fraction) and only then scrolls as a whole; no inner scroll box.
+- **Button row.** `FormActions`: right-aligned, `pt-4` above it, not sticky. Cancel (`outline`, disabled while submitting) first, the primary last. A secondary save mode uses `SplitSubmitButton`, as New Transaction does, with the plain create first and "... & New" second; do not add a separate button or flow for it. A row with a secondary action (Quick Add's Full Form) passes `fillOnPhone`, so on a phone Cancel and the secondary share a line and the submit, with its option menu, spans the one below.
 - **Open and close.** A form dialog uses `useFormModal` (`pushHistory` + `onBeforeClose`) and renders `UnsavedChangesDialog` beside the `Modal`; the form takes `onDirtyChange` and `submitRef`.
 - **A warning before a save** is `ConfirmDialog variant="warning"`, as `TransactionForm.tsx` does before saving a change to a reconciled transaction.
 - **A destructive action inside a form section** ("Cancel split") is red text in that section's header row, never a danger or primary button.
@@ -77,9 +81,9 @@ The currency of an amount is chosen with `CurrencyPickerButton` beside the amoun
 
 The page is `<main className="px-4 sm:px-6 lg:px-12 pt-6 pb-8">` at full width (a settings page is `max-w-4xl mx-auto` instead). Top to bottom:
 
-1. **`PageHeader`**: title, help icon (every list page passes `helpUrl`), one-line subtitle. The actions on the right: secondary actions (Refresh, Refresh Rates) as bordered buttons, then the one primary "New ..." button last.
-2. **Summary row**: `SummaryCard`s with an icon each (`SummaryIcons`), laid out by `SummaryCardGrid` / `summaryGridClass`, the grid the detail pages use, so the gap is the same everywhere. Do not use a free-form card with a `<dl>` inside, and do not write a grid gap of your own.
-3. **Toolbar row**: the search field first, then the filter segments, wrapping on a phone (`flex flex-wrap`, `w-full sm:w-auto`, `sm:ml-auto`; see `ui-conventions.md`). A `flex-col sm:flex-row` row without `flex-wrap` does not wrap between the two.
+1. **`PageHeader`**: title, help icon (every list page passes `help`, a `DOCS_LINKS` key), one-line subtitle. The actions on the right: secondary actions (Refresh, Refresh Rates) as bordered buttons, then the one primary "New ..." button last. On Accounts, Transactions, Bills, Investments, Reports and Budgets that button is `PageHeader`'s `primaryAction`, which is not drawn below `xl`: the mobile tab bar's **+** runs the same handler there, registered with `useMobileAddAction(label, run, { tourAnchor })` (or `useMobileAddChoices` when the header button is a menu, so the **+** asks which kind, as Investments and Reports do). The `tourAnchor` is the header button's own, so a tour step pointing at "New ..." lands on the **+** on a phone; `findTourAnchor` prefers whichever copy is drawn. On Transactions the **+** opens Quick Add or New Transaction by `mobileAddOpens` and carries the anchor of the header button it stands in for (`quickAddButton` or `transactionsNewButton`); while a tour runs it opens New Transaction, unless the tour sets `plusOpensQuickAdd`, as the Quick Add tour does.
+2. **Summary row**: `SummaryCard`s with an icon each (`SummaryIcons`), laid out by `SummaryCardGrid` / `summaryGridClass`, the grid the detail pages use, so the gap is the same everywhere. Do not use a free-form card with a `<dl>` inside, and do not write a grid gap of your own. Where a phone needs the space for the list (Accounts), the row folds behind `CollapsibleSummary`, its state remembered in this browser with `useLocalStorage`.
+3. **Toolbar row**: the search field first, then the filter segments (the one deliberate exception is the Accounts list, which the maintainer asked to order status, then account type, then search; issue #2253), wrapping on a phone (`flex flex-wrap`, `w-full sm:w-auto`, `sm:ml-auto`; see `ui-conventions.md`). A `flex-col sm:flex-row` row without `flex-wrap` does not wrap between the two.
 4. **The list**, in `${CARD_CLASS} overflow-hidden`. While it loads, `<LoadingSpinner text>` renders inside that card; an empty list renders `EmptyState` from inside the list component, not from the page.
 5. **Below the list**: `ListBottomPager` with its `totalLabel` ("9 currencies"), which also carries `Pagination` when the list pages. Not a free-standing centred "N items" line.
 
@@ -97,7 +101,8 @@ The page is `<main className="px-4 sm:px-6 lg:px-12 pt-6 pb-8">` at full width (
 
 ### Behaviour
 
-- **Reload after undo/redo and AI actions**: `useOnUndoRedo(load)` and `useOnAiAction(load)`.
+- **Reload after undo/redo and AI actions**: `useOnUndoRedo(load)` and `useOnAiAction(load)`. A reload after a write keeps the list on screen and swaps the new answer in ("latest load started wins"); only a page with nothing to draw shows the spinner.
+- **A return keeps the reader's place**: `useRetainScrollPosition(ready)` on each main page, `ready` once the list (not its spinner) is drawn, and the page's last successful answer drawn at once from `page-snapshot.ts` while the mount load refreshes it (`api-and-cache.md`, "A return draws the page's last answer").
 - **Create and edit a record** with `useFormModal` + `Modal` + `UnsavedChangesDialog` (see the dialog rules above). A deep link to one row uses `useHighlightParam`.
 - **A back or cancel link** is a `Link` styled with `buttonClassName(...)`, never `<Link><Button>` (`ui-conventions.md`, "Nothing interactive goes inside a `<button>` or an `<a>`").
 
@@ -111,7 +116,7 @@ The page is `<main className="px-4 sm:px-6 lg:px-12 pt-6 pb-8">` at full width (
 
 - **A filter of one list is the segmented control** (`SEGMENTED_TOOLBAR_GROUP_CLASS` + `toolbarSegmentClass` in a list toolbar), next to the search, **with counts**: "All (9)", "Active (3)", "Inactive (6)".
 - **A control alone on its line on a phone fills the line.** The search, a filter's segmented control, a `Select` and a disclosure button below a list all take `w-full sm:w-auto`; see `ui-conventions.md`, "A control alone on a phone line fills it".
-- **Filters are always visible.** Do not fold People / From date / To date behind a `<details>` "Filter by ..." disclosure. A filter the user cannot see is a filter the user forgets is applied. The one exception is a register's many-field filter panel (below).
+- **Filters are always visible.** Do not fold People / From date / To date behind a `<details>` "Filter by ..." disclosure. A filter the user cannot see is a filter the user forgets is applied. The exceptions are a register's many-field filter panel (below) and the Accounts list's panel (`AccountFilterPanel`), which folds on a phone only (`useIsMobile`), on the same terms: `FilterPanelHeader` counts the filters and offers Clear, and while folded each active filter stays on screen as a removable `Badge` chip. Wider than a phone it has no fold, and a fold remembered on a phone-sized window does not apply.
 
 ### Refresh and export
 
@@ -153,6 +158,7 @@ The two look different on purpose: `Tabs` says "you are now somewhere else", the
 - **A chart / table switch** is `ChartViewToggle`.
 - **Legends**: a pie or donut chart uses `ChartLegend`; every other chart uses the recharts default `<Legend />` at the bottom, at the same font size.
 - **The toolbar wraps** (`ui-conventions.md`, "A report toolbar wraps").
+- **The controls keep one order**: `ReportToolbar` (`ui-conventions.md`, "A report's toolbar is `ReportToolbar`").
 
 ## A settings section is one card
 
@@ -198,7 +204,6 @@ Each line is a reference screen or shared component that does not yet follow a r
 | A report keeps its toolbar mounted | Most reports return early with a skeleton card. |
 | Title Case labels and buttons | Whole feature areas use sentence case (auth, import, email receipts, rules, GEM, warranties, Monte Carlo, loan detail), and button labels are split about evenly. |
 | `<Button isLoading>` | Several save buttons swap their label with `isSaving ? ... : ...`. |
-| One size for the `TransactionForm` dialog | `PayeeTransactionsTab` and `CategoryTransactionsTab` open it at `maxWidth="2xl"`. |
 | Wording | Save buttons read "Save", "Save changes", "Save Changes" and "Update"; retry reads "Try again", "Retry" and "Try Again"; placeholders mix "e.g." and "e.g.,"; about half the confirmation titles are questions. |
 
 ## Before you open the PR
@@ -210,7 +215,7 @@ Put the new screen next to its reference screen at the same width and check:
 - [ ] labels: Title Case nouns, "(optional)", no marker on required fields, no questions, no colons
 - [ ] wording: "Save" / "Save Changes", "Try Again", "e.g.", "...", "Failed to ..." without a period
 - [ ] money: currency picker beside the amount, currency shown once
-- [ ] list page: `PageHeader` with `helpUrl` and actions, `SummaryCardGrid`, search with placeholder and live filter, segments with counts, table with `Th` and sortable `<button>` headers, `ListBottomPager`
+- [ ] list page: `PageHeader` with `help` and actions, `SummaryCardGrid`, search with placeholder and live filter, segments with counts, table with `Th` and sortable `<button>` headers, `ListBottomPager`
 - [ ] navigation with `Tabs`, filters with the segmented control
 - [ ] filters always visible (a register's folded panel shows its count and Clear); refresh and export in their standard places
 - [ ] report: toolbar stays mounted, `ReportError`, `DateRangeSelector`, `ChartViewToggle`
@@ -222,7 +227,7 @@ Put the new screen next to its reference screen at the same width and check:
 
 ## Shared expense review and list chrome
 
-The dashboard greeting keeps its Customize action. Feature entry points belong
+The dashboard greeting keeps its Customize action, a gear beside the title, which puts the dashboard into edit mode (a sticky bar under the header, controls over each widget) rather than opening a dialog. Feature entry points belong
 in the existing app navigation, not permanent shortcuts beside that greeting.
 Shared expenses is under Tools on desktop and in the navigation drawer on a
 phone. The dashboard regression checks that removing the duplicate shortcut

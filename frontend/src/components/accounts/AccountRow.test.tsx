@@ -1,5 +1,7 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@/test/render';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, renderHook, screen, fireEvent, act } from '@/test/render';
+import { useNumberFormat } from '@/hooks/useNumberFormat';
+import { clearCurrencyDecimals, registerCurrencyDecimals } from '@/lib/currency-decimals';
 import {
   AccountRow,
   AccountRowProps,
@@ -31,7 +33,7 @@ function createAccount(overrides: Partial<Account> = {}): Account {
     closedDate: null,
     isFavourite: false,
     favouriteSortOrder: 0,
-    excludeFromNetWorth: false,
+    excludeFromNetWorth: false, isTaxAdvantaged: false,
     paymentAmount: null,
     paymentFrequency: null,
     paymentStartDate: null,
@@ -82,6 +84,7 @@ function createDefaultProps(overrides: Partial<AccountRowProps> = {}): AccountRo
         CASH: 'Cash',
         LINE_OF_CREDIT: 'Line of Credit',
         ASSET: 'Asset',
+        CRYPTO: 'Crypto Wallet',
         OTHER: 'Other',
       };
       return labels[type] || type;
@@ -152,6 +155,10 @@ function renderAccountRow(props: AccountRowProps) {
   );
 }
 
+/** A figure set in pieces (symbol, whole, cents): found by the text it reads as. */
+const figureReading = (text: string) =>
+  screen.getByText((_, el) => !!el && el.classList.contains('ui-money') && el.textContent === text);
+
 describe('AccountRow', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -178,7 +185,23 @@ describe('AccountRow', () => {
       });
       renderAccountRow(props);
 
-      expect(screen.getByText('$1500.00')).toBeInTheDocument();
+      expect(figureReading('$1500.00')).toBeInTheDocument();
+    });
+
+    it('marks a balance that includes an estimated amount, and not one that does not', () => {
+      const { unmount } = renderAccountRow(
+        createDefaultProps({ account: createAccount({ currentBalance: 1500, provisionalCount: 1 }) }),
+      );
+      expect(figureReading('$1500.00')).toBeInTheDocument();
+      expect(screen.getByTestId('provisional-mark')).toBeInTheDocument();
+      unmount();
+      const { unmount: unmountZero } = renderAccountRow(
+        createDefaultProps({ account: createAccount({ currentBalance: 1500, provisionalCount: 0 }) }),
+      );
+      expect(screen.queryByTestId('provisional-mark')).not.toBeInTheDocument();
+      unmountZero();
+      renderAccountRow(createDefaultProps({ account: createAccount({ currentBalance: 1500 }) }));
+      expect(screen.queryByTestId('provisional-mark')).not.toBeInTheDocument();
     });
 
     it('renders Active status badge for open accounts', () => {
@@ -327,7 +350,7 @@ describe('AccountRow', () => {
       });
       renderAccountRow(props);
 
-      const balanceEl = screen.getByText('$500.00');
+      const balanceEl = figureReading('$500.00').closest('div')!;
       expect(balanceEl.className).toContain('text-green-600');
     });
 
@@ -337,7 +360,7 @@ describe('AccountRow', () => {
       });
       renderAccountRow(props);
 
-      const balanceEl = screen.getByText('$-200.00');
+      const balanceEl = figureReading('$-200.00').closest('div')!;
       expect(balanceEl.className).toContain('text-red-600');
     });
 
@@ -441,6 +464,59 @@ describe('AccountRow', () => {
     });
   });
 
+  describe('a coin wallet in a currency other than the reader\'s', () => {
+    afterEach(() => {
+      act(() => clearCurrencyDecimals());
+    });
+
+    /** The row through the real formatter, so the code Intl writes is in play. */
+    function renderWallet() {
+      const { result } = renderHook(() => useNumberFormat());
+      renderAccountRow(
+        createDefaultProps({
+          density: 'dense',
+          defaultCurrency: 'CAD',
+          account: createAccount({
+            name: 'Bitcoin Wallet',
+            accountType: 'CRYPTO',
+            currencyCode: 'BTC',
+            currentBalance: 0.007,
+          }),
+          formatCurrencyBase: result.current.formatCurrency,
+          convertToDefault: () => null,
+        }),
+      );
+    }
+
+    /** Every text node naming the balance, NBSP folded to a plain space. */
+    const balanceTexts = () =>
+      screen
+        .getAllByText(/0\.0/)
+        .map((el) => (el.textContent ?? '').replace(/\u00a0/g, ' '));
+
+    it('names an unregistered coin once, where Intl already wrote its code', () => {
+      renderWallet();
+      const texts = balanceTexts();
+      expect(texts).toContain('BTC 0.01');
+      expect(texts.some((text) => /BTC.*BTC/.test(text))).toBe(false);
+    });
+
+    it('names a registered coin without a symbol once', () => {
+      registerCurrencyDecimals([{ code: 'BTC', decimalPlaces: 4 }]);
+      renderWallet();
+      const texts = balanceTexts();
+      // It read "BTC 0.0070 BTC".
+      expect(texts).toContain('BTC 0.0070');
+      expect(texts.some((text) => /BTC.*BTC/.test(text))).toBe(false);
+    });
+
+    it('shows a registered coin\'s symbol and names its code once', () => {
+      registerCurrencyDecimals([{ code: 'BTC', decimalPlaces: 4, symbol: '\u20bf' }]);
+      renderWallet();
+      expect(balanceTexts()).toContain('\u20bf0.0070 BTC');
+    });
+  });
+
   describe('active account actions (normal/compact density)', () => {
     it('renders Edit button for active accounts', () => {
       const props = createDefaultProps({
@@ -506,7 +582,7 @@ describe('AccountRow', () => {
       expect(screen.getByText('Close')).toBeInTheDocument();
     });
 
-    it('disables Close button when balance is non-zero', () => {
+    it('enables Close button when the account still holds a balance', () => {
       const props = createDefaultProps({
         density: 'normal',
         account: createAccount({ isClosed: false, currentBalance: 500 }),
@@ -514,7 +590,7 @@ describe('AccountRow', () => {
       renderAccountRow(props);
 
       const closeButton = screen.getByText('Close');
-      expect(closeButton).toBeDisabled();
+      expect(closeButton).not.toBeDisabled();
     });
 
     it('enables Close button when balance is zero', () => {
@@ -719,15 +795,15 @@ describe('AccountRow', () => {
       expect(screen.queryByTitle('Reconcile')).not.toBeInTheDocument();
     });
 
-    it('disables close icon button when balance is non-zero in dense mode', () => {
+    it('offers the close icon button on an account that still holds a balance in dense mode', () => {
       const props = createDefaultProps({
         density: 'dense',
         account: createAccount({ isClosed: false, currentBalance: 100 }),
       });
       renderAccountRow(props);
 
-      const closeButton = screen.getByTitle('Balance must be zero');
-      expect(closeButton).toBeDisabled();
+      expect(screen.getByTitle('Close account')).not.toBeDisabled();
+      expect(screen.queryByTitle('Balance must be zero')).not.toBeInTheDocument();
     });
 
     it('does not render Delete icon when isDeletable is false in dense mode', () => {
@@ -920,7 +996,7 @@ describe('AccountRow', () => {
 
       expect(screen.getByText('Home Mortgage')).toBeInTheDocument();
       expect(screen.getByText('Mortgage')).toBeInTheDocument();
-      expect(screen.getByText('$-250000.00')).toBeInTheDocument();
+      expect(figureReading('$-250000.00')).toBeInTheDocument();
     });
 
     it('renders a line of credit account correctly', () => {
@@ -1033,7 +1109,7 @@ describe('AccountRow', () => {
       });
       renderAccountRow(props);
       expect(screen.queryByRole('img')).toBeNull();
-      expect(screen.queryByText('$')).toBeNull();
+      expect(screen.queryByText('$', { selector: ':not(.ui-money-prefix)' })).toBeNull();
     });
   });
 
@@ -1134,6 +1210,112 @@ describe('AccountRow', () => {
       expect(byKey.get('netWorthExclusion')?.hidden).toBe(true);
     });
   });
+  describe('the Close action and what the account holds', () => {
+    const labels = {
+      viewTransactions: 'View Transactions',
+      details: 'Details',
+      edit: 'Edit',
+      reconcile: 'Reconcile',
+      close: 'Close',
+      closeTitleDisabled: 'Balance must be zero',
+      closeTitleEnabled: 'Close account',
+      reopen: 'Reopen',
+      delete: 'Delete',
+    };
+    const handlers = {
+      onDetails: vi.fn(),
+      onEdit: vi.fn(),
+      onReconcile: vi.fn(),
+      onCloseClick: vi.fn(),
+      onReopen: vi.fn(),
+      onDeleteClick: vi.fn(),
+    };
+    /** A plain (non-investment) account holding `balance`. */
+    const closeActionForBalance = (currencyCode: string, balance: number) => {
+      const account = createAccount({ currencyCode, currentBalance: balance });
+      const logical: LogicalAccount = {
+        id: account.id,
+        primary: account,
+        cash: null,
+        memberIds: [account.id],
+        displayName: account.name,
+        isInvestment: false,
+        cashRegisterId: account.id,
+        holdingsAccountId: null,
+        combinedValue: balance,
+      };
+      const actions = buildAccountActions(account, true, labels, handlers, logical);
+      return actions.find((a) => a.key === 'close');
+    };
+    /** A standalone investment account with no cash whose securities are worth `value`. */
+    const closeActionFor = (currencyCode: string, value: number) => {
+      const account = createAccount({
+        currencyCode,
+        currentBalance: 0,
+        accountType: 'INVESTMENT',
+        accountSubType: null,
+      });
+      const logical: LogicalAccount = {
+        id: account.id,
+        primary: account,
+        cash: null,
+        memberIds: [account.id],
+        displayName: account.name,
+        isInvestment: true,
+        cashRegisterId: account.id,
+        holdingsAccountId: account.id,
+        combinedValue: value,
+      };
+      const actions = buildAccountActions(account, true, labels, handlers, logical);
+      return actions.find((a) => a.key === 'close');
+    };
+
+    afterEach(() => {
+      act(() => clearCurrencyDecimals());
+    });
+
+    it('offers Close on an account that still holds a balance', () => {
+      const close = closeActionForBalance('CAD', 250);
+      expect(close?.disabled).toBe(false);
+      expect(close?.title).toBe('Close account');
+    });
+
+    it('offers Close on an account that owes a balance', () => {
+      expect(closeActionForBalance('CAD', -42.1)?.disabled).toBe(false);
+    });
+
+    it('offers Close on a coin wallet still holding 0.000025 BTC', () => {
+      act(() => registerCurrencyDecimals([{ code: 'BTC', decimalPlaces: 8 }]));
+      expect(closeActionForBalance('BTC', 0.000025)?.disabled).toBe(false);
+    });
+
+    it('does not offer Close on an account holding 0.000025 BTC of securities', () => {
+      act(() => registerCurrencyDecimals([{ code: 'BTC', decimalPlaces: 8 }]));
+      const close = closeActionFor('BTC', 0.000025);
+      expect(close?.disabled).toBe(true);
+      expect(close?.title).toBe('Balance must be zero');
+    });
+
+    it('does not offer Close on coin securities the registry has not loaded yet', () => {
+      expect(closeActionFor('BTC', 0.000025)?.disabled).toBe(true);
+    });
+
+    it('offers Close on an investment account holding no securities', () => {
+      act(() => registerCurrencyDecimals([{ code: 'BTC', decimalPlaces: 8 }]));
+      const close = closeActionFor('BTC', 0);
+      expect(close?.disabled).toBe(false);
+      expect(close?.title).toBe('Close account');
+    });
+
+    it('treats CAD securities worth 0.004 as held (non-zero at four places)', () => {
+      expect(closeActionFor('CAD', 0.004)?.disabled).toBe(true);
+    });
+
+    it('treats CAD securities worth below half a basis point as none', () => {
+      expect(closeActionFor('CAD', 0.00004)?.disabled).toBe(false);
+    });
+  });
+
   describe('a folded investment pair', () => {
     const brokerage = createAccount({
       id: 'brok',
@@ -1296,7 +1478,7 @@ describe('AccountRow', () => {
       expect(screen.queryByText('Reconcile')).not.toBeInTheDocument();
     });
 
-    it('enables Close only when the whole entity is empty', () => {
+    it('enables Close on an empty pair', () => {
       renderAccountRow(
         createDefaultProps({
           account: pairLogical().primary,
@@ -1307,7 +1489,7 @@ describe('AccountRow', () => {
       expect(screen.getByText('Close')).not.toBeDisabled();
     });
 
-    it('disables Close when the pair still holds value anywhere', () => {
+    it('disables Close when the pair still holds securities', () => {
       renderAccountRow(
         createDefaultProps({
           account: pairLogical().primary,
@@ -1318,8 +1500,32 @@ describe('AccountRow', () => {
       expect(screen.getByText('Close')).toBeDisabled();
     });
 
-    // An unknown total is not a zero one, so the account cannot be confirmed
-    // empty and Close stays unavailable rather than guessing.
+    it('disables Close on a pair holding a position priced at zero', () => {
+      renderAccountRow(
+        createDefaultProps({
+          account: pairLogical().primary,
+          logical: pairLogical({ combinedValue: 0, positionCount: 1 }),
+        }),
+      );
+
+      expect(screen.getByText('Close')).toBeDisabled();
+    });
+
+    it('offers Close on a pair whose only value is cash in its cash half', () => {
+      const logical = pairLogical({ combinedValue: 3500 });
+      const withCash: LogicalAccount = {
+        ...logical,
+        cash: { ...logical.cash!, currentBalance: 3500 },
+      };
+      renderAccountRow(
+        createDefaultProps({ account: withCash.primary, logical: withCash }),
+      );
+
+      expect(screen.getByText('Close')).not.toBeDisabled();
+    });
+
+    // An unknown value is not a zero one, so the account cannot be confirmed
+    // to hold no securities and Close stays unavailable rather than guessing.
     it('disables Close when the total cannot be worked out', () => {
       renderAccountRow(
         createDefaultProps({

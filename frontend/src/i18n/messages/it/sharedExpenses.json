@@ -10,6 +10,8 @@
   "all": "Tutti",
   "emptyGroups": "La tua prima spesa condivisa inizia qui",
   "emptyGroupsHelp": "Crea un gruppo e aggiungi i nomi. Invita le persone quando vogliono partecipare.",
+  "noMatchingGroups": "Nessun gruppo corrisponde",
+  "noMatchingGroupsHelp": "Cancella la ricerca o passa dai gruppi attivi a quelli archiviati.",
   "groupName": "Nome del gruppo",
   "myName": "Il tuo nome",
   "currency": "Valuta",
@@ -53,6 +55,8 @@
   "searchEntries": "Cerca nelle descrizioni e nelle note",
   "emptyEntries": "Ancora nessuna spesa",
   "emptyEntriesHelp": "Aggiungi il primo conto. Le quote e i saldi di tutti verranno calcolati.",
+  "noMatchingEntries": "Nessuna spesa corrisponde",
+  "noMatchingEntriesHelp": "Cancella la ricerca o i filtri per vedere tutte le spese.",
   "entryTitle": "Descrizione",
   "amount": "Importo",
   "date": "Data",
@@ -153,6 +157,8 @@
   "payee": "Il mio beneficiario (facoltativo)",
   "choose": "Scegli…",
   "none": "Nessuno",
+  "linkedPayee": "Beneficiario collegato",
+  "actions": "Azioni",
   "bookPreview": "Anteprima delle modifiche",
   "acceptBooking": "Salva nelle mie finanze",
   "unlink": "Rimuovi dalle mie finanze",
@@ -373,9 +379,10 @@
   "releaseShare": "Rimuovi la quota fissa di {name}",
   "splitAmountNeeded": "Inserisci un importo di spesa positivo per vedere il costo di ciascuno. La spesa verrà ricontrollata prima del salvataggio.",
   "otherRepayment": "Registra un altro rimborso",
+  "statusCount": "{status} ({count, number})",
   "groupCount": "{count, plural, one {# gruppo} other {# gruppi}}",
   "entryCount": "{count, plural, one {# voce} other {# voci}}",
   "saveChanges": "Salva modifiche",
   "searchGroups": "Cerca gruppi",
-  "statusCount": "{status} ({count, number})"
+  "eyebrow": "Conti di gruppo"
 }

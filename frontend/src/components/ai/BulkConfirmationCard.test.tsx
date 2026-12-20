@@ -54,6 +54,36 @@ describe('BulkConfirmationCard', () => {
     expect(screen.getByText(/1 transaction.*1 skipped/)).toBeInTheDocument();
   });
 
+  it("shows a row's foreign-currency payment and rate beside its amount", () => {
+    render(
+      <BulkConfirmationCard
+        action={makeAction({
+          preview: {
+            rows: [
+              {
+                status: 'ok',
+                accountName: 'Checking',
+                amount: -110,
+                currencyCode: 'USD',
+                transactionDate: '2026-01-15',
+                payeeName: 'Hotel',
+                originalAmount: -100,
+                originalCurrencyCode: 'EUR',
+                exchangeRate: 1.1,
+                exchangeRateSource: 'supplied',
+              },
+            ],
+          },
+        })}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByText(/paid .*100\.00 at 1 EUR = 1\.100000 USD, as given/),
+    ).toBeInTheDocument();
+  });
+
   it('approves all valid rows via the single button', () => {
     const onConfirm = vi.fn();
     render(
@@ -131,6 +161,58 @@ describe('BulkConfirmationCard', () => {
       screen.getByText('Create these investment transactions?'),
     ).toBeInTheDocument();
     expect(screen.getByText(/Buy AAPL/)).toBeInTheDocument();
+  });
+
+  it("names each row's fees and taxes, a distribution's gross and net, and its income category", () => {
+    render(
+      <BulkConfirmationCard
+        action={makeAction({
+          type: 'create_investment_transactions',
+          preview: {
+            rows: [
+              {
+                status: 'ok',
+                investmentAction: 'DIVIDEND',
+                symbol: 'GEV',
+                transactionDate: '2026-02-15',
+                price: 10,
+                totalAmount: 8.5,
+                grossAmount: 10,
+                securityCurrency: 'USD',
+                incomeCategoryName: 'Dividends',
+                chargeLines: [
+                  { kind: 'TAX', amount: 1.5, categoryId: 'c1', categoryName: 'Withholding', memo: null },
+                ],
+              },
+              {
+                status: 'ok',
+                investmentAction: 'BUY',
+                symbol: 'GEV',
+                transactionDate: '2026-02-16',
+                quantity: 10,
+                price: 500,
+                totalAmount: 5019.95,
+                grossAmount: null,
+                securityCurrency: 'USD',
+                chargeLines: [
+                  { kind: 'FEE', amount: 4.95, categoryId: null, categoryName: null, memo: null },
+                  { kind: 'TAX', amount: 15, categoryId: null, categoryName: null, memo: 'FTT' },
+                ],
+              },
+            ],
+          },
+        })}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    const dividend = screen.getByText(/Gross, before fees and taxes/).textContent ?? '';
+    expect(dividend).toMatch(/Tax .*1\.50 \(Withholding\)/);
+    expect(dividend).toMatch(/Net deposited .*8\.50/);
+    expect(dividend).toMatch(/Income category Dividends/);
+    const buy = screen.getByText(/Fee .*4\.95/).textContent ?? '';
+    expect(buy).toMatch(/Tax .*15\.00 \(FTT\)/);
+    expect(buy).not.toMatch(/Gross/);
   });
 
   it('names the bond series and the accrued interest of a redemption row, and flags a difference from the split', () => {
@@ -236,6 +318,125 @@ describe('BulkConfirmationCard', () => {
 
       expect(
         screen.getByText(/Automobile: Accessories.*Groceries/),
+      ).toBeInTheDocument();
+    });
+
+    it('says which tags each update row changes on its split lines', () => {
+      render(
+        <BulkConfirmationCard
+          action={makeAction({
+            type: 'batch_actions',
+            descriptor: { type: 'batch_actions', operation: 'update' },
+            preview: {
+              rows: [
+                {
+                  status: 'ok',
+                  accountName: 'Checking',
+                  amount: -30,
+                  currencyCode: 'USD',
+                  transactionDate: '2026-01-15',
+                  payeeName: 'Costco',
+                  splitTagChanges: [
+                    {
+                      categoryName: 'Food',
+                      amount: -20,
+                      memo: 'bulk',
+                      tagNames: ['Trip'],
+                      removeTagNames: ['Old'],
+                    },
+                  ],
+                },
+              ],
+            },
+          })}
+          onConfirm={vi.fn()}
+          onCancel={vi.fn()}
+        />,
+      );
+      expect(
+        screen.getByText(/Food .*20\.00 \(bulk\): adds tags: Trip; removes tags: Old/),
+      ).toBeInTheDocument();
+    });
+
+    it('says which tags each update row adds and removes', () => {
+      render(
+        <BulkConfirmationCard
+          action={makeAction({
+            type: 'batch_actions',
+            descriptor: { type: 'batch_actions', operation: 'update' },
+            preview: {
+              rows: [
+                {
+                  status: 'ok',
+                  accountName: 'Checking',
+                  amount: -12.5,
+                  currencyCode: 'USD',
+                  transactionDate: '2026-01-15',
+                  payeeName: 'Starbucks',
+                  tagNames: ['Trip', 'Family'],
+                  newTagNames: ['Family'],
+                  removeTagNames: ['Old'],
+                },
+              ],
+            },
+          })}
+          onConfirm={vi.fn()}
+          onCancel={vi.fn()}
+        />,
+      );
+      expect(
+        screen.getByText(/adds tags: Trip, Family \(new tag\) · removes tags: Old/),
+      ).toBeInTheDocument();
+    });
+
+    it('titles a tag batch and describes each tag change', () => {
+      render(
+        <BulkConfirmationCard
+          action={makeAction({
+            type: 'batch_actions',
+            descriptor: { type: 'batch_actions', operation: 'update_tag' },
+            preview: {
+              rows: [
+                { status: 'ok', name: 'Travel', previousName: 'Trip' },
+                { status: 'ok', name: 'Home', tagIcon: 'house' },
+              ],
+            },
+          })}
+          onConfirm={vi.fn()}
+          onCancel={vi.fn()}
+        />,
+      );
+      expect(screen.getByText('Edit these tags?')).toBeInTheDocument();
+      expect(screen.getByText('renamed from Trip')).toBeInTheDocument();
+      expect(screen.getByText('Icon: house')).toBeInTheDocument();
+    });
+
+    it('says a delete row for a split transfer leg removes only that line', () => {
+      render(
+        <BulkConfirmationCard
+          action={makeAction({
+            type: 'batch_actions',
+            descriptor: { type: 'batch_actions', operation: 'delete' },
+            preview: {
+              rows: [
+                {
+                  status: 'ok',
+                  accountName: 'Savings',
+                  amount: 40,
+                  currencyCode: 'USD',
+                  transactionDate: '2026-01-16',
+                  payeeName: null,
+                  splitLine: { payeeName: 'Costco', transactionDate: '2026-01-15' },
+                },
+              ],
+            },
+          })}
+          onConfirm={vi.fn()}
+          onCancel={vi.fn()}
+        />,
+      );
+      expect(
+        screen.getByText(/removes only this transfer line from the split transaction with Costco dated 2026-01-15/),
       ).toBeInTheDocument();
     });
 
@@ -391,6 +592,86 @@ describe('BulkConfirmationCard', () => {
       ).toBeInTheDocument();
     });
 
+    it('adds an edit row\'s alias changes and backfill to its second line (#3008)', () => {
+      render(
+        <BulkConfirmationCard
+          action={makeAction({
+            type: 'batch_actions',
+            descriptor: { type: 'batch_actions', operation: 'update_payee' },
+            preview: {
+              rows: [
+                {
+                  status: 'ok',
+                  name: 'Rossmann',
+                  categoryName: 'Health',
+                  addAliases: ['ROSSMANN*'],
+                  removeAliases: ['ROSSMANN 09'],
+                  transactionsToCategorize: 1,
+                },
+              ],
+            },
+          })}
+          onConfirm={vi.fn()}
+          onCancel={vi.fn()}
+        />,
+      );
+      expect(
+        screen.getByText(
+          'Health · Add aliases: ROSSMANN* · Remove aliases: ROSSMANN 09 · 1 gets the default category',
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it('renders a merge_payee batch row by row (#3008)', () => {
+      render(
+        <BulkConfirmationCard
+          action={makeAction({
+            type: 'batch_actions',
+            descriptor: { type: 'batch_actions', operation: 'merge_payee' },
+            preview: {
+              rows: [
+                {
+                  status: 'ok',
+                  name: 'ROSSMANN 09',
+                  mergeTargetName: 'Rossmann',
+                  mergeAddsAlias: true,
+                  mergeTransactionCount: 14,
+                  mergeRuleCount: 0,
+                  mergeReportCount: 2,
+                },
+                { status: 'error', name: 'ROSSMANN 11', error: 'Payee "Rosman" not found' },
+              ],
+            },
+          })}
+          onConfirm={vi.fn()}
+          onCancel={vi.fn()}
+        />,
+      );
+      expect(screen.getByText('Merge these payees?')).toBeInTheDocument();
+      expect(screen.getByText('ROSSMANN 09 into Rossmann')).toBeInTheDocument();
+      expect(
+        screen.getByText('14 transactions · 2 custom reports · kept as an alias'),
+      ).toBeInTheDocument();
+      expect(screen.getByText('ROSSMANN 11')).toBeInTheDocument();
+    });
+
+    it('reports how many payees a confirmed merge batch merged', () => {
+      render(
+        <BulkConfirmationCard
+          action={makeAction({
+            type: 'batch_actions',
+            descriptor: { type: 'batch_actions', operation: 'merge_payee' },
+            status: 'confirmed',
+            resultCount: 3,
+            preview: { rows: [] },
+          })}
+          onConfirm={vi.fn()}
+          onCancel={vi.fn()}
+        />,
+      );
+      expect(screen.getByText(/3 payees merged/)).toBeInTheDocument();
+    });
+
     it('renders a delete_payee batch with the delete title', () => {
       render(
         <BulkConfirmationCard
@@ -441,6 +722,29 @@ describe('BulkConfirmationCard', () => {
         />,
       );
       expect(screen.getByText(/2 securities created/)).toBeInTheDocument();
+    });
+
+    it('shows the active state each update_security row sets', () => {
+      render(
+        <BulkConfirmationCard
+          action={makeAction({
+            type: 'batch_actions',
+            descriptor: { type: 'batch_actions', operation: 'update_security' },
+            preview: {
+              rows: [
+                { status: 'ok', symbol: 'OLD', securityName: 'Old Fund', isActive: false },
+                { status: 'ok', symbol: 'NEW', securityName: 'New Fund', isActive: true },
+                { status: 'ok', symbol: 'SAME', securityName: 'Same Fund' },
+              ],
+            },
+          })}
+          onConfirm={vi.fn()}
+          onCancel={vi.fn()}
+        />,
+      );
+      expect(screen.getByText('Old Fund · Status: Inactive')).toBeInTheDocument();
+      expect(screen.getByText('New Fund · Status: Active')).toBeInTheDocument();
+      expect(screen.getByText('Same Fund')).toBeInTheDocument();
     });
 
     it('renders a delete batch with the delete title', () => {

@@ -8,6 +8,7 @@ import {
 import { UserPreference } from "../users/entities/user-preference.entity";
 import {
   ParsedSearch,
+  parseInvestmentSearch,
   parseTransactionSearch,
   SearchField,
   SearchFormats,
@@ -15,7 +16,9 @@ import {
   SearchOp,
 } from "./transaction-search-query.util";
 import {
+  buildInvestmentSearchWhere,
   buildTransactionSearchWhere,
+  InvestmentSearchClauseOptions,
   SearchClauseOptions,
 } from "./transaction-search.util";
 
@@ -96,12 +99,33 @@ export async function applyTransactionSearch<T extends ObjectLiteral>(
   return parsed;
 }
 
+/**
+ * The investment register's search (spec section 15): the same grammar, read
+ * in the user's formats, over a trade's own fields. Returns the parsed terms
+ * for the echo, or `undefined` for a blank string.
+ */
+export async function applyInvestmentSearch<T extends ObjectLiteral>(
+  m: EntityManager,
+  qb: SelectQueryBuilder<T>,
+  raw: string | undefined | null,
+  options: InvestmentSearchClauseOptions & { userId: string },
+): Promise<ParsedSearch | undefined> {
+  if (!raw || !raw.trim()) return undefined;
+  const { userId, ...clauseOptions } = options;
+  const parsed = parseInvestmentSearch(raw, await loadSearchFormats(m, userId));
+  const clause = buildInvestmentSearchWhere(parsed.terms, clauseOptions);
+  if (clause) qb.andWhere(clause.sql, clause.params);
+  return parsed;
+}
+
 /** One term of the echo: how the server read it (plan section 6). */
 export interface SearchTermEcho {
   field: SearchField | "any";
   op: SearchOp;
   value: string;
   valueTo?: string;
+  /** A value list's alternatives (`f:="a"|"b"`), `value` being the first. */
+  values?: string[];
   negated: boolean;
   raw: string;
   ignored?: SearchIgnoredReason;
@@ -129,6 +153,7 @@ export function searchInterpretation(
         raw: term.raw,
       };
       if (term.valueTo !== undefined) echo.valueTo = term.valueTo;
+      if (term.values !== undefined) echo.values = [...term.values];
       if (term.ignored !== undefined) echo.ignored = term.ignored;
       return echo;
     }),

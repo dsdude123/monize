@@ -1,8 +1,15 @@
-import { test, expect, type BrowserContext, type Page } from "@playwright/test";
+import {
+  test,
+  expect,
+  type BrowserContext,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 import { apiFor, scrollUnderHeader, waitForReady } from "../readme/session";
 import { loadIds, type Ids } from "../readme/ids";
 import { showcaseMonth } from "../readme/settings";
 import { cardOf, docShot, openDocsSession } from "./capture";
+import { chooseIconSelectOption } from "../helpers/select";
 
 // website/docs/investments.md. Dialogs are opened, filled in for the picture,
 // and cancelled; nothing is saved.
@@ -119,15 +126,21 @@ test("investment-transaction-form", async () => {
     name: "New Investment Transaction",
   });
   await expect(dialog).toBeVisible();
-  await dialog
-    .getByLabel("Brokerage Account")
-    .selectOption({ label: "TFSA - Tax Free - Brokerage (CAD)" });
-  await dialog
-    .getByLabel("Security", { exact: true })
-    .selectOption({ index: 4 });
+  await chooseIconSelectOption(dialog.getByLabel("Brokerage Account"), {
+    label: "TFSA - Tax Free - Brokerage",
+  });
+  // Security is a combobox; its list renders at the page root. The fourth
+  // listed security, as the native select's index 4 (after its placeholder).
+  await dialog.getByRole("textbox", { name: "Security", exact: true }).click();
+  await page.locator("[data-option-index]").nth(3).click();
   await dialog.getByLabel("Quantity (Shares)").fill("10");
   await dialog.getByLabel("Price per Share").fill("186.72");
-  await dialog.getByLabel("Commission / Fees").fill("9.99");
+  // The fees and taxes editor draws a table from md and a card per line
+  // below it; the role query reaches only the one on screen.
+  await dialog.getByRole("button", { name: "Add Fee or Tax" }).click();
+  await dialog
+    .getByRole("textbox", { name: "Amount of fee or tax 1" })
+    .fill("9.99");
   await dialog.getByLabel("Quantity (Shares)").click();
   await docShot(page, "investment-transaction-form", dialog);
   await dialog.getByRole("button", { name: "Cancel" }).click();
@@ -137,6 +150,109 @@ test("investment-transaction-form", async () => {
     if ((await discard.count()) > 0) await discard.click();
     await expect(dialog).toHaveCount(0, { timeout: 1_000 });
   }).toPass({ timeout: 15_000 });
+});
+
+test("investment-dividend-charges", async () => {
+  await openInvestments();
+  await page.getByRole("button", { name: "+ New Transaction" }).click();
+  await page.getByRole("button", { name: "Investment Transaction" }).click();
+  const dialog = page.getByRole("dialog", {
+    name: "New Investment Transaction",
+  });
+  await expect(dialog).toBeVisible();
+  await chooseIconSelectOption(dialog.getByLabel("Brokerage Account"), {
+    label: "TFSA - Tax Free - Brokerage",
+  });
+  await dialog.getByLabel("Transaction Type").selectOption("DIVIDEND");
+  await dialog.getByRole("textbox", { name: "Security", exact: true }).click();
+  await page.locator("[data-option-index]").nth(3).click();
+  await dialog.getByLabel("Gross Amount").fill("100");
+  // The picker's list renders at the page root.
+  await dialog.getByRole("textbox", { name: "Income Category" }).click();
+  await page
+    .locator("[data-option-index]", { hasText: "Investment Income" })
+    .first()
+    .click();
+  // Three taxes withheld from the one dividend, as a foreign broker reports them.
+  const taxes = [
+    ["15.00", "Foreign withholding tax"],
+    ["9.40", "Capital gains tax"],
+    ["0.60", "Solidarity surcharge"],
+  ];
+  for (const [index, [amount, memo]] of taxes.entries()) {
+    await dialog.getByRole("button", { name: "Add Fee or Tax" }).click();
+    await dialog
+      .getByRole("combobox", { name: `Type of fee or tax ${index + 1}` })
+      .selectOption("TAX");
+    await dialog
+      .getByRole("textbox", { name: `Amount of fee or tax ${index + 1}` })
+      .fill(amount);
+    await dialog
+      .getByRole("textbox", { name: `Memo of fee or tax ${index + 1}` })
+      .fill(memo);
+  }
+  await expect(dialog.getByLabel("Net deposited")).toHaveValue(/^75(\.0+)?$/);
+  await dialog.getByLabel("Gross Amount").click();
+  await docShot(page, "investment-dividend-charges", dialog);
+  await discard(dialog);
+});
+
+/** Cancel a dialog, discarding what was filled in when the form asks. */
+async function discard(dialog: Locator): Promise<void> {
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(async () => {
+    const button = page.getByRole("button", { name: "Discard", exact: true });
+    if ((await button.count()) > 0) await button.click();
+    await expect(dialog).toHaveCount(0, { timeout: 1_000 });
+  }).toPass({ timeout: 15_000 });
+}
+
+test("investment-quick-fill", async () => {
+  await openInvestments();
+  await page.getByRole("button", { name: "+ New Transaction" }).click();
+  await page.getByRole("button", { name: "Investment Transaction" }).click();
+  const dialog = page.getByRole("dialog", {
+    name: "New Investment Transaction",
+  });
+  await expect(dialog).toBeVisible();
+  await chooseIconSelectOption(dialog.getByLabel("Brokerage Account"), {
+    label: "TFSA - Tax Free - Brokerage",
+  });
+  await dialog
+    .getByRole("button", { name: "Show recent transactions for this account" })
+    .click();
+  const history = page.getByRole("dialog", { name: "Recent transactions" });
+  await expect(history.getByRole("listitem").first()).toBeVisible({
+    timeout: 30_000,
+  });
+  await waitForReady(page);
+  await docShot(page, "investment-quick-fill", dialog);
+  // The history button opens and closes the list.
+  await dialog
+    .getByRole("button", { name: "Show recent transactions for this account" })
+    .click();
+  await expect(history).toHaveCount(0);
+  await discard(dialog);
+});
+
+test("investment-duplicate-form", async () => {
+  await openInvestments();
+  // A dividend: the repeat entry a duplicate saves the most typing on.
+  const row = page.getByRole("row", { name: /Dividend/ }).first();
+  await expect(row).toBeVisible({ timeout: 30_000 });
+  await row.scrollIntoViewIfNeeded();
+  await row.getByRole("button", { name: "Duplicate" }).click();
+  const dialog = page.getByRole("dialog", {
+    name: "Duplicate Investment Transaction",
+  });
+  await expect(dialog).toBeVisible();
+  await expect(
+    dialog.getByRole("textbox", { name: "Security", exact: true }),
+  ).not.toHaveValue("");
+  await waitForReady(page);
+  await docShot(page, "investment-duplicate-form", dialog);
+  await discard(dialog);
+  await top();
 });
 
 /**
@@ -276,4 +392,24 @@ test("security-price-history", async () => {
   await waitForReady(page);
   await scrollUnderHeader(page, tabs);
   await docShot(page, "security-price-history");
+});
+
+test("investments-floating-bar", async () => {
+  await openInvestments();
+  // Scroll the title and its account picker away; the bar pins to the top.
+  const floating = page.getByTestId("investments-floating-bar");
+  await expect(async () => {
+    await page.evaluate(() => window.scrollTo(0, 700));
+    await expect(floating).toHaveAttribute("aria-hidden", "false", {
+      timeout: 2_000,
+    });
+  }).toPass({ timeout: 30_000 });
+  await floating.evaluate((el) =>
+    Promise.all(el.getAnimations().map((animation) => animation.finished)),
+  );
+  await waitForReady(page);
+  await docShot(page, "investments-floating-bar", undefined, {
+    floatingBars: true,
+  });
+  await top();
 });

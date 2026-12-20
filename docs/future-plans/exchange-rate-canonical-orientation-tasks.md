@@ -4,6 +4,10 @@ The task graph for `docs/future-plans/exchange-rate-canonical-orientation.md`.
 The invariants are `docs/specs/exchange-rate-canonical-orientation.md`; the
 maintainer's decisions are the table in the plan.
 
+Status: T1 is done (8efbd927a). T2 is open: it is gated on T1 being deployed
+everywhere and needs the redesign for coin-first crypto pairs described in the
+note under "T2 in full".
+
 ## How to use this list (read first, every session)
 
 - **One task per session/PR.** Each task names the files it may touch. Touching
@@ -86,6 +90,16 @@ A row where either code is `NULL` makes the `CHECK` evaluate to unknown, which
 passes; both columns are nullable and no writer produces a null code, so this is
 noted rather than tightened. Adding `NOT NULL` is a separate expand-contract
 step.
+
+**Note (2026-11-05): the `CHECK` above no longer holds as written.** The crypto
+work stores a pair with exactly one coin side coin first, whatever the code
+order (`docs/specs/exchange-rate-canonical-orientation.md` section 12
+addendum): `XBT -> IDR` is canonical although `IDR` sorts first. Statement 3 as
+written would reject those rows, and statements 1 and 2 would invert and delete
+them. Before T2 is authored the rule must either exclude every pair with a
+`CRYPTO` side (`currencies.kind`) from the `CHECK` and from statements 1 and 2,
+or be replaced by a trigger that reads `currencies.kind`; a `CHECK` cannot read
+another table.
 
 **`schema.sql`.** Add the same constraint to the `exchange_rates` table
 definition in the same commit, so a fresh install matches a migrated database

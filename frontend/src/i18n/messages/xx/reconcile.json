@@ -1,5 +1,6 @@
 {
   "title": "[XX-Reconcile Account-XX]",
+  "eyebrow": "[XX-Reconciliation sheet-XX]",
   "subtitle": "[XX-Match your records against your bank statement-XX]",
   "subtitleActive": "[XX-Reconciling: {name}-XX]",
   "setup": {
@@ -10,6 +11,15 @@
     "statementDateLabel": "[XX-Statement Date-XX]",
     "statementBalanceLabel": "[XX-Statement Ending Balance-XX]",
     "start": "[XX-Start Reconciliation-XX]"
+  },
+  "previousStatement": {
+    "balance": "[XX-Previous statement ({date}) ended at {amount}. This statement should open at that balance.-XX]",
+    "balanceShort": "[XX-Previous: {amount} on {date}-XX]",
+    "noBalance": "[XX-The previous statement ({date}) was recorded without an ending balance.-XX]",
+    "noBalanceShort": "[XX-Previous ({date}): no balance recorded-XX]",
+    "none": "[XX-No earlier statement is recorded for this account.-XX]",
+    "loadFailed": "[XX-Could not load the previous statement.-XX]",
+    "retry": "[XX-Try again-XX]"
   },
   "summary": {
     "statementBalance": "[XX-Statement Balance-XX]",
@@ -52,7 +62,13 @@
     "noPayment": "[XX-No scheduled payment was found for this account. Would you like to create one for the reconciled balance of <b>{amount}</b>?-XX]",
     "createPayment": "[XX-Create Scheduled Payment-XX]",
     "backToAccounts": "[XX-Back to Accounts-XX]",
-    "reconcileAnother": "[XX-Reconcile Another Account-XX]"
+    "reconcileAnother": "[XX-Reconcile Another Account-XX]",
+    "viewStatements": "[XX-View this account's statements-XX]"
+  },
+  "statementFiles": {
+    "hint": "[XX-Keep the statement dated {date} with this account. Adding a file records the statement.-XX]",
+    "add": "[XX-Add statement files-XX]",
+    "ensureFailed": "[XX-Failed to record the statement-XX]"
   },
   "toasts": {
     "loadAccountsFailed": "[XX-Failed to load accounts-XX]",
@@ -76,6 +92,8 @@
     "title": "[XX-Delete Transaction-XX]",
     "message": "[XX-Delete this transaction? It will be removed from the account and from this reconciliation.-XX]",
     "transferTitle": "[XX-Delete Transfer-XX]",
+    "splitLegTitle": "[XX-Remove Transfer from Split-XX]",
+    "splitLegMessage": "[XX-This transfer is one line of a split transaction {hasPayee, select, true {with {payee} } other {}}dated {date}. Deleting it removes only this line and re-totals the split. The split and its other lines stay. It is also removed from this reconciliation.-XX]",
     "transferMessage": "[XX-Delete this transfer? Both sides of it are removed, in this account and in the other one.-XX]"
   },
   "stale": {

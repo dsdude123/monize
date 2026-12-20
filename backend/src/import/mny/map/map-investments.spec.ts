@@ -15,6 +15,7 @@ import {
 import { MappedAccounts, MappedSecurities } from "../model/mny-import-model";
 import { MNY_ACTION } from "../model/mny-actions";
 import { MONEY99_ACTION } from "../model/mny-money99";
+import { MONEY2000_ACTION } from "../model/mny-money2000";
 import { MNY_TRANSACTION_FLAG } from "../model/mny-model";
 import { mapSecurities } from "./map-securities";
 import { MapInvestmentsInput, mapInvestments } from "./map-investments";
@@ -100,6 +101,7 @@ function input(
     securities: securitiesFixture(),
     bills: [],
     exchangeRates: [],
+    categoryRoots: new Set(),
     ...overrides,
   };
 }
@@ -202,6 +204,111 @@ describe("mapInvestments", () => {
       ).toHaveLength(0);
     });
 
+    describe("the row's category (docs/specs/investment-charges.md 7.4 and 11.4)", () => {
+      it("makes a distribution's category its income category, written on the investment row", () => {
+        const result = mapInvestments(
+          input({
+            transactions: transactionData({
+              transactions: [
+                invRow({
+                  handle: 1,
+                  action: MNY_ACTION.DIVIDEND,
+                  amount: 42.5,
+                  category: 61,
+                }),
+              ],
+            }),
+          }),
+        );
+        expect(result.transactions[0]).toMatchObject({
+          action: InvestmentAction.DIVIDEND,
+          incomeCategoryHandle: 61,
+        });
+        expect([...result.referencedCategories]).toEqual([61]);
+        expect(
+          result.warnings.filter((w) => w.code === "investmentCategoryNotHeld"),
+        ).toEqual([]);
+      });
+
+      it("reports a trade's category, which its cash row used to hold and its row cannot", () => {
+        const result = mapInvestments(
+          input({
+            transactions: transactionData({
+              transactions: [
+                invRow({
+                  handle: 1,
+                  action: MNY_ACTION.BUY,
+                  amount: -1009.99,
+                  category: 62,
+                }),
+              ],
+            }),
+            investments: investmentData({
+              investmentDetails: [
+                mnyInvestmentDetail({
+                  transaction: 1,
+                  quantity: 10,
+                  price: 100,
+                  commission: 9.99,
+                }),
+              ],
+            }),
+          }),
+        );
+        // Every amount as before; the commission is still the one FEE line.
+        expect(result.transactions[0]).toMatchObject({
+          action: InvestmentAction.BUY,
+          incomeCategoryHandle: null,
+          commission: 9.99,
+          totalAmount: 1009.99,
+          cashAmount: -1009.99,
+        });
+        expect(result.transactions[0].charges).toBeUndefined();
+        expect([...result.referencedCategories]).toEqual([]);
+        expect(
+          result.warnings
+            .filter((w) => w.code === "investmentCategoryNotHeld")
+            .map((w) => [w.subject, w.detail]),
+        ).toEqual([["htrn=1", InvestmentAction.BUY]]);
+      });
+
+      it("gives a redemption's accrued-interest companion no income category (section 16)", () => {
+        const result = mapInvestments(
+          input({
+            transactions: transactionData({
+              transactions: [
+                invRow({
+                  handle: 1,
+                  action: MNY_ACTION.REDEEM_CD_BOND,
+                  amount: 10087.5,
+                  category: 63,
+                }),
+              ],
+            }),
+            investments: investmentData({
+              investmentDetails: [
+                mnyInvestmentDetail({
+                  transaction: 1,
+                  quantity: 10000,
+                  price: 1,
+                  interest: 87.5,
+                }),
+              ],
+            }),
+          }),
+        );
+        const [redemption, companion] = result.transactions;
+        expect(redemption.incomeCategoryHandle).toBeNull();
+        expect(companion).toMatchObject({
+          action: InvestmentAction.INTEREST,
+          incomeCategoryHandle: null,
+        });
+        expect(
+          result.warnings.filter((w) => w.code === "investmentCategoryNotHeld"),
+        ).toHaveLength(1);
+      });
+    });
+
     // The PoC mapped act=16 to SELL, inventing proceeds and wrecking cost basis.
     it("maps act=16 to REMOVE_SHARES, never SELL", () => {
       const result = mapInvestments(
@@ -230,6 +337,105 @@ describe("mapInvestments", () => {
         cashAmount: 0,
         cashAccountKey: null,
       });
+    });
+
+    it("stores a distribution Money gives no amount for at its net, the gross less its commission (INV-CHARGE-002)", () => {
+      const result = mapInvestments(
+        input({
+          transactions: transactionData({
+            transactions: [
+              invRow({ handle: 1, action: MNY_ACTION.DIVIDEND, amount: 0 }),
+            ],
+          }),
+          investments: investmentData({
+            investmentDetails: [
+              mnyInvestmentDetail({
+                transaction: 1,
+                quantity: 2,
+                price: 5,
+                commission: 1,
+              }),
+            ],
+          }),
+        }),
+      );
+
+      // 2 x 5.00 paid, 1.00 taken off it: 9.00 arrived. Never 11.00.
+      expect(result.transactions[0]).toMatchObject({
+        action: InvestmentAction.DIVIDEND,
+        commission: 1,
+        totalAmount: 9,
+        cashAmount: 9,
+      });
+    });
+
+    it.each([
+      ["states the 7.50 that arrived", 7.5, 1, 10],
+      ["states no amount, so 10.00 less 2.50 is derived", 0, 4, 2.5],
+    ])(
+      "keeps the 10.00 gross / 2.50 charges / 7.50 deposit of spec 6.3 when Money %s",
+      (_label, amount, quantity, price) => {
+        const result = mapInvestments(
+          input({
+            transactions: transactionData({
+              transactions: [
+                invRow({ handle: 1, action: MNY_ACTION.DIVIDEND, amount }),
+              ],
+            }),
+            investments: investmentData({
+              investmentDetails: [
+                mnyInvestmentDetail({
+                  transaction: 1,
+                  quantity,
+                  price,
+                  commission: 2.5,
+                }),
+              ],
+            }),
+          }),
+        );
+
+        // The amount a row states is the net, as Money records it.
+        expect(result.transactions[0]).toMatchObject({
+          action: InvestmentAction.DIVIDEND,
+          commission: 2.5,
+          totalAmount: 7.5,
+          cashAmount: 7.5,
+        });
+      },
+    );
+
+    it("skips and names a distribution whose derived charges are above what it paid (spec 7.3)", () => {
+      const result = mapInvestments(
+        input({
+          transactions: transactionData({
+            transactions: [
+              invRow({ handle: 1, action: MNY_ACTION.DIVIDEND, amount: 0 }),
+            ],
+          }),
+          investments: investmentData({
+            investmentDetails: [
+              mnyInvestmentDetail({
+                transaction: 1,
+                quantity: 1,
+                price: 2,
+                commission: 2.5,
+              }),
+            ],
+          }),
+        }),
+      );
+
+      // Never a deposit of -0.50: the row is not imported, and the summary
+      // counts and names it.
+      expect(result.transactions).toEqual([]);
+      expect(result.skipped).toBe(1);
+      expect(result.warnings).toEqual([
+        expect.objectContaining({
+          code: "chargesExceedGross",
+          subject: "htrn=1",
+        }),
+      ]);
     });
 
     it("gives a reinvestment a value but no cash leg", () => {
@@ -380,7 +586,9 @@ describe("mapInvestments", () => {
     /**
      * Money's reinvested capital-gain distributions (issue #1149): short-term
      * (act 27) and long-term (act 29) buy the distribution straight back into
-     * the security -- a value, a position, and no cash leg.
+     * the security -- a value, a position, and no cash leg. Issue #2962's
+     * Money Plus file stores them exactly like act 9, so they map without the
+     * unconfirmed-action warning.
      */
     it.each([
       [
@@ -418,6 +626,11 @@ describe("mapInvestments", () => {
           cashAmount: 0,
           cashAccountKey: null,
         });
+        expect(
+          result.warnings.filter(
+            (w) => w.code === "unconfirmedInvestmentAction",
+          ),
+        ).toHaveLength(0);
       },
     );
 
@@ -595,7 +808,7 @@ describe("mapInvestments", () => {
      * 2,015 times in 2,029. Charging its value to the sleeve, as BUY does, left
      * one employer-matched RRSP $18,457.22 overdrawn against Money's own $91.00.
      */
-    it("gives act=12 a value and a position but no cash leg", () => {
+    it("maps act=12 to a priced Add Shares: basis kept, no cash, no income", () => {
       const result = mapInvestments(
         input({
           transactions: transactionData({
@@ -620,11 +833,45 @@ describe("mapInvestments", () => {
       );
 
       expect(result.transactions[0]).toMatchObject({
-        action: InvestmentAction.REINVEST,
+        action: InvestmentAction.ADD_SHARES,
         quantity: 37.706223,
-        totalAmount: 392.99,
+        price: 10.422418, // |amt| / qty, not the stored dPrice
+        totalAmount: 0,
         cashAmount: 0,
         cashAccountKey: null,
+        incomeCategoryHandle: null,
+      });
+      expect(
+        result.warnings.filter((w) => w.code === "unconfirmedInvestmentAction"),
+      ).toHaveLength(0);
+    });
+
+    it("leaves act=12 with a zero amount unpriced", () => {
+      const result = mapInvestments(
+        input({
+          transactions: transactionData({
+            transactions: [
+              invRow({
+                handle: 1,
+                action: MNY_ACTION.CONTRIBUTION,
+                amount: 0,
+              }),
+            ],
+          }),
+          investments: investmentData({
+            investmentDetails: [
+              mnyInvestmentDetail({ transaction: 1, quantity: 5, price: 0 }),
+            ],
+          }),
+        }),
+      );
+
+      expect(result.transactions[0]).toMatchObject({
+        action: InvestmentAction.ADD_SHARES,
+        quantity: 5,
+        price: null,
+        totalAmount: 0,
+        cashAmount: 0,
       });
     });
 
@@ -695,12 +942,194 @@ describe("mapInvestments", () => {
       });
     });
 
+    describe("a Money 2000 file", () => {
+      const money2000 = (
+        row: Parameters<typeof invRow>[0],
+        overrides: Partial<MapInvestmentsInput> = {},
+      ) =>
+        mapInvestments(
+          input({
+            transactions: transactionData({
+              actionCodes: "money2000",
+              transactions: [invRow({ handle: 1, ...row })],
+            }),
+            ...overrides,
+          }),
+        );
+      const detail = (
+        values: Partial<ReturnType<typeof mnyInvestmentDetail>>,
+      ) =>
+        investmentData({
+          investmentDetails: [
+            mnyInvestmentDetail({ transaction: 1, ...values }),
+          ],
+        });
+
+      // Issue #2975: read through the Money Plus table, act 1 was a purchase.
+      it("reads act 1 as a sale", () => {
+        const result = money2000(
+          { action: MONEY2000_ACTION.SELL, amount: 108.5 },
+          {
+            investments: detail({ quantity: 2.5, price: 44, commission: 1.5 }),
+          },
+        );
+
+        expect(result.transactions[0]).toMatchObject({
+          action: InvestmentAction.SELL,
+          quantity: 2.5,
+          price: 44,
+          totalAmount: 108.5,
+          cashAmount: 108.5,
+        });
+        expect(result.warnings).toEqual([]);
+      });
+
+      it("imports a short sale as a short sale, with no warning", () => {
+        const result = money2000(
+          { action: MONEY2000_ACTION.SHORT_SELL, amount: 99 },
+          { investments: detail({ quantity: 4, price: 25, commission: 1 }) },
+        );
+
+        expect(result.transactions[0]).toMatchObject({
+          action: InvestmentAction.SHORT_SELL,
+          quantity: 4,
+          cashAmount: 99,
+        });
+        expect(result.warnings).toEqual([]);
+      });
+
+      it("imports an option exercise as a record of it, with no cash", () => {
+        const result = money2000(
+          { action: MONEY2000_ACTION.OPTION_EXERCISE, amount: 0 },
+          { investments: detail({ quantity: 5, price: 29.5 }) },
+        );
+
+        expect(result.transactions[0]).toMatchObject({
+          action: InvestmentAction.OPTION_EXERCISE,
+          quantity: 5,
+          price: 29.5,
+          totalAmount: 0,
+          cashAmount: 0,
+          cashAccountKey: null,
+        });
+        expect(result.skipped).toBe(0);
+        expect(result.warnings).toEqual([]);
+      });
+
+      it("imports an other expense as one fee line of its amount, under its category", () => {
+        const result = money2000({
+          action: MONEY2000_ACTION.OTHER_EXPENSE,
+          amount: 0.6,
+          category: 131,
+        });
+
+        expect(result.transactions[0]).toMatchObject({
+          action: InvestmentAction.MISC_EXPENSE,
+          commission: 0.6,
+          totalAmount: 0.6,
+          cashAmount: -0.6,
+          incomeCategoryHandle: null,
+          charges: [
+            { kind: "FEE", amount: 0.6, categoryHandle: 131, memo: null },
+          ],
+        });
+        // Created even when only referenced categories are imported.
+        expect([...result.referencedCategories]).toEqual([131]);
+        expect(result.warnings).toEqual([]);
+      });
+
+      it("imports other income as a distribution under its income category", () => {
+        const result = money2000({
+          action: MONEY2000_ACTION.OTHER_INCOME,
+          amount: 0.8,
+          category: 130,
+        });
+
+        expect(result.transactions[0]).toMatchObject({
+          action: InvestmentAction.MISC_INCOME,
+          totalAmount: 0.8,
+          cashAmount: 0.8,
+          incomeCategoryHandle: 130,
+        });
+      });
+
+      it("prices a redemption Money stored without a price from its total", () => {
+        const result = money2000(
+          { action: MONEY2000_ACTION.REDEEM_CD_BOND, amount: 1010 },
+          { investments: detail({ quantity: 1010, price: 0 }) },
+        );
+
+        expect(result.transactions[0]).toMatchObject({
+          action: InvestmentAction.REDEEM,
+          quantity: 1010,
+          price: 1,
+          totalAmount: 1010,
+          cashAmount: 1010,
+        });
+      });
+
+      it("keeps a purchase's missing price missing: only a disposal is derived", () => {
+        const result = money2000(
+          { action: MONEY2000_ACTION.TRANSFER_IN, amount: 0 },
+          { investments: detail({ quantity: 1, price: 0 }) },
+        );
+
+        expect(result.transactions[0]).toMatchObject({
+          action: InvestmentAction.ADD_SHARES,
+          price: null,
+        });
+      });
+
+      it("does not report a category root as a category the trade lost", () => {
+        // Money 2000 files every purchase under the expense root.
+        const result = money2000(
+          { action: MONEY2000_ACTION.BUY, amount: 101.25, category: 131 },
+          {
+            investments: detail({ quantity: 2.5, price: 40, commission: 1.25 }),
+            categoryRoots: new Set([130, 131]),
+          },
+        );
+
+        expect(result.transactions[0].cashAmount).toBe(-101.25);
+        expect(result.warnings).toEqual([]);
+      });
+
+      it("still reports a real category on a trade", () => {
+        const result = money2000(
+          { action: MONEY2000_ACTION.SELL, amount: 108.5, category: 135 },
+          {
+            investments: detail({ quantity: 2.5, price: 44, commission: 1.5 }),
+            categoryRoots: new Set([130, 131]),
+          },
+        );
+
+        expect(result.warnings.map((warning) => warning.code)).toEqual([
+          "investmentCategoryNotHeld",
+        ]);
+      });
+
+      it("says nothing about a split, which Money 2000 wrote into the trades", () => {
+        const result = mapInvestments(
+          input({
+            transactions: transactionData({ actionCodes: "money2000" }),
+            investments: investmentData({
+              securitySplits: [mnySecuritySplit({ handle: 5, sharesAfter: 2 })],
+              prices: [mnySecurityPrice({ security: 1, split: 5 })],
+            }),
+          }),
+        );
+
+        expect(result.warnings).toEqual([]);
+      });
+    });
+
     describe("a Money 97-99 file", () => {
       const money99 = (row: Parameters<typeof invRow>[0]) =>
         mapInvestments(
           input({
             transactions: transactionData({
               format: "jet3",
+              actionCodes: "money99",
               transactions: [invRow({ handle: 1, ...row })],
             }),
           }),
@@ -745,6 +1174,7 @@ describe("mapInvestments", () => {
             input({
               transactions: transactionData({
                 format: "jet3",
+                actionCodes: "money99",
                 transactions: [
                   invRow({
                     handle: 1,
@@ -828,19 +1258,16 @@ describe("mapInvestments", () => {
         expect(result.warnings).toEqual([]);
       });
 
-      it("skips an employee stock option event with its own warning", () => {
+      it("imports an employee stock option event as a record of it", () => {
         const result = money99({ action: MONEY99_ACTION.OPTION_VEST });
 
-        expect(result.transactions).toHaveLength(0);
-        expect(result.skipped).toBe(1);
-        expect(result.warnings).toEqual([
-          {
-            code: "stockOptionNotImported",
-            subject: "htrn=1",
-            detail: `act=${MONEY99_ACTION.OPTION_VEST}`,
-            row: expect.objectContaining({ handle: 1 }),
-          },
-        ]);
+        expect(result.transactions[0]).toMatchObject({
+          action: InvestmentAction.OPTION_VEST,
+          totalAmount: 0,
+          cashAmount: 0,
+        });
+        expect(result.skipped).toBe(0);
+        expect(result.warnings).toEqual([]);
       });
 
       it("reads a Money Plus stock option code as an unknown action", () => {
@@ -1241,7 +1668,10 @@ describe("mapInvestments", () => {
     it("says nothing about a Money 97-99 split, which the trades already include", () => {
       const result = mapInvestments(
         input({
-          transactions: transactionData({ format: "jet3" }),
+          transactions: transactionData({
+            format: "jet3",
+            actionCodes: "money99",
+          }),
           investments: investmentData({
             securitySplits: [mnySecuritySplit({ handle: 5, sharesAfter: 2 })],
             prices: [mnySecurityPrice({ security: 1, split: 5 })],
@@ -1372,6 +1802,54 @@ describe("mapInvestments", () => {
         price: 100,
         exchangeRate: 1.25,
         cashAmount: -1250,
+        currencyCode: "CAD",
+        securityCurrencyCode: "USD",
+      });
+    });
+
+    it("deposits a distribution's net at the file's own rate, with its charges in the security's currency (INV-CHARGE-002)", () => {
+      // The dividend of spec 6.3 in USD, paid into a CAD account at 1.36:
+      // 10.00 gross less 2.50 withheld is 7.50, deposited as 10.20 CAD.
+      const result = mapInvestments(
+        buyInput({
+          transactions: transactionData({
+            transactions: [
+              invRow({
+                handle: 1,
+                action: MNY_ACTION.DIVIDEND,
+                amount: 10.2,
+                date: "2026-03-02",
+              }),
+            ],
+          }),
+          investments: investmentData({
+            investmentDetails: [
+              mnyInvestmentDetail({
+                transaction: 1,
+                quantity: 0,
+                price: 0,
+                commission: 3.4,
+              }),
+            ],
+          }),
+          exchangeRates: [
+            {
+              fromCurrency: "USD",
+              toCurrency: "CAD",
+              rate: 1.36,
+              rateDate: "2026-03-02",
+            },
+          ],
+        }),
+      );
+
+      expect(result.warnings).toEqual([]);
+      expect(result.transactions[0]).toMatchObject({
+        action: InvestmentAction.DIVIDEND,
+        totalAmount: 7.5,
+        commission: 2.5,
+        exchangeRate: 1.36,
+        cashAmount: 10.2,
         currencyCode: "CAD",
         securityCurrencyCode: "USD",
       });

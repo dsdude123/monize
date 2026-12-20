@@ -19,8 +19,18 @@ const WITH_CONTEXT_ALLOWLIST = [
   "src/accounts/mortgage-reminder.service.ts",
   "src/action-history/action-history.service.ts",
   "src/admin/admin.service.ts",
+  // Only `withRequestSource("assistant", ...)` around `confirm`, so every caller
+  // (the route, the AI review approval) records the deleted-transactions source;
+  // no identity or bypass is seeded (docs/specs/deleted-transactions-audit.md).
+  "src/ai/actions/ai-actions.service.ts",
   "src/ai/ai-usage.service.ts",
   "src/ai/insights/ai-insights.service.ts",
+  // Only `withRequestSource("assistant", ...)` around a tool call, so a report a
+  // tool reads takes stored exchange rates only; no identity or bypass is seeded.
+  "src/ai/query/tool-executor.service.ts",
+  // The daily dashboard trivia: a system-context fan-out over the active users,
+  // then a per-user body, from a cron with no request behind it.
+  "src/ai/trivia/dashboard-trivia.service.ts",
   // The relay's expiry sweep: three tables keyed by user_id whose dead rows
   // belong to every user at once, from a cron with no request to inherit an
   // identity from -- system context by construction (task R4).
@@ -61,6 +71,11 @@ const WITH_CONTEXT_ALLOWLIST = [
   // The off-site retry sweep: a cross-user cron fan-out (withSystemContext)
   // over failed copies, each re-attempted under its owner (withUserContext).
   "src/backup/offsite/backup-offsite-retry.service.ts",
+  // A restore's pollable status (issue #3077): the writes after the route has
+  // answered 202 seed the owner's own withUserContext (no bypass), and the
+  // hourly sweep that fails stalled runs and purges finished ones is a
+  // cross-user cron with no request behind it (withSystemContext).
+  "src/backup/restore-run.service.ts",
   // `withPreserveTimestamps` (identity inherited, never granted) around the
   // restore's single transaction, so the GUC-aware `updated_at` trigger keeps
   // the backup's own timestamps. It moved here from `backup.service.ts` when
@@ -129,6 +144,11 @@ const WITH_CONTEXT_ALLOWLIST = [
   "src/categories/joint-categories.service.ts",
   "src/currencies/currencies.service.ts",
   "src/currencies/exchange-rate.service.ts",
+  // The one-time FX history pass after an upgrade (issue #2640): a boot hook and
+  // its daily retry with no request behind them, so a system-context lease and
+  // enumeration of the users owning accounts, then each user's fill under
+  // withUserContext.
+  "src/currencies/rate-history-upgrade-sweep.service.ts",
   "src/database/demo-reset.service.ts",
   "src/database/demo-seed.service.ts",
   "src/database/seed.service.ts",
@@ -146,6 +166,10 @@ const WITH_CONTEXT_ALLOWLIST = [
   // grantee's session cannot see the owner's users row under enforcement;
   // only the display label leaves the method).
   "src/delegation/joint-accounts.service.ts",
+  // The delivery rematch after a transaction write: runs on a debounced
+  // post-commit timer (no request), so it seeds the row owner's own
+  // withUserContext -- no bypass, even when a joint grantee's write armed it.
+  "src/deliveries/delivery-rematch-scheduler.ts",
   // The nightly purge of notifications the reader is done with: a cross-user
   // sweep from a cron entry point, with no request to inherit an identity
   // from. Every other method here runs under the caller's own context.
@@ -207,6 +231,13 @@ const WITH_CONTEXT_ALLOWLIST = [
   // caller's own identity -- the table is RLS-exempt, so a request transaction
   // sees it without a bypass.
   "src/updates/updates.service.ts",
+  // Self-service account deletion: eraseSharedUser and its ownership pre-flight
+  // read and delete other members' shared rows, which the departing user's own
+  // identity cannot see under RLS -- system context for that one delete, as
+  // AdminService.deleteUser does; the id is the JWT subject. Only deleteAccount
+  // and purgeForDowngrade use system context here, for the shared-expense
+  // erasure; any other use in this file needs its own review.
+  "src/users/users.service.ts",
   // Two genuinely cross-user pieces of work, and only those: generating the
   // deployment's one VAPID key pair on the bootstrap hook (no request behind
   // it), and counting the devices that key pair serves across every account.
@@ -233,6 +264,12 @@ const WITH_CONTEXT_ALLOWLIST = [
   // all, which is what makes the system context cheap to reason about here:
   // the widest thing it can do is log.
   "src/securities/holdings-drift-report.service.ts",
+  // The one-time post-upgrade rebuild of positions holding a priced Add Shares
+  // row (issue #2964, decision 4). The enumeration of those positions and the
+  // fetch_sync run-once lease are deployment-wide, so a system-context fan-out;
+  // each user's rebuild runs under withUserContext through the same
+  // rebuildScopesFromTransactions door every ledger write uses.
+  "src/securities/add-shares-basis-refresh.service.ts",
   // The market-index refresh is a deployment-wide cron with no request behind
   // it: the rows it writes are global reference data with no owner, exactly like
   // the exchange-rate refresh above.
@@ -325,7 +362,10 @@ const OAUTH_PAYLOAD_ALLOWLIST = [
   "src/oauth/entities/oauth-payload.entity.ts",
   "src/oauth/oauth.module.ts",
   // The `oidc-provider` Adapter implementation -- the reason the exception
-  // exists. Every method is keyed by an opaque provider id.
+  // exists. Every method is keyed by an opaque provider id, except the daily
+  // expiry sweep (#2177), keyed by `expires_at` alone, and the Connected apps
+  // list and revoke (`findGrantsForAccount`, `revokeGrantForAccount`), keyed by
+  // the session's own subject and never by a request value.
   "src/oauth/postgres.adapter.ts",
   // `revokeAllForUser`, the second access path, and the one the exemption's
   // original rationale claimed did not exist ("never queried per end-user").

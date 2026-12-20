@@ -1,5 +1,6 @@
 'use client';
 
+import { Badge } from '@/components/ui/Badge';
 import { useMemo } from 'react';
 import { useTranslations } from 'next-intl';
 import { FilterGroup, FilterCondition, FilterField } from '@/types/custom-report';
@@ -9,6 +10,10 @@ import { Payee } from '@/types/payee';
 import { Tag } from '@/types/tag';
 import { MultiSelect, MultiSelectOption } from '@/components/ui/MultiSelect';
 import { PlusIcon, XMarkIcon } from '@heroicons/react/24/outline';
+import { useAccountPickerIcon } from '@/components/accounts/shared/AccountPickerIcon';
+import { categoryPickerIcon } from '@/components/categories/CategoryPickerIcon';
+import { payeeOptionIcon } from '@/components/payees/withPayeeIcons';
+import { NEW_TAG_MATCH_RULE, TagPatternEditor } from '@/components/reports/TagPatternEditor';
 
 interface FilterBuilderProps {
   value: FilterGroup[];
@@ -29,14 +34,16 @@ export function FilterBuilder({ value, onChange, accounts, categories, payees, t
     { value: 'category', label: t('filterBuilder.fieldCategory') },
     { value: 'payee', label: t('filterBuilder.fieldPayee') },
     { value: 'tag', label: t('filterBuilder.fieldTag') },
+    { value: 'tagPattern', label: t('filterBuilder.fieldTagPattern') },
     { value: 'text', label: t('filterBuilder.fieldText') },
   ];
 
+  const accountIcon = useAccountPickerIcon();
   const accountOptions: MultiSelectOption[] = useMemo(() =>
     [...accounts]
       .sort((a, b) => a.name.localeCompare(b.name))
-      .map((a) => ({ value: a.id, label: a.name })),
-    [accounts]
+      .map((a) => ({ value: a.id, label: a.name, icon: accountIcon(a) })),
+    [accounts, accountIcon]
   );
 
   const categoryOptions: MultiSelectOption[] = useMemo(() => {
@@ -53,6 +60,7 @@ export function FilterBuilder({ value, onChange, accounts, categories, payees, t
           return [{
             value: cat.id,
             label: cat.name,
+            icon: categoryPickerIcon(cat),
             parentId: cat.parentId,
             children: children.length > 0 ? children : undefined,
           }];
@@ -65,7 +73,7 @@ export function FilterBuilder({ value, onChange, accounts, categories, payees, t
   const payeeOptions: MultiSelectOption[] = useMemo(() =>
     [...payees]
       .sort((a, b) => a.name.localeCompare(b.name))
-      .map((p) => ({ value: p.id, label: p.name })),
+      .map((p) => ({ value: p.id, label: p.name, icon: payeeOptionIcon(p) })),
     [payees]
   );
 
@@ -135,6 +143,9 @@ export function FilterBuilder({ value, onChange, accounts, categories, payees, t
           // Reset value when field changes
           if (update.field && update.field !== cond.field) {
             newCond.value = ENTITY_FIELDS.includes(update.field) ? [] : '';
+            delete newCond.exclude;
+            if (update.field === 'tagPattern') newCond.tagRules = [{ ...NEW_TAG_MATCH_RULE }];
+            else delete newCond.tagRules;
           }
           return newCond;
         }),
@@ -167,9 +178,9 @@ export function FilterBuilder({ value, onChange, accounts, categories, payees, t
         <div key={gi}>
           {gi > 0 && (
             <div className="flex items-center justify-center py-2">
-              <span className="px-2.5 py-0.5 text-xs font-semibold text-amber-700 dark:text-amber-300 bg-amber-100 dark:bg-amber-900/40 rounded-full">
+              <Badge variant="amber" className="font-semibold">
                 AND
-              </span>
+              </Badge>
             </div>
           )}
           <div className="border border-gray-200 dark:border-gray-600 rounded-lg p-3 relative">
@@ -191,9 +202,9 @@ export function FilterBuilder({ value, onChange, accounts, categories, payees, t
                 <div key={ci}>
                   {ci > 0 && (
                     <div className="flex items-center justify-center py-1">
-                      <span className="px-2 py-0.5 text-xs font-medium text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/30 rounded-full">
+                      <Badge variant="blue">
                         OR
-                      </span>
+                      </Badge>
                     </div>
                   )}
                   <div className="grid grid-cols-[auto_1fr_auto] items-start gap-2">
@@ -211,7 +222,13 @@ export function FilterBuilder({ value, onChange, accounts, categories, payees, t
                       ))}
                     </select>
 
-                    {condition.field === 'text' ? (
+                    {condition.field === 'tagPattern' ? (
+                      <TagPatternEditor
+                        rules={condition.tagRules ?? []}
+                        onChange={(tagRules) => updateCondition(gi, ci, { tagRules })}
+                        tags={tags}
+                      />
+                    ) : condition.field === 'text' ? (
                       <input
                         type="text"
                         value={condition.value as string}
@@ -224,7 +241,19 @@ export function FilterBuilder({ value, onChange, accounts, categories, payees, t
                         options={getValueOptions(condition.field)}
                         value={Array.isArray(condition.value) ? condition.value : condition.value ? [condition.value] : []}
                         onChange={(values) => updateCondition(gi, ci, { value: values })}
-                        placeholder={`Select ${FIELD_OPTIONS.find((o) => o.value === condition.field)?.label}...`}
+                        {...(condition.field === 'payee'
+                          ? {
+                              // "Every payee but these": saved as the payees
+                              // left out with `exclude` (FilterCondition).
+                              exclude: condition.exclude === true,
+                              onSelectionChange: (values: string[], exclude: boolean) =>
+                                updateCondition(gi, ci, exclude ? { value: values, exclude: true } : { value: values, exclude: undefined }),
+                              allLabel: t('filterBuilder.allPayees'),
+                              allExceptLabel: (count: number) => t('filterBuilder.allPayeesExcept', { count }),
+                              allExcludedLabel: t('filterBuilder.onlyNoPayee'),
+                            }
+                          : {})}
+                        placeholder={t(`filterBuilder.selectPlaceholder.${condition.field}`)}
                       />
                     )}
 

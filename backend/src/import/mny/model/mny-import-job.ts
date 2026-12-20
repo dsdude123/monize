@@ -1,4 +1,5 @@
 import { MnyWarningSummary } from "./mny-warnings";
+import type { KmySyncResult } from "../../kmy/sync/kmy-sync-summary";
 
 /**
  * The shape of a background import job as the wizard sees it.
@@ -61,6 +62,19 @@ export interface MnyAccountVerification {
   readonly transactionCount: number;
   /** True when `delta` is within the reconciliation tolerance. */
   readonly matches: boolean;
+  /**
+   * KMyMoney only: what the import's own rows sum to; `expectedBalance` is then
+   * the file's figure. Absent means the Money behaviour.
+   */
+  readonly mappedBalance?: number;
+  /**
+   * KMyMoney only: true when `mappedBalance` differs from `expectedBalance`
+   * at the account's own decimal places, so the report need not guess a
+   * tolerance of its own.
+   */
+  readonly mappedDiffers?: boolean;
+  /** KMyMoney only: the account's currency, which the report formats it in. */
+  readonly currencyCode?: string;
 }
 
 /**
@@ -74,7 +88,7 @@ export interface MnyAccountVerification {
 export interface MnyHoldingVerification {
   readonly accountName: string;
   readonly symbol: string;
-  /** Shares Money's open lots claim. */
+  /** The file's own share count: Money's open lots, or KMyMoney's replay. */
   readonly lotQuantity: number;
   /** Shares the mapper's own action replay produces. */
   readonly replayQuantity: number;
@@ -86,6 +100,24 @@ export interface MnyHoldingVerification {
 }
 
 /** What the import created, and whether the result reconciles. */
+/** `MnyImportResult.categoryAttributes`. */
+export interface MnyCategoryAttributeCounts {
+  readonly groupsCreated: number;
+  /** Groups the user already had by that name, case ignored. */
+  readonly groupsReused: number;
+  readonly taxFormsCreated: number;
+  readonly taxFormsReused: number;
+  readonly taxFormLinesCreated: number;
+  /** Lines the form already had with that number and name, case ignored. */
+  readonly taxFormLinesReused: number;
+  /** Categories that took at least one value from the file. */
+  readonly categoriesUpdated: number;
+  /** Categories with tax settings in the file that took at least one of them. */
+  readonly taxCategoriesSet: number;
+  /** Categories with tax settings in the file that already had all of their own. */
+  readonly taxCategoriesKept: number;
+}
+
 export interface MnyImportResult {
   readonly accountsCreated: number;
   readonly payeesCreated: number;
@@ -108,6 +140,37 @@ export interface MnyImportResult {
    * row until its series is chosen. Absent when zero.
    */
   readonly bondRowsWithoutSeries?: number;
+  /**
+   * Rows and split lines imported without the file's category because it is
+   * a Transfer category (merged into one a person made), which goes only on a
+   * transfer (INV-CATEGORY-001). Absent when zero.
+   */
+  readonly categoriesNotFitting?: number;
+  /** Payee aliases written (KMyMoney file only; absent for Money). */
+  readonly payeeAliasesCreated?: number;
+  /**
+   * KMyMoney only: what the upload did as a sync, from the commit's own
+   * classification (docs/specs/kmymoney-sync.md 7).
+   */
+  readonly kmySync?: KmySyncResult;
+  /**
+   * KMyMoney only: the date the file's figures in `verification` and
+   * `holdings` are computed at, the commit's own day (`todayYMD`, the same
+   * cut-off post-processing gives `current_balance`). The preview shows its
+   * own (`kmyFile.asOf`); the two differ only when the import started on a
+   * later day than the upload.
+   */
+  readonly fileAsOf?: string;
+  /**
+   * What the category dialog's other settings became (Money file only):
+   * groups, tax forms and lines created or reused by name, and the
+   * categories that took values from the file. Absent for KMyMoney.
+   */
+  readonly categoryAttributes?: MnyCategoryAttributeCounts;
+  /** Payees that received a default category (KMyMoney file only). */
+  readonly payeeDefaultCategoriesSet?: number;
+  /** Payees that received at least one contact field (KMyMoney file only). */
+  readonly payeeContactDetailsSet?: number;
   /** Rows the mapper could not use, by reason. Mirrors the warning codes. */
   readonly skipped: {
     readonly accounts: number;

@@ -92,6 +92,8 @@ export interface MnyPayee {
   readonly name: string;
   /** `fHidden` */
   readonly hidden: boolean;
+  /** `szAls`: the abbreviation, or null when blank or absent. */
+  readonly abbreviation: string | null;
 }
 
 /**
@@ -132,10 +134,45 @@ export interface MnyCategory {
    * value names a classification, and the row is one of its items.
    */
   readonly classification: number;
-  /** `lType`: Money's classification code. Not a clean income flag. */
+  /**
+   * `lType`: Money's "Mark as" -- 0 Necessary, 1 Discretionary, 2 Regular
+   * income, 3 Irregular income, -1 on the roots. Also the category's own
+   * income/expense signal (`isIncomeCategoryType`), which the tree can overrule.
+   */
   readonly categoryType: number;
-  /** `fTax` */
+  /** `fTax`: Include on Tax Reports. A tax line can be set with it off (`TXSRC`). */
   readonly taxRelated: boolean;
+  /**
+   * `lConcept`: the category group id (`model/money-category-groups.ts`). -1
+   * and -2 mean no group; -1 when the column is absent.
+   */
+  readonly concept: number;
+  /** `szAls`: the abbreviation, or null when blank. */
+  readonly abbreviation: string | null;
+  /** `mComment`: the comment, or null when blank. */
+  readonly comment: string | null;
+}
+
+/**
+ * `TXSRC` -- what a tax line is attached to. Only `sourceType` 1 rows link a
+ * category (`sourceHandle` is then a `CAT.hcat`); the measured files also hold
+ * `srct` 3 rows (money2001, money2008: nine each), whose `lHsrc` is neither a
+ * category nor an account, and those are not read as category links. Absent
+ * from Money 99 files.
+ */
+export interface MnyTaxSource {
+  /** `htxsrc` */
+  readonly handle: number | null;
+  /** `srct`: 1 for a category. */
+  readonly sourceType: number;
+  /** `lHsrc`: a `CAT.hcat` when `sourceType` is 1. */
+  readonly sourceHandle: number | null;
+  /** `txn`: the tax-line refnum, in the edition's numbering (`money-tax-lines.ts`). */
+  readonly refnum: number;
+  /** `txcpy`: which copy of the form (1, the default, in every measured row). */
+  readonly copy: number;
+  /** `txpd`: unmeasured; -1 in every row seen. Read so the inspect harness can show it. */
+  readonly txpd: number;
 }
 
 /** `SEC` -- securities. `sct` 4 rows are currency pseudo-securities. */
@@ -308,10 +345,20 @@ export interface MnyBill {
   readonly templateTransaction: number | null;
   /** `hbillHead`: the series a row belongs to; the dedupe key. */
   readonly series: number | null;
-  /** `iinst`: instance number within the series. */
+  /** `iinst`: instance number within the series; -1 when the row has none. */
   readonly instance: number;
   /** `dtMax`: last date the series runs to, when bounded. */
   readonly endsOn: string | null;
-  /** `cInstMax`: number of instances the series runs for, when bounded. */
+  /**
+   * `cInstMax`: number of instances the series runs for, when bounded. Money
+   * writes -1 for a series with no limit; a file without the column reads 0.
+   */
   readonly maxInstances: number;
+  /**
+   * `iinstNextUnpaid`: the zero-based instance the series will post next, so
+   * also how many of its instances have been paid. A bounded series whose
+   * count has reached `maxInstances` is finished and Money no longer shows it
+   * (issue #3080). -1 when the file does not say.
+   */
+  readonly nextUnpaidInstance: number;
 }

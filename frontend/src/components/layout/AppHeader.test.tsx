@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@/test/render';
+import { act, render, screen, fireEvent, waitFor } from '@/test/render';
 import { AppHeader } from './AppHeader';
+import { useMobileChromeStore } from '@/store/mobileChromeStore';
+import { useCommandPaletteStore } from '@/store/commandPaletteStore';
 import toast from 'react-hot-toast';
 import { endSignOut, isSigningOut } from '@/lib/logout-state';
 
@@ -8,6 +10,10 @@ import { endSignOut, isSigningOut } from '@/lib/logout-state';
 vi.mock('next/image', () => ({
   default: ({ priority, fill, ...props }: any) => <img {...props} />,
 }));
+
+function openDrawer() {
+  act(() => useMobileChromeStore.getState().setDrawerOpen(true));
+}
 
 // Track router.push calls
 const mockPush = vi.fn();
@@ -86,6 +92,7 @@ vi.mock('@/components/notifications/NotificationBell', () => ({
 
 describe('AppHeader', () => {
   beforeEach(() => {
+    useMobileChromeStore.setState({ drawerOpen: false, collapsedTitle: null });
     vi.clearAllMocks();
     window.sessionStorage.clear();
     mockPathname = '/dashboard';
@@ -360,15 +367,14 @@ describe('AppHeader', () => {
   });
 
   // Mobile menu
-  it('toggles mobile menu when hamburger button is clicked', () => {
+  it('opens the drawer when the tab bar asks for it', () => {
     render(<AppHeader />);
-    const menuToggle = screen.getByLabelText('Toggle menu');
 
     // Mobile menu should not be visible initially
     expect(screen.queryByText('Dashboard')).not.toBeInTheDocument();
 
     // Click to open
-    fireEvent.click(menuToggle);
+    openDrawer();
 
     // Now Dashboard should appear in the mobile menu
     expect(screen.getByText('Dashboard')).toBeInTheDocument();
@@ -377,8 +383,7 @@ describe('AppHeader', () => {
 
   it('shows all nav links in mobile menu when open', () => {
     render(<AppHeader />);
-    const menuToggle = screen.getByLabelText('Toggle menu');
-    fireEvent.click(menuToggle);
+    openDrawer();
 
     // Check for main nav links
     expect(screen.getByText('Dashboard')).toBeInTheDocument();
@@ -389,8 +394,7 @@ describe('AppHeader', () => {
 
   it('navigates to dashboard from mobile menu', () => {
     render(<AppHeader />);
-    const menuToggle = screen.getByLabelText('Toggle menu');
-    fireEvent.click(menuToggle);
+    openDrawer();
 
     const dashboardButton = screen.getByText('Dashboard');
     fireEvent.click(dashboardButton);
@@ -399,8 +403,7 @@ describe('AppHeader', () => {
 
   it('navigates to settings from mobile menu', () => {
     render(<AppHeader />);
-    const menuToggle = screen.getByLabelText('Toggle menu');
-    fireEvent.click(menuToggle);
+    openDrawer();
 
     const settingsButton = screen.getByText('Settings');
     fireEvent.click(settingsButton);
@@ -416,16 +419,14 @@ describe('AppHeader', () => {
       role: 'admin',
     };
     render(<AppHeader />);
-    const menuToggle = screen.getByLabelText('Toggle menu');
-    fireEvent.click(menuToggle);
+    openDrawer();
 
     expect(screen.getByText('User Management')).toBeInTheDocument();
   });
 
   it('does not show Admin section in mobile menu for regular users', () => {
     render(<AppHeader />);
-    const menuToggle = screen.getByLabelText('Toggle menu');
-    fireEvent.click(menuToggle);
+    openDrawer();
 
     expect(screen.queryByText('User Management')).not.toBeInTheDocument();
   });
@@ -439,8 +440,7 @@ describe('AppHeader', () => {
       role: 'admin',
     };
     render(<AppHeader />);
-    const menuToggle = screen.getByLabelText('Toggle menu');
-    fireEvent.click(menuToggle);
+    openDrawer();
 
     fireEvent.click(screen.getByText('User Management'));
     expect(mockPush).toHaveBeenCalledWith('/admin/users');
@@ -449,8 +449,7 @@ describe('AppHeader', () => {
   it('highlights active link in mobile menu', () => {
     mockPathname = '/transactions';
     render(<AppHeader />);
-    const menuToggle = screen.getByLabelText('Toggle menu');
-    fireEvent.click(menuToggle);
+    openDrawer();
 
     // Find the Transactions button in the mobile menu that has active style
     const transactionsButtons = screen.getAllByText('Transactions');
@@ -463,8 +462,7 @@ describe('AppHeader', () => {
   it('highlights dashboard in mobile menu when pathname is /dashboard', () => {
     mockPathname = '/dashboard';
     render(<AppHeader />);
-    const menuToggle = screen.getByLabelText('Toggle menu');
-    fireEvent.click(menuToggle);
+    openDrawer();
 
     const dashboardButton = screen.getByText('Dashboard');
     expect(dashboardButton.closest('button')?.className).toContain('bg-blue-50');
@@ -472,8 +470,7 @@ describe('AppHeader', () => {
 
   it('closes mobile menu when the backdrop is clicked', () => {
     render(<AppHeader />);
-    const menuToggle = screen.getByLabelText('Toggle menu');
-    fireEvent.click(menuToggle);
+    openDrawer();
 
     expect(screen.getByText('Dashboard')).toBeInTheDocument();
 
@@ -487,7 +484,7 @@ describe('AppHeader', () => {
 
   it('closes mobile menu when the close button is clicked', () => {
     render(<AppHeader />);
-    fireEvent.click(screen.getByLabelText('Toggle menu'));
+    openDrawer();
     expect(screen.getByText('Dashboard')).toBeInTheDocument();
 
     fireEvent.click(screen.getByLabelText('Close menu'));
@@ -496,7 +493,7 @@ describe('AppHeader', () => {
 
   it('closes mobile menu on Escape', () => {
     render(<AppHeader />);
-    fireEvent.click(screen.getByLabelText('Toggle menu'));
+    openDrawer();
     expect(screen.getByText('Dashboard')).toBeInTheDocument();
 
     fireEvent.keyDown(document, { key: 'Escape' });
@@ -508,7 +505,7 @@ describe('AppHeader', () => {
     // even when the destination equals the current route, where the
     // route-change effect never fires.
     render(<AppHeader />);
-    fireEvent.click(screen.getByLabelText('Toggle menu'));
+    openDrawer();
     expect(screen.getByText('Settings')).toBeInTheDocument();
 
     fireEvent.click(screen.getByText('Settings'));
@@ -523,7 +520,7 @@ describe('AppHeader', () => {
     // router.push that closes the drawer and leave the user on the old page.
     render(<AppHeader />);
     const lengthBeforeOpen = window.history.length;
-    fireEvent.click(screen.getByLabelText('Toggle menu'));
+    openDrawer();
     expect(screen.getByText('Dashboard')).toBeInTheDocument();
     expect(window.history.length).toBe(lengthBeforeOpen);
   });
@@ -547,8 +544,7 @@ describe('AppHeader', () => {
 
   it('shows mobile tools links and navigates', () => {
     render(<AppHeader />);
-    const menuToggle = screen.getByLabelText('Toggle menu');
-    fireEvent.click(menuToggle);
+    openDrawer();
 
     // Click a tools link in the mobile menu
     const categoriesButtons = screen.getAllByText('Categories');
@@ -557,95 +553,12 @@ describe('AppHeader', () => {
   });
 
   describe('header search', () => {
-    it('renders the search icon button', () => {
+    it('shows the "Search or jump to" field, and it opens the command palette', () => {
+      useCommandPaletteStore.setState({ open: false });
       render(<AppHeader />);
-      expect(screen.getByLabelText('Open search')).toBeInTheDocument();
-    });
-
-    it('opens the search input when the icon is clicked', () => {
-      render(<AppHeader />);
-      fireEvent.click(screen.getByLabelText('Open search'));
-      const input = screen.getByLabelText('Search transactions');
-      expect(input).toBeInTheDocument();
-    });
-
-    it('navigates to /transactions with the search query, dispatches the apply event, and wipes persisted filters', () => {
-      // Pre-populate localStorage with stale filter values so we can
-      // verify they get cleared.
-      localStorage.setItem('transactions.filter.accountStatus', '"active"');
-      localStorage.setItem('transactions.filter.accountIds', JSON.stringify(['acc-1']));
-      localStorage.setItem('transactions.filter.categoryIds', JSON.stringify(['cat-1']));
-      localStorage.setItem('transactions.filter.payeeIds', JSON.stringify(['p-1']));
-      localStorage.setItem('transactions.filter.tagIds', JSON.stringify(['t-1']));
-      localStorage.setItem('transactions.filter.search', 'old');
-
-      const dispatchSpy = vi.spyOn(window, 'dispatchEvent');
-      try {
-        render(<AppHeader />);
-        fireEvent.click(screen.getByLabelText('Open search'));
-        const input = screen.getByLabelText('Search transactions') as HTMLInputElement;
-        fireEvent.change(input, { target: { value: 'walmart' } });
-        fireEvent.keyDown(input, { key: 'Enter' });
-
-        expect(mockPush).toHaveBeenCalledWith('/transactions?search=walmart');
-
-        const applyEventCall = dispatchSpy.mock.calls.find(
-          (call) => call[0] instanceof CustomEvent && (call[0] as CustomEvent).type === 'transactions:applyHeaderSearch',
-        );
-        expect(applyEventCall).toBeDefined();
-        const applyEvent = applyEventCall![0] as CustomEvent<{ term: string }>;
-        expect(applyEvent.detail).toEqual({ term: 'walmart' });
-
-        // Persisted filters should be wiped before navigation.
-        expect(localStorage.getItem('transactions.filter.accountStatus')).toBeNull();
-        expect(localStorage.getItem('transactions.filter.accountIds')).toBeNull();
-        expect(localStorage.getItem('transactions.filter.categoryIds')).toBeNull();
-        expect(localStorage.getItem('transactions.filter.payeeIds')).toBeNull();
-        expect(localStorage.getItem('transactions.filter.tagIds')).toBeNull();
-        expect(localStorage.getItem('transactions.filter.search')).toBeNull();
-      } finally {
-        dispatchSpy.mockRestore();
-      }
-    });
-
-    it('URL-encodes the search term', () => {
-      render(<AppHeader />);
-      fireEvent.click(screen.getByLabelText('Open search'));
-      const input = screen.getByLabelText('Search transactions') as HTMLInputElement;
-      fireEvent.change(input, { target: { value: 'coffee & tea' } });
-      fireEvent.keyDown(input, { key: 'Enter' });
-      expect(mockPush).toHaveBeenCalledWith('/transactions?search=coffee%20%26%20tea');
-    });
-
-    it('trims whitespace and does nothing for empty submissions', () => {
-      render(<AppHeader />);
-      fireEvent.click(screen.getByLabelText('Open search'));
-      const input = screen.getByLabelText('Search transactions') as HTMLInputElement;
-      fireEvent.change(input, { target: { value: '   ' } });
-      fireEvent.keyDown(input, { key: 'Enter' });
-      expect(mockPush).not.toHaveBeenCalled();
-    });
-
-    it('closes the search box on Escape', () => {
-      render(<AppHeader />);
-      fireEvent.click(screen.getByLabelText('Open search'));
-      const input = screen.getByLabelText('Search transactions') as HTMLInputElement;
-      fireEvent.change(input, { target: { value: 'foo' } });
-      fireEvent.keyDown(input, { key: 'Escape' });
-      // Input is hidden (aria-hidden) after Escape; the open-search button label returns.
-      expect(screen.getByLabelText('Open search')).toBeInTheDocument();
-      expect(input.value).toBe('');
-      expect(mockPush).not.toHaveBeenCalled();
-    });
-
-    it('submits the search when clicking the icon a second time', () => {
-      render(<AppHeader />);
-      fireEvent.click(screen.getByLabelText('Open search'));
-      const input = screen.getByLabelText('Search transactions') as HTMLInputElement;
-      fireEvent.change(input, { target: { value: 'rent' } });
-      // Now the button label is "Search" because the box is open.
-      fireEvent.click(screen.getByLabelText('Search'));
-      expect(mockPush).toHaveBeenCalledWith('/transactions?search=rent');
+      expect(screen.queryByLabelText('Open search')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: /Search or jump to/ }));
+      expect(useCommandPaletteStore.getState().open).toBe(true);
     });
   });
 

@@ -28,6 +28,7 @@ import {
   PREPAYMENT_MODES,
   PrepaymentMode,
 } from "../mortgage-type.util";
+import { IsMoneyAmount } from "../../common/validators/is-money-amount.validator";
 
 export class UpdateAccountDto {
   @ApiPropertyOptional({
@@ -36,7 +37,7 @@ export class UpdateAccountDto {
   })
   @IsOptional()
   @IsString()
-  @MaxLength(100)
+  @MaxLength(255)
   @SanitizeHtml()
   name?: string;
 
@@ -63,7 +64,7 @@ export class UpdateAccountDto {
     description: "Opening balance for the account",
   })
   @IsOptional()
-  @IsNumber({ maxDecimalPlaces: 4 })
+  @IsMoneyAmount()
   @Min(-999999999999)
   @Max(999999999999)
   openingBalance?: number;
@@ -94,7 +95,7 @@ export class UpdateAccountDto {
   })
   @IsOptional()
   @IsString()
-  @MaxLength(100)
+  @MaxLength(255)
   @SanitizeHtml()
   institution?: string;
 
@@ -108,11 +109,22 @@ export class UpdateAccountDto {
   institutionId?: string | null;
 
   @ApiPropertyOptional({
+    description:
+      "Lucide icon name (https://lucide.dev/icons), e.g. piggy-bank; shown instead of the institution's logo. Pass null or an empty string to clear.",
+  })
+  @IsOptional()
+  @ValidateIf((_o, v) => v !== null && v !== "")
+  @IsString()
+  @MaxLength(50)
+  @SanitizeHtml()
+  icon?: string | null;
+
+  @ApiPropertyOptional({
     example: 10000.0,
     description: "Credit limit (for credit cards)",
   })
   @IsOptional()
-  @IsNumber({ maxDecimalPlaces: 4 })
+  @IsMoneyAmount(4)
   @IsPositive()
   creditLimit?: number;
 
@@ -134,7 +146,7 @@ export class UpdateAccountDto {
   })
   @IsOptional()
   @ValidateIf((_o, value) => value !== null)
-  @IsNumber({ maxDecimalPlaces: 4 })
+  @IsMoneyAmount()
   @Min(-999999999999)
   @Max(999999999999)
   lowBalanceThreshold?: number | null;
@@ -147,7 +159,7 @@ export class UpdateAccountDto {
   })
   @IsOptional()
   @ValidateIf((_o, value) => value !== null)
-  @IsNumber({ maxDecimalPlaces: 4 })
+  @IsMoneyAmount()
   @Min(-999999999999)
   @Max(999999999999)
   highBalanceThreshold?: number | null;
@@ -177,6 +189,15 @@ export class UpdateAccountDto {
   @IsBoolean()
   excludeFromNetWorth?: boolean;
 
+  @ApiPropertyOptional({
+    example: false,
+    description:
+      "Whether this is a tax-advantaged account (RRSP, IRA, HSA...): the Tax Summary counts a deductible or credit transfer only into one",
+  })
+  @IsOptional()
+  @IsBoolean()
+  isTaxAdvantaged?: boolean;
+
   // Credit card statement fields
   @ApiPropertyOptional({
     example: 15,
@@ -205,7 +226,7 @@ export class UpdateAccountDto {
     description: "Monthly payment amount for loans",
   })
   @IsOptional()
-  @IsNumber({ maxDecimalPlaces: 4 })
+  @IsMoneyAmount(4)
   @IsPositive()
   paymentAmount?: number;
 
@@ -372,7 +393,7 @@ export class UpdateAccountDto {
       "Loans and mortgages: the amount originally borrowed, kept apart from the opening balance (the debt where this ledger starts). A LINEAR mortgage's constant principal is this over the scheduled payment count; null falls back to the opening balance. A LINEAR mortgage's scheduled payment is repriced when it changes",
   })
   @IsOptional()
-  @IsNumber({ maxDecimalPlaces: 4 })
+  @IsMoneyAmount(4)
   @IsPositive()
   @Max(999999999999)
   originalPrincipal?: number | null;

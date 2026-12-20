@@ -81,6 +81,24 @@ describe("Email Templates", () => {
       expect(html).toContain("$79.99");
     });
 
+    it("labels an estimated amount, and says an unknown estimate is entered on posting (issue #2096)", () => {
+      const html = billReminderTemplate(
+        "Alice",
+        [
+          { ...sampleBills[0], amount: 212.5, estimated: true },
+          { ...sampleBills[1], amount: null, estimated: true },
+        ],
+        "https://monize.app",
+      );
+
+      expect(html).toContain("$212.50");
+      expect(html).toContain("Estimated");
+      expect(html).toContain(
+        "Estimate unknown: enter the amount when you post it",
+      );
+      expect(html).not.toContain("Amount unavailable");
+    });
+
     /**
      * Issue #1316: the template already took the recipient's localized
      * translator and then rendered the amount through the deterministic `en-US`
@@ -545,6 +563,51 @@ describe("Email Templates", () => {
       expect(html).toContain("$4,000.00");
       expect(html).toContain("$3,200.00");
       expect(html).toContain("$800.00");
+    });
+
+    it.each([
+      [-50, 0],
+      [150, 100],
+    ])(
+      "bounds email progress geometry for %s percent and preserves its value",
+      (percentUsed, width) => {
+        const html = budgetMonthlySummaryTemplate(
+          "Alice",
+          [{ ...sampleSummaries[0], totalSpent: percentUsed, percentUsed }],
+          "https://monize.app",
+        );
+        expect(html).toContain(`width: ${width}%;`);
+        expect(html).toContain(`${percentUsed.toFixed(1)}% used`);
+      },
+    );
+
+    it("shows the carried shortfall in money when no positive funding is available", () => {
+      const line = {
+        categoryName: "TV",
+        budgeted: -100,
+        actual: 120,
+        percentUsed: 0,
+      };
+      const html = budgetMonthlySummaryTemplate(
+        "Alice",
+        [
+          {
+            ...sampleSummaries[0],
+            totalBudgeted: -100,
+            totalSpent: 120,
+            remaining: -220,
+            percentUsed: 0,
+            overBudgetCategories: [line],
+            topCategories: [line],
+          },
+        ],
+        "https://monize.app",
+      );
+
+      expect(html).toContain("-$220.00");
+      expect(html).toContain("Over Budget");
+      expect(html).not.toContain("0.0% used");
+      expect(html).not.toContain(">0%</");
     });
 
     it("shows percent used", () => {

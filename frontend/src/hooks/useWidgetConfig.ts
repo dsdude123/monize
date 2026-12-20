@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { createContext, useCallback, useContext, useMemo } from 'react';
 import toast from 'react-hot-toast';
 import { useTranslations } from 'next-intl';
 import { usePreferencesStore } from '@/store/preferencesStore';
@@ -8,13 +8,35 @@ import { createLogger } from '@/lib/logger';
 
 const logger = createLogger('useWidgetConfig');
 
+/**
+ * The ids of the accounts the dashboard has loaded, or null while they load
+ * (or if the load failed): a widget's saved settings name accounts in a map the
+ * server cannot join, so an id that is not among them is dropped on read and
+ * never sent back on save. Null keeps every id, so a failed load wipes nothing.
+ */
+export const KnownAccountIdsContext = createContext<ReadonlySet<string> | null>(null);
+
+const ACCOUNT_ID_KEY = /accountids$/i;
+
+function withoutUnknownAccounts<S extends object>(slice: S, known: ReadonlySet<string> | null): S {
+  if (!known) return slice;
+  let out: Record<string, unknown> | null = null;
+  for (const [key, value] of Object.entries(slice)) {
+    if (!ACCOUNT_ID_KEY.test(key) || !Array.isArray(value)) continue;
+    const kept = value.filter((id) => typeof id !== 'string' || known.has(id));
+    if (kept.length !== value.length) out = { ...(out ?? slice), [key]: kept };
+  }
+  return (out ?? slice) as S;
+}
+
 export interface UseWidgetConfigResult<T> {
   /** The widget's settings: stored values merged over the defaults. */
   config: T;
   /**
-   * Merge a partial update into this widget's settings and persist the whole
-   * `dashboardWidgetConfig` map to the backend so it follows the user across
-   * devices. Optimistic: the store updates immediately and reverts on failure.
+   * Merge a partial update into this widget's settings and persist them to the
+   * backend so they follow the user across devices. Optimistic: the store
+   * updates immediately, and only this widget's slice is adopted or reverted
+   * when the request answers.
    */
   updateConfig: (patch: Partial<T>) => Promise<void>;
 }
@@ -37,9 +59,11 @@ export function useWidgetConfig<T extends object>(
     (s) => s.preferences?.dashboardWidgetConfig?.[widgetId],
   );
 
+  const known = useContext(KnownAccountIdsContext);
+
   const config = useMemo(
-    () => ({ ...defaults, ...(stored as Partial<T> | undefined) }),
-    [defaults, stored],
+    () => withoutUnknownAccounts({ ...defaults, ...(stored as Partial<T> | undefined) }, known),
+    [defaults, stored, known],
   );
 
   const updateConfig = useCallback(
@@ -49,33 +73,48 @@ export function useWidgetConfig<T extends object>(
       // each other.
       const state = usePreferencesStore.getState();
       const allBefore = state.preferences?.dashboardWidgetConfig ?? {};
-      const nextWidget = {
-        ...defaults,
-        ...(allBefore[widgetId] as Partial<T> | undefined),
-        ...patch,
-      } as Record<string, unknown>;
+      const sliceBefore = allBefore[widgetId];
+      const nextWidget = withoutUnknownAccounts(
+        {
+          ...defaults,
+          ...(sliceBefore as Partial<T> | undefined),
+          ...patch,
+        } as Record<string, unknown>,
+        known,
+      );
       const nextAll = { ...allBefore, [widgetId]: nextWidget };
 
       // Optimistic update so the chart re-renders immediately.
       state.updatePreferences({ dashboardWidgetConfig: nextAll });
 
+      // The answer lands into the map as it is then, not the map this edit
+      // started from: another write (the layout's Done, another widget) may
+      // have landed meanwhile. Only this widget's slice is touched, and only
+      // while it still holds this edit, so a newer write to it is kept.
+      const settleSlice = (slice: Record<string, unknown> | undefined) => {
+        const store = usePreferencesStore.getState();
+        const mapNow = store.preferences?.dashboardWidgetConfig ?? {};
+        if (mapNow[widgetId] !== nextWidget) return;
+        const { [widgetId]: _ours, ...others } = mapNow;
+        store.updatePreferences({
+          dashboardWidgetConfig: slice === undefined ? others : { ...others, [widgetId]: slice },
+        });
+      };
+
       try {
+        // Only this widget's slice: the server merges by widget id, so a
+        // slice another screen stored after this map was read is kept.
         const saved = await userSettingsApi.updatePreferences({
-          dashboardWidgetConfig: nextAll,
+          dashboardWidgetConfig: { [widgetId]: nextWidget },
         });
-        usePreferencesStore.getState().updatePreferences({
-          dashboardWidgetConfig: saved.dashboardWidgetConfig,
-        });
+        settleSlice(saved.dashboardWidgetConfig?.[widgetId] ?? nextWidget);
       } catch (error) {
         logger.error('Failed to save widget config:', error);
-        // Revert to the pre-edit map.
-        usePreferencesStore.getState().updatePreferences({
-          dashboardWidgetConfig: allBefore,
-        });
+        settleSlice(sliceBefore);
         toast.error(getErrorMessage(error, t('widgets.configSaveFailed')));
       }
     },
-    [defaults, widgetId, t],
+    [defaults, widgetId, t, known],
   );
 
   return { config, updateConfig };

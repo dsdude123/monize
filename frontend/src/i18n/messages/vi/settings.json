@@ -134,10 +134,13 @@
       "investments": "Đầu tư",
       "transactions": "Giao dịch",
       "application": "Ứng dụng",
-      "defaultViews": "Chế độ xem mặc định"
+      "defaultViews": "Chế độ xem mặc định",
+      "mobileNavigation": "Điều hướng di động"
     },
     "themeLabel": "Giao diện",
     "defaultCurrencyLabel": "Tiền tệ mặc định",
+    "defaultCurrencyHelp": "Dùng để tính tổng tài khoản, giá trị tài sản thuần và báo cáo của bạn, và là loại tiền mà cột Tỷ giá trên trang Tiền tệ chuyển đổi sang.",
+    "defaultCurrencyNoCrypto": "Tiền mã hóa không được cung cấp ở đây: tổng và báo cáo luôn được hiển thị bằng tiền pháp định.",
     "preferredExchangesLabel": "Sàn giao dịch ưa thích (để tra cứu giấy chứng khoán)",
     "preferredExchangesHelp": "Chọn tối đa 3 sàn giao dịch theo thứ tự ưu tiên. Chúng sẽ được ưu tiên khi tra cứu giấy chứng khoán.",
     "exchangePriorityPlaceholder": "Ưu tiên {n}",
@@ -150,12 +153,18 @@
     "timezoneLabel": "Múi giờ",
     "timezonePlaceholder": "Tìm kiếm múi giờ...",
     "weekStartsOnLabel": "Tuần bắt đầu vào",
+    "taxYearStartLabel": "Năm tính thuế bắt đầu vào",
+    "taxYearStartMonthLabel": "Tháng bắt đầu năm tính thuế",
+    "taxYearStartDayLabel": "Ngày bắt đầu năm tính thuế",
+    "taxYearStartHelp": "Báo cáo Tóm tắt thuế bao gồm một năm tính thuế kể từ ngày này. Giữ nguyên 1 tháng 1 cho năm tính thuế theo năm dương lịch; năm tính thuế của Anh bắt đầu vào ngày 6 tháng 4.",
     "showCreatedAtLabel": "Hiển thị ngày tạo trong biểu mẫu giao tác",
     "showCreatedAtTooltip": "Hiển thị ngày và giờ giao tác được tạo ban đầu trên biểu mẫu giao tác. Điều này khác với ngày giao tác và có thể giúp bạn biết khi nào mục nhập thực sự được thêm vào Monize.",
     "showWhatsNewLabel": "Hiển thị Có gì mới sau khi nâng cấp",
     "showWhatsNewTooltip": "Hiển thị bản tóm tắt ghi chú phát hành trong lần đầu tiên bạn đăng nhập sau khi Monize cập nhật lên phiên bản mới. Bạn luôn có thể mở lại bằng cách nhấp vào số phiên bản ở cuối trang này hoặc trên màn hình đăng nhập.",
     "lockReconciledLabel": "Khóa giao dịch đã đối soát",
     "lockReconciledTooltip": "Khi tùy chọn này tắt, Monize cảnh báo trước khi có chỉnh sửa làm thay đổi ngày hoặc số tiền của một giao dịch đã đối soát, rồi vẫn cho phép. Khi bật, giao dịch đã đối soát hoàn toàn không thể chỉnh sửa, xóa hay hủy đối soát. Hãy tắt lại để thực hiện chỉnh sửa.",
+    "investmentDescriptionAsCashPayeeLabel": "Hiển thị mô tả khoản đầu tư làm người nhận của dòng tiền mặt",
+    "investmentDescriptionAsCashPayeeTooltip": "Khi bật, dòng tiền mặt liên kết với giao dịch đầu tư hiển thị mô tả của giao dịch làm người nhận (ví dụ tên chứng khoán), còn văn bản được tạo tự động như \"Dividend: ABC 10.00\" chuyển sang phần mô tả của dòng tiền mặt. Giao dịch không có mô tả giữ nguyên người nhận được tạo tự động. Áp dụng cho các giao dịch bạn lưu sau khi bật; các dòng tiền mặt hiện có không thay đổi.",
     "timeFormatLabel": "Định dạng giờ",
     "timeFormatOptions": {
       "h24": "24 giờ (14:30)",
@@ -177,7 +186,8 @@
       "saved": "Đã lưu sở thích",
       "saveFailed": "Không thể lưu sở thích",
       "themeSaveFailed": "Không thể lưu giao diện",
-      "colorThemeSaveFailed": "Không thể lưu giao diện màu sắc"
+      "colorThemeSaveFailed": "Không thể lưu giao diện màu sắc",
+      "uiStyleSaveFailed": "Không thể lưu kiểu giao diện"
     },
     "browserLocale": "Sử dụng ngôn ngữ trình duyệt (tự động phát hiện)",
     "numberFormatOptions": {
@@ -201,8 +211,25 @@
       "light": "Sáng",
       "dark": "Tối"
     },
+    "uiStyleLabel": "Kiểu giao diện",
+    "uiStyleHint": "Thay đổi kiểu chữ, hình dạng và kiểu bảng. Dùng được với mọi giao diện màu.",
+    "uiStyleOptions": {
+      "standard": {
+        "name": "Tiêu chuẩn",
+        "description": "Diện mạo quen thuộc của Monize."
+      },
+      "folio": {
+        "name": "Folio",
+        "description": "Lấy cảm hứng từ sổ cái: tiêu đề có chân, bảng kẻ dòng, góc vuông."
+      },
+      "pebble": {
+        "name": "Sỏi",
+        "description": "Chữ đậm, khối màu bo tròn và nút điều khiển hình viên thuốc."
+      }
+    },
     "colorThemeLabel": "Giao diện màu sắc",
     "colorThemeHint": "Bản xem trước sử dụng chế độ sáng hoặc tối hiện tại của bạn.",
+    "colorThemeStyleHint": "Đang hiển thị các giao diện màu được thiết kế cho kiểu {style}.",
     "colorThemeOptions": {
       "default": "Mặc định",
       "latte": "Latte",
@@ -216,6 +243,8 @@
       "dracula": "Dracula",
       "tokyonight": "Tokyo Night",
       "rosepine": "Rosé Pine",
+      "ledger": "Sổ cái",
+      "studio": "Studio",
       "midnight": "Midnight",
       "highcontrast": "Độ tương phản cao",
       "colorblind": "An toàn cho người mù màu"
@@ -238,11 +267,23 @@
       "columnTables": {
         "transactions": "Giao dịch",
         "investmentHoldings": "Danh mục đầu tư nắm giữ",
-        "investmentRegister": "Giao dịch đầu tư"
+        "investmentRegister": "Giao dịch đầu tư",
+        "categories": "Danh mục"
       },
       "applyHere": "Dùng các mặc định này trong trình duyệt này",
       "applyHereHelp": "Xóa các cài đặt hiển thị mà trình duyệt này đã lưu, để các mặc định ở trên cũng áp dụng tại đây.",
       "appliedHere": "Trình duyệt này hiện dùng chế độ xem mặc định của bạn"
+    },
+    "mobileTabs": {
+      "intro": "Chọn tối đa ba tab cho thanh ở cuối điện thoại hoặc máy tính bảng. Nút thêm và Thêm luôn hiển thị.",
+      "slotLabel": "Tab {number}",
+      "none": "Không có",
+      "addOpensLabel": "Nút + mở",
+      "addOpensOptions": {
+        "quickAdd": "Thêm nhanh",
+        "fullForm": "Biểu mẫu Giao dịch mới"
+      },
+      "addOpensHelp": "Áp dụng ở nơi nút + bắt đầu một giao dịch mới: trên trang Giao dịch và trên trang không có mục riêng nào để thêm. Thêm nhanh có nút Biểu mẫu đầy đủ cho phần còn lại."
     }
   },
   "notifications": {
@@ -322,8 +363,13 @@
       "unsupported": {
         "unsupported": "Trình duyệt này không thể nhận thông báo đẩy.",
         "denied": "Thông báo cho Monize đang bị chặn trong trình duyệt này. Hãy cho phép trong cài đặt trang web rồi tải lại trang.",
-        "ios-browser": "Trên iPhone và iPad, thông báo đẩy chỉ hoạt động sau khi cài Monize vào Màn hình chính. Chọn Chia sẻ, rồi Thêm vào Màn hình chính, và mở Monize từ đó."
+        "ios-browser": "Trên iPhone và iPad, thông báo đẩy chỉ hoạt động sau khi cài Monize vào Màn hình chính. Chọn Chia sẻ, rồi Thêm vào Màn hình chính, và mở Monize từ đó.",
+        "shell": {
+          "electron": "Thông báo không khả dụng trong cửa sổ máy tính của Monize. Hãy mở Monize trong trình duyệt từ menu khay hệ thống (\"Open in browser\"), thông báo đẩy vẫn hoạt động ở đó.",
+          "capacitor": "Thông báo đẩy chưa khả dụng trong ứng dụng Monize cho Android. Hãy mở Monize trong trình duyệt để nhận thông báo."
+        }
       },
+      "native": "Ứng dụng Monize trên máy tính hiển thị thông báo của bạn trên PC này khi đang chạy, kể cả khi cửa sổ đã được đóng xuống khay hệ thống, nên không có gì cần bật ở đây. Cài đặt thông báo của Windows quyết định cách chúng hiển thị.",
       "disabledReason": {
         "GONE": "Không còn tiếp cận được. Hãy bật lại đẩy trong trình duyệt đó.",
         "KEY_ROTATED": "Đã ngừng khi phiên bản này xoay cặp khóa đẩy. Hãy bật lại đẩy trong trình duyệt đó.",
@@ -393,6 +439,7 @@
         "BONDS": "Trái phiếu",
         "AI_REVIEW": "Đề xuất xem xét AI",
         "WARRANTIES": "Nhắc nhở bảo hành",
+        "SECURITY": "Bảo mật",
         "SHARED_EXPENSES": "Chi phí chung"
       },
       "channelNotApplicable": "Không áp dụng cho loại thông báo này",
@@ -437,7 +484,8 @@
     },
     "docs": {
       "label": "Tài liệu",
-      "description": "Duyệt hướng dẫn sử dụng."
+      "description": "Duyệt hướng dẫn sử dụng.",
+      "openOnline": "Mở trên monize.net"
     },
     "supportBackup": {
       "label": "Tạo bản sao lưu hỗ trợ",
@@ -538,10 +586,14 @@
         "budgets": "Tất cả ngân sách và cảnh báo ngân sách",
         "monthlySummaries": "Tóm tắt số dư tài khoản hàng tháng",
         "customReports": "Báo cáo tùy chỉnh, thẻ và ánh xạ nhập",
-        "actionHistory": "Lịch sử thao tác (hoàn tác/làm lại)"
+        "actionHistory": "Lịch sử thao tác (hoàn tác/làm lại)",
+        "rules": "Tất cả quy tắc giao dịch",
+        "institutions": "Các tổ chức tài chính",
+        "deletedTransactions": "Nhật ký giao dịch đã xóa"
       },
       "optionalHeading": "Tùy chọn cũng xóa:",
       "accountsOption": "Tài khoản",
+      "accountsOptionDetail": "Cũng xóa các báo cáo đầu tư và kịch bản Monte Carlo có chỉ định một tài khoản.",
       "categoriesOption": "Danh mục",
       "payeesOption": "Người nhận",
       "currencyPreferencesOption": "Tùy chọn tiền tệ",
@@ -585,7 +637,8 @@
   },
   "apiAccess": {
     "heading": "Truy cập API",
-    "description": "Tạo mã thông báo truy cập cá nhân để kết nối các công cụ AI bên ngoài như Claude Desktop qua MCP.",
+    "description": "Tạo mã thông báo truy cập cá nhân để kết nối các công cụ AI bên ngoài như Claude Desktop qua MCP, hoặc để gọi REST API tại /api/v1.",
+    "restrictedNote": "Mã thông báo đọc chỉ có thể đọc. Các điểm cuối đăng nhập, bảo mật, quản trị, chia sẻ và sao lưu không khả dụng với mã thông báo.",
     "createTokenButton": "Tạo mã thông báo",
     "mcpServerUrlLabel": "URL máy chủ MCP",
     "mcpServerUrlHelp": "Sử dụng URL này khi cấu hình các ứng dụng MCP như Claude Code hoặc Claude Desktop.",
@@ -599,7 +652,7 @@
     "revokeButton": "Thu hồi",
     "revokeModal": {
       "title": "Thu hồi mã thông báo",
-      "message": "Mã thông báo này sẽ ngừng hoạt động ngay lập tức. Bất kỳ kết nối MCP nào sử dụng nó sẽ bị ngắt kết nối.",
+      "message": "Mã thông báo này sẽ ngừng hoạt động ngay lập tức. Bất kỳ kết nối MCP hoặc ứng dụng khách API nào sử dụng nó sẽ bị ngắt kết nối.",
       "confirmLabel": "Thu hồi"
     },
     "createModal": {
@@ -653,6 +706,39 @@
     },
     "relative": {
       "never": "Không bao giờ"
+    }
+  },
+  "connectedApps": {
+    "heading": "Ứng dụng đã kết nối",
+    "description": "Các ứng dụng bạn đã cho phép truy cập vào tài khoản Monize từ màn hình đồng ý, chẳng hạn trợ lý AI kết nối qua MCP. Mỗi dòng bắt đầu bằng nơi các ủy quyền của ứng dụng được gửi đến, vì tên của một ứng dụng là tên do chính nó chọn. Hãy thu hồi mọi ứng dụng bạn không nhận ra.",
+    "emptyTitle": "Chưa có ứng dụng nào được kết nối",
+    "emptyDescription": "Khi bạn cho phép một ứng dụng trên màn hình đồng ý của Monize, ứng dụng đó sẽ xuất hiện ở đây.",
+    "loadError": "Không thể tải các ứng dụng đã kết nối, nên danh sách này có thể chưa đầy đủ.",
+    "retryButton": "Thử lại",
+    "callsItself": "Tự gọi mình là “{name}”",
+    "destinationUnknown": "Không rõ đích đến",
+    "registrationExpired": "Đăng ký đã hết hạn; ứng dụng sẽ đăng ký lại khi kết nối lại",
+    "scopes": {
+      "read": "Đọc",
+      "write": "Ghi"
+    },
+    "connectedOn": "Đã kết nối {date}",
+    "lastUsed": "Dùng lần cuối {time}",
+    "notUsedYet": "Chưa được sử dụng",
+    "expiresOn": "Quyền truy cập kết thúc vào {date}",
+    "separator": " · ",
+    "revokeButton": "Thu hồi",
+    "revokeAriaLabel": "Thu hồi {name}",
+    "revokeModal": {
+      "title": "Thu hồi ứng dụng này?",
+      "message": "“{name}” mất quyền truy cập vào tài khoản Monize của bạn ngay lập tức. Để dùng lại, hãy kết nối lại từ ứng dụng.",
+      "confirmLabel": "Thu hồi",
+      "revoking": "Đang thu hồi..."
+    },
+    "toasts": {
+      "loadFailed": "Không thể tải các ứng dụng đã kết nối",
+      "revoked": "Đã thu hồi ứng dụng",
+      "revokeFailed": "Không thể thu hồi ứng dụng"
     }
   },
   "autoBackup": {
@@ -804,14 +890,24 @@
       "oidcRestoreButton": "Xác thực lại và khôi phục",
       "restoringButton": "Đang khôi phục...",
       "confirmRestoreButton": "Xác nhận khôi phục",
+      "running": {
+        "title": "Đang khôi phục",
+        "description": "Máy chủ đang thay dữ liệu của bạn bằng bản sao lưu. Kết quả sẽ hiện ở đây khi hoàn tất. Bạn có thể rời trang này; quá trình khôi phục vẫn tiếp tục và trang này sẽ hiển thị lại khi bạn quay lại."
+      },
       "toasts": {
         "pleaseSelectFile": "Vui lòng chọn tệp sao lưu",
         "pleaseEnterPassword": "Vui lòng nhập mật khẩu để xác nhận",
         "encryptedNeedsPassword": "Sao lưu này được mã hóa. Nhập mật khẩu đã được tạo cùng với nó vào trường \"Mật khẩu sao lưu\", sau đó thử lại.",
         "failed": "Không thể khôi phục sao lưu",
-        "interrupted": "Quá trình khôi phục bị gián đoạn trước khi máy chủ phản hồi. Khôi phục được áp dụng toàn bộ hoặc không áp dụng gì, nên dữ liệu của bạn hoặc đã được khôi phục hoàn toàn hoặc không thay đổi. Hãy tải lại trang để kiểm tra trước khi thử lại.",
+        "checkingStatus": "Mất kết nối, đang kiểm tra trạng thái...",
+        "notStarted": "Kết nối bị mất trước khi máy chủ bắt đầu khôi phục. Dữ liệu của bạn không bị thay thế và bạn có thể thử lại.",
+        "statusUnreachable": "Kết nối tới máy chủ bị mất và máy chủ chưa phản hồi kể từ đó. Quá trình khôi phục có thể vẫn đang chạy trên máy chủ, vì vậy đừng bắt đầu lần khác. Hãy tải lại trang sau vài phút để xem trạng thái.",
+        "statusLost": "Máy chủ không còn trạng thái của lần khôi phục này. Hãy tải lại trang để xem dữ liệu hiện có.",
+        "stalled": "Quá trình khôi phục đã dừng trước khi hoàn tất, nhiều khả năng do máy chủ khởi động lại. Nó đã được hoàn tác và dữ liệu của bạn không bị thay thế. Bạn có thể bắt đầu lại.",
         "reauthRedirect": "Bạn sẽ được chuyển đến nhà cung cấp danh tính để xác nhận đúng là bạn. Khi trở lại, hãy chọn lại tệp sao lưu."
       },
+      "keepOriginalUuids": "Giữ UUID gốc",
+      "keepOriginalUuidsHelp": "Giữ UUID của các bản ghi được khôi phục. Xung đột với dữ liệu hiện có sẽ dừng quá trình khôi phục.",
       "selectedFile": "Đã chọn: {filename}"
     },
     "restoreResult": {
@@ -837,6 +933,12 @@
       "doneButton": "Xong",
       "unlinkedBondSecuritiesList": "Chứng khoán bị ảnh hưởng: {symbols}.",
       "unlinkedBondSecuritiesMore": "và {count} mã nữa",
+      "currencyKindMismatchAccounts": "{count, plural, other {# tài khoản được khôi phục với loại tiền tệ không khớp với loại tài khoản}}: tài khoản tiền mã hóa cần một tiền mã hóa, còn mọi tài khoản khác cần tiền pháp định. Trên máy chủ này, tiền tệ đó thuộc loại ngược lại. Hãy sửa tiền tệ của tài khoản, hoặc loại của tiền tệ trên trang Tiền tệ.",
+      "currencyKindMismatchAccountsList": "Tài khoản bị ảnh hưởng: {names}.",
+      "currencyKindMismatchSecurities": "{count, plural, other {# chứng khoán}} đang được định giá bằng tiền mã hóa trên máy chủ này, trong khi chứng khoán cần tiền pháp định. Hãy sửa tiền tệ của chứng khoán, hoặc loại của tiền tệ trên trang Tiền tệ.",
+      "currencyKindMismatchSecuritiesList": "Chứng khoán bị ảnh hưởng: {symbols}.",
+      "currencyKindMismatchMore": "và {count} mục nữa",
+      "currencyKindMismatchDefaultCurrency": "Tiền tệ mặc định của bạn, {code}, là tiền mã hóa trên máy chủ này, nhưng tổng và báo cáo luôn được hiển thị bằng tiền pháp định. Hãy chọn một Tiền tệ mặc định là tiền pháp định trong Cài đặt → Sở thích.",
       "counts": {
         "sharedGroups": "Nhóm chi tiêu chung",
         "sharedParticipants": "Thành viên nhóm",
@@ -847,7 +949,34 @@
         "sharedPersonLinks": "Liên hệ được liên kết",
         "sharedIntegrations": "Kết nối với tài chính cá nhân",
         "sharedPostings": "Bút toán cá nhân cho chi tiêu chung",
-        "sharedLedgerLinks": "Giao dịch cá nhân được liên kết"
+        "sharedLedgerLinks": "Giao dịch cá nhân được liên kết",
+        "retirementPlans": "Kế hoạch hưu trí",
+        "retirementPlanAccounts": "Tài khoản của kế hoạch hưu trí",
+        "retirementPlanLimits": "Hạn mức của kế hoạch hưu trí",
+        "retirementPlanKinds": "Loại đóng góp của kế hoạch hưu trí",
+        "retirementPlanYears": "Năm của kế hoạch hưu trí",
+        "retirementPlanLimitYears": "Số tiền hạn mức của kế hoạch hưu trí",
+        "budgetBuckets": "Hũ ngân sách",
+        "budgetPeriodBuckets": "Hũ kỳ ngân sách",
+        "budgetCategoryMonths": "Số tiền hàng tháng của ngân sách",
+        "investmentTransactionCharges": "Phí và thuế đầu tư",
+        "scheduledInvestmentCharges": "Phí và thuế đầu tư theo lịch",
+        "deletedTransactions": "Giao dịch đã xóa",
+        "kmySyncFiles": "Tệp KMyMoney đã đồng bộ",
+        "kmySyncEntities": "Liên kết đồng bộ KMyMoney",
+        "kmySyncTransactions": "Giao dịch KMyMoney đã đồng bộ",
+        "kmySyncTransactionRows": "Dòng KMyMoney đã đồng bộ",
+        "deliveries": "Giao hàng kiện hàng",
+        "deliveryEvents": "Cập nhật trạng thái giao hàng"
+      },
+      "delegationRowsLost": "Số mục truy cập chia sẻ không thể khôi phục: {count}. Đó là quyền được cấp, hoặc mục yêu thích hay mục loại trừ khỏi giá trị ròng mà người dùng khác đặt cho một trong các tài khoản của bạn. Tài khoản không có trong bản sao lưu, hoặc việc chia sẻ đã bị gỡ. Hãy chia sẻ lại tài khoản với người dùng đó.",
+      "delegationRowsKept": "Số mục truy cập chia sẻ được giữ lại: {count}. Những người bạn chia sẻ tài khoản vẫn giữ quyền truy cập, mục yêu thích và mục loại trừ khỏi giá trị ròng trên các tài khoản đã khôi phục.",
+      "severedReferences": "Một số dòng trỏ tới dữ liệu không có trong bản sao lưu. Chúng được khôi phục mà không có liên kết đó:",
+      "severedReferenceKind": {
+        "transactions_linked_transaction_id": "Số khoản chuyển từ hoặc đến người dùng khác bị mất giao dịch đối ứng: {count}. Phía người dùng khác không có trong bản sao lưu của bạn.",
+        "accounts_institution_id": "Số tài khoản bị mất tổ chức: {count}. Bản sao lưu không chứa tổ chức đó. Hãy chọn lại tổ chức trên tài khoản.",
+        "budget_categories_bucket_id": "Số danh mục ngân sách bị mất nhóm: {count}. Chúng được tính là chưa gán.",
+        "other": "Số dòng bị mất một liên kết ({name}): {count}."
       }
     },
     "storedBackups": {
@@ -1062,6 +1191,7 @@
     "sharedAccess": "Truy cập chia sẻ",
     "emergencyAccess": "Truy cập khẩn cấp",
     "apiAccess": "Truy cập API",
+    "connectedApps": "Ứng dụng đã kết nối",
     "aiSettings": "Cài đặt AI",
     "emailReceipts": "Hóa đơn qua email",
     "backupRestore": "Sao lưu & Khôi phục",
@@ -1069,6 +1199,7 @@
     "dangerZone": "Khu vực nguy hiểm",
     "about": "Giới thiệu",
     "payeeLookup": "Tra cứu người nhận",
+    "documents": "Tài liệu",
     "bankSync": "Đồng bộ ngân hàng"
   },
   "page": {
@@ -1101,6 +1232,10 @@
       "title": "Đồng bộ ngân hàng",
       "description": "Kết nối ngân hàng của bạn qua Open Banking và nhập các giao dịch đã ghi sổ vào tài khoản của bạn."
     },
+    "documentsCard": {
+      "title": "Tài liệu",
+      "description": "Mọi biên lai, hướng dẫn sử dụng, bản quét và sao kê bạn đã tải lên, cùng nơi lưu trữ và mục chúng được đính kèm."
+    },
     "delegateSecurityError": "Không thể tải cài đặt bảo mật của bạn.",
     "toasts": {
       "securityLoadFailed": "Không thể tải cài đặt bảo mật",
@@ -1118,6 +1253,14 @@
       "enabled": "Đã bật bong bóng trò chuyện nổi",
       "disabled": "Đã tắt bong bóng trò chuyện nổi",
       "saveFailed": "Không thể cập nhật cài đặt bong bóng trò chuyện"
+    },
+    "trivia": {
+      "title": "Thông tin thú vị từ AI",
+      "subtitle": "Điền vào tiện ích Thông tin thú vị trên bảng điều khiển của bạn các thông tin về giá trị ròng và các khoản đầu tư, được tạo lại mỗi sáng và do AI viết nếu bạn đã thiết lập nhà cung cấp. Thêm tiện ích bằng Tùy chỉnh trên bảng điều khiển. Khi tắt, tiện ích không hiển thị thông tin nào và không hỏi nhà cung cấp nào.",
+      "toggleLabel": "Điền tiện ích Thông tin thú vị trên bảng điều khiển bằng thông tin thú vị từ AI",
+      "enabled": "Đã bật thông tin thú vị từ AI",
+      "disabled": "Đã tắt thông tin thú vị từ AI",
+      "saveFailed": "Không thể cập nhật cài đặt thông tin thú vị từ AI"
     },
     "demoRestricted": {
       "heading": "Bị hạn chế trong chế độ demo",
@@ -1167,8 +1310,8 @@
     },
     "alreadyGranted": {
       "heading": "Quyền truy cập khẩn cấp đã được cấp",
-      "description": "các liên hệ được chỉ định của bạn đã nhận được liên kết ma thuật để tiếp quản tài khoản. Nếu đây là ngoài ý muốn, hãy xóa trạng thái đã cấp bên dưới để vô hiệu hóa các liên kết đang chờ xử lý.",
-      "clearButton": "Xóa trạng thái đã cấp"
+      "clearButton": "Xóa trạng thái đã cấp",
+      "descriptionWithDate": "Vào {date}, các liên hệ được chỉ định của bạn đã nhận được liên kết ma thuật để tiếp quản tài khoản. Nếu đây là ngoài ý muốn, hãy xóa trạng thái đã cấp bên dưới để vô hiệu hóa các liên kết đang chờ xử lý."
     },
     "loadError": "Không thể tải cài đặt truy cập khẩn cấp.",
     "settings": {
@@ -1703,7 +1846,8 @@
       "createdLinked": "Đã tạo và liên kết tài khoản",
       "createdLinkFailed": "Đã tạo tài khoản nhưng không thể liên kết",
       "preview": "Xem trước",
-      "firstSyncPreview": "Lần nhập đầu tiên được xác nhận từ bản xem trước các giao dịch."
+      "firstSyncPreview": "Lần nhập đầu tiên được xác nhận từ bản xem trước các giao dịch.",
+      "heldDuplicates": "{count, plural, other {# giao dịch có thể trùng lặp đang chờ bạn quyết định trong phần xem trước.}}"
     },
     "link": {
       "title": "Liên kết với {account}",
@@ -1741,7 +1885,9 @@
         "missing_identity": "Thiếu mã giao dịch ngân hàng: {count, number}"
       },
       "needsPreview": "Mở bản xem trước của {accounts} và xác nhận lần nhập đầu tiên",
-      "withNeedsPreview": "{message}. {needsPreview}"
+      "withNeedsPreview": "{message}. {needsPreview}",
+      "heldDuplicates": "{count, plural, other {# giao dịch có thể trùng lặp đang chờ bạn quyết định trong phần xem trước}}",
+      "withHeldDuplicates": "{message}. {held}"
     },
     "callback": {
       "title": "Đang kết nối ngân hàng của bạn",
@@ -1795,7 +1941,8 @@
         "pending": "Đang chờ",
         "before_cutoff": "Trước ngày bắt đầu",
         "withCount": "{label} ({count})",
-        "excluded": "Ngoại lệ"
+        "excluded": "Ngoại lệ",
+        "possible_duplicate": "Có thể trùng lặp"
       },
       "outcome": {
         "new": "Mới",
@@ -1803,7 +1950,8 @@
         "refused": "Bị từ chối",
         "pending": "Đang chờ",
         "before_cutoff": "Trước ngày bắt đầu",
-        "excluded": "Ngoại lệ"
+        "excluded": "Ngoại lệ",
+        "possible_duplicate": "Có thể trùng lặp"
       },
       "refusal": {
         "missing_date": "Không có ngày",
@@ -1850,8 +1998,18 @@
           "tag": "Thẻ từ loại thao tác của ngân hàng: {tag}"
         }
       },
+      "download": {
+        "fresh": "Đã tải xuống từ SimpleFIN lúc {time}.",
+        "reused": "Đang hiển thị dữ liệu đã tải xuống từ SimpleFIN lúc {time}; không tải xuống lại. Các giao dịch ngân hàng ghi nhận sau thời điểm đó không được liệt kê. Tải xuống lại sẽ dùng một trong các yêu cầu hằng ngày của SimpleFIN.",
+        "again": "Tải xuống lại"
+      },
       "historyBatch": "Lô lịch sử: từ {from} đến {to}.",
-      "historyBatchRemaining": "Lô lịch sử: từ {from} đến {to}. Vẫn còn lịch sử. Sau khi nhập lô này, hãy mở bản xem trước của lô tiếp theo."
+      "historyBatchRemaining": "Lô lịch sử: từ {from} đến {to}. Vẫn còn lịch sử. Sau khi nhập lô này, hãy mở bản xem trước của lô tiếp theo.",
+      "applyDecisions": "Áp dụng quyết định",
+      "duplicates": {
+        "intro": "Các giao dịch này trông giống những giao dịch đã có trong tài khoản. Không có gì được ghi cho chúng cho đến khi bạn quyết định làm gì với từng giao dịch.",
+        "summary": "Có thể trùng lặp: {later} để sau, {merge} đã gộp, {keep} đã giữ, {replace} đã thay thế, {import} đã nhập, {except} đã thêm vào ngoại lệ"
+      }
     },
     "simplefin": {
       "provider": "Nhà cung cấp dữ liệu",
@@ -1890,6 +2048,108 @@
       },
       "resume": "Tiếp tục đồng bộ",
       "lastKnownConnected": "SimpleFIN đã kết nối ở lần kiểm tra thành công gần nhất."
+    }
+  },
+  "documents": {
+    "backLink": "Quay lại Cài đặt",
+    "title": "Tài liệu",
+    "subtitle": "Mọi tệp bạn đã tải lên, dù được đính kèm ở đâu.",
+    "loadFailed": "Không thể tải tài liệu của bạn. Không có gì bị mất; hãy thử lại.",
+    "summaryFailed": "Không thể tải các số tổng. Không có gì bị mất; hãy thử lại.",
+    "retry": "Thử lại",
+    "sortLabel": "Sắp xếp theo",
+    "empty": {
+      "title": "Chưa có tài liệu",
+      "description": "Các tệp bạn đính kèm vào giao dịch, bảo hành, tài khoản, sao kê và chi phí chung sẽ xuất hiện ở đây."
+    },
+    "emptyFiltered": {
+      "title": "Không có tài liệu phù hợp",
+      "description": "Hãy thay đổi bộ lọc hoặc tìm kiếm để xem thêm."
+    },
+    "summary": {
+      "heading": "Tóm tắt",
+      "totalItems": "Tổng số mục",
+      "totalSize": "Tổng dung lượng",
+      "totalSizeHint": "Bao gồm các ảnh gốc được giữ cùng với bản quét.",
+      "scanOriginals": "Bản gốc của bản quét",
+      "scanOriginalsValue": "{count, plural, other {# tệp}}, {size}",
+      "largest": "Tệp lớn nhất",
+      "largestNone": "Không có",
+      "largestValue": "{filename} ({size})",
+      "activeProvider": "Các tệp tải lên mới được lưu trong",
+      "byType": "Theo loại",
+      "byKind": "Theo mục đính kèm",
+      "byLocation": "Theo nơi lưu trữ",
+      "byLocationHint": "Tính mọi tệp đã lưu, bao gồm cả bản gốc của bản quét.",
+      "countAndSize": "{count, plural, other {# tệp}}, {size}",
+      "none": "Chưa lưu gì"
+    },
+    "typeGroups": {
+      "images": "Hình ảnh",
+      "pdf": "PDF",
+      "other": "Khác"
+    },
+    "providers": {
+      "database": "Cơ sở dữ liệu",
+      "local": "Thư mục cục bộ",
+      "s3": "Lưu trữ đối tượng S3"
+    },
+    "kinds": {
+      "transaction": "Giao dịch",
+      "warranty": "Bảo hành",
+      "account": "Tài khoản",
+      "account-statement": "Sao kê tài khoản",
+      "shared-group": "Nhóm chung",
+      "shared-entry": "Chi phí chung"
+    },
+    "toolbar": {
+      "kindLabel": "Đính kèm vào",
+      "kindAll": "Tất cả",
+      "searchLabel": "Tìm theo tên tệp",
+      "searchPlaceholder": "Tìm theo tên tệp"
+    },
+    "columns": {
+      "filename": "Tên tệp",
+      "path": "Đường dẫn",
+      "attachedTo": "Đính kèm vào",
+      "size": "Kích thước",
+      "uploaded": "Đã tải lên",
+      "actions": "Thao tác"
+    },
+    "location": {
+      "database": "Được lưu trong cơ sở dữ liệu",
+      "noPath": "Không có đường dẫn cho tệp này",
+      "withheld": "Chỉ quản trị viên mới xem được nơi các tệp được lưu trên máy chủ.",
+      "host": "Đường dẫn trên máy chủ",
+      "container": "Đường dẫn trong container",
+      "object": "Địa chỉ kho đối tượng"
+    },
+    "attached": {
+      "unknown": "Không rõ",
+      "unavailable": "Không khả dụng: không thể đọc mục mà tệp này được đính kèm",
+      "transaction": "{payee}",
+      "transactionDetail": "{date} · {amount} · {account}",
+      "statement": "{account}",
+      "statementDetail": "Sao kê ngày {date}",
+      "sharedEntry": "{title}",
+      "sharedEntryDetail": "Trong {group}"
+    },
+    "size": {
+      "original": "Ảnh gốc: {size}"
+    },
+    "actions": {
+      "preview": "Xem trước",
+      "editTransaction": "Chỉnh sửa giao dịch",
+      "viewInTransactions": "Xem trong Giao dịch",
+      "openWarranty": "Mở bảo hành",
+      "openAccount": "Mở tài khoản",
+      "openSharedGroup": "Mở nhóm chung",
+      "delete": "Xóa"
+    },
+    "transactionLoadFailed": "Không thể tải giao dịch. Hãy thử lại.",
+    "pagination": {
+      "itemName": "tài liệu",
+      "total": "{count, plural, other {# tài liệu}}"
     }
   }
 }

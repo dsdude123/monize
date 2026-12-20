@@ -117,6 +117,41 @@ export enum LockScope {
    * and caps against it one after the other (INV-PAYROLL-002).
    */
   PayrollCategory = 9,
+  /**
+   * One person's categories (id = the owner's user id): every write that puts a
+   * category on a row takes it shared, a type change or a move of a category
+   * takes it exclusive, so a Transfer category cannot reach a category row
+   * between the check and the commit (INV-CATEGORY-001). The database's FIT
+   * triggers take the same lock shared (`database/schema.sql`, the FIT
+   * backstop), which is why the value is permanent and equals the literal in
+   * them.
+   */
+  CategoryOwner = 10,
+  /**
+   * One user's undo/redo history (id = the user id): an undo or redo reads the
+   * newest action and executes it under this lock, so two concurrent requests
+   * cannot replay the same entry.
+   */
+  ActionHistory = 11,
+  /** Serializes restores which can introduce backup-chosen UUIDs. */
+  OriginalUuidRestore = 12,
+  /**
+   * One person's payee and category abbreviations (id = the owner's user id):
+   * a code belongs to one payee or one category (PAYEE-ABBR-1). The database
+   * trigger `enforce_abbreviation_namespace` takes it before it looks for a
+   * holder (`database/schema.sql`), which is why the value is permanent and
+   * equals the literal there. A transaction that may lock a payee or category
+   * row before the trigger runs takes it first (`lockAbbreviationNamespace`).
+   */
+  AbbreviationNamespace = 13,
+  /**
+   * One person's retirement plans (id = the owner's user id): every plan
+   * write takes it first, so the check that one account's date ranges never
+   * overlap across the owner's plans (RA-2) reads the stored ranges after any
+   * other plan write has committed, and two writes naming one account for two
+   * different plans cannot both pass it.
+   */
+  RetirementPlans = 14,
 }
 
 /**
@@ -182,6 +217,70 @@ export function lockTransactionRuleList(
   userId: string,
 ): Promise<void> {
   return acquireAdvisoryLock(manager, LockScope.TransactionRules, userId);
+}
+
+/**
+ * Serialize every write to one owner's retirement plans
+ * (docs/specs/retirement-accounts.md, RA-2 and RA-3). A plan's account ranges
+ * must not overlap another plan's, and a row lock on one plan cannot stop a
+ * concurrent write to another plan (or the insert of a new one) naming the
+ * same account, so the owner's plans are locked as a whole. Call it as the
+ * first statement of the transaction, before the plan's own row lock. An
+ * account delete's undo, which puts the account's memberships back
+ * (`restoreAccountPlanMemberships`), takes it after the action-history lock
+ * and before its first plan row: no plan write takes that lock, so the two
+ * orders cannot cross.
+ */
+export function lockRetirementPlans(
+  manager: EntityManager,
+  userId: string,
+): Promise<void> {
+  return acquireAdvisoryLock(manager, LockScope.RetirementPlans, userId);
+}
+
+/**
+ * Take the category-owner lock shared: a write that sets a category on a row.
+ * Many such writes proceed together; they wait only for a type change.
+ */
+export async function lockCategoryOwnerShared(
+  manager: EntityManager,
+  ownerUserId: string,
+): Promise<void> {
+  await manager.query(
+    "SELECT pg_advisory_xact_lock_shared($1::int, hashtext($2))",
+    [LockScope.CategoryOwner, ownerUserId],
+  );
+}
+
+/**
+ * Take the category-owner lock exclusive: a type change or a move of a
+ * category. It waits for the owner's open category writes and holds new ones
+ * back until it commits. Call it as the first statement of the transaction,
+ * before any row lock.
+ */
+export function lockCategoryOwnerExclusive(
+  manager: EntityManager,
+  ownerUserId: string,
+): Promise<void> {
+  return acquireAdvisoryLock(manager, LockScope.CategoryOwner, ownerUserId);
+}
+
+/**
+ * Take the abbreviation-namespace lock: a write that may set a payee's or a
+ * category's abbreviations. Call it as the first statement of the transaction,
+ * before any row lock and before the category-owner and action-history locks:
+ * the trigger takes the same lock after its row is locked, so a writer that
+ * locked rows first could meet another in a cycle (PostgreSQL 40P01).
+ */
+export function lockAbbreviationNamespace(
+  manager: EntityManager,
+  ownerUserId: string,
+): Promise<void> {
+  return acquireAdvisoryLock(
+    manager,
+    LockScope.AbbreviationNamespace,
+    ownerUserId,
+  );
 }
 
 /** Serialize refresh-token rotation against family revocation. */
@@ -424,6 +523,123 @@ export async function lockWarrantyRow(
 }
 
 /**
+ * Row-lock one account, or null when it is gone or not this user's.
+ *
+ * The same owner-scoped `FOR UPDATE` doctrine as `lockWarrantyRow`, for the
+ * writes that hang off an account rather than move its balance: an account
+ * document's upload, which counts the account's documents against its cap
+ * under this lock (audit P4-017), and the statement routes' writes. `FOR
+ * UPDATE`, the mode `lockAccountsForBalanceWrite` takes, so a transaction that
+ * holds this and later moves the balance re-enters its own lock rather than
+ * upgrading a weaker one. Scoped to `userId` in the query, not only by the
+ * policy, so a joint-account grantee or a delegate reads the owner's account
+ * as absent whatever the `RLS_MODE`.
+ */
+export interface LockedAccountRow {
+  id: string;
+}
+
+export async function lockAccountRow(
+  manager: EntityManager,
+  id: string,
+  userId: string,
+): Promise<LockedAccountRow | null> {
+  return selectOwnedAccountRow(manager, id, userId, "update");
+}
+
+/**
+ * Lock one account `FOR KEY SHARE`, owner-scoped like `lockAccountRow`, or
+ * null when it is gone or not this user's.
+ *
+ * For a writer that must exclude the account's `FOR UPDATE` holders but not
+ * the plain `UPDATE accounts SET current_balance = ...` of a transaction edit.
+ * Row-lock modes in PostgreSQL: `FOR KEY SHARE` conflicts only with `FOR
+ * UPDATE` (and a key-changing `UPDATE` or `DELETE`), never with `FOR NO KEY
+ * UPDATE`, which is what a plain `UPDATE` of a non-key column takes. So:
+ *
+ *   - against `lockAccountRow` / `lockAccountsForBalanceWrite` (`FOR UPDATE`)
+ *     it serializes, both waiting on the account row they each take first;
+ *   - against a transaction edit, which row-locks the transaction and then
+ *     moves the balance with a plain `UPDATE` (`FOR NO KEY UPDATE`), it never
+ *     waits and is never waited on, so an edit holding the transaction row
+ *     cannot form a cycle with a holder of this lock waiting for that row.
+ *
+ * It is the lock an `INSERT` of a row referencing the account takes anyway
+ * (the foreign-key check), so a holder that then inserts such a row re-enters
+ * its own lock. `TransactionReconciliationService.bulkReconcile` takes it,
+ * through `lockStatementAccount(..., "keyShare")`.
+ */
+export async function lockAccountRowKeyShare(
+  manager: EntityManager,
+  id: string,
+  userId: string,
+): Promise<LockedAccountRow | null> {
+  return selectOwnedAccountRow(manager, id, userId, "keyShare");
+}
+
+/** The two literal statements, so no SQL text is interpolated. */
+const OWNED_ACCOUNT_ROW_SQL = {
+  update: `SELECT id
+       FROM accounts
+      WHERE id = $1 AND user_id = $2
+        FOR UPDATE`,
+  keyShare: `SELECT id
+       FROM accounts
+      WHERE id = $1 AND user_id = $2
+        FOR KEY SHARE`,
+} as const;
+
+async function selectOwnedAccountRow(
+  manager: EntityManager,
+  id: string,
+  userId: string,
+  mode: keyof typeof OWNED_ACCOUNT_ROW_SQL,
+): Promise<LockedAccountRow | null> {
+  const rows: { id: string }[] = await manager.query(
+    OWNED_ACCOUNT_ROW_SQL[mode],
+    [id, userId],
+  );
+  const row = rows[0];
+  if (!row) return null;
+  return { id: row.id };
+}
+
+/**
+ * Row-lock one account statement, or null when it is gone or its account is
+ * not this user's.
+ *
+ * Ownership is read through the account (`a.user_id`) as well as the
+ * statement's own `user_id`, so the answer is the account owner's whatever the
+ * `RLS_MODE`. Only the statement row is locked (`FOR UPDATE OF s`): a
+ * statement's attachment cap is the statement's alone, and leaving the account
+ * unlocked keeps this path out of the account-then-statement order a statement
+ * write takes (`lockStatementAccount`, then this), so neither can wait on the
+ * other in a cycle.
+ */
+export interface LockedAccountStatementRow {
+  id: string;
+  accountId: string;
+}
+
+export async function lockAccountStatementRow(
+  manager: EntityManager,
+  id: string,
+  userId: string,
+): Promise<LockedAccountStatementRow | null> {
+  const rows: { id: string; account_id: string }[] = await manager.query(
+    `SELECT s.id, s.account_id
+       FROM account_statements s
+       JOIN accounts a ON a.id = s.account_id
+      WHERE s.id = $1 AND s.user_id = $2 AND a.user_id = $2
+        FOR UPDATE OF s`,
+    [id, userId],
+  );
+  const row = rows[0];
+  if (!row) return null;
+  return { id: row.id, accountId: row.account_id };
+}
+
+/**
  * Row-lock one investment transaction and return the columns its holdings and
  * cash effects are derived from, or null when it is gone or not this user's.
  * Same P4-003 doctrine as `lockTransactionRow`: the status a transition is
@@ -446,6 +662,8 @@ export interface LockedInvestmentTransactionRow {
   totalAmount: number;
   exchangeRate: number;
   status: string;
+  /** The Income category of a distribution's gross; NULL for none. */
+  incomeCategoryId: string | null;
 }
 
 export async function lockInvestmentTransactionRow(
@@ -469,6 +687,7 @@ export async function lockInvestmentTransactionRow(
     total_amount: string;
     exchange_rate: string;
     status: string;
+    income_category_id: string | null;
   }[] = await manager.query(
     // includes VOID rows: records read -- a lock loads the row whatever its
     // status; the caller decides what the status means.
@@ -486,7 +705,8 @@ export async function lockInvestmentTransactionRow(
             commission,
             total_amount,
             exchange_rate,
-            status
+            status,
+            income_category_id
        FROM investment_transactions
       WHERE id = $1 AND user_id = $2
         FOR UPDATE`,
@@ -510,5 +730,6 @@ export async function lockInvestmentTransactionRow(
     totalAmount: Number(row.total_amount),
     exchangeRate: Number(row.exchange_rate),
     status: row.status,
+    incomeCategoryId: row.income_category_id ?? null,
   };
 }

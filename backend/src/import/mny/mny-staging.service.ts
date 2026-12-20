@@ -7,6 +7,7 @@ import { returnedRows } from "../../common/db/query-result";
 import { withScopedDb } from "../../common/db/scoped-db";
 import { withSystemContext } from "../../common/db/with-context";
 import { ImportStagedFile } from "./entities/import-staged-file.entity";
+import type { ImportSourceFormat } from "./model/import-source";
 
 /**
  * Server-side staging for a binary import file (design ADR-2).
@@ -46,6 +47,8 @@ export interface StagedFileInfo {
   readonly sourceFormat: string;
   readonly sizeBytes: number;
   readonly sha256: string;
+  /** The moment the preview dated the file by (see `StageFileInput.stagedAt`). */
+  readonly createdAt: Date;
   readonly expiresAt: Date;
 }
 
@@ -53,6 +56,12 @@ export interface StageFileInput {
   readonly filename: string;
   readonly data: Buffer;
   readonly sourceFormat?: string;
+  /**
+   * The instant the preview computed its `asOf` from. Stored as `created_at`,
+   * so the job re-derives the same day from the row instead of from its own
+   * clock. Default: the database's now.
+   */
+  readonly stagedAt?: Date;
 }
 
 function toInfo(row: ImportStagedFile): StagedFileInfo {
@@ -62,6 +71,7 @@ function toInfo(row: ImportStagedFile): StagedFileInfo {
     sourceFormat: row.sourceFormat,
     sizeBytes: Number(row.sizeBytes),
     sha256: row.sha256,
+    createdAt: row.createdAt,
     expiresAt: row.expiresAt,
   };
 }
@@ -98,6 +108,7 @@ export class MnyStagingService {
           sizeBytes: input.data.length,
           sha256: createHash("sha256").update(input.data).digest("hex"),
           data: input.data,
+          ...(input.stagedAt ? { createdAt: input.stagedAt } : {}),
           expiresAt,
         }),
       );
@@ -157,7 +168,9 @@ export class MnyStagingService {
 
   /**
    * Discards a staged file on the user's request. Returns false when there was
-   * nothing to delete; throws `ConflictException` while a pending or running
+   * nothing to delete -- including a file of the other source format, which is
+   * decided by the same locking statement as the delete, so a route never
+   * discards another format's file; throws `ConflictException` while a pending or running
    * import still needs the bytes (audit A26-L14).
    *
    * Lock first, decide second. `FOR UPDATE` waits for a job INSERT that holds
@@ -166,14 +179,18 @@ export class MnyStagingService {
    * lock waits for this transaction and then fails its foreign key, which
    * `MnyImportJobService.create` reports as the file being gone.
    */
-  async remove(userId: string, id: string): Promise<boolean> {
+  async remove(
+    userId: string,
+    id: string,
+    sourceFormat: ImportSourceFormat,
+  ): Promise<boolean> {
     return withScopedDb(this.dataSource, async (manager) => {
-      const locked = returnedRows<{ id: string }>(
+      const locked = returnedRows<{ id: string; source_format?: string }>(
         await manager.query(
-          `SELECT id FROM import_staged_files
-            WHERE id = $1 AND user_id = $2
+          `SELECT id, source_format FROM import_staged_files
+            WHERE id = $1 AND user_id = $2 AND source_format = $3
               FOR UPDATE`,
-          [id, userId],
+          [id, userId, sourceFormat],
         ),
       );
       if (locked.length === 0) {
@@ -189,10 +206,15 @@ export class MnyStagingService {
       );
       if (needed[0]?.needed === true) {
         throw new ConflictException(
-          tr(
-            "errors.import.mnyStagedFileInUse",
-            "This Money file is being imported. Wait for the import to finish before discarding it.",
-          ),
+          locked[0].source_format === "kmy"
+            ? tr(
+                "errors.import.kmyStagedFileInUse",
+                "This KMyMoney file is being imported. Wait for the import to finish before discarding it.",
+              )
+            : tr(
+                "errors.import.mnyStagedFileInUse",
+                "This Money file is being imported. Wait for the import to finish before discarding it.",
+              ),
         );
       }
       await manager.query(

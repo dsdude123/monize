@@ -17,7 +17,6 @@ import { SummaryCard, SummaryIcons } from '@/components/ui/SummaryCard';
 import { summaryGridClass } from '@/components/accounts/shared/SummaryCardGrid';
 import { SEGMENTED_TOOLBAR_GROUP_CLASS, toolbarSegmentClass } from '@/components/ui/segmented-control';
 import { PageHeader } from '@/components/layout/PageHeader';
-import { docsUrl } from '@/lib/docs-links';
 
 const logger = createLogger('InsightsList');
 
@@ -176,7 +175,7 @@ export function InsightsList() {
     <PageHeader
       title={t('page.title')}
       subtitle={t('page.subtitle')}
-      helpUrl={docsUrl('aiInsights')}
+      help='aiInsights'
       actions={
         <Button
           variant="outline"
@@ -201,7 +200,7 @@ export function InsightsList() {
     return (
       <>
         {header}
-        <div className="animate-pulse space-y-4">
+        <div className="animate-pulse skeleton-shimmer space-y-4">
           {[1, 2, 3].map((i) => (
             <div
               key={i}
@@ -247,7 +246,7 @@ export function InsightsList() {
 
       {/* Summary row */}
       <div className={summaryGridClass(3)}>
-        <SummaryCard label={t('list.summary.active')} value={active.length} icon={SummaryIcons.list} />
+        <SummaryCard label={t('list.summary.active')} value={active.length} icon={SummaryIcons.list} lead />
         <SummaryCard
           label={t('list.summary.alerts')}
           value={alertCount}
@@ -312,6 +311,7 @@ export function InsightsList() {
       {visibleInsights.length === 0 ? (
         <EmptyState
           title={total === 0 ? t('list.emptyNoInsights') : t('list.emptyFiltered')}
+          help={total === 0 ? 'aiInsights' : undefined}
           action={
             total === 0 && !aiNotConfigured ? (
               <Button onClick={handleGenerate} isLoading={isGenerating}>

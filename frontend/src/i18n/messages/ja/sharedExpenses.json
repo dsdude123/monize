@@ -10,6 +10,8 @@
   "all": "すべて",
   "emptyGroups": "最初の共有経費はここから始まります",
   "emptyGroupsHelp": "グループを作成し、名前を追加します。参加したい人がいつでも招待できます。",
+  "noMatchingGroups": "一致するグループはありません",
+  "noMatchingGroupsHelp": "検索をクリアするか、「有効」と「アーカイブ済み」を切り替えてください。",
   "groupName": "グループ名",
   "myName": "あなたの名前",
   "currency": "通貨",
@@ -53,6 +55,8 @@
   "searchEntries": "説明とメモを検索する",
   "emptyEntries": "経費はまだありません",
   "emptyEntriesHelp": "最初の請求書を追加します。全員のシェアとポジションが自動的に計算されます。",
+  "noMatchingEntries": "一致する経費はありません",
+  "noMatchingEntriesHelp": "すべての経費を表示するには、検索またはフィルターをクリアしてください。",
   "entryTitle": "説明",
   "amount": "金額",
   "date": "日付",
@@ -153,6 +157,8 @@
   "payee": "私の受取人 (オプション)",
   "choose": "選択してください…",
   "none": "なし",
+  "linkedPayee": "リンクされた受取人",
+  "actions": "操作",
   "bookPreview": "変更をプレビュー",
   "acceptBooking": "自分の家計に保存",
   "unlink": "自分の家計から削除",
@@ -373,9 +379,10 @@
   "releaseShare": "{name}の固定持分を解除",
   "splitAmountNeeded": "各人の負担を確認するには、正の支出額を入力してください。保存前に支出を再確認します。",
   "otherRepayment": "別の返済を記録",
+  "statusCount": "{status} ({count, number})",
   "groupCount": "{count, plural, other {#グループ}}",
   "entryCount": "{count, plural, other {#件}}",
   "saveChanges": "変更を保存",
   "searchGroups": "グループを検索",
-  "statusCount": "{status} ({count, number})"
+  "eyebrow": "グループ口座"
 }

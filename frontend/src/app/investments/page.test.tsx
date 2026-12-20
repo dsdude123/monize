@@ -1,7 +1,9 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import toast from 'react-hot-toast';
-import { render, screen, waitFor, fireEvent, act } from '@/test/render';
+import { render, screen, waitFor, fireEvent, act, within } from '@/test/render';
+import { stubCollapsingTitle } from '@/test/collapsing-title';
 import InvestmentsPage from './page';
+import { useMobileAddActionStore } from '@/store/mobileAddActionStore';
 
 // --- next/navigation (must be before other mocks that may import it) ---
 const mockRouterPush = vi.fn();
@@ -218,7 +220,6 @@ vi.mock('@/hooks/usePriceRefresh', () => ({
       }
     },
   }),
-  setRefreshInProgress: vi.fn(),
 }));
 
 vi.mock('@/components/layout/PageLayout', () => ({
@@ -233,7 +234,7 @@ vi.mock('@/components/ui/Button', async (importOriginal) => ({
 }));
 
 vi.mock('@/components/ui/Modal', () => ({
-  Modal: ({ children, isOpen }: any) => isOpen ? <div data-testid="modal">{children}</div> : null,
+  Modal: ({ children, isOpen, title }: any) => isOpen ? <div data-testid="modal" aria-label={title}>{children}</div> : null,
 }));
 
 vi.mock('@/components/ui/UnsavedChangesDialog', () => ({
@@ -241,11 +242,22 @@ vi.mock('@/components/ui/UnsavedChangesDialog', () => ({
 }));
 
 vi.mock('@/components/ui/MultiSelect', () => ({
-  MultiSelect: ({ options, placeholder, onChange }: any) => (
-    <div data-testid="multi-select">
+  // An option toggles in and out of the selection, as the real one does.
+  MultiSelect: ({ options, placeholder, value = [], onChange, variant, ariaLabel }: any) => (
+    <div data-testid={variant === 'caret' ? 'multi-select-caret' : 'multi-select'} aria-label={ariaLabel}>
       <span>{placeholder}</span>
       {options?.map((opt: any) => (
-        <button key={opt.value} data-testid={`option-${opt.value}`} onClick={() => onChange([opt.value])}>
+        <button
+          key={opt.value}
+          data-testid={`option-${opt.value}`}
+          onClick={() =>
+            onChange(
+              value.includes(opt.value)
+                ? value.filter((v: string) => v !== opt.value)
+                : [...value, opt.value],
+            )
+          }
+        >
           {opt.label}
         </button>
       ))}
@@ -288,23 +300,26 @@ vi.mock('@/components/investments/GroupedHoldingsList', () => ({
 vi.mock('@/components/investments/InvestmentTransactionList', () => ({
   // The pager and the density toggle live in the list's own strip now, so the
   // stub reports the paging it was handed rather than the page drawing one.
-  InvestmentTransactionList: ({ transactions, onDelete, onEdit, onNewTransaction, onFiltersChange, filters, viewToggle, currentPage, totalPages, totalItems, availableActions, availableSymbols }: any) => (
+  InvestmentTransactionList: ({ transactions, onDelete, onEdit, onDuplicate, onNewTransaction, onFiltersChange, filters, viewToggle, currentPage, totalPages, totalItems, availableActions, availableSecurities }: any) => (
     <div data-testid="transaction-list">
       {viewToggle}
       <span>{transactions.length} transactions</span>
       <span data-testid="brokerage-paging">{`${currentPage ?? ''}/${totalPages ?? ''} of ${totalItems ?? ''}`}</span>
       <span data-testid="brokerage-actions">{(availableActions ?? []).join(',')}</span>
-      <span data-testid="brokerage-symbols">{(availableSymbols ?? []).join(',')}</span>
+      <span data-testid="brokerage-symbols">{(availableSecurities ?? []).map((s: any) => s.symbol).join(',')}</span>
       {transactions.map((t: any) => (
         <div key={t.id} data-testid={`itx-${t.id}`}>
           <button data-testid={`delete-${t.id}`} onClick={() => onDelete(t.id)}>Delete</button>
           <button data-testid={`edit-${t.id}`} onClick={() => onEdit(t)}>Edit</button>
+          {onDuplicate && (
+            <button data-testid={`duplicate-${t.id}`} onClick={() => onDuplicate(t)}>Duplicate</button>
+          )}
         </div>
       ))}
       {onNewTransaction && <button data-testid="new-tx-btn" onClick={onNewTransaction}>New</button>}
       <button data-testid="clear-filters" onClick={() => onFiltersChange({})}>Clear Filters</button>
-      <button data-testid="set-symbol-filter" onClick={() => onFiltersChange({ symbol: 'AAPL' })}>Filter AAPL</button>
-      {filters?.symbol && <span data-testid="symbol-filter">{filters.symbol}</span>}
+      <button data-testid="set-symbol-filter" onClick={() => onFiltersChange({ securityIds: ['sec-aapl'], search: 'has:fees' })}>Filter AAPL</button>
+      {filters?.securityIds?.length > 0 && <span data-testid="symbol-filter">{filters.securityIds.join(',')}</span>}
     </div>
   ),
 }));
@@ -338,7 +353,13 @@ vi.mock('@/components/ui/LoadingSpinner', () => ({
 }));
 
 vi.mock('@/components/investments/InvestmentTransactionForm', () => ({
-  InvestmentTransactionForm: () => <div data-testid="transaction-form">Form</div>,
+  InvestmentTransactionForm: ({ duplicateFrom, onCreateAndNew }: any) => (
+    <div data-testid="transaction-form">
+      Form
+      <span data-testid="form-duplicate-from">{duplicateFrom?.id ?? ''}</span>
+      <button data-testid="form-create-and-new" onClick={() => onCreateAndNew?.()}>Create and new</button>
+    </div>
+  ),
 }));
 
 // The page asks for the "Portfolio performance" batch once and hands the one
@@ -410,9 +431,32 @@ async function renderPage() {
   return result!;
 }
 
+/** A viewport where `query === '(max-width: 1279px)'` (the tab bar) is `tabBar`. */
+function setViewport({ tabBar }: { tabBar: boolean }) {
+  window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+    matches: tabBar && query === '(max-width: 1279px)',
+    media: query,
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  })) as unknown as typeof window.matchMedia;
+}
+const originalMatchMedia = window.matchMedia;
+
 describe('InvestmentsPage', () => {
+  afterEach(() => {
+    window.matchMedia = originalMatchMedia;
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
+    // Below `xl` unless a test says otherwise: there the header's picker is
+    // the only one on the page, as these tests expect. The desktop's floating
+    // copy of it has its own tests below.
+    setViewport({ tabBar: true });
     mockSearchParams = new URLSearchParams();
     mockShowForm = false;
     // Reset useLocalStorage mock state
@@ -768,6 +812,16 @@ describe('InvestmentsPage', () => {
       expect(mockOpenCreate).toHaveBeenCalled();
     });
 
+    it("offers the mobile add button both kinds of transaction, as the header menu does", async () => {
+      await renderPage();
+      const action = useMobileAddActionStore.getState().action;
+      expect(action?.label).toBe('New Transaction');
+      const choices = action?.choices?.() ?? [];
+      expect(choices.map((c) => c.label)).toEqual(['Investment Transaction', 'Cash Transaction']);
+      act(() => choices[1].run());
+      expect(mockOpenCreate).toHaveBeenCalled();
+    });
+
     it('opens edit form when transaction edit button is clicked', async () => {
       await renderPage();
       await waitFor(() => {
@@ -777,6 +831,62 @@ describe('InvestmentsPage', () => {
       fireEvent.click(screen.getByTestId('edit-itx-1'));
 
       expect(mockOpenEdit).toHaveBeenCalled();
+    });
+
+    it('opens a new entry copied from the row when Duplicate is clicked', async () => {
+      mockShowForm = true;
+      await renderPage();
+      await waitFor(() => {
+        expect(screen.getByTestId('duplicate-itx-1')).toBeInTheDocument();
+      });
+      expect(screen.getByTestId('form-duplicate-from')).toHaveTextContent('');
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('duplicate-itx-1'));
+      });
+
+      expect(mockOpenCreate).toHaveBeenCalled();
+      expect(mockOpenEdit).not.toHaveBeenCalled();
+      expect(screen.getByTestId('form-duplicate-from')).toHaveTextContent('itx-1');
+      expect(screen.getByLabelText('Duplicate Investment Transaction')).toBeInTheDocument();
+    });
+
+    it('stops calling the form a duplicate once Create & New has restarted it', async () => {
+      mockShowForm = true;
+      await renderPage();
+      await waitFor(() => {
+        expect(screen.getByTestId('duplicate-itx-1')).toBeInTheDocument();
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('duplicate-itx-1'));
+      });
+      expect(screen.getByLabelText('Duplicate Investment Transaction')).toBeInTheDocument();
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('form-create-and-new'));
+      });
+
+      expect(screen.queryByLabelText('Duplicate Investment Transaction')).not.toBeInTheDocument();
+      expect(screen.getByLabelText('New Investment Transaction')).toBeInTheDocument();
+    });
+
+    it('drops the copy when the form is next opened for a new entry', async () => {
+      mockShowForm = true;
+      await renderPage();
+      await waitFor(() => {
+        expect(screen.getByTestId('duplicate-itx-1')).toBeInTheDocument();
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('duplicate-itx-1'));
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByText('+ New Transaction'));
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByText('Investment Transaction'));
+      });
+
+      expect(screen.getByTestId('form-duplicate-from')).toHaveTextContent('');
     });
 
     it('deletes transaction when confirmed', async () => {
@@ -876,10 +986,16 @@ describe('InvestmentsPage', () => {
         expect(screen.getByTestId('clear-filters')).toBeInTheDocument();
       });
 
-      // First set a symbol filter
+      // First set a symbol filter and a search
       fireEvent.click(screen.getByTestId('set-symbol-filter'));
       await waitFor(() => {
         expect(screen.getByTestId('symbol-filter')).toBeInTheDocument();
+      });
+      // Both reach the register's request.
+      await waitFor(() => {
+        expect(mockGetTransactions).toHaveBeenCalledWith(
+          expect.objectContaining({ securityIds: ['sec-aapl'], search: 'has:fees', page: 1 }),
+        );
       });
 
       // Clear filters
@@ -926,6 +1042,7 @@ describe('InvestmentsPage', () => {
       mockGetInvestmentFilterOptions.mockResolvedValue({
         actions: ['SELL'],
         symbols: ['TSLA'],
+        securities: [{ id: 'sec-tsla', symbol: 'TSLA', name: 'Tesla Inc' }],
       });
 
       await renderPage();
@@ -1614,6 +1731,182 @@ describe('InvestmentsPage', () => {
         expect(mockOpenEdit).not.toHaveBeenCalled();
         expect(mockRouterReplace).toHaveBeenCalledWith('/investments', { scroll: false });
       });
+    });
+  });
+
+  describe('Mobile header title', () => {
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it("hands the header the summary's account label and an account switcher", async () => {
+      const title = stubCollapsingTitle();
+      await renderPage();
+      await waitFor(() => {
+        expect(screen.getByTestId('option-brok-1')).toBeInTheDocument();
+      });
+      title.collapse();
+
+      expect(title.current()).toMatchObject({ title: 'Investments', context: 'All Accounts' });
+      const switcher = title.current()?.switcher;
+      // "All" is the selection, so it is current; the accounts read as the
+      // picker names them, without the brokerage suffix.
+      expect(switcher?.currentId).toBe('__all-investment-accounts__');
+      expect(switcher?.items.map((item) => item.primary)).toEqual([
+        'All Investment Accounts',
+        'RRSP',
+        'TFSA',
+      ]);
+
+      await act(async () => {
+        switcher?.onSelect('brok-2');
+      });
+      await waitFor(() => {
+        expect(title.current()).toMatchObject({ context: 'TFSA' });
+      });
+      expect(title.current()?.switcher?.currentId).toBe('brok-2');
+
+      // And back to every account from the same menu.
+      await act(async () => {
+        title.current()?.switcher?.onSelect('__all-investment-accounts__');
+      });
+      await waitFor(() => {
+        expect(title.current()).toMatchObject({ context: 'All Accounts' });
+      });
+    });
+  });
+
+  describe('Floating accounts bar (desktop)', () => {
+    let headerScrolled: ((past: boolean) => void) | undefined;
+    beforeEach(() => {
+      setViewport({ tabBar: false });
+      headerScrolled = undefined;
+      vi.stubGlobal(
+        'IntersectionObserver',
+        class {
+          private readonly callback: (entries: Partial<IntersectionObserverEntry>[]) => void;
+          constructor(callback: (entries: Partial<IntersectionObserverEntry>[]) => void) {
+            this.callback = callback;
+          }
+          observe(target: Element) {
+            // The header's account picker, not the title's own observer.
+            if (target.querySelector('[data-testid="multi-select"]')) {
+              headerScrolled = (past) =>
+                act(() =>
+                  this.callback([
+                    {
+                      isIntersecting: !past,
+                      boundingClientRect: { top: past ? -300 : 80 } as DOMRectReadOnly,
+                    },
+                  ]),
+                );
+            }
+          }
+          unobserve() {}
+          disconnect() {}
+        },
+      );
+    });
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it('pins "Investments - <accounts>", an account caret and refresh to the top once the picker scrolls away', async () => {
+      await renderPage();
+      const floating = screen.getByTestId('investments-floating-bar');
+      expect(floating).toHaveAttribute('aria-hidden', 'true');
+
+      headerScrolled?.(true);
+      expect(floating).toHaveAttribute('aria-hidden', 'false');
+      // The title names the selection as the Portfolio Summary does.
+      expect(within(floating).getByTestId('investments-floating-title')).toHaveTextContent(
+        'Investments – All Accounts',
+      );
+      // A multi-account caret, not the full field and not a single-pick switcher.
+      expect(within(floating).queryByTestId('multi-select')).not.toBeInTheDocument();
+      expect(
+        within(floating).queryByRole('button', { name: 'Switch to another account' }),
+      ).not.toBeInTheDocument();
+      expect(within(floating).getByTestId('multi-select-caret')).toHaveAttribute(
+        'aria-label',
+        'Choose accounts',
+      );
+      expect(within(floating).getByRole('button', { name: 'Refresh' })).toBeInTheDocument();
+
+      headerScrolled?.(false);
+      expect(floating).toHaveAttribute('aria-hidden', 'true');
+    });
+
+    it('narrows the page to more than one account from the pinned picker', async () => {
+      await renderPage();
+      headerScrolled?.(true);
+      const floating = screen.getByTestId('investments-floating-bar');
+
+      await act(async () => {
+        fireEvent.click(within(floating).getByTestId('option-brok-1'));
+      });
+      // The title follows the selection.
+      await waitFor(() => {
+        expect(within(floating).getByTestId('investments-floating-title')).toHaveTextContent(
+          'Investments – RRSP',
+        );
+      });
+      await act(async () => {
+        fireEvent.click(within(floating).getByTestId('option-brok-2'));
+      });
+      await waitFor(() => {
+        expect(mockUsePortfolioPeriodResults).toHaveBeenLastCalledWith(
+          expect.objectContaining({ accountIds: 'brok-1,brok-2' }),
+        );
+      });
+
+      // And back out of one, from the same picker.
+      await act(async () => {
+        fireEvent.click(within(floating).getByTestId('option-brok-1'));
+      });
+      await waitFor(() => {
+        expect(mockUsePortfolioPeriodResults).toHaveBeenLastCalledWith(
+          expect.objectContaining({ accountIds: 'brok-2' }),
+        );
+      });
+      expect(floating).toHaveAttribute('aria-hidden', 'false');
+    });
+
+    it('shows the Total Portfolio Value and a + that asks investment or cash', async () => {
+      await renderPage();
+      headerScrolled?.(true);
+      const floating = screen.getByTestId('investments-floating-bar');
+      await waitFor(() => {
+        expect(within(floating).getByTestId('investments-floating-value')).toHaveTextContent('$50,000.00');
+      });
+      // A complete valuation carries no partial marker.
+      expect(within(floating).queryByTestId('partial-total-marker')).not.toBeInTheDocument();
+
+      fireEvent.click(within(floating).getByRole('button', { name: 'New Transaction' }));
+      expect(within(floating).getByRole('button', { name: 'Investment Transaction' })).toBeInTheDocument();
+      expect(within(floating).getByRole('button', { name: 'Cash Transaction' })).toBeInTheDocument();
+    });
+
+    it('marks the value a subtotal when the valuation is incomplete', async () => {
+      mockGetPortfolioSummary.mockResolvedValue({
+        ...mockPortfolioSummary,
+        valuationComplete: false,
+        pricesComplete: false,
+        unpricedSecurityIds: ['sec-9'],
+      });
+      await renderPage();
+      headerScrolled?.(true);
+      const value = await within(screen.getByTestId('investments-floating-bar')).findByTestId(
+        'investments-floating-value',
+      );
+      expect(within(value).getByTestId('partial-total-marker')).toBeInTheDocument();
+      expect(value).toHaveAttribute('title', 'Portfolio Value (partial)');
+    });
+
+    it('is not drawn where the tab bar is', async () => {
+      setViewport({ tabBar: true });
+      await renderPage();
+      expect(screen.queryByTestId('investments-floating-bar')).not.toBeInTheDocument();
     });
   });
 });

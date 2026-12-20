@@ -18,8 +18,10 @@
       "line": "Kurlar: {providers}",
       "separator": ", ardından ",
       "names": {
-        "frankfurter": "Frankfurter (ECB referans kurları)",
-        "yahoo": "Yahoo Finance"
+        "euro_fixed": "Euro dönüşüm kurları (sabit)",
+        "frankfurter_v2": "Frankfurter (merkez bankası kurları)",
+        "yahoo": "Yahoo Finance",
+        "crypto": "Kripto çiftleri (Yahoo)"
       }
     },
     "toasts": {
@@ -54,6 +56,8 @@
       "actions": "İşlemler"
     },
     "defaultBadge": "Varsayılan",
+    "cryptoBadge": "Kripto",
+    "noPriceSymbol": "Fiyat sembolü yok",
     "statusBadge": {
       "active": "Aktif",
       "activeShort": "Akt",
@@ -63,7 +67,8 @@
     "actions": {
       "edit": "Düzenle",
       "deactivate": "Devre Dışı Bırak",
-      "activate": "Etkinleştir"
+      "activate": "Etkinleştir",
+      "details": "Ayrıntılar"
     },
     "contextMenu": {
       "editCurrency": "Para Birimini Düzenle",
@@ -74,6 +79,7 @@
     "usageAccounts": "{count, plural, one {# hesap} other {# hesap}}",
     "usageSecurities": "{count, plural, other {# menk.}}",
     "rateHelp": "Her para biriminin bir biriminin {currency} cinsinden değeri.",
+    "rateMissing": "{from} için {to} karşılığında kayıtlı bir döviz kuru yok.",
     "empty": {
       "title": "Para birimi yok",
       "subtitle": "Bir para birimi ekleyerek başlayın."
@@ -98,6 +104,20 @@
     "symbolLabel": "Sembol",
     "symbolPlaceholder": "örn. $, €, £, ¥",
     "decimalPlacesLabel": "Ondalık Basamaklar",
+    "kindLabel": "Tür",
+    "kindOptions": {
+      "fiat": "Fiat Para Birimi",
+      "crypto": "Kripto Para"
+    },
+    "kindLocked": "{code} kullanımda olduğundan türü değiştirilemez.",
+    "quoteSymbolLabel": "Fiyat Sembolü (isteğe bağlı)",
+    "quoteSymbolPlaceholder": "ör. BTC-EUR",
+    "quoteSymbolHelp": "Coin'in fiyatının alındığı Yahoo Finance sembolü: coin'in kodu, bir tire ve fiyatının belirtildiği para birimi, örneğin BTC-EUR. Coin'in döviz kurları bu sembol üzerinden alınır.",
+    "verifyButton": "Doğrula",
+    "quoteSymbolPricedIn": "{currency} cinsinden fiyat",
+    "quoteSymbolMissing": "Fiyat sembolü olmadan para biriminin döviz kuru olmaz.",
+    "quoteSymbolNotCrypto": "{symbol} bir kripto para değil. BTC-EUR gibi bir coin çifti girin.",
+    "quoteSymbolNotFound": "{symbol} için kripto para bulunamadı",
     "lookupButton": "Ara",
     "lookingUp": "Aranıyor...",
     "clearButton": "Temizle",
@@ -109,9 +129,14 @@
       "found": "Bulundu: {details}",
       "notFound": "\"{query}\" için para birimi bulunamadı",
       "lookupFailed": "Arama başarısız - lütfen tekrar deneyin",
-      "reactivateFailed": "Para birimi yeniden etkinleştirilemedi"
+      "reactivateFailed": "Para birimi yeniden etkinleştirilemedi",
+      "verifyEmpty": "Doğrulamak için BTC-EUR gibi bir fiyat sembolü girin",
+      "verifyFailed": "Fiyat sembolü doğrulanamadı"
     },
     "inactiveNotice": "{code} zaten listenizde ama etkin değil.",
+    "nonIsoNotice": "{code} standart bir para birimi kodu değildir. Bir kripto paraysa türünü Kripto Para olarak ayarlayın. <guide>Kripto paralar hakkında kullanım kılavuzunda bilgi edinin</guide>.",
+    "switchToCrypto": "Kripto Para Kullan",
+    "cryptoPrecisionNotice": "Kripto paradaki tutarlar, saklandıkları hassasiyet olan en fazla sekiz ondalık basamakla tutulur; bu nedenle {smallest} altındaki bir ücret girilemez. <guide>Cüzdan ücretlerinin nasıl kaydedileceğine bakın</guide>.",
     "reactivateButton": "{code} birimini yeniden etkinleştir",
     "reactivating": "Yeniden etkinleştiriliyor..."
   },
@@ -120,7 +145,10 @@
     "nameRequired": "Ad zorunludur",
     "nameMax": "Ad en fazla 100 karakter olabilir",
     "symbolRequired": "Sembol zorunludur",
-    "symbolMax": "Sembol en fazla 10 karakter olabilir"
+    "symbolMax": "Sembol en fazla 10 karakter olabilir",
+    "quoteSymbolMax": "Fiyat sembolü en fazla 20 karakter olabilir",
+    "quoteSymbolRequiresCrypto": "Yalnızca bir kripto paranın fiyat sembolü olur",
+    "quoteSymbolNotAPair": "BTC-EUR gibi bir çift girin: coin, bir tire ve üç harfli bir para birimi kodu"
   },
   "rateHistory": {
     "title": "Kur geçmişi",
@@ -132,27 +160,6 @@
     "filling": "Eksik kurlar getiriliyor...",
     "fillGapsTitle": "Raporlarınızda eksik olan günlük kurları, verilerinizin {code} kullandığı ilk tarihten bugüne kadar getirir.",
     "hint": "İlk saklanan kurdan önceki tarihli raporlar {pair} çevirisi yapamaz.",
-    "list": {
-      "heading": "Kayıtlı kurlar",
-      "direction": "1 {from} için {to} olarak gösterilir.",
-      "loading": "Kayıtlı kurlar yükleniyor...",
-      "loadFailed": "Kayıtlı kurlar okunamadı",
-      "empty": "Listelenecek kayıtlı kur yok",
-      "truncated": "En yeni {count} kayıtlı kur gösteriliyor; daha eskileri listelenmiyor.",
-      "inverted": "ters çevrilmiş",
-      "unknownRate": "Bilinmiyor",
-      "columns": {
-        "date": "Tarih",
-        "rate": "Kur",
-        "source": "Kaynak"
-      },
-      "sources": {
-        "yahooFinance": "Yahoo Finance",
-        "frankfurter": "Frankfurter (ECB)",
-        "mnyImport": "Money içe aktarımı",
-        "unknown": "Bilinmiyor"
-      }
-    },
     "toasts": {
       "filled": "{count} kur eklendi; geçmiş artık {start} tarihinden başlıyor",
       "partial": "{count} kur kaydedildi; geçmiş artık {start} tarihinde başlıyor. Getirilecek {windows} boşluk kaldı, devam etmek için tekrar basın.",

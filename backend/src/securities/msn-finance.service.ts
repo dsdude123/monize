@@ -1,7 +1,12 @@
 import { Injectable, Logger, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { randomUUID } from "node:crypto";
-import { isGbxCurrency, convertGbxToGbp } from "../common/gbx-currency.util";
+import {
+  isMinorUnitCurrency,
+  convertMinorUnitToMajor,
+  majorQuoteCurrency,
+  hasMinorUnitQuote,
+} from "../common/quote-minor-unit.util";
 import {
   QuoteProvider,
   QuoteProviderName,
@@ -15,8 +20,15 @@ import {
 } from "./providers/quote-provider.interface";
 import { getTradingDateFromQuote } from "./providers/trading-date.util";
 import { normalizeQuoteCurrency } from "./providers/quote-currency.util";
+import { cryptoLookupFields } from "./providers/crypto-pair.util";
+import {
+  CURRENCY_BY_EXCHANGE,
+  EXCHANGE_TO_MSN,
+  MSN_CANADIAN_EXCHANGES,
+} from "./exchange-maps";
 import { ProviderHealthService } from "../provider-health/provider-health.service";
 import { TrackedProviderId } from "../provider-health/providers";
+import { EXCHANGE_TABLE } from "./exchange-table";
 
 /** This client's id in `provider_health` and in the circuit breaker. */
 const HEALTH_PROVIDER_ID: TrackedProviderId = "msn_finance";
@@ -38,39 +50,6 @@ const REFERER = "https://www.msn.com/en-us/money";
 const FETCH_TIMEOUT_MS = 10000;
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const CACHE_MAX_SIZE = 500;
-
-// Monize exchange name → MSN ISO MIC / exchange code.
-const EXCHANGE_TO_MSN: Record<string, string> = {
-  NASDAQ: "XNAS",
-  NYSE: "XNYS",
-  AMEX: "XASE",
-  ARCA: "ARCX",
-  TSX: "XTSE",
-  TSE: "XTSE",
-  "TSX-V": "XTSX",
-  TSXV: "XTSX",
-  CSE: "XCNQ",
-  NEO: "NEOE",
-  LSE: "XLON",
-  LONDON: "XLON",
-  ASX: "XASX",
-  FRANKFURT: "XFRA",
-  XETRA: "XETR",
-  PARIS: "XPAR",
-  TOKYO: "XTKS",
-  HKEX: "XHKG",
-  "HONG KONG": "XHKG",
-};
-
-// Exchanges that are served by the Canadian MSN market.
-const CANADIAN_EXCHANGES = new Set([
-  "TSX",
-  "TSE",
-  "TSX-V",
-  "TSXV",
-  "CSE",
-  "NEO",
-]);
 
 interface CacheEntry {
   id: string | null;
@@ -423,9 +402,11 @@ export class MsnFinanceService implements QuoteProvider {
     preferredExchanges: string[] | undefined,
   ): string[] {
     const canadianFromExchange =
-      exchange && CANADIAN_EXCHANGES.has(exchange.toUpperCase());
+      exchange && MSN_CANADIAN_EXCHANGES.has(exchange.toUpperCase());
     const topPref = preferredExchanges?.[0]?.toUpperCase();
-    const canadianFromPref = topPref ? CANADIAN_EXCHANGES.has(topPref) : false;
+    const canadianFromPref = topPref
+      ? MSN_CANADIAN_EXCHANGES.has(topPref)
+      : false;
 
     return canadianFromExchange || canadianFromPref
       ? ["en-ca", "en-us"]
@@ -712,23 +693,43 @@ export class MsnFinanceService implements QuoteProvider {
       "os0IT",
     );
 
+    const reportedCurrency = getField(
+      item,
+      "Currency",
+      "currency",
+      "CurrencyCode",
+      "currencyCode",
+      "IsoCurrency",
+      "isoCurrency",
+      "TradingCurrency",
+      "tradingCurrency",
+      "BaseCurrency",
+      "baseCurrency",
+      "CUR",
+      "cur",
+      "OS0AP",
+    );
+    const securityType = this.mapMsnSecurityType(securityTypeRaw);
+
+    // A coin trades on no exchange and in no country: its currency is the one
+    // MSN reported, else the fiat leg of its symbol, else unknown, never the
+    // country or exchange guess below (issue #379).
+    if (securityType === "CRYPTO") {
+      return {
+        symbol,
+        name,
+        securityType,
+        ...cryptoLookupFields(symbol, reportedCurrency),
+        provider: "msn",
+        msnInstrumentId: extractedSecId || null,
+      };
+    }
+
     const currency =
-      getField(
-        item,
-        "Currency",
-        "currency",
-        "CurrencyCode",
-        "currencyCode",
-        "IsoCurrency",
-        "isoCurrency",
-        "TradingCurrency",
-        "tradingCurrency",
-        "BaseCurrency",
-        "baseCurrency",
-        "CUR",
-        "cur",
-        "OS0AP",
-      ) ||
+      // A minor quote unit (GBp, ZAc) is not a currency a security can be
+      // recorded in; the prices this provider returns are divided into the
+      // major unit, so the lookup names that.
+      (reportedCurrency ? majorQuoteCurrency(reportedCurrency) : null) ||
       // Fund entries often lack an explicit currency field but mark the
       // country with RT0EC / LS01Z / ExMicCode / locale. Infer from there.
       this.currencyFromCountryCode(item);
@@ -737,7 +738,7 @@ export class MsnFinanceService implements QuoteProvider {
       symbol,
       name,
       exchange,
-      securityType: this.mapMsnSecurityType(securityTypeRaw),
+      securityType,
       currencyCode: currency || this.currencyFromExchange(exchange),
       provider: "msn",
       msnInstrumentId: extractedSecId || null,
@@ -763,10 +764,10 @@ export class MsnFinanceService implements QuoteProvider {
   ): string | null {
     if (!msnExchange) return null;
     const upper = msnExchange.toUpperCase();
-    for (const [monize, msn] of Object.entries(EXCHANGE_TO_MSN)) {
-      if (msn === upper) return monize;
-    }
-    return msnExchange;
+    // The row's canonical code ("Frankfurt"), not the upper-cased key the
+    // lookup is matched on ("FRANKFURT"), which would miss EXCHANGE_TO_COUNTRY.
+    const row = EXCHANGE_TABLE.find((r) => r.msnMic === upper);
+    return row ? row.code : msnExchange;
   }
 
   /**
@@ -831,6 +832,36 @@ export class MsnFinanceService implements QuoteProvider {
       SE: "SEK",
       NO: "NOK",
       DK: "DKK",
+      BE: "EUR",
+      PT: "EUR",
+      IE: "EUR",
+      FI: "EUR",
+      AT: "EUR",
+      PL: "PLN",
+      TR: "TRY",
+      GR: "EUR",
+      CZ: "CZK",
+      HU: "HUF",
+      NZ: "NZD",
+      ID: "IDR",
+      MY: "MYR",
+      TH: "THB",
+      VN: "VND",
+      BR: "BRL",
+      MX: "MXN",
+      AR: "ARS",
+      CL: "CLP",
+      ZA: "ZAR",
+      IL: "ILS",
+      SA: "SAR",
+      QA: "QAR",
+      AE: "AED",
+      EG: "EGP",
+      CN: "CNY",
+      KR: "KRW",
+      TW: "TWD",
+      SG: "SGD",
+      IN: "INR",
     };
     return map[country.toUpperCase()] || null;
   }
@@ -873,23 +904,7 @@ export class MsnFinanceService implements QuoteProvider {
 
   private currencyFromExchange(exchange: string | null): string | null {
     if (!exchange) return null;
-    const map: Record<string, string> = {
-      TSX: "CAD",
-      "TSX-V": "CAD",
-      TSXV: "CAD",
-      CSE: "CAD",
-      NEO: "CAD",
-      LSE: "GBP",
-      LONDON: "GBP",
-      ASX: "AUD",
-      FRANKFURT: "EUR",
-      XETRA: "EUR",
-      PARIS: "EUR",
-      TOKYO: "JPY",
-      HKEX: "HKD",
-      "HONG KONG": "HKD",
-    };
-    return map[exchange.toUpperCase()] || "USD";
+    return CURRENCY_BY_EXCHANGE[exchange.toUpperCase()] || "USD";
   }
 
   // ─── Quote fetch ─────────────────────────────────────────────────────────
@@ -948,7 +963,12 @@ export class MsnFinanceService implements QuoteProvider {
 
     // Strategy 1 — direct quote endpoint. May or may not work depending on
     // MSN's surface; if it does, prefer it because it carries open/high/low.
-    const direct = await this.tryDirectQuote(instrumentId, symbol, opts);
+    const direct = await this.tryDirectQuote(
+      instrumentId,
+      symbol,
+      opts,
+      exchange,
+    );
     if (direct) {
       // Stamp the resolved id on the result so the caller can persist any
       // upgrade (FullInstrument → SecId) back to the Security row.
@@ -960,7 +980,12 @@ export class MsnFinanceService implements QuoteProvider {
     // range and use the most recent point. The chart endpoint is the same
     // one used by fetchHistorical, so if backfill works for an instrument,
     // on-demand refresh works too.
-    const fromChart = await this.quoteFromChart(instrumentId, symbol, opts);
+    const fromChart = await this.quoteFromChart(
+      instrumentId,
+      symbol,
+      opts,
+      exchange,
+    );
     if (fromChart) return fromChart;
 
     this.logger.warn(
@@ -973,6 +998,7 @@ export class MsnFinanceService implements QuoteProvider {
     instrumentId: string,
     symbol: string,
     opts: QuoteProviderOptions | undefined,
+    exchange: string | null = null,
   ): Promise<QuoteResult | null> {
     if (!this.apiKey) {
       // MSN_API_KEY absence is already logged once at startup; skip silently
@@ -1042,11 +1068,17 @@ export class MsnFinanceService implements QuoteProvider {
           ? Math.floor(Date.parse(item.timeLastUpdated) / 1000)
           : undefined;
 
-    const shouldConvertGbx =
-      isGbxCurrency(currency) ||
-      (currency == null && isGbxCurrency(opts?.currencyCode ?? undefined));
+    if (currency == null && this.exchangeQuotesInMinorUnit(exchange)) {
+      this.logger.warn(
+        `MSN Quotes ${symbol} (id=${instrumentId}): no currency on a ${exchange} listing, which may be quoted in a minor unit; refusing the answer`,
+      );
+      return null;
+    }
+    const shouldConvertMinorUnit = isMinorUnitCurrency(currency);
     const convert = (v: number | undefined): number | undefined =>
-      v !== undefined && shouldConvertGbx ? convertGbxToGbp(v) : v;
+      v !== undefined && shouldConvertMinorUnit
+        ? convertMinorUnitToMajor(v)
+        : v;
 
     this.logger.log(
       `MSN Quotes ${symbol} (id=${instrumentId}): price=${price} currency=${currency ?? "(none)"}`,
@@ -1061,9 +1093,9 @@ export class MsnFinanceService implements QuoteProvider {
       regularMarketVolume: volume,
       regularMarketTime: time,
       // The instrument's own trading currency where MSN names one, normalized
-      // the way the GBX conversion above already treats it. Reported rather
-      // than discarded so the acceptance point can tell a quote about this
-      // listing from a quote about another listing of the same ticker.
+      // the way the minor-unit conversion above already treats it. Reported
+      // rather than discarded so the acceptance point can tell a quote about
+      // this listing from a quote about another listing of the same ticker.
       currencyCode: normalizeQuoteCurrency(currency),
       provider: "msn",
     };
@@ -1074,12 +1106,33 @@ export class MsnFinanceService implements QuoteProvider {
    * and reading the most recent OHLCV row. Same endpoint as fetchHistorical
    * so any instrument that backfills correctly also refreshes correctly.
    */
+  /**
+   * Whether the exchange prices in a currency whose shares may be quoted in
+   * its minor unit (pence, cents, agorot). The security's own currency cannot
+   * answer this: it is the major one (GBP, ZAR, ILS) whichever unit MSN used,
+   * so an answer with no currency on such an exchange is refused rather than
+   * stored possibly 100 times too high.
+   */
+  private exchangeQuotesInMinorUnit(exchange: string | null): boolean {
+    if (!exchange) return false;
+    const upper = exchange.trim().toUpperCase();
+    const row = EXCHANGE_TABLE.find(
+      (r) =>
+        r.code === upper ||
+        r.msnMic === upper ||
+        r.aliases.includes(upper) ||
+        r.importCodes.includes(upper),
+    );
+    return hasMinorUnitQuote(row?.currency);
+  }
+
   private async quoteFromChart(
     instrumentId: string,
     symbol: string,
     opts: QuoteProviderOptions | undefined,
+    exchange: string | null = null,
   ): Promise<QuoteResult | null> {
-    const series = await this.fetchHistoricalSeries(symbol, null, "5d", {
+    const series = await this.fetchHistoricalSeries(symbol, exchange, "5d", {
       ...opts,
       instrumentId,
     });
@@ -1157,12 +1210,16 @@ export class MsnFinanceService implements QuoteProvider {
     );
 
     const currency = data?.currency || data?.Currency;
-    const shouldConvertGbx =
-      isGbxCurrency(currency) ||
-      (currency == null && isGbxCurrency(opts?.currencyCode ?? undefined));
+    if (currency == null && this.exchangeQuotesInMinorUnit(exchange)) {
+      this.logger.warn(
+        `MSN fetchHistorical: no currency on a ${exchange} listing for ${symbol}, which may be quoted in a minor unit; refusing the series`,
+      );
+      return null;
+    }
+    const shouldConvertMinorUnit = isMinorUnitCurrency(currency);
     const convert = (v: number | null | undefined): number | null => {
       if (v == null) return null;
-      return shouldConvertGbx ? convertGbxToGbp(v) : v;
+      return shouldConvertMinorUnit ? convertMinorUnitToMajor(v) : v;
     };
 
     const prices: HistoricalPrice[] = [];
@@ -1177,7 +1234,7 @@ export class MsnFinanceService implements QuoteProvider {
         open: convert(pt.open ?? pt.Open),
         high: convert(pt.high ?? pt.High),
         low: convert(pt.low ?? pt.Low),
-        close: shouldConvertGbx ? convertGbxToGbp(close) : close,
+        close: shouldConvertMinorUnit ? convertMinorUnitToMajor(close) : close,
         // MSN doesn't expose a dividend-adjusted close in the chart series.
         adjClose: null,
         volume: pt.volume ?? pt.Volume ?? null,
@@ -1187,9 +1244,9 @@ export class MsnFinanceService implements QuoteProvider {
     prices.sort((a, b) => a.date.getTime() - b.date.getTime());
     if (prices.length === 0) return null;
     // The currency the chart answer is in, when MSN names one. It is the same
-    // field the GBX conversion above reads, carried on the bundle rather than
-    // discarded, so the acceptance point can refuse a series that belongs to
-    // another listing of this ticker. MSN frequently omits it, which is
+    // field the minor-unit conversion above reads, carried on the bundle
+    // rather than discarded, so the acceptance point can refuse a series that
+    // belongs to another listing of this ticker. MSN frequently omits it, which is
     // "unverifiable" rather than "matching".
     return {
       prices,

@@ -21,8 +21,8 @@ import { IsHiddenTableColumns } from "../validators/is-hidden-table-columns.vali
 import { IsViewDefaults } from "../validators/is-view-defaults.validator";
 import { IsNumberLocale } from "../../common/validators/is-number-locale.validator";
 import {
-  QUOTE_PROVIDER_NAMES,
-  QuoteProviderName,
+  DEFAULT_QUOTE_PROVIDER_NAMES,
+  DefaultQuoteProviderName,
 } from "../../securities/providers/quote-provider.interface";
 
 /**
@@ -62,7 +62,7 @@ export class UpdatePreferencesDto {
   })
   @IsOptional()
   @IsString()
-  @MaxLength(50)
+  @MaxLength(20)
   dateFormat?: string;
 
   @ApiPropertyOptional({
@@ -71,7 +71,7 @@ export class UpdatePreferencesDto {
   })
   @IsOptional()
   @IsString()
-  @MaxLength(50)
+  @MaxLength(20)
   @IsNumberLocale()
   numberFormat?: string;
 
@@ -98,6 +98,8 @@ export class UpdatePreferencesDto {
       "dracula",
       "tokyonight",
       "rosepine",
+      "ledger",
+      "studio",
       "midnight",
       "highcontrast",
       "colorblind",
@@ -118,6 +120,8 @@ export class UpdatePreferencesDto {
     "dracula",
     "tokyonight",
     "rosepine",
+    "ledger",
+    "studio",
     "midnight",
     "highcontrast",
     "colorblind",
@@ -125,12 +129,23 @@ export class UpdatePreferencesDto {
   colorTheme?: string;
 
   @ApiPropertyOptional({
+    description:
+      "UI style: typography, shapes and table styling, independent of the colour theme",
+    example: "standard",
+    enum: ["standard", "folio", "pebble"],
+  })
+  @IsOptional()
+  @IsString()
+  @IsIn(["standard", "folio", "pebble"])
+  uiStyle?: string;
+
+  @ApiPropertyOptional({
     description: "Timezone (browser = use browser timezone)",
     example: "browser",
   })
   @IsOptional()
   @IsString()
-  @MaxLength(100)
+  @MaxLength(50)
   timezone?: string;
 
   @ApiPropertyOptional({ description: "Receive email notifications" })
@@ -151,12 +166,27 @@ export class UpdatePreferencesDto {
   aiBubbleEnabled?: boolean;
 
   @ApiPropertyOptional({
+    description: "Show and build the trivia beside the dashboard greeting",
+  })
+  @IsOptional()
+  @IsBoolean()
+  aiTriviaEnabled?: boolean;
+
+  @ApiPropertyOptional({
     description:
       "Strict mode: refuse any alteration of a RECONCILED transaction while on",
   })
   @IsOptional()
   @IsBoolean()
   lockReconciledTransactions?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      "Show an investment transaction's description as the payee of its linked cash row (applies to rows written afterwards)",
+  })
+  @IsOptional()
+  @IsBoolean()
+  investmentDescriptionAsCashPayee?: boolean;
 
   @ApiPropertyOptional({
     description:
@@ -183,6 +213,30 @@ export class UpdatePreferencesDto {
   @Min(0)
   @Max(6)
   weekStartsOn?: number;
+
+  @ApiPropertyOptional({
+    description:
+      "Month the tax year starts on (1=January, ..., 12=December); the Tax Summary's year runs from this month and day",
+    example: 4,
+  })
+  // The column is NOT NULL: null is refused, not ignored.
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsInt()
+  @Min(1)
+  @Max(12)
+  taxYearStartMonth?: number;
+
+  @ApiPropertyOptional({
+    description:
+      "Day of the month the tax year starts on (1-31); a day past the month's length means its last day",
+    example: 6,
+  })
+  // The column is NOT NULL: null is refused, not ignored.
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsInt()
+  @Min(1)
+  @Max(31)
+  taxYearStartDay?: number;
 
   @ApiPropertyOptional({
     description: "Enable weekly budget digest emails",
@@ -235,7 +289,7 @@ export class UpdatePreferencesDto {
 
   @ApiPropertyOptional({
     description:
-      "Per-widget dashboard settings (timeframe, account selection, chart type) keyed by widget id",
+      "Per-widget dashboard settings (timeframe, account selection, chart type) keyed by widget id, merged into the stored map by widget id: a slice sent replaces that widget's slice, null removes it, and a slice not sent is kept",
     example: {
       "spending-by-payee": { range: "3m" },
       "income-by-source": { range: "1y", chartType: "pie" },
@@ -266,7 +320,7 @@ export class UpdatePreferencesDto {
 
   @ApiPropertyOptional({
     description:
-      "Account-level defaults for the browser-local view settings, applied only where the browser has saved nothing: density (normal, compact, dense), hideRegisterYear, widgetsCollapsed, chartCollapsed (booleans), and accountOpenTarget (register, dashboard). Merged into the stored map, so a key not sent keeps its value. An unknown key or value, or null, is refused",
+      "Account-level defaults for the browser-local view settings, applied only where the browser has saved nothing: density (normal, compact, dense), hideRegisterYear, widgetsCollapsed, chartCollapsed (booleans), accountOpenTarget (register, dashboard), mobileTabs (up to three distinct tab names) and mobileAddOpens (quickAdd, fullForm: what the phone's + button opens). Merged into the stored map, so a key not sent keeps its value. An unknown key or value, or null, is refused",
     example: {
       density: "compact",
       hideRegisterYear: true,
@@ -282,7 +336,7 @@ export class UpdatePreferencesDto {
   @ValidateIf((_o, value) => value !== undefined)
   @IsObject()
   @IsViewDefaults()
-  viewDefaults?: Record<string, string | boolean>;
+  viewDefaults?: Record<string, string | boolean | string[]>;
 
   @ApiPropertyOptional({
     description: "Show the Created At field in transaction forms",
@@ -316,11 +370,11 @@ export class UpdatePreferencesDto {
     description:
       "Default provider for stock quotes. Per-security overrides fall back to this value.",
     example: "yahoo",
-    enum: QUOTE_PROVIDER_NAMES,
+    enum: DEFAULT_QUOTE_PROVIDER_NAMES,
   })
   @IsOptional()
-  @IsIn([...QUOTE_PROVIDER_NAMES])
-  defaultQuoteProvider?: QuoteProviderName;
+  @IsIn([...DEFAULT_QUOTE_PROVIDER_NAMES])
+  defaultQuoteProvider?: DefaultQuoteProviderName;
 
   @ApiPropertyOptional({
     description:

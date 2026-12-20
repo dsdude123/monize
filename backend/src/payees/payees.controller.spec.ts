@@ -26,6 +26,7 @@ describe("PayeesController", () => {
     };
     mockPayeeDetailService = {
       getDetail: jest.fn(),
+      getLastUsedCategory: jest.fn(),
     };
     mockDelegationService = { readableAccountIds: jest.fn() };
     mockPayeesService = {
@@ -41,6 +42,7 @@ describe("PayeesController", () => {
       removeAlias: jest.fn(),
       getAliases: jest.fn(),
       mergePayees: jest.fn(),
+      getMergeImpact: jest.fn(),
       calculateCategorySuggestions: jest.fn(),
       applyCategorySuggestions: jest.fn(),
       previewDeactivation: jest.fn(),
@@ -128,7 +130,18 @@ describe("PayeesController", () => {
       expect(mockPayeesService.findAll).toHaveBeenCalledWith(
         "user-1",
         "active",
+        { withUsage: false },
       );
+    });
+
+    it("asks for usage counts only when the usage flag is set", async () => {
+      mockPayeesService.findAll.mockResolvedValue([]);
+
+      await controller.findAll(mockReq, "all", true);
+
+      expect(mockPayeesService.findAll).toHaveBeenCalledWith("user-1", "all", {
+        withUsage: true,
+      });
     });
 
     it("delegates to payeesService.findAll with undefined status", async () => {
@@ -141,6 +154,7 @@ describe("PayeesController", () => {
       expect(mockPayeesService.findAll).toHaveBeenCalledWith(
         "user-1",
         undefined,
+        { withUsage: false },
       );
     });
   });
@@ -300,6 +314,42 @@ describe("PayeesController", () => {
     });
   });
 
+  describe("getLastUsedCategory()", () => {
+    it("delegates to payeeDetailService with userId and id", async () => {
+      mockPayeeDetailService.getLastUsedCategory.mockResolvedValue({
+        categoryId: "cat-1",
+      });
+
+      const result = await controller.getLastUsedCategory(mockReq, "payee-1");
+
+      expect(result).toEqual({ categoryId: "cat-1" });
+      expect(mockPayeeDetailService.getLastUsedCategory).toHaveBeenCalledWith(
+        "user-1",
+        "payee-1",
+        undefined,
+      );
+      expect(mockDelegationService.readableAccountIds).not.toHaveBeenCalled();
+    });
+
+    it("scopes an acting delegate to their READ-granted accounts", async () => {
+      mockPayeeDetailService.getLastUsedCategory.mockResolvedValue({
+        categoryId: null,
+      });
+      mockDelegationService.readableAccountIds.mockResolvedValue(["acc-a"]);
+
+      await controller.getLastUsedCategory(
+        { user: { id: "owner-1", isActing: true, delegationId: "g1" } },
+        "payee-1",
+      );
+
+      expect(mockPayeeDetailService.getLastUsedCategory).toHaveBeenCalledWith(
+        "owner-1",
+        "payee-1",
+        ["acc-a"],
+      );
+    });
+  });
+
   describe("findOne()", () => {
     it("delegates to payeesService.findOne with userId and id", async () => {
       const expected = { id: "payee-1", name: "Store" };
@@ -342,6 +392,19 @@ describe("PayeesController", () => {
       expect(mockPayeesService.remove).toHaveBeenCalledWith(
         "user-1",
         "payee-1",
+        { byDelegate: false },
+      );
+    });
+
+    it("tells the delete an acting delegate asked for it", async () => {
+      const delegateReq = { user: { id: "user-1", realUserId: "delegate-1" } };
+
+      await controller.remove(delegateReq, "payee-1");
+
+      expect(mockPayeesService.remove).toHaveBeenLastCalledWith(
+        "user-1",
+        "payee-1",
+        { byDelegate: true },
       );
     });
   });
@@ -483,6 +546,23 @@ describe("PayeesController", () => {
   });
 
   // ─── Merge endpoint ────────────────────────────────────────────────
+
+  describe("getMergeImpact()", () => {
+    it("delegates with userId and payeeId", async () => {
+      mockPayeesService.getMergeImpact.mockResolvedValue({
+        rules: 2,
+        reports: 0,
+      });
+
+      const result = await controller.getMergeImpact(mockReq, "payee-1");
+
+      expect(result).toEqual({ rules: 2, reports: 0 });
+      expect(mockPayeesService.getMergeImpact).toHaveBeenCalledWith(
+        "user-1",
+        "payee-1",
+      );
+    });
+  });
 
   describe("mergePayees()", () => {
     it("delegates to payeesService.mergePayees with userId and dto", async () => {

@@ -7,6 +7,7 @@ import {
   SearchFormats,
 } from "./transaction-search-query.util";
 import { Transaction, TransactionStatus } from "./entities/transaction.entity";
+import { TransactionSplit } from "./entities/transaction-split.entity";
 import { Category } from "../categories/entities/category.entity";
 import { Payee } from "../payees/entities/payee.entity";
 import { UserPreference } from "../users/entities/user-preference.entity";
@@ -16,6 +17,8 @@ import { TagsService } from "../tags/tags.service";
 import { TransactionSplitService } from "./transaction-split.service";
 import { ActionHistoryService } from "../action-history/action-history.service";
 import { BulkUpdateDto, BulkDeleteDto } from "./dto/bulk-update.dto";
+import { brokerageExclusionForEntity } from "../common/investment-filter.util";
+import { buildTagKeyFilterClause } from "./tag-key-filter.util";
 import { Brackets, DataSource } from "typeorm";
 import { lockTransactionRows } from "../common/db/locks";
 import {
@@ -161,6 +164,7 @@ describe("TransactionBulkUpdateService", () => {
     where: jest.fn().mockReturnThis(),
     andWhere: jest.fn().mockReturnThis(),
     leftJoin: jest.fn().mockReturnThis(),
+    innerJoin: jest.fn().mockReturnThis(),
     groupBy: jest.fn().mockReturnThis(),
     setParameter: jest.fn().mockReturnThis(),
     update: jest.fn().mockReturnThis(),
@@ -767,11 +771,14 @@ describe("TransactionBulkUpdateService", () => {
       expect(result.splitLinesUpdated).toBe(1);
     });
 
-    it("passes no restriction when the category filter holds only pseudo-ids", async () => {
+    // Rows resolved, classified and recategorized for one split parent tx-2;
+    // returns the restriction the split service was handed.
+    async function restrictionFor(
+      dto: BulkUpdateDto,
+      ...laterQbs: ReturnType<typeof createMockQueryBuilder>[]
+    ): Promise<unknown> {
       const tx2 = makeTransaction({ id: "tx-2", isSplit: true });
-
       categoriesRepository.findOne.mockResolvedValue({ id: "cat-1", userId });
-
       const resolveQb = createMockQueryBuilder({
         getMany: jest.fn().mockResolvedValue([{ id: "tx-2" }]),
       });
@@ -781,25 +788,163 @@ describe("TransactionBulkUpdateService", () => {
       transactionsRepository.createQueryBuilder
         .mockReturnValueOnce(resolveQb)
         .mockReturnValueOnce(classifyQb);
+      for (const qb of laterQbs) {
+        transactionsRepository.createQueryBuilder.mockReturnValueOnce(qb);
+      }
+      splitService.bulkRecategorizeCategorySplits.mockResolvedValue([]);
+      await service.bulkUpdate(userId, dto);
+      const call = splitService.bulkRecategorizeCategorySplits.mock.calls[0];
+      expect(call.slice(0, 3)).toEqual([userId, ["tx-2"], "cat-1"]);
+      return splitService.bulkRecategorizeCategorySplits.mock.calls[0][3];
+    }
 
-      splitService.bulkRecategorizeCategorySplits.mockResolvedValue([
-        { splitId: "split-1", transactionId: "tx-2", previousCategoryId: null },
-      ]);
-
-      await service.bulkUpdate(userId, {
-        mode: "filter",
-        filters: { categoryIds: ["uncategorized", "transfer"] },
-        categoryId: "cat-1",
-      });
-
-      // "uncategorized"/"transfer" are pseudo-ids, not real categories: after
-      // stripping them the restriction set is empty, which means unrestricted.
-      expect(splitService.bulkRecategorizeCategorySplits).toHaveBeenCalledWith(
-        userId,
-        ["tx-2"],
-        "cat-1",
-        undefined,
+    // INV-REPORT-006: the register lists a split under the uncategorized
+    // pseudo-id by its uncategorized lines alone, so only those are rewritten;
+    // a categorized sibling keeps its category (split-bulk-update.md I2).
+    it("restricts to the uncategorized lines when the category filter holds only the uncategorized pseudo-id", async () => {
+      mockManagerQuery.mockImplementation(async (sql: string) =>
+        sql.includes("s.category_id IS NULL") ? [{ id: "line-unc" }] : [],
       );
+
+      expect(
+        await restrictionFor({
+          mode: "ids",
+          transactionIds: ["tx-2"],
+          categoryFilterIds: ["uncategorized"],
+          categoryId: "cat-1",
+        }),
+      ).toEqual({ splitIds: ["line-unc"] });
+      const [sql, params] = mockManagerQuery.mock.calls.find(([q]) =>
+        String(q).includes("s.category_id IS NULL"),
+      ) as [string, unknown[]];
+      expect(sql).toContain("s.transfer_account_id IS NULL");
+      // No real category: the real arm matches nothing; no range.
+      expect(params.slice(2)).toEqual([[], null, null, true, null, null]);
+    });
+
+    it("widens the real categories by the uncategorized lines, inside the range", async () => {
+      categoriesRepository.find.mockResolvedValue([
+        { id: "cat-a", parentId: null },
+      ]);
+      mockManagerQuery.mockImplementation(async (sql: string) =>
+        sql.includes("s.category_id IS NULL") ? [{ id: "line-a" }] : [],
+      );
+
+      expect(
+        await restrictionFor({
+          mode: "ids",
+          transactionIds: ["tx-2"],
+          categoryFilterIds: ["uncategorized", "cat-a"],
+          amountFilterFrom: -50,
+          amountFilterTo: -10,
+          categoryId: "cat-1",
+        }),
+      ).toEqual({ splitIds: ["line-a"] });
+      const [, params] = mockManagerQuery.mock.calls.find(([q]) =>
+        String(q).includes("s.category_id IS NULL"),
+      ) as [string, unknown[]];
+      expect(params.slice(2)).toEqual([["cat-a"], -50, -10, true, null, null]);
+    });
+
+    it("rewrites no uncategorized line of a split an is:transfer search listed", async () => {
+      expect(
+        await restrictionFor({
+          mode: "ids",
+          transactionIds: ["tx-2"],
+          categoryFilterIds: ["uncategorized"],
+          searchFilter: "is:transfer",
+          categoryId: "cat-1",
+        }),
+      ).toEqual([]);
+    });
+
+    // INV-REPORT-006: the Transfers filter and is:transfer list a split by its
+    // transfer line alone, so a recategorization through either view rewrites
+    // none of the split's category lines (split-bulk-update.md I2).
+    it.each<[string, BulkUpdateDto]>([
+      [
+        "the Transfers filter, filter mode",
+        {
+          mode: "filter",
+          filters: { categoryIds: ["transfer"] },
+          categoryId: "cat-1",
+        },
+      ],
+      [
+        "an is:transfer search, filter mode",
+        {
+          mode: "filter",
+          filters: { search: "rent is:transfer" },
+          categoryId: "cat-1",
+        },
+      ],
+      [
+        "an is:transfer search, ids mode",
+        {
+          mode: "ids",
+          transactionIds: ["tx-2"],
+          searchFilter: "is:transfer",
+          categoryId: "cat-1",
+        },
+      ],
+    ])(
+      "rewrites no category line of a split listed through %s",
+      async (_name, dto) => {
+        expect(await restrictionFor(dto)).toEqual([]);
+      },
+    );
+
+    // INV-REPORT-006: a search draws a split by the lines it matches at
+    // split grain, so only those are rewritten, inside the range.
+    it("restricts to the lines a search matched, inside the range", async () => {
+      const searchQb = createMockQueryBuilder({
+        getRawMany: jest.fn().mockResolvedValue([{ id: "line-1" }]),
+      });
+      mockManagerQuery.mockImplementation(async (sql: string) =>
+        sql.includes("s.id = ANY($7::uuid[])") ? [{ id: "line-1" }] : [],
+      );
+
+      expect(
+        await restrictionFor(
+          {
+            mode: "ids",
+            transactionIds: ["tx-2"],
+            searchFilter: "-is:transfer",
+            amountFilterTo: -10,
+            categoryId: "cat-1",
+          },
+          searchQb,
+        ),
+      ).toEqual({ splitIds: ["line-1"] });
+      expect(searchQb.innerJoin).toHaveBeenCalledWith(
+        "transaction.splits",
+        "lineSplits",
+      );
+      const [, params] = mockManagerQuery.mock.calls.find(([q]) =>
+        String(q).includes("s.id = ANY($7::uuid[])"),
+      ) as [string, unknown[]];
+      expect(params.slice(2)).toEqual([
+        null,
+        null,
+        -10,
+        false,
+        ["line-1"],
+        null,
+      ]);
+    });
+
+    it("restricts to the real categories when the Transfers filter names one too", async () => {
+      categoriesRepository.find.mockResolvedValue([
+        { id: "cat-a", parentId: null },
+      ]);
+      expect(
+        await restrictionFor({
+          mode: "ids",
+          transactionIds: ["tx-2"],
+          categoryFilterIds: ["transfer", "cat-a"],
+          categoryId: "cat-1",
+        }),
+      ).toEqual(["cat-a"]);
     });
 
     it("honors the active category filter in ids mode via categoryFilterIds", async () => {
@@ -1435,6 +1580,52 @@ describe("TransactionBulkUpdateService", () => {
 
       expect(result.skipped).toBe(0);
       expect(result.updated).toBe(1);
+    });
+
+    it("refuses a status change on a row in a closed account and writes nothing (issue #2681)", async () => {
+      const tx1 = makeTransaction({
+        id: "tx-1",
+        status: TransactionStatus.UNRECONCILED,
+      });
+      const resolveQb = createMockQueryBuilder({
+        getMany: jest.fn().mockResolvedValue([{ id: "tx-1" }]),
+      });
+      const exclusionsQb = createMockQueryBuilder({
+        getMany: jest.fn().mockResolvedValue([tx1]),
+      });
+      const expandQb = createMockQueryBuilder({
+        getMany: jest.fn().mockResolvedValue([]),
+      });
+      transactionsRepository.createQueryBuilder
+        .mockReturnValueOnce(resolveQb)
+        .mockReturnValueOnce(exclusionsQb)
+        .mockReturnValueOnce(exclusionsQb)
+        .mockReturnValue(expandQb);
+      mockManagerQuery.mockImplementation((sql: string) => {
+        if (sql.includes('SELECT DISTINCT account_id AS "accountId"')) {
+          return Promise.resolve([{ accountId: "closed-acc" }]);
+        }
+        if (sql.includes("is_closed = true")) {
+          return Promise.resolve([{ "?column?": 1 }]);
+        }
+        return Promise.resolve([]);
+      });
+      const execute = jest.fn().mockResolvedValue({ affected: 1 });
+      mockManagerCreateQueryBuilder.mockReturnValue(
+        createMockQueryBuilder({ execute }),
+      );
+
+      await expect(
+        service.bulkUpdate(userId, {
+          mode: "ids",
+          transactionIds: ["tx-1"],
+          status: TransactionStatus.CLEARED,
+        } as BulkUpdateDto),
+      ).rejects.toThrow(
+        "Cannot change the status of a transaction in a closed account",
+      );
+      expect(execute).not.toHaveBeenCalled();
+      expect(accountsService.updateBalance).not.toHaveBeenCalled();
     });
 
     it("includes transfers when updating category (does not skip)", async () => {
@@ -2094,6 +2285,295 @@ describe("TransactionBulkUpdateService", () => {
         ["tag-a"],
         userId,
       );
+    });
+
+    describe("tags on split parents (issue #3031)", () => {
+      /** A plain row and a split parent, selected by id. */
+      const selectPlainAndSplit = () => {
+        const tx1 = makeTransaction({ id: "tx-1" });
+        const tx2 = makeTransaction({ id: "tx-2", isSplit: true });
+        transactionsRepository.createQueryBuilder
+          .mockReturnValueOnce(
+            createMockQueryBuilder({
+              getMany: jest
+                .fn()
+                .mockResolvedValue([{ id: "tx-1" }, { id: "tx-2" }]),
+            }),
+          )
+          .mockReturnValueOnce(
+            createMockQueryBuilder({
+              getMany: jest.fn().mockResolvedValue([tx1, tx2]),
+            }),
+          );
+      };
+
+      /** Serve the snapshot SELECT and the shown-line tag read. */
+      const stageQueries = (
+        lines: { id: string; transaction_id: string; tag_ids: string[] }[],
+      ) => {
+        mockManagerQuery.mockImplementation((sql: string) => {
+          if (typeof sql !== "string") return Promise.resolve([]);
+          if (sql.includes("AS tag_ids")) return Promise.resolve(lines);
+          if (sql.includes("FROM transaction_splits s")) {
+            // resolveLineRestriction's read of the lines a filter shows.
+            return Promise.resolve(lines.map(({ id }) => ({ id })));
+          }
+          if (sql.includes("FROM transaction_tags tt")) {
+            return Promise.resolve([
+              { transaction_id: "tx-2", tag_id: "parent-tag" },
+            ]);
+          }
+          if (sql.includes("FROM transactions WHERE user_id")) {
+            return Promise.resolve([
+              { id: "tx-1", account_id: "account-1" },
+              { id: "tx-2", account_id: "account-1" },
+            ]);
+          }
+          return Promise.resolve([]);
+        });
+      };
+
+      const lineTagReads = () =>
+        mockManagerQuery.mock.calls.filter(
+          ([sql]) => typeof sql === "string" && sql.includes("AS tag_ids"),
+        );
+
+      it("tags the split lines in the filtered category, not the split parent", async () => {
+        categoriesRepository.find.mockResolvedValue([
+          { id: "cat-1", parentId: null },
+          { id: "cat-1-child", parentId: "cat-1" },
+        ]);
+        selectPlainAndSplit();
+        stageQueries([
+          { id: "split-1", transaction_id: "tx-2", tag_ids: ["old-tag"] },
+        ]);
+
+        const result = await service.bulkUpdate(userId, {
+          mode: "ids",
+          transactionIds: ["tx-1", "tx-2"],
+          categoryFilterIds: ["cat-1"],
+          tagIds: ["tag-a"],
+        });
+
+        // The plain row takes the tag; the split parent does not...
+        expect(tagsService.setTransactionTagsBulk).toHaveBeenCalledTimes(1);
+        expect(tagsService.setTransactionTagsBulk).toHaveBeenCalledWith(
+          ["tx-1"],
+          ["tag-a"],
+          userId,
+        );
+        // ...its line in the filtered category does (I2: category lines only,
+        // read through the parent, I3).
+        expect(tagsService.setSplitTagsBulk).toHaveBeenCalledWith(
+          ["split-1"],
+          ["tag-a"],
+          userId,
+        );
+        const reads = lineTagReads();
+        expect(reads).toHaveLength(1);
+        expect(reads[0][0]).toContain("s.kind = 'category'");
+        expect(reads[0][0]).toContain("t.user_id = $1");
+        expect(reads[0][1]).toEqual([
+          userId,
+          ["tx-2"],
+          ["cat-1", "cat-1-child"],
+          null,
+        ]);
+        // The lines are read under the parent's lock (I6).
+        expect(lockTransactionRows).toHaveBeenCalledWith(
+          expect.anything(),
+          ["tx-2"],
+          userId,
+        );
+        expect(result.updated).toBe(2);
+        expect(result.splitLinesUpdated).toBeUndefined();
+
+        // Undo restores the line's tags and leaves the parent's alone.
+        expect(actionHistoryService.record).toHaveBeenCalledWith(
+          userId,
+          expect.objectContaining({
+            beforeData: {
+              transactions: [
+                { id: "tx-1", accountId: "account-1", tagIds: [] },
+                {
+                  id: "tx-2",
+                  accountId: "account-1",
+                  splits: [{ id: "split-1", tagIds: ["old-tag"] }],
+                },
+              ],
+            },
+            afterData: {
+              transactions: [
+                { id: "tx-1", accountId: "account-1", tagIds: ["tag-a"] },
+                {
+                  id: "tx-2",
+                  accountId: "account-1",
+                  splits: [{ id: "split-1", tagIds: ["tag-a"] }],
+                },
+              ],
+            },
+          }),
+        );
+      });
+
+      it("records one line entry with both its category and its tags when a run sets both", async () => {
+        categoriesRepository.findOne.mockResolvedValue({ id: "cat-9", userId });
+        categoriesRepository.find.mockResolvedValue([
+          { id: "cat-1", parentId: null },
+        ]);
+        selectPlainAndSplit();
+        mockManagerCreateQueryBuilder.mockReturnValue(
+          createMockQueryBuilder({
+            execute: jest.fn().mockResolvedValue({ affected: 1 }),
+          }),
+        );
+        stageQueries([{ id: "split-1", transaction_id: "tx-2", tag_ids: [] }]);
+        splitService.bulkRecategorizeCategorySplits.mockResolvedValue([
+          {
+            splitId: "split-1",
+            transactionId: "tx-2",
+            previousCategoryId: "cat-1",
+          },
+        ]);
+
+        await service.bulkUpdate(userId, {
+          mode: "ids",
+          transactionIds: ["tx-1", "tx-2"],
+          categoryFilterIds: ["cat-1"],
+          categoryId: "cat-9",
+          tagIds: ["tag-a"],
+        });
+
+        const recorded = actionHistoryService.record.mock.calls[0][1];
+        expect(recorded.beforeData.transactions[1]).toEqual({
+          id: "tx-2",
+          accountId: "account-1",
+          splits: [{ id: "split-1", categoryId: "cat-1", tagIds: [] }],
+        });
+        expect(recorded.afterData.transactions[1]).toEqual({
+          id: "tx-2",
+          accountId: "account-1",
+          splits: [{ id: "split-1", categoryId: "cat-9", tagIds: ["tag-a"] }],
+        });
+      });
+
+      it("tags the split parent when no filter draws it by its lines", async () => {
+        selectPlainAndSplit();
+        stageQueries([
+          { id: "split-1", transaction_id: "tx-2", tag_ids: ["old-tag"] },
+        ]);
+
+        await service.bulkUpdate(userId, {
+          mode: "ids",
+          transactionIds: ["tx-1", "tx-2"],
+          tagIds: ["tag-a"],
+        });
+
+        expect(tagsService.setTransactionTagsBulk).toHaveBeenCalledWith(
+          ["tx-1", "tx-2"],
+          ["tag-a"],
+          userId,
+        );
+        expect(tagsService.setSplitTagsBulk).not.toHaveBeenCalled();
+        expect(lineTagReads()).toHaveLength(0);
+        const recorded = actionHistoryService.record.mock.calls[0][1];
+        expect(recorded.beforeData.transactions[1]).toEqual({
+          id: "tx-2",
+          accountId: "account-1",
+          tagIds: ["parent-tag"],
+        });
+      });
+
+      it("leaves a parent carrying the filtered tag to take the tags itself", async () => {
+        // Listed under tag T because the parent carries T: the line read
+        // excludes such a parent, so clearing T clears it on the parent.
+        selectPlainAndSplit();
+        stageQueries([]);
+        const served = mockManagerQuery.getMockImplementation()!;
+        mockManagerQuery.mockImplementation((sql: string, params: unknown) =>
+          typeof sql === "string" &&
+          sql.includes("FROM transaction_splits s") &&
+          !sql.includes("AS tag_ids")
+            ? // The tag filter's parent arm draws every line of the parent.
+              Promise.resolve([{ id: "split-1" }])
+            : served(sql, params),
+        );
+
+        await service.bulkUpdate(userId, {
+          mode: "ids",
+          transactionIds: ["tx-1", "tx-2"],
+          tagFilterIds: ["tag-t"],
+          tagIds: [],
+        });
+
+        const reads = lineTagReads();
+        expect(reads).toHaveLength(1);
+        expect(reads[0][0]).toContain(
+          "NOT EXISTS (SELECT 1 FROM transaction_tags pt",
+        );
+        expect(reads[0][1][3]).toEqual(["tag-t"]);
+        expect(tagsService.setTransactionTagsBulk).toHaveBeenCalledWith(
+          ["tx-1", "tx-2"],
+          [],
+          userId,
+        );
+        expect(tagsService.setSplitTagsBulk).not.toHaveBeenCalled();
+      });
+
+      it("locks the split parents before it reads the shown lines", async () => {
+        selectPlainAndSplit();
+        stageQueries([]);
+        const order: string[] = [];
+        (lockTransactionRows as jest.Mock).mockImplementation(
+          async (_m: unknown, ids: string[]) => {
+            order.push(`lock:${ids.join(",")}`);
+            return new Map();
+          },
+        );
+        const served = mockManagerQuery.getMockImplementation()!;
+        mockManagerQuery.mockImplementation((sql: string, params: unknown) => {
+          if (
+            typeof sql === "string" &&
+            sql.includes("FROM transaction_splits s")
+          ) {
+            order.push("read-lines");
+          }
+          return served(sql, params);
+        });
+
+        await service.bulkUpdate(userId, {
+          mode: "ids",
+          transactionIds: ["tx-1", "tx-2"],
+          tagFilterIds: ["tag-t"],
+          tagIds: ["tag-a"],
+        });
+
+        expect(order.indexOf("lock:tx-2")).toBeGreaterThanOrEqual(0);
+        expect(order.indexOf("lock:tx-2")).toBeLessThan(
+          order.indexOf("read-lines"),
+        );
+      });
+
+      it("tags the split parent when none of its category lines is shown", async () => {
+        // The Transfers filter draws a split by its transfer line alone: no
+        // category line is shown, so the tag stays on the whole transaction.
+        selectPlainAndSplit();
+        stageQueries([]);
+
+        await service.bulkUpdate(userId, {
+          mode: "ids",
+          transactionIds: ["tx-1", "tx-2"],
+          categoryFilterIds: ["transfer"],
+          tagIds: ["tag-a"],
+        });
+
+        expect(tagsService.setTransactionTagsBulk).toHaveBeenCalledWith(
+          ["tx-1", "tx-2"],
+          ["tag-a"],
+          userId,
+        );
+        expect(tagsService.setSplitTagsBulk).not.toHaveBeenCalled();
+      });
     });
 
     it("applies filters in filter mode", async () => {
@@ -2792,10 +3272,10 @@ describe("TransactionBulkUpdateService", () => {
       expect(deletes).toEqual([["split-linked-1"], ["tx-1"]]);
     });
 
-    it("expands a selected split-transfer leg to its parent and every sibling leg (A26-H05)", async () => {
+    it("deletes the whole split when a leg is selected with its parent, and every sibling leg (A26-H05)", async () => {
       // A -100 split to B (-60 line, +60 leg) and C (-40 line, +40 leg); the
-      // user selects B's leg only.
-      makeTransaction({
+      // user selects B's leg and the parent.
+      const parentTx = makeTransaction({
         id: "parent",
         accountId: "acc-a",
         amount: -100,
@@ -2817,10 +3297,12 @@ describe("TransactionBulkUpdateService", () => {
       });
 
       const resolveQb = createMockQueryBuilder({
-        getMany: jest.fn().mockResolvedValue([{ id: "leg-b" }]),
+        getMany: jest
+          .fn()
+          .mockResolvedValue([{ id: "leg-b" }, { id: "parent" }]),
       });
       const detailsQb = createMockQueryBuilder({
-        getMany: jest.fn().mockResolvedValue([bLeg]),
+        getMany: jest.fn().mockResolvedValue([bLeg, parentTx]),
       });
       transactionsRepository.createQueryBuilder
         .mockReturnValueOnce(resolveQb)
@@ -2852,14 +3334,14 @@ describe("TransactionBulkUpdateService", () => {
 
       const result = await service.bulkDelete(userId, {
         mode: "ids",
-        transactionIds: ["leg-b"],
+        transactionIds: ["leg-b", "parent"],
       });
 
       expect(result).toEqual({ deleted: 1 });
       expect(accountsService.updateBalance).toHaveBeenCalledWith("acc-a", 100);
       expect(accountsService.updateBalance).toHaveBeenCalledWith("acc-b", -60);
       expect(accountsService.updateBalance).toHaveBeenCalledWith("acc-c", -40);
-      expect(deletes).toEqual([["leg-c", "parent"], ["leg-b"]]);
+      expect(deletes).toEqual([["leg-c"], ["leg-b", "parent"]]);
       // By role: the split parent is locked on its own before any leg.
       const lockCalls = (lockTransactionRows as jest.Mock).mock.calls;
       expect(lockCalls[0][1]).toEqual(["parent"]);
@@ -2870,10 +3352,10 @@ describe("TransactionBulkUpdateService", () => {
       );
     });
 
-    it("counts a selected split-transfer leg the split cleanup already removed", async () => {
+    it("counts a selected split-transfer leg the split cleanup already removed, parent selected too", async () => {
       // A -100 split to B (-60 line, +60 leg) and C (-40 line, +40 leg); the
-      // user selects B's leg only.
-      makeTransaction({
+      // user selects B's leg and the parent.
+      const parentTx = makeTransaction({
         id: "parent",
         accountId: "acc-a",
         amount: -100,
@@ -2895,10 +3377,12 @@ describe("TransactionBulkUpdateService", () => {
       });
 
       const resolveQb = createMockQueryBuilder({
-        getMany: jest.fn().mockResolvedValue([{ id: "leg-b" }]),
+        getMany: jest
+          .fn()
+          .mockResolvedValue([{ id: "leg-b" }, { id: "parent" }]),
       });
       const detailsQb = createMockQueryBuilder({
-        getMany: jest.fn().mockResolvedValue([bLeg]),
+        getMany: jest.fn().mockResolvedValue([bLeg, parentTx]),
       });
       transactionsRepository.createQueryBuilder
         .mockReturnValueOnce(resolveQb)
@@ -2927,11 +3411,8 @@ describe("TransactionBulkUpdateService", () => {
           delete: jest.fn().mockReturnThis(),
           from: jest.fn().mockReturnThis(),
           // The cleanup removed leg-b already: the primary DELETE of
-          // ["leg-b"] finds nothing.
-          execute: jest.fn().mockImplementation(async () => ({
-            affected:
-              deletes[deletes.length - 1]?.toString() === "leg-b" ? 0 : 1,
-          })),
+          // ["leg-b", "parent"] finds only the parent.
+          execute: jest.fn().mockResolvedValue({ affected: 1 }),
         });
         qb.where = jest.fn().mockImplementation((_sql, params) => {
           deletes.push([...params.ids].sort());
@@ -2943,10 +3424,225 @@ describe("TransactionBulkUpdateService", () => {
 
       const result = await service.bulkDelete(userId, {
         mode: "ids",
-        transactionIds: ["leg-b"],
+        transactionIds: ["leg-b", "parent"],
       });
 
-      expect(result).toEqual({ deleted: 1 });
+      expect(result).toEqual({ deleted: 2 });
+    });
+
+    // kenlasko/monize#2366: a leg alone is one line of its split.
+    it("removes only the lines of selected split-transfer legs, in parent then line order, leaving the splits", async () => {
+      const legB = makeTransaction({
+        id: "leg-b",
+        accountId: "acc-b",
+        amount: 60,
+        isTransfer: true,
+        linkedTransactionId: "parent-2",
+      });
+      const legC = makeTransaction({
+        id: "leg-c",
+        accountId: "acc-c",
+        amount: 40,
+        isTransfer: true,
+        linkedTransactionId: "parent-1",
+      });
+      const resolveQb = createMockQueryBuilder({
+        getMany: jest
+          .fn()
+          .mockResolvedValue([{ id: "leg-b" }, { id: "leg-c" }]),
+      });
+      const detailsQb = createMockQueryBuilder({
+        getMany: jest.fn().mockResolvedValue([legB, legC]),
+      });
+      transactionsRepository.createQueryBuilder
+        .mockReturnValueOnce(resolveQb)
+        .mockReturnValueOnce(detailsQb);
+      mockManagerFind.mockImplementation(
+        async (entity: unknown, opts: { where: Record<string, unknown> }) => {
+          if (entity !== TransactionSplit) {
+            return [
+              { id: "parent-1", accountId: "acc-a" },
+              { id: "parent-2", accountId: "acc-a" },
+            ];
+          }
+          const legLines = [
+            {
+              id: "s-b",
+              transactionId: "parent-2",
+              linkedTransactionId: "leg-b",
+            },
+            {
+              id: "s-c",
+              transactionId: "parent-1",
+              linkedTransactionId: "leg-c",
+            },
+          ];
+          // Every line of each parent: one unselected line stays on each.
+          return "transactionId" in opts.where
+            ? [
+                ...legLines,
+                {
+                  id: "s-x",
+                  transactionId: "parent-1",
+                  linkedTransactionId: null,
+                },
+                {
+                  id: "s-y",
+                  transactionId: "parent-2",
+                  linkedTransactionId: null,
+                },
+              ]
+            : legLines;
+        },
+      );
+      splitService.removeSplit = jest.fn().mockResolvedValue(undefined);
+      const deletes: unknown[] = [];
+      mockManagerCreateQueryBuilder.mockImplementation(() => {
+        const qb = createMockQueryBuilder({
+          delete: jest.fn().mockReturnThis(),
+          from: jest.fn().mockReturnThis(),
+          execute: jest.fn().mockResolvedValue({ affected: 1 }),
+        });
+        qb.where = jest.fn().mockImplementation(() => {
+          deletes.push("delete");
+          return qb;
+        });
+        return qb;
+      });
+
+      const result = await service.bulkDelete(userId, {
+        mode: "ids",
+        transactionIds: ["leg-b", "leg-c"],
+      });
+
+      expect(result).toEqual({ deleted: 2 });
+      expect(
+        splitService.removeSplit.mock.calls.map((c) => [c[0].id, c[1]]),
+      ).toEqual([
+        ["parent-1", "s-c"],
+        ["parent-2", "s-b"],
+      ]);
+      // Neither the parents nor the legs are deleted as rows here, and no
+      // balance is moved by this service: removeSplit does it.
+      expect(deletes).toEqual([]);
+      expect(accountsService.updateBalance).not.toHaveBeenCalled();
+    });
+
+    it("deletes the whole split when the selected legs cover every line of it", async () => {
+      makeTransaction({
+        id: "parent",
+        accountId: "acc-a",
+        amount: -100,
+        isSplit: true,
+      });
+      const legB = makeTransaction({
+        id: "leg-b",
+        accountId: "acc-b",
+        amount: 60,
+        isTransfer: true,
+        linkedTransactionId: "parent",
+      });
+      const legC = makeTransaction({
+        id: "leg-c",
+        accountId: "acc-c",
+        amount: 40,
+        isTransfer: true,
+        linkedTransactionId: "parent",
+      });
+      transactionsRepository.createQueryBuilder
+        .mockReturnValueOnce(
+          createMockQueryBuilder({
+            getMany: jest
+              .fn()
+              .mockResolvedValue([{ id: "leg-b" }, { id: "leg-c" }]),
+          }),
+        )
+        .mockReturnValueOnce(
+          createMockQueryBuilder({
+            getMany: jest.fn().mockResolvedValue([legB, legC]),
+          }),
+        );
+      mockManagerFind.mockResolvedValue([
+        { id: "s-b", transactionId: "parent", linkedTransactionId: "leg-b" },
+        { id: "s-c", transactionId: "parent", linkedTransactionId: "leg-c" },
+      ]);
+      splitService.removeSplit = jest.fn();
+      mockManagerCreateQueryBuilder.mockImplementation(() => {
+        const qb = createMockQueryBuilder({
+          delete: jest.fn().mockReturnThis(),
+          from: jest.fn().mockReturnThis(),
+          execute: jest.fn().mockResolvedValue({ affected: 1 }),
+        });
+        qb.where = jest.fn().mockReturnValue(qb);
+        return qb;
+      });
+
+      await service.bulkDelete(userId, {
+        mode: "ids",
+        transactionIds: ["leg-b", "leg-c"],
+      });
+
+      // Removing one line would collapse the parent and lose the other line.
+      expect(splitService.removeSplit).not.toHaveBeenCalled();
+      expect(splitService.deleteSplitSideEffects).toHaveBeenCalledWith(
+        "parent",
+        userId,
+        expect.anything(),
+      );
+    });
+
+    it("does not touch the split lines when the parent is selected with the leg", async () => {
+      const parentTx = makeTransaction({
+        id: "parent",
+        accountId: "acc-a",
+        amount: -100,
+        isSplit: true,
+      });
+      const leg = makeTransaction({
+        id: "leg-b",
+        accountId: "acc-b",
+        amount: 60,
+        isTransfer: true,
+        linkedTransactionId: "parent",
+      });
+      transactionsRepository.createQueryBuilder
+        .mockReturnValueOnce(
+          createMockQueryBuilder({
+            getMany: jest
+              .fn()
+              .mockResolvedValue([{ id: "leg-b" }, { id: "parent" }]),
+          }),
+        )
+        .mockReturnValueOnce(
+          createMockQueryBuilder({
+            getMany: jest.fn().mockResolvedValue([leg, parentTx]),
+          }),
+        );
+      mockManagerFind.mockResolvedValue([
+        { id: "s-b", transactionId: "parent", linkedTransactionId: "leg-b" },
+      ]);
+      splitService.removeSplit = jest.fn();
+      mockManagerCreateQueryBuilder.mockImplementation(() => {
+        const qb = createMockQueryBuilder({
+          delete: jest.fn().mockReturnThis(),
+          from: jest.fn().mockReturnThis(),
+          execute: jest.fn().mockResolvedValue({ affected: 1 }),
+        });
+        qb.where = jest.fn().mockReturnValue(qb);
+        return qb;
+      });
+
+      await service.bulkDelete(userId, {
+        mode: "ids",
+        transactionIds: ["leg-b", "parent"],
+      });
+
+      expect(splitService.removeSplit).not.toHaveBeenCalled();
+      expect(splitService.deleteSplitSideEffects).toHaveBeenCalledWith(
+        "parent",
+        userId,
+        expect.anything(),
+      );
     });
 
     it("does not adjust balance for future-dated transactions", async () => {
@@ -3429,6 +4125,131 @@ describe("TransactionBulkUpdateService", () => {
       expect(accountsService.updateBalance).toHaveBeenCalledWith("acc-2", -100);
     });
 
+    it.each([
+      {
+        chosen: TransactionStatus.RECONCILED,
+        pair: TransactionStatus.VOID,
+        written: TransactionStatus.UNRECONCILED,
+      },
+      {
+        chosen: TransactionStatus.VOID,
+        pair: TransactionStatus.UNRECONCILED,
+        written: TransactionStatus.VOID,
+      },
+    ])(
+      "resets a dragged mirror leg to $written, not the chosen $chosen, and records what it wrote (#2071)",
+      async ({ chosen, pair, written }) => {
+        // Restoring tx-1 as RECONCILED must not stamp RECONCILED onto the
+        // dragged-in counterpart tx-2: only VOID-ness is shared
+        // (INV-TRANSFER-001), and tx-2's own account was never checked against a
+        // statement. This mirrors `updateTransfer` and `applyVoidTransitionToMirrorLeg`.
+        const sourceLeg = makeTransaction({
+          id: "tx-1",
+          accountId: "acc-1",
+          amount: -100,
+          isTransfer: true,
+          linkedTransactionId: "tx-2",
+          status: pair,
+        });
+
+        const resolveQb = createMockQueryBuilder({
+          getMany: jest.fn().mockResolvedValue([{ id: "tx-1" }]),
+        });
+        const exclusionsQb = createMockQueryBuilder({
+          getMany: jest.fn().mockResolvedValue([sourceLeg]),
+        });
+        const transferLegsQb = createMockQueryBuilder({
+          getMany: jest.fn().mockResolvedValue([
+            {
+              id: "tx-1",
+              linkedTransactionId: "tx-2",
+              status: pair,
+            },
+          ]),
+        });
+        const sameUserQb = createMockQueryBuilder({
+          getMany: jest.fn().mockResolvedValue([{ id: "tx-2" }]),
+        });
+        const balanceQb = createMockQueryBuilder({
+          getRawMany: jest.fn().mockResolvedValue([
+            { accountId: "acc-1", totalAmount: "-100" },
+            { accountId: "acc-2", totalAmount: "100" },
+          ]),
+        });
+        const accountIdsQb = createMockQueryBuilder({
+          getRawMany: jest
+            .fn()
+            .mockResolvedValue([
+              { accountId: "acc-1" },
+              { accountId: "acc-2" },
+            ]),
+        });
+        const splitParentsQb = createMockQueryBuilder({
+          getMany: jest.fn().mockResolvedValue([]),
+        });
+
+        transactionsRepository.createQueryBuilder
+          .mockReturnValueOnce(resolveQb)
+          .mockReturnValueOnce(exclusionsQb)
+          .mockReturnValueOnce(exclusionsQb)
+          .mockReturnValueOnce(transferLegsQb)
+          .mockReturnValueOnce(sameUserQb)
+          .mockReturnValueOnce(splitParentsQb)
+          .mockReturnValueOnce(balanceQb)
+          .mockReturnValueOnce(accountIdsQb);
+
+        mockManagerFind.mockResolvedValue([]);
+
+        const updateQb = createMockQueryBuilder({
+          execute: jest.fn().mockResolvedValue({ affected: 1 }),
+        });
+        mockManagerCreateQueryBuilder.mockReturnValue(updateQb);
+
+        const dto: BulkUpdateDto = {
+          mode: "ids",
+          transactionIds: ["tx-1"],
+          status: chosen,
+        };
+        mockManagerQuery.mockImplementation((sql: string) =>
+          Promise.resolve(
+            typeof sql === "string" && sql.includes("FROM transactions")
+              ? [
+                  { id: "tx-1", account_id: "acc-1", status: pair },
+                  { id: "tx-2", account_id: "acc-2", status: pair },
+                ]
+              : [],
+          ),
+        );
+
+        await service.bulkUpdate(userId, dto);
+
+        // The selected leg takes the chosen status...
+        expect(updateQb.set).toHaveBeenCalledWith({ status: chosen });
+        // ...and the dragged-in counterpart takes its pair's VOID-ness only.
+        expect(updateQb.set).toHaveBeenCalledWith(
+          written === TransactionStatus.VOID
+            ? { status: TransactionStatus.VOID }
+            : { status: TransactionStatus.UNRECONCILED, reconciledDate: null },
+        );
+        // The history entry holds the status each row was actually written, so
+        // an undo can compare it exactly.
+        const [, entry] = actionHistoryService.record.mock.calls[0];
+        expect(entry.afterData.transactions).toEqual([
+          expect.objectContaining({ id: "tx-1", status: chosen }),
+          { id: "tx-2", accountId: "acc-2", status: written },
+        ]);
+
+        const idsByCall = updateQb.where.mock.calls
+          .map((c: unknown[]) => c[1] as { ids?: string[] } | undefined)
+          .filter((params): params is { ids: string[] } =>
+            Array.isArray(params?.ids),
+          )
+          .map((params) => params.ids);
+        expect(idsByCall).toContainEqual(["tx-1"]);
+        expect(idsByCall).toContainEqual(["tx-2"]);
+      },
+    );
+
     it("returns empty when transactionIds is empty array in ids mode", async () => {
       const dto: BulkUpdateDto = {
         mode: "ids",
@@ -3587,7 +4408,7 @@ describe("TransactionBulkUpdateService", () => {
       // Only regular categories, so first condition uses "where" not "orWhere"
       expect(mockWhereBuilder.where).toHaveBeenCalled();
       expect(innerMockWhereBuilder.where).toHaveBeenCalledWith(
-        "transaction.categoryId IN (:...filterCategoryIds)",
+        "transaction.categoryId = ANY(:filterCategoryIds)",
         expect.objectContaining({ filterCategoryIds: expect.any(Array) }),
       );
     });
@@ -3623,8 +4444,44 @@ describe("TransactionBulkUpdateService", () => {
 
       expect(result.updated).toBe(1);
       expect(resolveQb.andWhere).toHaveBeenCalledWith(
-        "transaction.payeeId IN (:...payeeIds)",
-        { payeeIds: ["payee-1"] },
+        "transaction.payeeId = ANY(:payeeFilterInclude)",
+        { payeeFilterInclude: ["payee-1"] },
+      );
+    });
+
+    it("applies excludePayeeIds, keeping rows with no payee", async () => {
+      const tx = makeTransaction({ id: "tx-1" });
+
+      const resolveQb = createMockQueryBuilder({
+        getMany: jest.fn().mockResolvedValue([{ id: "tx-1" }]),
+      });
+      const exclusionsQb = createMockQueryBuilder({
+        getMany: jest.fn().mockResolvedValue([tx]),
+      });
+
+      transactionsRepository.createQueryBuilder
+        .mockReturnValueOnce(resolveQb)
+        .mockReturnValueOnce(exclusionsQb);
+
+      const updateQb = createMockQueryBuilder({
+        execute: jest.fn().mockResolvedValue({ affected: 1 }),
+      });
+      mockManagerCreateQueryBuilder.mockReturnValueOnce(updateQb);
+
+      const dto: BulkUpdateDto = {
+        mode: "filter",
+        filters: {
+          excludePayeeIds: ["payee-1"],
+        },
+        description: "test",
+      };
+
+      const result = await service.bulkUpdate(userId, dto);
+
+      expect(result.updated).toBe(1);
+      expect(resolveQb.andWhere).toHaveBeenCalledWith(
+        "(transaction.payeeId IS NULL OR transaction.payeeId <> ALL(:payeeFilterExclude))",
+        { payeeFilterExclude: ["payee-1"] },
       );
     });
 
@@ -3872,7 +4729,7 @@ describe("TransactionBulkUpdateService", () => {
 
       expect(result.updated).toBe(1);
       expect(mockWhereBuilder.where).toHaveBeenCalledWith(
-        "transaction.isTransfer = true",
+        "(transaction.isTransfer = true OR filterSplits.transferAccountId IS NOT NULL)",
       );
     });
 
@@ -3945,16 +4802,15 @@ describe("TransactionBulkUpdateService", () => {
         expect.stringContaining("transaction.categoryId IS NULL"),
       );
       expect(mockWhereBuilder.orWhere).toHaveBeenCalledWith(
-        "transaction.isTransfer = true",
+        "(transaction.isTransfer = true OR filterSplits.transferAccountId IS NOT NULL)",
       );
       // Inner brackets for regular category IDs
       expect(innerMockWhereBuilder.where).toHaveBeenCalledWith(
-        "transaction.categoryId IN (:...filterCategoryIds)",
+        "transaction.categoryId = ANY(:filterCategoryIds)",
         expect.objectContaining({ filterCategoryIds: expect.any(Array) }),
       );
       expect(innerMockWhereBuilder.orWhere).toHaveBeenCalledWith(
-        "filterSplits.categoryId IN (:...filterCategoryIds)",
-        expect.objectContaining({ filterCategoryIds: expect.any(Array) }),
+        "filterSplits.categoryId = ANY(:filterCategoryIds)",
       );
     });
 
@@ -4092,7 +4948,7 @@ describe("TransactionBulkUpdateService", () => {
 
       expect(result.updated).toBe(1);
       expect(resolveQb.andWhere).toHaveBeenCalledWith(
-        "transaction.id NOT IN (:...excludedIds)",
+        "NOT (transaction.id = ANY(:excludedIds))",
         { excludedIds: ["tx-1", "tx-3"] },
       );
     });
@@ -4126,7 +4982,7 @@ describe("TransactionBulkUpdateService", () => {
       await service.bulkUpdate(userId, dto);
 
       expect(resolveQb.andWhere).not.toHaveBeenCalledWith(
-        "transaction.id NOT IN (:...excludedIds)",
+        "NOT (transaction.id = ANY(:excludedIds))",
         expect.anything(),
       );
     });
@@ -4161,7 +5017,9 @@ describe("TransactionBulkUpdateService", () => {
       mockManagerCreateQueryBuilder.mockReturnValueOnce(updateQb);
 
       // amountFrom 0 on purpose: falsy but defined, so the bound must still
-      // apply (the guard is `!== undefined`, not truthiness).
+      // apply (the guard is `!== undefined`, not truthiness). Under a tag
+      // filter the register draws a split by its tagged lines, so the range
+      // reads the line (registerRangeReadsLines, INV-REPORT-006).
       const dto: BulkUpdateDto = {
         mode: "filter",
         filters: { amountFrom: 0, amountTo: 250.5, tagIds: ["tag-1"] },
@@ -4172,11 +5030,11 @@ describe("TransactionBulkUpdateService", () => {
 
       expect(result.updated).toBe(1);
       expect(resolveQb.andWhere).toHaveBeenCalledWith(
-        "transaction.amount >= :amountFrom",
+        "COALESCE(tagSplits.amount, transaction.amount) >= :amountFrom",
         { amountFrom: 0 },
       );
       expect(resolveQb.andWhere).toHaveBeenCalledWith(
-        "transaction.amount <= :amountTo",
+        "COALESCE(tagSplits.amount, transaction.amount) <= :amountTo",
         { amountTo: 250.5 },
       );
       // Split-aware tag match: a tag on the parent or on any split line.
@@ -4193,12 +5051,11 @@ describe("TransactionBulkUpdateService", () => {
         "filterSplitTags",
       );
       expect(innerTagBuilder.where).toHaveBeenCalledWith(
-        "filterTags.id IN (:...filterTagIds)",
+        "filterTags.id = ANY(:filterTagIds)",
         { filterTagIds: ["tag-1"] },
       );
       expect(innerTagBuilder.orWhere).toHaveBeenCalledWith(
-        "filterSplitTags.id IN (:...filterTagIds)",
-        { filterTagIds: ["tag-1"] },
+        "filterSplitTags.id = ANY(:filterTagIds)",
       );
     });
 
@@ -4217,11 +5074,11 @@ describe("TransactionBulkUpdateService", () => {
 
       expect(result).toEqual({ deleted: 0 });
       expect(resolveQb.andWhere).toHaveBeenCalledWith(
-        "transaction.amount >= :amountFrom",
+        "COALESCE(tagSplits.amount, transaction.amount) >= :amountFrom",
         { amountFrom: 0 },
       );
       expect(resolveQb.andWhere).toHaveBeenCalledWith(
-        "transaction.amount <= :amountTo",
+        "COALESCE(tagSplits.amount, transaction.amount) <= :amountTo",
         { amountTo: 100 },
       );
       expect(resolveQb.leftJoin).toHaveBeenCalledWith(
@@ -4236,6 +5093,337 @@ describe("TransactionBulkUpdateService", () => {
         "tagSplits.tags",
         "filterSplitTags",
       );
+    });
+
+    // The register lists by status, entry currency, attachments and a
+    // KEY:VALUE tag too, and never lists a brokerage row. A select-all that
+    // skipped any of these deleted rows the person never saw.
+    it("applies the register's status, currency, attachment, tag-key and brokerage filters in bulkDelete", async () => {
+      const resolveQb = createMockQueryBuilder({
+        getMany: jest.fn().mockResolvedValue([]),
+      });
+      transactionsRepository.createQueryBuilder.mockReturnValueOnce(resolveQb);
+
+      const dto: BulkDeleteDto = {
+        mode: "filter",
+        filters: {
+          statuses: [TransactionStatus.UNRECONCILED],
+          originalCurrencyCodes: ["USD"],
+          hasAttachments: true,
+          tagKey: "country",
+          tagKeyOp: "contains",
+          tagKeyValue: "can",
+        },
+      };
+
+      await service.bulkDelete(userId, dto);
+
+      expect(resolveQb.leftJoin).toHaveBeenCalledWith(
+        "transaction.account",
+        "bulkAccount",
+      );
+      expect(resolveQb.andWhere).toHaveBeenCalledWith(
+        brokerageExclusionForEntity("bulkAccount"),
+      );
+      expect(resolveQb.andWhere).toHaveBeenCalledWith(
+        "transaction.status IN (:...bulkStatuses)",
+        { bulkStatuses: [TransactionStatus.UNRECONCILED] },
+      );
+      expect(resolveQb.andWhere).toHaveBeenCalledWith(
+        "transaction.original_currency_code IN (:...bulkCurrencies)",
+        { bulkCurrencies: ["USD"] },
+      );
+      expect(resolveQb.andWhere).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /^EXISTS \(SELECT 1 FROM transaction_attachments bulkTa /,
+        ),
+      );
+      const tagKey = buildTagKeyFilterClause(
+        "transaction",
+        { key: "country", op: "contains", value: "can" },
+        "bulkTkf",
+      );
+      expect(resolveQb.andWhere).toHaveBeenCalledWith(
+        tagKey.clause,
+        tagKey.params,
+      );
+    });
+
+    // The confirmed count is the length of the very id list the write
+    // resolves, so a row the selection leaves out is not counted either.
+    it("counts a selection by the ids the write would resolve", async () => {
+      const resolveQb = createMockQueryBuilder({
+        getMany: jest.fn().mockResolvedValue([{ id: "tx-1" }, { id: "tx-2" }]),
+      });
+      transactionsRepository.createQueryBuilder.mockReturnValueOnce(resolveQb);
+
+      await expect(
+        service.countSelection(userId, {
+          mode: "filter",
+          filters: { categoryIds: ["transfer"] },
+        }),
+      ).resolves.toBe(2);
+      expect(resolveQb.andWhere).toHaveBeenCalledWith(
+        brokerageExclusionForEntity("bulkAccount"),
+      );
+    });
+
+    // parseTagKeyFilter reads a contains with no term as no condition (the
+    // register sends one before the term is typed), so the selection adds no
+    // tag-key clause, exactly as the register's listing does.
+    it("reads a tag-key contains filter without a term as no condition, as the register does", async () => {
+      const resolveQb = createMockQueryBuilder({
+        getMany: jest.fn().mockResolvedValue([]),
+      });
+      transactionsRepository.createQueryBuilder.mockReturnValueOnce(resolveQb);
+
+      await service.bulkDelete(userId, {
+        mode: "filter",
+        filters: { tagKey: "country", tagKeyOp: "contains" },
+      });
+
+      expect(resolveQb.getMany).toHaveBeenCalled();
+      expect(resolveQb.andWhere).not.toHaveBeenCalledWith(
+        expect.stringContaining("bulkTkf"),
+        expect.anything(),
+      );
+    });
+  });
+
+  describe("the status lock set when the batch sets a category too", () => {
+    // A selected row a split's transfer line links: the category reaches that
+    // line (INV-CATEGORY-002), so its split parent is locked with the parents,
+    // before any leg (`common/db/locks.ts`), not after the row.
+    const discover = (withOwningParents: boolean) => {
+      const m = {
+        getRepository: () => ({
+          createQueryBuilder: () =>
+            createMockQueryBuilder({
+              getMany: jest.fn().mockResolvedValue([
+                {
+                  id: "leg-c",
+                  isSplit: false,
+                  isTransfer: true,
+                  linkedTransactionId: "parent-1",
+                },
+              ]),
+            }),
+        }),
+        find: jest.fn(async () => [
+          {
+            id: "s-c",
+            linkedTransactionId: "leg-c",
+            transactionId: "parent-1",
+          },
+        ]),
+      };
+      return (
+        service as unknown as {
+          discoverStatusLockSet: (
+            m: unknown,
+            userId: string,
+            ids: string[],
+            withOwningParents: boolean,
+          ) => Promise<{ parentIds: string[]; rowIds: string[] }>;
+        }
+      ).discoverStatusLockSet(m, userId, ["leg-c"], withOwningParents);
+    };
+
+    it("puts the split parent owning a selected linked row among the parents", async () => {
+      await expect(discover(true)).resolves.toEqual({
+        parentIds: ["parent-1"],
+        rowIds: ["leg-c"],
+      });
+    });
+
+    it("leaves it out of a status-only batch, which never writes that line", async () => {
+      await expect(discover(false)).resolves.toEqual({
+        parentIds: [],
+        rowIds: ["leg-c"],
+      });
+    });
+  });
+
+  describe("a Transfer category on a split parent's transfer lines (issue #3053)", () => {
+    type Internals = {
+      resolveTransferLineFilter: (
+        m: unknown,
+        userId: string,
+        dto: BulkUpdateDto,
+        parentIds: string[],
+        reportPostings: unknown[] | undefined,
+      ) => Promise<unknown>;
+      planCategoryWrite: (
+        m: unknown,
+        userId: string,
+        category: unknown,
+        eligibleIds: string[],
+        splitParentIds: Set<string>,
+        transferLineFilterOf: (ids: string[]) => Promise<unknown>,
+      ) => Promise<{
+        refusedIds: string[];
+        partners: unknown[];
+        skipsCategoryLines: boolean;
+        transferLineParentIds: Set<string>;
+      }>;
+      expandRealCategoryIds: (...args: unknown[]) => Promise<unknown>;
+      linesMatchingSearch: (...args: unknown[]) => Promise<string[]>;
+    };
+    const internals = () => service as unknown as Internals;
+    const resolve = (dto: Partial<BulkUpdateDto>, postings?: unknown[]) =>
+      internals().resolveTransferLineFilter(
+        {},
+        userId,
+        { mode: "ids", transactionIds: ["p-1"], ...dto } as BulkUpdateDto,
+        ["p-1"],
+        postings,
+      );
+
+    it("names an income/expense view's postings", async () => {
+      await expect(
+        resolve({}, [
+          { transactionId: "p-1", splitId: "line-1" },
+          { transactionId: "p-1", splitId: null },
+        ]),
+      ).resolves.toEqual({ splitIds: ["line-1"] });
+    });
+
+    it("shows no transfer line under a float view", async () => {
+      await expect(
+        resolve({ floatFilter: { floatBudgetId: "b-1" } } as never),
+      ).resolves.toBeNull();
+    });
+
+    it("leaves the lines unrestricted with no filter, and under the Transfers filter", async () => {
+      const all = {
+        categoryIds: undefined,
+        amountFrom: undefined,
+        amountTo: undefined,
+        splitIds: undefined,
+        tagIds: undefined,
+      };
+      await expect(resolve({})).resolves.toEqual(all);
+      await expect(
+        resolve({ categoryFilterIds: ["transfer", "cat-1"] }),
+      ).resolves.toEqual(all);
+    });
+
+    it("narrows a real category filter to its lines, with the range it draws by", async () => {
+      jest
+        .spyOn(internals(), "expandRealCategoryIds")
+        .mockResolvedValue(["cat-1", "cat-1a"]);
+      await expect(
+        resolve({
+          categoryFilterIds: ["cat-1"],
+          amountFilterFrom: -100,
+          amountFilterTo: -10,
+        }),
+      ).resolves.toEqual({
+        categoryIds: ["cat-1", "cat-1a"],
+        amountFrom: -100,
+        amountTo: -10,
+        splitIds: undefined,
+        tagIds: undefined,
+      });
+    });
+
+    it("shows none under the uncategorized filter alone, unless a search lists transfers", async () => {
+      jest
+        .spyOn(internals(), "expandRealCategoryIds")
+        .mockResolvedValue(undefined);
+      jest
+        .spyOn(internals(), "linesMatchingSearch")
+        .mockResolvedValue(["line-1"]);
+      await expect(
+        resolve({ categoryFilterIds: ["uncategorized"] }),
+      ).resolves.toBeNull();
+      await expect(
+        resolve({
+          categoryFilterIds: ["uncategorized"],
+          searchFilter: "is:transfer",
+        }),
+      ).resolves.toMatchObject({
+        categoryIds: undefined,
+        splitIds: ["line-1"],
+      });
+    });
+
+    it("narrows to the lines a search matched and a tag filter shows", async () => {
+      jest
+        .spyOn(internals(), "linesMatchingSearch")
+        .mockResolvedValue(["line-2"]);
+      await expect(
+        resolve({ searchFilter: "rrsp", tagFilterIds: ["tag-1"] }),
+      ).resolves.toEqual({
+        categoryIds: undefined,
+        amountFrom: undefined,
+        amountTo: undefined,
+        splitIds: ["line-2"],
+        tagIds: ["tag-1"],
+      });
+    });
+
+    const planWith = async (category: unknown, filter: unknown) => {
+      const query = jest.fn(async (sql: string) => {
+        if (sql.includes("is_transfer AS")) {
+          return [{ id: "p-1", isTransfer: false, linkedTransactionId: null }];
+        }
+        if (sql.includes("transfer_account_id IS NOT NULL")) {
+          return [
+            { id: "line-1", parentId: "p-1", linkedTransactionId: "leg-1" },
+          ];
+        }
+        return [];
+      });
+      const filterOf = jest.fn().mockResolvedValue(filter);
+      const plan = await internals().planCategoryWrite(
+        { query },
+        userId,
+        category,
+        ["p-1"],
+        new Set(["p-1"]),
+        filterOf,
+      );
+      return { plan, filterOf };
+    };
+
+    it("writes a Transfer category to a selected parent's shown transfer line and the row it created", async () => {
+      const { plan, filterOf } = await planWith(
+        { id: "cat-t", name: "RRSP Contribution", categoryType: "transfer" },
+        {},
+      );
+      expect(filterOf).toHaveBeenCalledWith(["p-1"]);
+      expect(plan.partners).toEqual([
+        { kind: "line", id: "line-1", parentId: "p-1" },
+        { kind: "leg", id: "leg-1" },
+      ]);
+      expect([...plan.transferLineParentIds]).toEqual(["p-1"]);
+      expect(plan.skipsCategoryLines).toBe(true);
+      // The row in the other account is locked after the parents.
+      expect(lockTransactionRows).toHaveBeenLastCalledWith(
+        expect.anything(),
+        ["leg-1"],
+        userId,
+      );
+    });
+
+    it("reaches no transfer line when the view showed none", async () => {
+      const { plan } = await planWith(
+        { id: "cat-t", name: "RRSP Contribution", categoryType: "transfer" },
+        null,
+      );
+      expect(plan.partners).toEqual([]);
+      expect(plan.transferLineParentIds.size).toBe(0);
+    });
+
+    it("leaves the transfer lines alone for an Income or Expense category", async () => {
+      const { plan, filterOf } = await planWith(
+        { id: "cat-e", name: "Groceries", categoryType: "expense" },
+        {},
+      );
+      expect(filterOf).not.toHaveBeenCalled();
+      expect(plan.partners).toEqual([]);
+      expect(plan.skipsCategoryLines).toBe(false);
     });
   });
 });

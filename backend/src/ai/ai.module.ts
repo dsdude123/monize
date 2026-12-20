@@ -14,6 +14,12 @@ import { ToolExecutorService } from "./query/tool-executor.service";
 import { AiInsightsService } from "./insights/ai-insights.service";
 import { AiInsightsController } from "./insights/ai-insights.controller";
 import { InsightsAggregatorService } from "./insights/insights-aggregator.service";
+import { DashboardTriviaService } from "./trivia/dashboard-trivia.service";
+import { TriviaLedgerLoader } from "./trivia/trivia-ledger.loader";
+import { TriviaPoolBuilder } from "./trivia/trivia-pool.builder";
+import { TriviaDailyLoader } from "./trivia/trivia-daily.loader";
+import { TriviaCalendarLoader } from "./trivia/trivia-calendar.loader";
+import { DashboardTriviaController } from "./trivia/dashboard-trivia.controller";
 import { AiForecastService } from "./forecast/ai-forecast.service";
 import { AiForecastController } from "./forecast/ai-forecast.controller";
 import { ForecastAggregatorService } from "./forecast/forecast-aggregator.service";
@@ -43,6 +49,9 @@ import { AiReviewApprovalService } from "../ai-review/ai-review-approval.service
 import { EmailReceiptParsersModule } from "../email-receipts/parsers/email-receipt-parsers.module";
 import { BondsModule } from "../bonds/bonds.module";
 import { WarrantiesModule } from "../warranties/warranties.module";
+import { HelpModule } from "../help/help.module";
+import { TagsModule } from "../tags/tags.module";
+import { TaxFormsModule } from "../tax-forms/tax-forms.module";
 
 @Module({
   imports: [
@@ -88,6 +97,14 @@ import { WarrantiesModule } from "../warranties/warranties.module";
     forwardRef(() => BondsModule),
     // The `list_warranties` tool's logic (WarrantiesModule exports it).
     WarrantiesModule,
+    // The `search_help` tool's logic (HelpModule exports HelpService).
+    HelpModule,
+    // `list_tags` / `manage_tags`: TagsService and TagToolPrepService, and the
+    // executor of an approved tag card.
+    TagsModule,
+    // `manage_tax_forms`: TaxFormToolPrepService, and the services an
+    // approved tax form card commits through.
+    TaxFormsModule,
   ],
   providers: [
     AiService,
@@ -98,6 +115,11 @@ import { WarrantiesModule } from "../warranties/warranties.module";
     AiQueryService,
     ToolExecutorService,
     AiInsightsService,
+    DashboardTriviaService,
+    TriviaLedgerLoader,
+    TriviaPoolBuilder,
+    TriviaDailyLoader,
+    TriviaCalendarLoader,
     InsightsAggregatorService,
     AiForecastService,
     ForecastAggregatorService,
@@ -109,6 +131,7 @@ import { WarrantiesModule } from "../warranties/warranties.module";
     AiController,
     AiQueryController,
     AiInsightsController,
+    DashboardTriviaController,
     AiForecastController,
     AiActionsController,
     AiReviewApprovalController,

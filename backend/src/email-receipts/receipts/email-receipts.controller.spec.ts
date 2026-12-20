@@ -42,10 +42,12 @@ describe("EmailReceiptsController", () => {
   };
   const ai = { askAi: jest.fn() };
   const profileBatches = { run: jest.fn() };
+  const poll = { retryAttachNow: jest.fn() };
   const controller = new EmailReceiptsController(
     receipts as never,
     ai as never,
     profileBatches as never,
+    poll as never,
   );
   const proto = EmailReceiptsController.prototype as unknown as Record<
     string,
@@ -344,13 +346,18 @@ describe("EmailReceiptsController", () => {
       expect(dto.domain).toBe("shop.example.com");
     });
 
+    it("keeps only the domain of a sender address", async () => {
+      const { dto, errors } = await check({ domain: "orders@B.Example.com" });
+      expect(errors).toHaveLength(0);
+      expect(dto.domain).toBe("b.example.com");
+    });
+
     it.each([
       "not a domain",
       "nodots",
       "a%.example.com",
       "a_b.example.com",
       "shop.example.com/path",
-      "a@b.example.com",
       "x".repeat(250) + ".com",
       "",
       5,
@@ -425,6 +432,15 @@ describe("EmailReceiptsController", () => {
     expect(ai.askAi).toHaveBeenCalledWith("user-1", ID, null, {
       asTrade: true,
     });
+  });
+
+  it("attaches an email's PDFs again for the JWT user and answers the run", async () => {
+    poll.retryAttachNow.mockResolvedValue({ busy: false, attached: 2 });
+    expect(await controller.attachPdfs(req, ID)).toEqual({
+      busy: false,
+      attached: 2,
+    });
+    expect(poll.retryAttachNow).toHaveBeenCalledWith("user-1", ID);
   });
 
   it("answers the overview for the JWT user", async () => {
@@ -514,6 +530,7 @@ describe("EmailReceiptsController", () => {
     it.each([
       {},
       { domain: "Shop.Example.com" },
+      { domain: "orders@shop.example.com" },
       { statuses: ["pending", "no_parser", "parse_failed"] },
       {
         statuses: [
@@ -543,7 +560,6 @@ describe("EmailReceiptsController", () => {
       { statuses: "pending" },
       { statuses: [].concat(Array(7).fill("pending") as never) },
       { domain: "not a domain" },
-      { domain: "has@sign.example.com" },
       { since: "yesterday" },
       { since: 5 },
       { userId: "x" },
@@ -799,7 +815,7 @@ describe("EmailReceiptsController", () => {
           "bulkApprovable",
         ].includes(name),
     );
-    expect(routes).toHaveLength(6);
+    expect(routes).toHaveLength(7);
     for (const name of routes) {
       const args = Reflect.getMetadata(
         ROUTE_ARGS_METADATA,
@@ -832,6 +848,7 @@ describe("the selection routes under bulk/", () => {
     receipts as never,
     { askAi: jest.fn() } as never,
     { run: jest.fn() } as never,
+    { retryAttachNow: jest.fn() } as never,
   );
   const proto = EmailReceiptsController.prototype as unknown as Record<
     string,

@@ -32,6 +32,14 @@ The detail page shows the warranty's end date and days left, its purchase date, 
 
 Click the **Purchase** to edit that transaction right there, in the same window the register uses. **View in register** opens the Transactions page with the purchase highlighted. **Switch warranty** in the header jumps to another warranty without going back to the list.
 
+### Linking the Purchase
+
+A warranty you added on its own, or imported, can be linked to its purchase afterwards. Where the detail page says **No linked transaction**, choose **Link Transaction**: Monize lists your transactions from three days before the warranty's purchase date to two weeks after it, nearest that date first. Change the **From** and **To** dates if the charge posted outside them, or type in the search box to narrow the list by payee, description or notes, then choose **Link** beside the purchase. Transfers, voided transactions and the rows of a joint account that the other owner entered are not offered.
+
+![The Change the Linked Transaction dialog for the headphones warranty: From and To dates around the purchase date, a search box, and the Best Buy purchases in that range, each with a Link button](images/warranties-link-transaction.png)
+
+With a purchase linked, **Change** beside **View in register** opens the same list to pick another one, and **Unlink** removes the link after asking. Unlinking keeps both the warranty and the transaction; the warranty's documents stop appearing among that transaction's attachments.
+
 **Archive** a warranty you no longer care about: it disappears from the list, the widget, the reminders and the AI assistant, but nothing is deleted and **Unarchive** brings it back. **Delete** removes the warranty together with its claims and documents.
 
 ---
@@ -70,6 +78,8 @@ After you save, the Warranties page shows only that transaction's warranties (**
 
 In the register, a row with a warranty shows a **shield** with the number of warranties beside its paperclip, and the search box accepts `has:warranty`. Click a warranty in the edit window's **Warranties** section to open it.
 
+To link a warranty you already have, choose **Link Existing** in the edit window's **Warranties** section, find the warranty by name and choose **Link**. The link is saved straight away, without saving the transaction. A warranty belongs to one purchase, so one already linked to another transaction says so, and linking it here asks first (**Move Here**) because the other transaction loses it. **Link Existing** is offered on a saved transaction of your own that is not a transfer or voided; for a new one, save it first.
+
 Deleting the transaction keeps the warranty and its own documents; the detail page then says **No linked transaction**.
 
 ---
@@ -91,7 +101,7 @@ Days are counted in your own timezone, and the status is worked out by the serve
 
 ![The Documents section of a warranty: a receipt image and a PDF manual, each with its document type](images/warranties-documents.png)
 
-The **Documents** section works like a transaction's attachments: upload a file, or scan a paper receipt with your phone's camera, and preview images and PDFs in the app. Each document has a **Document type**: **Receipt**, **Manual**, **Photo**, **Warranty** or **Other**. A new document starts as **Other**; choose its type from the **Document type** picker on its row, and change it there whenever you like. A warranty holds up to 10 documents of up to 10 MB each. A document belongs to the warranty, and when the warranty is linked to a transaction it is one of that transaction's attachments too: it appears in the transaction's attachments (labelled with the warranty's name), in the register's paperclip count and in the `has:attachment` search, even after the warranty is archived. Deleting the warranty removes its documents everywhere.
+The **Documents** section works like a transaction's attachments: upload a file, or scan a paper receipt with your phone's camera, and preview images and PDFs in the app. Each document has a **Document type**: **Receipt**, **Manual**, **Photo**, **Warranty** or **Other**. A new document starts as **Other**; choose its type from the **Document type** picker on its row, and change it there whenever you like. When the warranty is linked to its purchase, the purchase transaction's own attachments appear in the warranty's Documents too, under **From the linked purchase**, with nothing to copy: they are the transaction's files, so you preview them here and set their **Document type** here like any other document, but change or delete the files themselves on the transaction, and they stop appearing here if you unlink the purchase. They do not count towards the warranty's 10 documents. To reuse a file from somewhere else, such as a receipt on another transaction or a manual on another warranty, choose **Add Existing**. Every document you can add is listed straight away, newest purchase first, each with where it is now (the transaction's payee, date and amount, or the warranty's name); more load as you scroll, and the search box narrows the list by file name, payee or warranty. Choose a document (it stays highlighted), check it with **Preview**, set its **Document type on this warranty**, and choose **Add Document**. The warranty gets its own copy and the original stays where it was. A warranty holds up to 10 documents of up to 10 MB each. A document belongs to the warranty, and when the warranty is linked to a transaction it is one of that transaction's attachments too: it appears in the transaction's attachments (labelled with the warranty's name), in the register's paperclip count and in the `has:attachment` search, even after the warranty is archived. Deleting the warranty removes its documents everywhere.
 
 ---
 
@@ -121,7 +131,7 @@ How a reminder reaches you is set on the **Warranty reminders** row of **How to 
 
 ## Dashboard Widget
 
-**Warranties expiring soon** is an optional widget. Add it from the dashboard's **Customize** dialog (see [Dashboard](dashboard.md#customizing-your-dashboard)). It shows up to five warranties expiring within 30 days, soonest first, and its title opens the Warranties page.
+**Warranties expiring soon** is an optional widget. Add it from the dashboard: click the **Customize** gear, then **Add Widget**, choose it and click **Done** (see [Dashboard](dashboard.md#customizing-your-dashboard)). It shows up to five warranties expiring within 30 days, soonest first, and its title opens the Warranties page.
 
 ---
 

@@ -78,6 +78,7 @@
     "wasAmount": "wcześniej {amount}",
     "usualDay": "Zwykle około {day}. dnia miesiąca",
     "nextBill": "Następny rachunek",
+    "nextBillLoadFailed": "Nie udało się wczytać następnego rachunku.",
     "viewBills": "Zobacz w Rachunki i wpłaty"
   },
   "keyInfo": {
@@ -92,6 +93,7 @@
     "aliases": "Aliasy",
     "largestTransaction": "Największa transakcja",
     "largestValue": "{amount} dnia {date}",
+    "largestUnknownRates": "Nieznane: brak kursu wymiany z {currencies} na {reportingCurrency}. Dodaj lub odśwież kursy na stronie Waluty.",
     "overpaymentFor": "Odbiorca nadpłat dla",
     "website": "Strona internetowa",
     "address": "Adres",

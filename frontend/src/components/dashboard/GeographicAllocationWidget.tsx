@@ -21,7 +21,8 @@ import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { useExchangeRates } from '@/hooks/useExchangeRates';
 import { useReportData } from '@/hooks/useReportData';
 import { useWidgetConfig } from '@/hooks/useWidgetConfig';
-import { chartColors, chartSeriesColor } from '@/lib/chart-colors';
+import { chartSeriesColor } from '@/lib/chart-colors';
+import { getDecimalPlacesForCurrency } from '@/lib/format';
 import { computeGeographicAllocation } from '@/lib/geographic-allocation';
 import { ChartTooltipPanel } from '@/components/reports/ChartTooltip';
 import { ReportAccountMultiSelect } from '@/components/reports/ReportAccountMultiSelect';
@@ -29,13 +30,21 @@ import { WeightingPartialNote } from '@/components/reports/WeightingPartialNote'
 import { WidgetCard, WidgetConfigRow, WidgetMessage } from './WidgetCard';
 import { WidgetSegmentedControl } from './WidgetSegmentedControl';
 import { GEOGRAPHIC_ALLOCATION_DEFAULT, GeographicConfig } from './widget-config';
+import { CHART_GRID_PROPS_HORIZONTAL_BARS } from '@/lib/chart-style';
 
 const WIDGET_ID = 'geographic-allocation';
 const MAX_EXCHANGE_BARS = 8;
 
 interface GeographicAllocationWidgetProps {
+  /** This copy's instance key, which its settings are stored under; the widget's own id by default. */
+  widgetId?: string;
   accounts: Account[];
   isLoading: boolean;
+  /**
+   * Bumped by the dashboard when a price refresh wrote new prices: the
+   * valuation and the weightings are priced from them, so both are asked again.
+   */
+  refreshKey?: number;
 }
 
 interface SimpleSlice {
@@ -46,15 +55,17 @@ interface SimpleSlice {
 }
 
 export function GeographicAllocationWidget({
+  widgetId = WIDGET_ID,
   accounts,
   isLoading,
+  refreshKey = 0,
 }: GeographicAllocationWidgetProps) {
   const t = useTranslations('dashboard');
   const tCommon = useTranslations('common');
   const { formatCurrency, formatCurrencyAxis, formatPercent } = useNumberFormat();
-  const { convertToDefault, defaultCurrency } = useExchangeRates();
+  const { conversionToDefault, defaultCurrency } = useExchangeRates();
   const { config, updateConfig } = useWidgetConfig<GeographicConfig>(
-    WIDGET_ID,
+    widgetId,
     GEOGRAPHIC_ALLOCATION_DEFAULT,
   );
 
@@ -65,9 +76,14 @@ export function GeographicAllocationWidget({
 
   const accountIds = config.accountIds.length > 0 ? config.accountIds : undefined;
 
-  const { data: summary, isLoading: summaryLoading } = useReportData(
-    () => investmentsApi.getPortfolioSummary(accountIds),
-    [config.accountIds],
+  // What both priced requests ask for, without the refresh key: a reload after
+  // a price refresh keeps the chart drawn until the new answer lands.
+  const scopeKey = JSON.stringify(config.accountIds);
+
+  const { data: summary, dataKey: summaryDataKey, isLoading: summaryLoading } = useReportData(
+    () => investmentsApi.getPortfolioValuation(accountIds),
+    [config.accountIds, refreshKey],
+    { requestKey: scopeKey },
   );
 
   const { data: securities } = useReportData(
@@ -75,9 +91,10 @@ export function GeographicAllocationWidget({
     [],
   );
 
-  const { data: countryResp, isLoading: countryLoading } = useReportData(
+  const { data: countryResp, dataKey: countryDataKey, isLoading: countryLoading } = useReportData(
     () => investmentsApi.getCountryWeightings(accountIds),
-    [config.accountIds],
+    [config.accountIds, refreshKey],
+    { requestKey: scopeKey },
   );
 
   const holdings = useMemo<HoldingWithMarketValue[]>(
@@ -94,8 +111,13 @@ export function GeographicAllocationWidget({
   }, [securities]);
 
   const { exchangeData, regionData, missingCurrencies, excludedCount } = useMemo(
-    () => computeGeographicAllocation(holdings, securityExchangeMap, convertToDefault),
-    [holdings, securityExchangeMap, convertToDefault],
+    () => computeGeographicAllocation(
+        holdings,
+        securityExchangeMap,
+        conversionToDefault,
+        getDecimalPlacesForCurrency(defaultCurrency),
+      ),
+    [holdings, securityExchangeMap, conversionToDefault, defaultCurrency],
   );
 
   const regionSlices = useMemo<SimpleSlice[]>(
@@ -152,7 +174,9 @@ export function GeographicAllocationWidget({
 
   const loading =
     isLoading ||
-    (config.view === 'country' ? countryLoading : summaryLoading);
+    (config.view === 'country'
+      ? countryLoading && countryDataKey !== scopeKey
+      : summaryLoading && summaryDataKey !== scopeKey);
 
   const activeSlices = config.view === 'country' ? countrySlices : regionSlices;
   const isEmpty =
@@ -193,12 +217,12 @@ export function GeographicAllocationWidget({
     <WidgetCard
       title={t('geographicAllocation.title')}
       titleHref="/investments"
-      widgetId={WIDGET_ID}
+      widgetId={widgetId}
       configControls={configControls}
       configTitle={t('geographicAllocation.title')}
     >
       {loading ? (
-        <div className="flex-1 min-h-[260px] animate-pulse rounded-md bg-gray-100 dark:bg-gray-700/50" />
+        <div className="flex-1 min-h-[260px] animate-pulse skeleton-shimmer rounded-md bg-gray-100 dark:bg-gray-700/50" />
       ) : isEmpty ? (
         // Nothing to draw: either there are no holdings, or every one was
         // dropped for want of a price or rate. Say which so an all-excluded
@@ -208,7 +232,7 @@ export function GeographicAllocationWidget({
         <div className="flex-1 min-h-[260px]">
           <ResponsiveContainer width="100%" height="100%" minWidth={0}>
             <BarChart data={exchangeBars} layout="vertical" margin={{ left: 8, right: 16 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke={chartColors.grid} horizontal={false} />
+              <CartesianGrid {...CHART_GRID_PROPS_HORIZONTAL_BARS} />
               <XAxis type="number" tickFormatter={formatCurrencyAxis} tick={{ fontSize: 11 }} />
               <YAxis type="category" dataKey="exchange" width={80} tick={{ fontSize: 11 }} />
               <Tooltip

@@ -122,7 +122,7 @@
     "totalInvested": "Łącznie zainwestowane",
     "totalSold": "Łącznie sprzedane",
     "dividends": "Dywidendy",
-    "fees": "Opłaty",
+    "fees": "Opłaty i podatki",
     "realizedPl": "Zrealizowany zysk/strata",
     "realizedMixed": "Zrealizowane w {currencies}, więc nie zsumowano",
     "realizedUnknownReason": "Nie można obliczyć tego zysku: pozycja zawiera akcje dodane bez kosztu, więc koszt sprzedanych akcji jest nieznany. Otwórz transakcję, która je dodała, i wpisz ich cenę.",
@@ -300,6 +300,7 @@
       "periodValue": "{index}: {start} do {end}",
       "rate": "Oprocentowanie",
       "principal": "Kapitał na obligację",
+      "principalIssuePrice": "Nie wpisano kosztu: użyto ceny z przetargu",
       "accruedInterest": "Narosłe odsetki",
       "grossValue": "Wartość brutto",
       "earlyRedemption": "Przedterminowy wykup",
@@ -352,7 +353,8 @@
     "assumptions": {
       "title": "Założenia prognozy",
       "latestObservation": "Dla wszystkich kolejnych okresów założono wartość „{benchmark}” na poziomie {value} (ostatnia opublikowana wartość: {observation})",
-      "supplied": "Dla wszystkich kolejnych okresów założono wartość „{benchmark}” na poziomie {value}"
+      "supplied": "Dla wszystkich kolejnych okresów założono wartość „{benchmark}” na poziomie {value}",
+      "suppliedSimpleAnnual": "Założono, że {benchmark} rośnie o {value} rocznie (wzrost roczny prosty, bez kapitalizacji) w każdym kolejnym miesiącu"
     },
     "missing": {
       "title": "Dane, których jeszcze brakuje",
@@ -371,8 +373,19 @@
         "firstThen": "Okres 1: {firstRate}. Następnie {benchmark} + marża {addend}",
         "every": "Każdy okres: {benchmark} + marża {addend}",
         "floorZero": "Ujemna wartość wskaźnika „{benchmark}” jest liczona jako 0",
-        "discount": "Dyskonto względem wartości nominalnej"
+        "dailyFloor": "Stawka dzienna (wskaźnik plus marża) nigdy nie jest niższa niż {floor}",
+        "discount": "Dyskonto względem wartości nominalnej",
+        "daily": "Każdego dnia: {benchmark} + {addend}, sumowane za każdy dzień",
+        "lockout": "Przetarg w ciągu {days, plural, one {# dnia roboczego} few {# dni roboczych} many {# dni roboczych} other {# dnia roboczego}} przed końcem okresu nie jest używany dla tego okresu",
+        "fixedFor": "Stałe {rate} przez pierwsze {periods, plural, one {# okres} few {# okresy} many {# okresów} other {# okresu}}",
+        "afterValidPeriods": "Oprocentowanie po tym okresie emitent ustali później; do czasu ogłoszenia wartość jest nieznana",
+        "composite": "Każdy okres: stała stopa {fixedRate} połączona z {benchmark}",
+        "compositeFloor": "Łączna stopa poniżej 0 liczy się jako 0"
       },
+      "daily": "Codziennie, {benchmark}",
+      "dailyNoIndex": "Codziennie, {benchmark}: brak zapisanego indeksu",
+      "dailyRun": "Od {from}: {rate}",
+      "dailyRunUnknown": "Od {from}: brak zapisanego indeksu",
       "lotHeading": "Partia kupiona {date}",
       "range": "{start} do {end}",
       "current": "Bieżący",
@@ -394,7 +407,8 @@
     },
     "indexation": {
       "inflation": "Obligacja indeksowana inflacją: od {date} (2. okres) oprocentowanie to {benchmark} + {addend}, ustalane na nowo w każdym okresie",
-      "floating": "Oprocentowanie zmienne: od {date} (2. okres) oprocentowanie to {benchmark} + {addend}, ustalane na nowo w każdym okresie"
+      "floating": "Oprocentowanie zmienne: od {date} (2. okres) oprocentowanie to {benchmark} + {addend}, ustalane na nowo w każdym okresie",
+      "composite": "Indeksowane inflacją: w każdym okresie, także w pierwszym, oprocentowanie łączy stałą stopę {fixedRate} z {benchmark}"
     },
     "interestParts": {
       "fixed": "Odsetki stałe (1. okres)",
@@ -431,11 +445,16 @@
     },
     "benchmarks": {
       "PL_CPI_GUS_YOY": "Inflacja CPI r/r (GUS)",
-      "PL_NBP_REFERENCE": "Stopa referencyjna NBP"
+      "PL_NBP_REFERENCE": "Stopa referencyjna NBP",
+      "US_CPI_U_NSA": "CPI-U, wszystkie pozycje, bez korekty sezonowej (BLS)",
+      "US_TBILL_13W_MMY": "Rentowność 13-tygodniowych bonów skarbowych",
+      "US_I_BOND_INFLATION": "Półroczna stopa inflacji serii I (Treasury)"
     },
     "valuationRefusal": {
-      "PURCHASE_OUTSIDE_SALE_WINDOW": "Tę serię można kupić tylko od {from} do {to}. Ta partia została kupiona {purchaseDate}, więc nie jest wyceniana."
+      "PURCHASE_OUTSIDE_SALE_WINDOW": "Tę serię można kupić tylko od {from} do {to}. Ta partia została kupiona {purchaseDate}, więc nie jest wyceniana.",
+      "PURCHASE_AFTER_MATURITY": "Ta seria została wykupiona w dniu {maturityDate}. Tę partię kupiono w dniu {purchaseDate}, czyli w tym dniu lub po nim, więc nie jest wyceniana."
     },
+    "marketPriceRequired": "Ten papier wartościowy zawiera serię notowaną na rynku, więc jej cena nie wynika z warunków emisji. Monize nie zapisuje dla niej ceny: wpisz cenę samodzielnie. Wartości partii poniżej wyliczono z warunków emisji i nie są wartościami rynkowymi.",
     "partial": {
       "title": "Wycena jest niepełna, dlatego traktuj te kwoty jako cząstkowe.",
       "terms": "Warunki obligacji są niekompletne (na przykład nie zainstalowano kalendarza).",
@@ -453,14 +472,17 @@
       "none": "Brak zapisanych danych {benchmark}"
     },
     "issuers": {
-      "PL_MF": "Ministerstwo Finansów (PL)"
+      "PL_MF": "Ministerstwo Finansów (PL)",
+      "US_TREASURY": "Departament Skarbu Stanów Zjednoczonych (US)"
     },
     "redemption": {
       "title": "Warunki przedterminowego wykupu",
       "fixedFee": "Opłata za przedterminowy wykup: {amount} za obligację.",
       "forfeitAccrued": "Przy przedterminowym wykupie odsetki naliczone w bieżącym okresie odsetkowym przepadają.",
       "floorAllPeriods": "W każdym okresie opłata nie obniży kwoty wykupu poniżej wartości nominalnej.",
-      "floorFirstPeriod": "Tylko w pierwszym okresie opłata nie obniży kwoty wykupu poniżej wartości nominalnej; od drugiego okresu potrącana jest pełna opłata."
+      "floorFirstPeriod": "Tylko w pierwszym okresie opłata nie obniży kwoty wykupu poniżej wartości nominalnej; od drugiego okresu potrącana jest pełna opłata.",
+      "earliestMonths": "Wykup możliwy od {months, plural, one {# miesiąca} few {# miesięcy} many {# miesięcy} other {# miesiąca}} od daty emisji.",
+      "forfeitLastMonths": "Przy wykupie w ciągu {years, plural, one {# roku} few {# lat} many {# lat} other {# roku}} od daty emisji przepadają odsetki z {months, plural, one {ostatniego miesiąca} few {ostatnich # miesięcy} many {ostatnich # miesięcy} other {ostatnich # miesiąca}}."
     },
     "programs": {
       "OTS": "OTS: 3-miesięczne oszczędnościowe obligacje stałoprocentowe",
@@ -470,7 +492,14 @@
       "COI": "COI: 4-letnie oszczędnościowe obligacje indeksowane inflacją",
       "EDO": "EDO: 10-letnie oszczędnościowe obligacje indeksowane inflacją",
       "ROS": "ROS: 6-letnie rodzinne oszczędnościowe obligacje indeksowane inflacją",
-      "ROD": "ROD: 12-letnie rodzinne oszczędnościowe obligacje indeksowane inflacją"
+      "ROD": "ROD: 12-letnie rodzinne oszczędnościowe obligacje indeksowane inflacją",
+      "BILL": "BILL: bony skarbowe, od 4 do 52 tygodni, sprzedawane z dyskontem",
+      "NOTE": "NOTE: noty skarbowe, od 2 do 10 lat, stały kupon półroczny",
+      "BOND": "BOND: obligacje skarbowe, 20 i 30 lat, stały kupon półroczny",
+      "TIPS": "TIPS: obligacje skarbowe chronione przed inflacją, kapitał indeksowany do CPI-U",
+      "FRN": "FRN: noty skarbowe o zmiennym oprocentowaniu, 2 lata, odsetki kwartalne",
+      "I": "I: obligacje oszczędnościowe serii I, 30 lat, stała stopa plus półroczna inflacja",
+      "EE": "EE: obligacje oszczędnościowe serii EE, 30 lat, stała stopa, podwojone po 20 latach"
     },
     "series": {
       "title": "Twoje serie",

@@ -1,5 +1,6 @@
 {
   "title": "勘定科目の照合",
+  "eyebrow": "照合シート",
   "subtitle": "銀行の明細と記録を照合します",
   "subtitleActive": "照合中: {name}",
   "setup": {
@@ -10,6 +11,15 @@
     "statementDateLabel": "明細日付",
     "statementBalanceLabel": "明細終了残高",
     "start": "照合を開始"
+  },
+  "previousStatement": {
+    "balance": "前回の明細 ({date}) の終了残高は {amount} でした。今回の明細はこの残高から始まるはずです。",
+    "balanceShort": "前回: {date} に {amount}",
+    "noBalance": "前回の明細 ({date}) は終了残高なしで記録されています。",
+    "noBalanceShort": "前回 ({date}): 残高の記録なし",
+    "none": "この口座には以前の明細が記録されていません。",
+    "loadFailed": "前回の明細を読み込めませんでした。",
+    "retry": "再試行"
   },
   "summary": {
     "statementBalance": "明細残高",
@@ -52,7 +62,13 @@
     "noPayment": "この勘定科目に定期支払いが見つかりませんでした。照合済み残高 <b>{amount}</b> で定期支払いを作成しますか？",
     "createPayment": "定期支払いを作成",
     "backToAccounts": "勘定科目一覧に戻る",
-    "reconcileAnother": "別の勘定科目を照合"
+    "reconcileAnother": "別の勘定科目を照合",
+    "viewStatements": "この勘定科目の明細を表示"
+  },
+  "statementFiles": {
+    "hint": "{date}の明細をこの勘定科目と一緒に保管します。ファイルを追加すると明細が記録されます。",
+    "add": "明細ファイルを追加",
+    "ensureFailed": "明細の記録に失敗しました"
   },
   "toasts": {
     "loadAccountsFailed": "勘定科目の読み込みに失敗しました",
@@ -76,6 +92,8 @@
     "title": "取引を削除",
     "message": "この取引を削除しますか？口座とこの照合から取り除かれます。",
     "transferTitle": "振替を削除",
+    "splitLegTitle": "分割から振替を削除",
+    "splitLegMessage": "この振替は、{date}の分割取引{hasPayee, select, true {({payee})} other {}}の1行です。削除すると、この行だけが削除され、分割の合計が再計算されます。分割とその他の行は残ります。 この照合からも削除されます。",
     "transferMessage": "この振替を削除しますか？この口座と相手口座の両方の明細が取り除かれます。"
   },
   "stale": {

@@ -2,7 +2,7 @@
 
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
-import { gainLossColor } from '@/lib/format';
+import { gainLossColor, getDecimalPlacesForCurrency, roundToDecimals } from '@/lib/format';
 import { Skeleton } from '@/components/ui/LoadingSkeleton';
 import {
   AreaChart,
@@ -17,6 +17,7 @@ import {
 } from 'recharts';
 import { chartColors } from '@/lib/chart-colors';
 import { parseLocalDate, type ChartDatePattern } from '@/lib/utils';
+import { useFinancialToday } from '@/hooks/useFinancialToday';
 import { computeBalanceGradient, computeBalanceSummary } from '@/lib/balance-history';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { useChartDateFormat } from '@/hooks/useChartDateFormat';
@@ -27,6 +28,8 @@ import {
   computeMinMaxFlagIndices,
   renderMinMaxFlagDots,
 } from '@/components/investments/portfolio-chart-utils';
+import { CHART_GRID_PROPS, CHART_TOOLTIP_CLASS } from '@/lib/chart-style';
+import { ChartActiveDot } from '@/components/ui/ChartActiveDot';
 
 
 /**
@@ -62,10 +65,12 @@ interface BalanceHistoryChartProps {
    */
   title?: string;
   /**
-   * Keep sub-cent precision. A balance is money and rounds to 2dp, but a price
-   * series can be quoted at 4-6dp (a fund NAV, a penny stock, a crypto pair):
-   * rounding those to cents flattens the line to zero and makes every tooltip
-   * read "$0.00" while the table beside it shows 0.000342.
+   * Keep sub-cent precision. A balance is money and rounds to its currency's
+   * places (`getDecimalPlacesForCurrency`: cents for most fiat, a coin's
+   * four), but a price series can be quoted at 4-6dp (a fund NAV, a penny
+   * stock, a crypto pair): rounding those to cents flattens the line to zero
+   * and makes every tooltip read "$0.00" while the table beside it shows
+   * 0.000342. The footer figures keep the quoted values too.
    */
   precise?: boolean;
   /**
@@ -163,7 +168,7 @@ interface ChartPoint {
  * happens to begin, so the gaps between labels vary with how densely each period
  * was recorded. Boundaries are regular by construction.
  */
-function calendarTicks(from: number, to: number, unit: 'year' | 'month'): number[] {
+export function calendarTicks(from: number, to: number, unit: 'year' | 'month'): number[] {
   const start = new Date(from);
   const ticks: number[] = [];
   const cursor =
@@ -206,7 +211,7 @@ function BalanceTooltip({
   if (active && payload?.[0]) {
     const data = payload[0].payload;
     return (
-      <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg p-3">
+      <div className={CHART_TOOLTIP_CLASS}>
         <p className="font-medium text-gray-900 dark:text-gray-100 mb-1">
           {data.label}
         </p>
@@ -264,8 +269,14 @@ export function BalanceHistoryChart({
     formatCurrencyAxis,
     formatCurrencyFlag,
     formatSignedPercent,
+    defaultCurrency,
   } = useNumberFormat();
   const isPercent = valueFormat === 'percent';
+  // A balance rounds to its currency's own places (a coin's four, not cents);
+  // a price keeps what it was quoted at.
+  const balanceDecimals = precise
+    ? null
+    : getDecimalPlacesForCurrency(currencyCode || defaultCurrency);
   // A caller that names its own figures is not plotting a balance, so the
   // overdrawn-account alarm below does not apply to it.
   const isBalanceSeries = summaryLabels === undefined;
@@ -347,13 +358,11 @@ export function BalanceHistoryChart({
       date: d.date,
       t: parseLocalDate(d.date).getTime(),
       label: formatChartDate(parseLocalDate(d.date), 'MMM d, yyyy'),
-      // Money rounds to cents; a price keeps what it was quoted at.
+      // Money rounds to its currency's places; a price keeps what it was quoted at.
       balance:
-        d.balance === null
-          ? null
-          : precise
-            ? d.balance
-            : Math.round(d.balance * 100) / 100,
+        d.balance === null || balanceDecimals === null
+          ? d.balance
+          : roundToDecimals(d.balance, balanceDecimals),
     }));
 
     // A month tick per month reads well over ~2 years or less; beyond that the
@@ -367,7 +376,7 @@ export function BalanceHistoryChart({
       axisTicks: calendarTicks(first, last, useYearTicks ? 'year' : 'month'),
       axisPattern: (useYearTicks ? 'yyyy' : 'MMM') as ChartDatePattern,
     };
-  }, [data, formatChartDate, precise]);
+  }, [data, formatChartDate, balanceDecimals]);
 
   // The exact span the chart covers, shown under the title so the timeframe is
   // always explicit (e.g. the all-history default is no longer a silent range).
@@ -420,7 +429,11 @@ export function BalanceHistoryChart({
     return byDate;
   }, [pinnedMarkers]);
 
-  const summary = useMemo(() => computeBalanceSummary(chartData), [chartData]);
+  const financialToday = useFinancialToday();
+  const summary = useMemo(
+    () => computeBalanceSummary(chartData, balanceDecimals, financialToday),
+    [chartData, balanceDecimals, financialToday],
+  );
   /** Footer figure colour: by sign, unless the sign means nothing here. */
   const valueColor = (value: number) =>
     neutralValues ? 'text-gray-900 dark:text-gray-100' : gainLossColor(value);
@@ -429,8 +442,7 @@ export function BalanceHistoryChart({
   // follow it -- used to draw the "history vs projection" divider line.
   const futureDivider = useMemo(() => {
     if (chartData.length === 0) return null;
-    const now = new Date();
-    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const todayStr = financialToday;
     let anchor: number | null = null;
     let hasFuture = false;
     for (const point of chartData) {
@@ -440,7 +452,7 @@ export function BalanceHistoryChart({
       else hasFuture = true;
     }
     return hasFuture ? anchor : null;
-  }, [chartData]);
+  }, [chartData, financialToday]);
 
   const areaGradient = useMemo(
     () =>
@@ -560,7 +572,7 @@ export function BalanceHistoryChart({
               </linearGradient>
             </defs>
             <ChartFlagShadowFilter />
-            <CartesianGrid strokeDasharray="3 3" stroke={chartColors.grid} />
+            <CartesianGrid {...CHART_GRID_PROPS} />
             {/* A time scale, not a category axis: distance along it is elapsed
                 time, so ten years of monthly closes cannot occupy the same width
                 as ten years of daily ones. */}
@@ -690,7 +702,7 @@ export function BalanceHistoryChart({
                   dismissLabel: tc('chartFlag.dismiss'),
                 })
               }
-              activeDot={{ r: 6, fill: chartColors.primary }}
+              activeDot={ChartActiveDot}
             />
           </AreaChart>
         </ResponsiveContainer>

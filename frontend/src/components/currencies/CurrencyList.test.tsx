@@ -3,6 +3,8 @@ import { render, screen, fireEvent, act, waitFor } from '@/test/render';
 import { CurrencyList } from './CurrencyList';
 import { exchangeRatesApi } from '@/lib/exchange-rates';
 import { useDensityStore } from '@/store/densityStore';
+import { useRouter } from 'next/navigation';
+import { useAuthStore } from '@/store/authStore';
 
 vi.mock('@/lib/exchange-rates', () => ({
   exchangeRatesApi: {
@@ -21,7 +23,6 @@ vi.mock('@/lib/errors', () => ({
 describe('CurrencyList', () => {
   const onEdit = vi.fn();
   const onToggleActive = vi.fn();
-  const onRateHistory = vi.fn();
   const onRefresh = vi.fn();
   const getRate = vi.fn().mockReturnValue(null);
 
@@ -31,7 +32,6 @@ describe('CurrencyList', () => {
     getRate,
     onEdit,
     onToggleActive,
-    onRateHistory,
     onRefresh,
   };
 
@@ -66,6 +66,48 @@ describe('CurrencyList', () => {
     expect(screen.getByText('USD')).toBeInTheDocument();
     expect(screen.getByText('Active')).toBeInTheDocument();
     expect(screen.getByText('Inactive')).toBeInTheDocument();
+  });
+
+  it('marks a cryptocurrency with a pill and its price symbol beside the code', () => {
+    const currencies = [
+      makeCurrency({ code: 'BTC', name: 'Bitcoin', kind: 'CRYPTO', quoteSymbol: 'BTC-EUR' }),
+      makeCurrency({ code: 'EUR', name: 'Euro', kind: 'FIAT', quoteSymbol: null }),
+    ];
+
+    const { container } = render(<CurrencyList currencies={currencies} {...defaultProps} />);
+    const [btcCode, eurCode] = Array.from(container.querySelectorAll('tbody tr')).map(
+      (row) => row.querySelector('td'),
+    );
+    expect(btcCode?.textContent).toContain('Crypto');
+    expect(btcCode?.textContent).toContain('BTC-EUR');
+    expect(eurCode?.textContent).not.toContain('Crypto');
+  });
+
+  it('says a coin without a price symbol has none', () => {
+    const currencies = [makeCurrency({ code: 'XYZ', name: 'Unpriced', kind: 'CRYPTO', quoteSymbol: null })];
+    render(<CurrencyList currencies={currencies} {...defaultProps} />);
+    expect(screen.getByText('No price symbol')).toBeInTheDocument();
+  });
+
+  it('shows the stored currency symbol in the Symbol column', () => {
+    const currencies = [
+      makeCurrency({ code: 'CAD', name: 'Canadian Dollar', symbol: 'CA$' }),
+      makeCurrency({ code: 'EUR', name: 'Euro', symbol: '€' }),
+    ];
+
+    render(<CurrencyList currencies={currencies} {...defaultProps} />);
+    expect(screen.getByText('CA$')).toBeInTheDocument();
+    expect(screen.getByText('€')).toBeInTheDocument();
+  });
+
+  it('falls back to a derived symbol when the stored symbol is blank', () => {
+    // A blank stored symbol must not leave the Symbol column empty: it falls
+    // back to the Intl-derived symbol for the code (USD -> $).
+    const currencies = [makeCurrency({ code: 'USD', name: 'US Dollar', symbol: '' })];
+
+    const { container } = render(<CurrencyList currencies={currencies} {...defaultProps} />);
+    const symbolCell = container.querySelectorAll('tbody tr td')[2];
+    expect(symbolCell?.textContent).toBe('$');
   });
 
   it('calls onEdit when edit button is clicked', () => {
@@ -108,24 +150,76 @@ describe('CurrencyList', () => {
     expect(screen.getByText('Edit')).toBeInTheDocument();
   });
 
-  describe('rate history action', () => {
-    // The regression: the "add another year of rate history" section lived
-    // only in the edit dialog, and the built-in currencies -- the ones whose
-    // history usually needs extending -- have no edit action, so it could not
-    // be reached for EUR, USD or any other system currency.
-    it('offers Rate history for a system currency that is not the default', () => {
+  describe('row click', () => {
+    it('opens the currency detail page', () => {
+      render(<CurrencyList currencies={[makeCurrency({ code: 'EUR', name: 'Euro' })]} {...defaultProps} />);
+
+      fireEvent.click(screen.getByText('EUR').closest('tr')!);
+
+      expect(useRouter().push).toHaveBeenCalledWith('/currencies/EUR');
+    });
+
+    it('does not open the detail page for a delegate, whose page reads would be refused', () => {
+      act(() => useAuthStore.setState({ actingAsUserId: 'owner-1' }));
+      try {
+        render(<CurrencyList currencies={[makeCurrency({ code: 'EUR', name: 'Euro' })]} {...defaultProps} />);
+
+        fireEvent.click(screen.getByText('EUR').closest('tr')!);
+
+        expect(useRouter().push).not.toHaveBeenCalled();
+      } finally {
+        act(() => useAuthStore.setState({ actingAsUserId: null }));
+      }
+    });
+
+    it('does not navigate when a row action is pressed', () => {
+      render(<CurrencyList currencies={[makeCurrency({ code: 'USD', isSystem: true })]} {...defaultProps} />);
+
+      fireEvent.click(screen.getByText('Deactivate'));
+
+      expect(onToggleActive).toHaveBeenCalled();
+      expect(useRouter().push).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('details action', () => {
+    // The rate history and its gap fill moved from a dialog to the detail
+    // page, so the action that opened the dialog now opens the page. The
+    // built-in currencies have no edit action, so it must be offered for them.
+    it('opens the detail page of a system currency, once', () => {
       const currencies = [makeCurrency({ code: 'USD', isSystem: true })];
 
       render(<CurrencyList currencies={currencies} {...defaultProps} />);
       expect(screen.queryByText('Edit')).not.toBeInTheDocument();
-      fireEvent.click(screen.getByText('Rate history'));
-      expect(onRateHistory).toHaveBeenCalledWith(expect.objectContaining({ code: 'USD' }));
+      fireEvent.click(screen.getByText('Details'));
+
+      expect(useRouter().push).toHaveBeenCalledTimes(1);
+      expect(useRouter().push).toHaveBeenCalledWith('/currencies/USD');
     });
 
-    it('hides Rate history for the reporting currency itself', () => {
+    it('is offered for the reporting currency, whose page still counts its transactions', () => {
       const currencies = [makeCurrency({ code: 'CAD', isSystem: true })];
 
       render(<CurrencyList currencies={currencies} {...defaultProps} />);
+      fireEvent.click(screen.getByText('Details'));
+
+      expect(useRouter().push).toHaveBeenCalledWith('/currencies/CAD');
+    });
+
+    it('is not offered to a delegate, whose page reads would be refused', () => {
+      act(() => useAuthStore.setState({ actingAsUserId: 'owner-1' }));
+      try {
+        render(<CurrencyList currencies={[makeCurrency({ code: 'EUR' })]} {...defaultProps} />);
+
+        expect(screen.queryByText('Details')).not.toBeInTheDocument();
+      } finally {
+        act(() => useAuthStore.setState({ actingAsUserId: null }));
+      }
+    });
+
+    it('no longer offers the rate history dialog', () => {
+      render(<CurrencyList currencies={[makeCurrency({ code: 'USD', isSystem: true })]} {...defaultProps} />);
+
       expect(screen.queryByText('Rate history')).not.toBeInTheDocument();
     });
   });

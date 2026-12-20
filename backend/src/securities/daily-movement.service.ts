@@ -1,14 +1,16 @@
+import { conversionFigure } from "../common/report-figure";
+import { FxAggregate } from "../common/fx-aggregate";
 import { Inject, Injectable, Logger, forwardRef } from "@nestjs/common";
 import { DataSource } from "typeorm";
 
 import { withScopedDb } from "../common/db/scoped-db";
 import { addDaysYMD, todayYMD } from "../common/date-utils";
 import { preferredCurrency } from "../common/default-currency.util";
-import { roundMoney, roundToDecimals } from "../common/round.util";
+import { FIAT_MONEY_DECIMALS, roundToDecimals } from "../common/round.util";
 import {
   RateIndex,
   buildRateIndex,
-  convertAtDate,
+  conversionAtDate,
 } from "../common/time-series/rate-index.util";
 import { PricePoint } from "../common/time-series/price-boundary.util";
 import { NetWorthService } from "../net-worth/net-worth.service";
@@ -18,6 +20,7 @@ import { foldExternalFlow } from "../notification-center/portfolio-flow.util";
 import { PORTFOLIO_MOVE_PERCENT_DECIMALS } from "../notification-center/portfolio-movement.util";
 import { UserPreference } from "../users/entities/user-preference.entity";
 import { Security } from "./entities/security.entity";
+import { programTemplate } from "./bond-link.util";
 import { loadExternalFlowSubtotals } from "./external-flow.util";
 import {
   applyActionToQuantity,
@@ -223,6 +226,7 @@ export class DailyMovementService {
     });
 
     const rows: SecurityDayMove[] = [];
+    const explained = new FxAggregate();
     let unchangedCount = 0;
     for (const [securityId, quantity] of model.holdingsOn(date)) {
       if (Math.abs(quantity) < QUANTITY_EPSILON) continue;
@@ -248,7 +252,7 @@ export class DailyMovementService {
 
       const security = model.security(securityId);
       const securityCurrency = security?.currencyCode || currencyCode;
-      const converted = convertAtDate(
+      const converted = conversionAtDate(
         quantity * priceChange,
         securityCurrency,
         currencyCode,
@@ -256,6 +260,16 @@ export class DailyMovementService {
         model.rateIndex,
         this.logger,
       );
+
+      // Each row read once from its exact conversion. The remainder closes on
+      // these listed figures, so the popup's rows and remainder add up to the
+      // cell it explains (DailyMovementDialog): it is what the listed changes
+      // leave, not a second reading of their exact sum.
+      const change =
+        converted === null
+          ? null
+          : conversionFigure(converted, FIAT_MONEY_DECIMALS);
+      if (change !== null) explained.addConverted(change);
 
       rows.push({
         securityId,
@@ -274,7 +288,7 @@ export class DailyMovementService {
                 (priceChange / previous.close) * 100,
                 PORTFOLIO_MOVE_PERCENT_DECIMALS,
               ),
-        change: converted === null ? null : roundMoney(converted),
+        change,
       });
     }
 
@@ -291,10 +305,6 @@ export class DailyMovementService {
       .sort(byAbsoluteChangeDesc);
 
     const anyChangeUnknown = rows.some((row) => row.change === null);
-    const explained = rows.reduce(
-      (sum, row) => sum + Math.round((row.change ?? 0) * 10000),
-      0,
-    );
 
     return {
       date,
@@ -306,7 +316,10 @@ export class DailyMovementService {
       remainder:
         decision.movement === null || anyChangeUnknown
           ? null
-          : roundMoney(decision.movement - explained / 10000),
+          : FxAggregate.difference(
+              FxAggregate.of(decision.movement),
+              explained,
+            ).knownSubtotalAt(FIAT_MONEY_DECIMALS),
     };
   }
 
@@ -388,7 +401,22 @@ export class DailyMovementService {
       ),
     ]);
 
-    const securityMap = new Map(securities.map((s) => [s.id, s]));
+    const securityMap = new Map<string, MovementSecurity>();
+    const cashPriced = new Map<string, boolean>();
+    for (const s of securities) {
+      const programId = s.bondProgramId ?? null;
+      if (programId !== null && !cashPriced.has(programId)) {
+        cashPriced.set(programId, await this.isCashPricedProgram(programId));
+      }
+      securityMap.set(s.id, {
+        symbol: s.symbol,
+        name: s.name,
+        currencyCode: s.currencyCode,
+        bondProgramId: programId,
+        marketPriceRequired:
+          programId !== null && cashPriced.get(programId) === true,
+      });
+    }
     const currencies = new Set<string>();
     for (const security of securities) {
       if (security.currencyCode && security.currencyCode !== currencyCode) {
@@ -440,6 +468,19 @@ export class DailyMovementService {
     });
   }
 
+  /**
+   * True for a program whose securities trade
+   * (`BondProgramDefinition.cashPriced`): the engine writes no price for a
+   * security linked to it, so its closes are the person's own prices
+   * (INV-BOND-005).
+   */
+  private async isCashPricedProgram(programId: string): Promise<boolean> {
+    const template = await withScopedDb(this.dataSource, (m) =>
+      programTemplate(m, programId),
+    );
+    return template?.cashPriced === true;
+  }
+
   /** The accounts in scope, widened to linked pairs exactly as valuation does. */
   private async resolveScope(
     userId: string,
@@ -484,6 +525,16 @@ export class DailyMovementService {
   }
 }
 
+/** What the model keeps of a security: its labels and how it is priced. */
+interface MovementSecurity {
+  symbol?: string;
+  name?: string;
+  currencyCode?: string;
+  bondProgramId?: string | null;
+  /** True for a bond-linked security whose price is the person's own (no engine rows). */
+  marketPriceRequired?: boolean;
+}
+
 /** The two price sources `valuationClosePointOn` reads, as loaded for a window. */
 interface PriceSeries {
   stored: Map<string, PricePoint[]>;
@@ -503,30 +554,14 @@ class MovementModel {
   >;
   private readonly holdings: Map<string, Map<string, number>>;
   private readonly priceSeries: PriceSeries;
-  private readonly securities: Map<
-    string,
-    {
-      symbol?: string;
-      name?: string;
-      currencyCode?: string;
-      bondProgramId?: string | null;
-    }
-  >;
+  private readonly securities: Map<string, MovementSecurity>;
 
   constructor(input: {
     values: Map<string, DailyMovementValue>;
     flows: Map<string, Array<{ currency: string; amount: number }>>;
     holdings: Map<string, Map<string, number>>;
     priceSeries: PriceSeries;
-    securities: Map<
-      string,
-      {
-        symbol?: string;
-        name?: string;
-        currencyCode?: string;
-        bondProgramId?: string | null;
-      }
-    >;
+    securities: Map<string, MovementSecurity>;
     rateIndex: RateIndex;
   }) {
     this.values = input.values;
@@ -587,16 +622,11 @@ class MovementModel {
     currencyCode: string,
   ): { complete: boolean; value: number } {
     const subtotals = this.flows.get(date) ?? [];
-    const folded = foldExternalFlow(subtotals, currencyCode, (currency) => {
-      const converted = convertAtDate(
-        1,
-        currency,
-        currencyCode,
-        date,
-        this.rateIndex,
-      );
-      return converted;
-    });
+    // The rate as the conversion of one unit, so an inverse observation
+    // divides exactly rather than multiplying by its reciprocal.
+    const folded = foldExternalFlow(subtotals, currencyCode, (currency) =>
+      conversionAtDate(1, currency, currencyCode, date, this.rateIndex),
+    );
     return { complete: folded.complete, value: folded.value };
   }
 }

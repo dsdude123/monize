@@ -91,6 +91,18 @@ unchanged. Deletion is likewise per object: the metadata `DELETE` names the
 original as well as the visible row, so both storage keys come back and both are
 swept after the commit.
 
+**A server-side caller uses the same door.** An approved email receipt's PDFs
+(`backend/src/email-receipts/attach/receipt-pdf-attach.service.ts`,
+`docs/specs/email-receipt-attachments.md`) are written by
+`AttachmentsService.create` exactly as an upload is: the intent, the parent
+lock, the cap, the MIME sniff and the sweep below apply unchanged. Its retry
+safety comes from a deterministic `operationId` per (receipt, part), answered by
+`uq_attachments_upload_request`, and its refusal (the request no longer applied
+on that transaction) is the `precondition` run under the parent lock, so a
+refused write has stored no byte. The bytes come from re-reading the message in
+the mailbox, never from a copy Monize keeps, so the feature adds no object store
+and nothing to the gap register.
+
 **Database provider.** `save` opens `withScopedDb`, which joins the ambient
 transaction, so bytes and metadata are one PostgreSQL transaction. Genuinely
 atomic, genuinely rollback-safe. The FK cascade removes the blob when the
@@ -263,6 +275,23 @@ validate endpoints are admin-gated at the controller, and under an `s3` store
 they answer a typed refusal rather than walking a filesystem that has nothing to
 do with where the bytes are.
 
+**Deleting an account removes that user's namespace contents.**
+`AutoBackupService.eraseStoredBackups` runs after the user row's delete commits:
+these are bytes, so a failure leaves files nobody references, logged for the
+operator, and never a row pointing at removed bytes. The location is resolved
+before the commit (`resolveLocationForErasure`), because the
+`auto_backup_settings` row that names the folder cascades with the user. Legacy
+flat files and off-machine copies (INV-BACKUP-004) are not removed. A downgrade
+to a delegate keeps the files, because the account stays. A backup run that
+was writing when the delete committed checks for its owner after its last store
+write and before it offers an off-machine copy (`eraseIfOwnerDeleted`), and
+erases what it wrote if the owner is gone: either that read sees the delete, or
+the delete's own erasure lists after every write of the run. A delete committing
+during the off-machine upload itself still leaves that one copy off-machine,
+like every earlier one. One gap remains locally: only the folder the user's settings name at
+deletion is erased, so artifacts under a backup root the operator has since
+moved stay.
+
 **The store and the off-machine destination must be two places**
 (INV-BACKUP-007). The store's variables are `BACKUP_STORE_S3_*` and the
 off-machine destination's are `BACKUP_S3_*`; a deployment whose two resolve to
@@ -374,6 +403,7 @@ Most callers are crons, and each has a different amount of protection:
 | Emergency-access grant | The one deliberate design. See section 5. |
 | `SystemAlertService` | Full, by insert-winner. Each admin's alert row goes through `NotificationService.create`, whose `INSERT ... ON CONFLICT DO NOTHING RETURNING id` is arbitrated for these rows by the partial unique index from migration 170, and the email goes only to rows the INSERT returned -- with the same at-most-once trade as `ProviderOutageAlertService`: a crash between the commit and SMTP loses that email, and the in-app row survives as the durable notice (`docs/specs/system-alerts.md`, INV-ALERT-001). |
 | Self-service email change (`EmailChangeService`) | Request-driven, not a cron, and none needed: nothing is claimed by the send. The pending address and the sha256 of a single-use token commit first, then the link goes to the new address and a notice to the current one, so a link never names a token the database does not hold. A failed send is logged and the request still succeeds; the pending change expires after 24 hours or is replaced (token and all) by the next request. The confirmation (`AuthEmailService.confirmEmailChange`) sends nothing: one conditional `UPDATE ... WHERE email_change_token = $hash AND email_change_token_expiry > now()` applies it, the unique index on `users.email` refuses a lost race as a 409, and refresh tokens are revoked after the commit. Without SMTP the change applies on the password check alone, as registration creates verified accounts when it cannot send. |
+| Forgot-password reset link (`AuthController.deliverPasswordReset`) | Request-driven, and none needed: the per-email throttle (`checkForgotPasswordEmailLimit`) is the only step the response waits for. Issuing the token (its sha256 committed before the link is composed, so a link never names a token the database does not hold) and the SMTP send run detached after the generic answer, so neither whether the address has an eligible account nor how long SMTP takes shows in the response time (issue #2885). Every failure is logged and never reaches the caller; a process stopped before the send loses that email, and the user asks again. |
 | `ProviderOutageAlertService` | Full, and the opposite trade from the reminders. The notice is claimed with a single conditional `UPDATE ... WHERE state = 'down' AND outage_notified_at IS NULL AND outage_started_at <= now() - 15min AND (last_notified_at IS NULL OR last_notified_at <= now() - 6h) RETURNING ...`, so one replica sends per episode and a flapping provider cannot mail its way around the floor. The claim is taken *before* the send, which makes it **at most once**: a process killed in between loses that alert. Deliberate -- a duplicated monitoring email is the failure mode being designed against, the outage is still in the log and in `provider_health`, and a provider still down when the 6-hour floor elapses becomes notifiable again. |
 
 `BudgetAlertService` is a useful illustration of EXT-001 both before and after
@@ -502,10 +532,10 @@ remembered.
 **Which provider an FX row came from is part of the row.** Every provider
 question `ExchangeRateService` asks goes through `FxProviderChain`
 (`backend/src/currencies/providers/fx-provider-chain.ts`), which asks the
-adapters in `FX_PROVIDERS` order and hands back each observation with its
-provider's `source` slug; the upserts above write that slug, dated by the
-observation, so a repeated refresh converges on the row the first-configured
-provider answered and a reader can tell one provider's rate from another's.
+adapters in a fixed order (Frankfurter, then Yahoo) and hands back each
+observation with its provider's `source` slug; the upserts above write that
+slug, dated by the observation, so a repeated refresh converges on the row the
+first provider answered and a reader can tell one provider's rate from another's.
 Nothing is undone at a provider -- the calls are reads -- and what a failure
 leaves is decided by the chain's two outcomes: a window the carrying providers
 answered with nothing may be remembered as empty for thirty minutes, a window
@@ -565,11 +595,17 @@ least correct on failure: the provider is called and the response parsed before
 anything is saved, so a failed call leaves no partial rows, and a total provider
 failure throws rather than fabricating a result.
 
-### Bond reference data (NBP, GUS)
+### Bond reference data (NBP, GUS, BLS, TreasuryDirect, Fiscal Data)
 
-`BenchmarkRefreshService` reads the NBP reference rate and the GUS year-on-year
-CPI and writes them to `benchmark_values`; it has no effect at the publisher to
-undo. Each outbound call is gated by the `nbp` or `gus` circuit breaker
+`BenchmarkRefreshService` reads the NBP reference rate, the GUS year-on-year
+CPI, the BLS CPI-U levels (`api.bls.gov`, provider `bls`, one GET of
+`publicAPI/v2/timeseries/data/CUUR0000SA0` for ten years, no key) and the
+13-week Treasury bill auctions (`www.treasurydirect.gov`, provider
+`treasurydirect`, `TA_WS/securities/auctioned`) and the Series I semiannual
+inflation rates (`api.fiscaldata.treasury.gov`, provider `fiscaldata`, one GET
+of `v1/accounting/od/i_bonds_interest_rates` for the issue months 1998-09,
+2027-09 and every 29 years after, once each has begun, no key) and writes them to `benchmark_values`; it has no effect at the publisher to
+undo. Each outbound call is gated by the `nbp`, `gus`, `bls`, `treasurydirect` or `fiscaldata` circuit breaker
 (`ProviderHealthService`) through `SeriesHttp.gated`, limited to the https hosts
 the adapter declares (no other host, no redirect off them), with a 30 s timeout
 and a 5 MB streaming cap, and the whole body is read before the breaker records
@@ -591,7 +627,12 @@ A series read from its issuer (`BondSeriesService`, through `SeriesHttp.gated`:
 the `obligacjeskarbowe` breaker, no redirect followed, a 30 s timeout, a 5 MB
 cap) is fetched, cross-checked and parsed before the one write transaction that
 stores it, so a refused or failed read leaves no row, and there is nothing at the
-issuer to undo.
+issuer to undo. A US Treasury security is read the same way (provider id
+`treasurydirect`, host `www.treasurydirect.gov` only): the auction record
+(`TA_WS/securities/search`) and, when it names one, the auction's results XML
+(`/xml/<file>.xml`), two GETs through one breaker, cross-checked against each
+other before the one write; a redirect, a non-200, an oversized body or a
+disagreement leaves no row.
 
 ### Bank sync
 

@@ -29,6 +29,7 @@ import { todayYMD } from "../common/date-utils";
 import { ParseCalendarDatePipe } from "../common/pipes/parse-calendar-date.pipe";
 import { tr } from "../i18n/translate";
 import { SeriesFetchError } from "./bond-adapter";
+import { BondAuctions, BondAuctionsService } from "./bond-auctions.service";
 import { BondCatalogService, BondProgramSummary } from "./bond-catalog.service";
 import {
   BondDataInconsistentCode,
@@ -69,6 +70,7 @@ import {
 import { EnterBondSeriesDto } from "./dto/enter-bond-series.dto";
 import { FetchBondSeriesDto } from "./dto/fetch-bond-series.dto";
 import { BondEngineError, BondEngineErrorCode } from "./engine/bond-engine";
+import { AllowPat, NoPat } from "../auth/pat-access/pat-access.decorator";
 
 /**
  * The bond catalog, a linked security's lots valued on a day, and the on-demand
@@ -76,6 +78,7 @@ import { BondEngineError, BondEngineErrorCode } from "./engine/bond-engine";
  * and another user's security answers 404 exactly as an unlinked one does.
  */
 @ApiTags("Bonds")
+@AllowPat()
 @Controller("bonds")
 @UseGuards(AuthGuard("jwt"))
 @ApiBearerAuth()
@@ -87,6 +90,7 @@ export class BondsController {
     private readonly series: BondSeriesService,
     private readonly offers: BondOfferService,
     private readonly holdings: BondHoldingsService,
+    private readonly auctions: BondAuctionsService,
   ) {}
 
   @Get("programs")
@@ -236,6 +240,7 @@ export class BondsController {
   }
 
   @Post("instruments/manual")
+  @NoPat()
   @UseGuards(RolesGuard)
   @Roles("admin")
   @ApiOperation({
@@ -401,6 +406,42 @@ export class BondsController {
     );
   }
 
+  @Get("securities/:securityId/auctions")
+  @Throttle({ default: { ttl: 60_000, limit: 10 } }) // each call reads the issuer's site, like a fetch
+  @ApiOperation({
+    summary: "The auctions a purchase of this security around a date could be",
+    description:
+      "For a country that sells by auction: the auctions of the security's " +
+      "program the official source lists with an issue date within a month of " +
+      "`date`, nearest first, each with the series code a fetch takes and the " +
+      "catalog's `instrumentId` when stored. Read from the issuer when asked, " +
+      "charged against the series fetch allowance, nothing stored. " +
+      "`supported` is false (and nothing is requested) for a country that " +
+      "sells in sale windows.",
+  })
+  @ApiQuery({ name: "date", example: "2026-11-06" })
+  @ApiResponse({ status: 200, description: "The auctions" })
+  @ApiResponse({ status: 400, description: "date is not a calendar date" })
+  @ApiResponse({
+    status: 404,
+    description: "Not the caller's security, or not linked to a bond program",
+  })
+  @ApiResponse({ status: 429, description: "Over the fetch allowance" })
+  @ApiResponse({
+    status: 503,
+    description: "The official source is unavailable",
+  })
+  auctionsFor(
+    @Request() req,
+    @Param("securityId", ParseUUIDPipe) securityId: string,
+    @Query("date", new ParseCalendarDatePipe()) date: string,
+  ): Promise<BondAuctions> {
+    return this.mapSeriesErrors(
+      () => this.auctions.auctionsFor(req.user.id, securityId, date),
+      false,
+    );
+  }
+
   @Get("securities/:securityId/series-holdings")
   @ApiOperation({
     summary: "The series an account holds of this security on a date",
@@ -472,7 +513,9 @@ export class BondsController {
     @Request() req,
     @Param("securityId", ParseUUIDPipe) securityId: string,
     @Query("date", new ParseCalendarDatePipe()) date: string,
-    @Query("quantity", new ParseBondQuantityPipe()) quantity: number,
+    // `string`, not `number`: a pipe of ours checks text, and a `number`
+    // parameter ends in Nest's ParseIntPipe (ParseBondQuantityPipe).
+    @Query("quantity", new ParseBondQuantityPipe()) quantity: string,
     @Query("bondInstrumentId", new ParseUUIDPipe()) bondInstrumentId: string,
     @Query("accountId", new ParseUUIDPipe()) accountId: string,
     @Query("excludeTransactionId", new ParseUUIDPipe({ optional: true }))
@@ -485,7 +528,7 @@ export class BondsController {
         accountId,
         bondInstrumentId,
         date,
-        quantity,
+        Number(quantity),
         excludeTransactionId,
       ),
     );
@@ -584,6 +627,8 @@ export const BOND_ERROR_FALLBACKS: Readonly<
   TERMS_NOT_FOUND: (p) => `No terms version is stored for series ${p.series}`,
   TERMS_VERSION_NOT_FOUND: (p) =>
     `Terms version ${p.version} is not stored for series ${p.series}`,
+  BENCHMARK_UNIT_MISMATCH: (p) =>
+    `The benchmark ${p.benchmarkId} is stored as ${p.unit}, but the terms read it as ${p.expected}`,
   TERMS_MISMATCH: (p) =>
     `Terms version ${p.version} of series ${p.series} describe ${p.claimedSeries} in ${p.claimedCurrency}, but the instrument is ${p.storedSeries} in ${p.storedCurrency}`,
 };

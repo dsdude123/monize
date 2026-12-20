@@ -32,11 +32,13 @@ describe("ScheduledTransactionsController", () => {
       findUpcoming: jest.fn(),
       findEffectiveOccurrences: jest.fn(),
       findOne: jest.fn(),
+      findOneForClient: jest.fn(),
       update: jest.fn(),
       remove: jest.fn(),
       post: jest.fn(),
       skip: jest.fn(),
       getLoanProjectionAnchor: jest.fn(),
+      previewAmountEstimate: jest.fn(),
       projectLoanOccurrences: jest.fn(),
       findOverrides: jest.fn(),
       hasOverrides: jest.fn(),
@@ -91,7 +93,32 @@ describe("ScheduledTransactionsController", () => {
       const result = await controller.create(mockReq, dto as any);
 
       expect(result).toEqual(expected);
-      expect(mockService.create).toHaveBeenCalledWith("user-1", dto);
+      // The owner's own write: not a delegate's (INV-RULE-001).
+      expect(mockService.create).toHaveBeenCalledWith("user-1", dto, {
+        actorIsDelegate: false,
+      });
+    });
+  });
+
+  describe("create() by a delegate (issue #2096)", () => {
+    it("saves no estimate a delegate asked for", async () => {
+      const actingReq = {
+        user: { id: "owner-1", isActing: true, delegationId: "g1" },
+      };
+      mockService.create.mockResolvedValue({ id: "st-1" });
+
+      await controller.create(actingReq, {
+        name: "Gas",
+        amountIsEstimated: true,
+      } as any);
+
+      expect(mockService.create).toHaveBeenCalledWith(
+        "owner-1",
+        { name: "Gas" },
+        // Recorded as a delegate's write, so its automatic posting skips the
+        // owner's structural rules (INV-RULE-001).
+        { actorIsDelegate: true },
+      );
     });
   });
 
@@ -120,6 +147,39 @@ describe("ScheduledTransactionsController", () => {
 
       expect(result).toEqual([{ id: "st-2", accountId: "a2" }]);
       expect(delegationMock.readableAccountIds).toHaveBeenCalledWith("g1");
+    });
+
+    it("withholds when and how often the owner paid from a delegate (issue #2096)", async () => {
+      const actingReq = {
+        user: { id: "owner-1", isActing: true, delegationId: "g1" },
+      };
+      const amountEstimate = {
+        status: "estimated",
+        months: { "2026-12": { amount: -120, basis: "recent" } },
+        paymentCount: 7,
+        levelPaymentCount: 5,
+        levelRule: "year",
+        latestPaymentDate: "2026-10-15",
+      };
+      mockService.findAll.mockResolvedValue([
+        { id: "st-1", accountId: "a1", amountEstimate },
+      ]);
+      delegationMock.readableAccountIds.mockResolvedValue(["a1"]);
+
+      const [row] = (await controller.findAll(actingReq)) as any[];
+
+      expect(row.amountEstimate).toEqual({
+        ...amountEstimate,
+        paymentCount: null,
+        levelPaymentCount: null,
+        latestPaymentDate: null,
+      });
+      // The owner's own read is untouched.
+      mockService.findAll.mockResolvedValue([
+        { id: "st-1", accountId: "a1", amountEstimate },
+      ]);
+      const [own] = (await controller.findAll(mockReq)) as any[];
+      expect(own.amountEstimate.paymentCount).toBe(7);
     });
 
     it("keeps a transfer where the delegate holds the recipient side", async () => {
@@ -156,6 +216,56 @@ describe("ScheduledTransactionsController", () => {
           transferAccountId: "a2",
         },
       ]);
+    });
+  });
+
+  describe("a split paying an account the delegate can read (issue #2365)", () => {
+    const actingReq = {
+      user: { id: "owner-1", isActing: true, delegationId: "g1" },
+    };
+    const payCheque = {
+      id: "st-1",
+      accountId: "hidden",
+      account: { id: "hidden", name: "Owner Chequing", currentBalance: 98765 },
+      name: "Pay",
+      amount: 4000,
+      currencyCode: "USD",
+      isSplit: true,
+      isTransfer: false,
+      transferAccountId: null,
+      splits: [
+        { categoryId: "salary", transferAccountId: null, amount: 5000 },
+        { transferAccountId: "shared", amount: -600 },
+        { transferAccountId: "other", amount: -400 },
+      ],
+    };
+
+    it.each(["findAll", "findDue", "findUpcoming"] as const)(
+      "%s shows its own line and nothing else of the split",
+      async (method) => {
+        mockService[method].mockResolvedValue([payCheque]);
+        delegationMock.readableAccountIds.mockResolvedValue(["shared"]);
+
+        const result = await controller[method](actingReq, 30);
+
+        expect(result).toHaveLength(1);
+        expect(result[0]).toMatchObject({
+          id: "st-1",
+          amount: -600,
+          account: { id: "hidden", name: "Hidden account" },
+          splits: [{ transferAccountId: "shared", amount: -600 }],
+        });
+        expect(JSON.stringify(result)).not.toMatch(
+          /Owner Chequing|98765|salary|5000|4000|other/,
+        );
+      },
+    );
+
+    it("stays hidden when no line pays a readable account", async () => {
+      mockService.findAll.mockResolvedValue([payCheque]);
+      delegationMock.readableAccountIds.mockResolvedValue(["elsewhere"]);
+
+      expect(await controller.findAll(actingReq)).toEqual([]);
     });
   });
 
@@ -236,43 +346,45 @@ describe("ScheduledTransactionsController", () => {
     });
 
     /**
-     * The occurrence payload carries `accountId` / `transferAccountId` /
-     * `isTransfer` precisely so the delegate filter can work on it, exactly as it
-     * does on a schedule list.
+     * The service narrows occurrences itself: it holds each one's transfer
+     * lines, which the payload does not carry (issue #2365).
      */
-    it("hides an occurrence on an account the delegate cannot read", async () => {
-      mockService.findEffectiveOccurrences.mockResolvedValue([
-        {
-          scheduledTransactionId: "st-1",
-          accountId: "readable",
-          isTransfer: false,
-        },
-        {
-          scheduledTransactionId: "st-2",
-          accountId: "hidden",
-          isTransfer: false,
-        },
-      ]);
+    it("hands the service the accounts the delegate can read", async () => {
+      mockService.findEffectiveOccurrences.mockResolvedValue([]);
       delegationMock.readableAccountIds.mockResolvedValue(["readable"]);
 
-      const result = (await controller.findOccurrences(
+      await controller.findOccurrences(
         { user: { id: "user-1", isActing: true, delegationId: "del-1" } },
         { through: "2026-11-30" },
-      )) as { scheduledTransactionId: string }[];
+      );
 
-      expect(result.map((r) => r.scheduledTransactionId)).toEqual(["st-1"]);
+      expect(mockService.findEffectiveOccurrences).toHaveBeenCalledWith(
+        "user-1",
+        {
+          through: "2026-11-30",
+          maxPerSchedule: undefined,
+          delegateReadable: new Set(["readable"]),
+        },
+      );
     });
   });
 
   describe("findOne()", () => {
-    it("delegates to service.findOne with userId and id", async () => {
-      const expected = { id: "st-1", payeeId: "p1" };
-      mockService.findOne.mockResolvedValue(expected);
+    it("delegates to service.findOneForClient with userId and id", async () => {
+      const expected = {
+        id: "st-1",
+        payeeId: "p1",
+        anyOccurrenceAutoPosts: false,
+      };
+      mockService.findOneForClient.mockResolvedValue(expected);
 
       const result = await controller.findOne(mockReq, "st-1");
 
       expect(result).toEqual(expected);
-      expect(mockService.findOne).toHaveBeenCalledWith("user-1", "st-1");
+      expect(mockService.findOneForClient).toHaveBeenCalledWith(
+        "user-1",
+        "st-1",
+      );
     });
   });
 
@@ -285,7 +397,28 @@ describe("ScheduledTransactionsController", () => {
       const result = await controller.update(mockReq, "st-1", dto as any);
 
       expect(result).toEqual(expected);
-      expect(mockService.update).toHaveBeenCalledWith("user-1", "st-1", dto);
+      expect(mockService.update).toHaveBeenCalledWith("user-1", "st-1", dto, {
+        actorIsDelegate: false,
+      });
+    });
+
+    it("drops a delegate's estimate toggle and says the editor is a delegate (issue #2096)", async () => {
+      const actingReq = {
+        user: { id: "owner-1", isActing: true, delegationId: "g1" },
+      };
+      mockService.update.mockResolvedValue({ id: "st-1" });
+
+      await controller.update(actingReq, "st-1", {
+        name: "Gas",
+        amountIsEstimated: true,
+      } as any);
+
+      expect(mockService.update).toHaveBeenCalledWith(
+        "owner-1",
+        "st-1",
+        { name: "Gas" },
+        { actorIsDelegate: true },
+      );
     });
   });
 
@@ -348,6 +481,68 @@ describe("ScheduledTransactionsController", () => {
         actorIsNotOwner: true,
         occurrencePin: PIN,
       });
+    });
+  });
+
+  describe("previewAmountEstimate()", () => {
+    it("delegates to the service with the caller's id and the matched basis", async () => {
+      const expected = { status: "no-history", months: {} };
+      mockService.previewAmountEstimate.mockResolvedValue(expected);
+
+      const result = await controller.previewAmountEstimate(mockReq, "acc-1", {
+        payeeId: "payee-1",
+        categoryId: "cat-1",
+      });
+
+      expect(result).toBe(expected);
+      expect(mockService.previewAmountEstimate).toHaveBeenCalledWith(
+        mockReq.user.id,
+        {
+          accountId: "acc-1",
+          payeeId: "payee-1",
+          categoryId: "cat-1",
+          transferAccountId: null,
+          originalCurrencyCode: null,
+        },
+      );
+    });
+
+    it("passes a foreign bill's entry currency through (issue #2458)", async () => {
+      mockService.previewAmountEstimate.mockResolvedValue({});
+
+      await controller.previewAmountEstimate(mockReq, "acc-1", {
+        payeeId: "payee-1",
+        categoryId: "cat-1",
+        originalCurrencyCode: "USD",
+      });
+
+      expect(mockService.previewAmountEstimate).toHaveBeenCalledWith(
+        mockReq.user.id,
+        expect.objectContaining({ originalCurrencyCode: "USD" }),
+      );
+    });
+
+    it("passes a transfer's destination and frequency through (issue #2164)", async () => {
+      mockService.previewAmountEstimate.mockResolvedValue({});
+
+      await controller.previewAmountEstimate(mockReq, "acc-1", {
+        transferAccountId: "acc-card",
+        frequency: "MONTHLY" as never,
+        nextDueDate: "2026-11-26",
+      });
+
+      expect(mockService.previewAmountEstimate).toHaveBeenCalledWith(
+        mockReq.user.id,
+        {
+          accountId: "acc-1",
+          payeeId: null,
+          categoryId: null,
+          transferAccountId: "acc-card",
+          frequency: "MONTHLY",
+          nextDueDate: "2026-11-26",
+          originalCurrencyCode: null,
+        },
+      );
     });
   });
 
@@ -568,6 +763,22 @@ describe("ScheduledTransactionsController", () => {
         "user-1",
         "st-1",
         dto,
+        { actorIsDelegate: false },
+      );
+    });
+
+    it("marks an override an acting delegate writes (INV-RULE-001)", async () => {
+      mockService.createOverride.mockResolvedValue({ id: "ov-1" });
+      await controller.createOverride(
+        { user: { id: "owner-1", isActing: true, delegationId: "g1" } },
+        "st-1",
+        { amount: 1 } as any,
+      );
+      expect(mockService.createOverride).toHaveBeenCalledWith(
+        "owner-1",
+        "st-1",
+        { amount: 1 },
+        { actorIsDelegate: true },
       );
     });
   });
@@ -607,6 +818,24 @@ describe("ScheduledTransactionsController", () => {
         "st-1",
         "ov-1",
         dto,
+        { actorIsDelegate: false },
+      );
+    });
+
+    it("tells the service an acting delegate edits the occurrence, from the verified identity", async () => {
+      mockService.updateOverride.mockResolvedValue({ id: "ov-1" });
+      await controller.updateOverride(
+        { user: { id: "owner-1", isActing: true, delegationId: "g1" } },
+        "st-1",
+        "ov-1",
+        { amount: 1 } as any,
+      );
+      expect(mockService.updateOverride).toHaveBeenCalledWith(
+        "owner-1",
+        "st-1",
+        "ov-1",
+        { amount: 1 },
+        { actorIsDelegate: true },
       );
     });
   });

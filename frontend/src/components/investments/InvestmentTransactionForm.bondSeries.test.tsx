@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act, within } from '@/test/render';
 import toast from 'react-hot-toast';
+import { chooseComboboxOption } from '@/test/combobox';
 import { InvestmentTransactionForm } from './InvestmentTransactionForm';
 import { investmentsApi } from '@/lib/investments';
 
@@ -36,6 +37,12 @@ vi.mock('@/lib/format', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/format')>();
   return { ...actual, getCurrencySymbol: () => 'zl' };
 });
+// The fees and taxes editor and the income category picker read the
+// categories; none of these cases is about them.
+vi.mock('@/lib/categories', () => ({
+  categoriesApi: { getAll: vi.fn().mockResolvedValue([]), create: vi.fn() },
+}));
+
 vi.mock('@/lib/investments', () => ({
   investmentsApi: {
     getSecurities: vi.fn(),
@@ -109,16 +116,16 @@ async function openForm(props: Record<string, unknown> = {}) {
   });
 }
 
+/** The Security field lists each fixture by its symbol. */
+const SECURITY_SYMBOLS: Record<string, string> = { 'sec-edo': 'EDO', 'sec-tos': 'TOS', 'sec-stock': 'CDR' };
+
 async function pickSecurity(id: string, action?: string) {
   if (action) {
     await act(async () => {
       fireEvent.change(screen.getByLabelText('Transaction Type'), { target: { value: action } });
     });
   }
-  await waitFor(() => expect(within(screen.getByLabelText('Security')).getAllByRole('option').length).toBeGreaterThan(1));
-  await act(async () => {
-    fireEvent.change(screen.getByLabelText('Security'), { target: { value: id } });
-  });
+  await chooseComboboxOption('Security', `${SECURITY_SYMBOLS[id]} - `);
 }
 
 const seriesSelect = () => screen.findByLabelText('Bond series') as Promise<HTMLSelectElement>;
@@ -190,6 +197,24 @@ describe('InvestmentTransactionForm: the sale period in the series labels', () =
         'EDO0936',
       ]),
     );
+  });
+});
+
+describe('InvestmentTransactionForm: the unit of a program-linked security', () => {
+  it("says what one unit is, from the program's face value, only for a linked security", async () => {
+    api.listBondPrograms.mockResolvedValue(
+      programs.map((p) => ({ ...p, faceValue: '100.00' })),
+    );
+    await openForm();
+    expect(screen.queryByTestId('bond-unit-hint')).toBeNull();
+    await pickSecurity('sec-edo');
+    await waitFor(() =>
+      expect(screen.getByTestId('bond-unit-hint')).toHaveTextContent(
+        'One unit = 100.00 PLN face value',
+      ),
+    );
+    await pickSecurity('sec-stock');
+    await waitFor(() => expect(screen.queryByTestId('bond-unit-hint')).toBeNull());
   });
 });
 

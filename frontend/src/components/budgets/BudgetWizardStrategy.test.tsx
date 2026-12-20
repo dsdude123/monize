@@ -43,6 +43,7 @@ describe('BudgetWizardStrategy', () => {
         suggested: 400,
       },
     ],
+    incomeTransfers: [],
     estimatedMonthlyIncome: 5000,
     totalBudgeted: 400,
     projectedMonthlySavings: 4600,
@@ -106,8 +107,12 @@ describe('BudgetWizardStrategy', () => {
     profile: 'ON_TRACK',
     strategy: 'FIXED',
     analysisResult: mockAnalysisResult,
+    analysisSkipped: false,
     selectedCategories: makeSelectedCategories(),
     selectedTransfers: new Map(),
+    selectedIncomeTransfers: new Map(),
+    buckets: [],
+    bucketsPresetApplied: false,
     budgetName: 'February 2026 Budget',
     budgetType: 'MONTHLY',
     periodStart: '2026-02-01',
@@ -118,6 +123,7 @@ describe('BudgetWizardStrategy', () => {
     alertWarnPercent: 80,
     alertCriticalPercent: 95,
     excludedAccountIds: [],
+    transfersInAsIncome: false,
     isSubmitting: false,
   };
 
@@ -811,6 +817,42 @@ describe('BudgetWizardStrategy', () => {
   });
 
   // --- Excluded accounts counter pluralization ---
+  it('sets the transfers-in-as-income option beside the excluded accounts (issue #2141)', () => {
+    render(
+      <BudgetWizardStrategy
+        state={{ ...defaultState, excludedAccountIds: ['acc-1'] }}
+        updateState={mockUpdateState}
+        accounts={mockAccounts}
+        onNext={mockOnNext}
+        onBack={mockOnBack}
+      />,
+    );
+
+    const toggle = screen.getByLabelText('Count transfers in from excluded accounts as income');
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(toggle);
+    expect(mockUpdateState).toHaveBeenCalledWith({ transfersInAsIncome: true });
+  });
+
+  it('counts income transfer lines with the transfers selected', () => {
+    render(
+      <BudgetWizardStrategy
+        state={{
+          ...defaultState,
+          selectedIncomeTransfers: new Map([
+            ['acc-1', { transferAccountId: 'acc-1', isTransfer: true, isIncome: true, amount: 100 }],
+          ]),
+        }}
+        updateState={mockUpdateState}
+        accounts={mockAccounts}
+        onNext={mockOnNext}
+        onBack={mockOnBack}
+      />,
+    );
+
+    expect(screen.getByText(/and 1 transfers selected/)).toBeInTheDocument();
+  });
+
   it('shows singular account excluded message for 1 excluded account', () => {
     render(
       <BudgetWizardStrategy
@@ -961,5 +1003,40 @@ describe('BudgetWizardStrategy', () => {
     // The subtitle should not contain " - " when institution is null
     const subtitle = screen.getByText('CHECKING');
     expect(subtitle.textContent).not.toContain(' - ');
+  });
+
+  it('starts the float at what the unselected categories and uncategorized spending averaged', () => {
+    const analysis: GenerateBudgetResponse = {
+      ...mockAnalysisResult,
+      categories: [
+        ...mockAnalysisResult.categories.map((c) => ({
+          ...c,
+          categoryType: c.isIncome ? ('income' as const) : ('expense' as const),
+        })),
+        {
+          ...mockAnalysisResult.categories[1],
+          categoryId: 'cat-dining',
+          categoryName: 'Dining',
+          categoryType: 'expense',
+          average: 150.5,
+        },
+      ],
+      uncategorizedOutflows: { average: 49.5, median: 40, monthlyAmounts: [40, 59] },
+    };
+    render(
+      <BudgetWizardStrategy
+        state={{ ...defaultState, analysisResult: analysis }}
+        updateState={mockUpdateState}
+        onNext={mockOnNext}
+        onBack={mockOnBack}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /Add a float/ }));
+
+    // Dining 150.50 is left out; Groceries has a line. Plus 49.50 uncategorized.
+    expect(mockUpdateState).toHaveBeenCalledWith({
+      float: { amount: 200, rolloverType: 'MONTHLY' },
+    });
   });
 });

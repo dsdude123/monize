@@ -27,7 +27,7 @@ import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
 import { createLogger } from '@/lib/logger';
 import { getErrorMessage } from '@/lib/errors';
 import { PAGE_SIZE } from '@/lib/constants';
-import { docsUrl } from '@/lib/docs-links';
+import { useMobileAddAction } from '@/store/mobileAddActionStore';
 
 const logger = createLogger('Institutions');
 
@@ -193,13 +193,16 @@ function InstitutionsContent() {
     0,
   );
 
+  useMobileAddAction(t('page.newInstitution'), openCreate);
+
   return (
     <PageLayout>
       <main className="px-4 sm:px-6 lg:px-12 pt-6 pb-8">
         <PageHeader
           title={t('page.title')}
+          eyebrow={t('page.eyebrow')}
           subtitle={t('page.subtitle')}
-          helpUrl={docsUrl('institutions')}
+          help='institutions'
           actions={<Button onClick={openCreate}>{t('page.newInstitution')}</Button>}
         />
 

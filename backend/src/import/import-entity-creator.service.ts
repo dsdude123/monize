@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { Inject, Injectable, forwardRef } from "@nestjs/common";
 import { EntityManager, IsNull } from "typeorm";
 import { applyOpeningBalanceChange } from "../accounts/accounts.service";
 import {
@@ -7,6 +7,7 @@ import {
   AccountSubType,
 } from "../accounts/entities/account.entity";
 import { Category } from "../categories/entities/category.entity";
+import { CurrenciesService } from "../currencies/currencies.service";
 import { returnedRows } from "../common/db/query-result";
 import { Security } from "../securities/entities/security.entity";
 import {
@@ -16,59 +17,28 @@ import {
   SecurityMappingDto,
 } from "./dto/import.dto";
 import { splitCategoryPath } from "./category-path.util";
+import { assertAccountCurrencyKindIn } from "../accounts/account-currency-kind.util";
+import { assertSecurityCurrencyIsFiatIn } from "../securities/security-currency-kind.util";
+import {
+  IMPORT_CURRENCY_BY_EXCHANGE,
+  importExchangeName,
+} from "../securities/exchange-maps";
 
-/**
- * Map stock exchanges to their primary currency.
- */
-const EXCHANGE_CURRENCY_MAP: Record<string, string> = {
-  // North America
-  NYSE: "USD",
-  NASDAQ: "USD",
-  AMEX: "USD",
-  NYSEARCA: "USD",
-  ARCA: "USD",
-  BATS: "USD",
-  TSX: "CAD",
-  "TSX-V": "CAD",
-  TSXV: "CAD",
-  NEO: "CAD",
-  CSE: "CAD",
-  // Europe
-  LSE: "GBP",
-  LON: "GBP",
-  XETRA: "EUR",
-  FRA: "EUR",
-  FRANKFURT: "EUR",
-  EPA: "EUR",
-  PARIS: "EUR",
-  AMS: "EUR",
-  MIL: "EUR",
-  STO: "SEK",
-  // Asia-Pacific
-  TYO: "JPY",
-  TOKYO: "JPY",
-  HKG: "HKD",
-  HKEX: "HKD",
-  SHA: "CNY",
-  SHE: "CNY",
-  ASX: "AUD",
-  KRX: "KRW",
-  TAI: "TWD",
-  SGX: "SGD",
-  BSE: "INR",
-  NSE: "INR",
-};
-
+/** The trading currency of a mapped security's exchange (`EXCHANGE_TABLE`). */
 function getCurrencyFromExchange(
   exchange: string | null | undefined,
 ): string | null {
   if (!exchange) return null;
-  const normalized = exchange.toUpperCase().replace(/[^A-Z0-9-]/g, "");
-  return EXCHANGE_CURRENCY_MAP[normalized] || null;
+  return IMPORT_CURRENCY_BY_EXCHANGE[importExchangeName(exchange)] || null;
 }
 
 @Injectable()
 export class ImportEntityCreatorService {
+  constructor(
+    @Inject(forwardRef(() => CurrenciesService))
+    private readonly currencies: CurrenciesService,
+  ) {}
+
   async createCategories(
     manager: EntityManager,
     userId: string,
@@ -218,8 +188,8 @@ export class ImportEntityCreatorService {
     parentId: string | null,
   ): Promise<{ id: string; inserted: boolean }> {
     const rows: unknown = await manager.query(
-      `INSERT INTO categories (user_id, name, parent_id, is_income)
-       VALUES ($1, $2, $3, false)
+      `INSERT INTO categories (user_id, name, parent_id, category_type)
+       VALUES ($1, $2, $3, 'expense')
        ON CONFLICT DO NOTHING
        RETURNING id`,
       [userId, name, parentId],
@@ -281,6 +251,10 @@ export class ImportEntityCreatorService {
           targetId;
         continue;
       }
+
+      // INV-CRYPTO-001, before this account's write; a refusal rolls the
+      // whole import back.
+      await assertAccountCurrencyKindIn(manager, accountType, currencyCode);
 
       if (accountType === AccountType.INVESTMENT) {
         const cashAccount = manager.create(Account, {
@@ -347,6 +321,11 @@ export class ImportEntityCreatorService {
         loanMapping.newLoanType === "MORTGAGE"
           ? AccountType.MORTGAGE
           : AccountType.LOAN;
+      await assertAccountCurrencyKindIn(
+        manager,
+        loanType,
+        account.currencyCode,
+      );
       const newLoanAccount = manager.create(Account, {
         userId,
         name: loanMapping.createNewLoan,
@@ -389,6 +368,13 @@ export class ImportEntityCreatorService {
           getCurrencyFromExchange(secMapping.exchange) ||
           secMapping.currencyCode ||
           account.currencyCode;
+        // A security is priced in fiat (INV-CRYPTO-001).
+        await assertSecurityCurrencyIsFiatIn(manager, currencyCode);
+        // A deployment holds only the currencies its users added, and the
+        // exchange may name one nobody has (KLS -> MYR, LSE -> GBP): create it
+        // for this user before the save so the foreign key holds. It joins the
+        // import's transaction (scoped-db re-entrancy), as the .mny import does.
+        await this.currencies.ensureCurrencyForUser(userId, currencyCode);
 
         const newSecurity = new Security();
         newSecurity.userId = userId;

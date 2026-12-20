@@ -5,7 +5,8 @@
   },
   "page": {
     "title": "Ricevute via email",
-    "subtitle": "Leggi le conferme d'ordine da una casella di posta e trasformale in transazioni dettagliate: che cosa è collegato, che cosa ne è stato di ogni email e che cosa aspetta te"
+    "subtitle": "Leggi le conferme d'ordine da una casella di posta e trasformale in transazioni dettagliate: che cosa è collegato, che cosa ne è stato di ogni email e che cosa aspetta te",
+    "eyebrow": "Posta delle ricevute"
   },
   "mailbox": {
     "heading": "Casella di posta",
@@ -93,9 +94,11 @@
         "automatic": "Il controllo interpella l'IA su una ricevuta abbinata che nessun profilo approvato ha saputo leggere per intero, e prepara una bozza di profilo per un mittente che non ne ha."
       },
       "autoApplyLabel": "Applica le proposte automaticamente",
-      "autoApplyHelp": "Disattivato per impostazione predefinita. Una proposta viene applicata senza chiedere solo quando valgono tutte queste condizioni: un profilo approvato ha letto l'intera email, la transazione è stata trovata tramite un numero d'ordine o un riferimento, oppure tramite importo e beneficiario esatti, con un solo candidato, e la proposta torna al centesimo. Una conferma di operazione viene registrata senza chiedere solo quando il suo profilo operazioni è approvato, ha letto l'intera operazione, il prezzo torna con le quote e il totale (un dividendo in contanti che indica solo il suo importo non ha nulla da verificare), e i tuoi conti non contengono già un'operazione uguale. Tutto il resto attende la tua approvazione.",
+      "autoApplyHelp": "Disattivato per impostazione predefinita. Una proposta le cui categorie degli articoli sono state scelte dall'IA attende sempre la tua approvazione. Una proposta viene applicata senza chiedere solo quando valgono tutte queste condizioni: un profilo approvato ha letto l'intera email, la transazione è stata trovata tramite un numero d'ordine o un riferimento, oppure tramite importo e beneficiario esatti, con un solo candidato, e la proposta torna al centesimo. Una conferma di operazione viene registrata senza chiedere solo quando il suo profilo operazioni è approvato, ha letto l'intera operazione, il prezzo torna con le quote e il totale (un dividendo in contanti che indica solo il suo importo non ha nulla da verificare), e i tuoi conti non contengono già un'operazione uguale. Tutto il resto attende la tua approvazione.",
       "profileLimitLabel": "Conta le proposte dei profili nel limite giornaliero dell'IA",
-      "profileLimitHelp": "Attivo per impostazione predefinita: una modifica che un profilo propone da un'email conta nel limite giornaliero di modifiche proposte dall'IA, come qualsiasi altra proposta dell'IA. Disattivalo quando un grande lotto di email salvate esaurirebbe il limite. Solo le proposte dei profili sono esentate; ogni proposta attende comunque la tua approvazione."
+      "profileLimitHelp": "Attivo per impostazione predefinita: una modifica che un profilo propone da un'email conta nel limite giornaliero di modifiche proposte dall'IA, come qualsiasi altra proposta dell'IA. Disattivalo quando un grande lotto di email salvate esaurirebbe il limite. Solo le proposte dei profili sono esentate; ogni proposta attende comunque la tua approvazione.",
+      "attachPdfsLabel": "Allega le ricevute PDF alla transazione dopo l'approvazione",
+      "attachPdfsHelp": "Attivo per impostazione predefinita: quando approvi la proposta di un'email, i PDF che contiene (una fattura, una conferma d'ordine) vengono riletti dalla casella e allegati alla transazione. Vengono allegate solo le email lette mentre questa opzione è attiva; disattivarla non allega più nulla di nuovo."
     },
     "status": {
       "lastPolled": "Ultimo controllo",
@@ -200,6 +203,7 @@
     "columns": {
       "name": "Profilo",
       "status": "Stato",
+      "type": "Tipo",
       "payee": "Beneficiario",
       "actions": "Azioni"
     },
@@ -256,7 +260,8 @@
       "later": "Non ora"
     },
     "reparse": "Rianalizza le email ({count})",
-    "kindTrade": "Operazioni di borsa",
+    "kindTrade": "Operazione di borsa",
+    "kindOrder": "Ricevuta d'ordine",
     "discardIgnore": "Ignora le sue email",
     "discardDelete": "Elimina le sue email"
   },
@@ -285,6 +290,17 @@
     "saveFailed": "Impossibile salvare il profilo",
     "conflict": "Questo profilo è stato modificato altrove da quando l'hai aperto. Ricaricalo per vedere la versione attuale. Le tue modifiche qui non sono salvate.",
     "conflictReload": "Ricarica il profilo",
+    "required": {
+      "heading": "Il profilo non può ancora essere salvato. Correggi prima questi punti:",
+      "item": "{field}: {problem}",
+      "nameMissing": "Inserisci un nome per il profilo.",
+      "domainsMissing": "Inserisci almeno un dominio mittente, ad esempio shop.example.com.",
+      "domainsInvalid": "Non è un nome di dominio: {values}. Inserisci domini come shop.example.com, uno per riga.",
+      "domainsTooMany": "Inserisci al massimo {max} domini mittente.",
+      "subjectTooMany": "Inserisci al massimo {max} parole dell'oggetto.",
+      "subjectTooLong": "Ogni parola dell'oggetto può avere al massimo {max} caratteri.",
+      "server": "Il server ha rifiutato questo campo. Il motivo è sotto il modulo."
+    },
     "patterns": {
       "sourceLabel": "Origine delle righe",
       "sourceHint": "Con quale rappresentazione dell'email vengono confrontati i modelli seguenti. Testo è la parte di testo dell'email, una riga per ogni a capo. HTML legge la parte HTML: ogni blocco e ogni cella di tabella diventa una riga a sé, così il nome di un prodotto che il testo divide su più righe resta intero. La vista Righe dell'email mostra esattamente ciò che fornisce ogni origine.",
@@ -391,10 +407,10 @@
         "waitIfLineHint": "Un'email con una di queste righe viene trattenuta e riletta più tardi, come un eseguito parziale."
       },
       "fieldsHeading": "L'operazione",
-      "fieldsHelp": "Il tipo di operazione, il simbolo e un totale o un prezzo sono obbligatori, e anche il numero di quote tranne che per un dividendo in contanti. Il tipo si legge dal suo testo: Dividend o Distribution è un dividendo in contanti, Reinvest o DRIP un dividendo reinvestito, altrimenti Buy o Sell. Ogni campo accetta modelli, uno per riga, provati in ordine.",
+      "fieldsHelp": "Il tipo di operazione, il titolo e un totale o un prezzo sono obbligatori, e anche il numero di quote tranne che per un dividendo in contanti. Il tipo si legge dal suo testo: Dividend o Distribution è un dividendo in contanti, Reinvest o DRIP un dividendo reinvestito, altrimenti Buy o Sell. Ogni campo accetta modelli, uno per riga, provati in ordine.",
       "fields": {
         "tradeAction": "Modelli del tipo di operazione",
-        "tradeSymbol": "Modelli del simbolo",
+        "tradeSymbol": "Modelli del titolo",
         "tradeQuantity": "Modelli del numero di quote",
         "tradeTotal": "Modelli del totale dell'operazione",
         "tradePrice": "Modelli del prezzo per quota",
@@ -406,7 +422,7 @@
       "amountsHelp": "Il totale è l'importo eseguito, commissione inclusa per un acquisto o un dividendo reinvestito; per un dividendo in contanti è l'importo pagato. Il prezzo (per un dividendo, l'importo per azione) serve da verifica e, con il numero di quote, dà il totale quando l'email non lo indica. Un importo che nomina la sua valuta (US$, C$, USD, €) fissa anche la valuta dell'operazione.",
       "rulesHeading": "Regole del conto",
       "rulesHelp": "Su quale conto viene registrata l'operazione. Le regole vengono provate in ordine sul testo del conto letto dai modelli del conto, e vince la prima che si applica; {star} è qualsiasi testo. Una regola con valuta si applica solo a un'operazione in quella valuta, quindi due conti che il broker scrive allo stesso modo, come un RRSP in CAD e uno in USD mostrati entrambi come RRSP, sono due regole con lo stesso testo e valute diverse. Se l'email non riporta alcun testo del conto, può applicarsi solo una regola con testo {star}. Il conto predefinito copre il resto.",
-      "currencyOrder": "La valuta dell'operazione si ricava, in ordine: dall'importo stesso quando ne nomina una (US$, C$, USD, €), poi dal primo indicatore di valuta qui sotto che corrisponde a una riga dell'email, poi dalla valuta del tuo titolo per quel simbolo. Una regola con valuta non tira mai a indovinare: se nessuno dei tre indica la valuta, l'email ti aspetta invece di essere registrata su uno dei conti.",
+      "currencyOrder": "La valuta dell'operazione si ricava, in ordine: dall'importo stesso quando ne nomina una (US$, C$, USD, €), poi dal primo indicatore di valuta qui sotto che corrisponde a una riga dell'email, poi dalla valuta del tuo titolo. Una regola con valuta non tira mai a indovinare: se nessuno dei tre indica la valuta, l'email ti aspetta invece di essere registrata su uno dei conti.",
       "ruleMatchLabel": "Testo del conto della regola {rule}",
       "ruleMatchPlaceholder": "Testo del conto, come RRSP",
       "ruleCurrencyLabel": "Valuta della regola {rule}",
@@ -449,6 +465,42 @@
       "ignoreHelp": "Ogni email che corrisponde a questo profilo viene ignorata all'arrivo: non propone nulla. Per i mittenti con le cui email non vuoi mai avere a che fare.",
       "deleteHelp": "Ogni email che corrisponde a questo profilo viene eliminata da Monize all'arrivo (resta nella tua casella di posta). Un'email eliminata non può essere recuperata.",
       "noReading": "Questo profilo non legge nulla, quindi non servono modelli, categorie né abbinamento. I domini dei mittenti e le parole dell'oggetto qui sopra decidono quali email prende."
+    },
+    "preview": {
+      "label": "Anteprima dell'email",
+      "show": "Mostra l'email",
+      "hide": "Nascondi l'email",
+      "heading": "L'email mentre scrivi il profilo",
+      "help": "Scegli un'email salvata. Ciò che ogni modello legge viene evidenziato nell'email mentre scrivi: il campo che stai modificando in ambra, gli altri in blu. Non viene scritto nulla.",
+      "from": "Da",
+      "subject": "Oggetto",
+      "viewLabel": "Mostra l'email come",
+      "viewHtml": "HTML",
+      "viewText": "Testo",
+      "reading": "Rilettura dell'email...",
+      "upToDate": "Aggiornato",
+      "upToDateUnfinished": "Aggiornato. Le parti del profilo non ancora finite non vengono evidenziate.",
+      "legend": {
+        "label": "Ciò che il profilo ha letto. Scegline uno per trovarlo nell'email.",
+        "items": "{count, plural, one {# elemento} other {# elementi}}",
+        "section": "Sezione degli elementi",
+        "fees": "Commissioni"
+      },
+      "refused": "Le evidenziazioni provengono da una versione precedente del profilo: il server non può leggerlo così com'è ora.",
+      "failed": "Non è stato possibile rileggere l'email, quindi le evidenziazioni provengono da una versione precedente del profilo.",
+      "refusedFirst": "Il server non può leggere il profilo così com'è ora, quindi non è ancora evidenziato nulla.",
+      "failedFirst": "Non è stato possibile leggere l'email con il profilo, quindi non è ancora evidenziato nulla.",
+      "emailFailed": "Impossibile caricare questa email.",
+      "frameTitle": "L'email con evidenziato ciò che legge il profilo",
+      "missingLines": "{count, plural, one {La riga {lines} è evidenziata} other {Le righe {lines} sono evidenziate}} solo nella vista Testo: l'HTML di questa email non {count, plural, one {la contiene} other {le contiene}}.",
+      "noLines": "Questa email non ha righe da leggere.",
+      "noHtmlLines": "Questo profilo legge la parte HTML, e questa email non ne ha.",
+      "linesLabel": "Le righe lette dal profilo, numerate"
+    },
+    "invalidDialog": {
+      "title": "Questo profilo non può ancora essere salvato",
+      "body": "Manca qualcosa che serve al profilo, oppure non è valido. È elencato sotto il modulo. Ciò che leggono le parti finite resta evidenziato nell'email.",
+      "show": "Mostra cosa correggere"
     }
   },
   "problems": {
@@ -513,7 +565,7 @@
       "aiCategories": "Categorie dell'IA",
       "trade": "La sezione dell'operazione",
       "tradeAction": "Modelli del tipo di operazione",
-      "tradeSymbol": "Modelli del simbolo",
+      "tradeSymbol": "Modelli del titolo",
       "tradeQuantity": "Modelli del numero di quote",
       "tradeTotal": "Modelli del totale dell'operazione",
       "tradePrice": "Modelli del prezzo per quota",
@@ -578,7 +630,7 @@
   },
   "test": {
     "heading": "Prova con un'email salvata",
-    "help": "Legge un'email salvata con i modelli qui sopra, salvati o no, e mostra che cosa verrebbe trovato e con quale transazione corrisponderebbe. Non viene scritto nulla.",
+    "help": "Legge l'email scelta nell'anteprima con il profilo così com'è ora, salvato o no, e mostra che cosa verrebbe trovato e con quale transazione corrisponderebbe. Non viene scritto nulla.",
     "loadFailed": "Impossibile caricare le email salvate, quindi non c'è ancora nulla con cui provare.",
     "noReceipts": "Non ci sono ancora email salvate. Controlla prima la casella di posta.",
     "receiptLabel": "Email",
@@ -631,7 +683,7 @@
         "reference": "Riferimento",
         "linkKey": "Chiave di collegamento",
         "action": "Tipo di operazione",
-        "symbol": "Simbolo",
+        "symbol": "Titolo",
         "quantity": "Quote",
         "price": "Prezzo",
         "commission": "Commissione",
@@ -662,7 +714,9 @@
         "amount_payee": "Importo e beneficiario",
         "amount_date": "Importo e data"
       }
-    }
+    },
+    "testing": "Prova di {subject} da {sender} ({date})",
+    "chooseInPreview": "Scegli un'email nell'anteprima per provare il profilo su di essa."
   },
   "parsed": {
     "notFound": "Non trovato",
@@ -738,7 +792,8 @@
     "expired": "Scaduta",
     "pending_ai": "In attesa dell'IA",
     "request_missing": "Richiesta mancante",
-    "component": "In attesa del suo rimborso"
+    "component": "In attesa del suo rimborso",
+    "tracking": "In tracciamento"
   },
   "receipts": {
     "loading": "Caricamento delle email",
@@ -826,6 +881,7 @@
       "approved": "Proposta approvata",
       "approveFailed": "Impossibile approvare la proposta",
       "reprocessed": "Email rielaborata",
+      "reprocessedTracking": "Email rielaborata: abbinata a una transazione, ora la consegna viene tracciata",
       "reprocessFailed": "Impossibile rielaborare l'email",
       "ignored": "Email ignorata",
       "ignoreFailed": "Impossibile ignorare l'email",
@@ -1008,7 +1064,7 @@
       "schema_org": "Non serviva alcun profilo: l'ordine è stato letto dai dati strutturati (schema.org) dell'email.",
       "item_amount_missing": "Un articolo non ha un importo, e l'email non ha un totale unico da assegnargli.",
       "trade_no_action": "Il profilo non ha trovato alcun acquisto, vendita, dividendo o reinvestimento in questa email.",
-      "trade_no_symbol": "Il profilo non ha trovato alcun simbolo di titolo in questa email.",
+      "trade_no_symbol": "Il profilo non ha trovato alcun titolo in questa email.",
       "trade_no_quantity": "Il profilo non ha trovato alcun numero di quote in questa email, che serve per un acquisto, una vendita o un dividendo reinvestito.",
       "trade_no_amount": "Il profilo non ha trovato né un totale né un prezzo in questa email.",
       "trade_no_account": "Il profilo non ha saputo stabilire a quale conto appartiene questa operazione.",
@@ -1080,11 +1136,33 @@
     "tradeTransactionSummary": "{action, select, BUY {Acquisto di {quantity} {symbol} per {total} il {date}.} SELL {Vendita di {quantity} {symbol} per {total} il {date}.} DIVIDEND {Dividendo da {symbol} di {total} il {date}.} REINVEST {Dividendo reinvestito in {quantity} {symbol} per {total} il {date}.} other {{quantity} {symbol} per {total} il {date}.}}",
     "noTradeTransaction": "Ancora nessuna: l'operazione viene registrata quando approvi la proposta, oppure collegata a una già presente nel registro.",
     "candidateShares": "{quantity} quote",
-    "tradeNoCandidates": "Nessuna transazione di investimento di questo conto, tipo di operazione e simbolo entro una settimana dal giorno dell'operazione è libera da collegare. Se hai inserito tu l'operazione, controllane conto e data; altrimenti approva la proposta nella casella di revisione.",
+    "tradeNoCandidates": "Nessuna transazione di investimento di questo conto, tipo di operazione e titolo entro una settimana dal giorno dell'operazione è libera da collegare. Se hai inserito tu l'operazione, controllane conto e data; altrimenti approva la proposta nella casella di revisione.",
     "aiTradeHeading": "Operazione proposta dall'agente IA",
     "aiTradeReader": "Nessuno: l'agente IA la legge come operazione",
     "noAiTradeTransaction": "Nessuna per ora: l'operazione viene registrata quando approvi la proposta dell'agente IA.",
-    "tradeProposalHeading": "Cosa registrerebbe la sua proposta"
+    "tradeProposalHeading": "Cosa registrerebbe la sua proposta",
+    "pdfs": {
+      "heading": "Allegati PDF",
+      "beforeApproval": "{count, plural, one {Questa email contiene # PDF. Viene allegato alla transazione quando approvi la proposta.} other {Questa email contiene # PDF. Vengono allegati alla transazione quando approvi la proposta.}}",
+      "waiting": "{count, plural, one {In attesa della casella: il PDF dell'email viene allegato alla transazione al prossimo controllo della casella.} other {In attesa della casella: i # PDF dell'email vengono allegati alla transazione al prossimo controllo della casella.}}",
+      "switchedOff": "L'allegato dei PDF è disattivato per questa casella, quindi i PDF dell'email non vengono allegati. Attiva Allega le ricevute PDF alla transazione dopo l'approvazione nella scheda Casella di posta per allegarli.",
+      "attached": "{count, plural, one {Il PDF dell'email è allegato alla transazione.} other {I # PDF dell'email sono allegati alla transazione.}}",
+      "reasons": {
+        "attachment_cap": "Non tutti i PDF sono stati allegati: la transazione ha già tutti gli allegati che può contenere. Rimuovi uno dei suoi allegati, poi premi Allega di nuovo.",
+        "part_rejected": "Non tutti i PDF sono stati allegati: un file superava 10 MB, non era un PDF o non corrispondeva più all'email come era stata letta la prima volta. Scaricalo dall'email e allegalo a mano alla transazione.",
+        "message_gone": "L'email non è più nella cartella della casella (eliminata o spostata), quindi i suoi PDF non si sono potuti rileggere. Rimettila nella cartella e premi Allega di nuovo oppure, se la hai ancora altrove o il mittente può reinviarla, allega a mano i suoi PDF alla transazione.",
+        "mailbox_unreachable": "La casella non è stata raggiungibile dopo diversi tentativi, quindi i PDF non sono stati allegati. Controlla la connessione della casella, poi premi Allega di nuovo."
+      },
+      "statusFallback": {
+        "partial": "Non tutti i PDF sono stati allegati.",
+        "unavailable": "Non è stato possibile rileggere i PDF dalla casella.",
+        "failed": "Non è stato possibile allegare i PDF."
+      },
+      "attachAgain": "Allega di nuovo",
+      "attachRan": "La casella è stata riletta; questa email mostra l'esito.",
+      "attachBusy": "La casella è in fase di controllo; i PDF vengono allegati al termine di quel controllo.",
+      "attachFailed": "Non è stato possibile allegare di nuovo i PDF."
+    }
   },
   "picker": {
     "heading": "Scegli la transazione",
@@ -1142,7 +1220,7 @@
   "recognize": {
     "title": "Riconosci con l'IA",
     "tradeTitle": "Riconosci come operazione con l'IA",
-    "tradeMessage": "L'IA leggerà questa email come conferma di un'operazione di intermediazione e proporrà la transazione di investimento che riporta (conto, acquisto, vendita, dividendo in contanti o dividendo reinvestito, simbolo, quote e totale). Non viene salvato nulla finché non approvi.",
+    "tradeMessage": "L'IA leggerà questa email come conferma di un'operazione di intermediazione e proporrà la transazione di investimento che riporta (conto, acquisto, vendita, dividendo in contanti o dividendo reinvestito, titolo, quote e totale). Non viene salvato nulla finché non approvi.",
     "tradeConfirm": "Riconosci come operazione",
     "transactionSummary": "{date}, {amount}, {payee}",
     "noPayee": "nessun beneficiario",
@@ -1172,7 +1250,8 @@
       "overview": "Panoramica",
       "emails": "Email",
       "profiles": "Profili",
-      "mailbox": "Casella di posta"
+      "mailbox": "Casella di posta",
+      "deliveries": "Consegne"
     },
     "demoRestricted": {
       "heading": "Limitato in modalità demo",
@@ -1202,6 +1281,7 @@
       "body": "La richiesta non è riuscita, quindi nulla qui va considerato vuoto. Riprova.",
       "retry": "Riprova"
     },
+    "emailCount": "{count, plural, one {{formatted} email} other {{formatted} email}}",
     "mailbox": {
       "title": "Casella di posta",
       "none": "Nessuna casella di posta è ancora collegata.",
@@ -1222,29 +1302,36 @@
       "lastError": "Ultimo errore: {error}"
     },
     "emails": {
-      "title": "Email",
-      "stored": "salvate",
-      "processable": "{count, plural, one {# email può essere elaborata di nuovo} other {# email possono essere elaborate di nuovo}}.",
+      "title": "Email salvate",
       "open": "Apri le email"
     },
+    "processable": {
+      "title": "Rielaborabili",
+      "help": "Email in attesa di essere lette, o ancora senza un risultato che un nuovo profilo o una nuova transazione possono ancora cambiare."
+    },
     "proposals": {
-      "title": "Proposte",
-      "waiting": "in attesa della tua approvazione",
+      "title": "Proposte in attesa",
       "review": "Rivedi le proposte",
       "open": "Apri la posta di revisione IA"
     },
     "profiles": {
-      "title": "Profili",
-      "approved": "approvati",
-      "drafts": "{count, plural, one {# bozza attende la tua approvazione} other {# bozze attendono la tua approvazione}}.",
+      "title": "Profili approvati",
+      "drafts": "{count, plural, one {{formatted} bozza attende la tua approvazione} other {{formatted} bozze attendono la tua approvazione}}.",
       "manage": "Apri i profili"
+    },
+    "status": {
+      "title": "Email per stato",
+      "total": "Salvate",
+      "tooltip": "{count} ({share} delle email salvate)",
+      "none": "Non ci sono ancora email salvate.",
+      "noneBody": "Le email compaiono qui dopo la lettura della casella di posta o l'importazione di email archiviate."
     },
     "uncovered": {
       "title": "Mittenti senza profilo",
       "help": "Questi mittenti hanno inviato email che nessun profilo legge. Crea un profilo per uno di loro: la guida nella scheda Profili ti accompagna passo dopo passo.",
       "none": "Ogni mittente delle email salvate è coperto da un profilo.",
-      "row": "{domain} ({count, plural, one {# email} other {# email}})",
-      "create": "Crea un profilo"
+      "create": "Crea un profilo",
+      "createFor": "Crea un profilo per {domain}"
     }
   },
   "wizard": {
@@ -1428,12 +1515,16 @@
     "proposalPrice": "Prezzo: {price} per azione",
     "proposalDividendPerShare": "Importo per azione: {price}",
     "proposalCommission": "Commissione: {commission}",
+    "proposalGross": "Dividendo lordo, prima di commissioni e imposte: {amount}",
+    "proposalFee": "Commissione: {amount}",
+    "proposalTax": "Imposta: {amount}",
+    "proposalChargeDetail": "{kind, select, TAX {Imposta} other {Commissione}}: {amount} ({detail})",
     "proposalReview": "Nulla viene registrato finché non approvi.",
     "proposalReviewLink": "Controllala nella posta in arrivo",
     "aiWaiting": "L'agente IA non ha ancora proposto l'operazione. La sua proposta comparirà qui e nella casella delle revisioni.",
     "aiBooked": "Registrata dalla proposta dell'agente IA: vedi la transazione sopra.",
     "aiNoProposal": "Nessuna proposta dell'agente IA è in attesa per questa email.",
-    "currencyFrom": "Valuta: {currency}, {source, select, amount {indicata dall'importo} marker {da un indicatore di valuta del profilo} other {dal tuo titolo per quel simbolo}}",
+    "currencyFrom": "Valuta: {currency}, {source, select, amount {indicata dall'importo} marker {da un indicatore di valuta del profilo} other {dal tuo titolo}}",
     "bookTo": "Registrata su: {account}",
     "bookToNotTradable": "Registrata su {account}, che non è un conto titoli aperto, quindi l'operazione non può esservi registrata.",
     "bookToUnknown": "Registrata su un conto non presente nel tuo elenco, quindi l'operazione non può esservi registrata."

@@ -36,6 +36,7 @@
     "income": "Einnahmen",
     "expense": "Ausgaben",
     "budgetThisMonth": "Budget diesen Monat",
+    "budgetThisMonthIncludedIn": "Budget diesen Monat, gezählt in {name}",
     "budgetProgress": "{spent} von {budgeted}",
     "transactions": "Buchungen",
     "averageAmount": "Durchschnittsbetrag",
@@ -49,7 +50,9 @@
     "editAria": "Kategorie bearbeiten",
     "collapseAria": "Kategorie-Informationen ausblenden",
     "show": "Kategorie-Informationen anzeigen",
-    "amountUnavailable": "Kein Kurs"
+    "amountUnavailable": "Kein Kurs",
+    "transfer": "Überweisung",
+    "totalTransferred": "Insgesamt überwiesen"
   },
   "accountWidget": {
     "currentBalance": "Aktueller Saldo",
@@ -73,6 +76,7 @@
     "statementDue": "Fälligkeit",
     "closed": "Geschlossen",
     "editAria": "Kontoeinstellungen bearbeiten",
+    "reconcileAria": "Konto abgleichen",
     "collapseAria": "Kontoinformationen ausblenden",
     "showAccountNumber": "Kontonummer anzeigen",
     "hideAccountNumber": "Kontonummer ausblenden",
@@ -85,6 +89,7 @@
     "title": "Buchungen",
     "subtitle": "Verwalten Sie Ihre Einnahmen und Ausgaben",
     "newButton": "+ Neue Buchung",
+    "backToReport": "Zurück zum Bericht",
     "editModal": {
       "editTitle": "Buchung bearbeiten",
       "duplicateTitle": "Buchung duplizieren",
@@ -124,7 +129,10 @@
       "balance": "Saldo",
       "attachments": "Anhänge",
       "status": "Status",
-      "actions": "Aktionen"
+      "statusHelp": "Nicht abgeglichen, Bestätigt oder Abgeglichen sind Schritte zum Abgleich mit einem Kontoauszug. Ungültig storniert eine Buchung, behält aber ihren Datensatz; sie bewegt den Kontostand nicht mehr.",
+      "actions": "Aktionen",
+      "payment": "Zahlung",
+      "deposit": "Einzahlung"
     },
     "sort": {
       "balanceHiddenHint": "Nach Datum sortieren, um den laufenden Saldo zu sehen",
@@ -149,7 +157,11 @@
       "transferTitle": "Überweisung löschen",
       "transactionTitle": "Buchung löschen",
       "transferMessage": "Möchten Sie diese Überweisung wirklich löschen? Beide verknüpften Buchungen werden gelöscht.",
+      "splitLegTitle": "Überweisung aus Aufteilung entfernen",
+      "splitLegMessage": "Diese Überweisung ist eine Zeile einer aufgeteilten Transaktion {hasPayee, select, true {mit {payee} } other {}}vom {date}. Beim Löschen wird nur diese Zeile entfernt und die Aufteilung neu summiert. Die Aufteilung und ihre anderen Zeilen bleiben bestehen.",
       "transactionMessage": "Möchten Sie diese Buchung wirklich löschen? Diese Aktion kann nicht rückgängig gemacht werden.",
+      "investmentTitle": "Investmentbuchung löschen",
+      "investmentMessage": "Dies ist die Geldseite einer Investmentbuchung. Wenn Sie sie löschen, wird auch die Investmentbuchung gelöscht, samt ihrer Wirkung auf Ihre Bestände. Diese Aktion kann nicht rückgängig gemacht werden.",
       "success": "Buchung gelöscht",
       "transferSuccess": "Überweisung gelöscht",
       "error": "Buchung konnte nicht gelöscht werden",
@@ -169,7 +181,8 @@
       "voidDense": "X",
       "pendingDense": "○",
       "pending": "Ausstehend",
-      "cycleTitle": "Klicken, um Status zu wechseln"
+      "cycleTitle": "Klicken, um Status zu wechseln",
+      "closedAccountTitle": "Dieses Konto ist geschlossen. Öffnen Sie es wieder, um den Status einer Buchung zu ändern."
     },
     "row": {
       "viewPayeeTitle": "Details zu {name} anzeigen",
@@ -181,16 +194,53 @@
       "filterByCategory": "Nach {name} filtern",
       "filterByTag": "Nach Tag {name} filtern",
       "transfer": "Überweisung",
-      "transferTitle": "Überweisung {direction} {name}",
+      "transferTitle": "{direction, select, to {Überweisung an {name}} other {Überweisung von {name}}}",
       "split": "Buchungsteil",
       "uncategorized": "Nicht kategorisiert",
       "splitMore": "+{count} weitere",
       "filteredAmountTitle": "Gefilterter Betrag (vollständige Buchung: {amount})",
       "viewButton": "Anzeigen",
       "editButton": "Bearbeiten",
-      "deleteButton": "Löschen"
+      "deleteButton": "Löschen",
+      "viewInAccountTitle": "Klicken, um in {name} anzuzeigen",
+      "splitWithCount": "Aufgeteilt ({count})",
+      "splitTooltipHeading": "{count, plural, one {# Buchungsteil} other {# Buchungsteile}}",
+      "splitTooltipLine": "{label}: {amount}",
+      "splitTooltipLineMemo": "{label}: {amount} ({memo})",
+      "splitAmountUnknown": "Betrag unbekannt",
+      "overBudgetTitle": "Budget überschritten: {percent} verbraucht ({spent} / {budgeted})",
+      "approachingLimitTitle": "Limit fast erreicht: {percent} verbraucht ({remaining} verbleibend)",
+      "overBudgetTitleIn": "{name}: Budget überschritten, {percent} verbraucht ({spent} / {budgeted})",
+      "approachingLimitTitleIn": "{name}: Limit fast erreicht, {percent} verbraucht ({remaining} verbleibend)"
     },
-    "itemNamePlural": "Buchungen"
+    "itemNamePlural": "Buchungen",
+    "folio": {
+      "entriesShown": "{count, plural, one {# Eintrag angezeigt} other {# Einträge angezeigt}}",
+      "legendCleared": "bestätigt",
+      "legendReconciled": "abgeglichen",
+      "markCleared": "b",
+      "markReconciled": "A"
+    },
+    "pebble": {
+      "inspectorLabel": "Ausgewählte Transaktion",
+      "balanceAfter": "Saldo danach",
+      "splits": "Buchungsteile",
+      "splitTags": "Tags des Buchungsteils",
+      "transactionTags": "Tags der Transaktion",
+      "yesterday": "Gestern"
+    },
+    "dayHeading": {
+      "closingBalance": "Kontostand am Tagesende",
+      "continuedPrevious": "Wird auf der vorherigen Seite fortgesetzt",
+      "continuedNext": "Wird auf der nächsten Seite fortgesetzt"
+    },
+    "scheduled": {
+      "badge": "Geplant",
+      "badgeTitle": "Aus Rechnungen & Einzahlungen hochgerechnet. Noch nicht gebucht.",
+      "overdue": "Überfällig",
+      "overdueTitle": "War an diesem Datum fällig und wurde weder gebucht noch übersprungen. Der prognostizierte Saldo berücksichtigt den Betrag morgen.",
+      "optionsTitle": "Diese geplante Zahlung ändern"
+    }
   },
   "row": {
     "copyOptions": {
@@ -212,6 +262,14 @@
     "duplicate": "Duplizieren",
     "scheduleRecurring": "Als wiederkehrend planen",
     "delete": "Löschen"
+  },
+  "provisional": {
+    "label": "Geschätzter Betrag",
+    "tooltip": "Monize hat diesen Betrag beim Import der Gegenseite dieser Überweisung aus dem anderen Konto zum historischen Wechselkurs geschätzt. Er bleibt eine Schätzung, bis die eigene Datei dieses Kontos importiert wird oder Sie den Betrag bestätigen.",
+    "confirmAction": "Betrag bestätigen",
+    "confirmActionTitle": "Diesen Betrag als tatsächlich erhaltenen oder gezahlten Betrag übernehmen",
+    "confirmed": "Betrag bestätigt",
+    "confirmFailed": "Betrag konnte nicht bestätigt werden"
   },
   "filter": {
     "favourites": "Favoriten:",
@@ -250,6 +308,8 @@
       "yes": "Ja",
       "no": "Nein"
     },
+    "allPayeesExcept": "Alle Zahlungsempfänger außer {count}",
+    "onlyNoPayee": "Nur Buchungen ohne Zahlungsempfänger",
     "placeholders": {
       "accounts": "Alle Konten",
       "payees": "Alle Zahlungsempfänger",
@@ -271,6 +331,8 @@
     "chips": {
       "removeAccount": "Filter {name} entfernen",
       "removePayee": "Filter {name} entfernen",
+      "notPayee": "Nicht: {name}",
+      "restorePayee": "{name} wieder anzeigen",
       "removeCategory": "Filter {name} entfernen",
       "removeTag": "Filter {name} entfernen",
       "removeDate": "Datumsfilter entfernen",
@@ -307,9 +369,22 @@
       "yearToDate": "Jahr bis heute",
       "lastYear": "Letztes Jahr",
       "custom": "Benutzerdefiniert"
+    },
+    "budgetFloat": {
+      "all": "Was der Puffer des Budgets zählt",
+      "row": "Was der Puffer des Budgets zählt: {name}",
+      "oneRow": "Eine Kategorie dessen, was der Puffer des Budgets zählt"
     }
   },
   "bulk": {
+    "review": {
+      "whole": "Gilt für die gesamte Buchung einschließlich ausgeblendeter Zeilen: {fields}.",
+      "category": "Die Kategorie ändert sich nur für passende Zeilen.",
+      "tags": "Die Tags ändern sich nur für passende Zeilen.",
+      "match": "Im Bericht",
+      "hidden": "Im Bericht ausgeblendet",
+      "exclude": "Buchung ausschließen"
+    },
     "banner": {
       "selected": "{count, plural, one {# Buchung ausgewählt} other {# Buchungen ausgewählt}}",
       "selectAllMatching": "Alle {count} übereinstimmenden Buchungen auswählen",
@@ -337,13 +412,17 @@
       },
       "notes": {
         "transfer": "Bei Überweisungsbuchungen wird auch die verknüpfte Gegenbuchung aktualisiert.",
-        "split": "Splitbuchungen: die neue Kategorie wird auf ihre Buchungsteile angewendet (bei aktivem Kategoriefilter nur auf die Teile, die dem Filter entsprechen). Überweisungs- und Investitionsteile bleiben unverändert."
+        "split": "Splitbuchungen: die neue Kategorie wird auf ihre Buchungsteile angewendet (bei aktivem Kategoriefilter nur auf die Teile, die dem Filter entsprechen). Überweisungs- und Investitionsteile bleiben unverändert.",
+        "splitTags": "Splitbuchungen: Solange ein Filter nur einige ihrer Buchungsteile anzeigt (ein Kategorie-, Tag- oder Berichtsfilter oder eine Suche), erhalten diese Buchungsteile die Tags und die Splitbuchung behält ihre eigenen. Ohne einen solchen Filter erhält die ganze Splitbuchung die Tags."
       }
     },
     "toasts": {
       "updated": "{count, plural, one {# Buchung aktualisiert} other {# Buchungen aktualisiert}}",
       "skipped": "{count, plural, one {# Buchung übersprungen} other {# Buchungen übersprungen}}",
-      "splitLines": "{count, plural, one {# Buchungsteil neu kategorisiert} other {# Buchungsteile neu kategorisiert}}"
+      "splitLines": "{count, plural, one {# Buchungsteil neu kategorisiert} other {# Buchungsteile neu kategorisiert}}",
+      "updateFailed": "Die Buchungen konnten nicht aktualisiert werden",
+      "deleteFailed": "Die Buchungen konnten nicht gelöscht werden",
+      "timedOut": "Das dauert länger als erwartet und kann noch abgeschlossen werden. Laden Sie die Seite in einer Minute neu, um zu sehen, ob es geklappt hat, bevor Sie es erneut versuchen."
     }
   },
   "form": {
@@ -373,6 +452,9 @@
       "payeeOptional": "Zahlungsempfänger (optional)",
       "categoryOptional": "Kategorie (optional)"
     },
+    "fieldHelp": {
+      "referenceNumber": "Die Bestell-, Scheck- oder Bestätigungsnummer. Tragen Sie hier die Bestellnummer eines Shops ein: E-Mail-Belege ordnet Versand-E-Mails anhand dieser Nummer diesem Einkauf zu, sodass die Lieferung des Pakets an dieser Buchung verfolgt wird."
+    },
     "placeholders": {
       "selectAccount": "Konto auswählen...",
       "selectDestinationAccount": "Zielkonto auswählen...",
@@ -400,6 +482,18 @@
     "submitOptions": "Wählen, was nach dem Erstellen passiert",
     "submitUpdate": "{mode} aktualisieren",
     "submitConvert": "In {mode} umwandeln",
+    "unbalancedSplit": {
+      "title": "Nicht zugewiesener Splitbetrag",
+      "message": "Der Buchungsbetrag lautet {total}, die Splitzeilen ergeben jedoch {splitsTotal}. Damit sind {remaining} nicht zugewiesen.",
+      "question": "Was soll mit dem nicht zugewiesenen Betrag von {remaining} geschehen?",
+      "returnToEditor": "Zurück zu den Splitzeilen und diese bearbeiten",
+      "changeTotal": "Buchungsbetrag in {splitsTotal} ändern",
+      "changeTotalUnavailableForeign": "Nicht verfügbar, solange der Betrag in einer anderen Währung erfasst wird. Ändern Sie stattdessen den Betrag in dieser Währung.",
+      "changeTotalUnavailableZero": "Nicht verfügbar, solange die Splitzeilen null ergeben.",
+      "distribute": "{remaining} anteilig auf die Splitzeilen verteilen",
+      "distributeUnavailable": "Nicht verfügbar, solange eine Zeile eine Investition oder eine Überweisung in einer anderen Währung ist.",
+      "confirm": "OK"
+    },
     "reconciledConfirm": {
       "title": "Abgeglichene Transaktion bearbeiten?",
       "message": "Diese Transaktion ist abgeglichen. Eine Änderung wirkt sich auf einen abgeschlossenen Abgleich aus. Möchten Sie Ihre Änderungen trotzdem speichern?",
@@ -421,7 +515,7 @@
       "optionLabel": "{name} ({currency}) — {owner}"
     },
     "crossOwnerLockedNote": "Die Gegenseite dieser Überweisung liegt in einem Konto, das nicht mehr mit Ihnen geteilt wird. Betrag, Datum und Konten sind gesperrt, aber Sie können die Details dieser Transaktion weiterhin bearbeiten.",
-    "transferCategoryNote": "Optional. Der Transfer zählt weiterhin nicht als Einnahme oder Ausgabe, aber diese Kategorie lässt ihn in der monatlichen Kategorienübersicht erscheinen (z. B. monatliche Investitionsbeiträge).",
+    "transferCategoryNote": "Optional. Die Überweisung zählt weiterhin nicht als Einnahme oder Ausgabe. Eine Überweisungskategorie listet sie in der monatlichen Kategorienübersicht unter dieser Kategorie auf (z. B. monatliche Anlagebeiträge); eine Einnahmen- oder Ausgabenkategorie zählt wie bisher.",
     "amountReceivedNote": "Erhaltener Betrag nach Währungsumrechnung",
     "splitTransaction": "Buchung aufteilen",
     "splitDisabledDuringTour": "Während der geführten Tour nicht verfügbar",
@@ -448,7 +542,9 @@
       "categoryCreateFailed": "Kategorie konnte nicht erstellt werden",
       "tagCreated": "Tag „{name}” erstellt",
       "fxRateRequired": "Geben Sie einen Wechselkurs oder den umgerechneten Betrag ein, bevor Sie eine Fremdwährungstransaktion speichern.",
-      "jointPayeeCreateNotGranted": "Der Kontoinhaber hat Ihnen nicht erlaubt, Zahlungsempfänger zu erstellen. Wählen Sie stattdessen einen vorhandenen Zahlungsempfänger."
+      "jointPayeeCreateNotGranted": "Der Kontoinhaber hat Ihnen nicht erlaubt, Zahlungsempfänger zu erstellen. Wählen Sie stattdessen einen vorhandenen Zahlungsempfänger.",
+      "jointReferenceDataNotOwners": "Ein geteiltes Konto verwendet die Zahlungsempfänger und Kategorien seines Inhabers. Wählen Sie Zahlungsempfänger und Kategorie erneut aus den Listen, die für dieses Konto angezeigt werden.",
+      "jointMoveHasTags": "Tags sind persönlich, daher kann eine Buchung mit Tags nicht in ein geteiltes Konto verschoben werden. Wechseln Sie zurück zu Ihrem eigenen Konto, entfernen Sie die Tags und speichern Sie, dann verschieben Sie sie."
     },
     "ariaHistory": "Letzte Buchungen anzeigen",
     "ariaHistoryForPayee": "Letzte Buchungen für diesen Zahlungsempfänger anzeigen",
@@ -481,12 +577,36 @@
       "expires": "Läuft ab am {date}",
       "loading": "Garantien werden geladen",
       "loadError": "Die Garantien zu dieser Buchung konnten nicht geladen werden.",
-      "empty": "Noch keine Garantien"
+      "empty": "Noch keine Garantien",
+      "linkExisting": "Vorhandene verknüpfen",
+      "link": {
+        "title": "Garantie verknüpfen",
+        "help": "Wählen Sie eine vorhandene Garantie, um sie mit dieser Buchung zu verknüpfen. Eine Garantie gehört zu einem Kauf; eine anderweitig verknüpfte wird hierher verschoben.",
+        "searchPlaceholder": "Garantien durchsuchen",
+        "loadFailed": "Die Garantien konnten nicht geladen werden.",
+        "retry": "Erneut versuchen",
+        "empty": "Keine weiteren Garantien zum Verknüpfen. Fügen Sie stattdessen eine hinzu.",
+        "emptySearch": "Keine Garantien passen zur Suche.",
+        "bought": "Gekauft am {date}",
+        "boughtFrom": "Gekauft am {date} bei {vendor}",
+        "linkedElsewhere": "Mit einem anderen Kauf verknüpft; beim Verknüpfen wird sie hierher verschoben.",
+        "linkRow": "{name} verknüpfen",
+        "linkButton": "Verknüpfen",
+        "hasMore": "Die ersten {count} werden angezeigt. Suchen Sie, um die gewünschte zu finden.",
+        "failed": "Die Garantie konnte nicht verknüpft werden.",
+        "linked": "Garantie verknüpft",
+        "moveTitle": "Garantie verschieben",
+        "moveMessage": "„{name}“ ist mit einem anderen Kauf verknüpft. Stattdessen mit dieser Buchung verknüpfen? Der andere Kauf führt sie dann nicht mehr.",
+        "moveConfirm": "Hierher verschieben"
+      }
     },
-    "conversionLockedNote": "Diese Überweisung gehört zu einer aufgeteilten Transaktion oder zum Konto eines anderen Eigentümers und kann hier nur eine Überweisung bleiben. Ändern Sie sie über die Aufteilung oder löschen Sie sie und erstellen Sie den gewünschten Eintrag."
+    "conversionLockedNote": "Diese Überweisung gehört zu einer aufgeteilten Transaktion oder zum Konto eines anderen Eigentümers und kann hier nur eine Überweisung bleiben. Ändern Sie sie über die Aufteilung oder löschen Sie sie und erstellen Sie den gewünschten Eintrag.",
+    "modeGroupLabel": "Art der Transaktion",
+    "entryHint": "Mit Tab wechseln Sie zwischen den Feldern. Esc schließt."
   },
   "splitEditor": {
     "header": "Details der Buchungsteile",
+    "headerTooltip": "Jede Zeile kann eine Kategorie, eine Überweisung auf ein anderes Konto oder eine Investition sein. Die Zeilen müssen sich zum Gesamtbetrag der Buchung summieren; Gleichmäßig verteilen und Proportional verteilen verteilen den Rest für Sie.",
     "distributeProportionally": "Proportional verteilen",
     "distributeProportionallyTitle": "Den verbleibenden Betrag proportional auf die Buchungsteile verteilen",
     "distributeEvenly": "Gleichmäßig verteilen",
@@ -511,6 +631,9 @@
       "ariaAmountsIn": "Teilbeträge in {code} anzeigen und bearbeiten"
     },
     "splitLabel": "Buchungsteil {number}",
+    "accountForSplit": "Konto für Aufteilung {number}",
+    "transferCategoryForSplit": "Kategorie für Aufteilung {number}",
+    "transferCategoryPlaceholder": "Kategorie (optional)",
     "columns": {
       "type": "Typ",
       "categoryAccount": "Kategorie / Konto",
@@ -547,9 +670,11 @@
     "pricePlaceholder": "Preis",
     "commissionPlaceholder": "Provision",
     "amountOnlyPlaceholder": "Betrag",
+    "grossPlaceholder": "Bruttobetrag",
     "ratePlaceholder": "{to} pro 1 {from}",
     "ariaRate": "Wechselkurs ({to} pro 1 {from})",
     "rateHint": "Stückzahl, Preis und Provision sind in {from}; dieser Kurs rechnet die Zahlungswirkung in {to} um.",
+    "rateHintCharges": "Stückzahl, Preis, Gebühren und Steuern sind in {from}; dieser Kurs rechnet die Zahlungswirkung in {to} um.",
     "rateUnresolved": "Kein Kurs für {from} zu {to} verfügbar. Geben Sie einen ein — ohne ihn lässt sich die Zahlungswirkung nicht ermitteln, und die beiden Währungen sind nicht gleichwertig."
   },
   "charts": {
@@ -568,7 +693,9 @@
       "message": "Alle ausgewählten Konten haben einen Saldo von null, daher gibt es kein Saldodiagramm anzuzeigen."
     },
     "monthlyTotals": {
-      "title": "Monatliche Summen",
+      "titleMonthly": "Monatliche Summen",
+      "titleQuarterly": "Quartalsweise Summen",
+      "titleYearly": "Jährliche Summen",
       "noData": "Keine Buchungsdaten verfügbar",
       "monthlyAvg": "Monatsdurchschnitt",
       "quarterlyAvg": "Quartalsdurchschnitt",
@@ -633,12 +760,16 @@
     "open": "Suchsyntax",
     "title": "Suchsyntax",
     "fields": "Felder: payee, memo, cat, tag, account, ref, amount, date, status, is, has. Wählen Sie ein Beispiel, um es in das Suchfeld zu übernehmen.",
+    "investmentFields": "Felder: symbol, action, memo, account, amount, quantity (qty), price, date, status, has (fees, taxes, charges, memo). Wählen Sie ein Beispiel, um es in das Suchfeld zu übernehmen.",
     "examples": {
       "allWords": "Jedes Wort kommt irgendwo vor",
       "phrase": "Genau diese Wortfolge",
       "exclude": "Alles mit refund ausschließen",
       "fieldContains": "Empfänger enthält costco",
       "fieldExact": "Empfänger ist genau Costco",
+      "groupContains": "Kategoriegruppe enthält Fixkosten; Namen mit Leerzeichen in Anführungszeichen setzen",
+      "noGroup": "Kategorie ohne Gruppe",
+      "groupAnyOf": "Kategoriegruppe ist genau Haushalt oder Reisen; Namen in Anführungszeichen mit | verbinden",
       "reference": "Scheck- oder Referenznummer genau 10",
       "wildcard": "Referenz beginnt mit 10",
       "amountOver": "Betrag über 100",
@@ -647,6 +778,19 @@
       "isSplit": "Aufgeteilte Buchungen",
       "hasAttachment": "Hat einen Anhang",
       "hasWarranty": "Hat eine Garantie"
+    },
+    "investmentExamples": {
+      "anywhere": "Symbol, Wertpapiername, Aktion oder Notiz enthält apple",
+      "hasFees": "Hat eine Gebühr",
+      "hasTaxes": "Hat eine Steuer",
+      "noCharges": "Hat keine Gebühren oder Steuern",
+      "symbol": "Symbol oder Wertpapiername enthält aapl",
+      "action": "Jede Wiederanlage",
+      "quantity": "100 Anteile oder mehr",
+      "priceRange": "Kurs von 10 bis 20",
+      "amountOver": "Gesamtbetrag über 1000",
+      "datePeriod": "Jeder Tag im März 2026",
+      "memo": "Notiz enthält year end"
     }
   },
   "searchInterpretation": {
@@ -656,10 +800,16 @@
     "empty": "{raw} (leer, ignoriert)",
     "status": "Status ist {value}",
     "any": "„{value}“ überall",
+    "listItem": "„{value}“",
+    "anyOf": {
+      "contains": "{field} enthält {values}",
+      "exact": "{field} ist {values}"
+    },
     "fields": {
       "payee": "Empfänger",
       "memo": "Notiz",
       "cat": "Kategorie",
+      "group": "Kategoriegruppe",
       "tag": "Tag",
       "account": "Konto",
       "ref": "Referenz",
@@ -667,7 +817,11 @@
       "date": "Datum",
       "status": "Status",
       "is": "Typ",
-      "has": "Hat"
+      "has": "Hat",
+      "symbol": "Symbol",
+      "action": "Aktion",
+      "quantity": "Anzahl",
+      "price": "Kurs"
     },
     "ops": {
       "contains": "{field} enthält „{value}“",
@@ -684,15 +838,199 @@
       "is": {
         "transfer": "Umbuchungen",
         "split": "Aufgeteilte Buchungen",
-        "uncategorized": "Ohne Kategorie"
+        "uncategorized": "Ohne Kategorie",
+        "provisional": "Geschätzte Beträge"
       },
       "has": {
         "attachment": "Hat einen Anhang",
         "warranty": "Hat eine Garantie",
         "ref": "Hat eine Referenznummer",
         "memo": "Hat eine Notiz",
-        "tag": "Hat einen Tag"
+        "tag": "Hat einen Tag",
+        "fees": "Hat Gebühren",
+        "taxes": "Hat Steuern",
+        "charges": "Hat Gebühren oder Steuern"
       }
     }
+  },
+  "quickAdd": {
+    "button": "Schnellerfassung",
+    "title": "Schnellerfassung",
+    "description": "Geben Sie ein, was Sie ausgegeben, erhalten oder verschoben haben, zum Beispiel 84.37 Loblaws Lebensmittel. Wählen Sie einen beliebigen Teil der Auswertung, um ihn zu ändern.",
+    "inputLabel": "Eingabe",
+    "placeholder": "z. B. 84.37 Loblaws Lebensmittel",
+    "readAs": "Erkannt als",
+    "memoLabel": "Beschreibung:",
+    "reading": "Eingabe wird gelesen...",
+    "readFailed": "Die Eingabe konnte nicht gelesen werden",
+    "tooLong": "Diese Zeile ist zu lang zum Lesen. Kürzen Sie sie, um fortzufahren.",
+    "tryAgain": "Erneut versuchen",
+    "pinRefused": {
+      "title": "Etwas, das Sie gewählt haben, ist nicht mehr verfügbar",
+      "description": "Ein Konto, ein Zahlungsempfänger oder eine Kategorie, die Sie auf einem Chip gewählt haben, wurde inzwischen geschlossen oder gelöscht. Setzen Sie Ihre Änderungen zurück, um die Eingabe erneut auszuwerten.",
+      "clearChanges": "Änderungen zurücksetzen"
+    },
+    "fullForm": "Vollständiges Formular",
+    "save": "Speichern",
+    "saveAndNew": "Speichern & Neu",
+    "saveAndNewDescription": "Speichern und die Zeile für die nächste Eingabe leeren.",
+    "cannotSave": "Diese Eingabe kann so nicht gespeichert werden. Schließen Sie sie mit dem vollständigen Formular ab.",
+    "kinds": {
+      "payment": "Zahlung",
+      "deposit": "Einzahlung",
+      "transfer": "Überweisung"
+    },
+    "fields": {
+      "kind": "Typ"
+    },
+    "chipName": {
+      "typed": "{field}: {value}",
+      "guessed": "{field}: {value}, vermutet",
+      "assumed": "{field}: {value}, nicht eingegeben",
+      "missing": "{field}: fehlt",
+      "matches": "{field}: {value}, {count, plural, one {# Treffer} other {# Treffer}}",
+      "new": "{field}: {value}, neuer Zahlungsempfänger"
+    },
+    "need": {
+      "missing": "Fehlt",
+      "matches": "{count, plural, one {# Treffer} other {# Treffer}}",
+      "new": "Neu"
+    },
+    "cleared": {
+      "payee": "Kein Zahlungsempfänger",
+      "category": "Keine Kategorie"
+    },
+    "editor": {
+      "alternatives": "Weitere Treffer",
+      "done": "Fertig",
+      "categoryPlaceholder": "Kategorie auswählen..."
+    },
+    "balance": {
+      "after": "{account}: jetzt {current}, nach dem Speichern {after}",
+      "movesOn": "{account}: jetzt {current}. Der Kontostand ändert sich am {date}.",
+      "current": "{account}: jetzt {current}",
+      "nowLabel": "Jetzt",
+      "afterLabel": "Nach dem Speichern",
+      "movesOnNote": "Ändert sich am {date}"
+    },
+    "blockers": {
+      "missingAmount": "Geben Sie einen Betrag ein.",
+      "zeroAmount": "Der Betrag darf nicht null sein.",
+      "amountPrecision": "Der Betrag hat mehr Nachkommastellen, als die Währung des Kontos zulässt.",
+      "missingAccount": "Wählen Sie ein Konto.",
+      "ambiguousAccount": "Mehrere Konten passen. Wählen Sie eines aus.",
+      "missingToAccount": "Wählen Sie das Konto, auf das das Geld geht.",
+      "sameAccount": "Eine Überweisung braucht zwei verschiedene Konten.",
+      "amountTooLarge": "Der Betrag ist größer, als eine Buchung aufnehmen kann.",
+      "foreignCurrency": "Der Betrag ist in einer anderen Währung als der des Kontos. Geben Sie ihn im vollständigen Formular ein.",
+      "crossCurrencyTransfer": "Die beiden Konten führen unterschiedliche Währungen. Nutzen Sie für diese Überweisung das vollständige Formular.",
+      "unknown": "Diese Eingabe kann hier nicht gespeichert werden. Schließen Sie sie mit dem vollständigen Formular ab."
+    },
+    "assumedNote": "Das gestrichelte Feld wurde nicht eingegeben. Es wurde für Sie ausgefüllt, bitte prüfen Sie es.",
+    "hints": {
+      "enter": "Enter speichert",
+      "shiftEnter": "Umschalt Enter speichert und beginnt eine neue Erfassung",
+      "tab": "Tab wechselt zwischen den Feldern",
+      "esc": "Esc schließt"
+    }
+  },
+  "deleted": {
+    "title": "Gelöschte Transaktionen",
+    "subtitle": "Eine Aufzeichnung der Transaktionen, die Sie gelöscht haben. Sie ist schreibgeschützt.",
+    "columns": {
+      "date": "Datum",
+      "account": "Konto",
+      "payee": "Zahlungsempfänger",
+      "category": "Kategorie",
+      "amount": "Betrag",
+      "deletedAt": "Gelöscht",
+      "deletedBy": "Gelöscht von",
+      "via": "Über",
+      "status": "Status"
+    },
+    "filters": {
+      "searchPlaceholder": "Nach Zahlungsempfänger, Kategorie oder Beschreibung suchen...",
+      "account": "Konto",
+      "allAccounts": "Alle Konten",
+      "from": "Gelöscht ab",
+      "to": "Gelöscht bis",
+      "showReplaced": "Durch Bearbeitungen ersetzte Zeilen anzeigen"
+    },
+    "by": {
+      "self": "Ich",
+      "delegate": "Ein Bevollmächtigter",
+      "other": "Ein anderer Benutzer"
+    },
+    "via": {
+      "app": "App",
+      "api": "API",
+      "mcp": "MCP",
+      "assistant": "KI-Assistent",
+      "import": "Import",
+      "bank_sync": "Bankabgleich",
+      "system": "System"
+    },
+    "unknown": "Unbekannt",
+    "accountDeleted": "Gelöschtes Konto",
+    "restoredAt": "Wiederhergestellt {date}",
+    "replaced": "Durch eine Bearbeitung ersetzt",
+    "deletedCaption": "Gelöscht {date} von {by} über {via}",
+    "forbiddenTitle": "Nicht verfügbar",
+    "forbiddenBody": "Nur der Kontoinhaber kann gelöschte Transaktionen sehen. Wechseln Sie zurück zu Ihren eigenen Daten, um sie zu sehen.",
+    "loadFailedTitle": "Gelöschte Transaktionen konnten nicht geladen werden",
+    "loadFailedBody": "Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
+    "tryAgain": "Erneut versuchen",
+    "loading": "Gelöschte Transaktionen werden geladen...",
+    "emptyTitle": "Keine gelöschten Transaktionen",
+    "emptyBody": "Transaktionen, die Sie löschen, erscheinen hier.",
+    "itemName": "gelöschte Transaktionen",
+    "count": "{count, plural, one {# gelöschte Transaktion} other {# gelöschte Transaktionen}}",
+    "filteredEmptyTitle": "Keine gelöschten Transaktionen entsprechen diesen Filtern",
+    "filteredEmptyBody": "Ändern oder entfernen Sie die Filter, um mehr zu sehen.",
+    "dateRangeHint": "„Gelöscht ab“ darf nicht nach „Gelöscht bis“ liegen.",
+    "accountsFailed": "Konten konnten nicht geladen werden.",
+    "accountCategoryCaption": "{account} · {category}",
+    "amountWithCode": "{amount} {code}",
+    "viewLink": "Gelöschte Transaktionen anzeigen"
+  },
+  "unsplitCashLeg": {
+    "title": "Aufteilung der Geldbuchung aufheben",
+    "question": "Die Geldseite dieser Wertpapierbuchung ist in Zeilen aufgeteilt, daher kann die Wertpapierbuchung erst geändert oder gelöscht werden, wenn die Aufteilung aufgehoben ist. Diese Zeilen entfernen? Der Betrag bleibt der der Wertpapierbuchung.",
+    "account": "Konto",
+    "date": "Datum",
+    "payee": "Zahlungsempfänger",
+    "amount": "Betrag",
+    "amountUnchanged": "{amount} (unverändert)",
+    "linesRemoved": "Entfernte Zeilen",
+    "categoryLine": "{category}: {amount}",
+    "transferLine": "Überweisung mit {account}: {amount}",
+    "lineWithMemo": "{line} ({memo})",
+    "uncategorized": "Nicht kategorisiert",
+    "transferNote": "Die Buchung einer Überweisungszeile im anderen Konto wird mit ihr gelöscht.",
+    "reconciledNote": "Diese Buchung ist abgeglichen. Das Aufheben der Aufteilung ändert einen abgeschlossenen Abgleich.",
+    "cancel": "Abbrechen",
+    "close": "Schließen",
+    "confirm": "Aufteilung aufheben",
+    "loadFailed": "Fehler beim Laden der Aufteilungszeilen",
+    "success": "Aufteilung der Geldbuchung aufgehoben. Nehmen Sie Ihre Änderung erneut vor.",
+    "failed": "Fehler beim Aufheben der Aufteilung der Geldbuchung",
+    "changedSincePreview": "Diese Buchung wurde geändert, nachdem ihre Zeilen angezeigt wurden, daher wurde nichts entfernt. Prüfen Sie die Zeilen in ihrem jetzigen Stand und wählen Sie erneut Aufteilung aufheben.",
+    "otherAccount": "einem anderen Konto",
+    "progress": "Geldbuchung {current} von {total}",
+    "reconciledLegNote": "Die Buchung in {account}, die mit einer Überweisungszeile gelöscht wird, ist abgeglichen. Ihr Löschen ändert dort einen abgeschlossenen Abgleich."
+  },
+  "unknownAccount": "Unbekannt",
+  "scheduledActions": {
+    "title": "Geplant: {name}",
+    "intro": "Dies ist die Ausführung vom {date} eines Zeitplans unter Rechnungen & Einzahlungen. Sie wurde noch nicht gebucht.",
+    "overdueIntro": "Diese Ausführung war am {date} fällig und wurde noch nicht gebucht oder übersprungen.",
+    "occurrence": "Nur diese Ausführung ändern",
+    "occurrenceHint": "Ändert nur die Ausführung vom {date}, genauso wie das Bearbeiten einer einzelnen Ausführung unter Rechnungen & Einzahlungen.",
+    "schedule": "Den gesamten Zeitplan ändern",
+    "scheduleHint": "Ändert den Zeitplan selbst und damit jede noch ausstehende Ausführung.",
+    "post": "Jetzt buchen",
+    "skip": "Diese Ausführung überspringen",
+    "notOwn": "Dieser Zeitplan gehört dem Inhaber des Kontos. Nur er kann ihn ändern, auf seiner Seite Rechnungen & Einzahlungen.",
+    "loadFailed": "Die geplante Zahlung konnte nicht geöffnet werden. Versuchen Sie es erneut."
   }
 }

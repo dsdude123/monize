@@ -44,8 +44,6 @@ vi.mock('@/hooks/useNumberFormat', async () => {
 });
 vi.mock('@/hooks/useExchangeRates', () => ({
   useExchangeRates: () => ({
-    convert: (amount: number, _from: string, _to?: string) => amount,
-    convertToDefault: (amount: number, _currency: string) => amount,
     defaultCurrency: 'CAD',
   }),
 }));
@@ -57,8 +55,8 @@ const STABLE_RESOLVED_RANGE = { start: '2024-01-01', end: '2025-01-01' };
 const STABLE_SET_DATE_RANGE = vi.fn();
 const STABLE_SET_START = vi.fn();
 const STABLE_SET_END = vi.fn();
-vi.mock('@/hooks/useDateRange', () => ({
-  useDateRange: () => ({
+vi.mock('@/hooks/useReportPeriod', () => ({
+  useReportPeriod: () => ({
     dateRange: '1y',
     setDateRange: STABLE_SET_DATE_RANGE,
     startDate: '',
@@ -103,13 +101,19 @@ const mockGetTransactions = vi.fn();
 const mockGetInvestmentAccounts = vi.fn();
 const mockGetCapitalGains = vi.fn();
 
-vi.mock('@/lib/investments', () => ({
-  investmentsApi: {
-    getTransactions: (...args: any[]) => mockGetTransactions(...args),
-    getInvestmentAccounts: (...args: any[]) => mockGetInvestmentAccounts(...args),
-    getCapitalGains: (...args: any[]) => mockGetCapitalGains(...args),
-  },
-}));
+// The server's per-row conversion figures, defaulted to a CAD reader of CAD
+// rows where a fixture states none (issue #2106).
+vi.mock('@/lib/investments', async () => {
+  const { withRowFactors, withCapitalGainReporting } = await import('@/test/investment-fx-fixtures');
+  return {
+    investmentsApi: {
+      getTransactions: async (...args: any[]) => withRowFactors(await mockGetTransactions(...args)),
+      getInvestmentAccounts: (...args: any[]) => mockGetInvestmentAccounts(...args),
+      getCapitalGains: async (...args: any[]) =>
+        withCapitalGainReporting(await mockGetCapitalGains(...args)),
+    },
+  };
+});
 
 const mockExportToCsv = vi.fn();
 vi.mock('@/lib/csv-export', () => ({
@@ -189,6 +193,8 @@ describe('DividendIncomeReport', () => {
       expect(screen.getAllByText('Capital Gains').length).toBeGreaterThan(0);
     });
     expect(screen.getAllByText('$300.00').length).toBeGreaterThan(0);
+    // INV-CHARGE-006: the capital gains series is the gain side.
+    expect(screen.getByTestId('investment-gain-note')).toHaveTextContent(/after investment fees and taxes/);
   });
 
   it('shows negative capital gain totals (losses) with red styling', async () => {
@@ -302,6 +308,70 @@ describe('DividendIncomeReport', () => {
     expect(screen.getByText('Total Income')).toBeInTheDocument();
   });
 
+  describe('figures the page builds (issue #2414)', () => {
+    // Two USD dividends of 1.00, converted at the server's factors for their
+    // own dates (1.0007 and 1.0143 CAD), add to 2.0149999999999997 in doubles,
+    // which read $2.01; the exact sum, 2.015, reads $2.02.
+    const driftingDividends = () => ({
+      data: [
+        {
+          id: 'tx-1',
+          transactionDate: '2024-06-10',
+          action: 'DIVIDEND',
+          totalAmount: 1,
+          amountCurrencyCode: 'USD',
+          reportingRate: 1.0007,
+          accountId: 'acc-1',
+          securityId: 'sec-a',
+          security: { symbol: 'AAA', name: 'Alpha' },
+        },
+        {
+          id: 'tx-2',
+          transactionDate: '2024-06-20',
+          action: 'DIVIDEND',
+          totalAmount: 1,
+          amountCurrencyCode: 'USD',
+          reportingRate: 1.0143,
+          accountId: 'acc-1',
+          securityId: 'sec-a',
+          security: { symbol: 'AAA', name: 'Alpha' },
+        },
+      ],
+      pagination: { hasMore: false },
+    });
+
+    it('reads the cards once from the exact sum of the converted rows', async () => {
+      mockGetTransactions.mockResolvedValue(driftingDividends());
+      mockGetInvestmentAccounts.mockResolvedValue([
+        { id: 'acc-1', name: 'US', currencyCode: 'USD', accountSubType: 'INVESTMENT_CASH' },
+        { id: 'acc-2', name: 'RRSP', currencyCode: 'CAD', accountSubType: 'INVESTMENT_CASH' },
+      ]);
+      mockGetCapitalGains.mockResolvedValue([]);
+      render(<DividendIncomeReport />);
+      const card = (await screen.findByText('Total Income')).parentElement as HTMLElement;
+      expect(card.textContent).toContain('$2.02');
+      expect(screen.queryByText('$2.01')).not.toBeInTheDocument();
+    });
+
+    it("writes the month's figure as the screen reads it, not a four-place float", async () => {
+      mockGetTransactions.mockResolvedValue(driftingDividends());
+      mockGetInvestmentAccounts.mockResolvedValue([
+        { id: 'acc-1', name: 'US', currencyCode: 'USD', accountSubType: 'INVESTMENT_CASH' },
+        { id: 'acc-2', name: 'RRSP', currencyCode: 'CAD', accountSubType: 'INVESTMENT_CASH' },
+      ]);
+      mockGetCapitalGains.mockResolvedValue([]);
+      render(<DividendIncomeReport />);
+      await screen.findByText('Total Income');
+      fireEvent.click(screen.getByRole('button', { name: 'Table' }));
+      fireEvent.click(await screen.findByRole('button', { name: /^export$/i }));
+      fireEvent.click(screen.getByRole('button', { name: 'CSV' }));
+      const rows = mockExportToCsv.mock.calls[0][2] as unknown[][];
+      const june = rows.find((r) => r[0] === '2024-06')!;
+      expect(june[3]).toBe(2.02); // Dividends
+      expect(june[6]).toBe(2.02); // Total
+    });
+  });
+
   it('counts a reinvested distribution as income of its kind, at its shares\' cost', async () => {
     // Discussion #1670. A reinvest created in the app stores no total, so the
     // report values it at quantity x price + commission.
@@ -384,6 +454,10 @@ describe('DividendIncomeReport', () => {
           totalAmount: 100,
           amountCurrencyCode: 'USD',
           exchangeRate: 1.35,
+          // The server's factors: the row's own rate reaches CAD.
+          reportingCurrencyCode: 'CAD',
+          reportingRate: 1.35,
+          accountRate: 1.35,
           accountId: 'acc-1',
           security: { symbol: 'SPY', name: 'S&P 500 ETF' },
         },
@@ -399,6 +473,51 @@ describe('DividendIncomeReport', () => {
       expect(screen.getAllByText('$135.00').length).toBeGreaterThan(0);
     });
     expect(screen.queryByText('$100.00')).not.toBeInTheDocument();
+  });
+
+  it("converts a past dividend at the server's factor for its own date, not today's rate (issue #2106)", async () => {
+    // Two USD dividends of 100 in a USD account, read in CAD: January's at
+    // 1.25 and June's at 1.40 -- 265 CAD, whatever the rate is today.
+    mockGetTransactions.mockResolvedValue({
+      data: [
+        {
+          id: 'tx-1',
+          transactionDate: '2024-01-15',
+          action: 'DIVIDEND',
+          totalAmount: 100,
+          amountCurrencyCode: 'USD',
+          exchangeRate: 1,
+          reportingCurrencyCode: 'CAD',
+          reportingRate: 1.25,
+          accountRate: 1,
+          accountId: 'acc-us',
+          security: { symbol: 'SPY', name: 'S&P 500 ETF' },
+        },
+        {
+          id: 'tx-2',
+          transactionDate: '2024-06-15',
+          action: 'DIVIDEND',
+          totalAmount: 100,
+          amountCurrencyCode: 'USD',
+          exchangeRate: 1,
+          reportingCurrencyCode: 'CAD',
+          reportingRate: 1.4,
+          accountRate: 1,
+          accountId: 'acc-us',
+          security: { symbol: 'SPY', name: 'S&P 500 ETF' },
+        },
+      ],
+      pagination: { hasMore: false },
+    });
+    mockGetInvestmentAccounts.mockResolvedValue([
+      { id: 'acc-us', name: 'US Margin', currencyCode: 'USD', accountSubType: 'INVESTMENT_CASH' },
+      { id: 'acc-ca', name: 'TFSA', currencyCode: 'CAD', accountSubType: 'INVESTMENT_CASH' },
+    ]);
+    mockGetCapitalGains.mockResolvedValue([]);
+    render(<DividendIncomeReport />);
+    await waitFor(() => {
+      expect(screen.getAllByText('$265.00').length).toBeGreaterThan(0);
+    });
   });
 
   it('leaves a VOID distribution out: it paid nothing', async () => {
@@ -676,6 +795,32 @@ describe('DividendIncomeReport', () => {
     expect(cells[1].textContent).not.toContain('-');
     expect(cells[1].textContent).not.toContain('—');
     expect(cells[2]).toHaveTextContent('$1200.00');
+  });
+
+  it('keeps the server period values below a cent midpoint when totaling the month', async () => {
+    mockGetTransactions.mockResolvedValue({ data: [], pagination: { hasMore: false } });
+    mockGetInvestmentAccounts.mockResolvedValue([
+      { id: 'acc-1', name: 'TFSA', currencyCode: 'CAD', accountSubType: 'INVESTMENT_CASH' },
+    ]);
+    const subtotal = { units: '50000000499999999950000000', scale: 20, exactComponents: true };
+    mockGetCapitalGains.mockResolvedValue([
+      capitalGainEntry({
+        endValue: 500000.005,
+        totalCapitalGain: 500000.005,
+        inReportingCurrency: {
+          currency: 'CAD',
+          startValue: 0,
+          endValue: 500000.005,
+          totalCapitalGain: 500000.005,
+          exactSums: { startValue: null, endValue: subtotal, totalCapitalGain: subtotal },
+        },
+      }),
+    ]);
+
+    const cells = await monthlyTableCells('Jun 2024');
+
+    expect(cells[2]).toHaveTextContent('$500000.00');
+    expect(cells[5]).toHaveTextContent('$500000.00');
   });
 
   it('renders an unknown start value as the unknown marker, not as a zero', async () => {
@@ -2330,13 +2475,12 @@ describe('DividendIncomeReport', () => {
     expect(screen.queryByText('Month')).not.toBeInTheDocument();
   });
 
-  it('capital gains account-currency conversion in the all-accounts view', async () => {
+  it("reads a USD account's capital gains in the server's reporting currency for their month (issue #2106)", async () => {
     mockGetTransactions.mockResolvedValue({ data: [], pagination: { hasMore: false } });
     mockGetInvestmentAccounts.mockResolvedValue([
       { id: 'acc-1', name: 'USD TFSA', currencyCode: 'USD', accountSubType: 'INVESTMENT_CASH' },
     ]);
-    // The convertToDefault mock is an identity function, but we verify the
-    // conversion path is exercised for capital gains entries.
+    // The server converted June's USD figures at June's rate, 1.40.
     mockGetCapitalGains.mockResolvedValue([
       {
         month: '2024-06',
@@ -2356,14 +2500,23 @@ describe('DividendIncomeReport', () => {
         realizedGain: 0,
         unrealizedGain: 200,
         totalCapitalGain: 200,
+        inReportingCurrency: {
+          currency: 'CAD',
+          startValue: 3500,
+          endValue: 3780,
+          realizedGain: 0,
+          realizedGainKnownSubtotal: null,
+          unrealizedGain: 280,
+          totalCapitalGain: 280,
+        },
       },
     ]);
 
     render(<DividendIncomeReport />);
 
     await waitFor(() => {
-      // $200 capital gain shows in summary card
-      expect(screen.getAllByText('$200.00').length).toBeGreaterThan(0);
+      // 280 CAD in the summary card, not the account's 200 USD.
+      expect(screen.getAllByText('$280.00').length).toBeGreaterThan(0);
     });
   });
 

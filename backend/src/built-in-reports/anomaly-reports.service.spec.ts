@@ -1,8 +1,9 @@
+import { FxConversion } from "../common/fx-conversion";
 import { DataSource } from "typeorm";
 import { Test, TestingModule } from "@nestjs/testing";
 import { getRepositoryToken } from "@nestjs/typeorm";
 import { AnomalyReportsService } from "./anomaly-reports.service";
-import { ReportCurrencyService } from "./report-currency.service";
+import { RawRateBasis, ReportCurrencyService } from "./report-currency.service";
 import { Transaction } from "../transactions/entities/transaction.entity";
 import { Category } from "../categories/entities/category.entity";
 import { UserPreference } from "../users/entities/user-preference.entity";
@@ -11,6 +12,9 @@ import {
   DataSourceMock,
   ManagerMock,
 } from "../test-helpers/scoped-db-testing";
+import { requestContextStorage } from "../common/request-context";
+import { reportPlacesMock } from "../test-helpers/report-rate-testing";
+import { CATEGORY_TAX_DEFAULTS } from "../test-helpers/category-testing";
 
 jest.mock("../common/db/scoped-db", () =>
   jest.requireActual("../test-helpers/scoped-db-testing").scopedDbMockModule(),
@@ -36,9 +40,10 @@ describe("AnomalyReportsService", () => {
     description: null,
     icon: null,
     color: "#FF5733",
-    isIncome: false,
+    categoryType: "expense",
     autoSign: null,
     isSystem: false,
+    ...CATEGORY_TAX_DEFAULTS,
     createdAt: new Date("2025-01-01"),
   };
 
@@ -108,9 +113,17 @@ describe("AnomalyReportsService", () => {
 
     currencyService = {
       getDefaultCurrency: jest.fn().mockResolvedValue("USD"),
-      buildRateMap: jest.fn().mockResolvedValue(new Map()),
-      tryConvertAmount: jest.fn().mockImplementation((amount) => amount),
+      getReportPlaces: reportPlacesMock(),
+      // The converter a report builds, per row; a test swaps its body.
+      convertRow: jest.fn().mockImplementation((amount: number) => amount),
+      buildConverter: jest.fn(),
     };
+    currencyService.buildConverter.mockImplementation(
+      async () => (amount: number, row: RawRateBasis) => {
+        const value = currencyService.convertRow(amount, row);
+        return value === null ? null : FxConversion.identity(value);
+      },
+    );
 
     ({ manager: scopedManager, dataSource: scopedDataSource } =
       createScopedDbMocks([
@@ -155,6 +168,69 @@ describe("AnomalyReportsService", () => {
   // getSpendingAnomalies
   // ---------------------------------------------------------------------------
   describe("getSpendingAnomalies", () => {
+    describe("the user's day (#2365)", () => {
+      const paramsAt = async (now: string, timezone?: string) => {
+        jest.useFakeTimers({ now: new Date(now) });
+        try {
+          scopedManager.query.mockResolvedValue([]);
+          await requestContextStorage.run(
+            { userId: mockUserId, timezone },
+            () => service.getSpendingAnomalies(mockUserId),
+          );
+          return scopedManager.query.mock.calls[0][1];
+        } finally {
+          jest.useRealTimers();
+        }
+      };
+
+      it("ends the window on the user's day ahead of UTC", async () => {
+        // 20:00Z on 03-31 is already 2026-04-01 in Auckland.
+        const params = await paramsAt(
+          "2026-03-31T20:00:00Z",
+          "Pacific/Auckland",
+        );
+        expect(params[1]).toBe("2025-10-01");
+        expect(params[2]).toBe("2026-04-01");
+      });
+
+      it.each([
+        ["2026-08-31T12:00:00Z", "2026-02-28"],
+        ["2028-08-31T12:00:00Z", "2028-02-29"],
+        ["2026-12-31T12:00:00Z", "2026-06-30"],
+        ["2026-06-15T12:00:00Z", "2025-12-15"],
+      ])(
+        "starts the window at a calendar-safe date: %s -> %s",
+        async (now, expected) => {
+          const params = await paramsAt(now);
+          expect(params[1]).toBe(expected);
+        },
+      );
+
+      it("ends the window on the user's day behind UTC", async () => {
+        // 03:00Z on 04-01 is still 2026-03-31 in Los Angeles.
+        const params = await paramsAt(
+          "2026-04-01T03:00:00Z",
+          "America/Los_Angeles",
+        );
+        expect(params[2]).toBe("2026-03-31");
+      });
+
+      it("ends the window on the UTC day when no zone is in context", async () => {
+        const params = await paramsAt("2026-06-15T12:00:00Z");
+        expect(params[1]).toBe("2025-12-15");
+        expect(params[2]).toBe("2026-06-15");
+      });
+    });
+    it("selects each expense with its day and own rate and converts it by the row (issue #2106)", async () => {
+      scopedManager.query.mockResolvedValue([]);
+
+      await service.getSpendingAnomalies(mockUserId);
+
+      const [sql] = scopedManager.query.mock.calls[0];
+      expect(sql).toContain("AS tx_date");
+      expect(sql).toContain("AS own_rate");
+    });
+
     it("returns empty result when fewer than 10 transactions exist", async () => {
       scopedManager.query.mockResolvedValue(buildRawExpenses(5, 20));
 
@@ -182,6 +258,88 @@ describe("AnomalyReportsService", () => {
       expect(result.anomalies).toEqual([]);
 
       jest.useRealTimers();
+    });
+
+    it("requires ten distinct payments, even when a purchase has two expense lines", async () => {
+      const first = { id: "split", amount: 60 };
+      const second = { id: "split", amount: 40 };
+      scopedManager.query.mockResolvedValue(
+        buildRawExpenses(8, 10, [first, second]),
+      );
+      const nine = await service.getSpendingAnomalies(mockUserId);
+      expect(nine.statistics).toEqual({ mean: 0, stdDev: 0 });
+      expect(
+        nine.anomalies.filter((a) => a.type === "large_transaction"),
+      ).toEqual([]);
+
+      scopedManager.query.mockResolvedValue(
+        buildRawExpenses(8, 10, [
+          first,
+          { ...second, id: "different-purchase" },
+        ]),
+      );
+      const ten = await service.getSpendingAnomalies(mockUserId);
+      expect(ten.statistics).toEqual({ mean: 18, stdDev: 16.61 });
+      expect(
+        ten.anomalies.filter((a) => a.type === "large_transaction"),
+      ).toEqual([
+        expect.objectContaining({ transactionId: first.id, amount: 60 }),
+      ]);
+    });
+
+    it.each([{ parts: [200] }, { parts: [100, 100] }])(
+      "scores a purchase once, using all qualifying lines ($parts)",
+      async ({ parts }) => {
+        const lines = parts.map((amount, i) => ({
+          id: "purchase",
+          amount,
+          category_id: `category-${i}`,
+        }));
+        scopedManager.query.mockResolvedValue(buildRawExpenses(12, 10, lines));
+        const result = await service.getSpendingAnomalies(mockUserId);
+        expect(result.statistics).toEqual({ mean: 24.62, stdDev: 50.63 });
+        expect(
+          result.anomalies.filter((a) => a.type === "large_transaction"),
+        ).toEqual([
+          expect.objectContaining({
+            transactionId: "purchase",
+            amount: 200,
+            severity: "medium",
+          }),
+        ]);
+      },
+    );
+
+    it("keeps category and new-payee alerts below the large-payment sample size", async () => {
+      const now = new Date();
+      const lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 15);
+      const earlier = buildRawExpenses(8, 10).map((row) => ({
+        ...row,
+        transaction_date: lastMonth,
+      }));
+      const part = {
+        id: "split",
+        amount: 100,
+        payee_name: "New Store",
+        transaction_date: now,
+      };
+      scopedManager.query.mockResolvedValue([
+        ...earlier,
+        ...buildRawExpenses(0, 0, [part, part]),
+      ]);
+      const result = await service.getSpendingAnomalies(mockUserId);
+      expect(result.statistics).toEqual({ mean: 0, stdDev: 0 });
+      expect(result.anomalies.map((a) => a.type).sort()).toEqual([
+        "category_spike",
+        "unusual_payee",
+      ]);
+      expect(result.anomalies).toContainEqual(
+        expect.objectContaining({
+          type: "unusual_payee",
+          transactionId: part.id,
+          amount: 200,
+        }),
+      );
     });
 
     it("detects a large single transaction anomaly", async () => {
@@ -328,6 +486,20 @@ describe("AnomalyReportsService", () => {
       expect(spike!.percentChange).toBeGreaterThan(100);
     });
 
+    it("leaves a refund out of the large-transaction statistics (INV-REPORT-004)", async () => {
+      // The query returns the signed net spend, so a refund is negative: it
+      // reduces its category's month and is no payment to judge.
+      const raw = buildRawExpenses(12, 20, [
+        { id: "tx-refund", amount: -600, payee_name: "Returns Desk" },
+      ]);
+      scopedManager.query.mockResolvedValue(raw);
+
+      const result = await service.getSpendingAnomalies(mockUserId);
+
+      expect(result.statistics).toEqual({ mean: 20, stdDev: 0 });
+      expect(result.anomalies).toEqual([]);
+    });
+
     it("skips category spike when previous month spending is below 50", async () => {
       const now = new Date();
       const currentMonthDate = new Date(now.getFullYear(), now.getMonth(), 5);
@@ -397,6 +569,32 @@ describe("AnomalyReportsService", () => {
       expect(newPayee).toBeDefined();
       expect(newPayee!.payeeName).toBe("New Shop");
       expect(newPayee!.amount).toBe(150);
+    });
+
+    it("counts a payee first seen on 1 March as new on 31 March (one month back is 28 February)", async () => {
+      jest.useFakeTimers({ now: new Date("2026-03-31T12:00:00Z") });
+      try {
+        const raw = buildRawExpenses(15, 20);
+        raw.push({
+          id: "tx-new-payee-1",
+          transaction_date: new Date("2026-03-01T00:00:00Z"),
+          payee_id: null,
+          payee_name: "New Shop",
+          currency_code: "USD",
+          category_id: null,
+          amount: "150.00",
+        });
+        scopedManager.query.mockResolvedValue(raw);
+        categoriesRepository.find.mockResolvedValue([]);
+
+        const result = await service.getSpendingAnomalies(mockUserId);
+
+        expect(
+          result.anomalies.find((a) => a.payeeName === "New Shop"),
+        ).toBeDefined();
+      } finally {
+        jest.useRealTimers();
+      }
     });
 
     it("skips new payees with spending under 100", async () => {
@@ -567,8 +765,8 @@ describe("AnomalyReportsService", () => {
     });
 
     it("converts foreign currency amounts via currency service", async () => {
-      currencyService.tryConvertAmount.mockImplementation(
-        (amount: number, fromCurrency: string) => {
+      currencyService.convertRow.mockImplementation(
+        (amount: number, { currency_code: fromCurrency }: RawRateBasis) => {
           if (fromCurrency === "EUR") return amount * 1.1;
           return amount;
         },
@@ -599,6 +797,29 @@ describe("AnomalyReportsService", () => {
       expect(result.statistics.mean).toBe(55);
     });
 
+    it("reads each money figure once at the reporting currency's places (issue #2410)", async () => {
+      // 100 EUR at 5.0050498 is 500.50498 USD: 500.50, where its four-place
+      // reading 500.5050 showed as 500.51.
+      currencyService.convertRow.mockImplementation(
+        (amount: number, { currency_code: fromCurrency }: RawRateBasis) =>
+          fromCurrency === "EUR" ? amount * 5.0050498 : amount,
+      );
+      const raw = buildRawExpenses(20, 50, [
+        { id: "tx-big", amount: 100, payee_name: "Big Purchase" },
+      ]).map((row) =>
+        row.id === "tx-big" ? { ...row, currency_code: "EUR" } : row,
+      );
+      scopedManager.query.mockResolvedValue(raw);
+      categoriesRepository.find.mockResolvedValue([]);
+
+      const result = await service.getSpendingAnomalies(mockUserId);
+
+      const big = result.anomalies.find((a) => a.transactionId === "tx-big");
+      expect(big!.amount).toBe(500.5);
+      // (20 x 50 + 500.50498) / 21 = 71.45261...
+      expect(result.statistics.mean).toBe(71.45);
+    });
+
     it("calls currency service with correct user id", async () => {
       scopedManager.query.mockResolvedValue([]);
 
@@ -607,7 +828,10 @@ describe("AnomalyReportsService", () => {
       expect(currencyService.getDefaultCurrency).toHaveBeenCalledWith(
         mockUserId,
       );
-      expect(currencyService.buildRateMap).toHaveBeenCalledWith("USD");
+      expect(currencyService.buildConverter).toHaveBeenCalledWith(
+        expect.any(Array),
+        "USD",
+      );
     });
 
     it("passes correct date range to the query (6 months)", async () => {
@@ -828,8 +1052,9 @@ describe("AnomalyReportsService", () => {
     it("computes statistics over converted rows only and names the gap", async () => {
       jest.useFakeTimers();
       jest.setSystemTime(new Date("2025-06-25T12:00:00Z"));
-      currencyService.tryConvertAmount.mockImplementation(
-        (amount: number, from: string) => (from === "JPY" ? null : amount),
+      currencyService.convertRow.mockImplementation(
+        (amount: number, { currency_code: from }: RawRateBasis) =>
+          from === "JPY" ? null : amount,
       );
       const raw = buildRawExpenses(12, 50);
       raw.push({
@@ -867,8 +1092,9 @@ describe("AnomalyReportsService", () => {
     });
 
     it("names the gap even when too few rows converted to analyse", async () => {
-      currencyService.tryConvertAmount.mockImplementation(
-        (amount: number, from: string) => (from === "JPY" ? null : amount),
+      currencyService.convertRow.mockImplementation(
+        (amount: number, { currency_code: from }: RawRateBasis) =>
+          from === "JPY" ? null : amount,
       );
       const raw = buildRawExpenses(5, 50).map((row) => ({
         ...row,

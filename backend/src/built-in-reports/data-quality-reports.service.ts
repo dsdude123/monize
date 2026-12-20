@@ -3,16 +3,22 @@ import { DataSource } from "typeorm";
 import { withScopedDb } from "../common/db/scoped-db";
 import {
   ConversionGaps,
+  RawRateBasis,
   ReportCurrencyService,
+  wholeGroups,
+  rateBasisColumnsSql,
 } from "./report-currency.service";
 import { FxAggregate } from "../common/fx-aggregate";
-import { roundMoney, sumMoney, toMoneyNumber } from "../common/round.util";
+import { conversionFigure } from "../common/report-figure";
+import { MONEY_SCALE, toMoneyNumber } from "../common/round.util";
 import {
   UncategorizedTransactionsResponse,
   UncategorizedTransactionItem,
   DuplicateTransactionsResponse,
   DuplicateGroup,
   DuplicateTransactionItem,
+  DuplicateConfidence,
+  DuplicateReasonCode,
 } from "./dto";
 import {
   investmentExclusionSql,
@@ -55,13 +61,17 @@ export class DataQualityReportsService {
   ): Promise<UncategorizedTransactionsResponse> {
     const defaultCurrency =
       await this.currencyService.getDefaultCurrency(userId);
-    const rateMap = await this.currencyService.buildRateMap(defaultCurrency);
+    // A converted figure leaves rounded once at the reporting currency's
+    // places (docs/specs/report-rounding-and-aggregation.md section 6); a row
+    // left in its own currency is its posted amount and keeps its places.
+    const places = await this.currencyService.getReportPlaces(defaultCurrency);
 
     let query = `
       SELECT
         t.id,
         t.transaction_date,
         t.currency_code,
+        ${rateBasisColumnsSql("$3")},
         ${REPORTABLE_TX_AMOUNT} as amount,
         COALESCE(p.name, t.payee_name) as payee_name,
         t.description,
@@ -82,11 +92,14 @@ export class DataQualityReportsService {
           SELECT 1 FROM transaction_splits ts
           WHERE ts.transaction_id = t.id
           AND ts.category_id IS NOT NULL
+          -- A transfer line can hold a category too (INV-CATEGORY-001); it
+          -- reads as a transfer leg, never as the split's category line.
+          AND ts.transfer_account_id IS NULL
         )
     `;
 
-    const params: (string | number)[] = [userId, endDate];
-    let paramIndex = 3;
+    const params: (string | number)[] = [userId, endDate, defaultCurrency];
+    let paramIndex = 4;
 
     if (startDate) {
       query += ` AND t.transaction_date >= $${paramIndex}`;
@@ -97,10 +110,9 @@ export class DataQualityReportsService {
     query += ` ORDER BY t.transaction_date DESC LIMIT $${paramIndex}`;
     params.push(limit);
 
-    interface RawUncategorizedTx {
+    interface RawUncategorizedTx extends RawRateBasis {
       id: string;
       transaction_date: string;
-      currency_code: string;
       amount: string;
       payee_name: string | null;
       description: string | null;
@@ -112,25 +124,35 @@ export class DataQualityReportsService {
       this.dataSource,
       (m) => m.query(query, params),
     );
+    const convertRow = await this.currencyService.buildConverter(
+      rows,
+      defaultCurrency,
+    );
 
     // The list is the work queue for filing these rows, so a row whose currency
     // has no rate stays on it. It keeps its ORIGINAL amount under its OWN
     // currency code: an unconverted amount under the reporting currency's name
     // is the defect INV-FX-001 forbids. The summary totals below leave it out.
     const transactions: UncategorizedTransactionItem[] = rows.map((row) => {
-      const amount = toMoneyNumber(row.amount);
-      const converted = this.currencyService.tryConvertAmount(
-        amount,
-        row.currency_code,
-        defaultCurrency,
-        rateMap,
-      );
+      // An amount in the row's own currency, read before conversion: a coin's
+      // sum keeps its stored 8 places (MONEY_SCALE, lossless; a fiat figure reads
+      // the same), so a 2,500-sat total is not rounded to zero before it is
+      // converted (INV-MONEY-001).
+      const amount = toMoneyNumber(row.amount, MONEY_SCALE);
+      const converted = convertRow(amount, row);
       // The amount and its label move together: either both converted, or
-      // both the row's own.
+      // both the row's own. A row already in the reporting currency is its
+      // posted amount, never rounded; only a converted amount is a report
+      // figure, read at the currency's places.
       const shown =
         converted === null
           ? { amount, currencyCode: row.currency_code }
-          : { amount: converted, currencyCode: defaultCurrency };
+          : row.currency_code === defaultCurrency
+            ? { amount, currencyCode: defaultCurrency }
+            : {
+                amount: conversionFigure(converted, places),
+                currencyCode: defaultCurrency,
+              };
       return {
         id: row.id,
         transactionDate: new Date(row.transaction_date)
@@ -150,6 +172,7 @@ export class DataQualityReportsService {
     let summarySource = `
       SELECT
         t.currency_code,
+        ${rateBasisColumnsSql("$3")},
         ${REPORTABLE_TX_AMOUNT} as amount
       FROM transactions t
       LEFT JOIN accounts a ON a.id = t.account_id
@@ -164,12 +187,15 @@ export class DataQualityReportsService {
           SELECT 1 FROM transaction_splits ts
           WHERE ts.transaction_id = t.id
           AND ts.category_id IS NOT NULL
+          -- A transfer line can hold a category too (INV-CATEGORY-001); it
+          -- reads as a transfer leg, never as the split's category line.
+          AND ts.transfer_account_id IS NULL
         )
     `;
 
-    const summaryParams: string[] = [userId, endDate];
+    const summaryParams: string[] = [userId, endDate, defaultCurrency];
     if (startDate) {
-      summarySource += ` AND t.transaction_date >= $3`;
+      summarySource += ` AND t.transaction_date >= $4`;
       summaryParams.push(startDate);
     }
 
@@ -180,18 +206,20 @@ export class DataQualityReportsService {
       WITH reportable AS (${summarySource})
       SELECT
         currency_code,
+        tx_date,
+        own_rate,
         COUNT(*) as total_count,
         COUNT(*) FILTER (WHERE amount < 0) as expense_count,
+        -- abs-after-net: negative rows only (FILTER), a negation, not a netting
         COALESCE(SUM(ABS(amount)) FILTER (WHERE amount < 0), 0) as expense_total,
         COUNT(*) FILTER (WHERE amount > 0) as income_count,
         COALESCE(SUM(amount) FILTER (WHERE amount > 0), 0) as income_total
       FROM reportable
       WHERE amount IS NOT NULL
-      GROUP BY currency_code
+      GROUP BY currency_code, tx_date, own_rate
     `;
 
-    interface RawSummary {
-      currency_code: string;
+    interface RawSummary extends RawRateBasis {
       total_count: string;
       expense_count: string;
       expense_total: string;
@@ -201,6 +229,15 @@ export class DataQualityReportsService {
 
     const summaryRows: RawSummary[] = await withScopedDb(this.dataSource, (m) =>
       m.query(summaryQuery, summaryParams),
+    );
+    const convert = wholeGroups(
+      summaryRows,
+      await this.currencyService.buildConverter(summaryRows, defaultCurrency),
+      (row) => row.currency_code,
+      (row) => [
+        toMoneyNumber(row.expense_total, MONEY_SCALE),
+        toMoneyNumber(row.income_total, MONEY_SCALE),
+      ],
     );
 
     let totalCount = 0;
@@ -215,27 +252,20 @@ export class DataQualityReportsService {
       totalCount += parseInt(row.total_count, 10);
       expenseCount += parseInt(row.expense_count, 10);
       incomeCount += parseInt(row.income_count, 10);
-      const expense = this.currencyService.tryConvertAmount(
-        toMoneyNumber(row.expense_total),
-        row.currency_code,
-        defaultCurrency,
-        rateMap,
+      const expense = convert(
+        toMoneyNumber(row.expense_total, MONEY_SCALE),
+        row,
       );
-      const income = this.currencyService.tryConvertAmount(
-        toMoneyNumber(row.income_total),
-        row.currency_code,
-        defaultCurrency,
-        rateMap,
-      );
+      const income = convert(toMoneyNumber(row.income_total, MONEY_SCALE), row);
       if (expense === null || income === null) {
-        gaps.record(row.currency_code);
+        gaps.record(row.currency_code, row.currency_code);
         continue;
       }
       expenseTotal.addConverted(expense);
       incomeTotal.addConverted(income);
     }
-    const knownExpenseTotal = roundMoney(expenseTotal.knownSubtotal);
-    const knownIncomeTotal = roundMoney(incomeTotal.knownSubtotal);
+    const knownExpenseTotal = expenseTotal.knownSubtotalAt(places);
+    const knownIncomeTotal = incomeTotal.knownSubtotalAt(places);
 
     return {
       transactions,
@@ -264,6 +294,13 @@ export class DataQualityReportsService {
     const maxDaysDiff =
       sensitivity === "high" ? 3 : sensitivity === "medium" ? 1 : 0;
     const checkPayee = sensitivity !== "low";
+    // The potential impact is a figure in the reporting currency, each group's
+    // amount converted at its own row's rate or the market rate on its date
+    // and rounded once at the currency's places, never the rows' own amounts
+    // in their own currencies added together.
+    const defaultCurrency =
+      await this.currencyService.getDefaultCurrency(userId);
+    const places = await this.currencyService.getReportPlaces(defaultCurrency);
 
     const params: string[] = [userId, endDate];
     const paramIndex = 3;
@@ -273,18 +310,32 @@ export class DataQualityReportsService {
       dateFilter = `AND t.transaction_date >= $${paramIndex} AND t.transaction_date <= $2`;
       params.push(startDate);
     }
+    params.push(defaultCurrency);
+    const currencyParam = `$${params.length}`;
 
     const query = `
       SELECT
         t.id,
         t.transaction_date,
         t.amount,
+        t.currency_code,
+        t.account_id,
         COALESCE(p.name, t.payee_name) as payee_name,
         t.description,
-        a.name as account_name
+        a.name as account_name,
+        t.category_id,
+        CASE
+          WHEN pc.name IS NOT NULL THEN pc.name || ': ' || c.name
+          ELSE c.name
+        END as category_name,
+        COALESCE(t.is_split, false) as is_split,
+        t.status,
+        ${rateBasisColumnsSql(currencyParam)}
       FROM transactions t
       LEFT JOIN payees p ON p.id = t.payee_id
       LEFT JOIN accounts a ON a.id = t.account_id
+      LEFT JOIN categories c ON c.id = t.category_id
+      LEFT JOIN categories pc ON pc.id = c.parent_id
       WHERE t.user_id = $1
         ${dateFilter}
         AND t.is_transfer = false
@@ -303,16 +354,22 @@ export class DataQualityReportsService {
         -- and the remedy is deleting one whole transaction -- a per-child figure
         -- would name a row nobody can delete. Which is also why it needs no
         -- split-provenance clause: a row it admits is one the user owns.
-      ORDER BY t.transaction_date ASC, t.amount ASC
+      ORDER BY t.transaction_date ASC, t.amount ASC, t.id ASC
     `;
 
-    interface RawTx {
+    interface RawTx extends RawRateBasis {
       id: string;
       transaction_date: string;
       amount: string;
       payee_name: string | null;
       description: string | null;
       account_name: string | null;
+      currency_code: string;
+      account_id: string;
+      category_id: string | null;
+      category_name: string | null;
+      is_split: boolean;
+      status: string | null;
     }
 
     const rows: RawTx[] = await withScopedDb(this.dataSource, (m) =>
@@ -324,10 +381,17 @@ export class DataQualityReportsService {
       transactionDate: new Date(row.transaction_date)
         .toISOString()
         .split("T")[0],
-      amount: toMoneyNumber(row.amount),
+      // The row's own account currency, shown as stored: all of its places.
+      amount: toMoneyNumber(row.amount, MONEY_SCALE),
+      currencyCode: row.currency_code,
+      accountId: row.account_id,
       payeeName: row.payee_name,
       description: row.description,
       accountName: row.account_name,
+      categoryId: row.category_id ?? null,
+      categoryName: row.category_name ?? null,
+      isSplit: row.is_split === true,
+      status: row.status ?? null,
     }));
 
     const groups: DuplicateGroup[] = [];
@@ -423,19 +487,43 @@ export class DataQualityReportsService {
               (matches[0].payeeName || "").toLowerCase().trim(),
           );
 
-          let confidence: "high" | "medium" | "low" = "low";
+          // "Very high" is the tier a user bulk-deletes from, so it is the
+          // strict one: the very same stored amount, in the same account (so
+          // the same currency: the matching above tolerates 0.01 and spans
+          // accounts, and one charge really can hit two cards on one day),
+          // and the same category. A split parent has no category of its own
+          // (its lines carry them, and may differ), so splits never qualify;
+          // two uncategorized rows do, since neither was ever filed.
+          const allIdentical = matches.every(
+            (m) =>
+              !m.isSplit &&
+              m.categoryId === matches[0].categoryId &&
+              m.amount === matches[0].amount &&
+              m.accountId === matches[0].accountId,
+          );
+
+          let confidence: DuplicateConfidence = "low";
+          let reasonCode: DuplicateReasonCode;
           let reason: string;
 
-          if (allSameDate && allSamePayee) {
+          if (allSameDate && allSamePayee && allIdentical) {
+            confidence = "very_high";
+            reasonCode = "same_date_amount_payee_category";
+            reason = "Same account, date, amount, payee, and category";
+          } else if (allSameDate && allSamePayee) {
             confidence = "high";
+            reasonCode = "same_date_amount_payee";
             reason = "Same date, amount, and payee";
           } else if (allSameDate) {
             confidence = "medium";
+            reasonCode = "same_date_amount";
             reason = "Same date and amount";
           } else if (allSamePayee) {
             confidence = "medium";
+            reasonCode = "same_payee_amount_within_days";
             reason = `Same payee and amount within ${maxDaysDiff} day(s)`;
           } else {
+            reasonCode = "same_amount_within_days";
             reason = `Same amount within ${maxDaysDiff} day(s)`;
           }
 
@@ -443,16 +531,19 @@ export class DataQualityReportsService {
             key: `${matches[0].id}-${matches.length}`,
             transactions: matches,
             reason,
+            reasonCode,
+            windowDays: maxDaysDiff,
             confidence,
           });
         }
       }
     }
 
-    const confidenceOrder: Record<string, number> = {
-      high: 0,
-      medium: 1,
-      low: 2,
+    const confidenceOrder: Record<DuplicateConfidence, number> = {
+      very_high: 0,
+      high: 1,
+      medium: 2,
+      low: 3,
     };
     groups.sort((a, b) => {
       const confDiff =
@@ -463,26 +554,51 @@ export class DataQualityReportsService {
       );
     });
 
-    const high = groups.filter((g) => g.confidence === "high");
-    const medium = groups.filter((g) => g.confidence === "medium");
-    const low = groups.filter((g) => g.confidence === "low");
+    const countOf = (level: DuplicateConfidence) =>
+      groups.filter((g) => g.confidence === level).length;
 
-    const potentialSavings = sumMoney(
-      groups.map((group) => {
-        const duplicateCount = group.transactions.length - 1;
-        return Math.abs(group.transactions[0].amount) * duplicateCount;
+    // Each group's extra copies (every row after its first), each converted
+    // at its own row's rate basis -- a group can hold copies in two
+    // currencies, the matcher comparing amounts alone -- and folded exactly.
+    // A copy with no rate is left out and named, so the figure is withheld,
+    // not smaller.
+    const basisById = new Map(rows.map((row) => [row.id, row]));
+    const copies = groups.flatMap((group) =>
+      group.transactions.slice(1).flatMap((tx) => {
+        const row = basisById.get(tx.id);
+        return row ? [{ amount: Math.abs(tx.amount), row }] : [];
       }),
     );
+    const convert = await this.currencyService.buildConverter(
+      copies.map((copy) => copy.row),
+      defaultCurrency,
+    );
+    const savings = new FxAggregate();
+    const gaps = new ConversionGaps();
+    for (const { amount, row } of copies) {
+      const converted = convert(amount, row);
+      if (converted === null) {
+        gaps.record(row.currency_code);
+        continue;
+      }
+      savings.addConverted(converted);
+    }
+    const knownPotentialSavings = savings.knownSubtotalAt(places);
 
     return {
       groups,
       summary: {
         totalGroups: groups.length,
-        highCount: high.length,
-        mediumCount: medium.length,
-        lowCount: low.length,
-        potentialSavings: roundMoney(potentialSavings),
+        veryHighCount: countOf("very_high"),
+        highCount: countOf("high"),
+        mediumCount: countOf("medium"),
+        lowCount: countOf("low"),
+        potentialSavings: gaps.headline(knownPotentialSavings),
+        knownPotentialSavings,
       },
+      currency: defaultCurrency,
+      missingCurrencies: gaps.missingCurrencies,
+      excludedCount: gaps.excludedCount,
     };
   }
 }

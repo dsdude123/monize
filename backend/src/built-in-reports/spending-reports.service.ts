@@ -1,31 +1,68 @@
+import { assetValueChangeExclusionSql } from "../common/asset-value-change-filter.util";
 import { Injectable } from "@nestjs/common";
+import {
+  CategoryType,
+  categoryTypeIs,
+  categoryTypeOfOrUndefined,
+} from "../categories/category-type.util";
 import { DataSource } from "typeorm";
 import { withScopedDb } from "../common/db/scoped-db";
 import { Category } from "../categories/entities/category.entity";
 import { Payee } from "../payees/entities/payee.entity";
 import {
   ConversionGaps,
+  RATE_BASIS_GROUP_BY,
   ReportCurrencyService,
+  wholeGroups,
   RawCategoryAggregate,
   RawPayeeAggregate,
   RawMonthlyCategoryAggregate,
+  rateBasisColumnsSql,
 } from "./report-currency.service";
-import { roundMoney, sumMoney, toMoneyNumber } from "../common/round.util";
-import { FxAggregate } from "../common/fx-aggregate";
+import { MONEY_SCALE, toMoneyNumber } from "../common/round.util";
+import { FxAggregate, shareOf } from "../common/fx-aggregate";
 import {
   SpendingByCategoryResponse,
   CategorySpendingItem,
+  CategoryGroupSpendingItem,
   SpendingByPayeeResponse,
   PayeeSpendingItem,
   MonthlySpendingTrendResponse,
   MonthlySpendingItem,
   MonthlyCategorySpending,
 } from "./dto";
+import { investmentExclusionSql } from "../common/investment-filter.util";
 import {
-  investmentExclusionSql,
-  reportableTransactionAmountSql,
-} from "../common/investment-filter.util";
-import { tagValuesArrayExpr } from "./tag-values-sql";
+  investmentCategoryPostingsSql,
+  PostingFilter,
+  postingFilterSql,
+} from "../common/investment-category-postings";
+import { tagValueMatchSql, tagValuesArrayExpr } from "./tag-values-sql";
+import {
+  CategoryGroupScope,
+  categoryGroupFilterSql,
+  loadCategoryGroupScope,
+  NO_CATEGORY_GROUP,
+} from "../reports/category-group-scope";
+
+/** Spending by Category's options, shared by its two entry points. */
+export interface SpendingByCategoryOptions {
+  rollupToParent?: boolean;
+  accountIds?: string[];
+  tagKey?: string;
+  tagValue?: string;
+  /**
+   * Effective category group ids, or `"none"`, to restrict the rows to
+   * (docs/specs/category-tax-groups.md section 8.4).
+   */
+  categoryGroupIds?: string[];
+  /**
+   * `"categoryGroup"` adds `categoryGroups`, the spending by effective group,
+   * and lists `data` per category (never rolled up), each group the sum of
+   * its categories' rows.
+   */
+  groupBy?: "category" | "categoryGroup";
+}
 
 /**
  * Investment scope is LINKAGE, never account type (INV-REPORT-001, issue #1257):
@@ -39,18 +76,6 @@ const INVESTMENT_EXCLUSION = investmentExclusionSql({
   transactionAlias: "t",
   splitAlias: "ts",
 });
-const INVESTMENT_EXCLUSION_NO_SPLITS = investmentExclusionSql({
-  accountAlias: "a",
-  transactionAlias: "t",
-});
-
-/**
- * The ordinary cash the parent row represents. A payee total reads only the
- * parent, so a split's embedded investment or transfer line has to come out of
- * the amount rather than out of the row (branch audit F-RPT-001).
- */
-const REPORTABLE_TX_AMOUNT = reportableTransactionAmountSql("t");
-
 /**
  * Spending in a category is the DEBITS NET OF THE CREDITS filed against it: a
  * refund, a return or a chargeback is money that came back, so it reduces what
@@ -64,16 +89,158 @@ const REPORTABLE_TX_AMOUNT = reportableTransactionAmountSql("t");
  */
 export const NET_SPEND_AMOUNT = "-COALESCE(ts.amount, t.amount)";
 const NONZERO_AMOUNT = "COALESCE(ts.amount, t.amount) <> 0";
+/**
+ * A posting with no category is spending only when money went out: an
+ * uncategorized inflow is income, as Income vs Expenses files it, never a
+ * refund that lowers the Uncategorized spending (issue #2710, L-22). Without
+ * it the Monthly Comparison's two expense figures disagreed over the same
+ * rows (700 of uncategorized outflows and 200 of inflows read 700 there and
+ * 500 here). The budget float reads uncategorized rows the same way (F1).
+ */
+export const UNCATEGORIZED_OUTFLOW = "COALESCE(ts.amount, t.amount) < 0";
+
+// The ledger population is shared by category, payee and month. The optional
+// category joins for the payee view identify the same reporting parent.
+export function spendingComponentsSql(parentJoin = ""): string {
+  return `
+      FROM transactions t
+      LEFT JOIN transaction_splits ts ON ts.transaction_id = t.id
+      LEFT JOIN accounts a ON a.id = t.account_id
+      LEFT JOIN categories c ON c.id = COALESCE(ts.category_id, t.category_id) AND c.user_id = t.user_id
+      ${parentJoin}
+      WHERE t.user_id = $1
+        AND t.transaction_date <= $2
+        AND (${categoryTypeIs("c", "expense")} OR (c.id IS NULL AND ${UNCATEGORIZED_OUTFLOW}))
+        AND ${NONZERO_AMOUNT}
+        AND t.is_transfer = false
+        AND (t.status IS NULL OR t.status != 'VOID')
+        AND t.parent_transaction_id IS NULL
+        AND ${INVESTMENT_EXCLUSION}
+        AND (ts.transfer_account_id IS NULL OR ts.id IS NULL)
+        AND ${assetValueChangeExclusionSql("t", "ts")}`;
+}
 
 /**
- * A category whose credits meet or exceed its debits over the period was not
- * spent in, so it is not a row in a spending report. This is also what keeps
- * income categories (and uncategorized income, which the old debit-only
- * predicate excluded row by row) out of the breakdown now that credits are
- * read at all.
+ * The other half of the spending row set: the categorized charges of
+ * investment transactions (`docs/specs/investment-charges.md` section 9.3,
+ * INV-CHARGE-005). The ledger half drops every linked cash row by linkage, so
+ * the two halves never hold the same money. Its columns are the ledger half's
+ * (`category_id`, `currency_code`, the rate basis, `total` as net spending)
+ * plus `trading_charges`, the part of `total` that is also inside a cost basis
+ * or a realized gain (spec section 10); the ledger half selects NULL there.
+ *
+ * A posting has no payee and no tag, so a payee or tag view leaves this half
+ * out rather than filing it under a blank one.
  */
+export function spendingPostingsSql(
+  filter: PostingFilter,
+  currencyParam: string,
+  {
+    byMonth = false,
+    categoryGroupParam,
+  }: {
+    byMonth?: boolean;
+    /** A `uuid[]` of the categories a category group filter admits. */
+    categoryGroupParam?: string;
+  } = {},
+): string {
+  const month = "TO_CHAR(p.transaction_date, 'YYYY-MM')";
+  return `
+      SELECT
+        ${byMonth ? `${month} AS month,` : ""}
+        p.category_id,
+        p.currency_code,
+        ${rateBasisColumnsSql(currencyParam, "p")},
+        SUM(-p.amount) AS total,
+        SUM(-p.amount) FILTER (WHERE p.basis_charge) AS trading_charges
+      FROM ${investmentCategoryPostingsSql()} p
+      JOIN categories c ON c.id = p.category_id AND c.user_id = p.user_id
+      WHERE ${postingFilterSql("p", filter)}
+        AND ${categoryTypeIs("c", "expense")}
+        AND p.amount <> 0${categoryGroupParam ? `\n        AND p.category_id = ANY(${categoryGroupParam}::uuid[])` : ""}
+      GROUP BY ${byMonth ? `${month}, ` : ""}p.category_id, p.currency_code, ${RATE_BASIS_GROUP_BY}`;
+}
+
+/** Positive-net inclusion for reports and fallback buckets defined by direction. */
 export function isNetSpending(total: number): boolean {
   return total > 0;
+}
+
+/**
+ * A bucket whose category has a known type keeps its signed net, even after a
+ * full or excess refund; an uncategorized or unclassified bucket keeps the
+ * positive-net rule. The bucket's category may be the income parent of an
+ * expense leaf (a legacy mixed-type tree), so the type decides only whether it
+ * is known, never whether it is spending: the query already left income leaves
+ * out. A Transfer category is a named flow, never spending (INV-REPORT-003).
+ */
+export function includesClassifiedBucket(
+  total: number,
+  type?: CategoryType,
+): boolean {
+  if (type === "transfer") return false;
+  return type !== undefined || isNetSpending(total);
+}
+
+/** Classified expenses keep their signed net even after a full or excess refund. */
+export function includesSpendingCategory(
+  total: number,
+  type?: CategoryType,
+): boolean {
+  // A Transfer category is a named flow, never spending (INV-REPORT-003).
+  if (type === "transfer") return false;
+  return type === "expense" || isNetSpending(total);
+}
+
+/**
+ * Spending by effective category group: each group the fold of the listed
+ * category rows whose category's effective group it is, so a group's figure is
+ * exactly the sum of its categories' and the rows' inclusion rule, FX
+ * eligibility and signed net are the category report's own (Uncategorized is
+ * in "No group"). Largest first; shares only where the category rows have
+ * them.
+ */
+function spendingByCategoryGroup(
+  spent: readonly [string, { agg: FxAggregate }][],
+  groupScope: CategoryGroupScope,
+  groupGaps: ReadonlyMap<string, ConversionGaps>,
+  spending: FxAggregate,
+  canShowShares: boolean,
+  places: number,
+): CategoryGroupSpendingItem[] {
+  const groups = new Map<
+    string,
+    { agg: FxAggregate; categoryIds: (string | null)[] }
+  >();
+  const groupOf = (key: string) => {
+    const group = groups.get(key) ?? {
+      agg: new FxAggregate(),
+      categoryIds: [],
+    };
+    groups.set(key, group);
+    return group;
+  };
+  for (const [id, { agg }] of spent) {
+    const categoryId = id === "uncategorized" ? null : id;
+    const group = groupOf(groupScope.keyOf(categoryId));
+    group.agg.merge(agg);
+    group.categoryIds.push(categoryId);
+  }
+  // A group whose every row lacked a rate is still listed, with its gap.
+  for (const key of groupGaps.keys()) groupOf(key);
+  return Array.from(groups.entries(), ([key, { agg, categoryIds }]) => {
+    const gaps = groupGaps.get(key);
+    return {
+      categoryGroupId: key === NO_CATEGORY_GROUP ? null : key,
+      categoryGroupName: groupScope.nameOf(key),
+      // The part that converted; the group's own gap says what is missing.
+      total: agg.knownSubtotalAt(places),
+      missingCurrencies: gaps?.missingCurrencies ?? [],
+      excludedCount: gaps?.excludedCount ?? 0,
+      ...(canShowShares && { percentage: shareOf(agg, spending) }),
+      categoryIds,
+    };
+  }).sort((a, b) => b.total - a.total);
 }
 
 @Injectable()
@@ -111,46 +278,77 @@ export class SpendingReportsService {
     userId: string,
     startDate: string | undefined,
     endDate: string,
-    options: {
-      rollupToParent?: boolean;
-      accountIds?: string[];
-      tagKey?: string;
-      tagValue?: string;
-    } = {},
+    options: SpendingByCategoryOptions = {},
   ): Promise<SpendingByCategoryResponse> {
-    const { rollupToParent = true, accountIds, tagKey, tagValue } = options;
+    const { response } = await this.getSpendingByCategoryWithAggregates(
+      userId,
+      startDate,
+      endDate,
+      options,
+    );
+    return response;
+  }
+
+  /**
+   * `getSpendingByCategory`'s response beside each listed category's net
+   * spend as an aggregate, keyed by the row's `categoryId` (`null` for
+   * Uncategorized), for a caller that works out a figure from two windows
+   * (the Monthly Comparison's change per category): the difference of the two
+   * aggregates is rounded once, where the difference of the rows' readings can
+   * sit a unit off (`docs/specs/report-rounding-and-aggregation.md` rule 4).
+   */
+  async getSpendingByCategoryWithAggregates(
+    userId: string,
+    startDate: string | undefined,
+    endDate: string,
+    options: SpendingByCategoryOptions = {},
+  ): Promise<{
+    response: SpendingByCategoryResponse;
+    categories: ReadonlyMap<string | null, FxAggregate>;
+  }> {
+    const { accountIds, tagKey, tagValue, categoryGroupIds } = options;
+    const byGroup = options.groupBy === "categoryGroup";
+    // A group sums leaf categories: a parent's roll-up would carry a child
+    // whose effective group is another one.
+    const rollupToParent = byGroup ? false : (options.rollupToParent ?? true);
+    // The effective groups, resolved once (section 4 of the plan).
+    const groupScope: CategoryGroupScope | undefined =
+      byGroup || (categoryGroupIds?.length ?? 0) > 0
+        ? await withScopedDb(this.dataSource, (m) =>
+            loadCategoryGroupScope(m, userId),
+          )
+        : undefined;
     const defaultCurrency =
       await this.currencyService.getDefaultCurrency(userId);
-    const rateMap = await this.currencyService.buildRateMap(defaultCurrency);
+    // Every figure leaves rounded once at the reporting currency's places
+    // (docs/specs/report-rounding-and-aggregation.md section 6).
+    const places = await this.currencyService.getReportPlaces(defaultCurrency);
 
     let query = `
       SELECT
         COALESCE(ts.category_id, t.category_id) as category_id,
         t.currency_code,
-        SUM(${NET_SPEND_AMOUNT}) as total
-      FROM transactions t
-      LEFT JOIN transaction_splits ts ON ts.transaction_id = t.id
-      LEFT JOIN accounts a ON a.id = t.account_id
-      WHERE t.user_id = $1
-        AND t.transaction_date <= $2
-        AND ${NONZERO_AMOUNT}
-        AND t.is_transfer = false
-        AND (t.status IS NULL OR t.status != 'VOID')
-        AND t.parent_transaction_id IS NULL
-        AND ${INVESTMENT_EXCLUSION}
-        AND (ts.transfer_account_id IS NULL OR ts.id IS NULL)
-        AND NOT EXISTS (
-          SELECT 1 FROM accounts ax
-          WHERE ax.user_id = t.user_id
-            AND ax.asset_category_id IS NOT NULL
-            AND ax.asset_category_id = COALESCE(ts.category_id, t.category_id)
-        )
+        ${rateBasisColumnsSql("$3")},
+        SUM(${NET_SPEND_AMOUNT}) as total,
+        NULL::numeric AS trading_charges
+      ${spendingComponentsSql()}
     `;
 
-    const params: (string | string[] | undefined)[] = [userId, endDate];
+    const params: (string | string[] | undefined)[] = [
+      userId,
+      endDate,
+      defaultCurrency,
+    ];
+    const postingFilter: {
+      -readonly [K in keyof PostingFilter]: PostingFilter[K];
+    } = {
+      user: "$1",
+      to: "$2",
+    };
 
     if (startDate) {
       query += ` AND t.transaction_date >= $${params.length + 1}`;
+      postingFilter.from = `$${params.length + 1}`;
       params.push(startDate);
     }
 
@@ -159,6 +357,7 @@ export class SpendingReportsService {
     // filter is.
     if (accountIds && accountIds.length > 0) {
       query += ` AND t.account_id = ANY($${params.length + 1}::uuid[])`;
+      postingFilter.accountIds = `$${params.length + 1}`;
       params.push(accountIds);
     }
 
@@ -169,21 +368,33 @@ export class SpendingReportsService {
     if (tagKey && tagValue) {
       const keyParam = `$${params.length + 1}`;
       const valueParam = `$${params.length + 2}`;
-      // Two details matter. The cast: without it PostgreSQL types the parameter
-      // from the array on the right and reads the value as an array literal.
-      // The COALESCE: `ANY((SELECT ...))` is read as ANY over a sub-select's
-      // rows, not over the array it returns, and a row with no `K:*` tag has a
-      // NULL array, which then matches nothing.
-      query += ` AND ${valueParam}::text = ANY(COALESCE(${tagValuesArrayExpr("t", "ts", keyParam)}, ARRAY[]::text[]))`;
+      query += ` AND ${tagValueMatchSql(tagValuesArrayExpr("t", "ts", keyParam), valueParam)}`;
       params.push(tagKey, tagValue);
     }
 
-    query += ` GROUP BY COALESCE(ts.category_id, t.category_id), t.currency_code`;
+    // The category group filter, on each row's own (leaf) category. Absent,
+    // the SQL and its parameters are exactly what they were.
+    const groupFilter =
+      groupScope && categoryGroupIds && categoryGroupIds.length > 0
+        ? groupScope.filterFor(categoryGroupIds)
+        : undefined;
+    let groupParam: string | undefined;
+    if (groupFilter) {
+      groupParam = `$${params.length + 1}`;
+      query += ` AND ${categoryGroupFilterSql("COALESCE(ts.category_id, t.category_id)", groupParam, groupFilter)}`;
+      params.push(groupFilter.categoryIds);
+    }
 
-    const rawResults: RawCategoryAggregate[] = await withScopedDb(
-      this.dataSource,
-      (m) => m.query(query, params),
-    );
+    query += ` GROUP BY COALESCE(ts.category_id, t.category_id), t.currency_code, ${RATE_BASIS_GROUP_BY}`;
+    // A posting carries no tag, so the household view of one tag value has
+    // none to add.
+    if (!(tagKey && tagValue)) {
+      query += ` UNION ALL ${spendingPostingsSql(postingFilter, "$3", { categoryGroupParam: groupParam })}`;
+    }
+
+    const rawResults: (RawCategoryAggregate & {
+      trading_charges: string | null;
+    })[] = await withScopedDb(this.dataSource, (m) => m.query(query, params));
 
     const categories = await withScopedDb(this.dataSource, (m) =>
       m.getRepository(Category).find({
@@ -191,27 +402,33 @@ export class SpendingReportsService {
       }),
     );
     const categoryMap = new Map(categories.map((c) => [c.id, c]));
+    const convert = wholeGroups(
+      rawResults,
+      await this.currencyService.buildConverter(rawResults, defaultCurrency),
+      (row) => `${row.category_id ?? ""}|${row.currency_code}`,
+      (row) => [toMoneyNumber(row.total, MONEY_SCALE)],
+    );
 
     const parentTotals = new Map<
       string,
-      { agg: FxAggregate; category: Category | null }
+      { agg: FxAggregate; trading: FxAggregate; category: Category | null }
     >();
-    /**
-     * Source currencies with no rate into the reporting currency, and how many
-     * aggregate rows that cost us.
-     *
-     * An excluded row is not a smaller number: it could have changed which
-     * categories appear at all, since a category is kept or dropped on whether
-     * it nets to spending. So a single exclusion anywhere withholds the report's
-     * total rather than only the affected category's.
-     */
-    const missingCurrencies = new Set<string>();
-    let excludedCount = 0;
+    // A missing currency group may contain purchases or refunds. Keep the
+    // converted subtotal, and withhold the complete total and its shares.
+    const gaps = new ConversionGaps();
+    // Each effective group's own gap, so a group's subtotal is flagged where
+    // it is shown (AGENTS.md: a completeness flag is read where the numbers
+    // are). A row with no visible category is Uncategorized, in "No group".
+    const groupGaps = new Map<string, ConversionGaps>();
 
     const bucketFor = (key: string, category: Category | null) => {
       const existing = parentTotals.get(key);
       if (existing) return existing;
-      const created = { agg: new FxAggregate(), category };
+      const created = {
+        agg: new FxAggregate(),
+        trading: new FxAggregate(),
+        category,
+      };
       parentTotals.set(key, created);
       return created;
     };
@@ -219,24 +436,44 @@ export class SpendingReportsService {
     for (const row of rawResults) {
       // A missing rate is unknown, never the unconverted figure: adding foreign
       // units to a home-currency total is the defect INV-FX-001 forbids.
-      const converted = this.currencyService.tryConvertAmount(
-        toMoneyNumber(row.total),
-        row.currency_code,
-        defaultCurrency,
-        rateMap,
+      const converted = convert(
+        // An aggregate in the row's own currency, read before conversion: a coin's
+        // sum keeps its stored 8 places (MONEY_SCALE, lossless; a fiat figure reads
+        // the same), so a 2,500-sat total is not rounded to zero before it is
+        // converted (INV-MONEY-001).
+        toMoneyNumber(row.total, MONEY_SCALE),
+        row,
       );
       if (converted === null) {
-        missingCurrencies.add(row.currency_code);
-        excludedCount += 1;
+        const gapKey = `${row.category_id ?? ""}|${row.currency_code}`;
+        gaps.record(row.currency_code, gapKey);
+        if (byGroup && groupScope) {
+          const groupKey = groupScope.keyOf(row.category_id);
+          const groupGap = groupGaps.get(groupKey) ?? new ConversionGaps();
+          groupGap.record(row.currency_code, gapKey);
+          groupGaps.set(groupKey, groupGap);
+        }
         continue;
       }
+
+      // The part also inside an investment gain converts with its group: the
+      // group converted, so its rate is known (spec section 10).
+      const trading =
+        row.trading_charges === null
+          ? 0
+          : (convert(toMoneyNumber(row.trading_charges, MONEY_SCALE), row) ??
+            0);
+      const add = (bucket: { agg: FxAggregate; trading: FxAggregate }) => {
+        bucket.agg.addConverted(converted);
+        if (trading !== 0) bucket.trading.addConverted(trading);
+      };
 
       const categoryId = row.category_id;
       const category = categoryId ? categoryMap.get(categoryId) : undefined;
 
       // No category, or one this user cannot see: uncategorized either way.
       if (!category) {
-        bucketFor("uncategorized", null).agg.addConverted(converted);
+        add(bucketFor("uncategorized", null));
         continue;
       }
 
@@ -246,9 +483,7 @@ export class SpendingReportsService {
 
       if (rollupToParent) {
         const displayCategory = parentCategory || category;
-        bucketFor(displayCategory.id, displayCategory).agg.addConverted(
-          converted,
-        );
+        add(bucketFor(displayCategory.id, displayCategory));
         continue;
       }
 
@@ -256,36 +491,78 @@ export class SpendingReportsService {
       const displayName = parentCategory
         ? `${parentCategory.name}: ${category.name}`
         : category.name;
-      bucketFor(category.id, {
-        ...category,
-        name: displayName,
-      } as Category).agg.addConverted(converted);
+      add(
+        bucketFor(category.id, {
+          ...category,
+          name: displayName,
+        } as Category),
+      );
     }
 
-    const data: CategorySpendingItem[] = Array.from(parentTotals.entries())
-      .map(([id, { agg, category }]) => ({
+    // An expense category identifies spending even when its refunds equal or
+    // exceed its purchases. Unclassified buckets keep their positive-net
+    // inclusion rule, including Uncategorized. Zero-only postings are already
+    // excluded by the query, so an expense row at zero represents activity.
+    const spent = Array.from(parentTotals.entries()).filter(
+      ([, { agg, category }]) =>
+        includesClassifiedBucket(agg.sign, categoryTypeOfOrUndefined(category)),
+    );
+    const spending = FxAggregate.sum(spent.map(([, { agg }]) => agg));
+    const knownSpending = spending.knownSubtotalAt(places);
+    const canShowShares =
+      gaps.isComplete &&
+      spending.sign > 0 &&
+      spent.every(([, { agg }]) => agg.sign >= 0);
+    const data: CategorySpendingItem[] = spent
+      .map(([id, { agg, trading, category }]) => ({
         categoryId: id === "uncategorized" ? null : id,
         categoryName: category?.name || "Uncategorized",
         color: category?.color || null,
-        total: roundMoney(agg.knownSubtotal),
+        total: agg.knownSubtotalAt(places),
+        ...(canShowShares && { percentage: shareOf(agg, spending) }),
+        ...(trading.sign === 0
+          ? {}
+          : {
+              tradingCharges: gaps.isComplete
+                ? trading.knownSubtotalAt(places)
+                : null,
+            }),
       }))
-      // Netting happens before this filter, so a category is judged on what it
-      // cost after its refunds -- not on whether it happened to hold a debit.
-      .filter((item) => isNetSpending(item.total))
       .sort((a, b) => b.total - a.total);
-
-    // Every category, not a top-N: the caller decides how many to draw and can
-    // still say what it merged. Truncating here made `totalSpending` the sum of
-    // the largest fifteen under a name that says "total".
-    const knownSpending = roundMoney(sumMoney(data.map((item) => item.total)));
+    const tradingCharges = FxAggregate.sum(
+      spent.map(([, { trading }]) => trading),
+    );
+    const categoryGroups =
+      byGroup && groupScope
+        ? spendingByCategoryGroup(
+            spent,
+            groupScope,
+            groupGaps,
+            spending,
+            canShowShares,
+            places,
+          )
+        : undefined;
 
     return {
-      data,
-      totalSpending: excludedCount === 0 ? knownSpending : null,
-      knownSpending,
-      currency: defaultCurrency,
-      missingCurrencies: [...missingCurrencies].sort(),
-      excludedCount,
+      response: {
+        netSpending: true,
+        data,
+        totalSpending: gaps.headline(knownSpending),
+        knownSpending,
+        // Of the spending, what is also inside an investment cost basis or
+        // realized gain (spec section 10); unknown while the total is.
+        tradingCharges: gaps.isComplete
+          ? tradingCharges.knownSubtotalAt(places)
+          : null,
+        currency: defaultCurrency,
+        missingCurrencies: gaps.missingCurrencies,
+        excludedCount: gaps.excludedCount,
+        ...(categoryGroups && { categoryGroups }),
+      },
+      categories: new Map(
+        spent.map(([id, { agg }]) => [id === "uncategorized" ? null : id, agg]),
+      ),
     };
   }
 
@@ -296,44 +573,35 @@ export class SpendingReportsService {
   ): Promise<SpendingByPayeeResponse> {
     const defaultCurrency =
       await this.currencyService.getDefaultCurrency(userId);
-    const rateMap = await this.currencyService.buildRateMap(defaultCurrency);
+    const places = await this.currencyService.getReportPlaces(defaultCurrency);
 
     let query = `
       SELECT
-        t.payee_id,
-        t.payee_name,
-        t.currency_code,
-        SUM(ABS(${REPORTABLE_TX_AMOUNT})) as total
-      FROM transactions t
-      LEFT JOIN accounts a ON a.id = t.account_id
-      WHERE t.user_id = $1
-        AND t.transaction_date <= $2
-        AND ${REPORTABLE_TX_AMOUNT} < 0
-        AND t.is_transfer = false
-        AND (t.status IS NULL OR t.status != 'VOID')
-        AND t.parent_transaction_id IS NULL
-        AND ${INVESTMENT_EXCLUSION_NO_SPLITS}
-        AND NOT EXISTS (
-          SELECT 1 FROM accounts ax
-          WHERE ax.user_id = t.user_id
-            AND ax.asset_category_id IS NOT NULL
-            AND ax.asset_category_id = t.category_id
-        )
-      `;
+        COALESCE(ts.category_id, t.category_id) AS category_id,
+        COALESCE(parent.id, c.id) AS bucket_id,
+        COALESCE(parent.category_type, c.category_type) IS NOT NULL AS classified,
+        t.payee_id, t.payee_name, t.currency_code,
+        ${rateBasisColumnsSql("$3")},
+        SUM(${NET_SPEND_AMOUNT}) as total
+      ${spendingComponentsSql(`
+        LEFT JOIN categories parent ON parent.id = c.parent_id AND parent.user_id = t.user_id
+      `)}
+    `;
 
-    const params: (string | undefined)[] = [userId, endDate];
+    const params: (string | undefined)[] = [userId, endDate, defaultCurrency];
 
     if (startDate) {
-      query += ` AND t.transaction_date >= $3`;
+      query += ` AND t.transaction_date >= $4`;
       params.push(startDate);
     }
 
-    query += ` GROUP BY t.payee_id, t.payee_name, t.currency_code`;
+    query += ` GROUP BY COALESCE(ts.category_id, t.category_id), COALESCE(parent.id, c.id), COALESCE(parent.category_type, c.category_type), t.payee_id, t.payee_name, t.currency_code, ${RATE_BASIS_GROUP_BY}`;
 
-    const rawResults: RawPayeeAggregate[] = await withScopedDb(
-      this.dataSource,
-      (m) => m.query(query, params),
-    );
+    const rawResults: (RawPayeeAggregate & {
+      category_id: string | null;
+      bucket_id: string | null;
+      classified: boolean;
+    })[] = await withScopedDb(this.dataSource, (m) => m.query(query, params));
 
     const payeeIds = rawResults
       .filter((r) => r.payee_id)
@@ -346,27 +614,47 @@ export class SpendingReportsService {
           )
         : [];
     const payeeMap = new Map(payees.map((p) => [p.id, p]));
+    const payeeIdentity = (row: RawPayeeAggregate) => [
+      row.payee_id,
+      row.payee_id ? null : row.payee_name,
+    ];
+    // A classified expense is eligible regardless of its sign. For an
+    // unclassified bucket the category net still decides eligibility.
+    const gapKey = (row: (typeof rawResults)[number]) =>
+      JSON.stringify([
+        row.category_id,
+        row.currency_code,
+        row.classified ? payeeIdentity(row) : null,
+      ]);
+    const convert = wholeGroups(
+      rawResults,
+      await this.currencyService.buildConverter(rawResults, defaultCurrency),
+      gapKey,
+      (row) => [toMoneyNumber(row.total, MONEY_SCALE)],
+    );
+    const gaps = new ConversionGaps();
+    const categories = new Map<string | null, FxAggregate>();
+    const convertedRows = rawResults.flatMap((row) => {
+      const total = convert(toMoneyNumber(row.total, MONEY_SCALE), row);
+      if (total === null) {
+        gaps.record(row.currency_code, gapKey(row));
+        return [];
+      }
+      const category = categories.get(row.bucket_id) ?? new FxAggregate();
+      category.addConverted(total);
+      categories.set(row.bucket_id, category);
+      return [{ row, total, category }];
+    });
 
     const payeeTotals = new Map<
       string,
       { payeeId: string | null; payeeName: string; agg: FxAggregate }
     >();
-    // A row with no rate is unknown, never its unconverted figure (INV-FX-001):
-    // it is in no payee, no ranking and no total. Excluding it can change which
-    // twenty payees make the list, so the total is withheld, not merely smaller.
-    const gaps = new ConversionGaps();
-    for (const row of rawResults) {
-      const total = this.currencyService.tryConvertAmount(
-        toMoneyNumber(row.total),
-        row.currency_code,
-        defaultCurrency,
-        rateMap,
-      );
-      if (total === null) {
-        gaps.record(row.currency_code);
-        continue;
-      }
-      const key = row.payee_id || row.payee_name || "unknown";
+    // Decide eligibility at category level before attributing each posting
+    // to its payee. A refund can come from a different payee than the purchase.
+    for (const { row, total, category } of convertedRows) {
+      if (!row.classified && !isNetSpending(category.sign)) continue;
+      const key = JSON.stringify(payeeIdentity(row));
       const payee = row.payee_id ? payeeMap.get(row.payee_id) : null;
       const existing = payeeTotals.get(key);
       if (existing) {
@@ -382,16 +670,19 @@ export class SpendingReportsService {
       }
     }
 
-    const data: PayeeSpendingItem[] = Array.from(payeeTotals.values())
+    const payeeRows = Array.from(payeeTotals.values());
+    const spending = FxAggregate.sum(payeeRows.map((row) => row.agg));
+    const hasShares =
+      spending.sign > 0 && payeeRows.every((row) => row.agg.sign >= 0);
+    const data: PayeeSpendingItem[] = payeeRows
       .map((row) => ({
         payeeId: row.payeeId,
         payeeName: row.payeeName,
-        total: roundMoney(row.agg.knownSubtotal),
+        total: row.agg.knownSubtotalAt(places),
+        percentage: hasShares ? shareOf(row.agg, spending) : null,
       }))
-      .sort((a, b) => b.total - a.total)
-      .slice(0, 20);
-
-    const knownSpending = roundMoney(sumMoney(data.map((item) => item.total)));
+      .sort((a, b) => b.total - a.total);
+    const knownSpending = spending.knownSubtotalAt(places);
 
     return {
       data,
@@ -410,42 +701,33 @@ export class SpendingReportsService {
   ): Promise<MonthlySpendingTrendResponse> {
     const defaultCurrency =
       await this.currencyService.getDefaultCurrency(userId);
-    const rateMap = await this.currencyService.buildRateMap(defaultCurrency);
+    const places = await this.currencyService.getReportPlaces(defaultCurrency);
 
     let query = `
       SELECT
         TO_CHAR(t.transaction_date, 'YYYY-MM') as month,
         COALESCE(ts.category_id, t.category_id) as category_id,
         t.currency_code,
-        SUM(${NET_SPEND_AMOUNT}) as total
-      FROM transactions t
-      LEFT JOIN transaction_splits ts ON ts.transaction_id = t.id
-      LEFT JOIN accounts a ON a.id = t.account_id
-      WHERE t.user_id = $1
-        AND t.transaction_date <= $2
-        AND ${NONZERO_AMOUNT}
-        AND t.is_transfer = false
-        AND (t.status IS NULL OR t.status != 'VOID')
-        AND t.parent_transaction_id IS NULL
-        AND ${INVESTMENT_EXCLUSION}
-        AND (ts.transfer_account_id IS NULL OR ts.id IS NULL)
-        AND NOT EXISTS (
-          SELECT 1 FROM accounts ax
-          WHERE ax.user_id = t.user_id
-            AND ax.asset_category_id IS NOT NULL
-            AND ax.asset_category_id = COALESCE(ts.category_id, t.category_id)
-        )
+        ${rateBasisColumnsSql("$3")},
+        SUM(${NET_SPEND_AMOUNT}) as total,
+        NULL::numeric AS trading_charges
+      ${spendingComponentsSql()}
     `;
 
-    const params: (string | undefined)[] = [userId, endDate];
+    const params: (string | undefined)[] = [userId, endDate, defaultCurrency];
 
     if (startDate) {
-      query += ` AND t.transaction_date >= $3`;
+      query += ` AND t.transaction_date >= $4`;
       params.push(startDate);
     }
 
     query += `
-      GROUP BY TO_CHAR(t.transaction_date, 'YYYY-MM'), COALESCE(ts.category_id, t.category_id), t.currency_code
+      GROUP BY TO_CHAR(t.transaction_date, 'YYYY-MM'), COALESCE(ts.category_id, t.category_id), t.currency_code, ${RATE_BASIS_GROUP_BY}
+      UNION ALL ${spendingPostingsSql(
+        { user: "$1", to: "$2", ...(startDate ? { from: "$4" } : {}) },
+        "$3",
+        { byMonth: true },
+      )}
       ORDER BY month
     `;
 
@@ -460,6 +742,12 @@ export class SpendingReportsService {
       }),
     );
     const categoryMap = new Map(categories.map((c) => [c.id, c]));
+    const convert = wholeGroups(
+      rawResults,
+      await this.currencyService.buildConverter(rawResults, defaultCurrency),
+      (row) => `${row.month}|${row.category_id ?? ""}|${row.currency_code}`,
+      (row) => [toMoneyNumber(row.total, MONEY_SCALE)],
+    );
 
     const monthlyData = new Map<
       string,
@@ -472,14 +760,12 @@ export class SpendingReportsService {
 
     for (const row of rawResults) {
       const month = row.month;
-      const total = this.currencyService.tryConvertAmount(
-        toMoneyNumber(row.total),
-        row.currency_code,
-        defaultCurrency,
-        rateMap,
-      );
+      const total = convert(toMoneyNumber(row.total, MONEY_SCALE), row);
       if (total === null) {
-        gaps.record(row.currency_code);
+        gaps.record(
+          row.currency_code,
+          `${month}|${row.category_id ?? ""}|${row.currency_code}`,
+        );
         continue;
       }
       const categoryId = row.category_id;
@@ -517,19 +803,21 @@ export class SpendingReportsService {
     for (const monthMap of monthlyData.values()) {
       for (const [catId, { agg }] of monthMap) {
         const overall = allCategoryTotals.get(catId) ?? new FxAggregate();
-        overall.addConverted(agg.knownSubtotal);
+        overall.merge(agg);
         allCategoryTotals.set(catId, overall);
       }
     }
     // Whether a category belongs in a spending trend is decided over the whole
     // period, not per month: one month's refund is still part of a category
-    // that was spent in. A category that is net-credit across the range was
-    // not -- and an income category, now that credits are read at all, never
-    // is one.
+    // that was spent in. Classified expenses keep credit and zero balances.
+    // The fallback tests the sign before rounding (rules 2 and 5).
     const spendingCategories = new Set(
       Array.from(allCategoryTotals.entries())
-        .filter(([, overall]) =>
-          isNetSpending(roundMoney(overall.knownSubtotal)),
+        .filter(([id, overall]) =>
+          includesClassifiedBucket(
+            overall.sign,
+            categoryTypeOfOrUndefined(categoryMap.get(id)),
+          ),
         )
         .map(([id]) => id),
     );
@@ -563,17 +851,21 @@ export class SpendingReportsService {
               categoryId: catId === "uncategorized" ? null : catId,
               categoryName: category?.name || "Uncategorized",
               color: category?.color || null,
-              total: roundMoney(catData?.agg.knownSubtotal ?? 0),
+              total: catData?.agg.knownSubtotalAt(places) ?? 0,
             };
           },
         );
 
-        const totalSpending = sumMoney(categories.map((cat) => cat.total));
+        // The headline includes every eligible category, including those below the chart limit.
+        const monthSpending = new FxAggregate();
+        for (const [catId, catData] of catMap) {
+          if (spendingCategories.has(catId)) monthSpending.merge(catData.agg);
+        }
 
         return {
           month,
           categories,
-          totalSpending: roundMoney(totalSpending),
+          totalSpending: monthSpending.knownSubtotalAt(places),
         };
       });
 

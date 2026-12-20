@@ -240,6 +240,19 @@ describe("MnyImportJobService", () => {
       expect(job.id).toBe("job-1");
     });
 
+    it("writes the source format when one is passed", async () => {
+      await service.create(
+        "user-1",
+        "staged-1",
+        DEFAULT_MNY_IMPORT_OPTIONS,
+        "kmy",
+      );
+
+      expect(repo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ sourceFormat: "kmy" }),
+      );
+    });
+
     it("translates the one-active-job index into the 409 the wizard renders", async () => {
       repo.save.mockRejectedValue(activeJobViolation());
 
@@ -529,7 +542,17 @@ describe("MnyImportJobService", () => {
         "WHERE id = $1 AND status = 'running' AND attempt_token = $2",
       );
       expect(statement).toContain("RETURNING id");
-      expect(lastCall()[1]).toEqual(["job-1", TOKEN]);
+      // The content hash is recorded unless the caller is a KMyMoney sync.
+      expect(lastCall()[1]).toEqual(["job-1", TOKEN, true]);
+    });
+
+    it("records no content hash for a KMyMoney sync (sync spec 6.6)", async () => {
+      query.mockResolvedValue([[{ id: "job-1" }], 1]);
+
+      await service.markDataCommitted(manager(), "job-1", TOKEN, false);
+
+      expect(sql(lastCall())).toContain("CASE WHEN $3::boolean");
+      expect(lastCall()[1]).toEqual(["job-1", TOKEN, false]);
     });
 
     it("throws when the reaper has already revoked this attempt", async () => {

@@ -10,6 +10,7 @@ const LABELS: TourTooltipLabels = {
   tryIt: 'Try it',
   skipStep: 'Skip this step',
   move: 'Move this card',
+  readGuide: 'Read the full guide',
 };
 
 const RECT = { top: 100, left: 100, width: 120, height: 40 };
@@ -238,6 +239,120 @@ describe('TourTooltip', () => {
     });
   });
 
+  describe('standing out from the page', () => {
+    /** jsdom lays nothing out; give the card the size a browser would. */
+    function withCardSize() {
+      const w = vi
+        .spyOn(HTMLElement.prototype, 'offsetWidth', 'get')
+        .mockReturnValue(320);
+      const h = vi
+        .spyOn(HTMLElement.prototype, 'offsetHeight', 'get')
+        .mockReturnValue(160);
+      return () => {
+        w.mockRestore();
+        h.mockRestore();
+      };
+    }
+    const card = () => screen.getByRole('dialog') as HTMLElement;
+
+    it('carries the step counter and progress in an accent header band', () => {
+      setup({ progress: { current: 2, total: 5 } });
+      const band = screen.getByText('2 of 5').closest('.ui-tour-band');
+      expect(band).toHaveClass('bg-blue-600', 'text-white');
+      // Small white text: the dark-mode button's lighter blue-500 is under
+      // 4:1 in seven palettes, so the band keeps blue-600 in both modes.
+      expect(band?.className).not.toMatch(/dark:bg-blue-500/);
+      expect(
+        (screen.getByTestId('tour-progress').firstChild as HTMLElement).style
+          .width,
+      ).toBe('40%');
+    });
+
+    it('frames the card in the accent rather than the panel grey', () => {
+      setup();
+      expect(card()).toHaveClass('border-blue-600', 'ring-4');
+      expect(card()).not.toHaveClass('border-gray-200');
+    });
+
+    it('points at the anchor from the edge facing it', async () => {
+      const restore = withCardSize();
+      try {
+        setup();
+        // RECT sits near the top, so the card goes below it: pointer on top,
+        // aimed at the anchor's centre (x=160) from the card's left (clamped to 8).
+        const arrow = await screen.findByTestId('tour-arrow');
+        expect(arrow.dataset.side).toBe('top');
+        expect(arrow.style.left).toBe(`${160 - 8 - 1}px`);
+      } finally {
+        restore();
+      }
+    });
+
+    it('drops the pointer once the card is moved off its anchor', async () => {
+      const restore = withCardSize();
+      try {
+        setup();
+        await screen.findByTestId('tour-arrow');
+        fireEvent.keyDown(screen.getByLabelText('Move this card'), {
+          key: 'ArrowRight',
+        });
+        expect(screen.queryByTestId('tour-arrow')).toBeNull();
+      } finally {
+        restore();
+      }
+    });
+
+    it('has no pointer on an anchorless card', async () => {
+      const restore = withCardSize();
+      try {
+        setup({ rect: null });
+        await waitFor(() => expect(card().className).toContain('opacity-100'));
+        expect(screen.queryByTestId('tour-arrow')).toBeNull();
+      } finally {
+        restore();
+      }
+    });
+
+    it('animates in on each step, and replays on the next', async () => {
+      const { rerender } = setup();
+      await waitFor(() => expect(card()).toHaveClass('animate-tour-arrive'));
+      expect(screen.getByTestId('tour-pulse')).toBeInTheDocument();
+
+      rerender({ stepLabel: '3 of 5', title: 'Another step' });
+      // Measuring resets, which drops the class so the animation restarts.
+      expect(card()).not.toHaveClass('animate-tour-arrive');
+      await waitFor(() => expect(card()).toHaveClass('animate-tour-arrive'));
+    });
+
+    it('stays still for reduced-motion users', async () => {
+      setup({ reducedMotion: true });
+      await waitFor(() => expect(card().className).toContain('opacity-100'));
+      expect(card()).not.toHaveClass('animate-tour-arrive');
+      expect(screen.queryByTestId('tour-pulse')).toBeNull();
+    });
+
+    describe('on a phone', () => {
+      beforeEach(() => {
+        vi.mocked(window.matchMedia).mockReturnValue({
+          ...window.matchMedia('(max-width: 639px)'),
+          matches: true,
+        });
+      });
+
+      it('keeps the band, the accent edge and the arrival motion on the sheet', async () => {
+        setup({ progress: { current: 2, total: 5 } });
+        expect(screen.getByText('2 of 5').closest('.ui-tour-band')).toHaveClass(
+          'bg-blue-600',
+        );
+        expect(card()).toHaveClass('border-blue-600', 'border-t-2');
+        await waitFor(() => expect(card()).toHaveClass('animate-tour-arrive'));
+        expect(screen.getByTestId('tour-pulse')).toBeInTheDocument();
+        // The sheet spans the screen edge to edge: nothing to point from.
+        expect(screen.queryByTestId('tour-arrow')).toBeNull();
+      });
+    });
+  });
+
   it('emphasizes **bold** segments in the body', () => {
     setup({ body: 'Choose **Edit** from the menu' });
     const strong = screen.getByText('Edit');
@@ -259,6 +374,23 @@ describe('TourTooltip', () => {
     fireEvent.click(screen.getByText('Done'));
     expect(h.onDone).toHaveBeenCalled();
     expect(screen.queryByText('Next')).toBeNull();
+  });
+
+  it('omits Read the full guide when the tour has no onReadGuide', () => {
+    setup({ isLast: true });
+    expect(screen.queryByText('Read the full guide')).toBeNull();
+  });
+
+  it('shows Read the full guide on the final step when onReadGuide is given, and calls it', () => {
+    const onReadGuide = vi.fn();
+    setup({ isLast: true, onReadGuide });
+    fireEvent.click(screen.getByText('Read the full guide'));
+    expect(onReadGuide).toHaveBeenCalled();
+  });
+
+  it('never shows Read the full guide on a non-final step', () => {
+    setup({ isLast: false, onReadGuide: vi.fn() });
+    expect(screen.queryByText('Read the full guide')).toBeNull();
   });
 
   it('shows the Try it hint and Skip link on interactive steps (no Next)', () => {

@@ -4,7 +4,8 @@
     "subtitle": "Vul tags, categorieën en begunstigden automatisch in wanneer een transactie wordt aangemaakt of geïmporteerd",
     "createButton": "Regel maken",
     "loading": "Regels laden...",
-    "totalCount": "{count, plural, one {# regel} other {# regels}}"
+    "totalCount": "{count, plural, one {# regel} other {# regels}}",
+    "eyebrow": "Automatisering"
   },
   "empty": {
     "title": "Nog geen regels",
@@ -232,10 +233,16 @@
       "directionFrom": "Inkomsten: het geld komt van een andere rekening",
       "clearCategory": "Categorie wissen",
       "clearCategoryHelp": "Een overboeking heeft geen categorie. Schakel uit om de categorie te behouden die de transactie al heeft.",
+      "convertCategory": "Categorie voor de overboeking (optioneel)",
       "splitPayee": "Begunstigde van de transactie (optioneel)",
-      "splitHint": "Elk onderdeel neemt zijn bedrag uit een opgevangen waarde in de patronen hierboven, of neemt de rest. De onderdelen moeten samen het bedrag van de transactie vormen, anders laat de regel haar ongemoeid.",
-      "splitNoCaptures": "Er is nog geen opgevangen waarde gedefinieerd. Zet in een patroon hierboven een naam tussen accolades, bijvoorbeeld PRINCIPAL: {example}, om die hier als bedrag te gebruiken.",
+      "splitHint": "Elk onderdeel neemt een vast bedrag, een percentage van de transactie, een bedrag uit een opgevangen waarde in de patronen hierboven, of de rest. De onderdelen moeten samen het bedrag van de transactie zijn, anders laat de regel haar ongewijzigd.",
+      "splitNoCaptures": "Om een bedrag uit de tekst van de transactie te nemen, zet u een naam tussen accolades in een patroon hierboven, bijvoorbeeld PRINCIPAL: {example}, en kiest u die hier als bedrag.",
       "partAmountPlaceholder": "Kies het bedrag...",
+      "partFixed": "Een vast bedrag",
+      "partPercent": "Een percentage van de transactie",
+      "partFixedValue": "Vast bedrag",
+      "partPercentValue": "Percentage",
+      "partPercentSuffix": "%",
       "partRest": "De rest",
       "partAccount": "Rekening",
       "partPayee": "Begunstigde van de andere kant (optioneel)",
@@ -248,6 +255,8 @@
       "splitGuidePart1": "Deel 1: {first} als overboeking naar de leningrekening",
       "splitGuidePart2": "Deel 2: {second} als categorie “Leningen: Rente”",
       "splitGuideResult": "Resultaat voor -1500,75: -1200,50 overgeboekt naar de leningrekening en -300,25 aan rentekosten.",
+      "splitGuideFixedTitle": "Zonder bedragen in de tekst",
+      "splitGuideFixed": "Kies voor een onderdeel „Een vast bedrag” of „Een percentage van de transactie” en typ het getal, en „De rest” voor het onderdeel dat neemt wat overblijft. Als elk onderdeel een percentage is, moeten ze samen precies 100% zijn; anders moeten ze samen minder dan 100% zijn en moet één onderdeel de rest nemen. Bijvoorbeeld voor -150.00: 100.00 als Verzekering, 30.00 als Kosten en de rest, -20.00, als Overig.",
       "splitGuideTip": "Tip: stel een begindatum in bij “Actief tussen” zodat oudere afgestemde transacties niet worden gewijzigd, en gebruik het paneel Test voordat je opslaat.",
       "convertGuide": "Een uitgave wordt een overboeking naar de gekozen rekening en een inkomen een overboeking vanaf die rekening. Alleen het saldo van de andere rekening wijzigt. Tip: gebruik “Actief tussen” zodat oudere transacties niet worden gewijzigd.",
       "splitGuideName1": "aflossing",
@@ -277,7 +286,8 @@
         "interestCategory": "Rentecategorie (optioneel)",
         "interestCategoryPlaceholder": "De eigen rentecategorie van de lening",
         "autoPostTitle": "De geplande betaling van de lening boekt zichzelf",
-        "autoPostBody": "Automatisch boeken staat aan voor de geplande betaling van deze lening, waardoor die en de bankafschrijving die deze regel afhandelt beide dezelfde termijn zouden betalen. Schakel automatisch boeken uit voor de geplande betaling."
+        "autoPostBody": "Automatisch boeken staat aan voor de geplande betaling van deze lening, waardoor die en de bankafschrijving die deze regel afhandelt beide dezelfde termijn zouden betalen. Schakel automatisch boeken uit voor de geplande betaling.",
+        "autoPostBodyOccurrence": "Een komende termijn van de geplande betaling van deze lening staat op automatisch boeken, waardoor die en de bankafschrijving die deze regel afhandelt hem allebei kunnen betalen. Schakel automatisch boeken voor die termijn uit via Herhaling bewerken."
       }
     },
     "actionTypes": {
@@ -347,6 +357,7 @@
         "UNKNOWN_CAPTURE": "Dit gebruikt een opgevangen waarde die geen enkele voorwaarde van deze regel definieert.",
         "LOOKS_LIKE_REGEX": "Reguliere expressies worden niet ondersteund: | \\ en korte haakjesklassen zoals [xy] worden als gewone tekens behandeld, dus een patroon dat als regex is geschreven komt nooit overeen met wat bedoeld was. Om met een van meerdere teksten overeen te komen, voeg je een groep “Een van deze” toe met voor elke tekst één voorwaarde.",
         "PATTERN_WITHOUT_WILDCARD": "Zonder * moet dit patroon gelijk zijn aan de hele tekst. Gebruik “is” voor de hele tekst, “bevat” voor een deel ervan, of zet * om de tekst, bijvoorbeeld *koffie*.",
+        "SPLIT_PERCENT_TOTAL": "Als elk onderdeel een percentage is, moeten ze samen precies 100% zijn. Anders moeten ze samen minder dan 100% zijn en moet één onderdeel de rest nemen.",
         "REFERENCE_NOT_FOUND": "Een hier gekozen item bestaat niet meer. Kies een ander.",
         "NAME_REQUIRED": "Voer een naam voor de regel in.",
         "UNKNOWN": "Dit onderdeel is ongeldig."
@@ -456,7 +467,7 @@
     },
     "skipReasons": {
       "reconciled_locked": "ze is afgestemd en vergrendeld",
-      "transfer_leg_category": "ze is een overboeking, die geen categorie heeft",
+      "transfer_category_on_category_row": "het is geen overboeking, en een overboekingscategorie kan alleen bij een overboeking worden gebruikt",
       "split_category": "ze is gesplitst, dus de categorie hoort bij de splitsingen",
       "cross_owner_transfer_payee": "ze is een overboeking naar een andere eigenaar, van wie deze regel de begunstigde niet mag wijzigen",
       "empty_render": "de tekst van een actie is hiervoor leeg uitgekomen",
@@ -471,6 +482,7 @@
       "transfer_account_unavailable": "de overboekingsrekening is niet beschikbaar (verwijderd of niet van jou)",
       "transfer_currency_mismatch": "de overboekingsrekening heeft een andere valuta",
       "split_amount_unparseable": "een bedrag in de tekst kon niet als getal worden gelezen",
+      "split_amount_precision": "een bedrag heeft meer decimalen dan zijn valuta kent",
       "split_sum_mismatch": "de onderdelen vormen samen niet het bedrag",
       "split_too_few_parts": "er blijven minder dan twee onderdelen over nadat nulbedragen zijn weggelaten",
       "row_from_scheduled_posting": "ze is geboekt vanuit de geplande betaling van de lening, die de termijn al heeft betaald",
@@ -516,6 +528,7 @@
     },
     "errors": {
       "PREVIEW_CHANGED": "De transacties of de regel zijn gewijzigd sinds het voorbeeld. Bekijk het nieuwe voorbeeld en voer opnieuw uit.",
+      "PREVIEW_CHANGED_TARGET_ACCOUNT": "Een rekening waarnaar deze regel geld boekt, is sinds het voorbeeld gesloten of verwijderd. Bekijk het nieuwe voorbeeld en voer opnieuw uit.",
       "RUN_TOO_LARGE": "Deze uitvoering wijzigt te veel transacties om in één stap ongedaan te maken. Beperk de rekeningen of datums en probeer het opnieuw.",
       "INVALID_RULE": "Deze regel is niet geldig en kan dus niet worden uitgevoerd. Open hem en herstel hem eerst.",
       "DATE_RANGE_INVALID": "De begindatum mag niet na de einddatum liggen.",

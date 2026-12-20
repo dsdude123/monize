@@ -10,6 +10,7 @@ import { ImportFileData, BulkImportResult } from '@/app/import/import-utils';
 import { LoanPaymentSetupDialog } from '@/components/accounts/LoanPaymentSetupDialog';
 import { mortgageTypeOf } from '@/lib/mortgage-type';
 import { SkippedRowsList } from './SkippedRowsList';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 interface CompleteStepProps {
   importFiles: ImportFileData[];
@@ -20,6 +21,8 @@ interface CompleteStepProps {
   importResult: ImportResult | null;
   bulkImportResult: BulkImportResult | null;
   onImportMore: () => void;
+  /** The multi-account QIF import: its file is not in `importFiles`, which can hold a previous one. */
+  isMultiAccountImport?: boolean;
 }
 
 export function CompleteStep({
@@ -31,6 +34,7 @@ export function CompleteStep({
   importResult,
   bulkImportResult,
   onImportMore,
+  isMultiAccountImport = false,
 }: CompleteStepProps) {
   const t = useTranslations('import');
   const router = useRouter();
@@ -142,7 +146,7 @@ export function CompleteStep({
 
   return (
     <div className={isBulkImport ? "max-w-4xl mx-auto" : "max-w-xl mx-auto"}>
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
+      <div className={`${CARD_CLASS} p-6`}>
         <div className="text-center mb-6">
           <div className="mx-auto flex items-center justify-center h-12 w-12 rounded-full bg-green-100 dark:bg-green-900 mb-4">
             <svg
@@ -180,6 +184,26 @@ export function CompleteStep({
                 <li><strong>{t('complete.payeesCreated')}</strong> {bulkImportResult.payeesCreated}</li>
                 <li><strong>{t('complete.securitiesCreated')}</strong> {bulkImportResult.securitiesCreated}</li>
               </ul>
+              {(bulkImportResult.categoriesNotFitting ?? 0) > 0 && (
+                <p className="mt-3 text-sm text-amber-800 dark:text-amber-300">
+                  {t('complete.categoriesNotFitting', { count: bulkImportResult.categoriesNotFitting ?? 0 })}
+                </p>
+              )}
+              {(bulkImportResult.incomeCategoriesNotFitting ?? 0) > 0 && (
+                <p className="mt-3 text-sm text-amber-800 dark:text-amber-300">
+                  {t('complete.incomeCategoriesNotFitting', { count: bulkImportResult.incomeCategoriesNotFitting ?? 0 })}
+                </p>
+              )}
+              {(bulkImportResult.neutralTaxLines ?? 0) > 0 && (
+                <p className="mt-3 text-sm text-amber-800 dark:text-amber-300">
+                  {t('complete.neutralTaxLines', { count: bulkImportResult.neutralTaxLines ?? 0 })}
+                </p>
+              )}
+              {(bulkImportResult.optionEventsWithAmount ?? 0) > 0 && (
+                <p className="mt-3 text-sm text-amber-800 dark:text-amber-300">
+                  {t('complete.optionEventsWithAmount', { count: bulkImportResult.optionEventsWithAmount ?? 0 })}
+                </p>
+              )}
             </div>
 
             {/* Per-file results */}
@@ -197,10 +221,28 @@ export function CompleteStep({
                   >
                     <p className="font-medium text-gray-900 dark:text-gray-100">{result.fileName}</p>
                     <p className="text-gray-600 dark:text-gray-400">
-                      {'\u2192'} {result.accountName}: {result.imported} {t('complete.importedSuffix')}, {result.skipped} {t('complete.totalSkippedSuffix')}
+                      {'\u2192'} {result.accountName}: {result.imported - (result.mergedTransfersDeleted ?? 0)} {t('complete.importedSuffix')}, {result.skipped} {t('complete.totalSkippedSuffix')}
                       {result.errors > 0 && <span className="text-red-600 dark:text-red-400">, {result.errors} {t('complete.errorsLabel')}</span>}
                     </p>
-                    <SkippedRowsList rows={result.skippedRows} total={result.skipped} limit={3} />
+                    <SkippedRowsList
+                      rows={result.skippedRows}
+                      total={result.skipped}
+                      limit={3}
+                      fileType={importFiles.find((f) => f.fileName === result.fileName)?.fileType}
+                    />
+                    {(result.warnings?.length ?? 0) > 0 && (
+                      <div className="mt-1">
+                        <p className="text-xs font-medium text-amber-800 dark:text-amber-300">{t('complete.warningsHeading')}</p>
+                        <ul className="text-xs text-amber-800 dark:text-amber-300">
+                          {result.warnings!.slice(0, 3).map((msg, i) => (
+                            <li key={i}>{msg}</li>
+                          ))}
+                          {result.warnings!.length > 3 && (
+                            <li>{t('complete.andMoreWarnings', { count: result.warnings!.length - 3 })}</li>
+                          )}
+                        </ul>
+                      </div>
+                    )}
                     {result.errorMessages.length > 0 && (
                       <ul className="text-xs text-red-500 dark:text-red-400 mt-1">
                         {result.errorMessages.slice(0, 3).map((msg, i) => (
@@ -226,10 +268,10 @@ export function CompleteStep({
                 <strong>{t('complete.fileLabel')}</strong> {fileName}
               </li>
               <li>
-                <strong>{t('complete.targetAccount')}</strong> {accounts.find(a => a.id === selectedAccountId)?.name || 'Unknown'}
+                <strong>{t('complete.targetAccount')}</strong> {accounts.find(a => a.id === selectedAccountId)?.name || t('complete.unknownAccount')}
               </li>
               <li>
-                <strong>{t('complete.imported')}</strong> {importResult.imported} {t('complete.importedSuffix')}
+                <strong>{t('complete.imported')}</strong> {importResult.imported - (importResult.mergedTransfersDeleted ?? 0)} {t('complete.importedSuffix')}
               </li>
               <li>
                 <strong>{t('complete.skipped')}</strong> {importResult.skipped} {t('complete.skippedSuffix')}
@@ -250,11 +292,55 @@ export function CompleteStep({
                 <strong>{t('complete.securitiesCreated')}</strong> {importResult.securitiesCreated}
               </li>
             </ul>
-            <SkippedRowsList rows={importResult.skippedRows} total={importResult.skipped} />
+            <SkippedRowsList
+              rows={importResult.skippedRows}
+              total={importResult.skipped}
+              fileType={isMultiAccountImport ? 'qif' : importFiles[0]?.fileType}
+            />
+            {((importResult.duplicatesMerged ?? 0) > 0 || (importResult.duplicatesReplaced ?? 0) > 0) && (
+              <p className="mt-4 text-sm text-gray-600 dark:text-gray-400">
+                {t('complete.duplicatesDecided', {
+                  merged: importResult.duplicatesMerged ?? 0,
+                  replaced: importResult.duplicatesReplaced ?? 0,
+                })}
+              </p>
+            )}
+            {(importResult.categoriesNotFitting ?? 0) > 0 && (
+              <p className="mt-4 text-sm text-amber-800 dark:text-amber-300">
+                {t('complete.categoriesNotFitting', { count: importResult.categoriesNotFitting ?? 0 })}
+              </p>
+            )}
+            {(importResult.incomeCategoriesNotFitting ?? 0) > 0 && (
+              <p className="mt-4 text-sm text-amber-800 dark:text-amber-300">
+                {t('complete.incomeCategoriesNotFitting', { count: importResult.incomeCategoriesNotFitting ?? 0 })}
+              </p>
+            )}
+            {(importResult.neutralTaxLines ?? 0) > 0 && (
+              <p className="mt-4 text-sm text-amber-800 dark:text-amber-300">
+                {t('complete.neutralTaxLines', { count: importResult.neutralTaxLines ?? 0 })}
+              </p>
+            )}
+            {(importResult.optionEventsWithAmount ?? 0) > 0 && (
+              <p className="mt-4 text-sm text-amber-800 dark:text-amber-300">
+                {t('complete.optionEventsWithAmount', { count: importResult.optionEventsWithAmount ?? 0 })}
+              </p>
+            )}
             {(importResult.bondRowsWithoutSeries ?? 0) > 0 && (
               <p className="mt-4 text-sm text-amber-800 dark:text-amber-300">
                 {t('complete.bondRowsWithoutSeries', { count: importResult.bondRowsWithoutSeries ?? 0 })}
               </p>
+            )}
+            {(importResult.warnings?.length ?? 0) > 0 && (
+              <div className="mt-4">
+                <p className="text-sm font-medium text-amber-800 dark:text-amber-300 mb-2">
+                  {t('complete.warningsHeading')}
+                </p>
+                <ul className="text-xs text-amber-800 dark:text-amber-300 space-y-1 max-h-32 overflow-y-auto">
+                  {importResult.warnings!.map((msg, i) => (
+                    <li key={i}>{msg}</li>
+                  ))}
+                </ul>
+              </div>
             )}
             {importResult.errorMessages.length > 0 && (
               <div className="mt-4">
@@ -310,7 +396,7 @@ export function CompleteStep({
         {completedSetups.size > 0 && (
           <div className="bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg p-3 mb-6">
             <p className="text-sm text-green-800 dark:text-green-300">
-              {t('complete.scheduledPaymentsConfigured', { count: completedSetups.size, plural: completedSetups.size > 1 ? 's' : '' })}
+              {t('complete.scheduledPaymentsConfigured', { count: completedSetups.size })}
             </p>
           </div>
         )}

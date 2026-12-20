@@ -13,16 +13,17 @@
     "summaryNetUnpriceable": "Không thể xác định số tiền của một hoặc nhiều lịch trình",
     "summaryDueNow": "Đến hạn ngay",
     "loadingText": "Đang tải giao dịch theo lịch...",
-    "chartUnavailable": "Biểu đồ tạm thời không khả dụng"
+    "chartUnavailable": "Biểu đồ tạm thời không khả dụng",
+    "eyebrow": "Định kỳ"
   },
   "viewTabs": {
     "filterLabel": "Loại lịch",
     "filterAll": "Tất cả ({count})",
     "filterBills": "Hóa đơn ({count})",
     "filterDeposits": "Tiền gửi ({count})",
-    "todayButton": "Hôm nay",
-    "previousMonth": "Tháng trước",
-    "nextMonth": "Tháng sau"
+    "chipBills": "Hóa đơn",
+    "chipDeposits": "Tiền gửi",
+    "clearType": "Hiển thị tất cả loại lịch"
   },
   "form": {
     "titleNew": "Giao dịch theo lịch mới",
@@ -55,7 +56,15 @@
     "legendAriaLabel": "Các đường dự báo",
     "tooltipTransactionForAccount": "{name} ({account})",
     "unavailableMissingRates": "Không thể hiển thị dự báo này bằng {displayCurrency}: không có tỷ giá cho {currencies}, và số dư dự phóng dựa trên mọi ngày trước đó. Hãy thêm tỷ giá, hoặc chọn một tài khoản chỉ dùng một loại tiền tệ.",
-    "untitledTransaction": "Giao tác"
+    "untitledTransaction": "Giao tác",
+    "tooltipEstimated": "(ước tính)",
+    "unavailableUnknownEstimates": "Chưa thể hiển thị dự báo này: số tiền ước tính của một hóa đơn trong đó chưa biết, và số dư dự kiến được xây dựng trên mọi ngày trước đó. Hãy nhập số tiền của lần đó, hoặc tắt Ước tính trên hóa đơn.",
+    "unknownEstimateItem": "{name}: {reason}",
+    "unavailableUnknownLoanPrincipal": "Không thể hiển thị dự báo vì chưa xác định được phần tiền gốc của một khoản trả nợ trong kỳ này.",
+    "unknownLoanPrincipalItem": "{name}: {reason}",
+    "loanProjectionsFailed": "Không thể tải các khoản trả nợ vay cho {names}.",
+    "loanProjectionsRetry": "Thử lại",
+    "unavailableCrossCurrencyCredits": "Chưa thể hiển thị dự báo này: một phần khoản thanh toán đi vào tài khoản bằng loại tiền khác, và số tiền nhận được được xác định khi khoản thanh toán được ghi nhận, nên không thể dự báo trước. Bị ảnh hưởng: {names}."
   },
   "calendar": {
     "days": {
@@ -74,5 +83,18 @@
     "notFound": "Không tìm thấy thanh toán theo lịch",
     "loadFailed": "Không thể tải giao dịch theo lịch",
     "overridesDeleteFailed": "Không thể xóa các ghi đè"
+  },
+  "toolbar": {
+    "showing": "Đang hiển thị <b>{shown}</b> trên <b>{total}</b> hóa đơn và tiền gửi",
+    "exportButton": "Xuất",
+    "exportTitle": "Xuất hóa đơn và tiền gửi sang CSV",
+    "exported": "{count, plural, one {Đã xuất # lịch} other {Đã xuất # lịch}}"
+  },
+  "outlook": {
+    "title": "Mười bốn ngày tới",
+    "stripLabel": "Hóa đơn và khoản gửi đã lên lịch trong mười bốn ngày tới: tiền vào ở trên đường kẻ, tiền ra ở dưới",
+    "today": "Hôm nay",
+    "nextUpOn": "Sắp tới, {date}",
+    "daysLabel": "Mười bốn ngày tới, mỗi ngày một thẻ"
   }
 }

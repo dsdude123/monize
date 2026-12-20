@@ -1,0 +1,138 @@
+{
+  "title": "Lieferung",
+  "none": "Dieser Einkauf wird nicht verfolgt.",
+  "loadFailed": "Der Lieferstatus konnte nicht geladen werden.",
+  "package": "Paket {number}",
+  "trackingNumber": "Sendungsnummer {number}",
+  "carrier": "Versanddienstleister {carrier}",
+  "noPayee": "—",
+  "status": {
+    "order_received": "Bestellung eingegangen",
+    "ready_to_ship": "Versandbereit",
+    "picked_up": "Abgeholt",
+    "in_transit": "Unterwegs",
+    "out_for_delivery": "In Zustellung",
+    "delivered": "Zugestellt"
+  },
+  "badge": {
+    "partial": "{delivered} von {count} zugestellt",
+    "ariaLabel": "Lieferung: {label}"
+  },
+  "stepper": {
+    "reached": " (erreicht)",
+    "notReached": " (nicht erreicht)"
+  },
+  "duration": {
+    "days": "{days} T {hours} Std.",
+    "hours": "{hours} Std. {minutes} Min.",
+    "minutes": "{minutes} Min.",
+    "lessThanMinute": "Unter 1 Min."
+  },
+  "source": {
+    "email": "E-Mail",
+    "ai": "Von der KI aus einer E-Mail gelesen",
+    "manual": "Manuell hinzugefügt"
+  },
+  "form": {
+    "status": "Status",
+    "occurredAt": "Datum und Uhrzeit",
+    "occurredAtHelp": "Lassen Sie Datum und Uhrzeit leer, um den aktuellen Zeitpunkt zu verwenden.",
+    "trackingNumber": "Sendungsnummer (optional)",
+    "carrier": "Versanddienstleister (optional)",
+    "cancel": "Abbrechen"
+  },
+  "actions": {
+    "track": "Lieferung verfolgen",
+    "startTracking": "Verfolgung starten",
+    "update": "Status aktualisieren",
+    "saveStatus": "Status speichern",
+    "stop": "Verfolgung beenden"
+  },
+  "events": {
+    "title": "Lieferereignisse",
+    "remove": "Ereignis „{status}“ entfernen",
+    "removeTitle": "Dieses Ereignis entfernen",
+    "timeIn": "{duration} im Status „{status}“"
+  },
+  "stopDialog": {
+    "title": "Verfolgung beenden?",
+    "message": "Dieses Paket wird nicht mehr verfolgt. Aus E-Mails gelesene Ereignisse werden beiseitegelegt, von Hand hinzugefügte Ereignisse werden gelöscht.",
+    "confirm": "Verfolgung beenden"
+  },
+  "toasts": {
+    "tracking": "Lieferung wird verfolgt",
+    "trackFailed": "Verfolgung konnte nicht gestartet werden",
+    "updated": "Status aktualisiert",
+    "updateFailed": "Status konnte nicht aktualisiert werden",
+    "stopped": "Verfolgung beendet",
+    "stopFailed": "Verfolgung konnte nicht beendet werden",
+    "eventRemoved": "Ereignis entfernt",
+    "eventRemoveFailed": "Ereignis konnte nicht entfernt werden"
+  },
+  "tab": {
+    "loadFailed": "Ihre Lieferungen konnten nicht geladen werden.",
+    "packages": {
+      "title": "Pakete",
+      "tabsLabel": "Aktuelle oder frühere Pakete",
+      "current": "Aktuell",
+      "past": "Vergangen",
+      "emptyCurrent": "Es sind keine Pakete unterwegs.",
+      "emptyPast": "Keine früheren Lieferungen."
+    },
+    "empty": {
+      "title": "Noch keine Pakete verfolgt",
+      "description": "Monize verfolgt einen Einkauf von selbst, sobald eine Versand-E-Mail in Ihrem Postfach dazu passt. Tragen Sie die Bestellnummer in die Referenznummer der Buchung ein, damit die E-Mails sie finden."
+    },
+    "summary": {
+      "label": "Lieferübersicht",
+      "awaitingShipment": "Wartet auf Versand",
+      "inTransit": "Unterwegs",
+      "outForDelivery": "In Zustellung",
+      "deliveredRecently": "Zugestellt, letzte {days} Tage",
+      "needsAttention": "Erfordert Aufmerksamkeit",
+      "needsAttentionHint": "{stale} ohne aktuelle Aktualisierung, {unmatched} nicht zugeordnet",
+      "needsAttentionUnknown": "Die nicht zugeordneten E-Mails konnten nicht geladen werden.",
+      "atLeast": "{count}+"
+    },
+    "statusChart": {
+      "title": "Pakete unterwegs nach Status",
+      "label": "Pakete unterwegs, nach Status",
+      "total": "Unterwegs",
+      "value": "{count, plural, one {# Paket} other {# Pakete}} ({share})",
+      "empty": "Derzeit ist nichts unterwegs."
+    },
+    "timeChart": {
+      "title": "Durchschnittliche Zeit in jedem Status",
+      "subtitle": "Über Ihre letzten {count, plural, one {# zugestellte Paket} other {# zugestellten Pakete}}.",
+      "toDeliver": "Von der Bestellung bis zur Haustür: durchschnittlich {days} Tage",
+      "days": "{days} Tage",
+      "samples": "{count, plural, one {Gemessen an # Paket} other {Gemessen an # Paketen}}",
+      "empty": "Sobald ein Paket zugestellt ist, wird hier die Zeit angezeigt, die es in jedem Status verbracht hat."
+    },
+    "totalTime": {
+      "delivered": "Zugestellt in {duration}",
+      "onTheWay": "Seit {duration} unterwegs"
+    },
+    "noRecentUpdate": "Keine aktuelle Aktualisierung",
+    "openTransaction": "Buchung für {payee} öffnen",
+    "progressLabel": "Fortschritt des Pakets von {payee}",
+    "unmatched": {
+      "title": "Nicht zugeordnete E-Mails",
+      "description": "Liefer-E-Mails, die keinem Einkauf zugeordnet werden konnten.",
+      "empty": "Keine nicht zugeordneten Liefer-E-Mails.",
+      "loadFailed": "Die nicht zugeordneten E-Mails konnten nicht geladen werden.",
+      "from": "Von {sender}",
+      "reads": "Gelesen als {status}",
+      "chooseLabel": "Einkauf zum Verknüpfen",
+      "choosePlaceholder": "Einkauf auswählen",
+      "candidate": "{payee}, {date}, {amount}",
+      "noCandidates": "Keine passenden Einkäufe",
+      "link": "Verknüpfen",
+      "dismiss": "Verwerfen",
+      "linked": "E-Mail mit dem Einkauf verknüpft",
+      "linkFailed": "E-Mail konnte nicht verknüpft werden",
+      "dismissed": "E-Mail verworfen",
+      "dismissFailed": "E-Mail konnte nicht verworfen werden"
+    }
+  }
+}

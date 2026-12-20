@@ -32,7 +32,7 @@
       "spending-by-category": "Kategoriye Göre Harcama",
       "spending-by-payee": "Alacaklıya Göre Harcama",
       "monthly-spending-trend": "Aylık Harcama Trendi",
-      "monthly-category-breakdown": "Aylık Döküm",
+      "monthly-category-breakdown": "Aylık ve Yıllık Döküm",
       "income-vs-expenses": "Gelir - Gider Karşılaştırması",
       "income-by-source": "Kaynağa Göre Gelir",
       "net-worth": "Zaman İçinde Net Değer",
@@ -82,7 +82,7 @@
       "spending-by-category": "Zaman içinde kategoriye göre gider dökümüyle paranızın nereye gittiğini görün.",
       "spending-by-payee": "Zaman içinde her alacaklıya ne kadar harcadığınızı takip edin.",
       "monthly-spending-trend": "Trendleri belirlemek için aydan aya harcama kalıplarınızı görüntüleyin.",
-      "monthly-category-breakdown": "Ara toplamlar, ortalamalar ve sapma vurgulamasıyla kategoriye göre ay ay gider ve gelirleri görün.",
+      "monthly-category-breakdown": "Ara toplamlar, ortalamalar ve sapma vurgulamasıyla kategoriye göre ay ay veya yıl yıl gider ve gelirleri görün.",
       "income-vs-expenses": "Gelirinizi giderlerinizle karşılaştırın ve zaman içinde tasarruf oranınızı takip edin.",
       "income-by-source": "Paranızın nereden geldiğini anlamak için gelir kaynaklarınızı analiz edin.",
       "net-worth": "Tüm hesaplar, varlıklar ve yükümlülükler dahil toplam net değerinizi takip edin.",
@@ -157,6 +157,7 @@
     "pdfTitle": "Hesap Bakiyeleri",
     "colAccount": "Hesap",
     "colBalance": "Bakiye",
+    "colCurrency": "Para Birimi",
     "scopeLabel": "Göster",
     "scopeAll": "Varlıklar ve yükümlülükler",
     "scopeAssets": "Yalnızca varlıklar",
@@ -209,6 +210,7 @@
       "CREDIT_CARD": "Kredi Kartı",
       "LINE_OF_CREDIT": "Kredi Limiti",
       "CASH": "Nakit",
+      "CRYPTO": "Kripto Cüzdan",
       "INVESTMENT": "Yatırım",
       "LOAN": "Kredi",
       "MORTGAGE": "İpotek",
@@ -249,6 +251,7 @@
     "finalScore": "Son Puan",
     "categoryImpact": "Kategori Etkisi",
     "noCategories": "Değerlendirilecek kategori yok.",
+    "nothingBudgeted": "Bu dönemde bütçelenen bir şey yoktu, bu yüzden puan yok.",
     "colCategory": "Kategori",
     "colGroup": "Grup",
     "colPercentUsed": "% Kullanılan",
@@ -278,9 +281,6 @@
   "budgetTrend": {
     "noBudgets": "Bütçe bulunamadı. Bu raporu görmek için bütçe oluşturun.",
     "noData": "Bu bütçe için henüz trend verisi mevcut değil.",
-    "months6": "6 Ay",
-    "months12": "12 Ay",
-    "months24": "24 Ay",
     "avgBudgeted": "Ort. Bütçelenen",
     "avgActual": "Ort. Gerçekleşen",
     "avgVariance": "Ort. Sapma",
@@ -316,6 +316,35 @@
     "seriesVariance": "Sapma",
     "tooltipVariance": "Sapma:"
   },
+  "budgetAnnual": {
+    "title": "Yıllık Bütçe - Gerçekleşen Karşılaştırması",
+    "hint": "Her ayın planı, gerçekte olanın yanında ve üst kategorinin alt kategorileri üzerindeki ara toplamıyla birlikte gösterilir. Arkasındaki işlemleri görmek için bir gerçekleşen tutarı seçin.",
+    "yearLabel": "Yıl",
+    "previousYear": "Önceki yıl",
+    "nextYear": "Sonraki yıl",
+    "showYtd": "Yılbaşından Bugüne",
+    "expandAll": "Tümünü Genişlet",
+    "collapseAll": "Tümünü Daralt",
+    "expandRow": "{name} alt kategorilerini göster",
+    "collapseRow": "{name} alt kategorilerini gizle",
+    "colLine": "Kategori",
+    "colYear": "Yıl",
+    "colYtd": "YBB",
+    "ytdThrough": "Yılbaşından {month} sonuna kadar",
+    "colBudget": "Bütçe",
+    "colActual": "Gerçekleşen",
+    "colVariance": "Sapma",
+    "income": "Gelir",
+    "expenses": "Giderler",
+    "totalIncome": "Toplam gelir",
+    "totalExpenses": "Toplam gider",
+    "netCashFlow": "Net nakit akışı",
+    "noLines": "Satır yok",
+    "ownLine": "{name} (bu kategori)",
+    "openTransactions": "{name} işlemleri, {period}",
+    "varianceUnknown": "Bilinmiyor: gerçekleşen tutar için bir döviz kuru eksik; eksik kur tablonun altındaki notta belirtilmiştir.",
+    "pdfTitle": "Yıllık Bütçe - Gerçekleşen Karşılaştırması {year}"
+  },
   "cashFlow": {
     "totalInflows": "Toplam Girişler",
     "totalOutflows": "Toplam Çıkışlar",
@@ -323,7 +352,7 @@
     "notAvailable": "Y/A",
     "monthlyCashFlow": "Aylık Nakit Akışı",
     "inflowsByCategory": "Kategoriye Göre Girişler",
-    "outflowsByCategory": "Kategoriye Göre Çıkışlar",
+    "outflowsByCategory": "İadeler Sonrası Kategoriye Göre Harcamalar",
     "noIncome": "Bu dönemde gelir yok",
     "noExpenses": "Bu dönemde gider yok",
     "seriesInflows": "Girişler",
@@ -353,6 +382,7 @@
     "notIncome": "Gelir değil",
     "noNetTagged": "Bu dönemde bu değer için net etiketli giriş yok.",
     "monthlySummaryTitle": "Aylık bakiye, etiketli transferler dahil: {value}",
+    "yearlySummaryTitle": "Yıllık bakiye, etiketli transferler dahil: {value}",
     "fundsExpenses": "Giderler",
     "fundsPartialNote": "Bazı tutarlar dönüştürülemedi ({currencies} için döviz kuru yok); bu nedenle bakiye bir ara toplamdır ve Bakiye % gösterilmez.",
     "fundsPartialNoteGeneric": "Bazı tutarlar dahil edilemedi; bu nedenle bakiye bir ara toplamdır ve Bakiye % gösterilmez.",
@@ -364,9 +394,6 @@
   "categoryPerformance": {
     "noBudgets": "Bütçe bulunamadı. Kategori performansını görmek için bütçe oluşturun.",
     "noData": "Henüz kategori verisi mevcut değil.",
-    "months3": "3 Ay",
-    "months6": "6 Ay",
-    "months12": "12 Ay",
     "colCategory": "Kategori",
     "colAvgBudget": "Ort. Bütçe",
     "colAvgActual": "Ort. Gerçekleşen",
@@ -421,7 +448,21 @@
     "colHoldings": "Varlıklar",
     "total": "Toplam",
     "tooltipNative": "Yerel:",
-    "tooltipConverted": "Dönüştürülmüş:"
+    "tooltipConverted": "Dönüştürülmüş:",
+    "tooltipShare": "Portföyün {percent} kadarı ({count} varlık)"
+  },
+  "categoryGroupReport": {
+    "viewLabel": "Raporu grupla",
+    "byCategory": "Kategoriye göre",
+    "byGroup": "Gruba göre",
+    "groupsPlaceholder": "Gruplar",
+    "colGroup": "Grup",
+    "csvColGroup": "Grup",
+    "noGroup": "Grup yok",
+    "colNet": "Net",
+    "total": "Toplam",
+    "noData": "Bu dönemde seçilen gruplar için gelir veya gider yok.",
+    "groupsNote": "Her grubun rakamları, o gruba ait kategorileri kapsar. Kendi grubu olmayan bir kategori, üst kategorisinin grubunu kullanır."
   },
   "customReport": {
     "basicInformation": "Temel Bilgiler",
@@ -429,6 +470,10 @@
     "tableConfiguration": "Tablo Yapılandırması",
     "timePeriod": "Zaman Dönemi",
     "filtersOptional": "Filtreler (İsteğe Bağlı)",
+    "labelCategoryGroups": "Kategori grupları",
+    "categoryGroupsPlaceholder": "Tüm kategori grupları",
+    "categoryGroupNone": "Grup yok",
+    "categoryGroupsHelp": "Yalnızca kategorisi seçilen gruplardan birinde olan satırlar sayılır. Kendi grubu olmayan bir kategori, üst kategorisinin grubunu kullanır. \"Grup yok\", grubu olmayan veya kategorisi olmayan satırlarla eşleşir.",
     "aggregationOptions": "Toplama Seçenekleri",
     "labelReportName": "Rapor Adı",
     "labelDescription": "Açıklama (isteğe bağlı)",
@@ -444,6 +489,9 @@
     "labelEndDate": "Bitiş Tarihi",
     "labelMetric": "Ölçüt",
     "labelDirection": "Yön",
+    "labelCategoryType": "Kategori türü",
+    "labelTransferMeasure": "Transfer ölçüsü",
+    "transferMeasureBudgetVariance": "Bir transfer ölçüsü bütçe sapmasıyla birleştirilemez",
     "checkboxTransfers": "Transferleri dahil et",
     "checkboxFavourites": "Favorilere ekle",
     "sortByPlaceholder": "Varsayılan",
@@ -454,15 +502,27 @@
     "descriptionPlaceholder": "Bu raporun ne gösterdiğinin kısa açıklaması"
   },
   "customReportViewer": {
+    "noGroup": "Grup yok",
+    "otherSlices": "Diğer ({count})",
+    "pieMagnitudeNote": "Dilimlerin büyüklüğü tutarların mutlak değerine göre belirlenir. Toplamda tutarların işaretleri dikkate alınır.",
     "notFound": "Rapor bulunamadı",
-    "labelTimeframe": "Zaman Çerçevesi",
     "useSavedTimeframe": "Kaydedilen zaman çerçevesini kullan",
-    "labelStartDate": "Başlangıç Tarihi",
-    "labelEndDate": "Bitiş Tarihi",
     "updating": "Güncelleniyor...",
     "generating": "Rapor oluşturuluyor...",
     "noData": "Seçilen ölçütler için veri bulunamadı",
     "transactionCount": "{count, plural, one {# işlem} other {# işlem}}",
+    "measure": {
+      "netAmount": "Net tutar",
+      "netCashMovement": "Net nakit hareketi",
+      "unsignedTotal": "İşaretsiz kategori tutarlarının toplamı",
+      "unsignedAverage": "İşaretsiz kategori tutarlarının ortalaması",
+      "transfersOutgoing": "Giden transferler",
+      "transfersIncoming": "Gelen transferler",
+      "transfersNet": "Net transferler"
+    },
+    "unknownKnownPart": "Bilinmiyor ({amount} biliniyor)",
+    "partialRow": "(kısmi: bir kur eksik)",
+    "drillGroupFilterNote": "Satırlar kaydı açmaz, çünkü bir işlem araması bu raporun kategori grubu filtresini ifade edemez: Grup yok seçeneğini başka gruplarla birleştirir, adında * bulunan bir grubu içerir veya aramayı fazla uzatır. Etkinleştirmek için filtreyi değiştirin.",
     "truncatedNotice": "Bu rapor satır sınırına ulaştı ve yalnızca en eski satırları gösteriyor, bu yüzden rakamları kısmidir. Tümünü görmek için dönemi veya filtreleri daraltın.",
     "toasts": {
       "loadFailed": "Rapor yüklenemedi",
@@ -588,6 +648,7 @@
     "pdfTitle": "Mükerrer İşlem Raporu",
     "potentialDuplicates": "Olası Mükerrer Kayıtlar",
     "groupsFound": "grup bulundu",
+    "veryHighConfidence": "Çok Yüksek Güven",
     "highConfidence": "Yüksek Güven",
     "mediumConfidence": "Orta Güven",
     "potentialImpact": "Olası Etki",
@@ -595,23 +656,49 @@
     "sensitivityHigh": "Yüksek (±3 gün)",
     "sensitivityMedium": "Orta (±1 gün)",
     "sensitivityLow": "Düşük (yalnızca aynı gün)",
+    "rangeAll": "Tümü",
     "empty": "Olası mükerrer işlem bulunamadı. Kayıtlarınız temiz görünüyor!",
-    "confidence": "{level} güven",
+    "confidenceVeryHigh": "Çok yüksek güven",
+    "confidenceHigh": "Yüksek güven",
+    "confidenceMedium": "Orta güven",
+    "confidenceLow": "Düşük güven",
+    "reasonSameDateAmountPayeeCategory": "Aynı hesap, tarih, tutar, alacaklı ve kategori",
+    "reasonSameDateAmountPayee": "Aynı tarih, tutar ve alacaklı",
+    "reasonSameDateAmount": "Aynı tarih ve tutar",
+    "reasonSamePayeeAmountWithinDays": "{days, plural, other {# gün içinde aynı alacaklı ve tutar}}",
+    "reasonSameAmountWithinDays": "{days, plural, other {# gün içinde aynı tutar}}",
     "transactionCount": "{count} işlem",
     "unknownPayee": "Bilinmiyor",
     "unknownAccount": "Bilinmeyen hesap",
+    "uncategorized": "Kategorisiz",
+    "splitCategory": "Bölünmüş",
+    "statusReconciled": "Mutabakat Sağlandı",
+    "statusCleared": "Temizlendi",
+    "selectRow": "{date} tarihli {payee} işlemini seç",
+    "selectDuplicatesLabel": "Yinelenenleri seç:",
+    "selectLevel": "{level} ({count})",
+    "selectedCount": "{count, plural, =0 {Seçim yok} other {# seçili}}",
+    "clearSelection": "Seçimi temizle",
+    "deleteSelected": "{count, plural, =0 {Seçilenleri sil} other {Seçilenleri sil (#)}}",
+    "deleteConfirmTitle": "Seçili işlemler silinsin mi?",
+    "deleteConfirmMessage": "{count, plural, other {# işlem kalıcı olarak silinecek.}}",
+    "deleteConfirmMessageAllCopies": "{count, plural, other {# işlem kalıcı olarak silinecek.}} {groups, plural, other {# grupta tüm kopyalar seçili, bu yüzden hiç orijinal kalmayacak.}}",
+    "deletedToast": "{count, plural, other {# yinelenen işlem silindi}}",
+    "deleteFailed": "Seçili işlemler silinemedi.",
     "colDate": "Tarih",
     "colPayee": "Alacaklı",
     "colDescription": "Açıklama",
+    "colCategory": "Kategori",
     "colAccount": "Hesap",
     "colAmount": "Miktar",
     "colConfidence": "Güven",
     "colReason": "Neden",
     "howDetectedTitle": "Mükerrer kayıtlar nasıl tespit edilir:",
+    "howDetectedVeryHigh": "Çok yüksek: Aynı hesap, tarih, tutar, alacaklı ve kategori",
     "howDetectedHigh": "Yüksek: Aynı tarih, tutar ve alacaklı",
     "howDetectedMedium": "Orta: Aynı tarih ve tutar ya da birkaç gün içinde aynı alacaklı ve tutar",
     "howDetectedLow": "Düşük: Tarih aralığında aynı tutar",
-    "howDetectedNote": "Mükerrer kayıtları silebileceğiniz işlemler sayfasında görüntülemek için işleme tıklayın."
+    "howDetectedNote": "Kaldırılacak kopyaları işaretleyin ya da bir güven düzeyindeki tüm fazla kopyaları işaretlemek için Yinelenenleri seç seçeneğini kullanın, ardından Seçilenleri sil düğmesine tıklayın. Her grupta bir kopya işaretsiz kalır: önce mutabakatı sağlanmış olan, sonra temizlenmiş olan, yoksa en eskisi. Ayarlar'da Mutabık kılınan işlemleri kilitle açıkken, mutabakatı sağlanmış bir işlem silinemeyeceği için sizin yerinize işaretlenmez. Bir işlemi İşlemler sayfasında görmek için üzerine tıklayın."
   },
   "filterBuilder": {
     "noFilters": "Filtre yok — tüm işlemler dahil",
@@ -626,9 +713,39 @@
     "fieldCategory": "Kategori",
     "fieldPayee": "Alacaklı",
     "fieldTag": "Etiket",
+    "fieldTagPattern": "Etiket deseni",
     "fieldText": "Metin",
     "categoryUncategorized": "Kategorisiz",
-    "categoryTransfers": "Transferler"
+    "categoryTransfers": "Transferler",
+    "selectPlaceholder": {
+      "account": "Hesap Seçin...",
+      "category": "Kategori Seçin...",
+      "payee": "Alacaklı Seçin...",
+      "tag": "Etiket Seçin..."
+    },
+    "allPayees": "Tüm alacaklılar",
+    "allPayeesExcept": "{count} hariç tüm alacaklılar",
+    "onlyNoPayee": "Yalnızca alacaklısı olmayan işlemler",
+    "tagPattern": {
+      "partLabel": "Etiket adının bölümü",
+      "opLabel": "Eşleştirme şekli",
+      "termLabel": "Eşleştirilecek metin",
+      "partName": "Etiket adı",
+      "partKey": "Etiket anahtarı",
+      "partValue": "Etiket değeri",
+      "opEquals": "eşittir",
+      "opStartsWith": "ile başlar",
+      "opEndsWith": "ile biter",
+      "opContains": "içerir",
+      "opWildcard": "desenle eşleşir",
+      "termPlaceholder": "Eşleştirilecek metin...",
+      "wildcardPlaceholder": "örn. */??",
+      "wildcardHint": "Bir desende * herhangi bir karakter dizisini, ? ise tam olarak bir karakteri temsil eder.",
+      "addRule": "Kural ekle",
+      "removeRule": "Kuralı kaldır",
+      "matchSummary": "{count, plural, =0 {Henüz eşleşen etiket yok.} one {Bugün # etiketle eşleşiyor.} other {Bugün # etiketle eşleşiyor.}} Daha sonra eklenen ve eşleşen etiketler otomatik olarak dahil edilir.",
+      "moreTags": "+{count} daha"
+    }
   },
   "flexGroupAnalysis": {
     "pdfTitle": "Esnek Grup Analizi",
@@ -670,10 +787,8 @@
     "pdfTitle": "Sağlık Puanı Geçmişi",
     "noBudgets": "Bütçe bulunamadı. Sağlık puanı geçmişinizi görmek için bütçe oluşturun.",
     "noHistory": "Henüz sağlık puanı geçmişi mevcut değil.",
-    "months6": "6 Ay",
-    "months12": "12 Ay",
-    "months24": "24 Ay",
     "currentScore": "Mevcut Puan",
+    "latestScore": "Dönemdeki Son Puan",
     "average": "Ortalama",
     "best": "En İyi",
     "worst": "En Kötü",
@@ -715,9 +830,30 @@
     "totalSavings": "Toplam Tasarruf",
     "savingsRate": "Tasarruf Oranı",
     "savingsRateTooltip": "Tasarruf Oranı: %{rate}",
+    "savingsRateWithheld": "Tasarruf Oranı kullanılamıyor: {currencies} için döviz kuru yok. Para Birimleri sayfasından ekleyin.",
+    "savingsRateWithheldExcluded": "Tasarruf Oranı kullanılamıyor: {count, plural, one {# tutar hesaplanamadı ve hariç tutuldu} other {# tutar hesaplanamadı ve hariç tutuldu}}.",
+    "colNote": "Not",
     "seriesIncome": "Gelir",
     "seriesExpenses": "Giderler",
-    "seriesSavings": "Tasarruf"
+    "seriesSavings": "Tasarruf",
+    "includeRealizedGains": "Gerçekleşen sermaye kazanç ve kayıplarını dahil et",
+    "colOperatingResult": "Faaliyet sonucu",
+    "colRealizedGains": "Gerçekleşen kazançlar",
+    "colRealizedLosses": "Gerçekleşen kayıplar",
+    "colTotalResult": "Toplam sonuç",
+    "totalOperatingResult": "Faaliyet sonucu",
+    "totalRealizedGains": "Gerçekleşen sermaye kazançları",
+    "totalRealizedLosses": "Gerçekleşen sermaye kayıpları",
+    "totalRealizedResult": "Toplam gerçekleşen sonuç",
+    "seriesRealizedGains": "Gerçekleşen kazançlar",
+    "seriesRealizedLosses": "Gerçekleşen kayıplar",
+    "seriesTotalResult": "Toplam sonuç",
+    "operatingResultTooltip": "Faaliyet sonucu: {amount}",
+    "realizedUnknown": "{count, plural, one {# satışın} other {# satışın}} gerçekleşen kazancı hesaplanamıyor; bu nedenle dışarıda bırakıldı ve gerçekleşen toplamlar yalnızca bilinen kısmı gösteriyor. Gerçekleşen Kazançlar raporu her satışta neyin eksik olduğunu gösterir.",
+    "realizedUnknownSecurities": "Menkul kıymetler: {securities}.",
+    "realizedMissingRates": "{pairs} için döviz kuru yok. Para Birimleri sayfasından bir kur ekleyin.",
+    "realizedUnknownLink": "Gerçekleşen Kazançlar raporunu aç",
+    "realizedGroupHint": "Bir satış hiçbir kategori grubuna ait değildir; bu nedenle kategori grupları filtrelenirken veya gruplanırken gerçekleşen kazançlar dışarıda bırakılır."
   },
   "columnChooser": {
     "selectedColumns": "Seçilen sütunlar ({count})",
@@ -781,25 +917,29 @@
     "toasts": {
       "loadFailed": "Rapor yüklenemedi",
       "runFailed": "Rapor çalıştırılamadı"
-    }
+    },
+    "currencyBase": "Temel"
   },
   "investmentPerformance": {
     "pdfTitle": "Yatırım Performansı",
     "allAccounts": "Tüm Hesaplar",
     "noHoldings": "Yatırım varlığı bulunamadı. Performans verilerini görmek için yatırım hesaplarınıza menkul kıymet ekleyin.",
     "unknownAccount": "Bilinmeyen hesap",
+    "unknownSecurity": "Bilinmeyen menkul kıymet",
     "na": "Y/A",
     "totalValue": "Toplam Değer",
     "costBasis": "Maliyet Bazı",
-    "totalGainLoss": "Toplam Kazanç/Kayıp",
-    "gainPartialCaption": "Yalnızca fiyatı olan varlıklar üzerinden",
+    "periodGainLoss": "Kazanç/Kayıp",
+    "measuredFromClose": "{date} tarihli işlem kapanışından bu yana",
     "return": "Getiri",
     "viewHoldings": "Varlıklar",
     "viewAllocation": "Dağılım",
     "holdingsByMarketValue": "Piyasa Değerine Göre Varlıklar",
     "holdingsDetail": "Varlık Ayrıntıları",
+    "holdingsDetailSubtitle": "Kazanç/Kayıp ve Getiri seçilen döneme aittir; dönemdeki temettüleri ve işlemleri içerir. % Değişim yalnızca fiyat hareketidir.",
     "assetAllocation": "Varlık Dağılımı",
     "accountCount": "({count} hesap)",
+    "soldInPeriod": "(bu dönemde satıldı)",
     "tooltipValue": "Değer:",
     "tooltipGainLoss": "Kazanç/Kayıp:",
     "colSecurity": "Menkul Kıymet",
@@ -809,9 +949,41 @@
     "colMarketValue": "Piyasa Değeri",
     "colGainLoss": "Kazanç/Kayıp",
     "colReturn": "Getiri",
+    "colPriceChange": "% Değişim",
     "chartSubtitle": "Seçilen dönemde bu hesapların elinde tuttuğu her menkul kıymetin kümülatif getirisi.",
+    "indexOverlayNote": "Piyasa endeksleri kesikli çizgilerle gösterilir ve grafiğin başında %0'a yeniden bazlanır.",
     "chartLimitedNote": "Piyasa değerine göre yalnızca en büyük {shown} varlık gösterilir ({total} varlıktan).",
-    "rangeAll": "Tümü"
+    "chartModeLabel": "Grafik",
+    "chartMode": {
+      "portfolio": "Portföy",
+      "account": "Hesaba göre",
+      "security": "Menkul kıymete göre"
+    },
+    "twrTitle": "Zaman içinde getiri",
+    "twrSubtitlePortfolio": "Seçilen dönemde portföyün zaman ağırlıklı getirisi. Para yatırma ve çekme çizgiyi hareket ettirmez.",
+    "twrSubtitleAccounts": "Seçilen dönemde her hesabın zaman ağırlıklı getirisi. Para yatırma ve çekme çizgileri hareket ettirmez.",
+    "twrPortfolioLine": "Portföy",
+    "twrError": "Zaman içinde getiri yüklenemedi.",
+    "twrNoData": "Bu dönem için grafiğe dökülecek geçmiş yok.",
+    "twrWithheldTitle": "Çizilmedi",
+    "twrWithheldRow": "{label}: {reason}",
+    "twrReason": {
+      "noPrice": "bu dönemin bir bölümünde fiyat eksik, bu yüzden getiri hesaplanamıyor.",
+      "displayFx": "bu dönemin bir bölümünde döviz kuru eksik, bu yüzden getiri hesaplanamıyor.",
+      "noBaseline": "bu dönemde getirinin ölçülebileceği bir yatırım yoktu.",
+      "noHistory": "bu dönem için geçmiş yok."
+    },
+    "twrAccountsLimitedNote": "{total} hesabın yalnızca ilk {shown} tanesi çiziliyor.",
+    "rangeAll": "Tümü",
+    "unattributedIncome": "Bir menkul kıymete bağlı olmayan gelir",
+    "pdfSecurity": "{symbol} - {name}",
+    "periodLoadFailed": "Bu dönemin değerleri yüklenemedi. Yeniden denemek için yenileyin.",
+    "periodUnpriced": "{symbols} için Kazanç/Kayıp ve Getiri Y/A: bu dönemde fiyatı olmayan bir gün var. Fiyatları yenileyin veya menkul kıymetin fiyat geçmişine bir fiyat ekleyin.",
+    "periodNoRate": "{symbols} için Kazanç/Kayıp ve Getiri Y/A: bu dönem, kayıtlı geçmişte olmayan bir döviz kuru gerektiriyor. Para Birimleri sayfasında bu para birimi için kur geçmişi ekleyin.",
+    "priceChangeSplit": "{symbols} için % Değişim Y/A: menkul kıymet bu dönemde bölündü, bu nedenle bölünme öncesi ve sonrası fiyatlar karşılaştırılamaz.",
+    "priceChangeNoClose": "{symbols} için % Değişim Y/A: bu dönemin başında veya sonunda ya da öncesinde fiyat yok.",
+    "returnNoBase": "{symbols} için Getiri Y/A: bu dönemde bunlara yatırılmış bir tutar yoktu, bu nedenle getirinin ölçüleceği bir tutar yok.",
+    "unattributedNoRate": "Bir menkul kıymete bağlı olmayan gelir Y/A: bu dönem, kayıtlı geçmişte olmayan bir döviz kuru gerektiriyor. Para Birimleri sayfasında bu para birimi için kur geçmişi ekleyin."
   },
   "investmentTransactions": {
     "totalTransactions": "Toplam İşlemler",
@@ -851,10 +1023,20 @@
     "actionCapitalGainLong": "Uzun Vadeli Sermaye Kazancı",
     "actionRedeem": "CD/Tahvil İtfası",
     "actionReturnOfCapital": "Sermaye İadesi",
-    "colCommission": "Komisyon",
+    "actionShortSell": "Açığa Sat",
+    "actionBuyToCover": "Açığı Kapat",
+    "actionCapitalGainMedium": "Orta Vadeli Sermaye Kazancı",
+    "actionReinvestCapitalGainMedium": "Orta Vadeli Kazancı Yeniden Yatır",
+    "actionMiscIncome": "Diğer Gelir",
+    "actionMiscExpense": "Diğer Gider",
+    "actionOptionGrant": "Opsiyon Tahsisi",
+    "actionOptionVest": "Opsiyon Hak Kazanımı",
+    "actionOptionExercise": "Opsiyon Kullanımı",
+    "actionOptionExpire": "Opsiyon Sona Ermesi",
+    "colCommission": "Ücretler/Vergiler",
     "colPriceCurrency": "Fiyat Para Birimi",
     "colAmountCurrency": "Tutar Para Birimi",
-    "colCommissionCurrency": "Komisyon Para Birimi",
+    "colCommissionCurrency": "Ücret/Vergi Para Birimi",
     "truncatedNotice": "Yalnızca ilk {shown, plural, other {# satır}} listelenmiştir. Yukarıdaki rakamlar eşleşen tüm işlemleri kapsar.",
     "sortWithinCurrency": "Tutarlar her menkul kıymetin kendi para biriminde olduğundan, bu satırlar değere göre sıralanmadan önce para birimine göre gruplanır.",
     "csvSummaryTitle": "Özet, dönüştürüldü",
@@ -1076,7 +1258,8 @@
     "tooltipRow10th": "10. yüzdelik",
     "tooltipRecurring": "Tekrarlayan · {startYear}-{endYear}. yıl",
     "tooltipRecurringOpen": "Tekrarlayan · {startYear}+. yıl",
-    "tooltipInflated": " (enflasyona göre artırılmış)"
+    "tooltipInflated": " (enflasyona göre artırılmış)",
+    "cashFlowFallbackName": "Nakit akışı"
   },
   "monteCarloResults": {
     "colYear": "Yıl",
@@ -1134,6 +1317,7 @@
     "category": "Kategori",
     "total": "Toplam",
     "avgPerMonth": "Ort./Ay",
+    "avgPerYear": "Ort./Yıl",
     "otherExpenses": "Diğer giderler",
     "otherIncome": "Diğer gelirler",
     "income": "Gelir",
@@ -1147,8 +1331,16 @@
     "totalTransfers": "Toplam transferler",
     "transferFrom": "Gönderen",
     "transferTo": "Alıcı",
+    "transferCategoryOut": "{name}, giden",
+    "transferCategoryIn": "{name}, gelen",
     "overallTotal": "Genel toplam",
     "includeCurrentMonth": "Mevcut ayı dahil et",
+    "includeCurrentYear": "Mevcut yılı dahil et",
+    "periodLabel": "Sütunlar",
+    "periodMonthly": "Aylık",
+    "periodYearly": "Yıllık",
+    "rangeAll": "Tümü",
+    "summaryOnly": "Yalnızca özet",
     "csvParentColumn": "Ana kategori"
   },
   "monthlyComparison": {
@@ -1250,6 +1442,7 @@
     "investmentResultTooltip": "Yatırımlarınızın kazandığı tutar: alım, satım, para yatırma, para çekme ve yatırıma dönüştürülmemiş nakit çıkarılıp, temettü ve faiz eklenerek hesaplanan menkul kıymet değerindeki değişim.",
     "investmentReturnTooltip": "Yalnızca menkul kıymetler üzerinden hesaplanan, zaman ağırlıklı bir getiri. Bir gün yatırılan veya çekilen para onu değiştirmez; yatırıma dönüştürülmemiş nakit ne sonuca ne de karşılaştırıldığı değere dahildir.",
     "incompleteTooltip": "Bu dönemdeki bazı günlerde fiyat, döviz kuru veya nakit bakiyesi eksik, bu yüzden her güne bağlı olan rakamlar gösterilmiyor.",
+    "pointIncomplete": "Bu noktada fiyat veya döviz kuru eksik, bu yüzden bu rakam hesaplanamıyor. Grafiğin altındaki Seçilen dönemde eksik veri bölümü neyin eksik olduğunu belirtir.",
     "measuredFromClose": "{date} tarihli işlem kapanışından bu yana",
     "notAvailable": "Y/A",
     "intradayUnavailableTitle": "Bu hesap kombinasyonu için gün içi görünüm mevcut değil",
@@ -1330,7 +1523,21 @@
     "csvUnknownCost": "Bilinmiyor",
     "unknownBasisReason": "Bu kazanç hesaplanamıyor: pozisyonda maliyetsiz eklenmiş hisseler var, bu yüzden satılan hisselerin maliyeti bilinmiyor. Onları ekleyen işlemi açın ve fiyatlarını girin.",
     "knownPart": "Bilinen kısım: {amount}",
-    "unknownCostNotice": "{count, plural, one {# satışın} other {# satışın}} maliyeti bilinmiyor, çünkü hisseler fiyatsız eklendi. {count, plural, one {Bunun} other {Bunların}} için kazanç verilmedi, bu yüzden kazanç toplamları yalnızca bilinen kısmı gösterir."
+    "unknownCostNotice": "{count, plural, one {# satışın} other {# satışın}} maliyeti bilinmiyor, çünkü hisseler fiyatsız eklendi. {count, plural, one {Bunun} other {Bunların}} için kazanç verilmedi, bu yüzden kazanç toplamları yalnızca bilinen kısmı gösterir.",
+    "gainerCount": "{count} kazanç",
+    "loserCount": "{count} kayıp",
+    "byMonthTitle": "Aylara Göre Gerçekleşen Kazançlar",
+    "byYearTitle": "Yıllara Göre Gerçekleşen Kazançlar",
+    "colPeriod": "Dönem",
+    "groupByLabel": "Grupla",
+    "groupBySecurity": "Menkul kıymet",
+    "groupByDate": "Tarih",
+    "periodLabel": "Tarih gruplaması",
+    "periodMonth": "Ay",
+    "periodYear": "Yıl",
+    "periodAutoTitle": "Bu dönemin uzunluğu için önerilir",
+    "unknownGainShort": "Kazanç bilinmiyor",
+    "unknownPeriodsNote": "{periods} için çubuk çizilmedi: {count, plural, one {bu dönem maliyeti bilinmeyen bir satış içeriyor} other {bu dönemler maliyeti bilinmeyen satışlar içeriyor}}, bu nedenle kazanç hesaplanamıyor. Bilinen kısmı görmek için bir dönemin üzerine gelin veya dokunun."
   },
   "recurringExpenses": {
     "recurringExpenses": "Tekrarlayan Giderler",
@@ -1372,17 +1579,16 @@
     "pdfSubtitle": "{count} tekrarlayan alacaklı tanımlandı"
   },
   "savingsRate": {
+    "rateWithheld": "Tasarruf oranı kullanılamıyor: bir para biriminin bu ay için döviz kuru yok. Para Birimleri sayfasından ekleyin.",
     "noBudgets": "Bütçe bulunamadı. Tasarruf oranınızı görmek için bütçe oluşturun.",
     "noData": "Henüz tasarruf oranı verisi mevcut değil.",
     "targetLabel": "Hedef:",
     "targetPrefix": "Hedef %{rate}",
     "currentRate": "Mevcut Oran",
+    "latestRate": "Dönemdeki Son Oran",
     "averageRate": "Ortalama Oran",
     "targetRate": "Hedef Oran",
     "totalSaved": "Toplam Tasarruf",
-    "months6": "6 Ay",
-    "months12": "12 Ay",
-    "months24": "24 Ay",
     "monthlyBreakdown": "Aylık Döküm",
     "tooltipIncome": "Gelir: {amount}",
     "tooltipExpenses": "Giderler: {amount}",
@@ -1523,7 +1729,9 @@
     "indexRegions": {
       "NORTH_AMERICA": "Kuzey Amerika",
       "EUROPE": "Avrupa",
-      "ASIA_PACIFIC": "Asya-Pasifik"
+      "ASIA_PACIFIC": "Asya-Pasifik",
+      "LATIN_AMERICA": "Latin Amerika",
+      "AFRICA_MIDDLE_EAST": "Afrika ve Orta Doğu"
     }
   },
   "securityTypeAllocation": {
@@ -1599,32 +1807,83 @@
   },
   "taxSummary": {
     "taxYear": "Vergi Yılı:",
-    "totalIncome": "Toplam Gelir",
-    "totalExpenses": "Toplam Giderler",
-    "potentialDeductions": "Olası Kesintiler",
+    "manageFormsLink": "Vergi formlarını ve satırlarını yönet",
+    "yearRange": "{start} - {end}",
+    "heading": "Vergi yılı {label}",
     "forReferenceOnly": "Yalnızca Referans Amaçlı",
     "forReferenceOnlyDesc": "Bu özet otomatik kategori tespitine dayanmaktadır ve vergiyle ilgili tüm işlemleri kapsamayabilir. Doğru vergi hazırlığı için bir vergi uzmanına danışın.",
-    "incomeBySource": "Kaynağa Göre Gelir",
-    "noIncome": "{year} yılı için kayıtlı gelir yok",
-    "totalIncomeLabel": "Toplam Gelir",
-    "potentiallyDeductible": "Olası Vergi Kesintisi Yapılabilecek Giderler",
-    "noDeductible": "Olası indirilecek gider tespit edilmedi. \"tıbbi\", \"bağış\", \"eğitim\", \"çocuk bakımı\" veya \"RRSP\" gibi anahtar kelimeler içeren kategoriler burada görünecektir.",
-    "totalPotentialDeductions": "Toplam Olası Kesintiler",
-    "allExpensesByCategory": "Kategoriye Göre Tüm Giderler",
-    "totalExpensesLabel": "Toplam Giderler",
-    "csvColSection": "Bölüm",
+    "tiles": {
+      "taxableIncome": "Vergiye tabi gelir",
+      "nonTaxableIncome": "Vergiye tabi olmayan gelir",
+      "deductible": "Talep edilebilir indirimler",
+      "credit": "Talep edilebilir vergi indirimleri",
+      "taxPaid": "Ödenen vergi",
+      "ofTotal": "kayıtlı {amount} içinden",
+      "ofKnownTotal": "kayıtlı en az {amount} içinden"
+    },
+    "knownSubtotalOf": "{label} (bilinen ara toplam)",
+    "treatments": {
+      "TAXABLE_INCOME": "Vergiye tabi gelir",
+      "NON_TAXABLE_INCOME": "Vergiye tabi olmayan gelir",
+      "DEDUCTIBLE": "İndirilebilir giderler",
+      "CREDIT": "Vergi indirimleri",
+      "TAX_PAID": "Ödenen vergi",
+      "INFORMATIONAL": "Bilgi amaçlı"
+    },
+    "colName": "Form, satır ve kategori",
+    "colTotal": "Toplam",
+    "colClaimable": "Talep edilebilir",
+    "colReceipts": "Makbuzlar",
+    "sectionTotal": "Toplam {amount}",
+    "sectionKnownTotal": "Bilinen ara toplam {amount}",
+    "sectionClaimable": "Talep edilebilir {amount}",
+    "sectionKnownClaimable": "Talep edilebilir bilinen ara toplam {amount}",
+    "unassignedForm": "Atanmamış",
+    "formWithCopy": "{form} (kopya {copy})",
+    "lineWithNumber": "{number} {name}",
+    "noLine": "Satır yok",
+    "expand": "{name} öğesini göster",
+    "collapse": "{name} öğesini gizle",
+    "coverage": "{count} işlemden {withAttachment} tanesinde makbuz var",
+    "missingReceiptsLink": "{count} işlemden {withAttachment} tanesinde makbuz var. Makbuzsuz {missing, plural, one {# işlemi} other {# işlemi}} göster",
+    "noCoverage": "Kayıtta işlem yok",
+    "partialFigure": "Kısmi: {currencies} için {displayCurrency} kuru bulunmadığından {currencies} cinsinden tutarlar dışarıda bırakıldı. Para Birimleri sayfasından bir kur ekleyin.",
+    "partialFigureGeneric": "Kısmi: bazı tutarlar {displayCurrency} para birimine çevrilemedi ve dışarıda bırakıldı.",
+    "untrackedHint": "{label} döneminde işlemi olan {count, plural, one {# kategori} other {# kategori}} vergi raporlarına dahil değil. <link>Kategorileri gözden geçir</link>",
+    "uncountedTransfersHint": "{label} dönemindeki {count, plural, one {# indirilebilir veya kredili transfer} other {# indirilebilir veya kredili transfer}} sayılmadı, çünkü para vergi avantajlı olarak işaretlenmiş hesaplarınızdan hiçbirine gitmedi. Yatırımların sayılması için RRSP, IRA, HSA veya benzeri hesabınızın ayarlarında Vergi avantajlı seçeneğini açın. <link>Hesapları aç</link>",
+    "requiredTagsBadge": "Yalnızca etiketliyse: {tags}",
+    "payeesBadge": {
+      "only": "Yalnızca {payees} için",
+      "except": "{payees} hariç tüm alacaklılar"
+    },
+    "mixedRulesBadge": "Birden fazla alacaklı kuralına göre sayıldı",
+    "inPlansBadge": "{count, plural, one {# işlem daha bir emeklilik planında sayıldı} other {# işlem daha emeklilik planlarında sayıldı}}",
+    "planBadge": "Emeklilik planı",
+    "planWindowName": "{name} ({start} - {end})",
+    "planWindowHint": "Emeklilik planı rakamları vergi yılındaki değil, planın kendi katkı dönemindeki katkıları sayar. <link>Emeklilik hesaplarını aç</link>",
+    "emptyTitle": "{label} döneminde vergiye dahil edilmiş hiçbir kategorinin işlemi yok",
+    "emptyIncludeHint": "Bu rapora bir kategori eklemek için onu <categories>Kategoriler</categories> sayfasında açın, <b>Vergi raporlarına dahil et</b> seçeneğini açın ve <b>Vergi işlemi</b> seçin.",
+    "emptyFormsHint": "Raporu vergi beyannamenize göre gruplamak için <forms>Vergi formları ve satırları</forms> sayfasında formlar ve satırlar oluşturun. Oradaki <b>Vergi kategorileri öner</b> düğmesi dahil edilecek kategorileri de önerebilir.",
+    "emptyCategoriesAction": "Kategorileri aç",
+    "emptyTaxFormsAction": "Vergi formları ve satırlarını aç",
+    "csvColForm": "Form",
+    "csvColCopy": "Kopya",
+    "csvColLineNumber": "Satır numarası",
+    "csvColLineName": "Satır adı",
     "csvColCategory": "Kategori",
+    "csvColRequiredTags": "Yalnızca etiketliyse",
+    "csvColPayees": "Sayılan alacaklılar",
+    "csvColTreatment": "İşlem",
+    "csvColPercentage": "Yüzde",
     "csvColAmount": "Miktar",
-    "csvSectionIncome": "Gelir",
-    "csvSectionDeductions": "Olası Kesintiler",
-    "csvSectionExpenses": "Giderler",
-    "csvSectionTotals": "Toplamlar",
-    "csvTotalIncome": "Toplam Gelir",
-    "csvTotalExpenses": "Toplam Giderler",
-    "csvTotalDeductions": "Toplam Kesintiler",
-    "pdfTitlePrefix": "Vergi Özeti - ",
-    "pdfIncomeExpensesDeductions": "Gelir: {income} | Giderler: {expenses} | Kesintiler: {deductions}",
-    "pdfTotalsLabel": "Toplam Gelir / Giderler / Kesintiler"
+    "csvColClaimable": "Talep edilebilir",
+    "csvColTransactions": "İşlemler",
+    "csvColWithReceipts": "Makbuzlu",
+    "csvColMissingRates": "Kuru olmayan",
+    "csvColWindowStart": "Plan dönemi başlangıcı",
+    "csvColWindowEnd": "Plan dönemi bitişi",
+    "pdfTitle": "Vergi Özeti {label}",
+    "pdfPartialSuffix": "{amount} (kısmi)"
   },
   "payrollDeductions": {
     "year": "Yıl",
@@ -1721,6 +1980,7 @@
     },
     "csvColBillName": "Fatura Adı",
     "csvColDueDate": "Vade Tarihi",
+    "csvColKind": "Tür",
     "csvColAmount": "Miktar",
     "csvColCurrency": "Para Birimi",
     "csvColFrequency": "Sıklık",
@@ -1729,6 +1989,14 @@
     "csvStatusOverdue": "Gecikmiş",
     "csvStatusAuto": "Otomatik",
     "csvStatusManual": "Manuel",
+    "kind": {
+      "bill": "Fatura",
+      "deposit": "Ödeme",
+      "transfer": "Transfer",
+      "investment": "Yatırım",
+      "reminder": "Hatırlatma",
+      "unknown": "Bilinmiyor"
+    },
     "amountUnavailable": "Kullanılamıyor",
     "occurrencesUnavailable": "Öngörülen ödeme tarihleri yüklenemedi, bu nedenle aşağıdaki takvim ve tutarlar kullanılamıyor. Faturalarınızın kendisi etkilenmedi.",
     "csvAmountUnavailable": "Kullanılamıyor (geçerli döviz kuru yok)",
@@ -1736,7 +2004,8 @@
     "pdfSubtitle": "{month} | {count} aktif fatura",
     "pdfActiveBills": "Aktif Faturalar",
     "pdfOverdue": "Gecikmiş",
-    "pdfThisMonth": "Bu Ay"
+    "pdfThisMonth": "Bu Ay",
+    "estimated": "Tahmini"
   },
   "weekendVsWeekday": {
     "noData": "Bu dönem için gider işlemi bulunamadı.",
@@ -1767,11 +2036,6 @@
     "pdfAvgWeekday": "Ort. Hafta İçi İşlemi"
   },
   "yearOverYear": {
-    "compareLabel": "Karşılaştır:",
-    "years2": "2 Yıl",
-    "years3": "3 Yıl",
-    "years4": "4 Yıl",
-    "years5": "5 Yıl",
     "income": "Gelir",
     "expenses": "Giderler",
     "savings": "Tasarruf",
@@ -1836,6 +2100,59 @@
     "errors": {
       "loadScenarioFailed": "Senaryo yüklenemedi.",
       "simulationFailed": "Simülasyon başarısız."
+    },
+    "metricHeader": "Ölçüt",
+    "csvGroup": "Grup",
+    "cached": "önbellekte",
+    "rerun": "Yeniden çalıştır",
+    "running": "Çalışıyor…",
+    "scenarioMissing": "Senaryo artık mevcut değil",
+    "retry": "Yeniden dene",
+    "yes": "Evet",
+    "no": "Hayır",
+    "truncated": "{total} senaryodan ilk {max} tanesi gösteriliyor. Aynı anda en fazla {max} senaryo karşılaştırabilirsiniz.",
+    "groups": {
+      "identity": "Kimlik",
+      "inputs": "Girdiler",
+      "finalDistribution": "Nihai dağılım",
+      "finalYearBands": "Son yıl yüzdelik bantları",
+      "performance": "Performans özeti",
+      "outcome": "Sonuç"
+    },
+    "metrics": {
+      "withPercentile": "{label} ({percentile})",
+      "finalYearBand": "{percentile} (son yıl)",
+      "name": "Ad",
+      "lastRunAt": "Son çalıştırma",
+      "startingValue": "Başlangıç değeri",
+      "yearsToRetirement": "Emekliliğe kalan yıl",
+      "annualContribution": "Yıllık katkı",
+      "contributionGrowthRate": "Katkı artışı",
+      "yearsInRetirement": "Emeklilikte geçen yıl",
+      "annualWithdrawal": "Yıllık çekim",
+      "expectedReturn": "Beklenen getiri",
+      "volatility": "Oynaklık",
+      "inflationRate": "Enflasyon oranı",
+      "simulationCount": "Simülasyonlar",
+      "accountCount": "Hesaplar",
+      "showRealValues": "Bugünkü değerle göster",
+      "useHistoricalReturns": "Geçmiş getiriler",
+      "targetValue": "Hedef değer",
+      "mean": "Ortalama",
+      "median": "Medyan",
+      "stdev": "Std. sapma",
+      "depletionRate": "Tükenme oranı",
+      "successRate": "Başarı oranı",
+      "twrNominal": "Zaman ağırlıklı getiri (nominal)",
+      "twrReal": "Zaman ağırlıklı getiri (reel)",
+      "endBalanceNominal": "Dönem sonu bakiye (nominal)",
+      "endBalanceReal": "Dönem sonu bakiye (reel)",
+      "meanReturnNominal": "Yıllık ortalama getiri (nominal)",
+      "annualizedVolatility": "Yıllıklandırılmış oynaklık",
+      "maxDrawdown": "Maksimum düşüş",
+      "maxDrawdownExcludingCashflows": "Maks. düşüş (nakit akışları hariç)",
+      "safeWithdrawalRate": "Güvenli çekim oranı",
+      "perpetualWithdrawalRate": "Sürekli çekim oranı"
     }
   },
   "editReport": {
@@ -1859,7 +2176,8 @@
       "TABLE": "Tablo",
       "LINE_CHART": "Çizgi Grafik",
       "BAR_CHART": "Çubuk Grafik",
-      "PIE_CHART": "Pasta Grafik"
+      "PIE_CHART": "Pasta Grafik",
+      "PIVOT_TABLE": "Pivot Tablo"
     },
     "timeframe": {
       "LAST_7_DAYS": "Son 7 Gün",
@@ -1880,7 +2198,8 @@
       "MONTH": "Ay",
       "WEEK": "Hafta",
       "DAY": "Gün",
-      "TAG": "Etiket"
+      "TAG": "Etiket",
+      "CATEGORY_GROUP": "Kategori grubu"
     },
     "metric": {
       "NONE": "Toplama Yok",
@@ -1889,10 +2208,24 @@
       "AVERAGE": "Ortalama Tutar",
       "BUDGET_VARIANCE": "Bütçe Sapması"
     },
+    "transferMeasure": {
+      "NONE": "Yok (gelir ve giderler)",
+      "OUTGOING": "Giden transferler",
+      "INCOMING": "Gelen transferler",
+      "NET": "Net transferler"
+    },
+    "categoryType": {
+      "ALL": "Tümü",
+      "INCOME": "Gelir",
+      "EXPENSE": "Gider",
+      "UNCATEGORIZED": "Kategorisiz"
+    },
     "direction": {
       "INCOME_ONLY": "Yalnızca Gelir",
       "EXPENSES_ONLY": "Yalnızca Giderler",
-      "BOTH": "Her İkisi"
+      "BOTH": "Her İkisi",
+      "INCOMING": "Gelen",
+      "OUTGOING": "Giden"
     },
     "sortDirection": {
       "ASC": "Artan",
@@ -1909,8 +2242,12 @@
       "MEMO": "Not",
       "CATEGORY": "Kategori",
       "ACCOUNT": "Hesap",
+      "ACCOUNT_AMOUNT": "Tutar (hesap para birimi)",
+      "ORIGINAL_AMOUNT": "Tutar (orijinal para birimi)",
       "TAG": "Etiket"
-    }
+    },
+    "accountCurrency": "Hesap para birimi",
+    "originalCurrency": "Orijinal para birimi"
   },
   "investmentReportLabels": {
     "groupBy": {
@@ -1922,7 +2259,175 @@
     "sortDirection": {
       "ASC": "Artan",
       "DESC": "Azalan"
-    }
+    },
+    "columns": {
+      "symbol": {
+        "label": "Sembol",
+        "description": "Şirketin borsa sembolü."
+      },
+      "name": {
+        "label": "Ad",
+        "description": "Yatırımın adı."
+      },
+      "securityType": {
+        "label": "Tür",
+        "description": "Hisse senedi, ETF, yatırım fonu veya tahvil gibi yatırım türü."
+      },
+      "currency": {
+        "label": "Para Birimi",
+        "description": "Görüntülenen bilgilerin dayandığı para birimi."
+      },
+      "account": {
+        "label": "Hesap",
+        "description": "Bu menkul kıymeti tutan yatırım hesabı."
+      },
+      "quantity": {
+        "label": "Miktar",
+        "description": "Belirli bir menkul kıymetten sahip olduğunuz pay sayısı."
+      },
+      "averageCost": {
+        "label": "Ortalama Maliyet",
+        "description": "Bu menkul kıymet için ödediğiniz, komisyonlar dahil pay başına ortalama maliyet."
+      },
+      "costBasis": {
+        "label": "Maliyet Bazı",
+        "description": "Bir yatırımın tüm paylarının komisyonlar ve ücretler dahil toplam maliyeti."
+      },
+      "lastPrice": {
+        "label": "Son Fiyat",
+        "description": "Menkul kıymetin işlem gördüğü en son fiyat."
+      },
+      "marketValue": {
+        "label": "Piyasa Değeri",
+        "description": "Yatırımınızın son fiyattan piyasa değeri."
+      },
+      "gain": {
+        "label": "Kazanç",
+        "description": "Bu menkul kıymetteki kazancınız veya kaybınız. Güncel piyasa değeri artı gelir, eksi maliyet bazı."
+      },
+      "gainPercent": {
+        "label": "%Kazanç",
+        "description": "Bir yatırımın maliyetine göre kâr veya zarar yüzdesi."
+      },
+      "priceAppreciation": {
+        "label": "Fiyat Artışı",
+        "description": "Fiyat dalgalanmalarından kaynaklanan kazancınız veya kaybınız. Güncel piyasa değeri eksi maliyet bazı."
+      },
+      "portfolioPercent": {
+        "label": "Portföyün %'si",
+        "description": "Toplam portföyünüzün piyasa değerine göre bu menkul kıymete yatırılan yüzdesi."
+      },
+      "open": {
+        "label": "Açılış",
+        "description": "Bir menkul kıymetin işlem gününde işlem gördüğü ilk fiyat."
+      },
+      "dayHigh": {
+        "label": "Yüksek (Gün İçi En Yüksek)",
+        "description": "Bir menkul kıymetin gün içinde işlem gördüğü en yüksek fiyat."
+      },
+      "dayLow": {
+        "label": "Düşük (Gün İçi En Düşük)",
+        "description": "Bir menkul kıymetin gün içinde işlem gördüğü en düşük fiyat."
+      },
+      "previousClose": {
+        "label": "Kapanış",
+        "description": "Bir menkul kıymetin önceki işlem gününde işlem gördüğü son fiyat."
+      },
+      "change": {
+        "label": "Değişim",
+        "description": "Önceki günün kapanışı ile en son fiyat arasındaki pay başına fark."
+      },
+      "changePercent": {
+        "label": "%Değişim",
+        "description": "Önceki günün kapanışı ile güncel fiyat arasındaki yüzde fark."
+      },
+      "todaysTotalChange": {
+        "label": "Bugünkü Toplam Değişim",
+        "description": "Bugünkü kazancınız veya kaybınız: önceki kapanıştan bu yana pay başına değişimin pay sayınızla çarpımı."
+      },
+      "volume": {
+        "label": "Hacim",
+        "description": "Bir yatırımın en son işlem gününde işlem gören toplam birim sayısı."
+      },
+      "lastTransactionDate": {
+        "label": "Son İşlem Tarihi",
+        "description": "Yatırımın en son işlem gördüğü tarih."
+      },
+      "income": {
+        "label": "Gelir",
+        "description": "Bir yatırımdan nakit olarak ödenmiş veya yeniden yatırılmış olarak aldığınız faiz, temettü ve sermaye kazancı dağıtımları."
+      },
+      "commissions": {
+        "label": "Ücretler ve Vergiler",
+        "description": "Bir yatırımın her işleminin ve dağıtımının ücretleri ve vergileri. Bir işlemin ücret ve vergileri maliyet bazına veya satış gelirine dahildir, dolayısıyla kazanca da dahildir."
+      },
+      "purchases": {
+        "label": "Alımlar",
+        "description": "Bu yatırımdaki toplam alımlarınızın (yeniden yatırılan gelir hariç) maliyeti."
+      },
+      "sales": {
+        "label": "Satışlar",
+        "description": "Bu yatırım için yaptığınız toplam satışlar."
+      },
+      "reinvestments": {
+        "label": "Yeniden Yatırımlar",
+        "description": "Bu yatırım için yeniden yatırılan toplam gelir: her yeniden yatırımın eklediği payların maliyeti. Gelir'e de dahil edilir."
+      },
+      "realizedGains": {
+        "label": "Gerçekleşen Kazançlar",
+        "description": "Fiilen satılan paylardan elde edilen kazanç. Hâlâ elinizde tuttuğunuz payların değer değişimini içermez."
+      },
+      "exchangeRate": {
+        "label": "Döviz Kuru",
+        "description": "Bu yatırımı temel para biriminize dönüştürmek için kullanılan döviz kuru."
+      },
+      "lastUpdated": {
+        "label": "Son Güncelleme",
+        "description": "Bu menkul kıymet için kaydedilmiş en son fiyatın tarihi."
+      },
+      "fiftyTwoWeekHigh": {
+        "label": "52 Haftalık En Yüksek",
+        "description": "Bir menkul kıymetin son 52 haftada işlem gördüğü en yüksek fiyat (kayıtlı fiyat geçmişinden)."
+      },
+      "fiftyTwoWeekLow": {
+        "label": "52 Haftalık En Düşük",
+        "description": "Bir menkul kıymetin son 52 haftada işlem gördüğü en düşük fiyat (kayıtlı fiyat geçmişinden)."
+      },
+      "totalReturn1Week": {
+        "label": "Toplam Getiri - 1 Hafta",
+        "description": "Bir haftalık yüzde getiri (Modified Dietz): güncel piyasa değeri artı gelir ve satışlar, eksi başlangıç piyasa değeri ve alımlar; bu tutar başlangıç piyasa değeri artı alımlar eksi satışlara bölünür ve her biri yatırımda kaldığı gün sayısına göre ağırlıklandırılır."
+      },
+      "totalReturn4Weeks": {
+        "label": "Toplam Getiri - 4 Hafta",
+        "description": "Yatırımın dört haftalık yüzde getirisi."
+      },
+      "totalReturn3Month": {
+        "label": "Toplam Getiri - 3 Ay",
+        "description": "Yatırımın üç aylık yüzde getirisi."
+      },
+      "totalReturn1Year": {
+        "label": "Toplam Getiri - 1 Yıl",
+        "description": "Yatırımın bir yıllık yüzde getirisi."
+      },
+      "totalReturn3Year": {
+        "label": "Toplam Getiri - 3 Yıl",
+        "description": "Yatırımın üç yıllık yüzde getirisi."
+      },
+      "totalReturnYtd": {
+        "label": "Toplam Getiri - Yılbaşından Bugüne",
+        "description": "Yatırımın yılbaşından bugüne yüzde getirisi."
+      },
+      "totalReturnAllDates": {
+        "label": "Toplam Getiri - Tüm Tarihler",
+        "description": "Yatırımın elde tutulduğu tüm tarihler boyunca yüzde getirisi."
+      },
+      "totalAnnualizedReturn": {
+        "label": "Toplam Yıllıklandırılmış Getiri",
+        "description": "Yatırımın bir yıla yansıtılmış veya ortalaması alınmış yıllık yüzde getirisi."
+      }
+    },
+    "removeColumn": "{column} kaldır",
+    "addColumn": "{column} ekle"
   },
   "monteCarloSaveAs": {
     "nameRequired": "Ad zorunludur"
@@ -1946,6 +2451,9 @@
     "weightingNoPrice": "{symbols} için fiyat yok: menkul kıymet sayfasında fiyatı güncelleyin veya ekleyin.",
     "weightingNoRate": "{pairs} için döviz kuru yok: Para Birimleri sayfasından ekleyin."
   },
+  "provisionalData": {
+    "notice": "Tahmini tutarlar içerir: bu rakamlardaki {count, plural, other {# tutar}}, Monize'ın dövizler arası bir transferin diğer tarafı için geçmiş döviz kuruyla yaptığı tahminlerdir; o hesabın kendi dosyası içe aktarılana veya tutar onaylanana kadar böyle kalır. Listelemek için işlemlerde is:provisional araması yapın."
+  },
   "sankey": {
     "help": "Gelen para ortadan geçerek harcandığı yerlere, biriktirilen veya yatırılan kısma ve borç ödemelerine akar. Rapor varsayılan olarak açık vadesiz, birikim, nakit, kredi kartı ve kredili mevduat hesaplarınızı kapsar ve bunlardan ikisi arasındaki transfer gösterilmez. Bir birikim hesabına ne aktardığınızı görmek için o hesabı hesap filtresinden çıkarın. Kredi kartı ödemesi asla borç ödemesi değildir: kapattığı alışverişler zaten harcama olarak sayılmıştır.",
     "depthLabel": "Ayrıntı",
@@ -1957,6 +2465,8 @@
     "cardOutflows": "Giden transferler",
     "unknown": "Bilinmiyor",
     "knownPartOnly": "Yalnızca dönüştürülebilen kısım çizilir.",
+    "roundingNote": "Her tarafın toplamı bir kez yuvarlanır ve akışlarına paylaştırılır; böylece diyagram tam olarak tutar. Bu yüzden buradaki bir kategori, her kategoriyi ayrı yuvarlayan Kategoriye Göre Harcama ya da Kaynağa Göre Gelir raporundaki aynı kategoriden bir sent ya da para biriminizin en küçük birimi kadar farklı olabilir.",
+    "expenseRefund": "{category} (gider iadesi)",
     "netRefund": "Net iade: bu alt kategori harcadığından fazlasını aldı.",
     "excludedCount": "{count, plural, one {# tutar dönüştürülemedi ve yukarıdaki rakamlara dahil edilmedi.} other {# tutar dönüştürülemedi ve yukarıdaki rakamlara dahil edilmedi.}}",
     "noData": "Bu dönemde gelir, harcama veya transfer yok",
@@ -1997,5 +2507,94 @@
   },
   "pdfExport": {
     "generatedAt": "Oluşturulma: {timestamp}"
+  },
+  "statement": {
+    "item": "Kalem",
+    "amount": "Tutar",
+    "share": "Pay"
+  },
+  "reportValidation": {
+    "nameRequired": "Ad gereklidir",
+    "transferMeasureWithBudgetVariance": "Bir transfer ölçüsü bütçe sapmasıyla birleştirilemez",
+    "customStartRequired": "Özel zaman aralığı için başlangıç tarihi gereklidir",
+    "customEndRequired": "Özel zaman aralığı için bitiş tarihi gereklidir"
+  },
+  "securityFallback": {
+    "symbol": "Bilinmiyor",
+    "name": "Bilinmeyen Menkul Kıymet"
+  },
+  "pivot": {
+    "total": "Toplam",
+    "corner": "{rows} / {columns}",
+    "swap": "Satırları ve sütunları değiştir",
+    "expand": "{name} öğesini genişlet",
+    "collapse": "{name} öğesini daralt",
+    "knownPart": "Bilinmiyor ({amount} biliniyor)",
+    "partial": "(kısmi)",
+    "shareColumn": "{name} (%)",
+    "withShare": "{amount} ({share})",
+    "overlapNote": "Birden fazla eşleşen etiketi olan bir işlem, bunların her birinin altında görünür; bu yüzden bu başlıkların toplamı genel toplamı aşabilir. Her toplam, her işlemi yalnızca bir kez sayar.",
+    "ownPostings": "{name} (kendisi)",
+    "drill": "{where} içindeki işlemleri göster: {amount}",
+    "drillAll": "Raporun tüm işlemlerini göster: {amount}",
+    "special": {
+      "uncategorized": "Kategorisiz",
+      "noCategory": "Kategori yok",
+      "noGroup": "Grup yok",
+      "noPayee": "Alacaklı yok",
+      "untagged": "Etiketsiz",
+      "noValue": "{key} yok"
+    },
+    "pivotField": {
+      "CATEGORY": "Kategori",
+      "CATEGORY_GROUP": "Kategori grubu",
+      "PAYEE": "Alacaklı",
+      "ACCOUNT": "Hesap",
+      "ACCOUNT_TYPE": "Hesap türü",
+      "TAG": "Etiket",
+      "TAG_KEY": "Etiket anahtarı",
+      "YEAR": "Yıl",
+      "QUARTER": "Çeyrek",
+      "MONTH": "Ay",
+      "WEEK": "Hafta"
+    },
+    "investmentPivotField": {
+      "ACCOUNT": "Hesap",
+      "SECURITY": "Menkul kıymet",
+      "SECURITY_TYPE": "Menkul kıymet türü",
+      "CURRENCY": "Para birimi"
+    },
+    "sort": {
+      "LABEL_ASC": "Ad, A'dan Z'ye",
+      "LABEL_DESC": "Ad, Z'den A'ya",
+      "TOTAL_DESC": "Toplam, önce en yüksek",
+      "TOTAL_ASC": "Toplam, önce en düşük"
+    },
+    "percentOf": {
+      "NONE": "Yüzde yok",
+      "ROW": "Satır toplamının yüzdesi",
+      "COLUMN": "Sütun toplamının yüzdesi",
+      "GRAND": "Genel toplamın yüzdesi"
+    },
+    "form": {
+      "title": "Pivot tablo düzeni",
+      "rows": "Satırlar",
+      "columns": "Sütunlar",
+      "tagKey": "Etiket anahtarı",
+      "noTagKeys": "Etiketlerinizden hiçbiri henüz anahtar:değer biçiminde adlandırılmamış. Bir anahtarın değerlerini karşılaştırmak için etiketleri Proje:Gezi A gibi adlandırın.",
+      "sortRows": "Satırları şuna göre sırala",
+      "sortColumns": "Sütunları şuna göre sırala",
+      "percentOf": "Yüzdeleri göster",
+      "sameAxes": "Sütunlar için satırlardan farklı bir alan seçin.",
+      "incomplete": "Satırlar ve sütunlar için farklı alanlar seçin; gereken yerde bir etiket anahtarı da seçin.",
+      "metric": "Pivot tablo bir toplam, bir sayı veya bir ortalama gösterir.",
+      "help": "Her hücre, kendi satırının ve sütununun değeridir. Toplamlar her işlemi yalnızca bir kez sayar; alt kategorileri olan bir kategori, daraltabileceğiniz bir ara toplam gösterir.",
+      "layout": "Düzen",
+      "layoutList": "Varlık listesi",
+      "layoutPivot": "Pivot tablo",
+      "measure": "Değer",
+      "investmentHelp": "Her hücre, satırındaki ve sütunundaki varlıkların değerini varsayılan para biriminizde toplar.",
+      "count": "Varlık sayısı"
+    }
   }
 }

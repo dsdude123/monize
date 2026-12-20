@@ -26,11 +26,13 @@ type PieRadius = number | string;
 
 interface DonutCalloutChartProps<T extends DonutCalloutSlice> {
   slices: readonly T[];
+  /** Slice geometry may use an unrounded share while its label shows money. */
+  sliceWeight?: (slice: T) => number;
   view: DonutCalloutView;
   /** Accessible name of the list of callout boxes. */
   label: string;
   /** The figure under each name in a box, and at a legend row's end. */
-  formatValue: (value: number) => string;
+  formatValue: (value: number, slice: T) => string;
   /** Body of the hover tooltip for one slice. */
   renderTooltip: (slice: T) => ReactNode;
   /** The aggregate drawn in the donut's hole. */
@@ -56,6 +58,11 @@ interface DonutCalloutChartProps<T extends DonutCalloutSlice> {
   legendAreaClassName?: string;
   /** Forwarded to `ChartLegend`'s `compact` -- a couple of short names rather than a category list. */
   legendCompact?: boolean;
+  /**
+   * Overrides for the callout geometry, applied after the centre figure's.
+   * Pass a module-level constant: a new object each render re-runs the layout.
+   */
+  layoutOptions?: Partial<CalloutLayoutOptions>;
 }
 
 /**
@@ -131,6 +138,7 @@ function radiusInPixels(radius: PieRadius, size: Size): number {
  */
 export function DonutCalloutChart<T extends DonutCalloutSlice>({
   slices,
+  sliceWeight,
   view,
   label,
   formatValue,
@@ -141,6 +149,7 @@ export function DonutCalloutChart<T extends DonutCalloutSlice>({
   legendRadii = { inner: '55%', outer: '85%' },
   legendAreaClassName = 'flex-1 min-h-[240px]',
   legendCompact = false,
+  layoutOptions,
 }: DonutCalloutChartProps<T>) {
   const [areaRef, size] = useElementSize<HTMLDivElement>();
   const hasCenter = !!center;
@@ -149,13 +158,13 @@ export function DonutCalloutChart<T extends DonutCalloutSlice>({
     () =>
       view === 'callouts' && size
         ? layoutCallouts(
-            slices.map((s) => s.value),
+            slices.map((s) => sliceWeight ? sliceWeight(s) : s.value),
             size.width,
             size.height,
-            hasCenter ? WITH_CENTER_OPTIONS : {},
+            { ...(hasCenter ? WITH_CENTER_OPTIONS : {}), ...layoutOptions },
           )
         : null,
-    [view, size, slices, hasCenter],
+    [view, size, slices, hasCenter, sliceWeight, layoutOptions],
   );
   // Until the area is measured the callout view draws only the donut, so a
   // legend does not flash up and vanish again.
@@ -185,9 +194,11 @@ export function DonutCalloutChart<T extends DonutCalloutSlice>({
     paddingAngle: DEFAULT_CALLOUT_OPTIONS.paddingAngle,
     startAngle: DEFAULT_CALLOUT_OPTIONS.startAngle,
     endAngle: DEFAULT_CALLOUT_OPTIONS.endAngle,
-    dataKey: 'value',
+    dataKey: sliceWeight ?? 'value',
     nameKey: 'name',
-    cursor: 'pointer',
+    // A hand only over a donut whose slices do something (the allocation
+    // donut's are inert).
+    cursor: slices.some((slice) => slice.onClick) ? 'pointer' : undefined,
     onClick: (_: unknown, index: number) => slices[index]?.onClick?.(),
   } as const;
 
@@ -248,13 +259,17 @@ export function DonutCalloutChart<T extends DonutCalloutSlice>({
             <ul aria-label={label}>
               {layout.callouts.map((callout) => {
                 const slice = slices[callout.index];
+                const valueText = formatValue(slice.value, slice);
+                // Both lines truncate in a narrow box, so the title carries
+                // the whole label.
+                const boxTitle = `${slice.name}: ${valueText}`;
                 const content = (
                   <>
                     <span className="block truncate font-medium text-gray-900 dark:text-gray-100">
                       {slice.name}
                     </span>
                     <span className="block truncate tabular-nums text-gray-600 dark:text-gray-400">
-                      {formatValue(slice.value)}
+                      {valueText}
                     </span>
                   </>
                 );
@@ -274,7 +289,7 @@ export function DonutCalloutChart<T extends DonutCalloutSlice>({
                     {slice.onClick ? (
                       <button
                         type="button"
-                        title={slice.name}
+                        title={boxTitle}
                         onClick={slice.onClick}
                         className={`${boxClass} ${HOVER_ROW_ON_CARD} cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500`}
                         style={{ borderLeftColor: slice.color }}
@@ -282,7 +297,7 @@ export function DonutCalloutChart<T extends DonutCalloutSlice>({
                         {content}
                       </button>
                     ) : (
-                      <div title={slice.name} className={boxClass} style={{ borderLeftColor: slice.color }}>
+                      <div title={boxTitle} className={boxClass} style={{ borderLeftColor: slice.color }}>
                         {content}
                       </div>
                     )}
@@ -322,7 +337,7 @@ export function DonutCalloutChart<T extends DonutCalloutSlice>({
             key: slice.key,
             name: slice.name,
             color: slice.color,
-            trailing: legendValues ? formatValue(slice.value) : undefined,
+            trailing: legendValues ? formatValue(slice.value, slice) : undefined,
             onClick: slice.onClick ?? (() => {}),
             disabled: !slice.onClick,
           }))}

@@ -32,7 +32,7 @@
       "spending-by-category": "Pengeluaran per Kategori",
       "spending-by-payee": "Pengeluaran per Penerima",
       "monthly-spending-trend": "Tren Pengeluaran Bulanan",
-      "monthly-category-breakdown": "Rincian Bulanan",
+      "monthly-category-breakdown": "Rincian Bulanan & Tahunan",
       "income-vs-expenses": "Pendapatan vs Pengeluaran",
       "income-by-source": "Pendapatan per Sumber",
       "net-worth": "Nilai Bersih Sepanjang Waktu",
@@ -82,7 +82,7 @@
       "spending-by-category": "Lihat ke mana uang Anda pergi dengan rincian pengeluaran per kategori dari waktu ke waktu.",
       "spending-by-payee": "Lacak berapa banyak yang Anda belanjakan dengan setiap pedagang atau pemasok dari waktu ke waktu.",
       "monthly-spending-trend": "Lihat pola pengeluaran Anda bulan per bulan untuk mengidentifikasi tren.",
-      "monthly-category-breakdown": "Lihat pengeluaran dan pendapatan per kategori yang dirinci bulan per bulan, dengan subtotal, rata-rata, dan penyorotan deviasi.",
+      "monthly-category-breakdown": "Lihat pengeluaran dan pendapatan per kategori yang dirinci bulan per bulan atau tahun per tahun, dengan subtotal, rata-rata, dan penyorotan deviasi.",
       "income-vs-expenses": "Bandingkan pendapatan Anda dengan pengeluaran dan lacak tingkat tabungan Anda dari waktu ke waktu.",
       "income-by-source": "Uraikan aliran pendapatan Anda untuk memahami dari mana uang Anda berasal.",
       "net-worth": "Lacak total nilai bersih Anda termasuk semua akun, aset, dan liabilitas.",
@@ -157,6 +157,7 @@
     "pdfTitle": "Saldo Akun",
     "colAccount": "Akun",
     "colBalance": "Saldo",
+    "colCurrency": "Mata Uang",
     "scopeLabel": "Tampilkan",
     "scopeAll": "Aset dan liabilitas",
     "scopeAssets": "Hanya aset",
@@ -209,6 +210,7 @@
       "CREDIT_CARD": "Kartu Kredit",
       "LINE_OF_CREDIT": "Jalur Kredit",
       "CASH": "Tunai",
+      "CRYPTO": "Dompet Kripto",
       "INVESTMENT": "Investasi",
       "LOAN": "Pinjaman",
       "MORTGAGE": "Hipotek",
@@ -249,6 +251,7 @@
     "finalScore": "Skor Akhir",
     "categoryImpact": "Dampak Kategori",
     "noCategories": "Tidak ada kategori untuk dievaluasi.",
+    "nothingBudgeted": "Tidak ada yang dianggarkan dalam periode ini, jadi tidak ada skor.",
     "colCategory": "Kategori",
     "colGroup": "Grup",
     "colPercentUsed": "% Digunakan",
@@ -278,9 +281,6 @@
   "budgetTrend": {
     "noBudgets": "Tidak ada anggaran ditemukan. Buat anggaran untuk melihat laporan ini.",
     "noData": "Belum ada data tren yang tersedia untuk anggaran ini.",
-    "months6": "6 Bulan",
-    "months12": "12 Bulan",
-    "months24": "24 Bulan",
     "avgBudgeted": "Rata-rata Dianggarkan",
     "avgActual": "Rata-rata Aktual",
     "avgVariance": "Rata-rata Varians",
@@ -316,6 +316,35 @@
     "seriesVariance": "Varians",
     "tooltipVariance": "Varians:"
   },
+  "budgetAnnual": {
+    "title": "Anggaran Tahunan vs Aktual",
+    "hint": "Rencana setiap bulan di samping apa yang benar-benar terjadi, dengan subtotal kategori induk atas subkategorinya. Pilih nilai aktual untuk melihat transaksi di baliknya.",
+    "yearLabel": "Tahun",
+    "previousYear": "Tahun sebelumnya",
+    "nextYear": "Tahun berikutnya",
+    "showYtd": "Sejak awal tahun",
+    "expandAll": "Perluas semua",
+    "collapseAll": "Ciutkan semua",
+    "expandRow": "Tampilkan subkategori dari {name}",
+    "collapseRow": "Sembunyikan subkategori dari {name}",
+    "colLine": "Kategori",
+    "colYear": "Tahun",
+    "colYtd": "YTD",
+    "ytdThrough": "Sejak awal tahun hingga {month}",
+    "colBudget": "Anggaran",
+    "colActual": "Aktual",
+    "colVariance": "Varians",
+    "income": "Pendapatan",
+    "expenses": "Pengeluaran",
+    "totalIncome": "Total Pendapatan",
+    "totalExpenses": "Total Pengeluaran",
+    "netCashFlow": "Arus Kas Bersih",
+    "noLines": "Tidak ada baris",
+    "ownLine": "{name} (kategori ini)",
+    "openTransactions": "Transaksi {name}, {period}",
+    "varianceUnknown": "Tidak diketahui: nilai aktual tidak memiliki kurs, yang disebutkan dalam catatan di bawah tabel.",
+    "pdfTitle": "Anggaran Tahunan vs Aktual {year}"
+  },
   "cashFlow": {
     "totalInflows": "Total Arus Masuk",
     "totalOutflows": "Total Arus Keluar",
@@ -323,7 +352,7 @@
     "notAvailable": "T/A",
     "monthlyCashFlow": "Arus Kas Bulanan",
     "inflowsByCategory": "Arus Masuk per Kategori",
-    "outflowsByCategory": "Arus Keluar per Kategori",
+    "outflowsByCategory": "Pengeluaran per Kategori Setelah Pengembalian Dana",
     "noIncome": "Tidak ada pendapatan dalam periode ini",
     "noExpenses": "Tidak ada pengeluaran dalam periode ini",
     "seriesInflows": "Arus Masuk",
@@ -353,6 +382,7 @@
     "notIncome": "Bukan pendapatan",
     "noNetTagged": "Tidak ada arus masuk bertag bersih untuk nilai ini pada periode ini.",
     "monthlySummaryTitle": "Saldo per bulan, termasuk transfer bertag: {value}",
+    "yearlySummaryTitle": "Saldo per tahun, termasuk transfer bertag: {value}",
     "fundsExpenses": "Pengeluaran",
     "fundsPartialNote": "Beberapa jumlah tidak dapat dikonversi (tidak ada kurs untuk {currencies}), sehingga Saldo adalah subtotal dan Saldo % tidak ditampilkan.",
     "fundsPartialNoteGeneric": "Beberapa jumlah tidak dapat disertakan, sehingga Saldo adalah subtotal dan Saldo % tidak ditampilkan.",
@@ -364,9 +394,6 @@
   "categoryPerformance": {
     "noBudgets": "Tidak ada anggaran ditemukan. Buat anggaran untuk melihat kinerja kategori.",
     "noData": "Belum ada data kategori yang tersedia.",
-    "months3": "3 Bulan",
-    "months6": "6 Bulan",
-    "months12": "12 Bulan",
     "colCategory": "Kategori",
     "colAvgBudget": "Rata-rata Anggaran",
     "colAvgActual": "Rata-rata Aktual",
@@ -421,7 +448,21 @@
     "colHoldings": "Kepemilikan",
     "total": "Total",
     "tooltipNative": "Asli:",
-    "tooltipConverted": "Dikonversi:"
+    "tooltipConverted": "Dikonversi:",
+    "tooltipShare": "{percent} dari portofolio ({count} kepemilikan)"
+  },
+  "categoryGroupReport": {
+    "viewLabel": "Kelompokkan laporan",
+    "byCategory": "Menurut kategori",
+    "byGroup": "Menurut grup",
+    "groupsPlaceholder": "Grup",
+    "colGroup": "Grup",
+    "csvColGroup": "Grup",
+    "noGroup": "Tanpa grup",
+    "colNet": "Bersih",
+    "total": "Total",
+    "noData": "Tidak ada pemasukan atau pengeluaran pada periode ini untuk grup yang dipilih.",
+    "groupsNote": "Angka tiap grup mencakup kategori yang menjadi anggota grup tersebut. Kategori tanpa grup sendiri mengikuti grup induknya."
   },
   "customReport": {
     "basicInformation": "Informasi Dasar",
@@ -429,6 +470,10 @@
     "tableConfiguration": "Konfigurasi Tabel",
     "timePeriod": "Periode Waktu",
     "filtersOptional": "Filter (Opsional)",
+    "labelCategoryGroups": "Grup kategori",
+    "categoryGroupsPlaceholder": "Semua grup kategori",
+    "categoryGroupNone": "Tanpa grup",
+    "categoryGroupsHelp": "Hanya baris dengan kategori dalam salah satu grup yang dipilih yang dihitung. Kategori tanpa grup sendiri mengikuti grup induknya. \"Tanpa grup\" cocok dengan baris tanpa grup atau tanpa kategori.",
     "aggregationOptions": "Opsi Agregasi",
     "labelReportName": "Nama Laporan",
     "labelDescription": "Keterangan (opsional)",
@@ -444,6 +489,9 @@
     "labelEndDate": "Tanggal Akhir",
     "labelMetric": "Metrik",
     "labelDirection": "Arah",
+    "labelCategoryType": "Jenis kategori",
+    "labelTransferMeasure": "Ukuran transfer",
+    "transferMeasureBudgetVariance": "Ukuran transfer tidak dapat digabungkan dengan selisih anggaran",
     "checkboxTransfers": "Sertakan transfer",
     "checkboxFavourites": "Tambah ke favorit",
     "sortByPlaceholder": "Bawaan",
@@ -454,15 +502,27 @@
     "descriptionPlaceholder": "Keterangan singkat tentang apa yang ditampilkan laporan ini"
   },
   "customReportViewer": {
+    "noGroup": "Tanpa grup",
+    "otherSlices": "Lainnya ({count})",
+    "pieMagnitudeNote": "Ukuran irisan mengikuti nilai absolut. Total memperhitungkan tanda positif dan negatif setiap nilai.",
     "notFound": "Laporan tidak ditemukan",
-    "labelTimeframe": "Kerangka Waktu",
     "useSavedTimeframe": "Gunakan kerangka waktu yang disimpan",
-    "labelStartDate": "Tanggal Mulai",
-    "labelEndDate": "Tanggal Akhir",
     "updating": "Memperbarui...",
     "generating": "Membuat laporan...",
     "noData": "Tidak ada data ditemukan untuk kriteria yang dipilih",
     "transactionCount": "{count, plural, one {# transaksi} other {# transaksi}}",
+    "measure": {
+      "netAmount": "Jumlah bersih",
+      "netCashMovement": "Pergerakan kas bersih",
+      "unsignedTotal": "Total jumlah kategori tanpa tanda",
+      "unsignedAverage": "Rata-rata jumlah kategori tanpa tanda",
+      "transfersOutgoing": "Transfer keluar",
+      "transfersIncoming": "Transfer masuk",
+      "transfersNet": "Transfer bersih"
+    },
+    "unknownKnownPart": "Tidak diketahui ({amount} diketahui)",
+    "partialRow": "(sebagian: kurs hilang)",
+    "drillGroupFilterNote": "Baris tidak membuka register karena pencarian transaksi tidak dapat menyatakan filter grup kategori laporan ini: filter menggabungkan Tanpa grup dengan grup lain, menyebut grup dengan * pada namanya, atau akan membuat pencarian terlalu panjang. Ubah filter untuk mengaktifkannya.",
     "truncatedNotice": "Laporan ini mencapai batas baris dan hanya menampilkan baris terlama, sehingga angkanya parsial. Persempit periode atau filter untuk melihat semuanya.",
     "toasts": {
       "loadFailed": "Gagal memuat laporan",
@@ -588,6 +648,7 @@
     "pdfTitle": "Laporan Transaksi Duplikat",
     "potentialDuplicates": "Potensi Duplikat",
     "groupsFound": "grup ditemukan",
+    "veryHighConfidence": "Kepercayaan Sangat Tinggi",
     "highConfidence": "Kepercayaan Tinggi",
     "mediumConfidence": "Kepercayaan Sedang",
     "potentialImpact": "Dampak Potensial",
@@ -595,23 +656,49 @@
     "sensitivityHigh": "Tinggi (±3 hari)",
     "sensitivityMedium": "Sedang (±1 hari)",
     "sensitivityLow": "Rendah (hari yang sama saja)",
+    "rangeAll": "Semua",
     "empty": "Tidak ada potensi transaksi duplikat ditemukan. Rekaman Anda terlihat bersih!",
-    "confidence": "kepercayaan {level}",
+    "confidenceVeryHigh": "Kepercayaan sangat tinggi",
+    "confidenceHigh": "Kepercayaan tinggi",
+    "confidenceMedium": "Kepercayaan sedang",
+    "confidenceLow": "Kepercayaan rendah",
+    "reasonSameDateAmountPayeeCategory": "Akun, tanggal, jumlah, penerima, dan kategori yang sama",
+    "reasonSameDateAmountPayee": "Tanggal, jumlah, dan penerima yang sama",
+    "reasonSameDateAmount": "Tanggal dan jumlah yang sama",
+    "reasonSamePayeeAmountWithinDays": "{days, plural, other {Penerima dan jumlah yang sama dalam # hari}}",
+    "reasonSameAmountWithinDays": "{days, plural, other {Jumlah yang sama dalam # hari}}",
     "transactionCount": "{count} transaksi",
     "unknownPayee": "Tidak diketahui",
     "unknownAccount": "Akun tidak diketahui",
+    "uncategorized": "Belum Dikategorikan",
+    "splitCategory": "Terbagi",
+    "statusReconciled": "Rekonsiliasi",
+    "statusCleared": "Kliring",
+    "selectRow": "Pilih {payee} pada {date}",
+    "selectDuplicatesLabel": "Pilih duplikat:",
+    "selectLevel": "{level} ({count})",
+    "selectedCount": "{count, plural, =0 {Tidak ada yang dipilih} other {# dipilih}}",
+    "clearSelection": "Hapus pilihan",
+    "deleteSelected": "{count, plural, =0 {Hapus yang dipilih} other {Hapus yang dipilih (#)}}",
+    "deleteConfirmTitle": "Hapus transaksi yang dipilih?",
+    "deleteConfirmMessage": "{count, plural, other {# transaksi akan dihapus secara permanen.}}",
+    "deleteConfirmMessageAllCopies": "{count, plural, other {# transaksi akan dihapus secara permanen.}} {groups, plural, other {Di # grup semua salinan dipilih, sehingga tidak ada yang asli tersisa.}}",
+    "deletedToast": "{count, plural, other {# transaksi duplikat dihapus}}",
+    "deleteFailed": "Transaksi yang dipilih tidak dapat dihapus.",
     "colDate": "Tanggal",
     "colPayee": "Penerima",
     "colDescription": "Keterangan",
+    "colCategory": "Kategori",
     "colAccount": "Akun",
     "colAmount": "Jumlah",
     "colConfidence": "Kepercayaan",
     "colReason": "Alasan",
     "howDetectedTitle": "Cara duplikat terdeteksi:",
+    "howDetectedVeryHigh": "Sangat tinggi: Akun, tanggal, jumlah, penerima, dan kategori yang sama",
     "howDetectedHigh": "Tinggi: Tanggal, jumlah, dan penerima yang sama",
     "howDetectedMedium": "Sedang: Tanggal dan jumlah yang sama, atau penerima dan jumlah yang sama dalam beberapa hari",
     "howDetectedLow": "Rendah: Jumlah yang sama dalam rentang tanggal",
-    "howDetectedNote": "Klik transaksi untuk melihatnya di halaman transaksi di mana Anda dapat menghapus duplikat."
+    "howDetectedNote": "Centang salinan yang ingin dihapus, atau gunakan Pilih duplikat untuk mencentang setiap salinan tambahan pada suatu tingkat kepercayaan, lalu klik Hapus yang dipilih. Setiap grup menyisakan satu salinan tanpa centang: yang direkonsiliasi, lalu yang kliring, jika tidak ada maka yang paling awal. Selama Kunci transaksi yang direkonsiliasi aktif di Pengaturan, transaksi yang direkonsiliasi tidak dicentang secara otomatis karena tidak dapat dihapus. Klik transaksi untuk melihatnya di halaman Transaksi."
   },
   "filterBuilder": {
     "noFilters": "Tidak ada filter — semua transaksi disertakan",
@@ -626,9 +713,39 @@
     "fieldCategory": "Kategori",
     "fieldPayee": "Penerima",
     "fieldTag": "Tag",
+    "fieldTagPattern": "Pola tag",
     "fieldText": "Teks",
     "categoryUncategorized": "Belum Dikategorikan",
-    "categoryTransfers": "Transfer"
+    "categoryTransfers": "Transfer",
+    "selectPlaceholder": {
+      "account": "Pilih Akun...",
+      "category": "Pilih Kategori...",
+      "payee": "Pilih Penerima...",
+      "tag": "Pilih Tag..."
+    },
+    "allPayees": "Semua penerima",
+    "allPayeesExcept": "Semua penerima kecuali {count}",
+    "onlyNoPayee": "Hanya transaksi tanpa penerima",
+    "tagPattern": {
+      "partLabel": "Bagian nama tag",
+      "opLabel": "Cara mencocokkan",
+      "termLabel": "Teks yang dicocokkan",
+      "partName": "Nama tag",
+      "partKey": "Kunci tag",
+      "partValue": "Nilai tag",
+      "opEquals": "sama dengan",
+      "opStartsWith": "diawali",
+      "opEndsWith": "diakhiri",
+      "opContains": "berisi",
+      "opWildcard": "cocok dengan pola",
+      "termPlaceholder": "Teks yang dicocokkan...",
+      "wildcardPlaceholder": "mis. */??",
+      "wildcardHint": "Dalam pola, * berarti karakter apa saja dan ? tepat satu karakter.",
+      "addRule": "Tambah aturan",
+      "removeRule": "Hapus aturan",
+      "matchSummary": "{count, plural, =0 {Belum ada tag yang cocok.} other {Cocok dengan # tag hari ini.}} Tag yang ditambahkan nanti dan cocok akan disertakan secara otomatis.",
+      "moreTags": "+{count} lainnya"
+    }
   },
   "flexGroupAnalysis": {
     "pdfTitle": "Analisis Grup Fleksibel",
@@ -670,10 +787,8 @@
     "pdfTitle": "Riwayat Skor Kesehatan",
     "noBudgets": "Tidak ada anggaran ditemukan. Buat anggaran untuk melihat riwayat skor kesehatan Anda.",
     "noHistory": "Belum ada riwayat skor kesehatan yang tersedia.",
-    "months6": "6 Bulan",
-    "months12": "12 Bulan",
-    "months24": "24 Bulan",
     "currentScore": "Skor Saat Ini",
+    "latestScore": "Skor Terakhir dalam Periode",
     "average": "Rata-rata",
     "best": "Terbaik",
     "worst": "Terburuk",
@@ -715,9 +830,30 @@
     "totalSavings": "Total Tabungan",
     "savingsRate": "Tingkat Tabungan",
     "savingsRateTooltip": "Tingkat Tabungan: {rate}%",
+    "savingsRateWithheld": "Tingkat Tabungan tidak tersedia: tidak ada kurs untuk {currencies}. Tambahkan satu di halaman Mata Uang.",
+    "savingsRateWithheldExcluded": "Tingkat Tabungan tidak tersedia: {count, plural, other {# jumlah tidak dapat dihitung dan dilewati}}.",
+    "colNote": "Catatan",
     "seriesIncome": "Pendapatan",
     "seriesExpenses": "Pengeluaran",
-    "seriesSavings": "Tabungan"
+    "seriesSavings": "Tabungan",
+    "includeRealizedGains": "Sertakan keuntungan dan kerugian modal yang terealisasi",
+    "colOperatingResult": "Hasil operasional",
+    "colRealizedGains": "Keuntungan terealisasi",
+    "colRealizedLosses": "Kerugian terealisasi",
+    "colTotalResult": "Hasil total",
+    "totalOperatingResult": "Hasil operasional",
+    "totalRealizedGains": "Keuntungan modal terealisasi",
+    "totalRealizedLosses": "Kerugian modal terealisasi",
+    "totalRealizedResult": "Total hasil terealisasi",
+    "seriesRealizedGains": "Keuntungan terealisasi",
+    "seriesRealizedLosses": "Kerugian terealisasi",
+    "seriesTotalResult": "Hasil total",
+    "operatingResultTooltip": "Hasil operasional: {amount}",
+    "realizedUnknown": "Keuntungan terealisasi dari {count, plural, other {# penjualan}} tidak dapat dihitung, jadi tidak disertakan dan total terealisasi hanya menampilkan bagian yang diketahui. Laporan Keuntungan Terealisasi menunjukkan apa yang kurang pada setiap penjualan.",
+    "realizedUnknownSecurities": "Sekuritas: {securities}.",
+    "realizedMissingRates": "Tidak ada kurs untuk {pairs}. Tambahkan di halaman Mata Uang.",
+    "realizedUnknownLink": "Buka laporan Keuntungan Terealisasi",
+    "realizedGroupHint": "Penjualan tidak termasuk dalam grup kategori mana pun, sehingga keuntungan terealisasi tidak disertakan selama grup kategori difilter atau dikelompokkan."
   },
   "columnChooser": {
     "selectedColumns": "Kolom yang dipilih ({count})",
@@ -781,25 +917,29 @@
     "toasts": {
       "loadFailed": "Gagal memuat laporan",
       "runFailed": "Gagal menjalankan laporan"
-    }
+    },
+    "currencyBase": "Dasar"
   },
   "investmentPerformance": {
     "pdfTitle": "Kinerja Investasi",
     "allAccounts": "Semua Akun",
     "noHoldings": "Tidak ada kepemilikan investasi ditemukan. Tambah keamanan dokumen ke akun investasi Anda untuk melihat data kinerja.",
     "unknownAccount": "Akun tidak diketahui",
+    "unknownSecurity": "Sekuritas tidak diketahui",
     "na": "T/A",
     "totalValue": "Total Nilai",
     "costBasis": "Dasar Biaya",
-    "totalGainLoss": "Total Keuntungan/Kerugian",
-    "gainPartialCaption": "Hanya atas kepemilikan yang memiliki harga",
+    "periodGainLoss": "Keuntungan/Kerugian",
+    "measuredFromClose": "Sejak penutupan perdagangan pada {date}",
     "return": "Imbal Hasil",
     "viewHoldings": "Kepemilikan",
     "viewAllocation": "Alokasi",
     "holdingsByMarketValue": "Kepemilikan berdasarkan Nilai Pasar",
     "holdingsDetail": "Detail Kepemilikan",
+    "holdingsDetailSubtitle": "Keuntungan/Kerugian dan Imbal Hasil berlaku untuk periode yang dipilih, termasuk dividen dan transaksi di dalamnya. % Perubahan hanya pergerakan harga.",
     "assetAllocation": "Alokasi Aset",
     "accountCount": "({count} akun)",
+    "soldInPeriod": "(dijual pada periode ini)",
     "tooltipValue": "Nilai:",
     "tooltipGainLoss": "Keuntungan/Kerugian:",
     "colSecurity": "Keamanan Dokumen",
@@ -809,9 +949,41 @@
     "colMarketValue": "Nilai Pasar",
     "colGainLoss": "Keuntungan/Kerugian",
     "colReturn": "Imbal Hasil",
+    "colPriceChange": "% Perubahan",
     "chartSubtitle": "Imbal hasil kumulatif dari setiap efek yang dimiliki akun-akun ini selama periode yang dipilih.",
+    "indexOverlayNote": "Indeks pasar digambar sebagai garis putus-putus, disetel ulang ke 0% di awal grafik.",
     "chartLimitedNote": "Hanya {shown} kepemilikan terbesar berdasarkan nilai pasar yang ditampilkan (dari {total} yang dimiliki).",
-    "rangeAll": "Semua"
+    "chartModeLabel": "Grafik",
+    "chartMode": {
+      "portfolio": "Portofolio",
+      "account": "Per akun",
+      "security": "Per sekuritas"
+    },
+    "twrTitle": "Imbal hasil dari waktu ke waktu",
+    "twrSubtitlePortfolio": "Imbal hasil tertimbang waktu portofolio pada periode terpilih. Setoran dan penarikan tidak menggerakkan garis.",
+    "twrSubtitleAccounts": "Imbal hasil tertimbang waktu setiap akun pada periode terpilih. Setoran dan penarikan tidak menggerakkan garis.",
+    "twrPortfolioLine": "Portofolio",
+    "twrError": "Imbal hasil dari waktu ke waktu tidak dapat dimuat.",
+    "twrNoData": "Tidak ada riwayat untuk digrafikkan pada periode ini.",
+    "twrWithheldTitle": "Tidak digambar",
+    "twrWithheldRow": "{label}: {reason}",
+    "twrReason": {
+      "noPrice": "harga tidak tersedia untuk sebagian periode ini, sehingga imbal hasil tidak dapat dihitung.",
+      "displayFx": "kurs tidak tersedia untuk sebagian periode ini, sehingga imbal hasil tidak dapat dihitung.",
+      "noBaseline": "tidak ada dana yang diinvestasikan pada periode ini untuk diukur imbal hasilnya.",
+      "noHistory": "tidak ada riwayat untuk periode ini."
+    },
+    "twrAccountsLimitedNote": "Hanya {shown} akun pertama dari {total} yang digambar.",
+    "rangeAll": "Semua",
+    "unattributedIncome": "Pendapatan yang tidak terkait sekuritas",
+    "pdfSecurity": "{symbol} - {name}",
+    "periodLoadFailed": "Angka untuk periode ini tidak dapat dimuat. Muat ulang untuk mencoba lagi.",
+    "periodUnpriced": "Keuntungan/Kerugian dan Imbal Hasil T/A untuk {symbols}: ada hari dalam periode ini tanpa harga untuk sekuritas tersebut. Perbarui harga, atau tambahkan harga di riwayat harga sekuritas.",
+    "periodNoRate": "Keuntungan/Kerugian dan Imbal Hasil T/A untuk {symbols}: periode ini memerlukan kurs yang tidak ada di riwayat tersimpan. Tambahkan riwayat kurs untuk mata uang tersebut di halaman Mata Uang.",
+    "priceChangeSplit": "% Perubahan T/A untuk {symbols}: sekuritas mengalami pemecahan saham pada periode ini, sehingga harga sebelum dan sesudahnya tidak dapat dibandingkan.",
+    "priceChangeNoClose": "% Perubahan T/A untuk {symbols}: tidak ada harga pada atau sebelum awal maupun akhir periode ini.",
+    "returnNoBase": "Imbal Hasil T/A untuk {symbols}: tidak ada dana yang diinvestasikan di dalamnya selama periode ini, sehingga tidak ada jumlah untuk mengukur imbal hasil.",
+    "unattributedNoRate": "Pendapatan yang tidak terkait sekuritas T/A: periode ini memerlukan kurs yang tidak ada di riwayat tersimpan. Tambahkan riwayat kurs untuk mata uang tersebut di halaman Mata Uang."
   },
   "investmentTransactions": {
     "totalTransactions": "Total Transaksi",
@@ -851,10 +1023,20 @@
     "actionCapitalGainLong": "Keuntungan Modal Jangka Panjang",
     "actionRedeem": "Pencairan CD/Obligasi",
     "actionReturnOfCapital": "Pengembalian Modal",
-    "colCommission": "Komisi",
+    "actionShortSell": "Jual Kosong",
+    "actionBuyToCover": "Beli untuk Menutup",
+    "actionCapitalGainMedium": "Keuntungan Modal Jangka Menengah",
+    "actionReinvestCapitalGainMedium": "Reinvestasi Keuntungan Modal Jangka Menengah",
+    "actionMiscIncome": "Pendapatan Lainnya",
+    "actionMiscExpense": "Pengeluaran Lainnya",
+    "actionOptionGrant": "Pemberian Opsi",
+    "actionOptionVest": "Vesting Opsi",
+    "actionOptionExercise": "Pelaksanaan Opsi",
+    "actionOptionExpire": "Kedaluwarsa Opsi",
+    "colCommission": "Biaya/Pajak",
     "colPriceCurrency": "Mata Uang Harga",
     "colAmountCurrency": "Mata Uang Jumlah",
-    "colCommissionCurrency": "Mata Uang Komisi",
+    "colCommissionCurrency": "Mata Uang Biaya/Pajak",
     "truncatedNotice": "Hanya {shown, plural, one {# baris} other {# baris}} pertama yang ditampilkan. Angka di atas mencakup semua transaksi yang cocok.",
     "sortWithinCurrency": "Jumlah dalam mata uang masing-masing sekuritas, jadi baris ini dikelompokkan menurut mata uang sebelum diurutkan menurut nilai.",
     "csvSummaryTitle": "Ringkasan, dikonversi",
@@ -1076,7 +1258,8 @@
     "tooltipRow10th": "Persentil ke-10",
     "tooltipRecurring": "Berulang · tahun {startYear}–{endYear}",
     "tooltipRecurringOpen": "Berulang · tahun {startYear}+",
-    "tooltipInflated": " (diinflasikan)"
+    "tooltipInflated": " (diinflasikan)",
+    "cashFlowFallbackName": "Arus kas"
   },
   "monteCarloResults": {
     "colYear": "Tahun",
@@ -1134,6 +1317,7 @@
     "category": "Kategori",
     "total": "Total",
     "avgPerMonth": "Rata-rata/bulan",
+    "avgPerYear": "Rata-rata/tahun",
     "otherExpenses": "Pengeluaran lainnya",
     "otherIncome": "Pendapatan lainnya",
     "income": "Pendapatan",
@@ -1147,8 +1331,16 @@
     "totalTransfers": "Total transfer",
     "transferFrom": "Dari",
     "transferTo": "Ke",
+    "transferCategoryOut": "{name}, keluar",
+    "transferCategoryIn": "{name}, masuk",
     "overallTotal": "Total keseluruhan",
     "includeCurrentMonth": "Sertakan bulan saat ini",
+    "includeCurrentYear": "Sertakan tahun ini",
+    "periodLabel": "Kolom",
+    "periodMonthly": "Bulanan",
+    "periodYearly": "Tahunan",
+    "rangeAll": "Semua",
+    "summaryOnly": "Ringkasan saja",
     "csvParentColumn": "Kategori induk"
   },
   "monthlyComparison": {
@@ -1250,6 +1442,7 @@
     "investmentResultTooltip": "Berapa yang dihasilkan investasi Anda: perubahan nilai sekuritas, dikurangi pembelian, penjualan, setoran, penarikan, dan tunai yang belum diinvestasikan, dan ditambah dividen serta bunga.",
     "investmentReturnTooltip": "Imbal hasil yang dibobot berdasarkan waktu hanya untuk sekuritas. Uang yang disetorkan atau ditarik pada suatu hari tidak mengubahnya, dan tunai yang belum diinvestasikan tidak termasuk dalam hasil maupun dalam nilai yang dijadikan pembandingnya.",
     "incompleteTooltip": "Beberapa hari dalam periode ini tidak memiliki harga, kurs, atau saldo kas, sehingga angka yang bergantung pada setiap hari tidak ditampilkan.",
+    "pointIncomplete": "Titik ini tidak memiliki harga atau kurs, sehingga angka ini tidak dapat dihitung. Data tidak lengkap pada periode yang dipilih, di bawah grafik, menyebutkan apa yang kurang.",
     "measuredFromClose": "Sejak penutupan perdagangan pada {date}",
     "notAvailable": "T/A",
     "intradayUnavailableTitle": "Tampilan intraday tidak tersedia untuk campuran akun ini",
@@ -1330,7 +1523,21 @@
     "csvUnknownCost": "Tidak diketahui",
     "unknownBasisReason": "Keuntungan ini tidak dapat dihitung: posisi memiliki saham yang ditambahkan tanpa biaya, sehingga biaya saham yang dijual tidak diketahui. Buka transaksi yang menambahkannya dan masukkan harganya.",
     "knownPart": "Bagian yang diketahui: {amount}",
-    "unknownCostNotice": "{count, plural, one {# penjualan} other {# penjualan}} memiliki biaya yang tidak diketahui, karena saham ditambahkan tanpa harga. Tidak ada keuntungan yang diberikan untuk {count, plural, one {penjualan itu} other {penjualan itu}}, sehingga total keuntungan hanya menampilkan bagian yang diketahui."
+    "unknownCostNotice": "{count, plural, one {# penjualan} other {# penjualan}} memiliki biaya yang tidak diketahui, karena saham ditambahkan tanpa harga. Tidak ada keuntungan yang diberikan untuk {count, plural, one {penjualan itu} other {penjualan itu}}, sehingga total keuntungan hanya menampilkan bagian yang diketahui.",
+    "gainerCount": "{count} keuntungan",
+    "loserCount": "{count} kerugian",
+    "byMonthTitle": "Keuntungan Terealisasi per Bulan",
+    "byYearTitle": "Keuntungan Terealisasi per Tahun",
+    "colPeriod": "Periode",
+    "groupByLabel": "Kelompokkan menurut",
+    "groupBySecurity": "Sekuritas",
+    "groupByDate": "Tanggal",
+    "periodLabel": "Pengelompokan tanggal",
+    "periodMonth": "Bulan",
+    "periodYear": "Tahun",
+    "periodAutoTitle": "Disarankan untuk panjang periode ini",
+    "unknownGainShort": "Keuntungan tidak diketahui",
+    "unknownPeriodsNote": "Tidak ada batang untuk {periods}: {count, plural, other {periode ini berisi penjualan}} dengan biaya yang tidak diketahui, sehingga keuntungannya tidak dapat dihitung. Arahkan ke atau ketuk sebuah periode untuk melihat bagian yang diketahui."
   },
   "recurringExpenses": {
     "recurringExpenses": "Pengeluaran Berulang",
@@ -1372,17 +1579,16 @@
     "pdfSubtitle": "{count} penerima berulang teridentifikasi"
   },
   "savingsRate": {
+    "rateWithheld": "Tingkat tabungan tidak tersedia: satu mata uang tidak memiliki kurs untuk bulan ini. Tambahkan kurs di halaman Mata Uang.",
     "noBudgets": "Tidak ada anggaran ditemukan. Buat anggaran untuk melihat tingkat tabungan Anda.",
     "noData": "Belum ada data tingkat tabungan yang tersedia.",
     "targetLabel": "Target:",
     "targetPrefix": "Target {rate}%",
     "currentRate": "Tingkat Saat Ini",
+    "latestRate": "Tingkat Terakhir dalam Periode",
     "averageRate": "Tingkat Rata-rata",
     "targetRate": "Tingkat Target",
     "totalSaved": "Total Ditabung",
-    "months6": "6 Bulan",
-    "months12": "12 Bulan",
-    "months24": "24 Bulan",
     "monthlyBreakdown": "Rincian Bulanan",
     "tooltipIncome": "Pendapatan: {amount}",
     "tooltipExpenses": "Pengeluaran: {amount}",
@@ -1523,7 +1729,9 @@
     "indexRegions": {
       "NORTH_AMERICA": "Amerika Utara",
       "EUROPE": "Eropa",
-      "ASIA_PACIFIC": "Asia-Pasifik"
+      "ASIA_PACIFIC": "Asia-Pasifik",
+      "LATIN_AMERICA": "Amerika Latin",
+      "AFRICA_MIDDLE_EAST": "Afrika dan Timur Tengah"
     }
   },
   "securityTypeAllocation": {
@@ -1599,32 +1807,83 @@
   },
   "taxSummary": {
     "taxYear": "Tahun Pajak:",
-    "totalIncome": "Total Pendapatan",
-    "totalExpenses": "Total Pengeluaran",
-    "potentialDeductions": "Potensi Pengurangan",
+    "manageFormsLink": "Kelola formulir dan baris pajak",
+    "yearRange": "{start} sampai {end}",
+    "heading": "Tahun pajak {label}",
     "forReferenceOnly": "Hanya untuk Referensi",
     "forReferenceOnlyDesc": "Ringkasan ini didasarkan pada deteksi kategori otomatis dan mungkin tidak mencakup semua transaksi relevan pajak. Konsultasikan dengan profesional pajak untuk persiapan pajak yang akurat.",
-    "incomeBySource": "Pendapatan per Sumber",
-    "noIncome": "Tidak ada pendapatan yang dicatat untuk {year}",
-    "totalIncomeLabel": "Total Pendapatan",
-    "potentiallyDeductible": "Pengeluaran yang Berpotensi Dapat Dikurangkan dari Pajak",
-    "noDeductible": "Tidak ada pengeluaran yang berpotensi dapat dikurangkan terdeteksi. Kategori yang mengandung kata kunci seperti \"medis\", \"donasi\", \"pendidikan\", \"perawatan anak\", atau \"RRSP\" akan muncul di sini.",
-    "totalPotentialDeductions": "Total Potensi Pengurangan",
-    "allExpensesByCategory": "Semua Pengeluaran per Kategori",
-    "totalExpensesLabel": "Total Pengeluaran",
-    "csvColSection": "Bagian",
+    "tiles": {
+      "taxableIncome": "Penghasilan kena pajak",
+      "nonTaxableIncome": "Penghasilan tidak kena pajak",
+      "deductible": "Pengurang yang dapat diklaim",
+      "credit": "Kredit pajak yang dapat diklaim",
+      "taxPaid": "Pajak dibayar",
+      "ofTotal": "dari {amount} tercatat",
+      "ofKnownTotal": "dari setidaknya {amount} tercatat"
+    },
+    "knownSubtotalOf": "{label} (subtotal diketahui)",
+    "treatments": {
+      "TAXABLE_INCOME": "Penghasilan kena pajak",
+      "NON_TAXABLE_INCOME": "Penghasilan tidak kena pajak",
+      "DEDUCTIBLE": "Pengeluaran yang dapat dikurangkan",
+      "CREDIT": "Kredit pajak",
+      "TAX_PAID": "Pajak dibayar",
+      "INFORMATIONAL": "Informasional"
+    },
+    "colName": "Formulir, baris, dan kategori",
+    "colTotal": "Total",
+    "colClaimable": "Dapat diklaim",
+    "colReceipts": "Kuitansi",
+    "sectionTotal": "Total {amount}",
+    "sectionKnownTotal": "Subtotal diketahui {amount}",
+    "sectionClaimable": "Dapat diklaim {amount}",
+    "sectionKnownClaimable": "Subtotal dapat diklaim yang diketahui {amount}",
+    "unassignedForm": "Belum ditetapkan",
+    "formWithCopy": "{form} (salinan {copy})",
+    "lineWithNumber": "{number} {name}",
+    "noLine": "Tanpa baris",
+    "expand": "Tampilkan {name}",
+    "collapse": "Sembunyikan {name}",
+    "coverage": "{withAttachment} dari {count} memiliki kuitansi",
+    "missingReceiptsLink": "{withAttachment} dari {count} memiliki kuitansi. Tampilkan {missing, plural, other {# transaksi}} tanpa kuitansi",
+    "noCoverage": "Tidak ada transaksi register",
+    "partialFigure": "Sebagian: tidak ada kurs ke {displayCurrency} untuk {currencies}, sehingga jumlah dalam {currencies} tidak disertakan. Tambahkan kurs di halaman Mata Uang.",
+    "partialFigureGeneric": "Sebagian: beberapa jumlah tidak dapat dikonversi ke {displayCurrency} dan tidak disertakan.",
+    "untrackedHint": "{count, plural, other {# kategori dengan transaksi di {label}}} tidak disertakan dalam laporan pajak. <link>Tinjau kategori</link>",
+    "uncountedTransfersHint": "{count, plural, other {# transfer yang dapat dikurangkan atau kredit pajak di {label}}} tidak dihitung karena uangnya tidak masuk ke salah satu akun Anda yang ditandai bebas pajak. Aktifkan Bebas pajak di pengaturan akun RRSP, IRA, HSA, atau akun serupa agar setoran ke akun itu dihitung. <link>Buka akun</link>",
+    "requiredTagsBadge": "Hanya jika bertag {tags}",
+    "payeesBadge": {
+      "only": "Hanya untuk {payees}",
+      "except": "Semua penerima kecuali {payees}"
+    },
+    "mixedRulesBadge": "Dihitung menurut lebih dari satu aturan penerima",
+    "inPlansBadge": "{count, plural, other {# lagi dihitung dalam rencana pensiun}}",
+    "planBadge": "Rencana pensiun",
+    "planWindowName": "{name} ({start} sampai {end})",
+    "planWindowHint": "Angka rencana pensiun menghitung kontribusi dalam periode kontribusi rencana itu sendiri, bukan tahun pajak. <link>Buka rekening pensiun</link>",
+    "emptyTitle": "Tidak ada kategori yang disertakan dalam pajak yang memiliki transaksi di {label}",
+    "emptyIncludeHint": "Untuk menambahkan kategori ke laporan ini, buka kategori di halaman <categories>Kategori</categories>, aktifkan <b>Sertakan di laporan pajak</b> dan pilih <b>Perlakuan pajak</b>-nya.",
+    "emptyFormsHint": "Untuk mengelompokkan laporan seperti SPT Anda, buat formulir dan baris di halaman <forms>Formulir & baris pajak</forms>. Tombol <b>Sarankan kategori pajak</b> di sana juga dapat mengusulkan kategori untuk disertakan.",
+    "emptyCategoriesAction": "Buka Kategori",
+    "emptyTaxFormsAction": "Buka Formulir & baris pajak",
+    "csvColForm": "Formulir",
+    "csvColCopy": "Salinan",
+    "csvColLineNumber": "Nomor baris",
+    "csvColLineName": "Nama baris",
     "csvColCategory": "Kategori",
+    "csvColRequiredTags": "Hanya jika bertag",
+    "csvColPayees": "Penerima yang dihitung",
+    "csvColTreatment": "Perlakuan",
+    "csvColPercentage": "Persentase",
     "csvColAmount": "Jumlah",
-    "csvSectionIncome": "Pendapatan",
-    "csvSectionDeductions": "Potensi Pengurangan",
-    "csvSectionExpenses": "Pengeluaran",
-    "csvSectionTotals": "Total",
-    "csvTotalIncome": "Total Pendapatan",
-    "csvTotalExpenses": "Total Pengeluaran",
-    "csvTotalDeductions": "Total Pengurangan",
-    "pdfTitlePrefix": "Ringkasan Pajak - ",
-    "pdfIncomeExpensesDeductions": "Pendapatan: {income} | Pengeluaran: {expenses} | Pengurangan: {deductions}",
-    "pdfTotalsLabel": "Total Pendapatan / Pengeluaran / Pengurangan"
+    "csvColClaimable": "Dapat diklaim",
+    "csvColTransactions": "Transaksi",
+    "csvColWithReceipts": "Dengan kuitansi",
+    "csvColMissingRates": "Tanpa kurs untuk",
+    "csvColWindowStart": "Awal periode rencana",
+    "csvColWindowEnd": "Akhir periode rencana",
+    "pdfTitle": "Ringkasan Pajak {label}",
+    "pdfPartialSuffix": "{amount} (sebagian)"
   },
   "payrollDeductions": {
     "year": "Tahun",
@@ -1721,6 +1980,7 @@
     },
     "csvColBillName": "Nama Tagihan",
     "csvColDueDate": "Tanggal Jatuh Tempo",
+    "csvColKind": "Tipe",
     "csvColAmount": "Jumlah",
     "csvColCurrency": "Mata Uang",
     "csvColFrequency": "Frekuensi",
@@ -1729,6 +1989,14 @@
     "csvStatusOverdue": "Terlambat",
     "csvStatusAuto": "Otomatis",
     "csvStatusManual": "Manual",
+    "kind": {
+      "bill": "Tagihan",
+      "deposit": "Setoran",
+      "transfer": "Transfer",
+      "investment": "Investasi",
+      "reminder": "Pengingat",
+      "unknown": "Tidak diketahui"
+    },
     "amountUnavailable": "Tidak tersedia",
     "occurrencesUnavailable": "Kemunculan yang diproyeksikan tidak dapat dimuat, sehingga kalender dan jumlah di bawah tidak tersedia. Tagihan Anda sendiri tidak terpengaruh.",
     "csvAmountUnavailable": "Tidak tersedia (tidak ada nilai tukar saat ini)",
@@ -1736,7 +2004,8 @@
     "pdfSubtitle": "{month} | {count} tagihan aktif",
     "pdfActiveBills": "Tagihan Aktif",
     "pdfOverdue": "Terlambat",
-    "pdfThisMonth": "Bulan Ini"
+    "pdfThisMonth": "Bulan Ini",
+    "estimated": "Perkiraan"
   },
   "weekendVsWeekday": {
     "noData": "Tidak ada transaksi pengeluaran ditemukan untuk periode ini.",
@@ -1767,11 +2036,6 @@
     "pdfAvgWeekday": "Rata-rata Transaksi Hari Kerja"
   },
   "yearOverYear": {
-    "compareLabel": "Bandingkan:",
-    "years2": "2 Tahun",
-    "years3": "3 Tahun",
-    "years4": "4 Tahun",
-    "years5": "5 Tahun",
     "income": "Pendapatan",
     "expenses": "Pengeluaran",
     "savings": "Tabungan",
@@ -1836,6 +2100,59 @@
     "errors": {
       "loadScenarioFailed": "Gagal memuat skenario.",
       "simulationFailed": "Simulasi gagal."
+    },
+    "metricHeader": "Metrik",
+    "csvGroup": "Grup",
+    "cached": "tersimpan",
+    "rerun": "Jalankan ulang",
+    "running": "Menjalankan…",
+    "scenarioMissing": "Skenario sudah tidak ada",
+    "retry": "Coba lagi",
+    "yes": "Ya",
+    "no": "Tidak",
+    "truncated": "Menampilkan {max} skenario pertama dari {total}. Anda dapat membandingkan hingga {max} sekaligus.",
+    "groups": {
+      "identity": "Identitas",
+      "inputs": "Masukan",
+      "finalDistribution": "Distribusi akhir",
+      "finalYearBands": "Pita persentil tahun terakhir",
+      "performance": "Ringkasan kinerja",
+      "outcome": "Hasil"
+    },
+    "metrics": {
+      "withPercentile": "{label} ({percentile})",
+      "finalYearBand": "{percentile} (tahun terakhir)",
+      "name": "Nama",
+      "lastRunAt": "Terakhir dijalankan",
+      "startingValue": "Nilai awal",
+      "yearsToRetirement": "Tahun menuju pensiun",
+      "annualContribution": "Kontribusi tahunan",
+      "contributionGrowthRate": "Pertumbuhan kontribusi",
+      "yearsInRetirement": "Tahun masa pensiun",
+      "annualWithdrawal": "Penarikan tahunan",
+      "expectedReturn": "Imbal hasil yang diharapkan",
+      "volatility": "Volatilitas",
+      "inflationRate": "Tingkat inflasi",
+      "simulationCount": "Simulasi",
+      "accountCount": "Akun",
+      "showRealValues": "Tampilkan dalam nilai saat ini",
+      "useHistoricalReturns": "Imbal hasil historis",
+      "targetValue": "Nilai target",
+      "mean": "Rata-rata",
+      "median": "Median",
+      "stdev": "Simp. baku",
+      "depletionRate": "Tingkat habis dana",
+      "successRate": "Tingkat keberhasilan",
+      "twrNominal": "Imbal hasil tertimbang waktu (nominal)",
+      "twrReal": "Imbal hasil tertimbang waktu (riil)",
+      "endBalanceNominal": "Saldo akhir (nominal)",
+      "endBalanceReal": "Saldo akhir (riil)",
+      "meanReturnNominal": "Imbal hasil rata-rata tahunan (nominal)",
+      "annualizedVolatility": "Volatilitas tahunan",
+      "maxDrawdown": "Penurunan maksimum",
+      "maxDrawdownExcludingCashflows": "Penurunan maks. (tanpa arus kas)",
+      "safeWithdrawalRate": "Tingkat penarikan aman",
+      "perpetualWithdrawalRate": "Tingkat penarikan abadi"
     }
   },
   "editReport": {
@@ -1859,7 +2176,8 @@
       "TABLE": "Tabel",
       "LINE_CHART": "Grafik Garis",
       "BAR_CHART": "Grafik Batang",
-      "PIE_CHART": "Grafik Lingkaran"
+      "PIE_CHART": "Grafik Lingkaran",
+      "PIVOT_TABLE": "Tabel Pivot"
     },
     "timeframe": {
       "LAST_7_DAYS": "7 Hari Terakhir",
@@ -1880,7 +2198,8 @@
       "MONTH": "Bulan",
       "WEEK": "Minggu",
       "DAY": "Hari",
-      "TAG": "Tag"
+      "TAG": "Tag",
+      "CATEGORY_GROUP": "Grup kategori"
     },
     "metric": {
       "NONE": "Tanpa Agregasi",
@@ -1889,10 +2208,24 @@
       "AVERAGE": "Rata-rata Jumlah",
       "BUDGET_VARIANCE": "Varians Anggaran"
     },
+    "transferMeasure": {
+      "NONE": "Tidak ada (pemasukan dan pengeluaran)",
+      "OUTGOING": "Transfer keluar",
+      "INCOMING": "Transfer masuk",
+      "NET": "Transfer bersih"
+    },
+    "categoryType": {
+      "ALL": "Semua",
+      "INCOME": "Pendapatan",
+      "EXPENSE": "Pengeluaran",
+      "UNCATEGORIZED": "Tanpa kategori"
+    },
     "direction": {
       "INCOME_ONLY": "Pendapatan Saja",
       "EXPENSES_ONLY": "Pengeluaran Saja",
-      "BOTH": "Keduanya"
+      "BOTH": "Keduanya",
+      "INCOMING": "Masuk",
+      "OUTGOING": "Keluar"
     },
     "sortDirection": {
       "ASC": "Menaik",
@@ -1909,8 +2242,12 @@
       "MEMO": "Memo",
       "CATEGORY": "Kategori",
       "ACCOUNT": "Akun",
+      "ACCOUNT_AMOUNT": "Jumlah (mata uang akun)",
+      "ORIGINAL_AMOUNT": "Jumlah (mata uang asli)",
       "TAG": "Tag"
-    }
+    },
+    "accountCurrency": "Mata uang akun",
+    "originalCurrency": "Mata uang asli"
   },
   "investmentReportLabels": {
     "groupBy": {
@@ -1922,7 +2259,175 @@
     "sortDirection": {
       "ASC": "Menaik",
       "DESC": "Menurun"
-    }
+    },
+    "columns": {
+      "symbol": {
+        "label": "Simbol",
+        "description": "Simbol ticker perusahaan."
+      },
+      "name": {
+        "label": "Nama",
+        "description": "Nama investasi."
+      },
+      "securityType": {
+        "label": "Jenis",
+        "description": "Jenis investasi, seperti saham, ETF, reksa dana, atau obligasi."
+      },
+      "currency": {
+        "label": "Mata Uang",
+        "description": "Mata uang yang menjadi dasar informasi yang ditampilkan."
+      },
+      "account": {
+        "label": "Akun",
+        "description": "Akun investasi yang memegang sekuritas ini."
+      },
+      "quantity": {
+        "label": "Kuantitas",
+        "description": "Jumlah saham yang Anda miliki dari suatu sekuritas."
+      },
+      "averageCost": {
+        "label": "Biaya Rata-rata",
+        "description": "Biaya rata-rata per saham, termasuk komisi, yang Anda bayar untuk sekuritas ini."
+      },
+      "costBasis": {
+        "label": "Dasar Biaya",
+        "description": "Total biaya, termasuk komisi dan biaya lainnya, dari semua saham suatu investasi."
+      },
+      "lastPrice": {
+        "label": "Harga Terakhir",
+        "description": "Harga terbaru saat sekuritas diperdagangkan."
+      },
+      "marketValue": {
+        "label": "Nilai Pasar",
+        "description": "Nilai pasar investasi Anda pada harga terakhir."
+      },
+      "gain": {
+        "label": "Keuntungan",
+        "description": "Keuntungan atau kerugian Anda pada sekuritas ini. Nilai pasar saat ini ditambah pendapatan, dikurangi dasar biaya."
+      },
+      "gainPercent": {
+        "label": "%Keuntungan",
+        "description": "Persentase keuntungan atau kerugian investasi berdasarkan biayanya."
+      },
+      "priceAppreciation": {
+        "label": "Apresiasi Harga",
+        "description": "Keuntungan atau kerugian Anda akibat fluktuasi harga. Nilai pasar saat ini dikurangi dasar biaya."
+      },
+      "portfolioPercent": {
+        "label": "% dari portofolio",
+        "description": "Persentase total portofolio Anda yang diinvestasikan dalam sekuritas ini berdasarkan nilai pasar."
+      },
+      "open": {
+        "label": "Pembukaan",
+        "description": "Harga pertama saat sekuritas diperdagangkan pada hari perdagangan."
+      },
+      "dayHigh": {
+        "label": "Tertinggi (Tertinggi Harian)",
+        "description": "Harga tertinggi saat sekuritas diperdagangkan selama hari itu."
+      },
+      "dayLow": {
+        "label": "Terendah (Terendah Harian)",
+        "description": "Harga terendah saat sekuritas diperdagangkan selama hari itu."
+      },
+      "previousClose": {
+        "label": "Penutupan",
+        "description": "Harga terakhir saat sekuritas diperdagangkan pada hari perdagangan sebelumnya."
+      },
+      "change": {
+        "label": "Perubahan",
+        "description": "Selisih per saham antara harga penutupan hari sebelumnya dan harga terbaru."
+      },
+      "changePercent": {
+        "label": "%Perubahan",
+        "description": "Selisih persentase antara harga penutupan hari sebelumnya dan harga saat ini."
+      },
+      "todaysTotalChange": {
+        "label": "Total Perubahan Hari Ini",
+        "description": "Keuntungan atau kerugian Anda hari ini: perubahan per saham sejak penutupan sebelumnya dikalikan jumlah saham Anda."
+      },
+      "volume": {
+        "label": "Volume",
+        "description": "Total unit investasi yang diperdagangkan pada hari perdagangan terakhir."
+      },
+      "lastTransactionDate": {
+        "label": "Tanggal Transaksi Terakhir",
+        "description": "Tanggal terakhir investasi diperdagangkan."
+      },
+      "income": {
+        "label": "Pendapatan",
+        "description": "Bunga, dividen, dan distribusi keuntungan modal yang Anda terima untuk suatu investasi, baik dibayar tunai maupun diinvestasikan ulang."
+      },
+      "commissions": {
+        "label": "Biaya dan Pajak",
+        "description": "Biaya dan pajak dari setiap perdagangan dan distribusi suatu investasi. Biaya dan pajak perdagangan sudah termasuk dalam dasar biaya atau hasil penjualannya, sehingga juga termasuk dalam keuntungan."
+      },
+      "purchases": {
+        "label": "Pembelian",
+        "description": "Biaya total pembelian Anda (tidak termasuk pendapatan yang diinvestasikan ulang) untuk investasi ini."
+      },
+      "sales": {
+        "label": "Penjualan",
+        "description": "Total penjualan yang telah Anda lakukan untuk investasi ini."
+      },
+      "reinvestments": {
+        "label": "Investasi Ulang",
+        "description": "Total pendapatan yang diinvestasikan ulang untuk investasi ini: biaya saham yang ditambahkan setiap investasi ulang. Juga dihitung dalam Pendapatan."
+      },
+      "realizedGains": {
+        "label": "Keuntungan Terealisasi",
+        "description": "Keuntungan dari saham yang benar-benar dijual. Tidak termasuk perubahan nilai saham yang masih Anda miliki."
+      },
+      "exchangeRate": {
+        "label": "Kurs",
+        "description": "Kurs yang digunakan untuk mengonversi investasi ini ke mata uang dasar Anda."
+      },
+      "lastUpdated": {
+        "label": "Terakhir Diperbarui",
+        "description": "Tanggal harga tersimpan terbaru untuk sekuritas ini."
+      },
+      "fiftyTwoWeekHigh": {
+        "label": "Tertinggi 52 Minggu",
+        "description": "Harga tertinggi saat sekuritas diperdagangkan selama 52 minggu terakhir (dari riwayat harga tersimpan)."
+      },
+      "fiftyTwoWeekLow": {
+        "label": "Terendah 52 Minggu",
+        "description": "Harga terendah saat sekuritas diperdagangkan selama 52 minggu terakhir (dari riwayat harga tersimpan)."
+      },
+      "totalReturn1Week": {
+        "label": "Total Imbal Hasil - 1 Minggu",
+        "description": "Imbal hasil persentase satu minggu (Modified Dietz): nilai pasar saat ini ditambah pendapatan dan penjualan, dikurangi nilai pasar awal dan pembelian, dibagi nilai pasar awal ditambah pembelian dan dikurangi penjualan, masing-masing dibobot menurut jumlah hari diinvestasikan."
+      },
+      "totalReturn4Weeks": {
+        "label": "Total Imbal Hasil - 4 Minggu",
+        "description": "Persentase imbal hasil investasi empat minggu."
+      },
+      "totalReturn3Month": {
+        "label": "Total Imbal Hasil - 3 Bulan",
+        "description": "Persentase imbal hasil investasi tiga bulan."
+      },
+      "totalReturn1Year": {
+        "label": "Total Imbal Hasil - 1 Tahun",
+        "description": "Persentase imbal hasil investasi satu tahun."
+      },
+      "totalReturn3Year": {
+        "label": "Total Imbal Hasil - 3 Tahun",
+        "description": "Persentase imbal hasil investasi tiga tahun."
+      },
+      "totalReturnYtd": {
+        "label": "Total Imbal Hasil - YTD",
+        "description": "Persentase imbal hasil investasi sejak awal tahun."
+      },
+      "totalReturnAllDates": {
+        "label": "Total Imbal Hasil - Semua Tanggal",
+        "description": "Persentase imbal hasil investasi selama seluruh tanggal kepemilikan."
+      },
+      "totalAnnualizedReturn": {
+        "label": "Total Imbal Hasil Tahunan",
+        "description": "Persentase imbal hasil investasi tahunan, diproyeksikan atau dirata-ratakan ke satu tahun."
+      }
+    },
+    "removeColumn": "Hapus {column}",
+    "addColumn": "Tambah {column}"
   },
   "monteCarloSaveAs": {
     "nameRequired": "Nama diperlukan"
@@ -1946,6 +2451,9 @@
     "weightingNoPrice": "Tidak ada harga untuk {symbols}: perbarui atau tambahkan harga di halaman sekuritas.",
     "weightingNoRate": "Tidak ada kurs untuk {pairs}: tambahkan di halaman Mata Uang."
   },
+  "provisionalData": {
+    "notice": "Termasuk jumlah perkiraan: {count, plural, other {# jumlah dalam angka-angka ini adalah perkiraan}} yang dibuat Monize dengan kurs historis untuk sisi lain dari transfer lintas mata uang, sampai file milik akun tersebut diimpor atau jumlahnya dikonfirmasi. Cari is:provisional di transaksi untuk menampilkannya."
+  },
   "sankey": {
     "help": "Uang yang masuk mengalir melalui bagian tengah ke tempat uang itu dibelanjakan, yang ditabung atau diinvestasikan, dan yang membayar utang. Secara bawaan, laporan mencakup rekening giro, tabungan, tunai, kartu kredit, dan jalur kredit Anda yang masih terbuka, dan transfer antara dua di antaranya tidak ditampilkan. Keluarkan rekening tabungan dari filter rekening untuk melihat berapa yang Anda pindahkan ke sana. Pembayaran kartu kredit tidak pernah dianggap pembayaran utang: pembelian yang dilunasinya sudah dihitung sebagai pengeluaran.",
     "depthLabel": "Rincian",
@@ -1957,6 +2465,8 @@
     "cardOutflows": "Transfer keluar",
     "unknown": "Tidak diketahui",
     "knownPartOnly": "Hanya bagian yang dapat dikonversi yang digambar.",
+    "roundingNote": "Total setiap sisi dibulatkan sekali lalu dibagi ke alirannya, sehingga diagram pas dengan tepat. Karena itu, sebuah kategori di sini dapat berbeda satu sen, atau satuan terkecil mata uang Anda, dari kategori yang sama di Pengeluaran per Kategori atau Pendapatan per Sumber, yang membulatkan setiap kategori secara terpisah.",
+    "expenseRefund": "{category} (pengembalian dana pengeluaran)",
     "netRefund": "Pengembalian bersih: subkategori ini menerima lebih banyak daripada yang dibelanjakan.",
     "excludedCount": "{count, plural, other {# jumlah tidak dapat dikonversi dan tidak termasuk dalam angka di atas.}}",
     "noData": "Tidak ada pemasukan, pengeluaran, atau transfer pada periode ini",
@@ -1997,5 +2507,94 @@
   },
   "pdfExport": {
     "generatedAt": "Dibuat: {timestamp}"
+  },
+  "statement": {
+    "item": "Item",
+    "amount": "Jumlah",
+    "share": "Porsi"
+  },
+  "reportValidation": {
+    "nameRequired": "Nama wajib diisi",
+    "transferMeasureWithBudgetVariance": "Ukuran transfer tidak dapat digabungkan dengan varians anggaran",
+    "customStartRequired": "Tanggal mulai wajib diisi untuk rentang waktu kustom",
+    "customEndRequired": "Tanggal akhir wajib diisi untuk rentang waktu kustom"
+  },
+  "securityFallback": {
+    "symbol": "Tidak diketahui",
+    "name": "Sekuritas Tidak Diketahui"
+  },
+  "pivot": {
+    "total": "Total",
+    "corner": "{rows} / {columns}",
+    "swap": "Tukar baris dan kolom",
+    "expand": "Perluas {name}",
+    "collapse": "Ciutkan {name}",
+    "knownPart": "Tidak diketahui ({amount} diketahui)",
+    "partial": "(sebagian)",
+    "shareColumn": "{name} (%)",
+    "withShare": "{amount} ({share})",
+    "overlapNote": "Transaksi dengan lebih dari satu tag yang cocok muncul di bawah masing-masing tag tersebut, sehingga header ini bisa berjumlah lebih besar daripada total. Setiap total menghitung tiap transaksi satu kali.",
+    "ownPostings": "{name} (itu sendiri)",
+    "drill": "Tampilkan transaksi di {where}: {amount}",
+    "drillAll": "Tampilkan semua transaksi dalam laporan: {amount}",
+    "special": {
+      "uncategorized": "Belum Dikategorikan",
+      "noCategory": "Tanpa kategori",
+      "noGroup": "Tanpa grup",
+      "noPayee": "Tanpa penerima",
+      "untagged": "Tanpa tag",
+      "noValue": "Tanpa {key}"
+    },
+    "pivotField": {
+      "CATEGORY": "Kategori",
+      "CATEGORY_GROUP": "Grup kategori",
+      "PAYEE": "Penerima",
+      "ACCOUNT": "Akun",
+      "ACCOUNT_TYPE": "Jenis akun",
+      "TAG": "Tag",
+      "TAG_KEY": "Kunci tag",
+      "YEAR": "Tahun",
+      "QUARTER": "Kuartal",
+      "MONTH": "Bulan",
+      "WEEK": "Minggu"
+    },
+    "investmentPivotField": {
+      "ACCOUNT": "Akun",
+      "SECURITY": "Sekuritas",
+      "SECURITY_TYPE": "Jenis sekuritas",
+      "CURRENCY": "Mata uang"
+    },
+    "sort": {
+      "LABEL_ASC": "Nama, A ke Z",
+      "LABEL_DESC": "Nama, Z ke A",
+      "TOTAL_DESC": "Total, tertinggi dulu",
+      "TOTAL_ASC": "Total, terendah dulu"
+    },
+    "percentOf": {
+      "NONE": "Tanpa persentase",
+      "ROW": "Persentase dari total baris",
+      "COLUMN": "Persentase dari total kolom",
+      "GRAND": "Persentase dari total keseluruhan"
+    },
+    "form": {
+      "title": "Tata letak tabel pivot",
+      "rows": "Baris",
+      "columns": "Kolom",
+      "tagKey": "Kunci tag",
+      "noTagKeys": "Belum ada tag Anda yang diberi nama kunci:nilai. Beri nama tag seperti Proyek:Perjalanan A untuk membandingkan nilai suatu kunci.",
+      "sortRows": "Urutkan baris menurut",
+      "sortColumns": "Urutkan kolom menurut",
+      "percentOf": "Tampilkan persentase",
+      "sameAxes": "Pilih bidang untuk kolom yang berbeda dari bidang untuk baris.",
+      "incomplete": "Pilih bidang yang berbeda untuk baris dan kolom, serta kunci tag jika diperlukan.",
+      "metric": "Tabel pivot menampilkan total, jumlah, atau rata-rata.",
+      "help": "Setiap sel adalah angka untuk baris dan kolomnya. Total menghitung tiap transaksi satu kali, dan kategori dengan subkategori menampilkan subtotal yang dapat Anda ciutkan.",
+      "layout": "Tata letak",
+      "layoutList": "Daftar kepemilikan",
+      "layoutPivot": "Tabel pivot",
+      "measure": "Angka",
+      "investmentHelp": "Setiap sel menjumlahkan angka dari kepemilikan di baris dan kolomnya, dalam mata uang default Anda.",
+      "count": "Jumlah kepemilikan"
+    }
   }
 }

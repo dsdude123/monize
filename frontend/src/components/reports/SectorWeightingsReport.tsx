@@ -4,6 +4,7 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { useTranslations } from 'next-intl';
 import { Skeleton } from '@/components/ui/LoadingSkeleton';
 import { useReportData } from '@/hooks/useReportData';
+import { useMainAccountName } from '@/hooks/useMainAccountName';
 import { usePersistedAccountFilter } from '@/hooks/usePersistedAccountFilter';
 import { ReportError } from '@/components/reports/ReportError';
 import { WeightingPartialNote } from '@/components/reports/WeightingPartialNote';
@@ -23,6 +24,7 @@ import { Account } from '@/types/account';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { useExchangeRates } from '@/hooks/useExchangeRates';
 import { ReportToolbarActions } from '@/components/reports/ReportToolbarActions';
+import { ReportToolbar } from '@/components/reports/ReportToolbar';
 import { MultiSelect } from '@/components/ui/MultiSelect';
 import { ReportAccountMultiSelect } from '@/components/reports/ReportAccountMultiSelect';
 import { SortableHeader } from '@/components/ui/SortableHeader';
@@ -33,6 +35,8 @@ import type {
 } from '@/components/ui/Table';
 import { useSortableTable, compareValues } from '@/hooks/useSortableTable';
 import { createLogger } from '@/lib/logger';
+import { CHART_TOOLTIP_CLASS } from '@/lib/chart-style';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 const logger = createLogger('SectorWeightingsReport');
 
@@ -166,7 +170,7 @@ function CustomTooltip({ active, payload, formatCurrencyFull, defaultCurrency, l
   if (!active || !payload?.length) return null;
   const d = payload[0].payload;
   return (
-    <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg p-3">
+    <div className={CHART_TOOLTIP_CLASS}>
       <p className="font-medium text-gray-900 dark:text-gray-100">{d.sector} ({formatPercent(d.percentage, 1)})</p>
       {d.direct > 0 && (
         <p className="text-sm text-blue-600 dark:text-blue-400">{labelDirect.replace('{amount}', formatCurrencyFull(d.direct, defaultCurrency))}</p>
@@ -183,6 +187,7 @@ const ACCOUNTS_STORAGE_KEY = 'monize-reports-sector-weightings-accounts';
 
 export function SectorWeightingsReport() {
   const t = useTranslations('reports');
+  const mainAccountName = useMainAccountName();
   const { formatCurrencyCompact: formatCurrency, formatCurrency: formatCurrencyFull, formatPercent } = useNumberFormat();
   const { defaultCurrency } = useExchangeRates();
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -302,7 +307,7 @@ export function SectorWeightingsReport() {
       formatPercent(item.percentage, 1),
     ]) : [];
     const accountLabel = selectedAccountIds.length > 0
-      ? accounts.filter((a) => selectedAccountIds.includes(a.id)).map((a) => a.name).join(', ')
+      ? accounts.filter((a) => selectedAccountIds.includes(a.id)).map((a) => mainAccountName(a.name)).join(', ')
       : t('sectorWeightings.pdfAllAccounts');
     await exportToPdf({
       title: t('sectorWeightings.pdfTitle'),
@@ -320,7 +325,7 @@ export function SectorWeightingsReport() {
   if (isLoading && !data) {
     return (
       <div className="space-y-6">
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
+        <div className={`${CARD_CLASS} p-6`}>
           <div className="space-y-4">
             <Skeleton className="h-8 w-1/3" />
             <Skeleton className="h-64 w-full" />
@@ -332,7 +337,7 @@ export function SectorWeightingsReport() {
 
   if (!data || (data.items.length === 0 && data.unclassifiedValue === 0)) {
     return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-8 text-center">
+      <div className={`${CARD_CLASS} p-8 text-center`}>
         <p className="text-gray-500 dark:text-gray-400">
           {t('sectorWeightings.noData')}
         </p>
@@ -352,14 +357,9 @@ export function SectorWeightingsReport() {
   return (
     <div className="space-y-6">
       {/* Filters */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
-        <div className="flex flex-wrap gap-3 items-center justify-between">
-          {/* Each picker takes the full width of the card on a phone -- at
-              `w-48` a pair of them is wider than the screen and an account or
-              security name has nowhere to go -- and returns to the fixed
-              toolbar width from `sm` up. */}
-          <div className="flex w-full flex-wrap gap-3 items-center sm:w-auto">
-            {/* Account Filter */}
+      <div className={`${CARD_CLASS} p-4`}>
+        <ReportToolbar
+          account={
             <ReportAccountMultiSelect
               accounts={accounts}
               value={selectedAccountIds}
@@ -367,43 +367,44 @@ export function SectorWeightingsReport() {
               mode="portfolio"
               className="w-full sm:w-48"
             />
-
-            {/* Security Filter */}
-            <div className="w-full sm:w-48">
-              <MultiSelect
-                ariaLabel={t('sectorWeightings.filterBySecurityLabel')}
-                placeholder={t('sectorWeightings.allSecuritiesPlaceholder')}
-                options={securityOptions}
-                value={selectedSecurityIds}
-                onChange={setSelectedSecurityIds}
-              />
-            </div>
-
-            {(selectedAccountIds.length > 0 || selectedSecurityIds.length > 0) && (
-              <button
-                onClick={() => {
-                  setSelectedAccountIds([]);
-                  setSelectedSecurityIds([]);
-                }}
-                className="px-4 py-2 text-sm font-medium rounded-lg text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors"
-              >
-                {t('sectorWeightings.clearFilters')}
-              </button>
-            )}
+          }
+          actions={
+            <ReportToolbarActions
+              onRefreshComplete={loadWeightings}
+              onExportPdf={handleExportPdf}
+              disabled={isLoading || !!error}
+            />
+          }
+        >
+          {/* Security Filter */}
+          <div className="w-full sm:w-48">
+            <MultiSelect
+              ariaLabel={t('sectorWeightings.filterBySecurityLabel')}
+              placeholder={t('sectorWeightings.allSecuritiesPlaceholder')}
+              options={securityOptions}
+              value={selectedSecurityIds}
+              onChange={setSelectedSecurityIds}
+            />
           </div>
-          <ReportToolbarActions
-            onRefreshComplete={loadWeightings}
-            onExportPdf={handleExportPdf}
-            disabled={isLoading || !!error}
-          />
-        </div>
+          {(selectedAccountIds.length > 0 || selectedSecurityIds.length > 0) && (
+            <button
+              onClick={() => {
+                setSelectedAccountIds([]);
+                setSelectedSecurityIds([]);
+              }}
+              className="px-4 py-2 text-sm font-medium rounded-lg text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors"
+            >
+              {t('sectorWeightings.clearFilters')}
+            </button>
+          )}
+        </ReportToolbar>
       </div>
 
       <WeightingPartialNote result={data} />
 
       {/* Summary Cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2 sm:gap-4">
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-3 sm:p-4">
+        <div className={`${CARD_CLASS} ui-rep-tile p-3 sm:p-4`}>
           <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400">
             {data.valuationComplete === false ? t('partialData.knownValue') : t('sectorWeightings.totalPortfolio')}
           </p>
@@ -411,19 +412,19 @@ export function SectorWeightingsReport() {
             {formatCurrency(data.totalPortfolioValue ?? data.knownSubtotal ?? 0, defaultCurrency)}
           </p>
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-3 sm:p-4">
+        <div className={`${CARD_CLASS} ui-rep-tile p-3 sm:p-4`}>
           <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400">{t('sectorWeightings.directExposure')}</p>
           <p className="text-lg sm:text-xl font-bold text-blue-600 dark:text-blue-400">
             {formatCurrency(data.totalDirectValue, defaultCurrency)}
           </p>
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-3 sm:p-4">
+        <div className={`${CARD_CLASS} ui-rep-tile p-3 sm:p-4`}>
           <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400">{t('sectorWeightings.etfExposure')}</p>
           <p className="text-lg sm:text-xl font-bold text-green-600 dark:text-green-400">
             {formatCurrency(data.totalEtfValue, defaultCurrency)}
           </p>
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-3 sm:p-4">
+        <div className={`${CARD_CLASS} ui-rep-tile p-3 sm:p-4`}>
           <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400">{t('sectorWeightings.sectors')}</p>
           <p className="text-lg sm:text-xl font-bold text-gray-900 dark:text-gray-100">
             {data.items.length}
@@ -432,7 +433,7 @@ export function SectorWeightingsReport() {
       </div>
 
       {/* Stacked Bar Chart */}
-      <div ref={chartRef} className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 px-2 py-4 sm:p-6">
+      <div ref={chartRef} className={`${CARD_CLASS} px-2 py-4 sm:p-6`}>
         <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">
           {t('sectorWeightings.sectorAllocation')}
         </h3>
@@ -516,7 +517,7 @@ export function SectorWeightingsReport() {
           the captions: every value names its own column, so each one is
           self-describing in whatever order it is heard. Both are properties of
           the mechanism, not of this table. */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 overflow-hidden">
+      <div className={`${CARD_CLASS} overflow-hidden`}>
         <div className="overflow-x-auto">
           {/* Explicit roles: restyling `display` below `sm` strips the implicit
               table semantics, and these put them back (inert from `sm` up). */}
@@ -704,9 +705,10 @@ export function SectorWeightingsReport() {
                   <td role="cell" className={`${CELL_PLACEMENT.percentage} text-gray-500 dark:text-gray-400 ${FIGURE_CELL}`}>
                     <CellLabel className={CAPTION_CLASS}>{columns.percentage.label}</CellLabel>
                     {formatPercent(
-                      (data.totalPortfolioValue ?? data.knownSubtotal ?? 0) > 0
-                        ? (data.unclassifiedValue / (data.totalPortfolioValue ?? data.knownSubtotal ?? 0)) * 100
-                        : 0,
+                      data.unclassifiedPercentage ??
+                        ((data.totalPortfolioValue ?? data.knownSubtotal ?? 0) > 0
+                          ? (data.unclassifiedValue / (data.totalPortfolioValue ?? data.knownSubtotal ?? 0)) * 100
+                          : 0),
                       1,
                     )}
                   </td>

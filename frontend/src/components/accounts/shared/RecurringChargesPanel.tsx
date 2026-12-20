@@ -1,8 +1,11 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { useFinancialToday } from '@/hooks/useFinancialToday';
+import { rangeAnchor } from '@/lib/date-range';
 import dynamic from 'next/dynamic';
 import { useTranslations } from 'next-intl';
+import { useFrequencyLabel } from '@/components/scheduled-transactions/useFrequencyLabel';
 import { format, subMonths } from 'date-fns';
 import { PlusCircleIcon } from '@heroicons/react/24/outline';
 import { transactionsApi } from '@/lib/transactions';
@@ -16,12 +19,16 @@ import type { ScheduledTransaction } from '@/types/scheduled-transaction';
 import {
   SCHEDULED_KIND_AMOUNT_CLASSES,
   occurrenceKind,
+  scheduledKind,
+  type ScheduledKind,
 } from '@/lib/scheduled-kind';
 import {
   nextOccurrenceDueDate,
   nextOccurrenceEffectiveAmount,
+  occurrenceSettlementAccountId,
 } from '@/lib/scheduled-effective-amount';
 import { UnknownAmount } from '@/components/ui/UnknownAmount';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 // The scheduled-transaction form is heavy and only needed once the user opens
 // the "create bill" modal, so load it lazily.
@@ -50,7 +57,7 @@ function normaliseName(value: string | null | undefined): string {
 
 /**
  * Colour and sign a scheduled bill's amount by the kind of the OCCURRENCE whose
- * magnitude is printed beside them: transfers blue, income green, expense red.
+ * magnitude is printed beside them: income green, expense and a transfer out red.
  *
  * Both used to key off the stored sign, on the argument that "an exchange rate is
  * positive, so it cannot flip the direction". That is true of one scalar times one
@@ -62,17 +69,30 @@ function normaliseName(value: string | null | undefined): string {
  * #1247).
  */
 function scheduledAmountClass(s: ScheduledTransaction): string {
-  return SCHEDULED_KIND_AMOUNT_CLASSES[
-    occurrenceKind(nextOccurrenceEffectiveAmount(s), s)
-  ];
+  return SCHEDULED_KIND_AMOUNT_CLASSES[displayedDirection(s)];
 }
 
-/** Signed prefix for a scheduled bill amount; transfers carry no +/-. */
+/**
+ * The kind that decides this row's sign and colour. A transfer here is booked
+ * against THIS account, so it is money leaving it: its direction is the one of
+ * the occurrence's own amount, read through `scheduledKind` (the single place a
+ * sign becomes a kind), and it reads like any other outflow, as it does on
+ * Bills & Deposits (issue #2933). A zero or unpriced transfer has no direction.
+ */
+function displayedDirection(s: ScheduledTransaction): ScheduledKind {
+  const effective = nextOccurrenceEffectiveAmount(s);
+  const kind = occurrenceKind(effective, s);
+  if (kind !== 'transfer') return kind;
+  if (effective.amount === null) return 'transfer';
+  const signed = scheduledKind({ amount: effective.amount });
+  return signed === 'reminder' ? 'transfer' : signed;
+}
+
+/** Signed prefix for a scheduled bill amount. */
 function scheduledAmountSign(s: ScheduledTransaction): string {
-  const kind = occurrenceKind(nextOccurrenceEffectiveAmount(s), s);
-  // A transfer carries no direction by nature, a reminder states no amount, and
-  // `unknown` means the server could not derive which way this occurrence goes --
-  // printing either sign there would be a guess with a symbol in front of it.
+  const kind = displayedDirection(s);
+  // A reminder states no amount, `unknown` means the server could not derive which
+  // way this occurrence goes, and a transfer left here has no direction to print.
   if (kind === 'transfer' || kind === 'reminder' || kind === 'unknown') return '';
   return kind === 'bill' ? '-' : '+';
 }
@@ -109,9 +129,10 @@ function toTemplate(
  */
 export function RecurringChargesPanel({ accountId, currencyCode }: RecurringChargesPanelProps) {
   const t = useTranslations('accountDetail');
-  const tf = useTranslations('scheduledTransactions');
+  const frequencyLabel = useFrequencyLabel();
   const { formatCurrency } = useNumberFormat();
   const { formatDate } = useDateFormat();
+  const financialToday = useFinancialToday();
 
   const [scheduled, setScheduled] = useState<ScheduledTransaction[]>([]);
   const [detected, setDetected] = useState<RecurringChargeInfo[]>([]);
@@ -123,7 +144,7 @@ export function RecurringChargesPanel({ accountId, currencyCode }: RecurringChar
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const now = new Date();
+      const now = rangeAnchor({ today: financialToday });
       const endDate = format(now, 'yyyy-MM-dd');
       const startDate = format(subMonths(now, 12), 'yyyy-MM-dd');
 
@@ -160,18 +181,22 @@ export function RecurringChargesPanel({ accountId, currencyCode }: RecurringChar
     };
     // reloadKey re-runs the load after a schedule is created so it moves from
     // the "possible" list into the "scheduled" list.
-  }, [accountId, reloadKey]);
+  }, [accountId, reloadKey, financialToday]);
 
   // Active bills booked against this account, most-imminent first.
   const scheduledForAccount = useMemo(
-    () =>
-      scheduled
-        .filter((s) => s.accountId === accountId && s.isActive)
+    () => {
+      const accounts = new Map(
+        scheduled.flatMap((s) => (s.account ? [[s.account.id, s.account] as const] : [])),
+      );
+      return scheduled
+        .filter((s) => s.isActive && occurrenceSettlementAccountId(s, accounts) === accountId)
         // Ordered by the date each occurrence actually falls on: an override can
         // move the next one off its recurrence slot (issue #1247).
         .sort((a, b) =>
           nextOccurrenceDueDate(a).localeCompare(nextOccurrenceDueDate(b)),
-        ),
+        );
+    },
     [scheduled, accountId],
   );
 
@@ -203,9 +228,9 @@ export function RecurringChargesPanel({ accountId, currencyCode }: RecurringChar
         {t('recurring.title')}
       </h2>
       <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">{t('recurring.subtitle')}</p>
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4 space-y-6">
+      <div className={`${CARD_CLASS} p-4 space-y-6`}>
         {isLoading ? (
-          <div className="h-20 rounded bg-gray-100 dark:bg-gray-700 animate-pulse" />
+          <div className="h-20 rounded bg-gray-100 dark:bg-gray-700 animate-pulse skeleton-shimmer" />
         ) : isEmpty ? (
           <p className="text-sm text-gray-500 dark:text-gray-400">{t('recurring.empty')}</p>
         ) : (
@@ -223,7 +248,7 @@ export function RecurringChargesPanel({ accountId, currencyCode }: RecurringChar
                           {s.payeeName || s.name}
                         </div>
                         <div className="text-xs text-gray-500 dark:text-gray-400">
-                          {tf(`frequency.${s.frequency}` as 'frequency.MONTHLY')}
+                          {frequencyLabel(s)}
                           {' · '}
                           {/* The date the occurrence actually falls on, which is
                               what the list is already sorted by. `nextDueDate` is

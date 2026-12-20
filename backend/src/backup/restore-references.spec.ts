@@ -11,7 +11,9 @@ import { DEFERRED_FK_COLUMNS, RESTORE_PLAN } from "./restore-plan";
 import {
   CATALOG_ON_SEVERED,
   CATALOG_REFERENCE_COLUMNS,
+  RESTORE_HISTORICAL_ID_COLUMNS,
   NON_UUID_ID_TABLES,
+  OWN_UNEXPORTED_REFERENCE_COLUMNS,
   remapRestoreRow,
   resolveRestoreReferences,
   RESTORE_REFERENCE_COLUMNS,
@@ -194,7 +196,9 @@ describe("RESTORE_REFERENCE_COLUMNS against database/schema.sql", () => {
     // A foreign key from a restored table to a table the restore does not
     // write would need its own rule for which rows the user may reference. The
     // catalog columns have one (CATALOG_REFERENCE_COLUMNS: kept only where the
-    // deployment's own catalog holds the row, else NULL).
+    // deployment's own catalog holds the row, else NULL), and so do the user's
+    // own unexported rows (OWN_UNEXPORTED_REFERENCE_COLUMNS: kept only where
+    // the restoring user owns the row here, else NULL).
     const outside = foreignKeys
       .filter(
         (fk) =>
@@ -203,6 +207,8 @@ describe("RESTORE_REFERENCE_COLUMNS against database/schema.sql", () => {
           fk.referencedTable !== "users" &&
           fk.referencedTable !== "currencies" &&
           CATALOG_REFERENCE_COLUMNS[fk.table]?.[fk.column] !==
+            fk.referencedTable &&
+          OWN_UNEXPORTED_REFERENCE_COLUMNS[fk.table]?.[fk.column] !==
             fk.referencedTable,
       )
       .map((fk) => `${fk.table}.${fk.column} -> ${fk.referencedTable}`);
@@ -240,6 +246,73 @@ describe("RESTORE_REFERENCE_COLUMNS against database/schema.sql", () => {
     }
   });
 
+  it("declares only own unexported references the schema has, to user-owned tables the restore does not write, on nullable columns", () => {
+    const entries = Object.entries(OWN_UNEXPORTED_REFERENCE_COLUMNS).flatMap(
+      ([table, columns]) =>
+        Object.entries(columns).map(([column, target]) => ({
+          table,
+          column,
+          target,
+        })),
+    );
+    expect(entries.length).toBeGreaterThan(0);
+    for (const { table, column, target } of entries) {
+      expect(restored.has(table)).toBe(true);
+      expect(restored.has(target)).toBe(false);
+      expect(CATALOG_REFERENCE_COLUMNS[table]?.[column]).toBeUndefined();
+      expect(
+        foreignKeys.some(
+          (fk) =>
+            fk.table === table &&
+            fk.column === column &&
+            fk.referencedTable === target,
+        ),
+      ).toBe(true);
+      // "The user's own row" needs an owner column to check it against.
+      expect(
+        parseTableColumns(schema, target)?.some(
+          (field) => field.name === "user_id",
+        ),
+      ).toBe(true);
+      const definition = new RegExp(
+        `CREATE TABLE(?: IF NOT EXISTS)?\\s+${table}\\s*\\(([\\s\\S]*?)\\n\\);`,
+      ).exec(schema)![1];
+      const line = new RegExp(`^\\s*${column}\\s+[^\\n]*$`, "m").exec(
+        definition,
+      )![0];
+      expect(line).not.toMatch(/NOT NULL/);
+    }
+  });
+
+  it("canonicalises an own unexported reference and leaves its ownership to the restore", () => {
+    const email = randomUUID();
+    const delivery = randomUUID();
+    const resolved = backupTables(
+      resolveRestoreReferences(
+        backup({
+          deliveries: [{ id: delivery, user_id: "u", transaction_id: null }],
+          delivery_events: [
+            {
+              id: randomUUID(),
+              delivery_id: delivery,
+              email_receipt_id: email.toUpperCase(),
+            },
+          ],
+        }),
+      ).data,
+    ).delivery_events![0];
+    expect(resolved.email_receipt_id).toBe(email);
+    expect(() =>
+      resolveRestoreReferences(
+        backup({
+          delivery_events: [
+            { id: randomUUID(), delivery_id: null, email_receipt_id: "x" },
+          ],
+        }),
+      ),
+    ).toThrow(BadRequestException);
+  });
+
   it("classifies every scalar UUID column of every restored table", () => {
     // `id` is canonicalised and remapped, `user_id` is forced, a declared
     // reference is resolved inside the file. A UUID column that is none of
@@ -255,6 +328,8 @@ describe("RESTORE_REFERENCE_COLUMNS against database/schema.sql", () => {
         if (
           RESTORE_REFERENCE_COLUMNS[table]?.[name] === undefined &&
           CATALOG_REFERENCE_COLUMNS[table]?.[name] === undefined &&
+          OWN_UNEXPORTED_REFERENCE_COLUMNS[table]?.[name] === undefined &&
+          !RESTORE_HISTORICAL_ID_COLUMNS[table]?.includes(name) &&
           RESTORE_PRINCIPAL_COLUMNS[table]?.[name] === undefined &&
           !RESTORE_CLEARED_COLUMNS[table]?.includes(name)
         ) {
@@ -263,6 +338,60 @@ describe("RESTORE_REFERENCE_COLUMNS against database/schema.sql", () => {
       }
     }
     expect(unclassified).toEqual([]);
+  });
+
+  it("leaves a historical JSON column as written instead of remapping its ids", () => {
+    const known = randomUUID();
+    const fresh = randomUUID();
+    const stranger = randomUUID();
+    const row = { id: known, snapshot: { id: known, other: stranger } };
+    const remap = new Map([[known, fresh]]);
+
+    const plain = remapRestoreRow(row, remap, new Map(), randomUUID) as any;
+    expect(plain.snapshot.id).toBe(fresh);
+    const kept = remapRestoreRow(row, remap, new Map(), randomUUID, [
+      "snapshot",
+    ]) as any;
+    expect(kept.snapshot).toEqual({ id: known, other: stranger });
+  });
+
+  it("declares historical id columns only where the schema has a UUID column and no foreign key", () => {
+    for (const [table, columns] of Object.entries(
+      RESTORE_HISTORICAL_ID_COLUMNS,
+    )) {
+      expect(restored.has(table)).toBe(true);
+      for (const column of columns) {
+        expect(
+          parseTableColumns(schema, table)?.some(
+            (field) => field.name === column && field.type === "UUID",
+          ),
+        ).toBe(true);
+        expect(
+          foreignKeys.some((fk) => fk.table === table && fk.column === column),
+        ).toBe(false);
+      }
+    }
+  });
+
+  it("canonicalises a historical id and refuses one that is not a UUID", () => {
+    const id = randomUUID();
+    const row = {
+      id: randomUUID(),
+      transaction_id: id.toUpperCase(),
+      account_id: null,
+      deleted_by: null,
+    };
+    const resolved = backupTables(
+      resolveRestoreReferences(backup({ deleted_transactions: [row] })).data,
+    ).deleted_transactions![0];
+    expect(resolved.transaction_id).toBe(id);
+    expect(() =>
+      resolveRestoreReferences(
+        backup({
+          deleted_transactions: [{ ...row, transaction_id: "not-a-uuid" }],
+        }),
+      ),
+    ).toThrow(BadRequestException);
   });
 
   it("classifies cleared fields only when restore writes NULL to nullable schema columns", () => {
@@ -535,6 +664,48 @@ describe("resolveRestoreReferences", () => {
     expect(severed).toEqual([
       { table: "accounts", column: "institution_id", rows: 1 },
     ]);
+  });
+
+  describe("budget line buckets (INV-BUDGET-002)", () => {
+    const B1 = "11111111-1111-4111-8111-111111111111";
+    const B2 = "22222222-2222-4222-8222-222222222222";
+    const K1 = "33333333-3333-4333-8333-333333333333";
+    const L1 = "44444444-4444-4444-8444-444444444444";
+
+    const withBuckets = (line: Record<string, unknown>) =>
+      backup({
+        budgets: [
+          { id: B1, user_id: "u" },
+          { id: B2, user_id: "u" },
+        ],
+        budget_buckets: [{ id: K1, budget_id: B1 }],
+        budget_categories: [
+          { id: L1, budget_id: B1, is_income: false, bucket_id: K1, ...line },
+        ],
+      });
+
+    it("keeps a bucket of the line's own budget on an expense line", () => {
+      const { data, severed } = resolveRestoreReferences(withBuckets({}));
+      expect(data.budget_categories[0]).toMatchObject({ bucket_id: K1 });
+      expect(severed).toEqual([]);
+    });
+
+    it("severs a bucket of the person's other budget", () => {
+      const { data, severed } = resolveRestoreReferences(
+        withBuckets({ budget_id: B2 }),
+      );
+      expect(data.budget_categories[0]).toMatchObject({ bucket_id: null });
+      expect(severed).toEqual([
+        { table: "budget_categories", column: "bucket_id", rows: 1 },
+      ]);
+    });
+
+    it("severs a bucket on an income line", () => {
+      const { data } = resolveRestoreReferences(
+        withBuckets({ is_income: true }),
+      );
+      expect(data.budget_categories[0]).toMatchObject({ bucket_id: null });
+    });
   });
 });
 

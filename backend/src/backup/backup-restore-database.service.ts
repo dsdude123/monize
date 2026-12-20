@@ -1,10 +1,19 @@
 import { BadRequestException, Injectable, Logger } from "@nestjs/common";
 import { EntityManager } from "typeorm";
 import { resolveCurrencyMetadata } from "../currencies/currency-metadata";
+import {
+  CurrencyKind,
+  DEFAULT_CURRENCY_KIND,
+} from "../currencies/entities/currency.entity";
+import { quoteSymbolRefusal } from "../currencies/currency-kind.util";
 import { sanitizeHtmlString } from "../common/decorators/sanitize-html.decorator";
+import { MONEY_SCALE } from "../common/round.util";
 import { tr } from "../i18n/translate";
+import { PARAMETERS_NOT_LOGGED } from "../common/db/query-error-logger";
 import { boundRestoredNotification } from "./notification-restore-bounds";
+import { withPairedCustomRecurrence } from "./restore-custom-recurrence";
 import { withResolvedMortgageTypeColumn } from "../accounts/legacy-mortgage-type.util";
+import { withResolvedCategoryTypeColumn } from "../categories/legacy-income-flag.util";
 import { deleteAllUserData } from "./restore-wipe";
 import {
   BackupData,
@@ -23,6 +32,12 @@ import {
   DEFERRED_FK_REPAIRS,
   RESTORABLE_TABLES,
 } from "./restore-plan";
+import {
+  batchRestoreRows,
+  multiRowPlaceholders,
+  PreparedRestoreRow,
+  repairChunks,
+} from "./restore-insert-batches";
 
 /**
  * The SQL half of a restore: the FK-ordered teardown of the user's current data,
@@ -78,15 +93,24 @@ export class BackupRestoreDatabaseService {
              WHERE o.id = "${table}"."${ownedThrough.column}" AND o.user_id = $3)`
         : "user_id = $3";
       const referenced = requireReferencedTable
-        ? ` AND EXISTS (SELECT 1 FROM "${requireReferencedTable}"
-             WHERE id = $1 AND user_id = $3)`
+        ? `WHERE EXISTS (SELECT 1 FROM "${requireReferencedTable}"
+             WHERE id = u.ref AND user_id = $3)`
         : "";
-      const sql = `UPDATE "${table}" SET "${column}" = $1
-           WHERE id = $2 AND ${owner}${referenced}`;
-      for (const row of rows) {
-        if (row[column] != null && row.id != null) {
-          await manager.query(sql, [row[column], row.id, userId]);
-        }
+      // One statement per chunk of pairs rather than one per row: every
+      // deferred column and repaired id is a UUID (restore-plan.spec.ts), so
+      // the pairs travel as two arrays in file order. DISTINCT ON keeps, per
+      // row id, the last pair that passes the referenced-row check -- what the
+      // per-row loop left behind when a file named an id twice.
+      const sql = `UPDATE "${table}" SET "${column}" = v.ref
+           FROM (
+             SELECT DISTINCT ON (u.id) u.id, u.ref
+               FROM unnest($1::uuid[], $2::uuid[]) WITH ORDINALITY AS u(ref, id, ord)
+               ${referenced}
+              ORDER BY u.id, u.ord DESC
+           ) AS v
+           WHERE "${table}".id = v.id AND ${owner}`;
+      for (const { ids, refs } of repairChunks(rows, column)) {
+        await manager.query(sql, [refs, ids, userId]);
       }
     }
   }
@@ -143,7 +167,8 @@ export class BackupRestoreDatabaseService {
       for (const row of data.currencies) {
         // `currencies` is shared by every user, so a restored row is held to
         // what the create DTO accepts: a code, a clean name and symbol within
-        // the column lengths, and decimal places from 0 to 4.
+        // the column lengths, and decimal places from 0 to MONEY_SCALE (8),
+        // the range `currencies_decimal_places_check` holds.
         if (typeof row.code !== "string" || !/^[A-Z]{3}$/.test(row.code)) {
           continue;
         }
@@ -159,8 +184,25 @@ export class BackupRestoreDatabaseService {
         filteredRow.decimal_places =
           typeof row.decimal_places === "number" &&
           Number.isFinite(row.decimal_places)
-            ? Math.min(4, Math.max(0, Math.trunc(row.decimal_places)))
+            ? Math.min(MONEY_SCALE, Math.max(0, Math.trunc(row.decimal_places)))
             : 2;
+        // A backup written before currencies had a kind is all fiat; a kind
+        // outside the two is not trusted either. A price symbol travels only
+        // on a coin and only when it is a `<COIN>-<FIAT>` pair, the rule
+        // `CurrenciesService` holds (and the CHECK beneath it), so one bad
+        // row cannot fail the whole restore.
+        const kind: CurrencyKind =
+          row.kind === "CRYPTO" ? "CRYPTO" : DEFAULT_CURRENCY_KIND;
+        const quoteSymbol =
+          typeof row.quote_symbol === "string" &&
+          row.quote_symbol.trim().length <= 20
+            ? row.quote_symbol.trim().toUpperCase()
+            : null;
+        filteredRow.kind = kind;
+        filteredRow.quote_symbol =
+          quoteSymbol && quoteSymbolRefusal(kind, quoteSymbol) === null
+            ? quoteSymbol
+            : null;
 
         // Strip column names not in the actual table schema
         for (const key of Object.keys(filteredRow)) {
@@ -353,6 +395,7 @@ export class BackupRestoreDatabaseService {
     table: string,
     rows: Record<string, unknown>[] | undefined,
     userId: string | null,
+    requireInsert = false,
   ): Promise<number> {
     if (!rows || rows.length === 0) {
       return 0;
@@ -428,80 +471,175 @@ export class BackupRestoreDatabaseService {
       ? `(${arbiter.map((c) => `"${c}"`).join(", ")}) `
       : "";
 
-    let count = 0;
-    for (const row of rows) {
-      // An `accounts` row from a backup taken before the mortgage type was
-      // required carries the legacy flags and a null or missing type; nothing
-      // reads the flags now, so it is given the type the default migration
-      // would have given it, and the flags are left out.
-      const filteredRow =
-        table === "notifications"
-          ? boundRestoredNotification(row, this.logger)
-          : table === "accounts"
-            ? withResolvedMortgageTypeColumn(row)
-            : { ...row };
+    // Each row is shaped exactly as it always was; only the statements that
+    // carry them are grouped (restore-insert-batches.ts says why that changes
+    // nothing about what is written). Shaped lazily, one batch ahead of the
+    // database, so no table is held twice in memory.
+    const logger = this.logger;
+    function* prepared(): Generator<PreparedRestoreRow> {
+      for (const row of rows ?? []) {
+        // An `accounts` row from a backup taken before the mortgage type was
+        // required carries the legacy flags and a null or missing type; nothing
+        // reads the flags now, so it is given the type the default migration
+        // would have given it, and the flags are left out. A `categories` row
+        // from before 1.22.0 carries only `is_income`; its type is the flag's.
+        const filteredRow =
+          table === "notifications"
+            ? boundRestoredNotification(row, logger)
+            : table === "accounts"
+              ? withResolvedMortgageTypeColumn(row)
+              : table === "categories"
+                ? withResolvedCategoryTypeColumn(row)
+                : table === "scheduled_transactions"
+                  ? withPairedCustomRecurrence(row)
+                  : { ...row };
 
-      // Override user_id to ensure data stays scoped to the restoring user
-      if (userId !== null && "user_id" in filteredRow) {
-        filteredRow.user_id = userId;
-      }
-
-      // Preserve created_at and updated_at from the backup so that
-      // restored records retain their original timestamps.
-
-      // Strip deferred FK columns to avoid circular reference violations
-      for (const col of columnsToDefer) {
-        delete filteredRow[col];
-      }
-
-      // Strip sequence-backed columns (e.g. BIGSERIAL `id`) so the DB assigns
-      // a fresh value. Reusing the backup's value would collide with other
-      // users' rows on the shared sequence and be silently dropped by
-      // ON CONFLICT DO NOTHING.
-      for (const col of sequenceBackedColumns) {
-        delete filteredRow[col];
-      }
-
-      // Strip any column names not present in the actual table schema to
-      // prevent SQL injection via crafted backup data with malicious keys.
-      for (const key of Object.keys(filteredRow)) {
-        if (!validColumns.has(key)) {
-          delete filteredRow[key];
+        // Override user_id to ensure data stays scoped to the restoring user
+        if (userId !== null && (requireInsert || "user_id" in filteredRow)) {
+          filteredRow.user_id = userId;
         }
-      }
 
-      const columns = Object.keys(filteredRow);
-      // Stringify object/array values for JSONB columns -- PostgreSQL requires
-      // JSON text, not native JS objects, in parameterised queries. Native
-      // PostgreSQL array columns (TEXT[], etc.) are left as JS arrays so the
-      // pg driver serialises them in the correct {val1,val2} format.
-      const values = Object.values(filteredRow).map((v, idx) =>
-        v !== null && typeof v === "object" && !(v instanceof Date)
-          ? Array.isArray(v) && pgArrayColumns.has(columns[idx])
-            ? v
-            : JSON.stringify(v)
-          : v,
+        // Preserve created_at and updated_at from the backup so that
+        // restored records retain their original timestamps.
+
+        // Strip deferred FK columns to avoid circular reference violations
+        for (const col of columnsToDefer) {
+          delete filteredRow[col];
+        }
+
+        // Strip sequence-backed columns (e.g. BIGSERIAL `id`) so the DB assigns
+        // a fresh value. Reusing the backup's value would collide with other
+        // users' rows on the shared sequence and be silently dropped by
+        // ON CONFLICT DO NOTHING.
+        for (const col of sequenceBackedColumns) {
+          delete filteredRow[col];
+        }
+
+        // Strip any column names not present in the actual table schema to
+        // prevent SQL injection via crafted backup data with malicious keys.
+        for (const key of Object.keys(filteredRow)) {
+          if (!validColumns.has(key)) {
+            delete filteredRow[key];
+          }
+        }
+
+        const columns = Object.keys(filteredRow);
+        // Stringify object/array values for JSONB columns -- PostgreSQL requires
+        // JSON text, not native JS objects, in parameterised queries. Native
+        // PostgreSQL array columns (TEXT[], etc.) are left as JS arrays so the
+        // pg driver serialises them in the correct {val1,val2} format.
+        const values = Object.values(filteredRow).map((v, idx) =>
+          v !== null && typeof v === "object" && !(v instanceof Date)
+            ? Array.isArray(v) && pgArrayColumns.has(columns[idx])
+              ? v
+              : JSON.stringify(v)
+            : v,
+        );
+
+        if (columns.length === 0) {
+          continue;
+        }
+        yield { columns, values };
+      }
+    }
+
+    const conflictClause = requireInsert
+      ? ""
+      : ` ON CONFLICT ${conflictTarget}DO NOTHING`;
+    let count = 0;
+    for (const batch of batchRestoreRows(prepared())) {
+      const columnList = batch.columns.map((c) => `"${c}"`).join(", ");
+      // BYTEA placeholders become decode($n, 'base64'), the inverse of the
+      // export's encode.
+      const placeholders = multiRowPlaceholders(
+        batch.columns,
+        batch.rows.length,
+        byteaColumns,
       );
-
-      if (columns.length === 0) {
-        continue;
-      }
-
-      const columnList = columns.map((c) => `"${c}"`).join(", ");
-      const placeholders = columns
-        .map((c, i) =>
-          byteaColumns.has(c) ? `decode($${i + 1}, 'base64')` : `$${i + 1}`,
-        )
-        .join(", ");
-
+      // Marked so a failing batch is logged without its rows: the parameters
+      // are up to a thousand rows of the person's data (query-error-logger.ts).
       await manager.query(
-        `INSERT INTO "${table}" (${columnList}) VALUES (${placeholders})
-         ON CONFLICT ${conflictTarget}DO NOTHING`,
-        values,
+        `INSERT INTO "${table}" (${columnList}) VALUES ${placeholders}${conflictClause} ${PARAMETERS_NOT_LOGGED}`,
+        batch.rows.flat(),
       );
-      count++;
+      count += batch.rows.length;
     }
 
     return count;
   }
+
+  /**
+   * The restored rows that break INV-CRYPTO-001 or decision 11 of
+   * `docs/specs/crypto-accounts.md`, read after the accounts, securities and
+   * preferences are written, inside the restore's transaction:
+   *
+   * - a `CRYPTO` account whose currency is not a CRYPTO currency, or a
+   *   non-CRYPTO account in a CRYPTO currency (the account kind check);
+   * - a security priced in a CRYPTO currency (a security is priced in fiat);
+   * - a reporting currency that is a CRYPTO currency.
+   *
+   * Reported, not refused. `currencies` is global, so the kind of a code is
+   * this deployment's, not the backup's: a file whose `BTC` was a coin,
+   * restored where `BTC` is a fiat row (`ensureCurrenciesExist` never
+   * overwrites one), mismatches through no fault in the file. The restore
+   * refuses only what would let one user's rows reach another's (the
+   * reference check); every other repairable difference -- a severed bond
+   * link, an unusable AI key -- is restored and reported, and so is this. The
+   * person repairs it on the Accounts, Securities or Preferences page.
+   */
+  async findCurrencyKindMismatches(
+    manager: EntityManager,
+    userId: string,
+  ): Promise<CurrencyKindMismatches> {
+    const accounts: Array<{ name: string }> = await manager.query(
+      `SELECT a.name FROM accounts a
+         JOIN currencies c ON c.code = a.currency_code
+        WHERE a.user_id = $1
+          AND (a.account_type = 'CRYPTO') <> (c.kind = 'CRYPTO')
+        ORDER BY a.name`,
+      [userId],
+    );
+    const securities: Array<{ symbol: string }> = await manager.query(
+      `SELECT s.symbol FROM securities s
+         JOIN currencies c ON c.code = s.currency_code
+        WHERE s.user_id = $1 AND c.kind = 'CRYPTO'
+        ORDER BY s.symbol`,
+      [userId],
+    );
+    const preferences: Array<{ code: string }> = await manager.query(
+      `SELECT up.default_currency AS code FROM user_preferences up
+         JOIN currencies c ON c.code = up.default_currency
+        WHERE up.user_id = $1 AND c.kind = 'CRYPTO'`,
+      [userId],
+    );
+    const found: CurrencyKindMismatches = {
+      accounts: accounts.map((row) => row.name),
+      securities: securities.map((row) => row.symbol),
+      defaultCurrency: preferences[0]?.code ?? null,
+    };
+    if (
+      found.accounts.length > 0 ||
+      found.securities.length > 0 ||
+      found.defaultCurrency !== null
+    ) {
+      this.logger.warn(
+        `Backup restore for user ${userId} wrote rows whose currency kind disagrees: ` +
+          `${found.accounts.length} account(s), ${found.securities.length} security(ies)` +
+          (found.defaultCurrency !== null
+            ? `, reporting currency ${found.defaultCurrency} is a cryptocurrency`
+            : ""),
+      );
+    }
+    return found;
+  }
+}
+
+/** What `findCurrencyKindMismatches` found; empty lists and `null` when nothing. */
+export interface CurrencyKindMismatches {
+  /** Names of accounts whose type and currency kind disagree (INV-CRYPTO-001). */
+  accounts: string[];
+  /** Symbols of securities priced in a CRYPTO currency. */
+  securities: string[];
+  /** The reporting currency, when it is a CRYPTO currency; else `null`. */
+  defaultCurrency: string | null;
 }

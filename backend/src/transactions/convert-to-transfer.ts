@@ -1,9 +1,19 @@
 import { ConflictException } from "@nestjs/common";
 import { EntityManager } from "typeorm";
 import { AccountsService } from "../accounts/accounts.service";
+import { fitCategory } from "../categories/category-fit";
 import { Account } from "../accounts/entities/account.entity";
 import { isTransactionInFuture } from "../common/date-utils";
-import { lockTransactionRow } from "../common/db/locks";
+import {
+  lockAccountsForBalanceWrite,
+  lockTransactionRow,
+} from "../common/db/locks";
+import { assertAmountPrecision } from "../common/amount-precision.util";
+import {
+  loadCurrencyPlaces,
+  moneyDecimalsForCode,
+  precisionCurrencyFor,
+} from "../common/currency-places.util";
 import { roundMoney } from "../common/round.util";
 import { tr } from "../i18n/translate";
 import { TransactionTag } from "../tags/entities/transaction-tag.entity";
@@ -16,8 +26,14 @@ export type ConvertBalanceWriter = Pick<
 >;
 
 export interface ConvertToTransferOptions {
-  /** Clear the row's category: a transfer leg carries none of its own. */
+  /** Clear the row's category; false keeps it, on both legs. */
   readonly clearCategory: boolean;
+  /**
+   * The category both legs take, of any type (a transfer accepts Income,
+   * Expense and Transfer categories, INV-CATEGORY-001); absent,
+   * `clearCategory` decides between none and the row's own.
+   */
+  readonly categoryId?: string | null;
   /**
    * The counterpart amount the rule planned. The write refuses when the row,
    * read under its lock, would now produce a different one: the plan (and a
@@ -58,7 +74,8 @@ function refuse(reason: string): ConflictException {
  * Runs on the caller's `EntityManager`, in the transaction that wrote the row
  * or locked it. It creates the counterpart leg in `targetAccountId` exactly the
  * way `writeTransferLegs` creates the receiving leg (amount `-row.amount`,
- * same date, description, reference, status and payee, no category), links the
+ * same date, description, reference, status and payee), gives both legs the
+ * one category the options name (INV-CATEGORY-002), links the
  * two legs, marks the row a transfer leg, mirrors its tags onto the
  * counterpart, and moves the TARGET account's balance by the counterpart's
  * amount. The row's own account never moves: its amount did not change
@@ -91,18 +108,48 @@ export async function convertRowToTransfer(
   if (row.accountId === targetAccountId) {
     throw refuse("the target is its own account");
   }
+  // The target is read under the balance-write lock its balance change takes
+  // (re-entrant: a rule's create or run already holds it), after the row's
+  // lock, so a close committed before it is seen here and one after it waits
+  // for this transaction. A closed target is refused for every date: a
+  // future-dated row's recalculateCurrentBalance does not check it
+  // (INV-RULE-001).
+  await lockAccountsForBalanceWrite(m, [targetAccountId], userId);
   const target = await m.findOne(Account, {
     where: { id: targetAccountId, userId },
   });
   if (!target) throw refuse("the target account was not found");
+  if (target.isClosed) throw refuse("the target account is closed");
   if (target.currencyCode.toUpperCase() !== row.currencyCode.toUpperCase()) {
     throw refuse("the accounts hold different currencies");
   }
 
-  const counterpartAmount = roundMoney(-Number(row.amount));
+  // Both legs are in the row's currency (refused above otherwise), so one
+  // precision covers the counterpart and the planned figure. A stored amount
+  // with more places than the currency now carries (its decimal places were
+  // lowered since) is refused rather than copied onto a new leg.
+  const places = await loadCurrencyPlaces(m, [row.currencyCode]);
+  const decimals = moneyDecimalsForCode(places, row.currencyCode);
+  assertAmountPrecision(
+    row.amount,
+    precisionCurrencyFor(places, row.currencyCode),
+    "amount",
+  );
+  const counterpartAmount = roundMoney(-Number(row.amount), decimals);
+  // One category per transfer (INV-CATEGORY-002): the row's, or the one the
+  // rules named, on both legs; none when it is cleared. The row's own was
+  // fitted to it as a category row, and a transfer takes any type.
+  const legCategoryId =
+    options.categoryId !== undefined
+      ? options.categoryId
+      : options.clearCategory
+        ? null
+        : (row.categoryId ?? null);
+  await fitCategory(m, userId, legCategoryId, "transfer");
   if (
     options.expectedCounterpartAmount !== undefined &&
-    roundMoney(options.expectedCounterpartAmount) !== counterpartAmount
+    roundMoney(options.expectedCounterpartAmount, decimals) !==
+      counterpartAmount
   ) {
     throw refuse("its amount changed since the rule was planned");
   }
@@ -122,7 +169,7 @@ export async function convertRowToTransfer(
       // label is resolved at read time (transfer-payee-label.util.ts, #1214).
       payeeId: row.payeeId,
       payeeName: row.payeeName,
-      categoryId: null,
+      categoryId: legCategoryId,
     }),
   );
 
@@ -137,7 +184,7 @@ export async function convertRowToTransfer(
     {
       linkedTransactionId: counterpart.id,
       isTransfer: true,
-      ...(options.clearCategory ? { categoryId: null } : {}),
+      categoryId: legCategoryId,
     },
   );
 

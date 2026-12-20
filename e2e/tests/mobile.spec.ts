@@ -1,6 +1,7 @@
 import { test, expect } from '../fixtures';
 import { uniqueId } from '../helpers/api';
 import { createAccount, createTransaction } from '../helpers/factories';
+import { chooseIconSelectOption } from '../helpers/select';
 
 // Responsive / mobile-viewport pass. The nav collapses on small screens, so
 // these reach pages by direct navigation and then exercise a primary flow to
@@ -40,12 +41,9 @@ test.describe('Mobile viewport', () => {
 // content -- a table inside overflow-x-auto still counts -- so the Modal
 // opened at the table's width, cut off past the right edge. The plain-viewport
 // tests above cannot catch this: only mobile emulation (isMobile) applies that
-// viewport behaviour, which is also why this block is Chromium-only.
-test.describe('Mobile reconcile', () => {
-  test.skip(
-    ({ browserName }) => browserName !== 'chromium',
-    'mobile viewport emulation (isMobile) is Chromium-only',
-  );
+// viewport behaviour, which Firefox does not support, so the firefox project
+// leaves this block out (`@chromium-only`, playwright.config.ts).
+test.describe('Mobile reconcile', { tag: '@chromium-only' }, () => {
   test.use({ isMobile: true, hasTouch: true });
 
   test('keeps the page at device width and the edit modal on screen', async ({
@@ -64,7 +62,7 @@ test.describe('Mobile reconcile', () => {
     await expect(page.getByText(/start reconciliation/i).first()).toBeVisible({
       timeout: 10000,
     });
-    await page.getByLabel(/^account$/i).first().selectOption({ value: account.id });
+    await chooseIconSelectOption(page.getByLabel(/^account$/i).first(), { value: account.id });
     await page.getByLabel(/statement ending balance/i).first().fill('-50');
     await page.getByRole('button', { name: /start reconciliation/i }).click();
     await expect(

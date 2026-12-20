@@ -64,8 +64,8 @@ trust-builder both PR testers said they needed.
   `key:value` tags; see 8.1.)
 - Writing `.mny` files, or reading `.mbf` backup archives.
 - ~~Money 97/98 files (Jet 3 era).~~ Superseded: Money 97-99 files are read directly. Their
-  code spaces differ from Money 2001+; the evidence and the task list are
-  `docs/future-plans/mny-money99-import.md`.
+  code spaces differ from Money 2001+; the evidence and the measured tables are
+  `docs/specs/mny-money99-import.md`.
 
 ## 3. Assessment of PR #192
 
@@ -377,7 +377,9 @@ each category's root ancestor across all three vintages gives no crossover in 34
 `-1` marks the two roots, `{0, 1}` sit under `EXPENSE`, `{2, 3}` under `INCOME`. So
 `isIncomeCategoryType` reads `lType` directly and returns null only for the roots, where the
 caller walks to the root ancestor. Open question 12.2 is answered, with the ancestor walk as the
-fallback rather than the primary signal.
+fallback rather than the primary signal. *Superseded for issue #2975:* a German Money 2000 file
+names its roots `EINNAHMEN` / `AUSGABEN` and types one category against its root, so the root
+now decides and `lType` votes on which side the root is (`backend/src/import/mny/README.md`).
 
 **`SEC.sct` codes are not stable across releases**, which weakens the design's "exclude `sct = 4`"
 rule for currency pseudo-securities. The same Amex index securities are `sct` 6 in Money
@@ -608,8 +610,10 @@ real mappers and, in the integration spec, the real INSERT path.
 `BILL` + template `TRN` (`lHtrn`) -> `scheduled_transactions` with splits/transfer/investment
 template support. Active-series detection: `st` in the spike-confirmed active set, next-due date
 within a sanity horizon, deduped per series. Wizard selection is authoritative; selected bills
-import with `is_active = true`, `auto_post = false`. Cadence comes from the series' own instance
-dates where they are regular enough to read (`map/bill-cadence.ts`), and from `frq` otherwise:
+import with `is_active = true`, `auto_post = false`. A bounded series whose `iinstNextUnpaid` has
+reached `cInstMax` is finished and not a candidate (issue #3080). Cadence comes from the series'
+own instance dates, each gap divided by the `iinst` step it spans when those rise with the dates,
+where they are regular enough to read (`map/bill-cadence.ts`), and from `frq` otherwise:
 0 ONCE, 1 DAILY, 2 WEEKLY, 3 MONTHLY, 5 YEARLY, with 4/6/7 unknown since issue #1150 refuted the
 reference above 3; `cFrqInst` interval honored where representable, else downgrade + warning.
 
@@ -661,10 +665,11 @@ $18,457.22 overdrawn where Money's own cash rows for that account net to $91.00,
 contribution. The signal is `TRN_XFER`: `act` 1 has a cash counterpart 2,015 times in 2,029 and
 `act` 3 has one 1,090 times in 1,090, while `act` 12 has one **zero** times in 92, exactly like
 the `act` 9 reinvestments. 82 of the 92 sit in the one RRSP whose `ACCT` row sets `fEmpMatch`.
-Mapped to REINVEST — a value and a position, no cash leg — the sleeve lands on Money's $91.00.
-It stays in `MNY_UNCONFIRMED_ACTIONS`: the effect is measured, and issue #1149 later supplied the
-name (Money's "Add Shares" activity), but Monize's REINVEST mapping remains a translation — chosen
-so the stated value survives as cost basis — so the rows stay visible in the verification report.
+Mapped to ADD_SHARES — a position and no cash leg, priced at `|amt| / qty` so the value
+survives as cost basis (issue #2966; a zero `amt` stays unpriced) — the sleeve lands on Money's
+$91.00. It left `MNY_UNCONFIRMED_ACTIONS` with that change: the effect is measured and issue
+#1149 supplied the name (Money's "Add Shares" activity). Rows imported earlier as REINVEST are
+not rewritten.
 
 **`SEC_SPLIT` ratios are not applied to positions, because Money does not apply them either.**
 Seven positions across two files prove it: the maintainer's brokerage bought 200 VTI before a 1:2

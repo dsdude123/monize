@@ -19,9 +19,12 @@ import { YahooFinanceService } from "./yahoo-finance.service";
 import { MsnFinanceService } from "./msn-finance.service";
 import { LseFinanceService } from "./lse-finance.service";
 import { DeutscheBoerseFinanceService } from "./deutsche-boerse-finance.service";
+import { HtmlTableFinanceService } from "./html-table-finance.service";
+import { QuoteTablePreviewController } from "./quote-table-preview.controller";
 import { QuoteProviderRegistry } from "./providers/quote-provider.registry";
 import { HoldingsService } from "./holdings.service";
 import { HoldingsDriftReportService } from "./holdings-drift-report.service";
+import { AddSharesBasisRefreshService } from "./add-shares-basis-refresh.service";
 import { InvestmentTransactionsService } from "./investment-transactions.service";
 import { TransferPairLinkService } from "./transfer-pair-link.service";
 import { PortfolioService } from "./portfolio.service";
@@ -85,9 +88,11 @@ import { BondsModule } from "../bonds/bonds.module";
     MsnFinanceService,
     LseFinanceService,
     DeutscheBoerseFinanceService,
+    HtmlTableFinanceService,
     QuoteProviderRegistry,
     HoldingsService,
     HoldingsDriftReportService,
+    AddSharesBasisRefreshService,
     InvestmentTransactionsService,
     PortfolioCalculationService,
     PortfolioService,
@@ -108,6 +113,7 @@ import { BondsModule } from "../bonds/bonds.module";
     InvestmentTransactionsController,
     PortfolioController,
     PerformanceComparisonController,
+    QuoteTablePreviewController,
   ],
   exports: [
     SecuritiesService,
@@ -117,6 +123,7 @@ import { BondsModule } from "../bonds/bonds.module";
     MsnFinanceService,
     LseFinanceService,
     DeutscheBoerseFinanceService,
+    HtmlTableFinanceService,
     QuoteProviderRegistry,
     HoldingsService,
     InvestmentTransactionsService,

@@ -13,16 +13,17 @@
     "summaryNetUnpriceable": "Bir veya daha fazla planın tutarı hesaplanamadı",
     "summaryDueNow": "Şimdi Vadesi Gelen",
     "loadingText": "Zamanlanmış işlemler yükleniyor...",
-    "chartUnavailable": "Grafik geçici olarak kullanılamıyor"
+    "chartUnavailable": "Grafik geçici olarak kullanılamıyor",
+    "eyebrow": "Yinelenen"
   },
   "viewTabs": {
     "filterLabel": "Program türü",
     "filterAll": "Tümü ({count})",
     "filterBills": "Faturalar ({count})",
     "filterDeposits": "Mevduatlar ({count})",
-    "todayButton": "Bugün",
-    "previousMonth": "Önceki ay",
-    "nextMonth": "Sonraki ay"
+    "chipBills": "Faturalar",
+    "chipDeposits": "Mevduatlar",
+    "clearType": "Tüm program türlerini göster"
   },
   "form": {
     "titleNew": "Yeni Zamanlanmış İşlem",
@@ -55,7 +56,15 @@
     "legendAriaLabel": "Tahmin çizgileri",
     "tooltipTransactionForAccount": "{name} ({account})",
     "unavailableMissingRates": "Bu tahmin {displayCurrency} cinsinden gösterilemiyor: {currencies} için döviz kuru yok ve öngörülen bakiye önceki her güne dayanır. Bir kur ekleyin veya tek para birimli bir hesap seçin.",
-    "untitledTransaction": "İşlem"
+    "untitledTransaction": "İşlem",
+    "tooltipEstimated": "(tahmini)",
+    "unavailableUnknownEstimates": "Bu tahmin henüz gösterilemiyor: içindeki bir faturanın tahmini tutarı bilinmiyor ve öngörülen bakiye önceki her günün üzerine kurulur. O tekrarın tutarını girin veya faturada Tahmin et seçeneğini kapatın.",
+    "unknownEstimateItem": "{name}: {reason}",
+    "unavailableUnknownLoanPrincipal": "Bu dönemdeki bir kredi taksitinin anapara tutarı bilinmediğinden tahmin gösterilemiyor.",
+    "unknownLoanPrincipalItem": "{name}: {reason}",
+    "loanProjectionsFailed": "{names} için kredi ödemeleri yüklenemedi.",
+    "loanProjectionsRetry": "Tekrar dene",
+    "unavailableCrossCurrencyCredits": "Bu tahmin henüz gösterilemiyor: bir ödemenin bir kısmı başka bir para birimindeki hesaba gidiyor ve oraya ulaşan tutar ödeme kaydedilirken belirleniyor, bu yüzden önceden öngörülemiyor. Etkilenenler: {names}."
   },
   "calendar": {
     "days": {
@@ -74,5 +83,18 @@
     "notFound": "Zamanlanmış ödeme bulunamadı",
     "loadFailed": "Zamanlanmış işlemler yüklenemedi",
     "overridesDeleteFailed": "Geçersiz kılmalar silinemedi"
+  },
+  "toolbar": {
+    "showing": "<b>{total}</b> fatura ve mevduattan <b>{shown}</b> tanesi gösteriliyor",
+    "exportButton": "Dışa Aktar",
+    "exportTitle": "Faturaları ve mevduatları CSV'ye aktar",
+    "exported": "{count, plural, one {# program dışa aktarıldı} other {# program dışa aktarıldı}}"
+  },
+  "outlook": {
+    "title": "Önümüzdeki on dört gün",
+    "stripLabel": "Önümüzdeki on dört gün için planlanmış faturalar ve para yatırmalar: gelen para çizginin üstünde, giden para altında",
+    "today": "Bugün",
+    "nextUpOn": "Sıradaki, {date}",
+    "daysLabel": "Önümüzdeki on dört gün, her gün için bir çip"
   }
 }

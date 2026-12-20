@@ -4,8 +4,12 @@ import {
   Logger,
   ServiceUnavailableException,
 } from "@nestjs/common";
-import { DataSource } from "typeorm";
+import { DataSource, IsNull } from "typeorm";
 import { addDaysYMD, todayYMD } from "../common/date-utils";
+import {
+  earliestOwnerDay,
+  UTC_INSTANT_TEXT_FORMAT,
+} from "../common/users-by-timezone.util";
 import { resolveUserDefaultCurrency } from "../common/default-currency.util";
 import { withScopedDb } from "../common/db/scoped-db";
 import { roundFxRate } from "../common/fx-entry.util";
@@ -13,10 +17,12 @@ import { EmptyWindowMemory } from "../common/time-series/history-fill";
 import { FX_MAX_RATE_AGE_DAYS } from "../common/time-series/fx-rate-resolver";
 import { investmentEffectStatusSql } from "../securities/investment-row-effects.util";
 import { tr } from "../i18n/translate";
-import { isCanonicalOrientation } from "./canonical-rate.util";
+import { codeOrderedPair } from "./canonical-rate.util";
+import { Currency } from "./entities/currency.entity";
 import {
   ExchangeRateService,
   directionlessPairKey,
+  pairKeyHasCode,
 } from "./exchange-rate.service";
 import { FxProviderChain } from "./providers/fx-provider-chain";
 import {
@@ -72,13 +78,17 @@ export interface RateCoverage {
 /**
  * The most dates one listing returns, newest first.
  *
- * Roughly eight years of daily observations. The listing is a scrollable panel
- * in a dialog, not an export, so it is bounded; what the bound leaves out is
- * reported (`truncated`) rather than quietly dropped, and `getCoverage` still
- * answers over every stored row, so the span a reader is told about is never
- * the capped one.
+ * Roughly fifty-five years of daily observations, weekends included, or
+ * about seventy-six of weekdays: Frankfurter's history for USD/CAD starts in
+ * 1953 and its adapter stores weekdays only (18,970 rows to 2026), so
+ * the currency detail page's chart and table cover every period it offers. It
+ * used to be 2000, about eight years of weekday rates, which cut every period
+ * off in 2019 (issue #2245). It is still a bound, because a request is: what
+ * the bound leaves out is reported (`truncated`) rather than quietly dropped,
+ * and `getCoverage` still answers over every stored row, so the span a reader
+ * is told about is never the capped one.
  */
-export const STORED_RATE_ROW_CAP = 2000;
+export const STORED_RATE_ROW_CAP = 20_000;
 
 /** One stored observation, stated in the direction the reader asked about. */
 export interface StoredRate {
@@ -168,7 +178,8 @@ export interface RateGapFill {
  * "Missing exchange rates: EUR->PLN 2026-01-01 to 2026-06-19" and there is
  * nothing the reader can do about it without admin rights. This is that door:
  * list what is stored, work out which dates no stored observation can answer,
- * and ask the provider for those.
+ * and ask the provider for those. An import and a backup restore walk through
+ * it too, without a press (`RateHistoryCatchUpService`, issues #2186, #2226).
  *
  * It is a sibling of `ExchangeRateService` rather than more of it because that
  * file is already past this repository's size ceiling; the provider call itself
@@ -211,7 +222,10 @@ export class ExchangeRateHistoryService {
    * and not a guard, in the category `history-fill.ts` describes: losing an
    * entry costs a round trip and changes no row. It needs no provider-chain
    * scoping of its own: the chain is fixed for the life of the process, and
-   * changing `FX_PROVIDERS` takes a restart, which starts this memory empty.
+   * changing it takes a new release, whose restart starts this memory empty.
+   * What the chain cannot see change is a coin's price symbol, so a pair the
+   * chain reports uncarried is never remembered here, and a new symbol drops
+   * the code's entries (`forgetEmptyWindowsFor`).
    */
   private readonly emptyWindows = new EmptyWindowMemory();
 
@@ -220,6 +234,24 @@ export class ExchangeRateHistoryService {
     private readonly exchangeRateService: ExchangeRateService,
     private readonly fxProviders: FxProviderChain,
   ) {}
+
+  /**
+   * Forget the windows this process remembers as empty for every pair with
+   * `code` on either side, here and in `ExchangeRateService`'s on-demand
+   * memory. `CurrenciesService` calls it after a coin's price symbol is first
+   * set or re-pointed, with the code's `exchange_rate_coverage` rows deleted
+   * in the same transaction as the symbol: what was found empty under the old
+   * symbol says nothing about the new one.
+   *
+   * Process-local, like the memories themselves: another replica keeps its
+   * entries until they expire, at most `EMPTY_WINDOW_TTL_MS` (half an hour),
+   * which costs a reader there a skipped window for that long and writes
+   * nothing.
+   */
+  forgetEmptyWindowsFor(code: string): void {
+    this.emptyWindows.forgetSubjects((pair) => pairKeyHasCode(pair, code));
+    this.exchangeRateService.forgetEmptyRateWindowsFor(code);
+  }
 
   /**
    * The running provider chain as `exchange_rate_coverage.providers` records
@@ -375,7 +407,9 @@ export class ExchangeRateHistoryService {
    * balance and nothing else is still reported by "net worth over time", and
    * answering "nothing of yours uses EUR" for one would leave a reader with no
    * way to fetch the rates their own balances need. The same fallback
-   * `resolveInvestmentInception` uses for an account with neither ledger.
+   * `resolveInvestmentInception` uses for an account with neither ledger, dated
+   * on the user's calendar by `earliestOwnerDay` so the fill never starts a day
+   * after the series it serves (#2649).
    *
    * Rows as EFFECTS: renders `it.status != 'VOID'`, because a void posting
    * records something that did not happen and so dates no use of the currency.
@@ -390,14 +424,13 @@ export class ExchangeRateHistoryService {
     // Rows as EFFECTS: both postings subqueries below render
     // `status != 'VOID'`, because a void row records something that did not
     // happen and so dates no use of the currency.
-    const rows: Array<{ earliest: string | null }> = await withScopedDb(
-      this.dataSource,
-      (manager) =>
-        manager.query(
-          `SELECT TO_CHAR(MIN(earliest), 'YYYY-MM-DD') AS earliest
+    return withScopedDb(this.dataSource, async (manager) => {
+      const rows: Array<{ first_d: string | null; created_at: string | null }> =
+        await manager.query(
+          `SELECT TO_CHAR(first_d, 'YYYY-MM-DD') AS first_d,
+                  TO_CHAR(created_at, ${UTC_INSTANT_TEXT_FORMAT}) AS created_at
              FROM (
-               SELECT COALESCE(
-                        LEAST(
+               SELECT LEAST(
                           (SELECT MIN(t.transaction_date)
                              FROM transactions t
                             WHERE t.account_id = a.id),
@@ -405,29 +438,26 @@ export class ExchangeRateHistoryService {
                              FROM investment_transactions it
                             WHERE it.account_id = a.id
                               AND ${investmentEffectStatusSql("it")})
-                        ),
-                        a.created_at::DATE
-                      ) AS earliest
+                        ) AS first_d,
+                      a.created_at
                  FROM accounts a
                 WHERE a.user_id = $1
                   AND a.currency_code = $2
                UNION ALL
                -- Rows as EFFECTS here too: status != 'VOID'.
-               SELECT COALESCE(
-                        (SELECT MIN(it.transaction_date)
-                           FROM investment_transactions it
-                          WHERE it.security_id = s.id
-                            AND ${investmentEffectStatusSql("it")}),
-                        s.created_at::DATE
-                      ) AS earliest
+               SELECT (SELECT MIN(it.transaction_date)
+                         FROM investment_transactions it
+                        WHERE it.security_id = s.id
+                          AND ${investmentEffectStatusSql("it")}) AS first_d,
+                      s.created_at
                  FROM securities s
                 WHERE s.user_id = $1
                   AND s.currency_code = $2
              ) uses`,
           [userId, code],
-        ),
-    );
-    return rows[0]?.earliest ?? null;
+        );
+      return earliestOwnerDay(manager, userId, rows);
+    });
   }
 
   /**
@@ -464,14 +494,21 @@ export class ExchangeRateHistoryService {
   }
 
   /**
-   * The pair as `exchange_rate_coverage` keys it: the canonical orientation.
+   * The pair as `exchange_rate_coverage` keys it: plain code order, which is
+   * what the table's CHECK (`from_currency < to_currency`) refuses anything
+   * but.
    *
    * A rate window answers a pair rather than a direction, so the row is the
-   * same row whichever way round the reader's own question is put. The table's
-   * CHECK constraint refuses anything else.
+   * same row whichever way round the reader's own question is put. It is
+   * deliberately not the storage orientation of `exchange_rates`
+   * (`isCanonicalOrientation`), which puts a coin first whichever code sorts
+   * first: the coverage key is about which pair, never which direction, and a
+   * key that followed `currencies.kind` would break the CHECK for a coin whose
+   * code sorts after its fiat and orphan the row if a currency changed kind.
+   * `directionlessPairKey` keys the same way (`codeOrderedPair`).
    */
   private static coverageKey(from: string, to: string): [string, string] {
-    return isCanonicalOrientation(from, to) ? [from, to] : [to, from];
+    return codeOrderedPair(from, to);
   }
 
   /**
@@ -538,7 +575,7 @@ export class ExchangeRateHistoryService {
    * The merge holds only within one provider chain. A row recorded under a
    * different chain (or none) has its three dates **replaced** by this write's,
    * and takes this chain's fingerprint: merging would carry the stale floor
-   * straight through the first write after a change to `FX_PROVIDERS`.
+   * straight through the first write after the chain changes.
    * `IS DISTINCT FROM` is what makes a `NULL` fingerprint count as different.
    */
   private async recordPairCoverage(
@@ -734,6 +771,14 @@ export class ExchangeRateHistoryService {
 
     const outcome = await this.fetchWindows(from, to, due);
 
+    if (outcome.uncarried) {
+      // No provider that may be asked carries the pair, so nobody was asked
+      // and nothing is known about the provider's history: no coverage row
+      // and no empty window, or the symbol the reader maps next would find
+      // every past window already written off.
+      throw await this.uncarriedPair(from, to);
+    }
+
     if (
       outcome.fetched > 0 &&
       outcome.unanswered === outcome.fetched &&
@@ -794,6 +839,47 @@ export class ExchangeRateHistoryService {
       providerHasNothingBefore:
         earliestAvailableDate ?? coverage.earliestAvailableDate,
     };
+  }
+
+  /**
+   * The refusal for a pair no configured provider carries: a coin side
+   * without a price symbol names the Currencies page, which is the repair, as
+   * the refresh does; any other pair names the pair.
+   */
+  private async uncarriedPair(
+    from: string,
+    to: string,
+  ): Promise<BadRequestException> {
+    const unmapped: Array<Pick<Currency, "code">> = await withScopedDb(
+      this.dataSource,
+      (manager) =>
+        manager.getRepository(Currency).find({
+          select: { code: true },
+          where: [
+            { code: from, kind: "CRYPTO", quoteSymbol: IsNull() },
+            { code: to, kind: "CRYPTO", quoteSymbol: IsNull() },
+          ],
+        }),
+    );
+    const coin = [from, to].find((code) =>
+      unmapped.some((row) => row.code === code),
+    );
+    this.logger.warn(
+      `Rate gap fill ${from}->${to}: no configured provider carries the pair`,
+    );
+    return new BadRequestException(
+      coin !== undefined
+        ? tr(
+            "errors.currencies.noPriceSymbol",
+            `${coin} has no price symbol; map one on the Currencies page`,
+            { code: coin },
+          )
+        : tr(
+            "errors.currencies.pairNotCarried",
+            `No configured exchange rate provider carries ${from}/${to}`,
+            { pair: `${from}/${to}` },
+          ),
+    );
   }
 
   /**
@@ -880,6 +966,12 @@ export class ExchangeRateHistoryService {
      * to stay in front of it.
      */
     answered: Set<string>;
+    /**
+     * The chain reported the pair uncarried: no provider that may be asked
+     * carries it. A fact about the pair, not the window, so the loop stops at
+     * the first, and the caller records nothing.
+     */
+    uncarried: boolean;
   }> {
     const key = directionlessPairKey(from, to);
     const deadline = Date.now() + GAP_FILL_BUDGET_MS;
@@ -900,6 +992,16 @@ export class ExchangeRateHistoryService {
         window.start,
         window.end,
       );
+      if (result.carried === false) {
+        return {
+          attempted,
+          fetched,
+          unanswered,
+          stored,
+          answered,
+          uncarried: true,
+        };
+      }
       fetched++;
       stored += result.stored;
 
@@ -920,6 +1022,13 @@ export class ExchangeRateHistoryService {
       }
     }
 
-    return { attempted, fetched, unanswered, stored, answered };
+    return {
+      attempted,
+      fetched,
+      unanswered,
+      stored,
+      answered,
+      uncarried: false,
+    };
   }
 }

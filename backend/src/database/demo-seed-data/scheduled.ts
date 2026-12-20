@@ -1,3 +1,15 @@
+import {
+  DEMO_GROSS_SALARY,
+  DEMO_REGULAR_NET_PAY,
+  demoPayrollDeductions,
+} from "./payroll";
+
+export interface DemoScheduledTransactionSplit {
+  categoryPath: string;
+  amount: number;
+  memo: string;
+}
+
 export interface DemoScheduledTransaction {
   name: string;
   accountKey: string;
@@ -9,6 +21,10 @@ export interface DemoScheduledTransaction {
   autoPost: boolean;
   isTransfer?: boolean;
   transferAccountKey?: string;
+  /** Where the bill is paid (`payment_website`), linked from the Post dialog. */
+  paymentWebsite?: string;
+  /** A payslip: the lines that add up to `amount`. */
+  splits?: DemoScheduledTransactionSplit[];
 }
 
 export const demoScheduledTransactions: DemoScheduledTransaction[] = [
@@ -17,10 +33,23 @@ export const demoScheduledTransactions: DemoScheduledTransaction[] = [
     accountKey: "chequing",
     payeeName: "Maple Leaf Technologies",
     categoryPath: "Salary",
-    amount: 2250.0,
+    amount: DEMO_REGULAR_NET_PAY,
     frequency: "BIWEEKLY",
     dueDayOfMonth: 15,
     autoPost: true,
+    // The bill the Payroll Deductions rules (below) are attached to.
+    splits: [
+      {
+        categoryPath: "Salary",
+        amount: DEMO_GROSS_SALARY,
+        memo: "Gross salary",
+      },
+      ...demoPayrollDeductions.map((d) => ({
+        categoryPath: d.categoryPath,
+        amount: -d.perPaycheque,
+        memo: d.memo,
+      })),
+    ],
   },
   {
     name: "Mortgage Payment",
@@ -34,6 +63,7 @@ export const demoScheduledTransactions: DemoScheduledTransaction[] = [
   },
   {
     name: "Hydro Bill",
+    paymentWebsite: "https://www.hydroone.com",
     accountKey: "chequing",
     payeeName: "Hydro One",
     categoryPath: "Bills & Utilities > Electricity",
@@ -44,6 +74,7 @@ export const demoScheduledTransactions: DemoScheduledTransaction[] = [
   },
   {
     name: "Internet",
+    paymentWebsite: "https://www.rogers.com",
     accountKey: "chequing",
     payeeName: "Rogers Internet",
     categoryPath: "Bills & Utilities > Internet",
@@ -54,6 +85,7 @@ export const demoScheduledTransactions: DemoScheduledTransaction[] = [
   },
   {
     name: "Phone",
+    paymentWebsite: "https://www.bell.ca",
     accountKey: "chequing",
     payeeName: "Bell Canada",
     categoryPath: "Bills & Utilities > Phone",
@@ -86,7 +118,7 @@ export const demoScheduledTransactions: DemoScheduledTransaction[] = [
     name: "Emergency Fund Transfer",
     accountKey: "chequing",
     payeeName: "Transfer",
-    categoryPath: "Salary",
+    categoryPath: "Transfers > Savings Contributions",
     amount: -500.0,
     frequency: "MONTHLY",
     dueDayOfMonth: 16,
@@ -95,7 +127,22 @@ export const demoScheduledTransactions: DemoScheduledTransaction[] = [
     transferAccountKey: "savings",
   },
   {
+    // The ledger's monthly RRSP contribution, so the retirement plan projects
+    // the rest of its year from a schedule.
+    name: "RRSP Contribution",
+    accountKey: "chequing",
+    payeeName: "Transfer",
+    categoryPath: "Transfers > RRSP Contributions",
+    amount: -250.0,
+    frequency: "MONTHLY",
+    dueDayOfMonth: 17,
+    autoPost: true,
+    isTransfer: true,
+    transferAccountKey: "rrsp_cash",
+  },
+  {
     name: "Car Insurance",
+    paymentWebsite: "https://www.avivacanada.com",
     accountKey: "chequing",
     payeeName: "Aviva Insurance",
     categoryPath: "Transportation > Car Insurance",
@@ -115,3 +162,6 @@ export const demoScheduledTransactions: DemoScheduledTransaction[] = [
     autoPost: true,
   },
 ];
+
+/** The scheduled bill the payroll deduction rules belong to. */
+export const DEMO_PAYROLL_BILL_NAME = "Salary";

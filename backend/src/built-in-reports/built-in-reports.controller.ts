@@ -7,6 +7,8 @@ import {
   ApiBearerAuth,
 } from "@nestjs/swagger";
 import { BuiltInReportsService } from "./built-in-reports.service";
+import { resolveYearOverYearWindow } from "./year-over-year-window";
+import { todayYMD } from "../common/date-utils";
 import type { WeekStartsOn } from "./income-expense-buckets";
 import {
   IncomeVsExpensesQueryDto,
@@ -20,6 +22,7 @@ import {
   MonthlySpendingTrendResponse,
   IncomeVsExpensesResponse,
   YearOverYearResponse,
+  YearOverYearQueryDto,
   WeekendVsWeekdayResponse,
   SpendingAnomaliesResponse,
   TaxSummaryResponse,
@@ -38,8 +41,10 @@ import {
   isRecurringExpenseRange,
   MonthlyCategoryBreakdownQueryDto,
 } from "./dto";
+import { AllowPat } from "../auth/pat-access/pat-access.decorator";
 
 @ApiTags("Built-in Reports")
+@AllowPat()
 @Controller("built-in-reports")
 @UseGuards(AuthGuard("jwt"))
 @ApiBearerAuth()
@@ -62,6 +67,8 @@ export class BuiltInReportsController {
         accountIds: query.accountIds,
         tagKey: query.tagKey,
         tagValue: query.tagValue,
+        categoryGroupIds: query.categoryGroupIds,
+        groupBy: query.groupBy,
       },
     );
   }
@@ -128,6 +135,9 @@ export class BuiltInReportsController {
         weekStartsOn: query.weekStartsOn as WeekStartsOn | undefined,
         tagKey: query.tagKey,
         transferScopeAccountIds: query.transferScopeAccountIds,
+        categoryGroupIds: query.categoryGroupIds,
+        groupBy: query.groupBy,
+        includeRealizedGains: query.includeRealizedGains,
       },
     );
   }
@@ -175,10 +185,12 @@ export class BuiltInReportsController {
   @ApiResponse({ status: 200, type: YearOverYearResponse })
   getYearOverYear(
     @Request() req,
-    @Query("yearsToCompare") yearsToCompare: string = "2",
+    @Query() query: YearOverYearQueryDto = {},
   ): Promise<YearOverYearResponse> {
-    const years = Math.min(Math.max(parseInt(yearsToCompare, 10) || 2, 1), 10);
-    return this.reportsService.getYearOverYear(req.user.id, years);
+    return this.reportsService.getYearOverYear(
+      req.user.id,
+      resolveYearOverYearWindow(query, Number(todayYMD().slice(0, 4))),
+    );
   }
 
   @Get("weekend-vs-weekday")
@@ -217,7 +229,7 @@ export class BuiltInReportsController {
     @Query("year") year: string,
   ): Promise<TaxSummaryResponse> {
     const safeYear = Math.min(
-      Math.max(parseInt(year, 10) || new Date().getFullYear(), 1900),
+      Math.max(parseInt(year, 10) || Number(todayYMD().slice(0, 4)), 1900),
       2100,
     );
     return this.reportsService.getTaxSummary(req.user.id, safeYear);
@@ -315,7 +327,12 @@ export class BuiltInReportsController {
       req.user.id,
       query.startDate,
       query.endDate,
-      { accountIds: query.accountIds },
+      {
+        accountIds: query.accountIds,
+        period: query.period,
+        tagKey: query.tagKey,
+        tagValue: query.tagValue,
+      },
     );
   }
 }

@@ -50,7 +50,8 @@
     "retry": "Intentar de nuevo",
     "nextFire": "Próximo recordatorio: {date}",
     "openTarget": "Abrir página relacionada",
-    "delegateUnavailable": "Vuelve a tu propia cuenta para gestionar los recordatorios."
+    "delegateUnavailable": "Vuelve a tu propia cuenta para gestionar los recordatorios.",
+    "eyebrow": "Notificaciones"
   },
   "billDue": {
     "titleOverdue": "{payee} vencido",
@@ -84,6 +85,7 @@
       "RATE_UNKNOWN": "un tipo del que depende aún no está publicado",
       "TERMS_INCOMPLETE": "las condiciones de la serie están incompletas",
       "PURCHASE_OUTSIDE_SALE_WINDOW": "una fecha de compra queda fuera del periodo de venta de la serie",
+      "PURCHASE_AFTER_MATURITY": "una fecha de compra es igual o posterior al vencimiento de la serie",
       "other": "no se puede calcular con los datos almacenados"
     },
     "benchmarkTitle": "{benchmark}: nueva observación {observation}",
@@ -99,6 +101,7 @@
       "observationNoPublisher": "La observación {observation} de {benchmark} no está almacenada: aún no se ha publicado o el feed no se ha vuelto a obtener. Actualice en la página del bono.",
       "terms": "Las condiciones de {series} están incompletas. Actualice la serie en la página del bono.",
       "purchase": "Una compra de {series} el {date} queda fuera de su periodo de venta ({from} a {to}). Corrija la fecha de compra.",
+      "purchaseAfterMaturity": "Una compra de {series} el {date} es igual o posterior a su vencimiento ({maturity}). Corrija la fecha de compra.",
       "lots": "Los lotes no se pueden derivar del libro de transacciones ({code}). Corrija el libro.",
       "lotsRow": "{action} del {date}: no se pueden derivar los lotes ({code}). Corrige la transacción.",
       "lotsRowSeries": "{action} del {date}: sin serie asignada ({code}). Elige la serie en esa transacción.",
@@ -117,7 +120,10 @@
     },
     "benchmarks": {
       "PL_CPI_GUS_YOY": "IPC, 12 meses (GUS)",
-      "PL_NBP_REFERENCE": "Tipo de referencia del NBP"
+      "PL_NBP_REFERENCE": "Tipo de referencia del NBP",
+      "US_CPI_U_NSA": "CPI-U, todos los componentes, sin ajuste estacional (BLS)",
+      "US_TBILL_13W_MMY": "Rendimiento de las letras del Tesoro a 13 semanas",
+      "US_I_BOND_INFLATION": "Tasa de inflación semestral de la Serie I (Tesoro)"
     }
   },
   "portfolioMovement": {
@@ -186,7 +192,9 @@
     "importedTitle": "{institution}: nuevas transacciones importadas",
     "importedMessage": "Transacciones importadas de {institution} por la sincronización diaria: {imported}.",
     "importedNoneTitle": "{institution}: sin transacciones nuevas",
-    "importedNoneMessage": "La sincronización diaria de {institution} no encontró transacciones nuevas."
+    "importedNoneMessage": "La sincronización diaria de {institution} no encontró transacciones nuevas.",
+    "duplicatesHeldTitle": "{institution}: posibles duplicados por revisar",
+    "duplicatesHeldMessage": "La sincronización diaria de {institution} retuvo transacciones que se parecen a otras que ya están en tus cuentas: {held}. Abre los ajustes de sincronización bancaria para decidir qué hacer con ellas."
   },
   "emailReceiptsAttention": {
     "title": "Los recibos de correo necesitan atención",
@@ -204,6 +212,14 @@
     "todayTitle": "{name}: la garantía vence hoy",
     "todayMessage": "La garantía de {name} vence hoy, {date}. Ábrala para revisar sus documentos o registrar una reclamación."
   },
+  "security": {
+    "oauthTitle": "Nueva aplicación conectada: {clientName}",
+    "oauthMessage": "A la aplicación {clientName} se le acaba de conceder acceso a su cuenta de Monize. Si no fue usted, cambie su contraseña ahora: así se revoca el acceso de todas las aplicaciones conectadas.",
+    "oauthConnectedTitle": "Nueva aplicación conectada a su cuenta de Monize",
+    "oauthConnectedMessage": "A una aplicación que se llama a sí misma {clientName} se le concedió acceso, y sus autorizaciones se envían a {destination}. Si no fue usted, revóquela en Ajustes, en «Aplicaciones conectadas».",
+    "relayTitle": "Una nueva conexión respondió a su chat de IA",
+    "relayMessage": "Una conexión que no había respondido antes a su chat de IA de Monize acaba de recoger una solicitud. Si no conectó este asistente, cambie su contraseña."
+  },
   "payrollDeduction": {
     "resetTitle": "{category}: confirme el máximo del próximo año",
     "resetMessage": "La deducción {category} en {bill} se reinicia el {date}. Actualice el máximo anual si cambia; de lo contrario vuelve a aplicarse {amount}."
@@ -211,5 +227,67 @@
   "shared": {
     "title": "Gastos compartidos",
     "message": "Hay novedades en un grupo compartido. Abre Monize para revisarlas."
+  },
+  "native": {
+    "payments": {
+      "title": "Recordatorio de pago",
+      "body": "Una factura o un pago programado requiere tu atención. Abre Monize para ver los detalles."
+    },
+    "budgets": {
+      "title": "Alerta de presupuesto",
+      "body": "Uno de tus presupuestos requiere tu atención. Abre Monize para ver los detalles."
+    },
+    "system": {
+      "title": "Aviso del sistema",
+      "body": "Monize tiene un aviso del sistema para ti. Abre la aplicación para ver los detalles."
+    },
+    "balances": {
+      "title": "Alerta de saldo",
+      "body": "El saldo de una cuenta ha cruzado un umbral que estableciste. Abre Monize para ver los detalles."
+    },
+    "investments": {
+      "title": "Movimiento de inversiones",
+      "body": "Tus inversiones se movieron hoy. Abre Monize para ver los detalles."
+    },
+    "strategies": {
+      "title": "Señal de estrategia",
+      "body": "Una de tus estrategias cambió su recomendación. Abre Monize para ver los detalles."
+    },
+    "bank_sync": {
+      "title": "Conexión bancaria",
+      "body": "Una conexión bancaria requiere tu atención. Abre Monize para ver los detalles."
+    },
+    "bank_sync_activity": {
+      "title": "Sincronización bancaria",
+      "body": "Tu sincronización bancaria tiene novedades. Abre Monize para ver los detalles."
+    },
+    "email_receipts": {
+      "title": "Los recibos de correo necesitan atención",
+      "body": "Algunos correos en su bandeja de entrada de recibos necesitan un perfil o una corrección. Abra Monize para más detalles."
+    },
+    "bonds": {
+      "title": "Aviso de bonos",
+      "body": "Uno de sus bonos tiene novedades. Abra Monize para ver los detalles."
+    },
+    "ai_review": {
+      "title": "Propuestas de revisión de IA",
+      "body": "Algunas propuestas de revisión de IA esperan su decisión. Abra Monize para ver los detalles."
+    },
+    "warranties": {
+      "title": "Recordatorio de garantía",
+      "body": "Una de sus garantías vence pronto. Abra Monize para ver los detalles."
+    },
+    "shared_expenses": {
+      "title": "Gastos compartidos",
+      "body": "Hay novedades en un grupo compartido. Abre Monize para revisarlas."
+    },
+    "security": {
+      "title": "Aviso de seguridad",
+      "body": "Ha cambiado algo en quién puede acceder a su cuenta de Monize. Abra Monize para ver los detalles."
+    },
+    "fallback": {
+      "title": "Monize",
+      "body": "Tienes una notificación nueva en Monize."
+    }
   }
 }

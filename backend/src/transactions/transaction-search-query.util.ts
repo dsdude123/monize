@@ -31,8 +31,9 @@ export const MAX_SEARCH_LENGTH = 200;
  * list is ordered so it never reads as the `sortBy` enum copied out.
  */
 export const SEARCH_SYNTAX_SUMMARY =
-  'Words ANDed; "phrase"; -x excludes; f:x contains, f:=x exact, * wildcard. ' +
-  "f: payee memo account tag amount cat date status ref is has. " +
+  'Words ANDed; "phrase"; -x excludes; f:x contains, f:=x exact, * wildcard, ' +
+  'f:="a"|"b" either. ' +
+  "f: payee memo account tag amount cat group date status ref is has. " +
   "#10=ref:=10; amount:>5; date:2026-03";
 export const MAX_SEARCH_TERMS = 12;
 
@@ -40,6 +41,7 @@ export type SearchField =
   | "payee"
   | "memo"
   | "cat"
+  | "group"
   | "tag"
   | "account"
   | "ref"
@@ -47,7 +49,17 @@ export type SearchField =
   | "date"
   | "status"
   | "is"
-  | "has";
+  | "has"
+  // The investment register's own fields (`docs/specs/advanced-search.md`
+  // section 15); the Transactions vocabulary does not recognise them.
+  | "symbol"
+  | "action"
+  | "quantity"
+  | "price";
+
+/** The fields that compare a number or a date rather than match text. */
+type ValueField = "amount" | "quantity" | "price" | "date";
+type EnumField = "status" | "is" | "has";
 
 export type SearchOp =
   | "contains"
@@ -73,6 +85,13 @@ export interface SearchTerm {
   value: string;
   /** `between` only: the inclusive upper bound. */
   valueTo?: string;
+  /**
+   * Text fields only: the alternatives of a value list (`f:="a"|"b"`), two
+   * or more, unescaped; the term matches when any one of them does, by the
+   * term's `op`. `value` is the first. Absent for a single value. Never
+   * holds a `*`: a list is `exact` or `contains`, never a glob.
+   */
+  values?: string[];
   negated: boolean;
   /** The term as typed, negation included, for the echo. */
   raw: string;
@@ -91,39 +110,95 @@ export interface ParsedSearch {
 
 export type SearchFormats = SearchTermPreferences;
 
-/** Reserved field names, aliases included, keyed lower-case. */
-const FIELD_NAMES: Readonly<Record<string, SearchField>> = {
-  payee: "payee",
-  memo: "memo",
-  desc: "memo",
-  cat: "cat",
-  category: "cat",
-  tag: "tag",
-  account: "account",
-  ref: "ref",
-  amount: "amount",
-  date: "date",
-  status: "status",
-  is: "is",
-  has: "has",
-};
-
-const TEXT_FIELDS: ReadonlySet<SearchField> = new Set([
-  "payee",
-  "memo",
-  "cat",
-  "tag",
-  "account",
-  "ref",
-]);
+/**
+ * What one search surface understands: its field names (aliases included,
+ * keyed lower-case), which of them are text, which compare numbers, the
+ * accepted values of its enum fields, and whether `#value` is a reference.
+ * The grammar (section 4.1) is the same on every surface; only this differs.
+ */
+export interface SearchVocabulary {
+  readonly fieldNames: Readonly<Record<string, SearchField>>;
+  readonly textFields: ReadonlySet<SearchField>;
+  readonly numberFields: ReadonlySet<SearchField>;
+  readonly enumValues: Readonly<Partial<Record<EnumField, readonly string[]>>>;
+  /** `#10` reads as `ref:=10`; without it `#10` is a bare term, malformed. */
+  readonly hashReference: boolean;
+}
 
 /** The accepted values of each enum field, lower-case. */
 export const SEARCH_ENUM_VALUES: Readonly<
   Record<"status" | "is" | "has", readonly string[]>
 > = {
   status: ["cleared", "reconciled", "unreconciled", "void"],
-  is: ["transfer", "split", "uncategorized"],
+  is: ["transfer", "split", "uncategorized", "provisional"],
   has: ["attachment", "warranty", "ref", "memo", "tag"],
+};
+
+/** The Transactions register's vocabulary (sections 4.1 and 4.2). */
+export const TRANSACTION_SEARCH_VOCABULARY: SearchVocabulary = {
+  fieldNames: {
+    payee: "payee",
+    memo: "memo",
+    desc: "memo",
+    cat: "cat",
+    category: "cat",
+    group: "group",
+    tag: "tag",
+    account: "account",
+    ref: "ref",
+    amount: "amount",
+    date: "date",
+    status: "status",
+    is: "is",
+    has: "has",
+  },
+  textFields: new Set([
+    "payee",
+    "memo",
+    "cat",
+    "group",
+    "tag",
+    "account",
+    "ref",
+  ]),
+  numberFields: new Set(["amount"]),
+  enumValues: SEARCH_ENUM_VALUES,
+  hashReference: true,
+};
+
+/** The accepted values of the investment register's enum fields. */
+export const INVESTMENT_SEARCH_ENUM_VALUES: Readonly<
+  Record<"status" | "has", readonly string[]>
+> = {
+  status: SEARCH_ENUM_VALUES.status,
+  has: ["fees", "taxes", "charges", "memo"],
+};
+
+/**
+ * The investment register's vocabulary (section 15): the same grammar over a
+ * trade's own fields. A trade has no payee, category, tag or reference.
+ */
+export const INVESTMENT_SEARCH_VOCABULARY: SearchVocabulary = {
+  fieldNames: {
+    symbol: "symbol",
+    security: "symbol",
+    action: "action",
+    memo: "memo",
+    desc: "memo",
+    account: "account",
+    amount: "amount",
+    quantity: "quantity",
+    qty: "quantity",
+    shares: "quantity",
+    price: "price",
+    date: "date",
+    status: "status",
+    has: "has",
+  },
+  textFields: new Set(["symbol", "action", "memo", "account"]),
+  numberFields: new Set(["amount", "quantity", "price"]),
+  enumValues: INVESTMENT_SEARCH_ENUM_VALUES,
+  hashReference: false,
 };
 
 type Comparator = "gt" | "gte" | "lt" | "lte";
@@ -141,6 +216,11 @@ interface RawToken {
   value: string;
   /** The value was written in quotes. */
   quoted: boolean;
+  /**
+   * Set when the value was a list of quoted values joined by `|` with no
+   * space (`"a"|"b"`): every value, the first included.
+   */
+  values?: string[];
 }
 
 /**
@@ -206,12 +286,41 @@ function readValue(
 }
 
 /**
+ * Reads a qualifier's value at `start`: one value, or a list of quoted values
+ * joined by `|` with nothing between them (`"a"|"b"|"c"`). Only a closed
+ * quote followed by `|"` continues a list, so an unquoted `|` stays part of
+ * a word (`memo:a|b` still contains "a|b"), as before lists existed.
+ */
+function readQualifierValue(
+  input: string,
+  start: number,
+): { value: string; end: number; quoted: boolean; values?: string[] } {
+  const first = readValue(input, start);
+  if (!first.quoted) return first;
+  const values = [first.value];
+  let end = first.end;
+  while (
+    input[end - 1] === '"' &&
+    input[end] === "|" &&
+    input[end + 1] === '"'
+  ) {
+    const next = readQuoted(input, end + 2);
+    values.push(next.value);
+    end = next.end;
+  }
+  return values.length > 1
+    ? { value: first.value, end, quoted: true, values }
+    : first;
+}
+
+/**
  * Matches `field:` with a reserved field name at `start`, returning the field
  * and the index just after the colon.
  */
 function readFieldPrefix(
   input: string,
   start: number,
+  vocabulary: SearchVocabulary,
 ): { field: SearchField; end: number } | null {
   let i = start;
   while (i < input.length && /[A-Za-z]/.test(input[i])) i += 1;
@@ -219,8 +328,9 @@ function readFieldPrefix(
   // An own-property lookup: `constructor:` must not resolve through the
   // prototype of a plain object and be read as a field.
   const name = input.slice(start, i).toLowerCase();
-  const field = Object.prototype.hasOwnProperty.call(FIELD_NAMES, name)
-    ? FIELD_NAMES[name]
+  const names = vocabulary.fieldNames;
+  const field = Object.prototype.hasOwnProperty.call(names, name)
+    ? names[name]
     : undefined;
   return field ? { field, end: i + 1 } : null;
 }
@@ -240,7 +350,7 @@ function readOperator(
 }
 
 /** Splits the input into raw terms (plan section 4.1). */
-function tokenize(input: string): RawToken[] {
+function tokenize(input: string, vocabulary: SearchVocabulary): RawToken[] {
   const tokens: RawToken[] = [];
   let i = 0;
   while (i < input.length) {
@@ -266,19 +376,20 @@ function tokenize(input: string): RawToken[] {
     let token: Omit<RawToken, "raw" | "negated">;
     let end: number;
 
-    const fieldPrefix = readFieldPrefix(input, i);
+    const fieldPrefix = readFieldPrefix(input, i, vocabulary);
     if (input[i] === '"') {
       const read = readQuoted(input, i + 1);
       token = { value: read.value, quoted: true };
       end = read.end;
     } else if (fieldPrefix) {
       const op = readOperator(input, fieldPrefix.end);
-      const read = readValue(input, op.end);
+      const read = readQualifierValue(input, op.end);
       token = {
         field: fieldPrefix.field,
         operator: op.operator,
         value: read.value,
         quoted: read.quoted,
+        ...(read.values ? { values: read.values } : {}),
       };
       end = read.end;
     } else if (
@@ -349,13 +460,43 @@ function textTerm(token: RawToken, field: SearchField): SearchTerm | null {
   return { field, op, value, negated: token.negated, raw: token.raw };
 }
 
+/**
+ * A text field's value list (`f:="a"|"b"`): any one alternative matches.
+ * Blank alternatives are dropped; a list left with one value is that single
+ * value, and with none it is empty. A `*` in any alternative, a comparator,
+ * or a field that is not text cannot be read as a list: null, so the term is
+ * kept as malformed text.
+ */
+function listTerm(
+  token: RawToken,
+  field: SearchField,
+  vocabulary: SearchVocabulary,
+): SearchTerm | null {
+  const values = (token.values ?? []).filter((v) => v.trim() !== "");
+  if (!vocabulary.textFields.has(field)) return null;
+  if (values.some((v) => v.includes("*"))) return null;
+  if (token.operator && token.operator !== "=") return null;
+  if (values.length === 0) return emptyTerm(token, field);
+  const op: SearchOp = token.operator === "=" ? "exact" : "contains";
+  const term: SearchTerm = {
+    field,
+    op,
+    value: values[0],
+    negated: token.negated,
+    raw: token.raw,
+  };
+  if (values.length > 1) term.values = values;
+  return term;
+}
+
 function enumTerm(
   token: RawToken,
-  field: "status" | "is" | "has",
+  field: EnumField,
+  vocabulary: SearchVocabulary,
 ): SearchTerm | null {
   if (token.operator && token.operator !== "=") return null;
   const value = token.value.trim().toLowerCase();
-  if (!SEARCH_ENUM_VALUES[field].includes(value)) return null;
+  if (!(vocabulary.enumValues[field] ?? []).includes(value)) return null;
   return { field, op: "eq", value, negated: token.negated, raw: token.raw };
 }
 
@@ -410,7 +551,7 @@ function splitRange(value: string): { from: string; to: string } | null {
  */
 function valueTerm(
   token: RawToken,
-  field: "amount" | "date",
+  field: ValueField,
   read: (text: string) => { start: string; end: string } | null,
   compare: (a: string, b: string) => number,
 ): SearchTerm | null {
@@ -423,7 +564,7 @@ function valueTerm(
     // An amount is a magnitude, so a range of two negatives written in
     // natural order (`-100..-50`) names its larger magnitude first.
     const bothNegative =
-      field === "amount" &&
+      field !== "date" &&
       range.from.startsWith("-") &&
       range.to.startsWith("-");
     const fromText = bothNegative ? range.to : range.from;
@@ -457,8 +598,14 @@ function valueTerm(
   }
 }
 
-function toTerm(token: RawToken, formats: SearchFormats): SearchTerm {
+function toTerm(
+  token: RawToken,
+  formats: SearchFormats,
+  vocabulary: SearchVocabulary,
+): SearchTerm {
   if (token.hash) {
+    // A surface with no reference reads `#10` as the text it is, flagged.
+    if (!vocabulary.hashReference) return malformed(token, formats);
     if (token.value.trim() === "") return emptyTerm(token, "ref");
     return {
       field: "ref",
@@ -471,17 +618,20 @@ function toTerm(token: RawToken, formats: SearchFormats): SearchTerm {
 
   const field = token.field;
   if (!field) return anyTerm(token.value, token.raw, token.negated, formats);
+  if (token.values) {
+    return listTerm(token, field, vocabulary) ?? malformed(token, formats);
+  }
   if (token.value.trim() === "") return emptyTerm(token, field);
 
   let term: SearchTerm | null;
-  if (TEXT_FIELDS.has(field)) {
+  if (vocabulary.textFields.has(field)) {
     term = textTerm(token, field);
   } else if (field === "status" || field === "is" || field === "has") {
-    term = enumTerm(token, field);
-  } else if (field === "amount") {
+    term = enumTerm(token, field, vocabulary);
+  } else if (vocabulary.numberFields.has(field)) {
     term = valueTerm(
       token,
-      "amount",
+      field as ValueField,
       (text) => {
         const amount = readAmount(text, formats);
         if (amount === null) return null;
@@ -509,9 +659,10 @@ function toTerm(token: RawToken, formats: SearchFormats): SearchTerm {
 export function parseTransactionSearch(
   raw: string,
   formats: SearchFormats = {},
+  vocabulary: SearchVocabulary = TRANSACTION_SEARCH_VOCABULARY,
 ): ParsedSearch {
   const input = (raw ?? "").slice(0, MAX_SEARCH_LENGTH);
-  const tokens = tokenize(input);
+  const tokens = tokenize(input, vocabulary);
   if (tokens.length > MAX_SEARCH_TERMS) {
     throw new BadRequestException(
       tr(
@@ -521,5 +672,57 @@ export function parseTransactionSearch(
       ),
     );
   }
-  return { terms: tokens.map((token) => toTerm(token, formats)) };
+  return {
+    terms: tokens.map((token) => toTerm(token, formats, vocabulary)),
+  };
+}
+
+/**
+ * The investment register's search string, read with the same grammar and
+ * the investment vocabulary (section 15).
+ */
+export function parseInvestmentSearch(
+  raw: string,
+  formats: SearchFormats = {},
+): ParsedSearch {
+  return parseTransactionSearch(raw, formats, INVESTMENT_SEARCH_VOCABULARY);
+}
+
+/**
+ * Whether a register search narrows its rows at all: a search holding only
+ * empty terms (`ref:`) adds no condition. Takes the raw string as the bulk
+ * and analytics paths carry it, or the parsed terms as the listing does
+ * (`searchNarrows` in apply-transaction-search.ts reads parsed terms only).
+ */
+export function registerSearchNarrows(
+  search: string | ParsedSearch | undefined,
+): boolean {
+  if (search === undefined) return false;
+  if (typeof search === "string" && !search.trim()) return false;
+  const parsed =
+    typeof search === "string" ? parseTransactionSearch(search) : search;
+  return parsed.terms.some((term) => term.ignored !== "empty");
+}
+
+/**
+ * Whether a register search lists only transfers: it holds an `is:transfer`
+ * term, and terms are AND-ed, so every split it lists is listed by its
+ * transfer line alone (INV-REPORT-006). A bulk recategorization through such
+ * a view rewrites none of a split's category lines
+ * (docs/specs/split-bulk-update.md I2).
+ */
+export function searchSelectsTransfersOnly(
+  search: string | ParsedSearch | undefined,
+): boolean {
+  if (search === undefined) return false;
+  if (typeof search === "string" && !search.trim()) return false;
+  const parsed =
+    typeof search === "string" ? parseTransactionSearch(search) : search;
+  return parsed.terms.some(
+    (term) =>
+      term.field === "is" &&
+      term.value === "transfer" &&
+      !term.negated &&
+      term.ignored === undefined,
+  );
 }
