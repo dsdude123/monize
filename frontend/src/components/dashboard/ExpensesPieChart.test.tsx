@@ -41,10 +41,15 @@ vi.mock('@/hooks/useWidgetConfig', () => ({
 vi.mock('recharts', () => ({
   ResponsiveContainer: ({ children }: any) => <div data-testid="responsive-container">{children}</div>,
   PieChart: ({ children }: any) => <div data-testid="pie-chart">{children}</div>,
-  Pie: ({ data, onClick }: any) => (
+  Pie: ({ data, dataKey, onClick }: any) => (
     <div data-testid="pie" style={{ display: 'none' }}>
       {data?.map((d: any, i: number) => (
-        <button key={i} data-testid={`pie-slice-${d.name}`} onClick={() => onClick?.(d, i)} />
+        <button
+          key={i}
+          data-testid={`pie-slice-${d.name}`}
+          data-weight={typeof dataKey === 'function' ? dataKey(d) : d[dataKey]}
+          onClick={() => onClick?.(d, i)}
+        />
       ))}
     </div>
   ),
@@ -122,6 +127,15 @@ describe('ExpensesPieChart', () => {
     expect(screen.getByText('1M')).toBeInTheDocument();
   });
 
+  it('says the report failed to load, not that there is no spending', async () => {
+    mockGetSpendingByCategory.mockRejectedValue(new Error('500'));
+    await act(async () => {
+      render(<ExpensesPieChart accounts={[]} isLoading={false} />);
+    });
+    expect(screen.getByText(/Couldn't load your spending by category/)).toBeInTheDocument();
+    expect(screen.queryByText('No expense data for this period.')).not.toBeInTheDocument();
+  });
+
   it('renders empty state when the report finds no spending', async () => {
     await renderChart(report([]));
     await waitFor(() => {
@@ -142,6 +156,64 @@ describe('ExpensesPieChart', () => {
     expect(screen.getByTestId('pie-slice-Transport')).toBeInTheDocument();
     expect(screen.getByText('Food')).toBeInTheDocument();
     expect(screen.getByText('Transport')).toBeInTheDocument();
+  });
+
+  it('draws the supplied shares even when the rounded currency amounts match', async () => {
+    await renderChart(report([
+      { ...category('one', 'First', 1), percentage: 50.2 },
+      { ...category('two', 'Second', 1), percentage: 49.8 },
+    ], { netSpending: true }));
+    expect(screen.getByTestId('pie-slice-First')).toHaveAttribute('data-weight', '50.2');
+    expect(screen.getByTestId('pie-slice-Second')).toHaveAttribute('data-weight', '49.8');
+  });
+
+  it('keeps every returned group visible for a refund-dominated period', async () => {
+    await renderChart(report([
+      category('cat1', 'Food', 30), category('cat2', 'Clothes', -50),
+      category('cat3', 'Travel', 0),
+    ], { netSpending: true }));
+    expect(screen.queryByTestId('pie-chart')).not.toBeInTheDocument();
+    for (const amount of ['$30.00', '$-50.00', '$0.00', '$-20.00']) {
+      expect(screen.getByText(amount)).toBeInTheDocument();
+    }
+    expect(screen.queryAllByText(/%/)).toHaveLength(0);
+  });
+
+  it('still draws the donut when one category nets to a refund (#2844)', async () => {
+    // The server withholds every share once any category is negative; the
+    // categories that are spending still make a chart.
+    await renderChart(report([
+      category('food', 'Food', 60), category('fuel', 'Fuel', 40),
+      category('travel', 'Travel', 0), category('clothes', 'Clothes', -25),
+    ], { netSpending: true }));
+
+    expect(screen.getByTestId('pie-slice-Food')).toHaveAttribute('data-weight', '60');
+    expect(screen.getByTestId('pie-slice-Fuel')).toHaveAttribute('data-weight', '40');
+    expect(screen.getByTestId('pie-slice-Travel')).toBeInTheDocument();
+    expect(screen.queryByTestId('pie-slice-Clothes')).not.toBeInTheDocument();
+    // Listed beneath, so the slices and the refunds reconcile to the net total.
+    expect(screen.getByText('Net refunds')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Clothes/ })).toHaveTextContent('$-25.00');
+    expect(screen.getByText('$75.00')).toBeInTheDocument();
+    expect(screen.queryAllByText(/%/)).toHaveLength(0);
+  });
+
+  it('opens the transactions for a category listed as a net refund', async () => {
+    await renderChart(report([category('food', 'Food', 60), category('clothes', 'Clothes', -25)], { netSpending: true }));
+    fireEvent.click(screen.getByRole('button', { name: /Clothes/ }));
+    expect(mockPush).toHaveBeenCalledWith(expect.stringContaining('categoryIds=clothes'));
+  });
+
+  it('does not let the Other slice conceal a refund in an otherwise positive period', async () => {
+    const positive = Array.from({ length: 12 }, (_, i) => category(String(i), `Category ${i}`, 10));
+    await renderChart(report([...positive, category('credit', 'Clothes', -1)], { netSpending: true }));
+
+    expect(screen.getByTestId('pie-chart')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Clothes/ })).toHaveTextContent('$-1.00');
+    expect(screen.queryByTestId('pie-slice-Clothes')).not.toBeInTheDocument();
+    // Other holds the positive tail alone: one category at 10, not 10 - 1.
+    expect(screen.getByTestId('pie-slice-Other')).toHaveAttribute('data-weight', '10');
+    expect(screen.getByText('$119.00')).toBeInTheDocument();
   });
 
   it('shows each category total beside its legend row', async () => {
@@ -296,12 +368,15 @@ describe('ExpensesPieChart', () => {
   // --- drill-down --------------------------------------------------------
 
   it('opens the transactions for a clicked slice, scoped to the window', async () => {
+    widgetConfig.current = { ...widgetConfig.current, accountIds: ['checking', 'savings'] };
     await renderChart(report([category('cat1', 'Food', 50)]));
     fireEvent.click(screen.getByTestId('pie-slice-Food'));
 
     expect(mockPush).toHaveBeenCalledWith(
       expect.stringContaining('categoryIds=cat1'),
     );
+    const params = new URLSearchParams(mockPush.mock.lastCall![0].split('?')[1]);
+    expect(params.get('accountIds')).toBe('checking,savings');
     expect(mockPush).toHaveBeenCalledWith(expect.stringContaining('endDate='));
   });
 

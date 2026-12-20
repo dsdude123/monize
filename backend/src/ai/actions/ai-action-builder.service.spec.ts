@@ -17,6 +17,7 @@ import {
   UpdateInvestmentTransactionPreview,
   DeleteInvestmentTransactionPreview,
 } from "../../securities/investment-transactions.service";
+import { InvestmentChargeKind } from "../../securities/entities/investment-transaction-charge.entity";
 import { InvestmentAction } from "../../securities/entities/investment-transaction.entity";
 
 describe("AiActionBuilderService", () => {
@@ -28,6 +29,85 @@ describe("AiActionBuilderService", () => {
     builder = new AiActionBuilderService(
       signing as unknown as AiActionSigningService,
     );
+  });
+
+  it("signs a foreign-currency entry's figures and shows its rate source only on the card", () => {
+    const preview: CreateTransactionPreview = {
+      accountId: "a1",
+      accountName: "Checking",
+      amount: -110,
+      transactionDate: "2025-01-15",
+      payeeId: null,
+      payeeName: null,
+      payeeMatched: false,
+      payeeWillBeCreated: false,
+      categoryId: null,
+      categoryName: null,
+      description: null,
+      currencyCode: "USD",
+      originalAmount: -100,
+      originalCurrencyCode: "EUR",
+      exchangeRate: 1.1,
+      exchangeRateSource: "derived",
+    };
+    const single = builder.buildCreateTransaction("u1", preview);
+    const bulk = builder.buildCreateTransactions(
+      "u1",
+      [preview],
+      [transactionPreviewRow(preview)],
+    );
+    const figures = {
+      originalAmount: -100,
+      originalCurrencyCode: "EUR",
+      exchangeRate: 1.1,
+    };
+    expect(single.descriptor).toMatchObject(figures);
+    expect(single.descriptor).not.toHaveProperty("exchangeRateSource");
+    expect(single.preview).toMatchObject({
+      ...figures,
+      exchangeRateSource: "derived",
+    });
+    expect((bulk.descriptor as { rows: unknown[] }).rows[0]).toMatchObject(
+      figures,
+    );
+    expect(bulk.preview.rows?.[0]).toMatchObject({
+      exchangeRateSource: "derived",
+    });
+
+    const edit = builder.buildUpdateTransaction("u1", {
+      ...preview,
+      transactionId: "t1",
+      isReconciled: false,
+      originalAmount: null,
+      originalCurrencyCode: null,
+      exchangeRate: 1,
+      exchangeRateSource: undefined,
+    } as UpdateTransactionPreview);
+    expect(edit.descriptor).toMatchObject({
+      originalAmount: null,
+      originalCurrencyCode: null,
+      exchangeRate: 1,
+    });
+    expect(edit.preview).toMatchObject({ originalCurrencyCode: null });
+  });
+
+  it("signs no foreign-currency field for an ordinary entry", () => {
+    const action = builder.buildCreateTransaction("u1", {
+      accountId: "a1",
+      accountName: "Checking",
+      amount: -50,
+      transactionDate: "2025-01-15",
+      payeeId: null,
+      payeeName: null,
+      payeeMatched: false,
+      payeeWillBeCreated: false,
+      categoryId: null,
+      categoryName: null,
+      description: null,
+      currencyCode: "USD",
+    });
+    expect(action.descriptor).not.toHaveProperty("originalCurrencyCode");
+    expect(action.descriptor).not.toHaveProperty("exchangeRate");
   });
 
   it("builds a signed create_transaction action from a preview", () => {
@@ -290,6 +370,28 @@ describe("AiActionBuilderService", () => {
       securityName: "Apple Inc.",
       securityType: "ETF",
     });
+    expect(action.descriptor).not.toHaveProperty("isActive");
+    expect(action.preview).not.toHaveProperty("isActive");
+  });
+
+  it("signs and shows the active state an update_security sets", () => {
+    const action = builder.buildUpdateSecurity("u1", {
+      securityId: "s9",
+      symbol: "OLD",
+      name: "Old Fund",
+      securityType: null,
+      exchange: null,
+      currencyCode: "CAD",
+      isFavourite: false,
+      isActive: false,
+      countryWeightings: null,
+      assetWeightings: null,
+    });
+
+    // Signing covers the flag, so a card cannot be flipped after approval.
+    expect(action.descriptor).toMatchObject({ isActive: false });
+    expect(signing.sign).toHaveBeenCalledWith(action.descriptor);
+    expect(action.preview).toMatchObject({ isActive: false });
   });
 
   it("builds a delete_security action", () => {
@@ -335,6 +437,11 @@ describe("AiActionBuilderService", () => {
       description: null,
       bondInstrumentId: null,
       bondSeriesCode: null,
+      charges: null,
+      incomeCategoryId: null,
+      grossAmount: null,
+      chargeLines: [],
+      incomeCategoryName: null,
       redemptionSplit: null,
     };
 
@@ -369,6 +476,85 @@ describe("AiActionBuilderService", () => {
       scheduledName: "Monthly VTI",
       scheduledDueDate: "2025-03-04",
     });
+  });
+
+  it("signs a dividend's stated lines and income category, and shows each line, the gross and the category on the card", () => {
+    const taxLine = {
+      kind: InvestmentChargeKind.TAX,
+      amount: 1.5,
+      categoryId: "cat-wht",
+      memo: null,
+    };
+    const preview: CreateInvestmentTransactionPreview = {
+      accountId: "acc1",
+      accountName: "Brokerage",
+      accountCurrency: "USD",
+      action: InvestmentAction.DIVIDEND,
+      transactionDate: "2025-03-03",
+      securityId: "s1",
+      symbol: "VTI",
+      securityName: "Vanguard Total",
+      securityCurrency: "USD",
+      fundingAccountId: null,
+      quantity: null,
+      price: 10,
+      commission: 1.5,
+      accruedInterest: 0,
+      exchangeRate: 1,
+      totalAmount: 8.5,
+      cashAccountName: "Brokerage Cash",
+      cashCurrency: "USD",
+      cashAmount: 8.5,
+      description: null,
+      bondInstrumentId: null,
+      bondSeriesCode: null,
+      charges: [{ ...taxLine, needsReview: false }],
+      incomeCategoryId: "cat-div",
+      grossAmount: 10,
+      chargeLines: [{ ...taxLine, categoryName: "Withholding" }],
+      incomeCategoryName: "Dividends",
+      statedCharges: [taxLine],
+      statedIncomeCategoryId: "cat-div",
+      redemptionSplit: null,
+    };
+
+    const single = builder.buildCreateInvestmentTransaction("u1", preview);
+    expect(single.descriptor).toMatchObject({
+      commission: 1.5,
+      charges: [taxLine],
+      incomeCategoryId: "cat-div",
+    });
+    expect(single.preview).toMatchObject({
+      grossAmount: 10,
+      totalAmount: 8.5,
+      incomeCategoryName: "Dividends",
+      chargeLines: [{ kind: "TAX", amount: 1.5, categoryName: "Withholding" }],
+    });
+
+    const edit = builder.buildUpdateInvestmentTransaction("u1", {
+      ...preview,
+      transactionId: "t1",
+    });
+    expect(edit.descriptor).toMatchObject({
+      charges: [taxLine],
+      incomeCategoryId: "cat-div",
+    });
+    expect(edit.preview.chargeLines).toHaveLength(1);
+
+    const bulk = builder.buildCreateInvestmentTransactions("u1", [preview], []);
+    expect(bulk.descriptor).toMatchObject({
+      rows: [{ charges: [taxLine], incomeCategoryId: "cat-div" }],
+    });
+
+    // A card whose request stated neither signs neither: the commit resolves
+    // the commission against the row's lines as the preview did.
+    const legacy = builder.buildCreateInvestmentTransaction("u1", {
+      ...preview,
+      statedCharges: undefined,
+      statedIncomeCategoryId: undefined,
+    });
+    expect(legacy.descriptor).not.toHaveProperty("charges");
+    expect(legacy.descriptor).not.toHaveProperty("incomeCategoryId");
   });
 
   it("builds a bulk create_transactions action: signed rows are the valid ones, preview rows include flagged", () => {
@@ -419,6 +605,44 @@ describe("AiActionBuilderService", () => {
     expect(signing.sign).toHaveBeenCalledWith(action.descriptor);
   });
 
+  it("signs a bulk row's split lines and drops its parent category", () => {
+    const base: CreateTransactionPreview = {
+      accountId: "a1",
+      accountName: "Checking",
+      amount: -100,
+      transactionDate: "2025-01-15",
+      payeeId: null,
+      payeeName: null,
+      payeeMatched: false,
+      payeeWillBeCreated: false,
+      categoryId: "c-parent",
+      categoryName: "Parent",
+      description: null,
+      currencyCode: "USD",
+    };
+    const lines = [
+      { categoryId: "c1", categoryName: "Dining", amount: -60, memo: null },
+      { categoryId: "c2", categoryName: "Fuel", amount: -40, memo: "tip" },
+    ];
+
+    const action = builder.buildCreateTransactions(
+      "u1",
+      [base, base],
+      [],
+      [lines, undefined],
+    );
+
+    if (action.descriptor.type !== "create_transactions") throw new Error();
+    const [split, plain] = action.descriptor.rows;
+    expect(split.categoryId).toBeNull();
+    expect(split.splits).toEqual([
+      { categoryId: "c1", amount: -60, memo: null },
+      { categoryId: "c2", amount: -40, memo: "tip" },
+    ]);
+    expect(plain.categoryId).toBe("c-parent");
+    expect(plain.splits).toBeUndefined();
+  });
+
   it("carries the resolved series into the signed descriptor and its code onto the card (INV-BOND-007)", () => {
     const preview: CreateInvestmentTransactionPreview = {
       accountId: "acc1",
@@ -443,6 +667,11 @@ describe("AiActionBuilderService", () => {
       description: null,
       bondInstrumentId: "11111111-1111-5111-8111-111111111111",
       bondSeriesCode: "EDO1036",
+      charges: null,
+      incomeCategoryId: null,
+      grossAmount: null,
+      chargeLines: [],
+      incomeCategoryName: null,
       redemptionSplit: null,
     };
     const single = builder.buildCreateInvestmentTransaction("u1", preview);
@@ -490,6 +719,11 @@ describe("AiActionBuilderService", () => {
       description: null,
       bondInstrumentId: "11111111-1111-5111-8111-111111111111",
       bondSeriesCode: "EDO0423",
+      charges: null,
+      incomeCategoryId: null,
+      grossAmount: null,
+      chargeLines: [],
+      incomeCategoryName: null,
       redemptionSplit: {
         principal: 1000,
         interest: 470.5,
@@ -548,6 +782,11 @@ describe("AiActionBuilderService", () => {
       description: null,
       bondInstrumentId: null,
       bondSeriesCode: null,
+      charges: null,
+      incomeCategoryId: null,
+      grossAmount: null,
+      chargeLines: [],
+      incomeCategoryName: null,
       redemptionSplit: null,
     };
 
@@ -586,6 +825,7 @@ describe("AiActionBuilderService", () => {
       description: "edited",
       currencyCode: "USD",
       isReconciled: true,
+      revision: "2026-01-01T00:00:00.000000",
     };
 
     const action = builder.buildUpdateTransaction("u1", preview);
@@ -629,6 +869,7 @@ describe("AiActionBuilderService", () => {
       description: null,
       currencyCode: "USD",
       isReconciled: false,
+      revision: "2026-01-01T00:00:00.000000",
     };
 
     const plain = builder.buildUpdateTransaction("u1", preview);
@@ -643,6 +884,119 @@ describe("AiActionBuilderService", () => {
     );
     expect(answering.descriptor).toMatchObject({ aiReviewRequestId: "r1" });
     expect(signing.sign).toHaveBeenLastCalledWith(answering.descriptor);
+  });
+
+  it("signs the preview's revision on an edit card, and none on a tag-only card", () => {
+    const base: UpdateTransactionPreview = {
+      transactionId: "t1",
+      accountId: "a1",
+      accountName: "Checking",
+      amount: -75,
+      transactionDate: "2025-04-01",
+      payeeId: null,
+      payeeName: null,
+      payeeMatched: false,
+      payeeWillBeCreated: false,
+      categoryId: null,
+      categoryName: null,
+      description: null,
+      currencyCode: "USD",
+      isReconciled: false,
+      revision: "2026-01-01T00:00:00.123456",
+    };
+    expect(builder.buildUpdateTransaction("u1", base).descriptor).toMatchObject(
+      { expectedRevision: "2026-01-01T00:00:00.123456" },
+    );
+    expect(
+      builder.buildUpdateTransaction("u1", { ...base, tagsOnly: true })
+        .descriptor,
+    ).not.toHaveProperty("expectedRevision");
+  });
+
+  it("signs a tag-only edit's removals and its tagsOnly mark, and shows the names", () => {
+    const preview: UpdateTransactionPreview = {
+      transactionId: "t1",
+      accountId: "a1",
+      accountName: "Checking",
+      amount: -75,
+      transactionDate: "2025-04-01",
+      payeeId: null,
+      payeeName: null,
+      payeeMatched: false,
+      payeeWillBeCreated: false,
+      categoryId: null,
+      categoryName: null,
+      description: null,
+      currencyCode: "USD",
+      isReconciled: false,
+      revision: "2026-01-01T00:00:00.000000",
+      removeTagIds: ["tag-o"],
+      removeTagNames: ["Old"],
+      tagsOnly: true,
+    };
+
+    const action = builder.buildUpdateTransaction("u1", preview);
+
+    expect(action.descriptor).toMatchObject({
+      removeTagIds: ["tag-o"],
+      tagsOnly: true,
+    });
+    expect(action.descriptor).not.toHaveProperty("removeTagNames");
+    expect(action.preview).toMatchObject({ removeTagNames: ["Old"] });
+    expect(action.preview).not.toHaveProperty("removeTagIds");
+    expect(signing.sign).toHaveBeenLastCalledWith(action.descriptor);
+  });
+
+  it("signs the split lines' tag changes by id and shows them by name", () => {
+    const preview: UpdateTransactionPreview = {
+      transactionId: "t1",
+      accountId: "a1",
+      accountName: "Checking",
+      amount: -75,
+      transactionDate: "2025-04-01",
+      payeeId: null,
+      payeeName: null,
+      payeeMatched: false,
+      payeeWillBeCreated: false,
+      categoryId: null,
+      categoryName: null,
+      description: null,
+      currencyCode: "USD",
+      isReconciled: false,
+      revision: "2026-01-01T00:00:00.000000",
+      splitTagChanges: [
+        {
+          splitId: "s1",
+          categoryName: "Groceries",
+          amount: -50,
+          memo: null,
+          tagNames: ["Trip"],
+          newTagNames: ["Trip"],
+          removeTagIds: ["tag-o"],
+          removeTagNames: ["Old"],
+        },
+      ],
+      tagsOnly: true,
+    };
+
+    const action = builder.buildUpdateTransaction("u1", preview);
+
+    expect(action.descriptor).toMatchObject({
+      splitTagChanges: [
+        { splitId: "s1", tagNames: ["Trip"], removeTagIds: ["tag-o"] },
+      ],
+      tagsOnly: true,
+    });
+    expect(action.preview.splitTagChanges).toEqual([
+      {
+        categoryName: "Groceries",
+        amount: -50,
+        tagNames: ["Trip"],
+        newTagNames: ["Trip"],
+        removeTagNames: ["Old"],
+      },
+    ]);
+    expect(signing.sign).toHaveBeenLastCalledWith(action.descriptor);
   });
 
   it("signs the tag names an update adds, and shows which of them are new", () => {
@@ -661,6 +1015,7 @@ describe("AiActionBuilderService", () => {
       description: "d",
       currencyCode: "USD",
       isReconciled: false,
+      revision: "2026-01-01T00:00:00.000000",
       tagNames: ["Allegro", "Gifts"],
       newTagNames: ["Gifts"],
     };
@@ -692,6 +1047,7 @@ describe("AiActionBuilderService", () => {
       description: "d",
       currencyCode: "USD",
       isReconciled: false,
+      revision: "2026-01-01T00:00:00.000000",
       referenceNumber: "EX-1",
     };
     const action = builder.buildUpdateTransaction("u1", preview);
@@ -721,6 +1077,7 @@ describe("AiActionBuilderService", () => {
       description: "d",
       currencyCode: "USD",
       isReconciled: false,
+      revision: "2026-01-01T00:00:00.000000",
     };
     const action = builder.buildUpdateTransaction("u1", preview);
     expect(action.descriptor).not.toHaveProperty("tagNames");
@@ -744,6 +1101,7 @@ describe("AiActionBuilderService", () => {
       description: "d",
       currencyCode: "USD",
       isReconciled: false,
+      revision: "2026-01-01T00:00:00.000000",
       tagNames: ["Allegro"],
     });
     expect(action.preview).toMatchObject({ tagNames: ["Allegro"] });
@@ -766,6 +1124,7 @@ describe("AiActionBuilderService", () => {
       description: null,
       currencyCode: "USD",
       isReconciled: false,
+      revision: "2026-01-01T00:00:00.000000",
       categorySource: "ai",
     };
     const single = builder.buildUpdateTransaction("u1", preview);
@@ -821,6 +1180,99 @@ describe("AiActionBuilderService", () => {
     });
   });
 
+  it("carries the split a delete of a split-transfer leg removes its line from", () => {
+    const action = builder.buildDeleteTransaction("u1", {
+      transactionId: "leg1",
+      accountName: "Savings",
+      amount: 40,
+      transactionDate: "2025-04-02",
+      payeeName: null,
+      categoryName: null,
+      description: null,
+      currencyCode: "USD",
+      isReconciled: false,
+      splitLine: { payeeName: "Costco", transactionDate: "2025-04-01" },
+    });
+
+    expect(action.preview).toMatchObject({
+      splitLine: { payeeName: "Costco", transactionDate: "2025-04-01" },
+    });
+  });
+
+  it("builds a delete_cash_leg_splits card signed on the row's revision, listing every line it removes", () => {
+    const action = builder.buildDeleteCashLegSplits("u1", {
+      transactionId: "leg1",
+      accountName: "Brokerage Cash",
+      amount: -1000,
+      currencyCode: "USD",
+      transactionDate: "2025-04-02",
+      payeeName: "Broker",
+      isReconciled: true,
+      revision: "2025-04-02 10:00:00.123456+00",
+      lines: [
+        {
+          splitId: "s1",
+          categoryName: "Fees",
+          isTransfer: false,
+          transferAccountName: null,
+          transferLegReconciled: false,
+          amount: -10,
+          memo: null,
+        },
+        {
+          splitId: "s2",
+          categoryName: null,
+          isTransfer: true,
+          transferAccountName: "Checking",
+          transferLegReconciled: false,
+          amount: -990,
+          memo: "funding",
+        },
+      ],
+    });
+
+    expect(action.type).toBe("delete_cash_leg_splits");
+    // A delete_* type: an MCP round with no human answer is refused for it
+    // (needsHumanAnswer reads the prefix).
+    expect(action.type.startsWith("delete_")).toBe(true);
+    expect(action.descriptor).toEqual({
+      type: "delete_cash_leg_splits",
+      userId: "u1",
+      actionId: action.actionId,
+      expiresAt: action.expiresAt,
+      transactionId: "leg1",
+      expectedRevision: "2025-04-02 10:00:00.123456+00",
+    });
+    expect(signing.sign).toHaveBeenCalledWith(action.descriptor);
+    expect(action.signature).toBe("sig-123");
+    expect(action.preview).toEqual({
+      accountName: "Brokerage Cash",
+      amount: -1000,
+      currencyCode: "USD",
+      transactionDate: "2025-04-02",
+      payeeName: "Broker",
+      isReconciled: true,
+      cashLegSplitLines: [
+        {
+          categoryName: "Fees",
+          isTransfer: false,
+          transferAccountName: null,
+          transferLegReconciled: false,
+          amount: -10,
+          memo: null,
+        },
+        {
+          categoryName: null,
+          isTransfer: true,
+          transferAccountName: "Checking",
+          transferLegReconciled: false,
+          amount: -990,
+          memo: "funding",
+        },
+      ],
+    });
+  });
+
   it("builds an update_investment_transaction action", () => {
     const preview: UpdateInvestmentTransactionPreview = {
       transactionId: "it1",
@@ -846,6 +1298,11 @@ describe("AiActionBuilderService", () => {
       description: null,
       bondInstrumentId: null,
       bondSeriesCode: null,
+      charges: null,
+      incomeCategoryId: null,
+      grossAmount: null,
+      chargeLines: [],
+      incomeCategoryName: null,
       redemptionSplit: null,
     };
 
@@ -1022,6 +1479,35 @@ describe("AiActionBuilderService", () => {
       categoryId: null,
     });
     expect(action.preview).toMatchObject({ payeeWillBeCreated: true });
+  });
+
+  it("signs the null rate of a transfer that holds none, never a 1", () => {
+    const action = builder.buildUpdateTransfer("user-1", {
+      transactionId: "t1",
+      fromAccountId: "a1",
+      fromAccountName: "Checking",
+      fromCurrencyCode: "USD",
+      toAccountId: "a2",
+      toAccountName: "Euro savings",
+      toCurrencyCode: "EUR",
+      amount: 100,
+      toAmount: 0,
+      exchangeRate: null,
+      transactionDate: "2026-01-15",
+      description: "note",
+      payeeId: null,
+      payeeName: null,
+      payeeMatched: true,
+      payeeWillBeCreated: false,
+      categoryId: null,
+      categoryName: null,
+    });
+    expect(action.descriptor).toMatchObject({
+      type: "update_transfer",
+      amount: 100,
+      toAmount: 0,
+      exchangeRate: null,
+    });
   });
 
   it("builds a signed update_transfer action carrying the category", () => {

@@ -28,6 +28,18 @@ targets the holes:
 - `POST /currencies/exchange-rates/fill-gaps` fetches the windows that are
   missing between the first date the currency is used and today.
 
+An import and a backup restore run the same fill themselves, in the
+background, for each foreign currency the imported or restored accounts use, so
+a reader who imports or restores years of history does not have to press
+anything (issues #2186 and #2226). It repeats the bounded fill while windows
+remain and the last round got an answer, up to
+`RATE_HISTORY_CATCH_UP_MAX_ROUNDS` rounds per currency
+(`backend/src/currencies/rate-history-catch-up.service.ts`). Accounts that
+existed before that get the same fill once after the upgrade, for every user,
+from `backend/src/currencies/rate-history-upgrade-sweep.service.ts` (issue
+#2640): at boot, retried daily until no pair has windows left to fill
+(including one whose bounded rounds ran out), and reported only in the log.
+
 ## 2. Definitions
 
 **Reporting currency.** The caller's `user_preferences.default_currency`,
@@ -326,7 +338,7 @@ route keeps the 6-per-minute throttle its predecessor had.
 | `MAX_GAP_WINDOWS` | 8 | one press is a bounded number of provider calls |
 | | | applied **after** dropping windows already known empty, never by the planner |
 | `GAP_FILL_BUDGET_MS` | 20000 | a person is waiting on the request |
-| `STORED_RATE_ROW_CAP` | 2000 | the listing is a scrollable dialog, not an export |
+| `STORED_RATE_ROW_CAP` | 20000 | the currency detail page charts and lists the whole history of a pair; 2000 cut it off in 2019 (issue #2245) |
 
 What a bound leaves out is reported (`windowsRemaining`, `truncated`), never
 silently dropped. Pressing the button again continues from where the last press

@@ -5,6 +5,7 @@ import { isInvestmentActionAllowedInSplit } from "../../../securities/cash-impac
 import { InvestmentAction } from "../../../securities/entities/investment-transaction.entity";
 import { proceedsExcludingAccruedInterest } from "../../../securities/accrued-interest.util";
 import { roundMoney } from "../../../common/round.util";
+import { roundFxRate } from "../../../common/fx-entry.util";
 import { MnyBill, MnyTransaction } from "../model/mny-rows";
 import {
   MappedSplit,
@@ -345,6 +346,17 @@ function classifyTradeCashSides(
       continue;
     }
     if (trade.cashAmount === 0) {
+      // A trade that moves no cash paired with a row of nothing (Money
+      // 2000's option exercise): the row is the trade's empty cash side, not
+      // a transfer of nothing to write beside it.
+      if (
+        row.amount === 0 &&
+        !indexes.parentOfChild.has(handle) &&
+        !indexes.childrenByParent.has(handle) &&
+        isPostingRow(row, indexes, input)
+      ) {
+        tradeCashLegs.add(handle);
+      }
       continue;
     }
 
@@ -550,6 +562,8 @@ function buildCashCounterparts(
       transactionDate: (far.date ?? row.date) as string,
       amount,
       currencyCode: farCurrency ?? "",
+      // Rate 1 here; `withTransferRates` sets the received rate on a pair.
+      exchangeRate: 1,
       status: mapTransactionStatus(row.clearedStatus, row.flags),
       payeeHandle: row.payee,
       categoryHandle: null,
@@ -814,6 +828,8 @@ function mapOne(
     amount: row.amount,
     currencyCode:
       context.input.currencyByHandle.get(row.account as number) ?? "",
+    // Rate 1 here; `withTransferRates` sets the received rate on a pair.
+    exchangeRate: 1,
     status,
     payeeHandle: row.payee,
     // A split parent carries no category of its own: the legs do.
@@ -991,6 +1007,153 @@ function collectInvestmentCashSources(
 }
 
 /**
+ * One category per transfer (INV-CATEGORY-002,
+ * `docs/specs/transfer-categories.md` section 4.5): both legs of a linked
+ * pair take the file's category. Money records one per row, so when the two
+ * legs name different ones the outgoing leg's is kept; when only one names a
+ * category, both take it. A split's transfer line and the row it links are
+ * one transfer the same way: Money records the category on the linked row,
+ * and the line takes it. A row that is neither is left as mapped.
+ */
+export function withOneCategoryPerTransfer(
+  transactions: readonly MappedTransaction[],
+): MappedTransaction[] {
+  const byId = new Map(transactions.map((row) => [row.id, row]));
+  const chosen = new Map<string, number | null>();
+  const chosenLine = new Map<string, number | null>();
+  // One answer from either side: the side with the lower amount (the
+  // outgoing one of a pair with opposite signs), `first` on a tie.
+  const pick = (
+    first: { amount: number; categoryHandle: number | null },
+    second: { amount: number; categoryHandle: number | null },
+  ): number | null => {
+    const outgoing = second.amount < first.amount ? second : first;
+    const incoming = outgoing === first ? second : first;
+    return outgoing.categoryHandle ?? incoming.categoryHandle;
+  };
+  for (const row of transactions) {
+    for (const line of row.splits) {
+      if (line.kind !== SplitKind.TRANSFER || !line.linkedTransactionId) {
+        continue;
+      }
+      const linked = byId.get(line.linkedTransactionId);
+      if (linked === undefined || linked.linkedTransactionId !== row.id) {
+        continue;
+      }
+      const categoryHandle = pick(line, linked);
+      chosenLine.set(line.id, categoryHandle);
+      chosen.set(linked.id, categoryHandle);
+    }
+    if (!row.isTransfer || row.linkedTransactionId === null) continue;
+    const partner = byId.get(row.linkedTransactionId);
+    if (partner === undefined || partner.linkedTransactionId !== row.id) {
+      continue;
+    }
+    // The lower id first, so both legs make the same choice.
+    chosen.set(
+      row.id,
+      row.id < partner.id ? pick(row, partner) : pick(partner, row),
+    );
+  }
+  return transactions.map((row) => {
+    const categoryHandle = chosen.get(row.id);
+    const splits = row.splits.some((line) => chosenLine.has(line.id))
+      ? row.splits.map((line) => {
+          const lineHandle = chosenLine.get(line.id);
+          return lineHandle === undefined || lineHandle === line.categoryHandle
+            ? line
+            : { ...line, categoryHandle: lineHandle };
+        })
+      : row.splits;
+    return (categoryHandle === undefined ||
+      categoryHandle === row.categoryHandle) &&
+      splits === row.splits
+      ? row
+      : {
+          ...row,
+          ...(categoryHandle === undefined ? {} : { categoryHandle }),
+          splits,
+        };
+  });
+}
+
+/** Two currencies the file names, and not the same: an unknown one is "". */
+function differentKnownCurrencies(a: string, b: string): boolean {
+  return a !== "" && b !== "" && a !== b;
+}
+
+/**
+ * The received rate on a cross-currency transfer (issue #2708, M-26).
+ *
+ * Money records amounts, not a rate, so the mapper derives the one the app
+ * writes: the receiving leg stores received / sent (receiving-currency units
+ * per sending unit), the sending leg 1. A split's transfer line keeps 1 and
+ * the row it links holds |counterpart| / |line|, whichever way the money
+ * moves (`resolveSplitTransferAmount`; `docs/financial-semantics.md`, "A
+ * transfer line's received amount"). Same currency, an unknown currency, a
+ * zero side, or two amounts of one sign leave both at 1; a rate the column
+ * cannot hold too.
+ */
+export function withTransferRates(
+  transactions: readonly MappedTransaction[],
+): MappedTransaction[] {
+  const byId = new Map(transactions.map((row) => [row.id, row]));
+  const rates = new Map<string, number>();
+  const derive = (sent: number, received: number): number | null => {
+    if (
+      sent === 0 ||
+      received === 0 ||
+      Math.sign(sent) === Math.sign(received)
+    ) {
+      return null;
+    }
+    const rate = roundFxRate(Math.abs(received) / Math.abs(sent));
+    return rate > 0 && rate < 1e10 ? rate : null;
+  };
+  for (const row of transactions) {
+    for (const line of row.splits) {
+      if (line.kind !== SplitKind.TRANSFER || !line.linkedTransactionId) {
+        continue;
+      }
+      const linked = byId.get(line.linkedTransactionId);
+      if (
+        linked === undefined ||
+        linked.linkedTransactionId !== row.id ||
+        !differentKnownCurrencies(linked.currencyCode, row.currencyCode)
+      ) {
+        continue;
+      }
+      const rate = derive(line.amount, linked.amount);
+      if (rate !== null) rates.set(linked.id, rate);
+    }
+    if (
+      !row.isTransfer ||
+      row.linkedTransactionId === null ||
+      row.amount <= 0
+    ) {
+      continue;
+    }
+    const partner = byId.get(row.linkedTransactionId);
+    if (
+      partner === undefined ||
+      partner.linkedTransactionId !== row.id ||
+      !partner.isTransfer ||
+      !differentKnownCurrencies(partner.currencyCode, row.currencyCode)
+    ) {
+      continue;
+    }
+    const rate = derive(partner.amount, row.amount);
+    if (rate !== null) rates.set(row.id, rate);
+  }
+  return transactions.map((row) => {
+    const exchangeRate = rates.get(row.id);
+    return exchangeRate === undefined || exchangeRate === row.exchangeRate
+      ? row
+      : { ...row, exchangeRate };
+  });
+}
+
+/**
  * Maps banking transactions, deferring anything that carries a security to the
  * investment mapper (Phase 2 reads the same tables).
  *
@@ -1034,12 +1197,14 @@ export function mapTransactions(
     warnings,
   };
 
-  const transactions = [
-    ...rows
-      .filter((row) => isImportablePosting(row, indexes, input))
-      .map((row) => mapOne(row, accountKeyOf(row, input) as string, context)),
-    ...cashCounterparts.values(),
-  ];
+  const transactions = withTransferRates(
+    withOneCategoryPerTransfer([
+      ...rows
+        .filter((row) => isImportablePosting(row, indexes, input))
+        .map((row) => mapOne(row, accountKeyOf(row, input) as string, context)),
+      ...cashCounterparts.values(),
+    ]),
+  );
 
   const referencedPayees = new Set(
     transactions

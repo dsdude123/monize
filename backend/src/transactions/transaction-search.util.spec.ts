@@ -2,6 +2,7 @@ import { parseTransactionSearch } from "./transaction-search-query.util";
 import { attachmentReachableFromTransactionSql } from "../attachments/attachment-parent";
 import {
   buildTransactionSearchWhere,
+  containsLikePattern,
   escapeLikePattern,
   hasAttachmentSql,
   hasWarrantySql,
@@ -19,6 +20,20 @@ describe("escapeLikePattern", () => {
 
   it("returns plain text unchanged", () => {
     expect(escapeLikePattern("groceries")).toBe("groceries");
+  });
+});
+
+describe("containsLikePattern", () => {
+  it("wraps the value in % after escaping it once", () => {
+    expect(containsLikePattern("50%_off\\")).toBe("%50\\%\\_off\\\\%");
+  });
+
+  it("wraps plain text unchanged", () => {
+    expect(containsLikePattern("groceries")).toBe("%groceries%");
+  });
+
+  it("wraps an empty value, as the tag-key filter always has", () => {
+    expect(containsLikePattern("")).toBe("%%");
   });
 });
 
@@ -151,6 +166,7 @@ describe("buildTransactionSearchWhere", () => {
       ["payee:x", ["transaction.payeeName", "search_p.name", "search_la.name"]],
       ["memo:x", ["transaction.description", "search_sx.memo"]],
       ["cat:x", ["search_c.name", "search_sc.name"]],
+      ["group:x", ["search_eg_g.name"]],
       ["tag:x", ["search_tg.name", "search_stg.name"]],
       ["account:x", ["search_a.name"]],
       ["ref:x", ["transaction.referenceNumber"]],
@@ -164,6 +180,7 @@ describe("buildTransactionSearchWhere", () => {
         "search_sx.memo",
         "search_c.name",
         "search_sc.name",
+        "search_eg_g.name",
         "search_tg.name",
         "search_stg.name",
         "search_a.name",
@@ -172,6 +189,100 @@ describe("buildTransactionSearchWhere", () => {
       for (const column of all) {
         expect(sql.includes(`${column} ILIKE`)).toBe(columns.includes(column));
       }
+    });
+
+    describe("group:", () => {
+      it("contains, matching the effective group through the parent chain", () => {
+        const { sql, params } = build("group:auto");
+        expect(params).toEqual({ srch0: "%auto%" });
+        expect(sql).toContain("WITH RECURSIVE search_eg");
+        expect(sql).toContain("search_eg_g.name ILIKE :srch0");
+        expect(sql).toContain("category_group_id");
+      });
+
+      // The walk is one uncorrelated set per arm, probed by the row's and the
+      // split line's category: it never names the outer row, so PostgreSQL
+      // builds it once per query instead of re-walking the tree per row.
+      it("resolves the matching categories once, as an uncorrelated set", () => {
+        const { sql } = build("group:auto");
+        expect(sql).not.toMatch(/EXISTS \(WITH RECURSIVE/);
+        const walks = sql.split("IN (WITH RECURSIVE").slice(1);
+        expect(walks).toHaveLength(2);
+        for (const walk of walks) {
+          const body = walk.slice(
+            0,
+            walk.indexOf("SELECT search_eg.user_id, search_eg.id"),
+          );
+          expect(body).not.toContain("transaction.");
+          expect(body).not.toContain("search_sx.");
+        }
+        expect(sql).toContain(
+          "(transaction.user_id, transaction.category_id) IN (WITH RECURSIVE",
+        );
+        expect(sql).toContain(
+          "(transaction.user_id, search_sx.category_id) IN (WITH RECURSIVE",
+        );
+      });
+
+      // RLS is defence in depth (RLS_MODE=off is the default): the set binds
+      // its own owner, in the anchor, the walk and the probe.
+      it("scopes the set to the row's owner", () => {
+        const { sql } = build("group:auto");
+        expect(sql).toContain(
+          "search_eg_g.id = search_eg_c.category_group_id AND search_eg_g.user_id = search_eg_c.user_id",
+        );
+        expect(sql).toContain(
+          "search_eg_k.parent_id = search_eg_p.id AND search_eg_k.user_id = search_eg_p.user_id",
+        );
+        expect(sql).not.toMatch(/(?<!, )\b\w+\.category_id IN \(WITH/);
+      });
+
+      it("matches exactly, trimmed and case-insensitively", () => {
+        const { sql, params } = build('group:="Automobile Expenses"');
+        expect(params).toEqual({ srch0: "Automobile Expenses" });
+        expect(sql).toContain("btrim(search_eg_g.name) ILIKE :srch0");
+      });
+
+      it("globs", () => {
+        const { sql, params } = build("group:auto*");
+        expect(params).toEqual({ srch0: "auto%" });
+        expect(sql).toContain("search_eg_g.name ILIKE :srch0");
+      });
+
+      it("negates", () => {
+        expect(build("-group:auto").sql).toMatch(/^\(NOT COALESCE\(/);
+      });
+
+      it("bounds the descent through inheriting children", () => {
+        expect(build("group:x").sql).toContain("depth < 20");
+      });
+
+      it("matches any group of a value list, each exactly, in one walk", () => {
+        const { sql, params } = build('group:="Home"|"Work"');
+        expect(params).toEqual({ srch0: "Home", srch1: "Work" });
+        expect(sql).toContain(
+          "(btrim(search_eg_g.name) ILIKE :srch0 OR btrim(search_eg_g.name) ILIKE :srch1)",
+        );
+      });
+    });
+
+    it("ORs a value list's alternatives on every arm of the field", () => {
+      const { sql, params } = build('-memo:"rent"|"50%"');
+      expect(params).toEqual({ srch0: "%rent%", srch1: "%50\\%%" });
+      expect(sql).toMatch(/^\(NOT COALESCE\(/);
+      expect(sql).toContain(
+        "(transaction.description ILIKE :srch0 OR transaction.description ILIKE :srch1)",
+      );
+      expect(sql).toContain(
+        "(search_sx.memo ILIKE :srch0 OR search_sx.memo ILIKE :srch1)",
+      );
+    });
+
+    it("compares each reference of an exact list through the reference key", () => {
+      const { sql, params } = build('ref:="0010"|"#11"');
+      expect(params).toEqual({ srch0: "10", srch1: "11" });
+      const key = referenceKeySql("transaction.referenceNumber");
+      expect(sql).toContain(`(${key} = :srch0 OR ${key} = :srch1)`);
     });
 
     it("compares an exact reference through the reference key", () => {
@@ -190,6 +301,15 @@ describe("buildTransactionSearchWhere", () => {
   });
 
   describe("enum fields", () => {
+    // INV-REPORT-006: is:transfer is the register's Transfers filter, a whole
+    // transfer row or a split's transfer line; at split grain only the
+    // transfer line of the row's own split matches.
+    it("is:transfer matches a whole transfer row or a split's transfer line", () => {
+      expect(build("is:transfer", SPLIT).sql).toBe(
+        "(COALESCE((t.is_transfer = true OR EXISTS (SELECT 1 FROM transaction_splits search_sx WHERE search_sx.id = ts.id AND (search_sx.transfer_account_id IS NOT NULL))), FALSE))",
+      );
+    });
+
     it("binds the stored status value", () => {
       const { sql, params } = build("status:void");
       expect(params).toEqual({ srch0: "VOID" });
@@ -199,6 +319,7 @@ describe("buildTransactionSearchWhere", () => {
     it.each([
       ["is:transfer", "transaction.is_transfer = true"],
       ["is:split", "transaction.is_split = true"],
+      ["is:provisional", "transaction.amount_is_provisional = true"],
       ["is:uncategorized", uncategorizedSql(TX)],
       ["has:attachment", hasAttachmentSql("transaction")],
       ["has:warranty", hasWarrantySql("transaction")],

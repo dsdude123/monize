@@ -62,10 +62,12 @@ import { BackfillPricesQueryDto } from "./dto/backfill-prices-query.dto";
 import { UpdateSecurityPriceDto } from "./dto/update-security-price.dto";
 import { Security } from "./entities/security.entity";
 import { withSystemContext } from "../common/db/with-context";
+import { AllowPat, NoPat } from "../auth/pat-access/pat-access.decorator";
 
 @ApiTags("Securities")
 @ApiBearerAuth()
 @UseGuards(AuthGuard("jwt"))
+@AllowPat()
 @Controller("securities")
 export class SecuritiesController {
   private readonly logger = new Logger(SecuritiesController.name);
@@ -578,6 +580,7 @@ export class SecuritiesController {
   }
 
   @Post("prices/refresh")
+  @NoPat()
   @UseGuards(RolesGuard)
   @Roles("admin")
   @ApiOperation({
@@ -683,14 +686,17 @@ export class SecuritiesController {
             results: [...providerResult.results, ...recomputed.results],
           };
     if (result.updated > 0) {
-      // Fire-and-forget: recalculate this user's investment snapshots
-      this.netWorthService
-        .recalculateAllAccounts(req.user.id)
-        .catch((err) =>
-          this.logger.warn(
-            `Background account recalculation failed: ${err.message}`,
-          ),
-        );
+      // Awaited, after the prices committed: the caller reloads the net worth
+      // as soon as this answers (the dashboard's hero and charts), and the
+      // monthly figures are read from the snapshots this rewrites. Answering
+      // first let that reload read the snapshot priced before the refresh. A
+      // failed recalculation does not fail the refresh: the prices were
+      // written, and the next recalculation picks them up.
+      try {
+        await this.netWorthService.recalculateAllAccounts(req.user.id);
+      } catch (err) {
+        this.logger.warn(`Account recalculation failed: ${err.message}`);
+      }
     }
     // Fire-and-forget: populate sector data for securities missing it
     this.sectorWeightingService
@@ -704,6 +710,7 @@ export class SecuritiesController {
   }
 
   @Post("prices/backfill")
+  @NoPat()
   @UseGuards(RolesGuard)
   @Roles("admin")
   @ApiOperation({
@@ -737,6 +744,7 @@ export class SecuritiesController {
   }
 
   @Post("prices/backfill-transactions")
+  @NoPat()
   @UseGuards(RolesGuard)
   @Roles("admin")
   @ApiOperation({

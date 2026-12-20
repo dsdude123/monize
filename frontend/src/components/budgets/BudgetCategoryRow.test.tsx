@@ -14,6 +14,7 @@ const baseCategory: CategoryBreakdown = {
   remaining: 180,
   percentUsed: 70,
   isIncome: false,
+  isTransfer: false,
   percentage: null,
 };
 
@@ -27,6 +28,39 @@ describe('BudgetCategoryRow', () => {
     expect(screen.getByText('$420.00')).toBeInTheDocument();
     expect(screen.getByText('$600.00')).toBeInTheDocument();
     expect(screen.getByText('70%')).toBeInTheDocument();
+  });
+
+  it('marks a line that includes its subcategories (issue #2910)', () => {
+    const { rerender } = render(
+      <BudgetCategoryRow category={{ ...baseCategory, includeSubcategories: true }} formatCurrency={mockFormat} />,
+    );
+    expect(screen.getByText('Incl. subcategories')).toBeInTheDocument();
+
+    rerender(<BudgetCategoryRow category={baseCategory} formatCurrency={mockFormat} />);
+    expect(screen.queryByText('Incl. subcategories')).not.toBeInTheDocument();
+  });
+
+  it('shows negative spending and the full amount left after a net refund', () => {
+    const category = {
+      ...baseCategory, budgeted: 100, spent: -50, remaining: 150, percentUsed: -50,
+    };
+
+    render(<BudgetCategoryRow category={category} formatCurrency={mockFormat} />);
+
+    expect(screen.getByText(mockFormat(-50))).toBeInTheDocument();
+    expect(screen.getByText('-50%')).toBeInTheDocument();
+    expect(screen.getByText('$150.00 left')).toBeInTheDocument();
+  });
+
+  it("discloses the trading charges inside the line's spent (INV-CHARGE-006)", () => {
+    const { rerender } = render(
+      <BudgetCategoryRow category={{ ...baseCategory, tradingCharges: 25.25 }} formatCurrency={mockFormat} />,
+    );
+    expect(screen.getByTestId('trading-charges-note')).toHaveTextContent(
+      'Of this, $25.25 is investment trading fees and taxes',
+    );
+    rerender(<BudgetCategoryRow category={{ ...baseCategory, tradingCharges: 0 }} formatCurrency={mockFormat} />);
+    expect(screen.queryByTestId('trading-charges-note')).not.toBeInTheDocument();
   });
 
   it('shows remaining amount', () => {
@@ -51,6 +85,17 @@ describe('BudgetCategoryRow', () => {
 
     expect(screen.getByText('$100.00 over')).toBeInTheDocument();
     expect(screen.getByText('117%')).toBeInTheDocument();
+  });
+
+  it.each([-100, 0])('shows the deficit without a pace or percentage for funding of %s', (budgeted) => {
+    const category = { ...baseCategory, budgeted, spent: 120, remaining: budgeted - 120, percentUsed: 0 };
+    render(<BudgetCategoryRow category={category} formatCurrency={mockFormat} pacePercent={60} />);
+
+    expect(screen.getByText(mockFormat(120))).toHaveClass('text-red-600');
+    expect(screen.getByText(`${mockFormat(120 - budgeted)} over`)).toBeInTheDocument();
+    expect(screen.queryByText('0%')).not.toBeInTheDocument();
+    expect(screen.queryByText(/pace/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
   });
 
   it('shows flex group badge when provided', () => {

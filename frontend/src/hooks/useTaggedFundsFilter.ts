@@ -1,6 +1,7 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
+import { useReportState } from '@/hooks/useReportState';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { useTagNames } from '@/hooks/useTagNames';
 import { collectTagKeys, collectTagValues } from '@/lib/tag-key-value';
@@ -25,7 +26,9 @@ export interface TaggedFundsFilter {
    * The value only picks whose tagged transfers the funding view shows, so the
    * report needs one to show anything (spec 11.2): the empty choice reads
    * "Select a value", not "All values", and a key with a single value selects
-   * it. False where an empty value means "no tag filter" (Spending by Category).
+   * it. False where the value also filters the report and an empty value means
+   * "no tag filter" (Spending by Category, Monthly Breakdown: sections 11.4,
+   * 11.5.1).
    */
   valueRequired: boolean;
 }
@@ -48,8 +51,9 @@ export function useTaggedFundsFilter(
 ): TaggedFundsFilter {
   const names = useTagNames();
   const tagKeys = useMemo(() => collectTagKeys(names), [names]);
-  const [tagKey, setTagKeyState] = useState('');
-  const [tagValue, setTagValue] = useState('');
+  // Session state, kept across a drill-down into Transactions and back.
+  const [tagKey, setTagKeyState] = useReportState(`tagged-funds:${includeStorageKey}:key`, '');
+  const [tagValue, setTagValue] = useReportState(`tagged-funds:${includeStorageKey}:value`, '');
   const [includeStored, setIncludePref] = useLocalStorage<boolean>(includeStorageKey, false);
 
   const tagValues = useMemo(

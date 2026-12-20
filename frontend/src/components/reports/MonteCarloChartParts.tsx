@@ -4,6 +4,7 @@ import { CashFlowType } from '@/lib/monte-carlo';
 import { chartColors } from '@/lib/chart-colors';
 import { useTranslations } from 'next-intl';
 import { gainLossColor } from '@/lib/format';
+import { CHART_TOOLTIP_CLASS } from '@/lib/chart-style';
 
 export interface CashFlowEvent {
   role: 'start' | 'end';
@@ -81,7 +82,7 @@ export function FanChartTooltip({
     [t('monteCarlo.tooltipRow10th'), row.p10],
   ];
   return (
-    <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg p-3 text-sm max-w-xs">
+    <div className={`${CHART_TOOLTIP_CLASS} text-sm max-w-xs`}>
       <p className="font-medium text-gray-900 dark:text-gray-100 mb-1">{label}</p>
       {rows.map(([name, value]) => (
         <p
@@ -109,7 +110,7 @@ export function FanChartTooltip({
                   {e.income ? '+' : ''}
                   {fmt(e.amount)}
                   {e.flowType === 'RECURRING' ? ` ${t('monteCarlo.cashFlowPerYear')}` : ''}
-                  {e.inflationAdjust ? t('monteCarlo.tooltipInflated') : ''}
+                  {e.flowType === 'RECURRING' && e.inflationAdjust ? t('monteCarlo.tooltipInflated') : ''}
                 </div>
                 <div className="text-xs text-gray-500 dark:text-gray-400">
                   {e.flowType === 'ONE_TIME'

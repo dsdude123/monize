@@ -32,7 +32,7 @@
       "spending-by-category": "카테고리별 지출",
       "spending-by-payee": "수취인별 지출",
       "monthly-spending-trend": "월별 지출 추세",
-      "monthly-category-breakdown": "월별 분류",
+      "monthly-category-breakdown": "월별 및 연도별 분류",
       "income-vs-expenses": "수익 대 지출",
       "income-by-source": "출처별 수익",
       "net-worth": "시간에 따른 순자산가액",
@@ -82,7 +82,7 @@
       "spending-by-category": "시간에 따른 카테고리별 지출 분류로 돈이 어디로 가는지 확인하세요.",
       "spending-by-payee": "시간에 따른 각 상점이나 거래처별 지출을 추적하세요.",
       "monthly-spending-trend": "추세를 파악하기 위해 월별 지출 패턴을 확인하세요.",
-      "monthly-category-breakdown": "소계, 평균 및 편차 강조 표시와 함께 월별 카테고리별 지출 및 수익을 확인하세요.",
+      "monthly-category-breakdown": "소계, 평균 및 편차 강조 표시와 함께 월별 또는 연도별 카테고리별 지출 및 수익을 확인하세요.",
       "income-vs-expenses": "수익과 지출을 비교하고 시간에 따른 저축률을 추적하세요.",
       "income-by-source": "돈이 어디서 오는지 이해하기 위해 수익 흐름을 분류하세요.",
       "net-worth": "모든 계정, 자산 및 부채를 포함한 총 순자산가액을 추적하세요.",
@@ -157,6 +157,7 @@
     "pdfTitle": "계정 잔액",
     "colAccount": "계정",
     "colBalance": "잔액",
+    "colCurrency": "통화",
     "scopeLabel": "표시",
     "scopeAll": "자산과 부채",
     "scopeAssets": "자산만",
@@ -209,6 +210,7 @@
       "CREDIT_CARD": "신용 카드",
       "LINE_OF_CREDIT": "신용 한도",
       "CASH": "현금",
+      "CRYPTO": "암호화폐 지갑",
       "INVESTMENT": "투자",
       "LOAN": "대출",
       "MORTGAGE": "주택 담보 대출",
@@ -249,6 +251,7 @@
     "finalScore": "최종 점수",
     "categoryImpact": "카테고리 영향",
     "noCategories": "평가할 카테고리가 없습니다.",
+    "nothingBudgeted": "이 기간에는 예산이 없어 점수가 없습니다.",
     "colCategory": "카테고리",
     "colGroup": "그룹",
     "colPercentUsed": "사용 비율",
@@ -278,9 +281,6 @@
   "budgetTrend": {
     "noBudgets": "예산을 찾을 수 없습니다. 이 보고서를 보려면 예산을 만드세요.",
     "noData": "이 예산에 아직 이용 가능한 추세 데이터가 없습니다.",
-    "months6": "6개월",
-    "months12": "12개월",
-    "months24": "24개월",
     "avgBudgeted": "평균 예산",
     "avgActual": "평균 실적",
     "avgVariance": "평균 차이",
@@ -316,6 +316,35 @@
     "seriesVariance": "차이",
     "tooltipVariance": "차이:"
   },
+  "budgetAnnual": {
+    "title": "연간 예산 대 실적",
+    "hint": "각 월의 계획을 실제 결과와 나란히 보여 주며, 상위 카테고리에는 하위 카테고리를 합산한 소계가 표시됩니다. 실적을 선택하면 그 실적을 이루는 거래를 볼 수 있습니다.",
+    "yearLabel": "연도",
+    "previousYear": "이전 해",
+    "nextYear": "다음 해",
+    "showYtd": "연초 이후",
+    "expandAll": "모두 펼치기",
+    "collapseAll": "모두 접기",
+    "expandRow": "{name}의 하위 카테고리 표시",
+    "collapseRow": "{name}의 하위 카테고리 숨기기",
+    "colLine": "카테고리",
+    "colYear": "연간",
+    "colYtd": "연초 이후",
+    "ytdThrough": "연초부터 {month}까지",
+    "colBudget": "예산",
+    "colActual": "실적",
+    "colVariance": "차이",
+    "income": "소득",
+    "expenses": "지출",
+    "totalIncome": "총 소득",
+    "totalExpenses": "총 지출",
+    "netCashFlow": "순 현금 흐름",
+    "noLines": "항목 없음",
+    "ownLine": "{name} (이 카테고리)",
+    "openTransactions": "{name}의 거래, {period}",
+    "varianceUnknown": "알 수 없음: 실적에 필요한 환율이 없습니다. 누락된 환율은 표 아래 참고에 나와 있습니다.",
+    "pdfTitle": "연간 예산 대 실적 {year}"
+  },
   "cashFlow": {
     "totalInflows": "총 유입액",
     "totalOutflows": "총 유출액",
@@ -323,7 +352,7 @@
     "notAvailable": "N/A",
     "monthlyCashFlow": "월별 현금 흐름",
     "inflowsByCategory": "카테고리별 유입액",
-    "outflowsByCategory": "카테고리별 유출액",
+    "outflowsByCategory": "환불을 반영한 카테고리별 지출",
     "noIncome": "이 기간에 수익 없음",
     "noExpenses": "이 기간에 지출 없음",
     "seriesInflows": "유입액",
@@ -353,6 +382,7 @@
     "notIncome": "수입 아님",
     "noNetTagged": "이 기간에는 이 값에 대한 태그된 순유입액이 없습니다.",
     "monthlySummaryTitle": "월별 잔액(태그된 이체 포함): {value}",
+    "yearlySummaryTitle": "연도별 잔액(태그된 이체 포함): {value}",
     "fundsExpenses": "지출",
     "fundsPartialNote": "일부 금액을 환산하지 못했습니다({currencies} 환율 없음). 따라서 잔액은 소계이며 잔액 %는 표시되지 않습니다.",
     "fundsPartialNoteGeneric": "일부 금액을 포함하지 못했습니다. 따라서 잔액은 소계이며 잔액 %는 표시되지 않습니다.",
@@ -364,9 +394,6 @@
   "categoryPerformance": {
     "noBudgets": "예산을 찾을 수 없습니다. 카테고리 성과를 보려면 예산을 만드세요.",
     "noData": "아직 이용 가능한 카테고리 데이터가 없습니다.",
-    "months3": "3개월",
-    "months6": "6개월",
-    "months12": "12개월",
     "colCategory": "카테고리",
     "colAvgBudget": "평균 예산",
     "colAvgActual": "평균 실적",
@@ -421,7 +448,21 @@
     "colHoldings": "보유 항목",
     "total": "합계",
     "tooltipNative": "현지 통화:",
-    "tooltipConverted": "환전액:"
+    "tooltipConverted": "환전액:",
+    "tooltipShare": "포트폴리오의 {percent} (보유 항목 {count}개)"
+  },
+  "categoryGroupReport": {
+    "viewLabel": "보고서 그룹화",
+    "byCategory": "카테고리별",
+    "byGroup": "그룹별",
+    "groupsPlaceholder": "그룹",
+    "colGroup": "그룹",
+    "csvColGroup": "그룹",
+    "noGroup": "그룹 없음",
+    "colNet": "순액",
+    "total": "합계",
+    "noData": "선택한 그룹에는 이 기간의 수입이나 지출이 없습니다.",
+    "groupsNote": "각 그룹의 수치는 해당 그룹에 속한 카테고리를 대상으로 합니다. 자체 그룹이 없는 카테고리는 상위 카테고리의 그룹을 따릅니다."
   },
   "customReport": {
     "basicInformation": "기본 정보",
@@ -429,6 +470,10 @@
     "tableConfiguration": "표 구성",
     "timePeriod": "기간",
     "filtersOptional": "필터 (선택 사항)",
+    "labelCategoryGroups": "카테고리 그룹",
+    "categoryGroupsPlaceholder": "모든 카테고리 그룹",
+    "categoryGroupNone": "그룹 없음",
+    "categoryGroupsHelp": "선택한 그룹 중 하나에 속한 카테고리의 항목만 집계됩니다. 자체 그룹이 없는 카테고리는 상위 카테고리의 그룹을 따릅니다. \"그룹 없음\"은 그룹이 없거나 카테고리가 없는 항목과 일치합니다.",
     "aggregationOptions": "집계 옵션",
     "labelReportName": "보고서 이름",
     "labelDescription": "설명 (선택 사항)",
@@ -444,6 +489,9 @@
     "labelEndDate": "종료일",
     "labelMetric": "지표",
     "labelDirection": "방향",
+    "labelCategoryType": "카테고리 유형",
+    "labelTransferMeasure": "이체 측정 기준",
+    "transferMeasureBudgetVariance": "이체 측정 기준은 예산 편차와 함께 사용할 수 없습니다",
     "checkboxTransfers": "이체 포함",
     "checkboxFavourites": "즐겨찾기에 추가",
     "sortByPlaceholder": "기본값",
@@ -454,15 +502,27 @@
     "descriptionPlaceholder": "이 보고서가 보여주는 내용의 간략한 설명"
   },
   "customReportViewer": {
+    "noGroup": "그룹 없음",
+    "otherSlices": "기타 ({count})",
+    "pieMagnitudeNote": "각 조각의 크기는 금액의 절댓값을 나타냅니다. 합계에는 각 금액의 부호가 반영됩니다.",
     "notFound": "보고서를 찾을 수 없음",
-    "labelTimeframe": "기간",
     "useSavedTimeframe": "저장된 기간 사용",
-    "labelStartDate": "시작일",
-    "labelEndDate": "종료일",
     "updating": "업데이트 중...",
     "generating": "보고서 생성 중...",
     "noData": "선택한 조건에 대한 데이터가 없습니다",
     "transactionCount": "{count, plural, one {# 건의 거래} other {# 건의 거래}}",
+    "measure": {
+      "netAmount": "순액",
+      "netCashMovement": "순 현금 이동",
+      "unsignedTotal": "부호 없는 카테고리 금액 합계",
+      "unsignedAverage": "부호 없는 카테고리 금액 평균",
+      "transfersOutgoing": "나가는 이체",
+      "transfersIncoming": "들어오는 이체",
+      "transfersNet": "순 이체"
+    },
+    "unknownKnownPart": "알 수 없음({amount} 확인됨)",
+    "partialRow": "(일부: 환율이 없습니다)",
+    "drillGroupFilterNote": "거래 검색으로 이 보고서의 카테고리 그룹 필터를 표현할 수 없어 행에서 거래 목록이 열리지 않습니다. 그룹 없음을 다른 그룹과 함께 쓰거나, 이름에 *가 있는 그룹을 지정하거나, 검색이 너무 길어지기 때문입니다. 사용하려면 필터를 변경하세요.",
     "truncatedNotice": "이 보고서는 행 한도에 도달하여 가장 오래된 행만 표시하므로 수치가 일부입니다. 모두 보려면 기간이나 필터를 좁히세요.",
     "toasts": {
       "loadFailed": "보고서 불러오기에 실패했습니다",
@@ -588,6 +648,7 @@
     "pdfTitle": "중복 거래 보고서",
     "potentialDuplicates": "잠재적 중복",
     "groupsFound": "그룹 발견됨",
+    "veryHighConfidence": "매우 높은 신뢰도",
     "highConfidence": "높은 신뢰도",
     "mediumConfidence": "중간 신뢰도",
     "potentialImpact": "잠재적 영향",
@@ -595,23 +656,49 @@
     "sensitivityHigh": "높음 (±3일)",
     "sensitivityMedium": "중간 (±1일)",
     "sensitivityLow": "낮음 (같은 날만)",
+    "rangeAll": "전체",
     "empty": "잠재적 중복 거래가 없습니다. 기록이 깔끔해 보입니다!",
-    "confidence": "{level} 신뢰도",
+    "confidenceVeryHigh": "매우 높은 신뢰도",
+    "confidenceHigh": "높은 신뢰도",
+    "confidenceMedium": "중간 신뢰도",
+    "confidenceLow": "낮은 신뢰도",
+    "reasonSameDateAmountPayeeCategory": "같은 계좌, 날짜, 금액, 수취인 및 카테고리",
+    "reasonSameDateAmountPayee": "같은 날짜, 금액 및 수취인",
+    "reasonSameDateAmount": "같은 날짜 및 금액",
+    "reasonSamePayeeAmountWithinDays": "{days, plural, other {#일 이내 같은 수취인 및 금액}}",
+    "reasonSameAmountWithinDays": "{days, plural, other {#일 이내 같은 금액}}",
     "transactionCount": "{count}건의 거래",
     "unknownPayee": "알 수 없음",
     "unknownAccount": "알 수 없는 계정",
+    "uncategorized": "미분류",
+    "splitCategory": "분할",
+    "statusReconciled": "조정됨",
+    "statusCleared": "정리됨",
+    "selectRow": "{date}의 {payee} 선택",
+    "selectDuplicatesLabel": "중복 선택:",
+    "selectLevel": "{level} ({count})",
+    "selectedCount": "{count, plural, =0 {선택 없음} other {#개 선택됨}}",
+    "clearSelection": "선택 해제",
+    "deleteSelected": "{count, plural, =0 {선택 항목 삭제} other {선택 항목 삭제 (#)}}",
+    "deleteConfirmTitle": "선택한 거래를 삭제할까요?",
+    "deleteConfirmMessage": "{count, plural, other {거래 #건이 영구적으로 삭제됩니다.}}",
+    "deleteConfirmMessageAllCopies": "{count, plural, other {거래 #건이 영구적으로 삭제됩니다.}} {groups, plural, other {#개 그룹에서 모든 사본이 선택되어 원본이 남지 않습니다.}}",
+    "deletedToast": "{count, plural, other {중복 거래 #건 삭제됨}}",
+    "deleteFailed": "선택한 거래를 삭제할 수 없습니다.",
     "colDate": "날짜",
     "colPayee": "수취인",
     "colDescription": "설명",
+    "colCategory": "카테고리",
     "colAccount": "계정",
     "colAmount": "금액",
     "colConfidence": "신뢰도",
     "colReason": "이유",
     "howDetectedTitle": "중복 감지 방법:",
+    "howDetectedVeryHigh": "매우 높음: 같은 계좌, 날짜, 금액, 수취인 및 카테고리",
     "howDetectedHigh": "높음: 같은 날짜, 금액 및 수취인",
     "howDetectedMedium": "중간: 같은 날짜와 금액, 또는 며칠 이내에 같은 수취인과 금액",
     "howDetectedLow": "낮음: 날짜 범위 내에 같은 금액",
-    "howDetectedNote": "거래를 클릭하면 중복을 삭제할 수 있는 거래 페이지에서 볼 수 있습니다."
+    "howDetectedNote": "삭제할 사본을 체크하거나, 중복 선택을 사용해 신뢰도 수준별로 남는 사본을 모두 체크한 다음 선택 항목 삭제를 클릭하세요. 각 그룹에서 사본 하나는 체크되지 않은 채로 남습니다. 조정된 사본, 그다음 정리된 사본, 없으면 가장 이른 사본입니다. 설정에서 '조정된 거래 잠금'이 켜져 있는 동안에는 조정된 거래를 삭제할 수 없으므로 자동으로 체크되지 않습니다. 거래를 클릭하면 거래 페이지에서 볼 수 있습니다."
   },
   "filterBuilder": {
     "noFilters": "필터 없음 — 모든 거래 포함",
@@ -626,9 +713,39 @@
     "fieldCategory": "카테고리",
     "fieldPayee": "수취인",
     "fieldTag": "태그",
+    "fieldTagPattern": "태그 패턴",
     "fieldText": "텍스트",
     "categoryUncategorized": "미분류",
-    "categoryTransfers": "이체"
+    "categoryTransfers": "이체",
+    "selectPlaceholder": {
+      "account": "계좌 선택...",
+      "category": "카테고리 선택...",
+      "payee": "수취인 선택...",
+      "tag": "태그 선택..."
+    },
+    "allPayees": "모든 수취인",
+    "allPayeesExcept": "{count}개를 제외한 모든 수취인",
+    "onlyNoPayee": "수취인이 없는 거래만",
+    "tagPattern": {
+      "partLabel": "태그 이름의 부분",
+      "opLabel": "일치 방식",
+      "termLabel": "비교할 텍스트",
+      "partName": "태그 이름",
+      "partKey": "태그 키",
+      "partValue": "태그 값",
+      "opEquals": "같음",
+      "opStartsWith": "다음으로 시작",
+      "opEndsWith": "다음으로 끝남",
+      "opContains": "포함",
+      "opWildcard": "패턴과 일치",
+      "termPlaceholder": "비교할 텍스트...",
+      "wildcardPlaceholder": "예: */??",
+      "wildcardHint": "패턴에서 *는 임의의 문자열을, ?는 정확히 한 문자를 나타냅니다.",
+      "addRule": "규칙 추가",
+      "removeRule": "규칙 삭제",
+      "matchSummary": "{count, plural, =0 {아직 일치하는 태그가 없습니다.} other {현재 태그 #개와 일치합니다.}} 나중에 추가된 일치하는 태그도 자동으로 포함됩니다.",
+      "moreTags": "+{count}개 더"
+    }
   },
   "flexGroupAnalysis": {
     "pdfTitle": "유연 그룹 분석",
@@ -670,10 +787,8 @@
     "pdfTitle": "건전성 점수 이력",
     "noBudgets": "예산을 찾을 수 없습니다. 건전성 점수 이력을 보려면 예산을 만드세요.",
     "noHistory": "아직 이용 가능한 건전성 점수 이력이 없습니다.",
-    "months6": "6개월",
-    "months12": "12개월",
-    "months24": "24개월",
     "currentScore": "현재 점수",
+    "latestScore": "기간 내 마지막 점수",
     "average": "평균",
     "best": "최고",
     "worst": "최저",
@@ -715,9 +830,30 @@
     "totalSavings": "총 저축",
     "savingsRate": "저축률",
     "savingsRateTooltip": "저축률: {rate}%",
+    "savingsRateWithheld": "저축률을 사용할 수 없음: {currencies}의 환율이 없습니다. 통화 페이지에서 추가하세요.",
+    "savingsRateWithheldExcluded": "저축률을 사용할 수 없음: {count, plural, other {금액 #건을 계산할 수 없어 제외되었습니다}}.",
+    "colNote": "비고",
     "seriesIncome": "수익",
     "seriesExpenses": "지출",
-    "seriesSavings": "저축"
+    "seriesSavings": "저축",
+    "includeRealizedGains": "실현 자본 이익 및 손실 포함",
+    "colOperatingResult": "영업 결과",
+    "colRealizedGains": "실현 이익",
+    "colRealizedLosses": "실현 손실",
+    "colTotalResult": "총 결과",
+    "totalOperatingResult": "영업 결과",
+    "totalRealizedGains": "실현 자본 이익",
+    "totalRealizedLosses": "실현 자본 손실",
+    "totalRealizedResult": "총 실현 결과",
+    "seriesRealizedGains": "실현 이익",
+    "seriesRealizedLosses": "실현 손실",
+    "seriesTotalResult": "총 결과",
+    "operatingResultTooltip": "영업 결과: {amount}",
+    "realizedUnknown": "{count, plural, other {#건의 매도}}에 대한 실현 이익을 계산할 수 없어 제외했으며, 실현 합계에는 알려진 부분만 표시됩니다. 각 매도에 무엇이 빠졌는지는 실현 이익 보고서에서 확인할 수 있습니다.",
+    "realizedUnknownSecurities": "증권: {securities}.",
+    "realizedMissingRates": "{pairs}의 환율이 없습니다. 통화 페이지에서 추가하세요.",
+    "realizedUnknownLink": "실현 이익 보고서 열기",
+    "realizedGroupHint": "매도는 어떤 카테고리 그룹에도 속하지 않으므로, 카테고리 그룹으로 필터링하거나 그룹화하는 동안에는 실현 이익이 제외됩니다."
   },
   "columnChooser": {
     "selectedColumns": "선택된 열 ({count})",
@@ -781,25 +917,29 @@
     "toasts": {
       "loadFailed": "보고서 불러오기에 실패했습니다",
       "runFailed": "보고서 실행에 실패했습니다"
-    }
+    },
+    "currencyBase": "기준"
   },
   "investmentPerformance": {
     "pdfTitle": "투자 성과",
     "allAccounts": "모든 계정",
     "noHoldings": "투자 보유 항목을 찾을 수 없습니다. 투자 계정에 유가증권을 추가하여 성과 데이터를 확인하세요.",
     "unknownAccount": "알 수 없는 계정",
+    "unknownSecurity": "알 수 없는 증권",
     "na": "N/A",
     "totalValue": "총 가치",
     "costBasis": "취득 원가",
-    "totalGainLoss": "총 이익/손실",
-    "gainPartialCaption": "가격이 있는 보유 종목만",
+    "periodGainLoss": "이익/손실",
+    "measuredFromClose": "{date} 거래 마감 시점부터",
     "return": "수익률",
     "viewHoldings": "보유 항목",
     "viewAllocation": "배분",
     "holdingsByMarketValue": "시장 가치별 보유 항목",
     "holdingsDetail": "보유 항목 세부 정보",
+    "holdingsDetailSubtitle": "이익/손실과 수익률은 선택한 기간의 값이며, 그 기간의 배당금과 거래를 포함합니다. 변동률은 가격 변동만 나타냅니다.",
     "assetAllocation": "자산 배분",
     "accountCount": "({count}개 계정)",
+    "soldInPeriod": "(이 기간에 매도됨)",
     "tooltipValue": "가치:",
     "tooltipGainLoss": "이익/손실:",
     "colSecurity": "유가증권",
@@ -809,9 +949,41 @@
     "colMarketValue": "시장 가치",
     "colGainLoss": "이익/손실",
     "colReturn": "수익률",
+    "colPriceChange": "변동률",
     "chartSubtitle": "선택한 기간 동안 이 계정들이 보유한 모든 증권의 누적 수익률입니다.",
+    "indexOverlayNote": "시장 지수는 점선으로 표시되며, 차트 시작 시점에 0%로 기준화됩니다.",
     "chartLimitedNote": "시장 가치 기준 상위 {shown}개 보유 항목만 표시됩니다(보유 {total}개 중).",
-    "rangeAll": "전체"
+    "chartModeLabel": "차트",
+    "chartMode": {
+      "portfolio": "포트폴리오",
+      "account": "계좌별",
+      "security": "종목별"
+    },
+    "twrTitle": "시간에 따른 수익률",
+    "twrSubtitlePortfolio": "선택한 기간 동안의 포트폴리오 시간가중수익률입니다. 입금과 출금은 선을 움직이지 않습니다.",
+    "twrSubtitleAccounts": "선택한 기간 동안의 각 계좌 시간가중수익률입니다. 입금과 출금은 선을 움직이지 않습니다.",
+    "twrPortfolioLine": "포트폴리오",
+    "twrError": "시간에 따른 수익률을 불러올 수 없습니다.",
+    "twrNoData": "이 기간에는 차트로 표시할 내역이 없습니다.",
+    "twrWithheldTitle": "표시되지 않음",
+    "twrWithheldRow": "{label}: {reason}",
+    "twrReason": {
+      "noPrice": "이 기간 일부에 가격이 없어 수익률을 계산할 수 없습니다.",
+      "displayFx": "이 기간 일부에 환율이 없어 수익률을 계산할 수 없습니다.",
+      "noBaseline": "이 기간에는 수익률을 측정할 투자 금액이 없었습니다.",
+      "noHistory": "이 기간의 기록이 없습니다."
+    },
+    "twrAccountsLimitedNote": "전체 {total}개 중 처음 {shown}개 계좌만 표시됩니다.",
+    "rangeAll": "전체",
+    "unattributedIncome": "증권과 연결되지 않은 수익",
+    "pdfSecurity": "{symbol} - {name}",
+    "periodLoadFailed": "이 기간의 수치를 불러오지 못했습니다. 새로고침하여 다시 시도하세요.",
+    "periodUnpriced": "{symbols}의 이익/손실과 수익률은 N/A입니다: 이 기간 중 가격이 없는 날이 있습니다. 가격을 새로고침하거나 증권의 가격 기록에 가격을 추가하세요.",
+    "periodNoRate": "{symbols}의 이익/손실과 수익률은 N/A입니다: 이 기간에는 저장된 기록에 없는 환율이 필요합니다. 통화 페이지에서 해당 통화의 환율 기록을 추가하세요.",
+    "priceChangeSplit": "{symbols}의 변동률은 N/A입니다: 이 기간에 주식 분할이 있어 분할 전후의 가격을 비교할 수 없습니다.",
+    "priceChangeNoClose": "{symbols}의 변동률은 N/A입니다: 이 기간의 시작 또는 끝 시점 이전에 가격이 없습니다.",
+    "returnNoBase": "{symbols}의 수익률은 N/A입니다: 이 기간에 투자된 금액이 없어 수익률을 측정할 기준 금액이 없습니다.",
+    "unattributedNoRate": "증권과 연결되지 않은 수익은 N/A입니다: 이 기간에는 저장된 기록에 없는 환율이 필요합니다. 통화 페이지에서 해당 통화의 환율 기록을 추가하세요."
   },
   "investmentTransactions": {
     "totalTransactions": "총 거래",
@@ -851,10 +1023,20 @@
     "actionCapitalGainLong": "장기 자본이득",
     "actionRedeem": "CD/채권 상환",
     "actionReturnOfCapital": "자본 환급",
-    "colCommission": "수수료",
+    "actionShortSell": "공매도",
+    "actionBuyToCover": "환매수",
+    "actionCapitalGainMedium": "중기 자본이득",
+    "actionReinvestCapitalGainMedium": "중기 자본이득 재투자",
+    "actionMiscIncome": "기타 수익",
+    "actionMiscExpense": "기타 지출",
+    "actionOptionGrant": "옵션 부여",
+    "actionOptionVest": "옵션 가득",
+    "actionOptionExercise": "옵션 행사",
+    "actionOptionExpire": "옵션 만료",
+    "colCommission": "수수료/세금",
     "colPriceCurrency": "가격 통화",
     "colAmountCurrency": "금액 통화",
-    "colCommissionCurrency": "수수료 통화",
+    "colCommissionCurrency": "수수료/세금 통화",
     "truncatedNotice": "처음 {shown, plural, other {#개}} 행만 표시됩니다. 위 수치는 일치하는 모든 거래를 포함합니다.",
     "sortWithinCurrency": "금액은 각 증권 고유의 통화로 표시되므로, 값으로 정렬하기 전에 통화별로 그룹화됩니다.",
     "csvSummaryTitle": "요약, 환산됨",
@@ -1076,7 +1258,8 @@
     "tooltipRow10th": "10번째 백분위",
     "tooltipRecurring": "반복 · {startYear}~{endYear}년",
     "tooltipRecurringOpen": "반복 · {startYear}년+",
-    "tooltipInflated": " (인플레이션 적용)"
+    "tooltipInflated": " (인플레이션 적용)",
+    "cashFlowFallbackName": "현금 흐름"
   },
   "monteCarloResults": {
     "colYear": "연도",
@@ -1134,6 +1317,7 @@
     "category": "카테고리",
     "total": "합계",
     "avgPerMonth": "월 평균",
+    "avgPerYear": "연 평균",
     "otherExpenses": "기타 지출",
     "otherIncome": "기타 수익",
     "income": "수익",
@@ -1147,8 +1331,16 @@
     "totalTransfers": "총 이체",
     "transferFrom": "출금",
     "transferTo": "입금",
+    "transferCategoryOut": "{name}, 나감",
+    "transferCategoryIn": "{name}, 들어옴",
     "overallTotal": "전체 합계",
     "includeCurrentMonth": "현재 월 포함",
+    "includeCurrentYear": "현재 연도 포함",
+    "periodLabel": "열",
+    "periodMonthly": "월별",
+    "periodYearly": "연도별",
+    "rangeAll": "전체",
+    "summaryOnly": "요약만",
     "csvParentColumn": "상위 카테고리"
   },
   "monthlyComparison": {
@@ -1250,6 +1442,7 @@
     "investmentResultTooltip": "투자가 벌어들인 금액입니다. 유가증권 가치의 변화에서 매수, 매도, 입금, 출금, 미투자 현금을 제외하고 배당금과 이자를 포함한 값입니다.",
     "investmentReturnTooltip": "유가증권만을 대상으로 한 시간가중 수익률입니다. 특정일에 입금하거나 출금한 금액은 이 값을 움직이지 않으며, 미투자 현금은 결과에도 그 비교 기준에도 포함되지 않습니다.",
     "incompleteTooltip": "이 기간의 일부 날짜에 가격, 환율 또는 현금 잔액이 없어서 모든 날짜에 의존하는 수치는 표시되지 않습니다.",
+    "pointIncomplete": "이 시점에 가격 또는 환율이 없어서 이 수치를 계산할 수 없습니다. 차트 아래의 선택한 기간의 데이터가 불완전합니다 항목에서 무엇이 빠졌는지 확인할 수 있습니다.",
     "measuredFromClose": "{date} 거래 마감 시점부터",
     "notAvailable": "N/A",
     "intradayUnavailableTitle": "이 계정 조합에 대한 당일 보기를 이용할 수 없습니다",
@@ -1330,7 +1523,21 @@
     "csvUnknownCost": "알 수 없음",
     "unknownBasisReason": "이 손익은 계산할 수 없습니다. 포지션에 비용 없이 추가된 주식이 있어 매도한 주식의 원가를 알 수 없습니다. 해당 주식을 추가한 거래를 열어 가격을 입력하세요.",
     "knownPart": "확인된 부분: {amount}",
-    "unknownCostNotice": "{count, plural, one {# 건의 매도} other {# 건의 매도}}는 가격 없이 주식이 추가되어 원가를 알 수 없습니다. {count, plural, one {해당 매도} other {해당 매도}}에는 손익이 표시되지 않으므로 손익 합계에는 확인된 부분만 표시됩니다."
+    "unknownCostNotice": "{count, plural, one {# 건의 매도} other {# 건의 매도}}는 가격 없이 주식이 추가되어 원가를 알 수 없습니다. {count, plural, one {해당 매도} other {해당 매도}}에는 손익이 표시되지 않으므로 손익 합계에는 확인된 부분만 표시됩니다.",
+    "gainerCount": "이익 {count}건",
+    "loserCount": "손실 {count}건",
+    "byMonthTitle": "월별 실현 손익",
+    "byYearTitle": "연도별 실현 손익",
+    "colPeriod": "기간",
+    "groupByLabel": "그룹 기준",
+    "groupBySecurity": "종목",
+    "groupByDate": "날짜",
+    "periodLabel": "날짜 그룹화",
+    "periodMonth": "월",
+    "periodYear": "연도",
+    "periodAutoTitle": "이 기간의 길이에 맞는 추천",
+    "unknownGainShort": "손익 알 수 없음",
+    "unknownPeriodsNote": "{periods}에는 막대가 표시되지 않습니다. 원가를 알 수 없는 매도가 {count, plural, other {포함되어}} 있어 손익을 계산할 수 없습니다. 기간을 가리키거나 탭하면 알려진 부분을 볼 수 있습니다."
   },
   "recurringExpenses": {
     "recurringExpenses": "반복 지출",
@@ -1372,17 +1579,16 @@
     "pdfSubtitle": "{count}명의 반복 수취인 파악됨"
   },
   "savingsRate": {
+    "rateWithheld": "저축률을 표시할 수 없습니다: 이번 달 한 통화의 환율이 없습니다. 통화 페이지에서 추가하세요.",
     "noBudgets": "예산을 찾을 수 없습니다. 저축률을 보려면 예산을 만드세요.",
     "noData": "아직 이용 가능한 저축률 데이터가 없습니다.",
     "targetLabel": "목표:",
     "targetPrefix": "목표 {rate}%",
     "currentRate": "현재 저축률",
+    "latestRate": "기간 내 마지막 비율",
     "averageRate": "평균 저축률",
     "targetRate": "목표 저축률",
     "totalSaved": "총 저축",
-    "months6": "6개월",
-    "months12": "12개월",
-    "months24": "24개월",
     "monthlyBreakdown": "월별 분류",
     "tooltipIncome": "수익: {amount}",
     "tooltipExpenses": "지출: {amount}",
@@ -1523,7 +1729,9 @@
     "indexRegions": {
       "NORTH_AMERICA": "북미",
       "EUROPE": "유럽",
-      "ASIA_PACIFIC": "아시아 태평양"
+      "ASIA_PACIFIC": "아시아 태평양",
+      "LATIN_AMERICA": "라틴 아메리카",
+      "AFRICA_MIDDLE_EAST": "아프리카 및 중동"
     }
   },
   "securityTypeAllocation": {
@@ -1599,32 +1807,83 @@
   },
   "taxSummary": {
     "taxYear": "세금 연도:",
-    "totalIncome": "총 수익",
-    "totalExpenses": "총 지출",
-    "potentialDeductions": "잠재적 공제",
+    "manageFormsLink": "세금 양식 및 항목 관리",
+    "yearRange": "{start} ~ {end}",
+    "heading": "세금 연도 {label}",
     "forReferenceOnly": "참고용으로만",
     "forReferenceOnlyDesc": "이 요약은 자동 카테고리 감지를 기반으로 하며 모든 세금 관련 거래를 포함하지 않을 수 있습니다. 정확한 세금 신고를 위해 세무사와 상담하세요.",
-    "incomeBySource": "출처별 수익",
-    "noIncome": "{year}년에 기록된 수익이 없습니다",
-    "totalIncomeLabel": "총 수익",
-    "potentiallyDeductible": "잠재적으로 세금 공제 가능한 지출",
-    "noDeductible": "잠재적으로 공제 가능한 지출이 감지되지 않았습니다. \"의료\", \"기부\", \"교육\", \"육아\" 또는 \"RRSP\" 같은 키워드를 포함하는 카테고리가 여기에 표시됩니다.",
-    "totalPotentialDeductions": "총 잠재적 공제",
-    "allExpensesByCategory": "카테고리별 모든 지출",
-    "totalExpensesLabel": "총 지출",
-    "csvColSection": "섹션",
+    "tiles": {
+      "taxableIncome": "과세 수익",
+      "nonTaxableIncome": "비과세 수익",
+      "deductible": "청구 가능한 공제",
+      "credit": "청구 가능한 세액 공제",
+      "taxPaid": "납부한 세금",
+      "ofTotal": "기록된 {amount} 중",
+      "ofKnownTotal": "기록된 최소 {amount} 중"
+    },
+    "knownSubtotalOf": "{label} (확인된 소계)",
+    "treatments": {
+      "TAXABLE_INCOME": "과세 수익",
+      "NON_TAXABLE_INCOME": "비과세 수익",
+      "DEDUCTIBLE": "공제 가능 지출",
+      "CREDIT": "세액 공제",
+      "TAX_PAID": "납부한 세금",
+      "INFORMATIONAL": "참고용"
+    },
+    "colName": "양식, 항목 및 카테고리",
+    "colTotal": "합계",
+    "colClaimable": "청구 가능액",
+    "colReceipts": "영수증",
+    "sectionTotal": "합계 {amount}",
+    "sectionKnownTotal": "확인된 소계 {amount}",
+    "sectionClaimable": "청구 가능액 {amount}",
+    "sectionKnownClaimable": "확인된 청구 가능액 소계 {amount}",
+    "unassignedForm": "미지정",
+    "formWithCopy": "{form} (사본 {copy})",
+    "lineWithNumber": "{number} {name}",
+    "noLine": "항목 없음",
+    "expand": "{name} 보기",
+    "collapse": "{name} 숨기기",
+    "coverage": "{count}건 중 {withAttachment}건 영수증 있음",
+    "missingReceiptsLink": "{count}건 중 {withAttachment}건 영수증 있음. 영수증이 없는 {missing, plural, other {거래 #건}} 보기",
+    "noCoverage": "장부 거래 없음",
+    "partialFigure": "일부만 포함: {displayCurrency}(으)로의 환율이 없어 {currencies} 금액은 제외되었습니다. 통화 페이지에서 환율을 추가하세요.",
+    "partialFigureGeneric": "일부만 포함: 일부 금액을 {displayCurrency}(으)로 변환할 수 없어 제외되었습니다.",
+    "untrackedHint": "{label}에 거래가 있는 {count, plural, other {카테고리 #개}}가 세금 보고서에 포함되어 있지 않습니다. <link>카테고리 검토</link>",
+    "uncountedTransfersHint": "{label}의 {count, plural, other {공제 또는 세액 공제 이체 #건}}은 세제 혜택으로 표시된 계좌로 돈이 들어가지 않아 집계되지 않았습니다. RRSP, IRA, HSA 또는 비슷한 계좌의 설정에서 세제 혜택 계좌를 켜면 그 계좌로의 납입이 집계됩니다. <link>계좌 열기</link>",
+    "requiredTagsBadge": "태그가 있을 때만 {tags}",
+    "payeesBadge": {
+      "only": "{payees}만",
+      "except": "{payees}을(를) 제외한 모든 수취인"
+    },
+    "mixedRulesBadge": "둘 이상의 수취인 규칙으로 집계됨",
+    "inPlansBadge": "{count, plural, other {은퇴 플랜에서 #건 더 집계됨}}",
+    "planBadge": "은퇴 플랜",
+    "planWindowName": "{name}({start} ~ {end})",
+    "planWindowHint": "은퇴 플랜 금액은 세금 연도가 아니라 플랜 자체의 납입 기간에 들어온 납입을 집계합니다. <link>은퇴 계좌 열기</link>",
+    "emptyTitle": "{label}에 거래가 있는 세금 포함 카테고리가 없습니다",
+    "emptyIncludeHint": "이 보고서에 카테고리를 추가하려면 <categories>카테고리</categories> 페이지에서 카테고리를 열고 <b>세금 보고서에 포함</b>을(를) 켠 다음 <b>세무 처리</b>을(를) 고르세요.",
+    "emptyFormsHint": "보고서를 세금 신고서처럼 묶으려면 <forms>세금 양식 및 항목</forms> 페이지에서 양식과 항목을 만드세요. 그 페이지의 <b>세금 카테고리 제안</b> 버튼으로 포함할 카테고리를 제안받을 수도 있습니다.",
+    "emptyCategoriesAction": "카테고리 열기",
+    "emptyTaxFormsAction": "세금 양식 및 항목 열기",
+    "csvColForm": "양식",
+    "csvColCopy": "사본",
+    "csvColLineNumber": "항목 번호",
+    "csvColLineName": "항목 이름",
     "csvColCategory": "카테고리",
+    "csvColRequiredTags": "태그가 있을 때만",
+    "csvColPayees": "집계할 수취인",
+    "csvColTreatment": "처리",
+    "csvColPercentage": "비율",
     "csvColAmount": "금액",
-    "csvSectionIncome": "수익",
-    "csvSectionDeductions": "잠재적 공제",
-    "csvSectionExpenses": "지출",
-    "csvSectionTotals": "합계",
-    "csvTotalIncome": "총 수익",
-    "csvTotalExpenses": "총 지출",
-    "csvTotalDeductions": "총 공제",
-    "pdfTitlePrefix": "세금 요약 - ",
-    "pdfIncomeExpensesDeductions": "수익: {income} | 지출: {expenses} | 공제: {deductions}",
-    "pdfTotalsLabel": "총 수익 / 지출 / 공제"
+    "csvColClaimable": "청구 가능액",
+    "csvColTransactions": "거래",
+    "csvColWithReceipts": "영수증 있음",
+    "csvColMissingRates": "환율 없음",
+    "csvColWindowStart": "플랜 기간 시작일",
+    "csvColWindowEnd": "플랜 기간 종료일",
+    "pdfTitle": "세금 요약 {label}",
+    "pdfPartialSuffix": "{amount} (일부)"
   },
   "payrollDeductions": {
     "year": "연도",
@@ -1721,6 +1980,7 @@
     },
     "csvColBillName": "청구서 이름",
     "csvColDueDate": "만기일",
+    "csvColKind": "유형",
     "csvColAmount": "금액",
     "csvColCurrency": "통화",
     "csvColFrequency": "빈도",
@@ -1729,6 +1989,14 @@
     "csvStatusOverdue": "연체",
     "csvStatusAuto": "자동",
     "csvStatusManual": "수동",
+    "kind": {
+      "bill": "청구서",
+      "deposit": "입금",
+      "transfer": "이체",
+      "investment": "투자",
+      "reminder": "알림",
+      "unknown": "알 수 없음"
+    },
     "amountUnavailable": "확인할 수 없음",
     "occurrencesUnavailable": "예정된 발생 항목을 불러오지 못해 아래 캘린더와 금액을 사용할 수 없습니다. 등록된 청구 자체는 영향을 받지 않습니다.",
     "csvAmountUnavailable": "확인할 수 없음 (현재 환율 없음)",
@@ -1736,7 +2004,8 @@
     "pdfSubtitle": "{month} | 활성 청구서 {count}건",
     "pdfActiveBills": "활성 청구서",
     "pdfOverdue": "연체",
-    "pdfThisMonth": "이번 달"
+    "pdfThisMonth": "이번 달",
+    "estimated": "예상"
   },
   "weekendVsWeekday": {
     "noData": "이 기간에 지출 거래를 찾을 수 없습니다.",
@@ -1767,11 +2036,6 @@
     "pdfAvgWeekday": "평균 평일 거래"
   },
   "yearOverYear": {
-    "compareLabel": "비교:",
-    "years2": "2년",
-    "years3": "3년",
-    "years4": "4년",
-    "years5": "5년",
     "income": "수익",
     "expenses": "지출",
     "savings": "저축",
@@ -1836,6 +2100,59 @@
     "errors": {
       "loadScenarioFailed": "시나리오를 불러오지 못했습니다.",
       "simulationFailed": "시뮬레이션에 실패했습니다."
+    },
+    "metricHeader": "지표",
+    "csvGroup": "그룹",
+    "cached": "캐시됨",
+    "rerun": "다시 실행",
+    "running": "실행 중…",
+    "scenarioMissing": "시나리오가 더 이상 존재하지 않습니다",
+    "retry": "다시 시도",
+    "yes": "예",
+    "no": "아니요",
+    "truncated": "{total}개 중 처음 {max}개의 시나리오를 표시합니다. 한 번에 최대 {max}개까지 비교할 수 있습니다.",
+    "groups": {
+      "identity": "식별",
+      "inputs": "입력",
+      "finalDistribution": "최종 분포",
+      "finalYearBands": "최종 연도 백분위 구간",
+      "performance": "성과 요약",
+      "outcome": "결과"
+    },
+    "metrics": {
+      "withPercentile": "{label} ({percentile})",
+      "finalYearBand": "{percentile} (최종 연도)",
+      "name": "이름",
+      "lastRunAt": "마지막 실행",
+      "startingValue": "시작 금액",
+      "yearsToRetirement": "은퇴까지 남은 연수",
+      "annualContribution": "연간 납입액",
+      "contributionGrowthRate": "납입액 증가율",
+      "yearsInRetirement": "은퇴 기간(년)",
+      "annualWithdrawal": "연간 인출액",
+      "expectedReturn": "기대 수익률",
+      "volatility": "변동성",
+      "inflationRate": "물가상승률",
+      "simulationCount": "시뮬레이션 수",
+      "accountCount": "계좌",
+      "showRealValues": "현재 가치로 표시",
+      "useHistoricalReturns": "과거 수익률",
+      "targetValue": "목표 금액",
+      "mean": "평균",
+      "median": "중앙값",
+      "stdev": "표준편차",
+      "depletionRate": "고갈률",
+      "successRate": "성공률",
+      "twrNominal": "시간가중 수익률(명목)",
+      "twrReal": "시간가중 수익률(실질)",
+      "endBalanceNominal": "최종 잔액(명목)",
+      "endBalanceReal": "최종 잔액(실질)",
+      "meanReturnNominal": "연평균 수익률(명목)",
+      "annualizedVolatility": "연환산 변동성",
+      "maxDrawdown": "최대 낙폭",
+      "maxDrawdownExcludingCashflows": "최대 낙폭(현금 흐름 제외)",
+      "safeWithdrawalRate": "안전 인출률",
+      "perpetualWithdrawalRate": "영구 인출률"
     }
   },
   "editReport": {
@@ -1859,7 +2176,8 @@
       "TABLE": "표",
       "LINE_CHART": "선형 차트",
       "BAR_CHART": "막대 차트",
-      "PIE_CHART": "파이 차트"
+      "PIE_CHART": "파이 차트",
+      "PIVOT_TABLE": "피벗 테이블"
     },
     "timeframe": {
       "LAST_7_DAYS": "최근 7일",
@@ -1880,7 +2198,8 @@
       "MONTH": "월",
       "WEEK": "주",
       "DAY": "일",
-      "TAG": "태그"
+      "TAG": "태그",
+      "CATEGORY_GROUP": "카테고리 그룹"
     },
     "metric": {
       "NONE": "집계 없음",
@@ -1889,10 +2208,24 @@
       "AVERAGE": "평균 금액",
       "BUDGET_VARIANCE": "예산 차이"
     },
+    "transferMeasure": {
+      "NONE": "없음(수입 및 지출)",
+      "OUTGOING": "나가는 이체",
+      "INCOMING": "들어오는 이체",
+      "NET": "순 이체"
+    },
+    "categoryType": {
+      "ALL": "전체",
+      "INCOME": "수입",
+      "EXPENSE": "지출",
+      "UNCATEGORIZED": "미분류"
+    },
     "direction": {
       "INCOME_ONLY": "수익만",
       "EXPENSES_ONLY": "지출만",
-      "BOTH": "모두"
+      "BOTH": "모두",
+      "INCOMING": "입금",
+      "OUTGOING": "출금"
     },
     "sortDirection": {
       "ASC": "오름차순",
@@ -1909,8 +2242,12 @@
       "MEMO": "메모",
       "CATEGORY": "카테고리",
       "ACCOUNT": "계정",
+      "ACCOUNT_AMOUNT": "금액 (계좌 통화)",
+      "ORIGINAL_AMOUNT": "금액 (원래 통화)",
       "TAG": "태그"
-    }
+    },
+    "accountCurrency": "계좌 통화",
+    "originalCurrency": "원래 통화"
   },
   "investmentReportLabels": {
     "groupBy": {
@@ -1922,7 +2259,175 @@
     "sortDirection": {
       "ASC": "오름차순",
       "DESC": "내림차순"
-    }
+    },
+    "columns": {
+      "symbol": {
+        "label": "종목 코드",
+        "description": "회사의 티커 심볼입니다."
+      },
+      "name": {
+        "label": "이름",
+        "description": "투자 상품의 이름입니다."
+      },
+      "securityType": {
+        "label": "유형",
+        "description": "주식, ETF, 뮤추얼 펀드, 채권 등 투자 유형입니다."
+      },
+      "currency": {
+        "label": "통화",
+        "description": "표시되는 정보의 기준 통화입니다."
+      },
+      "account": {
+        "label": "계좌",
+        "description": "이 유가증권을 보유한 투자 계좌입니다."
+      },
+      "quantity": {
+        "label": "수량",
+        "description": "특정 유가증권의 보유 주식 수입니다."
+      },
+      "averageCost": {
+        "label": "평균 단가",
+        "description": "이 유가증권에 대해 지불한 수수료를 포함한 주당 평균 단가입니다."
+      },
+      "costBasis": {
+        "label": "취득원가",
+        "description": "투자의 모든 주식에 대한 수수료 및 비용을 포함한 총 원가입니다."
+      },
+      "lastPrice": {
+        "label": "최근 가격",
+        "description": "유가증권이 거래된 가장 최근 가격입니다."
+      },
+      "marketValue": {
+        "label": "시장 가치",
+        "description": "최근 가격 기준 투자의 시장 가치입니다."
+      },
+      "gain": {
+        "label": "손익",
+        "description": "이 유가증권의 손익입니다. 현재 시장 가치에 수익을 더하고 취득원가를 뺀 금액입니다."
+      },
+      "gainPercent": {
+        "label": "수익률(%)",
+        "description": "원가 대비 투자 손익의 비율입니다."
+      },
+      "priceAppreciation": {
+        "label": "가격 상승분",
+        "description": "가격 변동으로 인한 손익입니다. 현재 시장 가치에서 취득원가를 뺀 금액입니다."
+      },
+      "portfolioPercent": {
+        "label": "포트폴리오 비중",
+        "description": "시장 가치 기준으로 전체 포트폴리오 중 이 유가증권에 투자된 비율입니다."
+      },
+      "open": {
+        "label": "시가",
+        "description": "거래일에 유가증권이 처음 거래된 가격입니다."
+      },
+      "dayHigh": {
+        "label": "고가(당일 고가)",
+        "description": "당일 유가증권이 거래된 최고 가격입니다."
+      },
+      "dayLow": {
+        "label": "저가(당일 저가)",
+        "description": "당일 유가증권이 거래된 최저 가격입니다."
+      },
+      "previousClose": {
+        "label": "종가",
+        "description": "전 거래일에 유가증권이 마지막으로 거래된 가격입니다."
+      },
+      "change": {
+        "label": "등락",
+        "description": "전일 종가와 최근 가격 간의 주당 차이입니다."
+      },
+      "changePercent": {
+        "label": "등락률(%)",
+        "description": "전일 종가와 현재 가격 간의 차이 비율입니다."
+      },
+      "todaysTotalChange": {
+        "label": "오늘의 총 변동",
+        "description": "오늘의 손익: 전일 종가 대비 주당 변동에 보유 주식 수를 곱한 금액입니다."
+      },
+      "volume": {
+        "label": "거래량",
+        "description": "가장 최근 거래일에 거래된 투자 상품의 총 수량입니다."
+      },
+      "lastTransactionDate": {
+        "label": "최종 거래일",
+        "description": "투자 상품이 마지막으로 거래된 날짜입니다."
+      },
+      "income": {
+        "label": "수익",
+        "description": "현금으로 지급되었든 재투자되었든, 투자로부터 받은 이자, 배당금 및 자본 이득 분배금입니다."
+      },
+      "commissions": {
+        "label": "수수료 및 세금",
+        "description": "투자의 모든 거래 및 분배에 대한 수수료와 세금입니다. 거래의 수수료와 세금은 취득원가 또는 매도 대금에 포함되므로 손익에도 포함됩니다."
+      },
+      "purchases": {
+        "label": "매수액",
+        "description": "이 투자의 총 매수 금액(재투자 수익 제외)입니다."
+      },
+      "sales": {
+        "label": "매도액",
+        "description": "이 투자의 총 매도 금액입니다."
+      },
+      "reinvestments": {
+        "label": "재투자",
+        "description": "이 투자의 총 재투자 수익: 각 재투자로 추가된 주식의 원가입니다. 수익에도 포함됩니다."
+      },
+      "realizedGains": {
+        "label": "실현 손익",
+        "description": "실제로 매도한 주식에서 발생한 손익입니다. 아직 보유 중인 주식의 가치 변동은 포함하지 않습니다."
+      },
+      "exchangeRate": {
+        "label": "환율",
+        "description": "이 투자를 기준 통화로 환산하는 데 사용된 환율입니다."
+      },
+      "lastUpdated": {
+        "label": "최종 업데이트",
+        "description": "이 유가증권에 대해 저장된 가장 최근 가격의 날짜입니다."
+      },
+      "fiftyTwoWeekHigh": {
+        "label": "52주 최고가",
+        "description": "지난 52주 동안 유가증권이 거래된 최고 가격입니다(저장된 가격 기록 기준)."
+      },
+      "fiftyTwoWeekLow": {
+        "label": "52주 최저가",
+        "description": "지난 52주 동안 유가증권이 거래된 최저 가격입니다(저장된 가격 기록 기준)."
+      },
+      "totalReturn1Week": {
+        "label": "총 수익률 - 1주",
+        "description": "1주 수익률(수정 디에츠 방식): 현재 시장 가치에 수익과 매도액을 더하고 기초 시장 가치와 매수액을 뺀 값을, 기초 시장 가치에 매수액을 더하고 매도액을 뺀 값으로 나눈 것이며, 각 금액은 투자된 일수로 가중됩니다."
+      },
+      "totalReturn4Weeks": {
+        "label": "총 수익률 - 4주",
+        "description": "4주 투자 수익률입니다."
+      },
+      "totalReturn3Month": {
+        "label": "총 수익률 - 3개월",
+        "description": "3개월 투자 수익률입니다."
+      },
+      "totalReturn1Year": {
+        "label": "총 수익률 - 1년",
+        "description": "1년 투자 수익률입니다."
+      },
+      "totalReturn3Year": {
+        "label": "총 수익률 - 3년",
+        "description": "3년 투자 수익률입니다."
+      },
+      "totalReturnYtd": {
+        "label": "총 수익률 - 연초 대비",
+        "description": "연초 대비 투자 수익률입니다."
+      },
+      "totalReturnAllDates": {
+        "label": "총 수익률 - 전체 기간",
+        "description": "보유한 전체 기간에 걸친 투자 수익률입니다."
+      },
+      "totalAnnualizedReturn": {
+        "label": "연환산 총 수익률",
+        "description": "1년 기준으로 환산하거나 평균한 연간 투자 수익률입니다."
+      }
+    },
+    "removeColumn": "{column} 제거",
+    "addColumn": "{column} 추가"
   },
   "monteCarloSaveAs": {
     "nameRequired": "이름은 필수입니다"
@@ -1946,6 +2451,9 @@
     "weightingNoPrice": "{symbols}의 가격이 없습니다. 종목 페이지에서 가격을 새로 고치거나 추가하세요.",
     "weightingNoRate": "{pairs}의 환율이 없습니다. 통화 페이지에서 추가하세요."
   },
+  "provisionalData": {
+    "notice": "추정 금액 포함: 이 수치들의 {count, plural, other {# 개 금액}}은 Monize가 통화 간 이체의 상대편에 대해 과거 환율로 추정한 값으로, 해당 계좌의 자체 파일을 가져오거나 금액을 확인할 때까지 추정치로 남습니다. 목록을 보려면 거래에서 is:provisional을 검색하세요."
+  },
   "sankey": {
     "help": "들어온 돈은 가운데를 거쳐 지출, 저축 또는 투자, 부채 상환으로 흘러갑니다. 기본적으로 이 보고서는 열려 있는 입출금, 저축, 현금, 신용카드, 신용한도 계좌를 대상으로 하며, 이 계좌들 사이의 이체는 표시되지 않습니다. 저축 계좌로 옮긴 금액을 보려면 계좌 필터에서 해당 계좌를 빼세요. 신용카드 대금 결제는 부채 상환이 아닙니다. 결제되는 구매는 이미 지출로 집계되어 있습니다.",
     "depthLabel": "세부 수준",
@@ -1957,6 +2465,8 @@
     "cardOutflows": "나간 이체",
     "unknown": "알 수 없음",
     "knownPartOnly": "환산할 수 있는 부분만 표시합니다.",
+    "roundingNote": "각 쪽의 합계는 한 번만 반올림된 뒤 흐름에 나뉘므로 다이어그램이 정확히 맞아떨어집니다. 따라서 여기의 카테고리는 카테고리마다 따로 반올림하는 ‘카테고리별 지출’이나 ‘출처별 수익’의 같은 카테고리와 1센트(또는 통화의 최소 단위)만큼 다를 수 있습니다.",
+    "expenseRefund": "{category} (지출 환불)",
     "netRefund": "순환불: 이 하위 카테고리는 지출보다 받은 금액이 더 많습니다.",
     "excludedCount": "{count, plural, other {#개의 금액을 환산할 수 없어 위 수치에서 제외했습니다.}}",
     "noData": "이 기간에 수입, 지출 또는 이체가 없습니다",
@@ -1997,5 +2507,94 @@
   },
   "pdfExport": {
     "generatedAt": "생성: {timestamp}"
+  },
+  "statement": {
+    "item": "항목",
+    "amount": "금액",
+    "share": "비율"
+  },
+  "reportValidation": {
+    "nameRequired": "이름은 필수입니다",
+    "transferMeasureWithBudgetVariance": "이체 측정값은 예산 차이와 함께 사용할 수 없습니다",
+    "customStartRequired": "사용자 지정 기간에는 시작일이 필요합니다",
+    "customEndRequired": "사용자 지정 기간에는 종료일이 필요합니다"
+  },
+  "securityFallback": {
+    "symbol": "알 수 없음",
+    "name": "알 수 없는 유가증권"
+  },
+  "pivot": {
+    "total": "합계",
+    "corner": "{rows} / {columns}",
+    "swap": "행과 열 바꾸기",
+    "expand": "{name} 펼치기",
+    "collapse": "{name} 접기",
+    "knownPart": "알 수 없음 ({amount} 확인됨)",
+    "partial": "(일부)",
+    "shareColumn": "{name} (%)",
+    "withShare": "{amount} ({share})",
+    "overlapNote": "일치하는 태그가 둘 이상인 거래는 각 태그 아래에 모두 나타나므로 이 머리글의 합이 전체 합계보다 클 수 있습니다. 전체 합계는 각 거래를 한 번만 계산합니다.",
+    "ownPostings": "{name} (자체)",
+    "drill": "{where}의 거래 보기: {amount}",
+    "drillAll": "보고서의 모든 거래 보기: {amount}",
+    "special": {
+      "uncategorized": "미분류",
+      "noCategory": "카테고리 없음",
+      "noGroup": "그룹 없음",
+      "noPayee": "수취인 없음",
+      "untagged": "태그 없음",
+      "noValue": "{key} 없음"
+    },
+    "pivotField": {
+      "CATEGORY": "카테고리",
+      "CATEGORY_GROUP": "카테고리 그룹",
+      "PAYEE": "수취인",
+      "ACCOUNT": "계정",
+      "ACCOUNT_TYPE": "계정 유형",
+      "TAG": "태그",
+      "TAG_KEY": "태그 키",
+      "YEAR": "연도",
+      "QUARTER": "분기",
+      "MONTH": "월",
+      "WEEK": "주"
+    },
+    "investmentPivotField": {
+      "ACCOUNT": "계정",
+      "SECURITY": "증권",
+      "SECURITY_TYPE": "증권 유형",
+      "CURRENCY": "통화"
+    },
+    "sort": {
+      "LABEL_ASC": "이름순 (가나다)",
+      "LABEL_DESC": "이름 역순",
+      "TOTAL_DESC": "합계 높은 순",
+      "TOTAL_ASC": "합계 낮은 순"
+    },
+    "percentOf": {
+      "NONE": "비율 없음",
+      "ROW": "행 합계 대비 비율",
+      "COLUMN": "열 합계 대비 비율",
+      "GRAND": "전체 합계 대비 비율"
+    },
+    "form": {
+      "title": "피벗 테이블 레이아웃",
+      "rows": "행",
+      "columns": "열",
+      "tagKey": "태그 키",
+      "noTagKeys": "key:value 형식으로 이름 붙인 태그가 아직 없습니다. Project:출장 A처럼 태그 이름을 지으면 키별 값을 비교할 수 있습니다.",
+      "sortRows": "행 정렬 기준",
+      "sortColumns": "열 정렬 기준",
+      "percentOf": "비율 표시",
+      "sameAxes": "열에는 행과 다른 필드를 선택하세요.",
+      "incomplete": "행과 열에 서로 다른 필드를 선택하고, 필요한 경우 태그 키도 선택하세요.",
+      "metric": "피벗 테이블에는 합계, 개수 또는 평균이 표시됩니다.",
+      "help": "각 셀은 해당 행과 열의 수치입니다. 합계는 각 거래를 한 번만 계산하며, 하위 카테고리가 있는 카테고리는 접을 수 있는 소계를 표시합니다.",
+      "layout": "레이아웃",
+      "layoutList": "보유 종목 목록",
+      "layoutPivot": "피벗 테이블",
+      "measure": "수치",
+      "investmentHelp": "각 셀은 해당 행과 열의 보유 종목에 대한 수치를 기본 통화로 합산한 값입니다.",
+      "count": "보유 종목 수"
+    }
   }
 }

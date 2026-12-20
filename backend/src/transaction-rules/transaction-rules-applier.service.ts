@@ -6,11 +6,21 @@ import { Payee } from "../payees/entities/payee.entity";
 import { PayeesService } from "../payees/payees.service";
 import { AccountsService } from "../accounts/accounts.service";
 import { convertRowToTransfer } from "../transactions/convert-to-transfer";
+import { fitCategory, holderOfRow } from "../categories/category-fit";
+import { lockCategoryOwnerShared } from "../common/db/locks";
+import {
+  findCategoryPartner,
+  writeCategoryPartner,
+} from "../transactions/transfer-category-partner";
 import { CreateTransactionSplitDto } from "../transactions/dto/create-transaction-split.dto";
 import { TransactionSplitService } from "../transactions/transaction-split.service";
 import { Tag } from "../tags/entities/tag.entity";
 import { TransactionTag } from "../tags/entities/transaction-tag.entity";
 import { ensureYMD } from "../common/recurrence";
+import {
+  loadCurrencyPlaces,
+  precisionCurrencyFor,
+} from "../common/currency-places.util";
 import {
   ClaimedLoanOccurrence,
   claimLoanOccurrence,
@@ -36,12 +46,17 @@ import {
   recordAiReviewQueued,
 } from "./rule-effects";
 import {
+  type CategoryChains,
   RuleFactsInput,
   buildRuleFacts,
   loadCategoryChains,
 } from "./rule-facts";
 import { RuleStructurePlan, SplitStructurePlan } from "./rule-structure";
-import { loadRuleTargetAccounts } from "./rule-target-accounts";
+import {
+  loadRuleTargetAccounts,
+  openRuleTargetsPlanner,
+} from "./rule-target-accounts";
+import { loadRuleSplitPlaces, seedPlacesCache } from "./rule-split-places";
 import {
   LoanFactsSource,
   answerLoanFactsLookups,
@@ -235,6 +250,7 @@ export type PlanRowContext = Pick<
   RulePlanContext,
   | "crossOwnerTransferLeg"
   | "accounts"
+  | "currencyPlaces"
   | "structuralNotAllowed"
   | "onEvaluate"
   | "transactionId"
@@ -245,6 +261,14 @@ export type PlanRowContext = Pick<
 
 /** Payee lookups made while planning; share one across the rows of a call. */
 export type PayeeLookupCache = Map<string, PayeeResolution | null>;
+
+/**
+ * `currencies.decimal_places` per currency code, loaded on first use and kept
+ * for the rest of one apply run (an import file, a manual run): a bulk apply
+ * that writes split lines on N rows reads each row's currency once, not N
+ * times. A code with no row holds an empty map and reads as the column default.
+ */
+export type CurrencyPlacesCache = Map<string, ReadonlyMap<string, number>>;
 
 /**
  * Planning rounds for payee lookups. Each round looks up the names the last
@@ -352,12 +376,19 @@ export class TransactionRulesApplierService {
     if (rules.length === 0) return planRuleEffects(buildRuleFacts(input), []);
     const chains = await this.chainsFor(m, userId, rules, [input.categoryId]);
     const accounts = await loadRuleTargetAccounts(m, userId, rules);
+    // A plan for a row that may never be written reads unlocked.
+    const currencyPlaces = await loadRuleSplitPlaces(
+      m,
+      rules,
+      [input.currencyCode],
+      { lock: false },
+    );
     return this.planResolved(
       userId,
       input,
       rules,
       chains,
-      { ...context, accounts },
+      { ...context, accounts, currencyPlaces },
       new Map(),
       // A plan for a row that may never be written reads unlocked.
       newLoanFactsSource(m, userId, {
@@ -447,10 +478,16 @@ export class TransactionRulesApplierService {
     userId: string,
     input: RuleRowInput,
     trigger: RuleTrigger = "create",
+    /**
+     * What the write will be told: `structuralNotAllowed` when the actor is
+     * not the owner, so the preview skips the structural actions the commit
+     * skips (`applyToNew`'s option of the same name).
+     */
+    context: Pick<PlanRowContext, "structuralNotAllowed"> = {},
   ): Promise<RuleEffectsPreview | null> {
     const rules = await this.loadRulesFor(m, userId, trigger);
     if (rules.length === 0) return null;
-    const effects = await this.planForRow(m, userId, input, rules);
+    const effects = await this.planForRow(m, userId, input, rules, context);
     if (!hasRuleEffects(effects)) return null;
     return {
       ...effects,
@@ -615,6 +652,12 @@ export class TransactionRulesApplierService {
         source === "import" ? "import" : "create",
       ));
     if (rules.length === 0) return [];
+    // A rule's category is fitted under the shared category-owner lock, which
+    // comes before the row locks this path takes (the loan facts' schedule
+    // and account locks below; `common/db/locks.ts`). Re-entrant: the write's
+    // fit takes it again. The rows it applies to are the caller's own new
+    // rows, which no other transaction can hold.
+    await lockCategoryOwnerShared(m, userId);
 
     const rows = chronological(
       await m.find(Transaction, { where: { id: In(ids), userId } }),
@@ -627,9 +670,30 @@ export class TransactionRulesApplierService {
       rows.map((row) => row.categoryId),
     );
 
-    const accounts = await loadRuleTargetAccounts(m, userId, rules);
+    // The targets are re-read under their row locks before the first
+    // structural write, and a plan on one closed since is made again without
+    // it (INV-RULE-001).
+    const planOnOpenTargets = openRuleTargetsPlanner(
+      m,
+      userId,
+      await loadRuleTargetAccounts(m, userId, rules),
+    );
+    // This path writes: a split's parts are planned at the places its write
+    // holds them to, read under the write's lock and handed to it.
+    const currencyPlaces = await loadRuleSplitPlaces(
+      m,
+      rules,
+      rows.map((row) => row.currencyCode),
+      { lock: true },
+    );
     const applied: AppliedRuleRow[] = [];
     const lookups: PayeeLookupCache = new Map();
+    const placesCache: CurrencyPlacesCache = new Map();
+    seedPlacesCache(
+      placesCache,
+      currencyPlaces,
+      rows.map((row) => row.currencyCode),
+    );
     // This path writes: the loan's facts are read under the schedule row and
     // account locks (spec section 13), so the claims and the debt each plan is
     // made from are the ones its write acts on.
@@ -646,23 +710,26 @@ export class TransactionRulesApplierService {
         tagsByRow.get(row.id) ?? [],
         options.payeeTextById,
       );
-      const planned = await this.planResolved(
-        userId,
-        input,
-        rules,
-        chains,
-        {
-          ...context,
-          accounts,
-          ...(options.structuralNotAllowed
-            ? { structuralNotAllowed: true }
-            : {}),
-          ...(options.fromScheduledPosting
-            ? { fromScheduledPosting: true }
-            : {}),
-        },
-        lookups,
-        loans,
+      const planned = await planOnOpenTargets((accounts) =>
+        this.planResolved(
+          userId,
+          input,
+          rules,
+          chains,
+          {
+            ...context,
+            accounts,
+            currencyPlaces,
+            ...(options.structuralNotAllowed
+              ? { structuralNotAllowed: true }
+              : {}),
+            ...(options.fromScheduledPosting
+              ? { fromScheduledPosting: true }
+              : {}),
+          },
+          lookups,
+          loans,
+        ),
       );
       const affected = new Set<string>();
       const settled = new Set<string>();
@@ -674,6 +741,7 @@ export class TransactionRulesApplierService {
         source,
         affected,
         settled,
+        placesCache,
       );
       // A payee this row created answers the lookups of the rows after it.
       if (planned.changes.createPayee !== undefined) lookups.clear();
@@ -705,7 +773,8 @@ export class TransactionRulesApplierService {
    *
    * - Same owner: evaluated once over the outgoing leg's facts, and the
    *   result is written to BOTH legs (tags mirrored the way `syncTransferTags`
-   *   does, the payee on both). `set_category` is refused by the planner.
+   *   does, the payee on both, and a `set_category` category of any type on
+   *   both: one category per transfer, INV-CATEGORY-002).
    * - Cross owner: each owner's rules run on that owner's leg only, and the
    *   other owner's leg is never read or written. The partner account is not
    *   put in the facts, and `set_payee` is refused (`crossOwnerTransferLeg`).
@@ -875,6 +944,9 @@ export class TransactionRulesApplierService {
       planRuleEffects(facts, rules, {
         ...context,
         categoryChains: chains,
+        // Which categories a rule sets are Transfer ones, read with the
+        // chains (`loadCategoryChains`).
+        transferCategoryIds: (chains as CategoryChains).transferCategoryIds,
         // A row not stored yet (the preview) has no stored name; the text the
         // create will store is the payee text, so the trace agrees with the commit.
         payeeName:
@@ -896,6 +968,18 @@ export class TransactionRulesApplierService {
     for (const rule of rules) {
       for (const action of rule.actions) {
         if (action.type === "set_category") wanted.add(action.categoryId);
+        // The category a conversion names, so a later rule's subtree test
+        // sees its ancestors.
+        if (action.type === "convert_to_transfer" && action.categoryId) {
+          wanted.add(action.categoryId);
+        }
+        // A split part's category, so the planner knows a Transfer one and
+        // skips a category line that names it (INV-CATEGORY-001).
+        if (action.type === "split") {
+          for (const part of action.parts) {
+            if (part.categoryId) wanted.add(part.categoryId);
+          }
+        }
       }
     }
     return loadCategoryChains(m, userId, [...wanted]);
@@ -1030,6 +1114,10 @@ export class TransactionRulesApplierService {
    * the planner refuses a taken slot before any write from the claims read
    * under the locks, so the conflict is the database's backstop against a
    * plan made on stale facts, and the caller's transaction rolls back.
+   *
+   * `placesCache` is the run's currency places (`CurrencyPlacesCache`); a
+   * caller writing many rows passes one map for the run so a split write reads
+   * each currency once. Absent, the call reads its own.
    */
   async writeEffects(
     m: EntityManager,
@@ -1039,15 +1127,36 @@ export class TransactionRulesApplierService {
     source: RuleApplicationSource,
     affectedAccountIds?: Set<string>,
     settledScheduleIds?: Set<string>,
+    placesCache: CurrencyPlacesCache = new Map(),
   ): Promise<RuleEffects> {
     const resolved = await this.resolveCreatedPayee(m, userId, planned);
     const { changes } = resolved;
+    // A conversion writes the category onto both legs itself, once the row is
+    // a transfer (`convertRowToTransfer`); written here first, a Transfer
+    // category would land on the row while it is still a category row.
+    const converts = changes.structure?.kind === "transfer";
+    const writesCategory = changes.categoryId !== undefined && !converts;
+    // The category fits the row it lands on (INV-CATEGORY-001): the planner
+    // skipped a Transfer category on a category row, so a refusal here means
+    // the row changed kind since the plan, and the run rolls back.
+    const row = writesCategory
+      ? await m.findOne(Transaction, {
+          where: { id: transactionId, userId },
+          select: { id: true, isTransfer: true, linkedTransactionId: true },
+        })
+      : null;
+    if (writesCategory) {
+      await fitCategory(
+        m,
+        userId,
+        changes.categoryId,
+        holderOfRow(row ?? { isTransfer: false }),
+      );
+    }
     const patch: Partial<
       Pick<Transaction, "categoryId" | "payeeId" | "payeeName" | "description">
     > = {
-      ...(changes.categoryId !== undefined
-        ? { categoryId: changes.categoryId }
-        : {}),
+      ...(writesCategory ? { categoryId: changes.categoryId } : {}),
       ...(changes.description !== undefined
         ? { description: changes.description }
         : {}),
@@ -1069,6 +1178,23 @@ export class TransactionRulesApplierService {
     if (Object.keys(patch).length > 0) {
       await m.update(Transaction, { id: transactionId, userId }, patch);
     }
+    // One category per transfer (INV-CATEGORY-002): the other leg follows,
+    // and a split transfer line's linked row takes its line with it. A run
+    // writes both legs of a same-owner pair itself: the first leg's write sets
+    // the other leg here, and that leg's own write then stores the same value
+    // again, its history recording the same prior value as this partner
+    // record (the undo restores it from either). Across two owners there is
+    // no partner.
+    let categoryPartner: RuleEffects["categoryPartner"];
+    if (writesCategory && row) {
+      categoryPartner =
+        (await writeCategoryPartner(
+          m,
+          userId,
+          await findCategoryPartner(m, userId, row),
+          changes.categoryId ?? null,
+        )) ?? undefined;
+    }
     if (changes.addTagIds.length > 0) {
       await this.tagsService.addTransactionTags(
         m,
@@ -1085,13 +1211,17 @@ export class TransactionRulesApplierService {
         changes.removeTagIds,
       );
     }
-    let effects = resolved;
+    let effects: RuleEffects = categoryPartner
+      ? { ...resolved, categoryPartner }
+      : resolved;
     if (changes.structure !== undefined) {
       const written = await this.writeStructure(
         m,
         userId,
         transactionId,
         changes.structure,
+        placesCache,
+        changes.categoryId,
       );
       for (const id of written.affectedAccountIds) affectedAccountIds?.add(id);
       effects = withWrittenStructure(resolved, written.structure);
@@ -1145,6 +1275,12 @@ export class TransactionRulesApplierService {
     userId: string,
     transactionId: string,
     structure: RuleStructurePlan,
+    placesCache: CurrencyPlacesCache,
+    /**
+     * The rules' net change to the row's category, for a conversion:
+     * `undefined` when they left it as stored.
+     */
+    categoryAfterConversion?: string | null,
   ): Promise<{
     structure: RuleStructurePlan;
     affectedAccountIds: readonly string[];
@@ -1159,8 +1295,14 @@ export class TransactionRulesApplierService {
         transactionId,
         structure.accountId,
         {
-          clearCategory: structure.clearCategory,
+          // The plan has already applied the conversion's own choice (the
+          // category it names, or none when it clears) and every later
+          // action's, and planned from the stored row: its net change is what
+          // both legs take, and no change keeps the row's own on both.
+          // `clearCategory` is not asked a second time.
+          clearCategory: false,
           expectedCounterpartAmount: structure.amount,
+          categoryId: categoryAfterConversion,
         },
       );
       return {
@@ -1168,7 +1310,7 @@ export class TransactionRulesApplierService {
         affectedAccountIds: result.affectedAccountIds,
       };
     }
-    return this.writeSplit(m, userId, transactionId, structure);
+    return this.writeSplit(m, userId, transactionId, structure, placesCache);
   }
 
   private async writeSplit(
@@ -1176,6 +1318,7 @@ export class TransactionRulesApplierService {
     userId: string,
     transactionId: string,
     structure: SplitStructurePlan,
+    placesCache: CurrencyPlacesCache = new Map(),
   ): Promise<{
     structure: RuleStructurePlan;
     affectedAccountIds: readonly string[];
@@ -1195,7 +1338,19 @@ export class TransactionRulesApplierService {
         : {}),
       ...(part.memo !== null ? { memo: part.memo } : {}),
     }));
-    this.splitService.validateSplits(parts, Number(row.amount));
+    // Every line is in the parent row's currency: held to its places and
+    // summed at its money precision (a coin's eight, not the fiat four).
+    const placesKey = row.currencyCode.toUpperCase();
+    let places = placesCache.get(placesKey);
+    if (places === undefined) {
+      places = await loadCurrencyPlaces(m, [row.currencyCode]);
+      placesCache.set(placesKey, places);
+    }
+    this.splitService.validateSplits(
+      parts,
+      Number(row.amount),
+      precisionCurrencyFor(places, row.currencyCode),
+    );
     const affected = new Set<string>();
     const created = await this.splitService.createSplits(
       row.id,

@@ -4,6 +4,7 @@ import { DataSource, EntityManager, In, IsNull, Not } from "typeorm";
 
 import { withScopedDb } from "../common/db/scoped-db";
 import { withSystemContext } from "../common/db/with-context";
+import { userTodayYMD } from "../common/users-by-timezone.util";
 import { affectedRowCount, returnedRows } from "../common/db/query-result";
 import { tr } from "../i18n/translate";
 import {
@@ -17,6 +18,7 @@ import {
 import { DismissNotificationsQueryDto } from "./dto/dismiss-notifications-query.dto";
 
 import {
+  RELAY_CREDENTIAL_DEDUPE_PREFIX,
   STATE_KEYED_DEDUPE_PREFIXES,
   STATE_KEYED_FORGET_DAYS,
   boundedTitle,
@@ -85,11 +87,6 @@ function withCategory(row: Notification): NotificationView {
   return { ...row, category: notificationCategoryOf(row.type) };
 }
 
-/** Today as the DATE the NOT NULL period_start column requires. */
-function todayIsoDate(): string {
-  return new Date().toISOString().slice(0, 10);
-}
-
 /**
  * The notification table's one door, in both directions: every producer writes
  * through `create`, and every reader -- the bell, the list, the dismiss-all --
@@ -138,6 +135,11 @@ export class NotificationService {
     input: CreateNotificationInput,
   ): Promise<Notification | null> {
     return withScopedDb(this.dataSource, async (manager) => {
+      // The NOT NULL period_start default is the recipient's own day, not the
+      // server's UTC day, so a late-evening event lands in the period the
+      // reader is living in.
+      const periodStart =
+        input.periodStart ?? (await userTodayYMD(manager, userId));
       const rows = returnedRows<{ id: string }>(
         await manager.query(
           `INSERT INTO notifications
@@ -156,7 +158,7 @@ export class NotificationService {
             input.message,
             JSON.stringify(input.data ?? {}),
             boundedTarget(input.type, input.target, this.logger),
-            input.periodStart ?? todayIsoDate(),
+            periodStart,
             boundedDedupeKey(input.type, input.dedupeKey, this.logger),
           ],
         ),
@@ -325,7 +327,8 @@ export class NotificationService {
       const cutoff = new Date();
       cutoff.setDate(cutoff.getDate() - RETENTION_DAYS);
       // A state-keyed bond row is the only memory that its event was raised, so
-      // it outlives the window and goes only once dismissed and this old.
+      // it outlives the window and goes only once dismissed and this old. A
+      // relay credential row is never forgotten (the memory it was announced).
       const forgetCutoff = new Date();
       forgetCutoff.setDate(forgetCutoff.getDate() - STATE_KEYED_FORGET_DAYS);
       // Matched with starts_with, not LIKE: a prefix is literal text, and a
@@ -340,8 +343,9 @@ export class NotificationService {
               WHERE (dismissed_at < $1
                      AND NOT EXISTS (SELECT 1 FROM unnest($2::text[]) AS p(prefix)
                                      WHERE starts_with(COALESCE(dedupe_key, ''), p.prefix)))
-                 OR dismissed_at < $3`,
-            [cutoff, stateKeyed, forgetCutoff],
+                 OR (dismissed_at < $3
+                     AND NOT starts_with(COALESCE(dedupe_key, ''), $4))`,
+            [cutoff, stateKeyed, forgetCutoff, RELAY_CREDENTIAL_DEDUPE_PREFIX],
           ),
         );
         // A read-but-not-dismissed row that an ACTIVE reminder nags about is

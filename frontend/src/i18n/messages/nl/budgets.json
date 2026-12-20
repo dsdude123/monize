@@ -6,13 +6,16 @@
       "WANT": "Wensen",
       "SAVING": "Sparen"
     },
-    "target": "Doel: {percent}%",
-    "budgeted": "Gebudgetteerd: {percent}% ({amount})"
+    "target": "Doel: {percent}",
+    "budgeted": "Gebudgetteerd: {percent} ({amount})"
   },
   "categoryForm": {
     "editTitle": "Bewerken: {name}",
     "budgetAmount": "Budgetbedrag",
+    "includeSubcategories": "Subcategorieën meetellen",
+    "includeSubcategoriesTooltip": "Telt ook de uitgaven van elke subcategorie van deze categorie die geen eigen budgetregel heeft. Een subcategorie met een eigen regel houdt haar uitgaven op die regel, zodat niets dubbel wordt geteld.",
     "rolloverType": "Overdrachttype",
+    "rolloverTypeTooltip": "Een overschot in een uitgavencategorie verhoogt het budget van de volgende periode. Een overschrijding verlaagt het. De overdrachtslimiet geldt alleen voor overschotten.",
     "rolloverCap": "Overdrachtsmaximum (optioneel)",
     "rolloverCapPlaceholder": "Geen maximum",
     "flexGroup": "Flexgroep (optioneel)",
@@ -29,13 +32,16 @@
       "ANNUAL": "Jaarlijkse overdracht"
     },
     "groupOptions": {
-      "none": "Geen",
+      "inherit": "Overnemen ({group})",
+      "inheritNone": "Overnemen (geen)",
       "NEED": "Behoefte",
       "WANT": "Wens",
       "SAVING": "Sparen"
     },
     "saving": "Opslaan...",
-    "remove": "Uit budget verwijderen"
+    "remove": "Uit budget verwijderen",
+    "bucket": "Potje",
+    "bucketUnassigned": "Niet toegewezen"
   },
   "categoryList": {
     "title": "Categoriebudgetten",
@@ -57,9 +63,12 @@
     "overPace": "Boven tempo",
     "underPace": "Onder tempo",
     "onPace": "Op tempo",
+    "includesSubcategories": "Incl. subcategorieën",
     "rollover": "Overdracht: {type}",
     "remaining": "{amount} over",
-    "over": "{amount} te veel"
+    "over": "{amount} te veel",
+    "leftWord": "over",
+    "overWord": "over budget"
   },
   "categoryTrend": {
     "title": "Categorietrends",
@@ -93,7 +102,8 @@
       "FIXED": "Vast",
       "ROLLOVER": "Overdracht",
       "ZERO_BASED": "Op nul gebaseerd",
-      "FIFTY_THIRTY_TWENTY": "50/30/20"
+      "FIFTY_THIRTY_TWENTY": "50/30/20",
+      "BUCKET": "Potje"
     }
   },
   "healthGauge": {
@@ -128,11 +138,12 @@
       "carriedIn": "Ingebracht:",
       "carriedOut": "Uitgebracht:"
     },
+    "noPositiveFunding": "Het gebruikspercentage kan alleen worden berekend bij een positief budget.",
     "overallUsage": "Totaal budgetgebruik",
     "expenseCategories": "Uitgavencategorieën",
     "incomeCategories": "Inkomstencategorieën",
     "categorySublabel": "{count} categorieën",
-    "rolloverBadge": "+{amount} overdracht",
+    "rolloverBadge": "{amount} overdracht",
     "underBudgetLabel": "{amount} onder budget",
     "overBudgetLabel": "{amount} boven budget",
     "carriedForward": "{amount} overgedragen",
@@ -145,8 +156,8 @@
     "projected": "{label} (Gepland)"
   },
   "progressBar": {
-    "ariaLabel": "{percent}% gebruikt",
-    "paceMarkerTitle": "Verwacht tempo: {percent}%"
+    "ariaLabel": "{percent} gebruikt",
+    "paceMarkerTitle": "Verwacht tempo: {percent}"
   },
   "scenarioPlanner": {
     "title": "Wat-als-scenarioplanner",
@@ -159,7 +170,12 @@
     "savingsChange": "Bespaarwijziging",
     "original": "Origineel: {amount}"
   },
+  "partialSpent": {
+    "reason": "Er is geen wisselkoers voor {pairs}, dus uitgaven in die valuta's worden niet meegeteld. Voeg de koers toe op de pagina Valuta's.",
+    "known": "Tot nu toe omgerekende uitgaven: {amount}."
+  },
   "summaryCards": {
+    "ariaLabel": "Budgettotalen",
     "totalBudget": "Totaal budget",
     "spent": "Uitgegeven",
     "remaining": "Resterend",
@@ -185,6 +201,7 @@
   },
   "velocity": {
     "title": "Uitgavensnelheid",
+    "titleTooltip": "Je dagelijkse verbruikstarief en veilige bestedingstempo, geprojecteerd tot het einde van de periode. Werkelijk beschikbaar trekt je nog komende geplande rekeningen af, zodat een budget dat nog ruimte lijkt te hebben niet wordt uitgegeven aan geld dat al verschuldigd is.",
     "dailyBurnRate": "Dagelijks verbruiktarief",
     "safeToSpend": "Veilig te besteden",
     "projectedMonthEnd": "Verwacht maandeinde",
@@ -198,7 +215,9 @@
       "under": "Onder budgettempo",
       "on_track": "Op koers",
       "over": "Boven budgettempo"
-    }
+    },
+    "perDay": "{amount}/dag",
+    "perDaySuffix": "/dag"
   },
   "wizard": {
     "steps": {
@@ -216,6 +235,8 @@
     "analysisPeriodHint": "Hoeveel maanden transactiegeschiedenis moeten we analyseren om budgetbedragen voor te stellen?",
     "budgetProfile": "Budgetprofiel",
     "analyzeButton": "Mijn uitgaven analyseren",
+    "skipButton": "Analyse overslaan",
+    "skipHint": "Liever zelf bedragen invoeren? Sla de analyse over om elke categorie en rekening zonder ingevulde bedragen te tonen.",
     "analysisPeriods": {
       "3": "3 maanden",
       "6": "6 maanden",
@@ -237,6 +258,10 @@
       "FIFTY_THIRTY_TWENTY": {
         "label": "50/30/20",
         "description": "50% behoeften, 30% wensen, 20% sparen. Categorieën worden per groep getagd."
+      },
+      "BUCKET": {
+        "label": "Potje",
+        "description": "Inkomsten worden verdeeld over een paar potjes met een naam. Houd elk potje in de gaten, niet elke categorie."
       }
     },
     "profiles": {
@@ -254,16 +279,47 @@
       }
     },
     "toasts": {
-      "analyzeFailed": "Analyseren van uitgaven mislukt"
+      "analyzeFailed": "Analyseren van uitgaven mislukt",
+      "skipFailed": "Je categorieën en rekeningen konden niet worden geladen"
     }
+  },
+  "lineNames": {
+    "transfersFrom": "Overboekingen van {name}",
+    "unknown": "Onbekend",
+    "float": "Vrij budget"
+  },
+  "transferIncomeForm": {
+    "hint": "Geld dat van deze rekening binnenkomt, telt als inkomen van het budget, min wat ernaar wordt teruggeboekt.",
+    "account": "Van rekening",
+    "accountPlaceholder": "Kies een rekening",
+    "accountRequired": "Kies de rekening waar de overboekingen vandaan komen",
+    "amount": "Gepland bedrag",
+    "submit": "Toevoegen"
+  },
+  "addCategoryForm": {
+    "hint": "Kies een categorie om te budgetteren. Een hoofdcategorie kan ook de uitgaven van haar subcategorieën meetellen.",
+    "category": "Categorie",
+    "categoryPlaceholder": "Kies een categorie",
+    "categoryRequired": "Kies de categorie om te budgetteren",
+    "amount": "Gepland bedrag",
+    "percentOfIncome": "Percentage van de inkomsten",
+    "submit": "Toevoegen"
+  },
+  "transfersInAsIncome": {
+    "label": "Inkomende overboekingen van uitgesloten rekeningen als inkomen tellen",
+    "hint": "Geld dat van een uitgesloten rekening naar de rekeningen van dit budget wordt overgeboekt, telt als inkomen, min wat ernaar wordt teruggeboekt. Een rekening met een eigen overboekingsregel wordt op die regel geteld.",
+    "noExcludedAccounts": "Dit budget sluit nog geen rekening uit, dus er wordt niets geteld."
   },
   "wizardCategories": {
     "title": "Categorieën beoordelen",
     "noAnalysis": "Geen analysegegevens. Ga terug en voer eerst de analyse uit.",
+    "skippedHint": "Er zijn geen uitgaven geanalyseerd. Vink elke regel aan die je in het budget wilt en vul het bedrag in.",
     "tableHeaders": {
       "income": "Inkomsten",
       "expenses": "Uitgaven",
       "transfers": "Overboekingen / Sparen",
+      "transferCategories": "Overboekingscategorieën",
+      "transfersIn": "Inkomende overboekingen (inkomen)",
       "trendMedian": "Trend / Mediaan",
       "amount": "Bedrag"
     },
@@ -273,6 +329,7 @@
       "transfers": "Overboekingen",
       "remaining": "Resterend"
     },
+    "transfersInHint": "Geld dat van een aangevinkte rekening binnenkomt, telt als inkomen, min wat ernaar wordt teruggeboekt. Vink alleen de rekeningen aan waaruit u inkomen haalt, zoals een spaarbuffer.",
     "allocation503020": "50/30/20-verdeling",
     "allocationTarget": "(doel {percent}%)",
     "nextButton": "Volgende: Configureren",
@@ -280,7 +337,16 @@
       "COMFORTABLE": "Comfortabel",
       "ON_TRACK": "Op koers",
       "AGGRESSIVE": "Ambitieus"
-    }
+    },
+    "groupShort": {
+      "NEED": "B",
+      "WANT": "W",
+      "SAVING": "S"
+    },
+    "fixedBadge": "Vast",
+    "includeSubcategories": "Incl. subcategorieën",
+    "includeSubcategoriesOf": "Subcategorieën van {name} meetellen",
+    "combineInto": "Samenvoegen in {name}"
   },
   "wizardStrategy": {
     "title": "Jouw budget configureren",
@@ -290,7 +356,8 @@
       "rolloverRules": "Overdrachtregels",
       "alertThresholds": "Waarschuwingsdrempels",
       "flexGroups": "Flexgroepen",
-      "excludedAccounts": "Uitgesloten rekeningen"
+      "excludedAccounts": "Uitgesloten rekeningen",
+      "float": "Vrij budget"
     },
     "budgetNameLabel": "Budgetnaam",
     "budgetNameRequired": "Budgetnaam is vereist",
@@ -303,7 +370,8 @@
       "FIXED": "Stel bedragen per categorie in. Ongebruikt budget wordt elke periode gereset.",
       "ROLLOVER": "Ongebruikt budget wordt overgedragen op basis van overdrachtregels per categorie.",
       "ZERO_BASED": "Elke euro aan inkomsten wordt toegewezen. Inkomsten minus uitgaven moet nul zijn.",
-      "FIFTY_THIRTY_TWENTY": "Categorieën gegroepeerd als behoeften (50%), wensen (30%), sparen (20%)."
+      "FIFTY_THIRTY_TWENTY": "Categorieën gegroepeerd als behoeften (50%), wensen (30%), sparen (20%).",
+      "BUCKET": "Inkomsten verdeeld over potjes met een naam. Elke categorie hoort bij één potje."
     },
     "linkBudgetToIncome": "Budget koppelen aan inkomsten",
     "linkBudgetToIncomeHint": "Categoriebedragen worden percentages van jouw basisinkomen",
@@ -311,6 +379,7 @@
     "estimatedFromAnalysis": "Geraamd uit analyse: {amount}/mnd",
     "defaultRolloverType": "Standaard overdrachttype",
     "rolloverHint": "Dit stelt de standaard in voor alle categorieën. Je kunt individuele categorieën aanpassen nadat je het budget hebt aangemaakt.",
+    "rolloverTooltip": "Een overschot in een uitgavencategorie verhoogt het budget van de volgende periode. Een overschrijding verlaagt het. De overdrachtslimiet geldt alleen voor overschotten.",
     "rolloverOptions": {
       "NONE": "Geen -- Reset elke periode",
       "MONTHLY": "Maandelijks -- Elke maand overgedragen",
@@ -330,6 +399,7 @@
     },
     "flexGroupPlaceholder": "bijv. Vrij te besteden",
     "excludedAccountsHint": "Transacties van uitgesloten rekeningen tellen niet mee voor jouw budgettotalen.",
+    "excludedAccountsTooltip": "Het uitsluiten van een rekening verwijdert de bijbehorende transacties alleen uit de uitgaven, inkomsten, overdracht en gezondheidsscore van dit budget. Ze blijven normaal verschijnen in je transacties en rapporten, en in elk ander budget dat de rekening niet uitsluit.",
     "excludedCount": "{count} {count, plural, one {rekening} other {rekeningen}} uitgesloten",
     "categoriesAndTransfers": "{categories} categorieën en {transfers} overboekingen geselecteerd",
     "budgetTypeOptions": {
@@ -337,7 +407,12 @@
       "ANNUAL": "Jaarlijks",
       "PAY_PERIOD": "Loonperiode"
     },
-    "nextButton": "Volgende: Beoordelen"
+    "nextButton": "Volgende: Beoordelen",
+    "addFloat": "Een vrij budget toevoegen",
+    "addFloatHint": "Eén bedrag voor alles wat u niet per categorie budgetteert: uitgaven in elke niet-geselecteerde categorie, en uitgaven zonder categorie.",
+    "floatPercent": "Vrij budget (% van inkomen)",
+    "floatSuggested": "Voorstel: {amount}, uw gemiddelde maandelijkse uitgaven tijdens de analyse in de categorieën die dit budget buiten laat en zonder categorie.",
+    "useFloatSuggestion": "Voorstel gebruiken"
   },
   "wizardReview": {
     "title": "Jouw budget beoordelen",
@@ -349,8 +424,10 @@
       "rollover": "Overdracht",
       "alerts": "Waarschuwingen",
       "incomeLinked": "Inkomen gekoppeld",
-      "excludedAccounts": "Uitgesloten rekeningen"
+      "excludedAccounts": "Uitgesloten rekeningen",
+      "transfersInAsIncome": "Inkomende overboekingen"
     },
+    "transfersInAsIncomeOn": "Die van uitgesloten rekeningen tellen als inkomen",
     "rolloverOff": "Uit",
     "alertsValue": "Waarschuwing {warn}% / Kritiek {critical}%",
     "accountCount": "{count} {count, plural, one {rekening} other {rekeningen}}",
@@ -369,7 +446,8 @@
     "categoryTypes": {
       "income": "Inkomsten",
       "expense": "Uitgaven",
-      "transfer": "Overboeking"
+      "transfer": "Overboeking",
+      "transferIn": "Inkomende overboeking"
     },
     "createButton": "Budget aanmaken",
     "categoryCount": "{count} categorieën",
@@ -377,6 +455,20 @@
     "toasts": {
       "created": "Budget succesvol aangemaakt",
       "failed": "Aanmaken van budget mislukt"
+    },
+    "perMonth": "{amount}/mnd"
+  },
+  "wizardBuckets": {
+    "title": "Potjes",
+    "description": "Verdeel je inkomsten over potjes en kies hieronder een potje voor elke uitgave en overboeking.",
+    "selectLabel": "Potje voor {name}",
+    "unassigned": "Niet toegewezen",
+    "tallyTitle": "Regels per potje",
+    "tallyValue": "{count, plural, one {# regel} other {# regels}} · {amount}",
+    "review": {
+      "lineCount": "{count, plural, one {# regel} other {# regels}}",
+      "unassigned": "{count, plural, one {# uitgave- of overboekingsregel zit} other {# uitgave- of overboekingsregels zitten}} in geen enkel potje. Je kunt het budget toch aanmaken en ze later toewijzen op de bewerkpagina.",
+      "noBuckets": "Dit budget heeft nog geen potjes. Je kunt het toch aanmaken en later potjes toevoegen op de bewerkpagina."
     }
   },
   "zeroBasedBar": {
@@ -460,11 +552,29 @@
           "Vereist het categoriseren van elke uitgave per groep"
         ],
         "bestFor": "Mensen die een evenwichtige vuistregelbendering willen zonder elke categorie afzonderlijk bij te houden."
+      },
+      "BUCKET": {
+        "title": "Potjesbudget",
+        "description": "Inkomsten worden verdeeld over een paar potjes met een naam, elk met een doel als deel van de inkomsten of als vast bedrag. Elke categorie hoort bij één potje, dus je volgt het potje in plaats van elke categorie. Een potje kan wat er overblijft overdragen naar de volgende periode.",
+        "pros": [
+          "Minder cijfers om bij te houden",
+          "Flexibel binnen elk potje",
+          "Spaarpotjes kunnen na verloop van tijd groeien",
+          "Werkt bij onregelmatige uitgaven binnen een potje"
+        ],
+        "cons": [
+          "Minder detail per categorie",
+          "Categorieën moeten over potjes worden verdeeld",
+          "Procentdoelen vereisen bekende inkomsten",
+          "Overgedragen saldo's vragen af en toe een controle"
+        ],
+        "bestFor": "Mensen die budgetten per categorie te precies vinden, maar meer structuur willen dan 50/30/20."
       }
     }
   },
   "pages": {
     "list": {
+      "eyebrow": "Budgetboek",
       "title": "Budgetten",
       "subtitle": "Beheer jouw budgetten en volg uitgaven bij",
       "newBudget": "+ Nieuw budget",
@@ -508,7 +618,9 @@
         "deleteFailed": "Verwijderen van budget mislukt",
         "loadFailed": "Laden van budget mislukt",
         "periodFailed": "Laden van periode mislukt"
-      }
+      },
+      "subtitle": "{strategy}-budget - {currency}",
+      "annualPlan": "Jaarplan"
     },
     "edit": {
       "subtitlePrefix": "Bewerken: ",
@@ -517,6 +629,12 @@
       "budgetSettings": "Budgetinstellingen",
       "categoryAllocations": "Categorieverdelingen",
       "income": "Inkomsten",
+      "addTransferIncome": "Overboekingsinkomen toevoegen",
+      "addTransferIncomeTitle": "Overboekingsinkomen toevoegen",
+      "addCategory": "Categorie toevoegen",
+      "addCategoryTitle": "Categorie toevoegen",
+      "outsideTransferIncome": "Overboekingen van rekeningen buiten dit budget",
+      "outsideTransferIncomeHint": "Deze periode geteld omdat het budget inkomende overboekingen van zijn uitgesloten rekeningen als inkomen telt.",
       "expensesWithCount": "Uitgaven ({count})",
       "resetsEachPeriod": "Reset elke periode",
       "percentUsed": "{percent}% gebruikt",
@@ -534,8 +652,18 @@
         "categoryFailed": "Bijwerken van categorie mislukt",
         "loadFailed": "Laden van budget mislukt",
         "categoryRemoved": "Categorie uit budget verwijderd",
-        "categoryRemoveFailed": "Categorie verwijderen mislukt"
-      }
+        "categoryRemoveFailed": "Categorie verwijderen mislukt",
+        "transferIncomeAdded": "Overboekingsinkomen toegevoegd",
+        "transferIncomeFailed": "Overboekingsinkomen kon niet worden toegevoegd",
+        "categoryAdded": "Categorie aan budget toegevoegd",
+        "categoryAddFailed": "Categorie toevoegen mislukt",
+        "floatAdded": "Vrij budget aan het budget toegevoegd",
+        "floatAddFailed": "Vrij budget toevoegen is mislukt"
+      },
+      "buckets": "Potjes",
+      "unassignedBucket": "Niet toegewezen",
+      "addFloat": "Vrij budget toevoegen",
+      "addFloatTitle": "Een vrij budget toevoegen"
     }
   },
   "validation": {
@@ -546,5 +674,213 @@
   "categoryValidation": {
     "amountMin": "Bedrag moet 0 of groter zijn",
     "mustBeNumber": "Moet een getal zijn"
+  },
+  "bucketEditor": {
+    "presetLabel": "Begin met een voorinstelling",
+    "presets": {
+      "THREE": "Drie potjes",
+      "FOUR": "Vier potjes (60/10/10/20)",
+      "SCRATCH": "Begin met een leeg budget"
+    },
+    "presetBucketNames": {
+      "fixedCosts": "Vaste lasten",
+      "everydaySpending": "Dagelijkse uitgaven",
+      "savings": "Sparen",
+      "dailyExpenses": "Dagelijkse kosten",
+      "splurge": "Extraatjes",
+      "longTermGoals": "Doelen voor de lange termijn",
+      "safetyAndDebt": "Zekerheid en schulden"
+    },
+    "listLabel": "Potjes",
+    "empty": {
+      "title": "Nog geen potjes",
+      "description": "Begin met een voorinstelling of voeg een potje toe en wijs er dan categorieën aan toe."
+    },
+    "add": "Potje toevoegen",
+    "limitReached": "Een budget kan maximaal {max} potjes hebben.",
+    "newTitle": "Nieuw potje",
+    "editTitle": "{name} bewerken",
+    "summary": "Procentdoelen tellen op tot {percent}. Bedragdoelen tellen op tot {amount}.",
+    "row": {
+      "percentTarget": "{percent} van de inkomsten",
+      "amountTarget": "{amount} per periode",
+      "noCarry": "Begint elke periode opnieuw",
+      "carries": "Wordt overgedragen",
+      "carriesUpTo": "Wordt overgedragen, tot {cap}",
+      "caption": "{target} · {carry}",
+      "edit": "Bewerken",
+      "delete": "Verwijderen",
+      "editLabel": "{name} bewerken",
+      "deleteLabel": "{name} verwijderen"
+    },
+    "targetTypes": {
+      "PERCENT": "Percentage van de inkomsten",
+      "AMOUNT": "Vast bedrag"
+    },
+    "form": {
+      "name": "Naam",
+      "namePlaceholder": "bijv. Sparen",
+      "targetType": "Doel",
+      "targetTypeTooltip": "Een procentdoel is een deel van de inkomsten van het budget: de in deze periode ontvangen inkomsten bij een aan inkomsten gekoppeld budget, anders de basisinkomsten, anders de bedragen van de inkomstencategorieën. Een vast bedrag is elke periode hetzelfde.",
+      "targetPercent": "Percentage van de inkomsten",
+      "targetAmount": "Bedrag per periode",
+      "carryOver": "Saldo overdragen",
+      "carryOverTooltip": "Een positief saldo verhoogt de volgende toewijzing aan het potje. Een negatief saldo verlaagt deze. De overdrachtslimiet geldt alleen voor positieve saldi.",
+      "carryCap": "Overdrachtsmaximum (optioneel)",
+      "carryCapPlaceholder": "Geen maximum",
+      "save": "Opslaan",
+      "saveChanges": "Wijzigingen opslaan"
+    },
+    "validation": {
+      "nameRequired": "Voer een naam in",
+      "nameMax": "Een naam mag maximaal {max} tekens bevatten",
+      "nameDuplicate": "Een ander potje heeft al deze naam",
+      "targetRequired": "Voer een doel in",
+      "percentRange": "Een procentdoel moet groter zijn dan 0 en maximaal 100",
+      "percentDecimals": "Een procentdoel mag maximaal twee decimalen hebben",
+      "amountPositive": "Een bedragdoel moet groter zijn dan 0",
+      "capNeedsCarryOver": "Een overdrachtsmaximum vereist dat overdracht aan staat",
+      "capPositive": "Een overdrachtsmaximum moet groter zijn dan 0"
+    },
+    "delete": {
+      "title": "Potje verwijderen",
+      "message": "Het potje \"{name}\" verwijderen? De categorieën ervan worden niet meer toegewezen.",
+      "confirm": "Verwijderen"
+    },
+    "replace": {
+      "title": "Potjes vervangen",
+      "message": "De huidige potjes vervangen door \"{preset}\"? De huidige potjes worden verwijderd en hun categorieën worden niet meer toegewezen.",
+      "clearMessage": "Alle potjes verwijderen en opnieuw beginnen? Hun categorieën worden niet meer toegewezen.",
+      "confirm": "Vervangen"
+    },
+    "toasts": {
+      "created": "Potje toegevoegd",
+      "updated": "Potje bijgewerkt",
+      "deleted": "Potje verwijderd",
+      "saveFailed": "Opslaan van potje mislukt",
+      "deleteFailed": "Verwijderen van potje mislukt",
+      "presetApplied": "Voorinstelling toegepast",
+      "presetFailed": "Toepassen van voorinstelling mislukt"
+    }
+  },
+  "bucketSummary": {
+    "title": "Potjesverdeling",
+    "loading": "Potjesverdeling laden",
+    "loadFailed": "De potjesverdeling kon niet worden geladen. Probeer het zo opnieuw.",
+    "emptyTitle": "Nog geen potjes",
+    "emptyDescription": "Voeg potjes toe om je inkomsten over potjes met een naam te verdelen.",
+    "emptyAction": "Potjes toevoegen",
+    "income": "Inkomsten voor potjes",
+    "incomeUnknown": "Onbekend",
+    "incomeSource": {
+      "ACTUAL": "Gebaseerd op de werkelijke inkomsten van deze periode",
+      "BASE_INCOME": "Gebaseerd op de basisinkomsten van het budget",
+      "INCOME_LINES": "Gebaseerd op geplande inkomstencategorieën",
+      "NONE": "Geen inkomsten gevonden"
+    },
+    "totalAllocated": "Totaal verdeeld",
+    "allocatedSoFar": "Tot nu toe verdeeld",
+    "allocatedSoFarHint": "Van sommige potjes is nog geen bedrag bekend, dus dit is een gedeeltelijk cijfer.",
+    "unallocated": "Niet verdeeld",
+    "unallocatedUnknown": "Onbekend",
+    "overAllocatedHint": "Te veel verdeeld: de potjes tellen op tot meer dan je inkomsten.",
+    "targetPercent": "{percent} van de inkomsten",
+    "targetAmount": "{amount} per periode",
+    "carriedIn": "{amount} overgedragen",
+    "spent": "Uitgegeven",
+    "available": "Beschikbaar",
+    "overspent": "Overbesteed",
+    "categories": "{count, plural, one {# categorie} other {# categorieën}}",
+    "allocationUnknown": "Stel basisinkomsten in voor het budget of voeg een inkomstencategorie toe.",
+    "allocationUnknownAction": "Budget bewerken",
+    "unassignedTitle": "Niet toegewezen",
+    "unassignedDescription": "{count, plural, one {# categorieregel zit} other {# categorieregels zitten}} in geen enkel potje.",
+    "unassignedPlanned": "Gepland",
+    "unassignedAction": "Toewijzen"
+  },
+  "periodBuckets": {
+    "title": "Potjes",
+    "name": "Potje",
+    "target": "Doel",
+    "allocated": "Verdeeld",
+    "allocatedUnknown": "Onbekend",
+    "carriedIn": "Overgenomen",
+    "spent": "Uitgegeven",
+    "carriedOut": "Overgedragen",
+    "targetPercent": "{percent} van de inkomsten",
+    "targetAmount": "{amount} per periode"
+  },
+  "funding": {
+    "actualIncome": "Werkelijke inkomsten",
+    "transferFunding": "Financiering via overboekingen",
+    "totalFunding": "Totale budgetfinanciering",
+    "hint": "Financiering via overboekingen is geld dat van je eigen rekeningen is overgeboekt. Het financiert het budget, maar is in je rapporten geen inkomen.",
+    "thisPeriod": "Deze periode",
+    "parts": "Werkelijke inkomsten {income}, financiering via overboekingen {transfers}"
+  },
+  "amountPeriod": {
+    "ANNUAL": "Per jaar. Elke maand plant een twaalfde ervan.",
+    "PAY_PERIOD": "Per betaalperiode. Elke maand plant het aantal betaalperioden in een jaar gedeeld door twaalf."
+  },
+  "floatForm": {
+    "hint": "Het vrije budget dekt de uitgaven die geen andere regel van dit budget telt: elke categorie zonder eigen regel, en uitgaven zonder categorie.",
+    "amount": "Bedrag vrij budget",
+    "rolloverHint": "Een vrij budget dat wordt overgedragen, neemt wat over is, of wat te veel is uitgegeven, mee naar de volgende periode.",
+    "submit": "Toevoegen"
+  },
+  "floatBreakdown": {
+    "title": "Waar het vrije budget naartoe ging",
+    "tooltip": "Uitgaven in de categorieën die geen andere regel van dit budget telt, en uitgaven zonder categorie. Terugbetalingen worden binnen hun categorie verrekend.",
+    "category": "Categorie",
+    "spent": "Uitgegeven",
+    "uncategorized": "Zonder categorie",
+    "empty": "In deze periode is nog niets op het vrije budget geteld.",
+    "skippedInflows": "Stortingen zonder categorie buiten het vrije budget gelaten: {count}. Een storting zonder categorie kan inkomen zijn in plaats van een terugbetaling."
+  },
+  "plan": {
+    "title": "Jaarplan",
+    "subtitle": "{name} ({currency})",
+    "backToBudget": "Terug naar budget",
+    "hint": "Plan elke regel per maand. Een grijs bedrag is het eigen maandbedrag van de regel; typ eroverheen om die maand anders te plannen, of maak een cel leeg om terug te gaan naar het bedrag van de regel. Wijzigingen blijven bewaard tot je opslaat.",
+    "yearLabel": "Jaar",
+    "previousYear": "Vorig jaar",
+    "nextYear": "Volgend jaar",
+    "colLine": "Regel",
+    "colYear": "Jaar",
+    "income": "Inkomsten",
+    "expenses": "Uitgaven",
+    "noLines": "Geen regels",
+    "totalIncome": "Totale inkomsten",
+    "totalExpenses": "Totale uitgaven",
+    "netCashFlow": "Netto kasstroom",
+    "selectLine": "{name} selecteren",
+    "selectAll": "Alle regels selecteren",
+    "cellLabel": "{name}, {month}",
+    "rollsOver": "Wordt overgedragen",
+    "fill": "Bedrag instellen",
+    "copyActuals": "Werkelijke bedragen kopiëren",
+    "discard": "Wijzigingen verwerpen",
+    "save": "Plan opslaan",
+    "saved": "Plan opgeslagen",
+    "saveFailed": "Het plan kon niet worden opgeslagen",
+    "unsaved": "{count, plural, one {# niet-opgeslagen wijziging} other {# niet-opgeslagen wijzigingen}}",
+    "fillTitle": "Een bedrag instellen",
+    "fillHint": "{count, plural, one {Stelt het bedrag in voor de geselecteerde regel in elke maand van de periode.} other {Stelt het bedrag in voor de # geselecteerde regels in elke maand van de periode.}}",
+    "copyTitle": "Werkelijke bedragen naar het plan kopiëren",
+    "copyHint": "{count, plural, one {Plant elke maand van de periode op wat er in die maand werkelijk is gebeurd, voor de geselecteerde regel.} other {Plant elke maand van de periode op wat er in die maand werkelijk is gebeurd, voor de # geselecteerde regels.}}",
+    "amount": "Bedrag",
+    "source": "Werkelijke bedragen van",
+    "sourceThisYear": "Dit jaar",
+    "sourceLastYear": "Dezelfde maanden vorig jaar",
+    "fromMonth": "Van",
+    "toMonth": "Tot en met",
+    "fillApply": "Bedrag instellen",
+    "copyApply": "Werkelijke bedragen kopiëren",
+    "copyFailed": "De werkelijke bedragen konden niet worden geladen",
+    "copySkippedUnknown": "{count, plural, one {# maand is ongewijzigd gelaten: het werkelijke bedrag is onbekend omdat er een wisselkoers ontbreekt.} other {# maanden zijn ongewijzigd gelaten: de werkelijke bedragen zijn onbekend omdat er een wisselkoers ontbreekt.}}",
+    "copySkippedFuture": "{count, plural, one {# maand is ongewijzigd gelaten: die is nog niet voorbij, dus er is geen werkelijk bedrag om te kopiëren.} other {# maanden zijn ongewijzigd gelaten: die zijn nog niet voorbij, dus er zijn geen werkelijke bedragen om te kopiëren.}}",
+    "notFixedTitle": "Maandbedragen vereisen een vast budget",
+    "notFixedDescription": "Een jaarplan kan alleen worden bijgehouden voor een vast maandbudget dat niet aan inkomsten is gekoppeld. Wijzig de strategie van het budget in Vast om de maanden te plannen.",
+    "editBudget": "Budget bewerken"
   }
 }

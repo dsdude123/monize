@@ -54,7 +54,7 @@ export async function advanceScheduleCursor(
     ScheduledTransaction,
     "id" | "nextDueDate" | "frequency" | "occurrencesRemaining" | "endDate"
   > &
-    Partial<Pick<ScheduledTransaction, "startDate">>,
+    Partial<Pick<ScheduledTransaction, "startDate" | "customRecurrence">>,
   consumedSlots: ReadonlySet<string>,
   options: { stampLastPosted?: boolean } = {},
 ): Promise<ScheduleCursorAdvance> {
@@ -72,6 +72,7 @@ export async function advanceScheduleCursor(
       previous,
       schedule.frequency,
       anchorDayOf(schedule.startDate, previous),
+      { rule: schedule.customRecurrence, startDate: schedule.startDate },
     );
     if (newNextDueDateStr <= previous) {
       throw new Error(
@@ -176,7 +177,15 @@ export type PrunedScheduleOverride = Pick<
   | "investmentQuantity"
   | "investmentPrice"
   | "investmentTotalAmount"
->;
+> & {
+  /** Absent from a snapshot recorded before the column existed: follows the schedule. */
+  readonly autoPost?: boolean | null;
+  /**
+   * An acting delegate wrote the override last (INV-RULE-001), put back with
+   * it. Absent from a snapshot recorded before the column existed: false.
+   */
+  readonly writtenByDelegate?: boolean;
+};
 
 /**
  * One advance of a schedule's cursor, recorded so it can be undone
@@ -224,6 +233,8 @@ export function prunedScheduleOverride(
     investmentQuantity: override.investmentQuantity ?? null,
     investmentPrice: override.investmentPrice ?? null,
     investmentTotalAmount: override.investmentTotalAmount ?? null,
+    autoPost: override.autoPost ?? null,
+    writtenByDelegate: override.writtenByDelegate === true,
   };
 }
 

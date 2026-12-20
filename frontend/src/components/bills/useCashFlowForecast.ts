@@ -1,10 +1,12 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useFinancialToday } from '@/hooks/useFinancialToday';
 import { chartSeriesColorAsidePrimary } from '@/lib/chart-colors';
 import { buildAccountDropdownOptions } from '@/lib/account-utils';
 import {
   buildForecast,
+  loanBillIdsForForecast,
   buildMultiAccountForecast,
   getForecastSummary,
   ForecastPeriod,
@@ -12,9 +14,27 @@ import {
   ForecastAccountSeries,
   FutureTransaction,
 } from '@/lib/forecast';
+import {
+  FORECAST_LOAN_OCCURRENCE_COUNT,
+  firstUnpricedLoanOccurrence,
+  type LoanProjections,
+} from '@/lib/forecast-loan-credit';
+import { scheduledTransactionsApi } from '@/lib/scheduled-transactions';
+import { createLogger } from '@/lib/logger';
 import { useExchangeRates } from '@/hooks/useExchangeRates';
-import { ScheduledTransaction } from '@/types/scheduled-transaction';
+import { LoanOccurrenceMissing, ScheduledTransaction } from '@/types/scheduled-transaction';
 import { Account } from '@/types/account';
+
+const logger = createLogger('useCashFlowForecast');
+
+/**
+ * The server's loan projections a forecast needs: `idle` when it needs none,
+ * `loading` and `failed` while it has none to use (never read as "no loan
+ * credit"), `ready` with the answer to the current request.
+ */
+export type LoanProjectionStatus = 'idle' | 'loading' | 'failed' | 'ready';
+
+const NO_LOAN_PROJECTIONS: LoanProjections = new Map();
 
 /** One account line, as the chart and its tooltip need it. */
 export interface CashFlowForecastAccountLine {
@@ -74,6 +94,21 @@ export interface CashFlowForecast {
   accountLines: CashFlowForecastAccountLine[];
   /** Currencies with no rate into `chartCurrency`; non-empty means no forecast. */
   missingCurrencies: string[];
+  /** Ids of estimated schedules whose estimate is unknown; non-empty means no forecast. */
+  unknownEstimates: string[];
+  /** Ids of loan bills whose credit to the loan is unknown after the next occurrence; non-empty means no forecast. */
+  unknownLoanCredits: string[];
+  /**
+   * Why each of `unknownLoanCredits` is unknown: the server's reason for the
+   * first occurrence it cannot price, or `null` when it gave none.
+   */
+  unknownLoanCreditReasons: Record<string, LoanOccurrenceMissing | null>;
+  /** The loan projections behind the loan credits; `loading` and `failed` mean no forecast yet. */
+  loanProjectionStatus: LoanProjectionStatus;
+  /** Ask for the loan projections again after a failure. */
+  retryLoanProjections: () => void;
+  /** Ids of schedules with a line into an account in another currency; non-empty means no forecast. */
+  crossCurrencyCredits: string[];
   summary: ReturnType<typeof getForecastSummary>;
   totalForecastedTransactions: number;
 }
@@ -91,6 +126,7 @@ export function useCashFlowForecast({
   accountIds,
 }: UseCashFlowForecastArgs): CashFlowForecast {
   const { convertToDefault, defaultCurrency } = useExchangeRates();
+  const today = useFinancialToday();
 
   const accountOptions = useMemo(() => forecastAccountOptions(accounts), [accounts]);
 
@@ -106,6 +142,77 @@ export function useCashFlowForecast({
   }, [accountOptions, accountIds]);
 
   const isMultiAccount = orderedAccountIds.length > 1;
+
+  // A loan bill's later occurrences credit the loan by the principal the
+  // server projects for each (INV-LOAN-009): the browser cannot amortize, so
+  // a forecast over a loan account asks for each bill's projection. The
+  // payload is kept with the request that produced it, so a late answer for
+  // an earlier selection, ledger or attempt is never read as the current one.
+  const loanBillIds = useMemo(
+    () => loanBillIdsForForecast(scheduledTransactions, accounts, orderedAccountIds, period, today),
+    [scheduledTransactions, accounts, orderedAccountIds, period, today],
+  );
+  // Every input that changes what a projection says is in the key: the bills
+  // as they were read (cursor, amount, lines, overrides) and the balance of
+  // each loan they pay. A string, so a caller passing a fresh but equal array
+  // does not ask again.
+  const loanBillKey = useMemo(() => {
+    if (loanBillIds.length === 0) return '';
+    const bills = loanBillIds.map((id) => {
+      const st = scheduledTransactions.find((s) => s.id === id);
+      return [id, st?.updatedAt, st?.nextDueDate, st?.amount, st?.splits, st?.futureOverrides, st?.nextOverride];
+    });
+    const loans = accounts
+      .filter((a) => orderedAccountIds.includes(a.id))
+      .map((a) => [a.id, a.currentBalance]);
+    return JSON.stringify([bills, loans]);
+  }, [loanBillIds, scheduledTransactions, accounts, orderedAccountIds]);
+  const [loanAttempt, setLoanAttempt] = useState(0);
+  const loanBillList = loanBillIds.join(',');
+  const loanRequest = useMemo(
+    () => (loanBillKey ? { ids: loanBillList.split(','), key: loanBillKey, attempt: loanAttempt } : null),
+    [loanBillList, loanBillKey, loanAttempt],
+  );
+  const [loanAnswer, setLoanAnswer] = useState<{
+    request: object;
+    projections: LoanProjections | null;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!loanRequest) return;
+    let cancelled = false;
+    Promise.all(
+      loanRequest.ids.map((id) =>
+        scheduledTransactionsApi.getLoanOccurrences(id, FORECAST_LOAN_OCCURRENCE_COUNT),
+      ),
+    )
+      .then((answers) => {
+        if (cancelled) return;
+        setLoanAnswer({
+          request: loanRequest,
+          projections: new Map(answers.map((p) => [p.scheduledTransactionId, p])),
+        });
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        logger.error('Failed to load loan occurrences:', error);
+        setLoanAnswer({ request: loanRequest, projections: null });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [loanRequest]);
+
+  const current = loanRequest && loanAnswer?.request === loanRequest ? loanAnswer : null;
+  const loanProjectionStatus: LoanProjectionStatus = !loanRequest
+    ? 'idle'
+    : !current
+      ? 'loading'
+      : current.projections
+        ? 'ready'
+        : 'failed';
+  const loanProjections = current?.projections ?? NO_LOAN_PROJECTIONS;
+  const retryLoanProjections = useCallback(() => setLoanAttempt((n) => n + 1), []);
 
   // Determine display currency from selected accounts
   const { chartCurrency, needsConversion } = useMemo(() => {
@@ -124,12 +231,15 @@ export function useCashFlowForecast({
     points: CashFlowForecastPoint[];
     series: ForecastAccountSeries[];
     missingCurrencies: string[];
+    unknownEstimates?: string[];
+    unknownLoanCredits?: string[];
+    crossCurrencyCredits?: string[];
   }>(() => {
     const convert = needsConversion ? convertToDefault : undefined;
     if (isMultiAccount) {
       return buildMultiAccountForecast(
         accounts, scheduledTransactions, period, orderedAccountIds, futureTransactions,
-        convert,
+        convert, today, loanProjections,
       );
     }
     // One account (or none, meaning all of them) is a single line, and that
@@ -137,10 +247,26 @@ export function useCashFlowForecast({
     // unchanged.
     const single = buildForecast(
       accounts, scheduledTransactions, period, orderedAccountIds[0] ?? 'all',
-      futureTransactions, convert,
+      futureTransactions, convert, today, loanProjections,
     );
-    return { points: single.points as CashFlowForecastPoint[], series: [], missingCurrencies: single.missingCurrencies };
-  }, [accounts, scheduledTransactions, period, orderedAccountIds, isMultiAccount, futureTransactions, needsConversion, convertToDefault]);
+    return {
+      points: single.points as CashFlowForecastPoint[],
+      series: [],
+      missingCurrencies: single.missingCurrencies,
+      unknownEstimates: single.unknownEstimates,
+      unknownLoanCredits: single.unknownLoanCredits,
+      crossCurrencyCredits: single.crossCurrencyCredits,
+    };
+  }, [accounts, scheduledTransactions, period, orderedAccountIds, isMultiAccount, futureTransactions, needsConversion, convertToDefault, today, loanProjections]);
+
+  const unknownLoanCredits = useMemo(() => forecast.unknownLoanCredits ?? [], [forecast.unknownLoanCredits]);
+  const unknownLoanCreditReasons = useMemo(
+    () =>
+      Object.fromEntries(
+        unknownLoanCredits.map((id) => [id, firstUnpricedLoanOccurrence(loanProjections.get(id))?.missing ?? null]),
+      ),
+    [unknownLoanCredits, loanProjections],
+  );
 
   const accountLines: CashFlowForecastAccountLine[] = useMemo(
     () => forecast.series.map((s, i) => ({
@@ -151,7 +277,10 @@ export function useCashFlowForecast({
     [forecast.series],
   );
 
-  const summary = useMemo(() => getForecastSummary(forecast.points), [forecast.points]);
+  const summary = useMemo(
+    () => getForecastSummary(forecast.points, chartCurrency),
+    [forecast.points, chartCurrency],
+  );
 
   const totalForecastedTransactions = useMemo(
     () => forecast.points.reduce((sum, dp) => sum + dp.transactions.length, 0),
@@ -166,6 +295,12 @@ export function useCashFlowForecast({
     points: forecast.points,
     accountLines,
     missingCurrencies: forecast.missingCurrencies,
+    unknownEstimates: forecast.unknownEstimates ?? [],
+    unknownLoanCredits,
+    unknownLoanCreditReasons,
+    loanProjectionStatus,
+    retryLoanProjections,
+    crossCurrencyCredits: forecast.crossCurrencyCredits ?? [],
     summary,
     totalForecastedTransactions,
   };

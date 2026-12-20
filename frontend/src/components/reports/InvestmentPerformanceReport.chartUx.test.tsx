@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, fireEvent, act } from '@/test/render';
 import { InvestmentPerformanceReport } from './InvestmentPerformanceReport';
 
@@ -33,6 +33,19 @@ vi.mock('@/lib/investments', () => ({
   investmentsApi: {
     getPortfolioSummary: (...args: unknown[]) => mockGetPortfolioSummary(...args),
     getInvestmentAccounts: (...args: unknown[]) => mockGetInvestmentAccounts(...args),
+    getMarketIndexes: () => Promise.resolve([]),
+  },
+}));
+
+// The return chart owns its own fetch (`useTwrSeries`) and is covered by
+// `PortfolioReturnChart.test.tsx`; here it is a stub that records the props it
+// was handed. The report opens on it, so the tests of the by-security chart
+// choose "By security" first.
+const mockReturnChartProps = vi.fn();
+vi.mock('@/components/reports/PortfolioReturnChart', () => ({
+  PortfolioReturnChart: (props: Record<string, unknown>) => {
+    mockReturnChartProps(props);
+    return <div data-testid="return-chart" data-group-by={String(props.groupBy)} />;
   },
 }));
 
@@ -45,6 +58,8 @@ vi.mock('@/components/reports/SecurityComparisonChart', () => ({
   SecurityComparisonChart: (props: {
     securityIds?: string[];
     subtitle?: string;
+    startDate?: string;
+    endDate?: string;
     exportRef?: { current: { exportPdf: () => Promise<void> } | null };
   }) => {
     mockChartProps(props);
@@ -56,6 +71,8 @@ vi.mock('@/components/reports/SecurityComparisonChart', () => ({
         data-testid="performance-chart"
         data-security-ids={(props.securityIds ?? []).join(',')}
         data-subtitle={props.subtitle}
+        data-start={props.startDate}
+        data-end={props.endDate}
       />
     );
   },
@@ -84,6 +101,46 @@ const mockExportToPdf = vi.fn().mockResolvedValue(undefined);
 vi.mock('@/lib/pdf-export', () => ({
   exportToPdf: (...args: unknown[]) => mockExportToPdf(...args),
 }));
+
+// The window's figures: the portfolio's (the cards) and its split by security
+// (the rows), each answered once per request.
+const mockPeriodResult = vi.fn();
+const mockSecurityPeriodResults = vi.fn();
+vi.mock('@/lib/net-worth', () => ({
+  netWorthApi: {
+    getInvestmentsPeriodResult: (...args: unknown[]) => mockPeriodResult(...args),
+    getInvestmentsSecurityPeriodResults: (...args: unknown[]) =>
+      mockSecurityPeriodResults(...args),
+  },
+}));
+
+const PERIOD = {
+  currency: 'CAD',
+  startDate: '2025-11-04',
+  startPriceDate: '2025-11-04',
+  endDate: '2026-11-04',
+  investmentPnl: 250,
+  investmentReturnPercent: 12.5,
+  investedReasons: [],
+};
+
+function securityPeriod(securityId: string, pnl: number | null) {
+  return {
+    securityId,
+    symbol: securityId.toUpperCase(),
+    name: `Name ${securityId}`,
+    securityCurrency: 'CAD',
+    startQuantity: 10,
+    endQuantity: 10,
+    startClose: 8,
+    endClose: 10,
+    priceChangePercent: 25,
+    priceChangeReason: null,
+    investmentPnl: pnl,
+    investmentReturnPercent: pnl === null ? null : 20,
+    investedReasons: pnl === null ? ['incompletePrices'] : [],
+  };
+}
 
 interface HoldingSeed {
   securityId: string;
@@ -126,11 +183,36 @@ function portfolioOf(holdings: ReturnType<typeof holding>[]) {
   };
 }
 
+async function showBySecurity() {
+  const button = await screen.findByRole('button', { name: 'By security' });
+  await act(async () => {
+    fireEvent.click(button);
+  });
+}
+
+// Mid-month, so 'the last day of the previous month' differs from yesterday.
+const TODAY = new Date(2026, 4, 15, 12);
+
 describe('InvestmentPerformanceReport chart UX', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(TODAY);
     vi.clearAllMocks();
     window.localStorage.clear();
     mockGetInvestmentAccounts.mockResolvedValue([]);
+    mockPeriodResult.mockResolvedValue(PERIOD);
+    mockSecurityPeriodResults.mockResolvedValue({
+      currency: 'CAD',
+      startDate: PERIOD.startDate,
+      endDate: PERIOD.endDate,
+      reasons: [],
+      unattributedPnl: 0,
+      securities: [securityPeriod('sec-a', 250)],
+    });
   });
 
   it('caps the chart at the 20 largest holdings by market value and shows a note', async () => {
@@ -143,6 +225,7 @@ describe('InvestmentPerformanceReport chart UX', () => {
     mockGetPortfolioSummary.mockResolvedValue(portfolioOf(seeds.map(holding)));
 
     render(<InvestmentPerformanceReport />);
+    await showBySecurity();
     const chart = await screen.findByTestId('performance-chart');
 
     const ids = (chart.getAttribute('data-security-ids') ?? '').split(',');
@@ -171,6 +254,7 @@ describe('InvestmentPerformanceReport chart UX', () => {
     mockGetPortfolioSummary.mockResolvedValue(portfolioOf(seeds.map(holding)));
 
     render(<InvestmentPerformanceReport />);
+    await showBySecurity();
     const chart = await screen.findByTestId('performance-chart');
 
     const ids = (chart.getAttribute('data-security-ids') ?? '').split(',');
@@ -190,6 +274,7 @@ describe('InvestmentPerformanceReport chart UX', () => {
     mockGetPortfolioSummary.mockResolvedValue(portfolioOf(holdings));
 
     render(<InvestmentPerformanceReport />);
+    await showBySecurity();
     const chart = await screen.findByTestId('performance-chart');
     expect(chart.getAttribute('data-security-ids')).toBe('sec-a,sec-b');
   });
@@ -199,6 +284,7 @@ describe('InvestmentPerformanceReport chart UX', () => {
       portfolioOf([holding({ securityId: 'sec-a', marketValue: 100 })]),
     );
     render(<InvestmentPerformanceReport />);
+    await showBySecurity();
     const chart = await screen.findByTestId('performance-chart');
     const subtitle = chart.getAttribute('data-subtitle') ?? '';
     expect(subtitle).toMatch(/these accounts hold/i);
@@ -212,6 +298,7 @@ describe('InvestmentPerformanceReport chart UX', () => {
       portfolioOf([holding({ securityId: 'sec-a', marketValue: 100 })]),
     );
     render(<InvestmentPerformanceReport />);
+    await showBySecurity();
     await screen.findByTestId('performance-chart');
 
     await act(async () => {
@@ -229,6 +316,7 @@ describe('InvestmentPerformanceReport chart UX', () => {
       portfolioOf([holding({ securityId: 'sec-a', marketValue: 100 })]),
     );
     render(<InvestmentPerformanceReport />);
+    await showBySecurity();
     await screen.findByTestId('performance-chart');
 
     await act(async () => {
@@ -259,5 +347,98 @@ describe('InvestmentPerformanceReport chart UX', () => {
     const props = mockRangeSelectorProps.mock.calls.at(-1)![0];
     expect(props.labels).toBeDefined();
     expect(props.labels.all).toBe('All Time');
+  });
+
+  it("offers the Investments page's ten ranges, in both views", async () => {
+    mockGetPortfolioSummary.mockResolvedValue(
+      portfolioOf([holding({ securityId: 'sec-a', marketValue: 100 })]),
+    );
+    render(<InvestmentPerformanceReport />);
+    await screen.findByTestId('range-selector');
+    const ranges = () => mockRangeSelectorProps.mock.calls.at(-1)![0].ranges;
+    expect(ranges()).toEqual(['1d', '1w', 'mtd', '1m', '3m', 'ytd', '1y', '2y', '5y', 'all']);
+
+    // The window governs the cards above both views, so it stays on screen.
+    await act(async () => {
+      fireEvent.click(screen.getByText('Allocation'));
+    });
+    expect(screen.getByTestId('range-selector')).toBeInTheDocument();
+  });
+
+  it.each([
+    // The report's 1M is the calendar month, measured from the close before
+    // it opens: the last day of the previous month, asked as a dated window.
+    ['1m', () => '2026-04-30', undefined],
+    // 1D is the day's move: the chart is drawn from the prior close.
+    ['1d', () => '2026-05-14', '1d'],
+  ])('opens the %s chart on the day its figures are measured from', async (range, expected, period) => {
+    window.localStorage.setItem(
+      'reports.investment-performance.range',
+      JSON.stringify({ dateRange: range, startDate: '', endDate: '' }),
+    );
+    mockGetPortfolioSummary.mockResolvedValue(
+      portfolioOf([holding({ securityId: 'sec-a', marketValue: 100 })]),
+    );
+    render(<InvestmentPerformanceReport />);
+    await showBySecurity();
+    const chart = await screen.findByTestId('performance-chart');
+    expect(chart.getAttribute('data-start')).toBe(expected());
+    expect(chart.getAttribute('data-end')).toBe('2026-05-15');
+    // 1D on today asks for the server's named day; a calendar period asks
+    // for its dates, measured from the close the chart opens on.
+    const asked = period
+      ? { period }
+      : { startDate: '2026-05-01', baselineDate: expected() };
+    await waitFor(() =>
+      expect(mockSecurityPeriodResults).toHaveBeenCalledWith(expect.objectContaining(asked)),
+    );
+    expect(mockPeriodResult).toHaveBeenCalledWith(expect.objectContaining(asked));
+  });
+
+  it('names a month-to-date window by its dates, measured from the prior month-end', async () => {
+    window.localStorage.setItem(
+      'reports.investment-performance.range',
+      JSON.stringify({ dateRange: 'mtd', startDate: '', endDate: '' }),
+    );
+    mockGetPortfolioSummary.mockResolvedValue(
+      portfolioOf([holding({ securityId: 'sec-a', marketValue: 100 })]),
+    );
+    render(<InvestmentPerformanceReport />);
+    const firstOfMonth = '2026-05-01';
+    const monthEnd = '2026-04-30';
+    await waitFor(() =>
+      expect(mockSecurityPeriodResults).toHaveBeenCalledWith(
+        expect.objectContaining({ startDate: firstOfMonth, baselineDate: monthEnd }),
+      ),
+    );
+    expect(mockPeriodResult).toHaveBeenCalledWith(
+      expect.objectContaining({ startDate: firstOfMonth, baselineDate: monthEnd }),
+    );
+  });
+
+  it('exports the period figures and the % Change column from the Allocation view', async () => {
+    mockGetPortfolioSummary.mockResolvedValue(
+      portfolioOf([holding({ securityId: 'sec-a', marketValue: 100 })]),
+    );
+    render(<InvestmentPerformanceReport />);
+    await waitFor(() => expect(screen.getByTestId('period-gain-card')).toHaveTextContent('+$250.00'));
+    await screen.findByText('+25.00%');
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('Allocation'));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /export/i }));
+    });
+
+    const call = mockExportToPdf.mock.calls[0][0];
+    expect(call.summaryCards.map((card: { label: string; value: string }) => [card.label, card.value])).toEqual([
+      ['Total Value', '$16400.00'],
+      ['Cost Basis', '$15250.00'],
+      ['Gain/Loss', '+$250.00'],
+      ['Return', '+12.50%'],
+    ]);
+    expect(call.tableData.headers.at(-1)).toBe('% Change');
+    expect(call.tableData.rows[0].slice(-3)).toEqual(['+$250.00', '+20.00%', '+25.00%']);
   });
 });

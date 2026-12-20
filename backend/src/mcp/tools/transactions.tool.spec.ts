@@ -1,6 +1,9 @@
+import { AccountsService } from "@/accounts/accounts.service";
 import { SharedReviewService } from "../../shared-expenses/shared-review.service";
 import { sharedReviewMock } from "../../shared-expenses/__fixtures__/shared-review";
-import { BadRequestException } from "@nestjs/common";
+import { BadRequestException, ConflictException } from "@nestjs/common";
+import { withUserContext } from "../../common/db/with-context";
+import { getRequestTimezone } from "../../common/request-context";
 import { McpTransactionsTools } from "./transactions.tool";
 import { McpWriteLimiter } from "../mcp-write-limiter";
 import { AuthAttemptCounterService } from "../../auth/auth-attempt-counter.service";
@@ -12,6 +15,12 @@ import { mcpTestCtx, McpTestContext } from "../testing/mcp-test-context";
 import { collectToolConfigs } from "../testing/collect-tool-configs";
 import { FINANCIAL_TOOLS } from "../../ai/query/tool-definitions";
 import { SEARCH_SYNTAX_SUMMARY } from "../../transactions/transaction-search-query.util";
+import {
+  CreateTransferDescriptor,
+  PendingAiAction,
+  ResolvedSplitLine,
+  toSplitRowDescriptor,
+} from "../../ai/actions/ai-action.types";
 
 /**
  * A builder double that mints a FRESH envelope per call, exactly as the real
@@ -37,15 +46,55 @@ function buildActionBuilderMock(): Record<string, jest.Mock> {
         expiresAt: 1_700_000_000_000 + minted,
       },
     }));
+  // An edit's descriptor carries the previewed fields, as the real builder's
+  // does: the MCP tool commits the signed descriptor, not the preview.
+  const buildEdit = (type: string) =>
+    jest.fn(
+      (
+        _userId: string,
+        preview: Record<string, unknown>,
+        splits?: ResolvedSplitLine[],
+      ) => ({
+        type,
+        preview: {},
+        descriptor: {
+          ...preview,
+          type,
+          userId: "u1",
+          actionId: `action-${++minted}`,
+          expiresAt: 1_700_000_000_000 + minted,
+          createPayee: preview?.payeeWillBeCreated === true,
+          ...(splits ? { splits: splits.map(toSplitRowDescriptor) } : {}),
+        },
+      }),
+    );
   return {
     buildCreateTransaction: build("create_transaction"),
     buildCreateTransactions: build("create_transactions"),
     buildCategorizeTransaction: jest.fn().mockReturnValue({}),
-    buildUpdateTransaction: build("update_transaction"),
+    buildUpdateTransaction: buildEdit("update_transaction"),
     buildDeleteTransaction: build("delete_transaction"),
     buildCreateTransfer: build("create_transfer"),
-    buildUpdateTransfer: build("update_transfer"),
+    buildUpdateTransfer: buildEdit("update_transfer"),
     buildBatchActions: build("batch_actions"),
+    // The un-split card signs the row and its revision, as the real one does.
+    buildDeleteCashLegSplits: jest.fn(
+      (
+        _userId: string,
+        preview: { transactionId: string; revision: string | null },
+      ) => ({
+        type: "delete_cash_leg_splits",
+        preview: {},
+        descriptor: {
+          type: "delete_cash_leg_splits",
+          userId: "u1",
+          actionId: `action-${++minted}`,
+          expiresAt: 1_700_000_000_000 + minted,
+          transactionId: preview.transactionId,
+          expectedRevision: preview.revision,
+        },
+      }),
+    ),
   };
 }
 
@@ -67,6 +116,11 @@ describe("McpTransactionsTools", () => {
   let attachmentPrepService: Record<string, jest.Mock>;
   let attachmentsService: Record<string, jest.Mock>;
   let relayAttachmentStore: Record<string, jest.Mock>;
+  let jointRegister: {
+    createInAccount: jest.Mock;
+    updateInAccount: jest.Mock;
+    removeInAccount: jest.Mock;
+  };
   let ctx: McpTestContext;
   const handlers: Record<string, (...args: any[]) => any> = {};
   const toolConfigs: Record<string, { description?: string }> = {};
@@ -91,7 +145,8 @@ describe("McpTransactionsTools", () => {
       update: jest.fn(),
       updateSplits: jest.fn().mockResolvedValue([]),
       remove: jest.fn().mockResolvedValue(undefined),
-      removeAny: jest.fn().mockResolvedValue(undefined),
+      removeAny: jest.fn().mockResolvedValue([]),
+      unsplitInvestmentCashLeg: jest.fn().mockResolvedValue({ id: "t1" }),
       previewUpdate: jest.fn(),
       previewDelete: jest.fn(),
       createTransfer: jest.fn(),
@@ -112,11 +167,33 @@ describe("McpTransactionsTools", () => {
       resolveLlmCategoryIds: jest
         .fn()
         .mockResolvedValue({ categoryIds: [], unresolved: [] }),
+      // The holder-aware lookup the tool prep calls (`resolveLlmCategoryIdFor`):
+      // this double's first match, as `resolveLlmCategoryIds` answers it.
+      resolveLlmCategoryIdFor: jest.fn(async function (
+        this: { resolveLlmCategoryIds: jest.Mock },
+        userId: string,
+        name: string,
+      ) {
+        const resolved = await this.resolveLlmCategoryIds(userId, [name]);
+        return resolved?.categoryIds?.[0] ?? null;
+      }),
     };
 
     accountsService = {
+      resolveAccountFilter: jest.fn(
+        AccountsService.prototype.resolveAccountFilter,
+      ),
+      // The real scope rule over these doubles: no account is shared with
+      // the user as joint unless a test says so.
+      resolveLedgerReadScope: jest.fn(
+        AccountsService.prototype.resolveLedgerReadScope,
+      ),
       findAll: jest.fn().mockResolvedValue([]),
     };
+    // What `resolveLedgerReadScope` reads the joint accounts through.
+    Object.assign(accountsService, {
+      jointAccounts: { jointGrantsFor: jest.fn().mockResolvedValue(new Map()) },
+    });
 
     // Default: not serving a relayed prompt, so the tool uses its normal
     // (direct MCP-client) confirmation path and the existing assertions hold.
@@ -134,8 +211,10 @@ describe("McpTransactionsTools", () => {
       prepareCreateTransferSingle: jest.fn(),
       prepareUpdate: jest.fn(),
       prepareUpdateBulk: jest.fn(),
+      prepareUpdateEach: jest.fn(),
       prepareDelete: jest.fn(),
       prepareDeleteBulk: jest.fn(),
+      prepareUnsplit: jest.fn(),
       transferToBatchRow: jest.fn((p) => p),
     };
 
@@ -154,6 +233,24 @@ describe("McpTransactionsTools", () => {
     };
 
     sharedReview = sharedReviewMock();
+    // Every create commits through `createInAccount`; the user's own account
+    // goes on to `transactionsService.create`, as the real door does.
+    jointRegister = {
+      createInAccount: jest.fn((user: string, dto: unknown, options: unknown) =>
+        transactionsService.create(user, dto, options),
+      ),
+      // The user's own rows go on to the transactions service, as the real
+      // doors do; the joint branch is JointRegisterService's own spec.
+      updateInAccount: jest.fn(
+        (user: string, id: string, dto: unknown, options: unknown) =>
+          transactionsService.update(user, id, dto, options),
+      ),
+      removeInAccount: jest.fn((user: string, id: string, options?: unknown) =>
+        options === undefined
+          ? transactionsService.removeAny(user, id)
+          : transactionsService.removeAny(user, id, undefined, options),
+      ),
+    };
     tool = new McpTransactionsTools(
       sharedReview as unknown as SharedReviewService,
       transactionsService as any,
@@ -169,6 +266,7 @@ describe("McpTransactionsTools", () => {
       attachmentPrepService as any,
       attachmentsService as any,
       relayAttachmentStore as any,
+      jointRegister as any,
     );
 
     elicitInput = jest.fn();
@@ -276,6 +374,46 @@ describe("McpTransactionsTools", () => {
       ctx.setUser({ userId: "u1", scopes: "write" });
       const result = await handlers["list_transactions"]({}, ctx);
       expect(result.isError).toBe(true);
+    });
+
+    it("reads a joint account as its owner, with the owner's categories (issue #2953)", async () => {
+      ctx.setUser({ userId: "u1", scopes: "read" });
+      accountsService.resolveLedgerReadScope.mockResolvedValueOnce({
+        readAsUserId: "owner-1",
+        accountIds: ["joint-acc"],
+        jointOwnerName: "Alex Owner",
+      });
+      analyticsService.getLlmListTransactions.mockResolvedValue(summary);
+      analyticsService.resolveLlmCategoryIds.mockResolvedValue({
+        categoryIds: ["owner-cat"],
+        unresolved: [],
+        suggestions: [],
+      });
+
+      const result = await handlers["list_transactions"](
+        {
+          startDate: "2026-01-01",
+          endDate: "2026-01-31",
+          accountNames: ["Household"],
+          categoryNames: ["Food"],
+        },
+        ctx,
+      );
+      expect(result.structuredContent).toMatchObject({
+        jointAccountOwner: "Alex Owner",
+      });
+
+      expect(analyticsService.resolveLlmCategoryIds).toHaveBeenCalledWith(
+        "owner-1",
+        ["Food"],
+      );
+      expect(analyticsService.getLlmListTransactions).toHaveBeenCalledWith(
+        "owner-1",
+        expect.objectContaining({
+          accountIds: ["joint-acc"],
+          categoryIds: ["owner-cat"],
+        }),
+      );
     });
 
     it("returns the summary only and omits transactions when includeTransactions is false", async () => {
@@ -668,6 +806,7 @@ describe("McpTransactionsTools", () => {
       prepService.prepareCreate.mockResolvedValue({
         okPreviews: [stdPreview],
         okCreatePayee: [true],
+        okSplits: [undefined],
         okIndex: [0],
         previewRows: [{ status: "ok", accountName: "Checking" }],
         skipped: [],
@@ -693,6 +832,7 @@ describe("McpTransactionsTools", () => {
       prepService.prepareCreate.mockResolvedValue({
         okPreviews: [stdPreview],
         okCreatePayee: [true],
+        okSplits: [undefined],
         okIndex: [0],
         previewRows: [{ status: "ok" }],
         skipped: [],
@@ -716,6 +856,79 @@ describe("McpTransactionsTools", () => {
       expect(parsed.count).toBe(1);
     });
 
+    it("commits a create through the door that routes a joint account to the joint register (issue #2953)", async () => {
+      ctx.setUser({ userId: "u1", scopes: "write" });
+      prepService.prepareCreate.mockResolvedValue({
+        okPreviews: [
+          { ...stdPreview, accountId: "joint-acc", jointOwnerName: "Alex" },
+        ],
+        okCreatePayee: [true],
+        okSplits: [undefined],
+        okIndex: [0],
+        previewRows: [{ status: "ok" }],
+        skipped: [],
+      });
+      jointRegister.createInAccount.mockResolvedValueOnce({
+        id: "joint-tx",
+        transactionDate: "2025-01-15",
+      });
+
+      const result = await handlers["manage_transactions"](
+        {
+          operation: "create",
+          items: [
+            { accountName: "Household Cash", amount: -50, date: "2025-01-15" },
+          ],
+        },
+        ctx,
+      );
+
+      expect(jointRegister.createInAccount).toHaveBeenCalledWith(
+        "u1",
+        expect.objectContaining({ accountId: "joint-acc" }),
+        { createPayeeIfMissing: true },
+      );
+      expect(transactionsService.create).not.toHaveBeenCalled();
+      expect((result.structuredContent as any).id).toBe("joint-tx");
+    });
+
+    it("tells the shared prep that an item carries attachments", async () => {
+      ctx.setUser({ userId: "u1", scopes: "write" });
+      prepService.prepareCreate.mockResolvedValue({
+        okPreviews: [],
+        okCreatePayee: [],
+        okSplits: [],
+        okIndex: [],
+        previewRows: [],
+        skipped: [{ index: 0, reason: "Files cannot be attached" }],
+      });
+
+      await handlers["manage_transactions"](
+        {
+          operation: "create",
+          items: [
+            {
+              accountName: "Household Cash",
+              amount: -50,
+              date: "2025-01-15",
+              attachments: [
+                {
+                  fileData: Buffer.from([
+                    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01,
+                  ]).toString("base64"),
+                  fileName: "r.png",
+                },
+              ],
+            },
+          ],
+        },
+        ctx,
+      );
+
+      const rows = prepService.prepareCreate.mock.calls[0]?.[1];
+      expect(rows?.[0]).toMatchObject({ hasAttachments: true });
+    });
+
     it("creates a single transfer when the item carries toAccountName", async () => {
       ctx.setUser({ userId: "u1", scopes: "write" });
       const xferPreview = {
@@ -735,6 +948,7 @@ describe("McpTransactionsTools", () => {
       prepService.prepareCreate.mockResolvedValue({
         okPreviews: [],
         okCreatePayee: [],
+        okSplits: [],
         okIndex: [],
         previewRows: [],
         skipped: [],
@@ -803,6 +1017,7 @@ describe("McpTransactionsTools", () => {
       prepService.prepareCreate.mockResolvedValue({
         okPreviews: [],
         okCreatePayee: [],
+        okSplits: [],
         okIndex: [],
         previewRows: [],
         skipped: [],
@@ -850,6 +1065,7 @@ describe("McpTransactionsTools", () => {
       prepService.prepareCreate.mockResolvedValue({
         okPreviews: [stdPreview, stdPreview],
         okCreatePayee: [true, true],
+        okSplits: [undefined, undefined],
         okIndex: [0, 1],
         previewRows: [{ status: "ok" }, { status: "ok" }],
         skipped: [],
@@ -880,6 +1096,7 @@ describe("McpTransactionsTools", () => {
       prepService.prepareCreate.mockResolvedValue({
         okPreviews: [stdPreview, stdPreview],
         okCreatePayee: [true, true],
+        okSplits: [undefined, undefined],
         okIndex: [0, 1],
         previewRows: [{ status: "ok" }, { status: "ok" }],
         skipped: [],
@@ -976,6 +1193,8 @@ describe("McpTransactionsTools", () => {
         "u1",
         "t1",
         expect.objectContaining({ categoryId: "cat-1" }),
+        undefined,
+        {},
       );
     });
 
@@ -1022,7 +1241,7 @@ describe("McpTransactionsTools", () => {
       expect(relayService.emitPendingAction).toHaveBeenCalledTimes(1);
     });
 
-    it("deletes a single transaction when the client cannot elicit", async () => {
+    it("refuses to delete a single transaction when the client cannot elicit", async () => {
       ctx.setUser({ userId: "u1", scopes: "write" });
       prepService.prepareDelete.mockResolvedValue({
         transactionId: "t1",
@@ -1035,14 +1254,18 @@ describe("McpTransactionsTools", () => {
         currencyCode: "USD",
       });
 
+      const record = jest.spyOn(McpWriteLimiter.prototype, "record");
+
       const result = await handlers["manage_transactions"](
         { operation: "delete", items: [{ transactionId: "t1" }] },
         ctx,
       );
 
-      expect(transactionsService.removeAny).toHaveBeenCalledWith("u1", "t1");
-      const parsed = result.structuredContent as any;
-      expect(parsed.deleted).toBe(true);
+      expect(result.isError).toBe(true);
+      expect((result.content as any)[0].text).toContain("Not changed");
+      expect(transactionsService.removeAny).not.toHaveBeenCalled();
+      expect(record).not.toHaveBeenCalled();
+      record.mockRestore();
     });
 
     it("bulk delete (>= 6 items) builds one batch card", async () => {
@@ -1071,6 +1294,162 @@ describe("McpTransactionsTools", () => {
         expect.any(Array),
         expect.any(Array),
       );
+    });
+  });
+
+  describe("manage_transactions: an empty splits list un-splits an investment's cash side", () => {
+    const unsplitPreview = {
+      transactionId: "t1",
+      accountName: "Brokerage Cash",
+      amount: -1000,
+      currencyCode: "USD",
+      transactionDate: "2025-02-01",
+      payeeName: null,
+      isReconciled: true,
+      revision: "R1",
+      lines: [
+        {
+          splitId: "s1",
+          categoryName: "Fees",
+          isTransfer: false,
+          transferAccountName: null,
+          transferLegReconciled: false,
+          amount: -10,
+          memo: null,
+        },
+        {
+          splitId: "s2",
+          categoryName: null,
+          isTransfer: true,
+          transferAccountName: "Checking",
+          transferLegReconciled: false,
+          amount: -990,
+          memo: null,
+        },
+      ],
+    };
+    const unsplitArgs = {
+      operation: "update",
+      items: [{ transactionId: "t1", splits: [] }],
+    };
+    const answering = (action: "accept" | "decline") => {
+      server.server.getClientCapabilities.mockReturnValue({
+        elicitation: { form: {} },
+      });
+      elicitInput.mockResolvedValue({ action });
+    };
+
+    beforeEach(() => {
+      ctx.setUser({ userId: "u1", scopes: "write" });
+      prepService.prepareUnsplit.mockResolvedValue(unsplitPreview);
+    });
+
+    it("commits through the one service method on the revision the card was built on, once accepted", async () => {
+      answering("accept");
+      const result = await handlers["manage_transactions"](unsplitArgs, ctx);
+      expect(prepService.prepareUnsplit).toHaveBeenCalledWith("u1", {
+        transactionId: "t1",
+        splits: [],
+      });
+      expect(prepService.prepareUpdate).not.toHaveBeenCalled();
+      const message = elicitInput.mock.calls[0][0].message as string;
+      expect(message).toContain("Un-split the cash side");
+      expect(message).toContain("(unchanged)");
+      expect(message).toContain("Fees -10");
+      expect(message).toContain("its transaction in Checking is deleted too");
+      expect(message).toContain("reconciled");
+      expect(transactionsService.unsplitInvestmentCashLeg).toHaveBeenCalledWith(
+        "u1",
+        "t1",
+        { expectedRevision: "R1" },
+      );
+      expect(transactionsService.update).not.toHaveBeenCalled();
+      expect(result.structuredContent).toEqual({ id: "t1", count: 1 });
+    });
+
+    it("writes nothing when the dialog is declined", async () => {
+      answering("decline");
+      const result = await handlers["manage_transactions"](unsplitArgs, ctx);
+      expect(result.isError).toBe(true);
+      expect(
+        transactionsService.unsplitInvestmentCashLeg,
+      ).not.toHaveBeenCalled();
+    });
+
+    it("refuses it when no human can answer, as every delete_* card is (INV-MCP-005)", async () => {
+      // The default client advertises no elicitation.
+      const result = await handlers["manage_transactions"](unsplitArgs, ctx);
+      expect(result.isError).toBe(true);
+      expect(
+        transactionsService.unsplitInvestmentCashLeg,
+      ).not.toHaveBeenCalled();
+    });
+
+    it("offers the card to the web chat on a relay turn and writes nothing itself", async () => {
+      relayService.emitPendingAction.mockResolvedValue(true);
+      await handlers["manage_transactions"](unsplitArgs, ctx);
+      expect(relayService.emitPendingAction).toHaveBeenCalledWith(
+        "u1",
+        expect.objectContaining({ type: "delete_cash_leg_splits" }),
+        undefined,
+      );
+      expect(
+        transactionsService.unsplitInvestmentCashLeg,
+      ).not.toHaveBeenCalled();
+    });
+
+    it("previews on a dryRun through the same preparation, without a write", async () => {
+      const result = await handlers["manage_transactions"](
+        { ...unsplitArgs, dryRun: true },
+        ctx,
+      );
+      expect(prepService.prepareUnsplit).toHaveBeenCalledWith("u1", {
+        transactionId: "t1",
+        splits: [],
+      });
+      expect(result.structuredContent).toMatchObject({
+        dryRun: true,
+        previews: [
+          {
+            status: "ok",
+            unsplit: true,
+            amount: -1000,
+            removedSplits: [
+              expect.objectContaining({ categoryName: "Fees", amount: -10 }),
+              expect.objectContaining({
+                isTransfer: true,
+                transferAccountName: "Checking",
+                transferLegReconciled: false,
+                amount: -990,
+              }),
+            ],
+          },
+        ],
+      });
+      expect(
+        transactionsService.unsplitInvestmentCashLeg,
+      ).not.toHaveBeenCalled();
+    });
+
+    it("surfaces the preparation's refusal and writes nothing", async () => {
+      answering("accept");
+      prepService.prepareUnsplit.mockRejectedValue(
+        new BadRequestException(
+          "An empty list of splits un-splits the cash side of an investment transaction. Send it as a single update of that transaction, with no other change.",
+        ),
+      );
+      const result = await handlers["manage_transactions"](
+        {
+          operation: "update",
+          items: [{ transactionId: "t1", splits: [], description: "x" }],
+        },
+        ctx,
+      );
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.content)).toContain("single update");
+      expect(
+        transactionsService.unsplitInvestmentCashLeg,
+      ).not.toHaveBeenCalled();
     });
   });
 
@@ -1124,6 +1503,7 @@ describe("McpTransactionsTools", () => {
     const okStd = (previews = [stdPreview]) => ({
       okPreviews: previews,
       okCreatePayee: previews.map(() => true),
+      okSplits: previews.map(() => undefined),
       okIndex: previews.map((_p, i) => i),
       previewRows: previews.map(() => ({ status: "ok" })),
       skipped: [],
@@ -1131,6 +1511,7 @@ describe("McpTransactionsTools", () => {
     const emptyStd = () => ({
       okPreviews: [],
       okCreatePayee: [],
+      okSplits: [],
       okIndex: [],
       previewRows: [],
       skipped: [],
@@ -1138,6 +1519,140 @@ describe("McpTransactionsTools", () => {
 
     beforeEach(() => {
       ctx.setUser({ userId: "u1", scopes: "write" });
+    });
+
+    describe("foreign-currency entries", () => {
+      const fxPreview = {
+        ...stdPreview,
+        amount: -110,
+        originalAmount: -100,
+        originalCurrencyCode: "EUR",
+        exchangeRate: 1.1,
+        exchangeRateSource: "derived" as const,
+      };
+
+      it("creates the entry the approver saw: the amount charged, the original and the rate", async () => {
+        acceptingClient();
+        prepService.prepareCreate.mockResolvedValue(okStd([fxPreview]));
+        transactionsService.create.mockResolvedValue({
+          id: "tx-1",
+          transactionDate: "2025-01-15",
+        });
+        await handlers["manage_transactions"](
+          {
+            operation: "create",
+            items: [
+              {
+                accountName: "Checking",
+                amount: -110,
+                date: "2025-01-15",
+                originalAmount: -100,
+                originalCurrencyCode: "EUR",
+              },
+            ],
+          },
+          ctx,
+        );
+        expect(prepService.prepareCreate).toHaveBeenCalledWith("u1", [
+          expect.objectContaining({
+            amount: -110,
+            originalAmount: -100,
+            originalCurrencyCode: "EUR",
+            exchangeRate: undefined,
+          }),
+        ]);
+        expect(elicitInput.mock.calls[0][0].message).toContain(
+          "Paid: -100 EUR at 1.1 (rate derived from the two amounts)",
+        );
+        const dto = transactionsService.create.mock.calls[0][1];
+        expect(dto).toMatchObject({
+          amount: -110,
+          currencyCode: "USD",
+          originalAmount: -100,
+          originalCurrencyCode: "EUR",
+          exchangeRate: 1.1,
+        });
+        expect(dto).not.toHaveProperty("exchangeRateSource");
+      });
+
+      it("commits an edit's changed entry, and says when it clears one", async () => {
+        acceptingClient();
+        prepService.prepareUpdate.mockResolvedValue({
+          kind: "standard",
+          createPayee: false,
+          preview: {
+            transactionId: "t1",
+            accountId: "a1",
+            accountName: "Checking",
+            amount: -110,
+            transactionDate: "2025-02-01",
+            payeeId: "p1",
+            payeeName: "Store",
+            payeeMatched: true,
+            payeeWillBeCreated: false,
+            categoryId: "c1",
+            categoryName: "Groceries",
+            description: null,
+            currencyCode: "USD",
+            isReconciled: false,
+            originalAmount: null,
+            originalCurrencyCode: null,
+            exchangeRate: 1,
+          },
+        });
+        transactionsService.update.mockResolvedValue({ id: "t1" });
+        await handlers["manage_transactions"](
+          {
+            operation: "update",
+            items: [{ transactionId: "t1", originalCurrencyCode: "USD" }],
+          },
+          ctx,
+        );
+        expect(prepService.prepareUpdate).toHaveBeenCalledWith(
+          "u1",
+          expect.objectContaining({ originalCurrencyCode: "USD" }),
+        );
+        expect(elicitInput.mock.calls[0][0].message).toContain(
+          "Foreign currency: removed",
+        );
+        expect(transactionsService.update.mock.calls[0][2]).toMatchObject({
+          amount: -110,
+          originalAmount: null,
+          originalCurrencyCode: null,
+          exchangeRate: 1,
+        });
+      });
+
+      it("accepts the figures as strings, as a model writes them", async () => {
+        const config = collectToolConfigs().find(
+          (c) => c.name === "manage_transactions",
+        );
+        const parsed = (
+          config?.config.inputSchema as {
+            safeParse(v: unknown): { success: boolean };
+          }
+        ).safeParse({
+          operation: "create",
+          items: [
+            {
+              accountName: "Checking",
+              date: "2025-01-15",
+              originalAmount: "-100",
+              originalCurrencyCode: "EUR",
+              exchangeRate: "1.1",
+            },
+            // A coin into a fiat with small units: IDR per BTC.
+            {
+              accountName: "Rupiah",
+              date: "2025-01-15",
+              originalAmount: -0.01,
+              originalCurrencyCode: "BTC",
+              exchangeRate: 1_500_000_000,
+            },
+          ],
+        });
+        expect(parsed.success).toBe(true);
+      });
     });
 
     it("declines a single create and writes nothing", async () => {
@@ -1189,6 +1704,206 @@ describe("McpTransactionsTools", () => {
       expect(transactionsService.create).toHaveBeenCalledTimes(2);
       const parsed = result.structuredContent as any;
       expect(parsed.ids).toEqual(["t1", "t2"]);
+    });
+
+    it("a confirmed bulk create writes a split row's lines and no parent category", async () => {
+      relayService.emitPendingAction.mockResolvedValue(false);
+      acceptingClient();
+      const lines = [
+        { categoryId: "c1", categoryName: "Dining", amount: -30, memo: null },
+        { categoryId: "c2", categoryName: "Fuel", amount: -20, memo: "tip" },
+      ];
+      const splitPreview = { ...stdPreview, categoryId: "c-parent" as never };
+      prepService.prepareCreate.mockResolvedValue({
+        ...okStd([splitPreview, stdPreview]),
+        okSplits: [lines, undefined],
+      });
+      transactionsService.create
+        .mockResolvedValueOnce({ id: "t1", transactionDate: "2025-01-15" })
+        .mockResolvedValueOnce({ id: "t2", transactionDate: "2025-01-15" });
+
+      await handlers["manage_transactions"](
+        {
+          operation: "create",
+          items: Array.from({ length: 6 }, () => ({
+            accountName: "Checking",
+            amount: -50,
+            date: "2025-01-15",
+          })),
+        },
+        ctx,
+      );
+
+      expect(actionBuilder.buildCreateTransactions).toHaveBeenCalledWith(
+        "u1",
+        expect.any(Array),
+        expect.any(Array),
+        [lines, undefined],
+      );
+      const [first, second] = transactionsService.create.mock.calls.map(
+        (c: any[]) => c[1],
+      );
+      expect(first.categoryId).toBeUndefined();
+      expect(first.splits).toEqual([
+        expect.objectContaining({ categoryId: "c1", amount: -30 }),
+        expect.objectContaining({ categoryId: "c2", amount: -20, memo: "tip" }),
+      ]);
+      expect(second.splits).toBeUndefined();
+    });
+
+    it("a confirmed bulk create names a skipped row by the caller's item index and never leaks an internal error", async () => {
+      relayService.emitPendingAction.mockResolvedValue(false);
+      acceptingClient();
+      // Items: [transfer, standard x5]. The transfer fails preparation (index 0
+      // of its own sub-list); the second standard row (index 1 of the standard
+      // sub-list, item 2 of the call) fails at commit with a database error.
+      prepService.prepareCreate.mockResolvedValue(
+        okStd(Array.from({ length: 5 }, () => stdPreview)),
+      );
+      prepService.prepareCreateTransfer.mockResolvedValue({
+        okPreviews: [],
+        okIndex: [],
+        previewRows: [{ status: "error" }],
+        skipped: [{ index: 0, reason: "Unknown account: Savings" }],
+      });
+      transactionsService.create
+        .mockResolvedValueOnce({ id: "t1", transactionDate: "2025-01-15" })
+        .mockRejectedValueOnce(
+          new Error('duplicate key value violates unique constraint "x"'),
+        )
+        .mockResolvedValueOnce({ id: "t3", transactionDate: "2025-01-15" })
+        .mockResolvedValueOnce({ id: "t4", transactionDate: "2025-01-15" })
+        .mockResolvedValueOnce({ id: "t5", transactionDate: "2025-01-15" });
+      const record = jest.spyOn(McpWriteLimiter.prototype, "record");
+
+      try {
+        const result = await handlers["manage_transactions"](
+          {
+            operation: "create",
+            items: [
+              {
+                fromAccountName: "Checking",
+                toAccountName: "Savings",
+                amount: 10,
+                date: "2025-01-15",
+              },
+              ...Array.from({ length: 5 }, () => ({
+                accountName: "Checking",
+                amount: -50,
+                date: "2025-01-15",
+              })),
+            ],
+          },
+          ctx,
+        );
+
+        expect(result.isError).toBeFalsy();
+        const parsed = result.structuredContent as any;
+        expect(parsed.ids).toEqual(["t1", "t3", "t4", "t5"]);
+        expect(parsed.skipped).toEqual([
+          { index: 0, reason: "Unknown account: Savings" },
+          { index: 2, reason: "Could not be saved." },
+        ]);
+        expect(record).toHaveBeenCalledTimes(4);
+      } finally {
+        record.mockRestore();
+      }
+    });
+
+    it("a confirmed bulk update whose every row fails at commit is a tool error", async () => {
+      relayService.emitPendingAction.mockResolvedValue(false);
+      acceptingClient();
+      const row = (id: string) => ({
+        transactionId: id,
+        accountId: "a1",
+        amount: -5,
+        transactionDate: "2025-01-01",
+        payeeId: null,
+        payeeName: null,
+        createPayee: false,
+        categoryId: "c1",
+        description: null,
+        currencyCode: "USD",
+      });
+      prepService.prepareUpdateBulk.mockResolvedValue({
+        okRows: Array.from({ length: 6 }, (_r, i) => row(`t${i}`)),
+        previewRows: Array.from({ length: 6 }, () => ({ status: "ok" })),
+        okIndex: [0, 1, 2, 3, 4, 5],
+        skipped: [],
+      });
+      transactionsService.update.mockRejectedValue(
+        new BadRequestException("Transaction is reconciled"),
+      );
+
+      const result = await handlers["manage_transactions"](
+        {
+          operation: "update",
+          items: Array.from({ length: 6 }, (_r, i) => ({
+            transactionId: `t${i}`,
+            description: "x",
+          })),
+        },
+        ctx,
+      );
+
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.content)).toContain(
+        "None of the transaction edits could be saved",
+      );
+    });
+
+    it("a confirmed bulk update skips the row that throws and commits the others", async () => {
+      relayService.emitPendingAction.mockResolvedValue(false);
+      acceptingClient();
+      const row = (id: string) => ({
+        transactionId: id,
+        accountId: "a1",
+        amount: -5,
+        transactionDate: "2025-01-01",
+        payeeId: null,
+        payeeName: null,
+        createPayee: false,
+        categoryId: "c1",
+        description: null,
+        currencyCode: "USD",
+      });
+      // Item 1 of the call was skipped in preparation; the okRows map to 0, 2, 3.
+      prepService.prepareUpdateBulk.mockResolvedValue({
+        okRows: [row("t1"), row("t3"), row("t4")],
+        previewRows: [{ status: "ok" }, { status: "ok" }, { status: "ok" }],
+        okIndex: [0, 2, 3],
+        skipped: [{ index: 1, reason: "bad" }],
+      });
+      transactionsService.update
+        .mockResolvedValueOnce({ id: "t1" })
+        .mockRejectedValueOnce(
+          new BadRequestException("Transaction is reconciled"),
+        )
+        .mockResolvedValueOnce({ id: "t4" });
+      const record = jest.spyOn(McpWriteLimiter.prototype, "record");
+
+      const result = await handlers["manage_transactions"](
+        {
+          operation: "update",
+          items: Array.from({ length: 6 }, (_, i) => ({
+            transactionId: `t${i + 1}`,
+            amount: -5 - i,
+          })),
+        },
+        ctx,
+      );
+
+      expect(result.isError).toBeFalsy();
+      expect(transactionsService.update).toHaveBeenCalledTimes(3);
+      const parsed = result.structuredContent as any;
+      expect(parsed.ids).toEqual(["t1", "t4"]);
+      expect(parsed.count).toBe(2);
+      expect(parsed.skipped).toEqual([
+        { index: 1, reason: "bad" },
+        { index: 2, reason: expect.stringContaining("reconciled") },
+      ]);
+      expect(record).toHaveBeenCalledTimes(2);
+      record.mockRestore();
     });
 
     // On 2026-07-28 the tool answers with the question and the client calls it
@@ -1369,6 +2084,29 @@ describe("McpTransactionsTools", () => {
       expect(transactionsService.create).not.toHaveBeenCalled();
     });
 
+    it("refuses a bulk create from a client that cannot elicit", async () => {
+      relayService.emitPendingAction.mockResolvedValue(false);
+      prepService.prepareCreate.mockResolvedValue(
+        okStd([stdPreview, stdPreview]),
+      );
+      const result = await handlers["manage_transactions"](
+        {
+          operation: "create",
+          items: Array.from({ length: 6 }, (_, i) => ({
+            accountName: "Checking",
+            amount: -50 - i,
+            date: "2025-01-15",
+          })),
+        },
+        ctx,
+      );
+      expect(result.isError).toBe(true);
+      expect((result.content as any)[0].text).toContain("Not changed");
+      expect(elicitInput).not.toHaveBeenCalled();
+      expect(transactionsService.create).not.toHaveBeenCalled();
+      expect(transactionsService.createTransfer).not.toHaveBeenCalled();
+    });
+
     it("commits a bulk create including a transfer card via confirmWrite", async () => {
       relayService.emitPendingAction.mockResolvedValue(false);
       acceptingClient();
@@ -1470,24 +2208,67 @@ describe("McpTransactionsTools", () => {
       expect(parsed.ids).toEqual(["t1"]);
     });
 
-    it("dry-run previews update rows without writing", async () => {
-      prepService.prepareUpdateBulk.mockResolvedValue({
-        okRows: [{ transactionId: "t1" }],
+    describe("dry-run update previews the path the save takes", () => {
+      const prepared = {
+        okRows: [],
         previewRows: [{ status: "ok" }],
-        okIndex: [0],
+        okIndex: [],
         skipped: [],
+      };
+      const update = (count: number, approvalMode?: "individual" | "bulk") =>
+        handlers["manage_transactions"](
+          {
+            operation: "update",
+            items: Array.from({ length: count }, (_, n) => ({
+              transactionId: `t${n + 1}`,
+              addTagNames: ["QA-Test"],
+            })),
+            dryRun: true,
+            ...(approvalMode ? { approvalMode } : {}),
+          },
+          ctx,
+        );
+
+      beforeEach(() => {
+        prepService.prepareUpdateEach.mockResolvedValue(prepared);
+        prepService.prepareUpdateBulk.mockResolvedValue(prepared);
       });
-      const result = await handlers["manage_transactions"](
-        {
-          operation: "update",
-          items: [{ transactionId: "t1", amount: -5 }],
-          dryRun: true,
-        },
-        ctx,
-      );
-      expect(transactionsService.update).not.toHaveBeenCalled();
-      const parsed = result.structuredContent as any;
-      expect(parsed.dryRun).toBe(true);
+
+      it("previews a single item as its own card, as a single save does", async () => {
+        // A single transfer edit saves through its own card; the bulk preview
+        // skipped it as "Transfers can't be edited in a bulk update".
+        const result = await update(1);
+        expect(prepService.prepareUpdateEach).toHaveBeenCalledWith("u1", [
+          expect.objectContaining({
+            transactionId: "t1",
+            tagNames: ["QA-Test"],
+          }),
+        ]);
+        expect(prepService.prepareUpdateBulk).not.toHaveBeenCalled();
+        expect(transactionsService.update).not.toHaveBeenCalled();
+        expect(transactionsService.updateTransfer).not.toHaveBeenCalled();
+        const parsed = result.structuredContent as any;
+        expect(parsed.dryRun).toBe(true);
+        expect(parsed.previews).toEqual(prepared.previewRows);
+      });
+
+      it("previews individual approval one card per row", async () => {
+        await update(6, "individual");
+        expect(prepService.prepareUpdateEach).toHaveBeenCalledTimes(1);
+        expect(prepService.prepareUpdateBulk).not.toHaveBeenCalled();
+      });
+
+      it("previews small requests individually, as resolveApprovalMode saves them", async () => {
+        await update(2);
+        expect(prepService.prepareUpdateEach).toHaveBeenCalledTimes(1);
+        expect(prepService.prepareUpdateBulk).not.toHaveBeenCalled();
+      });
+
+      it("previews a bulk card through the bulk preparer", async () => {
+        await update(6);
+        expect(prepService.prepareUpdateBulk).toHaveBeenCalledTimes(1);
+        expect(prepService.prepareUpdateEach).not.toHaveBeenCalled();
+      });
     });
 
     it("dry-run previews delete rows without writing", async () => {
@@ -1577,6 +2358,70 @@ describe("McpTransactionsTools", () => {
       expect(parsed.ids).toEqual(["t1"]);
     });
 
+    it("commits a bulk row's split lines and tag change, not only its parent fields", async () => {
+      // The bulk commit once rebuilt the DTO by hand and dropped `splits`, so a
+      // confirmed recategorization of a split wrote nothing of it.
+      relayService.emitPendingAction.mockResolvedValue(false);
+      acceptingClient();
+      prepService.prepareUpdateBulk.mockResolvedValue({
+        okRows: [
+          {
+            transactionId: "t1",
+            accountId: "a1",
+            amount: -30,
+            transactionDate: "2025-01-01",
+            payeeId: null,
+            payeeName: null,
+            createPayee: false,
+            categoryId: null,
+            description: null,
+            currencyCode: "USD",
+            splits: [
+              { categoryId: "c1", amount: -20, memo: null, tagIds: ["tag-1"] },
+              { categoryId: "c2", amount: -10, memo: null },
+            ],
+            tagNames: ["Trip"],
+            removeTagIds: ["tag-o"],
+          },
+        ],
+        previewRows: [{ status: "ok" }],
+        okIndex: [0],
+        skipped: [],
+      });
+      transactionsService.update.mockResolvedValue({ id: "t1" });
+      await handlers["manage_transactions"](
+        {
+          operation: "update",
+          items: Array.from({ length: 6 }, (_, i) => ({
+            transactionId: `t${i + 1}`,
+            addTagNames: ["Trip"],
+          })),
+        },
+        ctx,
+      );
+      expect(transactionsService.update).toHaveBeenCalledWith(
+        "u1",
+        "t1",
+        expect.objectContaining({
+          categoryId: undefined,
+          splits: [
+            {
+              categoryId: "c1",
+              amount: -20,
+              memo: undefined,
+              tagIds: ["tag-1"],
+            },
+            { categoryId: "c2", amount: -10, memo: undefined },
+          ],
+        }),
+        {
+          createPayeeIfMissing: false,
+          addTagNames: ["Trip"],
+          removeTagIds: ["tag-o"],
+        },
+      );
+    });
+
     it("errors when no bulk update row prepares", async () => {
       prepService.prepareUpdateBulk.mockResolvedValue({
         okRows: [],
@@ -1634,6 +2479,8 @@ describe("McpTransactionsTools", () => {
         "u1",
         "t1",
         expect.objectContaining({ payeeId: "new-payee-id" }),
+        undefined,
+        {},
       );
     });
 
@@ -1686,6 +2533,70 @@ describe("McpTransactionsTools", () => {
       expect(parsed.count).toBe(2);
     });
 
+    it("commits an individual card's split lines and tag change", async () => {
+      relayService.emitPendingAction.mockResolvedValue(false);
+      acceptingClient();
+      prepService.prepareUpdate.mockResolvedValue({
+        kind: "standard",
+        createPayee: false,
+        preview: {
+          transactionId: "t1",
+          accountId: "a1",
+          accountName: "Checking",
+          amount: -30,
+          transactionDate: "2025-01-01",
+          payeeId: null,
+          payeeName: null,
+          categoryId: null,
+          categoryName: null,
+          description: null,
+          currencyCode: "USD",
+          tagNames: ["Trip"],
+          removeTagIds: ["tag-o"],
+        },
+        splits: [
+          {
+            categoryId: "c1",
+            categoryName: "Groceries",
+            amount: -30,
+            memo: null,
+            tagIds: ["tag-1"],
+          },
+        ],
+      });
+      transactionsService.update.mockResolvedValue({ id: "t1" });
+      await handlers["manage_transactions"](
+        {
+          operation: "update",
+          items: [
+            { transactionId: "t1", addTagNames: ["Trip"] },
+            { transactionId: "t2", removeTagNames: ["Old"] },
+          ],
+          approvalMode: "individual",
+        },
+        ctx,
+      );
+      expect(transactionsService.update).toHaveBeenCalledWith(
+        "u1",
+        "t1",
+        expect.objectContaining({
+          splits: [
+            {
+              categoryId: "c1",
+              amount: -30,
+              memo: undefined,
+              tagIds: ["tag-1"],
+            },
+          ],
+        }),
+        {
+          createPayeeIfMissing: false,
+          addTagNames: ["Trip"],
+          removeTagIds: ["tag-o"],
+        },
+      );
+    });
+
     it("errors when every individual update row fails to prepare", async () => {
       prepService.prepareUpdate.mockRejectedValue(new Error("boom"));
       const result = await handlers["manage_transactions"](
@@ -1720,6 +2631,123 @@ describe("McpTransactionsTools", () => {
       );
       expect(result.isError).toBe(true);
       expect(transactionsService.removeAny).not.toHaveBeenCalled();
+    });
+
+    it("commits the split lines' tag changes the approver saw, naming each line in the prompt", async () => {
+      relayService.emitPendingAction.mockResolvedValue(false);
+      acceptingClient();
+      prepService.prepareUpdate.mockResolvedValue({
+        kind: "standard",
+        createPayee: false,
+        preview: {
+          transactionId: "t1",
+          accountId: "a1",
+          accountName: "Checking",
+          amount: -75,
+          transactionDate: "2025-02-01",
+          payeeId: null,
+          payeeName: null,
+          payeeMatched: false,
+          payeeWillBeCreated: false,
+          categoryId: null,
+          categoryName: null,
+          description: null,
+          currencyCode: "USD",
+          splitTagChanges: [
+            {
+              splitId: "s1",
+              categoryName: "Groceries",
+              amount: -50,
+              memo: null,
+              tagNames: ["Trip"],
+              removeTagIds: ["tag-o"],
+              removeTagNames: ["Old"],
+            },
+          ],
+          tagsOnly: true,
+        },
+      });
+      transactionsService.update.mockResolvedValue({ id: "t1" });
+
+      await handlers["manage_transactions"](
+        {
+          operation: "update",
+          items: [
+            {
+              transactionId: "t1",
+              splitTags: [
+                {
+                  splitId: "33333333-3333-4333-8333-333333333333",
+                  addTagNames: ["Trip"],
+                },
+              ],
+            },
+          ],
+        },
+        ctx,
+      );
+
+      expect(prepService.prepareUpdate).toHaveBeenCalledWith(
+        "u1",
+        expect.objectContaining({
+          splitTags: [
+            {
+              splitId: "33333333-3333-4333-8333-333333333333",
+              addTagNames: ["Trip"],
+            },
+          ],
+        }),
+      );
+      expect(elicitInput.mock.calls[0][0].message).toContain(
+        "Split line Groceries -50 tags: add Trip; remove Old",
+      );
+      expect(transactionsService.update).toHaveBeenCalledWith(
+        "u1",
+        "t1",
+        {},
+        {
+          createPayeeIfMissing: false,
+          splitTagChanges: [
+            { splitId: "s1", addTagNames: ["Trip"], removeTagIds: ["tag-o"] },
+          ],
+        },
+      );
+    });
+
+    it("refuses a splitTags entry that names no tag, preparing nothing", async () => {
+      const result = await handlers["manage_transactions"](
+        {
+          operation: "update",
+          items: [
+            {
+              transactionId: "t1",
+              description: "x",
+              splitTags: [{ splitId: "33333333-3333-4333-8333-333333333333" }],
+            },
+          ],
+        },
+        ctx,
+      );
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.content)).toContain("names no tag");
+      expect(prepService.prepareUpdate).not.toHaveBeenCalled();
+    });
+
+    it("refuses splitTags on a create or a delete", async () => {
+      const result = await handlers["manage_transactions"](
+        {
+          operation: "delete",
+          items: [
+            {
+              transactionId: "t1",
+              splitTags: [{ splitId: "33333333-3333-4333-8333-333333333333" }],
+            },
+          ],
+        },
+        ctx,
+      );
+      expect(result.isError).toBe(true);
+      expect(prepService.prepareDelete).not.toHaveBeenCalled();
     });
 
     it("warns in the confirmation when deleting a reconciled transaction", async () => {
@@ -1765,6 +2793,35 @@ describe("McpTransactionsTools", () => {
       expect(parsed.ids).toEqual(["t1", "t2"]);
     });
 
+    it("deletes a transfer once when both of its legs are in a bulk delete", async () => {
+      relayService.emitPendingAction.mockResolvedValue(false);
+      acceptingClient();
+      prepService.prepareDeleteBulk.mockResolvedValue({
+        okRows: [{ transactionId: "t1" }, { transactionId: "t2" }],
+        previewRows: [{ status: "ok" }, { status: "ok" }],
+        okIndex: [0, 1],
+        skipped: [],
+      });
+      transactionsService.removeAny.mockResolvedValueOnce(["t1", "t2"]);
+      const result = await handlers["manage_transactions"](
+        {
+          operation: "delete",
+          items: Array.from({ length: 6 }, (_, i) => ({
+            transactionId: `t${i + 1}`,
+          })),
+        },
+        ctx,
+      );
+      expect(transactionsService.removeAny).toHaveBeenCalledTimes(1);
+      expect(transactionsService.removeAny).toHaveBeenCalledWith(
+        "u1",
+        "t1",
+        undefined,
+        { reportRemoved: true },
+      );
+      expect((result.structuredContent as any).ids).toEqual(["t1", "t2"]);
+    });
+
     it("errors when no bulk delete row prepares", async () => {
       prepService.prepareDeleteBulk.mockResolvedValue({
         okRows: [],
@@ -1796,11 +2853,13 @@ describe("McpTransactionsTools", () => {
         description: null,
         currencyCode: "USD",
       });
-      actionBuilder.buildDeleteTransaction.mockReturnValue({
-        type: "delete_transaction",
-        preview: { accountName: "Checking" },
-        descriptor: { type: "delete_transaction", transactionId: "t1" },
-      });
+      for (const id of ["t1", "t2"]) {
+        actionBuilder.buildDeleteTransaction.mockReturnValueOnce({
+          type: "delete_transaction",
+          preview: { accountName: "Checking" },
+          descriptor: { type: "delete_transaction", transactionId: id },
+        });
+      }
       const result = await handlers["manage_transactions"](
         {
           operation: "delete",
@@ -1812,6 +2871,251 @@ describe("McpTransactionsTools", () => {
       expect(transactionsService.removeAny).toHaveBeenCalledTimes(2);
       const parsed = result.structuredContent as any;
       expect(parsed.count).toBe(2);
+    });
+
+    it("counts a row id listed twice once in individual delete mode", async () => {
+      relayService.emitPendingAction.mockResolvedValue(false);
+      acceptingClient();
+      prepService.prepareDelete.mockResolvedValue({ transactionId: "t1" });
+      actionBuilder.buildDeleteTransaction.mockReturnValue({
+        type: "delete_transaction",
+        preview: { accountName: "Checking" },
+        descriptor: { type: "delete_transaction", transactionId: "t1" },
+      });
+      transactionsService.removeAny.mockResolvedValueOnce(["t1"]);
+      const result = await handlers["manage_transactions"](
+        {
+          operation: "delete",
+          items: [{ transactionId: "t1" }, { transactionId: "t1" }],
+          approvalMode: "individual",
+        },
+        ctx,
+      );
+      expect(transactionsService.removeAny).toHaveBeenCalledTimes(1);
+      expect((result.structuredContent as any).ids).toEqual(["t1"]);
+    });
+
+    it("skips an individual card whose commit fails, keeping the committed ids", async () => {
+      relayService.emitPendingAction.mockResolvedValue(false);
+      acceptingClient();
+      prepService.prepareDelete.mockResolvedValue({ transactionId: "t1" });
+      for (const id of ["t1", "t2"]) {
+        actionBuilder.buildDeleteTransaction.mockReturnValueOnce({
+          type: "delete_transaction",
+          preview: { accountName: "Checking" },
+          descriptor: { type: "delete_transaction", transactionId: id },
+        });
+      }
+      transactionsService.removeAny
+        .mockResolvedValueOnce(["t1"])
+        .mockRejectedValueOnce(new Error("connection string leaked"));
+      const result = await handlers["manage_transactions"](
+        {
+          operation: "delete",
+          items: [{ transactionId: "t1" }, { transactionId: "t2" }],
+          approvalMode: "individual",
+        },
+        ctx,
+      );
+      const parsed = result.structuredContent as any;
+      expect(parsed.ids).toEqual(["t1"]);
+      expect(parsed.skipped).toEqual([
+        { index: 1, reason: "An error occurred while processing your request" },
+      ]);
+    });
+
+    it("names the transfer's other leg in the delete prompt of a transfer leg", async () => {
+      relayService.emitPendingAction.mockResolvedValue(false);
+      acceptingClient();
+      prepService.prepareDelete.mockResolvedValue({ transactionId: "t1" });
+      actionBuilder.buildDeleteTransaction.mockReturnValue({
+        type: "delete_transaction",
+        preview: { accountName: "Checking", transferPair: true },
+        descriptor: { type: "delete_transaction", transactionId: "t1" },
+      });
+      await handlers["manage_transactions"](
+        {
+          operation: "delete",
+          items: [{ transactionId: "t1" }, { transactionId: "t2" }],
+          approvalMode: "individual",
+        },
+        ctx,
+      );
+      expect(elicitInput.mock.calls[0][0].message).toContain(
+        "other leg, in the other account, is deleted too",
+      );
+    });
+
+    it("does not repeat an individual delete card whose row went with an earlier card", async () => {
+      relayService.emitPendingAction.mockResolvedValue(false);
+      acceptingClient();
+      prepService.prepareDelete.mockResolvedValue({ transactionId: "t1" });
+      actionBuilder.buildDeleteTransaction
+        .mockReturnValueOnce({
+          type: "delete_transaction",
+          preview: { accountName: "Checking" },
+          descriptor: { type: "delete_transaction", transactionId: "t1" },
+        })
+        .mockReturnValueOnce({
+          type: "delete_transaction",
+          preview: { accountName: "Savings" },
+          descriptor: { type: "delete_transaction", transactionId: "t2" },
+        });
+      transactionsService.removeAny.mockResolvedValueOnce(["t1", "t2"]);
+      const result = await handlers["manage_transactions"](
+        {
+          operation: "delete",
+          items: [{ transactionId: "t1" }, { transactionId: "t2" }],
+          approvalMode: "individual",
+        },
+        ctx,
+      );
+      expect(transactionsService.removeAny).toHaveBeenCalledTimes(1);
+      expect((result.structuredContent as any).ids).toEqual(["t1", "t2"]);
+    });
+
+    it("reports a declined delete card as deleted when the accepted card removed its transfer", async () => {
+      relayService.emitPendingAction.mockResolvedValue(false);
+      server.server.getClientCapabilities.mockReturnValue({
+        elicitation: { form: {} },
+      });
+      elicitInput
+        .mockResolvedValueOnce({ action: "accept" })
+        .mockResolvedValueOnce({ action: "decline" });
+      prepService.prepareDelete.mockResolvedValue({ transactionId: "t1" });
+      actionBuilder.buildDeleteTransaction
+        .mockReturnValueOnce({
+          type: "delete_transaction",
+          preview: { accountName: "Checking" },
+          descriptor: { type: "delete_transaction", transactionId: "t1" },
+        })
+        .mockReturnValueOnce({
+          type: "delete_transaction",
+          preview: { accountName: "Savings" },
+          descriptor: { type: "delete_transaction", transactionId: "t2" },
+        });
+      transactionsService.removeAny.mockResolvedValueOnce(["t1", "t2"]);
+      const result = await handlers["manage_transactions"](
+        {
+          operation: "delete",
+          items: [{ transactionId: "t1" }, { transactionId: "t2" }],
+          approvalMode: "individual",
+        },
+        ctx,
+      );
+      expect(transactionsService.removeAny).toHaveBeenCalledTimes(1);
+      expect((result.structuredContent as any).ids).toEqual(["t1", "t2"]);
+    });
+
+    it("keeps a declined delete card out of the result when nothing removed its row", async () => {
+      relayService.emitPendingAction.mockResolvedValue(false);
+      server.server.getClientCapabilities.mockReturnValue({
+        elicitation: { form: {} },
+      });
+      elicitInput
+        .mockResolvedValueOnce({ action: "accept" })
+        .mockResolvedValueOnce({ action: "decline" });
+      prepService.prepareDelete.mockResolvedValue({ transactionId: "t1" });
+      actionBuilder.buildDeleteTransaction
+        .mockReturnValueOnce({
+          type: "delete_transaction",
+          preview: { accountName: "Checking" },
+          descriptor: { type: "delete_transaction", transactionId: "t1" },
+        })
+        .mockReturnValueOnce({
+          type: "delete_transaction",
+          preview: { accountName: "Savings" },
+          descriptor: { type: "delete_transaction", transactionId: "t2" },
+        });
+      transactionsService.removeAny.mockResolvedValueOnce(["t1"]);
+      const result = await handlers["manage_transactions"](
+        {
+          operation: "delete",
+          items: [{ transactionId: "t1" }, { transactionId: "t2" }],
+          approvalMode: "individual",
+        },
+        ctx,
+      );
+      expect((result.structuredContent as any).ids).toEqual(["t1"]);
+    });
+
+    it("counts a row id listed twice once in a bulk delete", async () => {
+      relayService.emitPendingAction.mockResolvedValue(false);
+      acceptingClient();
+      prepService.prepareDeleteBulk.mockResolvedValue({
+        okRows: [{ transactionId: "t1" }, { transactionId: "t1" }],
+        previewRows: [{ status: "ok" }, { status: "ok" }],
+        okIndex: [0, 1],
+        skipped: [],
+      });
+      transactionsService.removeAny.mockResolvedValueOnce(["t1"]);
+      const result = await handlers["manage_transactions"](
+        {
+          operation: "delete",
+          items: Array.from({ length: 6 }, (_, i) => ({
+            transactionId: `t${i + 1}`,
+          })),
+        },
+        ctx,
+      );
+      expect(transactionsService.removeAny).toHaveBeenCalledTimes(1);
+      expect((result.structuredContent as any).ids).toEqual(["t1"]);
+    });
+
+    it("keeps the message of a 4xx refusal as a bulk row's skip reason", async () => {
+      relayService.emitPendingAction.mockResolvedValue(false);
+      acceptingClient();
+      prepService.prepareDeleteBulk.mockResolvedValue({
+        okRows: [{ transactionId: "t1" }],
+        previewRows: [{ status: "ok" }],
+        okIndex: [3],
+        skipped: [],
+      });
+      transactionsService.removeAny.mockRejectedValueOnce(
+        new ConflictException("This transaction is reconciled."),
+      );
+      const result = await handlers["manage_transactions"](
+        {
+          operation: "delete",
+          items: Array.from({ length: 6 }, (_, i) => ({
+            transactionId: `t${i + 1}`,
+          })),
+        },
+        ctx,
+      );
+      expect((result.structuredContent as any).skipped).toEqual([
+        { index: 3, reason: "This transaction is reconciled." },
+      ]);
+    });
+
+    it("skips a bulk delete row that fails and still reports the ids deleted", async () => {
+      relayService.emitPendingAction.mockResolvedValue(false);
+      acceptingClient();
+      prepService.prepareDeleteBulk.mockResolvedValue({
+        okRows: [{ transactionId: "t1" }, { transactionId: "t2" }],
+        previewRows: [{ status: "ok" }, { status: "ok" }],
+        okIndex: [0, 1],
+        skipped: [],
+      });
+      transactionsService.removeAny
+        .mockResolvedValueOnce(["t1"])
+        .mockRejectedValueOnce(new Error("relation accounts does not exist"));
+      const result = await handlers["manage_transactions"](
+        {
+          operation: "delete",
+          items: Array.from({ length: 6 }, (_, i) => ({
+            transactionId: `t${i + 1}`,
+          })),
+        },
+        ctx,
+      );
+      const parsed = result.structuredContent as any;
+      expect(result.isError).toBeFalsy();
+      expect(parsed.ids).toEqual(["t1"]);
+      // A non-HTTP error is not passed on.
+      expect(parsed.skipped).toEqual([
+        { index: 1, reason: "An error occurred while processing your request" },
+      ]);
     });
 
     it("commits an individual create_transfer card via confirmWrite", async () => {
@@ -1844,7 +3148,7 @@ describe("McpTransactionsTools", () => {
           toAmount: 100,
           payeeId: null,
           payeeName: "Rent",
-          payeeWillBeCreated: true,
+          createPayee: true,
         },
       });
       transactionsService.createTransfer.mockResolvedValue({
@@ -1875,6 +3179,253 @@ describe("McpTransactionsTools", () => {
       expect(transactionsService.createTransfer).toHaveBeenCalledTimes(2);
       const parsed = result.structuredContent as any;
       expect(parsed.ids).toEqual(["tf1", "tf1"]);
+    });
+
+    it("names an individual card that fails at commit by the caller's item index", async () => {
+      relayService.emitPendingAction.mockResolvedValue(false);
+      acceptingClient();
+      // Items: [transfer, standard A (unknown account), standard B]. Cards run
+      // standard first, so B is card 0 and the transfer card 1; the transfer
+      // fails at commit and must be named as item 0, not card 1.
+      prepService.prepareCreate.mockResolvedValue({
+        okPreviews: [stdPreview],
+        okCreatePayee: [true],
+        okSplits: [undefined],
+        okIndex: [1],
+        previewRows: [{ status: "error" }, { status: "ok" }],
+        skipped: [{ index: 0, reason: "Unknown account: Nowhere" }],
+      });
+      prepService.prepareCreateTransfer.mockResolvedValue({
+        okPreviews: [xferPreview],
+        okIndex: [0],
+        previewRows: [{ status: "ok" }],
+        skipped: [],
+      });
+      actionBuilder.buildCreateTransaction.mockReturnValue({
+        type: "create_transaction",
+        preview: { accountName: "Checking", amount: -50, currencyCode: "USD" },
+        descriptor: {
+          type: "create_transaction",
+          accountId: "a1",
+          amount: -50,
+          transactionDate: "2025-01-15",
+          payeeId: null,
+          payeeName: null,
+          createPayee: false,
+          categoryId: null,
+          description: null,
+          currencyCode: "USD",
+        },
+      });
+      actionBuilder.buildCreateTransfer.mockReturnValue({
+        type: "create_transfer",
+        preview: {
+          fromAccountName: "Checking",
+          toAccountName: "Savings",
+          amount: 100,
+          currencyCode: "USD",
+        },
+        descriptor: {
+          type: "create_transfer",
+          fromAccountId: "a1",
+          toAccountId: "a2",
+          transactionDate: "2025-01-15",
+          amount: 100,
+          fromCurrencyCode: "USD",
+          toCurrencyCode: "USD",
+          exchangeRate: 1,
+          toAmount: 100,
+          payeeId: null,
+          payeeName: "Rent",
+          createPayee: false,
+        },
+      });
+      transactionsService.create.mockResolvedValue({
+        id: "t-b",
+        transactionDate: "2025-01-15",
+      });
+      transactionsService.createTransfer.mockRejectedValue(
+        new BadRequestException("Account is closed"),
+      );
+
+      const result = await handlers["manage_transactions"](
+        {
+          operation: "create",
+          items: [
+            {
+              fromAccountName: "Checking",
+              toAccountName: "Savings",
+              amount: 100,
+              date: "2025-01-15",
+            },
+            { accountName: "Nowhere", amount: -50, date: "2025-01-15" },
+            { accountName: "Checking", amount: -50, date: "2025-01-15" },
+          ],
+          approvalMode: "individual",
+        },
+        ctx,
+      );
+
+      const parsed = result.structuredContent as any;
+      expect(parsed.ids).toEqual(["t-b"]);
+      expect(parsed.skipped).toEqual([
+        { index: 1, reason: "Unknown account: Nowhere" },
+        { index: 0, reason: expect.any(String) },
+      ]);
+    });
+
+    it("commits an individual create_transfer card with the category its descriptor carries", async () => {
+      relayService.emitPendingAction.mockResolvedValue(false);
+      acceptingClient();
+      prepService.prepareCreate.mockResolvedValue(emptyStd());
+      prepService.prepareCreateTransfer.mockResolvedValue({
+        okPreviews: [xferPreview, xferPreview],
+        okIndex: [0, 1],
+        previewRows: [{ status: "ok" }, { status: "ok" }],
+        skipped: [],
+      });
+      const card = (categoryId: string | null): PendingAiAction => {
+        const descriptor: CreateTransferDescriptor = {
+          type: "create_transfer",
+          userId: "u1",
+          actionId: "act-1",
+          expiresAt: 4102444800000,
+          fromAccountId: "a1",
+          toAccountId: "a2",
+          transactionDate: "2025-01-15",
+          amount: 100,
+          fromCurrencyCode: "USD",
+          toCurrencyCode: "USD",
+          exchangeRate: 1,
+          toAmount: 100,
+          description: "Monthly",
+          payeeId: "p1",
+          payeeName: "Landlord",
+          createPayee: false,
+          categoryId,
+        };
+        return {
+          actionId: "act-1",
+          type: "create_transfer",
+          expiresAt: 4102444800000,
+          descriptor,
+          signature: "sig",
+          preview: {
+            fromAccountName: "Checking",
+            toAccountName: "Savings",
+            amount: 100,
+            currencyCode: "USD",
+            categoryName: categoryId ? "Rent" : null,
+          },
+        };
+      };
+      actionBuilder.buildCreateTransfer
+        .mockReturnValueOnce(card("cat-1"))
+        .mockReturnValueOnce(card(null));
+      transactionsService.createTransfer.mockResolvedValue({
+        fromTransaction: { id: "tf1" },
+        toTransaction: { id: "tf2" },
+      });
+      await handlers["manage_transactions"](
+        {
+          operation: "create",
+          items: [
+            {
+              fromAccountName: "Checking",
+              toAccountName: "Savings",
+              amount: 100,
+              date: "2025-01-15",
+            },
+            {
+              fromAccountName: "Checking",
+              toAccountName: "Savings",
+              amount: 100,
+              date: "2025-01-15",
+            },
+          ],
+          approvalMode: "individual",
+        },
+        ctx,
+      );
+      // The prompt shows the category the card writes, and only when it has one.
+      const prompt = JSON.stringify(elicitInput.mock.calls);
+      expect(prompt).toContain("Create transfer?");
+      expect(prompt.match(/Category: Rent/g)).toHaveLength(1);
+      const base = {
+        fromAccountId: "a1",
+        toAccountId: "a2",
+        transactionDate: "2025-01-15",
+        amount: 100,
+        fromCurrencyCode: "USD",
+        toCurrencyCode: "USD",
+        exchangeRate: 1,
+        toAmount: 100,
+        description: "Monthly",
+        payeeId: "p1",
+        payeeName: "Landlord",
+      };
+      expect(transactionsService.createTransfer).toHaveBeenNthCalledWith(
+        1,
+        "u1",
+        { ...base, categoryId: "cat-1" },
+      );
+      // A card with no category sends none, like the inline single path.
+      expect(transactionsService.createTransfer).toHaveBeenNthCalledWith(
+        2,
+        "u1",
+        { ...base, categoryId: undefined },
+      );
+    });
+
+    it("shows the category in a single transfer's confirmation prompt only when it has one", async () => {
+      relayService.emitPendingAction.mockResolvedValue(false);
+      acceptingClient();
+      const base = {
+        fromAccountId: "a1",
+        fromAccountName: "Checking",
+        fromCurrencyCode: "USD",
+        toAccountId: "a2",
+        toAccountName: "Savings",
+        toCurrencyCode: "USD",
+        amount: 100,
+        toAmount: 100,
+        exchangeRate: 1,
+        transactionDate: "2025-01-15",
+        description: null,
+        payeeId: null,
+        payeeName: null,
+      };
+      prepService.prepareCreate.mockResolvedValue(emptyStd());
+      transactionsService.createTransfer.mockResolvedValue({
+        fromTransaction: { id: "tf1" },
+        toTransaction: { id: "tf2" },
+      });
+      const createOne = async (categoryName: string | null) => {
+        prepService.prepareCreateTransfer.mockResolvedValue({
+          okPreviews: [{ ...base, categoryId: null, categoryName }],
+          okIndex: [0],
+          previewRows: [{ status: "ok" }],
+          skipped: [],
+        });
+        elicitInput.mockClear();
+        await handlers["manage_transactions"](
+          {
+            operation: "create",
+            items: [
+              {
+                fromAccountName: "Checking",
+                toAccountName: "Savings",
+                amount: 100,
+                date: "2025-01-15",
+              },
+            ],
+          },
+          ctx,
+        );
+        return elicitInput.mock.calls[0][0].message as string;
+      };
+      expect(await createOne("Rent")).toContain("\nCategory: Rent");
+      expect(await createOne(null)).not.toContain("Category:");
     });
 
     it("commits an individual update_transfer card via confirmWrite", async () => {
@@ -1938,6 +3489,8 @@ describe("McpTransactionsTools", () => {
         "u1",
         "t1",
         expect.objectContaining({ categoryId: "cat-1" }),
+        undefined,
+        {},
       );
       const parsed = result.structuredContent as any;
       expect(parsed.count).toBe(2);
@@ -2275,6 +3828,7 @@ describe("McpTransactionsTools", () => {
       prepService.prepareCreate.mockResolvedValue({
         okPreviews: [stdPreview],
         okCreatePayee: [false],
+        okSplits: [undefined],
         okIndex: [0],
         previewRows: [{ status: "ok" }],
         skipped: [],
@@ -2436,6 +3990,32 @@ describe("McpTransactionsTools", () => {
       );
       expect(bad.isError).toBe(true);
       expect(bad.content[0].text).toContain("not a supported file type");
+    });
+
+    // The transport seeds the user's timezone; a tool's own re-seed of the same
+    // user must not drop it, or todayYMD() falls back to the server's day.
+    it("keeps the request's timezone through the attachment re-seed", async () => {
+      const seen: Array<string | undefined> = [];
+      attachmentPrepService.prepareAttachments.mockImplementation(async () => {
+        seen.push(getRequestTimezone());
+        return [attachmentPreview];
+      });
+      attachmentsService.create.mockImplementation(async () => {
+        seen.push(getRequestTimezone());
+        return { id: "att-1", filename: "receipt.png" };
+      });
+
+      await withUserContext(
+        UUID_USER,
+        () =>
+          handlers["manage_transactions"](
+            createArgs([{ fileData: PNG_B64, fileName: "receipt.png" }]),
+            ctx,
+          ),
+        "Pacific/Kiritimati",
+      );
+
+      expect(seen).toEqual(["Pacific/Kiritimati", "Pacific/Kiritimati"]);
     });
 
     it("creates the transaction and persists inline attachments on direct confirm", async () => {

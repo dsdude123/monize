@@ -4,7 +4,7 @@ import { render, screen, fireEvent, act, within } from '@/test/render';
 import { EmailReceiptDetailDialog } from './EmailReceiptDetailDialog';
 import { makeDetail, PARSED_DIVIDEND, PARSED_RECEIPT, PARSED_TRADE } from './email-receipts-fixtures';
 
-const api = vi.hoisted(() => ({ get: vi.fn(), link: vi.fn() }));
+const api = vi.hoisted(() => ({ get: vi.fn(), link: vi.fn(), attachPdfs: vi.fn() }));
 const txApi = vi.hoisted(() => ({ getAll: vi.fn() }));
 vi.mock('@/lib/email-receipts-api', () => ({ emailReceiptsApi: { receipts: api } }));
 const cache = vi.hoisted(() => ({ clearAllCache: vi.fn() }));
@@ -66,6 +66,50 @@ describe('EmailReceiptDetailDialog', () => {
         { id: 'tx-p', transactionDate: '2026-09-02', payeeName: 'Allegro', amount: '-25.0000', currencyCode: 'USD', description: null, isTransfer: false, isVoid: false },
       ],
       pagination: { page: 1, limit: 50, total: 1, totalPages: 1, hasMore: false },
+    });
+  });
+
+  it("shows a shipping email matched to a delivery as Tracking, with the delivery's transaction", async () => {
+    api.get.mockResolvedValue(
+      makeDetail({
+        status: 'no_parser',
+        displayState: null,
+        transaction: null,
+        delivery: {
+          id: 'd-1',
+          status: 'in_transit',
+          transaction: { id: 'tx-9', date: '2026-12-01', amount: -42.5, currencyCode: 'USD', payeeName: 'Gadget Shop' },
+        },
+      }),
+    );
+    await renderDialog();
+    expect(screen.getByText('Tracking')).toBeInTheDocument();
+    expect(screen.getByText(/Gadget Shop/)).toBeInTheDocument();
+    const links = screen.getAllByRole('link', { name: 'View transaction' });
+    expect(links.map((link) => link.getAttribute('href'))).toContain('/transactions?targetTransactionId=tx-9');
+  });
+
+  describe("the email's PDFs", () => {
+    it('shows what became of them, and reloads the email after Attach again', async () => {
+      api.get.mockResolvedValue(
+        makeDetail({ displayState: 'applied', pdfCount: 1, attachmentsStatus: 'unavailable', attachmentsReason: 'message_gone' }),
+      );
+      api.attachPdfs.mockResolvedValue({ busy: false, attached: 0 });
+      await renderDialog();
+      const section = screen.getByRole('region', { name: 'PDF attachments' });
+      expect(section).toHaveTextContent(/no longer in the mailbox/);
+      await act(async () => {
+        fireEvent.click(within(section).getByRole('button', { name: 'Attach again' }));
+      });
+      expect(api.attachPdfs).toHaveBeenCalledWith('r-1');
+      expect(api.get).toHaveBeenCalledTimes(2);
+      expect(onChanged).toHaveBeenCalledTimes(1);
+    });
+
+    it('is not shown for a trade email, whose investment transaction takes no attachment', async () => {
+      api.get.mockResolvedValue(makeDetail({ isTrade: true, pdfCount: 1, attachmentsStatus: null }));
+      await renderDialog();
+      expect(screen.queryByRole('region', { name: 'PDF attachments' })).not.toBeInTheDocument();
     });
   });
 
@@ -500,7 +544,7 @@ describe('EmailReceiptDetailDialog', () => {
     it('explains why there is nothing to link when no investment transaction fits', async () => {
       api.get.mockResolvedValue(tradeDetail({ candidates: [] }));
       await renderDialog();
-      expect(screen.getByText(/No investment transaction of this account, action and ticker/)).toBeInTheDocument();
+      expect(screen.getByText(/No investment transaction of this account, action and security/)).toBeInTheDocument();
       expect(screen.getByText(/None yet: the trade is booked when you approve its proposal/)).toBeInTheDocument();
     });
 
@@ -529,7 +573,7 @@ describe('EmailReceiptDetailDialog', () => {
     it('does not offer to pick a bank transaction for an email that creates one', async () => {
       api.get.mockResolvedValue(tradeDetail({ status: 'parse_failed', statusReason: 'trade_no_symbol', displayState: null }));
       await renderDialog();
-      expect(screen.getByText('The profile found no ticker symbol in this email.')).toBeInTheDocument();
+      expect(screen.getByText('The profile found no security in this email.')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /choose a transaction|pick a transaction/i })).not.toBeInTheDocument();
     });
 
@@ -600,6 +644,47 @@ describe('EmailReceiptDetailDialog', () => {
       expect(screen.queryByText('Nothing has been read from this email yet.')).not.toBeInTheDocument();
       expect(screen.queryByText('Structured data (schema.org)')).not.toBeInTheDocument();
       expect(screen.queryByText('No transaction found')).not.toBeInTheDocument();
+    });
+
+    it("shows a dividend's gross and the profile's one commission as one fee line (docs/specs/investment-charges.md section 7.4)", async () => {
+      api.get.mockResolvedValue(
+        aiTrade({
+          tradeProposal: {
+            ...proposal,
+            action: 'DIVIDEND',
+            quantity: null,
+            price: null,
+            commission: 2.18,
+            totalAmount: 12.34,
+            grossAmount: 14.52,
+            charges: [{ kind: 'FEE', amount: 2.18, categoryName: null, memo: null }],
+          },
+        }),
+      );
+      await renderDialog();
+      expect(screen.getByText(/^Gross dividend, before fees and taxes: .*14\.52/)).toBeInTheDocument();
+      expect(screen.getByText(/^Fee: .*2\.18/)).toBeInTheDocument();
+      expect(screen.queryByText(/^Commission: /)).not.toBeInTheDocument();
+    });
+
+    it('names each line of a trade with a fee and a tax, with its category', async () => {
+      api.get.mockResolvedValue(
+        aiTrade({
+          tradeProposal: {
+            ...proposal,
+            commission: 5.3,
+            grossAmount: null,
+            charges: [
+              { kind: 'FEE', amount: 4.95, categoryName: 'Brokerage', memo: null },
+              { kind: 'TAX', amount: 0.35, categoryName: null, memo: null },
+            ],
+          },
+        }),
+      );
+      await renderDialog();
+      expect(screen.getByText(/^Fee: .*4\.95 \(Brokerage\)$/)).toBeInTheDocument();
+      expect(screen.getByText(/^Tax: .*0\.35$/)).toBeInTheDocument();
+      expect(screen.queryByText(/^Gross dividend/)).not.toBeInTheDocument();
     });
 
     it('says the AI has not proposed it yet while the request waits', async () => {

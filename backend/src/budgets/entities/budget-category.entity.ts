@@ -6,10 +6,15 @@ import {
   UpdateDateColumn,
   ManyToOne,
   JoinColumn,
+  Index,
+  Check,
+  OneToMany,
 } from "typeorm";
 import { Budget } from "./budget.entity";
 import { Category } from "../../categories/entities/category.entity";
 import { Account } from "../../accounts/entities/account.entity";
+import { BudgetBucket } from "./budget-bucket.entity";
+import { BudgetCategoryMonth } from "./budget-category-month.entity";
 
 const decimalTransformer = {
   from: (value: string | null): number | null => {
@@ -33,6 +38,17 @@ export enum CategoryGroup {
 }
 
 @Entity("budget_categories")
+// Declared here as well as in the migration, because the database-backed suites
+// build their schema from the entities (INV-BUDGET-006).
+@Index("uq_budget_categories_float", ["budgetId"], {
+  unique: true,
+  where: "is_float",
+})
+@Check(
+  "chk_budget_categories_float",
+  // income-flag-ok: the budget line's own column, not a category's
+  "NOT is_float OR (category_id IS NULL AND transfer_account_id IS NULL AND is_income IS NOT TRUE AND is_transfer IS NOT TRUE)",
+)
 export class BudgetCategory {
   @PrimaryGeneratedColumn("uuid")
   id: string;
@@ -69,14 +85,22 @@ export class BudgetCategory {
   })
   categoryGroup: CategoryGroup | null;
 
+  /**
+   * Not a column: the group this line counts under, its own or else its
+   * category's budget mark's (CT-6). Set on an API response by
+   * `BudgetsService.withEffectiveGroups`.
+   */
+  effectiveCategoryGroup?: CategoryGroup | null;
+
   @Column({
     type: "decimal",
-    precision: 20,
-    scale: 4,
+    precision: 24,
+    scale: 8,
     transformer: decimalTransformer,
   })
   amount: number;
 
+  // income-flag-ok: the budget line's own column, not a category's
   @Column({ name: "is_income", default: false })
   isIncome: boolean;
 
@@ -90,8 +114,8 @@ export class BudgetCategory {
 
   @Column({
     type: "decimal",
-    precision: 20,
-    scale: 4,
+    precision: 24,
+    scale: 8,
     name: "rollover_cap",
     nullable: true,
     transformer: decimalTransformer,
@@ -120,6 +144,43 @@ export class BudgetCategory {
 
   @Column({ type: "integer", name: "sort_order", default: 0 })
   sortOrder: number;
+
+  /**
+   * The bucket of this budget the line belongs to (a non-income line only;
+   * the service holds both rules, INV-BUDGET-002). Deleting the bucket
+   * unassigns the line.
+   */
+  @Column({ type: "uuid", name: "bucket_id", nullable: true })
+  bucketId: string | null;
+
+  @ManyToOne(() => BudgetBucket, { nullable: true, onDelete: "SET NULL" })
+  @JoinColumn({ name: "bucket_id" })
+  bucket?: BudgetBucket | null;
+
+  /**
+   * A category line that also counts the rows of every descendant category no
+   * closer line covers (INV-BUDGET-004, `budgetCategoryOwners`). Always false
+   * on a transfer line.
+   */
+  @Column({ name: "include_subcategories", default: false })
+  includeSubcategories: boolean;
+
+  /**
+   * The budget's float: no category, no transfer account, not income. Its
+   * actual is the spending no other line of the budget counts
+   * (docs/specs/budget-float-line.md, INV-BUDGET-005); at most one per budget
+   * (INV-BUDGET-006).
+   */
+  @Column({ name: "is_float", default: false })
+  isFloat: boolean;
+
+  /**
+   * The line's planned amount for individual months
+   * (docs/specs/budget-monthly-plan.md). Loaded where the line's plan for a
+   * month is read; `lineMonthAmount` is the one reader (INV-BUDGET-007).
+   */
+  @OneToMany(() => BudgetCategoryMonth, (m) => m.budgetCategory)
+  monthAmounts?: BudgetCategoryMonth[];
 
   @CreateDateColumn({ name: "created_at" })
   createdAt: Date;

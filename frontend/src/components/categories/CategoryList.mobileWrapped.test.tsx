@@ -21,7 +21,7 @@ vi.mock('next/navigation', () => ({
 
 vi.mock('@/lib/categories', () => ({
   categoriesApi: {
-    getTransactionCount: vi.fn().mockResolvedValue(0),
+    getUsage: vi.fn().mockResolvedValue({ count: 0, movableCount: 0 }),
     reassignTransactions: vi.fn().mockResolvedValue(undefined),
     delete: vi.fn().mockResolvedValue(undefined),
   },
@@ -61,7 +61,7 @@ function makeCategory(overrides: Partial<Category> & { id: string; name: string 
     effectiveIcon: null,
     autoSign: null,
     effectiveAutoSign: true,
-    isIncome: false,
+    categoryType: 'expense',
     isSystem: false,
     createdAt: '2026-01-01T00:00:00Z',
     transactionCount: 0,
@@ -90,7 +90,7 @@ describe('the categories list on a phone', () => {
     const { container } = render(
       <CategoryList
         categories={[
-          makeCategory({ id: 'c1', name: 'Salary', isIncome: true, transactionCount: 12, description: 'Paycheque' }),
+          makeCategory({ id: 'c1', name: 'Salary', categoryType: 'income', transactionCount: 12, description: 'Paycheque' }),
         ]}
         onEdit={vi.fn()}
         onRefresh={vi.fn()}
@@ -143,7 +143,7 @@ describe('the categories list on a phone', () => {
     expect(header).toHaveLength(1);
     expect(header[0]).toHaveAttribute('aria-sort', 'descending');
     const buttons = within(header[0]).getAllByRole('button');
-    expect(buttons.map((b) => (b.textContent ?? '').replace(/[^A-Za-z]/g, ''))).toEqual(['Name', 'Type', 'Count']);
+    expect(buttons.map((b) => (b.textContent ?? '').replace(/[^A-Za-z]/g, ''))).toEqual(['Name', 'Type', 'Count', 'Group', 'Tax']);
     fireEvent.click(buttons[2]);
     expect(onSort).toHaveBeenCalledWith('count');
   });

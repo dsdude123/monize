@@ -85,7 +85,13 @@ Under **Query limits (optional)** you decide how much work this provider may do 
 
 ### Floating Chat Bubble
 
-**Floating chat bubble** at the top of **AI Settings** puts a chat button on every page, so you can ask the assistant from anywhere. It opens as a panel (a bottom sheet on a phone) that you can expand to full screen. It is off until you turn it on, and is offered once an AI provider is available.
+**Floating chat bubble**, under the provider list in **AI Settings**, puts a chat button on every page, so you can ask the assistant from anywhere. It opens as a panel (a bottom sheet on a phone) that you can expand to full screen. It is off until you turn it on, and is offered once an AI provider is available.
+
+### AI Trivia
+
+**AI trivia**, under the floating chat bubble in **AI Settings**, fills the dashboard's [Trivia widget](dashboard.md#trivia) with facts about your money and your records: net worth, investments, spending, income, your registers and warranties. About eight facts are shown each day and the list changes every morning. Add the widget from the dashboard's **Customize** gear, with **Add Widget**, then click **Done**. The setting is on by default, with or without an AI provider. Turn it off and the widget says so, nothing is built for it each day, and no AI provider is asked about it.
+
+With a provider, the model words the day's facts. It is sent the amounts, dates and counts of those facts, never account, security, category, payee or warranty names, and the sentences it wrote the day before so that it does not repeat them. It may join two facts of one topic into one sentence. A provider reached through the MCP relay is never used. Without a provider, Monize words the facts itself.
 
 ---
 
@@ -111,6 +117,9 @@ The conversation is saved in your browser, so it is still there when you come ba
 - "What's my net worth trend over the past 6 months?"
 - "How much can I still spend this month within my budget?"
 - "What's my income breakdown by category?"
+- "How do I undo a split?"
+
+Questions about using Monize itself (how to do something, where a setting is, what a figure means) are answered from this guide. The assistant searches it, answers from the sections it finds, and links each one it used, so you can read the steps for yourself. If no section of the guide covers the question, it says so rather than guessing.
 
 The assistant has access to the following financial tools:
 
@@ -118,15 +127,16 @@ The assistant has access to the following financial tools:
 |------|-------------|
 | **List Transactions** | Search and summarize transactions with filters |
 | **List Accounts** | Account balances and net worth, with foreign accounts converted to your default currency |
-| **List Categories** and **List Payees** | Your category tree and payees |
-| **Compare Periods** | Side-by-side comparison of two time periods |
-| **Generate Report** | A built-in report: spending by category or payee, income vs. expenses, trends, anomalies, month comparison, net-worth history |
+| **List Categories**, **List Payees** and **List Tags** | Your category tree, payees and [tags](tags.md) (with how often each tag is used) |
+| **Compare Periods** | Compares two time periods. Category and payee groupings include the same spending; refunds can leave zero or negative spending for a payee. |
+| **Generate Report** | A built-in report: spending by category or payee, income vs. expenses, trends, anomalies, month comparison, net-worth history, the Tax Summary for a tax year |
 | **Budget Status** | Current budget vs actual spending |
 | **Upcoming Bills** | Scheduled bills and deposits |
 | **Portfolio Summary**, **Investment Transactions**, **Capital Gains** | Holdings, performance, trades and realized gains |
 | **Warranties** | Your [warranties](warranties.md) and when they expire |
 | **Calculate** | Arithmetic over supplied values, including converting an amount between currencies at the rate on a date |
 | **Render Chart** | Draws a chart in the chat |
+| **Search Help** | Searches this guide for how Monize works, and links the sections it found |
 
 ### Suggested Queries
 
@@ -134,7 +144,7 @@ The AI page displays suggested query buttons to help you get started quickly: **
 
 ### Charts and Visualizations
 
-When the assistant returns data that lends itself to visualization, an inline chart is rendered directly in the chat. For example, a spending-by-category query may display a bar or pie chart alongside the text response. A chart can be downloaded as a PNG and a table as a CSV.
+When the assistant returns data that lends itself to visualization, an inline chart is rendered directly in the chat. For example, a spending-by-category query may display a bar or pie chart alongside the text response. A chart can be downloaded as a PNG and a table as a CSV. Bar charts and time series preserve signed values, including negative net spending after refunds. Pie charts require non-negative slices.
 
 ### Entity Links
 
@@ -142,7 +152,21 @@ When the assistant mentions one of your accounts, categories, payees, or transac
 
 ### Making Changes
 
-Beyond answering questions, the assistant can make changes on your behalf -- creating, updating, and deleting transactions, transfers, payees, securities, investment transactions and transaction rules (**Tools > Rules**), changing a transaction's category, and running a rule on existing transactions.
+Beyond answering questions, the assistant can make changes on your behalf -- creating, updating, and deleting transactions, transfers, payees, tags, categories, [tax forms and their lines](taxes.md#tax-forms-and-lines), securities, investment transactions and transaction rules (**Tools > Rules**), changing a transaction's category, adding or removing tags on transactions, and running a rule on existing transactions.
+
+Adding or removing tags on a transaction keeps every other tag it carries and changes nothing else on it; on a transfer both sides change. A name you have no tag for yet is created when you approve the card, and the card marks it as new. When the assistant rewrites a split transaction's lines, each line keeps the tags of the line it replaces. The assistant can also add or remove tags on a single line of a split transaction without touching its amounts or categories. When that line is a transfer to another account, the matching transaction in that account gets the same change, and the card names that account. Undo puts back exactly the tags the change touched, on the line and in the other account.
+
+Payees imported from a bank often arrive as one payee per branch or store number (`ROSSMANN 09`, `ROSSMANN 11`, `www.rossmann.pl`). Ask the assistant to merge them into one payee and give it a default category. The merge card names the payee that is deleted, the payee that is kept, and how many transactions, rules and custom reports move to it, and says whether the merged name is kept as an alias, so later imports of that name land on the kept payee. A payee edit can also add or remove [aliases](categories-and-payees.md#payee-aliases) and apply the default category to that payee's existing uncategorized transactions; its card shows the aliases and how many transactions get the category. A merge deletes a payee, and applying the category to existing transactions changes many of them, so an MCP client that cannot show you a confirmation dialog is refused either one, as it is refused a delete or a change to several items. While **Lock reconciled transactions** is on, reconciled transactions do not get the category.
+
+The assistant can list your [tax forms and lines](taxes.md#tax-forms-and-lines), create a form together with its lines, rename a form or change its description or jurisdiction, add, edit or delete a line, and delete a form. A line is named by its number, its name, or both, such as `33099 Medical expenses`. A deletion card says how many lines go with a form and how many categories lose the form or line, and how many retirement plan contribution kinds when any do; those categories keep their other forms and lines and everything else, and the kinds keep their tax treatment. To report a category on a form or line, ask the assistant to change the category.
+
+The assistant can create, edit and delete your [categories](categories-and-payees.md) with every setting the category dialog has: the name and parent category, the type, description, colour and icon, automatic sign, category group, **Mark as**, abbreviation, and the tax settings, including adding or removing tax form lines and copying the tax settings to the subcategories. Name a subcategory with its parent, such as `Bills: Cell Phone`, when two categories share a name. An edit card shows only what changes; clearing the group or the mark shows the parent's being taken instead. The assistant does not create category groups or tax forms for you: ask for the form first, or create the group on the Categories page. A category with subcategories cannot be deleted, and one that is still used needs somewhere for its transactions to go, another category or Uncategorized; the card says how many records move and where. Moving a category, changing its type and copying tax settings to its subcategories change the subcategories too (a type change says how many take the new type), so an MCP client that cannot show you a confirmation dialog is refused them, as it is refused a delete.
+
+When an investment transaction cannot be changed because its cash side is split into lines (see [Un-splitting a Split Cash Transaction](investments.md#un-splitting-a-split-cash-transaction)), ask the assistant to un-split it. Its card lists every line that goes, names the account whose transaction goes with each transfer line, and shows the amount, which does not change. The card is a removal, so an MCP client that cannot show you a confirmation dialog is refused it, as it is a delete.
+
+The assistant can also list your securities, all of them or only the active or the deactivated ones, and deactivate or reactivate a security. As on the Securities page, a security is deactivated only once no account holds any of its shares; the assistant tells you so instead of preparing a card.
+
+The assistant can also record a purchase paid in another currency, the way the transaction form does. Tell it what you paid (say EUR 100) and, if you know it, what your account was charged (USD 110) or the exchange rate. Given the amount charged, it works out the rate; given a rate, it works out the amount, including the account's foreign transaction fee if it has one; given neither, it uses the market rate for the date. If the amount charged and the rate disagree, it tells you rather than changing either figure. The card shows what you paid and the rate, and says where the rate came from. The same works when editing a transaction: the amount your account was charged stays as it is unless you change it or the rate, and asking for the transaction to be recorded in the account's own currency removes the foreign amount. Transfers between accounts in different currencies take an exchange rate or the amount received instead.
 
 Nothing is saved until you approve it. Each proposed change is presented as an on-screen confirmation card showing exactly what would be written, which you **Approve** or **Cancel**:
 
@@ -166,6 +190,8 @@ On desktop, the floating chat panel can be moved by its header: drag it, nudge i
 ## Financial Insights
 
 Monize's AI automatically analyzes your financial data daily and generates actionable insights. Insights appear on the **AI > Insights** page (**Spending Insights**) and highlight patterns, anomalies, and opportunities you might otherwise miss.
+
+Spending totals and recurring charges exclude changes in the value of physical assets. If a split contains a purchase and an appraisal, the purchase still counts.
 
 ![The Spending Insights page](images/ai-insights-page.png)
 
@@ -200,6 +226,8 @@ Click **Dismiss** on any insight card to remove it. Dismissed insights will not 
 
 Monize can project your finances forward using AI. The forecast analyzes your historical income and spending -- at least 2 months of transaction history is required -- and produces a month-by-month projection for up to 12 months ahead.
 
+Historical income, spending, and cash flow exclude entries in configured asset valuation categories.
+
 Like insights, forecast prose is written in your chosen language. In [MCP Relay](#mcp-relay) mode the forecast is generated by your connected agent rather than a server-side provider, so your agent must be online to generate one.
 
 > [!NOTE]
@@ -225,6 +253,9 @@ Monize supports two ways to authenticate an MCP client. Pick based on whether yo
 > [!IMPORTANT]
 > Claude Desktop's built-in **Add Connector** flow only works when your Monize instance is exposed on the public internet behind HTTPS. The connector handshake requires Claude Desktop to reach your Monize URL directly, and self-signed certificates or non-routable hostnames (e.g., `http://localhost:3001`, `http://192.168.x.x`, or `*.local` mDNS names) are rejected. If your instance is private, use the [Personal Access Token + Local Bridge](#option-2-personal-access-token--local-bridge) method instead.
 
+> [!NOTE]
+> **Monize for Windows:** only the [Personal Access Token + Local Bridge](#option-2-personal-access-token--local-bridge) method works, and only from an AI client on the same PC, because Monize is reachable at `http://127.0.0.1` alone. Use the address the tray menu's **Open in browser** opens as your Monize URL.
+
 ### Option 1: OAuth (Claude Desktop "Add Connector")
 
 This is the easiest method when your Monize instance is publicly reachable. Tokens are issued through a browser-based consent flow and managed automatically by Claude Desktop -- you never copy or paste a token, and revocation is per-app rather than per-token.
@@ -240,18 +271,19 @@ This is the easiest method when your Monize instance is publicly reachable. Toke
 1. In Claude Desktop, open **Settings > Connectors**.
 2. Click **Add custom connector** (or **Add Connector**).
 3. Enter your Monize URL: `https://monize.example.com` (no trailing path -- the connector resolves the MCP and OAuth metadata endpoints automatically via `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server`).
-4. Claude Desktop opens your browser to Monize's consent screen.
-5. Review the requested scopes (`monize:read`, `monize:write`) and click **Allow**.
+4. Claude Desktop opens your browser to Monize's consent screen. Its heading names where the authorization will be sent (for example, *claude.ai wants access to your Monize account*), and the line below it gives the name the application chose for itself. Anyone can register an application under any name, so check the address, not the name.
+5. Review the requested scopes (`monize:read`, `monize:write`) and click **Allow access**.
 6. The browser redirects back to Claude Desktop, which stores the access + refresh tokens internally.
 
 After consent, Claude Desktop automatically refreshes tokens (default access-token lifetime is 1 hour, refresh-token lifetime is 14 days). You can revoke access from either side:
 
 - **From Claude Desktop:** remove the connector in **Settings > Connectors**.
-- **From Monize:** an admin can disable the user account or reset their password in **Admin > User Management** -- both revoke every active OAuth token, refresh token, and authorization grant for that user immediately.
+- **From Monize:** click **Revoke** beside the app in **Settings > Connected Apps** (see [Connected Apps](settings-and-security.md#connected-apps)). It stops working immediately. Changing your password, or an admin disabling the account or resetting its password in **Admin > User Management**, revokes every app at once.
 
 **Security notes:**
 
 - All grants are PKCE-protected (S256). The OAuth flow rejects the legacy implicit and password grant types entirely.
+- Applications register themselves, so Monize cannot vouch for an application's name. Registration refuses a name that claims to be Monize or hides characters that change how it reads, and an application may only receive authorizations over `https`, or over plain `http` on the same computer (`localhost`, `127.0.0.1`).
 - Tokens are audience-bound to your Monize MCP URL. A token issued for `https://monize.example.com/api/v1/mcp` cannot be replayed against a different Monize instance.
 - Disabling a user in **Admin > User Management** immediately invalidates every existing OAuth access token, refresh token, and grant for that user, in addition to refresh tokens and PATs.
 
@@ -265,12 +297,12 @@ This method works because Claude Desktop spawns a local subprocess (the "bridge"
 
 1. In Monize, navigate to **Settings > API Access**.
 2. Click **Create Token**.
-3. Give the token a name (e.g., `Claude Desktop`), select scopes (**Read**, **Write**) and an expiration, and click **Create Token**. Monize asks you to confirm it is you first.
+3. Give the token a name (e.g., `Claude Desktop`), select scopes (**Read**, **Write**) and an expiration (90 days by default), and click **Create Token**. Monize asks you to confirm it is you first.
 4. Copy the token -- it begins with `pat_` and is shown only once.
 
 ![The Create API Token dialog](images/settings-api-token-dialog.png)
 
-Tokens are stored as SHA-256 hashes in the database. You can revoke a token at any time from the settings page. The same section shows the instance's **MCP Server URL** with a **Copy** button. See [Personal Access Tokens](settings-and-security.md#personal-access-tokens-pats) for the details.
+Tokens are stored as SHA-256 hashes in the database. You can revoke a token at any time from the settings page. The same section shows the instance's **MCP Server URL** with a **Copy** button. The same token also works for the REST API, for your own scripts. See [Personal Access Tokens](settings-and-security.md#personal-access-tokens-pats) for the details, including which areas tokens cannot reach.
 
 **Step 2: Configure Claude Desktop**
 
@@ -310,32 +342,40 @@ Fully quit and relaunch Claude Desktop. The Monize tools should appear in the to
 **Notes for self-hosted users:**
 
 - If you use a self-signed TLS certificate, you may need to add `NODE_EXTRA_CA_CERTS` to the entry's `env` block pointing at your CA bundle.
-- PATs do not auto-rotate. Set a reasonable expiry when you generate the token, or rotate manually on a schedule.
+- PATs do not auto-rotate. Tokens expire after 90 days by default, so create a new one before then (or choose another expiry when you generate it), and rotate manually on a schedule.
 - You can revoke a PAT instantly from **Settings > API Access** without restarting Claude Desktop -- the next request from the bridge fails authentication and Claude Desktop surfaces the error.
 
 ### Available MCP Tools
 
 External AI clients can use the following tools through MCP. Read tools require the `read` scope; write tools require the `write` scope and are additionally gated by an approval step and the [daily write limit](#privacy-and-security).
 
+The approval step is a confirmation dialog that Monize asks your MCP client to show. If the client cannot show it, or nobody answers it, the client can still create or edit one item at a time, with your client's own approval prompt as the only check. Deletions, and changes to several items at once, are refused in that case: make them in the Monize web chat or in Monize itself, or use a client that shows the dialog. If you do not answer a dialog in time, a deletion or a change to several items is not made, and you can ask again.
+
 | Tool | Description | Scope |
 |------|-------------|-------|
-| `list_transactions` | Search and summarize transactions (opt in to include individual rows) | read |
+| `list_transactions` | Search and summarize transactions. In grouped results, `expenses` deducts refunds in expense categories and `outgoing` sums debits. A 100 USD purchase and 30 USD refund give 70 USD in expenses and 100 USD outgoing. Grouping by payee keeps each linked payee separate, even when transactions share the same description. A security purchase on a split line is excluded from the breakdown just like a standalone trade. Ordinary payments on the same transaction are included. Request individual rows to see transactions matching any of the selected accounts, any of the selected categories, and any of the selected payees. | read |
 | `list_accounts` | List accounts with balances and net worth | read |
 | `list_categories` | Browse the category tree | read |
 | `list_payees` | List payees | read |
+| `list_tags` | List tags and how often each is used | read |
 | `list_upcoming_bills` | Upcoming scheduled bills and deposits | read |
 | `list_capital_gains` | Realized capital gains | read |
 | `list_investment_transactions` | Investment transactions (buys, sells, dividends, etc.) | read |
 | `list_warranties` | Warranties and their expiry dates | read |
 | `get_portfolio_summary` | Portfolio holdings and performance | read |
-| `get_budget_status` | Budget vs. actual for the current period | read |
-| `compare_periods` | Side-by-side comparison of two date ranges (absolute and percentage changes) | read |
+| `get_budget_status` | Budget vs. actual for the current period or a requested closed month. For closed months, amounts recorded at close are shown separately. Exchange-rate completeness was not recorded, so complete spending and percent used are unknown. | read |
+| `compare_periods` | Absolute and percentage changes between two date ranges by category or payee. Linked payees use their saved names. Rows with the same display name have distinct `groupKey` values. Rare payees share the key `aggregated`. | read |
 | `calculate` | Arithmetic over supplied values (percentage, difference, ratio, sum, average, currency conversion) | read |
-| `generate_report` | Run a built-in report (spending by category/payee, income vs. expenses, trends, anomalies, month comparison, net-worth history) | read |
+| `generate_report` | Run a built-in report (spending by category/payee, income vs. expenses, trends, anomalies, month comparison, net-worth history, tax summary) | read |
 | `lookup_securities` | Look up securities by name or symbol | read |
-| `manage_transactions` | Create, update, or delete transactions | **write** |
-| `manage_payees` | Create, update, or delete payees | **write** |
-| `manage_securities` | Create, update, or delete securities | **write** |
+| `search_help` | Search this guide; returns the matching sections with their links | read |
+| `manage_transactions` | Create, update, or delete transactions (including ones paid in another currency), and add or remove their tags | **write** |
+| `manage_payees` | Create, update, delete, or merge payees, add or remove their aliases, and apply a payee's default category to its uncategorized transactions | **write** |
+| `manage_tags` | Create, rename, recolour, or delete tags | **write** |
+| `manage_categories` | Create, edit, or delete categories with every setting, including the category group, Mark as, abbreviation and tax form lines | **write** |
+| `manage_tax_forms` | List tax forms and their lines (read), or create, edit, or delete them (write) | read / **write** |
+| `manage_category_tax_lines` | List the tax form lines a category is on, the tags each requires and the payees each counts (read), or put the category on a line, change its copy, required tags or payees, or take it off (write) | read / **write** |
+| `manage_securities` | List securities, active or deactivated (read), or create, update, deactivate, reactivate, or delete them (write) | read / **write** |
 | `manage_investment_transactions` | Create, update, or delete investment transactions | **write** |
 | `manage_transaction_rules` | List and test transaction rules (read), or create, update, delete and run them (write) | read / **write** |
 | `ai_review_requests` | List the AI review queue (read), or propose changes for its requests (write) | read / **write** |
@@ -351,8 +391,8 @@ MCP clients can also read these resources for context:
 |----------|-------------|
 | **Account List** | All accounts with current balances |
 | **Category Tree** | Full category hierarchy |
-| **Recent Transactions** | Summarized transactions from the last 30 days |
-| **Financial Summary** | High-level financial snapshot |
+| **Recent Transactions** | Summarized transactions from the last 30 days. The income, expense, and cash flow totals exclude entries in configured asset valuation categories; the listed transactions still show them |
+| **Financial Summary** | Net worth and current-month income, expenses, and cash flow. Monthly cash figures exclude entries in configured asset valuation categories |
 
 ### MCP Prompts
 
@@ -397,7 +437,7 @@ Three relay control tools drive this loop:
 
 | Tool | Direction | Purpose |
 |------|-----------|---------|
-| `get_next_prompt` | Monize -> agent | Long-poll for the next chat prompt. Returns `{ hasPrompt: false }` if none arrives in the poll window -- call it again immediately to keep listening. |
+| `get_next_prompt` | Monize -> agent | Long-poll for the next chat prompt. Returns `{ hasPrompt: false }` if none arrives in the poll window -- call it again immediately to keep listening. Returns `{ hasPrompt: false, heldElsewhere: true }` if another connection of your account is serving the chat -- stop polling and exit; the other connection keeps the chat. |
 | `report_progress` | agent -> Monize | Stream a one-line status update shown live in the chat while you work. Optional but recommended. |
 | `post_response` | agent -> Monize | Deliver the final answer for a claimed prompt back to the browser. |
 
@@ -411,7 +451,7 @@ Three relay control tools drive this loop:
 
 The exact commands (with your instance URL pre-filled, and **Copy** buttons) appear in that form and in the chat's **How to connect** panel.
 
-**Step 2 -- Create an access token.** In **Settings > API Access**, create a Personal Access Token (starts with `pat_`, shown once). The relay authenticates with the same PAT as any MCP client. Give the agent a token of its own: a token shared with another MCP client sends that client's confirmations to the chat too.
+**Step 2 -- Create an access token.** In **Settings > API Access**, create a Personal Access Token (starts with `pat_`, shown once). The relay authenticates with the same PAT as any MCP client. Give the agent a token of its own: a token shared with another MCP client sends that client's confirmations to the chat too. One token serves your chat at a time, and only the token that picked up a prompt can answer it: while the connected agent is listening or working on a prompt, an agent using any other token of yours receives no prompts. It takes over about 45 seconds after the first agent stops polling, or, if the first agent stopped in the middle of a prompt, once that prompt times out (about 3 minutes).
 
 **Step 3 -- Connect the agent.**
 

@@ -34,6 +34,14 @@ import type {
   CashFlowForecastAccountLine,
   CashFlowForecastPoint,
 } from './useCashFlowForecast';
+import { CHART_GRID_PROPS } from '@/lib/chart-style';
+import { ChartActiveDot } from '@/components/ui/ChartActiveDot';
+import {
+  estimateSubjectOf,
+  useAmountEstimateText,
+} from '@/components/scheduled-transactions/useAmountEstimateText';
+import { useLoanOccurrenceMissingText } from '@/components/scheduled-transactions/useLoanOccurrenceMissingText';
+import { Skeleton } from '@/components/ui/LoadingSkeleton';
 
 function CashFlowTooltip({
   active,
@@ -118,6 +126,11 @@ function CashFlowTooltip({
                     >
                       {formatValue(tx.amount)}
                     </span>{' '}
+                    {tx.estimated && (
+                      <span className="text-xs text-gray-500 dark:text-gray-400">
+                        {t('forecast.tooltipEstimated')}{' '}
+                      </span>
+                    )}
                     {accountName
                       ? t('forecast.tooltipTransactionForAccount', {
                           name: tx.name,
@@ -166,6 +179,8 @@ export function CashFlowForecastPlot({
   const { formatCurrency, formatCurrencyAxis, formatCurrencyFlag } =
     useNumberFormat();
   const formatChartDate = useChartDateFormat();
+  const estimateText = useAmountEstimateText();
+  const loanMissingText = useLoanOccurrenceMissingText();
   const { chartCurrency, isMultiAccount, accountLines, summary, totalForecastedTransactions } =
     forecast;
   const forecastData = forecast.points;
@@ -222,20 +237,109 @@ export function CashFlowForecastPlot({
       dismissLabel: tc('chartFlag.dismiss'),
     });
 
+  // A loan bill's later payments wait on the server's projection of each: no
+  // answer yet is neither a forecast nor a refusal. A window holding only the
+  // next payment needs none, and is drawn at once.
+  if (forecast.loanProjectionStatus === 'loading' && forecast.unknownLoanCredits.length > 0) {
+    return (
+      <div className={chartClassName} data-testid="cash-flow-forecast-loan-loading" aria-busy="true">
+        <Skeleton className="w-full h-full" />
+      </div>
+    );
+  }
+
   // A projected balance is cumulative, so one missing rate makes every day after
   // it wrong. The forecast builders return no points in that case and name the
   // currencies; the chart says so instead of drawing a plausible line.
-  if (forecast.missingCurrencies.length > 0) {
+  if (forecast.missingCurrencies.length > 0 || forecast.unknownEstimates.length > 0 || forecast.unknownLoanCredits.length > 0 || forecast.crossCurrencyCredits.length > 0) {
     return (
-      <p
+      <div
         role="alert"
-        className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-200"
+        className="space-y-1 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-200"
       >
-        {t('forecast.unavailableMissingRates', {
-          currencies: forecast.missingCurrencies.join(', '),
-          displayCurrency: chartCurrency,
-        })}
-      </p>
+        {forecast.missingCurrencies.length > 0 && (
+          <p>
+            {t('forecast.unavailableMissingRates', {
+              currencies: forecast.missingCurrencies.join(', '),
+              displayCurrency: chartCurrency,
+            })}
+          </p>
+        )}
+        {/* An unknown history estimate (issue #2096) is its own gap: no rate
+            to add, but an occurrence amount to enter or a payment to record. */}
+        {forecast.unknownEstimates.length > 0 && (
+          <>
+            <p>{t('forecast.unavailableUnknownEstimates')}</p>
+            <ul className="list-disc pl-5">
+              {forecast.unknownEstimates.map((id) => {
+                const st = scheduledTransactions.find((s) => s.id === id);
+                if (!st) return null;
+                return (
+                  <li key={id}>
+                    {t('forecast.unknownEstimateItem', {
+                      name: st.name,
+                      reason: estimateText(st.amountEstimate, estimateSubjectOf(st)),
+                    })}
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        )}
+        {/* The amount that lands in an account of another currency is fixed
+            when the payment posts: no rate the reader adds can make it known. */}
+        {forecast.crossCurrencyCredits.length > 0 && (
+          <p>
+            {t('forecast.unavailableCrossCurrencyCredits', {
+              names: forecast.crossCurrencyCredits
+                .map((id) => scheduledTransactions.find((s) => s.id === id)?.name)
+                .filter((name): name is string => !!name)
+                .join(', '),
+            })}
+          </p>
+        )}
+        {/* A loan bill's later payments are priced by the server, each on the
+            debt the earlier ones leave: a request that failed is said to be
+            one, and a payment it cannot price names what is missing. */}
+        {forecast.unknownLoanCredits.length > 0 && forecast.loanProjectionStatus === 'failed' && (
+          <div className="flex flex-wrap items-center gap-x-2">
+            <span>
+              {t('forecast.loanProjectionsFailed', {
+                names: forecast.unknownLoanCredits
+                  .map((id) => scheduledTransactions.find((s) => s.id === id)?.name)
+                  .filter((name): name is string => !!name)
+                  .join(', '),
+              })}
+            </span>
+            <button
+              type="button"
+              onClick={forecast.retryLoanProjections}
+              className="font-medium text-blue-600 hover:underline focus-visible:underline dark:text-blue-400"
+            >
+              {t('forecast.loanProjectionsRetry')}
+            </button>
+          </div>
+        )}
+        {forecast.unknownLoanCredits.length > 0 && forecast.loanProjectionStatus !== 'failed' && (
+          <>
+            <p>{t('forecast.unavailableUnknownLoanPrincipal')}</p>
+            <ul className="list-disc pl-5">
+              {forecast.unknownLoanCredits.map((id) => {
+                const st = scheduledTransactions.find((s) => s.id === id);
+                if (!st) return null;
+                return (
+                  <li key={id}>
+                    {t('forecast.unknownLoanPrincipalItem', {
+                      name: st.name,
+                      reason: loanMissingText(forecast.unknownLoanCreditReasons[id] ?? null),
+                    })}
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        )}
+      </div>
     );
   }
 
@@ -296,7 +400,7 @@ export function CashFlowForecastPlot({
                 </linearGradient>
               </defs>
               <ChartFlagShadowFilter />
-              <CartesianGrid strokeDasharray="3 3" stroke={chartColors.grid} />
+              <CartesianGrid {...CHART_GRID_PROPS} />
               <XAxis
                 dataKey="date"
                 tickFormatter={(value: string) => formatChartDate(value, 'MMM d')}
@@ -341,7 +445,7 @@ export function CashFlowForecastPlot({
                 fillOpacity={1}
                 fill="url(#forecastBalance)"
                 dot={renderTotalFlagDots}
-                activeDot={{ r: 6, fill: chartColors.primary }}
+                activeDot={ChartActiveDot}
               />
               {accountLines.map((line) => (
                 <Line
@@ -354,7 +458,7 @@ export function CashFlowForecastPlot({
                   fill="none"
                   dot={false}
                   connectNulls={false}
-                  activeDot={{ r: 4, fill: line.color }}
+                  activeDot={ChartActiveDot}
                 />
               ))}
             </ComposedChart>
@@ -367,12 +471,12 @@ export function CashFlowForecastPlot({
           </div>
           <ResponsiveContainer width="100%" height="90%" minWidth={0}>
             <LineChart data={forecastData} margin={{ left: 0, right: 8, top: 5, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke={chartColors.grid} />
+              <CartesianGrid {...CHART_GRID_PROPS} />
               <XAxis dataKey="date" tickFormatter={(value: string) => formatChartDate(value, 'MMM d')} tick={{ fill: chartColors.axis, fontSize: 12 }} tickLine={false} axisLine={{ stroke: chartColors.grid }} interval="preserveStartEnd" />
               <YAxis tick={{ fill: chartColors.axis, fontSize: 11 }} tickLine={false} axisLine={false} tickFormatter={formatAxis} width="auto" domain={['auto', 'auto']} />
               <Tooltip content={<CashFlowTooltip formatValue={formatValue} formatChartDate={formatChartDate} />} />
               <ReferenceLine y={0} stroke={chartColors.expense} strokeDasharray="5 5" strokeOpacity={0.5} />
-              <Line type="monotone" dataKey="balance" stroke={chartColors.axis} strokeWidth={2} dot={false} strokeDasharray="5 5" />
+              <Line activeDot={ChartActiveDot} type="monotone" dataKey="balance" stroke={chartColors.axis} strokeWidth={2} dot={false} strokeDasharray="5 5" />
             </LineChart>
           </ResponsiveContainer>
         </div>
@@ -389,10 +493,7 @@ export function CashFlowForecastPlot({
                 </linearGradient>
               </defs>
               <ChartFlagShadowFilter />
-              <CartesianGrid
-                strokeDasharray="3 3"
-                stroke={chartColors.grid}
-              />
+              <CartesianGrid {...CHART_GRID_PROPS} />
               <XAxis
                 dataKey="date"
                 tickFormatter={(value: string) => formatChartDate(value, 'MMM d')}
@@ -434,7 +535,7 @@ export function CashFlowForecastPlot({
                 fillOpacity={1}
                 fill="url(#forecastBalance)"
                 dot={renderTotalFlagDots}
-                activeDot={{ r: 6, fill: chartColors.primary }}
+                activeDot={ChartActiveDot}
               />
             </AreaChart>
           </ResponsiveContainer>

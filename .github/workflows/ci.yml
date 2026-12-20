@@ -1,19 +1,19 @@
 name: CI Pipeline
 
 on:
-  push:
-    branches: [main, develop]
   pull_request:
     branches: [main, develop]
-  # Two publish paths share this file:
+  # Nothing runs on a push: a merge does not start this pipeline. Both publish
+  # paths below are manual (Actions tab, or `gh workflow run "CI Pipeline"
+  # --ref main -f run_type=...`) and share this file:
   #
-  #   * Preview (push to main): builds a lightweight image so merged work is
+  #   * Preview (workflow_dispatch, run_type=post-merge): builds a lightweight image so merged work is
   #     pullable before a formal release (issue #727), moving a single
   #     multi-arch `:beta` tag. No version bump, no GitHub release, no
   #     cosign/SBOM. Per-PR `:pr-<number>` images were published here too until
   #     they were retired -- see the preview section below for why.
   #
-  #   * Release (workflow_dispatch): the formal release. Trigger from the
+  #   * Release (workflow_dispatch, run_type=release): the formal release. Trigger from the
   #     Actions tab (or `gh workflow run "CI Pipeline" --ref main`) when you
   #     actually want a release: it bumps the version, builds/signs/scans/pushes
   #     the versioned + `:latest` images, and cuts a GitHub release. The inputs
@@ -21,6 +21,13 @@ on:
   #     (see docs/release-notes/README.md).
   workflow_dispatch:
     inputs:
+      run_type:
+        description: 'release = formal release; post-merge = full test run (chromium + firefox E2E) plus the :beta preview'
+        type: choice
+        default: release
+        options:
+          - release
+          - post-merge
       release_type:
         description: 'Version bump (ignored when an explicit "version" is given)'
         type: choice
@@ -62,9 +69,18 @@ jobs:
       - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
         with:
           node-version: 24
+          # Test and lint jobs only: nothing they restore reaches an image or a
+          # release, which is what zizmor's cache-poisoning audit is about.
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
       - run: npm ci
       - run: npm run lint
       - run: npx tsc --noEmit
+      # The production build (`nest build`: tsconfig.build.json and the
+      # nest-cli.json asset copies, which `tsc --noEmit` does not exercise).
+      # It used to run in the integration job, where nothing reads `dist/` and
+      # it sat on the pipeline's slowest path.
+      - run: npm run build
       # tsconfig.json excludes test/ (it drives the build and pins rootDir to
       # src/), so `tsc --noEmit` above never type-checked the test tree. Four
       # `test/*.e2e-spec.ts` suites sat uncompilable for over a week as a result
@@ -77,12 +93,21 @@ jobs:
       # crash-loops the backend at startup (task B1). Self-test first, then lint.
       - run: npm run push:client:test
       - run: npm run push:tls:test
+      - run: npm run coverage:merge:test
       - run: npm run migration:lint:test
       - run: npm run migration:lint
 
   backend-unit-tests:
-    name: Backend Unit Tests
+    name: Backend Unit Tests (shard ${{ matrix.shard }}/2)
     runs-on: ubuntu-latest
+    # Split two ways by recorded duration (backend/test/sharding/sequencer.cjs);
+    # the coverage gate runs once, over the merged result, in backend-coverage
+    # below. A shard's own thresholds are switched off because half the suite
+    # covers half the code. Unsharded this was the job E2E waited on (~10 min).
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     defaults:
       run:
         working-directory: backend
@@ -93,8 +118,79 @@ jobs:
       - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
         with:
           node-version: 24
+          # Test and lint jobs only: nothing they restore reaches an image or a
+          # release, which is what zizmor's cache-poisoning audit is about.
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
       - run: npm ci
-      - run: npm run test:unit -- --coverage
+      # ts-jest's transform cache. Restored on every run; written only by a
+      # push to main, so a pull request can read it but never write what main
+      # runs. A stale entry is harmless: ts-jest keys each file by its content.
+      - name: Restore the Jest transform cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/jest-cache
+          key: jest-unit-${{ matrix.shard }}-${{ hashFiles('backend/package-lock.json', 'backend/scripts/esm-interop-transformer.cjs') }}-${{ github.run_id }}
+          restore-keys: jest-unit-${{ matrix.shard }}-${{ hashFiles('backend/package-lock.json', 'backend/scripts/esm-interop-transformer.cjs') }}-
+      - name: Run unit tests
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARD_TIMINGS_FILE: ${{ runner.temp }}/shard-timings/backend-unit-${{ matrix.shard }}.json
+        run: >-
+          npm run test:unit -- --coverage --shard="$SHARD/2"
+          --coverageThreshold='{}' --coverageReporters=json
+          --reporters=default --reporters=./test/sharding/timings-reporter.cjs
+          --cacheDirectory="$RUNNER_TEMP/jest-cache"
+      - name: Save the Jest transform cache
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/jest-cache
+          key: jest-unit-${{ matrix.shard }}-${{ hashFiles('backend/package-lock.json', 'backend/scripts/esm-interop-transformer.cjs') }}-${{ github.run_id }}
+      - name: Upload shard coverage
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: backend-unit-coverage-shard-${{ matrix.shard }}
+          path: backend/coverage/coverage-final.json
+          retention-days: 1
+      # What each file took, for scripts/update-test-timings.mjs to refresh
+      # backend/test/sharding/shard-timings.json from.
+      - name: Upload shard timings
+        if: always()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: shard-timings-backend-unit-${{ matrix.shard }}
+          path: ${{ runner.temp }}/shard-timings/
+          if-no-files-found: ignore
+          retention-days: 30
+
+  backend-coverage:
+    name: Backend Unit Tests
+    runs-on: ubuntu-latest
+    needs: backend-unit-tests
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: 24
+          # Test and lint jobs only: nothing they restore reaches an image or a
+          # release, which is what zizmor's cache-poisoning audit is about.
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - name: Download shard coverage
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: backend-unit-coverage-shard-*
+          path: backend/.coverage-shards
+      # The same gate `npm run test:cov` applies, over both shards: the
+      # thresholds come from jest.coverageThreshold in package.json.
+      - run: node scripts/merge-coverage.cjs .coverage-shards coverage
       - name: Upload coverage
         if: always()
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
@@ -103,8 +199,19 @@ jobs:
           path: backend/coverage/
 
   backend-integration-tests:
-    name: Backend Integration Tests
+    name: Backend Integration Tests (shard ${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
+    # The pipeline's slowest job when it ran alone (19-27 min). Each shard has
+    # its own runner and its own postgres service, so the one-database,
+    # one-worker rule (jest-config.guard.spec.ts) holds within every shard.
+    # The spec files are split by recorded duration
+    # (backend/test/sharding/sequencer.cjs), not by count: a hash split over
+    # three shards ran 651s, 786s and 871s on average. A shard that discovered
+    # nothing would fail (REL-001), never pass.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     services:
       postgres:
         # Pinned by digest to satisfy zizmor's unpinned-images audit. Refresh
@@ -113,14 +220,21 @@ jobs:
         # digest):
         # a service container starts before any login step can run, and an
         # anonymous Docker Hub pull from a shared runner IP is rate-limited.
-        image: mirror.gcr.io/library/postgres:16-alpine@sha256:16bc17c64a573ef34162af9298258d1aec548232985b33ed7b1eac33ba35c229
+        image: mirror.gcr.io/library/postgres:18-alpine@sha256:b6972e1115a4ff8eba5d7f7d19184926d1e16d7d1136ae1e1a7ebf286da0f015
         env:
           POSTGRES_DB: monize_test
           POSTGRES_USER: monize_test
           POSTGRES_PASSWORD: test_password
         ports:
           - 5432:5432
+        # The data directory in memory: the database is thrown away with the
+        # job, so durability buys nothing here. With fsync off as well (the
+        # step below), a local run of the email-receipts pipeline spec went
+        # from 149s to 112s. From PostgreSQL 18 the image keeps PGDATA at
+        # /var/lib/postgresql/18/docker, so the mount is the parent directory;
+        # a tmpfs on the old /var/lib/postgresql/data would sit unused.
         options: >-
+          --tmpfs /var/lib/postgresql
           --health-cmd pg_isready
           --health-interval 10s
           --health-timeout 5s
@@ -149,9 +263,51 @@ jobs:
       - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
         with:
           node-version: 24
+          # Test and lint jobs only: nothing they restore reaches an image or a
+          # release, which is what zizmor's cache-poisoning audit is about.
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
       - run: npm ci
-      - run: npm run build
-      - run: npm run test:integration
+      # Throwaway database: skip the flushes. All three are reloadable without a
+      # restart; the service has no `command:` to pass them as flags.
+      - name: Tune postgres for a throwaway database
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$PG_CONTAINER" psql -U monize_test -d monize_test -v ON_ERROR_STOP=1 \
+            -c "ALTER SYSTEM SET fsync = off" \
+            -c "ALTER SYSTEM SET synchronous_commit = off" \
+            -c "ALTER SYSTEM SET full_page_writes = off" \
+            -c "SELECT pg_reload_conf()"
+          docker exec "$PG_CONTAINER" psql -U monize_test -d monize_test -tAc "SHOW fsync" | grep -qx off
+      - name: Restore the Jest transform cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/jest-cache
+          key: jest-integration-${{ matrix.shard }}-${{ hashFiles('backend/package-lock.json', 'backend/scripts/esm-interop-transformer.cjs') }}-${{ github.run_id }}
+          restore-keys: jest-integration-${{ matrix.shard }}-${{ hashFiles('backend/package-lock.json', 'backend/scripts/esm-interop-transformer.cjs') }}-
+      - name: Run integration tests
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARD_TIMINGS_FILE: ${{ runner.temp }}/shard-timings/backend-integration-${{ matrix.shard }}.json
+        run: >-
+          npm run test:integration -- --shard="$SHARD/4"
+          --reporters=default --reporters=./test/sharding/timings-reporter.cjs
+          --cacheDirectory="$RUNNER_TEMP/jest-cache"
+      - name: Save the Jest transform cache
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/jest-cache
+          key: jest-integration-${{ matrix.shard }}-${{ hashFiles('backend/package-lock.json', 'backend/scripts/esm-interop-transformer.cjs') }}-${{ github.run_id }}
+      - name: Upload shard timings
+        if: always()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: shard-timings-backend-integration-${{ matrix.shard }}
+          path: ${{ runner.temp }}/shard-timings/
+          if-no-files-found: ignore
+          retention-days: 30
 
   frontend-lint:
     name: Frontend Lint & Type Check
@@ -166,6 +322,10 @@ jobs:
       - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
         with:
           node-version: 24
+          # Test and lint jobs only: nothing they restore reaches an image or a
+          # release, which is what zizmor's cache-poisoning audit is about.
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       - run: npm run lint
       - run: npm run type-check
@@ -174,8 +334,16 @@ jobs:
       - run: npm run i18n:check
 
   frontend-unit-tests:
-    name: Frontend Unit Tests
+    name: Frontend Unit Tests (shard ${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
+    # Split four ways by recorded duration (frontend/test-sharding/sequencer.ts);
+    # the coverage gate runs once, over the merged result, in frontend-coverage
+    # below, which E2E waits on. A shard's own thresholds are switched off
+    # because a quarter of the suite covers a quarter of the code.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     defaults:
       run:
         working-directory: frontend
@@ -186,8 +354,70 @@ jobs:
       - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
         with:
           node-version: 24
+          # Test and lint jobs only: nothing they restore reaches an image or a
+          # release, which is what zizmor's cache-poisoning audit is about.
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
       - run: npm ci
-      - run: npm run test:cov
+      - name: Run unit tests
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARD_TIMINGS_FILE: ${{ runner.temp }}/shard-timings/frontend-unit-${{ matrix.shard }}.json
+        run: >-
+          npx vitest run --coverage --shard="$SHARD/4"
+          --coverage.thresholds.lines=0 --coverage.thresholds.functions=0
+          --coverage.thresholds.branches=0 --coverage.thresholds.statements=0
+          --reporter=default --reporter=blob
+          --reporter=./test-sharding/timings-reporter.ts
+          --outputFile.blob=".vitest-reports/blob-$SHARD-4.json"
+      - name: Upload shard report
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: frontend-vitest-blob-${{ matrix.shard }}
+          path: frontend/.vitest-reports/
+          include-hidden-files: true
+          retention-days: 1
+      # What each file took, for scripts/update-test-timings.mjs to refresh
+      # frontend/test-sharding/shard-timings.json from.
+      - name: Upload shard timings
+        if: always()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: shard-timings-frontend-unit-${{ matrix.shard }}
+          path: ${{ runner.temp }}/shard-timings/
+          if-no-files-found: ignore
+          retention-days: 30
+
+  frontend-coverage:
+    name: Frontend Unit Tests
+    runs-on: ubuntu-latest
+    needs: frontend-unit-tests
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: 24
+          # Test and lint jobs only: nothing they restore reaches an image or a
+          # release, which is what zizmor's cache-poisoning audit is about.
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - name: Download shard reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: frontend-vitest-blob-*
+          path: frontend/.vitest-reports
+          merge-multiple: true
+      # The same gate `npm run test:cov` applies, over all four shards: the
+      # thresholds come from vitest.config.ts.
+      # The directory is named: vitest's default is .vitest/blob, not where
+      # the shards wrote their reports.
+      - run: npx vitest run --merge-reports=.vitest-reports --coverage
       - name: Upload coverage
         if: always()
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
@@ -224,7 +454,8 @@ jobs:
         run: |
           (cd backend && npm ci)
           (cd frontend && npm ci)
-          node scripts/npm-audit-gate.mjs
+          (cd desktop && npm ci)
+          node scripts/npm-audit-gate.mjs backend frontend desktop
       # Visibility only: build tooling (eslint, jest, the Nest CLI) never
       # reaches a user, and its advisories are routinely unfixable for weeks --
       # the current one, brace-expansion GHSA-mh99-v99m-4gvg, has no patched
@@ -236,6 +467,7 @@ jobs:
         run: |
           cd backend && npm audit --audit-level=high
           cd ../frontend && npm audit --audit-level=high
+          cd ../desktop && npm audit --audit-level=high
 
   license-check:
     name: License Compliance (${{ matrix.package }})
@@ -243,7 +475,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: [backend, frontend]
+        package: [backend, frontend, desktop]
     defaults:
       run:
         working-directory: ${{ matrix.package }}
@@ -295,45 +527,26 @@ jobs:
   frontend-bundle-size:
     name: Frontend Bundle Size
     runs-on: ubuntu-latest
-    # Skip on the build-and-push commit so we don't double-build on main.
     if: github.event_name == 'pull_request'
-    defaults:
-      run:
-        working-directory: frontend
-    permissions:
-      contents: read
-      pull-requests: write # so the bundle-size report can be posted as a PR comment (today it only writes to the job summary)
+    needs: test-images
     steps:
-      - uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
+      - name: Download application images
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          persist-credentials: false
-      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
-        with:
-          node-version: 24
-      - run: npm ci
-      - run: npm run build
-        env:
-          # Same env the e2e build uses so the bundle reflects production output.
-          NODE_ENV: production
+          name: test-images
+          path: ${{ runner.temp }}
+
+      - name: Load application images
+        shell: bash
+        run: zstd -d -c "$RUNNER_TEMP/test-images.tar.zst" | docker load
+
       - name: Report bundle sizes
+        # Read the report without starting the application container.
         run: |
-          {
-            echo "## Frontend bundle sizes"
-            echo
-            echo '| Path | Size |'
-            echo '|------|------|'
-            # Top 20 largest files under .next/static
-            find .next/static -type f -printf '%s\t%P\n' \
-              | sort -rn | head -20 \
-              | awk '{ printf "| %s | %.1f KB |\n", $2, $1/1024 }'
-            echo
-            echo '### Totals'
-            echo
-            TOTAL_STATIC=$(du -sb .next/static | cut -f1)
-            TOTAL_STANDALONE=$(du -sb .next/standalone 2>/dev/null | cut -f1 || echo 0)
-            printf -- '- .next/static: **%.1f MB**\n' "$(echo "$TOTAL_STATIC/1048576" | bc -l)"
-            printf -- '- .next/standalone: **%.1f MB**\n' "$(echo "$TOTAL_STANDALONE/1048576" | bc -l)"
-          } >> "$GITHUB_STEP_SUMMARY"
+          container=$(docker create monize-e2e-frontend:local)
+          trap 'docker rm "$container"' EXIT
+          docker cp "$container:/app/bundle-sizes.md" "$RUNNER_TEMP/bundle-sizes.md"
+          cat "$RUNNER_TEMP/bundle-sizes.md" >> "$GITHUB_STEP_SUMMARY"
 
   env-doc-check:
     name: Documentation vs Manifests
@@ -374,6 +587,9 @@ jobs:
       # the live registry.
       - name: Verify the GHCR version classifier
         run: node --test scripts/ghcr-version-class.test.mjs
+      # The median-of-runs fold that refreshes the shard timing tables.
+      - name: Verify the shard timings merge
+        run: node --test scripts/update-test-timings.test.mjs
 
   helm-chart:
     name: Helm Chart Lint & Render
@@ -654,7 +870,20 @@ jobs:
           # .trail/ is the Trail tool's own hook and learning notes: developer tooling
           # that never ships in an image or runs in the app, so its findings are not
           # Monize's attack surface.
-          skip-path: ".trail"
+          # desktop/scripts/ is the desktop package's build and development tooling
+          # (the staging script, the icon generator, dev-boot, the PostgreSQL and
+          # install smoke tests, and their tests). It runs on a developer's machine
+          # or a CI runner and is not packed into the application: electron-builder's
+          # `files` list ships only dist/ and package.json. Its path and SQL inputs
+          # are the caller's own command-line arguments and the committed
+          # desktop/staging-manifest.json, so the path-traversal and query findings
+          # there describe no input an attacker supplies. desktop/src, which does
+          # ship, stays scanned, except desktop/src/test-support: helpers only the
+          # desktop specs import (fakes and temp-directory fixtures), which Bearer
+          # does not recognise as test code the way it does *.spec.ts. They are
+          # left out of the installer too (`!dist/test-support` in
+          # desktop/electron-builder.yml's `files`).
+          skip-path: ".trail,desktop/scripts,desktop/src/test-support"
           # Exclude some false positives and low-risk findings that we are aware of and have accepted for now.
           # Each entry has a "review-by" date; the bearer-exceptions-review workflow
           # opens an issue when any entry is past due, so exceptions don't become permanent debt.
@@ -677,14 +906,14 @@ jobs:
           # b65bd7b1a0585cd1d0a326cdb09ce40d_0 (seed.service.ts) and
           # 95857358158e4664c01c05441df9f2a9_0 (login/page.tsx), which no longer hold
           # the literal.
-          # df1db3090cab23fd55c9a22789aa6b2f_0 - Demo login [CWE-798], backend/src/database/demo-credentials.ts, public by design - review-by: 2026-12-08
-          # 9a51af5fd92c92c4c022addd331ee9c6_0 - Demo login [CWE-798], frontend/src/lib/demo-credentials.ts, public by design and contract-tested against the backend copy - review-by: 2026-12-08
+          # df1db3090cab23fd55c9a22789aa6b2f_0 - Demo login [CWE-798], backend/src/database/demo-credentials.ts, public by design - review-by: 2027-03-01
+          # 9a51af5fd92c92c4c022addd331ee9c6_0 - Demo login [CWE-798], frontend/src/lib/demo-credentials.ts, public by design and contract-tested against the backend copy - review-by: 2027-03-01
           # The password the E2E suite registers every throwaway user with. It opens
           # nothing outside the e2e database the run creates and drops, and the admin
           # fixture already overrides it from the environment. Eight literal copies
           # across helpers and specs became one constant in e2e/helpers/credentials.ts;
           # the id below replaces da119900eefffd8b84e7693e0388568a_0 (e2e/helpers/auth.ts).
-          # 8145f16fcf77da087020769e5609a11b_0 - E2E test password [CWE-798], e2e/helpers/credentials.ts, throwaway database only - review-by: 2026-12-08
+          # 8145f16fcf77da087020769e5609a11b_0 - E2E test password [CWE-798], e2e/helpers/credentials.ts, throwaway database only - review-by: 2027-03-01
           # Retired by the same review (issue #1323), with no replacement:
           #   842822dd22cd4403ab5800ac89480c0a_0 (Math.random for a split row's temporary
           #     id in SplitEditor.tsx) -- fixed: crypto.randomUUID(), and
@@ -694,46 +923,29 @@ jobs:
           #     payee-auto-merge.service.ts) -- the compared value was a payee-name word
           #     held in a local named `token`, which is what the rule keys on; renamed,
           #     so the rule reads the comparison correctly and no exception is needed.
-          # The two below are safePath() in backend/src/backup/auto-backup.service.ts:
-          # resolve(basePath, filename) and the containment check on its result. The
-          # same shape as the local-storage pair above, and the same false positive:
-          # Bearer's dataflow cannot see that the startsWith() guard constrains the
-          # value, so it reports the resolve() and the guard itself. What reaches it
-          # is the user id turned into shard segments, artifact names the service
-          # composes itself, and directory entries it just listed -- and the guard is
-          # what turns an id that is not a safe path segment into a refusal:
-          # auto-backup.service.spec.ts has runManualBackup("../../etc") rejecting
-          # with nothing written under the root. The folder the segments are joined
-          # to is validated separately by assertAllowedRoot. NOTE: the finding depends on
-          # Bearer's dataflow, and a local binary older than CI's (v2.1.1 at the time
-          # of writing) does not report it -- a scan that says these ids are "no
-          # longer detected" is only evidence if it ran the version CI runs.
-          # b04cb91b90deb5e16504baa7ab95f678_0 - resolve() of the backup filename against its validated base [CWE-22] - review-by: 2026-12-08
-          # b04cb91b90deb5e16504baa7ab95f678_1 - containment check on the resolved backup path [CWE-22] - review-by: 2026-12-08
-          # The two below are readArtifact() in
-          # backend/src/backup/offsite/backup-offsite-dispatch.service.ts, the off-site
-          # copy reading the artifact back to upload it. Same shape and same false
-          # positive as the safePath pair above: what reaches resolve() is the
-          # server-computed user backup folder and a directory entry the service just
-          # listed, the requested name is only matched against that listing
-          # (classifyBackupFileName rejects any separator first), and the startsWith()
-          # guard on the next line is the very check Bearer reports while being what
-          # constrains the path. No request input reaches it. Same NOTE as above: the
-          # finding depends on Bearer's dataflow at CI's version (v2.1.1).
-          # fae1b07dcb3c5444235e7e0b4bcae188_0 - resolve() of an off-site backup artifact against its validated folder [CWE-22] - review-by: 2026-12-08
-          # fae1b07dcb3c5444235e7e0b4bcae188_1 - containment check on the resolved off-site backup path [CWE-22] - review-by: 2026-12-08
+          # Retired by the review of issue #2635, with no replacement:
+          #   b04cb91b90deb5e16504baa7ab95f678_0/_1 (resolve() and the containment
+          #     check in safePath, backend/src/backup/auto-backup.service.ts) and
+          #   fae1b07dcb3c5444235e7e0b4bcae188_0/_1 (the same pair in readArtifact,
+          #     backend/src/backup/offsite/backup-offsite-dispatch.service.ts) --
+          #     the path handling moved behind the backup store
+          #     (backend/src/backup/storage/local-backup-storage.target.ts,
+          #     safeBackupPath), neither file calls resolve() any more, and Bearer
+          #     v2.1.1 (CI's version) no longer reports either id nor anything in
+          #     the store's file.
           # The five below are in backend/src/updates/release-notes.service.ts, which reads the
           # committed docs/release-notes/<version>.md digest. The version is the trusted
           # package.json value matched against a strict semver regex that forbids path separators,
           # and the directory is a fixed candidate allowlist (the notes are bundled into the image)
           # -- no user input reaches these fs calls, so the CWE-22/CWE-73 findings are false positives.
-          # b6c4552155ecc9b65a9205911f502bf1_0 - Non-literal fs path in release-notes reader [CWE-73] - review-by: 2026-10-23
-          # b6c4552155ecc9b65a9205911f502bf1_1 - Non-literal fs path in release-notes reader [CWE-73] - review-by: 2026-10-23
-          # b6c4552155ecc9b65a9205911f502bf1_2 - Non-literal fs path scanning the release-notes dir allowlist [CWE-73] - review-by: 2026-10-23
-          # b6c4552155ecc9b65a9205911f502bf1_3 - Non-literal fs path scanning the release-notes dir allowlist [CWE-73] - review-by: 2026-10-23
-          # c055716bae113b20589f9ea5c5963e65_0 - path.join of the validated running version [CWE-22] - review-by: 2026-10-23
+          # b6c4552155ecc9b65a9205911f502bf1_0 - Non-literal fs path in release-notes reader [CWE-73] - review-by: 2027-02-02
+          # b6c4552155ecc9b65a9205911f502bf1_1 - Non-literal fs path in release-notes reader [CWE-73] - review-by: 2027-02-02
+          # b6c4552155ecc9b65a9205911f502bf1_2 - Non-literal fs path scanning the release-notes dir allowlist [CWE-73] - review-by: 2027-02-02
+          # b6c4552155ecc9b65a9205911f502bf1_3 - Non-literal fs path scanning the release-notes dir allowlist [CWE-73] - review-by: 2027-02-02
+          # c055716bae113b20589f9ea5c5963e65_0 - path.join of the validated running version [CWE-22] - review-by: 2027-02-02
           # The two below are in backend/src/attachments/storage/local-storage.provider.ts.
-          # The storage key is a server-generated UUID that is passed through basename()
+          # The storage key is a server-generated UUID that assertSafeStorageKey
+          # (attachments/storage/storage-key.util.ts) passes through basename()
           # and then required to match ^[A-Za-z0-9_-]+$ -- an allowlist that cannot express
           # a path separator, a dot, or a NUL, so "..", "." and "a/../b" are all rejected
           # before any fs call. The resolved path is additionally asserted to be contained
@@ -741,22 +953,22 @@ jobs:
           # constrains the value, so it reports the resolve() and the containment check
           # itself; both are false positives. Covered by the traversal cases in
           # local-storage.provider.spec.ts.
-          # f9b26e7d59d0f577ff9a0e93ea4f7b7c_0 - resolve() of the allowlisted attachment key [CWE-22] - review-by: 2026-10-23
-          # f9b26e7d59d0f577ff9a0e93ea4f7b7c_1 - containment check on the resolved path [CWE-22] - review-by: 2026-10-23
+          # f9b26e7d59d0f577ff9a0e93ea4f7b7c_0 - resolve() of the allowlisted attachment key [CWE-22] - review-by: 2027-02-02
+          # f9b26e7d59d0f577ff9a0e93ea4f7b7c_1 - containment check on the resolved path [CWE-22] - review-by: 2027-02-02
           # The one below is in backend/src/import/mny/__fixtures__/mny-fixtures.ts. It is the
           # publicly documented test password for money2008-pwd.mny, a tiny sample file committed
           # from the jackcess-encrypt project (Apache-2.0, see the __fixtures__ README) and used
           # only by unit specs to exercise the MSISAM decryptor. It opens nothing but that file.
-          # f6196720ad017b3d11d24487792c1479_0 - Test fixture password for a sample .mny file [CWE-798] - review-by: 2026-10-23
+          # f6196720ad017b3d11d24487792c1479_0 - Test fixture password for a sample .mny file [CWE-798] - review-by: 2027-02-02
           # The three below are in frontend/src/hooks/useMnyImport.ts. The compared
           # value is an API error code string ("mnyPasswordRequired" /
           # "mnyPasswordIncorrect"), not a password or any part of one -- the
           # identifier names are what Bearer's dataflow keys on. Distinguishing the
           # two codes is the point: one asks for a password, the other says the
           # password was wrong. Same false positive as the payee-token comparison above.
-          # 45093073db7d96d61cd30bceb943f63f_0 - Observable timing discrepancy [CWE-208] comparing .mny error codes - review-by: 2026-10-30
-          # 45093073db7d96d61cd30bceb943f63f_1 - Observable timing discrepancy [CWE-208] comparing .mny error codes - review-by: 2026-10-30
-          # 45093073db7d96d61cd30bceb943f63f_2 - Observable timing discrepancy [CWE-208] comparing .mny error codes - review-by: 2026-10-30
+          # 45093073db7d96d61cd30bceb943f63f_0 - Observable timing discrepancy [CWE-208] comparing .mny error codes - review-by: 2027-02-02
+          # 45093073db7d96d61cd30bceb943f63f_1 - Observable timing discrepancy [CWE-208] comparing .mny error codes - review-by: 2027-02-02
+          # 45093073db7d96d61cd30bceb943f63f_2 - Observable timing discrepancy [CWE-208] comparing .mny error codes - review-by: 2027-02-02
           # The one below is in backend/src/auth/auth.controller.ts, the OIDC callback's
           # re-authentication branch. The redirect TARGET is `FRONTEND_URL` from config, not
           # request input -- the four sibling redirects in the same handler build the same
@@ -767,7 +979,7 @@ jobs:
           # just signed, and both go through encodeURIComponent. An open redirect needs a
           # controllable destination, which this is not. Covered by oidc-reauth.service.spec.ts
           # and the callback cases in auth.controller.spec.ts.
-          # b7502b6ea7c0a272ab08099b55d0392c_0 - Unsanitized user input in redirect [CWE-601], config-supplied target - review-by: 2026-11-06
+          # b7502b6ea7c0a272ab08099b55d0392c_0 - Unsanitized user input in redirect [CWE-601], config-supplied target - review-by: 2027-02-02
           # The two below are the backup module's attachment-integrity checks. The
           # compared value is a SHA-256 digest already stored in transaction_attachments,
           # recomputed from bytes the caller already has in the artifact they uploaded --
@@ -780,13 +992,13 @@ jobs:
           # a finding, so moving accepted code re-reports it under a new id. The
           # acceptance decision has not changed, so the review-by date does not move
           # either -- a refactor must not quietly reset somebody else's review clock.
-          # 4beb484f871a7489b5f5ff2df93f72f1_0 - Observable timing discrepancy [CWE-208] in the shared bytes-vs-metadata check, backend/src/backup/attachment-integrity.util.ts - review-by: 2026-11-05
-          # 0ff64c8083ce01b1e8c867832c0dff85_0 - Observable timing discrepancy [CWE-208] comparing a legacy-staged attachment against its stored checksum, backend/src/backup/backup-attachment-transfer.service.ts - review-by: 2026-11-05
+          # 4beb484f871a7489b5f5ff2df93f72f1_0 - Observable timing discrepancy [CWE-208] in the shared bytes-vs-metadata check, backend/src/backup/attachment-integrity.util.ts - review-by: 2027-02-02
+          # 0ff64c8083ce01b1e8c867832c0dff85_0 - Observable timing discrepancy [CWE-208] comparing a legacy-staged attachment against its stored checksum, backend/src/backup/backup-attachment-transfer.service.ts - review-by: 2027-02-02
           # The one below is in backend/src/backup/support-backup/support-backup.service.ts,
           # the support-backup password gate. It is a typeof/length guard confirming a
           # password was supplied at all, not a comparison against any known value --
           # there is nothing secret on either side for a timing attack to reveal.
-          # 1f87dd3b3950178c2eac383cfcead816_0 - Observable timing discrepancy [CWE-208] on a password-presence guard, no value compared - review-by: 2026-11-05
+          # 1f87dd3b3950178c2eac383cfcead816_0 - Observable timing discrepancy [CWE-208] on a password-presence guard, no value compared - review-by: 2027-02-02
           # The one below is escapeHtml in frontend/public/sw.js, the service worker's
           # offline-fallback page builder. Bearer flags any hand-rolled sanitizer; a DOM
           # or DOMPurify does not exist inside a service worker, so escaping is the only
@@ -795,7 +1007,10 @@ jobs:
           # handshake (localized catalog copy), and the two values that reach a CSS
           # context are separately allowlist-validated (SAFE_CSS_COLOR), not escaped.
           # Covered by the escaping and CSS-injection cases in src/test/sw-offline.test.ts.
-          # e717be7fe9c133adba7d48ccb371c6ba_0 - Manual HTML sanitization [CWE-79] in the SW offline fallback, no DOM sanitizer available in a worker - review-by: 2026-11-19
+          # Re-reviewed 2026-11-23: the above still holds, escapeHtml and
+          # SAFE_CSS_COLOR are unchanged, and the test coverage they cite still
+          # exercises both the escaping and CSS-injection cases.
+          # e717be7fe9c133adba7d48ccb371c6ba_0 - Manual HTML sanitization [CWE-79] in the SW offline fallback, no DOM sanitizer available in a worker - review-by: 2027-02-21
           # The one below is the presence check at the top of
           # verifyRestoreUploadTicket (backend/src/backup/restore-upload-ticket.ts):
           # `typeof token !== "string" || token.trim() === ""`. It compares nothing
@@ -808,7 +1023,10 @@ jobs:
           # above. NOTE for whoever tidies this file: the fingerprint covers that
           # exact line, so hoisting the two `token.trim()` calls into a local will
           # re-report it under a new id.
-          # 173289a7a56f6f6b27dc2314746e9451_0 - Observable timing discrepancy [CWE-208] on the ticket presence check, no secret compared - review-by: 2026-11-26
+          # Re-reviewed 2026-11-30: the presence check is unchanged, the signature
+          # is still compared with timingSafeEqual before the expiry is read, and
+          # Bearer v2.1.1 still reports this id at that line.
+          # 173289a7a56f6f6b27dc2314746e9451_0 - Observable timing discrepancy [CWE-208] on the ticket presence check, no secret compared - review-by: 2027-03-01
           # The two below arrived with the push notification work.
           #
           # The first is the Playwright fixture's stub backend (e2e/push/fixture.ts):
@@ -826,8 +1044,8 @@ jobs:
           # ticket-presence entries above, and for the same reason: no secret sits on
           # either side of it. NOTE, as on the ticket entry: the fingerprint covers
           # that line, so splitting the condition re-reports it under a new id.
-          # 242a05abd45296bc2ba6d9174dc6f3dd_0 - Observable timing discrepancy [CWE-208] in the E2E push fixture's stub backend, e2e/push/fixture.ts, a mock comparing its own invented token - review-by: 2026-12-08
-          # 90aa4e42622acc64795b7d291a5d74f9_0 - Observable timing discrepancy [CWE-208] on the SW CSRF presence guard, frontend/public/sw.js, a typeof/length check with no value compared - review-by: 2026-12-08
+          # 242a05abd45296bc2ba6d9174dc6f3dd_0 - Observable timing discrepancy [CWE-208] in the E2E push fixture's stub backend, e2e/push/fixture.ts, a mock comparing its own invented token - review-by: 2027-03-01
+          # 90aa4e42622acc64795b7d291a5d74f9_0 - Observable timing discrepancy [CWE-208] on the SW CSRF presence guard, frontend/public/sw.js, a typeof/length check with no value compared - review-by: 2027-03-01
           # The two below are the Deutsche Börse request signature in
           # backend/src/securities/deutsche-boerse-finance.service.ts. MD5 is not a
           # security control here: it reproduces, byte for byte, the exact
@@ -840,7 +1058,434 @@ jobs:
           # docs/specs/exchange-price-providers.md.
           # dc1e615df30fcceb5a3cd2fd3ccd4c32_0 - MD5 reproducing the Börse Frankfurt X-Client-TraceId signature [CWE-328], protocol-fixed, hashes no secret - review-by: 2026-12-25
           # dc1e615df30fcceb5a3cd2fd3ccd4c32_1 - MD5 reproducing the Börse Frankfurt X-Security signature [CWE-328], protocol-fixed, hashes no secret - review-by: 2026-12-25
-          exclude-fingerprint: "df1db3090cab23fd55c9a22789aa6b2f_0,9a51af5fd92c92c4c022addd331ee9c6_0,8145f16fcf77da087020769e5609a11b_0,b04cb91b90deb5e16504baa7ab95f678_0,b04cb91b90deb5e16504baa7ab95f678_1,b6c4552155ecc9b65a9205911f502bf1_0,b6c4552155ecc9b65a9205911f502bf1_1,b6c4552155ecc9b65a9205911f502bf1_2,b6c4552155ecc9b65a9205911f502bf1_3,c055716bae113b20589f9ea5c5963e65_0,f9b26e7d59d0f577ff9a0e93ea4f7b7c_0,f9b26e7d59d0f577ff9a0e93ea4f7b7c_1,f6196720ad017b3d11d24487792c1479_0,45093073db7d96d61cd30bceb943f63f_0,45093073db7d96d61cd30bceb943f63f_1,45093073db7d96d61cd30bceb943f63f_2,b7502b6ea7c0a272ab08099b55d0392c_0,4beb484f871a7489b5f5ff2df93f72f1_0,0ff64c8083ce01b1e8c867832c0dff85_0,1f87dd3b3950178c2eac383cfcead816_0,e717be7fe9c133adba7d48ccb371c6ba_0,173289a7a56f6f6b27dc2314746e9451_0,242a05abd45296bc2ba6d9174dc6f3dd_0,90aa4e42622acc64795b7d291a5d74f9_0,fae1b07dcb3c5444235e7e0b4bcae188_0,fae1b07dcb3c5444235e7e0b4bcae188_1,dc1e615df30fcceb5a3cd2fd3ccd4c32_0,dc1e615df30fcceb5a3cd2fd3ccd4c32_1"
+          # The two below are in backend/src/help/help.service.ts, which reads the user
+          # guide bundled into the image (website/docs, copied to ./help). Every page is
+          # read once when the bundle loads, by the slugs the bundled nav.json names
+          # (each matched against ^[a-z0-9-]+$, which cannot express a separator or a
+          # dot), inside a directory chosen from a fixed candidate list. A request only
+          # looks its slug up in that in-memory cache and never reaches an fs call, which
+          # help.service.spec.ts asserts for traversal and encoded slugs. Same shape and
+          # same false positive as the release-notes reader above.
+          # 693f53c921285bddc3861f6027338c94_0 - Non-literal fs path reading a bundled help page named by nav.json [CWE-73] - review-by: 2027-02-06
+          # f4213ea85085fdf7e12b1eb1ee903f75_0 - path.join of a bundled help page slug from nav.json [CWE-22] - review-by: 2027-02-06
+          # The one below is in backend/src/help/help-images.ts, which lists the guide's
+          # screenshots bundled into the image (./help/images) once, when the bundle loads,
+          # and opens each listed file to read its width and height from the first 32 bytes.
+          # The path is a directory entry readdirSync just returned (its name matched against
+          # ^[a-z0-9-]+(\.light)?\.(webp|png)$, which cannot express a separator) joined to the
+          # same fixed-candidate directory as the pages. A request for a picture only looks its
+          # name up in that listing and reads the path the listing found, which
+          # help.service.spec.ts asserts for traversal and encoded names. Same shape and same
+          # false positive as the page read above.
+          # cc8be0f09d430af908c2fcbbd4b6de11_0 - Non-literal fs path opening a listed help screenshot for its size [CWE-73] - review-by: 2027-02-06
+          # The four below are in desktop/src/supervisor/postgres-os.ts, the desktop
+          # shell's operating-system layer for the bundled PostgreSQL. Its `run`
+          # spawns initdb and pg_ctl from the application's own resources directory
+          # with an argument array and no shell; the file and the arguments are built
+          # by postgres-context.ts and postgres-args.ts from the shell's own config
+          # (the settings string is refused unless it matches [A-Za-z0-9_.,=-]), and
+          # nothing a page, a request or a user types reaches them. Its `query` is a
+          # pass-through to node-postgres for the runner's three statements in
+          # postgres-ready.ts: two constant SELECTs (one with a bound parameter) and
+          # one CREATE DATABASE whose two identifiers postgres-context.ts refuses
+          # unless they match ^[a-z_][a-z0-9_]{0,62}$, which admits no quote. Bearer cannot see either guard from the sink.
+          # d4f8d392d818168193ab2bb2a7566871_0 - spawn of a bundled PostgreSQL binary with an argument array [CWE-78] - review-by: 2027-02-13
+          # d4f8d392d818168193ab2bb2a7566871_1 - same call, second sink [CWE-78] - review-by: 2027-02-13
+          # 4ec6862f6eb8000234e8fdabf8959e74_0 - node-postgres pass-through for the runner's own statements, with values [CWE-89] - review-by: 2027-02-13
+          # 4ec6862f6eb8000234e8fdabf8959e74_1 - same pass-through, without values [CWE-89] - review-by: 2027-02-13
+          # The two below are in the desktop shell. In desktop/src/electron-main.ts a
+          # click on a native notification loads its row's link in the main window:
+          # the URL comes from notificationUrl() in shell/notification-bridge.ts, which
+          # resolves the link through the shell's navigation policy and returns the
+          # app's own origin or its home page, never a file or another origin.
+          # Renaming the variable did not clear it. In desktop/src/move/target.ts,
+          # relationOf() resolves two folder names only to compare them as strings
+          # for the "Move data folder" refusals; it opens nothing.
+          # 3282e1a4a347b1d24e25476f60c08a82_0 - loadURL of an app-origin notification link [CWE-22] - review-by: 2027-02-14
+          # 7254ad08500a2051f88804ac75b3fb16_0 - path.resolve of two folder names compared as strings [CWE-22] - review-by: 2027-02-14
+          exclude-fingerprint: "3282e1a4a347b1d24e25476f60c08a82_0,7254ad08500a2051f88804ac75b3fb16_0,d4f8d392d818168193ab2bb2a7566871_0,d4f8d392d818168193ab2bb2a7566871_1,4ec6862f6eb8000234e8fdabf8959e74_0,4ec6862f6eb8000234e8fdabf8959e74_1,df1db3090cab23fd55c9a22789aa6b2f_0,9a51af5fd92c92c4c022addd331ee9c6_0,8145f16fcf77da087020769e5609a11b_0,b6c4552155ecc9b65a9205911f502bf1_0,b6c4552155ecc9b65a9205911f502bf1_1,b6c4552155ecc9b65a9205911f502bf1_2,b6c4552155ecc9b65a9205911f502bf1_3,c055716bae113b20589f9ea5c5963e65_0,f9b26e7d59d0f577ff9a0e93ea4f7b7c_0,f9b26e7d59d0f577ff9a0e93ea4f7b7c_1,f6196720ad017b3d11d24487792c1479_0,45093073db7d96d61cd30bceb943f63f_0,45093073db7d96d61cd30bceb943f63f_1,45093073db7d96d61cd30bceb943f63f_2,b7502b6ea7c0a272ab08099b55d0392c_0,4beb484f871a7489b5f5ff2df93f72f1_0,0ff64c8083ce01b1e8c867832c0dff85_0,1f87dd3b3950178c2eac383cfcead816_0,e717be7fe9c133adba7d48ccb371c6ba_0,173289a7a56f6f6b27dc2314746e9451_0,242a05abd45296bc2ba6d9174dc6f3dd_0,90aa4e42622acc64795b7d291a5d74f9_0,dc1e615df30fcceb5a3cd2fd3ccd4c32_0,dc1e615df30fcceb5a3cd2fd3ccd4c32_1,693f53c921285bddc3861f6027338c94_0,f4213ea85085fdf7e12b1eb1ee903f75_0,cc8be0f09d430af908c2fcbbd4b6de11_0"
+
+  # The desktop package's own checks (desktop/README.md, "CI"). Its jest suite
+  # includes guard specs that read backend/docker-entrypoint.sh, both
+  # Dockerfiles, .env.example and the compose files, so it needs the whole
+  # checkout but neither the backend's nor the frontend's dependencies.
+  # smoke:postgres runs the PostgreSQL runner against the real Linux binaries
+  # of the same package version the installer ships for Windows.
+  desktop:
+    name: Desktop Lint, Tests & PostgreSQL Smoke
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: 24
+          # Test and lint jobs only: nothing they restore reaches an image or a
+          # release, which is what zizmor's cache-poisoning audit is about.
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run smoke:postgres
+
+  # Builds the Windows installer the way desktop/README.md ("The installer")
+  # tells a person to, then installs it, runs it and uninstalls it
+  # (desktop/scripts/smoke-install.ps1). Nothing else exercises the desktop
+  # code on Windows.
+  #
+  # When it runs. About 40 minutes on windows-latest, so not on a PR or a
+  # push to a branch:
+  #
+  #   * a release dispatch on main: after prepare-release, stamped with the
+  #     release version; the release job attaches what it uploads.
+  #   * a push to main (a beta): after prepare-preview, stamped
+  #     <next patch>-beta.<run number>; windows-beta publishes it as the one
+  #     Windows beta prerelease.
+  #   * a manual dispatch on any other branch: at once, with the version in
+  #     package.json, as a 7-day artifact and nothing more. That is how a
+  #     branch's installer is tried before it merges:
+  #     `gh workflow run "CI Pipeline" --ref <branch>`.
+  #
+  # On main, the needs carry the whole gate: prepare-release and
+  # prepare-preview run only once every test, scan and E2E job has passed.
+  # `!cancelled()` is what lets the branch build start with both skipped.
+  #
+  # Shells, deliberately: `pwsh` (the Windows default) for every build step,
+  # because that is how a person builds on Windows, and because Git Bash
+  # rewrites PATH and would hide a `sh` or `cwebp` that the staging step
+  # (which spawns both) cannot find on the real one. `bash` only where the
+  # step is POSIX shell by nature.
+  #
+  # No npm cache: the installer it uploads is a distributable, and
+  # zizmor's cache-poisoning audit is about exactly that.
+  #
+  # Code signing (task C3, desktop/README.md "Code signing") goes through
+  # SignPath, which signs what it downloads from this run's artifacts: a file
+  # is uploaded, signed and brought back. SignPath cannot open an NSIS
+  # installer, so that happens twice. Monize.exe is signed first and the
+  # installer is rebuilt around it; then the installer itself is signed and
+  # the updater's files are rewritten to match it. The SignPath settings are
+  # repository variables and a secret; a fork has none and builds unsigned.
+  desktop-windows:
+    name: Desktop Windows Installer
+    runs-on: windows-latest
+    needs: [desktop, prepare-release, prepare-preview]
+    if: >-
+      !cancelled() && needs.desktop.result == 'success' && (
+        needs.prepare-release.result == 'success' ||
+        needs.prepare-preview.result == 'success' ||
+        (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
+      )
+    # About 35 minutes of build and smoke test, plus up to 60 for each of the
+    # two signing requests (the release policy needs a manual approval for each).
+    timeout-minutes: 160
+    permissions:
+      contents: read
+      actions: read # the SignPath action reads this job's details and its artifacts
+    outputs:
+      version: ${{ steps.installer-version.outputs.version }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      # Before the checkout, which uses the git CLI and so reads this config.
+      # Git for Windows on the image sets core.autocrlf=true: every file would arrive
+      # with CRLF, which breaks backend/scripts/convert-help-images.sh under
+      # `sh` (the staging step runs it), fails every line of `npm run lint`
+      # (prettier's endOfLine) and changes what the guard specs read from the
+      # Dockerfiles and backend/docker-entrypoint.sh. The repository has no
+      # .gitattributes; LF everywhere is what every other job checks out.
+      - name: Check out with LF line endings and long paths
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+          git config --global core.longpaths true
+      # The revision the images are built from (REL-003): prepare-release and
+      # prepare-preview both record github.sha as git_sha, and this checks out
+      # that commit by name and refuses anything else.
+      - uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check the revision
+        env:
+          GATED_SHA: ${{ needs.prepare-release.outputs.git_sha || needs.prepare-preview.outputs.git_sha || github.sha }}
+        run: |
+          $head = (git rev-parse HEAD).Trim()
+          if ($head -ne $env:GATED_SHA) { throw "checked out $head, but the gated revision is $env:GATED_SHA" }
+
+      # Before the build, so a missing setting fails in seconds rather than
+      # after it. The policy decides the certificate: test-signing until
+      # SignPath Foundation grants the release certificate, then
+      # release-signing.
+      - name: Check the SignPath settings
+        if: github.repository_owner == 'kenlasko'
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          SIGNPATH_SIGNING_POLICY_SLUG: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+        run: |
+          $missing = @('SIGNPATH_API_TOKEN', 'SIGNPATH_ORGANIZATION_ID', 'SIGNPATH_PROJECT_SLUG', 'SIGNPATH_SIGNING_POLICY_SLUG' |
+            Where-Object { -not [Environment]::GetEnvironmentVariable($_) })
+          if ($missing.Count -gt 0) {
+            throw "SignPath is not configured: set $($missing -join ', ') (the token is a secret, the others are variables; desktop/README.md, `"Code signing`")"
+          }
+          Write-Host "Signing through SignPath project $env:SIGNPATH_PROJECT_SLUG, policy $env:SIGNPATH_SIGNING_POLICY_SLUG"
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      # The version the installer, the backend and the frontend report, set
+      # before anything is built (the frontend inlines it). The same
+      # `npm version` the image builds run, with no commit: the release job
+      # owns the bump commit. A beta adds the run number to the images'
+      # <next patch>-beta so each beta sorts after the one before it, which is
+      # what lets an installed beta update to the next one. A branch build
+      # keeps package.json's version.
+      - name: Set the installer version
+        id: installer-version
+        env:
+          RELEASE_VERSION: ${{ needs.prepare-release.outputs.version }}
+          PREVIEW_VERSION: ${{ needs.prepare-preview.outputs.version }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          if ($env:RELEASE_VERSION) { $version = $env:RELEASE_VERSION }
+          elseif ($env:PREVIEW_VERSION) { $version = "$($env:PREVIEW_VERSION).$($env:RUN_NUMBER)" }
+          else { $version = (Get-Content -Raw desktop/package.json | ConvertFrom-Json).version }
+          foreach ($dir in 'backend', 'frontend', 'desktop') {
+            Push-Location $dir
+            npm version $version --no-git-tag-version --allow-same-version
+            $code = $LASTEXITCODE
+            Pop-Location
+            if ($code -ne 0) { throw "npm version $version failed in $dir" }
+          }
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Installer version: $version"
+
+      # cwebp is the only build tool the image lacks (desktop/README.md). From
+      # the libwebp project's own release zip rather than Chocolatey: one
+      # download from the project's bucket, no community package and no
+      # Chocolatey outage in the path, and the version and the bytes are both
+      # pinned here. The SHA-256 is of the zip whose detached signature
+      # (libwebp-1.6.0-windows-x64.zip.asc) verifies against the WebP release
+      # signing key, fingerprint 6B0E 6B70 976D E303 EDF2 F601 F9C3 D6BD B823
+      # 2B5D. To move to a later release, verify its .asc the same way and
+      # replace both values.
+      - name: Install cwebp (libwebp 1.6.0)
+        env:
+          LIBWEBP_VERSION: 1.6.0
+          LIBWEBP_SHA256: 48886f506b21f62e4661f0f4cbfca19800897c385128e8902542d29a950c93f1
+        run: |
+          $name = "libwebp-$env:LIBWEBP_VERSION-windows-x64"
+          $zip = Join-Path $env:RUNNER_TEMP "$name.zip"
+          Invoke-WebRequest -Uri "https://storage.googleapis.com/downloads.webmproject.org/releases/webp/$name.zip" -OutFile $zip -MaximumRetryCount 3 -RetryIntervalSec 10
+          $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
+          if ($actual -ne $env:LIBWEBP_SHA256) {
+            throw "$name.zip has SHA-256 $actual, expected $env:LIBWEBP_SHA256"
+          }
+          Expand-Archive -LiteralPath $zip -DestinationPath $env:RUNNER_TEMP
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value (Join-Path $env:RUNNER_TEMP "$name\bin")
+
+      # What the staging step spawns by name, resolved the way it will be:
+      # cwebp (above), `sh` from Git for Windows (Git\bin, on the image's PATH
+      # already; added here only if a future image drops it) and vswhere, which
+      # finds the Visual C++ runtime the installer carries beside PostgreSQL.
+      - name: Check the build tools
+        run: |
+          if (-not (Get-Command -Name sh -CommandType Application -ErrorAction SilentlyContinue)) {
+            $gitBin = Join-Path $env:ProgramFiles 'Git\bin'
+            if (-not (Test-Path -LiteralPath (Join-Path $gitBin 'sh.exe'))) { throw "no sh.exe on PATH or in $gitBin" }
+            Add-Content -LiteralPath $env:GITHUB_PATH -Value $gitBin
+            $env:PATH = "$gitBin;$env:PATH"
+          }
+          Get-Command -Name sh, cwebp -CommandType Application | Format-Table -Property Name, Source -AutoSize
+          & cwebp -version
+          if ($LASTEXITCODE -ne 0) { throw "cwebp -version exited with $LASTEXITCODE" }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          if (-not (Test-Path -LiteralPath $vswhere)) { throw "vswhere.exe is missing: $vswhere" }
+          & $vswhere -products '*' -property installationPath
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm ci
+      - name: Build the backend
+        working-directory: backend
+        # The same heap backend/Dockerfile gives `nest build`.
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: npm run build
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Build the frontend
+        working-directory: frontend
+        run: npm run build
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+      - name: Lint the desktop package
+        working-directory: desktop
+        run: npm run lint
+      - name: Test the desktop package
+        working-directory: desktop
+        run: npm test
+      # The PostgreSQL runner against the Windows binaries, before they are
+      # packaged: a failure here names the runner, not the installer.
+      - name: Smoke-test the PostgreSQL runner
+        working-directory: desktop
+        run: npm run smoke:postgres
+      # typecheck, build, stage --require-webp, electron-builder --win
+      # --publish never. Unsigned. When signing, what this pass is for is
+      # release/win-unpacked, the application the installer packs; its
+      # installer is rebuilt below. A `--dir` build would be quicker but
+      # does not write resources/app-update.yml, and without it the
+      # installed app never looks for updates.
+      - name: Build the installer
+        working-directory: desktop
+        run: npm run dist
+
+      - name: Upload Monize.exe for signing
+        id: unsigned-exe
+        if: github.repository_owner == 'kenlasko'
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: monize-exe-unsigned
+          path: desktop/release/win-unpacked/Monize.exe
+          if-no-files-found: error
+          retention-days: 1
+      # desktop/signpath/monize-exe.xml is the artifact configuration.
+      - name: Sign Monize.exe
+        if: github.repository_owner == 'kenlasko'
+        uses: signpath/github-action-submit-signing-request@f6d04783b4569d051e0c80105fe66e82819d0092 # v3.0
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: monize-exe
+          github-artifact-id: ${{ steps.unsigned-exe.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: ${{ runner.temp }}/signed-exe
+
+      # The same application with the signed Monize.exe in it, packed again by
+      # electron-builder with no build or staging step. The first pass's
+      # installer and feed file are removed first, so nothing unsigned is
+      # left for a later step to pick up.
+      - name: Rebuild the installer around the signed Monize.exe
+        if: github.repository_owner == 'kenlasko'
+        working-directory: desktop
+        run: |
+          $signed = Join-Path $env:RUNNER_TEMP 'signed-exe/Monize.exe'
+          $sig = Get-AuthenticodeSignature -LiteralPath $signed
+          if ($null -eq $sig.SignerCertificate) { throw "SignPath returned a Monize.exe with no signature" }
+          Write-Host "Monize.exe: $($sig.Status), $($sig.SignerCertificate.Subject), $($sig.SignerCertificate.Thumbprint)"
+          Copy-Item -LiteralPath $signed -Destination release/win-unpacked/Monize.exe -Force
+          Get-ChildItem -LiteralPath release -File |
+            Where-Object { $_.Name -match '^(Monize-Setup-.*|latest\.yml|beta\.yml)$' } |
+            Remove-Item
+          npm run dist:prepackaged
+          if ($LASTEXITCODE -ne 0) { throw "electron-builder --prepackaged exited with $LASTEXITCODE" }
+
+      - name: Upload the installer for signing
+        id: unsigned-installer
+        if: github.repository_owner == 'kenlasko'
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: monize-installer-unsigned
+          path: desktop/release/Monize-Setup-*.exe
+          if-no-files-found: error
+          retention-days: 1
+      # desktop/signpath/monize-installer.xml is the artifact configuration.
+      - name: Sign the installer
+        if: github.repository_owner == 'kenlasko'
+        uses: signpath/github-action-submit-signing-request@f6d04783b4569d051e0c80105fe66e82819d0092 # v3.0
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: monize-installer
+          github-artifact-id: ${{ steps.unsigned-installer.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: ${{ runner.temp }}/signed-installer
+
+      # Signing appended the signature to the installer, so the sha512 and
+      # size in latest.yml (or beta.yml) and the blockmap no longer match it;
+      # electron-updater would refuse the download. scripts/signed-update-info.mjs
+      # refuses an installer without a signature and rewrites both.
+      - name: Put the signed installer in place
+        if: github.repository_owner == 'kenlasko'
+        working-directory: desktop
+        run: |
+          $signed = @(Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'signed-installer') -Filter 'Monize-Setup-*.exe' -File)
+          if ($signed.Count -ne 1) { throw "expected one signed Monize-Setup-*.exe from SignPath, found $($signed.Count)" }
+          if (-not (Test-Path -LiteralPath (Join-Path release $signed[0].Name))) { throw "SignPath returned $($signed[0].Name), which this build did not make" }
+          Copy-Item -LiteralPath $signed[0].FullName -Destination release -Force
+          $installer = Get-AuthenticodeSignature -LiteralPath (Join-Path release $signed[0].Name)
+          $app = Get-AuthenticodeSignature -LiteralPath release/win-unpacked/Monize.exe
+          foreach ($sig in $installer, $app) {
+            if ($null -eq $sig.SignerCertificate) { throw "$($sig.Path) has no signature" }
+            Write-Host "$(Split-Path -Leaf $sig.Path): $($sig.Status), $($sig.SignerCertificate.Subject), $($sig.SignerCertificate.Thumbprint)"
+          }
+          if ($installer.SignerCertificate.Thumbprint -ne $app.SignerCertificate.Thumbprint) {
+            throw "the installer and Monize.exe were signed with different certificates"
+          }
+          npm run signed-update-info
+          if ($LASTEXITCODE -ne 0) { throw "signed-update-info exited with $LASTEXITCODE" }
+
+      # A data directory with a space in its name, as under a profile named
+      # "First Last"; the script removes it after a pass and keeps it, with
+      # its logs, after a failure. It sits under the user's profile, as the
+      # real one does. The first run kept it on the work drive and initdb
+      # exited 1 within 200 ms there; the suspected cause is that the runner
+      # account is an elevated administrator, so initdb re-executes under a
+      # restricted token that cannot write where only Administrators may.
+      - name: Install, run and uninstall the installer
+        timeout-minutes: 30
+        run: |
+          $dataDir = Join-Path $env:USERPROFILE 'monize smoke data'
+          $installer = @(Get-ChildItem -Path desktop/release -Filter 'Monize-Setup-*.exe' -File | Where-Object { $_.Extension -ieq '.exe' })
+          if ($installer.Count -ne 1) { throw "expected one Monize-Setup-*.exe in desktop/release, found $($installer.Count)" }
+          pwsh -NoProfile -File desktop/scripts/smoke-install.ps1 -Installer $installer[0].FullName -DataDir $dataDir
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload the smoke test's logs
+        if: failure()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: desktop-windows-smoke-logs
+          path: ~/monize smoke data/logs/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      # Only an installer that passed the smoke test. The release job and
+      # windows-beta attach exactly these files. The updater reads
+      # latest.yml for a release and beta.yml for a beta (electron-builder
+      # names the file after the version's prerelease channel), so both
+      # patterns are listed and whichever exists is uploaded.
+      - name: Upload the installer
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: monize-windows-installer
+          path: |
+            desktop/release/Monize-Setup-*.exe
+            desktop/release/Monize-Setup-*.exe.blockmap
+            desktop/release/latest.yml
+            desktop/release/beta.yml
+          if-no-files-found: error
+          retention-days: 7
 
   # Resolve the release version and shared build metadata ONCE, so the parallel
   # backend/frontend build jobs below stamp identical version/date/sha values.
@@ -852,14 +1497,16 @@ jobs:
     # Manual-only: this is the release step (version bump, tag, signed images,
     # SBOM/provenance attestations, Trivy scan). Triggered from the Actions tab
     # rather than on every push, so merges to main don't auto-publish.
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.run_type == 'release'
     needs:
       [
         backend-lint,
         backend-unit-tests,
+        backend-coverage,
         backend-integration-tests,
         frontend-lint,
         frontend-unit-tests,
+        frontend-coverage,
         npm-audit,
         bearer-scan,
         dockerfile-lint,
@@ -869,6 +1516,7 @@ jobs:
         env-doc-check,
         e2e-tests,
         helm-chart,
+        desktop,
       ]
     permissions:
       contents: read
@@ -991,6 +1639,11 @@ jobs:
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@06116385d9baf250c9f4dcb4858b16962ea869c3 # v4.1.0
+        # Pull binfmt via mirror.gcr.io, not Docker Hub: the action's default
+        # (docker.io/tonistiigi/binfmt:latest) is an anonymous Docker Hub pull
+        # that fails with 429 Too Many Requests on shared runner IPs.
+        with:
+          image: mirror.gcr.io/tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
@@ -1101,7 +1754,23 @@ jobs:
   release:
     name: Commit Version & Release
     runs-on: ubuntu-latest
-    needs: [prepare-release, build-and-push]
+    # desktop-windows too: a release carries its Windows installer, so a
+    # failed Windows build stops the release (no bump commit, no tag) the same
+    # way a failed image leg does.
+    #
+    # The `if:` names every need's result under `!cancelled()`, as
+    # windows-beta does, instead of leaning on the implicit `success()`. That
+    # default also looks past the direct needs to desktop-windows's own:
+    # prepare-preview is skipped on every release dispatch, so the plain
+    # default would skip this job after every leg had passed. A failed or
+    # skipped need still stops the release.
+    needs: [prepare-release, build-and-push, desktop-windows]
+    if: >-
+      !cancelled() &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.run_type == 'release' &&
+      needs.prepare-release.result == 'success' &&
+      needs.build-and-push.result == 'success' &&
+      needs.desktop-windows.result == 'success'
     permissions:
       contents: write # to push the version-bump commit and create the GitHub release
     steps:
@@ -1126,7 +1795,7 @@ jobs:
           node-version: 24
           package-manager-cache: false
 
-      # Re-apply the resolved version to both package.json files (kept in
+      # Re-apply the resolved version to all three package.json files (kept in
       # lockstep) and commit it. Deterministic: the version was decided in
       # prepare-release.
       - name: Bump version
@@ -1135,6 +1804,7 @@ jobs:
         run: |
           cd backend  && npm version "$VERSION" --no-git-tag-version --allow-same-version && cd ..
           cd frontend && npm version "$VERSION" --no-git-tag-version --allow-same-version && cd ..
+          cd desktop  && npm version "$VERSION" --no-git-tag-version --allow-same-version && cd ..
 
       # Pushes the version bump directly to protected main. The push is
       # authenticated with RELEASE_TOKEN (admin PAT, wired in via the checkout
@@ -1145,7 +1815,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add backend/package.json backend/package-lock.json frontend/package.json frontend/package-lock.json
+          git add backend/package.json backend/package-lock.json frontend/package.json frontend/package-lock.json desktop/package.json desktop/package-lock.json
           git commit -m "chore: bump version to ${VERSION} [skip ci]"
           git pull --rebase
           git push
@@ -1181,20 +1851,56 @@ jobs:
             echo "Release notes: GitHub auto-generated (no input or notes file found)"
           fi
 
+      # The installer desktop-windows built and smoke-tested from the gated
+      # revision, stamped with this version. electron-updater on an installed
+      # copy reads latest.yml from the newest release and downloads the
+      # installer it names, so all three files go on the release.
+      - name: Download the Windows installer
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: monize-windows-installer
+          path: ${{ runner.temp }}/windows-installer
+
+      - name: Check the Windows installer
+        env:
+          VERSION: ${{ needs.prepare-release.outputs.version }}
+          BUILT_VERSION: ${{ needs.desktop-windows.outputs.version }}
+          DIR: ${{ runner.temp }}/windows-installer
+        run: |
+          if [ "$BUILT_VERSION" != "$VERSION" ]; then
+            echo "::error::The Windows installer is $BUILT_VERSION, the release is $VERSION"
+            exit 1
+          fi
+          for file in "Monize-Setup-${VERSION}.exe" "Monize-Setup-${VERSION}.exe.blockmap" latest.yml; do
+            if [ ! -f "$DIR/$file" ]; then
+              echo "::error::The Windows installer artifact has no $file"
+              exit 1
+            fi
+          done
+          grep -qx "version: ${VERSION}" "$DIR/latest.yml" || { echo "::error::latest.yml does not name ${VERSION}"; exit 1; }
+
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.prepare-release.outputs.version }}
           NOTES_PATH: ${{ steps.notes.outputs.path }}
+          DIR: ${{ runner.temp }}/windows-installer
         run: |
+          ASSETS=(
+            "$DIR/Monize-Setup-${VERSION}.exe"
+            "$DIR/Monize-Setup-${VERSION}.exe.blockmap"
+            "$DIR/latest.yml"
+          )
           if [ -n "$NOTES_PATH" ]; then
             gh release create "v${VERSION}" \
               --title "v${VERSION}" \
-              --notes-file "$NOTES_PATH"
+              --notes-file "$NOTES_PATH" \
+              "${ASSETS[@]}"
           else
             gh release create "v${VERSION}" \
               --title "v${VERSION}" \
-              --generate-notes
+              --generate-notes \
+              "${ASSETS[@]}"
           fi
 
   # ---------------------------------------------------------------------------
@@ -1240,16 +1946,18 @@ jobs:
   prepare-preview:
     name: Prepare Preview
     runs-on: ubuntu-latest
-    # Runs on a push to main (a merge) only. The manual release dispatch is
-    # handled by prepare-release instead, and a PR publishes nothing.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Runs on a manual post-merge dispatch from main only. The release dispatch
+    # is handled by prepare-release instead, and a PR publishes nothing.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.run_type == 'post-merge'
     needs:
       [
         backend-lint,
         backend-unit-tests,
+        backend-coverage,
         backend-integration-tests,
         frontend-lint,
         frontend-unit-tests,
+        frontend-coverage,
         npm-audit,
         bearer-scan,
         dockerfile-lint,
@@ -1356,6 +2064,11 @@ jobs:
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@06116385d9baf250c9f4dcb4858b16962ea869c3 # v4.1.0
+        # Pull binfmt via mirror.gcr.io, not Docker Hub: the action's default
+        # (docker.io/tonistiigi/binfmt:latest) is an anonymous Docker Hub pull
+        # that fails with 429 Too Many Requests on shared runner IPs.
+        with:
+          image: mirror.gcr.io/tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
@@ -1411,24 +2124,134 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # Runs the Playwright suite against a full stack (postgres + backend +
-  # frontend) brought up via docker-compose.e2e.yml. Runs chromium + firefox.
-  # Gates releases: build-and-push lists this job in its needs, so a red E2E
-  # run blocks the container build/push. Retries (2 in CI) absorb flakiness.
+  # The Windows beta: the installer desktop-windows built from this push to
+  # main, published as a GitHub prerelease tagged v<next patch>-beta.<run>.
+  # There is one at a time: after the new one is up, every older Windows beta
+  # prerelease and its tag are deleted, so the Releases page and the download
+  # links always lead to the newest. Nothing here touches a full release:
+  # /releases/latest, which the website, the backend's update check and a
+  # stable install's updater read, never returns a prerelease. An installed
+  # beta follows prereleases (desktop/src/shell/version-policy.ts), reads
+  # beta.yml from this release and moves to the next beta or the next full
+  # release, whichever is newer.
+  #
+  # A light publish like build-preview: no version commit, no signing.
+  #
+  # The `if:` names both needs' results under `!cancelled()` instead of
+  # leaning on the implicit `success()`. That default also looks past the
+  # direct needs to desktop-windows's own: prepare-release is skipped on every
+  # push, so the plain condition skipped this job even when the installer
+  # built, and no beta was ever published.
+  windows-beta:
+    name: Publish Windows Beta
+    runs-on: ubuntu-latest
+    needs: [prepare-preview, desktop-windows]
+    if: >-
+      !cancelled() &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.run_type == 'post-merge' &&
+      needs.prepare-preview.result == 'success' &&
+      needs.desktop-windows.result == 'success'
+    permissions:
+      contents: write # to create the beta prerelease and delete the one it replaces
+    steps:
+      - name: Download the Windows installer
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: monize-windows-installer
+          path: ${{ runner.temp }}/windows-installer
+
+      - name: Publish the beta prerelease
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          VERSION: ${{ needs.desktop-windows.outputs.version }}
+          DIR: ${{ runner.temp }}/windows-installer
+        run: |
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$'; then
+            echo "::error::'$VERSION' is not a Windows beta version"
+            exit 1
+          fi
+          TAG="v${VERSION}"
+          shopt -s nullglob
+          ASSETS=("$DIR"/Monize-Setup-*.exe "$DIR"/Monize-Setup-*.exe.blockmap "$DIR"/*.yml)
+          if [ ! -f "$DIR/Monize-Setup-${VERSION}.exe" ]; then
+            echo "::error::The artifact has no Monize-Setup-${VERSION}.exe"
+            exit 1
+          fi
+          {
+            echo "A preview of the next Monize release for Windows, built from ${SHA} on main."
+            echo
+            echo "Betas are not tested as much as releases. Back up first (Settings > Backup) and keep your recovery key. An installed beta updates itself to the next beta or the next release, whichever is newer."
+            echo
+            echo "Download Monize-Setup-${VERSION}.exe below. Windows SmartScreen may warn about it until the installer's certificate has built up a reputation: choose More info, then Run anyway."
+          } > "$RUNNER_TEMP/beta-notes.md"
+          gh release create "$TAG" \
+            --repo "$REPO" \
+            --prerelease \
+            --target "$SHA" \
+            --title "Windows beta ${VERSION}" \
+            --notes-file "$RUNNER_TEMP/beta-notes.md" \
+            "${ASSETS[@]}"
+          # Only now that the new one is up: one Windows beta at a time. A
+          # failed delete fails the job, so a leftover beta is seen, not kept.
+          OLD_TAGS=$(gh release list --repo "$REPO" --limit 200 --json tagName,isPrerelease \
+            --jq '.[] | select(.isPrerelease) | .tagName' |
+            { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$' || true; })
+          for old in $OLD_TAGS; do
+            if [ "$old" != "$TAG" ]; then
+              gh release delete "$old" --repo "$REPO" --yes --cleanup-tag
+            fi
+          done
+
+  # Build the application images once for Playwright, Lighthouse, and the
+  # bundle-size report. Jobs running the app start isolated stacks and pull
+  # the third-party images they need (postgres, nginx).
+  test-images:
+    name: Test Images
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
+        with:
+          persist-credentials: false
+      # Builds monize-e2e-backend:local and monize-e2e-frontend:local, the names
+      # docker-compose.e2e.yml pins; backend-2 reuses the backend image.
+      - name: Build application images
+        run: docker compose -f docker-compose.e2e.yml build
+      - name: Save application images
+        shell: bash
+        run: |
+          docker save monize-e2e-backend:local monize-e2e-frontend:local \
+            | zstd -T0 -3 -o "$RUNNER_TEMP/test-images.tar.zst"
+          ls -lh "$RUNNER_TEMP/test-images.tar.zst"
+      - name: Upload application images
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: test-images
+          path: ${{ runner.temp }}/test-images.tar.zst
+          # Already zstd-compressed; a second pass would only cost time.
+          compression-level: 0
+          retention-days: 1
+
+  # Gates publishing through prepare-release and prepare-preview. Retries
+  # (2 in CI) absorb flakiness.
   e2e-tests:
     name: E2E Tests (shard ${{ matrix.shard }}/4${{ matrix.cluster == 'true' && ', cluster' || '' }})
     runs-on: ubuntu-latest
     # The backend/frontend unit-test gate. The browsers come from the pinned
     # Playwright image (scripts/e2e-playwright.sh), so no job has to warm a
     # browser cache first.
-    needs: [backend-unit-tests, frontend-unit-tests]
+    needs: [backend-unit-tests, backend-coverage, frontend-unit-tests, frontend-coverage, test-images]
     # Shard across 4 runners. Each shard brings up its OWN isolated stack
     # (postgres + backend + frontend, plus a second backend and a load balancer
     # on the cluster shard) below, so there is no shared database state between
-    # shards. Within a shard Playwright still runs serially
-    # (workers: 1 in playwright.config.ts), preserving the existing ordering
-    # guarantees (e.g. zz-danger-zone last). fail-fast: false lets every shard
-    # finish so we see all failures, not just the first shard to go red.
+    # shards. Within a shard Playwright runs two workers over individually
+    # scheduled tests (fullyParallel in playwright.config.ts): every test
+    # registers its own user, so none depends on another's order.
+    # fail-fast: false lets every shard finish so we see all failures, not just
+    # the first shard to go red.
     strategy:
       fail-fast: false
       matrix:
@@ -1437,8 +2260,9 @@ jobs:
           # One shard runs the SAME suite against two backend replicas behind a
           # round-robin load balancer with no affinity (docker-compose.e2e.yml,
           # profile `cluster`). It is the only place the product is exercised as
-          # a cluster, and it also runs tests/cluster.spec.ts, which is skipped
-          # everywhere else because one backend makes it true for the wrong
+          # a cluster, and it also runs tests/cluster.spec.ts (the `cluster`
+          # Playwright project, defined only under E2E_CLUSTER=multi), which no
+          # other run includes because one backend makes it true for the wrong
           # reason. The other three shards are byte-for-byte what they were.
           - shard: 4
             cluster: 'true'
@@ -1462,11 +2286,20 @@ jobs:
         with:
           node-version: 24
 
+      # Built once by the test-images job; loaded here under the names
+      # docker-compose.e2e.yml pins, so `up --no-build` below starts them as is.
+      - name: Download application images
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-images
+          path: ${{ runner.temp }}
+
+      - name: Load application images
+        shell: bash
+        run: zstd -d -c "$RUNNER_TEMP/test-images.tar.zst" | docker load
+
       # No Docker Hub login: the images come from mirror.gcr.io, Google's mirror
       # of the official images (Dockerfiles, docker-compose.e2e.yml).
-      - name: Build application images
-        run: docker compose -f docker-compose.e2e.yml build
-
       - name: Pull third-party images
         # One image at a time with a back-off: compose pulls in parallel and fails
         # the job on the first 429 (scripts/pull-ci-images.sh).
@@ -1478,7 +2311,7 @@ jobs:
         run: scripts/e2e-playwright.sh pull
 
       - name: Start application stack
-        run: docker compose -f docker-compose.e2e.yml up -d --wait --wait-timeout "$E2E_WAIT_TIMEOUT"
+        run: docker compose -f docker-compose.e2e.yml up -d --no-build --wait --wait-timeout "$E2E_WAIT_TIMEOUT"
 
       - name: Install E2E dependencies
         working-directory: e2e
@@ -1501,13 +2334,12 @@ jobs:
           path: e2e/playwright-push-report/
           retention-days: 7
 
-      # Before the sharded run: zz-danger-zone.spec.ts deletes the shared admin
-      # account, and a cluster check that ran after it would be asserting
-      # against a stack the suite had already torn down half of.
+      # Before the sharded run, so the cluster checks see a stack no other test
+      # has loaded yet.
       #
-      # --project=chromium because every test in the file drives the API
-      # directly and never opens a page; a second browser would double the run
-      # and prove nothing.
+      # The `cluster` project is Chromium only: every test in the file drives
+      # the API directly and never opens a page, so a second browser would
+      # double the run and prove nothing.
       - name: Run cluster tests (CLUSTER_MODE=multi)
         if: matrix.cluster == 'true'
         timeout-minutes: 10
@@ -1516,17 +2348,22 @@ jobs:
           E2E_CLUSTER: multi
           E2E_LB_URL: http://localhost:3002
           CI: 'true'
-        run: scripts/e2e-playwright.sh npx playwright test tests/cluster.spec.ts --project=chromium
+        run: scripts/e2e-playwright.sh npx playwright test --project=cluster
 
+      # Pull requests run Chromium alone; Firefox doubled the suite's time.
+      # Manual runs (post-merge and release) run both browsers, and a pull request labelled `e2e:firefox` opts back in.
+      # A Firefox-only regression a pull request misses is caught on the manual run.
       - name: Run E2E tests
-        timeout-minutes: 30
+        timeout-minutes: 40
         env:
           BASE_URL: http://localhost:3001
           CI: 'true'
           SHARD: ${{ matrix.shard }}
+          E2E_PROJECTS: ${{ (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'e2e:firefox')) && '--project=chromium' || '--project=chromium --project=firefox' }}
         run: |
           set -o pipefail
-          scripts/e2e-playwright.sh npx playwright test --shard="${SHARD}/4" --max-failures=5 2>&1 | tee /tmp/pw-output.txt
+          # shellcheck disable=SC2086 # E2E_PROJECTS is two words on purpose
+          scripts/e2e-playwright.sh npx playwright test $E2E_PROJECTS --shard="${SHARD}/4" --max-failures=5 2>&1 | tee /tmp/pw-output.txt
 
       - name: Upload Playwright report
         if: always()
@@ -1587,4 +2424,69 @@ jobs:
 
       - name: Stop services
         if: always()
+        run: docker compose -f docker-compose.e2e.yml down -v
+
+  # Audit public routes on pull requests, alongside Playwright.
+  lighthouse:
+    name: Lighthouse audit
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    needs: test-images
+    permissions:
+      contents: read
+      pull-requests: write # so treosh/lighthouse-ci-action can comment audit summaries on the PR
+    steps:
+      - uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Check Lighthouse paths
+        id: lighthouse-paths
+        # HEAD is the PR merge commit. Its first parent is the base revision
+        # used for that merge, so the diff covers the PR's changes only.
+        run: |
+          changed_paths=$(git diff --name-only HEAD^1 HEAD -- frontend/ backend/ docker-compose.e2e.yml .github/workflows/ci.yml)
+          if [[ -n "$changed_paths" ]]; then
+            echo 'audit=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        if: steps.lighthouse-paths.outputs.audit == 'true'
+        with:
+          node-version: 24
+
+      - name: Download application images
+        if: steps.lighthouse-paths.outputs.audit == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-images
+          path: ${{ runner.temp }}
+
+      - name: Load application images
+        if: steps.lighthouse-paths.outputs.audit == 'true'
+        shell: bash
+        run: zstd -d -c "$RUNNER_TEMP/test-images.tar.zst" | docker load
+
+      - name: Pull third-party images
+        if: steps.lighthouse-paths.outputs.audit == 'true'
+        run: scripts/pull-ci-images.sh -f docker-compose.e2e.yml
+
+      - name: Start application stack
+        if: steps.lighthouse-paths.outputs.audit == 'true'
+        run: docker compose -f docker-compose.e2e.yml up -d --no-build --wait --wait-timeout 600
+
+      - name: Run Lighthouse CI
+        if: steps.lighthouse-paths.outputs.audit == 'true'
+        uses: treosh/lighthouse-ci-action@512cc908a55bfb0ad231facca52adf3d3a651df4 # v12
+        with:
+          urls: |
+            http://localhost:3001/login
+            http://localhost:3001/forgot-password
+          configPath: ./.github/lighthouse/lighthouserc.json
+          uploadArtifacts: true
+          temporaryPublicStorage: false
+
+      - name: Stop services
+        if: always() && steps.lighthouse-paths.outputs.audit == 'true'
         run: docker compose -f docker-compose.e2e.yml down -v

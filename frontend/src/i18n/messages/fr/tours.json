@@ -9,7 +9,8 @@
     "stepCounter": "{current} sur {total}",
     "skippedTitle": "Visite terminée",
     "skippedBody": "Certaines étapes ont été ignorées car leur écran ou leur contrôle n'était pas disponible. Vous pouvez refaire la visite à tout moment depuis les Paramètres.",
-    "move": "Déplacer cette carte — faites-la glisser ou déplacez-la avec les touches fléchées"
+    "move": "Déplacer cette carte — faites-la glisser ou déplacez-la avec les touches fléchées",
+    "readGuide": "Lire le guide complet"
   },
   "offer": {
     "heading": "Faire une visite rapide",
@@ -68,7 +69,7 @@
         },
         "dashboard": {
           "title": "Votre tableau de bord",
-          "body": "Voici votre tableau de bord. Utilisez le bouton **Personnaliser** en haut à droite pour réorganiser ou masquer les widgets, afin que les résumés qui vous intéressent restent bien en haut."
+          "body": "Voici votre tableau de bord. Choisissez l'engrenage **Personnaliser** à côté du message d'accueil pour l'organiser : déplacez ou retirez les widgets là où ils se trouvent, choisissez **Ajouter un widget** pour en ajouter et **Terminé** pour conserver la disposition."
         },
         "tools": {
           "title": "Le menu Outils",
@@ -470,7 +471,7 @@
           },
           "dashboardWidget": {
             "title": "Voir ce qui expire sur le tableau de bord",
-            "body": "Choisissez **Personnaliser** et activez **Garanties bientôt expirées**. Le widget liste les prochaines garanties à expirer, et son titre ouvre la page Garanties."
+            "body": "Choisissez **Personnaliser**, puis **Ajouter un widget**, sélectionnez **Garanties bientôt expirées** et choisissez **Terminé**. Le widget liste les prochaines garanties à expirer, et son titre ouvre la page Garanties."
           },
           "reminders": {
             "title": "Des rappels avant la fin de la couverture",
@@ -552,6 +553,259 @@
           }
         }
       }
+    },
+    "v1_21_0": {
+      "commandPalette": {
+        "title": "Palette de commandes",
+        "steps": {
+          "welcome": {
+            "title": "Tout trouver depuis un seul champ",
+            "body": "La palette de commandes recherche en une fois dans vos comptes, bénéficiaires, catégories, factures, titres, rapports, paramètres, transactions et dans le guide de l'utilisateur, depuis n'importe quel écran. Elle se pilote au clavier, cette visite est donc destinée à un ordinateur."
+          },
+          "openPalette": {
+            "title": "Ouvrir la palette",
+            "body": "Appuyez sur **Ctrl+K** (**Cmd+K** sur un Mac). La visite continue dès que la palette s'ouvre."
+          },
+          "searchBox": {
+            "title": "Saisissez ce que vous cherchez",
+            "body": "Essayez un bénéficiaire, un compte, un rapport comme **Valeur nette** ou un paramètre comme **Devises**. Les résultats se mettent à jour pendant la saisie, et les transactions ainsi que les sections du guide sont aussi recherchées."
+          },
+          "results": {
+            "title": "Se déplacer et ouvrir",
+            "body": "Utilisez les flèches **Haut** et **Bas** pour vous déplacer et **Enter** pour ouvrir un résultat. **Tab** passe aux actions, et **Ctrl+Enter** (**Cmd+Enter** sur un Mac) lance une nouvelle transaction pour le bénéficiaire le plus proche."
+          },
+          "closePalette": {
+            "title": "Fermer la palette",
+            "body": "Cliquez sur **esc** pour la fermer pour l'instant. En dehors de cette visite, la touche **Esc** fait la même chose."
+          },
+          "done": {
+            "title": "Un raccourci à retenir",
+            "body": "Appuyez sur **Ctrl+K** chaque fois que vous voulez aller quelque part. Au-dessus d'une boîte de dialogue ouverte, elle recherche plutôt dans le guide. Sur un téléphone, utilisez la recherche de l'en-tête. Rejouez cette visite à tout moment depuis **Paramètres**, dans **Visites guidées**."
+          }
+        }
+      },
+      "inAppHelp": {
+        "title": "L'aide dans l'application",
+        "steps": {
+          "welcome": {
+            "title": "Le guide de l'utilisateur, à côté de votre travail",
+            "body": "Le guide de l'utilisateur de Monize s'ouvre désormais dans l'application, à côté de la page où vous êtes, avec des captures d'écran dans votre thème. Il est fourni avec votre Monize et fonctionne donc hors ligne. Cette visite montre où le trouver."
+          },
+          "pageHelp": {
+            "title": "Ouvrir l'aide de cette page",
+            "body": "Cliquez sur le **?** à côté du titre de la page. Le guide s'ouvre à la section consacrée à cette page."
+          },
+          "panel": {
+            "title": "Lire à côté de la page",
+            "body": "Le panneau reste à côté de la page où vous étiez. **Sur cette page** liste les sections, et les liens vers d'autres pages du guide s'ouvrent ici. Sur un ordinateur, faites glisser le bord gauche du panneau pour l'élargir ou le rétrécir."
+          },
+          "panelControls": {
+            "title": "Commandes du panneau",
+            "body": "Avec **Retour** et **Avancer**, parcourez les pages ouvertes, utilisez **Rechercher** dans le guide, **Épinglez** le panneau pour qu'il reste ouvert sur d'autres pages, ou ouvrez la page sur monize.net. Cliquez sur **Fermer** (le **X**) pour continuer."
+          },
+          "helpMenu": {
+            "title": "Le menu Aide",
+            "body": "Le **?** de l'en-tête donne accès à l'aide de la page actuelle, à la recherche dans le guide, aux raccourcis clavier, à la visite de cette page et aux nouveautés. Vous pouvez aussi appuyer sur **?** partout où vous ne saisissez pas de texte pour rechercher dans le guide."
+          },
+          "learnMore": {
+            "title": "En savoir plus, là où vous en avez besoin",
+            "body": "Repérez **En savoir plus** dans les infobulles, sur les écrans vides et à côté de certains messages d'erreur. Chacun ouvre la section du guide qui l'explique."
+          },
+          "done": {
+            "title": "Posez vos questions avec vos mots",
+            "body": "L'assistant IA peut aussi répondre à des questions du type « comment faire... » à partir du guide et vous dire quelles sections il a utilisées. Rejouez cette visite à tout moment depuis **Paramètres**, dans **Visites guidées**."
+          }
+        }
+      },
+      "dashboardEdit": {
+        "title": "Organiser le tableau de bord",
+        "steps": {
+          "welcome": {
+            "title": "Organisez votre tableau de bord directement",
+            "body": "Vous déplacez, redimensionnez, ajoutez et retirez désormais des widgets directement sur le tableau de bord, et rien n'est enregistré tant que vous ne le décidez pas. Cette visite présente le mode édition."
+          },
+          "enterEdit": {
+            "title": "Entrer en mode édition",
+            "body": "Cliquez sur l'engrenage à côté du message d'accueil. La visite continue dès que le mode édition s'ouvre."
+          },
+          "editBar": {
+            "title": "La barre d'édition",
+            "body": "**Ajouter un widget** liste les widgets qui ne sont pas sur votre tableau de bord. **Réglages de l'en-tête** choisit ce que montre l'en-tête en haut, et **Réinitialiser par défaut** rétablit la disposition standard."
+          },
+          "arrange": {
+            "title": "Déplacer, redimensionner et retirer",
+            "body": "Faites glisser un widget par sa poignée (les six points) ou utilisez ses flèches. Sur un grand écran, **Largeur** et **Hauteur** modifient sa taille, ou faites glisser son coin inférieur droit. Le **X** le retire, et la tuile en pointillés **Ajouter un widget** en ajoute un. À vous d'essayer."
+          },
+          "finish": {
+            "title": "Le garder ou le remettre comme avant",
+            "body": "Cliquez sur **Terminé** pour enregistrer la disposition, ou sur **Annuler** pour la remettre comme avant. Votre disposition se synchronise sur vos appareils."
+          },
+          "done": {
+            "title": "Faites-en le vôtre",
+            "body": "Vous cherchez quelque chose de nouveau à ajouter ? Le widget **Anecdotes** affiche chaque jour un fait sur votre argent. Rejouez cette visite à tout moment depuis **Paramètres**, dans **Visites guidées**."
+          }
+        }
+      }
+    },
+    "v1_23_0": {
+      "taxReporting": {
+        "title": "Rapports fiscaux",
+        "steps": {
+          "welcome": {
+            "title": "Les rapports fiscaux, à votre façon",
+            "body": "Indiquez à Monize quelles catégories figurent dans votre déclaration, sur quel formulaire et quelle ligne va chacune, et quels comptes bénéficient d'un avantage fiscal. Le rapport **Résumé fiscal** additionne le tout pour votre année fiscale. Cette visite montre où se trouve chaque réglage."
+          },
+          "taxFormsCard": {
+            "title": "Formulaires et lignes fiscaux",
+            "body": "Dans **Outils**, **Impôts**, cette carte regroupe les formulaires fiscaux que vous remplissez. Monize ne fournit aucun formulaire, vous ajoutez donc ceux que vous produisez."
+          },
+          "formsAndLines": {
+            "title": "Les formulaires et leurs lignes",
+            "body": "Ajoutez un formulaire à gauche, comme **T1 General** ou **Schedule A**, puis choisissez-le pour ajouter ses lignes à droite, avec un numéro de ligne si le formulaire en a un. Chaque formulaire et chaque ligne indique combien de catégories l'utilisent. En supprimer un ne supprime jamais de catégorie ; la catégorie perd simplement le lien."
+          },
+          "suggest": {
+            "title": "Prenez de l'avance",
+            "body": "**Suggérer des catégories fiscales** liste les catégories de dépenses dont le nom semble lié aux impôts, comme les frais médicaux ou les dons de bienfaisance, qui ne figurent pas encore dans les rapports fiscaux. Rien ne change tant que vous n'avez pas coché celles que vous voulez et choisi **Inclure**."
+          },
+          "openCategory": {
+            "title": "Ouvrez une catégorie",
+            "body": "Cliquez sur **+ Nouvelle catégorie**, ou choisissez **Modifier** sur une catégorie existante. La visite continue dès que le formulaire s'ouvre."
+          },
+          "categoryTax": {
+            "title": "La section fiscale",
+            "body": "Cochez **Inclure dans les rapports fiscaux**, puis choisissez le **Traitement fiscal** : revenu imposable ou non imposable, déductible, crédit, impôt payé ou informatif. Une catégorie déductible ou de crédit peut ne déclarer qu'une partie de son montant grâce à **Pourcentage**. Cliquez sur **Ajouter une ligne de formulaire fiscal** pour chaque ligne de formulaire sur laquelle la catégorie est déclarée, puis choisissez dans cette rangée le **Formulaire fiscal** et la **Ligne du formulaire** (vous pouvez créer l'un ou l'autre ici même) ; utilisez **Exemplaire du formulaire** pour séparer des exemplaires distincts, par exemple un par immeuble locatif. Sur une catégorie parente, **Appliquer aux sous-catégories** recopie ces réglages vers le bas."
+          },
+          "closeCategory": {
+            "title": "Enregistrer ou annuler",
+            "body": "Cliquez sur **Créer la catégorie** ou **Mettre à jour la catégorie** pour conserver vos modifications, ou sur **Annuler** pour laisser la catégorie telle quelle."
+          },
+          "openAccount": {
+            "title": "Signalez vos comptes à avantage fiscal",
+            "body": "Choisissez **Modifier** sur un compte de retraite ou d'épargne, comme un REER, un IRA ou un HSA. L'interrupteur apparaît sur les comptes qui détiennent de l'argent, pas sur les cartes de crédit ni les prêts. La visite continue dès qu'il est à l'écran."
+          },
+          "taxAdvantaged": {
+            "title": "Avantage fiscal",
+            "body": "Activez cette option pour les comptes qui bénéficient d'un traitement fiscal. Un virement déductible ou de crédit, comme une cotisation à un REER, n'est compté que lorsque l'argent entre **dans** l'un de ces comptes ; un retrait n'est donc jamais compté comme une déduction."
+          },
+          "closeAccount": {
+            "title": "Enregistrer ou annuler",
+            "body": "Cliquez sur **Mettre à jour le compte** pour conserver la modification, ou sur **Annuler** pour laisser le compte tel quel."
+          },
+          "taxYearStart": {
+            "title": "Début de votre année fiscale",
+            "body": "Laissez **1er janvier** pour une année fiscale civile, ou choisissez une autre date de début, comme le 6 avril pour une année fiscale britannique. Le Résumé fiscal suit cette date."
+          },
+          "summaryToolbar": {
+            "title": "Le Résumé fiscal",
+            "body": "Dans **Rapports**, le **Résumé fiscal** couvre une année fiscale à la fois. Choisissez l'année ici, puis exportez-la en CSV ou en PDF pour la remettre à votre préparateur fiscal."
+          },
+          "summaryBody": {
+            "title": "Ce que montre le rapport",
+            "body": "Les totaux par traitement figurent en haut. En dessous, chaque section regroupe vos catégories par formulaire fiscal et ligne, avec un **Total**, le montant **Admissible** après tout pourcentage, et sous **Reçus**, le nombre de transactions auxquelles un reçu est joint. Cliquez sur une ligne ou une catégorie pour voir ses transactions, ou sur le nombre de reçus pour trouver celles auxquelles il manque encore un reçu."
+          },
+          "done": {
+            "title": "Prêt pour la saison des impôts",
+            "body": "Le Résumé fiscal est fourni à titre indicatif seulement : vérifiez-le par rapport à vos formulaires officiels. Rejouez cette visite à tout moment depuis **Paramètres**, dans **Visites guidées**."
+          }
+        }
+      }
+    },
+    "v1_24_0": {
+      "retirementAccounts": {
+        "title": "Comptes de retraite",
+        "steps": {
+          "welcome": {
+            "title": "Suivez vos cotisations de retraite",
+            "body": "Un REER, un CELI ou un 401(k) plafonne ce que vous pouvez verser chaque année, souvent avec une échéance qui tombe après la fin de l'année. Un plan de retraite dans Monize lit les transactions que vous saisissez déjà et indique combien a été versé et quelle marge il reste. Cette visite montre comment en créer un."
+          },
+          "retirementCard": {
+            "title": "Comptes de retraite",
+            "body": "Dans **Outils**, **Impôts**, cette carte ouvre vos plans. Chaque plan correspond à un REER, un CELI ou un autre type de compte d'une personne."
+          },
+          "openPlan": {
+            "title": "Ouvrez un nouveau plan",
+            "body": "Cliquez sur **+ Nouveau plan**. Si vous avez déjà des plans, vous pouvez annuler le formulaire sans enregistrer. La visite reprend dès que le formulaire s'ouvre."
+          },
+          "accounts": {
+            "title": "Comptes",
+            "body": "Ajoutez les comptes sur lesquels arrivent vos cotisations, avec des dates si un compte n'appartient au plan que pour un temps. Le nom et la **Devise** au-dessus fixent le nom du plan et la devise de ses plafonds. Les virements entre deux comptes du même plan ne sont jamais comptés."
+          },
+          "deadline": {
+            "title": "Échéance de cotisation",
+            "body": "Le dernier jour où une cotisation compte pour une année fiscale, comme le 1er mars pour un REER. Le lendemain commence la période de l'année suivante. Une année avec une échéance différente reçoit la sienne lorsque vous saisissez ses montants."
+          },
+          "limits": {
+            "title": "Plafonds",
+            "body": "Nommez le maximum annuel, par exemple **RRSP deduction limit**, et choisissez comment la marge est comptée : le montant de chaque année est toute la marge, ou la marge inutilisée est reportée. Vous saisissez le montant de chaque année sur la page après l'enregistrement."
+          },
+          "kinds": {
+            "title": "Types de cotisation",
+            "body": "Indiquez à Monize quelles transactions sont des cotisations : une catégorie, un bénéficiaire, les virements vers le plan, ou un mélange. Ajoutez un deuxième type pour séparer, par exemple, les cotisations de votre employeur des vôtres. Un **Traitement fiscal** place le type sur une ligne du **Résumé fiscal**."
+          },
+          "closePlan": {
+            "title": "Enregistrer ou annuler",
+            "body": "Cliquez sur **Enregistrer** pour créer le plan, ou sur **Annuler** pour quitter sans en créer. La visite reprend dès que le formulaire se ferme."
+          },
+          "planCards": {
+            "title": "Les cartes de vos plans",
+            "body": "Chaque plan a une carte pour l'année du plan en cours : une barre par plafond avec ce qui est utilisé et ce qui reste, et les cotisations par type avec un lien vers le registre. Un triangle d'avertissement signale un point à vérifier. Le bouton de saisie des montants d'une année ajoute son plafond, et **Afficher les autres années** compare les années passées."
+          },
+          "taxSummary": {
+            "title": "Dans le Résumé fiscal",
+            "body": "Un type doté d'un traitement fiscal apparaît ici comme une ligne **Plan de retraite** sur sa ligne fiscale, comptée dans la période propre au plan. Une cotisation REER versée en février figure dans le résumé de l'année précédente."
+          },
+          "done": {
+            "title": "C'est prêt",
+            "body": "Créez un plan quand vous le souhaitez et saisissez le plafond de chaque année dès que vous le connaissez. Le guide explique la marge reportée, les cotisations de l'employeur et plus encore."
+          }
+        }
+      },
+      "packageDeliveries": {
+        "title": "Livraisons de colis",
+        "steps": {
+          "welcome": {
+            "title": "Suivez vos colis",
+            "body": "Monize peut vous montrer où en sont vos achats. Il lit les e-mails d'expédition qui arrivent dans votre boîte **Reçus par e-mail**, comme « votre commande a été expédiée » ou « livré », associe chacun à l'achat auquel il correspond et suit le colis jusqu'à votre porte. Une livraison ne déplace jamais d'argent et ne modifie pas la transaction. Cette visite vous montre où tout se trouve."
+          },
+          "dashboardWidget": {
+            "title": "Les livraisons sur le tableau de bord",
+            "body": "Choisissez **Personnaliser**, puis **Ajouter un widget**, sélectionnez **Livraisons** et choisissez **Terminé**. Le widget liste les colis en route, puis les derniers livrés, et son titre ouvre l'onglet Livraisons."
+          },
+          "tab": {
+            "title": "L'onglet Livraisons",
+            "body": "Chaque colis suivi se trouve dans l'onglet **Livraisons** de **Outils**, **Reçus par e-mail**. Monize trouve l'achat d'un e-mail grâce à un numéro de suivi qu'il connaît déjà, au reçu lié à la transaction, au numéro de commande dans la **Réf. #** de la transaction, ou au site web de la boutique indiqué sur le bénéficiaire."
+          },
+          "summary": {
+            "title": "Où sont vos colis",
+            "body": "Les tuiles comptent les colis en attente d'expédition, en transit, en cours de livraison et livrés au cours des 30 derniers jours. **À vérifier** additionne les colis sans mise à jour récente et les e-mails qui ne correspondaient à rien. En dessous, un graphique en anneau montre les colis en route par statut, et un graphique montre combien de temps vos colis livrés sont restés dans chaque statut.",
+            "fallbackBody": "Rien n'est encore suivi. Dès que Monize associe un e-mail d'expédition à un achat, des tuiles comptent ici vos colis en attente d'expédition, en transit, en cours de livraison et récemment livrés, et **À vérifier** compte ceux sans mise à jour récente et les e-mails qui ne correspondaient à rien. En dessous, un graphique en anneau montre les colis en route par statut, et un graphique montre combien de temps chaque statut a duré."
+          },
+          "packages": {
+            "title": "Vos colis",
+            "body": "**En cours** liste les colis en route, et **Passées** les colis livrés ainsi que ceux sans nouvel e-mail depuis 30 jours. Chaque carte montre l'achat, un indicateur d'étapes de la commande reçue à la livraison, et les e-mails derrière chaque étape. Cliquez sur le bénéficiaire pour ouvrir la transaction. Tant que rien n'est suivi, cette section l'indique."
+          },
+          "unmatched": {
+            "title": "E-mails non associés",
+            "body": "Un e-mail de livraison dont Monize a lu un statut mais qu'il n'a pu associer à aucun achat attend ici. Choisissez l'achat auquel il correspond et cliquez sur **Associer**, ou cliquez sur **Ignorer** si l'e-mail ne concerne rien de ce qui est à vous."
+          },
+          "newTransaction": {
+            "title": "Le numéro de commande est la clé",
+            "body": "Le moyen le plus sûr pour qu'un e-mail d'expédition trouve son achat est le numéro de commande de la boutique sur la transaction. Choisissez **+ Nouvelle transaction** pour voir où il se place."
+          },
+          "referenceNumber": {
+            "title": "Numéro de référence",
+            "body": "Saisissez le numéro de commande de la boutique dans **Numéro de référence** (**Réf. #**). Quand un e-mail d'expédition mentionne ce numéro, Monize lie le colis à cet achat. Il doit comporter au moins quatre caractères. Le lecteur de reçus le remplit quand il le peut, et le **?** à côté du libellé l'explique à tout moment."
+          },
+          "closeForm": {
+            "title": "Fermer le formulaire",
+            "body": "Choisissez **Annuler** pour le fermer sans enregistrer, ou enregistrez la transaction si vous en avez saisi une vraie. Quand un achat enregistré a un colis, son formulaire s'ouvre avec une section **Livraison** en haut : un indicateur d'étapes pour chaque colis et les événements qui l'expliquent, avec **Mettre à jour le statut** et **Arrêter le suivi**."
+          },
+          "done": {
+            "title": "C'est prêt",
+            "body": "Connectez votre boîte dans **Reçus par e-mail** si ce n'est pas encore fait, et gardez les numéros de commande dans la **Réf. #**. Monize fait le reste à mesure que les e-mails d'expédition arrivent. Le guide explique comment fonctionne l'association, les commandes en plusieurs colis et plus encore."
+          }
+        }
+      }
     }
   },
   "emailReceipts": {
@@ -587,6 +841,72 @@
         "reviews": {
           "title": "Approuvez les propositions",
           "body": "Chaque e-mail qui correspond à une transaction devient une proposition dans la **Boîte de révision par l'IA**, dans le menu **IA**. Une proposition montre, par exemple, les lignes d'une commande avec une catégorie pour chaque ligne. Rien ne change dans vos transactions tant que vous n'approuvez pas la proposition là-bas."
+        }
+      }
+    }
+  },
+  "deletedTransactions": {
+    "basics": {
+      "title": "Transactions supprimées",
+      "steps": {
+        "welcome": {
+          "title": "Un historique de ce que vous supprimez",
+          "body": "Monize garde une trace de chaque transaction que vous supprimez. Cet historique est en lecture seule. Il montre ce qui a été supprimé, quand, par qui et comment."
+        },
+        "link": {
+          "title": "Ouvrir l'historique",
+          "body": "L'historique se trouve en bas du panneau **Historique des actions**, qui s'ouvre avec le bouton en forme d'horloge dans l'en-tête. Sélectionnez **Transactions supprimées** pour l'ouvrir."
+        },
+        "filters": {
+          "title": "Retrouver une transaction supprimée",
+          "body": "Cherchez par bénéficiaire, catégorie ou description. Vous pouvez aussi filtrer par compte et par date de suppression."
+        },
+        "replaced": {
+          "title": "Les modifications sont masquées par défaut",
+          "body": "Une modification peut remplacer une transaction par une nouvelle. L'ancienne est masquée. Activez **Afficher les lignes remplacées par des modifications** pour voir ces lignes."
+        },
+        "table": {
+          "title": "Lire chaque ligne",
+          "body": "Chaque ligne montre la transaction, quand elle a été supprimée, qui l'a supprimée (vous, un délégué ou un autre utilisateur) et comment (l'application, l'API, un import et plus). **Restaurée** signifie que vous avez récupéré la transaction avec Annuler."
+        },
+        "done": {
+          "title": "Ce qui n'est pas enregistré",
+          "body": "Deux choses ne sont pas enregistrées : la réinitialisation **Supprimer les données** et la restauration d'une sauvegarde. Vous ne pouvez pas encore restaurer une transaction depuis cette liste. Pour récupérer une suppression récente, utilisez **Annuler**."
+        }
+      }
+    }
+  },
+  "quickAdd": {
+    "basics": {
+      "title": "Ajout rapide",
+      "steps": {
+        "welcome": {
+          "title": "Saisir une transaction en une ligne",
+          "body": "L'ajout rapide transforme une ligne comme **84.37 Loblaws courses** en transaction. Tapez ce que vous avez dépensé, reçu ou transféré, vérifiez ce qui a été compris, puis enregistrez."
+        },
+        "open": {
+          "title": "Ouvrir l'ajout rapide",
+          "body": "Sélectionnez **Ajout rapide**. Sur un téléphone ou une tablette, touchez plutôt le bouton **+**."
+        },
+        "type": {
+          "title": "Tapez une ligne",
+          "body": "Tapez un montant et tout ce que vous voulez en plus, dans n'importe quel ordre : un bénéficiaire, une catégorie, un compte ou une date comme **hier**. Essayez **12.50 café hier**, ou **500 chèques vers épargne** pour un virement."
+        },
+        "chips": {
+          "title": "Vérifiez ce qui a été compris",
+          "body": "Chaque puce est une partie de la saisie. Une puce pleine correspond à ce que vous avez tapé, une puce entourée avec un point ambre est une déduction tirée de votre historique, et une puce en pointillés est une valeur par défaut, comme la date du jour. Une puce à bordure ambre attend votre choix. Sélectionnez une puce pour la modifier."
+        },
+        "save": {
+          "title": "Enregistrez, ou terminez dans le formulaire complet",
+          "body": "La carte indique le solde du compte maintenant et après l'enregistrement. **Enregistrer** (ou Entrée) enregistre la saisie, et **Enregistrer et nouveau** (Maj+Entrée) vide la ligne pour la suivante. Une fois la visite terminée, **Formulaire complet** ouvre le formulaire de nouvelle transaction déjà rempli, pour une ventilation ou un montant dans une autre devise. Enregistrez la saisie, ou choisissez **Annuler** si vous ne faisiez qu'essayer, et la visite se poursuivra."
+        },
+        "plusButton": {
+          "title": "Choisissez ce qu’ouvre le bouton +",
+          "body": "Sur un téléphone ou une tablette, le bouton **+** de la page Transactions ouvre l'ajout rapide ou le formulaire de nouvelle transaction. Choisissez lequel ici. L'ajout rapide est le choix par défaut, et votre choix est enregistré dès que vous le sélectionnez."
+        },
+        "done": {
+          "title": "Ajout rapide depuis partout",
+          "body": "Vous pouvez aussi taper une ligne avec un montant dans la palette de commandes et choisir **Ajout rapide**. Monize ouvre la page Transactions avec l'ajout rapide qui lit votre ligne."
         }
       }
     }

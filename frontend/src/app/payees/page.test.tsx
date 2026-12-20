@@ -4,6 +4,7 @@ import { render, screen, waitFor, fireEvent, act, within } from '@/test/render';
 import PayeesPage from './page';
 import { SEGMENTED_TOOLBAR_GROUP_CLASS, toolbarSegmentClass } from '@/components/ui/segmented-control';
 import toast from 'react-hot-toast';
+import { payeeListHref } from '@/lib/payeeListUrl';
 
 // Mock next/image
 vi.mock('next/image', () => ({
@@ -75,8 +76,20 @@ vi.mock('@/lib/auth', () => ({
   },
 }));
 
-vi.mock('@/lib/errors', () => ({
+vi.mock('@/lib/errors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/errors')>()),
   getErrorMessage: (_error: any, fallback: string) => fallback,
+}));
+
+// The page reads its list state from the URL and writes it back with
+// router.replace; each test sets the query string it arrives on.
+const mockRouterReplace = vi.fn();
+const mockRouter = { push: vi.fn(), replace: mockRouterReplace, back: vi.fn(), prefetch: vi.fn(), refresh: vi.fn() };
+let mockSearch = '';
+vi.mock('next/navigation', () => ({
+  useRouter: () => mockRouter,
+  usePathname: () => '/payees',
+  useSearchParams: () => new URLSearchParams(mockSearch),
 }));
 
 vi.mock('@/lib/constants', () => ({
@@ -214,7 +227,12 @@ vi.mock('@/components/ui/SummaryCard', () => ({
 }));
 
 vi.mock('@/components/ui/Pagination', () => ({
-  Pagination: ({ currentPage, totalPages }: any) => <div data-testid="pagination">Page {currentPage} of {totalPages}</div>,
+  Pagination: ({ currentPage, totalPages, onPageChange }: any) => (
+    <div data-testid="pagination">
+      Page {currentPage} of {totalPages}
+      <button data-testid="next-page" onClick={() => onPageChange(currentPage + 1)}>Next</button>
+    </div>
+  ),
 }));
 
 vi.mock('@/components/payees/PayeeForm', () => ({
@@ -235,6 +253,7 @@ vi.mock('@/components/payees/PayeeList', () => ({
       {payees.map((p: any) => (
         <div key={p.id} data-testid={`payee-${p.id}`}>
           {p.name}
+          <span data-testid={`usage-${p.id}`}>{p.usageCount ?? 'none'}</span>
           <button data-testid={`edit-${p.id}`} onClick={() => onEdit(p)}>Edit</button>
           <button data-testid={`delete-${p.id}`} onClick={() => onDelete(p.id)}>Delete</button>
           <button data-testid={`reactivate-${p.id}`} onClick={() => onReactivate(p.id)}>Reactivate</button>
@@ -304,6 +323,7 @@ async function openMaintenance() {
 describe('PayeesPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockSearch = '';
     mockGetAllPayees.mockResolvedValue(mockPayees);
     mockGetAllCategories.mockResolvedValue([]);
   });
@@ -483,6 +503,20 @@ describe('PayeesPage', () => {
       });
     });
 
+    it('orders the Count column by usageCount, the figure the list shows', async () => {
+      // Used only by schedules: no transactions, but the most records.
+      mockGetAllPayees.mockResolvedValue([
+        { ...mockPayees[0], usageCount: 50 },
+        { id: 'p-9', name: 'Landlord', defaultCategoryId: null, defaultCategory: null, transactionCount: 0, usageCount: 99, isActive: true },
+      ]);
+      render(<PayeesPage />);
+      await waitFor(() => expect(screen.getByTestId('payee-list')).toBeInTheDocument());
+      fireEvent.click(screen.getByTestId('sort-by-count'));
+      await waitFor(() => expect(screen.getByTestId('sort-info')).toHaveTextContent('count desc'));
+      const ids = screen.getAllByTestId(/^payee-p-/).map((el) => el.getAttribute('data-testid'));
+      expect(ids).toEqual(['payee-p-9', 'payee-p-1']);
+    });
+
     it('sorts by category in asc order by default', async () => {
       render(<PayeesPage />);
       await waitFor(() => {
@@ -611,6 +645,71 @@ describe('PayeesPage', () => {
       });
     });
 
+    const thirtyPayees = Array.from({ length: 30 }, (_, i) => ({
+      id: `p-${i}`,
+      name: `Payee ${String(i).padStart(3, '0')}`,
+      defaultCategoryId: null,
+      defaultCategory: null,
+      transactionCount: i,
+      isActive: true,
+    }));
+
+    it('writes the page to the URL in place when the page changes', async () => {
+      mockGetAllPayees.mockResolvedValue(thirtyPayees);
+      render(<PayeesPage />);
+      await waitFor(() => expect(screen.getByText(/Page 1 of 2/)).toBeInTheDocument());
+      expect(mockRouterReplace).not.toHaveBeenCalled();
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('next-page'));
+      });
+
+      expect(screen.getByText(/Page 2 of 2/)).toBeInTheDocument();
+      expect(mockRouterReplace).toHaveBeenLastCalledWith('/payees?page=2', { scroll: false });
+      // The detail page's own Back button returns here too.
+      expect(payeeListHref()).toBe('/payees?page=2');
+    });
+
+    it('opens on the page, search and filters the URL names (Back from a payee)', async () => {
+      mockSearch = 'page=2&status=all&q=Payee';
+      mockGetAllPayees.mockResolvedValue(thirtyPayees);
+      render(<PayeesPage />);
+
+      await waitFor(() => expect(screen.getByText(/Page 2 of 2/)).toBeInTheDocument());
+      expect(screen.getByTestId('payee-p-25')).toBeInTheDocument();
+      expect(screen.queryByTestId('payee-p-0')).not.toBeInTheDocument();
+      expect(screen.getByLabelText('Search payees...')).toHaveValue('Payee');
+      // Arriving on that URL does not rewrite it.
+      expect(mockRouterReplace).not.toHaveBeenCalled();
+    });
+
+    it('shows the last page when the URL page is past the end of the list', async () => {
+      mockSearch = 'page=9';
+      mockGetAllPayees.mockResolvedValue(thirtyPayees);
+      render(<PayeesPage />);
+
+      await waitFor(() => expect(screen.getByText(/Page 2 of 2/)).toBeInTheDocument());
+      expect(screen.getByTestId('payee-p-29')).toBeInTheDocument();
+      // The URL is rewritten by an effect that runs after the render showing
+      // the clamped page, so wait for it rather than asserting at once.
+      await waitFor(() =>
+        expect(mockRouterReplace).toHaveBeenLastCalledWith('/payees?page=2', { scroll: false }),
+      );
+    });
+
+    it('a new search starts again from the first page and drops the page from the URL', async () => {
+      mockSearch = 'page=2';
+      mockGetAllPayees.mockResolvedValue(thirtyPayees);
+      render(<PayeesPage />);
+      await waitFor(() => expect(screen.getByText(/Page 2 of 2/)).toBeInTheDocument());
+
+      await act(async () => {
+        fireEvent.change(screen.getByLabelText('Search payees...'), { target: { value: 'Payee 00' } });
+      });
+
+      expect(mockRouterReplace).toHaveBeenLastCalledWith('/payees?q=Payee+00', { scroll: false });
+    });
+
     it('does not show pagination when fewer payees than page size', async () => {
       render(<PayeesPage />);
       await waitFor(() => {
@@ -649,7 +748,7 @@ describe('PayeesPage', () => {
       await waitFor(() => expect(screen.getByTestId('submit-form')).toBeInTheDocument());
       await act(async () => { fireEvent.click(screen.getByTestId('submit-form')); });
       await waitFor(() => {
-        expect(mockCreatePayee).toHaveBeenCalledWith({ name: 'New Payee', defaultCategoryId: null, notes: undefined });
+        expect(mockCreatePayee).toHaveBeenCalledWith({ name: 'New Payee', defaultCategoryId: null, notes: null });
         expect(toast.success).toHaveBeenCalledWith('Payee created successfully');
       });
     });
@@ -676,9 +775,22 @@ describe('PayeesPage', () => {
       await waitFor(() => expect(screen.getByTestId('submit-form')).toBeInTheDocument());
       await act(async () => { fireEvent.click(screen.getByTestId('submit-form')); });
       await waitFor(() => {
-        expect(mockUpdatePayee).toHaveBeenCalledWith('p-1', { name: 'New Payee', defaultCategoryId: null, notes: undefined });
+        expect(mockUpdatePayee).toHaveBeenCalledWith('p-1', { name: 'New Payee', defaultCategoryId: null, notes: null });
         expect(toast.success).toHaveBeenCalledWith('Payee updated successfully');
       });
+    });
+
+    it('sends null notes and default category when they are cleared on edit (issue #2712 M-2)', async () => {
+      mockUpdatePayee.mockResolvedValue({ id: 'p-1', name: 'New Payee', defaultCategoryId: null });
+      render(<PayeesPage />);
+      await waitFor(() => expect(screen.getByTestId('payee-list')).toBeInTheDocument());
+      await act(async () => { fireEvent.click(screen.getByTestId('edit-p-1')); });
+      await waitFor(() => expect(screen.getByTestId('submit-form')).toBeInTheDocument());
+      await act(async () => { fireEvent.click(screen.getByTestId('submit-form')); });
+      await waitFor(() => expect(mockUpdatePayee).toHaveBeenCalled());
+      const payload = mockUpdatePayee.mock.calls[0][1];
+      expect(payload).toHaveProperty('notes', null);
+      expect(payload).toHaveProperty('defaultCategoryId', null);
     });
 
     it('shows error toast when create payee fails', async () => {
@@ -706,6 +818,19 @@ describe('PayeesPage', () => {
     });
   });
 
+  it('leaves a taken abbreviation to the form instead of toasting it', async () => {
+    mockCreatePayee.mockRejectedValueOnce({
+      response: { data: { errorCode: 'PAYEE_ABBREVIATION_TAKEN', message: 'taken' } },
+    });
+    render(<PayeesPage />);
+    await waitFor(() => expect(screen.getByText('+ New Payee')).toBeInTheDocument());
+    await act(async () => { fireEvent.click(screen.getByText('+ New Payee')); });
+    await waitFor(() => expect(screen.getByTestId('submit-form')).toBeInTheDocument());
+    await act(async () => { fireEvent.click(screen.getByTestId('submit-form')); });
+    expect(mockCreatePayee).toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
   describe('Reactivation and Merge', () => {
     it('reactivates a payee successfully', async () => {
       mockReactivatePayee.mockResolvedValue({ id: 'p-1', name: 'Grocery Store', isActive: true });
@@ -716,6 +841,17 @@ describe('PayeesPage', () => {
         expect(mockReactivatePayee).toHaveBeenCalledWith('p-1');
         expect(toast.success).toHaveBeenCalledWith('Payee "Grocery Store" reactivated');
       });
+    });
+
+    it('keeps the list-only counts of a reactivated payee', async () => {
+      mockGetAllPayees.mockResolvedValue([{ ...mockPayees[0], usageCount: 7 }]);
+      // The response is the bare payee row, without usageCount.
+      mockReactivatePayee.mockResolvedValue({ id: 'p-1', name: 'Grocery Store', isActive: true });
+      render(<PayeesPage />);
+      await waitFor(() => expect(screen.getByTestId('usage-p-1')).toHaveTextContent('7'));
+      await act(async () => { fireEvent.click(screen.getByTestId('reactivate-p-1')); });
+      await waitFor(() => expect(mockReactivatePayee).toHaveBeenCalledWith('p-1'));
+      expect(screen.getByTestId('usage-p-1')).toHaveTextContent('7');
     });
 
     it('shows error toast when reactivate fails', async () => {
@@ -866,7 +1002,7 @@ describe('PayeesPage', () => {
       mockGetAllPayees.mockClear();
       await act(async () => { fireEvent.click(screen.getByTestId('submit-apply-category')); });
       await waitFor(() => {
-        expect(mockUpdatePayee).toHaveBeenCalledWith('p-1', { name: 'Updated', defaultCategoryId: 'cat-1', notes: undefined, applyCategoryToTransactions: 'all' });
+        expect(mockUpdatePayee).toHaveBeenCalledWith('p-1', { name: 'Updated', defaultCategoryId: 'cat-1', notes: null, applyCategoryToTransactions: 'all' });
         expect(toast.success).toHaveBeenCalledWith('Categorized 7 transactions');
         expect(mockGetAllPayees).toHaveBeenCalled();
       });

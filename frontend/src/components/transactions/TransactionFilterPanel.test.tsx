@@ -1,5 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, within } from '@/test/render';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { cleanup, render, screen, fireEvent, within } from '@/test/render';
+import { usePreferencesStore } from '@/store/preferencesStore';
 import { TransactionFilterPanel } from './TransactionFilterPanel';
 import { Account } from '@/types/account';
 import { Category } from '@/types/category';
@@ -12,7 +13,7 @@ function createAccount(overrides: Partial<Account> = {}): Account {
     linkedAccountId: null, name: 'Chequing', description: null, currencyCode: 'CAD',
     accountNumber: null, institution: null, institutionId: null, openingBalance: 0, currentBalance: 1000,
     creditLimit: null, interestRate: null, isClosed: false, closedDate: null,
-    isFavourite: false, favouriteSortOrder: 0, excludeFromNetWorth: false, paymentAmount: null, paymentFrequency: null, paymentStartDate: null,
+    isFavourite: false, favouriteSortOrder: 0, excludeFromNetWorth: false, isTaxAdvantaged: false, paymentAmount: null, paymentFrequency: null, paymentStartDate: null,
     sourceAccountId: null, principalCategoryId: null, interestCategoryId: null, overpaymentCategoryId: null, overpaymentMemo: null, overpaymentPayeeId: null, fxFeePercent: null,
     scheduledTransactionId: null, assetCategoryId: null, dateAcquired: null, linkedLoanAccountId: null,
     mortgageType: 'ANNUITY',
@@ -39,7 +40,7 @@ function createCategory(overrides: Partial<Category> = {}): Category {
     effectiveIcon: null,
     autoSign: null,
     effectiveAutoSign: true,
-    isIncome: false,
+    categoryType: 'expense',
     isSystem: false,
     createdAt: '2024-01-01T00:00:00Z',
     ...overrides,
@@ -90,7 +91,8 @@ describe('TransactionFilterPanel', () => {
     setFilterAccountStatus: vi.fn(),
     setFilterAccountIds: vi.fn(),
     setFilterCategoryIds: vi.fn(),
-    setFilterPayeeIds: vi.fn(),
+    filterPayeeExclude: false,
+    setFilterPayeeSelection: vi.fn(),
     setFilterStartDate: vi.fn(),
     setFilterEndDate: vi.fn(),
     setFilterSearch: vi.fn(),
@@ -594,9 +596,78 @@ describe('TransactionFilterPanel', () => {
       fireEvent.click(checkbox);
 
       expect(defaultProps.handleArrayFilterChange).toHaveBeenCalledWith(
-        defaultProps.setFilterPayeeIds,
-        ['payee-1']
+        expect.any(Function),
+        { ids: ['payee-1'], exclude: false }
       );
+    });
+
+    it('Select All with no search switches to "all except" with nothing left out', () => {
+      const options = [
+        { value: 'payee-1', label: 'Supermarket' },
+        { value: 'payee-2', label: 'Gas Station' },
+      ];
+      const handleArrayFilterChange = vi.fn((setter: (v: unknown) => void, value: unknown) => setter(value));
+      const setFilterPayeeSelection = vi.fn();
+      render(
+        <TransactionFilterPanel
+          {...defaultProps}
+          filtersExpanded={true}
+          payeeFilterOptions={options}
+          handleArrayFilterChange={handleArrayFilterChange as never}
+          setFilterPayeeSelection={setFilterPayeeSelection}
+        />
+      );
+
+      fireEvent.click(screen.getByText('All payees'));
+      fireEvent.click(screen.getByText('Select All'));
+
+      expect(setFilterPayeeSelection).toHaveBeenCalledWith([], true);
+    });
+
+    it('unticking a payee in "all except" mode adds it to the payees hidden', () => {
+      const options = [
+        { value: 'payee-1', label: 'Supermarket' },
+        { value: 'payee-2', label: 'Gas Station' },
+      ];
+      render(
+        <TransactionFilterPanel
+          {...defaultProps}
+          filtersExpanded={true}
+          payeeFilterOptions={options}
+          filterPayeeIds={[]}
+          filterPayeeExclude={true}
+        />
+      );
+
+      // Every box is ticked and the trigger names the mode.
+      fireEvent.click(screen.getByText('All payees'));
+      const supermarket = screen.getByRole('checkbox', { name: /Supermarket/i });
+      expect(supermarket).toBeChecked();
+      fireEvent.click(supermarket);
+
+      expect(defaultProps.handleArrayFilterChange).toHaveBeenCalledWith(
+        expect.any(Function),
+        { ids: ['payee-1'], exclude: true }
+      );
+    });
+
+    it('names the count left out on the trigger in "all except" mode', () => {
+      const options = [
+        { value: 'payee-1', label: 'Supermarket' },
+        { value: 'payee-2', label: 'Gas Station' },
+        { value: 'payee-3', label: 'Pharmacy' },
+      ];
+      render(
+        <TransactionFilterPanel
+          {...defaultProps}
+          filtersExpanded={true}
+          payeeFilterOptions={options}
+          filterPayeeIds={['payee-1', 'payee-2']}
+          filterPayeeExclude={true}
+        />
+      );
+
+      expect(screen.getByText('All payees except 2')).toBeInTheDocument();
     });
 
     it('displays selected payee name when one payee is selected', () => {
@@ -887,7 +958,7 @@ describe('TransactionFilterPanel', () => {
       render(<TransactionFilterPanel {...defaultProps} activeFilterCount={5} />);
 
       const badge = screen.getByText('5');
-      expect(badge.className).toContain('rounded-full');
+      expect(badge.className).toContain('rounded-(--ui-radius-pill)');
       expect(badge.className).toContain('bg-blue-100');
     });
   });
@@ -1128,8 +1199,30 @@ describe('TransactionFilterPanel', () => {
       fireEvent.click(dismissButton!);
 
       expect(defaultProps.handleArrayFilterChange).toHaveBeenCalledWith(
-        defaultProps.setFilterPayeeIds,
-        []
+        expect.any(Function),
+        { ids: [], exclude: false }
+      );
+    });
+
+    it('labels a hidden payee "Not:" and its dismiss puts the payee back, staying in "all except"', () => {
+      const selectedPayees = [{ id: 'payee-1', name: 'Supermarket' }] as never;
+      render(
+        <TransactionFilterPanel
+          {...defaultProps}
+          activeFilterCount={1}
+          selectedPayees={selectedPayees}
+          filterPayeeIds={['payee-1']}
+          filterPayeeExclude={true}
+        />
+      );
+
+      const chip = screen.getByText('Not: Supermarket').closest('span');
+      fireEvent.click(screen.getByRole('button', { name: 'Show Supermarket again' }));
+
+      expect(chip).toBeTruthy();
+      expect(defaultProps.handleArrayFilterChange).toHaveBeenCalledWith(
+        expect.any(Function),
+        { ids: [], exclude: true }
       );
     });
 
@@ -1480,6 +1573,28 @@ describe('TransactionFilterPanel', () => {
         defaultProps.setFilterEndDate,
         expect.any(String)
       );
+    });
+
+    describe('the user day', () => {
+      afterEach(() => {
+        cleanup();
+        vi.useRealTimers();
+        usePreferencesStore.setState({ preferences: null });
+      });
+
+      it.each([
+        ['Pacific/Auckland', '2026-03-31T20:00:00Z', '2026-04-01'],
+        ['America/Los_Angeles', '2026-04-01T03:00:00Z', '2026-03-31'],
+        ['UTC', '2026-03-31T20:00:00Z', '2026-03-31'],
+      ])('%s resolves Today to the user day', (timezone, instant, day) => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(new Date(instant));
+        usePreferencesStore.setState({ preferences: { timezone } as never });
+        render(<TransactionFilterPanel {...defaultProps} filtersExpanded={true} />);
+        fireEvent.change(screen.getByLabelText('Time Period'), { target: { value: 'today' } });
+        expect(defaultProps.handleFilterChange).toHaveBeenCalledWith(defaultProps.setFilterStartDate, day);
+        expect(defaultProps.handleFilterChange).toHaveBeenCalledWith(defaultProps.setFilterEndDate, day);
+      });
     });
 
     it('clears the start and end dates when All Dates is selected', () => {

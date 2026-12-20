@@ -19,7 +19,8 @@ import { buildBondInterestSeries } from '@/lib/bond-interest-series';
 import { useDateFormat } from '@/hooks/useDateFormat';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import type { BondLotValuation } from '@/types/bond';
-import { benchmarkLabel } from './bond-labels';
+import { benchmarkLabel, fixedPartEveryPeriod, readsInflation } from './bond-labels';
+import { CHART_GRID_PROPS } from '@/lib/chart-style';
 
 interface SecurityBondInterestChartProps {
   lot: BondLotValuation;
@@ -102,14 +103,21 @@ export function SecurityBondInterestChart({
 
   if (data.length === 0 && series.unknownFromPeriod === null) return null;
 
-  // A FIXED rule pays its one rate for the whole term; only a benchmark rule
-  // has a first period whose rate the terms state, and margin / benchmark parts.
+  // A FIXED rule (and the fixed rate of a composite) earns its fixed part every
+  // period; a benchmark rule's fixed part is the first period's stated rate.
+  const fixedThroughout = fixedPartEveryPeriod(valuation.rateRule);
+  // A FIXED rule has no benchmark part; a composite has no margin.
   const isFixedRule = valuation.rateRule.type === 'FIXED';
+  const hasMargin = !fixedThroughout;
   const names: Record<(typeof SERIES)[number]['key'], string> = {
-    fixed: t(isFixedRule ? 'bond.interestParts.fixedTerm' : 'bond.interestParts.fixed'),
+    fixed: t(
+      fixedThroughout
+        ? 'bond.interestParts.fixedTerm'
+        : 'bond.interestParts.fixed',
+    ),
     margin: t('bond.interestParts.margin'),
     inflation: t(
-      valuation.rateRule.type === 'INFLATION_PLUS_MARGIN_AS_RATE'
+      readsInflation(valuation.rateRule)
         ? 'bond.interestParts.inflation'
         : 'bond.interestParts.benchmark',
     ),
@@ -141,7 +149,7 @@ export function SecurityBondInterestChart({
         >
           <ResponsiveContainer width="100%" height="100%" minWidth={0}>
             <BarChart data={data}>
-              <CartesianGrid strokeDasharray="3 3" stroke={chartColors.grid} />
+              <CartesianGrid {...CHART_GRID_PROPS} />
               <XAxis dataKey="label" tick={{ fontSize: 11 }} />
               {/* The bond's own currency, not the reader's default. */}
               <YAxis
@@ -159,7 +167,8 @@ export function SecurityBondInterestChart({
               {SERIES.filter((s) =>
                 s.key === 'announced'
                   ? series.hasAnnounced
-                  : s.key === 'fixed' || !isFixedRule,
+                  : s.key === 'fixed' ||
+                    (s.key === 'margin' ? hasMargin : !isFixedRule),
               ).map(
                 (s) => (
                   <Bar

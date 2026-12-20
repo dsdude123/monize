@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { AxiosError, AxiosHeaders } from 'axios';
 import toast from 'react-hot-toast';
-import { showErrorToast, getErrorMessage, getErrorCode } from './errors';
+import { showErrorToast, getErrorMessage, getErrorCode, getSplitCashLegIds, isRequestTimeout } from './errors';
 
 describe('showErrorToast', () => {
   beforeEach(() => {
@@ -87,6 +87,32 @@ describe('getErrorMessage', () => {
     expect(getErrorMessage(error, 'Fallback')).toBe('Validation failed');
   });
 
+  it('joins a DTO refusal whose message is a list into one string', () => {
+    const error = new AxiosError('Bad Request', '400', undefined, undefined, {
+      status: 400,
+      data: { message: ['name must be shorter', 'each value of fromDomains must be a host name'] },
+      statusText: 'Bad Request',
+      headers: {},
+      config: { headers: new AxiosHeaders() },
+    });
+
+    expect(getErrorMessage(error, 'Fallback')).toBe('name must be shorter. each value of fromDomains must be a host name');
+  });
+
+  it('returns fallback when the message is an empty list or not text', () => {
+    const withMessage = (message: unknown) =>
+      new AxiosError('Bad Request', '400', undefined, undefined, {
+        status: 400,
+        data: { message },
+        statusText: 'Bad Request',
+        headers: {},
+        config: { headers: new AxiosHeaders() },
+      });
+
+    expect(getErrorMessage(withMessage([]), 'Fallback')).toBe('Fallback');
+    expect(getErrorMessage(withMessage({ nested: true }), 'Fallback')).toBe('Fallback');
+  });
+
   it('returns fallback when AxiosError has no message in response', () => {
     const error = new AxiosError('Server Error', '500', undefined, undefined, {
       status: 500,
@@ -141,5 +167,53 @@ describe('getErrorCode', () => {
     expect(getErrorCode(42)).toBeUndefined();
     expect(getErrorCode(null)).toBeUndefined();
     expect(getErrorCode(new Error('boom'))).toBeUndefined();
+  });
+});
+
+describe('getSplitCashLegIds', () => {
+  const refusal = (data: unknown) => ({ response: { status: 400, data } });
+
+  it('answers every cash transaction an INVESTMENT_CASH_LEG_SPLIT refusal names, in order', () => {
+    expect(
+      getSplitCashLegIds(
+        refusal({
+          errorCode: 'INVESTMENT_CASH_LEG_SPLIT',
+          cashTransactionId: 'leg-1',
+          cashTransactionIds: ['leg-1', 'leg-2', 'leg-1', ''],
+        }),
+      ),
+    ).toEqual(['leg-1', 'leg-2']);
+  });
+
+  it('falls back to the single id a refusal without the list names', () => {
+    expect(
+      getSplitCashLegIds(refusal({ errorCode: 'INVESTMENT_CASH_LEG_SPLIT', cashTransactionId: 'leg-1' })),
+    ).toEqual(['leg-1']);
+  });
+
+  it('answers nothing for any other refusal, or one that names no row', () => {
+    expect(getSplitCashLegIds(refusal({ errorCode: 'RECORD_IN_USE', cashTransactionId: 'leg-1' }))).toEqual([]);
+    expect(getSplitCashLegIds(refusal({ errorCode: 'INVESTMENT_CASH_LEG_SPLIT' }))).toEqual([]);
+    expect(getSplitCashLegIds(new Error('boom'))).toEqual([]);
+  });
+});
+
+
+describe('isRequestTimeout', () => {
+  it("is true only for this client's own timeout, with no answer from the server", () => {
+    expect(isRequestTimeout(new AxiosError('timeout of 10000ms exceeded', 'ECONNABORTED'))).toBe(true);
+    expect(isRequestTimeout(new AxiosError('Network Error', 'ERR_NETWORK'))).toBe(false);
+    expect(
+      isRequestTimeout(
+        new AxiosError('Bad Gateway', 'ECONNABORTED', undefined, undefined, {
+          status: 504,
+          data: {},
+          statusText: 'Gateway Timeout',
+          headers: {},
+          config: { headers: new AxiosHeaders() },
+        }),
+      ),
+    ).toBe(false);
+    expect(isRequestTimeout(Object.assign(new Error('x'), { code: 'ECONNABORTED' }))).toBe(false);
   });
 });

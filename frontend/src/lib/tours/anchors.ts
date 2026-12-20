@@ -36,6 +36,19 @@ export const TOUR_ANCHORS = {
   // Dashboard
   dashboardWidgets: 'dashboard-widgets',
   dashboardCustomize: 'dashboard-customize',
+  dashboardEditBar: 'dashboard-edit-bar',
+  dashboardEditActions: 'dashboard-edit-actions',
+
+  // In-app help: the page title's ?, the header Help menu, the help panel
+  pageHelpButton: 'page-help-button',
+  helpMenuButton: 'help-menu-button',
+  helpPanel: 'help-panel',
+  helpPanelToolbar: 'help-panel-toolbar',
+
+  // Command palette (Ctrl/Cmd+K)
+  commandPaletteInput: 'command-palette-input',
+  commandPaletteResults: 'command-palette-results',
+  commandPaletteClose: 'command-palette-close',
 
   // Accounts
   accountsAddButton: 'accounts-add-button',
@@ -55,6 +68,9 @@ export const TOUR_ANCHORS = {
   transactionFxConversion: 'transaction-fx-conversion',
   transactionFormActions: 'transaction-form-actions',
   transactionWarrantiesLine: 'transaction-warranties-line',
+  // The Reference Number field (its label, help and input), shared by the
+  // normal and split layouts, which never render together.
+  transactionReferenceNumber: 'transaction-reference-number',
 
   // Securities (the detail page)
   securityDetailSummary: 'security-detail-summary',
@@ -117,6 +133,33 @@ export const TOUR_ANCHORS = {
   emailReceiptsTabs: 'email-receipts-tabs',
   emailReceiptsUncovered: 'email-receipts-uncovered',
   emailReceiptsProfiles: 'email-receipts-profiles',
+  emailReceiptsOverviewCharts: 'email-receipts-overview-charts',
+
+  // Deliveries tab of Email Receipts: the stat tiles, the status donut, the
+  // package list (Current / Past, or the empty state when nothing is tracked)
+  // and the unmatched emails section (drawn in every state).
+  deliveriesSummary: 'deliveries-summary',
+  deliveriesStatusChart: 'deliveries-status-chart',
+  deliveriesList: 'deliveries-list',
+  deliveriesUnmatched: 'deliveries-unmatched',
+
+  // Deleted transactions: the Transactions header link, the audit page's
+  // filter row, its "show replaced" switch and its results card (drawn in
+  // every state: loading, error, empty and rows).
+  deletedTransactionsLink: 'deleted-transactions-link',
+  deletedTransactionsFilters: 'deleted-transactions-filters',
+  deletedTransactionsReplaced: 'deleted-transactions-replaced',
+  deletedTransactionsResults: 'deleted-transactions-results',
+
+  // Quick Add: the header button (from `xl` up; below it the tab bar's + carries
+  // the same id whenever it opens Quick Add), the dialog's line, its "Read
+  // as" chips (drawn once a reading arrives), the balance card and buttons
+  // below them, and the Preferences select for what the + opens.
+  quickAddButton: 'quick-add-button',
+  quickAddInput: 'quick-add-input',
+  quickAddChips: 'quick-add-chips',
+  quickAddFoot: 'quick-add-foot',
+  settingsMobileAddOpens: 'settings-mobile-add-opens',
 
   // Warranties (the page's status cards and its toolbar buttons). The two
   // buttons render with the list, in its empty state too, and only for the
@@ -133,6 +176,33 @@ export const TOUR_ANCHORS = {
   taxesPayrollDeductions: 'taxes-payroll-deductions',
   payrollNewRuleButton: 'payroll-new-rule-button',
   payrollRulesList: 'payroll-rules-list',
+
+  // Tax reporting (the Taxes card for forms and lines, that page's two panes
+  // and its suggester, the category form's Tax section and buttons, the
+  // account form's tax-advantaged switch, the tax-year start preference and
+  // the Tax Summary's toolbar). The panes, the toolbar and the Tax section
+  // render in every state of their screen, empty or loading included.
+  taxesTaxForms: 'taxes-tax-forms',
+  taxFormsPanes: 'tax-forms-panes',
+  taxFormsSuggest: 'tax-forms-suggest',
+  categoriesNewButton: 'categories-new-button',
+  categoryTaxFields: 'category-tax-fields',
+  categoryFormActions: 'category-form-actions',
+  accountTaxAdvantaged: 'account-tax-advantaged',
+  settingsTaxYearStart: 'settings-tax-year-start',
+  taxSummaryToolbar: 'tax-summary-toolbar',
+
+  // Retirement accounts (the Taxes card, the page's New Plan button, the plan
+  // form's sections and buttons). The button and the card render in every
+  // state of their page; the form's sections render whether a list is empty
+  // or not.
+  taxesRetirementAccounts: 'taxes-retirement-accounts',
+  retirementNewPlanButton: 'retirement-new-plan-button',
+  retirementPlanAccounts: 'retirement-plan-accounts',
+  retirementPlanDeadline: 'retirement-plan-deadline',
+  retirementPlanLimits: 'retirement-plan-limits',
+  retirementPlanKinds: 'retirement-plan-kinds',
+  retirementPlanFormActions: 'retirement-plan-form-actions',
 } as const;
 
 export type TourAnchorId = (typeof TOUR_ANCHORS)[keyof typeof TOUR_ANCHORS];
@@ -147,8 +217,20 @@ export function tourAnchorSelector(id: TourAnchorId): string {
   return `[data-tour-id="${id}"]`;
 }
 
-/** Find the live element for an anchor id, or null when it is not mounted. */
+/**
+ * Find the live element for an anchor id, or null when it is not mounted.
+ *
+ * A page's header "new" button is not drawn while the mobile tab bar is, and
+ * the tab bar's add button carries the same anchor in its place, so where the
+ * browser can say which copy is drawn (`checkVisibility`) the drawn one wins and
+ * a copy that is mounted but hidden does not count as found.
+ */
 export function findTourAnchor(id: TourAnchorId): HTMLElement | null {
   if (typeof document === 'undefined') return null;
-  return document.querySelector<HTMLElement>(tourAnchorSelector(id));
+  const matches = Array.from(document.querySelectorAll<HTMLElement>(tourAnchorSelector(id)));
+  return (
+    matches.find(
+      (element) => typeof element.checkVisibility !== 'function' || element.checkVisibility(),
+    ) ?? null
+  );
 }

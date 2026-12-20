@@ -3,6 +3,7 @@ import type { EmailReceiptMatchKind } from "../entities/email-receipt.entity";
 import { receiptMatchAmount } from "../matching/match-receipt";
 import type { ParsedReceipt } from "../parsing/receipt-parser.types";
 import type { ReceiptProposalKind } from "../proposal/build-receipt-proposal";
+import { FIAT_MONEY_DECIMALS, moneyUnits } from "../../common/round.util";
 
 /** What `autoApplyAllowed` reads: every condition of spec section 7. */
 export interface AutoApplyFacts {
@@ -24,9 +25,9 @@ export interface AutoApplyFacts {
    * set): a claim of the email's text, so a person looks (A26-H02).
    */
   forwarded: boolean;
+  /** An item's category was chosen by the AI (design 5.6): display-only, a person approves it. */
+  aiCategorized: boolean;
 }
-
-const MONEY_UNITS = 10000;
 
 /**
  * Spec section 7. Applies only when every condition holds: the mailbox opted in;
@@ -40,7 +41,8 @@ const MONEY_UNITS = 10000;
  * proposal or the fallback of a refused one, because the design promises that
  * what is applied "balances to the cent". A receipt with a joined or scaled
  * part (linked receipts 7) never auto-applies, nor does a forward: who sent it
- * is what its text says, and a person decides whether to believe it.
+ * is what its text says, and a person decides whether to believe it. A reading
+ * whose category the AI chose never auto-applies.
  */
 export function autoApplyAllowed(facts: AutoApplyFacts): boolean {
   return (
@@ -50,7 +52,7 @@ export function autoApplyAllowed(facts: AutoApplyFacts): boolean {
     // The email's own markup is no approved parser's reading: a person looks first.
     facts.parsed.source !== "schema_org" &&
     receiptMatchAmount(facts.parsed) !== null &&
-    Math.round(Math.abs(facts.transactionAmount) * MONEY_UNITS) ===
+    moneyUnits(Math.abs(facts.transactionAmount), FIAT_MONEY_DECIMALS) ===
       receiptMatchAmount(facts.parsed) &&
     (facts.matchKind === "order_id" ||
       facts.matchKind === "reference" ||
@@ -60,6 +62,7 @@ export function autoApplyAllowed(facts: AutoApplyFacts): boolean {
     !facts.usedFallback &&
     facts.cardBuilt &&
     !facts.linked &&
-    !facts.forwarded
+    !facts.forwarded &&
+    !facts.aiCategorized
   );
 }

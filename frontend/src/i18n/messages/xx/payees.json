@@ -37,7 +37,8 @@
       "withoutCategory": "[XX-Without Category-XX]"
     },
     "applyDefaultCategories": "[XX-Apply Default Categories-XX]",
-    "lookupSettings": "[XX-Payee Lookup settings-XX]"
+    "lookupSettings": "[XX-Payee Lookup settings-XX]",
+    "eyebrow": "[XX-Index of payees-XX]"
   },
   "list": {
     "columns": {
@@ -78,10 +79,18 @@
     "toasts": {
       "deleted": "[XX-Payee deleted successfully-XX]",
       "deleteFailed": "[XX-Failed to delete payee-XX]"
+    },
+    "inUse": {
+      "mergeHint": "[XX-To keep these items, merge this payee into another payee. The merge moves every item to the payee you choose.-XX]",
+      "mergeInstead": "[XX-Merge instead-XX]"
     }
   },
   "form": {
     "nameLabel": "[XX-Payee Name-XX]",
+    "abbreviationsLabel": "[XX-Abbreviations (optional)-XX]",
+    "abbreviationsPlaceholder": "[XX-hd, depot-XX]",
+    "abbreviationsTaken": "[XX-Another payee or a category already uses one of these abbreviations-XX]",
+    "abbreviationsHelp": "[XX-Short codes that bring up this payee when typed in a transaction or Quick Add. Separate them with commas; each must be unique across your payees and categories.-XX]",
     "categoryLabel": "[XX-Default Category-XX]",
     "notesLabel": "[XX-Notes (optional)-XX]",
     "websiteLabel": "[XX-Website-XX]",
@@ -115,6 +124,8 @@
     "addAsAliasLabel": "[XX-Add \"{name}\" as an alias on the target payee-XX]",
     "willLabel": "[XX-This will:-XX]",
     "willMoveTransactions": "[XX-Move all transactions from \"{source}\" to \"{target}\"-XX]",
+    "willRepointRules": "[XX-{count, plural, one {Change # rule that uses \"{source}\" to use \"{target}\" instead} other {Change # rules that use \"{source}\" to use \"{target}\" instead}}-XX]",
+    "willRepointReports": "[XX-{count, plural, one {Change # custom report that filters by \"{source}\" to filter by \"{target}\" instead} other {Change # custom reports that filter by \"{source}\" to filter by \"{target}\" instead}}-XX]",
     "willAddAlias": "[XX-Add \"{source}\" as an alias so future imports auto-match-XX]",
     "willDelete": "[XX-Delete the \"{source}\" payee-XX]",
     "merging": "[XX-Merging...-XX]",
@@ -125,7 +136,8 @@
       "aliasAdded": "[XX-alias added-XX]",
       "sourceDeleted": "[XX-\"{name}\" deleted-XX]",
       "failed": "[XX-Failed to merge payees-XX]"
-    }
+    },
+    "targetPlaceholder": "[XX-Select target payee...-XX]"
   },
   "categoryAutoAssign": {
     "title": "[XX-Auto-Assign Default Categories-XX]",
@@ -163,7 +175,8 @@
       "backfilled": "[XX-{count, plural, one {Categorized # transaction} other {Categorized # transactions}}-XX]",
       "loadFailed": "[XX-Failed to load suggestions-XX]",
       "applyFailed": "[XX-Failed to apply category assignments-XX]"
-    }
+    },
+    "transactionCount": "[XX-{count, plural, one {# transaction} other {# transactions}}-XX]"
   },
   "autoMerge": {
     "title": "[XX-Auto-Merge Payees-XX]",
@@ -256,7 +269,10 @@
       "deactivated": "[XX-{count, plural, one {Deactivated # payee} other {Deactivated # payees}}-XX]",
       "loadFailed": "[XX-Failed to load preview-XX]",
       "deactivateFailed": "[XX-Failed to deactivate payees-XX]"
-    }
+    },
+    "rangeMin": "[XX-6 months-XX]",
+    "rangeMid": "[XX-5 years-XX]",
+    "rangeMax": "[XX-10 years-XX]"
   },
   "reactivate": {
     "title": "[XX-Reactivate Payee-XX]",
@@ -289,7 +305,9 @@
     "nameRequired": "[XX-Payee name is required-XX]",
     "emailInvalid": "[XX-Enter a valid email address-XX]",
     "phoneInvalid": "[XX-Enter a valid phone number-XX]",
-    "phoneNeedsCountryCode": "[XX-Add the country code, for example +1 206 448 8762-XX]"
+    "phoneNeedsCountryCode": "[XX-Add the country code, for example +1 206 448 8762-XX]",
+    "abbreviationsTooMany": "[XX-A payee can have at most 10 abbreviations-XX]",
+    "abbreviationTooLong": "[XX-Each abbreviation can be at most 20 characters-XX]"
   },
   "defaultCategoryBackfill": {
     "allConfirmTitle": "[XX-Apply default categories?-XX]",

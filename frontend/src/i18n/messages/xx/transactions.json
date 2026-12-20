@@ -36,6 +36,7 @@
     "income": "[XX-Income-XX]",
     "expense": "[XX-Expense-XX]",
     "budgetThisMonth": "[XX-This Month's Budget-XX]",
+    "budgetThisMonthIncludedIn": "[XX-This Month's Budget, counted in {name}-XX]",
     "budgetProgress": "[XX-{spent} of {budgeted}-XX]",
     "transactions": "[XX-Transactions-XX]",
     "averageAmount": "[XX-Average Amount-XX]",
@@ -49,7 +50,9 @@
     "editAria": "[XX-Edit category-XX]",
     "collapseAria": "[XX-Hide category info-XX]",
     "show": "[XX-Show category info-XX]",
-    "amountUnavailable": "[XX-No rate-XX]"
+    "amountUnavailable": "[XX-No rate-XX]",
+    "transfer": "[XX-Transfer-XX]",
+    "totalTransferred": "[XX-Total transferred-XX]"
   },
   "accountWidget": {
     "currentBalance": "[XX-Current Balance-XX]",
@@ -73,6 +76,7 @@
     "statementDue": "[XX-Payment Due-XX]",
     "closed": "[XX-Closed-XX]",
     "editAria": "[XX-Edit account settings-XX]",
+    "reconcileAria": "[XX-Reconcile account-XX]",
     "collapseAria": "[XX-Hide account info-XX]",
     "showAccountNumber": "[XX-Show account number-XX]",
     "hideAccountNumber": "[XX-Hide account number-XX]",
@@ -85,6 +89,7 @@
     "title": "[XX-Transactions-XX]",
     "subtitle": "[XX-Manage your income and expenses-XX]",
     "newButton": "[XX-+ New Transaction-XX]",
+    "backToReport": "[XX-Back to report-XX]",
     "editModal": {
       "editTitle": "[XX-Edit Transaction-XX]",
       "duplicateTitle": "[XX-Duplicate Transaction-XX]",
@@ -124,7 +129,10 @@
       "balance": "[XX-Balance-XX]",
       "attachments": "[XX-Attachments-XX]",
       "status": "[XX-Status-XX]",
-      "actions": "[XX-Actions-XX]"
+      "statusHelp": "[XX-Unreconciled, Cleared or Reconciled are steps toward matching a bank statement. Void cancels a transaction but keeps its record; it no longer moves the account balance.-XX]",
+      "actions": "[XX-Actions-XX]",
+      "payment": "[XX-Payment-XX]",
+      "deposit": "[XX-Deposit-XX]"
     },
     "sort": {
       "balanceHiddenHint": "[XX-Sort by date to see the running balance-XX]",
@@ -147,9 +155,13 @@
     },
     "delete": {
       "transferTitle": "[XX-Delete Transfer-XX]",
+      "splitLegTitle": "[XX-Remove Transfer from Split-XX]",
       "transactionTitle": "[XX-Delete Transaction-XX]",
       "transferMessage": "[XX-Are you sure you want to delete this transfer? Both linked transactions will be deleted.-XX]",
+      "splitLegMessage": "[XX-This transfer is one line of a split transaction {hasPayee, select, true {with {payee} } other {}}dated {date}. Deleting it removes only this line and re-totals the split. The split and its other lines stay.-XX]",
       "transactionMessage": "[XX-Are you sure you want to delete this transaction? This action cannot be undone.-XX]",
+      "investmentTitle": "[XX-Delete Investment Transaction-XX]",
+      "investmentMessage": "[XX-This is the cash side of an investment transaction. Deleting it deletes the investment transaction too, along with its effect on your holdings. This action cannot be undone.-XX]",
       "success": "[XX-Transaction deleted-XX]",
       "transferSuccess": "[XX-Transfer deleted-XX]",
       "error": "[XX-Failed to delete transaction-XX]",
@@ -169,7 +181,8 @@
       "voidDense": "[XX-V-XX]",
       "pendingDense": "[XX-○-XX]",
       "pending": "[XX-Pending-XX]",
-      "cycleTitle": "[XX-Click to cycle status-XX]"
+      "cycleTitle": "[XX-Click to cycle status-XX]",
+      "closedAccountTitle": "[XX-This account is closed. Reopen it to change a transaction's status.-XX]"
     },
     "row": {
       "viewPayeeTitle": "[XX-View {name} details-XX]",
@@ -181,16 +194,53 @@
       "filterByCategory": "[XX-Filter by {name}-XX]",
       "filterByTag": "[XX-Filter by tag {name}-XX]",
       "transfer": "[XX-Transfer-XX]",
-      "transferTitle": "[XX-Transfer {direction} {name}-XX]",
+      "transferTitle": "[XX-{direction, select, to {Transfer to {name}} other {Transfer from {name}}}-XX]",
       "split": "[XX-Split-XX]",
       "uncategorized": "[XX-Uncategorized-XX]",
       "splitMore": "[XX-+{count} more-XX]",
       "filteredAmountTitle": "[XX-Filtered amount (full transaction: {amount})-XX]",
       "viewButton": "[XX-View-XX]",
       "editButton": "[XX-Edit-XX]",
-      "deleteButton": "[XX-Delete-XX]"
+      "deleteButton": "[XX-Delete-XX]",
+      "viewInAccountTitle": "[XX-Click to view in {name}-XX]",
+      "splitWithCount": "[XX-Split ({count})-XX]",
+      "splitTooltipHeading": "[XX-{count, plural, one {# split line} other {# split lines}}-XX]",
+      "splitTooltipLine": "[XX-{label}: {amount}-XX]",
+      "splitTooltipLineMemo": "[XX-{label}: {amount} ({memo})-XX]",
+      "splitAmountUnknown": "[XX-amount unknown-XX]",
+      "overBudgetTitle": "[XX-Over budget: {percent} used ({spent} / {budgeted})-XX]",
+      "approachingLimitTitle": "[XX-Approaching limit: {percent} used ({remaining} remaining)-XX]",
+      "overBudgetTitleIn": "[XX-{name} is over budget: {percent} used ({spent} / {budgeted})-XX]",
+      "approachingLimitTitleIn": "[XX-{name} is approaching its limit: {percent} used ({remaining} remaining)-XX]"
     },
-    "itemNamePlural": "[XX-transactions-XX]"
+    "itemNamePlural": "[XX-transactions-XX]",
+    "folio": {
+      "entriesShown": "[XX-{count, plural, one {# entry shown} other {# entries shown}}-XX]",
+      "legendCleared": "[XX-cleared-XX]",
+      "legendReconciled": "[XX-reconciled-XX]",
+      "markCleared": "[XX-c-XX]",
+      "markReconciled": "[XX-R-XX]"
+    },
+    "pebble": {
+      "inspectorLabel": "[XX-Selected transaction-XX]",
+      "balanceAfter": "[XX-Balance after-XX]",
+      "splits": "[XX-Splits-XX]",
+      "splitTags": "[XX-Split tags-XX]",
+      "transactionTags": "[XX-Transaction tags-XX]",
+      "yesterday": "[XX-Yesterday-XX]"
+    },
+    "dayHeading": {
+      "closingBalance": "[XX-Balance at end of day-XX]",
+      "continuedPrevious": "[XX-Continues on the previous page-XX]",
+      "continuedNext": "[XX-Continues on the next page-XX]"
+    },
+    "scheduled": {
+      "badge": "[XX-Scheduled-XX]",
+      "badgeTitle": "[XX-Projected from Bills & Deposits. Not posted yet.-XX]",
+      "overdue": "[XX-Overdue-XX]",
+      "overdueTitle": "[XX-Was due on this date and has not been posted or skipped. The projected balance counts it tomorrow.-XX]",
+      "optionsTitle": "[XX-Change this scheduled payment-XX]"
+    }
   },
   "row": {
     "copyOptions": {
@@ -212,6 +262,14 @@
     "duplicate": "[XX-Duplicate-XX]",
     "scheduleRecurring": "[XX-Schedule as Recurring-XX]",
     "delete": "[XX-Delete-XX]"
+  },
+  "provisional": {
+    "label": "[XX-Estimated amount-XX]",
+    "tooltip": "[XX-Monize estimated this amount at the historical exchange rate when it imported the other account's side of this transfer. It stays an estimate until this account's own file is imported or you confirm the amount.-XX]",
+    "confirmAction": "[XX-Confirm amount-XX]",
+    "confirmActionTitle": "[XX-Keep this amount as the actual amount received or paid-XX]",
+    "confirmed": "[XX-Amount confirmed-XX]",
+    "confirmFailed": "[XX-Failed to confirm the amount-XX]"
   },
   "filter": {
     "favourites": "[XX-Favourites:-XX]",
@@ -250,6 +308,8 @@
       "yes": "[XX-Yes-XX]",
       "no": "[XX-No-XX]"
     },
+    "allPayeesExcept": "[XX-All payees except {count}-XX]",
+    "onlyNoPayee": "[XX-Only transactions with no payee-XX]",
     "placeholders": {
       "accounts": "[XX-All accounts-XX]",
       "payees": "[XX-All payees-XX]",
@@ -271,6 +331,8 @@
     "chips": {
       "removeAccount": "[XX-Remove {name} filter-XX]",
       "removePayee": "[XX-Remove {name} filter-XX]",
+      "notPayee": "[XX-Not: {name}-XX]",
+      "restorePayee": "[XX-Show {name} again-XX]",
       "removeCategory": "[XX-Remove {name} filter-XX]",
       "removeTag": "[XX-Remove {name} filter-XX]",
       "removeDate": "[XX-Remove date filter-XX]",
@@ -307,9 +369,22 @@
       "yearToDate": "[XX-Year to Date-XX]",
       "lastYear": "[XX-Last Year-XX]",
       "custom": "[XX-Custom-XX]"
+    },
+    "budgetFloat": {
+      "all": "[XX-What the budget's float counts-XX]",
+      "row": "[XX-What the budget's float counts: {name}-XX]",
+      "oneRow": "[XX-One category of what the budget's float counts-XX]"
     }
   },
   "bulk": {
+    "review": {
+      "whole": "[XX-Applies to the entire transaction, including hidden lines: {fields}.-XX]",
+      "category": "[XX-The category changes only on matching lines.-XX]",
+      "tags": "[XX-The tags change only on matching lines.-XX]",
+      "match": "[XX-In this report-XX]",
+      "hidden": "[XX-Hidden in this report-XX]",
+      "exclude": "[XX-Exclude transaction-XX]"
+    },
     "banner": {
       "selected": "[XX-{count, plural, one {# transaction selected} other {# transactions selected}}-XX]",
       "selectAllMatching": "[XX-Select all {count} matching transactions-XX]",
@@ -337,13 +412,17 @@
       },
       "notes": {
         "transfer": "[XX-Transfer transactions will have their linked counterpart updated as well.-XX]",
-        "split": "[XX-Split transactions: the new category is applied to their split lines (only lines matching your category filter when one is active). Transfer and investment lines are unchanged.-XX]"
+        "split": "[XX-Split transactions: the new category is applied to their split lines (only lines matching your category filter when one is active). Transfer and investment lines are unchanged.-XX]",
+        "splitTags": "[XX-Split transactions: while a filter lists only some of their lines (a category, tag or report filter, or a search), the tags go on those lines and the split keeps its own tags. With no such filter, the whole split is tagged.-XX]"
       }
     },
     "toasts": {
       "updated": "[XX-{count, plural, one {# transaction updated} other {# transactions updated}}-XX]",
       "skipped": "[XX-{count, plural, one {# transaction skipped} other {# transactions skipped}}-XX]",
-      "splitLines": "[XX-{count, plural, one {# split line recategorized} other {# split lines recategorized}}-XX]"
+      "splitLines": "[XX-{count, plural, one {# split line recategorized} other {# split lines recategorized}}-XX]",
+      "updateFailed": "[XX-The transactions could not be updated-XX]",
+      "deleteFailed": "[XX-The transactions could not be deleted-XX]",
+      "timedOut": "[XX-This is taking longer than expected, and it may still finish. Reload the page in a minute to see whether it did before trying again.-XX]"
     }
   },
   "form": {
@@ -373,6 +452,9 @@
       "payeeOptional": "[XX-Payee (optional)-XX]",
       "categoryOptional": "[XX-Category (optional)-XX]"
     },
+    "fieldHelp": {
+      "referenceNumber": "[XX-The order, cheque or confirmation number. Keep a shop's order number here: Email Receipts matches shipping emails to this purchase by it, so the package's delivery is tracked on this transaction.-XX]"
+    },
     "placeholders": {
       "selectAccount": "[XX-Select account...-XX]",
       "selectDestinationAccount": "[XX-Select destination account...-XX]",
@@ -400,6 +482,18 @@
     "submitOptions": "[XX-Choose what happens after creating-XX]",
     "submitUpdate": "[XX-Update {mode}-XX]",
     "submitConvert": "[XX-Convert to {mode}-XX]",
+    "unbalancedSplit": {
+      "title": "[XX-Unassigned split amount-XX]",
+      "message": "[XX-The transaction amount is {total}, but the split lines add up to {splitsTotal}. That leaves {remaining} unassigned.-XX]",
+      "question": "[XX-What should happen to the unassigned {remaining}?-XX]",
+      "returnToEditor": "[XX-Go back and edit the split lines-XX]",
+      "changeTotal": "[XX-Change the transaction amount to {splitsTotal}-XX]",
+      "changeTotalUnavailableForeign": "[XX-Not available while the amount is entered in another currency. Change the amount in that currency instead.-XX]",
+      "changeTotalUnavailableZero": "[XX-Not available while the split lines add up to zero.-XX]",
+      "distribute": "[XX-Spread {remaining} across the split lines in proportion to their amounts-XX]",
+      "distributeUnavailable": "[XX-Not available while a line is an investment or a transfer in another currency.-XX]",
+      "confirm": "[XX-OK-XX]"
+    },
     "reconciledConfirm": {
       "title": "[XX-Edit reconciled transaction?-XX]",
       "message": "[XX-This transaction is reconciled. Changing its date or amount will affect a completed reconciliation. Do you want to save your changes anyway?-XX]",
@@ -421,7 +515,7 @@
       "optionLabel": "[XX-{name} ({currency}) — {owner}-XX]"
     },
     "crossOwnerLockedNote": "[XX-The other side of this transfer is in an account that's no longer shared with you. Its amount, date, and accounts are locked, but you can still edit this transaction's own details.-XX]",
-    "transferCategoryNote": "[XX-Optional. The transfer still won't count as income or expense, but this category lets it appear in the monthly category breakdown (e.g. monthly investment contributions).-XX]",
+    "transferCategoryNote": "[XX-Optional. The transfer still won't count as income or expense. A Transfer category lists it under that category in the monthly category breakdown (e.g. monthly investment contributions); an Income or Expense category keeps counting as before.-XX]",
     "amountReceivedNote": "[XX-Amount received after currency conversion-XX]",
     "splitTransaction": "[XX-Split Transaction-XX]",
     "splitDisabledDuringTour": "[XX-Not available during the guided tour-XX]",
@@ -448,7 +542,9 @@
       "categoryCreateFailed": "[XX-Failed to create category-XX]",
       "tagCreated": "[XX-Tag \"{name}\" created-XX]",
       "fxRateRequired": "[XX-Enter an exchange rate or the converted amount before saving a foreign-currency transaction.-XX]",
-      "jointPayeeCreateNotGranted": "[XX-The account owner has not granted you permission to create payees. Pick one of their existing payees instead.-XX]"
+      "jointPayeeCreateNotGranted": "[XX-The account owner has not granted you permission to create payees. Pick one of their existing payees instead.-XX]",
+      "jointReferenceDataNotOwners": "[XX-A shared account uses its owner's payees and categories. Choose the payee and category again from the lists shown for this account.-XX]",
+      "jointMoveHasTags": "[XX-Tags are personal, so a transaction with tags cannot be moved into a shared account. Switch back to your own account, remove the tags and save, then move it.-XX]"
     },
     "ariaHistory": "[XX-Show recent transactions-XX]",
     "ariaHistoryForPayee": "[XX-Show recent transactions for this payee-XX]",
@@ -481,12 +577,36 @@
       "expires": "[XX-Expires {date}-XX]",
       "loading": "[XX-Loading warranties-XX]",
       "loadError": "[XX-The warranties for this transaction could not be loaded.-XX]",
-      "empty": "[XX-No warranties yet-XX]"
+      "empty": "[XX-No warranties yet-XX]",
+      "linkExisting": "[XX-Link Existing-XX]",
+      "link": {
+        "title": "[XX-Link a Warranty-XX]",
+        "help": "[XX-Choose a warranty you already have to link it to this transaction. A warranty links to one purchase, so one linked elsewhere moves here.-XX]",
+        "searchPlaceholder": "[XX-Search warranties-XX]",
+        "loadFailed": "[XX-The warranties could not be loaded.-XX]",
+        "retry": "[XX-Try Again-XX]",
+        "empty": "[XX-No other warranties to link. Add one instead.-XX]",
+        "emptySearch": "[XX-No warranties match the search.-XX]",
+        "bought": "[XX-Bought {date}-XX]",
+        "boughtFrom": "[XX-Bought {date} from {vendor}-XX]",
+        "linkedElsewhere": "[XX-Linked to another purchase; linking moves it here.-XX]",
+        "linkRow": "[XX-Link {name}-XX]",
+        "linkButton": "[XX-Link-XX]",
+        "hasMore": "[XX-Showing the first {count}. Search to find the one you want.-XX]",
+        "failed": "[XX-The warranty could not be linked.-XX]",
+        "linked": "[XX-Warranty linked-XX]",
+        "moveTitle": "[XX-Move Warranty-XX]",
+        "moveMessage": "[XX-\"{name}\" is linked to another purchase. Link it to this transaction instead? The other purchase stops listing it.-XX]",
+        "moveConfirm": "[XX-Move Here-XX]"
+      }
     },
-    "conversionLockedNote": "[XX-This transfer belongs to a split transaction or to another owner's account, so it can only stay a transfer here. Change it from the split or delete it and create the entry you want.-XX]"
+    "conversionLockedNote": "[XX-This transfer belongs to a split transaction or to another owner's account, so it can only stay a transfer here. Change it from the split or delete it and create the entry you want.-XX]",
+    "modeGroupLabel": "[XX-Kind of transaction-XX]",
+    "entryHint": "[XX-Tab steps through the fields. Esc closes.-XX]"
   },
   "splitEditor": {
     "header": "[XX-Split Details-XX]",
+    "headerTooltip": "[XX-Each row can be a category, a transfer to another account, or an investment. The rows must add up to the transaction's total; Distribute Evenly and Distribute Proportionally spread what remains for you.-XX]",
     "distributeProportionally": "[XX-Distribute Proportionally-XX]",
     "distributeProportionallyTitle": "[XX-Distribute the remaining amount proportionally based on each split's amount-XX]",
     "distributeEvenly": "[XX-Distribute Evenly-XX]",
@@ -511,6 +631,9 @@
       "ariaAmountsIn": "[XX-Show and edit split amounts in {code}-XX]"
     },
     "splitLabel": "[XX-Split {number}-XX]",
+    "accountForSplit": "[XX-Account for split {number}-XX]",
+    "transferCategoryForSplit": "[XX-Category for split {number}-XX]",
+    "transferCategoryPlaceholder": "[XX-Category (optional)-XX]",
     "columns": {
       "type": "[XX-Type-XX]",
       "categoryAccount": "[XX-Category / Account-XX]",
@@ -547,9 +670,11 @@
     "pricePlaceholder": "[XX-Price-XX]",
     "commissionPlaceholder": "[XX-Commission-XX]",
     "amountOnlyPlaceholder": "[XX-Amount-XX]",
+    "grossPlaceholder": "[XX-Gross amount-XX]",
     "ratePlaceholder": "[XX-{to} per 1 {from}-XX]",
     "ariaRate": "[XX-Exchange rate ({to} per 1 {from})-XX]",
     "rateHint": "[XX-Quantity, price and commission are in {from}; this rate converts the cash impact into {to}.-XX]",
+    "rateHintCharges": "[XX-Quantity, price, fees and taxes are in {from}; this rate converts the cash impact into {to}.-XX]",
     "rateUnresolved": "[XX-No {from} to {to} rate is available. Enter one — the cash impact cannot be worked out without it, and the two currencies are not equal.-XX]"
   },
   "charts": {
@@ -568,7 +693,9 @@
       "message": "[XX-All selected accounts have a zero balance, so there's no balance chart to show.-XX]"
     },
     "monthlyTotals": {
-      "title": "[XX-Monthly Totals-XX]",
+      "titleMonthly": "[XX-Monthly Totals-XX]",
+      "titleQuarterly": "[XX-Quarterly Totals-XX]",
+      "titleYearly": "[XX-Yearly Totals-XX]",
       "noData": "[XX-No transaction data available-XX]",
       "monthlyAvg": "[XX-Monthly Avg-XX]",
       "quarterlyAvg": "[XX-Quarterly Avg-XX]",
@@ -632,13 +759,17 @@
   "searchSyntax": {
     "open": "[XX-Search syntax-XX]",
     "title": "[XX-Search syntax-XX]",
-    "fields": "[XX-Fields: payee, memo, cat, tag, account, ref, amount, date, status, is and has. Choose an example to put it in the search box.-XX]",
+    "fields": "[XX-Fields: payee, memo, cat, group, tag, account, ref, amount, date, status, is and has. Choose an example to put it in the search box.-XX]",
+    "investmentFields": "[XX-Fields: symbol, action, memo, account, amount, quantity (qty), price, date, status and has (fees, taxes, charges, memo). Choose an example to put it in the search box.-XX]",
     "examples": {
       "allWords": "[XX-Every word matches somewhere-XX]",
       "phrase": "[XX-This exact phrase-XX]",
       "exclude": "[XX-Leave out anything matching refund-XX]",
       "fieldContains": "[XX-Payee contains costco-XX]",
       "fieldExact": "[XX-Payee is exactly Costco-XX]",
+      "groupContains": "[XX-Category group contains fixed costs; quote a name with spaces-XX]",
+      "noGroup": "[XX-Category in no group-XX]",
+      "groupAnyOf": "[XX-Category group is exactly Home or Travel; join quoted names with |-XX]",
       "reference": "[XX-Cheque or reference number 10 exactly-XX]",
       "wildcard": "[XX-Reference starts with 10-XX]",
       "amountOver": "[XX-Amount over 100-XX]",
@@ -647,6 +778,19 @@
       "isSplit": "[XX-Split transactions-XX]",
       "hasAttachment": "[XX-Has an attachment-XX]",
       "hasWarranty": "[XX-Has a warranty-XX]"
+    },
+    "investmentExamples": {
+      "anywhere": "[XX-Symbol, security name, action or memo contains apple-XX]",
+      "hasFees": "[XX-Has a fee-XX]",
+      "hasTaxes": "[XX-Has a tax-XX]",
+      "noCharges": "[XX-Has no fees or taxes-XX]",
+      "symbol": "[XX-Symbol or security name contains aapl-XX]",
+      "action": "[XX-Any reinvestment-XX]",
+      "quantity": "[XX-100 shares or more-XX]",
+      "priceRange": "[XX-Price from 10 to 20-XX]",
+      "amountOver": "[XX-Total over 1000-XX]",
+      "datePeriod": "[XX-Any day in March 2026-XX]",
+      "memo": "[XX-Memo contains year end-XX]"
     }
   },
   "searchInterpretation": {
@@ -656,10 +800,16 @@
     "empty": "[XX-{raw} (empty, ignored)-XX]",
     "status": "[XX-Status is {value}-XX]",
     "any": "[XX-“{value}” anywhere-XX]",
+    "listItem": "[XX-“{value}”-XX]",
+    "anyOf": {
+      "contains": "[XX-{field} contains {values}-XX]",
+      "exact": "[XX-{field} is {values}-XX]"
+    },
     "fields": {
       "payee": "[XX-Payee-XX]",
       "memo": "[XX-Memo-XX]",
       "cat": "[XX-Category-XX]",
+      "group": "[XX-Category group-XX]",
       "tag": "[XX-Tag-XX]",
       "account": "[XX-Account-XX]",
       "ref": "[XX-Reference-XX]",
@@ -667,7 +817,11 @@
       "date": "[XX-Date-XX]",
       "status": "[XX-Status-XX]",
       "is": "[XX-Type-XX]",
-      "has": "[XX-Has-XX]"
+      "has": "[XX-Has-XX]",
+      "symbol": "[XX-Symbol-XX]",
+      "action": "[XX-Action-XX]",
+      "quantity": "[XX-Quantity-XX]",
+      "price": "[XX-Price-XX]"
     },
     "ops": {
       "contains": "[XX-{field} contains “{value}”-XX]",
@@ -684,15 +838,199 @@
       "is": {
         "transfer": "[XX-Transfers-XX]",
         "split": "[XX-Split transactions-XX]",
-        "uncategorized": "[XX-Uncategorized-XX]"
+        "uncategorized": "[XX-Uncategorized-XX]",
+        "provisional": "[XX-Estimated amounts-XX]"
       },
       "has": {
         "attachment": "[XX-Has an attachment-XX]",
         "warranty": "[XX-Has a warranty-XX]",
         "ref": "[XX-Has a reference number-XX]",
         "memo": "[XX-Has a memo-XX]",
-        "tag": "[XX-Has a tag-XX]"
+        "tag": "[XX-Has a tag-XX]",
+        "fees": "[XX-Has fees-XX]",
+        "taxes": "[XX-Has taxes-XX]",
+        "charges": "[XX-Has fees or taxes-XX]"
       }
     }
+  },
+  "quickAdd": {
+    "button": "[XX-Quick Add-XX]",
+    "title": "[XX-Quick Add-XX]",
+    "description": "[XX-Type what you spent, received or moved, such as 84.37 Loblaws groceries. Choose any part of the reading to change it.-XX]",
+    "inputLabel": "[XX-Entry-XX]",
+    "placeholder": "[XX-e.g. 84.37 Loblaws groceries-XX]",
+    "readAs": "[XX-Read As-XX]",
+    "memoLabel": "[XX-Description:-XX]",
+    "reading": "[XX-Reading the entry...-XX]",
+    "readFailed": "[XX-Failed to read the entry-XX]",
+    "tooLong": "[XX-This line is too long to read. Shorten it to continue.-XX]",
+    "tryAgain": "[XX-Try Again-XX]",
+    "pinRefused": {
+      "title": "[XX-Something you chose is no longer available-XX]",
+      "description": "[XX-An account, payee or category picked on a chip has been closed or deleted since. Clear your changes to read the entry again.-XX]",
+      "clearChanges": "[XX-Clear Changes-XX]"
+    },
+    "fullForm": "[XX-Full Form-XX]",
+    "save": "[XX-Save-XX]",
+    "saveAndNew": "[XX-Save & New-XX]",
+    "saveAndNewDescription": "[XX-Save it and clear the line for the next one.-XX]",
+    "cannotSave": "[XX-This entry cannot be saved as it stands. Use Full Form to finish it.-XX]",
+    "kinds": {
+      "payment": "[XX-Payment-XX]",
+      "deposit": "[XX-Deposit-XX]",
+      "transfer": "[XX-Transfer-XX]"
+    },
+    "fields": {
+      "kind": "[XX-Type-XX]"
+    },
+    "chipName": {
+      "typed": "[XX-{field}: {value}-XX]",
+      "guessed": "[XX-{field}: {value}, guessed-XX]",
+      "assumed": "[XX-{field}: {value}, not typed-XX]",
+      "missing": "[XX-{field}: missing-XX]",
+      "matches": "[XX-{field}: {value}, {count, plural, other {# matches}}-XX]",
+      "new": "[XX-{field}: {value}, new payee-XX]"
+    },
+    "need": {
+      "missing": "[XX-Missing-XX]",
+      "matches": "[XX-{count, plural, other {# matches}}-XX]",
+      "new": "[XX-New-XX]"
+    },
+    "cleared": {
+      "payee": "[XX-No payee-XX]",
+      "category": "[XX-No category-XX]"
+    },
+    "editor": {
+      "alternatives": "[XX-Other Matches-XX]",
+      "done": "[XX-Done-XX]",
+      "categoryPlaceholder": "[XX-Select category...-XX]"
+    },
+    "balance": {
+      "after": "[XX-{account}: {current} now, {after} after saving-XX]",
+      "movesOn": "[XX-{account}: {current} now. The balance moves on {date}.-XX]",
+      "current": "[XX-{account}: {current} now-XX]",
+      "nowLabel": "[XX-Now-XX]",
+      "afterLabel": "[XX-After saving-XX]",
+      "movesOnNote": "[XX-Moves on {date}-XX]"
+    },
+    "blockers": {
+      "missingAmount": "[XX-Type an amount.-XX]",
+      "zeroAmount": "[XX-The amount cannot be zero.-XX]",
+      "amountPrecision": "[XX-The amount has more decimal places than the account's currency is entered in.-XX]",
+      "missingAccount": "[XX-Choose an account.-XX]",
+      "ambiguousAccount": "[XX-More than one account matches. Choose one.-XX]",
+      "missingToAccount": "[XX-Choose the account the money goes to.-XX]",
+      "sameAccount": "[XX-A transfer needs two different accounts.-XX]",
+      "amountTooLarge": "[XX-The amount is larger than a transaction can hold.-XX]",
+      "foreignCurrency": "[XX-The amount is in a currency other than the account's. Use Full Form to enter it.-XX]",
+      "crossCurrencyTransfer": "[XX-The two accounts hold different currencies. Use Full Form for this transfer.-XX]",
+      "unknown": "[XX-This entry cannot be saved here. Use Full Form to finish it.-XX]"
+    },
+    "assumedNote": "[XX-The dashed field was not typed. It was filled in for you, so check it.-XX]",
+    "hints": {
+      "enter": "[XX-Enter saves-XX]",
+      "shiftEnter": "[XX-Shift Enter saves and starts another-XX]",
+      "tab": "[XX-Tab steps through the fields-XX]",
+      "esc": "[XX-Esc closes-XX]"
+    }
+  },
+  "deleted": {
+    "title": "[XX-Deleted Transactions-XX]",
+    "subtitle": "[XX-A record of the transactions you deleted. It is read-only.-XX]",
+    "columns": {
+      "date": "[XX-Date-XX]",
+      "account": "[XX-Account-XX]",
+      "payee": "[XX-Payee-XX]",
+      "category": "[XX-Category-XX]",
+      "amount": "[XX-Amount-XX]",
+      "deletedAt": "[XX-Deleted-XX]",
+      "deletedBy": "[XX-Deleted By-XX]",
+      "via": "[XX-Via-XX]",
+      "status": "[XX-Status-XX]"
+    },
+    "filters": {
+      "searchPlaceholder": "[XX-Search by payee, category or description...-XX]",
+      "account": "[XX-Account-XX]",
+      "allAccounts": "[XX-All accounts-XX]",
+      "from": "[XX-Deleted From-XX]",
+      "to": "[XX-Deleted To-XX]",
+      "showReplaced": "[XX-Show rows replaced by edits-XX]"
+    },
+    "by": {
+      "self": "[XX-Me-XX]",
+      "delegate": "[XX-A delegate-XX]",
+      "other": "[XX-Another user-XX]"
+    },
+    "via": {
+      "app": "[XX-App-XX]",
+      "api": "[XX-API-XX]",
+      "mcp": "[XX-MCP-XX]",
+      "assistant": "[XX-AI assistant-XX]",
+      "import": "[XX-Import-XX]",
+      "bank_sync": "[XX-Bank sync-XX]",
+      "system": "[XX-System-XX]"
+    },
+    "unknown": "[XX-Unknown-XX]",
+    "accountDeleted": "[XX-Deleted account-XX]",
+    "restoredAt": "[XX-Restored {date}-XX]",
+    "replaced": "[XX-Replaced by an edit-XX]",
+    "deletedCaption": "[XX-Deleted {date} by {by} via {via}-XX]",
+    "forbiddenTitle": "[XX-Not available-XX]",
+    "forbiddenBody": "[XX-Only the account owner can see deleted transactions. Switch back to your own data to see them.-XX]",
+    "loadFailedTitle": "[XX-Failed to load deleted transactions-XX]",
+    "loadFailedBody": "[XX-Check your connection and try again.-XX]",
+    "tryAgain": "[XX-Try Again-XX]",
+    "loading": "[XX-Loading deleted transactions...-XX]",
+    "emptyTitle": "[XX-No deleted transactions-XX]",
+    "emptyBody": "[XX-Transactions you delete appear here.-XX]",
+    "itemName": "[XX-deleted transactions-XX]",
+    "count": "[XX-{count, plural, one {# deleted transaction} other {# deleted transactions}}-XX]",
+    "filteredEmptyTitle": "[XX-No deleted transactions match these filters-XX]",
+    "filteredEmptyBody": "[XX-Change or clear the filters to see more.-XX]",
+    "dateRangeHint": "[XX-Deleted From must not be later than Deleted To.-XX]",
+    "accountsFailed": "[XX-Accounts could not be loaded.-XX]",
+    "accountCategoryCaption": "[XX-{account} · {category}-XX]",
+    "amountWithCode": "[XX-{amount} {code}-XX]",
+    "viewLink": "[XX-View deleted transactions-XX]"
+  },
+  "unsplitCashLeg": {
+    "title": "[XX-Un-split Cash Transaction-XX]",
+    "question": "[XX-The cash side of this investment transaction is split into lines, so the investment transaction cannot be changed or deleted until it is un-split. Remove these lines? The amount stays the investment transaction's.-XX]",
+    "account": "[XX-Account-XX]",
+    "date": "[XX-Date-XX]",
+    "payee": "[XX-Payee-XX]",
+    "amount": "[XX-Amount-XX]",
+    "amountUnchanged": "[XX-{amount} (unchanged)-XX]",
+    "linesRemoved": "[XX-Lines Removed-XX]",
+    "categoryLine": "[XX-{category}: {amount}-XX]",
+    "transferLine": "[XX-Transfer with {account}: {amount}-XX]",
+    "lineWithMemo": "[XX-{line} ({memo})-XX]",
+    "uncategorized": "[XX-Uncategorized-XX]",
+    "transferNote": "[XX-A transfer line's transaction in the other account is deleted with it.-XX]",
+    "reconciledNote": "[XX-This transaction is reconciled. Un-splitting it changes a completed reconciliation.-XX]",
+    "cancel": "[XX-Cancel-XX]",
+    "close": "[XX-Close-XX]",
+    "confirm": "[XX-Un-split-XX]",
+    "loadFailed": "[XX-Failed to load the split lines-XX]",
+    "success": "[XX-Cash transaction un-split. Make your change again.-XX]",
+    "failed": "[XX-Failed to un-split the cash transaction-XX]",
+    "changedSincePreview": "[XX-This transaction changed after its lines were shown, so nothing was removed. Review the lines as they are now and choose Un-split again.-XX]",
+    "otherAccount": "[XX-another account-XX]",
+    "progress": "[XX-Cash transaction {current} of {total}-XX]",
+    "reconciledLegNote": "[XX-The transaction in {account} that goes with a transfer line is reconciled. Deleting it changes a completed reconciliation there.-XX]"
+  },
+  "unknownAccount": "[XX-Unknown-XX]",
+  "scheduledActions": {
+    "title": "[XX-Scheduled: {name}-XX]",
+    "intro": "[XX-This is the {date} occurrence of a schedule on Bills & Deposits. It has not been posted yet.-XX]",
+    "overdueIntro": "[XX-This occurrence was due on {date} and has not been posted or skipped yet.-XX]",
+    "occurrence": "[XX-Change this occurrence only-XX]",
+    "occurrenceHint": "[XX-Changes only the {date} occurrence, the same as editing one occurrence on Bills & Deposits.-XX]",
+    "schedule": "[XX-Change the entire schedule-XX]",
+    "scheduleHint": "[XX-Changes the schedule itself, and with it every occurrence still to come.-XX]",
+    "post": "[XX-Post now-XX]",
+    "skip": "[XX-Skip this occurrence-XX]",
+    "notOwn": "[XX-This schedule belongs to the account's owner. Only they can change it, from their Bills & Deposits page.-XX]",
+    "loadFailed": "[XX-The scheduled payment could not be opened. Try again.-XX]"
   }
 }

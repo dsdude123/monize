@@ -1,5 +1,6 @@
 import { maskText, scaleMoney } from "./support-backup.util";
 import { isRecord } from "../../common/helpers/is-record";
+import { FIAT_MONEY_DECIMALS } from "../../common/round.util";
 
 /**
  * Per-key obfuscation for JSONB columns. The column-level allowlist
@@ -15,10 +16,19 @@ export type JsonbHandlerName =
   | "overrideSplits"
   | "lumpSums"
   | "reportFilters"
+  | "reportConfig"
   | "assetWeightings"
   | "gemMomentum";
 
-type JsonbHandler = (value: unknown, multiplier: number) => unknown;
+/**
+ * `decimals` is the money precision of the row's own currency, for a handler
+ * that scales an amount (`FIAT_MONEY_DECIMALS` when the row has none of its own).
+ */
+type JsonbHandler = (
+  value: unknown,
+  multiplier: number,
+  decimals: number,
+) => unknown;
 
 /** `import_column_mappings.transfer_rules`: [{ type, pattern, accountName }]. */
 const transferRules: JsonbHandler = (value) => {
@@ -34,13 +44,14 @@ const transferRules: JsonbHandler = (value) => {
 };
 
 /** `scheduled_transaction_overrides.splits`: [{ categoryId?, amount, memo? }]. */
-const overrideSplits: JsonbHandler = (value, multiplier) => {
+const overrideSplits: JsonbHandler = (value, multiplier, decimals) => {
   if (!Array.isArray(value)) return [];
   return value.map((split) => {
     if (!isRecord(split)) return {};
     const out: Record<string, unknown> = {};
     if ("categoryId" in split) out.categoryId = split.categoryId; // remapped later
-    if ("amount" in split) out.amount = scaleMoney(split.amount, multiplier);
+    if ("amount" in split)
+      out.amount = scaleMoney(split.amount, multiplier, decimals);
     // memo is intentionally dropped
     return out;
   });
@@ -66,6 +77,50 @@ const reportFilters: JsonbHandler = (value) => {
   // Id arrays are opaque UUIDs the id remap rewrites; searchText is free text.
   for (const key of ["accountIds", "categoryIds", "payeeIds"] as const) {
     if (key in value) out[key] = value[key];
+  }
+  return out;
+};
+
+/**
+ * `custom_reports.config`: enums, flags and dates, plus a pivot layout whose
+ * tag key (`Project` of `Project:Trip A`) the user types, so it is masked as
+ * `tags.name` is. Every other key is classified by name.
+ */
+const REPORT_CONFIG_KEYS = [
+  "metric",
+  "includeTransfers",
+  "direction",
+  "transferMeasure",
+  "categoryType",
+  "customStartDate",
+  "customEndDate",
+  "tableColumns",
+  "sortBy",
+  "sortDirection",
+] as const;
+const PIVOT_AXIS_KEYS = ["field", "sortBy", "sortDirection"] as const;
+
+const pivotAxis = (axis: unknown): Record<string, unknown> => {
+  if (!isRecord(axis)) return {};
+  const out: Record<string, unknown> = {};
+  for (const key of PIVOT_AXIS_KEYS) if (key in axis) out[key] = axis[key];
+  if ("tagKey" in axis) out.tagKey = maskText(axis.tagKey);
+  return out;
+};
+
+const reportConfig: JsonbHandler = (value) => {
+  if (!isRecord(value)) return {};
+  const out: Record<string, unknown> = {};
+  for (const key of REPORT_CONFIG_KEYS) if (key in value) out[key] = value[key];
+  if ("pivot" in value) {
+    const pivot = value.pivot;
+    out.pivot = isRecord(pivot)
+      ? {
+          rows: pivotAxis(pivot.rows),
+          columns: pivotAxis(pivot.columns),
+          ...("percentOf" in pivot ? { percentOf: pivot.percentOf } : {}),
+        }
+      : null;
   }
   return out;
 };
@@ -113,6 +168,7 @@ const HANDLERS: Record<JsonbHandlerName, JsonbHandler> = {
   overrideSplits,
   lumpSums,
   reportFilters,
+  reportConfig,
   assetWeightings,
   gemMomentum,
 };
@@ -121,6 +177,7 @@ export function applyJsonbHandler(
   name: JsonbHandlerName,
   value: unknown,
   multiplier: number,
+  decimals: number = FIAT_MONEY_DECIMALS,
 ): unknown {
-  return HANDLERS[name](value, multiplier);
+  return HANDLERS[name](value, multiplier, decimals);
 }

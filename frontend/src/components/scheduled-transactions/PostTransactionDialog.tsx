@@ -7,6 +7,7 @@ import toast from 'react-hot-toast';
 import { ArrowsRightLeftIcon, ClipboardDocumentIcon, CheckIcon } from '@heroicons/react/24/outline';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
+import { toSafeExternalUrl, externalUrlLabel } from '@/lib/external-url';
 import { DateInput } from '@/components/ui/DateInput';
 import { CurrencyInput } from '@/components/ui/CurrencyInput';
 import { NumericInput } from '@/components/ui/NumericInput';
@@ -14,7 +15,21 @@ import { Combobox } from '@/components/ui/Combobox';
 import { Modal } from '@/components/ui/Modal';
 import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
 import { SplitEditor, SplitRow, createEmptySplits, toSplitRows } from '@/components/transactions/SplitEditor';
-import { toOverrideSplits } from './splitSerialization';
+import {
+  distributeRemainderProportionally,
+  splitLinePlaces,
+  splitRemainder,
+} from '@/components/transactions/split-remainder';
+import { crossCurrencyTransferTarget } from '@/components/transactions/split-transfer-currency';
+import {
+  UnbalancedSplitDialog,
+  type UnbalancedSplitResolution,
+} from '@/components/transactions/UnbalancedSplitDialog';
+import {
+  occurrenceReceivedAmount,
+  overrideSplitsForEditing,
+  toOverrideSplits,
+} from './splitSerialization';
 import { bookSplitRowsAtMinorUnit } from '@/lib/minor-unit-booking';
 import {
   ScheduledTransaction,
@@ -22,31 +37,51 @@ import {
   LoanOccurrencesProjection,
 } from '@/types/scheduled-transaction';
 import { isLoanBillCandidate, loanOccurrenceLines } from '@/lib/loan-occurrence';
-import { nextOccurrenceDueDate, occurrencePin } from '@/lib/scheduled-effective-amount';
+import {
+  estimatedOccurrenceAmount,
+  estimatedOccurrenceOriginalAmount,
+  nextOccurrenceDueDate,
+  occurrenceFollowsEstimate,
+  occurrencePin,
+} from '@/lib/scheduled-effective-amount';
+import { estimateSubjectOf, useAmountEstimateText } from './useAmountEstimateText';
 import { Category } from '@/types/category';
 import { Account } from '@/types/account';
 import { scheduledTransactionsApi } from '@/lib/scheduled-transactions';
 import { investmentsApi } from '@/lib/investments';
 import { totalFromQuantity, quantityFromTotal, priceFromTotal, roundPrice, usableClose } from '@/lib/investmentFold';
-import { getLocalDateString } from '@/lib/utils';
-import { buildCategoryTree } from '@/lib/categoryUtils';
+import { useFinancialToday } from '@/hooks/useFinancialToday';
+import { buildCategoryPickerOptions } from '@/lib/categoryUtils';
+import type { CategoryHolder } from '@/lib/category-type';
 import {
   roundMoney,
-  roundToCents,
   roundToDecimals,
+  roundToEntryPlaces,
+  entryDecimalPlaces,
+  loadedEntryAmount,
+  awaitsRegisteredPlaces,
   getCurrencySymbol,
   getDecimalPlacesForCurrency,
   formatAmount,
   FX_RATE_DISPLAY_DECIMALS,
+  FIAT_MONEY_DECIMALS,
+  MONEY_SCALE,
+  moneyDecimalsForCurrency,
 } from '@/lib/format';
 import { exchangeRatesApi } from '@/lib/exchange-rates';
 import { getErrorMessage } from '@/lib/errors';
 import { createLogger } from '@/lib/logger';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
+import { useCurrencyDecimalsVersion } from '@/hooks/useCurrencyDecimalsVersion';
 import { getProjectedBalanceAtDate, FutureTransaction } from '@/lib/forecast';
 import { computeInvestmentCashImpact } from '@/lib/investmentCashImpact';
 import { InvestmentAction } from '@/types/investment';
 import { TRANSACTION_NOTE_MAX_LENGTH } from '@/lib/transaction-note';
+import { categoryPickerIcon } from '@/components/categories/CategoryPickerIcon';
+import {
+  ScheduledChargeLinesSummary,
+  ScheduledSplitChargeLinesSummary,
+} from './ScheduledChargeLinesSummary';
 
 const logger = createLogger('PostTransactionDialog');
 
@@ -87,7 +122,11 @@ interface PostTransactionDialogProps {
    * created category. The page owns the category list, so it owns the creation.
    * When omitted the pickers only select from what already exists.
    */
-  onCreateCategory?: (name: string) => Promise<Category | null | undefined>;
+  /** `holder` "transfer" creates a Transfer category (INV-CATEGORY-001). */
+  onCreateCategory?: (
+    name: string,
+    holder?: CategoryHolder,
+  ) => Promise<Category | null | undefined>;
 }
 
 export function PostTransactionDialog({
@@ -102,14 +141,45 @@ export function PostTransactionDialog({
   onCreateCategory,
 }: PostTransactionDialogProps) {
   const t = useTranslations('scheduledTransactions');
+  const tInv = useTranslations('investments');
   const tc = useTranslations('common');
   const { formatCurrency, formatNumber, formatPrice } = useNumberFormat();
   const [isLoading, setIsLoading] = useState(false);
   const [amount, setAmount] = useState<number>(0);
   const [amountCopied, setAmountCopied] = useState(false);
+  const estimateText = useAmountEstimateText();
+  // An estimated occurrence (issue #2096) opens at its month's estimate:
+  // `undefined` when the schedule is not estimated or an override states this
+  // occurrence's amount, `null` when the estimate is unknown -- the person
+  // enters the amount, and an unchanged empty one is refused below.
+  const postEstimate = occurrenceFollowsEstimate(
+    scheduledTransaction,
+    scheduledTransaction.nextOverride,
+  )
+    ? estimatedOccurrenceAmount(scheduledTransaction, nextOccurrenceDueDate(scheduledTransaction))
+    : undefined;
+  // A foreign-currency bill's estimate is the biller's amount (issue #2458),
+  // which seeds the foreign field and is converted at the posting date's rate.
+  const postEstimateOriginal = occurrenceFollowsEstimate(
+    scheduledTransaction,
+    scheduledTransaction.nextOverride,
+  )
+    ? estimatedOccurrenceOriginalAmount(
+        scheduledTransaction,
+        nextOccurrenceDueDate(scheduledTransaction),
+      )
+    : undefined;
   const [categoryId, setCategoryId] = useState<string>('');
   const [description, setDescription] = useState<string>('');
   const [isSplit, setIsSplit] = useState(false);
+  // A post whose split lines leave part of the amount unassigned, held while
+  // the user chooses what to do with the difference (issue #3119).
+  const [unbalancedSplit, setUnbalancedSplit] = useState<{
+    amount: number;
+    splitsTotal: number;
+    remaining: number;
+  } | null>(null);
+  const splitMoneyDecimals = moneyDecimalsForCurrency(scheduledTransaction.currencyCode);
   const [splits, setSplits] = useState<SplitRow[]>([]);
   // A loan bill's rows as the stored template books them (the rows an
   // unchanged post echoes back), and the projection's rows once the server's
@@ -159,12 +229,13 @@ export function PostTransactionDialog({
     investmentAction != null &&
     ['BUY', 'SELL', 'REINVEST'].includes(baseInvestmentAction(investmentAction));
   const isInvestmentQuantityOnly = isInvestmentKind &&
-    (investmentAction === 'ADD_SHARES' || investmentAction === 'REMOVE_SHARES' || investmentAction === 'SPLIT');
+    investmentAction != null &&
+    ['ADD_SHARES', 'REMOVE_SHARES', 'SPLIT'].includes(baseInvestmentAction(investmentAction));
   const isInvestmentAmountOnly = isInvestmentKind &&
     investmentAction != null &&
     ['DIVIDEND', 'INTEREST', 'CAPITAL_GAIN', 'RETURN_OF_CAPITAL'].includes(baseInvestmentAction(investmentAction));
 
-  const todayStr = useMemo(() => getLocalDateString(), []);
+  const todayStr = useFinancialToday();
 
   const sourceAccount = useMemo(() => {
     // For investment-kind rows, the cash side -- not the brokerage -- is what
@@ -173,13 +244,14 @@ export function PostTransactionDialog({
     // paired INVESTMENT_CASH account. Fall back to the brokerage only if no
     // pair exists, so we still show *something* useful.
     if (scheduledTransaction.isInvestment) {
-      // Only a BUY/SELL settles through the funding account; for any other
+      // Only a BUY/SELL (or a refinement of one) settles through the funding
+      // account, as the backend's FUNDING_ACCOUNT_ACTIONS; for any other
       // action the backend routes cash to the brokerage's linked cash account
       // and ignores a stale stored funding account, so the preview must too or
       // a legacy DIVIDEND projects a balance for the wrong account (issue #1154).
       const usesExplicitFunding =
-        scheduledTransaction.investmentAction === 'BUY' ||
-        scheduledTransaction.investmentAction === 'SELL';
+        scheduledTransaction.investmentAction != null &&
+        ['BUY', 'SELL'].includes(baseInvestmentAction(scheduledTransaction.investmentAction));
       if (
         usesExplicitFunding &&
         scheduledTransaction.investmentFundingAccountId
@@ -248,20 +320,32 @@ export function PostTransactionDialog({
     [accounts, scheduledTransaction.accountId],
   );
   const postFxFeePercent = postingAccount?.fxFeePercent ?? undefined;
+  // An account-currency amount at the account currency's places: a coin's own
+  // (0.0051 BTC posted 0.01 at cents), two for fiat as before. The biller's
+  // amount rounds at the foreign currency's. The places come from the currency
+  // decimals registry, which `GET /currencies` can fill after the dialog
+  // opens, so its version is a dep and a late fill re-converts at four places.
+  const accountCurrency = scheduledTransaction.currencyCode;
+  const registryVersion = useCurrencyDecimalsVersion();
+  const toAccountPlaces = useCallback(
+    (value: number) => roundToEntryPlaces(value, accountCurrency),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the registry version re-runs the read
+    [accountCurrency, registryVersion],
+  );
 
   // Convert at the posting-date rate, folding in the account's foreign
   // transaction fee. Mirrors `applyFxConversion` on the backend, which is what
   // actually books the row.
   const convertForeign = useCallback(
     (foreign: number, rate: number) => {
-      const base = roundToCents(foreign * rate);
+      const base = toAccountPlaces(foreign * rate);
       const fee =
         postFxFeePercent && postFxFeePercent > 0
-          ? -roundToCents((Math.abs(base) * postFxFeePercent) / 100)
+          ? -toAccountPlaces((Math.abs(base) * postFxFeePercent) / 100)
           : 0;
-      return { base, fee, total: roundToCents(base + fee) };
+      return { base, fee, total: toAccountPlaces(base + fee) };
     },
-    [postFxFeePercent],
+    [postFxFeePercent, toAccountPlaces],
   );
 
   // A new occurrence starts from the looked-up rate, not one the user derived
@@ -362,7 +446,7 @@ export function PostTransactionDialog({
     if (postFxFeePercent && postFxFeePercent > 0) {
       // total = base - |base| * p; solve for base by its (matching) sign.
       const p = postFxFeePercent / 100;
-      base = roundToCents(total >= 0 ? total / (1 - p) : total / (1 + p));
+      base = toAccountPlaces(total >= 0 ? total / (1 - p) : total / (1 + p));
     }
     rateOverriddenRef.current = true;
     // A lookup can still be in flight -- its own .then/.catch now checks the
@@ -372,7 +456,7 @@ export function PostTransactionDialog({
     setPostFxRateLoading(false);
     setRateLookupFailed(false);
     setPostFxRate(roundToDecimals(base / foreignAmount, 10));
-    setAmount(roundToCents(total));
+    setAmount(toAccountPlaces(total));
   };
 
   // The cash impact that will actually post -- reflects per-occurrence edits
@@ -413,18 +497,26 @@ export function PostTransactionDialog({
   const projectedBalances = useMemo(() => {
     if (!transactionDate) return null;
     const sourceBefore = sourceAccount
-      ? getProjectedBalanceAtDate(sourceAccount, transactionDate, scheduledTransactions, futureTransactions, scheduledTransaction.id, accounts)
+      ? getProjectedBalanceAtDate(sourceAccount, transactionDate, scheduledTransactions, futureTransactions, scheduledTransaction.id, accounts, todayStr)
       : null;
     const transferBefore = transferAccount
-      ? getProjectedBalanceAtDate(transferAccount, transactionDate, scheduledTransactions, futureTransactions, scheduledTransaction.id, accounts)
+      ? getProjectedBalanceAtDate(transferAccount, transactionDate, scheduledTransactions, futureTransactions, scheduledTransaction.id, accounts, todayStr)
       : null;
     return {
       sourceBefore,
-      sourceAfter: sourceBefore != null ? roundToCents(sourceBefore + effectivePostAmount) : null,
+      sourceAfter:
+        sourceBefore != null && sourceAccount
+          ? roundToEntryPlaces(sourceBefore + effectivePostAmount, sourceAccount.currencyCode)
+          : null,
       transferBefore,
-      transferAfter: transferBefore != null ? roundToCents(transferBefore - effectivePostAmount) : null,
+      transferAfter:
+        transferBefore != null && transferAccount
+          ? roundToEntryPlaces(transferBefore - effectivePostAmount, transferAccount.currencyCode)
+          : null,
     };
-  }, [sourceAccount, transferAccount, transactionDate, effectivePostAmount, scheduledTransactions, futureTransactions, scheduledTransaction.id, accounts]);
+    // Both balances round at their account's places, read from the registry.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the registry version re-runs the read
+  }, [sourceAccount, transferAccount, transactionDate, effectivePostAmount, scheduledTransactions, futureTransactions, scheduledTransaction.id, accounts, registryVersion, todayStr]);
 
   // Initialize form with transaction values (including override if exists)
   // Initialize the form whenever the dialog opens or the occurrence it posts
@@ -448,15 +540,32 @@ export function PostTransactionDialog({
       // is 1,170.6458) and booked in the currency's smallest unit (1,170.65),
       // which is what the bank debits (issue #1581).
       const decimals = getDecimalPlacesForCurrency(scheduledTransaction.currencyCode);
-      const rawAmount = Number(nextOverride?.amount ?? scheduledTransaction.amount);
-      const amt = roundToDecimals(rawAmount, decimals);
+      const rawAmount =
+        postEstimate !== undefined
+          ? postEstimate === null
+            ? 0
+            : postEstimate
+          : Number(nextOverride?.amount ?? scheduledTransaction.amount);
+      // A coin the registry does not hold yet keeps its stored places at the
+      // column scale (`loadedEntryAmount`'s rule), so posting before
+      // `GET /currencies` answers does not book 0.00002500 BTC as 0.00.
+      const amt = awaitsRegisteredPlaces(scheduledTransaction.currencyCode)
+        ? roundMoney(rawAmount, MONEY_SCALE)
+        : roundToDecimals(rawAmount, decimals);
       // Foreign-currency schedule: the field the user edits is the biller's
       // amount in its own currency. An occurrence override deliberately stays
       // an account-currency figure (see resolveFxForPosting on the backend), so
-      // it does not seed this.
+      // it does not seed this. An estimated occurrence opens at its month's
+      // biller-currency estimate, an unknown one at zero.
+      const foreignSeed =
+        postEstimateOriginal !== undefined
+          ? postEstimateOriginal
+          : scheduledTransaction.originalAmount != null
+            ? Number(scheduledTransaction.originalAmount)
+            : null;
       setForeignAmount(
-        scheduledTransaction.originalAmount != null
-          ? roundToCents(Number(scheduledTransaction.originalAmount))
+        foreignSeed !== null
+          ? loadedEntryAmount(foreignSeed, scheduledTransaction.originalCurrencyCode)
           : 0,
       );
       setPostFxRate(null);
@@ -465,7 +574,7 @@ export function PostTransactionDialog({
       setDescription(nextOverride?.description ?? scheduledTransaction.description ?? '');
       setIsSplit(nextOverride?.isSplit ?? scheduledTransaction.isSplit);
 
-      setReferenceNumber('');
+      setReferenceNumber(scheduledTransaction.referenceNumber ?? '');
 
       // Set transaction date: use override date if modified, otherwise next due date
       const nextDueDate = (nextOverride?.overrideDate ?? scheduledTransaction.nextDueDate).split('T')[0];
@@ -475,10 +584,13 @@ export function PostTransactionDialog({
       if ((nextOverride?.isSplit ?? scheduledTransaction.isSplit)) {
         const rows =
           nextOverride?.splits && nextOverride.splits.length > 0
-            ? toSplitRows(nextOverride.splits.map((s, i) => ({
-                id: `override-${i}`,
-                ...s,
-              })))
+            ? toSplitRows(
+                overrideSplitsForEditing(
+                  nextOverride.splits,
+                  accounts,
+                  scheduledTransaction.currencyCode,
+                ),
+              )
             : scheduledTransaction.splits && scheduledTransaction.splits.length > 0
               ? toSplitRows(scheduledTransaction.splits)
               : null;
@@ -494,11 +606,11 @@ export function PostTransactionDialog({
         if (booked) {
           setSplits(booked.rows);
         } else {
-          setSplits(rows ?? createEmptySplits(amt));
+          setSplits(rows ?? createEmptySplits(amt, scheduledTransaction.currencyCode));
         }
         setTemplateBaseline(booked ? { rows: booked.rows, amount: amt } : null);
       } else {
-        setSplits(createEmptySplits(amt));
+        setSplits(createEmptySplits(amt, scheduledTransaction.currencyCode));
         setTemplateBaseline(null);
       }
       setLoanPrefill(null);
@@ -547,7 +659,8 @@ export function PostTransactionDialog({
             ? Number(scheduledTransaction.investmentTotalAmount)
             : null;
       if (storedTotal != null && storedTotal > 0) {
-        setInvestmentTotalValue(roundMoney(storedTotal));
+        // An investment total is fiat (INV-CRYPTO-001): the fiat four places.
+        setInvestmentTotalValue(roundMoney(storedTotal, FIAT_MONEY_DECIMALS));
       } else if (
         typeof initialQty === 'number' &&
         initialQty > 0 &&
@@ -794,19 +907,37 @@ export function PostTransactionDialog({
     }
   };
 
-  const categoryOptions = useMemo(() => {
-    return buildCategoryTree(categories).map(({ category }) => {
-      const parentCategory = category.parentId
-        ? categories.find(c => c.id === category.parentId)
-        : null;
-      return {
-        value: category.id,
-        label: parentCategory ? `${parentCategory.name}: ${category.name}` : category.name,
-      };
-    });
-  }, [categories]);
+  // The occurrence's category fits its schedule's kind (INV-CATEGORY-001): a
+  // scheduled transfer every type, Transfer categories first; otherwise Income
+  // and Expense only. A split line's picker is the split editor's own.
+  const categoryOptions = useMemo(
+    () =>
+      buildCategoryPickerOptions(
+        categories,
+        scheduledTransaction.isTransfer ? 'transfer' : 'category',
+        (category, label) => ({
+          value: category.id,
+          label,
+          icon: categoryPickerIcon(category),
+        }),
+      ),
+    [categories, scheduledTransaction.isTransfer],
+  );
 
-  const handlePost = async () => {
+  // `override` is what a choice in the unassigned-amount dialog just produced
+  // (the amount or the lines), which this render's state does not hold yet.
+  const handlePost = async (override?: { amount?: number; splits?: SplitRow[] }) => {
+    const postingAmount = override?.amount ?? amount;
+    const postingLines = override?.splits ?? splits;
+    // An unknown estimate opened the field at zero; posting that unchanged
+    // would book a figure nobody stated.
+    // A foreign bill's figure is the biller's amount, which the server
+    // converts even when the rate preview has not answered (issue #2458).
+    const enteredZero = isForeignPosting ? foreignAmount === 0 : postingAmount === 0;
+    if (!isInvestmentKind && postEstimate === null && enteredZero) {
+      toast.error(t('postDialog.toasts.estimateUnknown'));
+      return;
+    }
     // A missing preview is not a reason to block: the backend resolves the rate
     // for the posting date itself (carry-forward over weekends, a fetched
     // window, then the latest stored rate) and raises a translated error only
@@ -836,14 +967,22 @@ export function PostTransactionDialog({
         }
       }
     } else if (isSplit) {
-      if (splits.length < 2) {
+      if (postingLines.length < 2) {
         toast.error(t('postTransaction.minSplits'));
         return;
       }
-      const splitsTotal = splits.reduce((sum, s) => sum + (Number(s.amount) || 0), 0);
-      const remaining = Math.abs(amount - splitsTotal);
-      if (remaining >= 0.01) {
-        toast.error(t('postTransaction.splitMismatch'));
+      // At the server's precision (`validateSplitAmountSum`): the lines must
+      // equal the amount exactly at the currency's money precision (four for
+      // fiat, a coin's eight), not within a cent. Lines that leave part of the
+      // amount unassigned are a choice for the user (issue #3119), never
+      // posted as they stand.
+      const { splitsTotal, remaining } = splitRemainder(
+        postingLines,
+        postingAmount,
+        splitMoneyDecimals,
+      );
+      if (remaining !== 0) {
+        setUnbalancedSplit({ splitsTotal, remaining, amount: postingAmount });
         return;
       }
     }
@@ -856,13 +995,13 @@ export function PostTransactionDialog({
     const previewUnchanged =
       loanPrefill !== null &&
       templateBaseline !== null &&
-      amount === loanPrefill.amount &&
-      splits.length === loanPrefill.rows.length &&
-      splits.every((row, index) => row.amount === loanPrefill.rows[index].amount);
-    const postAmount = previewUnchanged ? templateBaseline.amount : amount;
+      postingAmount === loanPrefill.amount &&
+      postingLines.length === loanPrefill.rows.length &&
+      postingLines.every((row, index) => row.amount === loanPrefill.rows[index].amount);
+    const postAmount = previewUnchanged ? templateBaseline.amount : postingAmount;
     const postSplits = previewUnchanged
-      ? splits.map((row, index) => ({ ...row, amount: templateBaseline.rows[index].amount }))
-      : splits;
+      ? postingLines.map((row, index) => ({ ...row, amount: templateBaseline.rows[index].amount }))
+      : postingLines;
 
     setIsLoading(true);
     try {
@@ -898,9 +1037,15 @@ export function PostTransactionDialog({
               : { amount: postAmount }),
             categoryId: isSplit ? null : (categoryId || null),
             description: description || null,
-            referenceNumber: referenceNumber || undefined,
+            // Always sent, even empty: an omitted key makes the backend fall
+            // back to the schedule's stored reference, so clearing it here
+            // would not stick.
+            referenceNumber,
             isSplit,
-            splits: isSplit ? toOverrideSplits(postSplits) : undefined,
+            splits: isSplit ? toOverrideSplits(postSplits, {
+                  transferTargetAmountOf: (split) =>
+                    occurrenceReceivedAmount(split, accounts, scheduledTransaction.currencyCode),
+                }) : undefined,
           };
 
       await scheduledTransactionsApi.post(scheduledTransaction.id, postData);
@@ -915,8 +1060,38 @@ export function PostTransactionDialog({
   };
 
   const handleAmountChange = (newAmount: number) => {
-    setAmount(roundToCents(newAmount));
+    setAmount(toAccountPlaces(newAmount));
   };
+
+  // The unassigned-amount dialog's choice: change the amount or the lines,
+  // show the change in the dialog, then post through the same checks.
+  const handleUnbalancedSplitResolve = async (resolution: UnbalancedSplitResolution) => {
+    const pending = unbalancedSplit;
+    setUnbalancedSplit(null);
+    if (!pending) return;
+    if (resolution === 'changeTotal') {
+      const total = roundMoney(pending.splitsTotal, splitMoneyDecimals);
+      setAmount(total);
+      await handlePost({ amount: total });
+      return;
+    }
+    const next = distributeRemainderProportionally(
+      splits,
+      pending.remaining,
+      splitLinePlaces(scheduledTransaction.currencyCode),
+      splitMoneyDecimals,
+    );
+    setSplits(next);
+    await handlePost({ amount: pending.amount, splits: next });
+  };
+  // A line whose amount is tied to something else cannot take a share of the
+  // difference: an investment line's to its trade, a cross-currency transfer
+  // line's to what it delivers.
+  const canDistributeUnassigned = splits.every(
+    (split) =>
+      split.splitType !== 'investment' &&
+      !crossCurrencyTransferTarget(split, accounts, scheduledTransaction.currencyCode),
+  );
 
   // Copy the unsigned amount (no minus sign, no currency symbol or commas) so it
   // pastes cleanly into other fields, e.g. when reconciling against a statement.
@@ -959,6 +1134,8 @@ export function PostTransactionDialog({
     </div>
   );
 
+  const paymentWebsiteUrl = toSafeExternalUrl(scheduledTransaction.paymentWebsite);
+
   return (
     // Titled through Modal, so the dialog is named by its heading. There is no
     // corner X: Cancel in the button row, Escape and the backdrop close it.
@@ -985,6 +1162,27 @@ export function PostTransactionDialog({
           </>
         )}
       </div>
+
+      {/* Where the bill is paid (issue #2647), so it can be paid from here
+          before it is posted. Only an http(s) address becomes a link. */}
+      {paymentWebsiteUrl && (
+        <p className="text-sm text-gray-600 dark:text-gray-300 mb-4">
+          {t.rich('postDialog.paymentWebsite', {
+            site: externalUrlLabel(paymentWebsiteUrl),
+            link: (chunks) => (
+              <a
+                href={paymentWebsiteUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={paymentWebsiteUrl}
+                className="text-blue-600 hover:underline dark:text-blue-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-sm"
+              >
+                {chunks}
+              </a>
+            ),
+          })}
+        </p>
+      )}
 
       {/* Account balance info */}
       {projectedBalances && sourceAccount && projectedBalances.sourceBefore != null && (
@@ -1135,13 +1333,20 @@ export function PostTransactionDialog({
             )}
             {isInvestmentAmountOnly && (
               <CurrencyInput
-                label={t('postDialog.totalAmountLabel')}
+                label={
+                  // With template fees or taxes the amount is what arrives
+                  // (docs/specs/investment-charges.md 2.4).
+                  Number(scheduledTransaction.investmentCommission ?? 0) > 0
+                    ? tInv('transactionForm.netDeposited')
+                    : t('postDialog.totalAmountLabel')
+                }
                 prefix={getCurrencySymbol(scheduledTransaction.currencyCode)}
                 value={typeof investmentTotalAmount === 'number' ? investmentTotalAmount : undefined}
                 onChange={(value) => setInvestmentTotalAmount(value ?? '')}
                 allowNegative={false}
               />
             )}
+            <ScheduledChargeLinesSummary schedule={scheduledTransaction} />
             <div>
               <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                 {t('postDialog.descriptionLabel')}
@@ -1184,9 +1389,12 @@ export function PostTransactionDialog({
                     isForeignPosting ? entryCurrency : scheduledTransaction.currencyCode,
                   )}
                   value={isForeignPosting ? foreignAmount : amount}
+                  decimalPlaces={entryDecimalPlaces(
+                    isForeignPosting ? entryCurrency : accountCurrency,
+                  )}
                   onChange={(value) =>
                     isForeignPosting
-                      ? setForeignAmount(roundToCents(value ?? 0))
+                      ? setForeignAmount(roundToEntryPlaces(value ?? 0, entryCurrency))
                       : setAmount(value ?? 0)
                   }
                   allowSignToggle
@@ -1206,12 +1414,24 @@ export function PostTransactionDialog({
                 )}
               </button>
             </div>
+            {postEstimate !== undefined && (
+              <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                {t('postDialog.estimatedHint', {
+                  detail: estimateText(
+                    scheduledTransaction.amountEstimate,
+                    estimateSubjectOf(scheduledTransaction),
+                    nextOccurrenceDueDate(scheduledTransaction),
+                  ),
+                })}
+              </p>
+            )}
             {isForeignPosting && (
               <CurrencyInput
                 label={t('postDialog.fx.totalInCurrency', {
                   currency: scheduledTransaction.currencyCode,
                 })}
                 prefix={getCurrencySymbol(scheduledTransaction.currencyCode)}
+                decimalPlaces={entryDecimalPlaces(accountCurrency)}
                 value={foreignConversion ? foreignConversion.total : undefined}
                 onChange={handleConvertedTotalChange}
                 allowSignToggle
@@ -1295,7 +1515,7 @@ export function PostTransactionDialog({
                 onChange={(next) => {
                   setIsSplit(next);
                   if (next && splits.length < 2) {
-                    setSplits(createEmptySplits(amount));
+                    setSplits(createEmptySplits(amount, scheduledTransaction.currencyCode));
                   }
                 }}
                 label={t('postDialog.splitLabel')}
@@ -1307,22 +1527,27 @@ export function PostTransactionDialog({
 
             {/* Category or Splits */}
             {isSplit ? (
-              <SplitEditor
-                splits={splits}
-                onChange={setSplits}
-                categories={categories}
-                accounts={accounts}
-                sourceAccountId={scheduledTransaction.accountId}
-                parentAccountSubType={
-                  accounts.find((a) => a.id === scheduledTransaction.accountId)
-                    ?.accountSubType ?? null
-                }
-                transactionAmount={amount}
-                onTransactionAmountChange={handleAmountChange}
-                currencyCode={scheduledTransaction.currencyCode}
-                onCreateCategory={onCreateCategory}
-                transactionDate={transactionDate}
-              />
+              <>
+                <SplitEditor
+                  splits={splits}
+                  onChange={setSplits}
+                  categories={categories}
+                  accounts={accounts}
+                  sourceAccountId={scheduledTransaction.accountId}
+                  parentAccountSubType={
+                    accounts.find((a) => a.id === scheduledTransaction.accountId)
+                      ?.accountSubType ?? null
+                  }
+                  transactionAmount={amount}
+                  onTransactionAmountChange={handleAmountChange}
+                  currencyCode={scheduledTransaction.currencyCode}
+                  onCreateCategory={onCreateCategory}
+                  transactionDate={transactionDate}
+                  crossCurrencyTransfers
+                />
+                {/* Each investment line posts its template's lines (spec 2.4). */}
+                <ScheduledSplitChargeLinesSummary schedule={scheduledTransaction} />
+              </>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
@@ -1338,7 +1563,9 @@ export function PostTransactionDialog({
                     onCreateNew={
                       onCreateCategory
                         ? async (name) => {
-                            const created = await onCreateCategory(name);
+                            // This picker is the ordinary transaction's: an
+                            // Income or Expense category (INV-CATEGORY-001).
+                            const created = await onCreateCategory(name, 'category');
                             if (created) setCategoryId(created.id);
                           }
                         : undefined
@@ -1380,10 +1607,29 @@ export function PostTransactionDialog({
         <Button variant="outline" onClick={onClose} disabled={isLoading}>
           {tc('cancel')}
         </Button>
-        <Button onClick={handlePost} isLoading={isLoading}>
+        <Button onClick={() => void handlePost()} isLoading={isLoading}>
           {t('postDialog.postButton')}
         </Button>
       </div>
+
+      {/* Ask what to do with an amount the split lines leave unassigned */}
+      <UnbalancedSplitDialog
+        isOpen={unbalancedSplit !== null}
+        transactionAmount={unbalancedSplit?.amount ?? 0}
+        splitsTotal={unbalancedSplit?.splitsTotal ?? 0}
+        remaining={unbalancedSplit?.remaining ?? 0}
+        currencyCode={scheduledTransaction.currencyCode}
+        changeTotalBlocked={
+          isForeignPosting
+            ? 'foreignEntry'
+            : (unbalancedSplit?.splitsTotal ?? 0) === 0
+              ? 'zeroLines'
+              : null
+        }
+        canDistribute={canDistributeUnassigned}
+        onReturn={() => setUnbalancedSplit(null)}
+        onResolve={(resolution) => void handleUnbalancedSplitResolve(resolution)}
+      />
     </Modal>
   );
 }

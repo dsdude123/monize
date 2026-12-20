@@ -3,12 +3,12 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/Button';
-import { Select } from '@/components/ui/Select';
 import { Modal } from '@/components/ui/Modal';
 import { CAPTION_CLASS, CellLabel } from '@/components/ui/Table';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 import { SecurityShareAdjustmentForm } from './SecurityShareAdjustmentForm';
 import { InvestmentTransactionForm } from '@/components/investments/InvestmentTransactionForm';
+import { investmentTransactionModalProps } from '@/components/investments/investment-transaction-modal';
 import { investmentsApi } from '@/lib/investments';
 import { accountsApi } from '@/lib/accounts';
 import { getErrorMessage } from '@/lib/errors';
@@ -23,6 +23,8 @@ import type {
   Security,
   SecurityTransactionHistory as SecurityTransactionHistoryData,
 } from '@/types/investment';
+import { historyAccountOption } from './history-account-option';
+import { AccountSelect } from '@/components/accounts/shared/AccountSelect';
 
 const logger = createLogger('SecurityTxHistory');
 
@@ -54,6 +56,13 @@ export function SecurityTransactionHistory({
   // Full account objects (including closed) for the edit form's pickers.
   const [allAccounts, setAllAccounts] = useState<Account[]>([]);
   const [editTransaction, setEditTransaction] = useState<InvestmentTransaction | null>(null);
+  // Widens the edit modal while the form asks for a currency conversion, as
+  // the Investments page's copy of this modal does.
+  const [needsConversion, setNeedsConversion] = useState(false);
+  const closeEdit = useCallback(() => {
+    setNeedsConversion(false);
+    setEditTransaction(null);
+  }, []);
 
   const fetchHistory = useCallback(() => {
     // The writes live in the inner function so they run after the request,
@@ -122,7 +131,7 @@ export function SecurityTransactionHistory({
   }, [t]);
 
   const handleEditSuccess = () => {
-    setEditTransaction(null);
+    closeEdit();
     onChanged?.();
     load().catch(() => {});
   };
@@ -135,6 +144,11 @@ export function SecurityTransactionHistory({
     if (selectedAccountId === 'all') return txns;
     return txns.filter((t) => t.accountId === selectedAccountId);
   }, [history, selectedAccountId]);
+
+  // A deactivated security's rows are refused by the server until it is
+  // activated (INV-HOLDING-003, #2323), so the pane says so rather than
+  // offering an add or an edit that would fail.
+  const isLocked = security.isActive === false;
 
   const defaultAdjustAccountId =
     selectedAccountId !== 'all' ? selectedAccountId : accounts[0]?.accountId;
@@ -152,32 +166,45 @@ export function SecurityTransactionHistory({
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         {accounts.length > 0 && (
           <div className="w-full sm:max-w-xs">
-            <Select
+            <AccountSelect
               label={t('transactionHistory.accountLabel')}
               value={selectedAccountId}
               onChange={(e) => setSelectedAccountId(e.target.value)}
               options={[
                 { value: 'all', label: t('transactionHistory.allAccounts', { shares: formatShareQuantity(history?.currentQuantityAll ?? 0) }) },
-                ...accounts.map((a) => ({
-                  value: a.accountId,
-                  label: `${a.isClosed ? t('transactionHistory.accountClosed', { name: a.accountName }) : a.accountName} — ${formatShareQuantity(a.currentQuantity)}`,
-                })),
+                ...accounts.map((a) =>
+                  historyAccountOption(
+                    a,
+                    `${a.isClosed ? t('transactionHistory.accountClosed', { name: a.accountName }) : a.accountName} — ${formatShareQuantity(a.currentQuantity)}`,
+                    allAccounts,
+                  ),
+                ),
               ]}
             />
           </div>
         )}
-        {accounts.length > 0 && !showAddForm && (
+        {accounts.length > 0 && !showAddForm && !isLocked && (
           <Button size="sm" variant="outline" onClick={() => setShowAddForm(true)}>
             {t('transactionHistory.addTransaction')}
           </Button>
         )}
       </div>
 
-      {showAddForm && (
+      {isLocked && (
+        <div
+          role="note"
+          className="mb-4 rounded-md bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-900/20 dark:text-amber-200"
+        >
+          {t('transactionHistory.inactiveLocked', { symbol: security.symbol })}
+        </div>
+      )}
+
+      {showAddForm && !isLocked && (
         <div className="mb-4">
           <SecurityShareAdjustmentForm
             securityId={security.id}
             accounts={accounts}
+            accountDetails={allAccounts}
             defaultAccountId={defaultAdjustAccountId}
             onSubmitted={handleAdjustmentSubmitted}
             onCancel={() => setShowAddForm(false)}
@@ -265,14 +292,16 @@ export function SecurityTransactionHistory({
                       {formatCurrency(tx.totalAmount, security.currencyCode)}
                     </td>
                     <td role="cell" className="col-start-4 row-start-3 flex justify-end p-0 sm:table-cell sm:whitespace-nowrap sm:px-3 sm:py-2 sm:text-right">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleEditClick(tx.id)}
-                        className="text-blue-600 dark:text-blue-400 hover:text-blue-900 dark:hover:text-blue-300"
-                      >
-                        {tc('edit')}
-                      </Button>
+                      {!isLocked && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => handleEditClick(tx.id)}
+                          className="text-blue-600 dark:text-blue-400 hover:text-blue-900 dark:hover:text-blue-300"
+                        >
+                          {tc('edit')}
+                        </Button>
+                      )}
                     </td>
                   </tr>
                 );
@@ -286,22 +315,20 @@ export function SecurityTransactionHistory({
           Transactions tab. */}
       <Modal
         isOpen={!!editTransaction}
-        onClose={() => setEditTransaction(null)}
-        maxWidth="lg"
-        className="p-6"
+        onClose={closeEdit}
+        {...investmentTransactionModalProps(needsConversion)}
+        title={t('transactionHistory.editTransactionTitle')}
         pushHistory
       >
         {editTransaction && (
           <>
-            <h2 className="mb-4 text-2xl font-bold text-gray-900 dark:text-gray-100">
-              {t('transactionHistory.editTransactionTitle')}
-            </h2>
             <InvestmentTransactionForm
               transaction={editTransaction}
               accounts={allAccounts}
               allAccounts={allAccounts}
               onSuccess={handleEditSuccess}
-              onCancel={() => setEditTransaction(null)}
+              onCancel={closeEdit}
+              onConversionStateChange={setNeedsConversion}
             />
           </>
         )}

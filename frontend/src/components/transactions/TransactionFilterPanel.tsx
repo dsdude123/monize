@@ -18,17 +18,22 @@ import { SearchInterpretation, TransactionStatus } from '@/types/transaction';
 import { TimePeriod, TIME_PERIOD_OPTIONS, resolveTimePeriod } from '@/lib/time-periods';
 import { collectTagKeys } from '@/lib/tag-key-value';
 import { orderAccountsForPicker } from '@/lib/account-utils';
+import { useFinancialToday } from '@/hooks/useFinancialToday';
 import { TagKeyOp } from '@/hooks/useTransactionFilters';
 import { SearchSyntaxHelp } from './SearchSyntaxHelp';
 import { SearchInterpretationLine } from './SearchInterpretationLine';
 import { SEGMENTED_GROUP_CLASS, segmentClass } from '@/components/ui/segmented-control';
 import { XMarkIcon } from '@heroicons/react/24/outline';
+import { MAX_FILTER_IDS, type PayeeSelection } from '@/lib/payee-selection';
 
 
 interface TransactionFilterPanelProps {
   filterAccountIds: string[];
   filterCategoryIds: string[];
   filterPayeeIds: string[];
+  /** `filterPayeeIds` are the payees HIDDEN ("every payee but these"). */
+  filterPayeeExclude: boolean;
+  setFilterPayeeSelection: (ids: string[], exclude: boolean) => void;
   filterStartDate: string;
   filterEndDate: string;
   filterSearch: string;
@@ -53,7 +58,6 @@ interface TransactionFilterPanelProps {
   setFilterAccountStatus: (value: 'active' | 'closed' | '') => void;
   setFilterAccountIds: (value: string[]) => void;
   setFilterCategoryIds: (value: string[]) => void;
-  setFilterPayeeIds: (value: string[]) => void;
   setFilterStartDate: (value: string) => void;
   setFilterEndDate: (value: string) => void;
   setFilterSearch: (value: string) => void;
@@ -100,6 +104,8 @@ export function TransactionFilterPanel({
   filterAccountIds,
   filterCategoryIds,
   filterPayeeIds,
+  filterPayeeExclude,
+  setFilterPayeeSelection,
   filterStartDate,
   filterEndDate,
   filterSearch,
@@ -123,7 +129,6 @@ export function TransactionFilterPanel({
   setFilterAccountStatus,
   setFilterAccountIds,
   setFilterCategoryIds,
-  setFilterPayeeIds,
   setFilterStartDate,
   setFilterEndDate,
   setFilterSearch,
@@ -157,6 +162,12 @@ export function TransactionFilterPanel({
   hideDateRange = false,
 }: TransactionFilterPanelProps) {
   const t = useTranslations('transactions');
+  const financialToday = useFinancialToday();
+  const handlePayeeSelection = (ids: string[], exclude: boolean) =>
+    handleArrayFilterChange(
+      (selection: PayeeSelection) => setFilterPayeeSelection(selection.ids, selection.exclude),
+      { ids, exclude },
+    );
 
   const STATUS_LABELS: Record<TransactionStatus, string> = {
     [TransactionStatus.UNRECONCILED]: t('filter.statusLabels.unreconciled'),
@@ -288,11 +299,15 @@ export function TransactionFilterPanel({
                   key={`payee-${payee.id}`}
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-purple-100 dark:bg-purple-900 text-purple-800 dark:text-purple-200 whitespace-nowrap"
                 >
-                  {payee.name}
+                  {filterPayeeExclude ? t('filter.chips.notPayee', { name: payee.name }) : payee.name}
                   <button
-                    onClick={() => handleArrayFilterChange(setFilterPayeeIds, filterPayeeIds.filter(id => id !== payee.id))}
+                    onClick={() => handlePayeeSelection(filterPayeeIds.filter(id => id !== payee.id), filterPayeeExclude)}
                     className="ml-0.5 -mr-1 p-0.5 rounded-full inline-flex items-center justify-center hover:bg-purple-200 dark:hover:bg-purple-800"
-                    aria-label={t('filter.chips.removePayee', { name: payee.name })}
+                    aria-label={
+                      filterPayeeExclude
+                        ? t('filter.chips.restorePayee', { name: payee.name })
+                        : t('filter.chips.removePayee', { name: payee.name })
+                    }
                   >
                     <XMarkIcon className="w-3 h-3" aria-hidden="true" />
                   </button>
@@ -503,7 +518,12 @@ export function TransactionFilterPanel({
                   label={t('filter.fields.payees')}
                   options={payeeFilterOptions}
                   value={filterPayeeIds}
-                  onChange={(values) => handleArrayFilterChange(setFilterPayeeIds, values)}
+                  exclude={filterPayeeExclude}
+                  onSelectionChange={handlePayeeSelection}
+                  allLabel={t('filter.placeholders.payees')}
+                  allExceptLabel={(count) => t('filter.allPayeesExcept', { count })}
+                  allExcludedLabel={t('filter.onlyNoPayee')}
+                  maxSelected={MAX_FILTER_IDS}
                   placeholder={t('filter.placeholders.payees')}
                 />
 
@@ -605,7 +625,7 @@ export function TransactionFilterPanel({
                     const period = e.target.value;
                     setFilterTimePeriod(period);
                     if (period && period !== 'custom') {
-                      const { startDate, endDate } = resolveTimePeriod(period as TimePeriod, weekStartsOn);
+                      const { startDate, endDate } = resolveTimePeriod(period as TimePeriod, weekStartsOn, financialToday);
                       handleFilterChange(setFilterStartDate, startDate);
                       handleFilterChange(setFilterEndDate, endDate);
                     }

@@ -37,7 +37,8 @@
       "withoutCategory": "Bez kategorii"
     },
     "applyDefaultCategories": "Przypisz domyślne kategorie",
-    "lookupSettings": "Ustawienia wyszukiwania odbiorców"
+    "lookupSettings": "Ustawienia wyszukiwania odbiorców",
+    "eyebrow": "Indeks odbiorców"
   },
   "list": {
     "columns": {
@@ -78,10 +79,18 @@
     "toasts": {
       "deleted": "Usunięto odbiorcę",
       "deleteFailed": "Nie udało się usunąć odbiorcy"
+    },
+    "inUse": {
+      "mergeHint": "Aby zachować te elementy, scal tego odbiorcę z innym. Scalenie przenosi wszystkie elementy do wybranego odbiorcy.",
+      "mergeInstead": "Scal zamiast tego"
     }
   },
   "form": {
     "nameLabel": "Nazwa odbiorcy",
+    "abbreviationsLabel": "Skróty (opcjonalnie)",
+    "abbreviationsPlaceholder": "hd, depot",
+    "abbreviationsTaken": "Jeden z tych skrótów jest już używany przez innego odbiorcę lub inną kategorię",
+    "abbreviationsHelp": "Krótkie kody, które przywołują tego odbiorcę po wpisaniu w transakcji lub w szybkim dodawaniu. Oddziel je przecinkami; każdy musi być unikalny wśród Twoich odbiorców i kategorii.",
     "categoryLabel": "Domyślna kategoria",
     "notesLabel": "Notatki (opcjonalnie)",
     "websiteLabel": "Strona internetowa",
@@ -115,6 +124,8 @@
     "addAsAliasLabel": "Dodaj \"{name}\" jako alias odbiorcy docelowego",
     "willLabel": "Spowoduje to:",
     "willMoveTransactions": "Przenieś wszystkie transakcje z \"{source}\" do \"{target}\"",
+    "willRepointRules": "{count, plural, one {Zamień \"{source}\" na \"{target}\" w # regule} few {Zamień \"{source}\" na \"{target}\" w # regułach} many {Zamień \"{source}\" na \"{target}\" w # regułach} other {Zamień \"{source}\" na \"{target}\" w # regułach}}",
+    "willRepointReports": "{count, plural, one {Zamień \"{source}\" na \"{target}\" w # raporcie niestandardowym} few {Zamień \"{source}\" na \"{target}\" w # raportach niestandardowych} many {Zamień \"{source}\" na \"{target}\" w # raportach niestandardowych} other {Zamień \"{source}\" na \"{target}\" w # raportach niestandardowych}}",
     "willAddAlias": "Dodaj \"{source}\" jako alias, aby przyszłe importy dopasowywały się automatycznie",
     "willDelete": "Usuń odbiorcę \"{source}\"",
     "merging": "Scalanie...",
@@ -125,7 +136,8 @@
       "aliasAdded": "dodano alias",
       "sourceDeleted": "usunięto \"{name}\"",
       "failed": "Nie udało się scalić odbiorców"
-    }
+    },
+    "targetPlaceholder": "Wybierz odbiorcę docelowego..."
   },
   "categoryAutoAssign": {
     "title": "Automatycznie przypisz domyślne kategorie",
@@ -163,7 +175,8 @@
       "backfilled": "{count, plural, one {Skategoryzowano # transakcję} few {Skategoryzowano # transakcje} many {Skategoryzowano # transakcji} other {Skategoryzowano # transakcji}}",
       "loadFailed": "Nie udało się wczytać sugestii",
       "applyFailed": "Nie udało się zastosować przypisań kategorii"
-    }
+    },
+    "transactionCount": "{count, plural, one {# transakcja} few {# transakcje} many {# transakcji} other {# transakcji}}"
   },
   "autoMerge": {
     "title": "Automatycznie scal odbiorców",
@@ -256,7 +269,10 @@
       "deactivated": "{count, plural, one {Dezaktywowano # odbiorcę} few {Dezaktywowano # odbiorców} many {Dezaktywowano # odbiorców} other {Dezaktywowano # odbiorcy}}",
       "loadFailed": "Nie udało się wczytać podglądu",
       "deactivateFailed": "Nie udało się dezaktywować odbiorców"
-    }
+    },
+    "rangeMin": "6 miesięcy",
+    "rangeMid": "5 lat",
+    "rangeMax": "10 lat"
   },
   "reactivate": {
     "title": "Przywróć odbiorcę",
@@ -289,7 +305,9 @@
     "nameRequired": "Nazwa odbiorcy jest wymagana",
     "emailInvalid": "Wprowadź prawidłowy adres e-mail",
     "phoneInvalid": "Wprowadź prawidłowy numer telefonu",
-    "phoneNeedsCountryCode": "Dodaj numer kierunkowy kraju, na przykład +1 206 448 8762"
+    "phoneNeedsCountryCode": "Dodaj numer kierunkowy kraju, na przykład +1 206 448 8762",
+    "abbreviationsTooMany": "Odbiorca może mieć najwyżej 10 skrótów",
+    "abbreviationTooLong": "Każdy skrót może mieć najwyżej 20 znaków"
   },
   "defaultCategoryBackfill": {
     "allConfirmTitle": "Przypisać domyślne kategorie?",

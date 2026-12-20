@@ -1,6 +1,9 @@
 import { BadRequestException } from "@nestjs/common";
+import { readFileSync } from "fs";
+import { join } from "path";
 import { todayYMD } from "../common/date-utils";
 import {
+  MAX_REDEMPTION_QUANTITY,
   ParseAssumePipe,
   ParseBondAsOfPipe,
   ParseBenchmarkIdPipe,
@@ -163,10 +166,11 @@ describe("ParseOptionalProgramCodePipe", () => {
 describe("ParseBondQuantityPipe", () => {
   const pipe = new ParseBondQuantityPipe();
 
-  it("accepts a positive whole number of bonds", () => {
-    expect(pipe.transform("1")).toBe(1);
-    expect(pipe.transform("240")).toBe(240);
-    expect(pipe.transform("1000000000")).toBe(1_000_000_000);
+  it("answers a positive whole number of bonds written as plain digits", () => {
+    expect(pipe.transform("1")).toBe("1");
+    expect(pipe.transform("240")).toBe("240");
+    expect(pipe.transform("3910")).toBe("3910");
+    expect(pipe.transform("1000000000")).toBe("1000000000");
   });
 
   it.each([
@@ -177,13 +181,60 @@ describe("ParseBondQuantityPipe", () => {
     "1.5",
     "01",
     "1e3",
+    "0x10",
+    "1.000",
+    "2.9999999999999999",
     " 4",
+    "4,5",
     "1000000001",
+    "9999999999",
     "99999999999",
     ["1", "2"],
     4,
     null,
   ])("refuses %p with a 400", (value) => {
     expect(() => pipe.transform(value)).toThrow(BadRequestException);
+  });
+
+  it("names the refused text, and nothing for a value that is not text", () => {
+    const messageOf = (value: unknown) => {
+      try {
+        pipe.transform(value);
+      } catch (error) {
+        return (error as BadRequestException).message;
+      }
+      throw new Error("expected a refusal");
+    };
+    expect(messageOf("1e3")).toMatch(/bonds: 1e3$/);
+    expect(messageOf(4)).toMatch(/bonds: $/);
+  });
+
+  it("bounds the quantity where the REDEEM form says it does", () => {
+    // The form names the bound in the message it shows for QUANTITY_INVALID.
+    const frontend = readFileSync(
+      join(
+        __dirname,
+        "../../../frontend/src/components/investments/useBondRedemptionSplit.ts",
+      ),
+      "utf8",
+    );
+    const declared = frontend.match(/MAX_REDEMPTION_QUANTITY\s*=\s*([\d_]+)/);
+    expect(declared).not.toBeNull();
+    expect(Number(declared![1].replace(/_/g, ""))).toBe(
+      MAX_REDEMPTION_QUANTITY,
+    );
+  });
+
+  it("carries QUANTITY_INVALID as its errorCode, so a client can tell it from a failed request", () => {
+    try {
+      pipe.transform("0");
+    } catch (error) {
+      expect((error as BadRequestException).getResponse()).toEqual({
+        message: "The quantity must be a positive whole number of bonds: 0",
+        errorCode: "QUANTITY_INVALID",
+      });
+      return;
+    }
+    throw new Error("expected a refusal");
   });
 });

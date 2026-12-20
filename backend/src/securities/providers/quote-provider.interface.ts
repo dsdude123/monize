@@ -13,9 +13,24 @@ export const QUOTE_PROVIDER_NAMES = [
   "msn",
   "lse",
   "deutsche_boerse",
+  "html_table",
 ] as const;
 
 export type QuoteProviderName = (typeof QUOTE_PROVIDER_NAMES)[number];
+
+/**
+ * Providers that read a page the security itself names, so they cannot be a
+ * user's default: a security without that address would have nothing to read.
+ */
+export const PER_SECURITY_ONLY_PROVIDERS = ["html_table"] as const;
+
+/** The providers a user may choose as the default for every security. */
+export const DEFAULT_QUOTE_PROVIDER_NAMES = QUOTE_PROVIDER_NAMES.filter(
+  (name) => !(PER_SECURITY_ONLY_PROVIDERS as readonly string[]).includes(name),
+) as Exclude<QuoteProviderName, (typeof PER_SECURITY_ONLY_PROVIDERS)[number]>[];
+
+export type DefaultQuoteProviderName =
+  (typeof DEFAULT_QUOTE_PROVIDER_NAMES)[number];
 
 export interface QuoteResult {
   symbol: string;
@@ -41,9 +56,10 @@ export interface QuoteResult {
   provider?: QuoteProviderName;
   /**
    * The instrument's actual trading currency as reported by the provider
-   * (GBX/GBp normalized to GBP). Authoritative — unlike a currency guessed from
-   * the exchange, this is correct for non-local-currency listings (e.g. a
-   * USD-denominated ETF on the LSE). May be absent if the provider doesn't
+   * (a minor quote unit such as GBp or ZAc normalized to GBP or ZAR).
+   * Authoritative — unlike a currency guessed from the exchange, this is
+   * correct for non-local-currency listings (e.g. a USD-denominated ETF on
+   * the LSE). May be absent if the provider doesn't
    * report it.
    */
   currencyCode?: string | null;
@@ -64,14 +80,14 @@ export interface IntradayPoint {
   /** Timestamp of the bar (UTC). */
   timestamp: Date;
   /**
-   * Open price at the bar (in the security's currency, GBX-converted to GBP).
+   * Open price at the bar (in the security's currency, minor units converted to the major unit).
    * Optional / null when the provider doesn't expose per-bar opens. Consumers
    * use this for the first bar of the day so the chart's starting value
    * matches the day's official opening price rather than the first bar's
    * close.
    */
   open?: number | null;
-  /** Close price at the bar (in the security's currency, GBX-converted to GBP). */
+  /** Close price at the bar (in the security's currency, minor units converted to the major unit). */
   close: number;
 }
 
@@ -102,8 +118,8 @@ export interface HistoricalSeries {
   prices: HistoricalPrice[];
   /**
    * The instrument's trading currency as the provider reports it for this
-   * series, GBX/GBp normalized to GBP (the bars are converted to pounds with
-   * it). `null` when the provider does not report one, which is a different
+   * series, a minor quote unit (GBX/GBp, ZAc) normalized to its major
+   * currency (the bars are divided into that unit with it). `null` when the provider does not report one, which is a different
    * fact from a currency that disagrees: see `quote-currency.util.ts`.
    */
   currencyCode: string | null;
@@ -119,8 +135,8 @@ export interface SecurityLookupResult {
   exchange: string | null;
   securityType: string | null;
   currencyCode: string | null;
-  /** Provider that produced this result, if known. */
-  provider?: QuoteProviderName;
+  /** Provider that produced this result, if known. Never a page-reading provider: those do not search. */
+  provider?: DefaultQuoteProviderName;
   /** MSN Financial Instrument ID, when the result came from MSN. */
   msnInstrumentId?: string | null;
 }
@@ -140,6 +156,8 @@ export interface QuoteProviderOptions {
   currencyCode?: string | null;
   /** User's top-N preferred exchanges, in priority order. Used for ambiguous lookups. */
   preferredExchanges?: string[];
+  /** The page whose price table `html_table` reads (`securities.quote_url`). */
+  quoteUrl?: string;
 }
 
 export interface QuoteProvider {

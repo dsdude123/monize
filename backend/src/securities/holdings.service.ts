@@ -9,9 +9,12 @@ import {
 } from "@nestjs/common";
 import { tr } from "../i18n/translate";
 import { Cron } from "@nestjs/schedule";
-import { todayInTimezone, formatDateYMDLocal } from "../common/date-utils";
+import { todayInTimezone } from "../common/date-utils";
 import { sumMoney } from "../common/round.util";
-import { getUsersByEffectiveTimezone } from "../common/users-by-timezone.util";
+import {
+  getUsersByEffectiveTimezone,
+  userTodayYMD,
+} from "../common/users-by-timezone.util";
 import { withSystemContext, withUserContext } from "../common/db/with-context";
 import { EntityManager, In, LessThanOrEqual, DataSource } from "typeorm";
 import { withScopedDb } from "../common/db/scoped-db";
@@ -21,7 +24,7 @@ import {
   baseInvestmentAction,
   SHARE_MOVING_ACTIONS,
   acquisitionCost,
-  isQuantityOnlyAction,
+  isUnknownCostShareMovement,
   INVESTMENT_REPLAY_ORDER,
   HOLDING_QUANTITY_EPSILON,
   orderTransferOutBeforeIn,
@@ -91,6 +94,49 @@ function acquiredBasis(
     })
   );
 }
+
+/**
+ * Whether a row takes a position short as the cost-basis replay reads one
+ * (`replayPositionBasis`, `docs/specs/money-investment-activities.md` section
+ * 2): a short sale, or a linked TRANSFER_OUT (a short moved out, which the
+ * oversell check let below zero only as one), leaving the position below zero.
+ * A position below zero only because history oversold it is not a short.
+ */
+function opensShortPosition(
+  tx: InvestmentTransaction,
+  quantityAfter: number,
+): boolean {
+  return (
+    quantityAfter < -HOLDING_QUANTITY_EPSILON &&
+    (tx.action === InvestmentAction.SHORT_SELL ||
+      (baseInvestmentAction(tx.action) === InvestmentAction.TRANSFER_OUT &&
+        !!tx.linkedTransactionId))
+  );
+}
+
+/**
+ * The part of an acquiring row's cost that buys units beyond a short it
+ * covers first. The units that cover settle the short and their cost goes
+ * against its credit (`coverShort`), so only the rest joins the long position
+ * left after it, in the replay's proportion.
+ */
+function costBeyondShort(
+  cost: number,
+  quantity: number,
+  quantityBefore: number,
+  short: boolean,
+): number {
+  if (!short || quantityBefore >= -HOLDING_QUANTITY_EPSILON) return cost;
+  if (quantity <= HOLDING_QUANTITY_EPSILON) return cost;
+  const beyond = Math.max(0, quantity + quantityBefore);
+  return (cost * beyond) / quantity;
+}
+
+/**
+ * How many days back the hourly matured-holdings cron looks for a row dated in
+ * the past, so a run missed on the row's day (outage, restart) still applies it.
+ */
+export const MATURED_HOLDINGS_LOOKBACK_DAYS = 3;
 
 @Injectable()
 export class HoldingsService {
@@ -212,10 +258,14 @@ export class HoldingsService {
 
     let qty = 0;
     let totalCost = 0;
+    // Whether the position is a short (`opensShortPosition`), whose cover's
+    // cost does not join the long position after it.
+    let short = false;
     for (const tx of transactions) {
       if (tx.transactionDate >= asOfDate) break;
       if (excludeTransactionId && tx.id === excludeTransactionId) continue;
       const txQty = Number(tx.quantity) || 0;
+      const qtyBefore = qty;
       switch (baseInvestmentAction(tx.action)) {
         case InvestmentAction.BUY:
         case InvestmentAction.REINVEST: {
@@ -230,7 +280,9 @@ export class HoldingsService {
             commission: tx.commission,
             totalAmount: tx.totalAmount,
           });
-          if (cost !== null) totalCost += cost;
+          if (cost !== null) {
+            totalCost += costBeyondShort(cost, txQty, qtyBefore, short);
+          }
           qty += txQty;
           break;
         }
@@ -246,7 +298,9 @@ export class HoldingsService {
             commission: tx.commission,
             totalAmount: tx.totalAmount,
           });
-          if (cost !== null) totalCost += cost;
+          if (cost !== null) {
+            totalCost += costBeyondShort(cost, txQty, qtyBefore, short);
+          }
           qty += txQty;
           break;
         }
@@ -264,14 +318,26 @@ export class HoldingsService {
           // Same basis rule as the full rebuild; no shares move.
           totalCost = basisAfterReturnOfCapital(totalCost, tx);
           break;
+        case InvestmentAction.ADD_SHARES:
+          // A priced Add Shares states its basis, as the full rebuild reads
+          // it; an unpriced one adds units of unknown cost and leaves the
+          // total alone (`isUnknownCostShareMovement`).
+          if (!isUnknownCostShareMovement(tx)) {
+            const cost = acquiredBasis(tx, undefined);
+            if (cost !== null) totalCost += cost;
+          }
+          qty = applyActionToQuantity(qty, tx.action, txQty);
+          break;
         default:
-          // ADD_SHARES / REMOVE_SHARES move shares without a cost; SPLIT scales
+          // REMOVE_SHARES moves shares without a cost; SPLIT scales
           // the position by its ratio; cash actions leave it alone. All three
           // go through the shared reducer so this replay cannot drift from the
           // net-worth and cost-basis ones.
           qty = applyActionToQuantity(qty, tx.action, txQty);
           break;
       }
+      if (opensShortPosition(tx, qty)) short = true;
+      if (qty >= -HOLDING_QUANTITY_EPSILON) short = false;
     }
 
     if (Math.abs(qty) < 1e-8) {
@@ -302,16 +368,48 @@ export class HoldingsService {
       return { h, quantity, averageCost, costBasis };
     });
     const costBasisComplete = rows.every((r) => r.costBasis !== null);
-    const knownCostBasis = sumMoney(rows.map((r) => r.costBasis ?? 0));
+
+    // An average cost is in the security's own currency, so costs are summed
+    // per currency; one total exists only while every holding shares one.
+    const byCurrency = new Map<string, typeof rows>();
+    for (const r of rows) {
+      const code = r.h.security.currencyCode;
+      byCurrency.set(code, [...(byCurrency.get(code) ?? []), r]);
+    }
+    const costBasisByCurrency = [...byCurrency.entries()]
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([currencyCode, group]) => {
+        const known = sumMoney(group.map((r) => r.costBasis ?? 0));
+        const complete = group.every((r) => r.costBasis !== null);
+        return {
+          currencyCode,
+          costBasis: complete ? known : null,
+          knownCostBasis: known,
+          complete,
+        };
+      });
+    const mixed = costBasisByCurrency.length > 1;
+    const knownCostBasis = mixed
+      ? null
+      : sumMoney(rows.map((r) => r.costBasis ?? 0));
 
     const summary = {
       totalHoldings: holdings.length,
       totalQuantity: holdings.reduce((sum, h) => sum + Number(h.quantity), 0),
-      // Null while any holding's basis is unknown; the priced part is in
-      // `knownCostBasis`.
+      // The single currency of every holding; null when they are mixed (see
+      // `currenciesMixed`) or there are none.
+      currencyCode: mixed
+        ? null
+        : (costBasisByCurrency[0]?.currencyCode ?? null),
+      // With mixed currencies both totals are null and the per-currency sums are
+      // in `costBasisByCurrency`. With one currency, `totalCostBasis` is also
+      // null while any basis is unknown; the priced part is `knownCostBasis`.
       totalCostBasis: costBasisComplete ? knownCostBasis : null,
       knownCostBasis,
+      // Whether every basis is known, independent of the currencies.
       costBasisComplete,
+      currenciesMixed: mixed,
+      costBasisByCurrency,
       holdings: rows.map(({ h, quantity, averageCost, costBasis }) => ({
         id: h.id,
         symbol: h.security.symbol,
@@ -319,6 +417,7 @@ export class HoldingsService {
         quantity,
         averageCost,
         costBasis,
+        currencyCode: h.security.currencyCode,
       })),
     };
 
@@ -389,6 +488,14 @@ export class HoldingsService {
    * within the in-scope accounts. Same rationale: editing a 2026 trade in
    * security A should never surface a 2009 oversell of security B that
    * existed before this edit.
+   *
+   * A short position is the one way below zero
+   * (`docs/specs/money-investment-activities.md` section 2): a SHORT_SELL may
+   * take a position there, and so may a TRANSFER_OUT whose paired TRANSFER_IN
+   * reduces a short in the other account (a short moved between accounts).
+   * A row that leaves a short where it was or raises it (a partial cover, a
+   * split scaling it) is not an oversell. Anything else that takes a position
+   * below zero, a SELL included, is refused.
    */
   async validateNoNegativeHoldingsHistory(
     userId: string,
@@ -453,7 +560,19 @@ export class HoldingsService {
       if (!SHARE_MOVING_ACTIONS.includes(tx.action)) continue;
       const next = applyActionToQuantity(current, tx.action, quantity);
 
-      if (next < -0.00000001) {
+      // Only a row that takes the position lower can oversell it: a cover of
+      // part of a short leaves it below zero and is not refused, and a split
+      // scales a short that is already there.
+      const lowers = next < current - HOLDING_QUANTITY_EPSILON;
+      const scalesShort =
+        baseInvestmentAction(tx.action) === InvestmentAction.SPLIT &&
+        current < -HOLDING_QUANTITY_EPSILON;
+      if (
+        next < -0.00000001 &&
+        lowers &&
+        !scalesShort &&
+        !(await this.mayGoShort(userId, manager, tx, transactions))
+      ) {
         const symbol = tx.security?.symbol || "this security";
         throw new BadRequestException(
           tr(
@@ -469,11 +588,75 @@ export class HoldingsService {
   }
 
   /**
-   * Server-local "today" as YYYY-MM-DD. Used as the default holdings cutoff;
-   * callers that need a timezone-correct cutoff pass it explicitly.
+   * Whether `tx` may take its position below zero: a short sale, or the leg
+   * of a short moved in from another account, whose paired TRANSFER_IN
+   * reduces a short position (a short sale's, not an oversold one) there.
    */
-  private serverToday(): string {
-    return formatDateYMDLocal(new Date());
+  private async mayGoShort(
+    userId: string,
+    manager: EntityManager | undefined,
+    tx: InvestmentTransaction,
+    loaded: readonly InvestmentTransaction[],
+  ): Promise<boolean> {
+    if (tx.action === InvestmentAction.SHORT_SELL) return true;
+    if (
+      baseInvestmentAction(tx.action) !== InvestmentAction.TRANSFER_OUT ||
+      !tx.linkedTransactionId
+    ) {
+      return false;
+    }
+    return this.inScope(manager, async (m) => {
+      const leg =
+        loaded.find((row) => row.id === tx.linkedTransactionId) ??
+        (await m.getRepository(InvestmentTransaction).findOne({
+          where: {
+            id: tx.linkedTransactionId as string,
+            userId,
+            status: NON_VOID_INVESTMENT_STATUS,
+          },
+        }));
+      if (
+        !leg ||
+        baseInvestmentAction(leg.action) !== InvestmentAction.TRANSFER_IN ||
+        leg.securityId !== tx.securityId
+      ) {
+        return false;
+      }
+      const ledger = await m.getRepository(InvestmentTransaction).find({
+        where: {
+          userId,
+          accountId: leg.accountId,
+          securityId: leg.securityId as string,
+          status: NON_VOID_INVESTMENT_STATUS,
+        },
+        order: INVESTMENT_REPLAY_ORDER,
+      });
+      // The position the leg arrives in must be a short, as the cost-basis
+      // replay reads one (`replayPositionBasis`): below zero because a short
+      // sale, or a short moved in, took it there. One below zero only because
+      // history oversold it is no short to move. A linked TRANSFER_OUT here is
+      // read as a moved short without following its own pair: it was stored
+      // past this same check.
+      // In the replay's order, which moves a transfer's legs within an
+      // instant (`orderTransferOutBeforeIn`), so the position at the leg is
+      // the one the replay sees there.
+      let before = 0;
+      let short = false;
+      for (const row of orderTransferOutBeforeIn(ledger)) {
+        if (row.id === leg.id) {
+          return short && before < -HOLDING_QUANTITY_EPSILON;
+        }
+        if (!SHARE_MOVING_ACTIONS.includes(row.action)) continue;
+        before = applyActionToQuantity(
+          before,
+          row.action,
+          Number(row.quantity) || 0,
+        );
+        if (opensShortPosition(row, before)) short = true;
+        if (before >= -HOLDING_QUANTITY_EPSILON) short = false;
+      }
+      return false;
+    });
   }
 
   /**
@@ -519,7 +702,9 @@ export class HoldingsService {
       where: {
         userId,
         accountId: In(eligibleIds),
-        transactionDate: LessThanOrEqual(asOfDate ?? this.serverToday()),
+        transactionDate: LessThanOrEqual(
+          asOfDate ?? (await userTodayYMD(manager, userId)),
+        ),
         // Rows as effects: a VOID transaction moved no shares.
         status: NON_VOID_INVESTMENT_STATUS,
       },
@@ -630,6 +815,10 @@ export class HoldingsService {
     // which the IN leg names in `linkedTransactionId`; it holds only OUT legs
     // that relieved ALL their units, and a caller may pass its own map to read
     // what each leg released.
+    // The positions that are shorts (`opensShortPosition`), by
+    // `${accountId}:${securityId}`: a cover's cost does not join the long
+    // position after it.
+    const shorts = new Set<string>();
     for (const tx of orderTransferOutBeforeIn(transactions)) {
       // A return of capital moves no shares but does move the basis, so it is
       // the one cash action this fold must read.
@@ -661,6 +850,7 @@ export class HoldingsService {
         accountHoldings.set(tx.securityId, { quantity: 0, totalCost: 0 });
       }
       const holding = accountHoldings.get(tx.securityId)!;
+      const shortKey = `${tx.accountId}:${tx.securityId}`;
 
       // The position before this row, for the basis a TRANSFER_OUT relieves.
       const quantityBefore = holding.quantity;
@@ -669,6 +859,10 @@ export class HoldingsService {
       // relieved, when that leg is in this fold and relieved every unit.
       // Otherwise (the OUT leg is outside the rows or VOID, or the source held
       // fewer units than it moved) it falls back to its own row's price.
+      // An acquisition's cost as the position takes it: on a short, only the
+      // units beyond the short (`costBeyondShort`).
+      const beyondShort = (cost: number): number =>
+        costBeyondShort(cost, quantity, quantityBefore, shorts.has(shortKey));
       const carried =
         baseInvestmentAction(tx.action) === InvestmentAction.TRANSFER_IN &&
         tx.linkedTransactionId
@@ -688,8 +882,10 @@ export class HoldingsService {
       } else if (tx.action === InvestmentAction.SPLIT) {
         // Total cost basis is preserved across a split; the per-share cost
         // falls out of totalCost / quantity once the ratio is applied.
-      } else if (isQuantityOnlyAction(tx.action)) {
-        // ADD_SHARES / REMOVE_SHARES: quantity only, no cost basis change.
+      } else if (isUnknownCostShareMovement(tx)) {
+        // REMOVE_SHARES, or an ADD_SHARES with no price: quantity only, no
+        // cost basis change. A priced ADD_SHARES is an acquisition and takes
+        // the branch below, at its own `acquisitionCost`.
       } else if (quantityChange > 0) {
         // Includes the acquisition commission, so average cost is what a share
         // actually cost to acquire: 10 shares at 100 with 10 commission is
@@ -697,7 +893,7 @@ export class HoldingsService {
         // as gain on the disposal (P5-006). Prices here are in the security's
         // currency, as is `averageCost`, so the row's rate is not applied.
         const cost = acquiredBasis(tx, carried);
-        if (cost !== null) holding.totalCost += cost;
+        if (cost !== null) holding.totalCost += beyondShort(cost);
       } else if (holding.quantity > 0) {
         // Relieve basis proportionally, for at most the shares actually held.
         const avgCost = holding.totalCost / holding.quantity;
@@ -710,6 +906,10 @@ export class HoldingsService {
         tx.action,
         quantity,
       );
+      if (opensShortPosition(tx, holding.quantity)) shorts.add(shortKey);
+      if (holding.quantity >= -HOLDING_QUANTITY_EPSILON) {
+        shorts.delete(shortKey);
+      }
 
       // What a TRANSFER_OUT relieved, kept for its paired IN leg -- only when
       // the source held every unit the leg moved (A26-M22).
@@ -805,7 +1005,7 @@ export class HoldingsService {
     if (inScope.length === 0) return;
 
     const securityIds = Array.from(new Set(inScope.map((s) => s.securityId)));
-    const cutoff = asOfDate ?? this.serverToday();
+    const cutoff = asOfDate ?? (await userTodayYMD(manager, userId));
 
     // `In() x In()` is a cross product, so the exact pairs are filtered back
     // out below -- a row from a scope nobody asked about must not fold into
@@ -918,7 +1118,7 @@ export class HoldingsService {
       .map((a) => a.id);
     if (eligibleIds.length === 0) return;
 
-    const cutoff = asOfDate ?? this.serverToday();
+    const cutoff = asOfDate ?? (await userTodayYMD(manager, userId));
     const transactions = await manager.find(InvestmentTransaction, {
       where: {
         userId,
@@ -976,8 +1176,6 @@ export class HoldingsService {
     holdingsUpdated: number;
     holdingsDeleted: number;
   }> {
-    const cutoff = asOfDate ?? this.serverToday();
-
     // Account discovery, the ledger read, the delete and the recreate all in ONE
     // transaction, with the account lock taken first.
     //
@@ -991,6 +1189,7 @@ export class HoldingsService {
     let holdingsCreated = 0;
 
     await withScopedDb(this.dataSource, async (m) => {
+      const cutoff = asOfDate ?? (await userTodayYMD(m, userId));
       // M14: Get all investment accounts (brokerage + standalone) for the user
       const investmentAccounts = await m.getRepository(Account).find({
         where: {
@@ -1080,8 +1279,10 @@ export class HoldingsService {
    * arrives, but it never touches holdings -- and a security transfer has no
    * cash side at all, so without this nothing would ever move the shares.
    * Once per hour we rebuild holdings for any user with an investment
-   * transaction dated "today" (per their timezone). The rebuild is idempotent,
-   * so re-running it for users who also traded normally today is harmless.
+   * transaction that was future-dated when written and matured in the last
+   * `MATURED_HOLDINGS_LOOKBACK_DAYS` days up to
+   * "today" (per their timezone), so a run missed on the row's day is caught
+   * up. The rebuild is idempotent, so re-running it is harmless.
    */
   @Cron("30 * * * *")
   async applyMaturedInvestmentHoldings(): Promise<void> {
@@ -1103,6 +1304,9 @@ export class HoldingsService {
         const today = todayInTimezone(tz);
         if (!today) continue;
 
+        // Future-dated when written, in every zone: compare with the creation
+        // date in UTC-12, which is never after it in any other zone.
+        // `created_at` is a UTC wall clock (see UTC_INSTANT_TEXT_FORMAT).
         const maturedRows: { user_id: string }[] = await withScopedDb(
           this.dataSource,
           (m) =>
@@ -1110,9 +1314,10 @@ export class HoldingsService {
               `SELECT DISTINCT user_id
              FROM investment_transactions
              WHERE user_id = ANY($1)
-               AND transaction_date = $2
+               AND transaction_date BETWEEN ($2::date - $3::int) AND $2::date
+               AND transaction_date > ((created_at AT TIME ZONE 'UTC') AT TIME ZONE 'Etc/GMT+12')::date
                AND status != 'VOID'`,
-              [userIds, today],
+              [userIds, today, MATURED_HOLDINGS_LOOKBACK_DAYS],
             ),
         );
 
@@ -1121,10 +1326,17 @@ export class HoldingsService {
           // includes the transaction that just matured -- without it the rebuild
           // would re-filter against the server's local date and could exclude a
           // transfer dated today in a timezone ahead of the server.
-          await withUserContext(user_id, () =>
-            this.rebuildFromTransactions(user_id, today),
-          );
-          rebuilt += 1;
+          try {
+            await withUserContext(user_id, () =>
+              this.rebuildFromTransactions(user_id, today),
+            );
+            rebuilt += 1;
+          } catch (error) {
+            // One user's failure must not stop every later user.
+            this.logger.error(
+              `Failed to rebuild holdings for user ${user_id}: ${(error as Error).message}`,
+            );
+          }
         }
       }
 

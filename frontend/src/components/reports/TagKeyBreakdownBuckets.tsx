@@ -18,10 +18,12 @@ import { Tabs, TabPanel } from '@/components/ui/Tabs';
 import { Card } from '@/components/ui/Card';
 import { PartialTotal } from '@/components/ui/PartialTotal';
 import { ChartTooltip } from '@/components/reports/ChartTooltip';
+import { ProvisionalDataNotice } from '@/components/reports/ProvisionalDataNotice';
 import { chartColors } from '@/lib/chart-colors';
 import { useChartDateFormat } from '@/hooks/useChartDateFormat';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import type { IncomeExpenseTagBucket } from '@/types/built-in-reports';
+import { CHART_GRID_PROPS } from '@/lib/chart-style';
 
 interface TagKeyBreakdownBucketsProps {
   /** The KEY the caller broke the report down by (e.g. "scope"), for the heading. */
@@ -132,7 +134,7 @@ export function TagKeyBreakdownBuckets({
             <div className="h-64">
               <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                 <BarChart data={chartData} margin={{ top: 20, right: 10, left: 0, bottom: 5 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke={chartColors.grid} />
+                  <CartesianGrid {...CHART_GRID_PROPS} />
                   <XAxis
                     dataKey="name"
                     tick={{ fontSize: 12 }}
@@ -159,7 +161,7 @@ export function TagKeyBreakdownBuckets({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className="bg-green-50 dark:bg-green-900/20 rounded-lg p-4 text-center">
+              <div className="ui-rep-tile bg-green-50 dark:bg-green-900/20 rounded-lg p-4 text-center">
                 <div className="text-sm text-green-600 dark:text-green-400">
                   {t('incomeVsExpenses.totalIncome')}
                 </div>
@@ -172,7 +174,7 @@ export function TagKeyBreakdownBuckets({
                   </PartialTotal>
                 </div>
               </div>
-              <div className="bg-red-50 dark:bg-red-900/20 rounded-lg p-4 text-center">
+              <div className="ui-rep-tile bg-red-50 dark:bg-red-900/20 rounded-lg p-4 text-center">
                 <div className="text-sm text-red-600 dark:text-red-400">
                   {t('incomeVsExpenses.totalExpenses')}
                 </div>
@@ -186,7 +188,7 @@ export function TagKeyBreakdownBuckets({
                 </div>
               </div>
               <div
-                className={`rounded-lg p-4 text-center ${
+                className={`ui-rep-tile rounded-lg p-4 text-center ${
                   bucket.totals.knownNet >= 0
                     ? 'bg-blue-50 dark:bg-blue-900/20'
                     : 'bg-orange-50 dark:bg-orange-900/20'
@@ -225,7 +227,7 @@ export function TagKeyBreakdownBuckets({
                 income. */}
             <div
               data-testid="tagged-flows"
-              className="rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-900/20 p-4"
+              className="ui-rep-tile rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-900/20 p-4"
             >
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
@@ -255,6 +257,9 @@ export function TagKeyBreakdownBuckets({
                   </div>
                 </div>
               </div>
+              {/* The bucket counts its estimates over both flows, so the note
+                  sits under the pair rather than marking either one. */}
+              <ProvisionalDataNotice count={bucket.provisionalCount} className="mt-2" />
             </div>
           </TabPanel>
         );

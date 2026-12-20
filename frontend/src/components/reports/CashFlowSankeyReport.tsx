@@ -1,8 +1,9 @@
 'use client';
 
+import { TradingChargesNote } from '@/components/reports/TradingChargesNote';
 import { useMemo, useRef } from 'react';
 import { useTranslations } from 'next-intl';
-import { useRouter } from 'next/navigation';
+import { useReportRouter } from '@/hooks/useReportRouter';
 import { builtInReportsApi } from '@/lib/built-in-reports';
 import { accountsApi } from '@/lib/accounts';
 import { categoriesApi } from '@/lib/categories';
@@ -10,7 +11,7 @@ import { exportCsvSections } from '@/lib/csv-export';
 import type { ConvertedTotal } from '@/lib/currency-total';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { useDateFormat } from '@/hooks/useDateFormat';
-import { useDateRange } from '@/hooks/useDateRange';
+import { useReportPeriod } from '@/hooks/useReportPeriod';
 import { useReportData } from '@/hooks/useReportData';
 import { useExchangeRates } from '@/hooks/useExchangeRates';
 import { useIsMobile } from '@/hooks/useIsMobile';
@@ -26,9 +27,11 @@ import { CAPTION_CLASS, CellLabel, TABLE_BODY_CLASS, TABLE_CLASS } from '@/compo
 import { Card, CARD_CLASS, HOVER_ROW_ON_CARD } from '@/components/ui/Card';
 import { INTERACTIVE_ROW_FOCUS_CLASS, activateOnKey } from '@/components/ui/interactive-row';
 import { ReportToolbarActions } from '@/components/reports/ReportToolbarActions';
+import { ReportToolbar } from '@/components/reports/ReportToolbar';
 import { ReportAccountMultiSelect } from '@/components/reports/ReportAccountMultiSelect';
 import { ReportError } from '@/components/reports/ReportError';
 import { IncompleteDataDetails } from '@/components/reports/IncompleteDataDetails';
+import { ProvisionalDataNotice } from '@/components/reports/ProvisionalDataNotice';
 import {
   CashFlowSankeyDiagram,
   sankeyNodeHref,
@@ -84,7 +87,7 @@ const HEADER_CLASS =
 
 export function CashFlowSankeyReport() {
   const t = useTranslations('reports');
-  const router = useRouter();
+  const router = useReportRouter();
   const chartRef = useRef<HTMLDivElement>(null);
   const isMobile = useIsMobile();
   const { formatCurrency, formatCurrencyCompact } = useNumberFormat();
@@ -102,8 +105,8 @@ export function CashFlowSankeyReport() {
   // the picker then shows as the accounts the response says it used.
   const [storedAccountIds, setAccountIds] = useLocalStorage<string[] | null>(SANKEY_STORAGE_KEYS.accounts, null);
   const accountIds = asAccountIds(storedAccountIds);
-  const { dateRange, setDateRange, startDate, setStartDate, endDate, setEndDate, resolvedRange, isValid } =
-    useDateRange({ defaultRange: 'mtd', storageKey: SANKEY_STORAGE_KEYS.range });
+  const { dateRange, setDateRange, startDate, setStartDate, endDate, setEndDate, resolvedRange, isValid, periodNav } =
+    useReportPeriod({ defaultRange: 'mtd', storageKey: SANKEY_STORAGE_KEYS.range });
   const { start: rangeStart, end: rangeEnd } = resolvedRange;
   const requestedIds = accountIds ?? NO_IDS;
   const scopeKey = requestedIds.join(',');
@@ -262,29 +265,43 @@ export function CashFlowSankeyReport() {
     <div className="space-y-6">
       {/* Controls stay mounted across a reload so a date being typed keeps focus. */}
       <Card className="p-4">
-        <div className="flex flex-wrap gap-4 items-stretch justify-between">
-          {/* Every control in this row takes the row's height, which is the
-              account picker's: the presets through `fillRowHeight`, the
-              segmented pills and the view toggle by stretching. */}
-          <DateRangeSelector
-            fillRowHeight
-            ranges={['mtd', '1m', '3m', '6m', 'ytd', '1y']}
-            value={dateRange}
-            onChange={setDateRange}
-            showCustom
-            customStartDate={startDate}
-            onCustomStartDateChange={setStartDate}
-            customEndDate={endDate}
-            onCustomEndDateChange={setEndDate}
-          />
-          <ReportAccountMultiSelect
-            accounts={accounts ?? []}
-            value={accountIds ?? response?.scopeAccountIds ?? NO_IDS}
-            // Clearing every account asks for the default scope again, which
-            // the picker then shows rather than an empty "all accounts".
-            onChange={(ids) => setAccountIds(asAccountIds(ids))}
-            className="w-full sm:w-56"
-          />
+        <ReportToolbar
+          align="stretch"
+          account={
+            <ReportAccountMultiSelect
+              accounts={accounts ?? []}
+              value={accountIds ?? response?.scopeAccountIds ?? NO_IDS}
+              // Clearing every account asks for the default scope again, which
+              // the picker then shows rather than an empty "all accounts".
+              onChange={(ids) => setAccountIds(asAccountIds(ids))}
+              className="w-full sm:w-56"
+            />
+          }
+          dateRange={
+            <DateRangeSelector
+              fillRowHeight
+              ranges={['mtd', '1m', '3m', '6m', 'ytd', '1y']}
+              value={dateRange}
+              onChange={setDateRange}
+              periodNav={periodNav}
+              showCustom
+              customStartDate={startDate}
+              onCustomStartDateChange={setStartDate}
+              customEndDate={endDate}
+              onCustomEndDateChange={setEndDate}
+            />
+          }
+          view={
+            <ChartViewToggle
+              value={view}
+              onChange={(v) => setChosenView(v as SankeyView)}
+              options={['sankey', 'table']}
+            />
+          }
+          actions={
+            <ReportToolbarActions onExportPdf={handleExportPdf} onExportCsv={handleExportCsv} disabled={!data} />
+          }
+        >
           <div className={SEGMENTED_GROUP_CLASS} role="group" aria-label={t('sankey.depthLabel')}>
             <button type="button" aria-pressed={depth === 1} className={segmentClass(depth === 1)} onClick={() => setDepth(1)}>
               {t('sankey.depthCategories')}
@@ -293,13 +310,7 @@ export function CashFlowSankeyReport() {
               {t('sankey.depthSubcategories')}
             </button>
           </div>
-          <ChartViewToggle
-            value={view}
-            onChange={(v) => setChosenView(v as SankeyView)}
-            options={['sankey', 'table']}
-          />
-          <ReportToolbarActions onExportPdf={handleExportPdf} onExportCsv={handleExportCsv} disabled={!data} />
-        </div>
+        </ReportToolbar>
         <p className="mt-3 text-xs text-gray-500 dark:text-gray-400">{t('sankey.help')}</p>
       </Card>
 
@@ -315,6 +326,12 @@ export function CashFlowSankeyReport() {
           ))}
         </div>
       )}
+      {/* The transfer flows can hold an imported estimate of a cross-currency
+          leg; the figures include it and the note says so. */}
+      {data && <ProvisionalDataNotice count={data.provisionalCount} />}
+      {/* A categorized fee or tax on a trade is in the expense flows and also
+          inside a cost basis or a realized gain (INV-CHARGE-006). */}
+      {data && <TradingChargesNote amount={data.tradingCharges} currency={reportingCurrency} />}
 
       {incomplete && (
         <div className="space-y-2">
@@ -427,6 +444,15 @@ export function CashFlowSankeyReport() {
               </tbody>
             </table>
           </div>
+        )}
+        {/* Beside the nodes, in both views: a side is rounded once and shared
+            out between its nodes so the diagram closes, which can leave a
+            category a cent off its own rounding in Spending by Category
+            (docs/specs/report-rounding-and-aggregation.md rule 6). */}
+        {data && !error && !isLoading && (
+          <p className="mt-4 text-xs text-gray-500 dark:text-gray-400" data-testid="sankey-rounding-note">
+            {t('sankey.roundingNote')}
+          </p>
         )}
       </div>
     </div>

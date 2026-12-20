@@ -12,13 +12,18 @@ import { Cron } from "@nestjs/schedule";
 import { DataSource } from "typeorm";
 import { returnedRows } from "../common/db/query-result";
 import { withScopedDb } from "../common/db/scoped-db";
-import { withSystemContext, withUserContext } from "../common/db/with-context";
+import {
+  withRequestSource,
+  withSystemContext,
+  withUserContext,
+} from "../common/db/with-context";
 import {
   JobClaimService,
   JobClaimType,
 } from "../common/jobs/job-claim.service";
 import type { BankSyncNotifySuccessMode } from "./bank-sync.constants";
 import { BankSyncService } from "./bank-sync.service";
+import { SimplefinReadStoreService } from "./simplefin-read-store.service";
 import {
   SYNC_RUNNING_CODE,
   describeSyncFailure,
@@ -66,8 +71,31 @@ export class BankSyncCronService {
     private readonly jobClaims: JobClaimService,
     private readonly bankSync: BankSyncService,
     private readonly notifier: BankSyncOutcomeNotifier,
+    private readonly storedReads: SimplefinReadStoreService,
     @Optional() private readonly i18n?: I18nService,
   ) {}
+
+  /**
+   * Delete the stored SimpleFIN downloads past their 24 hours of reuse, of
+   * every user (issue #3134). A cross-user delete by age alone, so it runs
+   * under a system context and a second replica finds nothing left.
+   */
+  @Cron("41 * * * *", { timeZone: "UTC" })
+  async purgeExpiredReads(): Promise<void> {
+    try {
+      const purged = await withSystemContext(() =>
+        this.storedReads.purgeExpired(),
+      );
+      if (purged > 0)
+        this.logger.log(
+          `Purged ${purged} expired stored SimpleFIN download(s)`,
+        );
+    } catch (error) {
+      this.logger.error(
+        `Could not purge expired stored SimpleFIN downloads: ${describeSyncFailure(error)}`,
+      );
+    }
+  }
 
   @Cron("17 5 * * *", { timeZone: "UTC" })
   async handleDailySync(): Promise<void> {
@@ -88,7 +116,9 @@ export class BankSyncCronService {
     for (const userId of userIds) {
       try {
         const ran = await withUserContext(userId, () =>
-          this.withUserFormats(userId, () => this.syncUser(userId, day)),
+          withRequestSource("bank_sync", () =>
+            this.withUserFormats(userId, () => this.syncUser(userId, day)),
+          ),
         );
         if (ran) synced += 1;
       } catch (error) {
@@ -219,6 +249,7 @@ export class BankSyncCronService {
               accountId: account.accountId,
               imported: entry.imported,
               skipped: entry.skipped,
+              heldDuplicates: entry.heldDuplicates,
             });
           }
         }
@@ -240,6 +271,7 @@ export class BankSyncCronService {
         account_id: string;
         last_success_at: Date | null;
         backfill_through: string | null;
+        held_duplicate_count: number;
         display_name: string | null;
         identifier_masked: string | null;
         institution_name: string;
@@ -247,7 +279,7 @@ export class BankSyncCronService {
         valid_until: Date | null;
       }>(
         await m.query(
-          `SELECT a.id, a.connection_id, a.account_id, a.last_success_at, a.backfill_through,
+          `SELECT a.id, a.connection_id, a.account_id, a.last_success_at, a.backfill_through, a.held_duplicate_count,
                   a.display_name, a.identifier_masked,
                   c.institution_name, c.notify_success, c.valid_until
              FROM bank_sync_accounts a
@@ -266,6 +298,7 @@ export class BankSyncCronService {
         accountId: row.account_id,
         lastSuccessAt: row.last_success_at,
         backfillThrough: row.backfill_through,
+        heldDuplicateCount: Number(row.held_duplicate_count),
         displayName: row.display_name,
         identifierMasked: row.identifier_masked,
         institutionName: row.institution_name,
@@ -283,6 +316,7 @@ interface LinkedBankAccount {
   accountId: string;
   lastSuccessAt: Date | null;
   backfillThrough?: string | null;
+  heldDuplicateCount: number;
   displayName: string | null;
   identifierMasked: string | null;
   institutionName: string;

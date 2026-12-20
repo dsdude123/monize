@@ -1,3 +1,5 @@
+import { JointAccountsService } from "../delegation/joint-accounts.service";
+import { formatDateYMDLocal } from "../common/date-utils";
 import { Test, TestingModule } from "@nestjs/testing";
 import { ConfigService } from "@nestjs/config";
 import { I18nService } from "nestjs-i18n";
@@ -74,6 +76,7 @@ describe("accounts module RLS context smoke (real withScopedDb)", () => {
         { provide: ExchangeRateService, useValue: {} },
         { provide: LoanMortgageAccountService, useValue: {} },
         { provide: ScheduledOccurrenceService, useValue: {} },
+        { provide: JointAccountsService, useValue: {} },
       ],
     }).compile();
     const service = module.get(AccountsService);
@@ -113,8 +116,10 @@ describe("accounts module RLS context smoke (real withScopedDb)", () => {
   });
 
   it("checkMortgageRenewals runs fan-out and per-user reads under their contexts", async () => {
-    const termEndDate = new Date();
-    termEndDate.setDate(termEndDate.getDate() + 30);
+    // DATE text, as the column arrives at runtime.
+    const termEndDate = formatDateYMDLocal(
+      new Date(Date.now() + 30 * 86_400_000),
+    );
     const accountsRepo = {
       find: jest.fn().mockResolvedValue([
         {
@@ -212,6 +217,7 @@ describe("accounts module RLS context smoke (real withScopedDb)", () => {
         { provide: ExchangeRateService, useValue: {} },
         { provide: LoanMortgageAccountService, useValue: {} },
         { provide: ScheduledOccurrenceService, useValue: {} },
+        { provide: JointAccountsService, useValue: {} },
       ],
     }).compile();
     const service = module.get(AccountsService);

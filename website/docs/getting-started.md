@@ -12,6 +12,9 @@ Before installing Monize, ensure you have:
 - A minimum of 1 GB RAM available
 - A modern web browser (Chrome, Firefox, Safari, or Edge)
 
+> [!TIP]
+> **Just want Monize on one Windows PC?** [Monize for Windows](windows.md) is a single installer with everything included: no Docker, no server and no setup. It is reachable from that PC only, so read [what it cannot do](windows.md#what-the-windows-app-cannot-do) first.
+
 ---
 
 ## Installation
@@ -95,6 +98,28 @@ POSTGRES_PASSWORD=your-database-password
 Likewise, changing `JWT_SECRET` later signs everyone out, stops authenticator
 (two-factor) codes from working and forgets trusted devices.
 
+If you open Monize over plain HTTP, as in the `http://localhost:3001` address
+used below, also set:
+
+```bash
+# Required when Monize is reached over http:// rather than https://
+DISABLE_HTTPS_HEADERS=true
+```
+
+> [!IMPORTANT]
+> `DISABLE_HTTPS_HEADERS` defaults to `false` in `docker-compose.prod.yml`, so
+> Monize sends security headers and `Secure` cookies that only work over HTTPS.
+> Over plain HTTP that shows an **HTTPS Required** banner, and when you reach
+> Monize by anything other than `localhost` the browser will not keep the
+> sign-in cookies, so you cannot sign in. Setting it to `true` drops the
+> HTTPS-only headers (HSTS and COOP) and the `Secure` cookie flag
+> ([Plain HTTP Deployments](settings-and-security.md#plain-http-deployments)).
+> Remove it again once Monize is served over HTTPS.
+>
+> Putting Monize behind a reverse proxy that serves HTTPS, such as
+> [Traefik](https://traefik.io/traefik/), is the recommended way to run it, but
+> setting one up is outside the scope of this documentation.
+
 3. Start the application with the prebuilt images:
 
 ```bash
@@ -106,11 +131,16 @@ images from source instead (for development), use `docker-compose.dev.yml`.
 
 4. Open Monize at `http://localhost:3001` (the `FRONTEND_PORT` and
    `PUBLIC_APP_URL` settings in `.env`). If you reach it through a reverse proxy
-   or another host name, set `PUBLIC_APP_URL` to that address.
+   or another host name, set `PUBLIC_APP_URL` to that address. Over `http://`,
+   `DISABLE_HTTPS_HEADERS=true` must be set (step 2).
 
 ### Using Kubernetes (Helm)
 
 Helm charts are provided in the `helm/` directory for Kubernetes deployments. Refer to the Helm README for detailed configuration options.
+
+### On Windows (Installer)
+
+Download `Monize-Setup-<version>.exe` from the [latest release](https://github.com/kenlasko/monize/releases/latest) and run it. Everything Monize needs is inside, including its database, and it installs for your Windows account without administrator rights. It runs on that PC only. [Monize for Windows](windows.md) covers installing, updates, backups and the features a single-PC installation cannot offer.
 
 ---
 
@@ -196,7 +226,7 @@ If you are about to import from Quicken or Microsoft Money, you can skip this: t
 2. Click **+ New Account**
 3. Fill in the account details:
    - **Account Name** -- A descriptive name (e.g., "Main Chequing")
-   - **Account Type** -- Chequing, Savings, Credit Card, Investment, Loan, Line of Credit, Mortgage, Asset, Cash or Other (see [Accounts](accounts.md) for details)
+   - **Account Type** -- Chequing, Savings, Credit Card, Investment, Loan, Line of Credit, Mortgage, Asset, Cash, Crypto Wallet or Other (see [Accounts](accounts.md) for details)
    - **Currency** -- The currency this account operates in
    - **Opening Balance** -- The balance the account starts from, before any transaction you record or import
    - Optional details: the account number, the **Institution**, a credit limit, an interest rate, a foreign currency conversion fee and a description, plus **Add to favourites** and **Exclude from Net Worth**. Some types ask for more, such as a credit card's statement dates or a loan's terms
@@ -241,7 +271,7 @@ Click the **Tools** dropdown to access additional features:
 | **Institutions** | The banks and brokerages your accounts belong to |
 | **Tags** | Manage transaction tags for flexible labelling |
 | **Warranties** | Track warranties, their receipts and their claims (see [Warranties](warranties.md)) |
-| **Taxes** | Payroll deduction rules with yearly maximums. See [Taxes](taxes.md) |
+| **Taxes** | Tax forms and lines, payroll deduction rules with yearly maximums, and retirement plans with their yearly limits. See [Taxes](taxes.md) |
 | **Rules** | Fill in categories, payees and tags automatically when a transaction is created or imported. See [Rules](rules.md) |
 | **Email Receipts** | Turn order confirmations from a mailbox into itemized transactions (see [Email Receipts](email-receipts.md)) |
 | **Import Transactions** | Import CSV, OFX/QFX and QIF files, or a whole Microsoft Money file |
@@ -256,13 +286,65 @@ The instance administrator also sees an **Admin** menu with **User Management**,
 
 The right-hand side of the bar holds:
 
-- **Search** -- Search your transactions from anywhere
+- **Search** -- The magnifying glass (a **Search or jump to** field in the Folio and Pebble styles) opens the command palette (see [Searching the Guide](#searching-the-guide)) to find an account, payee, category, bill, security, report, setting or transaction from anywhere; the same box opens with **Ctrl+K** (**Cmd+K** on a Mac)
 - **Action History** -- Your recent changes, with **Undo** and **Redo**
 - **Notifications** -- The bell, with a count of unread notifications
+- **Help** -- The **?** icon: help for the page you're on, search the guide, keyboard shortcuts, take the tour, What's new, and links to report an issue or start a discussion on GitHub
 - **Settings** -- The gear icon with your first name: preferences, security, two-factor authentication, trusted devices, sharing, backups and more
 - **Logout** -- Sign out of the application
 
-On a phone, the menus move into a drawer opened with the menu button at the top left.
+On a phone or tablet, a bar at the bottom of the screen replaces the menus. It holds up to three tabs of your choice (Home, Transactions and Accounts unless you change them in [Preferences](settings-and-security.md#preferences)), a **+** button, and **More**, which opens a drawer with everything else, including Help, Settings and Logout. The **+** button does the page's own main action: on Accounts it opens a new account, on Payees a new payee, on Bills & Deposits a new scheduled transaction, and so on for Categories, Tags, Budgets, Securities, Currencies, Institutions, Rules, Warranties, Payroll Deductions and Shared Expenses (a new group, or a new person on the People tab). On Investments it asks whether you want an investment or a cash transaction, and on Reports whether you want a standard or an investment report. Everywhere else it opens a new transaction. Because the **+** button is always there, Accounts, Transactions, Bills & Deposits, Investments, Reports and Budgets do not repeat their **New** button at the top of the page on a phone or tablet. As you scroll, the page title moves into the header at the top.
+
+On a desktop, once you scroll a page's title out of view, a bar slides down across the top of the page with the section's name and the same **+** in a coloured circle, so you can add an account, a bill, a budget, a payee and so on without scrolling back up. Where the page's **New** button offers a choice (Investments, Reports), the **+** opens the same choices. The bar slides away when you scroll back to the top. Transactions narrowed to one account and Investments show a richer version of this bar; see [Transactions](transactions.md) and [Investments](investments.md).
+
+![The Accounts section bar pinned to the top of the page while scrolled down, with its + button](images/page-floating-bar.png)
+
+### Getting Help in the App
+
+Most pages carry a **?** icon beside their title. Click it and the matching part of this guide opens in a **help panel** at the right edge of the window, with the page you were on still beside it. On a phone the panel is a sheet that slides up from the bottom.
+
+The panel's header has these controls:
+
+| Control | What it does |
+|---------|--------------|
+| **Back** and **Forward** | Step through the guide pages you have opened in the panel, like a browser |
+| **Open on monize.net** | Opens the same page and section on the website, in a new tab |
+| **Pin** | Keeps the panel open while you move to other pages of Monize, so you can follow a guide while you work. An unpinned panel closes when you go to another page |
+| **Search** | Opens the search dialog described below |
+| **Expand** | Fills the window for easier reading; the same button shrinks it back |
+| **Close** | Closes the panel. **Esc** does the same, or shrinks an expanded panel first |
+
+Under the header, **On this page** lists the sections of the guide page you are reading, and links to other pages in the guide open inside the panel. The panel shares its edge of the window with the AI assistant, so opening one closes the other. On a desktop, drag the panel's left edge to make it wider or narrower (or focus the edge and use the **Left** and **Right** arrow keys, **Home** and **End**); Monize remembers the width in this browser. The footer names the version of the guide bundled with this instance, and points you to monize.net for the latest.
+
+A page with a matching guided tour shows **Show me** under the panel's header, which closes the panel and starts it; a tour that walks through a page ends with **Read the full guide**, opening that page here.
+
+### The Header Help Menu
+
+Click the **?** icon in the header to open the Help menu:
+
+- **Help for this page** -- the same page the **?** beside the title opens, when the page has one
+- **Search help** -- opens the search dialog described below
+- **Keyboard shortcuts** -- a quick reference for search, undo/redo and closing a dialog or panel
+- **Take the tour** -- starts the guided tour for the page you're on, or the introduction tour on a page with none
+- **What's new** -- the release notes for this version
+- **Report an issue** and **Discussions** -- the GitHub links also on **Settings > Help & Support**
+
+On a phone, these same entries are in the navigation drawer instead of the header.
+
+### Searching the Guide
+
+Press **Ctrl+K** (**Cmd+K** on a Mac) anywhere to open the command palette: one search box over your accounts, payees, categories, bills, securities, reports, settings, transactions and this guide. Use the **Up** and **Down** arrow keys to move through the results, **Enter** to open one, and **Tab** to jump to the actions, such as starting a new transaction for the payee you searched for (**Ctrl+Enter**, or **Cmd+Enter** on a Mac). **Esc** closes it.
+
+![The command palette showing payees, bills and transactions for a search](images/command-palette.png)
+
+Type a bare **?** anywhere you are not already typing into a field to search only the guide, without leaving the screen you are on. Sections from the page you are viewing are ranked first, so the ? shortcut on, say, the Budgets page lists Budgets sections before anything else; type to search everywhere else too. Use the **Up** and **Down** arrow keys to move through the results and **Enter** to open one in the help panel, or **Esc** to close the search without opening anything. The same dialog opens from the help panel's own **Search** button.
+
+A few things to know:
+
+- **The guide comes with your Monize.** The panel shows the guide for the version you are running, screenshots included, so it works without an internet connection. Each screenshot matches the light or dark theme Monize is in, and switches when you change the theme. Under each one, **View screenshot on monize.net** opens the same picture on this website.
+- **Ctrl-click, Cmd-click or middle-click the ? icon** to open the page on monize.net in a new tab instead of in the panel. If the guide cannot be loaded, the icon does that for a plain click too.
+- **The guide is in English**, whatever language Monize is set to. In another language the panel says so at the top; the buttons and labels around it are translated.
+- **Settings > Help & Support** has a **Documentation** entry that opens the panel at the start of the guide.
 
 ---
 
@@ -280,6 +362,9 @@ Monize is a **Progressive Web App (PWA)**, which means it can be installed direc
 > **Note:** The PWA caches the app itself, but your financial data still requires a network connection to your Monize server. The PWA does not provide fully offline access to transactions, accounts, or reports.
 
 ### Before You Install
+
+> [!NOTE]
+> **Monize for Windows:** the app already has its own window. To install Monize as a browser app on the same PC, choose **Open in browser** in the tray menu and install it from there; `http://127.0.0.1` counts as local, so the browser offers it. Phones and other devices cannot reach the Windows app.
 
 - Monize must be accessed over **HTTPS** (or over `http://localhost` for local development). Browsers will not offer installation on plain HTTP URLs.
 - Use a modern browser that supports PWAs (Chrome, Edge, Safari, Firefox, Brave, Opera, or Samsung Internet).

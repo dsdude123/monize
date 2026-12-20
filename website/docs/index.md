@@ -12,7 +12,7 @@ Monize is a self-hosted, web-based personal finance management application. It p
 
 **Accounts and transactions**
 
-- **Multi-Account Support** -- Track chequing, savings, credit cards, loans, mortgages, lines of credit, investments, cash, and assets. See [Accounts](accounts.md)
+- **Multi-Account Support** -- Track chequing, savings, credit cards, loans, mortgages, lines of credit, investments, cash, crypto wallets, and assets. See [Accounts](accounts.md)
 - **Transactions** -- Splits, transfers, tags, attachments, reconciliation, an advanced search (`payee:costco -cat:gas`, `amount:50..100`), columns you can sort and hide, and a month calendar view with daily balances and day notes. See [Transactions](transactions.md)
 - **Attachments and Document Scanning** -- Attach receipts and statements to transactions, scan a paper receipt with your phone's camera, and preview files without downloading them
 - **Transaction Rules** -- Fill in the category, payee, description and tags automatically as transactions arrive, split a row or turn it into a transfer, or send it to the AI review inbox
@@ -26,6 +26,7 @@ Monize is a self-hosted, web-based personal finance management application. It p
 - **Bank Sync** -- Pull booked transactions straight from your bank through Open Banking (Enable Banking), with a preview before anything is imported
 - **Email Receipts** -- Read order confirmations from a Gmail, Microsoft 365 or any IMAP mailbox and turn them into itemized transactions matched to what your bank already shows, including brokerage trade confirmations. See [Email Receipts](email-receipts.md)
 - **Microsoft Money Full-File Import** -- Read a `.mny` file directly: accounts, transactions, transfers, splits, investments, price history, exchange rates and scheduled bills, with every balance reconciled against the file afterwards. See [Importing from Microsoft Money](importing-from-microsoft-money.md)
+- **KMyMoney Full-File Import** -- Read a `.kmy` or `.xml` file directly: accounts, the full category tree, transactions, transfers, splits, investments, price history, exchange rates and scheduled transactions, with every balance and holding reconciled against figures computed from the file. See [Importing from KMyMoney](importing-from-kmymoney.md)
 - **Quicken Migration** -- Bring your history across from Quicken through QIF. See [Importing from Quicken](importing-from-quicken.md)
 - **Share Into Monize** -- Send files from your phone's or computer's share menu straight to a new transaction, the import wizard or the AI Assistant
 
@@ -75,6 +76,7 @@ Monize is a self-hosted, web-based personal finance management application. It p
 | Import transactions from my bank | [Importing Transactions](importing-transactions.md) |
 | Migrate from Quicken | [Importing from Quicken](importing-from-quicken.md) |
 | Migrate from Microsoft Money | [Importing from Microsoft Money](importing-from-microsoft-money.md) |
+| Migrate from KMyMoney | [Importing from KMyMoney](importing-from-kmymoney.md) |
 | Understand the dashboard | [Dashboard](dashboard.md) |
 | Create and manage accounts | [Accounts](accounts.md) |
 | Record, search, split or reconcile transactions | [Transactions](transactions.md) |
@@ -87,6 +89,7 @@ Monize is a self-hosted, web-based personal finance management application. It p
 | Label transactions with tags | [Tags](tags.md) |
 | Categorize and tag transactions automatically | [Rules](rules.md) |
 | Stop a payroll deduction once the year's maximum is reached | [Taxes](taxes.md) |
+| See what room is left in an RRSP, 401(k) or TFSA this year | [Retirement Accounts](taxes.md#retirement-accounts) |
 | Run financial reports | [Reports](reports.md) |
 | View debt payoff projections | [Reports](reports.md) |
 | Hold accounts in more than one currency | [Currency Management](currency-management.md) |
@@ -102,3 +105,4 @@ Monize is a self-hosted, web-based personal finance management application. It p
 | Share a chequing account with my spouse so it shows up in their own account list | [Shared Access > Joint Accounts](shared-access.md#joint-accounts) |
 | Transfer money between my account and one shared with me | [Shared Access > Transfers Between Two People's Accounts](shared-access.md#transfers-between-two-peoples-accounts) |
 | Designate a trusted contact to take over my account in an emergency | [Emergency Access](emergency-access.md) |
+| Search this guide from any screen without leaving what I am doing | [Getting Started > Getting Help in the App](getting-started.md#getting-help-in-the-app) |

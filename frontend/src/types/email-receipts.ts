@@ -11,6 +11,8 @@
  * one conversion between the two.
  */
 
+import type { DeliveryStatus } from '@/types/delivery';
+
 export const EMAIL_RECEIPT_MAILBOX_SECURITIES = ['tls', 'starttls'] as const;
 export type EmailReceiptMailboxSecurity = (typeof EMAIL_RECEIPT_MAILBOX_SECURITIES)[number];
 
@@ -64,6 +66,23 @@ export const EMAIL_RECEIPT_DISPLAY_STATES = [
   'request_missing',
 ] as const;
 export type EmailReceiptDisplayState = (typeof EMAIL_RECEIPT_DISPLAY_STATES)[number];
+
+/**
+ * How attaching an approved email's PDFs to its transaction ended
+ * (docs/specs/email-receipt-attachments.md section 5): `pending` waits
+ * for the mailbox, the other four are final until "Attach again".
+ */
+export const EMAIL_RECEIPT_ATTACHMENTS_STATUSES = ['pending', 'attached', 'partial', 'unavailable', 'failed'] as const;
+export type EmailReceiptAttachmentsStatus = (typeof EMAIL_RECEIPT_ATTACHMENTS_STATUSES)[number];
+
+/** Why an attach step ended `partial`, `unavailable` or `failed`. */
+export const EMAIL_RECEIPT_ATTACHMENTS_REASONS = [
+  'message_gone',
+  'attachment_cap',
+  'part_rejected',
+  'mailbox_unreachable',
+] as const;
+export type EmailReceiptAttachmentsReason = (typeof EMAIL_RECEIPT_ATTACHMENTS_REASONS)[number];
 
 export const EMAIL_RECEIPT_PARSER_STATUSES = ['draft', 'approved'] as const;
 export type EmailReceiptParserStatus = (typeof EMAIL_RECEIPT_PARSER_STATUSES)[number];
@@ -156,6 +175,8 @@ export interface EmailReceiptMailbox {
    * limit when it is confirmed. The user's own switch; an AI-built proposal always counts.
    */
   profileProposalsCountTowardAiLimit: boolean;
+  /** Whether an approved email's PDF parts are attached to its transaction (default on). */
+  attachPdfs: boolean;
   passwordSet: boolean;
   encryptionConfigured: boolean;
   authMethod: EmailReceiptAuthMethod;
@@ -182,6 +203,8 @@ export interface UpsertEmailReceiptMailboxPayload {
   autoApply: boolean;
   /** Omit to keep the stored value. */
   profileProposalsCountTowardAiLimit?: boolean;
+  /** Omit to keep the stored value. */
+  attachPdfs?: boolean;
 }
 
 /** `PATCH /email-receipts/mailbox/settings`: the settings an OAuth mailbox has. */
@@ -191,6 +214,7 @@ export interface UpdateEmailReceiptMailboxSettingsPayload {
   aiMode?: EmailReceiptAiMode;
   autoApply?: boolean;
   profileProposalsCountTowardAiLimit?: boolean;
+  attachPdfs?: boolean;
 }
 
 /** `POST /email-receipts/mailbox/test`: a draft; a field left out is read from the stored mailbox. */
@@ -217,6 +241,14 @@ export interface EmailReceiptPollResult {
   /** Stored emails the pipeline acted on. */
   processed: number;
   error?: string;
+}
+
+/** `POST /email-receipts/:id/attach-pdfs`. */
+export interface EmailReceiptAttachPdfsResult {
+  /** A poll held the mailbox: the step runs on the next one. */
+  busy: boolean;
+  /** PDFs this run attached, across every email it was due for. */
+  attached: number;
 }
 
 /** Why one uploaded archive file was refused; `null` on a file that was read. */
@@ -304,9 +336,25 @@ export interface EmailReceiptTradeProposal {
   /** Per share, in the security's currency; null only for a cash dividend paid as one amount. */
   price: number | null;
   commission: number;
+  /**
+   * The fees and taxes the approval writes, whose sum is `commission`: a
+   * profile's one commission is one fee line. Null for a card built before
+   * the lines existed (or a server that predates them): show `commission`.
+   */
+  charges?: EmailReceiptTradeChargeLine[] | null;
+  /** A cash dividend's gross, `totalAmount + commission`; null for any other action. */
+  grossAmount?: number | null;
   /** In the security's currency. */
   totalAmount: number;
   currencyCode: string;
+}
+
+/** One fee or tax of a trade's proposal, as its card shows it. */
+export interface EmailReceiptTradeChargeLine {
+  kind: 'FEE' | 'TAX';
+  amount: number;
+  categoryName: string | null;
+  memo: string | null;
 }
 
 /** A component a settlement's part joined (linked receipts spec 5). */
@@ -337,6 +385,16 @@ export interface EmailReceiptLinkedSettlement {
 export interface EmailReceiptEnrichedBy {
   receiptId: string;
   subject: string;
+}
+
+/**
+ * The delivery a shipping email was matched to (docs/specs/delivery-tracking.md
+ * section 10): its status and the transaction it tracks.
+ */
+export interface EmailReceiptDeliverySummary {
+  id: string;
+  status: DeliveryStatus;
+  transaction: EmailReceiptTransactionSummary;
 }
 
 /** One stored email in the list: never its text. */
@@ -378,8 +436,27 @@ export interface EmailReceiptListItem {
   /** Why the request was closed without being applied, when it says. */
   requestNote: string | null;
   transaction: EmailReceiptTransactionSummary | null;
+  /**
+   * The delivery the email's delivery event is on, or null when it has none.
+   * Separate from `transaction` (the receipt link): an order confirmation can
+   * be both. Absent from a server that predates it.
+   */
+  delivery?: EmailReceiptDeliverySummary | null;
   /** A trade email's ledger row; null for every other email and for a trade email that accounts for none yet. Absent from a server that predates it. */
   investmentTransaction?: EmailReceiptInvestmentSummary | null;
+  /**
+   * How many PDF parts the email's manifest records: `null` when none was
+   * recorded (an archive import, a mailbox with PDF attachments off, an email
+   * stored before they existed), which is never attached; 0 when it has none.
+   * Absent from an older server, which reads as null.
+   */
+  pdfCount?: number | null;
+  /** How attaching the PDFs after approval ended; null while it has not run. */
+  attachmentsStatus?: EmailReceiptAttachmentsStatus | null;
+  /** Why it ended `partial`, `unavailable` or `failed`; else null. */
+  attachmentsReason?: EmailReceiptAttachmentsReason | null;
+  /** Whether the email's mailbox has "Attach PDF receipts" on; while it is off nothing is attached. */
+  mailboxAttachPdfs?: boolean;
   createdAt: string;
 }
 
@@ -1119,6 +1196,31 @@ export interface ReceiptTraceHit {
   line: ReceiptTraceLine;
   /** A multi-line pattern: every line it matched, first to last (absent for a one-line match). */
   lines?: ReceiptTraceLine[];
+  /**
+   * Where the value the field kept lies: its line (0 is the subject) and the
+   * `[start, end)` offsets in that line's full text. Absent from a server that
+   * predates it, and when the value could not be placed: the line is then marked whole.
+   */
+  value?: ReceiptTraceSpan;
+}
+
+/** A value's place in a line, for the editor to mark. */
+export interface ReceiptTraceSpan {
+  line: number;
+  start: number;
+  end: number;
+}
+
+/**
+ * The item section the item patterns read, as 1-based line numbers: `first` to
+ * `last` inclusive (`last < first` when empty) and the lines holding the
+ * `startAfter` / `stopAt` markers, null for a marker unset or not found.
+ */
+export interface ReceiptTraceSection {
+  startLine: number | null;
+  stopLine: number | null;
+  first: number;
+  last: number;
 }
 
 export interface ReceiptTraceItem {
@@ -1146,7 +1248,14 @@ export type ReceiptTraceField = (typeof RECEIPT_TRACE_FIELDS)[number];
 /** `linkKey` is the line a component's link value was read from; absent from a profile that is not a component and from a server that predates it. */
 export type ReceiptTrace = Record<Exclude<ReceiptTraceField, 'linkKey'>, ReceiptTraceHit | null> & {
   linkKey?: ReceiptTraceHit | null;
+  /** One hit per `fees` entry that read an amount. */
+  fees?: ReceiptTraceHit[];
   items: ReceiptTraceItem[];
+  /**
+   * The item section, when the profile reads items: null when its `startAfter`
+   * is not in the email. Absent when it reads none, and from an older server.
+   */
+  itemSection?: ReceiptTraceSection | null;
 };
 
 /** The fields a trade trace names, in the order the panel lists them. */
@@ -1235,6 +1344,22 @@ export interface EmailReceiptParserTestResult {
   /** The matched transaction, when there is one (an ordinary amount, no currency). */
   transaction: { id: string; date: string; amount: number; payeeName: string | null } | null;
 }
+
+/**
+ * What the profile editor's live preview reads (`POST /email-receipt-parsers/read`):
+ * a test's reading without the search for a bank transaction.
+ */
+export type EmailReceiptParserReadResult = Pick<
+  EmailReceiptParserTestResult,
+  'component' | 'links' | 'trade' | 'parsed' | 'trace' | 'outcome'
+> & {
+  /**
+   * The parts of the profile the server left out of the reading because they
+   * are not finished or not valid; absent when the whole profile was read. A
+   * save of the same profile is refused for each of them.
+   */
+  setAside?: ReceiptParserValidationError[];
+};
 
 /** One sender domain with stored emails and no approved profile (`GET /email-receipts/domains/uncovered`). */
 export interface UncoveredDomain {

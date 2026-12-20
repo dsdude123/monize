@@ -87,6 +87,30 @@ test.describe('Currencies', () => {
     await expect(page.locator('tr', { hasText: created.code })).toHaveCount(0);
   });
 
+  test('opens a currency detail page from the list', async ({
+    authedPage: page,
+    api,
+  }) => {
+    const created = await createCurrency(api, {
+      code: randomCurrencyCode(),
+      name: `Detail ${uniqueId()}`,
+    });
+
+    await page.goto('/currencies');
+    await page.locator('tr', { hasText: created.code }).getByText(created.name).click();
+
+    await expect(page).toHaveURL(new RegExp(`/currencies/${created.code}$`));
+    await expect(
+      page.getByRole('heading', { level: 1, name: `${created.code} · ${created.name}` }),
+    ).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Rate History' })).toBeVisible();
+    // Nothing uses the new currency and no provider has a rate for its code.
+    await expect(page.getByText('No exchange rates yet')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Back to Currencies' }).click();
+    await expect(page).toHaveURL(/\/currencies$/);
+  });
+
   test('rejects a too-short currency code', async ({ authedPage: page }) => {
     await page.goto('/currencies');
     await page.getByRole('button', { name: /new currency/i }).first().click();

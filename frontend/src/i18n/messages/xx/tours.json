@@ -7,6 +7,7 @@
     "tryIt": "[XX-Try it — the tour continues once you do-XX]",
     "skipStep": "[XX-Skip this step-XX]",
     "move": "[XX-Move this card — drag it, or nudge it with the arrow keys-XX]",
+    "readGuide": "[XX-Read the full guide-XX]",
     "stepCounter": "[XX-{current} of {total}-XX]",
     "skippedTitle": "[XX-Tour finished-XX]",
     "skippedBody": "[XX-Some steps were skipped because their screen or control wasn't available. You can retake the tour anytime from Settings.-XX]"
@@ -68,7 +69,7 @@
         },
         "dashboard": {
           "title": "[XX-Your dashboard-XX]",
-          "body": "[XX-This is your dashboard. Use the **Customize** button in the top-right to rearrange or hide widgets so the summaries you care about sit right at the top.-XX]"
+          "body": "[XX-This is your dashboard. Choose the **Customize** gear beside the greeting to arrange it: move or remove widgets where they stand, choose **Add Widget** for more, and **Done** to keep the layout.-XX]"
         },
         "tools": {
           "title": "[XX-The Tools menu-XX]",
@@ -470,7 +471,7 @@
           },
           "dashboardWidget": {
             "title": "[XX-See what is expiring on the dashboard-XX]",
-            "body": "[XX-Choose **Customize** and turn on **Warranties expiring soon**. It lists the next warranties to expire, and its title opens the Warranties page.-XX]"
+            "body": "[XX-Choose **Customize**, then **Add Widget**, pick **Warranties expiring soon** and choose **Done**. It lists the next warranties to expire, and its title opens the Warranties page.-XX]"
           },
           "reminders": {
             "title": "[XX-Reminders before coverage ends-XX]",
@@ -552,6 +553,259 @@
           }
         }
       }
+    },
+    "v1_21_0": {
+      "commandPalette": {
+        "title": "[XX-Command palette-XX]",
+        "steps": {
+          "welcome": {
+            "title": "[XX-Find anything from one box-XX]",
+            "body": "[XX-The command palette searches your accounts, payees, categories, bills, securities, reports, settings, transactions and the user guide at once, from any screen. It works from the keyboard, so this tour is for a computer.-XX]"
+          },
+          "openPalette": {
+            "title": "[XX-Open the palette-XX]",
+            "body": "[XX-Press **Ctrl+K** (**Cmd+K** on a Mac). The tour continues once the palette opens.-XX]"
+          },
+          "searchBox": {
+            "title": "[XX-Type what you are looking for-XX]",
+            "body": "[XX-Try a payee, an account, a report such as **Net Worth**, or a setting such as **Currencies**. Results update as you type, and transactions and guide sections are searched too.-XX]"
+          },
+          "results": {
+            "title": "[XX-Move and open-XX]",
+            "body": "[XX-Use the **Up** and **Down** arrow keys to move and **Enter** to open a result. **Tab** jumps to the actions, and **Ctrl+Enter** (**Cmd+Enter** on a Mac) starts a new transaction for the payee that matches best.-XX]"
+          },
+          "closePalette": {
+            "title": "[XX-Close the palette-XX]",
+            "body": "[XX-Click **esc** to close it for now. Outside this tour, the **Esc** key does the same.-XX]"
+          },
+          "done": {
+            "title": "[XX-One shortcut to remember-XX]",
+            "body": "[XX-Press **Ctrl+K** whenever you want to jump somewhere. Over an open dialog it searches the guide instead. On a phone, use the search in the header. Replay this tour anytime from **Settings**, under **Guided tours**.-XX]"
+          }
+        }
+      },
+      "inAppHelp": {
+        "title": "[XX-Help inside the app-XX]",
+        "steps": {
+          "welcome": {
+            "title": "[XX-The user guide, beside your work-XX]",
+            "body": "[XX-The Monize user guide now opens inside the app, next to the page you are on, with screenshots in your theme. It comes with your Monize, so it works offline. This tour shows where to find it.-XX]"
+          },
+          "pageHelp": {
+            "title": "[XX-Open help for this page-XX]",
+            "body": "[XX-Click the **?** beside the page title. The guide opens at the section about this page.-XX]"
+          },
+          "panel": {
+            "title": "[XX-Read alongside the page-XX]",
+            "body": "[XX-The panel stays beside the page you were on. **On this page** lists the sections, and links to other guide pages open here. On a computer, drag the panel's left edge to make it wider or narrower.-XX]"
+          },
+          "panelControls": {
+            "title": "[XX-Panel controls-XX]",
+            "body": "[XX-Step **Back** and **Forward** through the pages you opened, **Search** the guide, **Pin** the panel so it stays open on other pages, or open the page on monize.net. Click **Close** (the **X**) to continue.-XX]"
+          },
+          "helpMenu": {
+            "title": "[XX-The Help menu-XX]",
+            "body": "[XX-The **?** in the header holds help for the current page, guide search, keyboard shortcuts, the tour for this page and What's New. You can also press **?** anywhere you are not typing to search the guide.-XX]"
+          },
+          "learnMore": {
+            "title": "[XX-Learn more, where you need it-XX]",
+            "body": "[XX-Look for **Learn more** in tooltips, on empty screens and beside some error messages. Each one opens the section of the guide that explains it.-XX]"
+          },
+          "done": {
+            "title": "[XX-Ask in your own words-XX]",
+            "body": "[XX-The AI assistant can also answer \"how do I...\" questions from the guide and tell you which sections it used. Replay this tour anytime from **Settings**, under **Guided tours**.-XX]"
+          }
+        }
+      },
+      "dashboardEdit": {
+        "title": "[XX-Arranging the dashboard-XX]",
+        "steps": {
+          "welcome": {
+            "title": "[XX-Arrange your dashboard in place-XX]",
+            "body": "[XX-You now move, resize, add and remove widgets right on the dashboard, and nothing is saved until you say so. This tour walks through edit mode.-XX]"
+          },
+          "enterEdit": {
+            "title": "[XX-Enter edit mode-XX]",
+            "body": "[XX-Click the gear beside the greeting. The tour continues once edit mode opens.-XX]"
+          },
+          "editBar": {
+            "title": "[XX-The edit bar-XX]",
+            "body": "[XX-**Add Widget** lists the widgets that are not on your dashboard. **Hero Settings** chooses what the hero at the top shows, and **Reset to default** puts the standard layout back.-XX]"
+          },
+          "arrange": {
+            "title": "[XX-Move, resize and remove-XX]",
+            "body": "[XX-Drag a widget by its grip (the six dots), or use its arrows. On a wide screen, **Width** and **Height** change its size, or drag its bottom-right corner. The **X** removes it, and the dashed **Add Widget** tile adds one. Go ahead and try.-XX]"
+          },
+          "finish": {
+            "title": "[XX-Keep it or put it back-XX]",
+            "body": "[XX-Click **Done** to save the layout, or **Cancel** to put it back the way it was. Your layout syncs across your devices.-XX]"
+          },
+          "done": {
+            "title": "[XX-Make it yours-XX]",
+            "body": "[XX-Looking for something new to add? The **Trivia** widget shows a daily fact about your money. Replay this tour anytime from **Settings**, under **Guided tours**.-XX]"
+          }
+        }
+      }
+    },
+    "v1_23_0": {
+      "taxReporting": {
+        "title": "[XX-Tax reporting-XX]",
+        "steps": {
+          "welcome": {
+            "title": "[XX-Tax reporting, set up your way-XX]",
+            "body": "[XX-Tell Monize which categories belong on your taxes, the form and line each one goes on, and which accounts are tax-advantaged. The **Tax Summary** report adds it all up for your tax year. This tour shows where each setting lives.-XX]"
+          },
+          "taxFormsCard": {
+            "title": "[XX-Tax forms & lines-XX]",
+            "body": "[XX-Under **Tools**, **Taxes**, this card holds the tax forms you report on. Monize ships no forms of its own, so you add the ones you file.-XX]"
+          },
+          "formsAndLines": {
+            "title": "[XX-Forms and their lines-XX]",
+            "body": "[XX-Add a form on the left, such as **T1 General** or **Schedule A**, then choose it to add its lines on the right, with a line number if the form has one. Each form and line shows how many categories use it. Deleting one never deletes a category; the category just loses the link.-XX]"
+          },
+          "suggest": {
+            "title": "[XX-Get a head start-XX]",
+            "body": "[XX-**Suggest tax categories** lists expense categories whose names look tax related, such as medical or charitable donations, that are not on tax reports yet. Nothing changes until you tick the ones you want and choose **Include**.-XX]"
+          },
+          "openCategory": {
+            "title": "[XX-Open a category-XX]",
+            "body": "[XX-Click **+ New Category**, or choose **Edit** on an existing category. The tour continues once the form opens.-XX]"
+          },
+          "categoryTax": {
+            "title": "[XX-The Tax section-XX]",
+            "body": "[XX-Tick **Include on tax reports**, then pick the **Tax treatment**: taxable or non-taxable income, deductible, credit, tax paid or informational. A deductible or credit category can claim only part of its amount through **Percentage**. Click **Add a tax form line** for each form line the category is reported on, then choose the **Tax form** and **Form line** in that row (you can create either right here), and use **Form copy** to keep separate copies apart, such as one per rental property. On a parent category, **Apply to subcategories** copies these settings down.-XX]"
+          },
+          "closeCategory": {
+            "title": "[XX-Save or cancel-XX]",
+            "body": "[XX-Click **Create Category** or **Update Category** to keep your changes, or **Cancel** to leave the category as it was.-XX]"
+          },
+          "openAccount": {
+            "title": "[XX-Mark your tax-advantaged accounts-XX]",
+            "body": "[XX-Choose **Edit** on a retirement or savings account such as an RRSP, IRA or HSA. The switch appears on accounts that hold money, not on credit cards or loans. The tour continues once it is on screen.-XX]"
+          },
+          "taxAdvantaged": {
+            "title": "[XX-Tax-advantaged-XX]",
+            "body": "[XX-Turn this on for accounts that get tax treatment. A deductible or credit transfer, such as an RRSP contribution, is counted only when money moves **into** one of these accounts, so a withdrawal is never counted as a deduction.-XX]"
+          },
+          "closeAccount": {
+            "title": "[XX-Save or cancel-XX]",
+            "body": "[XX-Click **Update Account** to keep the change, or **Cancel** to leave the account as it was.-XX]"
+          },
+          "taxYearStart": {
+            "title": "[XX-When your tax year starts-XX]",
+            "body": "[XX-Leave **1 January** for a calendar tax year, or pick another start date, such as 6 April for a UK tax year. The Tax Summary follows this date.-XX]"
+          },
+          "summaryToolbar": {
+            "title": "[XX-The Tax Summary-XX]",
+            "body": "[XX-In **Reports**, **Tax Summary** covers one tax year at a time. Pick the year here, and export it as CSV or PDF to hand to your tax preparer.-XX]"
+          },
+          "summaryBody": {
+            "title": "[XX-What the report shows-XX]",
+            "body": "[XX-Totals by treatment sit at the top. Below them, each section groups your categories by tax form and line, with a **Total**, the **Claimable** amount after any percentage, and how many transactions have a **receipt** attached. Click a line or a category to see its transactions, or the receipt count to find the ones still missing a receipt.-XX]"
+          },
+          "done": {
+            "title": "[XX-Ready for tax time-XX]",
+            "body": "[XX-The Tax Summary is for reference only, so check it against your official forms. Replay this tour anytime from **Settings**, under **Guided tours**.-XX]"
+          }
+        }
+      }
+    },
+    "v1_24_0": {
+      "retirementAccounts": {
+        "title": "[XX-Retirement accounts-XX]",
+        "steps": {
+          "welcome": {
+            "title": "[XX-Track your retirement contributions-XX]",
+            "body": "[XX-An RRSP, a TFSA or a 401(k) caps what you can put in each year, often with a deadline that falls after the year ends. A retirement plan in Monize reads the transactions you already record and shows how much has gone in and how much room is left. This tour shows how to set one up.-XX]"
+          },
+          "retirementCard": {
+            "title": "[XX-Retirement Accounts-XX]",
+            "body": "[XX-Under **Tools**, **Taxes**, this card opens your plans. Each plan is one RRSP, TFSA or other account type for one person.-XX]"
+          },
+          "openPlan": {
+            "title": "[XX-Open a new plan-XX]",
+            "body": "[XX-Click **+ New Plan**. If you already have plans, you can cancel the form without saving. The tour continues once the form opens.-XX]"
+          },
+          "accounts": {
+            "title": "[XX-Accounts-XX]",
+            "body": "[XX-Add the accounts your contributions arrive in, with dates if an account belongs to the plan only for a while. Name and **Currency** above set what the plan is called and the currency of its limits. Transfers between two accounts of the same plan are never counted.-XX]"
+          },
+          "deadline": {
+            "title": "[XX-Contribution deadline-XX]",
+            "body": "[XX-The last day a contribution counts for a tax year, such as 1 March for an RRSP. The next day starts the following year's window. A year with a different deadline gets its own when you enter that year's figures.-XX]"
+          },
+          "limits": {
+            "title": "[XX-Limits-XX]",
+            "body": "[XX-Name the yearly maximum, such as **RRSP deduction limit**, and choose how room is counted: each year's figure is all the room, or unused room carries forward. You enter each year's amount on the page after saving.-XX]"
+          },
+          "kinds": {
+            "title": "[XX-Contribution kinds-XX]",
+            "body": "[XX-Tell Monize which transactions are contributions: a category, a payee, transfers into the plan, or a mix. Add a second kind to keep, for example, an employer's contributions apart from yours. A **Tax treatment** puts the kind on a line of the **Tax Summary**.-XX]"
+          },
+          "closePlan": {
+            "title": "[XX-Save or cancel-XX]",
+            "body": "[XX-Click **Save** to create the plan, or **Cancel** to leave without one. The tour continues once the form closes.-XX]"
+          },
+          "planCards": {
+            "title": "[XX-Your plan cards-XX]",
+            "body": "[XX-Each plan gets a card for the current plan year: a bar for each limit with what is used and what is left, and the contributions by kind with a link to the register. A warning triangle means something needs a look. Click **Enter figures** to add a year's limit, and **Show Other Years** to compare past years.-XX]"
+          },
+          "taxSummary": {
+            "title": "[XX-On the Tax Summary-XX]",
+            "body": "[XX-A kind with a tax treatment shows here as a **Retirement plan** row on its tax line, counted in the plan's own window. An RRSP contribution made in February lands on the previous year's summary.-XX]"
+          },
+          "done": {
+            "title": "[XX-You're set-XX]",
+            "body": "[XX-Create a plan whenever you're ready, and enter each year's limit when you know it. The guide covers cumulative room, employer contributions and more.-XX]"
+          }
+        }
+      },
+      "packageDeliveries": {
+        "title": "[XX-Package deliveries-XX]",
+        "steps": {
+          "welcome": {
+            "title": "[XX-Follow your packages-XX]",
+            "body": "[XX-Monize can show where the things you bought are. It reads the shipping emails that reach your **Email Receipts** mailbox, such as \"your order has shipped\" or \"delivered\", matches each one to the purchase it belongs to, and follows the package to your door. A delivery never moves money or changes the transaction. This tour shows where it all lives.-XX]"
+          },
+          "dashboardWidget": {
+            "title": "[XX-Deliveries on the dashboard-XX]",
+            "body": "[XX-Choose **Customize**, then **Add Widget**, pick **Deliveries** and choose **Done**. The widget lists the packages on the way, then the ones delivered most recently, and its title opens the Deliveries tab.-XX]"
+          },
+          "tab": {
+            "title": "[XX-The Deliveries tab-XX]",
+            "body": "[XX-Every tracked package is on the **Deliveries** tab of **Tools**, **Email Receipts**. Monize finds the purchase for an email by a tracking number it already knows, by the receipt linked to the transaction, by the order number in the transaction's **Ref #**, or by the shop's website on the payee.-XX]"
+          },
+          "summary": {
+            "title": "[XX-Where your packages are-XX]",
+            "body": "[XX-The tiles count the packages awaiting shipment, in transit, out for delivery, and delivered in the last 30 days. **Needs attention** adds up the packages with no recent update and the emails that matched nothing. Below them, a donut shows the packages on the way by status, and a chart shows how long your delivered packages spent in each status.-XX]",
+            "fallbackBody": "[XX-Nothing is tracked yet. Once Monize matches a shipping email to a purchase, tiles here count your packages awaiting shipment, in transit, out for delivery and recently delivered, and **Needs attention** counts the ones with no recent update and the emails that matched nothing. Below them, a donut shows the packages on the way by status, and a chart shows how long each status lasted.-XX]"
+          },
+          "packages": {
+            "title": "[XX-Your packages-XX]",
+            "body": "[XX-**Current** lists the packages on the way, and **Past** the delivered ones along with any that had no new email for 30 days. Each card shows the purchase, a stepper from order received to delivered, and the emails behind each step. Click the payee to open the transaction. Until something is tracked, this section says so.-XX]"
+          },
+          "unmatched": {
+            "title": "[XX-Unmatched emails-XX]",
+            "body": "[XX-A delivery email that Monize read a status from but could not match to a purchase waits here. Choose the purchase it belongs to and click **Link**, or click **Dismiss** if the email is not about anything of yours.-XX]"
+          },
+          "newTransaction": {
+            "title": "[XX-The order number is the key-XX]",
+            "body": "[XX-The surest way for a shipping email to find its purchase is the shop's order number on the transaction. Choose **+ New Transaction** to see where it goes.-XX]"
+          },
+          "referenceNumber": {
+            "title": "[XX-Reference Number-XX]",
+            "body": "[XX-Put the shop's order number in **Reference Number** (**Ref #**). When a shipping email mentions that number, Monize links the package to this purchase. It needs at least four characters. The receipt reader fills it in when it can, and the **?** beside the label explains it any time.-XX]"
+          },
+          "closeForm": {
+            "title": "[XX-Close the form-XX]",
+            "body": "[XX-Choose **Cancel** to close it without saving, or save the transaction if you entered a real one. Once a saved purchase has a package, its form opens with a **Delivery** section at the top: a stepper for each package and the events behind it, with **Update status** and **Stop tracking**.-XX]"
+          },
+          "done": {
+            "title": "[XX-You're set-XX]",
+            "body": "[XX-Connect your mailbox under **Email Receipts** if you have not yet, and keep order numbers in **Ref #**. Monize does the rest as the shipping emails arrive. The guide covers how matching works, orders with several packages and more.-XX]"
+          }
+        }
+      }
     }
   },
   "emailReceipts": {
@@ -587,6 +841,72 @@
         "reviews": {
           "title": "[XX-Approve the proposals-XX]",
           "body": "[XX-Each email that matches a transaction becomes a proposal in the **AI Review Inbox**, in the **AI** menu. A proposal shows, for example, the line items of an order with a category for each line. Nothing changes in your transactions until you approve the proposal there.-XX]"
+        }
+      }
+    }
+  },
+  "deletedTransactions": {
+    "basics": {
+      "title": "[XX-Deleted transactions-XX]",
+      "steps": {
+        "welcome": {
+          "title": "[XX-A record of what you delete-XX]",
+          "body": "[XX-Monize keeps a record of every transaction you delete. The record is read-only. It shows what was deleted, when, who deleted it and how.-XX]"
+        },
+        "link": {
+          "title": "[XX-Open the record-XX]",
+          "body": "[XX-The record is at the bottom of the **Action History** panel, which the clock button in the header opens. Select **Deleted Transactions** to open it.-XX]"
+        },
+        "filters": {
+          "title": "[XX-Find a deleted transaction-XX]",
+          "body": "[XX-Search by payee, category or description. You can also filter by account and by the dates when the transaction was deleted.-XX]"
+        },
+        "replaced": {
+          "title": "[XX-Edits are hidden by default-XX]",
+          "body": "[XX-An edit can replace a transaction with a new one. The old one is hidden. Turn on **Show rows replaced by edits** to see these rows.-XX]"
+        },
+        "table": {
+          "title": "[XX-Read each row-XX]",
+          "body": "[XX-Each row shows the transaction, when it was deleted, who deleted it (you, a delegate or another user) and how (the app, the API, an import and more). **Restored** means you brought the transaction back with Undo.-XX]"
+        },
+        "done": {
+          "title": "[XX-What is not recorded-XX]",
+          "body": "[XX-Two things are not recorded: the **Delete Data** reset and a backup restore. You cannot restore a transaction from this list yet. To bring back a recent delete, use **Undo**.-XX]"
+        }
+      }
+    }
+  },
+  "quickAdd": {
+    "basics": {
+      "title": "[XX-Quick Add-XX]",
+      "steps": {
+        "welcome": {
+          "title": "[XX-Record a transaction in one line-XX]",
+          "body": "[XX-Quick Add turns a line such as **84.37 Loblaws groceries** into a transaction. Type what you spent, received or moved, check what Quick Add read, and save it.-XX]"
+        },
+        "open": {
+          "title": "[XX-Open Quick Add-XX]",
+          "body": "[XX-Select **Quick Add**. On a phone or tablet, tap the **+** button instead.-XX]"
+        },
+        "type": {
+          "title": "[XX-Type a line-XX]",
+          "body": "[XX-Type an amount and as much else as you like, in any order: a payee, a category, an account, or a date such as **yesterday**. Try **12.50 coffee yesterday**, or **500 chequing to savings** for a transfer.-XX]"
+        },
+        "chips": {
+          "title": "[XX-Check what Quick Add read-XX]",
+          "body": "[XX-Each chip is one part of the entry. A solid chip is what you typed, an outlined chip with an amber dot is a guess from your history, and a dashed chip is a default such as today's date. A chip with an amber border needs you to choose. Select any chip to change it.-XX]"
+        },
+        "save": {
+          "title": "[XX-Save it, or finish it in the full form-XX]",
+          "body": "[XX-The card shows the account's balance now and after saving. **Save** (or Enter) records the entry, and **Save & New** (Shift+Enter) clears the line for the next one. Once the tour is over, **Full Form** opens the New Transaction form with everything filled in, for a split or an amount in another currency. Save the entry, or choose **Cancel** if you were only trying it out, and the tour will move on.-XX]"
+        },
+        "plusButton": {
+          "title": "[XX-Choose what the + button opens-XX]",
+          "body": "[XX-On a phone or tablet, the **+** button on the Transactions page opens Quick Add or the New Transaction form. Choose which one here. Quick Add is the default, and your choice is saved as soon as you pick it.-XX]"
+        },
+        "done": {
+          "title": "[XX-Quick Add from anywhere-XX]",
+          "body": "[XX-You can also type a line with an amount into the command palette and choose **Quick add**. Monize opens the Transactions page with Quick Add reading your line.-XX]"
         }
       }
     }

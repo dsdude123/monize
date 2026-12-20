@@ -5,6 +5,7 @@ import { I18nService } from "nestjs-i18n";
 import { BillReminderService } from "./bill-reminder.service";
 import { ScheduledEffectiveAmountService } from "../scheduled-transactions/scheduled-effective-amount.service";
 import { ScheduledOccurrenceService } from "../scheduled-transactions/scheduled-occurrence.service";
+import { ScheduledAmountEstimateService } from "../scheduled-transactions/scheduled-amount-estimate.service";
 import { ScheduledTransactionLoanService } from "../scheduled-transactions/scheduled-transaction-loan.service";
 import { InvestmentTransactionsService } from "../securities/investment-transactions.service";
 import {
@@ -98,6 +99,15 @@ describe("BillReminderService", () => {
         // Both read-side services are real over the stubbed FX source: which
         // occurrence is due and what it costs ARE their output (issue #1247).
         ScheduledOccurrenceService,
+        // No estimated schedule unless a test says so (issue #2096); the
+        // estimate's own arithmetic is `amount-estimate.spec.ts`'s.
+        {
+          provide: ScheduledAmountEstimateService,
+          useValue: {
+            estimateMany: jest.fn().mockResolvedValue(new Map()),
+            estimateFor: jest.fn(),
+          },
+        },
         // No loan bill here: the per-occurrence loan pricing is
         // `scheduled-occurrence.service.spec.ts`'s.
         {
@@ -327,13 +337,15 @@ describe("BillReminderService", () => {
         });
       });
 
-      it("returns early when no manual bills exist", async () => {
+      it("returns early when no active bills exist", async () => {
         scheduledTransactionsRepo.find.mockResolvedValue([]);
 
         await service.sendBillReminders();
 
+        // Every active bill, auto-posting or not: whether one needs a reminder
+        // is decided per occurrence, which an override can opt in or out.
         expect(scheduledTransactionsRepo.find).toHaveBeenCalledWith({
-          where: { isActive: true, autoPost: false },
+          where: { isActive: true },
           // `splits` is loaded because the effective-amount resolver decides from
           // them whether a schedule's cash total re-prices at the current FX rate
           // (issue #1247).
@@ -366,6 +378,48 @@ describe("BillReminderService", () => {
         await service.sendBillReminders();
 
         expect(emailService.sendMail).not.toHaveBeenCalled();
+      });
+
+      it("does not remind about an occurrence the cron will post", async () => {
+        scheduledTransactionsRepo.find.mockResolvedValue([
+          makeBill({ autoPost: true, nextDueDate: daysFromNow(1) }),
+          makeBill({
+            id: "bill-uuid-2",
+            autoPost: false,
+            nextDueDate: daysFromNow(1),
+            overrides: [
+              makeOverride({
+                scheduledTransactionId: "bill-uuid-2",
+                autoPost: true,
+              }) as ScheduledTransactionOverride,
+            ],
+          }),
+        ]);
+        preferencesRepo.findOne.mockResolvedValue(mockPrefsEmailEnabled);
+        usersRepo.findOne.mockResolvedValue(mockUser1);
+
+        await service.sendBillReminders();
+
+        expect(emailService.sendMail).not.toHaveBeenCalled();
+      });
+
+      it("reminds about an occurrence opted out of an auto-posting bill", async () => {
+        const bill = makeBill({
+          autoPost: true,
+          nextDueDate: daysFromNow(1),
+          overrides: [
+            makeOverride({ autoPost: false }) as ScheduledTransactionOverride,
+          ],
+        });
+        scheduledTransactionsRepo.find.mockResolvedValue([bill]);
+        // The pricing pass reads the overrides itself.
+        overridesRepo.find.mockResolvedValue(bill.overrides ?? []);
+        preferencesRepo.findOne.mockResolvedValue(mockPrefsEmailEnabled);
+        usersRepo.findOne.mockResolvedValue(mockUser1);
+
+        await service.sendBillReminders();
+
+        expect(emailService.sendMail).toHaveBeenCalledTimes(1);
       });
 
       it("sends reminder for a bill due today (0 days away)", async () => {
@@ -602,6 +656,7 @@ describe("BillReminderService", () => {
               contactLookupSource: null,
               isActive: true,
               defaultCategory: null as any,
+              abbreviations: [],
               createdAt: new Date(),
             },
             payeeName: "Fallback Payee",
@@ -885,6 +940,61 @@ describe("BillReminderService", () => {
 
           // Should have tried to send to both users
           expect(emailService.sendMail).toHaveBeenCalledTimes(2);
+        });
+
+        it("passes over a bill it cannot expand and reminds every other user", async () => {
+          // A row the cross-user pass cannot walk (here a start date that is
+          // not a date) used to throw out of the loop and end the run for
+          // everybody.
+          const broken = makeBill({
+            id: "bill-broken",
+            userId: userId1,
+            frequency: "MONTHLY",
+            startDate: "not-a-date" as unknown as string,
+            nextDueDate: daysFromNow(1),
+            reminderDaysBefore: 3,
+          });
+          const healthy = makeBill({
+            id: "bill-healthy",
+            userId: userId2,
+            nextDueDate: daysFromNow(1),
+            reminderDaysBefore: 3,
+          });
+          scheduledTransactionsRepo.find.mockResolvedValue([broken, healthy]);
+          preferencesRepo.findOne.mockResolvedValue({
+            notificationEmail: true,
+          });
+          usersRepo.findOne.mockResolvedValue(mockUser2);
+
+          await expect(service.sendBillReminders()).resolves.toBeUndefined();
+
+          expect(emailService.sendMail).toHaveBeenCalledTimes(1);
+          expect(emailService.sendMail.mock.calls[0][0]).toBe(
+            "user2@example.com",
+          );
+        });
+
+        it("moves on to the next user when one user's claim fails", async () => {
+          const bill1 = makeBill({
+            id: "bill-1",
+            userId: userId1,
+            nextDueDate: daysFromNow(1),
+          });
+          const bill2 = makeBill({
+            id: "bill-2",
+            userId: userId2,
+            nextDueDate: daysFromNow(1),
+          });
+          scheduledTransactionsRepo.find.mockResolvedValue([bill1, bill2]);
+          preferencesRepo.findOne.mockResolvedValue({
+            notificationEmail: true,
+          });
+          usersRepo.findOne.mockResolvedValue(mockUser2);
+          jobClaims.claimLease.mockRejectedValueOnce(new Error("lease table"));
+
+          await expect(service.sendBillReminders()).resolves.toBeUndefined();
+
+          expect(emailService.sendMail).toHaveBeenCalledTimes(1);
         });
 
         it("does not throw when sendMail throws an error", async () => {

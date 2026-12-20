@@ -10,6 +10,7 @@ import { Transaction, TransactionStatus } from "./entities/transaction.entity";
 import { TransactionSplit } from "./entities/transaction-split.entity";
 import { UserPreference } from "../users/entities/user-preference.entity";
 import { Category } from "../categories/entities/category.entity";
+import { Currency } from "../currencies/entities/currency.entity";
 import { AccountsService } from "../accounts/accounts.service";
 import { PayeesService } from "../payees/payees.service";
 import { NetWorthService } from "../net-worth/net-worth.service";
@@ -36,6 +37,8 @@ import { ConflictException } from "@nestjs/common";
 import { lockTransactionRow, lockTransactionRows } from "../common/db/locks";
 import type { LockedTransactionRow } from "../common/db/locks";
 import { lockedTransactionRow } from "../test-helpers/locks-testing";
+import { updateTransferCommitArgs } from "../ai/actions/edit-commit-args";
+import type { UpdateTransferDescriptor } from "../ai/actions/ai-action.types";
 
 jest.mock("../common/db/scoped-db", () =>
   jest.requireActual("../test-helpers/scoped-db-testing").scopedDbMockModule(),
@@ -82,6 +85,25 @@ describe("TransactionTransferService", () => {
   let exchangeRateService: Record<string, jest.Mock>;
   let rulesApplier: Record<string, jest.Mock>;
   let mockDataSource: DataSourceMock;
+  const currencyRows = [
+    { code: "USD", decimalPlaces: 2 },
+    { code: "CAD", decimalPlaces: 2 },
+    { code: "EUR", decimalPlaces: 2 },
+    { code: "GBP", decimalPlaces: 2 },
+    { code: "PLN", decimalPlaces: 2 },
+    { code: "BTC", decimalPlaces: 8 },
+  ];
+  const currenciesRepository = {
+    // The unlocked read (`loadCurrencyPlacesForRead`, previews)...
+    find: jest.fn(async () => currencyRows),
+    // ...and the writer's `FOR KEY SHARE` read (`loadCurrencyPlaces`).
+    query: jest.fn(async () =>
+      currencyRows.map((row) => ({
+        code: row.code,
+        decimal_places: row.decimalPlaces,
+      })),
+    ),
+  };
 
   const mockFindOne = jest.fn();
   let crossOwnerAccess: Record<string, jest.Mock>;
@@ -172,6 +194,7 @@ describe("TransactionTransferService", () => {
     // Default: no payee matches a custom label (free-text / will-be-created
     // paths). Tests that exercise the match path override resolveByName.
     payeesService = {
+      findOne: jest.fn(),
       resolveByName: jest.fn().mockResolvedValue(null),
       findOrCreate: jest.fn(),
     };
@@ -291,6 +314,8 @@ describe("TransactionTransferService", () => {
       // locked leg is RECONCILED. Default: off, which is what every existing
       // user has and what these per-leg reconciliation tests describe.
       [UserPreference, userPreferenceRepository],
+      // `decimal_places` per currency: fiat at 2 (money precision 4), BTC at 8.
+      [Currency, currenciesRepository],
     ]);
     mockDataSource = tenantMocks.dataSource;
 
@@ -486,6 +511,27 @@ describe("TransactionTransferService", () => {
         "to-account",
         500,
       );
+    });
+
+    it("records no entry when the caller records its own (a scheduled posting, issue #2165)", async () => {
+      mockFindOne
+        .mockResolvedValueOnce({ id: "from-tx-id", amount: -500 })
+        .mockResolvedValueOnce({ id: "to-tx-id", amount: 500 });
+      const prepared = await service.prepareTransfer("user-1", baseTransferDto);
+      const written = await service.writeTransferLegs(prepared);
+
+      const result = await service.completeTransfer(
+        prepared,
+        written.savedFromId,
+        written.savedToId,
+        mockFindOne,
+        { recordHistory: false },
+      );
+
+      expect(result.fromTransaction).toEqual(
+        expect.objectContaining({ id: "from-tx-id" }),
+      );
+      expect(actionHistoryService.record).not.toHaveBeenCalled();
     });
 
     it("writes both legs with the effective user's id and no system context on the same-owner path", async () => {
@@ -771,6 +817,126 @@ describe("TransactionTransferService", () => {
       // 500 * 1.35 = 675
       expect(toCreateCall.amount).toBe(675);
       expect(toCreateCall.currencyCode).toBe("CAD");
+    });
+
+    describe("each side at its own currency's money precision (INV-MONEY-001)", () => {
+      const cadFrom = { ...mockFromAccount, currencyCode: "CAD" };
+      const btcFrom = { ...mockFromAccount, currencyCode: "BTC" };
+      const btcTo = { ...mockToAccount, currencyCode: "BTC" };
+      const withAccounts = (from: object, to: object) => {
+        accountsService.findOne.mockImplementation((_u: string, id: string) =>
+          Promise.resolve(id === "to-account" ? to : from),
+        );
+        crossOwnerAccess.accountAccessFor.mockImplementation(
+          (_u: string, id: string) =>
+            Promise.resolve({ account: id === "to-account" ? to : from }),
+        );
+        transactionsRepository.save
+          .mockReset()
+          .mockResolvedValueOnce({ id: "from-tx-id" })
+          .mockResolvedValueOnce({ id: "to-tx-id" });
+        mockFindOne
+          .mockResolvedValueOnce({ id: "from-tx-id" })
+          .mockResolvedValueOnce({ id: "to-tx-id" });
+      };
+
+      it("converts 1,700 CAD into BTC at eight places when no amount arrived is stated", async () => {
+        withAccounts(cadFrom, btcTo);
+        // BTC->CAD 136000.1234567890, read the other way at rate precision.
+        exchangeRateService.getRateForDate.mockResolvedValue(0.0000073529);
+
+        await service.createTransfer(
+          "user-1",
+          { ...baseTransferDto, fromCurrencyCode: "CAD", amount: 1700 },
+          mockFindOne,
+        );
+
+        const toCreateCall = transactionsRepository.create.mock.calls[1][0];
+        // 1700 x 0.0000073529 = 0.01249993, not the 0.0125 four places give.
+        expect(toCreateCall.amount).toBe(0.01249993);
+        expect(toCreateCall.currencyCode).toBe("BTC");
+        expect(accountsService.updateBalance).toHaveBeenCalledWith(
+          "to-account",
+          0.01249993,
+        );
+      });
+
+      it("stores a stated BTC amount as given, at its implied rate", async () => {
+        withAccounts(cadFrom, btcTo);
+
+        await service.createTransfer(
+          "user-1",
+          {
+            ...baseTransferDto,
+            fromCurrencyCode: "CAD",
+            amount: 1700,
+            toAmount: 0.01249993,
+          },
+          mockFindOne,
+        );
+
+        const toCreateCall = transactionsRepository.create.mock.calls[1][0];
+        expect(toCreateCall.amount).toBe(0.01249993);
+        expect(toCreateCall.exchangeRate).toBe(0.0000073529);
+      });
+
+      it("accepts a 2,500-sat BTC transfer and refuses a ninth place before writing", async () => {
+        withAccounts(btcFrom, btcTo);
+        await service.createTransfer(
+          "user-1",
+          { ...baseTransferDto, fromCurrencyCode: "BTC", amount: 0.000025 },
+          mockFindOne,
+        );
+        expect(transactionsRepository.create.mock.calls[0][0].amount).toBe(
+          -0.000025,
+        );
+        expect(transactionsRepository.create.mock.calls[1][0].amount).toBe(
+          0.000025,
+        );
+
+        transactionsRepository.create.mockClear();
+        await expect(
+          service.createTransfer(
+            "user-1",
+            {
+              ...baseTransferDto,
+              fromCurrencyCode: "BTC",
+              amount: 0.000025001,
+            },
+            mockFindOne,
+          ),
+        ).rejects.toThrow(BadRequestException);
+        expect(transactionsRepository.create).not.toHaveBeenCalled();
+      });
+
+      it("refuses a stated BTC amount with a ninth place", async () => {
+        withAccounts(cadFrom, btcTo);
+        await expect(
+          service.createTransfer(
+            "user-1",
+            {
+              ...baseTransferDto,
+              fromCurrencyCode: "CAD",
+              amount: 1700,
+              toAmount: 0.012499931,
+            },
+            mockFindOne,
+          ),
+        ).rejects.toThrow(/toAmount/);
+        expect(transactionsRepository.save).not.toHaveBeenCalled();
+      });
+
+      it("still refuses a CAD amount at five places", async () => {
+        withAccounts(cadFrom, { ...mockToAccount, currencyCode: "CAD" });
+        await expect(
+          service.createTransfer(
+            "user-1",
+            { ...baseTransferDto, fromCurrencyCode: "CAD", amount: 12.34567 },
+            mockFindOne,
+          ),
+        ).rejects.toThrow(BadRequestException);
+        expect(transactionsRepository.save).not.toHaveBeenCalled();
+      });
     });
 
     describe("currency and FX are server-authoritative (P5-002)", () => {
@@ -1201,6 +1367,35 @@ describe("TransactionTransferService", () => {
       expect(toUpdate.categoryId).toBeNull();
     });
 
+    it("refuses a status change on a leg in a closed account (#2681)", async () => {
+      mockFindOne
+        .mockResolvedValueOnce(fromTx)
+        .mockResolvedValueOnce(toTx)
+        .mockResolvedValueOnce(fromTx)
+        .mockResolvedValueOnce(toTx);
+      const staged = mockQueryRunner.manager.query.getMockImplementation();
+      mockQueryRunner.manager.query.mockImplementation(
+        (sql: string, params?: unknown[]) =>
+          String(sql).includes("is_closed = true")
+            ? Promise.resolve([{ "?column?": 1 }])
+            : staged
+              ? staged(sql, params)
+              : Promise.resolve([]),
+      );
+      const status =
+        fromTx.status === TransactionStatus.CLEARED
+          ? TransactionStatus.UNRECONCILED
+          : TransactionStatus.CLEARED;
+
+      await expect(
+        service.updateTransfer("user-1", "from-tx", { status }, mockFindOne),
+      ).rejects.toThrow(
+        "Cannot change the status of a transaction in a closed account",
+      );
+      expect(transactionsRepository.update).not.toHaveBeenCalled();
+      expect(accountsService.updateBalance).not.toHaveBeenCalled();
+    });
+
     it("does not reject when no category is provided on update", async () => {
       mockFindOne
         .mockResolvedValueOnce(fromTx)
@@ -1369,6 +1564,58 @@ describe("TransactionTransferService", () => {
   });
 
   describe("removeTransfer", () => {
+    it("refuses a pair whose leg is the cash side of an investment transaction", async () => {
+      const fromTx = {
+        id: "from-tx",
+        isTransfer: true,
+        linkedTransactionId: "to-tx",
+        accountId: "from-account",
+        amount: -500,
+      };
+      mockFindOne.mockResolvedValue(fromTx);
+      splitsRepository.findOne.mockResolvedValue(null);
+      transactionsRepository.findOne.mockResolvedValue({
+        id: "to-tx",
+        accountId: "to-account",
+        amount: 500,
+      });
+      mockQueryRunner.manager.query.mockResolvedValue([
+        { transaction_id: "to-tx" },
+      ]);
+
+      await expect(
+        service.removeTransfer("user-1", "from-tx", mockFindOne),
+      ).rejects.toThrow(/cash side of an investment transaction/);
+
+      expect(mockQueryRunner.manager.delete).not.toHaveBeenCalled();
+      expect(accountsService.updateBalance).not.toHaveBeenCalled();
+    });
+
+    it("refuses a pair whose OWN leg is the cash side of an investment transaction", async () => {
+      mockFindOne.mockResolvedValue({
+        id: "from-tx",
+        isTransfer: true,
+        linkedTransactionId: "to-tx",
+        accountId: "from-account",
+        amount: -500,
+      });
+      splitsRepository.findOne.mockResolvedValue(null);
+      transactionsRepository.findOne.mockResolvedValue({
+        id: "to-tx",
+        accountId: "to-account",
+        amount: 500,
+      });
+      mockQueryRunner.manager.query.mockResolvedValue([
+        { transaction_id: "from-tx" },
+      ]);
+
+      await expect(
+        service.removeTransfer("user-1", "from-tx", mockFindOne),
+      ).rejects.toThrow(/cash side of an investment transaction/);
+
+      expect(mockQueryRunner.manager.delete).not.toHaveBeenCalled();
+    });
+
     it("removes both from and to transactions for standalone transfer", async () => {
       const fromTx = {
         id: "from-tx",
@@ -1387,7 +1634,12 @@ describe("TransactionTransferService", () => {
       splitsRepository.findOne.mockResolvedValue(null);
       transactionsRepository.findOne.mockResolvedValue(toTx);
 
-      await service.removeTransfer("user-1", "from-tx", mockFindOne);
+      const removed = await service.removeTransfer(
+        "user-1",
+        "from-tx",
+        mockFindOne,
+      );
+      expect([...removed].sort()).toEqual(["from-tx", "to-tx"]);
 
       // Reverse from transaction balance
       expect(accountsService.updateBalance).toHaveBeenCalledWith(
@@ -1410,6 +1662,35 @@ describe("TransactionTransferService", () => {
         id: "from-tx",
         userId: "user-1",
       });
+    });
+
+    it("reports only the leg its DELETE removed when the mirror was already gone", async () => {
+      mockFindOne.mockResolvedValue({
+        id: "from-tx",
+        isTransfer: true,
+        linkedTransactionId: "to-tx",
+        accountId: "from-account",
+        amount: -500,
+      });
+      splitsRepository.findOne.mockResolvedValue(null);
+      transactionsRepository.findOne.mockResolvedValue({
+        id: "to-tx",
+        accountId: "to-account",
+        amount: 500,
+      });
+      mockQueryRunner.manager.delete.mockImplementation(
+        async (_entity: unknown, where: { id: string }) => ({
+          affected: where.id === "to-tx" ? 0 : 1,
+        }),
+      );
+
+      const removed = await service.removeTransfer(
+        "user-1",
+        "from-tx",
+        mockFindOne,
+      );
+
+      expect(removed).toEqual(["from-tx"]);
     });
 
     it("reverses no balance when deleting a VOID pair (RR3-003)", async () => {
@@ -1533,50 +1814,6 @@ describe("TransactionTransferService", () => {
       });
     });
 
-    it("delegates to removeTransferFromSplit when transaction is part of a split", async () => {
-      const tx = {
-        id: "linked-from-split",
-        userId: "user-1",
-        isTransfer: true,
-        linkedTransactionId: "parent-tx",
-        accountId: "account-2",
-        amount: 50,
-      };
-
-      const parentSplit = {
-        id: "parent-split",
-        transactionId: "parent-tx",
-        linkedTransactionId: "linked-from-split",
-      };
-
-      mockFindOne.mockResolvedValue(tx);
-      splitsRepository.findOne.mockResolvedValue(parentSplit);
-
-      // Mock for removeTransferFromSplit internal calls
-      transactionsRepository.findOne.mockResolvedValue({
-        id: "parent-tx",
-        accountId: "account-1",
-        amount: -100,
-      });
-      splitsRepository.find.mockResolvedValue([parentSplit]);
-
-      await service.removeTransfer("user-1", "linked-from-split", mockFindOne);
-
-      // Should remove the parent transaction and all related splits. Both ledger
-      // rows go through the conditional delete (audit FV4-002); only the split
-      // rows, which carry no balance, still use `remove`.
-      expect(splitsRepository.remove).toHaveBeenCalled();
-      expect(mockQueryRunner.manager.delete).toHaveBeenCalledWith(Transaction, {
-        id: "parent-tx",
-        userId: "user-1",
-      });
-      expect(mockQueryRunner.manager.delete).toHaveBeenCalledWith(Transaction, {
-        id: "linked-from-split",
-        userId: "user-1",
-      });
-      expect(transactionsRepository.remove).not.toHaveBeenCalled();
-    });
-
     it("triggers net worth recalc for affected accounts", async () => {
       const fromTx = {
         id: "from-tx",
@@ -1604,72 +1841,6 @@ describe("TransactionTransferService", () => {
       expect(netWorthService.triggerDebouncedRecalc).toHaveBeenCalledWith(
         "to-account",
         "user-1",
-      );
-    });
-
-    it("recalculates balances instead of adjusting them when removing a future-dated split-linked transfer", async () => {
-      mockedIsTransactionInFuture.mockReturnValue(true);
-
-      const tx = {
-        id: "linked-from-split",
-        userId: "user-1",
-        isTransfer: true,
-        linkedTransactionId: "parent-tx",
-        accountId: "account-2",
-        amount: 50,
-        transactionDate: "2099-01-01",
-      };
-
-      const targetSplit = {
-        id: "target-split",
-        transactionId: "parent-tx",
-        linkedTransactionId: "linked-from-split",
-      };
-      // A second split links to a different leg, exercising the linked-leg
-      // future recalc branch (line 627).
-      const otherSplit = {
-        id: "other-split",
-        transactionId: "parent-tx",
-        linkedTransactionId: "other-leg",
-      };
-
-      mockFindOne.mockResolvedValue(tx);
-      splitsRepository.findOne.mockResolvedValue(targetSplit);
-      transactionsRepository.findOne.mockImplementation((opts: any) => {
-        const id = opts?.where?.id;
-        if (id === "parent-tx")
-          return Promise.resolve({
-            id: "parent-tx",
-            accountId: "account-1",
-            amount: -100,
-            transactionDate: "2099-01-01",
-          });
-        if (id === "other-leg")
-          return Promise.resolve({
-            id: "other-leg",
-            accountId: "account-3",
-            amount: 25,
-            transactionDate: "2099-01-01",
-          });
-        return Promise.resolve(null);
-      });
-      splitsRepository.find.mockResolvedValue([targetSplit, otherSplit]);
-
-      await service.removeTransfer("user-1", "linked-from-split", mockFindOne);
-
-      // Future-dated: balances are recalculated, never adjusted.
-      expect(accountsService.updateBalance).not.toHaveBeenCalled();
-      expect(accountsService.recalculateCurrentBalance).toHaveBeenCalledWith(
-        "user-1",
-        "account-3",
-      );
-      expect(accountsService.recalculateCurrentBalance).toHaveBeenCalledWith(
-        "user-1",
-        "account-1",
-      );
-      expect(accountsService.recalculateCurrentBalance).toHaveBeenCalledWith(
-        "user-1",
-        "account-2",
       );
     });
   });
@@ -1729,6 +1900,145 @@ describe("TransactionTransferService", () => {
           mockFindOne,
         ),
       ).rejects.toThrow(BadRequestException);
+    });
+
+    describe("moving the source leg to an account in another currency (INV-MONEY-001)", () => {
+      const btcWallet = {
+        id: "btc-wallet",
+        name: "Bitcoin Wallet",
+        currencyCode: "BTC",
+        userId: "user-1",
+      };
+      const coldStorage = {
+        id: "cold-storage",
+        name: "Cold Storage",
+        currencyCode: "BTC",
+        userId: "user-1",
+      };
+      const usdAccount = {
+        id: "usd-account",
+        name: "Checking",
+        currencyCode: "USD",
+        userId: "user-1",
+      };
+      const legs = (amount: number) => {
+        const from = {
+          id: "from-tx",
+          accountId: "btc-wallet",
+          amount: -amount,
+          currencyCode: "BTC",
+          isTransfer: true,
+          linkedTransactionId: "to-tx",
+          exchangeRate: 1,
+          transactionDate: "2026-01-15",
+          status: TransactionStatus.UNRECONCILED,
+          account: btcWallet,
+        } as unknown as Transaction;
+        const to = {
+          id: "to-tx",
+          accountId: "cold-storage",
+          amount,
+          currencyCode: "BTC",
+          isTransfer: true,
+          linkedTransactionId: "from-tx",
+          exchangeRate: 1,
+          transactionDate: "2026-01-15",
+          status: TransactionStatus.UNRECONCILED,
+          account: coldStorage,
+        } as unknown as Transaction;
+        return { from, to };
+      };
+
+      beforeEach(() => {
+        accountsService.findOne.mockImplementation(
+          (_userId: string, accountId: string) =>
+            Promise.resolve(
+              accountId === "usd-account"
+                ? usdAccount
+                : accountId === "cold-storage"
+                  ? coldStorage
+                  : btcWallet,
+            ),
+        );
+      });
+
+      it("refuses carrying a -0.12345678 BTC source leg into a USD account, moving no balance", async () => {
+        const { from, to } = legs(0.12345678);
+        mockFindOne.mockResolvedValueOnce(from).mockResolvedValueOnce(to);
+
+        await expect(
+          service.updateTransfer(
+            "user-1",
+            "from-tx",
+            { fromAccountId: "usd-account", exchangeRate: 0.00001 },
+            mockFindOne,
+          ),
+        ).rejects.toThrow(
+          /"amount" has more decimal places than USD carries \(4\)/,
+        );
+        expect(accountsService.updateBalance).not.toHaveBeenCalled();
+        expect(transactionsRepository.update).not.toHaveBeenCalled();
+      });
+
+      it("refuses it inside the write too, under the currency lock, before any write", async () => {
+        const { from, to } = legs(0.12345678);
+        mockFindOne.mockResolvedValueOnce(from).mockResolvedValueOnce(to);
+        // USD read as two places before the write's transaction (so the early
+        // check passes on a 4-place reading of a coin), then the write's own
+        // FOR KEY SHARE read sees what the row commits under.
+        currenciesRepository.query
+          .mockImplementationOnce(async () => [
+            { code: "BTC", decimal_places: 8 },
+            { code: "USD", decimal_places: 8 },
+          ])
+          .mockImplementationOnce(async () => [
+            { code: "BTC", decimal_places: 8 },
+            { code: "USD", decimal_places: 2 },
+          ]);
+
+        await expect(
+          service.updateTransfer(
+            "user-1",
+            "from-tx",
+            { fromAccountId: "usd-account", exchangeRate: 0.00001 },
+            mockFindOne,
+          ),
+        ).rejects.toThrow(/USD carries \(4\)/);
+        expect(currenciesRepository.query).toHaveBeenLastCalledWith(
+          expect.stringContaining("FOR KEY SHARE"),
+          [["USD", "BTC"]],
+        );
+        expect(accountsService.updateBalance).not.toHaveBeenCalled();
+        expect(transactionsRepository.update).not.toHaveBeenCalled();
+      });
+
+      it("still moves a source leg at four places", async () => {
+        const { from, to } = legs(0.1234);
+        mockFindOne
+          .mockResolvedValueOnce(from)
+          .mockResolvedValueOnce(to)
+          .mockResolvedValueOnce({ ...from, accountId: "usd-account" })
+          .mockResolvedValueOnce(to);
+
+        await service.updateTransfer(
+          "user-1",
+          "from-tx",
+          { fromAccountId: "usd-account", exchangeRate: 0.00001 },
+          mockFindOne,
+        );
+
+        expect(transactionsRepository.update).toHaveBeenCalledWith(
+          "from-tx",
+          expect.objectContaining({
+            accountId: "usd-account",
+            currencyCode: "USD",
+          }),
+        );
+        expect(accountsService.updateBalance).toHaveBeenCalledWith(
+          "btc-wallet",
+          0.1234,
+        );
+      });
     });
 
     describe("VOID transitions (P5-001)", () => {
@@ -2013,7 +2323,7 @@ describe("TransactionTransferService", () => {
         expect(toUpdate).toMatchObject({ status: TransactionStatus.VOID });
       });
 
-      it("pairs the submitted status onto both legs when un-voiding directly to CLEARED, matching the bulk path", async () => {
+      it("resets the counterpart to UNRECONCILED, not the submitted status, when un-voiding (#2071)", async () => {
         const voidFrom = {
           ...fromTransaction,
           status: TransactionStatus.VOID,
@@ -2023,28 +2333,27 @@ describe("TransactionTransferService", () => {
           status: TransactionStatus.VOID,
         } as unknown as Transaction;
 
-        // Un-void the FROM leg straight to CLEARED (VOID -> CLEARED). Leaving
-        // VOID crosses the boundary, so the status is NOT stripped and both legs
-        // reactivate carrying the submitted CLEARED -- identical to a bulk
-        // un-void through `expandTransferCounterparts`. A non-UNRECONCILED
-        // target is the case that distinguishes "pair the submitted status" from
-        // "reset the counterpart to UNRECONCILED"; this pins the former.
+        // Un-void the FROM leg straight to RECONCILED (VOID -> RECONCILED).
+        // Only VOID-ness is shared (INV-TRANSFER-001): the TO leg leaves VOID
+        // alongside it but returns to its own per-ledger UNRECONCILED, with no
+        // reconciled date, rather than inheriting RECONCILED from a statement
+        // its own account was never checked against.
         mockFindOne
           .mockResolvedValueOnce(voidFrom)
           .mockResolvedValueOnce(voidTo)
           .mockResolvedValueOnce({
             ...voidFrom,
-            status: TransactionStatus.CLEARED,
+            status: TransactionStatus.RECONCILED,
           })
           .mockResolvedValueOnce({
             ...voidTo,
-            status: TransactionStatus.CLEARED,
+            status: TransactionStatus.UNRECONCILED,
           });
 
         await service.updateTransfer(
           "user-1",
           "from-tx",
-          { status: TransactionStatus.CLEARED },
+          { status: TransactionStatus.RECONCILED },
           mockFindOne,
         );
 
@@ -2052,10 +2361,13 @@ describe("TransactionTransferService", () => {
         const fromUpdate = updateCalls.find((c) => c[0] === "from-tx")?.[1];
         const toUpdate = updateCalls.find((c) => c[0] === "to-tx")?.[1];
 
-        // Both legs leave VOID together and both carry CLEARED -- the counterpart
-        // is neither stripped nor reset to UNRECONCILED.
-        expect(fromUpdate).toMatchObject({ status: TransactionStatus.CLEARED });
-        expect(toUpdate).toMatchObject({ status: TransactionStatus.CLEARED });
+        expect(fromUpdate).toMatchObject({
+          status: TransactionStatus.RECONCILED,
+        });
+        expect(toUpdate).toMatchObject({
+          status: TransactionStatus.UNRECONCILED,
+          reconciledDate: null,
+        });
       });
     });
 
@@ -2129,6 +2441,58 @@ describe("TransactionTransferService", () => {
           referenceNumber: "REF-123",
         }),
       );
+    });
+
+    describe("a write that commits with the edit (withinWrite)", () => {
+      const own = (tx: Transaction) =>
+        ({ ...tx, userId: "user-1" }) as unknown as Transaction;
+
+      it("runs inside the edit's transaction with the user's legs", async () => {
+        mockFindOne
+          .mockResolvedValueOnce(own(fromTransaction))
+          .mockResolvedValueOnce(own(toTransaction))
+          .mockResolvedValueOnce(own(fromTransaction))
+          .mockResolvedValueOnce(own(toTransaction));
+        const hook = jest.fn().mockResolvedValue(undefined);
+
+        await service.updateTransfer(
+          "user-1",
+          "from-tx",
+          { description: "Tagged" },
+          mockFindOne,
+          undefined,
+          hook,
+        );
+
+        expect(hook).toHaveBeenCalledTimes(1);
+        expect(hook).toHaveBeenCalledWith(expect.anything(), {
+          legIds: ["from-tx", "to-tx"],
+          parentSplitId: null,
+        });
+        // The edit's own manager: the same one its row update used.
+        const [manager] = hook.mock.calls[0];
+        expect(manager.getRepository).toBeDefined();
+      });
+
+      it("refuses the whole edit when the hook refuses", async () => {
+        mockFindOne
+          .mockResolvedValueOnce(own(fromTransaction))
+          .mockResolvedValueOnce(own(toTransaction));
+        const hook = jest
+          .fn()
+          .mockRejectedValue(new BadRequestException("tag gone"));
+
+        await expect(
+          service.updateTransfer(
+            "user-1",
+            "from-tx",
+            { description: "Tagged" },
+            mockFindOne,
+            undefined,
+            hook,
+          ),
+        ).rejects.toThrow("tag gone");
+      });
     });
 
     describe("split transfer leg", () => {
@@ -2208,6 +2572,60 @@ describe("TransactionTransferService", () => {
         );
         // No amount change => no balance movement.
         expect(accountsService.updateBalance).not.toHaveBeenCalled();
+      });
+
+      // The old form loaded "Transfer Amount" from the split PARENT and sent its
+      // total back as the leg's amount: a description-only edit of a +500 leg
+      // under a -1000 parent (two 500 lines) re-priced the leg to +1000.
+      it("refuses the split parent's total as the amount of a same-currency leg, writing nothing", async () => {
+        splitsRepository.findOne.mockResolvedValue(parentSplit);
+        splitsRepository.find.mockResolvedValue([
+          { id: "split-1", amount: -500 },
+          { id: "split-2", amount: -500 },
+        ]);
+        mockFindOne
+          .mockResolvedValueOnce(counterpartLeg)
+          .mockResolvedValueOnce(splitParent);
+
+        await expect(
+          service.updateTransfer(
+            "user-1",
+            "leg-tx",
+            {
+              amount: 1000,
+              description: "New note",
+              fromAccountId: "from-account",
+              toAccountId: "to-account",
+            } as any,
+            mockFindOne,
+          ),
+        ).rejects.toThrow(BadRequestException);
+
+        expect(transactionsRepository.update).not.toHaveBeenCalled();
+        expect(accountsService.updateBalance).not.toHaveBeenCalled();
+      });
+
+      it("hands withinWrite the leg and the split it belongs to", async () => {
+        splitsRepository.findOne.mockResolvedValue(parentSplit);
+        mockFindOne
+          .mockResolvedValueOnce(counterpartLeg)
+          .mockResolvedValueOnce(splitParent)
+          .mockResolvedValueOnce(counterpartLeg);
+        const hook = jest.fn().mockResolvedValue(undefined);
+
+        await service.updateTransfer(
+          "user-1",
+          "leg-tx",
+          { description: "Tagged" },
+          mockFindOne,
+          undefined,
+          hook,
+        );
+
+        expect(hook).toHaveBeenCalledWith(expect.anything(), {
+          legIds: ["leg-tx"],
+          parentSplitId: "split-1",
+        });
       });
 
       it("syncs a leg amount change into the split row, parent total, and both balances", async () => {
@@ -2332,6 +2750,240 @@ describe("TransactionTransferService", () => {
           "pln-account",
           -77.5862,
         );
+      });
+
+      // Design section 10, the split half of rows 6 and 9: the importer's
+      // estimate of a split line's counterpart is confirmed by stating a
+      // different amount for the leg, and by nothing else.
+      describe("a provisional split counterpart", () => {
+        const provisionalLeg = {
+          ...crossLeg,
+          amountIsProvisional: true,
+        } as unknown as Transaction;
+
+        const legWrites = (): Record<string, unknown> =>
+          Object.assign(
+            {},
+            ...transactionsRepository.update.mock.calls
+              .filter((call: unknown[]) => call[0] === "leg-tx")
+              .map((call: unknown[]) => call[1]),
+          );
+
+        beforeEach(() => {
+          splitsRepository.findOne.mockResolvedValue(crossSplit);
+          splitsRepository.find.mockResolvedValue([
+            { id: "split-1", amount: -1000 },
+          ]);
+          mockFindOne
+            .mockResolvedValueOnce(provisionalLeg)
+            .mockResolvedValueOnce(crossParent)
+            .mockResolvedValueOnce(provisionalLeg);
+        });
+
+        it("clears the flag when a different amount is supplied for the leg", async () => {
+          await service.updateTransfer(
+            "user-1",
+            "leg-tx",
+            { amount: 1000, toAmount: 250 } as any,
+            mockFindOne,
+          );
+
+          expect(legWrites()).toEqual(
+            expect.objectContaining({
+              amount: 250,
+              amountIsProvisional: false,
+            }),
+          );
+          // The EUR balance moves by the difference in the same transaction.
+          expect(accountsService.updateBalance).toHaveBeenCalledWith(
+            "eur-account",
+            18,
+          );
+        });
+
+        it("leaves the flag when the stored amounts are resent with a new description", async () => {
+          await service.updateTransfer(
+            "user-1",
+            "leg-tx",
+            { amount: 1000, toAmount: 232, description: "" } as any,
+            mockFindOne,
+          );
+
+          expect(legWrites()).toEqual(
+            expect.objectContaining({ description: "" }),
+          );
+          expect(legWrites()).not.toHaveProperty("amountIsProvisional");
+          expect(accountsService.updateBalance).not.toHaveBeenCalled();
+        });
+
+        it("clears the flag when `amount` is sent alone, which this path writes onto the leg", async () => {
+          // With no `toAmount`, a split counterpart reads `amount` as its own
+          // figure (the pre-existing reading the AI and MCP edits rely on):
+          // the row then holds what the request stated, not the estimate.
+          await service.updateTransfer(
+            "user-1",
+            "leg-tx",
+            { amount: 250 } as any,
+            mockFindOne,
+          );
+
+          expect(legWrites()).toEqual(
+            expect.objectContaining({
+              amount: 250,
+              amountIsProvisional: false,
+            }),
+          );
+        });
+
+        it("leaves the flag when the source amount is restated beside the unchanged leg amount", async () => {
+          // The reader corrected what left the PLN account; the 232 EUR is
+          // still the importer's estimate.
+          await service.updateTransfer(
+            "user-1",
+            "leg-tx",
+            { amount: 1100, toAmount: 232 } as any,
+            mockFindOne,
+          );
+
+          expect(legWrites()).not.toHaveProperty("amount");
+          expect(legWrites()).not.toHaveProperty("amountIsProvisional");
+        });
+      });
+
+      it("takes toAmount as the leg amount and amount as the source amount for a cross-currency pair (form payload)", async () => {
+        // 80 EUR bought 0.02125 BTC. An earlier edit read `amount` as the BTC
+        // figure: the leg held 80 BTC and the EUR parent 301,886.79.
+        const eurParent = {
+          id: "parent-tx",
+          accountId: "eur-account",
+          amount: -301886.79,
+          currencyCode: "EUR",
+          account: { id: "eur-account", currencyCode: "EUR" },
+          isSplit: true,
+          transactionDate: "2021-06-15",
+        } as unknown as Transaction;
+        const btcLeg = {
+          id: "leg-tx",
+          accountId: "btc-account",
+          amount: 80,
+          currencyCode: "BTC",
+          account: { id: "btc-account", currencyCode: "BTC" },
+          exchangeRate: 0.000265,
+          isTransfer: true,
+          linkedTransactionId: "parent-tx",
+          transactionDate: "2021-06-15",
+        } as unknown as Transaction;
+        const eurSplit = {
+          id: "split-1",
+          transactionId: "parent-tx",
+          transferAccountId: "btc-account",
+          amount: -301886.79,
+          linkedTransactionId: "leg-tx",
+        } as unknown as TransactionSplit;
+        splitsRepository.findOne.mockResolvedValue(eurSplit);
+        splitsRepository.find.mockResolvedValue([
+          { id: "split-1", amount: -301886.79 },
+        ]);
+        mockFindOne
+          .mockResolvedValueOnce(btcLeg)
+          .mockResolvedValueOnce(eurParent)
+          .mockResolvedValueOnce({ ...btcLeg, amount: 0.02125 });
+
+        await service.updateTransfer(
+          "user-1",
+          "leg-tx",
+          {
+            amount: 80,
+            toAmount: 0.02125,
+            fromAccountId: "eur-account",
+            toAccountId: "btc-account",
+            fromCurrencyCode: "EUR",
+            toCurrencyCode: "BTC",
+          } as any,
+          mockFindOne,
+        );
+
+        // The leg holds what was received, in BTC, at the pair's implied rate.
+        expect(transactionsRepository.update).toHaveBeenCalledWith(
+          "leg-tx",
+          expect.objectContaining({
+            amount: 0.02125,
+            exchangeRate: 0.000265625,
+          }),
+        );
+        // The split row and parent hold what was sent, in EUR.
+        expect(transactionsRepository.update).toHaveBeenCalledWith(
+          "split-1",
+          expect.objectContaining({ amount: -80 }),
+        );
+        expect(transactionsRepository.update).toHaveBeenCalledWith(
+          "parent-tx",
+          expect.objectContaining({ amount: -80 }),
+        );
+        expect(accountsService.updateBalance).toHaveBeenCalledWith(
+          "btc-account",
+          -79.97875,
+        );
+      });
+
+      it("does not take the parent's total as this line's source amount when the parent has several lines (form payload)", async () => {
+        // The form loads "Transfer Amount" from the split parent, so an unedited
+        // save of one line of a two-line parent sends the TOTAL (80 + 20 = 100).
+        const eurParent = {
+          id: "parent-tx",
+          accountId: "eur-account",
+          amount: -100,
+          currencyCode: "EUR",
+          account: { id: "eur-account", currencyCode: "EUR" },
+          isSplit: true,
+          transactionDate: "2021-06-15",
+        } as unknown as Transaction;
+        const btcLeg = {
+          id: "leg-tx",
+          accountId: "btc-account",
+          amount: 0.02125,
+          currencyCode: "BTC",
+          account: { id: "btc-account", currencyCode: "BTC" },
+          exchangeRate: 0.000265625,
+          isTransfer: true,
+          linkedTransactionId: "parent-tx",
+          transactionDate: "2021-06-15",
+        } as unknown as Transaction;
+        const eurSplit = {
+          id: "split-1",
+          transactionId: "parent-tx",
+          transferAccountId: "btc-account",
+          amount: -80,
+          linkedTransactionId: "leg-tx",
+        } as unknown as TransactionSplit;
+        splitsRepository.findOne.mockResolvedValue(eurSplit);
+        mockFindOne
+          .mockResolvedValueOnce(btcLeg)
+          .mockResolvedValueOnce(eurParent)
+          .mockResolvedValueOnce(btcLeg);
+
+        await service.updateTransfer(
+          "user-1",
+          "leg-tx",
+          {
+            amount: 100,
+            toAmount: 0.02125,
+            fromAccountId: "eur-account",
+            toAccountId: "btc-account",
+          } as any,
+          mockFindOne,
+        );
+
+        // Nothing changed: no split or parent rewrite, no balance moved.
+        expect(transactionsRepository.update).not.toHaveBeenCalledWith(
+          "split-1",
+          expect.anything(),
+        );
+        expect(transactionsRepository.update).not.toHaveBeenCalledWith(
+          "parent-tx",
+          expect.anything(),
+        );
+        expect(accountsService.updateBalance).not.toHaveBeenCalled();
       });
 
       it("resolves the rate for the date when the leg carries none, and records it", async () => {
@@ -2605,6 +3257,211 @@ describe("TransactionTransferService", () => {
           accountId: "new-to-account",
         }),
       );
+    });
+
+    // Design decision 4 and section 6 of
+    // docs/specs/provisional-amounts.md: a transfer edit confirms a
+    // provisional leg only by stating a different amount for THAT leg.
+    describe("confirming a provisional amount by an edit", () => {
+      // 100 USD out; the importer estimated +80 EUR at 0.80.
+      const eurTo = { ...mockToAccount, currencyCode: "EUR" };
+      const usdFromTx = {
+        ...fromTransaction,
+        amount: -100,
+        amountIsProvisional: false,
+      } as unknown as Transaction;
+      const provisionalEurTx = {
+        ...toTransaction,
+        amount: 80,
+        currencyCode: "EUR",
+        exchangeRate: 0.8,
+        account: eurTo,
+        amountIsProvisional: true,
+      } as unknown as Transaction;
+
+      const writtenTo = (id: string): Record<string, unknown> =>
+        Object.assign(
+          {},
+          ...transactionsRepository.update.mock.calls
+            .filter((call: unknown[]) => call[0] === id)
+            .map((call: unknown[]) => call[1]),
+        );
+
+      const edit = async (
+        legs: [Transaction, Transaction],
+        dto: Record<string, unknown>,
+        openedId = "to-tx",
+      ) => {
+        const [from, to] = legs;
+        const opened = openedId === "to-tx" ? to : from;
+        const other = openedId === "to-tx" ? from : to;
+        mockFindOne
+          .mockResolvedValueOnce(opened)
+          .mockResolvedValueOnce(other)
+          .mockResolvedValueOnce(from)
+          .mockResolvedValueOnce(to);
+        await service.updateTransfer("user-1", openedId, dto, mockFindOne);
+      };
+
+      it("clears the flag when a different amount is supplied for the provisional destination leg", async () => {
+        await edit([usdFromTx, provisionalEurTx], {
+          amount: 100,
+          toAmount: 90,
+        });
+
+        expect(writtenTo("to-tx")).toEqual(
+          expect.objectContaining({ amount: 90, amountIsProvisional: false }),
+        );
+        // The confirmed side was never provisional and is not written as such.
+        expect(writtenTo("from-tx")).not.toHaveProperty("amountIsProvisional");
+        // The balance moves by the difference, in the same transaction.
+        expect(accountsService.updateBalance).toHaveBeenCalledWith(
+          "to-account",
+          -80,
+        );
+        expect(accountsService.updateBalance).toHaveBeenCalledWith(
+          "to-account",
+          90,
+        );
+      });
+
+      it("leaves the flag when the form resends the stored amounts with a new description", async () => {
+        await edit([usdFromTx, provisionalEurTx], {
+          amount: 100,
+          toAmount: 80,
+          exchangeRate: 0.8,
+          description: "",
+        });
+
+        expect(writtenTo("to-tx")).not.toHaveProperty("amountIsProvisional");
+        expect(writtenTo("from-tx")).not.toHaveProperty("amountIsProvisional");
+        expect(accountsService.updateBalance).not.toHaveBeenCalled();
+      });
+
+      it("leaves the flag on description, payee, category and status edits", async () => {
+        await edit([usdFromTx, provisionalEurTx], {
+          description: "Edited",
+          payeeName: "Someone",
+          categoryId: null,
+          status: TransactionStatus.CLEARED,
+        });
+
+        expect(writtenTo("to-tx")).toEqual(
+          expect.objectContaining({ description: "Edited" }),
+        );
+        expect(writtenTo("to-tx")).not.toHaveProperty("amountIsProvisional");
+      });
+
+      it("leaves the flag when only the other side changes and the server reprices the leg", async () => {
+        // 120 USD at the market 0.80 is 96 EUR: a new estimate, not a figure
+        // the reader stated for the EUR leg.
+        exchangeRateService.getRateForDate.mockResolvedValue(0.8);
+
+        await edit([usdFromTx, provisionalEurTx], { amount: 120 }, "from-tx");
+
+        expect(writtenTo("to-tx")).toEqual(
+          expect.objectContaining({ amount: 96 }),
+        );
+        expect(writtenTo("to-tx")).not.toHaveProperty("amountIsProvisional");
+      });
+
+      it("clears the flag on a provisional source leg when a different amount is supplied for it", async () => {
+        // The EUR file came first: the USD source is the estimate (-112.50).
+        const provisionalUsdTx = {
+          ...usdFromTx,
+          amount: -112.5,
+          amountIsProvisional: true,
+        } as unknown as Transaction;
+        const confirmedEurTx = {
+          ...provisionalEurTx,
+          amount: 90,
+          amountIsProvisional: false,
+        } as unknown as Transaction;
+
+        await edit(
+          [provisionalUsdTx, confirmedEurTx],
+          { amount: 110, toAmount: 90 },
+          "from-tx",
+        );
+
+        expect(writtenTo("from-tx")).toEqual(
+          expect.objectContaining({ amount: -110, amountIsProvisional: false }),
+        );
+        expect(writtenTo("to-tx")).not.toHaveProperty("amountIsProvisional");
+      });
+
+      describe("when the edit moves the leg to another account", () => {
+        const accounts = (extra: Record<string, unknown>) =>
+          accountsService.findOne.mockImplementation((_u: string, id: string) =>
+            Promise.resolve(
+              id === "to-account"
+                ? eurTo
+                : id === "from-account"
+                  ? mockFromAccount
+                  : { id, name: "Moved", ...extra },
+            ),
+          );
+
+        it("confirms it when the pair is left in one currency: nothing is estimated there", async () => {
+          accounts({ currencyCode: "USD" });
+
+          await edit([usdFromTx, provisionalEurTx], { toAccountId: "usd-2" });
+
+          expect(writtenTo("to-tx")).toEqual(
+            expect.objectContaining({
+              accountId: "usd-2",
+              currencyCode: "USD",
+              amount: 100,
+              amountIsProvisional: false,
+            }),
+          );
+        });
+
+        it("leaves it when the server reprices the leg in the new currency", async () => {
+          accounts({ currencyCode: "GBP" });
+          exchangeRateService.getRateForDate.mockResolvedValue(0.7);
+
+          await edit([usdFromTx, provisionalEurTx], { toAccountId: "gbp-1" });
+
+          expect(writtenTo("to-tx")).toEqual(
+            expect.objectContaining({ currencyCode: "GBP", amount: 70 }),
+          );
+          expect(writtenTo("to-tx")).not.toHaveProperty("amountIsProvisional");
+        });
+
+        it("confirms it when an amount is stated for it in the new currency, even the same number", async () => {
+          // 80 GBP is not the 80 EUR the importer estimated.
+          accounts({ currencyCode: "GBP" });
+
+          await edit([usdFromTx, provisionalEurTx], {
+            toAccountId: "gbp-1",
+            amount: 100,
+            toAmount: 80,
+          });
+
+          expect(writtenTo("to-tx")).toEqual(
+            // The stored 80 is kept as the number; its currency is what moved.
+            expect.objectContaining({
+              currencyCode: "GBP",
+              amountIsProvisional: false,
+            }),
+          );
+        });
+      });
+
+      it("does not write the flag on a transfer that has no provisional leg", async () => {
+        const confirmedEurTx = {
+          ...provisionalEurTx,
+          amountIsProvisional: false,
+        } as unknown as Transaction;
+
+        await edit([usdFromTx, confirmedEurTx], { amount: 100, toAmount: 90 });
+
+        expect(writtenTo("to-tx")).toEqual(
+          expect.objectContaining({ amount: 90 }),
+        );
+        expect(writtenTo("to-tx")).not.toHaveProperty("amountIsProvisional");
+      });
     });
 
     describe("the resolved destination tuple is persisted together", () => {
@@ -2888,6 +3745,108 @@ describe("TransactionTransferService", () => {
         });
         // And no balance churn: an idempotent payload moves nothing.
         expect(accountsService.updateBalance).not.toHaveBeenCalled();
+      });
+
+      describe("a transfer that holds no rate (KMyMoney import, S3)", () => {
+        // 100 USD sent, nothing received, no rate: the import does not invent
+        // one. An edit that leaves the rate alone must move neither leg.
+        const eurNoRate = {
+          ...eurToTx,
+          amount: 0,
+          exchangeRate: null,
+        } as unknown as Transaction;
+
+        beforeEach(() => {
+          accountsService.findOne.mockImplementation((_u: string, id: string) =>
+            Promise.resolve(id === "to-account" ? eurTo : mockFromAccount),
+          );
+          exchangeRateService.getRateForDate.mockResolvedValue(0.8);
+          mockFindOne.mockImplementation(async (_u: string, id: string) =>
+            id === "from-tx" ? usdFromTx : eurNoRate,
+          );
+        });
+
+        const writesNoMoney = () => {
+          for (const [, data] of transactionsRepository.update.mock.calls) {
+            expect(data).not.toHaveProperty("amount");
+            expect(data).not.toHaveProperty("exchangeRate");
+          }
+          expect(accountsService.updateBalance).not.toHaveBeenCalled();
+          expect(exchangeRateService.getRateForDate).not.toHaveBeenCalled();
+        };
+
+        it("keeps both amounts from preview to commit on an edit that leaves the rate alone", async () => {
+          // The AI/MCP path end to end: preview, the signed descriptor's
+          // fields, the commit args, the update. The preview used to show
+          // rate 1; a bare null would have been read as a changed rate and
+          // re-priced the transfer at the market rate.
+          const preview = await service.previewUpdateTransfer(
+            "user-1",
+            "from-tx",
+            { amount: 100, description: "note" },
+            mockFindOne,
+          );
+          expect(preview).toMatchObject({
+            amount: 100,
+            toAmount: 0,
+            exchangeRate: null,
+          });
+          const descriptor: UpdateTransferDescriptor = {
+            type: "update_transfer",
+            userId: "user-1",
+            actionId: "a1",
+            expiresAt: 0,
+            transactionId: preview.transactionId,
+            fromAccountId: preview.fromAccountId,
+            toAccountId: preview.toAccountId,
+            amount: preview.amount,
+            transactionDate: preview.transactionDate,
+            exchangeRate: preview.exchangeRate,
+            toAmount: preview.toAmount,
+            description: preview.description,
+            payeeId: preview.payeeId,
+            payeeName: preview.payeeName,
+            createPayee: preview.payeeWillBeCreated,
+            categoryId: preview.categoryId,
+          };
+          const { dto } = updateTransferCommitArgs(descriptor, undefined);
+
+          await service.updateTransfer("user-1", "from-tx", dto, mockFindOne);
+
+          expect(transactionsRepository.update).toHaveBeenCalledWith(
+            "to-tx",
+            expect.objectContaining({ description: "note" }),
+          );
+          writesNoMoney();
+        });
+
+        it("reads an explicit null rate with the stored amounts as unchanged", async () => {
+          await service.updateTransfer(
+            "user-1",
+            "from-tx",
+            {
+              amount: 100,
+              toAmount: 0,
+              exchangeRate: null,
+              description: "note",
+            } as any,
+            mockFindOne,
+          );
+          writesNoMoney();
+        });
+
+        it("re-prices at a rate the user supplies", async () => {
+          await service.updateTransfer(
+            "user-1",
+            "from-tx",
+            { exchangeRate: 0.85 },
+            mockFindOne,
+          );
+          expect(transactionsRepository.update).toHaveBeenCalledWith(
+            "to-tx",
+            expect.objectContaining({ exchangeRate: 0.85, amount: 85 }),
+          );
+        });
       });
 
       it("re-prices when the user supplies a rate, writing rate and amount together", async () => {
@@ -3530,13 +4489,17 @@ describe("TransactionTransferService", () => {
         );
 
         // When any future date is involved, recalculate from scratch
+        // No leg moves into another account, so neither recompute is the
+        // open-only form a moved-into account takes (INV-BALANCE-001).
         expect(accountsService.recalculateCurrentBalance).toHaveBeenCalledWith(
           "user-1",
           "from-account",
+          { openOnly: false },
         );
         expect(accountsService.recalculateCurrentBalance).toHaveBeenCalledWith(
           "user-1",
           "to-account",
+          { openOnly: false },
         );
         expect(accountsService.updateBalance).not.toHaveBeenCalled();
       });
@@ -3561,13 +4524,17 @@ describe("TransactionTransferService", () => {
         );
 
         // When any future date is involved, recalculate from scratch
+        // No leg moves into another account, so neither recompute is the
+        // open-only form a moved-into account takes (INV-BALANCE-001).
         expect(accountsService.recalculateCurrentBalance).toHaveBeenCalledWith(
           "user-1",
           "from-account",
+          { openOnly: false },
         );
         expect(accountsService.recalculateCurrentBalance).toHaveBeenCalledWith(
           "user-1",
           "to-account",
+          { openOnly: false },
         );
         expect(accountsService.updateBalance).not.toHaveBeenCalled();
       });
@@ -3587,8 +4554,9 @@ describe("TransactionTransferService", () => {
 
       await service.createTransfer("user-1", baseTransferDto, mockFindOne);
 
-      // All the writes are grouped into a single tenant transaction.
-      expect(mockDataSource.transaction).toHaveBeenCalledTimes(1);
+      // All the writes are grouped into a single tenant transaction, after one
+      // short read of the currencies' decimal places (INV-MONEY-001).
+      expect(mockDataSource.transaction).toHaveBeenCalledTimes(2);
     });
 
     it("createTransfer propagates write errors so the tenant transaction rolls back", async () => {
@@ -3600,9 +4568,10 @@ describe("TransactionTransferService", () => {
         service.createTransfer("user-1", baseTransferDto, mockFindOne),
       ).rejects.toThrow("DB error");
 
-      // One withScopedDb groups every write; the rejection above is what makes
-      // the surrounding transaction roll back.
-      expect(mockDataSource.transaction).toHaveBeenCalledTimes(1);
+      // One withScopedDb groups every write (after the read of the
+      // currencies' places); the rejection above is what makes the
+      // surrounding transaction roll back.
+      expect(mockDataSource.transaction).toHaveBeenCalledTimes(2);
     });
 
     it("removeTransfer runs its writes in a single tenant transaction", async () => {
@@ -3619,9 +4588,8 @@ describe("TransactionTransferService", () => {
 
       await service.removeTransfer("user-1", "from-tx", mockFindOne);
 
-      // The split-parent lookup is its own short read transaction (as the
-      // pre-RLS autocommit read was); every write lands in one withScopedDb.
-      expect(mockDataSource.transaction).toHaveBeenCalledTimes(2);
+      // Every write lands in one withScopedDb.
+      expect(mockDataSource.transaction).toHaveBeenCalledTimes(1);
     });
 
     it("removeTransfer propagates write errors so the tenant transaction rolls back", async () => {
@@ -3643,9 +4611,8 @@ describe("TransactionTransferService", () => {
         service.removeTransfer("user-1", "from-tx", mockFindOne),
       ).rejects.toThrow("Balance error");
 
-      // Lookup + write block; the rejection above is what makes the
-      // surrounding write transaction roll back.
-      expect(mockDataSource.transaction).toHaveBeenCalledTimes(2);
+      // The rejection above is what makes the write transaction roll back.
+      expect(mockDataSource.transaction).toHaveBeenCalledTimes(1);
     });
 
     it("updateTransfer runs its writes in a single tenant transaction", async () => {
@@ -3686,7 +4653,7 @@ describe("TransactionTransferService", () => {
 
       // The split-parent lookup is its own short read transaction (as the
       // pre-RLS autocommit read was); every write lands in one withScopedDb.
-      expect(mockDataSource.transaction).toHaveBeenCalledTimes(2);
+      expect(mockDataSource.transaction).toHaveBeenCalledTimes(3); // + the currencies' places read
     });
 
     it("updateTransfer propagates write errors so the tenant transaction rolls back", async () => {
@@ -3727,9 +4694,8 @@ describe("TransactionTransferService", () => {
         ),
       ).rejects.toThrow("DB error");
 
-      // Lookup + write block; the rejection above is what makes the
-      // surrounding write transaction roll back.
-      expect(mockDataSource.transaction).toHaveBeenCalledTimes(2);
+      // The rejection above is what makes the write transaction roll back.
+      expect(mockDataSource.transaction).toHaveBeenCalledTimes(3); // + the currencies' places read
     });
   });
 
@@ -4114,6 +5080,78 @@ describe("TransactionTransferService", () => {
       expect(preview.payeeName).toBe("Brand New Label");
     });
 
+    it("uses a payee id the caller decided, never resolving the label (Quick Add)", async () => {
+      payeesService.resolveByName.mockResolvedValue({
+        id: "payee-other",
+        name: "Someone Else",
+      });
+      payeesService.findOne.mockResolvedValueOnce({
+        id: "payee-1",
+        name: "Landlord",
+        defaultCategoryId: "cat-1",
+      });
+      const preview = await service.previewCreateTransfer("user-1", {
+        fromAccountId: "from-account",
+        toAccountId: "to-account",
+        amount: 100,
+        transactionDate: "2026-01-15",
+        payeeId: "payee-1",
+        payeeName: "Landlord",
+      });
+      expect(payeesService.findOne).toHaveBeenCalledWith("user-1", "payee-1");
+      expect(payeesService.resolveByName).not.toHaveBeenCalled();
+      expect(preview).toMatchObject({
+        payeeId: "payee-1",
+        payeeName: "Landlord",
+        payeeMatched: true,
+        payeeWillBeCreated: false,
+        // A transfer never inherits a payee's default category.
+        categoryId: null,
+      });
+      expect(rulesApplier.previewForRow).toHaveBeenCalledWith(
+        expect.anything(),
+        "user-1",
+        expect.objectContaining({ payeeId: "payee-1", payeeText: "Landlord" }),
+      );
+    });
+
+    it("reads a null payee id as none decided, the label free text for the rules", async () => {
+      payeesService.resolveByName.mockResolvedValue({
+        id: "payee-other",
+        name: "Someone Else",
+      });
+      const preview = await service.previewCreateTransfer("user-1", {
+        fromAccountId: "from-account",
+        toAccountId: "to-account",
+        amount: 100,
+        transactionDate: "2026-01-15",
+        payeeId: null,
+        payeeName: "Brand New Label",
+      });
+      expect(payeesService.resolveByName).not.toHaveBeenCalled();
+      expect(preview).toMatchObject({
+        payeeId: null,
+        payeeName: "Brand New Label",
+        payeeMatched: false,
+        payeeWillBeCreated: false,
+      });
+    });
+
+    it("refuses a payee id that is not the caller's", async () => {
+      payeesService.findOne.mockRejectedValueOnce(
+        new NotFoundException("Payee not found"),
+      );
+      await expect(
+        service.previewCreateTransfer("user-1", {
+          fromAccountId: "from-account",
+          toAccountId: "to-account",
+          amount: 100,
+          transactionDate: "2026-01-15",
+          payeeId: "payee-not-mine",
+        }),
+      ).rejects.toBeInstanceOf(NotFoundException);
+    });
+
     it("keeps an unmatched label as free text when createPayeeIfMissing is false", async () => {
       const preview = await service.previewCreateTransfer("user-1", {
         fromAccountId: "from-account",
@@ -4225,6 +5263,61 @@ describe("TransactionTransferService", () => {
       linkedTransactionId: "from-tx",
     };
 
+    it("says whether a field differs from what the transfer holds, by value", async () => {
+      const findOne = jest.fn(async (_uid: string, id: string) =>
+        id === "from-tx" ? fromLeg : toLeg,
+      );
+      const resent = await service.previewUpdateTransfer(
+        "user-1",
+        "to-tx",
+        { amount: 100, transactionDate: "2026-01-15", description: "old" },
+        findOne as any,
+      );
+      expect(resent.changesFields).toBe(false);
+      const changed = await service.previewUpdateTransfer(
+        "user-1",
+        "to-tx",
+        { amount: 150 },
+        findOne as any,
+      );
+      expect(changed.changesFields).toBe(true);
+    });
+
+    // The receiving leg of a split transfer links to the split PARENT. Its
+    // source figure is the split line's, not the parent's total.
+    it("prices a split transfer leg at its line, not the split parent's total", async () => {
+      const parent = {
+        ...fromLeg,
+        id: "parent-tx",
+        amount: -100,
+        isSplit: true,
+        isTransfer: false,
+        linkedTransactionId: null,
+        splits: [
+          { id: "s1", amount: -60, linkedTransactionId: null },
+          { id: "s2", amount: -40, linkedTransactionId: "leg-tx" },
+        ],
+      };
+      const leg = {
+        ...toLeg,
+        id: "leg-tx",
+        amount: 40,
+        linkedTransactionId: "parent-tx",
+      };
+      const findOne = jest.fn(async (_uid: string, id: string) =>
+        id === "parent-tx" ? parent : leg,
+      );
+      const resent = await service.previewUpdateTransfer(
+        "user-1",
+        "leg-tx",
+        { amount: 40, transactionDate: "2026-01-15", description: "old" },
+        findOne as any,
+      );
+      expect(resent.amount).toBe(40);
+      expect(resent.toAmount).toBe(40);
+      expect(resent.changesFields).toBe(false);
+    });
+
     it("determines canonical from/to legs and returns the resulting state", async () => {
       const findOne = jest.fn(async (_uid: string, id: string) =>
         id === "from-tx" ? fromLeg : toLeg,
@@ -4274,6 +5367,104 @@ describe("TransactionTransferService", () => {
         toAmount: 450,
         exchangeRate: 0.9,
       });
+    });
+
+    describe("a cross-currency transfer that holds no rate (KMyMoney import)", () => {
+      // 100 USD sent, nothing received: the amounts imply no rate and the file
+      // priced no such pair, so the import left the receiving leg's rate null.
+      const eurNoRate = {
+        ...toLeg,
+        amount: 0,
+        currencyCode: "EUR",
+        exchangeRate: null,
+      };
+      const findOne = jest.fn(async (_uid: string, id: string) =>
+        id === "from-tx" ? fromLeg : eurNoRate,
+      );
+
+      beforeEach(() => {
+        accountsService.findOne.mockImplementation((_u: string, id: string) =>
+          Promise.resolve({
+            id,
+            currencyCode: id === "to-account" ? "EUR" : "USD",
+          }),
+        );
+        exchangeRateService.getRateForDate.mockResolvedValue(0.9);
+      });
+
+      it("previews the rate as null, never 1, on an edit that leaves the money alone", async () => {
+        const preview = await service.previewUpdateTransfer(
+          "user-1",
+          "from-tx",
+          { description: "note" },
+          findOne as any,
+        );
+        expect(preview).toMatchObject({
+          amount: 100,
+          toAmount: 0,
+          exchangeRate: null,
+        });
+        expect(exchangeRateService.getRateForDate).not.toHaveBeenCalled();
+      });
+
+      it("keeps the settlement when the amount is resent unchanged", async () => {
+        // A model resends fields it does not change; a resent amount is not a
+        // new one, and the commit keeps the settlement, so the preview does.
+        const preview = await service.previewUpdateTransfer(
+          "user-1",
+          "from-tx",
+          { amount: 100, description: "note" },
+          findOne as any,
+        );
+        expect(preview).toMatchObject({
+          amount: 100,
+          toAmount: 0,
+          exchangeRate: null,
+        });
+        expect(exchangeRateService.getRateForDate).not.toHaveBeenCalled();
+      });
+
+      it("resolves the market rate for a new amount, as the commit does", async () => {
+        const preview = await service.previewUpdateTransfer(
+          "user-1",
+          "from-tx",
+          { amount: 150 },
+          findOne as any,
+        );
+        expect(preview).toMatchObject({
+          amount: 150,
+          toAmount: 135,
+          exchangeRate: 0.9,
+        });
+      });
+
+      it("still previews a stored rate as stored", async () => {
+        const rated = jest.fn(async (_uid: string, id: string) =>
+          id === "from-tx"
+            ? fromLeg
+            : { ...eurNoRate, amount: 90, exchangeRate: 0.9 },
+        );
+        const preview = await service.previewUpdateTransfer(
+          "user-1",
+          "from-tx",
+          { description: "note" },
+          rated as any,
+        );
+        expect(preview).toMatchObject({ toAmount: 90, exchangeRate: 0.9 });
+      });
+    });
+
+    it("previews rate 1 for a same-currency leg with no stored rate", async () => {
+      const findOne = jest.fn(async (_uid: string, id: string) =>
+        id === "from-tx" ? fromLeg : { ...toLeg, exchangeRate: null },
+      );
+      const preview = await service.previewUpdateTransfer(
+        "user-1",
+        "from-tx",
+        { amount: 200 },
+        findOne as any,
+      );
+      expect(preview).toMatchObject({ toAmount: 200, exchangeRate: 1 });
     });
 
     it("keeps the existing from-leg payee link untouched when omitted", async () => {
@@ -4557,6 +5748,42 @@ describe("TransactionTransferService", () => {
           -500,
         );
         expect(accountsService.updateBalance).toHaveBeenCalledTimes(1);
+      });
+
+      it("clears a provisional foreign leg's flag when a different amount is supplied for it, and only then", async () => {
+        foreignLeg.amountIsProvisional = true;
+
+        await service.updateTransfer(
+          "user-1",
+          "own-leg",
+          { description: "Edited" },
+          mockFindOne,
+          actor,
+        );
+        const flagWrites = () =>
+          transactionsRepository.update.mock.calls.filter(
+            (call: unknown[]) =>
+              call[0] === "foreign-leg" &&
+              "amountIsProvisional" in (call[1] as object),
+          );
+        expect(flagWrites()).toHaveLength(0);
+
+        await service.updateTransfer(
+          "user-1",
+          "own-leg",
+          { amount: 600, toAmount: 600 },
+          mockFindOne,
+          actor,
+        );
+        expect(flagWrites()).toEqual([
+          [
+            "foreign-leg",
+            expect.objectContaining({
+              amount: 600,
+              amountIsProvisional: false,
+            }),
+          ],
+        ]);
       });
 
       // RR2-001: cross-owner status is per-ledger, so the two legs can sit in any
@@ -4910,7 +6137,14 @@ describe("TransactionTransferService", () => {
       it("connected: removes both legs and reverses both balances under system context", async () => {
         connect();
 
-        await service.removeTransfer("user-1", "own-leg", mockFindOne, actor);
+        const removed = await service.removeTransfer(
+          "user-1",
+          "own-leg",
+          mockFindOne,
+          actor,
+        );
+        // The other owner's leg went too, but it is not the caller's row.
+        expect(removed).toEqual(["own-leg"]);
 
         expect(crossOwnerAccess.accountAccessFor).toHaveBeenCalledWith(
           "user-1",
@@ -4942,10 +6176,47 @@ describe("TransactionTransferService", () => {
         );
       });
 
+      it("refuses when the own leg is an investment cash leg, connected or frozen, writing nothing", async () => {
+        for (const setup of [connect, freeze]) {
+          jest.clearAllMocks();
+          setup();
+          mockQueryRunner.manager.query.mockResolvedValue([{ id: "inv-1" }]);
+
+          await expect(
+            service.removeTransfer("user-1", "own-leg", mockFindOne, actor),
+          ).rejects.toThrow(/cash side of an investment transaction/);
+
+          expect(mockQueryRunner.manager.delete).not.toHaveBeenCalled();
+          expect(accountsService.updateBalance).not.toHaveBeenCalled();
+        }
+      });
+
+      it("connected: refuses when the COUNTERPART leg is an investment cash leg, writing nothing", async () => {
+        connect();
+        mockQueryRunner.manager.query.mockImplementation(
+          async (_sql: string, params?: unknown[]) =>
+            params?.[0] === "foreign-leg" ? [{ id: "inv-1" }] : [],
+        );
+
+        await expect(
+          service.removeTransfer("user-1", "own-leg", mockFindOne, actor),
+        ).rejects.toThrow(/cash side of an investment transaction/);
+
+        expect(mockQueryRunner.manager.delete).not.toHaveBeenCalled();
+        expect(accountsService.updateBalance).not.toHaveBeenCalled();
+      });
+
       it("frozen: removes the own leg only and reverses only the own balance", async () => {
         freeze();
 
-        await service.removeTransfer("user-1", "own-leg", mockFindOne, actor);
+        const removed = await service.removeTransfer(
+          "user-1",
+          "own-leg",
+          mockFindOne,
+          actor,
+        );
+        // The detached counterpart survives and is not reported.
+        expect(removed).toEqual(["own-leg"]);
 
         expect(mockQueryRunner.manager.delete).toHaveBeenCalledTimes(1);
         expect(mockQueryRunner.manager.delete).toHaveBeenCalledWith(

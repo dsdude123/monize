@@ -1,14 +1,15 @@
-import { ImportSkippedRow, ParsedQifResponse } from '@/lib/import';
+import { CsvColumnMappingConfig, ImportDuplicateRow, ImportSkippedRow, ParsedQifResponse } from '@/lib/import';
 export { formatAccountType, isInvestmentBrokerageAccount } from '@/lib/account-utils';
 
 /**
  * `mny` is a binary Microsoft Money database, not text: it is uploaded as
  * multipart and never read with `File.text()`, and it skips the mapping steps
  * entirely because the file already carries exact accounts, categories and
- * transfer links.
+ * transfer links. `kmy` is a KMyMoney file (gzip XML, or plain XML): also
+ * uploaded as multipart, also skipping the mapping steps.
  */
-export type ImportFileType = 'qif' | 'ofx' | 'csv' | 'mny';
-export type ImportStep = 'upload' | 'csvColumnMapping' | 'selectAccount' | 'mapCategories' | 'mapSecurities' | 'mapAccounts' | 'review' | 'multiAccountReview' | 'mnyReview' | 'mnyImporting' | 'complete';
+export type ImportFileType = 'qif' | 'ofx' | 'csv' | 'mny' | 'kmy';
+export type ImportStep = 'upload' | 'csvColumnMapping' | 'selectAccount' | 'mapCategories' | 'mapSecurities' | 'mapAccounts' | 'review' | 'duplicates' | 'multiAccountReview' | 'mnyReview' | 'mnyImporting' | 'complete';
 export type MatchConfidence = 'exact' | 'partial' | 'type' | 'none';
 
 export interface ImportFileData {
@@ -18,6 +19,22 @@ export interface ImportFileData {
   parsedData: ParsedQifResponse;
   selectedAccountId: string;
   matchConfidence: MatchConfidence;
+  /** CSV only: this file's own column mapping, set when its headers differ from the first file's. */
+  columnMapping?: CsvColumnMappingConfig;
+}
+
+/**
+ * The possible duplicates of the files about to be imported, per file
+ * (docs/specs/import-duplicate-review.md section 5): what the duplicates step
+ * lists before the import runs. Only files with at least one pair are here.
+ */
+export interface ImportDuplicateReviewFile {
+  /** The file's index in `importFiles`. */
+  fileIndex: number;
+  fileName: string;
+  accountName: string;
+  currencyCode: string;
+  rows: ImportDuplicateRow[];
 }
 
 export interface BulkImportResult {
@@ -28,6 +45,14 @@ export interface BulkImportResult {
   accountsCreated: number;
   payeesCreated: number;
   securitiesCreated: number;
+  /** Rows and split lines left without a Transfer category, every file's. */
+  categoriesNotFitting?: number;
+  /** Distributions left without the non-Income category they mapped to, every file's. */
+  incomeCategoriesNotFitting?: number;
+  /** Categories left on a neutral tax line, every file's. */
+  neutralTaxLines?: number;
+  /** Stock option events recorded although the file gave them an amount, every file's. */
+  optionEventsWithAmount?: number;
   fileResults: Array<{
     fileName: string;
     accountName: string;
@@ -36,6 +61,12 @@ export interface BulkImportResult {
     skippedRows?: ImportSkippedRow[];
     errors: number;
     errorMessages: string[];
+    warnings?: string[];
+    mergedTransfersDeleted?: number;
+    categoriesNotFitting?: number;
+    incomeCategoriesNotFitting?: number;
+    neutralTaxLines?: number;
+    optionEventsWithAmount?: number;
     loanAccountsNeedingSetup?: Array<{
       accountId: string;
       accountName: string;
@@ -78,6 +109,7 @@ export const ACCOUNT_TYPE_OPTIONS = [
   { value: 'MORTGAGE', label: 'Mortgage' },
   { value: 'CASH', label: 'Cash' },
   { value: 'ASSET', label: 'Asset' },
+  { value: 'CRYPTO', label: 'Crypto Wallet' },
   { value: 'OTHER', label: 'Other' },
 ];
 
@@ -95,7 +127,8 @@ export const SECURITY_TYPE_OPTIONS = [
 
 /**
  * Map stock exchanges to their primary currency.
- * Mirrors the backend EXCHANGE_CURRENCY_MAP so the frontend can show
+ * Mirrors the backend IMPORT_CURRENCY_BY_EXCHANGE, derived from each
+ * exchange-table row's code and import codes, so the frontend can show
  * the derived currency before submission.
  */
 export const EXCHANGE_CURRENCY_MAP: Record<string, string> = {
@@ -109,6 +142,11 @@ export const EXCHANGE_CURRENCY_MAP: Record<string, string> = {
   'TSX-V': 'CAD',
   TSXV: 'CAD',
   NEO: 'CAD',
+  BVMF: 'BRL',
+  BMV: 'MXN',
+  BUE: 'ARS',
+  BCBA: 'ARS',
+  SGO: 'CLP',
   CSE: 'CAD',
   LSE: 'GBP',
   LON: 'GBP',
@@ -120,6 +158,25 @@ export const EXCHANGE_CURRENCY_MAP: Record<string, string> = {
   AMS: 'EUR',
   MIL: 'EUR',
   STO: 'SEK',
+  SIX: 'CHF',
+  SWX: 'CHF',
+  VTX: 'CHF',
+  EBS: 'CHF',
+  BME: 'EUR',
+  BRU: 'EUR',
+  EBR: 'EUR',
+  LIS: 'EUR',
+  ELI: 'EUR',
+  DUB: 'EUR',
+  OSL: 'NOK',
+  CPH: 'DKK',
+  HEL: 'EUR',
+  VIE: 'EUR',
+  WSE: 'PLN',
+  IST: 'TRY',
+  ATH: 'EUR',
+  PRA: 'CZK',
+  BUD: 'HUF',
   TYO: 'JPY',
   TOKYO: 'JPY',
   HKG: 'HKD',
@@ -132,6 +189,22 @@ export const EXCHANGE_CURRENCY_MAP: Record<string, string> = {
   SGX: 'SGD',
   BSE: 'INR',
   NSE: 'INR',
+  NZX: 'NZD',
+  NZE: 'NZD',
+  IDX: 'IDR',
+  KLS: 'MYR',
+  SET: 'THB',
+  BKK: 'THB',
+  KOSDAQ: 'KRW',
+  TWO: 'TWD',
+  HOSE: 'VND',
+  JSE: 'ZAR',
+  JNB: 'ZAR',
+  TASE: 'ILS',
+  TADAWUL: 'SAR',
+  QSE: 'QAR',
+  DFM: 'AED',
+  CAI: 'EGP',
 };
 
 /** Derive currency from an exchange code, or return null if unknown. */

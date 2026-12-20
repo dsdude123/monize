@@ -1,5 +1,6 @@
 {
   "title": "對帳科目",
+  "eyebrow": "對帳單表",
   "subtitle": "將您的記錄與銀行對帳單比對",
   "subtitleActive": "對帳中：{name}",
   "setup": {
@@ -10,6 +11,15 @@
     "statementDateLabel": "對帳單日期",
     "statementBalanceLabel": "對帳單期末餘額",
     "start": "開始對帳"
+  },
+  "previousStatement": {
+    "balance": "上一期對帳單（{date}）的期末餘額為 {amount}。本期對帳單應以該餘額作為期初餘額。",
+    "balanceShort": "上期：{date} {amount}",
+    "noBalance": "上一期對帳單（{date}）未記錄期末餘額。",
+    "noBalanceShort": "上期（{date}）：未記錄餘額",
+    "none": "此帳戶沒有更早的對帳單紀錄。",
+    "loadFailed": "無法載入上一期對帳單。",
+    "retry": "重試"
   },
   "summary": {
     "statementBalance": "對帳單結餘",
@@ -52,7 +62,13 @@
     "noPayment": "未找到此科目的排程付款。您是否要為已對帳結餘 <b>{amount}</b> 建立一筆？",
     "createPayment": "建立排程付款",
     "backToAccounts": "返回科目",
-    "reconcileAnother": "對帳另一個科目"
+    "reconcileAnother": "對帳另一個科目",
+    "viewStatements": "檢視此科目的對帳單"
+  },
+  "statementFiles": {
+    "hint": "將日期為 {date} 的對帳單與此科目一起保存。新增檔案即會記錄該對帳單。",
+    "add": "新增對帳單檔案",
+    "ensureFailed": "記錄對帳單失敗"
   },
   "toasts": {
     "loadAccountsFailed": "載入科目失敗",
@@ -76,6 +92,8 @@
     "title": "刪除交易",
     "message": "刪除這筆交易？它將從帳戶與本次對帳中移除。",
     "transferTitle": "刪除轉帳",
+    "splitLegTitle": "從拆分中移除轉帳",
+    "splitLegMessage": "此轉帳是 {date} 拆分交易{hasPayee, select, true {（{payee}）} other {}}的一列。刪除只會移除這一列，並重新計算拆分合計。拆分及其其他列會保留。 它也會從本次對帳中移除。",
     "transferMessage": "刪除這筆轉帳？它的兩邊都會被移除，本帳戶與對方帳戶。"
   },
   "stale": {

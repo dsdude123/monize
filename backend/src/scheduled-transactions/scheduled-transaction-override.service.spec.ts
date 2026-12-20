@@ -3,11 +3,19 @@ import { DataSource, QueryFailedError } from "typeorm";
 import { NotFoundException, BadRequestException } from "@nestjs/common";
 import { ScheduledTransactionOverrideService } from "./scheduled-transaction-override.service";
 import { ScheduledTransactionOverride } from "./entities/scheduled-transaction-override.entity";
+import { ScheduledTransaction } from "./entities/scheduled-transaction.entity";
 import {
   CreateScheduledTransactionOverrideDto,
   UpdateScheduledTransactionOverrideDto,
 } from "./dto/scheduled-transaction-override.dto";
 import { createScopedDbMocks } from "../test-helpers/scoped-db-testing";
+import {
+  answerCategoryFinds,
+  categoryFitRepoMock,
+} from "../test-helpers/category-fit-testing";
+import { Category } from "../categories/entities/category.entity";
+import { Currency } from "../currencies/entities/currency.entity";
+import { currencyPlacesRepoMock } from "../test-helpers/currency-places-testing";
 
 jest.mock("../common/db/scoped-db", () =>
   jest.requireActual("../test-helpers/scoped-db-testing").scopedDbMockModule(),
@@ -16,6 +24,8 @@ jest.mock("../common/db/scoped-db", () =>
 describe("ScheduledTransactionOverrideService", () => {
   let service: ScheduledTransactionOverrideService;
   let overridesRepository: Record<string, jest.Mock>;
+  let schedulesRepository: Record<string, jest.Mock>;
+  let manager: Record<string, jest.Mock>;
 
   const scheduledTransactionId = "st-1";
   const overrideId = "override-1";
@@ -64,9 +74,24 @@ describe("ScheduledTransactionOverrideService", () => {
       createQueryBuilder: jest.fn().mockReturnValue(mockQueryBuilder()),
     };
 
-    const { dataSource } = createScopedDbMocks([
+    schedulesRepository = {
+      findOne: jest.fn().mockResolvedValue({
+        id: scheduledTransactionId,
+        amountIsEstimated: false,
+      }),
+    };
+    // Every category an override names is the owner's Expense category
+    // unless a test says otherwise (the fit helper's reads).
+    const categories = categoryFitRepoMock();
+    const mocks = createScopedDbMocks([
       [ScheduledTransactionOverride, overridesRepository],
+      [ScheduledTransaction, schedulesRepository],
+      [Category, categories],
+      [Currency, currencyPlacesRepoMock()],
     ]);
+    const { dataSource } = mocks;
+    manager = mocks.manager as unknown as Record<string, jest.Mock>;
+    manager.find.mockImplementation(answerCategoryFinds(categories));
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -81,6 +106,70 @@ describe("ScheduledTransactionOverrideService", () => {
   });
 
   describe("createOverride", () => {
+    it("refuses opting an estimated occurrence in while it follows the estimate, under a lock on the schedule, writing nothing", async () => {
+      schedulesRepository.findOne.mockResolvedValue({
+        id: scheduledTransactionId,
+        amountIsEstimated: true,
+      });
+
+      await expect(
+        service.createOverride(scheduledTransactionId, {
+          originalDate: "2025-02-15",
+          overrideDate: "2025-02-15",
+          autoPost: true,
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      expect(schedulesRepository.findOne).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: scheduledTransactionId },
+          lock: { mode: "pessimistic_read" },
+        }),
+      );
+      expect(overridesRepository.save).not.toHaveBeenCalled();
+    });
+
+    it("takes the category-owner lock before the schedule's row lock when the override names a category", async () => {
+      // `common/db/locks.ts`: the advisory lock first, then the row locks the
+      // auto-post check and the fit take.
+      await service.createOverride(scheduledTransactionId, {
+        originalDate: "2025-02-15",
+        overrideDate: "2025-02-15",
+        amount: -80,
+        categoryId: "cat-1",
+        autoPost: true,
+      });
+      const ownerLock = manager.query.mock.calls.findIndex(([sql]) =>
+        String(sql).includes("pg_advisory_xact_lock_shared"),
+      );
+      const firstRowLock = schedulesRepository.findOne.mock.calls.findIndex(
+        ([options]) => options?.lock !== undefined,
+      );
+      expect(ownerLock).toBeGreaterThanOrEqual(0);
+      expect(firstRowLock).toBeGreaterThanOrEqual(0);
+      expect(manager.query.mock.invocationCallOrder[ownerLock]).toBeLessThan(
+        schedulesRepository.findOne.mock.invocationCallOrder[firstRowLock],
+      );
+    });
+
+    it("stores an estimated occurrence's opt-in once it states the amount", async () => {
+      schedulesRepository.findOne.mockResolvedValue({
+        id: scheduledTransactionId,
+        amountIsEstimated: true,
+      });
+
+      await service.createOverride(scheduledTransactionId, {
+        originalDate: "2025-02-15",
+        overrideDate: "2025-02-15",
+        amount: -80,
+        autoPost: true,
+      });
+
+      expect(overridesRepository.save).toHaveBeenCalledWith(
+        expect.objectContaining({ amount: -80, autoPost: true }),
+      );
+    });
+
     it("should create an override when no existing override for the date", async () => {
       overridesRepository.createQueryBuilder.mockReturnValue(
         mockQueryBuilder(null),
@@ -341,6 +430,123 @@ describe("ScheduledTransactionOverrideService", () => {
     });
   });
 
+  describe("a transfer line's received amount (INV-SCHEDSPLITFX-002)", () => {
+    /** The schedule sits in a CAD account; `usd-1` is USD and `cad-2` is CAD. */
+    const answerAccounts = () =>
+      manager.query.mockImplementation(async (sql: string, params: any[]) => {
+        if (sql.includes("st.account_id")) return [{ currency_code: "CAD" }];
+        const currencyOf: Record<string, string> = {
+          "usd-1": "USD",
+          "cad-2": "CAD",
+        };
+        // The other locking reads of the write answer as they did before.
+        if (!sql.includes("FROM accounts a")) return undefined;
+        return (params[0] as string[])
+          .filter((id) => id in currencyOf)
+          .map((id) => ({ id, currency_code: currencyOf[id] }));
+      });
+
+    const splitDto = (
+      line: Record<string, unknown>,
+    ): CreateScheduledTransactionOverrideDto => ({
+      originalDate: "2025-02-15",
+      overrideDate: "2025-02-15",
+      amount: -100,
+      isSplit: true,
+      splits: [
+        { transferAccountId: "usd-1", amount: -40, ...line },
+        { categoryId: "cat-1", amount: -60 },
+      ],
+    });
+
+    it("stores the figure beside the pair derived from the two accounts", async () => {
+      answerAccounts();
+      overridesRepository.createQueryBuilder.mockReturnValue(
+        mockQueryBuilder(null),
+      );
+
+      await service.createOverride(
+        scheduledTransactionId,
+        splitDto({ transferTargetAmount: 28.75 }),
+      );
+
+      const stored = overridesRepository.create.mock.calls[0][0].splits;
+      expect(stored[0]).toMatchObject({
+        transferAccountId: "usd-1",
+        amount: -40,
+        transferTargetAmount: 28.75,
+        transferTargetFromCurrency: "CAD",
+        transferTargetToCurrency: "USD",
+      });
+      expect(stored[1]).not.toHaveProperty("transferTargetAmount");
+    });
+
+    it("refuses a same-currency figure that differs, writing nothing", async () => {
+      answerAccounts();
+      overridesRepository.createQueryBuilder.mockReturnValue(
+        mockQueryBuilder(null),
+      );
+
+      await expect(
+        service.createOverride(
+          scheduledTransactionId,
+          splitDto({ transferAccountId: "cad-2", transferTargetAmount: 39 }),
+        ),
+      ).rejects.toThrow(BadRequestException);
+      expect(overridesRepository.save).not.toHaveBeenCalled();
+    });
+
+    it("gives the lines an update sends their pair, before the save", async () => {
+      answerAccounts();
+      overridesRepository.findOne.mockResolvedValue(
+        makeOverride({ isSplit: true, amount: -100 }),
+      );
+
+      await service.updateOverride(scheduledTransactionId, overrideId, {
+        isSplit: true,
+        amount: -100,
+        splits: splitDto({ transferTargetAmount: 28.75 }).splits,
+      });
+
+      expect(overridesRepository.save.mock.calls[0][0].splits[0]).toMatchObject(
+        {
+          transferTargetAmount: 28.75,
+          transferTargetFromCurrency: "CAD",
+          transferTargetToCurrency: "USD",
+        },
+      );
+    });
+
+    it("leaves stored lines and their pair alone when an update sends none", async () => {
+      answerAccounts();
+      const storedLines = [
+        {
+          id: "os-1",
+          categoryId: null,
+          transferAccountId: "usd-1",
+          amount: -40,
+          transferTargetAmount: 28.75,
+          // Stated while the schedule's account was a EUR one.
+          transferTargetFromCurrency: "EUR",
+          transferTargetToCurrency: "USD",
+        },
+      ];
+      overridesRepository.findOne.mockResolvedValue(
+        makeOverride({ isSplit: true, amount: -100, splits: storedLines }),
+      );
+
+      await service.updateOverride(scheduledTransactionId, overrideId, {
+        description: "moved",
+      });
+
+      // Re-deriving the pair here would bless a figure for a pair nobody
+      // stated it against.
+      expect(overridesRepository.save.mock.calls[0][0].splits).toEqual(
+        storedLines,
+      );
+    });
+  });
+
   describe("findOverrides", () => {
     it("should return all overrides for a scheduled transaction", async () => {
       const overrides = [
@@ -445,6 +651,21 @@ describe("ScheduledTransactionOverrideService", () => {
   });
 
   describe("updateOverride", () => {
+    it("does not recreate an override consumed before the edit locks it", async () => {
+      overridesRepository.findOne.mockImplementation(async (options) =>
+        options.lock ? null : makeOverride(),
+      );
+      await expect(
+        service.updateOverride(scheduledTransactionId, overrideId, {
+          amount: -200,
+        }),
+      ).rejects.toThrow(NotFoundException);
+      expect(overridesRepository.save).not.toHaveBeenCalled();
+      expect(schedulesRepository.findOne).toHaveBeenCalledWith(
+        expect.objectContaining({ lock: { mode: "pessimistic_read" } }),
+      );
+    });
+
     it("should update override amount", async () => {
       const existing = makeOverride();
       overridesRepository.findOne.mockResolvedValue(existing);
@@ -649,6 +870,120 @@ describe("ScheduledTransactionOverrideService", () => {
       const result = await service.hasOverrides(scheduledTransactionId);
 
       expect(result).toEqual({ hasOverrides: false, count: 0 });
+    });
+  });
+  describe("transfer lines' accounts (INV-ACCOUNTDELETE-001)", () => {
+    const transferSplits = [
+      { amount: -60, transferAccountId: "ACC-B" },
+      { amount: -40, transferAccountId: "acc-b" },
+    ];
+    const lockCalls = () =>
+      manager.query.mock.calls.filter(
+        ([sql]: [string]) =>
+          typeof sql === "string" && sql.includes("FOR SHARE OF a"),
+      );
+
+    it("share-locks each account a create's lines transfer into, once, before saving", async () => {
+      manager.query.mockResolvedValue([{ id: "acc-b" }]);
+
+      await service.createOverride(scheduledTransactionId, {
+        originalDate: "2025-02-15",
+        overrideDate: "2025-02-15",
+        amount: -100,
+        isSplit: true,
+        splits: transferSplits,
+      });
+
+      expect(lockCalls()).toHaveLength(1);
+      expect(lockCalls()[0][1]).toEqual([["acc-b"], scheduledTransactionId]);
+      expect(manager.query.mock.invocationCallOrder[0]).toBeLessThan(
+        overridesRepository.save.mock.invocationCallOrder[0],
+      );
+    });
+
+    it("refuses a create whose line names an account the schedule's owner does not have", async () => {
+      manager.query.mockResolvedValue([]);
+
+      await expect(
+        service.createOverride(scheduledTransactionId, {
+          originalDate: "2025-02-15",
+          overrideDate: "2025-02-15",
+          amount: -100,
+          isSplit: true,
+          splits: transferSplits,
+        }),
+      ).rejects.toThrow(NotFoundException);
+      expect(overridesRepository.save).not.toHaveBeenCalled();
+    });
+
+    it("refuses an update whose line names a missing account", async () => {
+      overridesRepository.findOne.mockResolvedValue(
+        makeOverride({ amount: -100 }),
+      );
+      manager.query.mockResolvedValue([]);
+
+      await expect(
+        service.updateOverride(scheduledTransactionId, overrideId, {
+          isSplit: true,
+          splits: transferSplits,
+        }),
+      ).rejects.toThrow(NotFoundException);
+      expect(overridesRepository.save).not.toHaveBeenCalled();
+    });
+
+    it("proves the stored lines an update switches back on", async () => {
+      overridesRepository.findOne.mockResolvedValue(
+        makeOverride({
+          amount: -100,
+          isSplit: false,
+          splits: [
+            { categoryId: null, transferAccountId: "acc-b", amount: -60 },
+            { categoryId: "cat-a", amount: -40 },
+          ],
+        }),
+      );
+      manager.query.mockResolvedValue([]);
+
+      await expect(
+        service.updateOverride(scheduledTransactionId, overrideId, {
+          isSplit: true,
+        }),
+      ).rejects.toThrow(NotFoundException);
+      expect(lockCalls()[0][1]).toEqual([["acc-b"], scheduledTransactionId]);
+      expect(overridesRepository.save).not.toHaveBeenCalled();
+    });
+
+    it("leaves a non-split override's stored lines alone on an unrelated update", async () => {
+      overridesRepository.findOne.mockResolvedValue(
+        makeOverride({
+          isSplit: false,
+          splits: [
+            { categoryId: null, transferAccountId: "acc-gone", amount: -100 },
+          ],
+        }),
+      );
+
+      await service.updateOverride(scheduledTransactionId, overrideId, {
+        description: "Moved",
+      });
+
+      expect(lockCalls()).toHaveLength(0);
+      expect(overridesRepository.save).toHaveBeenCalled();
+    });
+
+    it("asks nothing when no line transfers", async () => {
+      await service.createOverride(scheduledTransactionId, {
+        originalDate: "2025-02-15",
+        overrideDate: "2025-02-15",
+        amount: -100,
+        isSplit: true,
+        splits: [
+          { amount: -60, categoryId: "cat-a" },
+          { amount: -40, categoryId: "cat-b" },
+        ],
+      });
+
+      expect(lockCalls()).toHaveLength(0);
     });
   });
 });

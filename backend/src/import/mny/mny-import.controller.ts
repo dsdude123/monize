@@ -32,6 +32,7 @@ import { MnyImportService } from "./mny-import.service";
 import { MnyMarketRateService } from "./mny-market-rates.service";
 import { MnyStagingService } from "./mny-staging.service";
 import { MnyPreview, buildPreview } from "./mny-preview";
+import { MoneyTextTranslator } from "./model/money-category-groups";
 import {
   MnyUploadErrorInterceptor,
   mnyFileTooLargeException,
@@ -42,6 +43,7 @@ import {
   StartMnyImportDto,
 } from "./dto/mny-import.dto";
 import { MnyImportOptions } from "./model/mny-import-options";
+import { AllowPat, NoPat } from "../../auth/pat-access/pat-access.decorator";
 
 /**
  * The four calls the wizard makes for a Microsoft Money import.
@@ -65,7 +67,7 @@ export const MNY_IMPORT_LIMIT_BYTES = MNY_IMPORT_LIMIT_MB * 1024 * 1024;
 /** Extensions the wizard accepts. `.mbf` backup archives are a documented non-goal. */
 const MNY_EXTENSION = /\.mny$/i;
 
-function toJobDto(job: ImportJob): MnyImportJobDto {
+export function toJobDto(job: ImportJob): MnyImportJobDto {
   return {
     id: job.id,
     status: job.status,
@@ -82,6 +84,7 @@ function toJobDto(job: ImportJob): MnyImportJobDto {
 @ApiTags("Import")
 @ApiBearerAuth()
 @UseGuards(AuthGuard("jwt"))
+@AllowPat()
 @Controller("import/mny")
 export class MnyImportController {
   constructor(
@@ -144,10 +147,17 @@ export class MnyImportController {
     // Parse first, stage second: an unreadable file, or one whose password is
     // wrong, must not leave bytes behind. The buffer is decrypted in place, so
     // what gets staged is already plaintext and the password is spent here.
-    const parsed = await this.parseOrTranslate(bytes, dto.password);
+    const stagedAt = new Date();
+    const parsed = await this.parseOrTranslate(
+      bytes,
+      await this.importService.importAsOf(req.user.id, stagedAt),
+      dto.password,
+      await this.importService.categoryTextTranslator(req.user.id),
+    );
     const staged = await this.staging.stage(req.user.id, {
       filename: file.originalname,
       data: bytes,
+      stagedAt,
     });
 
     return buildPreview({
@@ -159,6 +169,7 @@ export class MnyImportController {
   }
 
   @Post("start")
+  @NoPat()
   @ApiOperation({
     summary: "Start importing a staged Money file in the background",
   })
@@ -193,7 +204,7 @@ export class MnyImportController {
     @Param("id", ParseUUIDPipe) id: string,
   ): Promise<MnyImportJobDto> {
     const job = await this.jobs.findOne(req.user.id, id);
-    if (!job) {
+    if (!job || job.sourceFormat !== "mny") {
       throw new NotFoundException(
         tr("errors.import.mnyJobNotFound", "Import job not found"),
       );
@@ -219,7 +230,7 @@ export class MnyImportController {
     @Request() req,
     @Param("id", ParseUUIDPipe) id: string,
   ): Promise<void> {
-    const removed = await this.staging.remove(req.user.id, id);
+    const removed = await this.staging.remove(req.user.id, id, "mny");
     if (!removed) {
       throw new NotFoundException(
         tr(
@@ -238,11 +249,18 @@ export class MnyImportController {
    * The password is never part of a message here, and the underlying error's
    * message never contains it either -- see `mny-errors.ts`.
    */
-  private async parseOrTranslate(buffer: Buffer, password?: string) {
+  private async parseOrTranslate(
+    buffer: Buffer,
+    asOf: string,
+    password?: string,
+    translate?: MoneyTextTranslator,
+  ) {
     try {
       return await this.parser.parse({
         buffer,
         password,
+        asOf,
+        ...(translate ? { translate } : {}),
         // Only used when the file names no base currency of its own; the import
         // itself re-reads the user's real preference.
         userDefaultCurrency: "USD",

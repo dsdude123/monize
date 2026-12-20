@@ -20,6 +20,7 @@ import { useReportData } from '@/hooks/useReportData';
 import { useChartDateFormat } from '@/hooks/useChartDateFormat';
 import { useWidgetConfig } from '@/hooks/useWidgetConfig';
 import { resolveRangePreset } from '@/lib/date-range';
+import { useFinancialToday } from '@/hooks/useFinancialToday';
 import { chartColors } from '@/lib/chart-colors';
 import { ChartTooltip } from '@/components/reports/ChartTooltip';
 import { PartialDataNotice } from '@/components/reports/PartialDataNotice';
@@ -30,25 +31,31 @@ import {
   TREND_RANGES,
   RangeConfig,
 } from './widget-config';
+import { CHART_GRID_PROPS } from '@/lib/chart-style';
+import { ChartActiveDot } from '@/components/ui/ChartActiveDot';
 
 const WIDGET_ID = 'monthly-spending-trend';
 
 interface MonthlySpendingTrendWidgetProps {
+  /** This copy's instance key, which its settings are stored under; the widget's own id by default. */
+  widgetId?: string;
   isLoading: boolean;
 }
 
-export function MonthlySpendingTrendWidget({ isLoading }: MonthlySpendingTrendWidgetProps) {
+export function MonthlySpendingTrendWidget({ widgetId = WIDGET_ID, isLoading }: MonthlySpendingTrendWidgetProps) {
   const t = useTranslations('dashboard');
   const { formatCurrency, formatCurrencyAxis } = useNumberFormat();
   const formatChartDate = useChartDateFormat();
   const { config, updateConfig } = useWidgetConfig<RangeConfig>(
-    WIDGET_ID,
+    widgetId,
     MONTHLY_SPENDING_TREND_DEFAULT,
   );
 
+  const today = useFinancialToday();
+
   const { start, end } = useMemo(
-    () => resolveRangePreset(config.range, { alignment: 'month' }),
-    [config.range],
+    () => resolveRangePreset(config.range, { alignment: 'month', today }),
+    [config.range, today],
   );
 
   const { data: response, isLoading: dataLoading } = useReportData(
@@ -65,8 +72,11 @@ export function MonthlySpendingTrendWidget({ isLoading }: MonthlySpendingTrendWi
       (response?.data ?? []).map((item: IncomeExpensePeriodItem) => ({
         name: item.period,
         fullName: formatChartDate(parseISO(item.periodStart), 'MMM yyyy'),
-        Expenses: Math.round(item.expenses),
-        Income: Math.round(item.income),
+        // The server's figures as they arrive: the tooltip prints them at the
+        // currency's places, so a whole-unit value would read "$1,235.00"
+        // for 1,234.56.
+        Expenses: item.expenses,
+        Income: item.income,
       })),
     [response, formatChartDate],
   );
@@ -88,7 +98,7 @@ export function MonthlySpendingTrendWidget({ isLoading }: MonthlySpendingTrendWi
     <WidgetCard
       title={t('monthlySpendingTrend.title')}
       titleHref="/reports/monthly-spending-trend"
-      widgetId={WIDGET_ID}
+      widgetId={widgetId}
       headerRight={
         <span className="text-sm text-gray-500 dark:text-gray-400">
           {t(`widgets.rangeLabels.${config.range}` as Parameters<typeof t>[0])}
@@ -98,7 +108,7 @@ export function MonthlySpendingTrendWidget({ isLoading }: MonthlySpendingTrendWi
       configTitle={t('monthlySpendingTrend.title')}
     >
       {loading ? (
-        <div className="flex-1 min-h-[260px] animate-pulse rounded-md bg-gray-100 dark:bg-gray-700/50" />
+        <div className="flex-1 min-h-[260px] animate-pulse skeleton-shimmer rounded-md bg-gray-100 dark:bg-gray-700/50" />
       ) : chartData.length === 0 ? (
         <WidgetMessage>{t('monthlySpendingTrend.empty')}</WidgetMessage>
       ) : (
@@ -111,7 +121,7 @@ export function MonthlySpendingTrendWidget({ isLoading }: MonthlySpendingTrendWi
         <div className="flex-1 min-h-[260px]">
           <ResponsiveContainer width="100%" height="100%" minWidth={0}>
             <LineChart data={chartData} margin={{ left: 4, right: 8, top: 4 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke={chartColors.grid} />
+              <CartesianGrid {...CHART_GRID_PROPS} />
               <XAxis
                 dataKey="name"
                 tickFormatter={(value) => chartData.find((d) => d.name === value)?.fullName ?? String(value)}
@@ -132,6 +142,7 @@ export function MonthlySpendingTrendWidget({ isLoading }: MonthlySpendingTrendWi
               />
               <Legend />
               <Line
+                activeDot={ChartActiveDot}
                 type="monotone"
                 dataKey="Expenses"
                 name={t('monthlySpendingTrend.expenses')}
@@ -140,6 +151,7 @@ export function MonthlySpendingTrendWidget({ isLoading }: MonthlySpendingTrendWi
                 dot={false}
               />
               <Line
+                activeDot={ChartActiveDot}
                 type="monotone"
                 dataKey="Income"
                 name={t('monthlySpendingTrend.income')}

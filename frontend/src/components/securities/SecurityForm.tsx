@@ -26,6 +26,7 @@ import {
   QuoteProviderSelect,
   type LookupProviderValue,
 } from './QuoteProviderControls';
+import { QuoteTableUrlField } from './QuoteTableUrlField';
 import { TagForm } from '@/components/tags/TagForm';
 import { Security, CreateSecurityData } from '@/types/investment';
 import { Tag } from '@/types/tag';
@@ -41,6 +42,7 @@ import { FormActions } from '@/components/ui/FormActions';
 import { EXCHANGE_OPTIONS, COUNTRY_OPTIONS } from '@/lib/constants';
 import {
   buildSecuritySchema,
+  valuesToValidate,
   toAllocationRows,
   toAllocationSlices,
   type SecurityFormData,
@@ -196,10 +198,17 @@ export function SecurityForm({ security, defaults, onSubmit, onCancel, onDirtyCh
     clearErrors,
     formState: { errors, isSubmitting, isDirty, defaultValues },
   } = useForm<SecurityFormData>({
-    // The schema plus one rule it cannot hold: the country is not a form value,
-    // so a listed country without a bond kind is refused here, as a required field.
+    // The schema plus what it cannot see: the country is not a form value, so a
+    // listed country without a bond kind is refused here, as a required field,
+    // and a listed bond's hidden provider (and so its hidden page address) is
+    // not validated: the engine prices it, and a rule on a field nobody can see
+    // would block the save with no reason on screen.
     resolver: async (values, context, options) => {
-      const result = await zodResolver(buildSecuritySchema(t))(values, context, options);
+      const result = await zodResolver(buildSecuritySchema(t))(
+        valuesToValidate(values, !hideExchange),
+        context,
+        options,
+      );
       if (!bondKindMissing) return result;
       return {
         values: {},
@@ -220,6 +229,7 @@ export function SecurityForm({ security, defaults, onSubmit, onCancel, onDirtyCh
       irWebsite: security?.irWebsite || '',
       quoteProvider: security?.quoteProvider || '',
       msnInstrumentId: security?.msnInstrumentId || '',
+      quoteUrl: security?.quoteUrl || '',
       bondProgramId: security?.bondProgramId || defaults?.bondProgramId || '',
       bondAutoFetch: security?.bondAutoFetch ?? defaults?.bondAutoFetch ?? false,
       isFavourite: security?.isFavourite || false,
@@ -230,6 +240,8 @@ export function SecurityForm({ security, defaults, onSubmit, onCancel, onDirtyCh
   });
 
   const selectedCurrency = useWatch({ control, name: 'currencyCode' });
+  // Set when a crypto lookup came back without a currency; see applyLookupResult.
+  const [currencyNotReported, setCurrencyNotReported] = useState(false);
 
   /**
    * The user's currencies, plus whatever the form currently holds.
@@ -260,7 +272,9 @@ export function SecurityForm({ security, defaults, onSubmit, onCancel, onDirtyCh
         label: t('form.currencyNotConfigured', { code: selectedCurrency }),
       });
     }
-    return options;
+    // An emptied field needs an option of its own: with none matching, a
+    // <select> shows its first currency while the form holds nothing.
+    return selectedCurrency ? options : [{ value: '', label: t('form.currencyPlaceholder') }, ...options];
   }, [currencies, defaultCurrency, selectedCurrency, t]);
 
   /**
@@ -273,6 +287,7 @@ export function SecurityForm({ security, defaults, onSubmit, onCancel, onDirtyCh
   const [skipSwitchTouched, setSkipSwitchTouched] = useState(false);
   const watchedQuoteProvider = useWatch({ control, name: 'quoteProvider' }) || '';
   const watchedMsnInstrumentId = useWatch({ control, name: 'msnInstrumentId' })?.trim() || '';
+  const watchedQuoteUrl = useWatch({ control, name: 'quoteUrl' })?.trim() || '';
 
   // Show what the save will store: the same rule as `SecuritiesService.update`,
   // a provider or MSN id that differs from the stored one clears the flag.
@@ -284,12 +299,15 @@ export function SecurityForm({ security, defaults, onSubmit, onCancel, onDirtyCh
     const newMsnId =
       watchedMsnInstrumentId !== '' &&
       watchedMsnInstrumentId !== (defaultValues?.msnInstrumentId?.trim() || '');
-    if (newProvider || newMsnId) {
+    const newQuoteUrl =
+      watchedQuoteUrl !== '' && watchedQuoteUrl !== (defaultValues?.quoteUrl?.trim() || '');
+    if (newProvider || newMsnId || newQuoteUrl) {
       setValue('skipPriceUpdates', false);
     }
   }, [
     watchedQuoteProvider,
     watchedMsnInstrumentId,
+    watchedQuoteUrl,
     skipSwitchTouched,
     defaultValues,
     getValues,
@@ -386,7 +404,19 @@ export function SecurityForm({ security, defaults, onSubmit, onCancel, onDirtyCh
       setValue('name', result.name, setOpts);
       if (result.exchange) setValue('exchange', result.exchange, setOpts);
       if (result.securityType) setValue('securityType', result.securityType, setOpts);
-      if (result.currencyCode) setValue('currencyCode', result.currencyCode, setOpts);
+      if (result.currencyCode) {
+        setValue('currencyCode', result.currencyCode, setOpts);
+        setCurrencyNotReported(false);
+      } else if (result.securityType === 'CRYPTO') {
+        // A coin priced in a stablecoin pair has no fiat leg, so the provider
+        // cannot say what it is quoted in. Keeping the form's default would
+        // save the coin in the wrong currency without a word; empty the field
+        // so the required-currency rule asks for it, and say why.
+        setValue('currencyCode', '', setOpts);
+        setCurrencyNotReported(true);
+      } else {
+        setCurrencyNotReported(false);
+      }
 
       if (result.provider) {
         const explicit = lookupProvider !== 'auto';
@@ -427,7 +457,7 @@ export function SecurityForm({ security, defaults, onSubmit, onCancel, onDirtyCh
       if (result.provider) details.push(`Provider: ${t(`form.providers.${result.provider}`)}`);
       toast.success(t('form.toasts.found', { details: details.join(', ') }));
     },
-    [setValue, lookupProvider, userDefaultProvider, t],
+    [setValue, lookupProvider, userDefaultProvider, t, setCurrencyNotReported],
   );
 
   const handleLookup = useCallback(async () => {
@@ -500,6 +530,7 @@ export function SecurityForm({ security, defaults, onSubmit, onCancel, onDirtyCh
     }
     setBondCountryChoice(null);
     setHasLookupResult(false);
+    setCurrencyNotReported(false);
     setResetNonce((n) => n + 1);
   };
 
@@ -586,13 +617,24 @@ export function SecurityForm({ security, defaults, onSubmit, onCancel, onDirtyCh
       // Send null (not undefined) when the user picks "Use Default" so the
       // backend clears any existing override. Undefined would be stripped by
       // axios and treated as "no change", leaving the previous override in place.
-      quoteProvider: data.quoteProvider === '' ? null : data.quoteProvider,
+      // A listed bond hides the provider; a web-page provider left behind from
+      // before the type changed has no page to read, so it is cleared.
+      quoteProvider:
+        data.quoteProvider === '' || (hideExchange && data.quoteProvider === 'html_table')
+          ? null
+          : data.quoteProvider,
       // Empty string rather than undefined, so clearing an address actually
       // clears it: the backend normalises "" to null, where an omitted field
       // would leave the previous value in place.
       website: data.website?.trim() ?? '',
       irWebsite: data.irWebsite?.trim() ?? '',
       msnInstrumentId: data.msnInstrumentId?.trim() || undefined,
+      // Sent only when it changed (an empty string clears a stored page), so a
+      // save that leaves it alone is accepted by a server that predates the
+      // field: during a rolling deploy the old pod rejects an unknown key.
+      ...((data.quoteUrl?.trim() ?? '') !== (security?.quoteUrl?.trim() ?? '')
+        ? { quoteUrl: data.quoteUrl?.trim() ?? '' }
+        : {}),
       // The link is sent only when it changed (null unlinks), so a save that
       // leaves it alone is accepted by a server that predates the field. A type
       // moved away from BOND unlinks a security that was linked.
@@ -708,6 +750,12 @@ export function SecurityForm({ security, defaults, onSubmit, onCancel, onDirtyCh
         )}
       </div>
 
+      {currencyNotReported && !selectedCurrency && (
+        <p className="-mt-2 text-sm text-gray-500 dark:text-gray-400">
+          {t('form.currencyNotReported')}
+        </p>
+      )}
+
       {isOtherBondCountry && (
         <p className="-mt-2 text-sm text-gray-500 dark:text-gray-400">
           {t.rich('form.bondCountryOtherInfo', {
@@ -813,6 +861,21 @@ export function SecurityForm({ security, defaults, onSubmit, onCancel, onDirtyCh
         />
       )}
 
+      {!hideExchange && watchedQuoteProvider === 'html_table' && (
+        <QuoteTableUrlField
+          registration={register('quoteUrl')}
+          url={watchedQuoteUrl}
+          error={errors.quoteUrl?.message}
+        />
+      )}
+
+      {!hideExchange && watchedQuoteProvider === 'msn' && (
+        <MsnInstrumentIdInput
+          registration={register('msnInstrumentId')}
+          error={errors.msnInstrumentId?.message}
+        />
+      )}
+
       {/* A bond of a listed country is priced by the engine, never by a quote
           refresh, so the switch that stops quote refreshes has nothing to stop. */}
       {!hideExchange && (
@@ -883,13 +946,6 @@ export function SecurityForm({ security, defaults, onSubmit, onCancel, onDirtyCh
         />
         {t('priceAlert.chartLabel')}
       </label>
-
-      {!hideExchange && watchedQuoteProvider === 'msn' && (
-        <MsnInstrumentIdInput
-          registration={register('msnInstrumentId')}
-          error={errors.msnInstrumentId?.message}
-        />
-      )}
 
       {/* Favourite star toggle */}
       <button

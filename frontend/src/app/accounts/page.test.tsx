@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, act } from '@/test/render';
+import { render, screen, waitFor, act, fireEvent } from '@/test/render';
 import AccountsPage from './page';
+import { notifyUndoRedo } from '@/lib/undoRedoSignal';
 
 // Module-level state for controlling form modal in tests
 const formModalState = {
@@ -117,11 +118,18 @@ vi.mock('@/lib/accounts', () => ({
   },
 }));
 
+const mockGetInstitutions = vi.fn().mockResolvedValue([]);
+vi.mock('@/lib/institutions', () => ({
+  institutionsApi: { getAll: (...args: any[]) => mockGetInstitutions(...args) },
+}));
+
 // Mock investments API
+const mockGetPortfolioValuation = vi.fn().mockResolvedValue(null);
 const mockGetPortfolioSummary = vi.fn().mockResolvedValue(null);
 
 vi.mock('@/lib/investments', () => ({
   investmentsApi: {
+    getPortfolioValuation: (...args: any[]) => mockGetPortfolioValuation(...args),
     getPortfolioSummary: (...args: any[]) => mockGetPortfolioSummary(...args),
   },
 }));
@@ -162,11 +170,12 @@ vi.mock('@/components/layout/PageLayout', () => ({
 }));
 
 vi.mock('@/components/layout/PageHeader', () => ({
-  PageHeader: ({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: React.ReactNode }) => (
+  PageHeader: ({ title, subtitle, actions, primaryAction }: { title: string; subtitle?: string; actions?: React.ReactNode; primaryAction?: React.ReactNode }) => (
     <div data-testid="page-header">
       <h1>{title}</h1>
       {subtitle && <p>{subtitle}</p>}
       {actions}
+      {primaryAction}
     </div>
   ),
 }));
@@ -190,15 +199,22 @@ vi.mock('@/hooks/useFormModal', () => ({
 // do the same, or the missing-rate assertions below would pass over a hook that
 // still fabricates a figure.
 let mockRates: Record<string, number> = { USD: 1 };
-vi.mock('@/hooks/useExchangeRates', () => ({
-  useExchangeRates: () => ({
-    convertToDefault: (val: number, from: string) => {
-      const rate = mockRates[from];
-      return rate === undefined ? null : val * rate;
-    },
-    defaultCurrency: 'USD',
-  }),
-}));
+vi.mock('@/hooks/useExchangeRates', async () => {
+  const { FxConversion } = await import('@/lib/fx-conversion');
+  return {
+    useExchangeRates: () => ({
+      convertToDefault: (val: number, from: string) => {
+        const rate = mockRates[from];
+        return rate === undefined ? null : val * rate;
+      },
+      conversionToDefault: (val: number, from: string) => {
+        const rate = mockRates[from];
+        return rate === undefined ? null : FxConversion.multiply(val, rate);
+      },
+      defaultCurrency: 'USD',
+    }),
+  };
+});
 
 vi.mock('@/hooks/useNumberFormat', async () => {
   const { numberFormatMockDefaults } = await import('@/test/number-format-mock');
@@ -222,7 +238,8 @@ describe('AccountsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockGetAll.mockResolvedValue([]);
-    mockGetPortfolioSummary.mockResolvedValue(null);
+    mockGetPortfolioValuation.mockResolvedValue(null);
+    mockGetInstitutions.mockResolvedValue([]);
     mockRates = { USD: 1 };
     // Reset form modal state
     formModalState.showForm = false;
@@ -267,11 +284,117 @@ describe('AccountsPage', () => {
     });
   });
 
+  describe('returning to the page', () => {
+    function deferred<T>() {
+      let resolve!: (value: T) => void;
+      const promise = new Promise<T>((r) => {
+        resolve = r;
+      });
+      return { promise, resolve };
+    }
+
+    it('draws the last list at once and refreshes it underneath', async () => {
+      mockGetAll.mockResolvedValue(mockAccounts);
+      const first = await act(async () => render(<AccountsPage />));
+      await waitFor(() => expect(screen.getByTestId('account-acc-1')).toBeInTheDocument());
+      first.unmount();
+
+      const fresh = deferred<typeof mockAccounts>();
+      mockGetAll.mockReturnValue(fresh.promise);
+      await act(async () => render(<AccountsPage />));
+      // No spinner: the previous answer is on screen, marked busy.
+      expect(screen.queryByTestId('loading-spinner')).not.toBeInTheDocument();
+      expect(screen.getByTestId('account-acc-1')).toBeInTheDocument();
+      expect(screen.getByTestId('account-list').parentElement).toHaveAttribute('aria-busy', 'true');
+
+      await act(async () => fresh.resolve([{ ...mockAccounts[0], name: 'Renamed' }]));
+      await waitFor(() => expect(screen.getByTestId('account-acc-1')).toHaveTextContent('Renamed'));
+      expect(screen.queryByTestId('account-acc-2')).not.toBeInTheDocument();
+      expect(screen.getByTestId('account-list').parentElement).toHaveAttribute('aria-busy', 'false');
+    });
+
+    it('keeps nothing from a failed load, so the next visit waits for a real answer', async () => {
+      mockGetAll.mockRejectedValue(new Error('down'));
+      const first = await act(async () => render(<AccountsPage />));
+      await waitFor(() => expect(screen.queryByTestId('loading-spinner')).not.toBeInTheDocument());
+      first.unmount();
+
+      mockGetAll.mockReturnValue(new Promise(() => {}));
+      await act(async () => render(<AccountsPage />));
+      expect(screen.getByTestId('loading-spinner')).toBeInTheDocument();
+    });
+
+    it('keeps nothing when the institutions failed, so their logos are not lost for good', async () => {
+      mockGetAll.mockResolvedValue(mockAccounts);
+      mockGetInstitutions.mockRejectedValue(new Error('down'));
+      const first = await act(async () => render(<AccountsPage />));
+      await waitFor(() => expect(screen.getByTestId('account-acc-1')).toBeInTheDocument());
+      first.unmount();
+
+      mockGetAll.mockReturnValue(new Promise(() => {}));
+      await act(async () => render(<AccountsPage />));
+      expect(screen.getByTestId('loading-spinner')).toBeInTheDocument();
+    });
+
+    it('drops the older snapshot when a later load could not keep its own', async () => {
+      mockGetAll.mockResolvedValue(mockAccounts);
+      const first = await act(async () => render(<AccountsPage />));
+      await waitFor(() => expect(screen.getByTestId('account-acc-2')).toBeInTheDocument());
+
+      // A write's reload draws new rows, but the institutions fail beside it.
+      mockGetAll.mockResolvedValue([mockAccounts[0]]);
+      mockGetInstitutions.mockRejectedValue(new Error('down'));
+      await act(async () => notifyUndoRedo());
+      await waitFor(() => expect(screen.queryByTestId('account-acc-2')).not.toBeInTheDocument());
+      first.unmount();
+
+      mockGetAll.mockReturnValue(new Promise(() => {}));
+      await act(async () => render(<AccountsPage />));
+      expect(screen.getByTestId('loading-spinner')).toBeInTheDocument();
+    });
+
+    it('keeps the list on screen through a reload after a write', async () => {
+      mockGetAll.mockResolvedValue(mockAccounts);
+      await act(async () => render(<AccountsPage />));
+      await waitFor(() => expect(screen.getByTestId('account-acc-2')).toBeInTheDocument());
+      const fresh = deferred<typeof mockAccounts>();
+      mockGetAll.mockReturnValue(fresh.promise);
+
+      await act(async () => notifyUndoRedo());
+      expect(screen.queryByTestId('loading-spinner')).not.toBeInTheDocument();
+      expect(screen.getByTestId('account-acc-2')).toBeInTheDocument();
+
+      await act(async () => fresh.resolve([mockAccounts[0]]));
+      await waitFor(() => expect(screen.queryByTestId('account-acc-2')).not.toBeInTheDocument());
+    });
+  });
+
   it('renders + New Account button', async () => {
     render(<AccountsPage />);
     await waitFor(() => {
       expect(screen.getByText('+ New Account')).toBeInTheDocument();
     });
+  });
+
+  it('folds the summary cards and remembers the fold in this browser', async () => {
+    localStorage.removeItem('accounts.summary.collapsed');
+    const { unmount } = await act(async () => render(<AccountsPage />));
+    expect(screen.getByTestId('summary-Total Active Accounts')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Hide summary/ }));
+    expect(screen.queryByTestId('summary-Total Active Accounts')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('summary-Total Assets')).not.toBeInTheDocument();
+    expect(localStorage.getItem('accounts.summary.collapsed')).toBe('true');
+
+    unmount();
+    await act(async () => render(<AccountsPage />));
+    const toggle = screen.getByRole('button', { name: /Show summary/ });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('summary-Total Active Accounts')).not.toBeInTheDocument();
+
+    fireEvent.click(toggle);
+    expect(screen.getByTestId('summary-Total Active Accounts')).toBeInTheDocument();
+    localStorage.removeItem('accounts.summary.collapsed');
   });
 
   it('renders account list after data loads', async () => {
@@ -349,11 +472,23 @@ describe('AccountsPage', () => {
     });
   });
 
-  it('fetches portfolio summary on mount', async () => {
+  it('fetches the portfolio valuation on mount', async () => {
     render(<AccountsPage />);
     await waitFor(() => {
-      expect(mockGetPortfolioSummary).toHaveBeenCalled();
+      expect(mockGetPortfolioValuation).toHaveBeenCalled();
     });
+  });
+
+  // Issue #3109: the summary's since-inception returns walk every day of the
+  // portfolio's history, and the list waited for them on a first load.
+  it('does not wait for the portfolio summary and its since-inception returns', async () => {
+    await act(async () => {
+      render(<AccountsPage />);
+    });
+    await waitFor(() => {
+      expect(mockGetPortfolioValuation).toHaveBeenCalled();
+    });
+    expect(mockGetPortfolioSummary).not.toHaveBeenCalled();
   });
 
   it('shows correct account count for active accounts', async () => {
@@ -384,12 +519,58 @@ describe('AccountsPage', () => {
     });
   });
 
+  /**
+   * A closed account left holding a balance still counts in the money cards,
+   * as it does in the server's net worth; it is not an active account, so the
+   * count leaves it out. A closed account at zero (acc-4) adds nothing.
+   */
+  it('counts a closed account that still holds a balance in the money cards, not the count', async () => {
+    mockGetAll.mockResolvedValue([
+      ...mockAccounts,
+      { id: 'acc-6', name: 'Old Savings', accountType: 'SAVINGS', accountSubType: null, currencyCode: 'USD', currentBalance: 250, isClosed: true, canDelete: true },
+      { id: 'acc-7', name: 'Old Card', accountType: 'CREDIT_CARD', accountSubType: null, currencyCode: 'USD', currentBalance: -100, isClosed: true, canDelete: true },
+    ]);
+    render(<AccountsPage />);
+    await waitFor(() => {
+      expect(screen.getByTestId('summary-Total Assets')).toHaveTextContent('$15250.00');
+    });
+    expect(screen.getByTestId('summary-Total Liabilities')).toHaveTextContent('$2100.00');
+    expect(screen.getByTestId('summary-Net Worth')).toHaveTextContent('$13150.00');
+    expect(screen.getByTestId('summary-Total Active Accounts')).toHaveTextContent('4');
+  });
+
+  it('leaves a closed account with a balance out when it is excluded from net worth', async () => {
+    mockGetAll.mockResolvedValue([
+      ...mockAccounts,
+      { id: 'acc-6', name: 'Old Savings', accountType: 'SAVINGS', accountSubType: null, currencyCode: 'USD', currentBalance: 250, isClosed: true, canDelete: true, excludeFromNetWorth: true },
+    ]);
+    render(<AccountsPage />);
+    await waitFor(() => {
+      expect(screen.getByTestId('summary-Net Worth')).toHaveTextContent('$13000.00');
+    });
+  });
+
   it('calculates total liabilities correctly', async () => {
     mockGetAll.mockResolvedValue(mockAccounts);
     render(<AccountsPage />);
     await waitFor(() => {
       expect(screen.getByTestId('summary-Total Liabilities')).toHaveTextContent('$2000.00');
     });
+  });
+
+  // An overpaid loan holds its credit: summed as owed, it raised liabilities
+  // and read net worth twice the credit low (issue #2955).
+  it('counts a liability-type account in credit with the assets', async () => {
+    mockGetAll.mockResolvedValue([
+      ...mockAccounts,
+      { id: 'acc-8', name: 'Access Bond', accountType: 'LOAN', accountSubType: null, currencyCode: 'USD', currentBalance: 500, isClosed: false, canDelete: true },
+    ]);
+    render(<AccountsPage />);
+    await waitFor(() => {
+      expect(screen.getByTestId('summary-Total Assets')).toHaveTextContent('$15500.00');
+    });
+    expect(screen.getByTestId('summary-Total Liabilities')).toHaveTextContent('$2000.00');
+    expect(screen.getByTestId('summary-Net Worth')).toHaveTextContent('$13500.00');
   });
 
   /**
@@ -441,7 +622,7 @@ describe('AccountsPage', () => {
         { id: 'acc-1', name: 'Checking', accountType: 'CHECKING', accountSubType: null, currencyCode: 'USD', currentBalance: 5000, isClosed: false, canDelete: true, excludeFromNetWorth: false },
         { id: 'acc-5', name: 'Brokerage', accountType: 'INVESTMENT', accountSubType: 'INVESTMENT_BROKERAGE', currencyCode: 'USD', currentBalance: 0, isClosed: false, canDelete: false, excludeFromNetWorth: true },
       ]);
-      mockGetPortfolioSummary.mockResolvedValue({
+      mockGetPortfolioValuation.mockResolvedValue({
         holdingsByAccount: [
           { accountId: 'acc-5', totalMarketValue: 50000, cashBalance: 0, unpricedHoldingsCount: 0 },
         ],
@@ -474,11 +655,11 @@ describe('AccountsPage', () => {
     });
   });
 
-  it('uses brokerage market values from portfolio summary (holdings only, cash in linked account)', async () => {
+  it('uses brokerage market values from the portfolio valuation (holdings only, cash in linked account)', async () => {
     mockGetAll.mockResolvedValue([
       { id: 'acc-5', name: 'Brokerage', accountType: 'INVESTMENT', accountSubType: 'INVESTMENT_BROKERAGE', currencyCode: 'USD', currentBalance: 0, isClosed: false, canDelete: false },
     ]);
-    mockGetPortfolioSummary.mockResolvedValue({
+    mockGetPortfolioValuation.mockResolvedValue({
       holdingsByAccount: [
         { accountId: 'acc-5', totalMarketValue: 50000, cashBalance: 5000 },
       ],
@@ -508,7 +689,7 @@ describe('AccountsPage', () => {
       { id: 'acc-brokerage', name: 'My Investments - Brokerage', accountType: 'INVESTMENT', accountSubType: 'INVESTMENT_BROKERAGE', currencyCode: 'USD', currentBalance: 0, isClosed: false, canDelete: false, linkedAccountId: 'acc-cash' },
       { id: 'acc-cash', name: 'My Investments - Cash', accountType: 'INVESTMENT', accountSubType: 'INVESTMENT_CASH', currencyCode: 'USD', currentBalance: 5000, isClosed: false, canDelete: false, linkedAccountId: 'acc-brokerage' },
     ]);
-    mockGetPortfolioSummary.mockResolvedValue({
+    mockGetPortfolioValuation.mockResolvedValue({
       holdingsByAccount: [
         { accountId: 'acc-brokerage', totalMarketValue: 50000, cashBalance: 5000 },
       ],
@@ -522,9 +703,9 @@ describe('AccountsPage', () => {
     });
   });
 
-  it('handles portfolio summary fetch failure gracefully', async () => {
+  it('handles portfolio valuation fetch failure gracefully', async () => {
     mockGetAll.mockResolvedValue(mockAccounts);
-    mockGetPortfolioSummary.mockRejectedValue(new Error('API error'));
+    mockGetPortfolioValuation.mockRejectedValue(new Error('API error'));
     render(<AccountsPage />);
     // Page should still render without crashing
     await waitFor(() => {
@@ -546,7 +727,7 @@ describe('AccountsPage', () => {
         { id: 'acc-1', name: 'Checking', accountType: 'CHECKING', accountSubType: null, currencyCode: 'USD', currentBalance: 20000, isClosed: false, canDelete: true },
         { id: 'acc-5', name: 'Brokerage', accountType: 'INVESTMENT', accountSubType: 'INVESTMENT_BROKERAGE', currencyCode: 'USD', currentBalance: 0, isClosed: false, canDelete: false },
       ]);
-      mockGetPortfolioSummary.mockRejectedValue(new Error('API error'));
+      mockGetPortfolioValuation.mockRejectedValue(new Error('API error'));
       render(<AccountsPage />);
 
       await waitFor(() => {
@@ -558,13 +739,33 @@ describe('AccountsPage', () => {
       expect(screen.getByTestId('summary-Net Worth')).toHaveTextContent('partial total');
     });
 
+    it('marks a total that includes an estimated amount, beside its partial marker', async () => {
+      mockGetAll.mockResolvedValue([
+        { id: 'acc-1', name: 'Checking', accountType: 'CHECKING', accountSubType: null, currencyCode: 'USD', currentBalance: 20000, isClosed: false, canDelete: true, provisionalCount: 1 },
+        { id: 'acc-2', name: 'Visa', accountType: 'CREDIT_CARD', accountSubType: null, currencyCode: 'USD', currentBalance: -500, isClosed: false, canDelete: true, provisionalCount: 0 },
+        { id: 'acc-5', name: 'Brokerage', accountType: 'INVESTMENT', accountSubType: 'INVESTMENT_BROKERAGE', currencyCode: 'USD', currentBalance: 0, isClosed: false, canDelete: false },
+      ]);
+      mockGetPortfolioValuation.mockRejectedValue(new Error('API error'));
+      render(<AccountsPage />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('summary-Total Assets')).toHaveTextContent('$20000.00');
+      });
+      // Assets is both partial (the unknown brokerage) and provisional.
+      expect(screen.getByTestId('summary-Total Assets')).toHaveTextContent('partial total');
+      expect(screen.getByTestId('summary-Total Assets')).toHaveTextContent('includes estimated amounts');
+      expect(screen.getByTestId('summary-Net Worth')).toHaveTextContent('includes estimated amounts');
+      // The liability side holds no estimate (a count of 0), so no mark.
+      expect(screen.getByTestId('summary-Total Liabilities')).not.toHaveTextContent('includes estimated amounts');
+    });
+
     // valuationComplete covers a missing rate with every price present, which
     // unpricedHoldingsCount (zero here) cannot see.
     it('marks the totals partial when a brokerage is FX-incomplete with every price present', async () => {
       mockGetAll.mockResolvedValue([
         { id: 'acc-5', name: 'Brokerage', accountType: 'INVESTMENT', accountSubType: 'INVESTMENT_BROKERAGE', currencyCode: 'USD', currentBalance: 0, isClosed: false, canDelete: false },
       ]);
-      mockGetPortfolioSummary.mockResolvedValue({
+      mockGetPortfolioValuation.mockResolvedValue({
         holdingsByAccount: [{
           accountId: 'acc-5', totalMarketValue: 50000, cashBalance: 0,
           unpricedHoldingsCount: 0, fxComplete: false, missingRatePairs: ['USD->CAD'],
@@ -585,7 +786,7 @@ describe('AccountsPage', () => {
       mockGetAll.mockResolvedValue([
         { id: 'acc-5', name: 'Brokerage', accountType: 'INVESTMENT', accountSubType: 'INVESTMENT_BROKERAGE', currencyCode: 'USD', currentBalance: 0, isClosed: false, canDelete: false },
       ]);
-      mockGetPortfolioSummary.mockResolvedValue({
+      mockGetPortfolioValuation.mockResolvedValue({
         holdingsByAccount: [{
           accountId: 'acc-5', totalMarketValue: 50000, cashBalance: 0,
           unpricedHoldingsCount: 0, valuationComplete: false,
@@ -602,7 +803,7 @@ describe('AccountsPage', () => {
       mockGetAll.mockResolvedValue([
         { id: 'acc-5', name: 'Brokerage', accountType: 'INVESTMENT', accountSubType: 'INVESTMENT_BROKERAGE', currencyCode: 'USD', currentBalance: 0, isClosed: false, canDelete: false },
       ]);
-      mockGetPortfolioSummary.mockResolvedValue({
+      mockGetPortfolioValuation.mockResolvedValue({
         holdingsByAccount: [{ accountId: 'acc-5', totalMarketValue: 50000, cashBalance: 0, unpricedHoldingsCount: 0 }],
       });
       render(<AccountsPage />);
@@ -617,7 +818,7 @@ describe('AccountsPage', () => {
       mockGetAll.mockResolvedValue([
         { id: 'acc-5', name: 'Brokerage', accountType: 'INVESTMENT', accountSubType: 'INVESTMENT_BROKERAGE', currencyCode: 'USD', currentBalance: 0, isClosed: false, canDelete: false },
       ]);
-      mockGetPortfolioSummary.mockResolvedValue({
+      mockGetPortfolioValuation.mockResolvedValue({
         holdingsByAccount: [{ accountId: 'acc-5', totalMarketValue: 50000, cashBalance: 0 }],
       });
       render(<AccountsPage />);
@@ -634,7 +835,7 @@ describe('AccountsPage', () => {
       mockGetAll.mockResolvedValue([
         { id: 'acc-5', name: 'Brokerage', accountType: 'INVESTMENT', accountSubType: 'INVESTMENT_BROKERAGE', currencyCode: 'USD', currentBalance: 0, isClosed: false, canDelete: false },
       ]);
-      mockGetPortfolioSummary.mockResolvedValue({ holdingsByAccount: [] });
+      mockGetPortfolioValuation.mockResolvedValue({ holdingsByAccount: [] });
       render(<AccountsPage />);
 
       await waitFor(() => {
@@ -670,6 +871,26 @@ describe('AccountsPage', () => {
         expect(screen.getByTestId('summary-Total Assets')).toHaveTextContent('$20110.00');
       });
       expect(screen.getByTestId('summary-Total Assets')).not.toHaveTextContent('partial total');
+    });
+
+    // Each side was read at four places and then shown at two: assets of
+    // 0.12495 read 0.1250 and printed $0.13, and the net of the two readings
+    // printed $0.13 too, where the assets are $0.12 and the net, 0.12491, is
+    // $0.12 (issue #2413).
+    it('nets the two sides before rounding, once at the places shown', async () => {
+      mockRates = { USD: 1, EUR: 0.5, GBP: 0.4 };
+      mockGetAll.mockResolvedValue([
+        { id: 'acc-1', name: 'Checking', accountType: 'CHECKING', accountSubType: null, currencyCode: 'USD', currentBalance: 0.1249, isClosed: false, canDelete: true },
+        { id: 'acc-eur', name: 'Euro', accountType: 'SAVINGS', accountSubType: null, currencyCode: 'EUR', currentBalance: 0.0001, isClosed: false, canDelete: true },
+        { id: 'acc-gbp', name: 'Sterling card', accountType: 'CREDIT_CARD', accountSubType: null, currencyCode: 'GBP', currentBalance: -0.0001, isClosed: false, canDelete: true },
+      ]);
+      render(<AccountsPage />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('summary-Total Assets')).toHaveTextContent('$0.12');
+      });
+      expect(screen.getByTestId('summary-Total Liabilities')).toHaveTextContent('$0.00');
+      expect(screen.getByTestId('summary-Net Worth')).toHaveTextContent('$0.12');
     });
 
     // Net worth is assets minus liabilities, so a hole in the liability side
@@ -1019,11 +1240,11 @@ describe('AccountsPage', () => {
       });
     });
 
-    it('handles brokerage with no portfolio summary (falls back to 0)', async () => {
+    it('handles brokerage with no portfolio valuation (falls back to 0)', async () => {
       mockGetAll.mockResolvedValue([
         { id: 'acc-b', name: 'Brokerage', accountType: 'INVESTMENT', accountSubType: 'INVESTMENT_BROKERAGE', currencyCode: 'USD', currentBalance: 9999, isClosed: false },
       ]);
-      mockGetPortfolioSummary.mockResolvedValue(null);
+      mockGetPortfolioValuation.mockResolvedValue(null);
       render(<AccountsPage />);
       await waitFor(() => {
         expect(screen.getByTestId('summary-Total Assets')).toHaveTextContent('$0.00');

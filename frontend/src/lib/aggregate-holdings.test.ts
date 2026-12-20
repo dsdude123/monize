@@ -44,6 +44,19 @@ describe('aggregateHoldingsBySecurity', () => {
     expect(result).toHaveLength(2);
   });
 
+  // INV-REPORT-005: the rollup is the exact sum, unrounded. Two accounts
+  // worth 1.00249 each are 2.00498 (which reads $2.00), not two four-place
+  // readings of 1.0025 (2.005, which reads $2.01).
+  it('rolls a security up exactly, without rounding each account first', () => {
+    const [row] = aggregateHoldingsBySecurity([
+      holding({ securityId: 's', accountId: 'a', marketValue: 1.00249, costBasis: 0.00001 }),
+      holding({ securityId: 's', accountId: 'b', marketValue: 1.00249, costBasis: 0.00001 }),
+    ]);
+    expect(row.marketValue).toBe(2.00498);
+    expect(row.costBasis).toBe(0.00002);
+    expect(row.gainLoss).toBe(2.00496);
+  });
+
   it('aggregates two holdings of the same security', () => {
     const h1 = holding({ id: 'h1', securityId: 'AAPL', accountId: 'acc-1', quantity: 10, costBasis: 1000, costBasisAccountCurrency: 1000, marketValue: 1100, gainLoss: 100, gainLossPercent: 10 });
     const h2 = holding({ id: 'h2', securityId: 'AAPL', accountId: 'acc-2', quantity: 5, costBasis: 500, costBasisAccountCurrency: 500, marketValue: 550, gainLoss: 50, gainLossPercent: 10 });
@@ -115,4 +128,26 @@ describe('aggregateHoldingsBySecurity', () => {
     expect(result[0].name).toBe('Apple Inc.');
     expect(result[0].currencyCode).toBe('USD');
   });
+
+  it('adds the accounts exactly, so the rollup is not a float sum (issue #2414)', () => {
+    // 1.0007 + 1.0143 is 2.0149999999999997 in doubles; the exact sum is 2.015.
+    const [rolled] = aggregateHoldingsBySecurity([
+      holding({ securityId: 'AAPL', marketValue: 1.0007, costBasis: 0.5, costBasisAccountCurrency: 0.5 }),
+      holding({ securityId: 'AAPL', accountId: 'acc-2', marketValue: 1.0143, costBasis: 0.5, costBasisAccountCurrency: 0.5 }),
+    ]);
+    expect(rolled.marketValue).toBe(2.015);
+    expect(rolled.costBasis).toBe(1);
+    expect(rolled.costBasisAccountCurrency).toBe(1);
+    expect(rolled.gainLoss).toBe(1.015);
+  });
+
+  it("adds the account-currency basis at the column scale, not the security's places", () => {
+    // A USD security in two BTC accounts: each basis has eight places.
+    const [rolled] = aggregateHoldingsBySecurity([
+      holding({ securityId: 'AAPL', currencyCode: 'USD', costBasisAccountCurrency: 0.00012345 }),
+      holding({ securityId: 'AAPL', accountId: 'acc-2', currencyCode: 'USD', costBasisAccountCurrency: 0.00000001 }),
+    ]);
+    expect(rolled.costBasisAccountCurrency).toBe(0.00012346);
+  });
 });
+

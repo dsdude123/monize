@@ -11,6 +11,8 @@ import {
   PostScheduledTransactionData,
   LoanProjectionAnchor,
   LoanOccurrencesProjection,
+  ScheduleAmountEstimate,
+  FrequencyType,
 } from '@/types/scheduled-transaction';
 import { dedupe, invalidateBalanceCaches, invalidateCache } from './apiCache';
 
@@ -20,8 +22,9 @@ type OccurrencePinData = Pick<
   'expectedOccurrenceDate' | 'expectedOverrideId'
 >;
 
-/** The most occurrences one loan projection prices (spec 8.5; the server's DTO bound). */
-export const LOAN_OCCURRENCES_MAX_COUNT = 60;
+// Defined beside the loan pricing helpers, which a pure module can import
+// without the API client; re-exported for the callers that ask the API.
+export { LOAN_OCCURRENCES_MAX_COUNT } from '@/lib/loan-occurrence';
 
 export const scheduledTransactionsApi = {
   // Create a new scheduled transaction
@@ -109,6 +112,28 @@ export const scheduledTransactionsApi = {
     const response = await apiClient.get<LoanOccurrencesProjection>(
       `/scheduled-transactions/${id}/loan-occurrences`,
       { params: { count } },
+    );
+    return response.data;
+  },
+
+  /**
+   * The estimate a schedule on `accountId` paying `payeeId` in `categoryId`
+   * would carry (issue #2096): the schedule form's preview, computed by the
+   * same server code as a saved schedule's. Not cached: every payment moves it.
+   */
+  // A transaction's estimate is matched on its payee and category, and is in
+  // the currency it is entered in (issue #2458); a transfer's on the account
+  // it transfers to (issue #2164).
+  getAmountEstimate: async (
+    accountId: string,
+    basis:
+      | { payeeId: string; categoryId: string; originalCurrencyCode?: string }
+      | { transferAccountId: string; frequency: FrequencyType },
+    nextDueDate?: string,
+  ): Promise<ScheduleAmountEstimate> => {
+    const response = await apiClient.get<ScheduleAmountEstimate>(
+      `/scheduled-transactions/amount-estimate/${accountId}`,
+      { params: { ...basis, ...(nextDueDate ? { nextDueDate } : {}) } },
     );
     return response.data;
   },

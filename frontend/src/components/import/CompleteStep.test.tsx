@@ -78,7 +78,7 @@ function createAccount(overrides: Partial<Account> = {}): Account {
     linkedAccountId: null, name: 'My Chequing', description: null, currencyCode: 'CAD',
     accountNumber: null, institution: null, institutionId: null, openingBalance: 0, currentBalance: 1000,
     creditLimit: null, interestRate: null, isClosed: false, closedDate: null,
-    isFavourite: false, favouriteSortOrder: 0, excludeFromNetWorth: false, paymentAmount: null, paymentFrequency: null, paymentStartDate: null,
+    isFavourite: false, favouriteSortOrder: 0, excludeFromNetWorth: false, isTaxAdvantaged: false, paymentAmount: null, paymentFrequency: null, paymentStartDate: null,
     sourceAccountId: null, principalCategoryId: null, interestCategoryId: null, overpaymentCategoryId: null, overpaymentMemo: null, overpaymentPayeeId: null, fxFeePercent: null,
     scheduledTransactionId: null, assetCategoryId: null, dateAcquired: null, linkedLoanAccountId: null,
     mortgageType: 'ANNUITY',
@@ -151,6 +151,40 @@ describe('CompleteStep', () => {
     expect(screen.getByText(/2 transactions/)).toBeInTheDocument();
   });
 
+  it('shows imported minus merged transfers and the server warnings (#2708)', () => {
+    render(<CompleteStep {...defaultProps} importResult={{ ...defaultProps.importResult, imported: 10, mergedTransfersDeleted: 3, warnings: ['No exchange rate for USD -> CAD'] }} />);
+    expect(screen.getByText(/7 transactions/)).toBeInTheDocument();
+    expect(screen.getByText('Check these rows')).toBeInTheDocument();
+    expect(screen.getByText('No exchange rate for USD -> CAD')).toBeInTheDocument();
+  });
+
+  it('shows no warnings block without warnings', () => {
+    render(<CompleteStep {...defaultProps} />);
+    expect(screen.queryByText('Check these rows')).not.toBeInTheDocument();
+  });
+
+  it('shows merged transfers and warnings per file in a bulk result', () => {
+    render(
+      <CompleteStep
+        {...defaultProps}
+        isBulkImport
+        importResult={null}
+        bulkImportResult={{
+          totalImported: 4, totalSkipped: 0, totalErrors: 0, categoriesCreated: 0, accountsCreated: 0,
+          payeesCreated: 0, securitiesCreated: 0,
+          fileResults: [{
+            fileName: 'a.qif', accountName: 'My Chequing', imported: 6, mergedTransfersDeleted: 2, skipped: 0,
+            errors: 0, errorMessages: [], warnings: ['w1', 'w2', 'w3', 'w4'],
+          }],
+        }}
+      />,
+    );
+    expect(screen.getByText(/My Chequing: 4 transactions/)).toBeInTheDocument();
+    expect(screen.getByText('Check these rows')).toBeInTheDocument();
+    expect(screen.getByText('w3')).toBeInTheDocument();
+    expect(screen.getByText('...and 1 more warning')).toBeInTheDocument();
+  });
+
   it('shows error messages when present in single import', () => {
     const result = {
       ...defaultProps.importResult!,
@@ -161,6 +195,34 @@ describe('CompleteStep', () => {
     expect(screen.getAllByText('Errors:').length).toBeGreaterThan(0);
     expect(screen.getByText('Row 5: Invalid date')).toBeInTheDocument();
     expect(screen.getByText('Row 12: Missing payee')).toBeInTheDocument();
+  });
+
+  it('names a multi-account QIF record by its line even when importFiles holds a previous CSV file', () => {
+    const result = {
+      ...defaultProps.importResult!,
+      skipped: 1,
+      skippedRows: [
+        {
+          date: '2026-01-15',
+          amount: 0,
+          currencyCode: 'USD',
+          payee: 'Store',
+          reason: 'unreadableAmountTransfer' as const,
+          rowNumber: 9,
+          rawAmount: 'abc',
+        },
+      ],
+    };
+    render(
+      <CompleteStep
+        {...defaultProps}
+        importFiles={[{ fileType: 'csv', fileName: 'old.csv', parsedData: { accountType: 'CHEQUING' } }] as any[]}
+        isMultiAccountImport
+        importResult={result}
+      />,
+    );
+    expect(screen.getByText(/Line 9, /)).toBeInTheDocument();
+    expect(screen.getByText(/may already exist from the other account's record/)).toBeInTheDocument();
   });
 
   it('lists the skipped rows of a single import', () => {
@@ -533,6 +595,128 @@ describe('CompleteStep', () => {
     expect(screen.getByText(/2 transactions/)).toBeInTheDocument();
   });
 
+  it('says how many rows were imported without the Transfer category the file named, and nothing when none were', () => {
+    const { unmount } = render(<CompleteStep {...defaultProps} />);
+    expect(screen.queryByText(/imported without a category/)).not.toBeInTheDocument();
+    unmount();
+    render(
+      <CompleteStep
+        {...defaultProps}
+        importResult={{ ...defaultProps.importResult!, categoriesNotFitting: 3 }}
+      />,
+    );
+    expect(screen.getByText(/3 transactions or split lines were imported without a category/)).toBeInTheDocument();
+  });
+
+  it('totals the rows left without a Transfer category across the files of a bulk import', () => {
+    render(
+      <CompleteStep
+        {...defaultProps}
+        importResult={null}
+        isBulkImport
+        bulkImportResult={{
+          totalImported: 5, totalSkipped: 0, totalErrors: 0,
+          categoriesCreated: 0, accountsCreated: 0, payeesCreated: 0, securitiesCreated: 0,
+          categoriesNotFitting: 4,
+          fileResults: [],
+        }}
+      />,
+    );
+    expect(screen.getByText(/4 transactions or split lines were imported without a category/)).toBeInTheDocument();
+  });
+
+  it('says how many distributions were imported without the non-Income category they mapped to, and nothing when none were', () => {
+    const { unmount } = render(<CompleteStep {...defaultProps} />);
+    expect(screen.queryByText(/without an income category/)).not.toBeInTheDocument();
+    unmount();
+    render(
+      <CompleteStep
+        {...defaultProps}
+        importResult={{ ...defaultProps.importResult!, incomeCategoriesNotFitting: 1 }}
+      />,
+    );
+    expect(
+      screen.getByText(/1 dividend, interest or capital gain payment was imported without an income category.*Choose an Income category on it/),
+    ).toBeInTheDocument();
+  });
+
+  it('totals the distributions left without an income category across the files of a bulk import', () => {
+    render(
+      <CompleteStep
+        {...defaultProps}
+        importResult={null}
+        isBulkImport
+        bulkImportResult={{
+          totalImported: 5, totalSkipped: 0, totalErrors: 0,
+          categoriesCreated: 0, accountsCreated: 0, payeesCreated: 0, securitiesCreated: 0,
+          incomeCategoriesNotFitting: 6,
+          fileResults: [],
+        }}
+      />,
+    );
+    expect(
+      screen.getByText(/6 dividend, interest or capital gain payments were imported without an income category/),
+    ).toBeInTheDocument();
+  });
+
+  it('says how many categories were put on a neutral tax line, single file and bulk, and nothing when none were', () => {
+    const { unmount } = render(<CompleteStep {...defaultProps} />);
+    expect(screen.queryByText(/tax schedule/)).not.toBeInTheDocument();
+    unmount();
+    const single = render(
+      <CompleteStep
+        {...defaultProps}
+        importResult={{ ...defaultProps.importResult!, neutralTaxLines: 1 }}
+      />,
+    );
+    expect(screen.getByText(/1 category has a tax schedule that Monize does not recognize/)).toBeInTheDocument();
+    single.unmount();
+    render(
+      <CompleteStep
+        {...defaultProps}
+        importResult={null}
+        isBulkImport
+        bulkImportResult={{
+          totalImported: 5, totalSkipped: 0, totalErrors: 0,
+          categoriesCreated: 0, accountsCreated: 0, payeesCreated: 0, securitiesCreated: 0,
+          neutralTaxLines: 3,
+          fileResults: [],
+        }}
+      />,
+    );
+    expect(screen.getByText(/3 categories have tax schedules that Monize does not recognize/)).toBeInTheDocument();
+  });
+
+  it('says how many stock option events had an amount it did not move, and nothing when none did', () => {
+    const { unmount } = render(<CompleteStep {...defaultProps} />);
+    expect(screen.queryByText(/stock option event/)).not.toBeInTheDocument();
+    unmount();
+    render(
+      <CompleteStep
+        {...defaultProps}
+        importResult={{ ...defaultProps.importResult!, optionEventsWithAmount: 1 }}
+      />,
+    );
+    expect(screen.getByText(/1 stock option event \(grant, vesting, exercise or expiry\) had an amount in the file/)).toBeInTheDocument();
+  });
+
+  it('totals the stock option events with an amount across the files of a bulk import', () => {
+    render(
+      <CompleteStep
+        {...defaultProps}
+        importResult={null}
+        isBulkImport
+        bulkImportResult={{
+          totalImported: 5, totalSkipped: 0, totalErrors: 0,
+          categoriesCreated: 0, accountsCreated: 0, payeesCreated: 0, securitiesCreated: 0,
+          optionEventsWithAmount: 3,
+          fileResults: [],
+        }}
+      />,
+    );
+    expect(screen.getByText(/3 stock option events \(grants, vesting, exercises or expiries\) had an amount in the file/)).toBeInTheDocument();
+  });
+
   it('shows how many bond purchases were imported without a series', () => {
     render(
       <CompleteStep
@@ -542,6 +726,23 @@ describe('CompleteStep', () => {
     );
     expect(
       screen.getByText(/2 bond purchases were imported without a series/),
+    ).toBeInTheDocument();
+  });
+
+  it('says how many possible duplicates were merged or replaced, and nothing when none were', () => {
+    const { unmount } = render(<CompleteStep {...defaultProps} />);
+    expect(screen.queryByText(/Possible duplicates:/)).not.toBeInTheDocument();
+    unmount();
+    render(
+      <CompleteStep
+        {...defaultProps}
+        importResult={{ ...defaultProps.importResult!, duplicatesMerged: 2, duplicatesReplaced: 1 }}
+      />,
+    );
+    expect(
+      screen.getByText(
+        'Possible duplicates: 2 merged into your existing transactions, 1 imported in place of the one you had.',
+      ),
     ).toBeInTheDocument();
   });
 

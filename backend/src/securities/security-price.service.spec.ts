@@ -1,5 +1,5 @@
-import { Not } from "typeorm";
 import { Logger, NotFoundException } from "@nestjs/common";
+import { In } from "typeorm";
 import {
   SecurityPriceService,
   settlePendingPriceWrites,
@@ -10,6 +10,7 @@ import {
   MAX_PRICE_HISTORY_ROWS,
 } from "./dto/price-history-query.dto";
 import { Security } from "./entities/security.entity";
+import { tradePriceInSecurityCurrencySql } from "./trade-price-currency.util";
 import { YahooFinanceService } from "./yahoo-finance.service";
 import { createTestProviderHealth } from "../test-helpers/provider-health-testing";
 import { ProviderHealthService } from "../provider-health/provider-health.service";
@@ -25,6 +26,10 @@ import {
   type FetchSyncMock,
 } from "../test-helpers/job-claim-testing";
 import { FetchSyncJob } from "../common/jobs/fetch-sync.service";
+import {
+  WAKE_SETTLE_MS,
+  WakeSettleService,
+} from "../common/jobs/wake-settle.service";
 
 jest.mock("../common/db/scoped-db", () =>
   jest.requireActual("../test-helpers/scoped-db-testing").scopedDbMockModule(),
@@ -39,6 +44,9 @@ describe("SecurityPriceService", () => {
   let securitiesRepository: Record<string, jest.Mock>;
   let userPreferenceRepository: Record<string, jest.Mock>;
   let dataSourceMock: Record<string, jest.Mock>;
+  let scopedDataSource: unknown;
+  /** The `html_table` provider double, so a spec can see what it was asked. */
+  let htmlTableProvider: { fetchQuote: jest.Mock };
   /** The SQL of the last single-price upsert the service issued. */
   function priceUpsertSql(): string {
     const call = scopedManagerQuery.mock.calls
@@ -397,14 +405,19 @@ describe("SecurityPriceService", () => {
         fetchEtfSectorWeightings: jest.fn().mockResolvedValue(null),
         getTradingDate: jest.fn(() => new Date()),
       }) as never;
+    htmlTableProvider = inertProvider("html_table") as unknown as {
+      fetchQuote: jest.Mock;
+    };
     const providers = new QuoteProviderRegistry(
       yahoo,
       msnFinanceService as never,
       inertProvider("lse"),
       inertProvider("deutsche_boerse"),
+      htmlTableProvider as never,
     );
 
     fetchSync = createFetchSyncMock();
+    scopedDataSource = dataSource;
     service = new SecurityPriceService(
       dataSource as never,
       netWorthService as never,
@@ -625,23 +638,61 @@ describe("SecurityPriceService", () => {
   });
 
   describe("getLastUpdateTime", () => {
-    it("returns the createdAt of the most recent price entry", async () => {
+    const mockLatestQuery = (row: unknown) => {
+      const qb = {
+        where: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        limit: jest.fn().mockReturnThis(),
+        getOne: jest.fn().mockResolvedValue(row),
+      };
+      securityPriceRepository.createQueryBuilder.mockReturnValue(qb);
+      return qb;
+    };
+
+    /**
+     * Issue #2385: a same-day refresh updates the row in place, so its
+     * `createdAt` stays at the day's first write. Answering from it put
+     * "6 hours ago" on the Investments page's Refresh button after a page load,
+     * while the automatic refresh had written a minute earlier.
+     */
+    it("answers with when a refresh last wrote, not when the row was created", async () => {
+      const createdAt = new Date("2025-06-01T14:30:00Z");
+      const refreshedAt = new Date("2025-06-01T20:29:00Z");
+      const qb = mockLatestQuery({ createdAt, refreshedAt });
+
+      const result = await service.getLastUpdateTime();
+
+      expect(result).toEqual(refreshedAt);
+      expect(qb.orderBy).toHaveBeenCalledWith(
+        "COALESCE(sp.refreshed_at, sp.created_at)",
+        "DESC",
+      );
+      expect(qb.limit).toHaveBeenCalledWith(1);
+    });
+
+    it("excludes bond-engine rows", async () => {
+      // A bond-engine row is written every day by accrual: it is not a quote
+      // provider's write, and counting it would hide a provider outage.
+      const qb = mockLatestQuery(null);
+
+      await service.getLastUpdateTime();
+
+      expect(qb.where).toHaveBeenCalledWith("sp.source <> :bondEngine", {
+        bondEngine: "bond_engine",
+      });
+    });
+
+    it("falls back to createdAt for a row no refresh wrote", async () => {
       const createdAt = new Date("2025-06-01T17:00:00Z");
-      securityPriceRepository.findOne.mockResolvedValue({ createdAt });
+      mockLatestQuery({ createdAt, refreshedAt: null });
 
       const result = await service.getLastUpdateTime();
 
       expect(result).toEqual(createdAt);
-      expect(securityPriceRepository.findOne).toHaveBeenCalledWith({
-        // A bond-engine row is written every day by accrual: it is not a quote
-        // provider's write, and counting it would hide a provider outage.
-        where: { source: Not("bond_engine") },
-        order: { createdAt: "DESC" },
-      });
     });
 
     it("returns null when no price entries exist", async () => {
-      securityPriceRepository.findOne.mockResolvedValue(null);
+      mockLatestQuery(null);
 
       const result = await service.getLastUpdateTime();
 
@@ -982,6 +1033,53 @@ describe("SecurityPriceService", () => {
 
       expect(result.failed).toBe(1);
       expect(result.results[0].error).toBe("Constraint violation");
+    });
+  });
+
+  describe("securities priced from a web page are grouped by the page", () => {
+    const onPage = (id: string, quoteUrl: string): Security =>
+      ({
+        ...mockSecurity,
+        id,
+        symbol: "ACME",
+        exchange: null,
+        quoteProvider: "html_table",
+        quoteUrl,
+      }) as Security;
+
+    it("asks each page, not one page for two owners' look-alike symbols", async () => {
+      securitiesRepository.find.mockResolvedValue([
+        onPage("sec-a", "https://one.example/prices"),
+        onPage("sec-b", "https://two.example/prices"),
+      ]);
+
+      await service.refreshAllPrices();
+
+      const asked = htmlTableProvider.fetchQuote.mock.calls
+        .map((call) => call[2]?.quoteUrl)
+        .sort();
+      expect(asked).toEqual([
+        "https://one.example/prices",
+        "https://two.example/prices",
+      ]);
+    });
+
+    it("still shares one fetch between securities naming the same page", async () => {
+      securitiesRepository.find.mockResolvedValue([
+        onPage("sec-a", "https://one.example/prices"),
+      ]);
+      await service.refreshAllPrices();
+      const forOne = htmlTableProvider.fetchQuote.mock.calls.length;
+      htmlTableProvider.fetchQuote.mockClear();
+
+      securitiesRepository.find.mockResolvedValue([
+        onPage("sec-a", "https://one.example/prices"),
+        onPage("sec-b", "https://one.example/prices"),
+      ]);
+      await service.refreshAllPrices();
+
+      expect(forOne).toBeGreaterThan(0);
+      expect(htmlTableProvider.fetchQuote).toHaveBeenCalledTimes(forOne);
     });
   });
 
@@ -1347,6 +1445,54 @@ describe("SecurityPriceService", () => {
       const result = await service.backfillHistoricalPrices();
 
       expect(result.totalSecurities).toBe(0);
+      expect(global.fetch).not.toHaveBeenCalled();
+    });
+
+    // #2931: an import backfills only the securities it named, and still
+    // reaches back to their first trade, which a one-year backfill would not.
+    it("scoped to securities, fetches only those and keeps the history back to their first trade", async () => {
+      securitiesRepository.find.mockResolvedValue([mockSecurity]);
+      dataSourceMock.query.mockResolvedValueOnce([
+        { security_id: "sec-1", earliest: "2015-03-02" },
+      ]);
+      const historicalData = makeYahooHistoricalResponse({
+        timestamps: [1748700000, 1748800000],
+        closes: [193.0, 194.0],
+      });
+      global.fetch = jest
+        .fn()
+        .mockResolvedValue(
+          createMockFetchResponse(historicalData),
+        ) as jest.Mock;
+      dataSourceMock.query.mockResolvedValue(undefined);
+
+      const result = await service.backfillHistoricalPrices(undefined, {
+        securityIds: new Set(["sec-1"]),
+      });
+
+      const [where] = securitiesRepository.find.mock.calls[0];
+      expect(where).toEqual({ where: { id: In(["sec-1"]) } });
+      const [earliestSql, earliestParams] = dataSourceMock.query.mock.calls[0];
+      expect(earliestSql).toContain("security_id = ANY($1)");
+      expect(earliestParams).toEqual([["sec-1"]]);
+      expect(result.totalSecurities).toBe(1);
+      const urls = (global.fetch as jest.Mock).mock.calls.map((c) =>
+        String(c[0]),
+      );
+      expect(urls.some((u) => u.includes("range=1y"))).toBe(true);
+      expect(urls.some((u) => u.includes("range=max"))).toBe(true);
+    });
+
+    it("scoped to no securities, reads and fetches nothing", async () => {
+      global.fetch = jest.fn() as jest.Mock;
+
+      const result = await service.backfillHistoricalPrices(undefined, {
+        securityIds: new Set(),
+      });
+
+      expect(result.totalSecurities).toBe(0);
+      expect(securitiesRepository.find).not.toHaveBeenCalled();
+      expect(dataSourceMock.query).not.toHaveBeenCalled();
       expect(global.fetch).not.toHaveBeenCalled();
     });
 
@@ -2168,7 +2314,10 @@ describe("SecurityPriceService", () => {
 
     /** `count` bars `stepDays` apart, ending a week ago so all are settled. */
     function timestamps(count: number, stepDays: number): number[] {
-      const end = Math.floor(Date.now() / 1000) - 7 * DAY;
+      // At 16:00 UTC, midday in New York under either offset, so a DST change
+      // inside the window cannot move a bar onto its neighbour's date.
+      const end =
+        Math.floor(Date.now() / 1000 / DAY) * DAY - 7 * DAY + 16 * 3600;
       return Array.from(
         { length: count },
         (_, i) => end - (count - 1 - i) * stepDays * DAY,
@@ -2263,7 +2412,11 @@ describe("SecurityPriceService", () => {
     const DAY = 24 * 60 * 60;
 
     function dailyResponse(count: number) {
-      const end = Math.floor(Date.now() / 1000) - DAY;
+      // Yesterday at 16:00 UTC, midday in New York under either offset. A bar
+      // at `now - k days` is dated in the exchange's zone, so between 04:00
+      // and 05:00 UTC a window spanning a DST change put two bars on one New
+      // York date and the dedupe dropped one.
+      const end = Math.floor(Date.now() / 1000 / DAY) * DAY - DAY + 16 * 3600;
       return makeYahooHistoricalResponse({
         timestamps: Array.from(
           { length: count },
@@ -2412,6 +2565,44 @@ describe("SecurityPriceService", () => {
   });
 
   describe("scheduledPriceRefresh", () => {
+    /** A detector whose clock has just jumped an overnight sleep. */
+    const justWoke = () => {
+      let now = 1_700_000_000_000;
+      const wake = new WakeSettleService(() => now);
+      now += 8 * 60 * 60_000;
+      return wake;
+    };
+
+    it("waits for the network to settle after a wake before taking the lease", async () => {
+      // A PC waking runs the overdue 17:00 cron in the same second the
+      // network adapter returns; every lookup failed with ENOTFOUND.
+      jest.useFakeTimers();
+      try {
+        securitiesRepository.find.mockResolvedValue([]);
+        const woken = new SecurityPriceService(
+          scopedDataSource as never,
+          netWorthService as never,
+          {} as never,
+          fetchSync as never,
+          justWoke(),
+        );
+
+        const run = woken.scheduledPriceRefresh();
+        await jest.advanceTimersByTimeAsync(WAKE_SETTLE_MS - 1);
+        expect(fetchSync.withLease).not.toHaveBeenCalled();
+
+        await jest.advanceTimersByTimeAsync(1);
+        await run;
+        expect(fetchSync.withLease).toHaveBeenCalledWith(
+          FetchSyncJob.SecurityPrices,
+          expect.any(Number),
+          expect.any(Function),
+        );
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it("calls refreshAllPrices", async () => {
       securitiesRepository.find.mockResolvedValue([]);
 
@@ -2576,6 +2767,160 @@ describe("SecurityPriceService", () => {
         .mockRejectedValue(new Error("Yahoo down"));
 
       await expect(service.scheduledPriceRefresh()).resolves.not.toThrow();
+    });
+  });
+
+  /**
+   * A coin trades every day and its Yahoo session is the UTC day, so with the
+   * weekday closing job alone Friday's, Saturday's and Sunday's bars all waited
+   * for Monday's run to settle. The weekend tick runs the same body over CRYPTO
+   * securities only, settling the previous UTC day each run; every other
+   * security is closed.
+   */
+  describe("scheduledWeekendCryptoRefresh", () => {
+    const coin: Security = {
+      ...mockSecurity,
+      id: "sec-coin",
+      symbol: "BTC-EUR",
+      name: "Bitcoin EUR",
+      securityType: "CRYPTO",
+      // Created before the lookup named CRYPTO: the type, not the exchange, is
+      // what selects it.
+      exchange: "CCC",
+      currencyCode: "EUR",
+    } as Security;
+
+    /** A repository that honours the `where` it is given, as the real one does. */
+    const seedFilteringRepository = () => {
+      securitiesRepository.find.mockImplementation(
+        async ({ where }: { where: Partial<Security> }) =>
+          [mockSecurity, coin].filter((s) =>
+            Object.entries(where).every(
+              ([key, value]) => s[key as keyof Security] === value,
+            ),
+          ),
+      );
+    };
+
+    const quotedSymbols = () =>
+      (global.fetch as jest.Mock).mock.calls
+        .map(([url]) => String(url))
+        .filter((url) => url.includes("range=1d"))
+        .map((url) =>
+          decodeURIComponent(url.split("/chart/")[1].split("?")[0]),
+        );
+
+    it("refreshes and settles only CRYPTO securities", async () => {
+      seedFilteringRepository();
+      global.fetch = jest
+        .fn()
+        .mockResolvedValue(
+          createMockFetchResponse(makeYahooChartResponse()),
+        ) as jest.Mock;
+
+      await service.scheduledWeekendCryptoRefresh();
+
+      // Both passes select through the scope, so the settlement covers exactly
+      // what the refresh did.
+      expect(securitiesRepository.find).toHaveBeenCalledTimes(2);
+      for (const [options] of securitiesRepository.find.mock.calls) {
+        expect(options).toEqual({
+          where: { isActive: true, securityType: "CRYPTO" },
+        });
+      }
+      expect(quotedSymbols()).toEqual(["BTC-EUR"]);
+    });
+
+    it("runs the quote refresh, then settlement, then the snapshot recalc, scoped to CRYPTO", async () => {
+      const order: string[] = [];
+      const refresh = jest
+        .spyOn(service, "refreshAllPrices")
+        .mockImplementation(async () => {
+          order.push("refresh");
+          return {
+            totalSecurities: 1,
+            updated: 1,
+            failed: 0,
+            skipped: 0,
+            results: [],
+            lastUpdated: new Date(),
+          };
+        });
+      const settle = jest
+        .spyOn(service, "settleDailyBars")
+        .mockImplementation(async () => {
+          order.push("settle");
+          return {
+            totalSecurities: 1,
+            securitiesSettled: 1,
+            barsSettled: 1,
+            failed: 0,
+          };
+        });
+      netWorthService.recalculateAllInvestmentSnapshots.mockImplementation(
+        async () => {
+          order.push("recalc");
+        },
+      );
+
+      await service.scheduledWeekendCryptoRefresh();
+
+      expect(refresh).toHaveBeenCalledWith({ securityType: "CRYPTO" });
+      expect(settle).toHaveBeenCalledWith({ securityType: "CRYPTO" });
+      expect(order).toEqual(["refresh", "settle", "recalc"]);
+    });
+
+    it("takes the same deployment-wide lease as the weekday run", async () => {
+      seedFilteringRepository();
+      // The refresh inside the lease quotes BTC-EUR; an unmocked fetch reaches
+      // the real provider and times the test out.
+      global.fetch = jest
+        .fn()
+        .mockResolvedValue(
+          createMockFetchResponse(makeYahooChartResponse()),
+        ) as jest.Mock;
+
+      await service.scheduledWeekendCryptoRefresh();
+
+      expect(fetchSync.withLease).toHaveBeenCalledWith(
+        FetchSyncJob.SecurityPrices,
+        expect.any(Number),
+        expect.any(Function),
+      );
+    });
+
+    it("does nothing when another replica holds the lease", async () => {
+      fetchSync.withLease.mockImplementation(async () => false);
+
+      await service.scheduledWeekendCryptoRefresh();
+
+      expect(securitiesRepository.find).not.toHaveBeenCalled();
+    });
+
+    it("does not throw when the refresh fails", async () => {
+      securitiesRepository.find.mockRejectedValue(new Error("DB down"));
+
+      await expect(
+        service.scheduledWeekendCryptoRefresh(),
+      ).resolves.not.toThrow();
+    });
+
+    // The weekday job is unchanged: every active security, crypto included,
+    // selected by `isActive` alone.
+    it("leaves the weekday run unscoped", async () => {
+      seedFilteringRepository();
+      global.fetch = jest
+        .fn()
+        .mockResolvedValue(
+          createMockFetchResponse(makeYahooChartResponse()),
+        ) as jest.Mock;
+
+      await service.scheduledPriceRefresh();
+
+      for (const [options] of securitiesRepository.find.mock.calls) {
+        expect(options).toEqual({ where: { isActive: true } });
+      }
+      expect(quotedSymbols().sort()).toEqual(["AAPL", "BTC-EUR"]);
     });
   });
 
@@ -3056,7 +3401,10 @@ describe("SecurityPriceService", () => {
           "reinvest_interest",
           "reinvest_capital_gain_short",
           "reinvest_capital_gain_long",
+          "reinvest_capital_gain_medium",
           "redeem",
+          "short_sell",
+          "buy_to_cover",
           "transfer_in",
           "transfer_out",
           // Not "bond_engine": a trade price is one lot's price, not the
@@ -3101,6 +3449,21 @@ describe("SecurityPriceService", () => {
 
       const upsertCall = dataSourceMock.query.mock.calls[1];
       expect(upsertCall[1][2]).toBe(150.123457);
+    });
+
+    // INV-PRICE-001: a cross-currency row at rate 1 is in the account's
+    // currency, so neither the average nor the source it names may read it.
+    // test/integration/transaction-price-currency.integration.spec.ts runs it.
+    it("averages and names its source from rows in the security's currency only", async () => {
+      dataSourceMock.query
+        .mockResolvedValueOnce([{ avg_price: null, latest_action: null }])
+        .mockResolvedValueOnce(undefined);
+
+      await service.upsertTransactionPrice("sec-1", "2025-06-01");
+
+      const [readSql] = dataSourceMock.query.mock.calls[0];
+      expect(readSql).toContain(tradePriceInSecurityCurrencySql("it"));
+      expect(readSql).toContain(tradePriceInSecurityCurrencySql("it2"));
     });
   });
 
@@ -3262,6 +3625,10 @@ describe("SecurityPriceService", () => {
 
       const sql = priceUpsertSql();
       expect(sql).toContain("ON CONFLICT (security_id, price_date) DO UPDATE");
+      // Stamped on the update branch too: the row a same-day refresh rewrites
+      // is the one the Refresh button's "x ago" is read from (#2385).
+      expect(sql).toContain("refreshed_at = EXCLUDED.refreshed_at");
+      expect(sql).toMatch(/\$9::TIMESTAMPTZ, NOW\(\)/);
       // The read-back is by the id the statement returned, so it cannot pick up
       // a different row.
       expect(sql).toContain("RETURNING id");
@@ -3617,7 +3984,8 @@ describe("SecurityPriceService", () => {
       const result = await service.backfillTransactionPrices();
 
       expect(result.processed).toBe(2);
-      expect(dataSourceMock.query).toHaveBeenCalledTimes(2);
+      // The read, one insert batch, and the INV-PRICE-001 cleanup.
+      expect(dataSourceMock.query).toHaveBeenCalledTimes(3);
       const insertCall = dataSourceMock.query.mock.calls[1];
       expect(insertCall[0]).toContain("INSERT INTO security_prices");
     });
@@ -3629,6 +3997,31 @@ describe("SecurityPriceService", () => {
 
       expect(result.processed).toBe(0);
       expect(result.created).toBe(0);
+    });
+
+    it("averages and names its source from rows in the security's currency only", async () => {
+      dataSourceMock.query.mockResolvedValueOnce([]);
+
+      await service.backfillTransactionPrices();
+
+      const [readSql] = dataSourceMock.query.mock.calls[0];
+      expect(readSql).toContain(tradePriceInSecurityCurrencySql("it"));
+      expect(readSql).toContain(tradePriceInSecurityCurrencySql("it2"));
+    });
+
+    it("removes a transaction-derived row whose day has trades but none in the security's currency", async () => {
+      dataSourceMock.query
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([[{ id: 7 }], 1]);
+
+      await service.backfillTransactionPrices();
+
+      const [deleteSql, params] = dataSourceMock.query.mock.calls[1];
+      expect(deleteSql).toContain("DELETE FROM security_prices");
+      expect(deleteSql).toMatch(/AND EXISTS[\s\S]*AND NOT EXISTS/);
+      expect(deleteSql).toContain(tradePriceInSecurityCurrencySql("it"));
+      expect(params[1]).not.toContain("manual");
+      expect(params[1]).not.toContain("bond_engine");
     });
   });
 

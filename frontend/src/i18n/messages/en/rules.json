@@ -4,7 +4,8 @@
     "subtitle": "Fill in tags, categories and payees automatically when a transaction is created or imported",
     "createButton": "Create rule",
     "loading": "Loading rules...",
-    "totalCount": "{count, plural, one {# rule} other {# rules}}"
+    "totalCount": "{count, plural, one {# rule} other {# rules}}",
+    "eyebrow": "Automation"
   },
   "empty": {
     "title": "No rules yet",
@@ -231,11 +232,17 @@
       "directionTo": "Expense: the money goes to another account",
       "directionFrom": "Income: the money comes from another account",
       "clearCategory": "Clear the category",
-      "clearCategoryHelp": "A transfer has no category. Turn this off to keep the category the transaction already has.",
+      "clearCategoryHelp": "Turn this off to keep the category the transaction already has, on both sides of the transfer.",
+      "convertCategory": "Category for the transfer (optional)",
       "splitPayee": "Payee of the transaction (optional)",
-      "splitHint": "Each part takes its amount from a capture in the patterns above, or takes the rest. The parts must add up to the amount of the transaction, otherwise the rule leaves it alone.",
-      "splitNoCaptures": "No capture is defined yet. Put a name in braces in a pattern above, for example PRINCIPAL: {example}, to use it as an amount here.",
+      "splitHint": "Each part takes a fixed amount, a percentage of the transaction, an amount from a capture in the patterns above, or the rest. The parts must add up to the amount of the transaction, otherwise the rule leaves it alone.",
+      "splitNoCaptures": "To take an amount from the text of the transaction, put a name in braces in a pattern above, for example PRINCIPAL: {example}, and choose it as the amount here.",
       "partAmountPlaceholder": "Choose the amount...",
+      "partFixed": "A fixed amount",
+      "partPercent": "A percentage of the transaction",
+      "partFixedValue": "Fixed amount",
+      "partPercentValue": "Percentage",
+      "partPercentSuffix": "%",
       "partRest": "The rest",
       "partAccount": "Account",
       "partPayee": "Payee of the other leg (optional)",
@@ -248,6 +255,8 @@
       "splitGuidePart1": "Part 1: {first} as a transfer to the loan account",
       "splitGuidePart2": "Part 2: {second} as the category “Loans: Interest”",
       "splitGuideResult": "Result for -1500,75: -1200,50 transferred to the loan account and -300,25 of interest expense.",
+      "splitGuideFixedTitle": "Without amounts in the text",
+      "splitGuideFixed": "Choose “A fixed amount” or “A percentage of the transaction” for a part and type the number, and “The rest” for the part that takes what is left. Percentages must add up to exactly 100% when every part is a percentage; otherwise they must add up to less than 100% and one part must take the rest. For example, for -150.00: 100.00 as Insurance, 30.00 as Fees and the rest, -20.00, as Other.",
       "splitGuideTip": "Tip: set a start date under “Active between” so older reconciled transactions are not changed, and use the Test panel before saving.",
       "convertGuide": "An expense becomes a transfer to the account you choose, and an income becomes a transfer from it. Only the balance of the other account changes. Tip: use “Active between” so older transactions are not changed.",
       "splitGuideName1": "principal",
@@ -277,7 +286,8 @@
         "interestCategory": "Interest category (optional)",
         "interestCategoryPlaceholder": "The loan's own interest category",
         "autoPostTitle": "The loan's scheduled payment posts itself",
-        "autoPostBody": "Automatic posting is on for this loan's scheduled payment, so it and the bank debit this rule settles would both pay the same installment. Turn off automatic posting on the scheduled payment."
+        "autoPostBody": "Automatic posting is on for this loan's scheduled payment, so it and the bank debit this rule settles would both pay the same installment. Turn off automatic posting on the scheduled payment.",
+        "autoPostBodyOccurrence": "An upcoming installment of this loan's scheduled payment is set to post itself, so it and the bank debit this rule settles could both pay it. Turn off automatic posting for that installment in Edit Occurrence."
       }
     },
     "actionTypes": {
@@ -347,6 +357,7 @@
         "UNKNOWN_CAPTURE": "This uses a capture that no condition of this rule defines.",
         "LOOKS_LIKE_REGEX": "Regular expressions are not supported: | \\ and short bracket classes like [xy] are matched as plain characters, so a pattern written as a regex never matches what was meant. To match one of several texts, add a group of “Any of these” and put one condition in it for each text.",
         "PATTERN_WITHOUT_WILDCARD": "Without a * this pattern must equal the whole text. Use the operator “is” for the whole text, “contains” for a part of it, or put * around the text, for example *coffee*.",
+        "SPLIT_PERCENT_TOTAL": "The percentages must add up to exactly 100% when every part is a percentage. Otherwise they must add up to less than 100% and one part must take the rest.",
         "REFERENCE_NOT_FOUND": "An item chosen here no longer exists. Choose another.",
         "NAME_REQUIRED": "Enter a name for the rule.",
         "UNKNOWN": "This part is not valid."
@@ -456,7 +467,7 @@
     },
     "skipReasons": {
       "reconciled_locked": "it is reconciled and locked",
-      "transfer_leg_category": "it is a transfer, which has no category",
+      "transfer_category_on_category_row": "it is not a transfer, and a Transfer category goes only on a transfer",
       "split_category": "it is split, so the category belongs to the splits",
       "cross_owner_transfer_payee": "it is a transfer to another owner, whose payee this rule may not change",
       "empty_render": "the text of an action came out empty for it",
@@ -471,6 +482,7 @@
       "transfer_account_unavailable": "the transfer account is not available (it was deleted or is not yours)",
       "transfer_currency_mismatch": "the transfer account uses another currency",
       "split_amount_unparseable": "an amount in its text could not be read as a number",
+      "split_amount_precision": "an amount has more decimal places than its currency carries",
       "split_sum_mismatch": "the parts do not add up to its amount",
       "split_too_few_parts": "fewer than two parts are left once zero amounts are dropped",
       "row_from_scheduled_posting": "it was posted from the loan's scheduled payment, which already paid the installment",
@@ -516,6 +528,7 @@
     },
     "errors": {
       "PREVIEW_CHANGED": "The transactions or the rule changed since the preview. Review the new preview and run again.",
+      "PREVIEW_CHANGED_TARGET_ACCOUNT": "An account this rule moves money into was closed or removed since the preview. Review the new preview and run again.",
       "RUN_TOO_LARGE": "This run changes too many transactions to be undone in one step. Narrow the accounts or the dates and try again.",
       "INVALID_RULE": "This rule is not valid, so it cannot be run. Open it and repair it first.",
       "DATE_RANGE_INVALID": "The start date must not be after the end date.",

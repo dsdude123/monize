@@ -7,6 +7,7 @@ import { compareMigrationFilenames } from "@/common/db/migration-filename";
 import { DEFAULT_APP_USER } from "@/common/db/rls-config";
 
 import { applyProductionConstraints } from "./schema-constraints";
+import { installInvestmentCommissionCheck } from "./investment-commission-check";
 
 /**
  * RLS task T1: make the integration harness look like a real database.
@@ -236,9 +237,16 @@ export function declaredPolicyTables(rawSql: string): string[] {
  * timestamps (C5) would pass without testing anything.
  *
  * The DDL is read from `schema.sql` rather than rebuilt from a list here, so a
- * table that gains a trigger gains it in the harness too.
+ * table that gains a trigger gains it in the harness too, with its `WHEN`
+ * condition (email_receipts keeps `updated_at` on a delivery scan mark). A
+ * condition holding parentheses of its own is not read: write it without.
  */
-function updatedAtTriggers(): { trigger: string; table: string }[] {
+function updatedAtTriggers(): {
+  trigger: string;
+  table: string;
+  /** The trigger's `WHEN (...)` condition, when schema.sql gives it one. */
+  when: string | null;
+}[] {
   if (!fs.existsSync(SCHEMA_SQL)) {
     throw new Error(`Schema not found at ${SCHEMA_SQL}`);
   }
@@ -247,11 +255,12 @@ function updatedAtTriggers(): { trigger: string; table: string }[] {
   // Whitespace-tolerant: schema.sql has these in both one-line and multi-line
   // form, and the two are otherwise identical.
   const pattern =
-    /CREATE\s+TRIGGER\s+(\w+)\s+BEFORE\s+UPDATE\s+ON\s+(\w+)\s+FOR\s+EACH\s+ROW\s+EXECUTE\s+(?:FUNCTION|PROCEDURE)\s+update_updated_at_column\(\)/gi;
+    /CREATE\s+TRIGGER\s+(\w+)\s+BEFORE\s+UPDATE\s+ON\s+(\w+)\s+FOR\s+EACH\s+ROW\s+(?:WHEN\s*\(([^()]*)\)\s+)?EXECUTE\s+(?:FUNCTION|PROCEDURE)\s+update_updated_at_column\(\)/gi;
 
   const triggers = [...sql.matchAll(pattern)].map((m) => ({
     trigger: m[1],
     table: m[2],
+    when: m[3]?.trim() ?? null,
   }));
 
   if (triggers.length === 0) {
@@ -385,6 +394,12 @@ export async function applyRlsPolicies(
     }
   }
 
+  // 2a. The commit check of INV-CHARGE-001. The migration that installs its
+  //     triggers defines a function, so the loop above applied it; installed
+  //     again here, idempotently, so a suite that removed them to reproduce a
+  //     previous-release write starts with them in place.
+  await installInvestmentCommissionCheck(dataSource);
+
   // 2b. Re-apply the grants, for the same reason db-migrate does: step 1 ran
   //     before the migrations, so EXECUTE on a function one of them creates (and
   //     revokes from PUBLIC) was granted to nothing. An enforcement spec calling
@@ -423,11 +438,18 @@ export async function applyRlsPolicies(
     );
   }
 
-  // 4. Behavioural triggers, which synchronize never creates either. Applied after
-  //    the policies because one of them (136's tombstone recorder) is SECURITY
-  //    DEFINER and its own migration is already in the set above; re-applying is a
-  //    no-op by the idempotency rule every migration follows.
+  // 4. Behavioural triggers, which synchronize never creates either. A trigger
+  //    migration defines its trigger function, so the pass above has normally
+  //    applied it already, in its filename position; it is skipped here rather
+  //    than run again out of order. Re-running it is not a no-op once a later
+  //    migration redefines a function it creates: running
+  //    20261201213205_investment_charges.sql again would put back its
+  //    `investment_action_takes_charges` list over the one
+  //    20261211184117_money_activities_take_charges.sql replaced it with, as a
+  //    deployed database, which applies each file once, never would.
+  const applied = new Set(migrations);
   for (const file of findTriggerMigrations()) {
+    if (applied.has(file)) continue;
     try {
       await dataSource.query(fs.readFileSync(file, "utf8"));
     } catch (err) {
@@ -439,7 +461,7 @@ export async function applyRlsPolicies(
   }
 
   // 5. The updated_at triggers, which synchronize never creates.
-  for (const { trigger, table } of updatedAtTriggers()) {
+  for (const { trigger, table, when } of updatedAtTriggers()) {
     // Skip a table the entities do not produce -- the harness synchronizes from
     // entity metadata, so schema.sql can legitimately be ahead of it.
     const [{ exists: tableExists }] = await dataSource.query(
@@ -451,7 +473,8 @@ export async function applyRlsPolicies(
     await dataSource.query(`DROP TRIGGER IF EXISTS "${trigger}" ON "${table}"`);
     await dataSource.query(
       `CREATE TRIGGER "${trigger}" BEFORE UPDATE ON "${table}"
-       FOR EACH ROW EXECUTE FUNCTION update_updated_at_column()`,
+       FOR EACH ROW ${when === null ? "" : `WHEN (${when})`}
+       EXECUTE FUNCTION update_updated_at_column()`,
     );
   }
 

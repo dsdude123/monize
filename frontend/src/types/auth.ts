@@ -1,4 +1,5 @@
 import type { ColorTheme } from '@/lib/color-themes';
+import type { UiStyle } from '@/lib/ui-styles';
 import type { MapProvider } from '@/lib/contact-links';
 import type { HiddenTableColumns } from '@/lib/hidden-columns';
 import type { ViewDefaults } from '@/lib/view-defaults';
@@ -163,11 +164,19 @@ export interface UserPreferences {
   numberFormat: string; // 'browser' = use browser locale
   theme: 'light' | 'dark' | 'system';
   colorTheme: ColorTheme;
+  uiStyle: UiStyle;
   timezone: string; // 'browser' = use browser timezone
   notificationEmail: boolean;
   twoFactorEnabled: boolean;
   gettingStartedDismissed: boolean;
   weekStartsOn: number; // 0=Sunday, 1=Monday, ..., 6=Saturday
+  /**
+   * The month (1-12) and day (1-31) a tax year starts on; the server clamps
+   * the day to the month's length. Optional: a preferences copy cached before
+   * the fields existed has none, which reads as 1 January.
+   */
+  taxYearStartMonth?: number;
+  taxYearStartDay?: number;
   budgetDigestEnabled: boolean;
   budgetDigestDay: 'MONDAY' | 'FRIDAY';
   favouriteReportIds: string[];
@@ -185,6 +194,7 @@ export interface UserPreferences {
   defaultMapProvider: MapProvider;
   recentTransactionsLimit: number;
   aiBubbleEnabled: boolean;
+  aiTriviaEnabled: boolean;
   showWhatsNew: boolean;
   /**
    * Strict reconciled lock. False (the default) keeps Money's behaviour: the
@@ -194,6 +204,8 @@ export interface UserPreferences {
    * RECONCILED -- so the way to make one is to turn this off in Settings.
    */
   lockReconciledTransactions: boolean;
+  /** Opt-in: a linked investment cash row takes the transaction's description as its payee. */
+  investmentDescriptionAsCashPayee: boolean;
   /**
    * Opt-in: look up a new payee's website, address, email and phone through
    * the configured AI provider (prefilled for review in the payee form;
@@ -315,15 +327,22 @@ export interface UpdatePreferencesData {
   numberFormat?: string;
   theme?: 'light' | 'dark' | 'system';
   colorTheme?: ColorTheme;
+  uiStyle?: UiStyle;
   timezone?: string;
   notificationEmail?: boolean;
   gettingStartedDismissed?: boolean;
   weekStartsOn?: number;
+  taxYearStartMonth?: number;
+  taxYearStartDay?: number;
   budgetDigestEnabled?: boolean;
   budgetDigestDay?: 'MONDAY' | 'FRIDAY';
   favouriteReportIds?: string[];
   dashboardWidgets?: string[];
-  dashboardWidgetConfig?: Record<string, Record<string, unknown>>;
+  /**
+   * Merged by widget id on the server: a slice sent replaces that widget's
+   * slice, `null` removes it, and a slice not sent is kept.
+   */
+  dashboardWidgetConfig?: Record<string, Record<string, unknown> | null>;
   hiddenTableColumns?: HiddenTableColumns;
   viewDefaults?: ViewDefaults;
   showCreatedAt?: boolean;
@@ -333,8 +352,10 @@ export interface UpdatePreferencesData {
   defaultMapProvider?: MapProvider;
   recentTransactionsLimit?: number;
   aiBubbleEnabled?: boolean;
+  aiTriviaEnabled?: boolean;
   showWhatsNew?: boolean;
   lockReconciledTransactions?: boolean;
+  investmentDescriptionAsCashPayee?: boolean;
   payeeContactLookupEnabled?: boolean;
   language?: string;
 }
@@ -358,7 +379,8 @@ export interface PersonalAccessToken {
 export interface CreatePatData {
   name: string;
   scopes?: string;
-  expiresAt?: string;
+  /** Omitted: the server's 90-day default. `null`: never expires. */
+  expiresAt?: string | null;
 }
 
 export interface CreatePatResponse extends PersonalAccessToken {

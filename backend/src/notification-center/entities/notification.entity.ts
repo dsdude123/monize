@@ -68,6 +68,9 @@ export enum NotificationType {
   BANK_SYNC_CONSENT_EXPIRED = "BANK_SYNC_CONSENT_EXPIRED",
   BANK_SYNC_FAILED = "BANK_SYNC_FAILED",
   BANK_SYNC_IMPORTED = "BANK_SYNC_IMPORTED",
+  // The daily sync held possible duplicates back for the person to decide
+  // (docs/specs/import-duplicate-review.md section 4).
+  BANK_SYNC_DUPLICATES_HELD = "BANK_SYNC_DUPLICATES_HELD",
   // The email-receipts inbox holds messages that need the owner (EMAIL_RECEIPTS
   // category): some have no profile (`no_parser`), some have a profile that did
   // not recognise them (`parse_failed`). One row per (count of the first, count of
@@ -99,6 +102,12 @@ export enum NotificationType {
   // per reset date via the dedupe key (`pdr:reset:...`). See
   // `docs/specs/payroll-deductions.md` section 5.4.
   PAYROLL_DEDUCTION_RESET_DUE = "PAYROLL_DEDUCTION_RESET_DUE",
+  // Who can reach the account changed (SECURITY category): an OAuth client was
+  // granted access (one per grant), or an MCP credential answered the AI chat
+  // relay for the first time (one per credential). See
+  // `docs/specs/security-notifications.md`.
+  OAUTH_CLIENT_AUTHORIZED = "OAUTH_CLIENT_AUTHORIZED",
+  RELAY_CREDENTIAL_FIRST_USE = "RELAY_CREDENTIAL_FIRST_USE",
 }
 
 /**
@@ -165,6 +174,9 @@ export enum NotificationCategory {
   BONDS = "BONDS",
   AI_REVIEW = "AI_REVIEW",
   WARRANTIES = "WARRANTIES",
+  // A change in who can access the account (a new OAuth grant, a first-use
+  // relay credential). Important and infrequent, so it interrupts by default.
+  SECURITY = "SECURITY",
 }
 
 /**
@@ -189,6 +201,7 @@ export const BANK_SYNC_NOTIFICATION_TYPES: readonly NotificationType[] = [
   NotificationType.BANK_SYNC_CONSENT_EXPIRING,
   NotificationType.BANK_SYNC_CONSENT_EXPIRED,
   NotificationType.BANK_SYNC_FAILED,
+  NotificationType.BANK_SYNC_DUPLICATES_HELD,
 ];
 export const BANK_SYNC_ACTIVITY_NOTIFICATION_TYPES: readonly NotificationType[] =
   [NotificationType.BANK_SYNC_IMPORTED];
@@ -210,6 +223,10 @@ export const AI_REVIEW_NOTIFICATION_TYPES: readonly NotificationType[] = [
 export const WARRANTY_NOTIFICATION_TYPES: readonly NotificationType[] = [
   NotificationType.WARRANTY_EXPIRING,
   NotificationType.WARRANTY_EXPIRES_TODAY,
+];
+export const SECURITY_NOTIFICATION_TYPES: readonly NotificationType[] = [
+  NotificationType.OAUTH_CLIENT_AUTHORIZED,
+  NotificationType.RELAY_CREDENTIAL_FIRST_USE,
 ];
 
 /**
@@ -269,6 +286,9 @@ export function notificationCategoryOf(
   }
   if (WARRANTY_NOTIFICATION_TYPES.includes(type)) {
     return NotificationCategory.WARRANTIES;
+  }
+  if (SECURITY_NOTIFICATION_TYPES.includes(type)) {
+    return NotificationCategory.SECURITY;
   }
   return NotificationCategory.BUDGETS;
 }

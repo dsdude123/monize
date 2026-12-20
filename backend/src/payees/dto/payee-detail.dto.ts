@@ -1,4 +1,5 @@
 import { Payee } from "../entities/payee.entity";
+import { LargestMissingRates } from "../../built-in-reports/largest-transaction-fx";
 
 /**
  * One account the payee has been transacted from. `total` is the signed sum of
@@ -14,6 +15,18 @@ export interface PayeeAccountBreakdownRow {
   transactionCount: number;
   total: number;
   lastTransactionDate: string | null;
+  /** The reader's reporting currency, which `convertedTotal` is in. */
+  convertedCurrency: string;
+  /**
+   * `total` with each part at its own settled rate or the market rate on its
+   * own date (issue #2106); null while a part has no admissible rate.
+   */
+  convertedTotal: number | null;
+  /**
+   * Provisional transfer legs (an imported estimate of what the other account
+   * received or sent) inside `total`; above 0 the panel says so.
+   */
+  provisionalCount: number;
 }
 
 /** The payee's single largest transaction by absolute amount, linked from the page. */
@@ -52,7 +65,10 @@ export interface PayeeDetailDto {
   payee: Payee;
   stats: PayeeDetailStats;
   accounts: PayeeAccountBreakdownRow[];
+  /** Largest in the reporting currency; null when none, or when a rate is missing. */
   largestTransaction: PayeeLargestTransaction | null;
+  /** The currencies without a rate that made `largestTransaction` unknown. */
+  largestTransactionMissingRates: LargestMissingRates | null;
   /** Loan accounts that designate this payee as their overpayment payee. */
   overpaymentForAccounts: { accountId: string; accountName: string }[];
 }

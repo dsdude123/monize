@@ -600,7 +600,7 @@ describe("mapCategories", () => {
   });
 
   describe("income classification", () => {
-    it("reads lType directly", () => {
+    it("files each category by its root, which its typed categories decide", () => {
       const result = mapCategories(
         tree([
           mnyCategory({
@@ -634,7 +634,7 @@ describe("mapCategories", () => {
       expect(result.warnings).toEqual([]);
     });
 
-    it("walks to the root ancestor when lType is outside the known set", () => {
+    it("settles untyped roots by the income root's name and says so", () => {
       const result = mapCategories(
         tree([
           mnyCategory({
@@ -660,6 +660,273 @@ describe("mapCategories", () => {
       expect(
         result.warnings.filter((w) => w.code === "categoryTypeInferred"),
       ).toHaveLength(2);
+    });
+  });
+
+  describe("a German file's roots (issue #2975)", () => {
+    // The tree German Money 2000 seeds: roots named EINNAHMEN / AUSGABEN, an
+    // interest category with no type of its own, and insurance filed under
+    // Ausgaben with an income type.
+    const germanTree = () =>
+      referenceData({
+        categories: [
+          mnyCategory({
+            handle: 131,
+            name: "AUSGABEN",
+            level: 0,
+            parent: null,
+            categoryType: -1,
+          }),
+          mnyCategory({
+            handle: 130,
+            name: "EINNAHMEN",
+            level: 0,
+            parent: null,
+            categoryType: -1,
+          }),
+          mnyCategory({
+            handle: 132,
+            name: "Eink. aus Kap.-Anlagen",
+            level: 1,
+            parent: 130,
+            categoryType: 3,
+          }),
+          mnyCategory({
+            handle: 204,
+            name: "Versicherung",
+            level: 1,
+            parent: 131,
+            categoryType: 3,
+          }),
+          mnyCategory({
+            handle: 259,
+            name: "Wohnung",
+            level: 1,
+            parent: 131,
+            categoryType: 0,
+          }),
+          mnyCategory({
+            handle: 264,
+            name: "Versicherungen",
+            level: 1,
+            parent: 131,
+            categoryType: 0,
+          }),
+          mnyCategory({
+            handle: 256,
+            name: "Zins",
+            level: 2,
+            parent: 132,
+            categoryType: -1,
+          }),
+        ],
+      });
+
+    it("files an untyped category under Einnahmen as income", () => {
+      const result = mapCategories(germanTree(), null);
+
+      expect(result.byHandle.get(256)).toMatchObject({
+        fullName: "Eink. aus Kap.-Anlagen:Zins",
+        isIncome: true,
+      });
+      expect(
+        result.warnings.filter((w) => w.code === "categoryTypeInferred"),
+      ).toEqual([
+        { code: "categoryTypeInferred", subject: "Zins", detail: "lType=-1" },
+      ]);
+    });
+
+    it("files a category by the root it hangs from, not a stray lType, and says so", () => {
+      const result = mapCategories(germanTree(), null);
+
+      expect(result.byHandle.get(204)!.isIncome).toBe(false);
+      expect(result.byHandle.get(132)!.isIncome).toBe(true);
+      expect(
+        result.warnings.filter((w) => w.code === "categoryTypeOverridden"),
+      ).toEqual([
+        {
+          code: "categoryTypeOverridden",
+          subject: "Versicherung",
+          detail: "lType=3",
+        },
+      ]);
+    });
+
+    it("says so when an implied parent's own type is overruled too", () => {
+      // Only a subcategory of Versicherung is referenced, so Versicherung is
+      // brought in as its parent: it is still overruled by Ausgaben.
+      const base = germanTree();
+      const result = mapCategories(
+        {
+          ...base,
+          categories: [
+            ...base.categories,
+            mnyCategory({
+              handle: 205,
+              name: "Haftpflicht",
+              level: 2,
+              parent: 204,
+              categoryType: 0,
+            }),
+          ],
+        },
+        new Set([205]),
+      );
+
+      expect(
+        result.categories.find((c) => c.fullName === "Versicherung"),
+      ).toMatchObject({ isIncome: false });
+      expect(
+        result.warnings.filter((w) => w.code === "categoryTypeOverridden"),
+      ).toEqual([
+        {
+          code: "categoryTypeOverridden",
+          subject: "Versicherung",
+          detail: "lType=3",
+        },
+      ]);
+    });
+
+    it("gives an implied parent under Einnahmen the income flag", () => {
+      const result = mapCategories(germanTree(), new Set([256]));
+
+      expect(
+        result.categories.find((c) => c.fullName === "Eink. aus Kap.-Anlagen"),
+      ).toMatchObject({ isIncome: true });
+    });
+  });
+
+  describe("a root its typed categories leave open", () => {
+    const root = (handle: number, name: string) =>
+      mnyCategory({ handle, name, level: 0, parent: null, categoryType: -1 });
+    const child = (handle: number, parent: number, categoryType: number) =>
+      mnyCategory({
+        handle,
+        name: `C${handle}`,
+        level: 1,
+        parent,
+        categoryType,
+      });
+    const incomeOf = (
+      categories: ReturnType<typeof mnyCategory>[],
+      handles: number[],
+    ) => {
+      const result = mapCategories(referenceData({ categories }), null);
+      return handles.map((handle) => result.byHandle.get(handle)!.isIncome);
+    };
+
+    it("is settled by a localised income root's name", () => {
+      // German and Spanish files whose income categories carry no type.
+      expect(
+        incomeOf(
+          [
+            root(1, "EINNAHMEN"),
+            root(2, "AUSGABEN"),
+            child(10, 1, -1),
+            child(20, 2, -1),
+          ],
+          [10, 20],
+        ),
+      ).toEqual([true, false]);
+      expect(
+        incomeOf(
+          [root(1, "INGRESOS"), root(2, "GASTOS"), child(10, 1, -1)],
+          [10],
+        ),
+      ).toEqual([true]);
+    });
+
+    it("is the opposite of the other root when that one is decided", () => {
+      // A French file: no name to go on, but DÉPENSES is plainly expense.
+      expect(
+        incomeOf(
+          [
+            root(1, "REVENUS"),
+            root(2, "DÉPENSES"),
+            child(10, 1, -1),
+            child(20, 2, 0),
+            child(21, 2, 1),
+          ],
+          [10, 20],
+        ),
+      ).toEqual([true, false]);
+    });
+
+    it("is not turned by a lone crossover among untyped categories", () => {
+      // One income-typed category in an expense root of untyped ones: a
+      // single vote decides nothing, so the root is the opposite of INCOME.
+      const categories = [
+        root(1, "INCOME"),
+        root(2, "EXPENSE"),
+        child(10, 1, 2),
+        child(11, 1, 3),
+        child(20, 2, 3),
+        child(21, 2, -1),
+        child(22, 2, -1),
+      ];
+
+      expect(incomeOf(categories, [20, 21, 22])).toEqual([false, false, false]);
+    });
+
+    it("is settled by Money's root handle when its name is not known", () => {
+      // A French file whose categories carry no type: neither name is
+      // listed, but Money's income root is hcat 130 in every file measured.
+      expect(
+        incomeOf(
+          [
+            root(130, "REVENUS"),
+            root(131, "DÉPENSES"),
+            child(10, 130, -1),
+            child(20, 131, -1),
+          ],
+          [10, 20],
+        ),
+      ).toEqual([true, false]);
+    });
+
+    it("lets the handles decide when the votes put both roots on one side", () => {
+      // An expense root pruned to two income-typed crossovers votes income,
+      // as the income root does; Money has one root of each.
+      const categories = [
+        root(130, "EINNAHMEN"),
+        root(131, "AUSGABEN"),
+        child(10, 130, 2),
+        child(11, 130, 3),
+        child(20, 131, 3),
+        child(21, 131, 3),
+        child(22, 131, -1),
+      ];
+
+      expect(incomeOf(categories, [10, 20, 22])).toEqual([true, false, false]);
+    });
+
+    it("decides neither root when both land on one side and the handles cannot say", () => {
+      const categories = [
+        root(1, "REVENUS"),
+        root(2, "DÉPENSES"),
+        child(10, 1, 2),
+        child(11, 1, 3),
+        child(20, 2, 3),
+        child(21, 2, 3),
+        child(22, 2, 0),
+      ];
+
+      // Each category's own type answers.
+      expect(incomeOf(categories, [10, 20, 22])).toEqual([true, true, false]);
+    });
+
+    it("leaves each category its own type when no root can be decided", () => {
+      expect(
+        incomeOf(
+          [
+            root(1, "REVENUS"),
+            root(2, "DÉPENSES"),
+            child(10, 1, 3),
+            child(20, 2, 0),
+          ],
+          [10, 20],
+        ),
+      ).toEqual([true, false]);
     });
   });
 
@@ -871,6 +1138,134 @@ describe("mapPayees", () => {
     );
 
     expect(result.payees[0].name).toBe("Costco");
+  });
+
+  describe("abbreviations (PAY.szAls)", () => {
+    it("strips angle brackets as a form would, so the writer checks the stored spelling", () => {
+      const result = mapPayees(
+        [
+          mnyPayee({ handle: 1, name: "Home Depot", abbreviation: "<h>d" }),
+          mnyPayee({ handle: 2, name: "Costco", abbreviation: "<>" }),
+        ],
+        null,
+      );
+
+      expect(result.payees).toEqual([
+        { handle: 1, name: "Home Depot", abbreviations: ["hd"] },
+        { handle: 2, name: "Costco" },
+      ]);
+    });
+
+    it("splits a szAls holding a comma into codes, as the payee form would", () => {
+      const result = mapPayees(
+        [mnyPayee({ handle: 1, name: "Home Depot", abbreviation: "H,D" })],
+        null,
+      );
+
+      expect(result.payees[0].abbreviations).toEqual(["H", "D"]);
+    });
+
+    it("warns for each code past ten when same-name payees pool theirs", () => {
+      const result = mapPayees(
+        Array.from({ length: 11 }, (_, i) =>
+          mnyPayee({ handle: i + 1, name: "Shop", abbreviation: `s${i + 1}` }),
+        ),
+        null,
+      );
+
+      expect(result.payees[0].abbreviations).toHaveLength(10);
+      expect(result.warnings).toEqual([
+        {
+          code: "payeeAbbreviationLimit",
+          subject: "Shop",
+          detail: "szAls=s11",
+        },
+      ]);
+    });
+
+    it("carries a payee's abbreviation, and leaves a payee without one alone", () => {
+      const result = mapPayees(
+        [
+          mnyPayee({ handle: 1, name: "Home Depot", abbreviation: "HD" }),
+          mnyPayee({ handle: 2, name: "Costco" }),
+        ],
+        null,
+      );
+
+      expect(result.payees).toEqual([
+        { handle: 1, name: "Home Depot", abbreviations: ["HD"] },
+        { handle: 2, name: "Costco" },
+      ]);
+      expect(result.warnings).toEqual([]);
+    });
+
+    it("keeps a code two payees share on the lowest hpay, warning for the other", () => {
+      const result = mapPayees(
+        [
+          mnyPayee({ handle: 9, name: "Hardware Hut", abbreviation: "hd" }),
+          mnyPayee({ handle: 3, name: "Home Depot", abbreviation: "HD" }),
+        ],
+        null,
+      );
+
+      const byName = new Map(result.payees.map((p) => [p.name, p]));
+      expect(byName.get("Home Depot")?.abbreviations).toEqual(["HD"]);
+      expect(byName.get("Hardware Hut")?.abbreviations).toBeUndefined();
+      expect(result.warnings).toEqual([
+        {
+          code: "duplicatePayeeAbbreviation",
+          subject: "Hardware Hut",
+          detail: "szAls=hd, kept on Home Depot",
+        },
+      ]);
+    });
+
+    it("pools the codes of payees that become one, without a warning for a repeat", () => {
+      const result = mapPayees(
+        [
+          mnyPayee({ handle: 1, name: "Costco", abbreviation: "co" }),
+          mnyPayee({ handle: 2, name: "COSTCO", abbreviation: "cw" }),
+          mnyPayee({ handle: 3, name: "costco", abbreviation: "CO" }),
+        ],
+        null,
+      );
+
+      expect(result.payees).toEqual([
+        { handle: 1, name: "Costco", abbreviations: ["co", "cw"] },
+      ]);
+      expect(result.warnings).toEqual([]);
+    });
+
+    it("drops a code longer than 20 characters with a warning", () => {
+      const result = mapPayees(
+        [mnyPayee({ handle: 1, name: "Costco", abbreviation: "x".repeat(21) })],
+        null,
+      );
+
+      expect(result.payees[0].abbreviations).toBeUndefined();
+      expect(result.warnings[0]).toMatchObject({
+        code: "payeeAbbreviationTooLong",
+        subject: "Costco",
+      });
+    });
+
+    it("drops the codes of payees that are not imported", () => {
+      const result = mapPayees(
+        [
+          mnyPayee({ handle: 1, name: "#", abbreviation: "x" }),
+          mnyPayee({ handle: 2, name: "Unused", abbreviation: "un" }),
+          mnyPayee({ handle: 3, name: "Used", abbreviation: "un" }),
+        ],
+        new Set([3]),
+      );
+
+      expect(result.payees).toEqual([
+        { handle: 3, name: "Used", abbreviations: ["un"] },
+      ]);
+      expect(
+        result.warnings.some((w) => w.code === "duplicatePayeeAbbreviation"),
+      ).toBe(false);
+    });
   });
 
   it("skips a handleless row", () => {

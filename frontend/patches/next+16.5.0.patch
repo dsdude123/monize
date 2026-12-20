@@ -1,0 +1,40 @@
+diff --git a/node_modules/next/dist/esm/server/body-streams.js b/node_modules/next/dist/esm/server/body-streams.js
+index 5ed1a10..7bea6bc 100644
+--- a/node_modules/next/dist/esm/server/body-streams.js
++++ b/node_modules/next/dist/esm/server/body-streams.js
+@@ -13,8 +13,15 @@ export function requestToBodyStream(context, KUint8Array, stream) {
+         }
+     });
+ }
++// Monize patch (patches/next+*.patch, issue #1442): the request keeps its own
++// `_destroy`. A plain Readable's emits `error` unconditionally; the
++// IncomingMessage's emits it only when something listens. Copied over, a client
++// that disconnected mid-response raised `uncaughtException: Error: aborted`.
++// Everything else is still swapped: the buffered body is read through the event
++// table the two now share.
+ function replaceRequestBody(base, stream) {
+     for(const key in stream){
++        if (key === '_destroy') continue;
+         // TODO(as-any): pre-existing cast, not yet reviewed
+         // eslint-disable-next-line @next/internal/no-as-any
+         let v = stream[key];
+diff --git a/node_modules/next/dist/server/body-streams.js b/node_modules/next/dist/server/body-streams.js
+index 7ea36f3..62a9df6 100644
+--- a/node_modules/next/dist/server/body-streams.js
++++ b/node_modules/next/dist/server/body-streams.js
+@@ -40,8 +40,15 @@ function requestToBodyStream(context, KUint8Array, stream) {
+         }
+     });
+ }
++// Monize patch (patches/next+*.patch, issue #1442): the request keeps its own
++// `_destroy`. A plain Readable's emits `error` unconditionally; the
++// IncomingMessage's emits it only when something listens. Copied over, a client
++// that disconnected mid-response raised `uncaughtException: Error: aborted`.
++// Everything else is still swapped: the buffered body is read through the event
++// table the two now share.
+ function replaceRequestBody(base, stream) {
+     for(const key in stream){
++        if (key === '_destroy') continue;
+         // TODO(as-any): pre-existing cast, not yet reviewed
+         // eslint-disable-next-line @next/internal/no-as-any
+         let v = stream[key];

@@ -11,10 +11,16 @@ import { CurrencyInput } from '@/components/ui/CurrencyInput';
 import { NumericInput } from '@/components/ui/NumericInput';
 import { Combobox } from '@/components/ui/Combobox';
 import { Modal } from '@/components/ui/Modal';
+import { HelpLink } from '@/components/help/HelpLink';
 import { ArrowsRightLeftIcon } from '@heroicons/react/24/outline';
 import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
+import { InfoTooltip } from '@/components/ui/InfoTooltip';
 import { SplitEditor, SplitRow, createEmptySplits, toSplitRows } from '@/components/transactions/SplitEditor';
-import { toOverrideSplits } from './splitSerialization';
+import {
+  occurrenceReceivedAmount,
+  overrideSplitsForEditing,
+  toOverrideSplits,
+} from './splitSerialization';
 import { bookSplitRowsAtMinorUnit } from '@/lib/minor-unit-booking';
 import {
   LoanOccurrenceMissing,
@@ -24,19 +30,35 @@ import {
 } from '@/types/scheduled-transaction';
 import { loanOccurrenceLines } from '@/lib/loan-occurrence';
 import { useLoanOccurrenceMissingText } from './useLoanOccurrenceMissingText';
+import { estimatedOccurrenceAmount, occurrenceFollowsEstimate } from '@/lib/scheduled-effective-amount';
+import { estimateSubjectOf, useAmountEstimateText } from './useAmountEstimateText';
 import { Category } from '@/types/category';
 import { Account } from '@/types/account';
 import { scheduledTransactionsApi } from '@/lib/scheduled-transactions';
 import { investmentsApi } from '@/lib/investments';
-import { buildCategoryTree } from '@/lib/categoryUtils';
+import { buildCategoryPickerOptions } from '@/lib/categoryUtils';
+import type { CategoryHolder } from '@/lib/category-type';
 import { totalFromQuantity, quantityFromTotal, roundPrice, usableClose } from '@/lib/investmentFold';
-import { roundToCents, getCurrencySymbol, sumMoney } from '@/lib/format';
+import {
+  roundToEntryPlaces,
+  entryDecimalPlaces,
+  loadedEntryAmount,
+  getCurrencySymbol,
+  moneyDecimalsForCurrency,
+  sumMoney,
+} from '@/lib/format';
 import { getErrorMessage } from '@/lib/errors';
 import { createLogger } from '@/lib/logger';
 import { useTranslations } from 'next-intl';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
+import { useCurrencyDecimalsVersion } from '@/hooks/useCurrencyDecimalsVersion';
 import { useDateFormat } from '@/hooks/useDateFormat';
 import { TRANSACTION_NOTE_MAX_LENGTH } from '@/lib/transaction-note';
+import { categoryPickerIcon } from '@/components/categories/CategoryPickerIcon';
+import {
+  ScheduledChargeLinesSummary,
+  ScheduledSplitChargeLinesSummary,
+} from './ScheduledChargeLinesSummary';
 
 const logger = createLogger('OverrideEditorDialog');
 interface OverrideEditorDialogProps {
@@ -74,7 +96,11 @@ interface OverrideEditorDialogProps {
    * created category. The page owns the category list, so it owns the creation.
    * When omitted the pickers only select from what already exists.
    */
-  onCreateCategory?: (name: string) => Promise<Category | null | undefined>;
+  /** `holder` "transfer" creates a Transfer category (INV-CATEGORY-001). */
+  onCreateCategory?: (
+    name: string,
+    holder?: CategoryHolder,
+  ) => Promise<Category | null | undefined>;
 }
 
 export function OverrideEditorDialog({
@@ -92,7 +118,9 @@ export function OverrideEditorDialog({
   onCreateCategory,
 }: OverrideEditorDialogProps) {
   const t = useTranslations('scheduledTransactions');
+  const tInv = useTranslations('investments');
   const tc = useTranslations('common');
+  const th = useTranslations('help');
   const { formatPrice } = useNumberFormat();
   const { formatDate } = useDateFormat();
   const [isLoading, setIsLoading] = useState(false);
@@ -107,6 +135,17 @@ export function OverrideEditorDialog({
     missing: LoanOccurrenceMissing | null;
   } | null>(null);
   const missingText = useLoanOccurrenceMissingText();
+  // The history estimate this occurrence opened on (issue #2096): `undefined`
+  // when it does not follow one, `null` when the estimate is unknown. Saving
+  // the amount unchanged keeps it following the estimate.
+  const [estimateSeed, setEstimateSeed] = useState<number | null | undefined>(undefined);
+  // Keep the estimate shown as this occurrence's own amount, so later
+  // payments no longer move it.
+  const [keepEstimate, setKeepEstimate] = useState(false);
+  // This occurrence's own auto-post switch, as shown: the override's choice,
+  // or what the schedule does when it has none.
+  const [autoPost, setAutoPost] = useState(false);
+  const estimateText = useAmountEstimateText();
   const [categoryId, setCategoryId] = useState<string>('');
   const [description, setDescription] = useState<string>('');
   const [isSplit, setIsSplit] = useState(false);
@@ -157,13 +196,31 @@ export function OverrideEditorDialog({
     ['BUY', 'SELL', 'REINVEST'].includes(baseInvestmentAction(investmentAction));
   const isInvestmentQuantityOnly =
     isInvestmentKind &&
-    (investmentAction === 'ADD_SHARES' ||
-      investmentAction === 'REMOVE_SHARES' ||
-      investmentAction === 'SPLIT');
+    investmentAction != null &&
+    ['ADD_SHARES', 'REMOVE_SHARES', 'SPLIT'].includes(baseInvestmentAction(investmentAction));
   const isInvestmentAmountOnly =
     isInvestmentKind &&
     investmentAction != null &&
     ['DIVIDEND', 'INTEREST', 'CAPITAL_GAIN', 'RETURN_OF_CAPITAL'].includes(baseInvestmentAction(investmentAction));
+
+  // Whether an occurrence with no choice of its own auto-posts. An estimated
+  // schedule's never does: the estimate is confirmed by a person posting it.
+  const scheduleAutoPosts =
+    scheduledTransaction.autoPost && !scheduledTransaction.amountIsEstimated;
+
+  // Re-render when the currency decimals registry fills, so a coin amount
+  // loaded before `GET /currencies` answered is redrawn at the coin's places.
+  useCurrencyDecimalsVersion();
+
+  // An occurrence's amount at its account currency's places: a coin's own
+  // (a 0.0051 BTC override saved 0.01 at cents), two for fiat as before.
+  const toAccountPlaces = (value: number) =>
+    roundToEntryPlaces(value, scheduledTransaction.currencyCode);
+  // The same amount as the dialog seeds it at open: a coin the registry does
+  // not hold yet keeps its stored four places (`loadedEntryAmount`), so an
+  // unedited save before `GET /currencies` answers does not write 0.01.
+  const toLoadedPlaces = (value: number) =>
+    loadedEntryAmount(value, scheduledTransaction.currencyCode);
 
   // Initialize form with base transaction or existing override values, again
   // whenever the dialog opens or what it edits changes. The "info from previous
@@ -197,7 +254,7 @@ export function OverrideEditorDialog({
         setSplits(booked.rows);
         setAmount(booked.parentAmount);
       } else {
-        setSplits(rows ?? createEmptySplits(fallbackAmount));
+        setSplits(rows ?? createEmptySplits(fallbackAmount, scheduledTransaction.currencyCode));
       }
     };
     if (isOpen) {
@@ -211,18 +268,21 @@ export function OverrideEditorDialog({
 
       if (existingOverride) {
         // Use override values (absolute value for transfers - sign is applied on save)
-        const rawAmt = roundToCents(existingOverride.amount ?? scheduledTransaction.amount);
+        const rawAmt = toLoadedPlaces(existingOverride.amount ?? scheduledTransaction.amount);
         const amt = scheduledTransaction.isTransfer ? Math.abs(rawAmt) : rawAmt;
-        setAmount(prefillAmount != null ? roundToCents(prefillAmount) : amt);
+        setAmount(prefillAmount != null ? toLoadedPlaces(prefillAmount) : amt);
         setCategoryId(existingOverride.categoryId ?? scheduledTransaction.categoryId ?? '');
         setDescription(existingOverride.description ?? scheduledTransaction.description ?? '');
         setIsSplit(existingOverride.isSplit ?? scheduledTransaction.isSplit);
         initSplits(
           existingOverride.isSplit && existingOverride.splits
-            ? toSplitRows(existingOverride.splits.map((s, i) => ({
-                id: `override-${i}`,
-                ...s,
-              })))
+            ? toSplitRows(
+                overrideSplitsForEditing(
+                  existingOverride.splits,
+                  accounts,
+                  scheduledTransaction.currencyCode,
+                ),
+              )
             : scheduledTransaction.isSplit && scheduledTransaction.splits
               ? toSplitRows(scheduledTransaction.splits)
               : null,
@@ -231,9 +291,9 @@ export function OverrideEditorDialog({
         );
       } else {
         // Use base transaction values (absolute value for transfers - sign is applied on save)
-        const rawAmt = roundToCents(scheduledTransaction.amount);
+        const rawAmt = toLoadedPlaces(scheduledTransaction.amount);
         const amt = scheduledTransaction.isTransfer ? Math.abs(rawAmt) : rawAmt;
-        setAmount(prefillAmount != null ? roundToCents(prefillAmount) : amt);
+        setAmount(prefillAmount != null ? toLoadedPlaces(prefillAmount) : amt);
         setCategoryId(scheduledTransaction.categoryId ?? '');
         setDescription(scheduledTransaction.description ?? '');
         setIsSplit(scheduledTransaction.isSplit);
@@ -251,6 +311,28 @@ export function OverrideEditorDialog({
       // override's own lines stand as the user wrote them.
       setAmountUnknown(false);
       setLoanSeedGap(null);
+
+      // An estimated schedule's occurrence opens on the estimate for the month
+      // it falls in (issue #2096), never the stored snapshot; an override that
+      // states its own amount keeps it.
+      const seed =
+        prefillAmount == null &&
+        !isInvestmentKind &&
+        occurrenceFollowsEstimate(scheduledTransaction, existingOverride)
+          ? estimatedOccurrenceAmount(
+              scheduledTransaction,
+              existingOverride?.overrideDate ?? overrideDate,
+            )
+          : undefined;
+      setEstimateSeed(seed === undefined ? undefined : seed === null ? null : toLoadedPlaces(seed));
+      setKeepEstimate(false);
+      setAutoPost(existingOverride?.autoPost ?? scheduleAutoPosts);
+      if (seed === null) {
+        setAmount(0);
+        setAmountUnknown(true);
+      } else if (seed !== undefined) {
+        setAmount(toLoadedPlaces(seed));
+      }
       const overrideHasOwnLines = !!(existingOverride?.isSplit && existingOverride.splits);
       if (loanOccurrence && !isInvestmentKind && prefillAmount == null && !overrideHasOwnLines) {
         const { occurrence, loanAccountId } = loanOccurrence;
@@ -276,7 +358,7 @@ export function OverrideEditorDialog({
           if (templateRows && !lines) {
             setLoanSeedGap({ part: 'lines', missing: occurrence.missing });
           }
-          setAmount(roundToCents(parent));
+          setAmount(toLoadedPlaces(parent));
           if (lines ?? templateRows) initSplits(lines ?? templateRows, parent, parent);
         }
       }
@@ -298,8 +380,11 @@ export function OverrideEditorDialog({
             ? { ...row, amount: -payrollDeductions[row.categoryId] }
             : row,
         );
-        const parent = sumMoney(lines.map((row) => Number(row.amount)));
-        setAmount(roundToCents(parent));
+        const parent = sumMoney(
+          lines.map((row) => Number(row.amount)),
+          moneyDecimalsForCurrency(scheduledTransaction.currencyCode),
+        );
+        setAmount(toLoadedPlaces(parent));
         initSplits(lines, parent, parent);
       }
 
@@ -520,17 +605,36 @@ export function OverrideEditorDialog({
     }
   };
 
-  const categoryOptions = useMemo(() => {
-    return buildCategoryTree(categories).map(({ category }) => {
-      const parentCategory = category.parentId
-        ? categories.find(c => c.id === category.parentId)
-        : null;
-      return {
-        value: category.id,
-        label: parentCategory ? `${parentCategory.name}: ${category.name}` : category.name,
-      };
-    });
-  }, [categories]);
+  // The picker is shown for a scheduled ordinary transaction only (a transfer
+  // shows its category read-only), so it offers Income and Expense
+  // (INV-CATEGORY-001). A split line's picker is the split editor's own.
+  const categoryOptions = useMemo(
+    () =>
+      buildCategoryPickerOptions(
+        categories,
+        'category',
+        (category, label) => ({
+          value: category.id,
+          label,
+          icon: categoryPickerIcon(category),
+        }),
+      ),
+    [categories],
+  );
+
+  // An estimate saved unchanged is not a stated amount: the occurrence
+  // keeps following the estimate as new payments arrive (issue #2096).
+  const followsEstimate =
+    !isSplit &&
+    ((typeof estimateSeed === 'number' && amount === estimateSeed && !keepEstimate) ||
+      (estimateSeed === null && amountUnknown));
+  // An estimated schedule's occurrence auto-posts only once it states its own
+  // amount (INV-OCCURRENCE-004); until then the switch is off and locked.
+  const autoPostLocked = !!scheduledTransaction.amountIsEstimated && followsEstimate;
+  const autoPostShown = autoPost && !autoPostLocked;
+  // Saved as the occurrence's own choice only where it differs from what the
+  // schedule does, so a later change to the schedule still reaches it.
+  const autoPostChoice = autoPostShown === scheduleAutoPosts ? null : autoPostShown;
 
   const handleSave = async () => {
     if (isInvestmentKind) {
@@ -554,7 +658,9 @@ export function OverrideEditorDialog({
       }
     }
 
-    if (!isInvestmentKind && amountUnknown) {
+    // An unknown estimate left empty is no amount stated: a date, category or
+    // note change saves and the occurrence keeps following the estimate.
+    if (!isInvestmentKind && amountUnknown && estimateSeed !== null) {
       toast.error(t('loanOccurrence.amountRequired'));
       return;
     }
@@ -562,7 +668,13 @@ export function OverrideEditorDialog({
     setIsLoading(true);
     try {
       // For transfers, negate the amount (user enters positive, stored as negative)
-      const savedAmount = scheduledTransaction.isTransfer ? -Math.abs(amount) : amount;
+      // An estimate saved unchanged is not a stated amount: the occurrence
+      // keeps following the estimate as new payments arrive (issue #2096).
+      const savedAmount = followsEstimate
+        ? null
+        : scheduledTransaction.isTransfer
+          ? -Math.abs(amount)
+          : amount;
       const baseData = isInvestmentKind
         ? {
             description: description || null,
@@ -572,13 +684,20 @@ export function OverrideEditorDialog({
               investmentPrice === '' ? null : Number(investmentPrice),
             investmentTotalAmount:
               investmentTotalAmount === '' ? null : Number(investmentTotalAmount),
+            autoPost: autoPostChoice,
           }
         : {
             amount: savedAmount,
             categoryId: isSplit ? null : (categoryId || null),
             description: description || null,
             isSplit,
-            splits: isSplit ? toOverrideSplits(splits) : null,
+            splits: isSplit ? toOverrideSplits(splits, {
+                  transferTargetAmountOf: (split) =>
+                    occurrenceReceivedAmount(split, accounts, scheduledTransaction.currencyCode, {
+                      statedOnly: true,
+                    }),
+                }) : null,
+            autoPost: autoPostChoice,
           };
 
       // originalDate = the calculated occurrence date from the picker (overrideDate prop)
@@ -637,7 +756,7 @@ export function OverrideEditorDialog({
 
   // Handler for SplitEditor to update amount
   const handleAmountChange = (newAmount: number) => {
-    setAmount(roundToCents(newAmount));
+    setAmount(toAccountPlaces(newAmount));
     setAmountUnknown(false);
   };
 
@@ -668,7 +787,10 @@ export function OverrideEditorDialog({
         )}
         {existingOverride && (
           <span className="ml-1 text-blue-600 dark:text-blue-400">{t('overrideEditor.overrideExists')}</span>
-        )}
+        )}{' '}
+        <HelpLink link="billOccurrenceOverride" className="text-blue-600 hover:underline dark:text-blue-400">
+          {th('learnMore')}
+        </HelpLink>
       </div>
 
       <div className="space-y-4">
@@ -767,7 +889,13 @@ export function OverrideEditorDialog({
             )}
             {isInvestmentAmountOnly && (
               <CurrencyInput
-                label={t('overrideEditor.totalAmountLabel')}
+                label={
+                  // With template fees or taxes the amount is what arrives
+                  // (docs/specs/investment-charges.md 2.4).
+                  Number(scheduledTransaction.investmentCommission ?? 0) > 0
+                    ? tInv('transactionForm.netDeposited')
+                    : t('overrideEditor.totalAmountLabel')
+                }
                 prefix={getCurrencySymbol(scheduledTransaction.currencyCode)}
                 value={
                   typeof investmentTotalAmount === 'number'
@@ -777,6 +905,7 @@ export function OverrideEditorDialog({
                 onChange={(value) => setInvestmentTotalAmount(value ?? '')}
               />
             )}
+            <ScheduledChargeLinesSummary schedule={scheduledTransaction} />
           </>
         )}
 
@@ -785,6 +914,7 @@ export function OverrideEditorDialog({
           <CurrencyInput
             label={t('overrideEditor.amountLabel')}
             prefix={getCurrencySymbol(scheduledTransaction.currencyCode)}
+            decimalPlaces={entryDecimalPlaces(scheduledTransaction.currencyCode)}
             value={amountUnknown ? undefined : amount}
             onChange={(value) => {
               setAmount(value ?? 0);
@@ -792,6 +922,31 @@ export function OverrideEditorDialog({
             }}
             allowSignToggle
           />
+        )}
+        {!isInvestmentKind && estimateSeed !== undefined && (
+          <p className="-mt-2 text-xs text-gray-500 dark:text-gray-400" role="note">
+            {t('overrideEditor.estimatedHint', {
+              detail: estimateText(
+                scheduledTransaction.amountEstimate,
+                estimateSubjectOf(scheduledTransaction),
+                existingOverride?.overrideDate ?? overrideDate,
+              ),
+            })}
+          </p>
+        )}
+        {/* Saved unchanged, the occurrence keeps following the estimate; this
+            is the explicit way to pin today's figure instead. */}
+        {!isInvestmentKind && typeof estimateSeed === 'number' && amount === estimateSeed && (
+          <label className="flex items-center gap-2 cursor-pointer w-fit">
+            <ToggleSwitch
+              checked={keepEstimate}
+              onChange={setKeepEstimate}
+              label={t('overrideEditor.keepEstimate')}
+            />
+            <span className="text-sm text-gray-700 dark:text-gray-300">
+              {t('overrideEditor.keepEstimate')}
+            </span>
+          </label>
         )}
         {!isInvestmentKind && loanSeedGap && (
           <p className="-mt-2 text-xs text-amber-700 dark:text-amber-300" role="note">
@@ -827,7 +982,7 @@ export function OverrideEditorDialog({
                 onChange={(next) => {
                   setIsSplit(next);
                   if (next && splits.length < 2) {
-                    setSplits(createEmptySplits(amount));
+                    setSplits(createEmptySplits(amount, scheduledTransaction.currencyCode));
                   }
                 }}
                 label={t('overrideEditor.splitLabel')}
@@ -839,22 +994,27 @@ export function OverrideEditorDialog({
 
             {/* Category or Splits */}
             {isSplit ? (
-              <SplitEditor
-                splits={splits}
-                onChange={setSplits}
-                categories={categories}
-                accounts={accounts}
-                sourceAccountId={scheduledTransaction.accountId}
-                parentAccountSubType={
-                  accounts.find((a) => a.id === scheduledTransaction.accountId)
-                    ?.accountSubType ?? null
-                }
-                transactionAmount={amount}
-                onTransactionAmountChange={handleAmountChange}
-                currencyCode={scheduledTransaction.currencyCode}
-                onCreateCategory={onCreateCategory}
-                transactionDate={selectedDate}
-              />
+              <>
+                <SplitEditor
+                  splits={splits}
+                  onChange={setSplits}
+                  categories={categories}
+                  accounts={accounts}
+                  sourceAccountId={scheduledTransaction.accountId}
+                  parentAccountSubType={
+                    accounts.find((a) => a.id === scheduledTransaction.accountId)
+                      ?.accountSubType ?? null
+                  }
+                  transactionAmount={amount}
+                  onTransactionAmountChange={handleAmountChange}
+                  currencyCode={scheduledTransaction.currencyCode}
+                  onCreateCategory={onCreateCategory}
+                  transactionDate={selectedDate}
+                  crossCurrencyTransfers
+                />
+                {/* Each investment line posts its template's lines (spec 2.4). */}
+                <ScheduledSplitChargeLinesSummary schedule={scheduledTransaction} />
+              </>
             ) : (
               <div>
                 <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
@@ -869,7 +1029,10 @@ export function OverrideEditorDialog({
                   onCreateNew={
                     onCreateCategory
                       ? async (name) => {
-                          const created = await onCreateCategory(name);
+                          const created = await onCreateCategory(
+                            name,
+                            'category',
+                          );
                           if (created) setCategoryId(created.id);
                         }
                       : undefined
@@ -896,6 +1059,30 @@ export function OverrideEditorDialog({
             maxLength={TRANSACTION_NOTE_MAX_LENGTH}
           />
         </div>
+
+        {/* This occurrence's own auto-post choice, both ways: on for one
+            occurrence of a manual schedule, off for one of an auto-posting
+            schedule. */}
+        <span className="inline-flex items-center">
+          <label className="flex items-center gap-2 cursor-pointer w-fit">
+            <ToggleSwitch
+              checked={autoPostShown}
+              onChange={setAutoPost}
+              label={t('overrideEditor.autoPostLabel')}
+              disabled={autoPostLocked}
+            />
+            <span className="text-sm text-gray-700 dark:text-gray-300">
+              {t('overrideEditor.autoPostLabel')}
+            </span>
+          </label>
+          {autoPostLocked && (
+            <InfoTooltip
+              text={t('overrideEditor.autoPostNeedsAmount')}
+              placement="top"
+              usePortal
+            />
+          )}
+        </span>
       </div>
 
       {/* Actions */}

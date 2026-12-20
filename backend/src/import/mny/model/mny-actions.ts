@@ -2,14 +2,30 @@ import { InvestmentAction } from "../../../securities/entities/investment-transa
 import {
   MONEY99_ACTION_BY_CODE,
   MONEY99_CASH_ONLY_ACTIONS,
-  MnyFileFormat,
+  MONEY99_UNCONFIRMED_ACTIONS,
 } from "./mny-money99";
+import type { SecurityType } from "../../../securities/security-enums";
+import {
+  MONEY2000_ACTION_BY_CODE,
+  MONEY2000_SECURITY_TYPE_BY_CODE,
+  MONEY2000_CASH_ONLY_ACTIONS,
+  MONEY2000_UNCONFIRMED_ACTIONS,
+} from "./mny-money2000";
 
 /**
  * Money's investment action codes (`TRN.act`) and the Monize action each maps
  * to. Split out of `mny-model.ts` when Money 97-99 support made the lookups
- * format-dependent; the format's own tables are in `mny-money99.ts`.
+ * version-dependent; the older numberings' own tables are in `mny-money99.ts`
+ * and `mny-money2000.ts`.
  */
+
+/**
+ * Which numbering a file's `TRN.act` codes are in. It is not the file format:
+ * Money 2000 and 2001 write the same MSISAM file as Money Plus but number
+ * their actions as Money 99 does, so a sale in one is a purchase in the
+ * other. `actionCodesOf` decides it per file.
+ */
+export type MnyActionCodes = "money99" | "money2000" | "moneyPlus";
 
 /**
  * Money investment action codes.
@@ -100,11 +116,14 @@ export const MNY_ACTION = {
   /**
    * Money's "Reinvest S-Term CG Dist": a short-term capital-gain distribution
    * bought straight back into the security. Issue #1149; QIF `ReinvSh`.
+   * Stored exactly like `act` 9 (issue #2962): `grftt` 16, `TRN.amt`
+   * negative, a `TRN_INV` row with a quantity and a price, and no `TRN_XFER`
+   * cash counterpart.
    */
   REINVEST_ST_CAPITAL_GAINS: 27,
   /**
-   * Money's "Reinvest L-Term CG Dist": the long-term twin of `act` 27.
-   * Issue #1149; QIF `ReinvLg`.
+   * Money's "Reinvest L-Term CG Dist": the long-term twin of `act` 27, and
+   * stored the same way. Issue #1149; QIF `ReinvLg`.
    */
   REINVEST_LT_CAPITAL_GAINS: 29,
   /**
@@ -135,9 +154,10 @@ const ACTION_BY_CODE: ReadonlyMap<number, InvestmentAction> = new Map([
   // for tax reporting. Each of these behaves financially exactly as its base
   // action does (see `baseInvestmentAction`).
   [MNY_ACTION.REINVEST_INTEREST, InvestmentAction.REINVEST_INTEREST],
-  // Value and quantity like a buy, cash like a reinvestment -- and REINVEST is
-  // the only Monize action that is both, so the cost basis survives.
-  [MNY_ACTION.CONTRIBUTION, InvestmentAction.REINVEST],
+  // Money's Add Shares: units with no cash and no income. The stated value
+  // becomes the per-share price, which an ADD_SHARES row keeps as cost basis
+  // (issue #2966); a zero value leaves the row unpriced.
+  [MNY_ACTION.CONTRIBUTION, InvestmentAction.ADD_SHARES],
   [MNY_ACTION.REMOVE_SHARES, InvestmentAction.REMOVE_SHARES],
   [MNY_ACTION.CAPITAL_GAIN, InvestmentAction.CAPITAL_GAIN],
   [MNY_ACTION.ADD_SHARES, InvestmentAction.ADD_SHARES],
@@ -162,29 +182,26 @@ const ACTION_BY_CODE: ReadonlyMap<number, InvestmentAction> = new Map([
  * mapper must attach a warning to every transaction it maps through one of
  * these, so the verification report shows the user what was assumed.
  *
- * `CONTRIBUTION` is here because the file proves what it does -- to a
- * position, and to cash -- and issue #1149 supplies Money's name for it
- * ("Add Shares"), but Monize models it as REINVEST so the stated value
- * survives as cost basis; the warning keeps that translation reviewable.
- * The `act` 10 / 24 / 26 / 27 / 29 / 30 distribution family is the converse:
- * each is named by issue #1149's reporter against Money's own register and
+ * The `act` 10 / 24 / 26 / 30 distribution family is the converse: each is
+ * named by issue #1149's reporter against Money's own register and
  * corroborated by Money's QIF vocabulary, but no file available here carries
  * one, so their `TRN_INV` shape and lot behaviour are unmeasured. Both kinds
  * are mapped and reported, which is the rule -- codes 17, 18 and 20 turn up
  * in real files with no lot and no name to explain them, so they stay
  * unmapped and are skipped with a warning rather than guessed at. `act` 4
  * left this set when issue #1149 named it: its cash-only behaviour was
- * already measured, so nothing about it is assumed any more.
+ * already measured, so nothing about it is assumed any more. `act` 27 and 29
+ * left it with issue #2962: a Money Plus file stores them exactly as it
+ * stores the `act` 9 reinvestment they map like, and every holding and
+ * balance they touched imported equal to Money's. `act` 12 left it with
+ * issue #2966: it maps to a priced Add Shares, which is what Money calls it.
  */
 export const MNY_UNCONFIRMED_ACTIONS: ReadonlySet<number> = new Set([
   MNY_ACTION.REINVEST_ALT,
   MNY_ACTION.CAPITAL_GAIN,
-  MNY_ACTION.CONTRIBUTION,
   MNY_ACTION.REINVEST_INTEREST,
   MNY_ACTION.ST_CAPITAL_GAINS_DIST,
   MNY_ACTION.LT_CAPITAL_GAINS_DIST,
-  MNY_ACTION.REINVEST_ST_CAPITAL_GAINS,
-  MNY_ACTION.REINVEST_LT_CAPITAL_GAINS,
   MNY_ACTION.REDEEM_CD_BOND,
 ]);
 
@@ -207,11 +224,36 @@ const CASH_ONLY_ACTIONS: ReadonlySet<number> = new Set([
   MNY_ACTION.LT_CAPITAL_GAINS_DIST,
 ]);
 
+const ACTION_TABLES: Record<
+  MnyActionCodes,
+  ReadonlyMap<number, InvestmentAction>
+> = {
+  money99: MONEY99_ACTION_BY_CODE,
+  money2000: MONEY2000_ACTION_BY_CODE,
+  moneyPlus: ACTION_BY_CODE,
+};
+
+const UNCONFIRMED_ACTIONS: Record<MnyActionCodes, ReadonlySet<number>> = {
+  // The codes read by their Money 2000 meaning.
+  money99: MONEY99_UNCONFIRMED_ACTIONS,
+  money2000: MONEY2000_UNCONFIRMED_ACTIONS,
+  moneyPlus: MNY_UNCONFIRMED_ACTIONS,
+};
+
+const CASH_ONLY_ACTIONS_BY_CODES: Record<
+  MnyActionCodes,
+  ReadonlySet<number>
+> = {
+  money99: MONEY99_CASH_ONLY_ACTIONS,
+  money2000: MONEY2000_CASH_ONLY_ACTIONS,
+  moneyPlus: CASH_ONLY_ACTIONS,
+};
+
 /**
  * The Monize action for a Money `act` code, or null when the code is unknown.
  * Unknown codes are skipped and counted, never guessed. The table depends on
- * the file's format: Money 97-99 number their actions differently, and their
- * SELL (1) is Money Plus's BUY.
+ * the file's numbering: Money 97-2001 number their actions differently, and
+ * their SELL (1) is Money Plus's BUY.
  *
  * Direction always comes from the action -- `TRN_INV.qty` is stored positive,
  * so inferring buy-versus-sell from a quantity sign silently corrupts
@@ -219,22 +261,20 @@ const CASH_ONLY_ACTIONS: ReadonlySet<number> = new Set([
  */
 export function mapInvestmentAction(
   act: number,
-  format: MnyFileFormat,
+  codes: MnyActionCodes,
 ): InvestmentAction | null {
-  const table = format === "jet3" ? MONEY99_ACTION_BY_CODE : ACTION_BY_CODE;
-  return table.get(act) ?? null;
+  return ACTION_TABLES[codes].get(act) ?? null;
 }
 
 /**
  * True when `act` is mapped through a meaning that is inferred rather than
- * measured (`MNY_UNCONFIRMED_ACTIONS`). Every Money 97-99 code that maps at all
- * was measured, so none of them is.
+ * measured (`MNY_UNCONFIRMED_ACTIONS`, `MONEY2000_UNCONFIRMED_ACTIONS`).
  */
 export function isUnconfirmedInvestmentAction(
   act: number,
-  format: MnyFileFormat,
+  codes: MnyActionCodes,
 ): boolean {
-  return format === "msisam" && MNY_UNCONFIRMED_ACTIONS.has(act);
+  return UNCONFIRMED_ACTIONS[codes].has(act);
 }
 
 /**
@@ -246,9 +286,21 @@ export function isUnconfirmedInvestmentAction(
  */
 export function hasInvestmentDetail(
   act: number,
-  format: MnyFileFormat,
+  codes: MnyActionCodes,
 ): boolean {
-  const cashOnly =
-    format === "jet3" ? MONEY99_CASH_ONLY_ACTIONS : CASH_ONLY_ACTIONS;
-  return !cashOnly.has(act);
+  return !CASH_ONLY_ACTIONS_BY_CODES[codes].has(act);
+}
+
+const NO_SECURITY_TYPES: ReadonlyMap<number, SecurityType> = new Map();
+
+/**
+ * The Monize security type for each `SEC.sct` code this numbering is known to
+ * use. Only Money 2000's are measured; the others import with no type.
+ */
+export function securityTypesFor(
+  codes: MnyActionCodes,
+): ReadonlyMap<number, SecurityType> {
+  return codes === "money2000"
+    ? MONEY2000_SECURITY_TYPE_BY_CODE
+    : NO_SECURITY_TYPES;
 }

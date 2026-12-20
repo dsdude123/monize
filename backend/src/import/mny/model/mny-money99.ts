@@ -1,4 +1,8 @@
 import { InvestmentAction } from "../../../securities/entities/investment-transaction.entity";
+import {
+  MONEY2000_ACTION_BY_CODE,
+  MONEY2000_CASH_ONLY_ACTIONS,
+} from "./mny-money2000";
 
 /**
  * Microsoft Money 97-99 coded values.
@@ -15,7 +19,7 @@ import { InvestmentAction } from "../../../securities/entities/investment-transa
  * `htrnSell`, `TRN_XFER` and `TRN_SPLIT` membership, the account a row sits
  * in) and against the author's own record of what each row was entered as.
  * The files are small, so a real file may still add a bit or a code; the
- * evidence is in `docs/future-plans/mny-money99-import.md`.
+ * evidence is in `docs/specs/mny-money99-import.md`.
  */
 
 /** Which on-disk format a `.mny` file is: Money 2001+ or Money 97-99. */
@@ -106,17 +110,41 @@ export const MONEY99_ACTION = {
   OPTION_EXPIRE: 22,
 } as const;
 
-export const MONEY99_ACTION_BY_CODE: ReadonlyMap<number, InvestmentAction> =
+const MONEY99_MEASURED_ACTION_BY_CODE: ReadonlyMap<number, InvestmentAction> =
   new Map([
     [MONEY99_ACTION.BUY, InvestmentAction.BUY],
     [MONEY99_ACTION.SELL, InvestmentAction.SELL],
     [MONEY99_ACTION.INTEREST, InvestmentAction.INTEREST],
     [MONEY99_ACTION.DIVIDEND, InvestmentAction.DIVIDEND],
     [MONEY99_ACTION.REINVEST, InvestmentAction.REINVEST],
+    [MONEY99_ACTION.OTHER_INCOME, InvestmentAction.MISC_INCOME],
+    [MONEY99_ACTION.OTHER_EXPENSE, InvestmentAction.MISC_EXPENSE],
     [MONEY99_ACTION.CAPITAL_GAIN, InvestmentAction.CAPITAL_GAIN],
     [MONEY99_ACTION.ADD_SHARES, InvestmentAction.ADD_SHARES],
     [MONEY99_ACTION.REMOVE_SHARES, InvestmentAction.REMOVE_SHARES],
+    [MONEY99_ACTION.OPTION_GRANT, InvestmentAction.OPTION_GRANT],
+    [MONEY99_ACTION.OPTION_VEST, InvestmentAction.OPTION_VEST],
+    [MONEY99_ACTION.OPTION_EXPIRE, InvestmentAction.OPTION_EXPIRE],
   ]);
+
+/**
+ * Money 97-99 number their actions as Money 2000 and 2001 do: every code the
+ * Money 99 files show means what it means in the German Money 2000 file
+ * (`mny-money2000.ts`), `act` 14 aside, which the Spanish file names a capital
+ * gain and the German one Return of Capital. So a code only Money 2000 shows
+ * (a short sale, a medium-term gain, an option exercise, a share transfer) is
+ * read by its Money 2000 meaning and reported as inferred
+ * (`MONEY99_UNCONFIRMED_ACTIONS`); a measured Money 99 code keeps its own.
+ */
+export const MONEY99_ACTION_BY_CODE: ReadonlyMap<number, InvestmentAction> =
+  new Map([...MONEY2000_ACTION_BY_CODE, ...MONEY99_MEASURED_ACTION_BY_CODE]);
+
+/** The codes read by their Money 2000 meaning, which no Money 99 file shows. */
+export const MONEY99_UNCONFIRMED_ACTIONS: ReadonlySet<number> = new Set(
+  [...MONEY2000_ACTION_BY_CODE.keys()].filter(
+    (code) => !MONEY99_MEASURED_ACTION_BY_CODE.has(code),
+  ),
+);
 
 /** Codes whose amount is on `TRN.amt` alone, with no `TRN_INV` row. */
 export const MONEY99_CASH_ONLY_ACTIONS: ReadonlySet<number> = new Set([
@@ -125,26 +153,18 @@ export const MONEY99_CASH_ONLY_ACTIONS: ReadonlySet<number> = new Set([
   MONEY99_ACTION.OTHER_INCOME,
   MONEY99_ACTION.OTHER_EXPENSE,
   MONEY99_ACTION.CAPITAL_GAIN,
-]);
-
-/**
- * Other income and other expenses. Monize has no investment action for either,
- * so the reader imports the cash account's side of the pair as an ordinary
- * categorized transaction instead (`collapseMoney99CashPairs`).
- */
-export const MONEY99_CASH_PAIR_ACTIONS: ReadonlySet<number> = new Set([
-  MONEY99_ACTION.OTHER_INCOME,
-  MONEY99_ACTION.OTHER_EXPENSE,
+  // Measured in Money 2000 only, like the codes above.
+  ...MONEY2000_CASH_ONLY_ACTIONS,
 ]);
 
 /**
  * Columns the readers ask for that Money 97-99 never wrote, as
- * `<table>.<field>` (`missingFields`). Absent from every Money 99 file seen,
- * and the reader's default is what Money 99 means by leaving them out:
- * nothing is hidden, watched or a historical rate, a bill series is read
- * from `TRN` templates (`money99-bills.ts`), and accrued interest is not
- * recorded. Reporting them would tell the user about something they cannot
- * change.
+ * `<table>.<field>` (`missingFields`), absent from every Money 99 file seen.
+ * The reader's default is what those versions mean by leaving them out:
+ * nothing is hidden, watched or a historical rate, a bill series is read from
+ * `TRN` templates (`template-bills.ts`), and accrued interest is not recorded.
+ * Reporting them would tell the user about something they cannot change, so a
+ * Money 99 file does not.
  */
 export const MONEY99_ABSENT_FIELDS: ReadonlySet<string> = new Set([
   "CRNC.hidden",
@@ -152,6 +172,19 @@ export const MONEY99_ABSENT_FIELDS: ReadonlySet<string> = new Set([
   "ACCT.watch",
   "TRN.billSeries",
   "TRN_INV.interest",
+]);
+
+/**
+ * The same, measured on the Money 2000 / 2001 MSISAM files that predate
+ * `BILL`: the German Money 2000 file lacks all three, the `money2001` fixture
+ * the first and the last. Those files do write `ACCT.fWatch` and
+ * `TRN_INV.amtInt`, so a file of these versions missing either is still
+ * reported.
+ */
+export const MONEY2000_ABSENT_FIELDS: ReadonlySet<string> = new Set([
+  "CRNC.hidden",
+  "CRNC_EXCHG.historical",
+  "TRN.billSeries",
 ]);
 
 /** Employee stock option events. They move no cash and no shares. */

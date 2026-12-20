@@ -1,7 +1,17 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, fireEvent } from '@/test/render';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import { act, render, screen, fireEvent } from '@/test/render';
 import { InfoTooltip } from './InfoTooltip';
 import { Modal, __resetModalStateForTesting } from './Modal';
+import { useHelpStore } from '@/store/helpStore';
+
+const getManifest = vi.fn();
+vi.mock('@/lib/help', () => ({ helpApi: { getManifest: () => getManifest() } }));
+
+beforeEach(() => {
+  getManifest.mockReset();
+  getManifest.mockResolvedValue({ version: '1', available: true, pages: [] });
+  useHelpStore.setState(useHelpStore.getInitialState(), true);
+});
 
 describe('InfoTooltip', () => {
   it('renders tooltip text', () => {
@@ -14,6 +24,36 @@ describe('InfoTooltip', () => {
     const span = screen.getByLabelText('Helpful info');
     expect(span).toHaveAttribute('aria-label', 'Helpful info');
     expect(span).not.toHaveAttribute('title');
+  });
+
+  it('collapses line breaks by default and keeps them when multiline', () => {
+    const { unmount } = render(<InfoTooltip text={'One\nTwo'} />);
+    expect(screen.getByRole('tooltip').className).toContain('whitespace-normal');
+    unmount();
+    render(<InfoTooltip text={'One\nTwo'} multiline />);
+    const tooltip = screen.getByRole('tooltip');
+    expect(tooltip.className).toContain('whitespace-pre-line');
+    expect(tooltip.className).not.toContain('whitespace-normal');
+    // Still the one string: the label a screen reader reads is the same text.
+    expect(screen.getByRole('button')).toHaveAttribute('aria-label', 'One\nTwo');
+  });
+
+  it('lets a reader scroll long split lists by pointer or keyboard', () => {
+    render(<InfoTooltip text={'One\nTwo'} multiline usePortal />);
+    const trigger = screen.getByRole('button');
+    fireEvent.focus(trigger);
+    const panel = screen.getByRole('tooltip');
+    fireEvent.pointerLeave(trigger, { pointerType: 'mouse' });
+    expect(panel).toBeInTheDocument();
+    fireEvent.pointerEnter(panel, { pointerType: 'mouse' });
+    expect(panel.style.overflowY).toBe('auto');
+    expect(panel.style.overflowWrap).toBe('anywhere');
+    expect(panel.className).not.toContain('pointer-events-none');
+    Object.defineProperties(panel, { clientHeight: { value: 100 }, scrollHeight: { value: 300 } });
+    fireEvent.keyDown(trigger, { key: 'PageDown' });
+    expect(panel.scrollTop).toBe(100);
+    fireEvent.keyDown(trigger, { key: 'PageUp' });
+    expect(panel.scrollTop).toBe(0);
   });
 
   it('applies bottom placement classes by default', () => {
@@ -53,9 +93,10 @@ describe('InfoTooltip', () => {
     expect(trigger.tagName).toBe('BUTTON');
     const popover = screen.getByRole('tooltip');
     expect(popover.className).toContain('group-hover/tip:block');
-    // focus-visible, not focus: a tap focuses the button on Android, and the
-    // tap's own click already opens the popover.
-    expect(popover.className).toContain('group-focus-visible/tip:block');
+    // focus-within, not a focus-visible restricted to the button itself: the
+    // popover is a sibling of the trigger, not its child, so it needs the
+    // ancestor the two share to notice focus landing on either one.
+    expect(popover.className).toContain('group-focus-within/tip:block');
   });
 
   it('is a button, not a focusable span', () => {
@@ -74,13 +115,37 @@ describe('InfoTooltip', () => {
 
     fireEvent.keyDown(trigger, { key: 'Escape' });
     expect(screen.getByRole('tooltip').className).not.toContain(
-      'group-focus-visible/tip:block',
+      'group-focus-within/tip:block',
     );
 
     fireEvent.focus(trigger);
     expect(screen.getByRole('tooltip').className).toContain(
-      'group-focus-visible/tip:block',
+      'group-focus-within/tip:block',
     );
+  });
+
+  it('calls onOpen on hover, keyboard focus and a click, but not on a press-focus', () => {
+    const onOpen = vi.fn();
+    render(<InfoTooltip text="Lazy help" usePortal onOpen={onOpen} />);
+    const trigger = screen.getByRole('button', { name: 'Lazy help' });
+
+    fireEvent.pointerEnter(trigger, { pointerType: 'mouse' });
+    expect(onOpen).toHaveBeenCalledTimes(1);
+
+    fireEvent.focus(trigger);
+    expect(onOpen).toHaveBeenCalledTimes(2);
+    fireEvent.blur(trigger);
+
+    // A press focuses the button first; the click that follows is what opens.
+    fireEvent.pointerDown(trigger, { pointerType: 'touch' });
+    fireEvent.focus(trigger);
+    expect(onOpen).toHaveBeenCalledTimes(2);
+    fireEvent.click(trigger);
+    expect(onOpen).toHaveBeenCalledTimes(3);
+
+    // A touch never hovers.
+    fireEvent.pointerEnter(trigger, { pointerType: 'touch' });
+    expect(onOpen).toHaveBeenCalledTimes(3);
   });
 
   it('opens and closes the portal popover on focus and blur', () => {
@@ -181,6 +246,75 @@ describe('InfoTooltip', () => {
 
       fireEvent.keyDown(trigger, { key: 'Escape' });
       expect(onClose).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('learnMore', () => {
+    it('renders no link without learnMore', () => {
+      render(<InfoTooltip text="Plain help" />);
+      fireEvent.focus(screen.getByRole('button', { name: 'Plain help' }));
+      expect(screen.queryByRole('link', { name: 'Learn more' })).not.toBeInTheDocument();
+    });
+
+    it('opens the panel at the target and closes the popover on click', () => {
+      useHelpStore.getState().setGuideAvailable(true);
+      render(<InfoTooltip text="What the rate means" learnMore="currencyHomeRate" />);
+      const trigger = screen.getByRole('button', { name: 'What the rate means' });
+      fireEvent.focus(trigger);
+
+      const link = screen.getByRole('link', { name: 'Learn more' });
+      expect(link).toHaveAttribute(
+        'href',
+        'https://www.monize.net/docs/currency-management#home-currency',
+      );
+
+      fireEvent.click(link);
+
+      expect(useHelpStore.getState().open).toBe(true);
+      expect(useHelpStore.getState().history).toEqual([
+        { page: 'currency-management', section: 'home-currency' },
+      ]);
+      expect(trigger).toHaveAttribute('aria-expanded', 'false');
+      // The inline (CSS-driven) popover stays in the DOM, just hidden.
+      expect(screen.getByRole('tooltip').className.split(/\s+/)).toContain('hidden');
+    });
+
+    it('is reachable from the keyboard: Tab from the trigger, then Enter', () => {
+      useHelpStore.getState().setGuideAvailable(true);
+      render(<InfoTooltip text="Keyboard reachable" learnMore="budgets" />);
+      const trigger = screen.getByRole('button', { name: 'Keyboard reachable' });
+
+      fireEvent.focus(trigger);
+      const link = screen.getByRole('link', { name: 'Learn more' });
+      link.focus();
+      expect(link).toHaveFocus();
+
+      fireEvent.click(link);
+      expect(useHelpStore.getState().open).toBe(true);
+    });
+
+    it('keeps the popover reachable while hovering across the gap to the link', () => {
+      vi.useFakeTimers();
+      try {
+        render(<InfoTooltip text="Hover reachable" learnMore="budgets" usePortal />);
+        const trigger = screen.getByRole('button', { name: 'Hover reachable' });
+
+        fireEvent.pointerEnter(trigger, { pointerType: 'mouse' });
+        const link = screen.getByRole('link', { name: 'Learn more' });
+
+        // Leaving the trigger for the link crosses a gap outside the
+        // button's box; the close is delayed so the link stays reachable.
+        fireEvent.pointerLeave(trigger, { pointerType: 'mouse' });
+        fireEvent.pointerEnter(link, { pointerType: 'mouse' });
+        act(() => vi.advanceTimersByTime(150));
+        expect(screen.getByRole('tooltip')).toBeInTheDocument();
+
+        fireEvent.pointerLeave(link, { pointerType: 'mouse' });
+        act(() => vi.advanceTimersByTime(150));
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 });

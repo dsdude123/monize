@@ -13,6 +13,7 @@ import { ExchangeRateService } from "./exchange-rate.service";
 import { FxProviderChain } from "./providers/fx-provider-chain";
 import { roundFxRate } from "../common/fx-entry.util";
 import { UserPreference } from "../users/entities/user-preference.entity";
+import { Currency } from "./entities/currency.entity";
 import { createScopedDbMocks } from "../test-helpers/scoped-db-testing";
 
 jest.mock("../common/db/scoped-db", () =>
@@ -48,6 +49,7 @@ describe("ExchangeRateHistoryService", () => {
   let manager: Record<string, jest.Mock>;
   let dataSource: ReturnType<typeof createScopedDbMocks>["dataSource"];
   let userPreferenceRepository: Record<string, jest.Mock>;
+  let currencyRepository: Record<string, jest.Mock>;
   let exchangeRateService: Record<string, jest.Mock>;
   let fxProviders: Record<string, jest.Mock>;
 
@@ -70,6 +72,10 @@ describe("ExchangeRateHistoryService", () => {
    */
   const rowsFor = (answers: {
     firstUse?: string | null;
+    /** The first-use rows themselves, where `firstUse` is too coarse. */
+    useRows?: Array<{ first_d: string | null; created_at: string | null }>;
+    /** The user's stored timezone. */
+    timezone?: string;
     coverage?: CoverageRow | CoverageRow[];
     storedDates?: string[];
     listing?: StoredRow[];
@@ -85,7 +91,17 @@ describe("ExchangeRateHistoryService", () => {
     let coverageCall = 0;
     manager.query.mockImplementation((sql: string) => {
       if (sql.includes("FROM accounts a")) {
-        return Promise.resolve([{ earliest: answers.firstUse ?? null }]);
+        return Promise.resolve(
+          answers.useRows ??
+            (answers.firstUse
+              ? [{ first_d: answers.firstUse, created_at: null }]
+              : []),
+        );
+      }
+      if (sql.includes("FROM user_preferences")) {
+        return Promise.resolve([
+          { timezone: answers.timezone ?? null, last_client_timezone: null },
+        ]);
       }
       if (sql.includes("COUNT(DISTINCT rate_date)")) {
         const coverage = answers.coverage ?? {
@@ -129,7 +145,7 @@ describe("ExchangeRateHistoryService", () => {
 
   /** One window's worth of provider outcome, in the order they are asked for. */
   const providerAnswers = (
-    ...outcomes: Array<{ stored: number; answered: boolean }>
+    ...outcomes: Array<{ stored: number; answered: boolean; carried?: boolean }>
   ) => {
     let call = 0;
     exchangeRateService.fillRateWindow.mockImplementation(() => {
@@ -170,13 +186,16 @@ describe("ExchangeRateHistoryService", () => {
     userPreferenceRepository = {
       findOne: jest.fn().mockResolvedValue({ defaultCurrency: "PLN" }),
     };
+    currencyRepository = { find: jest.fn().mockResolvedValue([]) };
     ({ manager, dataSource } = createScopedDbMocks([
       [UserPreference, userPreferenceRepository],
+      [Currency, currencyRepository],
     ]));
     exchangeRateService = {
       fillRateWindow: jest
         .fn()
         .mockResolvedValue({ stored: 240, answered: true }),
+      forgetEmptyRateWindowsFor: jest.fn(),
     };
 
     fxProviders = {
@@ -332,6 +351,33 @@ describe("ExchangeRateHistoryService", () => {
       expect(list.limit).toBe(STORED_RATE_ROW_CAP);
     });
 
+    it("lists a pair's whole history: every calendar day from Frankfurter's first rate to 2040", async () => {
+      // Issue #2245: a cap of 2000 dates (about eight years of weekday rates)
+      // cut the detail page's every period off in 2019. A crypto pair is
+      // quoted every day of the week, so the bound is counted in calendar
+      // days, from the oldest history a provider carries (1999-01-04) to well
+      // past today.
+      const days =
+        (Date.UTC(2040, 11, 31) - Date.UTC(1999, 0, 4)) / 86_400_000 + 1;
+      expect(STORED_RATE_ROW_CAP).toBeGreaterThanOrEqual(days);
+
+      rowsFor({
+        listing: Array.from({ length: days }, (_, i) =>
+          listingRow({
+            rate_date: new Date(Date.UTC(2040, 11, 31) - i * 86_400_000)
+              .toISOString()
+              .slice(0, 10),
+          }),
+        ),
+      });
+
+      const list = await service.getStoredRates("user-1", "EUR");
+
+      expect(list.truncated).toBe(false);
+      expect(list.rates).toHaveLength(days);
+      expect(list.rates[list.rates.length - 1].rateDate).toBe("1999-01-04");
+    });
+
     it("does not report truncation at exactly the cap", async () => {
       rowsFor({
         listing: Array.from({ length: STORED_RATE_ROW_CAP }, (_, i) =>
@@ -378,6 +424,21 @@ describe("ExchangeRateHistoryService", () => {
       expect(sql).not.toContain("h.quantity");
       expect(sql).toContain("it.status != 'VOID'");
       expect(params).toEqual(["user-1", "EUR"]);
+    });
+
+    it("dates an account with no postings on the user's calendar, not by its UTC created day (#2649)", async () => {
+      // 19:00 on 2026-08-31 in Los Angeles is 2026-09-01 in UTC.
+      rowsFor({
+        timezone: "America/Los_Angeles",
+        useRows: [
+          { first_d: null, created_at: "2026-09-01T02:00:00.000Z" },
+          { first_d: "2026-09-05", created_at: "2026-01-01T00:00:00.000Z" },
+        ],
+      });
+
+      const result = await service.fillRateGaps("user-1", "EUR");
+
+      expect(result.usedFrom).toBe("2026-08-31");
     });
 
     it("fetches nothing when the span is already densely covered", async () => {
@@ -481,6 +542,69 @@ describe("ExchangeRateHistoryService", () => {
       expect(result.providerHasNothingBefore).toBe("2026-09-17");
     });
 
+    /**
+     * A coin without a price symbol is claimed by the crypto adapter and
+     * carried by nobody, so the chain asked nobody. Remembering the window, or
+     * recording where the provider's history starts, would outlive the symbol
+     * the reader maps next: the provider fingerprint does not change with it,
+     * and every past window would be skipped with "history starts today".
+     */
+    it("records no coverage and no empty window for a coin without a price symbol, and names the repair", async () => {
+      providerAnswers({ stored: 0, answered: true, carried: false });
+      currencyRepository.find.mockResolvedValue([{ code: "DOG" }]);
+      rowsFor({ firstUse: "2020-01-01" });
+
+      await expect(service.fillRateGaps("user-1", "DOG")).rejects.toThrow(
+        new BadRequestException(
+          "DOG has no price symbol; map one on the Currencies page",
+        ),
+      );
+      expect(coverageWrites()).toHaveLength(0);
+      // One question settles the pair: the rest of the windows are not asked.
+      expect(exchangeRateService.fillRateWindow).toHaveBeenCalledTimes(1);
+      const [oldestWindow] = windowsAsked();
+
+      // The symbol is mapped: the next press asks for the oldest window again,
+      // and every window after it, rather than skipping them as empty.
+      providerAnswers({ stored: 120, answered: true, carried: true });
+      exchangeRateService.fillRateWindow.mockClear();
+      const after = await service.fillRateGaps("user-1", "DOG");
+
+      expect(after.windowsSkipped).toBe(0);
+      expect(windowsAsked()[0]).toEqual(oldestWindow);
+      expect(windowsAsked().length).toBeGreaterThan(1);
+      expect(after.providerHasNothingBefore).toBeNull();
+    });
+
+    it("names the pair when no configured provider carries it and neither side is an unmapped coin", async () => {
+      providerAnswers({ stored: 0, answered: true, carried: false });
+      rowsFor({ firstUse: "2026-01-01" });
+
+      await expect(service.fillRateGaps("user-1", "EUR")).rejects.toThrow(
+        "No configured exchange rate provider carries EUR/PLN",
+      );
+      expect(coverageWrites()).toHaveLength(0);
+    });
+
+    it("forgets the empty windows it remembers for a code, on both sides of a pair, and only for it", async () => {
+      providerAnswers({ stored: 0, answered: true });
+      rowsFor({ firstUse: "2026-01-01" });
+      await service.fillRateGaps("user-1", "EUR");
+      await service.fillRateGaps("user-1", "CHF");
+      exchangeRateService.fillRateWindow.mockClear();
+
+      service.forgetEmptyWindowsFor("eur");
+      const eur = await service.fillRateGaps("user-1", "EUR");
+      const chf = await service.fillRateGaps("user-1", "CHF");
+
+      expect(eur.windowsSkipped).toBe(0);
+      expect(chf.windowsSkipped).toBe(1);
+      expect(exchangeRateService.fillRateWindow).toHaveBeenCalledTimes(1);
+      expect(
+        exchangeRateService.forgetEmptyRateWindowsFor,
+      ).toHaveBeenCalledWith("eur");
+    });
+
     it("does not re-ask for a window the provider already answered with nothing", async () => {
       providerAnswers({ stored: 0, answered: true });
       rowsFor({ firstUse: "2026-01-01" });
@@ -581,16 +705,23 @@ describe("ExchangeRateHistoryService", () => {
     });
 
     it("falls back to the account's own date when it holds no postings", async () => {
-      rowsFor({ firstUse: "2026-01-01" });
-
-      await service.fillRateGaps("user-1", "EUR");
-
-      const [sql] = manager.query.mock.calls[0];
       // An account holding an opening balance and nothing else is still
       // reported by net worth over time, so it still dates a use of the
-      // currency.
-      expect(sql).toContain("a.created_at::DATE");
-      expect(sql).toContain("s.created_at::DATE");
+      // currency; so does a security nobody has traded yet.
+      rowsFor({
+        useRows: [
+          { first_d: null, created_at: "2026-03-01T12:00:00.000Z" },
+          { first_d: null, created_at: "2026-02-01T12:00:00.000Z" },
+          { first_d: "2026-04-01", created_at: "2025-01-01T00:00:00.000Z" },
+        ],
+      });
+
+      const result = await service.fillRateGaps("user-1", "EUR");
+
+      const [sql] = manager.query.mock.calls[0];
+      expect(sql).toContain("a.created_at");
+      expect(sql).toContain("s.created_at");
+      expect(result.usedFrom).toBe("2026-02-01");
     });
 
     it("does not count a non-positive stored rate as an observation", async () => {

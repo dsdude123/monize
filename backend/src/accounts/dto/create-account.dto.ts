@@ -12,6 +12,8 @@ import {
   IsDateString,
   IsIn,
   ValidateNested,
+  IsArray,
+  ArrayMaxSize,
 } from "class-validator";
 import { Type } from "class-transformer";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
@@ -29,6 +31,8 @@ import {
   PrepaymentMode,
 } from "../mortgage-type.util";
 import { PaymentMatchingDto } from "./payment-matching.dto";
+import { LoanFeeDto } from "../../loan-fees/dto/loan-fee.dto";
+import { MAX_LOAN_FEES } from "../../loan-installments/loan-fees";
 
 /**
  * Payment frequencies a loan account can carry.
@@ -48,6 +52,7 @@ import {
   PAYMENT_FREQUENCIES,
   PaymentFrequency,
 } from "../payment-frequency.util";
+import { IsMoneyAmount } from "../../common/validators/is-money-amount.validator";
 
 /**
  * Re-exported, because every caller has always taken these from the DTO. The
@@ -77,7 +82,7 @@ export class CreateAccountDto {
     description: "Display name for the account",
   })
   @IsString()
-  @MaxLength(100)
+  @MaxLength(255)
   @SanitizeHtml()
   name: string;
 
@@ -115,7 +120,7 @@ export class CreateAccountDto {
   })
   @IsOptional()
   @IsString()
-  @MaxLength(100)
+  @MaxLength(255)
   @SanitizeHtml()
   institution?: string;
 
@@ -127,12 +132,22 @@ export class CreateAccountDto {
   institutionId?: string;
 
   @ApiPropertyOptional({
+    description:
+      "Lucide icon name (https://lucide.dev/icons), e.g. piggy-bank; shown instead of the institution's logo",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  @SanitizeHtml()
+  icon?: string;
+
+  @ApiPropertyOptional({
     example: 1000.0,
     description: "Opening balance for the account",
     default: 0,
   })
   @IsOptional()
-  @IsNumber({ maxDecimalPlaces: 4 })
+  @IsMoneyAmount()
   @Min(-999999999999)
   @Max(999999999999)
   openingBalance?: number;
@@ -142,7 +157,7 @@ export class CreateAccountDto {
     description: "Credit limit (for credit cards)",
   })
   @IsOptional()
-  @IsNumber({ maxDecimalPlaces: 4 })
+  @IsMoneyAmount(4)
   @IsPositive()
   creditLimit?: number;
 
@@ -173,6 +188,16 @@ export class CreateAccountDto {
   @IsOptional()
   @IsBoolean()
   excludeFromNetWorth?: boolean;
+
+  @ApiPropertyOptional({
+    example: false,
+    description:
+      "Whether this is a tax-advantaged account (RRSP, IRA, HSA...): the Tax Summary counts a deductible or credit transfer only into one",
+    default: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  isTaxAdvantaged?: boolean;
 
   // Credit card statement fields
   @ApiPropertyOptional({
@@ -212,7 +237,7 @@ export class CreateAccountDto {
     description: "Monthly payment amount for loans",
   })
   @IsOptional()
-  @IsNumber({ maxDecimalPlaces: 4 })
+  @IsMoneyAmount(4)
   @IsPositive()
   paymentAmount?: number;
 
@@ -370,7 +395,7 @@ export class CreateAccountDto {
       "Loans and mortgages: the amount originally borrowed, kept apart from the opening balance (the debt where this ledger starts). A LINEAR mortgage's constant principal is this over the scheduled payment count; when absent the mortgage paths store the opening balance",
   })
   @IsOptional()
-  @IsNumber({ maxDecimalPlaces: 4 })
+  @IsMoneyAmount(4)
   @IsPositive()
   @Max(999999999999)
   originalPrincipal?: number;
@@ -384,4 +409,16 @@ export class CreateAccountDto {
   @ValidateNested()
   @Type(() => PaymentMatchingDto)
   paymentMatching?: PaymentMatchingDto;
+
+  @ApiPropertyOptional({
+    type: () => [LoanFeeDto],
+    description:
+      "Mortgages only: fees collected with each payment (insurance, taxes, other), each written as its own line of the scheduled payment and priced per installment (docs/specs/mortgage-fees.md). Not accepted together with paymentMatching",
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_LOAN_FEES)
+  @ValidateNested({ each: true })
+  @Type(() => LoanFeeDto)
+  loanFees?: LoanFeeDto[];
 }

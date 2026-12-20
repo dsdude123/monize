@@ -1,4 +1,5 @@
 import { EntityManager } from "typeorm";
+import { skipDeleteAudit } from "../common/db/delete-audit";
 
 /**
  * The FK-safe teardown of everything a user owns, before a restore inserts
@@ -11,6 +12,8 @@ export async function deleteAllUserData(
   userId: string,
   manager: EntityManager,
 ): Promise<void> {
+  // The rows come back from the backup, so the wipe is not a deletion to audit.
+  await skipDeleteAudit(manager);
   // Live groups, grants and shared documents belong to their collaborators too.
   // Clear only this user's private projections, with the authenticated restore
   // timestamp scope permitting removal of their bridge-managed ledger below.
@@ -48,6 +51,23 @@ export async function deleteAllUserData(
   // Email-receipt parsers. The stored receipts and the mailbox are not part of
   // a backup and are left alone; a receipt's parser_id is ON DELETE SET NULL.
   await manager.query("DELETE FROM email_receipt_parsers WHERE user_id = $1", [
+    userId,
+  ]);
+
+  // KMyMoney sync keys: the entities, keys and key rows cascade from the
+  // files, and from the rows they map; deleted first, children first, so the
+  // order does not depend on the cascades.
+  await manager.query(
+    "DELETE FROM kmy_sync_transaction_rows WHERE user_id = $1",
+    [userId],
+  );
+  await manager.query("DELETE FROM kmy_sync_transactions WHERE user_id = $1", [
+    userId,
+  ]);
+  await manager.query("DELETE FROM kmy_sync_entities WHERE user_id = $1", [
+    userId,
+  ]);
+  await manager.query("DELETE FROM kmy_sync_files WHERE user_id = $1", [
     userId,
   ]);
 
@@ -96,7 +116,12 @@ export async function deleteAllUserData(
   // `google_places_instance_usage` is not exported at all: it has no owner,
   // and every user on the deployment spends it.
 
-  // Investment data
+  // Investment data. The charge lines cascade from their rows; deleted here
+  // first so the order is self-documenting and nothing depends on the cascade.
+  await manager.query(
+    "DELETE FROM investment_transaction_charges WHERE user_id = $1",
+    [userId],
+  );
   await manager.query(
     "DELETE FROM investment_transactions WHERE user_id = $1",
     [userId],
@@ -162,6 +187,13 @@ export async function deleteAllUserData(
     [userId],
   );
   await manager.query(
+    `DELETE FROM budget_period_buckets WHERE budget_period_id IN
+     (SELECT bp.id FROM budget_periods bp
+      JOIN budgets b ON bp.budget_id = b.id
+      WHERE b.user_id = $1)`,
+    [userId],
+  );
+  await manager.query(
     `DELETE FROM budget_period_categories WHERE budget_period_id IN
      (SELECT bp.id FROM budget_periods bp
       JOIN budgets b ON bp.budget_id = b.id
@@ -173,8 +205,23 @@ export async function deleteAllUserData(
      (SELECT id FROM budgets WHERE user_id = $1)`,
     [userId],
   );
+  // Before budget_categories, whose id it references.
+  await manager.query(
+    `DELETE FROM budget_category_months WHERE budget_category_id IN
+     (SELECT bc.id FROM budget_categories bc
+      JOIN budgets b ON bc.budget_id = b.id
+      WHERE b.user_id = $1)`,
+    [userId],
+  );
   await manager.query(
     `DELETE FROM budget_categories WHERE budget_id IN
+     (SELECT id FROM budgets WHERE user_id = $1)`,
+    [userId],
+  );
+  // After budget_categories and budget_period_buckets, whose bucket_id
+  // references it.
+  await manager.query(
+    `DELETE FROM budget_buckets WHERE budget_id IN
      (SELECT id FROM budgets WHERE user_id = $1)`,
     [userId],
   );
@@ -223,13 +270,45 @@ export async function deleteAllUserData(
   ]);
   await manager.query("DELETE FROM warranties WHERE user_id = $1", [userId]);
 
+  // The deleted-transactions audit comes back from the archive. Cleared before
+  // the transactions delete, so a record that delete wrote would survive.
+  await manager.query("DELETE FROM deleted_transactions WHERE user_id = $1", [
+    userId,
+  ]);
+
+  // Delivery tracking comes back from the archive. Cleared before the
+  // transactions delete (deliveries cascade from it, but an unmatched event
+  // has no delivery and would survive), events first. The stored emails stay:
+  // which of them the delivery pass reads again is decided after the insert
+  // (`settleRestoredDeliveries`, docs/specs/delivery-tracking.md section 3).
+  await manager.query("DELETE FROM delivery_events WHERE user_id = $1", [
+    userId,
+  ]);
+  await manager.query("DELETE FROM deliveries WHERE user_id = $1", [userId]);
+
   // Transactions
   await manager.query("DELETE FROM transactions WHERE user_id = $1", [userId]);
+
+  // The tags a category's tax form lines require cascade from both, but are
+  // cleared on their own, like every table with an owner column.
+  await manager.query("DELETE FROM category_tax_line_tags WHERE user_id = $1", [
+    userId,
+  ]);
+  // The payees a category's tax form lines name, likewise (issue #3044).
+  await manager.query(
+    "DELETE FROM category_tax_line_payees WHERE user_id = $1",
+    [userId],
+  );
 
   // Tags
   await manager.query("DELETE FROM tags WHERE user_id = $1", [userId]);
 
-  // Scheduled transactions
+  // Scheduled transactions. The template charge lines cascade from their
+  // schedule; deleted here first so nothing depends on the cascade.
+  await manager.query(
+    "DELETE FROM scheduled_investment_charges WHERE user_id = $1",
+    [userId],
+  );
   await manager.query(
     `DELETE FROM scheduled_transaction_overrides WHERE scheduled_transaction_id IN
      (SELECT id FROM scheduled_transactions WHERE user_id = $1)`,
@@ -252,8 +331,35 @@ export async function deleteAllUserData(
     "UPDATE accounts SET scheduled_transaction_id = NULL WHERE user_id = $1",
     [userId],
   );
+  // Retirement plans (children first). Their foreign keys into accounts,
+  // categories, payees and tax forms cascade or clear, but an archive that
+  // carries none must not leave the destination's plans behind.
+  await manager.query(
+    "DELETE FROM retirement_plan_limit_years WHERE user_id = $1",
+    [userId],
+  );
+  await manager.query("DELETE FROM retirement_plan_kinds WHERE user_id = $1", [
+    userId,
+  ]);
+  await manager.query("DELETE FROM retirement_plan_years WHERE user_id = $1", [
+    userId,
+  ]);
+  await manager.query("DELETE FROM retirement_plan_limits WHERE user_id = $1", [
+    userId,
+  ]);
+  await manager.query(
+    "DELETE FROM retirement_plan_accounts WHERE user_id = $1",
+    [userId],
+  );
+  await manager.query("DELETE FROM retirement_plans WHERE user_id = $1", [
+    userId,
+  ]);
   // Payroll deduction rules cascade from their bill, but an archive that
   // carries none must not leave the destination's rules behind.
+  await manager.query(
+    "DELETE FROM payroll_deduction_rule_periods WHERE user_id = $1",
+    [userId],
+  );
   await manager.query(
     "DELETE FROM payroll_deduction_rules WHERE user_id = $1",
     [userId],
@@ -281,6 +387,9 @@ export async function deleteAllUserData(
 
   // AI data
   await manager.query("DELETE FROM ai_insights WHERE user_id = $1", [userId]);
+  await manager.query("DELETE FROM dashboard_trivia WHERE user_id = $1", [
+    userId,
+  ]);
 
   // Payees
   await manager.query("DELETE FROM payee_aliases WHERE user_id = $1", [userId]);
@@ -291,7 +400,15 @@ export async function deleteAllUserData(
   await manager.query("DELETE FROM loan_rate_changes WHERE user_id = $1", [
     userId,
   ]);
+  // Mortgage fees cascade from accounts and categories; a backup that
+  // carries none must not leave the destination's fees behind.
+  await manager.query("DELETE FROM loan_fees WHERE user_id = $1", [userId]);
   await manager.query("DELETE FROM loan_scenarios WHERE user_id = $1", [
+    userId,
+  ]);
+  // Statements cascade from accounts; their files went with the attachments
+  // above. Cleared here so a backup that carries none leaves none behind.
+  await manager.query("DELETE FROM account_statements WHERE user_id = $1", [
     userId,
   ]);
 
@@ -308,8 +425,25 @@ export async function deleteAllUserData(
   // accounts so no rows still point at them)
   await manager.query("DELETE FROM institutions WHERE user_id = $1", [userId]);
 
+  // A category's tax form lines cascade from it but are cleared on their
+  // own, like every table with an owner column.
+  await manager.query("DELETE FROM category_tax_lines WHERE user_id = $1", [
+    userId,
+  ]);
+
   // Categories
   await manager.query("DELETE FROM categories WHERE user_id = $1", [userId]);
+
+  // Category groups and tax forms, after the categories that reference them
+  // (ON DELETE SET NULL either way); a form's lines cascade from it but are
+  // cleared on their own, like every table with an owner column.
+  await manager.query("DELETE FROM category_groups WHERE user_id = $1", [
+    userId,
+  ]);
+  await manager.query("DELETE FROM tax_form_lines WHERE user_id = $1", [
+    userId,
+  ]);
+  await manager.query("DELETE FROM tax_forms WHERE user_id = $1", [userId]);
 
   // Calendar day notes: no child rows and no foreign key but `users`, so the
   // order relative to the rest does not matter -- only that it is cleared at

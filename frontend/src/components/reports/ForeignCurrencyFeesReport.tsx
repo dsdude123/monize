@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { useReportState } from '@/hooks/useReportState';
 import { useTranslations } from 'next-intl';
 import toast from 'react-hot-toast';
 import { accountsApi } from '@/lib/accounts';
@@ -12,6 +13,7 @@ import { useFormModal } from '@/hooks/useFormModal';
 import { usePersistedAccountFilter } from '@/hooks/usePersistedAccountFilter';
 import { createLogger } from '@/lib/logger';
 import { Modal } from '@/components/ui/Modal';
+import { transactionModalProps } from '@/components/transactions/transaction-modal';
 import { MultiSelect, MultiSelectOption } from '@/components/ui/MultiSelect';
 import { UnsavedChangesDialog } from '@/components/ui/UnsavedChangesDialog';
 import { TransactionForm } from '@/components/transactions/TransactionForm';
@@ -21,17 +23,18 @@ import { ReportAccountMultiSelect } from '@/components/reports/ReportAccountMult
 import type { Account } from '@/types/account';
 import type {
   FxFeeMonthlyTotal,
+  FxFeeTotals,
   MonthlyTotal,
   PaginationInfo,
   Transaction,
 } from '@/types/transaction';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { ReportError } from '@/components/reports/ReportError';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 const logger = createLogger('ForeignCurrencyFeesReport');
 
 const PAGE_SIZE = 25;
-// Integer ten-thousandths, matching the backend's decimal(20,4) money scale.
-const SCALE = 10000;
 
 const hasFxFee = (account: Account): boolean => Number(account.fxFeePercent) > 0;
 
@@ -57,16 +60,16 @@ export function ForeignCurrencyFeesReport() {
   const tr = useTranslations('reports');
   const tCommon = useTranslations('common');
   const router = useRouter();
-  const { defaultCurrency, convertToDefault } = useExchangeRates();
+  const { defaultCurrency } = useExchangeRates();
 
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountsLoaded, setAccountsLoaded] = useState(false);
-  const [selectedCurrencies, setSelectedCurrencies] = useState<string[]>([]);
+  const [selectedCurrencies, setSelectedCurrencies] = useReportState<string[]>('currencies', []);
   const [feeResults, setFeeResults] = useState<FeeResult[]>([]);
   const [feeLoadedKey, setFeeLoadedKey] = useState<string | null>(null);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [pagination, setPagination] = useState<PaginationInfo | null>(null);
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useReportState('page', 1);
   const [refreshTick, setRefreshTick] = useState(0);
   const [isExporting, setIsExporting] = useState(false);
 
@@ -140,14 +143,6 @@ export function ForeignCurrencyFeesReport() {
     return currencies.size === 1 ? [...currencies][0] : defaultCurrency;
   }, [effectiveAccountIds, accountsById, defaultCurrency]);
 
-  const convertFee = useCallback(
-    (amount: number, accountCurrency: string): number | null => {
-      if (accountCurrency === displayCurrency) return amount;
-      return convertToDefault(amount, accountCurrency || defaultCurrency);
-    },
-    [displayCurrency, convertToDefault, defaultCurrency],
-  );
-
   // Nothing to fetch (no account in scope, or the account list has not
   // arrived): the fee rows are empty and settled for this key. Adjusted during
   // render rather than from the loading effect below.
@@ -201,44 +196,48 @@ export function ForeignCurrencyFeesReport() {
     [availableCurrencies],
   );
 
-  // Roll every account's rows up to one converted fee total per month, honouring
-  // the currency filter. Accumulated in integer ten-thousandths to avoid drift.
-  const monthlyFees = useMemo(() => {
-    const active = selectedCurrencies.length > 0 ? new Set(selectedCurrencies) : null;
-    const byMonth = new Map<string, { cents: number; count: number }>();
-    // A fee whose currency has no rate to the display currency is left out of
-    // the chart (added at its face value it would be a figure in another
-    // currency), so its currency is named and it is counted -- the chart is a
-    // subtotal, not the whole, and the note beside it says so.
-    const missing = new Set<string>();
-    let excludedCount = 0;
-    for (const result of feeResults) {
-      for (const row of result.rows) {
-        if (active && !active.has(row.currencyCode)) continue;
-        const converted = convertFee(row.feeTotal, result.currency);
-        if (converted === null) {
-          missing.add(result.currency);
-          excludedCount += row.count;
-          continue;
-        }
-        const bucket = byMonth.get(row.month) ?? { cents: 0, count: 0 };
-        bucket.cents += Math.round(converted * SCALE);
-        bucket.count += row.count;
-        byMonth.set(row.month, bucket);
-      }
-    }
-    const data: MonthlyTotal[] = [...byMonth.entries()]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([month, bucket]) => ({
-        month,
-        total: bucket.cents / SCALE,
-        count: bucket.count,
-      }));
-    return { data, missingCurrencies: [...missing], excludedCount };
-  }, [feeResults, selectedCurrencies, convertFee]);
-
   const currencyKey = selectedCurrencies.join(',');
   const availableKey = availableCurrencies.join(',');
+
+  // The chart's figures are the server's, over the accounts and paid
+  // currencies chosen: each column, the total and each average read once from
+  // the fees' aggregates. Summed here from each account's four-place
+  // conversions, three fees of 2.50496 read 7.50 where they come to 7.51
+  // (issue #2413). Kept with the selection that asked for them.
+  const totalsKey = `${accountKey}|${currencyKey}|${refreshTick}`;
+  const [feeTotals, setFeeTotals] = useState<{ key: string; totals: FxFeeTotals | null } | null>(null);
+  useEffect(() => {
+    if (!accountsLoaded || effectiveAccountIds.length === 0) return;
+    let cancelled = false;
+    transactionsApi
+      .getFxFeeTotals(effectiveAccountIds, selectedCurrencies)
+      .catch((error) => {
+        logger.error('Failed to load fee totals:', error);
+        return null;
+      })
+      .then((totals) => {
+        if (!cancelled) setFeeTotals({ key: totalsKey, totals });
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [totalsKey, accountsLoaded]);
+  const totals = feeTotals?.key === totalsKey && !feeRequestEmpty ? feeTotals.totals : null;
+  const isTotalsLoading = !feeRequestEmpty && feeTotals?.key !== totalsKey;
+  // A request that failed is said to be one, never drawn as no fees.
+  const totalsFailed = !feeRequestEmpty && feeTotals?.key === totalsKey && feeTotals.totals === null;
+  const chartMonths = useMemo<MonthlyTotal[]>(
+    () =>
+      (totals?.byGranularity.month.buckets ?? []).map((bucket) => ({
+        month: bucket.key,
+        total: bucket.total,
+        knownSubtotal: bucket.knownTotal,
+        count: bucket.count,
+      })),
+    [totals],
+  );
+
 
   // The register: foreign transactions across the selected accounts and paid
   // currencies (defaulting to all paid currencies on those accounts).
@@ -279,12 +278,12 @@ export function ForeignCurrencyFeesReport() {
     setSelectedAccountIds(values);
     setSelectedCurrencies([]);
     setPage(1);
-  }, [setSelectedAccountIds]);
+  }, [setSelectedAccountIds, setSelectedCurrencies, setPage]);
 
   const handleCurrencyFilterChange = useCallback((values: string[]) => {
     setSelectedCurrencies(values);
     setPage(1);
-  }, []);
+  }, [setSelectedCurrencies, setPage]);
 
   const handleEdit = useCallback(
     async (transaction: Transaction) => {
@@ -335,7 +334,7 @@ export function ForeignCurrencyFeesReport() {
 
   if (accountsLoaded && eligibleAccounts.length === 0) {
     return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
+      <div className={`${CARD_CLASS} p-6`}>
         <EmptyState title={tr('foreignCurrencyFees.noEligibleAccounts')} />
       </div>
     );
@@ -344,7 +343,7 @@ export function ForeignCurrencyFeesReport() {
   return (
     <div className="space-y-6">
       {/* Controls */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+      <div className={`${CARD_CLASS} p-4`}>
         <div className="flex flex-wrap gap-3 items-center">
           {/* Both pickers take the card's width on a phone -- side by side
               they are wider than the screen -- and their toolbar widths from
@@ -370,25 +369,30 @@ export function ForeignCurrencyFeesReport() {
       </div>
 
       {/* Chart */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-3 sm:p-6">
+      <div className={`${CARD_CLASS} p-3 sm:p-6`}>
+        {totalsFailed ? (
+          <ReportError onRetry={refresh} />
+        ) : (
         <ForeignCurrencyFeeChart
-          data={monthlyFees.data}
-          isLoading={isFeeLoading}
-          currencyCode={displayCurrency}
+          data={chartMonths}
+          isLoading={isFeeLoading || isTotalsLoading}
+          currencyCode={totals?.currency ?? displayCurrency}
+          totals={totals ?? undefined}
         />
-        {monthlyFees.missingCurrencies.length > 0 && (
+        )}
+        {totals && totals.missingCurrencies.length > 0 && (
           <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">
             {tCommon('partialTotal.explanation', {
-              count: monthlyFees.excludedCount,
-              displayCurrency,
-              currencies: monthlyFees.missingCurrencies.join(', '),
+              count: totals.excludedCount,
+              displayCurrency: totals.currency,
+              currencies: totals.missingCurrencies.join(', '),
             })}
           </p>
         )}
       </div>
 
       {/* Transactions */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 overflow-hidden">
+      <div className={`${CARD_CLASS} overflow-hidden`}>
         <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 px-4 pt-4 sm:px-6 sm:pt-6 pb-2">
           {t('list.title')}
         </h3>
@@ -408,10 +412,7 @@ export function ForeignCurrencyFeesReport() {
         />
       </div>
 
-      <Modal isOpen={showForm} onClose={close} {...modalProps} maxWidth="6xl" className="p-6 !max-w-[69rem]">
-        <h2 className="text-2xl font-bold text-gray-900 dark:text-gray-100 mb-4">
-          {t('list.editTitle')}
-        </h2>
+      <Modal isOpen={showForm} onClose={close} {...modalProps} {...transactionModalProps} title={t('list.editTitle')}>
         <TransactionForm
           key={editingTransaction?.id || 'none'}
           transaction={editingTransaction}
@@ -419,6 +420,7 @@ export function ForeignCurrencyFeesReport() {
           onCancel={close}
           onDirtyChange={setFormDirty}
           submitRef={formSubmitRef}
+          onDeliveriesChanged={refresh}
         />
       </Modal>
       <UnsavedChangesDialog {...unsavedChangesDialog} />

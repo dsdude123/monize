@@ -13,16 +13,17 @@
     "summaryNetUnpriceable": "[XX-One or more schedules could not be priced-XX]",
     "summaryDueNow": "[XX-Due Now-XX]",
     "loadingText": "[XX-Loading scheduled transactions...-XX]",
-    "chartUnavailable": "[XX-Chart temporarily unavailable-XX]"
+    "chartUnavailable": "[XX-Chart temporarily unavailable-XX]",
+    "eyebrow": "[XX-Recurring-XX]"
   },
   "viewTabs": {
     "filterLabel": "[XX-Schedule type-XX]",
     "filterAll": "[XX-All ({count})-XX]",
     "filterBills": "[XX-Bills ({count})-XX]",
     "filterDeposits": "[XX-Deposits ({count})-XX]",
-    "todayButton": "[XX-Today-XX]",
-    "previousMonth": "[XX-Previous month-XX]",
-    "nextMonth": "[XX-Next month-XX]"
+    "chipBills": "[XX-Bills-XX]",
+    "chipDeposits": "[XX-Deposits-XX]",
+    "clearType": "[XX-Show all schedule types-XX]"
   },
   "form": {
     "titleNew": "[XX-New Scheduled Transaction-XX]",
@@ -55,7 +56,15 @@
     "legendAriaLabel": "[XX-Forecast lines-XX]",
     "tooltipTransactionForAccount": "[XX-{name} ({account})-XX]",
     "unavailableMissingRates": "[XX-This forecast cannot be shown in {displayCurrency}: no exchange rate is available for {currencies}, and a projected balance builds on every day before it. Add a rate, or pick a single-currency account.-XX]",
-    "untitledTransaction": "[XX-Transaction-XX]"
+    "untitledTransaction": "[XX-Transaction-XX]",
+    "tooltipEstimated": "[XX-(estimated)-XX]",
+    "unavailableUnknownEstimates": "[XX-This forecast cannot be shown yet: the estimated amount of a bill in it is unknown, and a projected balance builds on every day before it. Enter that occurrence's amount, or turn off Estimate on the bill.-XX]",
+    "unknownEstimateItem": "[XX-{name}: {reason}-XX]",
+    "unavailableUnknownLoanPrincipal": "[XX-This forecast cannot be shown yet: how much of a loan payment in this period goes to the loan cannot be worked out, and a projected balance builds on every day before it.-XX]",
+    "unknownLoanPrincipalItem": "[XX-{name}: {reason}-XX]",
+    "loanProjectionsFailed": "[XX-This forecast cannot be shown: the loan payments for {names} could not be loaded.-XX]",
+    "loanProjectionsRetry": "[XX-Try again-XX]",
+    "unavailableCrossCurrencyCredits": "[XX-This forecast cannot be shown yet: part of a payment goes to an account in another currency, and the amount that lands there is set when the payment posts, so it cannot be projected in advance. Affected: {names}.-XX]"
   },
   "calendar": {
     "days": {
@@ -74,5 +83,18 @@
     "notFound": "[XX-Scheduled payment not found-XX]",
     "loadFailed": "[XX-Failed to load scheduled transactions-XX]",
     "overridesDeleteFailed": "[XX-Failed to delete overrides-XX]"
+  },
+  "toolbar": {
+    "showing": "[XX-Showing <b>{shown}</b> of <b>{total}</b> bills and deposits-XX]",
+    "exportButton": "[XX-Export-XX]",
+    "exportTitle": "[XX-Export bills and deposits to CSV-XX]",
+    "exported": "[XX-{count, plural, one {Exported # schedule} other {Exported # schedules}}-XX]"
+  },
+  "outlook": {
+    "title": "[XX-Next fourteen days-XX]",
+    "stripLabel": "[XX-Scheduled bills and deposits over the next fourteen days: money in above the line, money out below it-XX]",
+    "today": "[XX-Today-XX]",
+    "nextUpOn": "[XX-Next up, {date}-XX]",
+    "daysLabel": "[XX-The next fourteen days, one chip per day-XX]"
   }
 }

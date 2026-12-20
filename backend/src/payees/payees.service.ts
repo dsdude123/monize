@@ -5,14 +5,35 @@ import {
   BadRequestException,
   Logger,
 } from "@nestjs/common";
+import { addMonthsClamped } from "../common/recurrence";
+import { todayYMD } from "../common/date-utils";
 import { isEmail } from "class-validator";
 import { tr } from "../i18n/translate";
-import { DataSource, Like, In, Not, IsNull } from "typeorm";
+import { DataSource, In, Not, IsNull } from "typeorm";
 import { Payee } from "./entities/payee.entity";
 import { PayeeAlias } from "./entities/payee-alias.entity";
+import {
+  abbreviationsChanged,
+  assertPayeeAbbreviationsFree,
+  mergeAbbreviationLists,
+  mapPayeeAbbreviationViolation,
+} from "./payee-abbreviations.util";
 import { Transaction } from "../transactions/entities/transaction.entity";
+import {
+  assertReconciledRowsMatchingMutable,
+  isReconciledLockEnabled,
+  reconciledLockedError,
+} from "../transactions/reconciled-lock.util";
+import { TransactionStatus } from "../transactions/entities/transaction-status.enum";
+import { applyAliasChanges, resolveAliasChanges } from "./payee-alias-changes";
 import { ScheduledTransaction } from "../scheduled-transactions/entities/scheduled-transaction.entity";
 import { Category } from "../categories/entities/category.entity";
+import {
+  assertCategoryTakesCategoryRow,
+  transferCategoryRefusal,
+} from "../categories/category-fit";
+import { categoryIdForCategoryRow } from "../categories/category-row-gate";
+import { isTransferCategory } from "../categories/category-type.util";
 import {
   loadQualifiedCategoryNames,
   qualifiedNamesById,
@@ -25,15 +46,32 @@ import { MergePayeeDto } from "./dto/merge-payee.dto";
 import { ActionHistoryService } from "../action-history/action-history.service";
 import { toCountMap } from "../common/count-map.util";
 import { matchesAliasPattern } from "./alias-match.util";
+import { aliasesConflict } from "./alias-overlap.util";
 import { insertPayeeAliasIgnoringDuplicate } from "./insert-payee-alias.util";
+import {
+  recordInUseException,
+  recordInUseSummary,
+  RecordInUseEntry,
+} from "../common/helpers/record-in-use";
+import {
+  countPayeeUsage,
+  findPayeeReferences,
+  lockMergedPayees,
+  reassignPayeeReferences,
+} from "./payee-references";
+import { countPayeeJsonReferences } from "./payee-json-references";
+import { movePlanKindPayees } from "./payee-plan-kinds";
+import { refuseDelegateDeleteOfPlanReference } from "../retirement-plans/retirement-plan-delegate-deletes";
 import {
   applyPayeeCategoryToAll,
   backfillPayeeCategory,
   countUncategorizedTransactionsByPayee,
+  countUncategorizedTransactionsForPayee,
 } from "./payee-backfill.util";
 import { stripHtml } from "../common/sanitization.util";
 import type { LlmPayeeList, LlmPayeeQuery } from "./llm-payee-query";
 import { getActiveScopedManager, withScopedDb } from "../common/db/scoped-db";
+import { lockAbbreviationNamespace } from "../common/db/locks";
 import { normalizeWebsite } from "../common/normalize-website";
 import {
   formatPhoneForDisplay,
@@ -48,6 +86,10 @@ import { ContactLookupOutcome } from "./lookup/payee-contact-lookup.types";
 import { buildLookupContext } from "./lookup/lookup-context";
 import { PayeeContactEnrichmentService } from "./lookup/payee-contact-enrichment.service";
 import { ContactLookupSource } from "./lookup/payee-contact-lookup.types";
+import {
+  searchIncludes,
+  searchStartsWith,
+} from "../common/helpers/search-match";
 
 /**
  * What a preview established about a contact lookup, carried to the commit
@@ -132,6 +174,34 @@ export interface UpdatePayeePreview {
   address?: string | null;
   email?: string | null;
   phone?: string | null;
+  /** Alias texts the edit adds, as they will be stored. Absent: none. */
+  addAliases?: string[];
+  /** The payee's own alias rows the edit removes. Absent: none. */
+  removeAliases?: { id: string; alias: string }[];
+  /**
+   * Set when the edit also applies the resulting default category to the
+   * payee's uncategorized rows (the REST update's backfill mode), with
+   * `transactionsToCategorize` counting the rows it reaches now.
+   */
+  applyCategoryToTransactions?: "uncategorized";
+  transactionsToCategorize?: number;
+}
+
+/** Resolved preview of a proposed payee merge (`POST /payees/merge`). */
+export interface MergePayeePreview {
+  sourcePayeeId: string;
+  sourceName: string;
+  targetPayeeId: string;
+  targetName: string;
+  addAsAlias: boolean;
+  /** False when the source name is already an alias, so none is added. */
+  aliasWillBeAdded: boolean;
+  /** Transactions and scheduled transactions the merge moves to the target. */
+  transactionCount: number;
+  scheduledCount: number;
+  /** Rules and custom reports whose payee the merge repoints. */
+  ruleCount: number;
+  reportCount: number;
 }
 
 /** Resolved preview of a proposed payee deletion. */
@@ -140,11 +210,20 @@ export interface DeletePayeePreview {
   name: string;
 }
 
-function escapeLikeWildcards(value: string): string {
-  // Escape backslash first, then the LIKE wildcards. Escaping only the
-  // wildcards would leave backslashes unescaped, letting an attacker submit
-  // '\%' and neutralise the escaping (CWE-20).
-  return value.replace(/\\/g, "\\\\").replace(/[%_]/g, "\\$&");
+/** Refuse (409) while any row outside the payee's own aliases still uses it. */
+function refuseWhileReferenced(
+  name: string,
+  references: RecordInUseEntry[],
+): void {
+  if (references.length === 0) return;
+  throw recordInUseException(
+    tr(
+      "errors.payees.inUse",
+      `Payee "${name}" cannot be deleted: it is still used by ${recordInUseSummary(references)}. Merge it into another payee instead, or remove these first.`,
+      { name, summary: recordInUseSummary(references) },
+    ),
+    references,
+  );
 }
 
 /**
@@ -220,6 +299,9 @@ function previewContactFields(
     phone: phone ? normalizePhoneOrThrow(phone, region) : phone,
   };
 }
+
+/** Alias texts `list_payees` sends per payee; `aliasCount` is the full count. */
+export const LLM_PAYEE_ALIAS_LIMIT = 25;
 
 @Injectable()
 export class PayeesService {
@@ -300,7 +382,10 @@ export class PayeesService {
     const address = contact.address ?? null;
     const email = contact.email ?? null;
     const phone = contact.phone ?? null;
+    const abbreviations = createPayeeDto.abbreviations ?? [];
     const saved = await withScopedDb(this.dataSource, async (m) => {
+      // Before any other lock: the namespace trigger takes it too (PAYEE-ABBR-1).
+      if (abbreviations.length > 0) await lockAbbreviationNamespace(m, userId);
       const repo = m.getRepository(Payee);
       // Check if payee with same name already exists for this user
       const existing = await repo.findOne({
@@ -320,6 +405,15 @@ export class PayeesService {
         );
       }
 
+      // A Transfer category goes only on a transfer, and a payee's default is
+      // copied onto ordinary rows (INV-CATEGORY-001).
+      await assertCategoryTakesCategoryRow(
+        m,
+        userId,
+        createPayeeDto.defaultCategoryId,
+      );
+      await assertPayeeAbbreviationsFree(m, userId, abbreviations);
+
       const payee = repo.create({
         ...createPayeeDto,
         website,
@@ -336,10 +430,11 @@ export class PayeesService {
               contactLookupSource: options.contactLookup.source,
             }
           : {}),
+        abbreviations,
         userId,
       });
 
-      return repo.save(payee);
+      return mapPayeeAbbreviationViolation(() => repo.save(payee));
     });
 
     this.actionHistoryService.record(userId, {
@@ -356,6 +451,7 @@ export class PayeesService {
         phone: saved.phone,
         defaultCategoryId: saved.defaultCategoryId,
         isActive: saved.isActive,
+        abbreviations: saved.abbreviations,
       },
       description: `Created payee "${saved.name}"`,
       descriptionKey: "createdPayee",
@@ -478,6 +574,7 @@ export class PayeesService {
             tr("errors.transactions.categoryNotFound", "Category not found"),
           );
         }
+        if (isTransferCategory(cat)) throw transferCategoryRefusal(cat.name);
         // Qualified: this name goes on a confirmation card the user approves,
         // and "Cell Phone" alone does not say which "Cell Phone" they are
         // about to file every future transaction under.
@@ -509,10 +606,16 @@ export class PayeesService {
     const match = await withScopedDb(this.dataSource, async (m) => {
       const categories = await m.getRepository(Category).find({
         where: { userId },
-        select: ["id", "name", "parentId"],
+        select: ["id", "name", "parentId", "categoryType", "abbreviation"],
       });
       const [resolution] = resolveCategoryNamePaths(categories, [categoryName]);
       const names = qualifiedNamesById(categories);
+      // A payee's default lands on ordinary rows, which refuse a Transfer
+      // category (INV-CATEGORY-001): say so rather than "unknown".
+      const resolved = categories.find((c) => c.id === resolution.id);
+      if (resolved && isTransferCategory(resolved)) {
+        throw transferCategoryRefusal(resolved.name);
+      }
       return resolution.id
         ? { id: resolution.id, name: names.get(resolution.id) ?? categoryName }
         : null;
@@ -599,6 +702,9 @@ export class PayeesService {
       address?: string | null;
       email?: string | null;
       phone?: string | null;
+      addAliases?: string[];
+      removeAliases?: string[];
+      applyCategoryToUncategorized?: boolean;
     },
   ): Promise<UpdatePayeePreview> {
     const payee = await this.resolvePayeeForManage(userId, input.name);
@@ -654,6 +760,35 @@ export class PayeesService {
         ? undefined
         : (normalizeWebsite(input.website) ?? null);
 
+    const aliases = await withScopedDb(this.dataSource, (m) =>
+      resolveAliasChanges(m, userId, payee, input),
+    );
+
+    let backfill: Partial<UpdatePayeePreview> = {};
+    if (input.applyCategoryToUncategorized) {
+      if (!defaultCategoryId) {
+        throw new BadRequestException(
+          tr(
+            "errors.payees.backfillNeedsCategory",
+            `Payee "${name}" has no default category to apply to its transactions`,
+            { name },
+          ),
+        );
+      }
+      // The rows the commit's backfill reaches: none when the default is a
+      // category no ordinary row may hold (a stored Transfer default, which
+      // `update` skips the same way), else the payee's backfillable rows.
+      const reached = await withScopedDb(this.dataSource, async (m) =>
+        (await categoryIdForCategoryRow(m, userId, defaultCategoryId))
+          ? countUncategorizedTransactionsForPayee(m, userId, payee.id)
+          : 0,
+      );
+      backfill = {
+        applyCategoryToTransactions: "uncategorized",
+        transactionsToCategorize: reached,
+      };
+    }
+
     return {
       payeeId: payee.id,
       name,
@@ -661,7 +796,83 @@ export class PayeesService {
       defaultCategoryName,
       website,
       ...(await this.storableContactFields(userId, input, payee.phone)),
+      ...(aliases.add.length > 0 ? { addAliases: aliases.add } : {}),
+      ...(aliases.remove.length > 0 ? { removeAliases: aliases.remove } : {}),
+      ...backfill,
     };
+  }
+
+  /**
+   * Validate + resolve a proposed merge of one payee into another, by NAMES,
+   * WITHOUT persisting: what `mergePayees` will move, and whether it adds the
+   * source's name as an alias. Refuses a self-merge, and a source whose rows
+   * the reconciled lock protects, as the merge itself does (the merge checks
+   * again under its row lock).
+   */
+  async previewMergePayee(
+    userId: string,
+    input: { name: string; into: string; addAsAlias?: boolean },
+  ): Promise<MergePayeePreview> {
+    if (!input.into?.trim()) {
+      throw new BadRequestException(
+        tr(
+          "errors.payees.mergeTargetRequired",
+          "A merge needs the name of the payee to merge into",
+        ),
+      );
+    }
+    const source = await this.resolvePayeeForManage(userId, input.name);
+    const target = await this.resolvePayeeForManage(userId, input.into);
+    if (source.id === target.id) {
+      throw new BadRequestException(
+        tr("errors.payees.mergeSelf", "Cannot merge a payee into itself"),
+      );
+    }
+    const addAsAlias = input.addAsAlias ?? true;
+    return withScopedDb(this.dataSource, async (m) => {
+      if (await isReconciledLockEnabled(m, userId)) {
+        const reconciled = await m.getRepository(Transaction).count({
+          where: {
+            userId,
+            payeeId: source.id,
+            status: TransactionStatus.RECONCILED,
+          },
+        });
+        if (reconciled > 0) throw reconciledLockedError();
+      }
+      const transactionCount = await m
+        .getRepository(Transaction)
+        .count({ where: { userId, payeeId: source.id } });
+      const scheduledCount = await m
+        .getRepository(ScheduledTransaction)
+        .count({ where: { userId, payeeId: source.id } });
+      const { rules, reports } = await countPayeeJsonReferences(
+        m,
+        userId,
+        source.id,
+      );
+      const aliasExists =
+        addAsAlias &&
+        (await m
+          .createQueryBuilder(PayeeAlias, "alias")
+          .where("alias.user_id = :userId", { userId })
+          .andWhere("LOWER(alias.alias) = LOWER(:alias)", {
+            alias: source.name,
+          })
+          .getCount()) > 0;
+      return {
+        sourcePayeeId: source.id,
+        sourceName: source.name,
+        targetPayeeId: target.id,
+        targetName: target.name,
+        addAsAlias,
+        aliasWillBeAdded: addAsAlias && !aliasExists,
+        transactionCount,
+        scheduledCount,
+        ruleCount: rules,
+        reportCount: reports,
+      };
+    });
   }
 
   /** Validate + resolve a proposed payee deletion (by name) WITHOUT persisting. */
@@ -670,15 +881,25 @@ export class PayeesService {
     input: { name: string },
   ): Promise<DeletePayeePreview> {
     const payee = await this.resolvePayeeForManage(userId, input.name);
+    refuseWhileReferenced(
+      payee.name,
+      await withScopedDb(this.dataSource, (m) =>
+        findPayeeReferences(m, userId, payee.id),
+      ),
+    );
     return { payeeId: payee.id, name: payee.name };
   }
 
   async findAll(
     userId: string,
     status?: "active" | "inactive" | "all",
+    // The usage counts cost a query per reference kind; only the list page
+    // that shows them asks (`GET /payees?usage=true`).
+    options: { withUsage?: boolean } = {},
   ): Promise<
     (Payee & {
       transactionCount: number;
+      usageCount?: number;
       lastUsedDate: string | null;
       aliasCount: number;
       uncategorizedCount: number;
@@ -757,10 +978,16 @@ export class PayeesService {
         userId,
       );
 
+      // What the delete refuses for, so the list never reads 0 on a 409.
+      const usageMap = options.withUsage
+        ? await countPayeeUsage(m, userId)
+        : undefined;
+
       // Merge stats with payees
       return payees.map((payee) => ({
         ...payee,
         transactionCount: countMap.get(payee.id) || 0,
+        ...(usageMap && { usageCount: usageMap.get(payee.id) || 0 }),
         lastUsedDate: lastUsedMap.get(payee.id) || null,
         aliasCount: aliasCountMap.get(payee.id) || 0,
         uncategorizedCount: uncategorizedCountMap.get(payee.id) || 0,
@@ -779,7 +1006,8 @@ export class PayeesService {
    * Two things it will not do. The search is a case-insensitive SUBSTRING match
    * -- `search` used SQL `LIKE`, which Postgres evaluates case-sensitively, so
    * "amazon" matched nothing while "Amazon" did, and the tool looked like it
-   * only accepted exact names. And a truncated list says so: `totalCount` is
+   * only accepted exact names. Punctuation is ignored too ("zehrs" finds
+   * "Zehr's Supermarket"). And a truncated list says so: `totalCount` is
    * what matched, `payees.length` is what came back, and `truncated` is the
    * difference, because a capped list presented as the whole one is the same
    * defect as a subtotal presented as a total.
@@ -790,7 +1018,7 @@ export class PayeesService {
   ): Promise<LlmPayeeList> {
     const rows = await this.findAll(userId, options.status ?? "all");
 
-    const search = options.search?.trim().toLowerCase();
+    const search = options.search?.trim();
     const wanted = (
       required: boolean | undefined,
       value: string | null | undefined,
@@ -798,7 +1026,7 @@ export class PayeesService {
 
     const matched = rows.filter(
       (payee) =>
-        (!search || payee.name.toLowerCase().includes(search)) &&
+        (!search || searchIncludes(payee.name, search)) &&
         wanted(options.hasWebsite, payee.website) &&
         wanted(options.hasAddress, payee.address) &&
         wanted(options.hasEmail, payee.email) &&
@@ -833,6 +1061,27 @@ export class PayeesService {
         ? sorted.slice(0, limit)
         : sorted;
 
+    // The alias texts of the returned payees only, at most
+    // LLM_PAYEE_ALIAS_LIMIT each (an auto-merged payee can hold hundreds);
+    // `aliasCount` stays the full count, so a model can tell the list is cut.
+    const aliasesByPayee = new Map<string, string[]>();
+    const withAliases = payees
+      .filter((payee) => payee.aliasCount > 0)
+      .map((payee) => payee.id);
+    if (withAliases.length > 0) {
+      const aliasRows = await withScopedDb(this.dataSource, (m) =>
+        m.getRepository(PayeeAlias).find({
+          where: { userId, payeeId: In(withAliases) },
+          order: { alias: "ASC" },
+        }),
+      );
+      for (const row of aliasRows) {
+        const list = aliasesByPayee.get(row.payeeId) ?? [];
+        if (list.length < LLM_PAYEE_ALIAS_LIMIT) list.push(row.alias);
+        aliasesByPayee.set(row.payeeId, list);
+      }
+    }
+
     return {
       // A model quotes these rows back to the reader, so the phone travels in
       // the form a person reads -- the same decision the AI executor's
@@ -840,9 +1089,14 @@ export class PayeesService {
       // E.164 is how the column compares two numbers, not an answer to "what is
       // their number?", and a surface that hands it over unformatted is how one
       // number ends up printed two ways in one product.
+      //
+      // Each row carries its alias texts beside `aliasCount`: an alias is how
+      // a bank's name variants reach one payee, and a model that cannot see
+      // them cannot tell a variant is already handled.
       payees: payees.map((payee) => ({
         ...payee,
         phone: payee.phone ? formatPhoneForDisplay(payee.phone) : payee.phone,
+        aliases: aliasesByPayee.get(payee.id) ?? [],
       })),
       totalCount: matched.length,
       truncated: payees.length < matched.length,
@@ -947,32 +1201,28 @@ export class PayeesService {
     query: string,
     limit: number = 10,
   ): Promise<Payee[]> {
-    return withScopedDb(this.dataSource, (m) =>
-      m.getRepository(Payee).find({
-        where: {
-          userId,
-          isActive: true,
-          name: Like(`%${escapeLikeWildcards(query)}%`),
-        },
-        relations: ["defaultCategory"],
-        order: { name: "ASC" },
-        take: limit,
-      }),
-    );
+    // Matched in memory, not with SQL LIKE, so case and punctuation are
+    // ignored the same way the frontend pickers ignore them.
+    const active = await this.findActiveWithCategory(userId);
+    return active
+      .filter((payee) => searchIncludes(payee.name, query))
+      .slice(0, limit);
   }
 
   async autocomplete(userId: string, query: string): Promise<Payee[]> {
     // Return active payees that start with the query (for autocomplete)
+    const active = await this.findActiveWithCategory(userId);
+    return active
+      .filter((payee) => searchStartsWith(payee.name, query))
+      .slice(0, 10);
+  }
+
+  private findActiveWithCategory(userId: string): Promise<Payee[]> {
     return withScopedDb(this.dataSource, (m) =>
       m.getRepository(Payee).find({
-        where: {
-          userId,
-          isActive: true,
-          name: Like(`${escapeLikeWildcards(query)}%`),
-        },
+        where: { userId, isActive: true },
         relations: ["defaultCategory"],
         order: { name: "ASC" },
-        take: 10,
       }),
     );
   }
@@ -1094,6 +1344,11 @@ export class PayeesService {
     userId: string,
     id: string,
     updatePayeeDto: UpdatePayeeDto,
+    // The alias edit an AI or MCP card carries (`manage_payees` update). Not
+    // part of the REST DTO: the payees page edits aliases through its own
+    // routes. Applied in the edit's own transaction, so a refused alias
+    // refuses the whole edit with nothing written.
+    aliasChanges: { addAliases?: string[]; removeAliasIds?: string[] } = {},
   ): Promise<
     Payee & {
       aliasCount: number;
@@ -1111,6 +1366,7 @@ export class PayeesService {
       phone: payee.phone,
       defaultCategoryId: payee.defaultCategoryId,
       isActive: payee.isActive,
+      abbreviations: payee.abbreviations,
     };
 
     // Check for name conflicts if name is being updated
@@ -1190,6 +1446,13 @@ export class PayeesService {
         normalizeContactField(updatePayeeDto.address) ?? null;
     if (updatePayeeDto.isActive !== undefined)
       updateFields.isActive = updatePayeeDto.isActive;
+    // A resent list is not an edit: only a list that moved is checked and
+    // written.
+    const abbreviationsMoved =
+      updatePayeeDto.abbreviations !== undefined &&
+      abbreviationsChanged(payee.abbreviations, updatePayeeDto.abbreviations);
+    if (abbreviationsMoved)
+      updateFields.abbreviations = updatePayeeDto.abbreviations;
 
     // The default category the payee ends up with: the new value when one was
     // supplied, otherwise the existing one. Drives the optional backfill below
@@ -1211,8 +1474,44 @@ export class PayeesService {
     const transactionsCategorized = await withScopedDb(
       this.dataSource,
       async (m) => {
+        // Before the category-owner lock and every row lock: the namespace
+        // trigger takes the same lock once the payee row is locked.
+        if (abbreviationsMoved) await lockAbbreviationNamespace(m, userId);
+        // A change of default is a value difference: a form resends the one
+        // the payee holds, and a stored one is never refused again.
+        if (
+          updatePayeeDto.defaultCategoryId !== undefined &&
+          updatePayeeDto.defaultCategoryId !== payee.defaultCategoryId
+        ) {
+          await assertCategoryTakesCategoryRow(
+            m,
+            userId,
+            updatePayeeDto.defaultCategoryId,
+          );
+        }
+        if (abbreviationsMoved) {
+          await assertPayeeAbbreviationsFree(
+            m,
+            userId,
+            updateFields.abbreviations ?? [],
+            id,
+          );
+        }
+        if (
+          aliasChanges.addAliases?.length ||
+          aliasChanges.removeAliasIds?.length
+        ) {
+          await applyAliasChanges(
+            m,
+            userId,
+            { id, name: updatePayeeDto.name ?? payee.name },
+            aliasChanges,
+          );
+        }
         if (Object.keys(updateFields).length > 0) {
-          await m.update(Payee, { id, userId }, updateFields);
+          await mapPayeeAbbreviationViolation(() =>
+            m.update(Payee, { id, userId }, updateFields),
+          );
         }
 
         if (nameChanged) {
@@ -1229,9 +1528,17 @@ export class PayeesService {
         }
 
         if (applyMode !== "none" && effectiveCategoryId) {
+          // A stored Transfer default (a previous release's write) is skipped:
+          // the rows it would reach are ordinary rows (INV-CATEGORY-001).
+          const usableCategoryId = await categoryIdForCategoryRow(
+            m,
+            userId,
+            effectiveCategoryId,
+          );
+          if (usableCategoryId === null) return 0;
           return applyMode === "all"
-            ? applyPayeeCategoryToAll(m, userId, id, effectiveCategoryId)
-            : backfillPayeeCategory(m, userId, id, effectiveCategoryId);
+            ? applyPayeeCategoryToAll(m, userId, id, usableCategoryId)
+            : backfillPayeeCategory(m, userId, id, usableCategoryId);
         }
         return 0;
       },
@@ -1250,25 +1557,42 @@ export class PayeesService {
         }),
       }),
     );
-    this.actionHistoryService.record(userId, {
-      entityType: "payee",
-      entityId: id,
-      action: "update",
-      beforeData,
-      afterData: {
-        name: refreshed.name,
-        notes: refreshed.notes,
-        website: refreshed.website,
-        address: refreshed.address,
-        email: refreshed.email,
-        phone: refreshed.phone,
-        defaultCategoryId: refreshed.defaultCategoryId,
-        isActive: refreshed.isActive,
-      },
-      description: `Updated payee "${refreshed.name}"`,
-      descriptionKey: "updatedPayee",
-      descriptionParams: { name: refreshed.name },
-    });
+    const afterData = {
+      name: refreshed.name,
+      notes: refreshed.notes,
+      website: refreshed.website,
+      address: refreshed.address,
+      email: refreshed.email,
+      phone: refreshed.phone,
+      defaultCategoryId: refreshed.defaultCategoryId,
+      isActive: refreshed.isActive,
+      abbreviations: refreshed.abbreviations,
+    };
+    // Undo restores the payee's columns, not its aliases. An edit that changed
+    // only aliases leaves the columns as they were, so its entry would offer an
+    // undo that undoes nothing while reading as if it reversed the edit: it is
+    // not recorded, as an alias added or removed on the payees page is not.
+    const aliasOnly =
+      Boolean(
+        aliasChanges.addAliases?.length || aliasChanges.removeAliasIds?.length,
+      ) &&
+      transactionsCategorized === 0 &&
+      (Object.keys(beforeData) as (keyof typeof beforeData)[]).every(
+        (key) =>
+          JSON.stringify(beforeData[key]) === JSON.stringify(afterData[key]),
+      );
+    if (!aliasOnly) {
+      this.actionHistoryService.record(userId, {
+        entityType: "payee",
+        entityId: id,
+        action: "update",
+        beforeData,
+        afterData,
+        description: `Updated payee "${refreshed.name}"`,
+        descriptionKey: "updatedPayee",
+        descriptionParams: { name: refreshed.name },
+      });
+    }
     return {
       ...refreshed,
       aliasCount,
@@ -1277,7 +1601,18 @@ export class PayeesService {
     };
   }
 
-  async remove(userId: string, id: string): Promise<void> {
+  /**
+   * Delete a payee nothing references, clearing (and recording for undo) a
+   * retirement plan kind's payee matcher. `options.byDelegate` (an acting
+   * delegate's request): a payee any kind names is refused (403) under the
+   * payee's row lock, before anything is written, since plans are owner-only
+   * (docs/specs/retirement-accounts.md decision 13).
+   */
+  async remove(
+    userId: string,
+    id: string,
+    options: { byDelegate?: boolean } = {},
+  ): Promise<void> {
     const payee = await this.findOne(userId, id);
     // Undo re-inserts exactly the columns this snapshot carries, so a field
     // missing from it does not come back -- the same reason `update` snapshots
@@ -1292,15 +1627,46 @@ export class PayeesService {
       phone: payee.phone,
       defaultCategoryId: payee.defaultCategoryId,
       isActive: payee.isActive,
+      abbreviations: payee.abbreviations,
     };
-    await withScopedDb(this.dataSource, (m) =>
-      m.getRepository(Payee).remove(payee),
-    );
+    // Lock, count and delete in one transaction: a reference committed while
+    // this waits for the lock is counted, and a refusal has written nothing.
+    const clearedKinds = await withScopedDb(this.dataSource, async (m) => {
+      const locked = await m.getRepository(Payee).findOne({
+        where: { id, userId },
+        lock: { mode: "pessimistic_write" },
+      });
+      if (!locked) {
+        throw new NotFoundException(
+          tr("errors.payees.notFound", `Payee with ID ${id} not found`, { id }),
+        );
+      }
+      refuseWhileReferenced(
+        locked.name,
+        await findPayeeReferences(m, userId, id),
+      );
+      await refuseDelegateDeleteOfPlanReference(
+        m,
+        userId,
+        "payee_id",
+        id,
+        options.byDelegate === true,
+      );
+      // A retirement plan kind's payee matcher is cleared here rather than by
+      // ON DELETE SET NULL, so the ids are recorded and the undo puts them
+      // back on the restored payee (docs/specs/retirement-accounts.md 6.4).
+      const kinds = await movePlanKindPayees(m, userId, id, null);
+      await m.getRepository(Payee).remove(locked);
+      return kinds;
+    });
     this.actionHistoryService.record(userId, {
       entityType: "payee",
       entityId: id,
       action: "delete",
-      beforeData,
+      beforeData:
+        clearedKinds.length > 0
+          ? { ...beforeData, retirementPlanKinds: clearedKinds }
+          : beforeData,
       description: `Deleted payee "${beforeData.name}"`,
       descriptionKey: "deletedPayee",
       descriptionParams: { name: beforeData.name },
@@ -1416,9 +1782,7 @@ export class PayeesService {
     }>
   > {
     // Calculate the cutoff date
-    const cutoffDate = new Date();
-    cutoffDate.setMonth(cutoffDate.getMonth() - monthsUnused);
-    const cutoffDateStr = cutoffDate.toISOString().split("T")[0];
+    const cutoffDateStr = addMonthsClamped(todayYMD(), -monthsUnused);
 
     // Get active payees with their transaction counts and last used dates
     const results = await withScopedDb(this.dataSource, (m) =>
@@ -1723,9 +2087,13 @@ export class PayeesService {
       const ownedCategories = await withScopedDb(this.dataSource, (m) =>
         m.getRepository(Category).find({
           where: { id: In(uniqueCategoryIds), userId },
-          select: ["id"],
+          select: ["id", "name", "categoryType"],
         }),
       );
+      const transferCategory = ownedCategories.find(isTransferCategory);
+      if (transferCategory) {
+        throw transferCategoryRefusal(transferCategory.name);
+      }
       const ownedCategoryIds = new Set(ownedCategories.map((c) => c.id));
       const invalidIds = uniqueCategoryIds.filter(
         (id) => !ownedCategoryIds.has(id),
@@ -1852,22 +2220,8 @@ export class PayeesService {
       });
 
       for (const existing of allAliases) {
-        // Check if the new alias would match any existing alias patterns
-        if (matchesAliasPattern(trimmedAlias, existing.alias)) {
-          throw new ConflictException(
-            tr(
-              "errors.payees.aliasOverlap",
-              `Alias "${trimmedAlias}" overlaps with existing alias "${existing.alias}" on payee "${existing.payee?.name || "unknown"}". Consider modifying one of them.`,
-              {
-                alias: trimmedAlias,
-                existingAlias: existing.alias,
-                payeeName: existing.payee?.name || "unknown",
-              },
-            ),
-          );
-        }
-        // Check if any existing alias pattern would match the new one
-        if (matchesAliasPattern(existing.alias, trimmedAlias)) {
+        // Equal ignoring case, or either one matches the other as a pattern
+        if (aliasesConflict(trimmedAlias, existing.alias)) {
           throw new ConflictException(
             tr(
               "errors.payees.aliasOverlap",
@@ -1942,9 +2296,21 @@ export class PayeesService {
     return null;
   }
 
+  /** What a merge of this payee repoints besides transactions, for the dialog. */
+  async getMergeImpact(
+    userId: string,
+    payeeId: string,
+  ): Promise<{ rules: number; reports: number }> {
+    await this.findOne(userId, payeeId);
+    return withScopedDb(this.dataSource, (m) =>
+      countPayeeJsonReferences(m, userId, payeeId),
+    );
+  }
+
   /**
    * Merge one payee into another:
-   * 1. Reassign all transactions from source to target payee
+   * 1. Reassign every reference to the source payee to the target
+   *    (`PAYEE_REFERENCE_MOVES`)
    * 2. Optionally add the source payee name as an alias on the target
    * 3. Delete the source payee
    *
@@ -1971,20 +2337,35 @@ export class PayeesService {
     const sourcePayee = await this.findOne(userId, sourcePayeeId);
 
     return withScopedDb(this.dataSource, async (m) => {
-      // 1. Reassign transactions from source to target
-      const txResult = await m.update(
-        Transaction,
-        { payeeId: sourcePayeeId, userId },
-        { payeeId: targetPayeeId, payeeName: targetPayee.name },
+      // The source's abbreviations move to the target below, through the
+      // namespace trigger: its lock first, before any row lock (PAYEE-ABBR-1).
+      // A source without any meets no trigger and need not wait for it.
+      if (sourcePayee.abbreviations.length > 0) {
+        await lockAbbreviationNamespace(m, userId);
+      }
+      // The merge rewrites the source's transactions, reconciled ones included:
+      // refused under the strict lock, before any write.
+      await assertReconciledRowsMatchingMutable(m, userId, "payee_id = $2", [
+        sourcePayeeId,
+      ]);
+      // The source, and the target when step 4 will lock it too, before the
+      // first UPDATE and in ascending order (`lockMergedPayees`).
+      await lockMergedPayees(
+        m,
+        userId,
+        sourcePayee.abbreviations.length > 0
+          ? [sourcePayeeId, targetPayeeId]
+          : [sourcePayeeId],
       );
-      const transactionsMigrated = txResult.affected || 0;
-
-      // Also reassign scheduled transactions
-      await m.update(
-        ScheduledTransaction,
-        { payeeId: sourcePayeeId, userId },
-        { payeeId: targetPayeeId, payeeName: targetPayee.name },
-      );
+      // 1. Point everything that references the source (transactions,
+      // scheduled transactions, aliases, warranties, ...) at the target, so the
+      // delete below has nothing left to clear.
+      const moved = await reassignPayeeReferences(m, {
+        userId,
+        sourcePayeeId,
+        target: { id: targetPayeeId, name: targetPayee.name },
+      });
+      const transactionsMigrated = moved["transactions.payee_id"];
 
       // 2. Optionally add source payee name as alias on target
       let aliasAdded = false;
@@ -2017,15 +2398,37 @@ export class PayeesService {
         }
       }
 
-      // 3. Move any aliases from source payee to target payee
-      await m.update(
-        PayeeAlias,
-        { payeeId: sourcePayeeId, userId },
-        { payeeId: targetPayeeId },
-      );
-
-      // 4. Delete the source payee
+      // 3. Delete the source payee, reading its abbreviations under the lock
+      // the delete takes anyway.
+      const sourceAbbreviations =
+        (
+          await m.getRepository(Payee).findOne({
+            where: { id: sourcePayeeId, userId },
+            select: { id: true, abbreviations: true },
+            lock: { mode: "pessimistic_write" },
+          })
+        )?.abbreviations ?? [];
       await m.remove(Payee, sourcePayee);
+
+      // 4. The source's abbreviations now name the target (PAYEE-ABBR-1).
+      // Written after the source row is gone, so the namespace trigger does
+      // not find them on it; past the cap the target's own come first.
+      if (sourceAbbreviations.length > 0) {
+        const target = await m.getRepository(Payee).findOne({
+          where: { id: targetPayeeId, userId },
+          select: { id: true, abbreviations: true },
+          lock: { mode: "pessimistic_write" },
+        });
+        const own = target?.abbreviations ?? [];
+        const merged = mergeAbbreviationLists(own, sourceAbbreviations);
+        if (abbreviationsChanged(own, merged)) {
+          await m.update(
+            Payee,
+            { id: targetPayeeId, userId },
+            { abbreviations: merged },
+          );
+        }
+      }
 
       return {
         transactionsMigrated,

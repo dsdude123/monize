@@ -40,6 +40,9 @@ export class UserPreference {
   @Column({ name: "color_theme", length: 20, default: "default" })
   colorTheme: string;
 
+  @Column({ name: "ui_style", length: 20, default: "standard" })
+  uiStyle: string;
+
   @Column({ default: "browser" })
   timezone: string;
 
@@ -208,10 +211,23 @@ export class UserPreference {
   })
   recentTransactionsLimit: number;
 
+  // The tax year starts on this month (1-12) and day (1-31, clamped to the
+  // month's length by the reader); docs/specs/category-tax-groups.md
+  // section 4.
+  @Column({ name: "tax_year_start_month", type: "smallint", default: 1 })
+  taxYearStartMonth: number;
+
+  @Column({ name: "tax_year_start_day", type: "smallint", default: 1 })
+  taxYearStartDay: number;
+
   // Opt-in: show the app-wide floating AI chat bubble. Default off so the
   // bubble only appears for users who enable it in AI Settings.
   @Column({ name: "ai_bubble_enabled", default: false })
   aiBubbleEnabled: boolean;
+
+  // Whether the trivia line beside the dashboard greeting is shown and built.
+  @Column({ name: "ai_trivia_enabled", default: true })
+  aiTriviaEnabled: boolean;
 
   // Strict reconciled lock. The transaction form already prompts before an edit
   // that would move a reconciled row's date or amount, which is what Money
@@ -227,6 +243,12 @@ export class UserPreference {
   // a call the user pays for, and the answer is written into their data.
   @Column({ name: "payee_contact_lookup_enabled", default: false })
   payeeContactLookupEnabled: boolean;
+
+  // Opt-in: the linked cash row of an investment transaction takes the
+  // transaction's description as its payee (the generated label moves to the
+  // cash row's description). Applies to rows written after it is set.
+  @Column({ name: "investment_description_as_cash_payee", default: false })
+  investmentDescriptionAsCashPayee: boolean;
 
   @Column({ length: 10, default: "en" })
   language: string;

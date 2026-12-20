@@ -6,10 +6,15 @@ import {
 } from "@nestjs/common";
 import { Test, TestingModule } from "@nestjs/testing";
 import { DataSource } from "typeorm";
-import { Account, AccountSubType } from "../accounts/entities/account.entity";
+import {
+  Account,
+  AccountSubType,
+  AccountType,
+} from "../accounts/entities/account.entity";
 import { JobClaimService } from "../common/jobs/job-claim.service";
 import { repriceSettledLoanTemplates } from "../loan-installments/reprice-template";
 import { NetWorthService } from "../net-worth/net-worth.service";
+import { RateHistoryCatchUpService } from "../currencies/rate-history-catch-up.service";
 import { createScopedDbMocks } from "../test-helpers/scoped-db-testing";
 import {
   createJobClaimMock,
@@ -26,6 +31,7 @@ import {
   syncWindow,
 } from "./bank-sync.service";
 import { BankSyncPreviewService } from "./bank-sync-preview.service";
+import { SimplefinProvider } from "./providers/simplefin/simplefin.provider";
 import {
   BankSyncPlanChangedException,
   BankSyncSelectionRefusedException,
@@ -198,8 +204,11 @@ describe("BankSyncService", () => {
   const credentials: jest.Mocked<
     Pick<BankSyncCredentialsService, "resolveCredentials">
   > = { resolveCredentials: jest.fn() };
-  const writer: jest.Mocked<Pick<BankSyncWriterService, "write">> = {
+  const writer: jest.Mocked<
+    Pick<BankSyncWriterService, "write" | "dispatchAfterCommit">
+  > = {
     write: jest.fn(),
+    dispatchAfterCommit: jest.fn(),
   };
   const previewer: jest.Mocked<Pick<BankSyncPreviewService, "build">> = {
     build: jest.fn(),
@@ -207,6 +216,19 @@ describe("BankSyncService", () => {
   const jobClaims = createJobClaimMock();
   const netWorth: jest.Mocked<Pick<NetWorthService, "triggerDebouncedRecalc">> =
     { triggerDebouncedRecalc: jest.fn() };
+  const rateHistoryCatchUp: jest.Mocked<
+    Pick<RateHistoryCatchUpService, "start">
+  > = { start: jest.fn() };
+  // Records whether a read ran inside `withStoredReads`: only a preview and
+  // its confirmation may be answered from a stored download (issue #3134).
+  let readsMayReuse = false;
+  const readReuse: boolean[] = [];
+  const simplefin: jest.Mocked<
+    Pick<SimplefinProvider, "withStoredReads" | "withReadContext">
+  > = {
+    withStoredReads: jest.fn(),
+    withReadContext: jest.fn(),
+  };
   const linkRepo = { findOne: jest.fn(), find: jest.fn(), save: jest.fn() };
   const connectionRepo = { findOne: jest.fn() };
   const accountRepo = { findOne: jest.fn() };
@@ -245,14 +267,34 @@ describe("BankSyncService", () => {
     connectionRepo.findOne.mockResolvedValue(connectionRow());
     accountRepo.findOne.mockResolvedValue(account());
     manager.query.mockResolvedValue([]);
-    provider.fetchTransactions.mockResolvedValue([]);
+    readsMayReuse = false;
+    readReuse.length = 0;
+    simplefin.withStoredReads.mockImplementation(async (run) => {
+      readsMayReuse = true;
+      try {
+        return await run();
+      } finally {
+        readsMayReuse = false;
+      }
+    });
+    simplefin.withReadContext.mockImplementation((_user, _ids, run) => run());
+    provider.fetchTransactions.mockImplementation(async () => {
+      readReuse.push(readsMayReuse);
+      return [];
+    });
     provider.fetchBalance.mockResolvedValue(null);
     writer.write.mockResolvedValue({
       imported: 0,
       skipped: 0,
       excluded: 0,
+      merged: 0,
+      kept: 0,
+      replaced: 0,
+      heldDuplicates: 0,
+      touchedSecurityIds: [],
       affectedAccountIds: [],
       settledScheduleIds: [],
+      writtenDates: [],
     });
 
     const module: TestingModule = await Test.createTestingModule({
@@ -265,6 +307,8 @@ describe("BankSyncService", () => {
         { provide: BankSyncPreviewService, useValue: previewer },
         { provide: JobClaimService, useValue: jobClaims },
         { provide: NetWorthService, useValue: netWorth },
+        { provide: RateHistoryCatchUpService, useValue: rateHistoryCatchUp },
+        { provide: SimplefinProvider, useValue: simplefin },
       ],
     }).compile();
     service = module.get(BankSyncService);
@@ -393,6 +437,16 @@ describe("BankSyncService", () => {
       expect(linkRepo.save).not.toHaveBeenCalled();
     });
 
+    it("refuses a CRYPTO wallet (crypto-accounts spec decision 7)", async () => {
+      accountRepo.findOne.mockResolvedValue(
+        account({ accountType: AccountType.CRYPTO }),
+      );
+      await expect(link({ accountId: ACCOUNT_ID })).rejects.toThrow(
+        /cryptocurrency wallet cannot receive bank transactions/,
+      );
+      expect(linkRepo.save).not.toHaveBeenCalled();
+    });
+
     it("refuses an account whose currency differs from the bank account's known currency", async () => {
       accountRepo.findOne.mockResolvedValue(account({ currencyCode: "EUR" }));
       await expect(link({ accountId: ACCOUNT_ID })).rejects.toBeInstanceOf(
@@ -511,8 +565,14 @@ describe("BankSyncService", () => {
           imported: 1,
           skipped: 0,
           excluded: 0,
+          merged: 0,
+          kept: 0,
+          replaced: 0,
+          heldDuplicates: 0,
+          touchedSecurityIds: [],
           affectedAccountIds: [],
           settledScheduleIds: ["st-loan"],
+          writtenDates: [],
         };
       });
       (repriceSettledLoanTemplates as jest.Mock).mockImplementation(
@@ -541,8 +601,14 @@ describe("BankSyncService", () => {
           imported: 1,
           skipped: 0,
           excluded: 0,
+          merged: 0,
+          kept: 0,
+          replaced: 0,
+          heldDuplicates: 0,
+          touchedSecurityIds: [],
           affectedAccountIds: ["loan-1", ACCOUNT_ID, "loan-1"],
           settledScheduleIds: [],
+          writtenDates: [],
         };
       });
       netWorth.triggerDebouncedRecalc.mockImplementation((accountId) => {
@@ -575,8 +641,14 @@ describe("BankSyncService", () => {
         imported: 1,
         skipped: 0,
         excluded: 0,
+        merged: 0,
+        kept: 0,
+        replaced: 0,
+        heldDuplicates: 0,
+        touchedSecurityIds: [],
         affectedAccountIds: [],
         settledScheduleIds: [],
+        writtenDates: [],
       });
 
       const result = await sync();
@@ -586,6 +658,10 @@ describe("BankSyncService", () => {
         imported: 1,
         skipped: 0,
         excluded: 0,
+        merged: 0,
+        kept: 0,
+        replaced: 0,
+        heldDuplicates: 0,
         refused: {
           missing_identity: 0,
           missing_date: 0,
@@ -663,8 +739,14 @@ describe("BankSyncService", () => {
           imported: 0,
           skipped: 0,
           excluded: 0,
+          merged: 0,
+          kept: 0,
+          replaced: 0,
+          heldDuplicates: 0,
+          touchedSecurityIds: [],
           affectedAccountIds: [],
           settledScheduleIds: [],
+          writtenDates: [],
         };
       });
       jobClaims.releaseLease.mockImplementation(async () => {
@@ -718,8 +800,14 @@ describe("BankSyncService", () => {
         imported: 2,
         skipped: 0,
         excluded: 0,
+        merged: 0,
+        kept: 0,
+        replaced: 0,
+        heldDuplicates: 0,
+        touchedSecurityIds: [],
         affectedAccountIds: [],
         settledScheduleIds: [],
+        writtenDates: [],
       });
       await sync();
       expect(netWorth.triggerDebouncedRecalc).toHaveBeenCalledWith(
@@ -732,17 +820,89 @@ describe("BankSyncService", () => {
         imported: 0,
         skipped: 3,
         excluded: 0,
+        merged: 0,
+        kept: 0,
+        replaced: 0,
+        heldDuplicates: 0,
+        touchedSecurityIds: [],
         affectedAccountIds: [],
         settledScheduleIds: [],
+        writtenDates: [],
       });
       await sync();
       expect(netWorth.triggerDebouncedRecalc).not.toHaveBeenCalled();
+    });
+
+    it("pulls the rate history the synced rows reach back to, after the write, as an import does", async () => {
+      const order: string[] = [];
+      writer.write.mockImplementation(async () => {
+        order.push("write");
+        return {
+          imported: 2,
+          skipped: 0,
+          excluded: 0,
+          merged: 0,
+          kept: 0,
+          replaced: 0,
+          heldDuplicates: 0,
+          touchedSecurityIds: [],
+          affectedAccountIds: ["loan-1", ACCOUNT_ID, "loan-1"],
+          settledScheduleIds: [],
+          writtenDates: [],
+        };
+      });
+      rateHistoryCatchUp.start.mockImplementation(() => {
+        order.push("catch-up");
+      });
+
+      await sync();
+
+      expect(order).toEqual(["write", "catch-up"]);
+      expect(rateHistoryCatchUp.start).toHaveBeenCalledTimes(1);
+      const [userId, accountIds, label, onStored] =
+        rateHistoryCatchUp.start.mock.calls[0];
+      expect(userId).toBe(USER_ID);
+      expect(accountIds).toEqual([ACCOUNT_ID, "loan-1"]);
+      expect(label).toBe("Post-sync");
+
+      // Rates that landed re-dispatch the snapshots converted without them.
+      netWorth.triggerDebouncedRecalc.mockClear();
+      onStored();
+      expect(netWorth.triggerDebouncedRecalc).toHaveBeenCalledWith(
+        ACCOUNT_ID,
+        USER_ID,
+      );
+      expect(netWorth.triggerDebouncedRecalc).toHaveBeenCalledWith(
+        "loan-1",
+        USER_ID,
+      );
+    });
+
+    it("pulls no rate history when the sync wrote nothing new", async () => {
+      writer.write.mockResolvedValue({
+        imported: 0,
+        skipped: 3,
+        excluded: 0,
+        merged: 0,
+        kept: 0,
+        replaced: 0,
+        heldDuplicates: 0,
+        touchedSecurityIds: [],
+        affectedAccountIds: [],
+        settledScheduleIds: [],
+        writtenDates: [],
+      });
+
+      await sync();
+
+      expect(rateHistoryCatchUp.start).not.toHaveBeenCalled();
     });
 
     it("does not recompute after a failed write", async () => {
       writer.write.mockRejectedValue(new Error("boom"));
       await expect(sync()).rejects.toThrow("boom");
       expect(netWorth.triggerDebouncedRecalc).not.toHaveBeenCalled();
+      expect(rateHistoryCatchUp.start).not.toHaveBeenCalled();
     });
 
     it("leaves the stored balance alone when the balance read fails, and says the sync succeeded", async () => {
@@ -838,6 +998,16 @@ describe("BankSyncService", () => {
           account({ accountSubType: AccountSubType.INVESTMENT_BROKERAGE }),
         );
         await expect(sync()).rejects.toBeInstanceOf(BadRequestException);
+        nothingAsked();
+      });
+
+      it("refuses a CRYPTO wallet linked before it was re-typed", async () => {
+        accountRepo.findOne.mockResolvedValue(
+          account({ accountType: AccountType.CRYPTO }),
+        );
+        await expect(sync()).rejects.toThrow(
+          /cryptocurrency wallet cannot receive bank transactions/,
+        );
         nothingAsked();
       });
 
@@ -1156,6 +1326,36 @@ describe("BankSyncService", () => {
     });
   });
 
+  describe("which reads may reuse a stored download (issue #3134)", () => {
+    beforeEach(() => {
+      previewer.build.mockResolvedValue({ planFingerprint: "f" } as never);
+    });
+
+    it("lets a preview reuse one, and hands the previewer when the data was downloaded", async () => {
+      await service.previewAccount(USER_ID, BANK_ACCOUNT_ID, null);
+      expect(readReuse).toEqual([true]);
+      expect(previewer.build.mock.calls[0][0].download).toBeNull();
+    });
+
+    it("downloads again when the person asks", async () => {
+      await service.previewAccount(USER_ID, BANK_ACCOUNT_ID, null, true);
+      expect(readReuse).toEqual([false]);
+      expect(simplefin.withStoredReads).not.toHaveBeenCalled();
+    });
+
+    it("lets the confirmation of a preview's plan read what the preview read", async () => {
+      await service.syncAccount(USER_ID, BANK_ACCOUNT_ID, null, "a".repeat(64));
+      expect(readReuse).toEqual([true]);
+    });
+
+    it("always downloads for a manual or scheduled sync", async () => {
+      await service.syncAccount(USER_ID, BANK_ACCOUNT_ID, null);
+      await service.syncAccountEntry(USER_ID, BANK_ACCOUNT_ID, null);
+      expect(readReuse).toEqual([false, false]);
+      expect(simplefin.withStoredReads).not.toHaveBeenCalled();
+    });
+  });
+
   describe("a sync that carries the preview's fingerprint", () => {
     const FINGERPRINT = "a".repeat(64);
 
@@ -1185,7 +1385,13 @@ describe("BankSyncService", () => {
 
   describe("a sync that carries the person's selection (spec section 7b)", () => {
     const FINGERPRINT = "a".repeat(64);
-    const SELECTION = { importKeys: ["ref:a"], excludeKeys: ["ref:b"] };
+    const SELECTION = {
+      importKeys: ["ref:a"],
+      excludeKeys: ["ref:b"],
+      mergeKeys: [],
+      keepKeys: [],
+      replaceKeys: [],
+    };
 
     it("hands the selection to the write beside the fingerprint", async () => {
       await service.syncAccount(
@@ -1210,6 +1416,9 @@ describe("BankSyncService", () => {
         service.syncAccount(USER_ID, BANK_ACCOUNT_ID, null, FINGERPRINT, {
           importKeys: ["ref:a"],
           excludeKeys: ["ref:a"],
+          mergeKeys: [],
+          keepKeys: [],
+          replaceKeys: [],
         }),
       ).rejects.toBeInstanceOf(BadRequestException);
       expect(provider.fetchTransactions).not.toHaveBeenCalled();
@@ -1239,8 +1448,14 @@ describe("BankSyncService", () => {
         imported: 1,
         skipped: 0,
         excluded: 3,
+        merged: 0,
+        kept: 0,
+        replaced: 0,
+        heldDuplicates: 0,
+        touchedSecurityIds: [],
         affectedAccountIds: [],
         settledScheduleIds: [],
+        writtenDates: [],
       });
       const result = await service.syncAccount(
         USER_ID,
@@ -1257,8 +1472,14 @@ describe("BankSyncService", () => {
         imported: 0,
         skipped: 0,
         excluded: 2,
+        merged: 0,
+        kept: 0,
+        replaced: 0,
+        heldDuplicates: 0,
+        touchedSecurityIds: [],
         affectedAccountIds: [],
         settledScheduleIds: [],
+        writtenDates: [],
       });
       await service.syncAccount(
         USER_ID,
@@ -1479,6 +1700,10 @@ describe("BankSyncService", () => {
         imported: 1,
         skipped: 0,
         excluded: 0,
+        merged: 0,
+        kept: 0,
+        replaced: 0,
+        heldDuplicates: 0,
         refused: {
           missing_identity: 0,
           missing_date: 0,

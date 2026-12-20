@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act, within, cleanup, waitFor } from '@/test/render';
-import { InvestmentTransactionList } from './InvestmentTransactionList';
+import { countActiveBrokerageFilters, InvestmentTransactionList } from './InvestmentTransactionList';
+import { REGISTER_SEARCH_DEBOUNCE_MS } from './RegisterSearchField';
 import { investmentsApi } from '@/lib/investments';
 import { TransactionStatus } from '@/types/transaction';
 import toast from 'react-hot-toast';
@@ -11,6 +12,7 @@ import { useHiddenColumnsStore } from '@/store/hiddenColumnsStore';
 vi.mock('@/lib/investments', () => ({
   investmentsApi: {
     updateStatus: vi.fn().mockResolvedValue({}),
+    getTransactions: vi.fn(),
   },
 }));
 
@@ -49,6 +51,12 @@ vi.mock('@/hooks/useExchangeRates', () => ({
 // come. Mocked per test so the divider can be driven without touching the
 // machine's clock.
 const mockFinancialToday = vi.fn(() => '2024-01-15');
+
+/** What the Symbol picker offers: sorted by symbol, as the server sends them. */
+const SECURITIES = [
+  { id: 'sec-aapl', symbol: 'AAPL', name: 'Apple Inc' },
+  { id: 'sec-msft', symbol: 'MSFT', name: 'Microsoft Corp' },
+];
 vi.mock('@/hooks/useFinancialToday', () => ({
   useFinancialToday: () => mockFinancialToday(),
 }));
@@ -66,9 +74,145 @@ describe('InvestmentTransactionList', () => {
     vi.clearAllMocks();
   });
 
+  describe('the charge review notice (spec 11.3)', () => {
+    const answerCount = (total: number) =>
+      vi.mocked(investmentsApi.getTransactions).mockResolvedValue({
+        data: [],
+        pagination: { page: 1, limit: 1, total, totalPages: total, hasMore: total > 1 },
+      } as any);
+
+    it('counts the rows left for review in the register\'s accounts and lists them on request', async () => {
+      answerCount(2);
+      const onFiltersChange = vi.fn();
+      await act(async () => {
+        render(
+          <InvestmentTransactionList
+            transactions={[makeTx()] as any}
+            isLoading={false}
+            filters={{ securityIds: ['sec-aapl'] }}
+            onFiltersChange={onFiltersChange}
+            chargeReviewScope={{ accountIds: 'acc-1' }}
+          />,
+        );
+      });
+      expect(investmentsApi.getTransactions).toHaveBeenCalledWith({
+        accountIds: 'acc-1',
+        needsChargeReview: true,
+        page: 1,
+        limit: 1,
+      });
+      const notice = screen.getByTestId('charge-review-notice');
+      expect(notice).toHaveTextContent('2 distributions have a charge recorded before');
+      await act(async () => {
+        fireEvent.click(within(notice).getByRole('button', { name: 'Show them' }));
+      });
+      expect(onFiltersChange).toHaveBeenCalledWith({
+        securityIds: ['sec-aapl'],
+        needsChargeReview: true,
+      });
+    });
+
+    it('draws nothing while nothing is left to review, or when the count failed', async () => {
+      answerCount(0);
+      await act(async () => {
+        render(
+          <InvestmentTransactionList
+            transactions={[makeTx()] as any}
+            isLoading={false}
+            filters={{}}
+            onFiltersChange={vi.fn()}
+            chargeReviewScope={{}}
+          />,
+        );
+      });
+      expect(screen.queryByTestId('charge-review-notice')).not.toBeInTheDocument();
+      cleanup();
+
+      vi.mocked(investmentsApi.getTransactions).mockRejectedValue(new Error('offline'));
+      await act(async () => {
+        render(
+          <InvestmentTransactionList
+            transactions={[makeTx()] as any}
+            isLoading={false}
+            filters={{}}
+            onFiltersChange={vi.fn()}
+            chargeReviewScope={{}}
+          />,
+        );
+      });
+      expect(screen.queryByTestId('charge-review-notice')).not.toBeInTheDocument();
+    });
+
+    it('says the list is narrowed and offers the way back, counting the filter as active', async () => {
+      answerCount(1);
+      const onFiltersChange = vi.fn();
+      await act(async () => {
+        render(
+          <InvestmentTransactionList
+            transactions={[makeTx()] as any}
+            isLoading={false}
+            filters={{ needsChargeReview: true }}
+            onFiltersChange={onFiltersChange}
+            chargeReviewScope={{}}
+          />,
+        );
+      });
+      const notice = screen.getByTestId('charge-review-notice');
+      expect(notice).toHaveTextContent('Showing the 1 distribution whose charge needs review.');
+      expect(screen.getByText('(filtered)', { exact: false })).toBeInTheDocument();
+      await act(async () => {
+        fireEvent.click(within(notice).getByRole('button', { name: 'Show all transactions' }));
+      });
+      expect(onFiltersChange).toHaveBeenCalledWith({ needsChargeReview: undefined });
+    });
+  });
+
+  it('marks a row left for review at Compact density, where the pills have no room', () => {
+    useDensityStore.setState({ densities: { investments: 'compact' } } as any);
+    const transactions = [
+      makeTx({
+        action: 'DIVIDEND',
+        commission: 2.5,
+        totalAmount: 100,
+        charges: [
+          { id: 'l1', kind: 'FEE', amount: 2.5, categoryId: null, category: null, memo: null, sortOrder: 0, needsReview: true },
+        ],
+      }),
+      makeTx({ id: 't2', commission: 5, charges: [] }),
+    ];
+    render(<InvestmentTransactionList transactions={transactions as any} isLoading={false} />);
+    expect(screen.getAllByTestId('investment-charge-review-mark')).toHaveLength(1);
+    expect(screen.queryByTestId('investment-charge-pills')).not.toBeInTheDocument();
+  });
+
+  it('shows a row\'s fees, taxes and income category under its security at Normal density', () => {
+    const transactions = [
+      makeTx({
+        action: 'DIVIDEND',
+        quantity: null,
+        commission: 2.5,
+        totalAmount: 7.5,
+        grossAmount: 10,
+        commissionCurrencyCode: 'CAD',
+        incomeCategoryId: 'cat-div',
+        incomeCategory: { id: 'cat-div', name: 'Dividends' },
+        charges: [
+          { id: 'l1', kind: 'TAX', amount: 2, categoryId: null, category: null, memo: null, sortOrder: 0, needsReview: false },
+          { id: 'l2', kind: 'FEE', amount: 0.5, categoryId: null, category: null, memo: null, sortOrder: 1, needsReview: false },
+        ],
+      }),
+    ];
+    render(<InvestmentTransactionList transactions={transactions as any} isLoading={false} />);
+    const pills = screen.getByTestId('investment-charge-pills');
+    expect(pills).toHaveTextContent('Dividends');
+    expect(pills).toHaveTextContent('Gross $10.00');
+    expect(pills).not.toHaveTextContent('Fee');
+    expect(pills).not.toHaveTextContent('Tax');
+  });
+
   it('renders loading state', () => {
     render(<InvestmentTransactionList transactions={[]} isLoading={true} />);
-    expect(screen.getByText('Recent Transactions')).toBeInTheDocument();
+    expect(screen.getByText('Transactions')).toBeInTheDocument();
     expect(document.querySelector('.animate-pulse')).toBeInTheDocument();
   });
 
@@ -151,6 +295,36 @@ describe('InvestmentTransactionList', () => {
     );
     fireEvent.click(screen.getByText('Edit'));
     expect(onEdit).toHaveBeenCalledWith(expect.objectContaining({ id: 't1' }));
+  });
+
+  it('offers Duplicate, handing the row to onDuplicate without editing it', () => {
+    const onEdit = vi.fn();
+    const onDuplicate = vi.fn();
+    const tx = makeTx();
+    render(
+      <InvestmentTransactionList
+        transactions={[tx] as any[]}
+        isLoading={false}
+        onEdit={onEdit}
+        onDuplicate={onDuplicate}
+        onDelete={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByText('Duplicate'));
+    expect(onDuplicate).toHaveBeenCalledWith(expect.objectContaining({ id: 't1' }));
+    expect(onEdit).not.toHaveBeenCalled();
+  });
+
+  it('offers no Duplicate when the surface cannot create', () => {
+    render(
+      <InvestmentTransactionList
+        transactions={[makeTx()] as any[]}
+        isLoading={false}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+      />
+    );
+    expect(screen.queryByText('Duplicate')).not.toBeInTheDocument();
   });
 
   it('shows delete confirmation dialog when Delete is clicked', () => {
@@ -247,7 +421,7 @@ describe('InvestmentTransactionList', () => {
         transactions={transactions}
         isLoading={false}
         onFiltersChange={vi.fn()}
-        availableSymbols={['AAPL', 'MSFT']}
+        availableSecurities={SECURITIES}
       />
     );
     fireEvent.click(screen.getByText('Filter'));
@@ -263,7 +437,7 @@ describe('InvestmentTransactionList', () => {
       <InvestmentTransactionList
         transactions={[makeTx()] as any[]}
         isLoading={false}
-        filters={{ symbol: 'AAPL' }}
+        filters={{ securityIds: ['sec-aapl'] }}
         onFiltersChange={onFiltersChange}
       />
     );
@@ -280,7 +454,7 @@ describe('InvestmentTransactionList', () => {
         transactions={transactions}
         isLoading={false}
         onFiltersChange={vi.fn()}
-        filters={{ symbol: 'AAPL' }}
+        filters={{ securityIds: ['sec-aapl'] }}
       />
     );
     expect(screen.getByText('(filtered)')).toBeInTheDocument();
@@ -294,7 +468,7 @@ describe('InvestmentTransactionList', () => {
         transactions={transactions}
         isLoading={false}
         onFiltersChange={onFiltersChange}
-        filters={{ symbol: 'AAPL' }}
+        filters={{ securityIds: ['sec-aapl'] }}
       />
     );
     // Open filter bar
@@ -357,6 +531,82 @@ describe('InvestmentTransactionList', () => {
       render(<InvestmentTransactionList transactions={transactions} isLoading={false} />);
       expect(screen.queryByTestId('unknown-amount')).not.toBeInTheDocument();
       expect(screen.getAllByText('USD').length).toBeGreaterThan(0);
+    });
+  });
+
+  describe('the Fees/Taxes column', () => {
+    // The column's cell in the one data row, found by the header's position.
+    const chargesCell = (container: HTMLElement) => {
+      const headers = Array.from(container.querySelectorAll('thead th')).map((th) =>
+        th.textContent?.trim(),
+      );
+      const index = headers.indexOf('Fees/Taxes');
+      expect(index).toBeGreaterThan(-1);
+      return container.querySelectorAll('tbody tr')[0].querySelectorAll('td')[index];
+    };
+
+    it('shows the fees and taxes together, which is the stored commission', () => {
+      const transactions = [
+        makeTx({
+          commission: 12.5,
+          charges: [
+            { id: 'c1', kind: 'FEE', amount: 9.99, sortOrder: 0, needsReview: false },
+            { id: 'c2', kind: 'TAX', amount: 2.51, sortOrder: 1, needsReview: false },
+          ],
+        }),
+      ] as any[];
+      const { container } = render(
+        <InvestmentTransactionList transactions={transactions} isLoading={false} />,
+      );
+      expect(chargesCell(container).textContent).toBe('$12.50');
+    });
+
+    it('draws a dash for a row that recorded no fees or taxes, not a zero', () => {
+      for (const commission of [0, null]) {
+        const { container, unmount } = render(
+          <InvestmentTransactionList transactions={[makeTx({ commission })] as any[]} isLoading={false} />,
+        );
+        expect(chargesCell(container).textContent).toBe('-');
+        unmount();
+      }
+    });
+
+    it('names a foreign commission currency and keeps a rebate negative', () => {
+      const transactions = [
+        makeTx({ commission: -3, commissionCurrencyCode: 'USD' }),
+      ] as any[];
+      const { container } = render(
+        <InvestmentTransactionList transactions={transactions} isLoading={false} />,
+      );
+      expect(chargesCell(container).textContent).toBe('$-3.00USD');
+    });
+
+    it('draws a commission whose currency is unknown as unknown', () => {
+      const transactions = [makeTx({ commission: 5, security: null })] as any[];
+      const { container } = render(
+        <InvestmentTransactionList transactions={transactions} isLoading={false} />,
+      );
+      expect(
+        chargesCell(container).querySelector('[data-testid="unknown-amount"]'),
+      ).not.toBeNull();
+    });
+
+    it('leaves the column out when it is hidden', () => {
+      usePreferencesStore.setState({
+        preferences: { hiddenTableColumns: { investmentRegister: ['charges'] } } as any,
+      });
+      try {
+        render(
+          <InvestmentTransactionList
+            transactions={[makeTx({ commission: 5 })] as any[]}
+            isLoading={false}
+          />,
+        );
+        expect(screen.queryByRole('columnheader', { name: 'Fees/Taxes' })).not.toBeInTheDocument();
+      } finally {
+        cleanup();
+        usePreferencesStore.setState({ preferences: null });
+      }
     });
   });
 
@@ -656,6 +906,20 @@ describe('InvestmentTransactionList', () => {
       expect(screen.getByText('Brokerage Account')).toBeInTheDocument();
     });
 
+    it('drops the " - Brokerage" suffix, which the Brokerage tab already implies', () => {
+      const tx = makeTx({ id: 'tx-pair', accountId: 'acct-1' });
+      const accounts = [{ id: 'acct-1', name: 'TFSA - Brokerage' }] as any[];
+      render(
+        <InvestmentTransactionList
+          transactions={[tx] as any[]}
+          isLoading={false}
+          accounts={accounts}
+        />
+      );
+      expect(screen.getByText('TFSA')).toBeInTheDocument();
+      expect(screen.queryByText('TFSA - Brokerage')).not.toBeInTheDocument();
+    });
+
     it('shows nothing in account cell when account ID not found in accounts list', () => {
       const tx = makeTx({ id: 'tx-no-acct', accountId: 'unknown-id' });
       const accounts = [{ id: 'acct-1', name: 'Something Else' }] as any[];
@@ -680,14 +944,128 @@ describe('InvestmentTransactionList', () => {
           transactions={transactions}
           isLoading={false}
           onFiltersChange={onFiltersChange}
-          availableSymbols={['AAPL', 'MSFT']}
+          availableSecurities={SECURITIES}
         />
       );
       fireEvent.click(screen.getByText('Filter'));
-      // The symbol select is the first combobox in the filter bar
-      const selects = screen.getAllByRole('combobox');
-      fireEvent.change(selects[0], { target: { value: 'AAPL' } });
-      expect(onFiltersChange).toHaveBeenCalledWith(expect.objectContaining({ symbol: 'AAPL' }));
+      fireEvent.click(screen.getByText('All Symbols'));
+      fireEvent.click(screen.getByText('MSFT - Microsoft Corp'));
+      expect(onFiltersChange).toHaveBeenCalledWith(
+        expect.objectContaining({ securityIds: ['sec-msft'] }),
+      );
+    });
+
+    it('offers each security with its name, in the order given, and several at once', () => {
+      const onFiltersChange = vi.fn();
+      render(
+        <InvestmentTransactionList
+          transactions={[makeTx()] as any[]}
+          isLoading={false}
+          filters={{ securityIds: ['sec-aapl'] }}
+          onFiltersChange={onFiltersChange}
+          availableSecurities={SECURITIES}
+        />
+      );
+      fireEvent.click(screen.getByText('Filter'));
+      fireEvent.click(screen.getByRole('button', { name: /AAPL - Apple Inc/ }));
+      const apple = screen.getAllByText('AAPL - Apple Inc').at(-1)!;
+      const microsoft = screen.getByText('MSFT - Microsoft Corp');
+      expect(
+        apple.compareDocumentPosition(microsoft) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      fireEvent.click(microsoft);
+      expect(onFiltersChange).toHaveBeenCalledWith(
+        expect.objectContaining({ securityIds: ['sec-aapl', 'sec-msft'] }),
+      );
+    });
+
+    it('sends no securityIds once the last security is unticked', () => {
+      const onFiltersChange = vi.fn();
+      render(
+        <InvestmentTransactionList
+          transactions={[makeTx()] as any[]}
+          isLoading={false}
+          filters={{ securityIds: ['sec-aapl'] }}
+          onFiltersChange={onFiltersChange}
+          availableSecurities={SECURITIES}
+        />
+      );
+      fireEvent.click(screen.getByText('Filter'));
+      fireEvent.click(screen.getByRole('button', { name: /AAPL - Apple Inc/ }));
+      fireEvent.click(screen.getAllByText('AAPL - Apple Inc').at(-1)!);
+      expect(onFiltersChange).toHaveBeenCalledWith(
+        expect.objectContaining({ securityIds: undefined }),
+      );
+    });
+
+    it('applies a typed search once typing rests, and counts it as a filter', () => {
+      vi.useFakeTimers();
+      try {
+        const onFiltersChange = vi.fn();
+        const { rerender } = render(
+          <InvestmentTransactionList
+            transactions={[makeTx()] as any[]}
+            isLoading={false}
+            filters={{}}
+            onFiltersChange={onFiltersChange}
+          />
+        );
+        fireEvent.click(screen.getByText('Filter'));
+        const box = screen.getByLabelText('Search');
+        expect(box).toHaveAttribute('placeholder', 'Search, or try has:fees or symbol:aapl');
+        fireEvent.change(box, { target: { value: 'has:fees' } });
+        expect(onFiltersChange).not.toHaveBeenCalled();
+        act(() => {
+          vi.advanceTimersByTime(REGISTER_SEARCH_DEBOUNCE_MS);
+        });
+        expect(onFiltersChange).toHaveBeenCalledWith({ search: 'has:fees' });
+
+        rerender(
+          <InvestmentTransactionList
+            transactions={[makeTx()] as any[]}
+            isLoading={false}
+            filters={{ search: 'has:fees' }}
+            onFiltersChange={onFiltersChange}
+            searchInterpretation={{
+              terms: [{ field: 'has', op: 'eq', value: 'fees', negated: false, raw: 'has:fees' }],
+            }}
+          />
+        );
+        expect(screen.getByText('Has fees')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /^Filter/ })).toHaveTextContent('1');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('offers the investment search syntax, and an example fills the box', () => {
+      render(
+        <InvestmentTransactionList
+          transactions={[makeTx()] as any[]}
+          isLoading={false}
+          onFiltersChange={vi.fn()}
+        />
+      );
+      fireEvent.click(screen.getByText('Filter'));
+      fireEvent.click(screen.getByRole('button', { name: 'Search syntax' }));
+      expect(screen.getByText('Has a fee')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'payee:costco' })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'has:fees' }));
+      expect(screen.getByLabelText('Search')).toHaveValue('has:fees');
+    });
+
+    it('does not count a blank search as a filter', () => {
+      expect(countActiveBrokerageFilters({ search: '  ' })).toBe(0);
+      expect(
+        countActiveBrokerageFilters({
+          securityIds: ['a', 'b'],
+          action: 'BUY',
+          search: 'x',
+          startDate: '2026-01-01',
+          endDate: '2026-02-01',
+          needsChargeReview: true,
+        }),
+      ).toBe(6);
     });
 
     it('calls onFiltersChange when action filter changes', () => {
@@ -701,9 +1079,7 @@ describe('InvestmentTransactionList', () => {
         />
       );
       fireEvent.click(screen.getByText('Filter'));
-      // The action select is the second combobox in the filter bar
-      const selects = screen.getAllByRole('combobox');
-      fireEvent.change(selects[1], { target: { value: 'SELL' } });
+      fireEvent.change(screen.getByLabelText('Action'), { target: { value: 'SELL' } });
       expect(onFiltersChange).toHaveBeenCalledWith(expect.objectContaining({ action: 'SELL' }));
     });
 
@@ -720,7 +1096,7 @@ describe('InvestmentTransactionList', () => {
       );
       fireEvent.click(screen.getByText('Filter'));
 
-      const actionSelect = screen.getAllByRole('combobox')[1];
+      const actionSelect = screen.getByLabelText('Action');
       expect(
         within(actionSelect).getAllByRole('option').length,
       ).toBeGreaterThan(10);
@@ -737,7 +1113,7 @@ describe('InvestmentTransactionList', () => {
       );
       fireEvent.click(screen.getByText('Filter'));
 
-      const actionSelect = screen.getAllByRole('combobox')[1];
+      const actionSelect = screen.getByLabelText('Action');
       const offered = within(actionSelect)
         .getAllByRole('option')
         .map((o) => (o as HTMLOptionElement).value);
@@ -759,7 +1135,7 @@ describe('InvestmentTransactionList', () => {
       );
       fireEvent.click(screen.getByText('Filter'));
 
-      const actionSelect = screen.getAllByRole('combobox')[1];
+      const actionSelect = screen.getByLabelText('Action');
       const offered = within(actionSelect)
         .getAllByRole('option')
         .map((o) => (o as HTMLOptionElement).value);
@@ -778,9 +1154,7 @@ describe('InvestmentTransactionList', () => {
         />
       );
       fireEvent.click(screen.getByText('Filter'));
-      // The action select is the second combobox
-      const selects = screen.getAllByRole('combobox');
-      fireEvent.change(selects[1], { target: { value: '' } });
+      fireEvent.change(screen.getByLabelText('Action'), { target: { value: '' } });
       // Empty string should produce undefined for that key
       expect(onFiltersChange).toHaveBeenCalledWith(
         expect.objectContaining({ action: undefined })
@@ -794,7 +1168,7 @@ describe('InvestmentTransactionList', () => {
           transactions={transactions}
           isLoading={false}
           onFiltersChange={vi.fn()}
-          filters={{ symbol: 'AAPL', action: 'BUY' }}
+          filters={{ securityIds: ['sec-aapl'], action: 'BUY' }}
         />
       );
       // Two active filters should show badge with "2"
@@ -807,7 +1181,7 @@ describe('InvestmentTransactionList', () => {
           transactions={[]}
           isLoading={false}
           onFiltersChange={vi.fn()}
-          filters={{ symbol: 'AAPL' }}
+          filters={{ securityIds: ['sec-aapl'] }}
         />
       );
       expect(screen.getByText('No transactions match your filters.')).toBeInTheDocument();
@@ -1131,6 +1505,29 @@ describe('InvestmentTransactionList', () => {
       expect(onStatusChanged).toHaveBeenCalledTimes(1);
     });
 
+    it('does not cycle a row in a closed account and says why (#2681)', async () => {
+      const tx = makeTx({
+        status: TransactionStatus.UNRECONCILED,
+        account: { id: 'acc-1', name: 'Old brokerage', isClosed: true },
+      });
+      render(
+        <InvestmentTransactionList
+          transactions={[tx] as any[]}
+          isLoading={false}
+        />
+      );
+
+      const button = screen.getByTitle(
+        "This account is closed. Reopen it to change a transaction's status.",
+      );
+      await act(async () => {
+        fireEvent.click(button);
+      });
+
+      expect(button).toHaveAttribute('aria-disabled', 'true');
+      expect(investmentsApi.updateStatus).not.toHaveBeenCalled();
+    });
+
     it('does not call the API for a VOID row -- it explains via a toast instead', async () => {
       // Adversarial: a naive implementation PATCHes the "next" status for a
       // VOID row too. VOID is only reachable through the form, so a click must
@@ -1302,10 +1699,11 @@ describe('InvestmentTransactionList hidden columns', () => {
     seed(undefined);
     renderList();
     expect(headerLabels()).toEqual([
-      'Date', 'Account', 'Action', 'Symbol', 'Shares', 'Price', 'Total', 'Status', 'Actions',
+      'Date', 'Account', 'Action', 'Symbol', 'Shares', 'Price', 'Fees/Taxes', 'Total', 'Status',
+      'Actions',
     ]);
     expect(screen.getAllByTitle('Click to cycle status')).toHaveLength(2);
-    expect(dividerSpan()).toBe(9);
+    expect(dividerSpan()).toBe(10);
     expect(screen.getByRole('button', { name: 'Columns' })).toBeInTheDocument();
   });
 
@@ -1314,12 +1712,12 @@ describe('InvestmentTransactionList hidden columns', () => {
     renderList();
     expect(screen.queryByRole('columnheader', { name: 'Status' })).not.toBeInTheDocument();
     expect(screen.queryByTitle('Click to cycle status')).not.toBeInTheDocument();
-    expect(dividerSpan()).toBe(8);
+    expect(dividerSpan()).toBe(9);
     expect(screen.getByRole('button', { name: 'Columns, 1 hidden' })).toBeInTheDocument();
   });
 
-  it('hides all three and keeps the structural columns', () => {
-    seed(['shares', 'price', 'status']);
+  it('hides all four and keeps the structural columns', () => {
+    seed(['shares', 'price', 'charges', 'status']);
     const { container } = renderList();
     expect(headerLabels()).toEqual(['Date', 'Account', 'Action', 'Symbol', 'Total', 'Actions']);
     const pastRow = Array.from(container.querySelectorAll('tbody tr')).find((row) =>
@@ -1331,16 +1729,16 @@ describe('InvestmentTransactionList hidden columns', () => {
 
   it('spans the empty filtered row over the visible columns', () => {
     seed(['shares', 'price']);
-    renderList({ transactions: [], filters: { symbol: 'AAPL' }, onFiltersChange: vi.fn() });
+    renderList({ transactions: [], filters: { securityIds: ['sec-aapl'] }, onFiltersChange: vi.fn() });
     const empty = screen.getByText('No transactions match your filters.').closest('td')!;
-    expect(empty.getAttribute('colspan')).toBe('7');
+    expect(empty.getAttribute('colspan')).toBe('8');
   });
 
   it('spans the empty filtered row over every column with nothing hidden', () => {
     seed(undefined);
-    renderList({ transactions: [], filters: { symbol: 'AAPL' }, onFiltersChange: vi.fn() });
+    renderList({ transactions: [], filters: { securityIds: ['sec-aapl'] }, onFiltersChange: vi.fn() });
     const empty = screen.getByText('No transactions match your filters.').closest('td')!;
-    expect(empty.getAttribute('colspan')).toBe('9');
+    expect(empty.getAttribute('colspan')).toBe('10');
   });
 
   it('hides a column from the menu and shows it again from there', async () => {

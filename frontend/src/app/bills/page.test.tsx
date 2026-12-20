@@ -63,16 +63,17 @@ vi.mock('@/store/authStore', () => ({
 }));
 
 // Mock preferences store
-vi.mock('@/store/preferencesStore', () => ({
-  usePreferencesStore: (selector?: any) => {
-    const state = {
-      preferences: { twoFactorEnabled: true, theme: 'system', defaultCurrency: 'USD' },
-      isLoaded: true,
-      _hasHydrated: true,
-    };
-    return selector ? selector(state) : state;
-  },
-}));
+const mockTimezone = vi.hoisted(() => ({ current: undefined as string | undefined }));
+vi.mock('@/store/preferencesStore', () => {
+  const read = () => ({
+    preferences: { twoFactorEnabled: true, theme: 'system', defaultCurrency: 'USD', dateFormat: 'YYYY-MM-DD', timezone: mockTimezone.current },
+    isLoaded: true,
+    _hasHydrated: true,
+  });
+  const usePreferencesStore = (selector?: any) => (selector ? selector(read()) : read());
+  usePreferencesStore.getState = read;
+  return { usePreferencesStore };
+});
 
 // Mock auth API
 vi.mock('@/lib/auth', () => ({
@@ -90,6 +91,12 @@ vi.mock('@/lib/errors', () => ({
 vi.mock('@/lib/utils', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/utils')>()),
   parseLocalDate: (dateStr: string) => new Date(dateStr + 'T00:00:00'),
+}));
+
+const mockExportToCsv = vi.fn();
+vi.mock('@/lib/csv-export', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/csv-export')>()),
+  exportToCsv: (...args: any[]) => mockExportToCsv(...args),
 }));
 
 const mockGetAll = vi.fn();
@@ -162,7 +169,9 @@ const mockRates = new Map<string, number>();
  */
 let mockRatesUnavailable = false;
 
-vi.mock('@/hooks/useExchangeRates', () => ({
+vi.mock('@/hooks/useExchangeRates', async () => {
+  const { FxConversion: mockFxConversion } = await import('@/lib/fx-conversion');
+  return {
   useExchangeRates: () => ({
     defaultCurrency: 'USD',
     get ratesUnavailable() {
@@ -178,13 +187,19 @@ vi.mock('@/hooks/useExchangeRates', () => ({
       const rate = mockRates.get(`${from}->USD`);
       return rate === undefined ? null : amount * rate;
     },
+    conversionToDefault: (amount: number, from: string) => {
+      if (from === 'USD') return mockFxConversion.identity(amount);
+      const rate = mockRates.get(`${from}->USD`);
+      return rate === undefined ? null : mockFxConversion.multiply(amount, rate);
+    },
     convert: () => null,
     convertWithRateMap: () => null,
     rates: [],
     isLoading: false,
     refresh: vi.fn(),
   }),
-}));
+  };
+});
 
 const mockOpenCreate = vi.fn();
 const mockOpenEdit = vi.fn();
@@ -211,11 +226,12 @@ vi.mock('@/components/layout/PageLayout', () => ({
 }));
 
 vi.mock('@/components/layout/PageHeader', () => ({
-  PageHeader: ({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: React.ReactNode }) => (
+  PageHeader: ({ title, subtitle, actions, primaryAction }: { title: string; subtitle?: string; actions?: React.ReactNode; primaryAction?: React.ReactNode }) => (
     <div data-testid="page-header">
       <h1>{title}</h1>
       {subtitle && <p>{subtitle}</p>}
       {actions}
+      {primaryAction}
     </div>
   ),
 }));
@@ -269,8 +285,9 @@ vi.mock('@/components/scheduled-transactions/ScheduledTransactionForm', () => ({
 }));
 
 vi.mock('@/components/scheduled-transactions/ScheduledTransactionList', () => ({
-  ScheduledTransactionList: ({ transactions, onEdit, onEditOccurrence, onPost }: any) => (
+  ScheduledTransactionList: ({ transactions, onEdit, onEditOccurrence, onPost, onRefresh }: any) => (
     <div data-testid="scheduled-transaction-list">
+      <button data-testid="list-refresh" onClick={() => onRefresh?.()}>Refresh</button>
       {transactions.map((t: any) => (
         <div key={t.id} data-testid={`st-${t.id}`}>
           <span onClick={() => onEdit(t)}>{t.name}</span>
@@ -343,6 +360,10 @@ describe('BillsPage', () => {
     // Filters (type tab + panel selections) now persist to localStorage;
     // reset it so each case starts from the default unfiltered view.
     localStorage.clear();
+    // The All / Bills / Deposits choice lives inside the folding filter panel;
+    // start with the panel open so the type cases can reach it. The folded
+    // panel has its own cases below.
+    localStorage.setItem('monize-bills-filters-expanded', 'true');
     // The Table / Calendar choice lives in the shared view-mode store, which
     // outlives a render: start every case on the list.
     useViewModeStore.getState().setView('bills', 'table');
@@ -362,6 +383,7 @@ describe('BillsPage', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    mockTimezone.current = undefined;
   });
 
   describe('Rendering', () => {
@@ -419,6 +441,24 @@ describe('BillsPage', () => {
         // Salary(5000) is only active non-transfer deposit = 1
         expect(screen.getByTestId('summary-Active Deposits')).toHaveTextContent('1');
       });
+    });
+
+    it.each([
+      ['Pacific/Auckland', '2026-03-31T20:00:00Z', '1'],
+      ['America/Los_Angeles', '2026-04-01T03:00:00Z', '0'],
+      ['UTC', '2026-03-31T20:00:00Z', '0'],
+    ])('%s counts a bill due 2026-04-01 as due now: %s', async (timezone, instant, dueNow) => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date(instant));
+      mockTimezone.current = timezone;
+      mockGetAll.mockResolvedValue([
+        { id: 'st-9', currencyCode: 'USD', name: 'Gym', amount: -30, frequency: 'MONTHLY', nextDueDate: '2026-04-01', isActive: true, isTransfer: false, startDate: '2026-01-01', endDate: null },
+      ]);
+      render(<BillsPage />);
+      await waitFor(() => {
+        expect(screen.getByTestId('summary-Active Bills')).toHaveTextContent('1');
+      });
+      expect(screen.getByTestId('summary-Due Now')).toHaveTextContent(dueNow);
     });
 
     it('counts due now correctly', async () => {
@@ -522,7 +562,7 @@ describe('BillsPage', () => {
     it('opens on the calendar when that is the stored choice', async () => {
       useViewModeStore.getState().setView('bills', 'calendar');
       render(<BillsPage />);
-      await waitFor(() => expect(screen.getByText('February 2026')).toBeInTheDocument());
+      await waitFor(() => expect(screen.getByText('2026-02')).toBeInTheDocument());
       expect(screen.queryByTestId('scheduled-transaction-list')).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Calendar' })).toHaveAttribute('aria-pressed', 'true');
     });
@@ -541,10 +581,47 @@ describe('BillsPage', () => {
       render(<BillsPage />);
       await waitFor(() => expect(screen.getByTestId('scheduled-transaction-list')).toBeInTheDocument());
       fireEvent.click(screen.getByRole('button', { name: 'Calendar' }));
-      const toolbar = screen.getByText('February 2026').parentElement!.parentElement!;
+      const toolbar = screen.getByRole('button', { name: 'Previous month' }).parentElement!.parentElement!;
       expect(toolbar).toContainElement(screen.getByRole('group', { name: 'View' }));
       expect(screen.getByRole('button', { name: 'Previous month' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Next month' })).toBeInTheDocument();
+    });
+
+    it('puts the toggle first in the calendar toolbar and centres the month on desktop', async () => {
+      render(<BillsPage />);
+      await waitFor(() => expect(screen.getByTestId('scheduled-transaction-list')).toBeInTheDocument());
+      fireEvent.click(screen.getByRole('button', { name: 'Calendar' }));
+      const view = screen.getByRole('group', { name: 'View' });
+      const previous = screen.getByRole('button', { name: 'Previous month' });
+      expect(view.compareDocumentPosition(previous)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      // Three columns from `sm` up: the switch's, the month's, and an empty
+      // one as wide as the first, so the month sits in the middle of the row.
+      const toolbar = screen.getByRole('button', { name: 'Previous month' }).parentElement!.parentElement!;
+      expect(toolbar.className).toContain('sm:grid-cols-[1fr_auto_1fr]');
+      expect(toolbar.children).toHaveLength(2);
+    });
+
+    it('draws the calendar grid on the page, so its weekday row has no fill', async () => {
+      render(<BillsPage />);
+      await waitFor(() => expect(screen.getByTestId('scheduled-transaction-list')).toBeInTheDocument());
+      fireEvent.click(screen.getByRole('button', { name: 'Calendar' }));
+      // header cell -> weekday row -> grid -> whatever holds the grid
+      const holder = screen.getByText('Sun').parentElement!.parentElement!.parentElement!;
+      const classes = holder.className.split(/\s+/);
+      expect(classes).not.toContain('bg-white');
+      expect(classes).not.toContain('shadow');
+    });
+
+    it('draws the calendar toolbar on the page, not in a card, as Transactions does', async () => {
+      render(<BillsPage />);
+      await waitFor(() => expect(screen.getByTestId('scheduled-transaction-list')).toBeInTheDocument());
+      fireEvent.click(screen.getByRole('button', { name: 'Calendar' }));
+      const toolbar = screen.getByRole('button', { name: 'Previous month' }).parentElement!.parentElement!;
+      for (const el of [toolbar, toolbar.parentElement!]) {
+        const classes = el.className.split(/\s+/);
+        expect(classes).not.toContain('bg-white');
+        expect(classes).not.toContain('shadow');
+      }
     });
 
     it('switches to calendar view', async () => {
@@ -560,7 +637,7 @@ describe('BillsPage', () => {
       render(<BillsPage />);
       await waitFor(() => expect(screen.getByTestId('scheduled-transaction-list')).toBeInTheDocument());
       fireEvent.click(screen.getByRole('button', { name: 'Calendar' }));
-      expect(screen.getByText('February 2026')).toBeInTheDocument();
+      expect(screen.getByText('2026-02')).toBeInTheDocument();
       expect(screen.getByText('Today')).toBeInTheDocument();
     });
 
@@ -586,27 +663,33 @@ describe('BillsPage', () => {
 
   /**
    * Issue #1203: the Bills list had no density control at all. It sits at the
-   * far right of the bar the List/Calendar tabs and the All/Bills/Deposits
-   * chips already share, so every control that shapes the list is on one line.
+   * far right of the bar above the table, the register's `ListTopToolbar`.
    */
   describe('Density toggle', () => {
     beforeEach(() => {
       useDensityStore.setState({ densities: {} });
     });
 
-    it('shares the toolbar with the type filter, beside the Table / Calendar switch', async () => {
+    it('rides the bar above the table, right of Export, with the switch and count on the left', async () => {
       render(<BillsPage />);
       await waitFor(() => expect(screen.getByTestId('scheduled-transaction-list')).toBeInTheDocument());
 
-      const filter = screen.getByRole('group', { name: 'Schedule type' });
-      const bar = filter.parentElement!;
-      const toggle = screen.getByTitle('Toggle row density');
+      const density = screen.getByTitle('Toggle row density');
+      const exportButton = screen.getByTitle('Export bills and deposits to CSV');
+      const view = screen.getByRole('group', { name: 'View' });
+      const summary = screen.getByText(/^Showing/);
 
-      expect(bar).toContainElement(toggle);
-      // The right-hand group: density, then the view switch last of all.
-      const rightGroup = bar.lastElementChild!;
-      expect(rightGroup).toContainElement(toggle);
-      expect(rightGroup.lastElementChild).toBe(screen.getByRole('group', { name: 'View' }));
+      // Reading order: switch, count, Export, density.
+      expect(view.compareDocumentPosition(summary)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(summary.compareDocumentPosition(exportButton)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(exportButton.compareDocumentPosition(density)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      // One bar, directly above the list: the next element after the bar is
+      // the list itself, so the bar meets the column headers.
+      const bar = screen.getByTestId('scheduled-transaction-list').previousElementSibling!;
+      expect(bar).toContainElement(density);
+      expect(bar).toContainElement(view);
+      // The type filter is no longer in it: it moved into the filter panel.
+      expect(bar).not.toContainElement(screen.getByRole('group', { name: 'Schedule type' }));
     });
 
     it('is the plain toggle every other table draws, not a filled chip', async () => {
@@ -622,13 +705,12 @@ describe('BillsPage', () => {
       expect(classes).toContain('hover:bg-gray-100');
     });
 
-    it('stays visible below sm, and so do the type segments', async () => {
+    it('stays visible below sm, and the type segments take the whole phone line', async () => {
       render(<BillsPage />);
       await waitFor(() => expect(screen.getByTestId('scheduled-transaction-list')).toBeInTheDocument());
 
-      // Nothing on the toolbar is hidden at a breakpoint: a filter the reader
-      // cannot see on a phone is a filter they forget is applied. The type
-      // segments wrap instead.
+      // Nothing that filters the list is hidden at a breakpoint: a filter the
+      // reader cannot see on a phone is a filter they forget is applied.
       const hiddenAncestor = (el: HTMLElement | null) => {
         for (let node = el; node; node = node.parentElement) {
           if (node.className.split(/\s+/).includes('hidden')) return node;
@@ -637,7 +719,10 @@ describe('BillsPage', () => {
       };
       expect(hiddenAncestor(screen.getByRole('button', { name: 'All (6)' }))).toBeNull();
       expect(hiddenAncestor(screen.getByTitle('Toggle row density'))).toBeNull();
-      expect(screen.getByRole('group', { name: 'Schedule type' }).className).toContain('flex-wrap');
+      const group = screen.getByRole('group', { name: 'Schedule type' }).className.split(/\s+/);
+      expect(group).toContain('w-full');
+      expect(group).toContain('sm:w-auto');
+      expect(screen.getByRole('button', { name: 'Bills (3)' }).className.split(/\s+/)).toContain('grow');
     });
 
     it('is absent in calendar view, which has no rows to tighten', async () => {
@@ -731,30 +816,22 @@ describe('BillsPage', () => {
       render(<BillsPage />);
       await waitFor(() => expect(screen.getByTestId('scheduled-transaction-list')).toBeInTheDocument());
       fireEvent.click(screen.getByRole('button', { name: 'Calendar' }));
-      expect(screen.getByText('February 2026')).toBeInTheDocument();
+      expect(screen.getByText('2026-02')).toBeInTheDocument();
 
-      // Find and click the previous month button (left arrow SVG button)
-      const monthNav = screen.getByText('February 2026').parentElement;
-      const buttons = monthNav!.querySelectorAll('button');
-      // First button is previous month
-      fireEvent.click(buttons[0]);
+      fireEvent.click(screen.getByRole('button', { name: 'Previous month' }));
 
-      expect(screen.getByText('January 2026')).toBeInTheDocument();
+      expect(screen.getByText('2026-01')).toBeInTheDocument();
     });
 
     it('navigates to next month', async () => {
       render(<BillsPage />);
       await waitFor(() => expect(screen.getByTestId('scheduled-transaction-list')).toBeInTheDocument());
       fireEvent.click(screen.getByRole('button', { name: 'Calendar' }));
-      expect(screen.getByText('February 2026')).toBeInTheDocument();
+      expect(screen.getByText('2026-02')).toBeInTheDocument();
 
-      // Find and click the next month button
-      const monthNav = screen.getByText('February 2026').parentElement;
-      const buttons = monthNav!.querySelectorAll('button');
-      // Second button is next month
-      fireEvent.click(buttons[1]);
+      fireEvent.click(screen.getByRole('button', { name: 'Next month' }));
 
-      expect(screen.getByText('March 2026')).toBeInTheDocument();
+      expect(screen.getByText('2026-03')).toBeInTheDocument();
     });
 
     it('navigates to today when Today button clicked', async () => {
@@ -763,14 +840,25 @@ describe('BillsPage', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Calendar' }));
 
       // Navigate away first
-      const monthNav = screen.getByText('February 2026').parentElement;
-      const buttons = monthNav!.querySelectorAll('button');
-      fireEvent.click(buttons[1]); // Next month
-      expect(screen.getByText('March 2026')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Next month' }));
+      expect(screen.getByText('2026-03')).toBeInTheDocument();
 
       // Click Today
       fireEvent.click(screen.getByText('Today'));
-      expect(screen.getByText('February 2026')).toBeInTheDocument();
+      expect(screen.getByText('2026-02')).toBeInTheDocument();
+    });
+
+    it('jumps to a typed month, as the Transactions calendar does', async () => {
+      render(<BillsPage />);
+      await waitFor(() => expect(screen.getByTestId('scheduled-transaction-list')).toBeInTheDocument());
+      fireEvent.click(screen.getByRole('button', { name: 'Calendar' }));
+
+      fireEvent.click(screen.getByRole('button', { name: '2026-02' }));
+      const field = screen.getByLabelText('Type a month or a year');
+      fireEvent.change(field, { target: { value: '1998-03' } });
+      fireEvent.keyDown(field, { key: 'Enter' });
+
+      expect(screen.getByText('1998-03')).toBeInTheDocument();
     });
   });
 
@@ -781,6 +869,74 @@ describe('BillsPage', () => {
       await waitFor(() => {
         expect(screen.getByTestId('loading-spinner')).toBeInTheDocument();
       });
+    });
+  });
+
+  describe('returning to the page', () => {
+    it('draws the last schedules at once while it refetches them', async () => {
+      mockGetAll.mockResolvedValue([
+        { id: 'st-a', currencyCode: 'USD', name: 'Gym', amount: -100, frequency: 'MONTHLY',
+          nextDueDate: '2026-12-01', isActive: true, isTransfer: false, startDate: '2026-01-01', endDate: null },
+      ]);
+      const first = render(<BillsPage />);
+      await waitFor(() => expect(screen.getByText('Gym')).toBeInTheDocument());
+      first.unmount();
+
+      mockGetAll.mockReturnValue(new Promise(() => {}));
+      await act(async () => render(<BillsPage />));
+      expect(screen.queryByTestId('loading-spinner')).not.toBeInTheDocument();
+      expect(screen.getByText('Gym')).toBeInTheDocument();
+    });
+
+    it('keeps nothing from a failed load', async () => {
+      mockGetAll.mockRejectedValue(new Error('down'));
+      const first = render(<BillsPage />);
+      await waitFor(() => expect(screen.queryByTestId('loading-spinner')).not.toBeInTheDocument());
+      first.unmount();
+
+      mockGetAll.mockReturnValue(new Promise(() => {}));
+      await act(async () => render(<BillsPage />));
+      expect(screen.getByTestId('loading-spinner')).toBeInTheDocument();
+    });
+  });
+
+  // A delete, post or skip in the list, a saved form or override, an undo and
+  // an AI write all refresh the page. The refresh used to set isLoading, which
+  // swapped the list and the forecast for the spinner and redrew the page.
+  describe('refresh after a write', () => {
+    const row = (id: string, name: string) => ({
+      id, currencyCode: 'USD', name, amount: -100, frequency: 'MONTHLY',
+      nextDueDate: '2026-12-01', isActive: true, isTransfer: false,
+      startDate: '2026-01-01', endDate: null,
+    });
+
+    it('keeps the list on screen while it refetches, then swaps the rows in place', async () => {
+      let resolveRefresh!: (value: unknown) => void;
+      mockGetAll
+        .mockResolvedValueOnce([row('st-a', 'Gym'), row('st-b', 'Rent')])
+        .mockImplementationOnce(() => new Promise((resolve) => { resolveRefresh = resolve; }));
+
+      render(<BillsPage />);
+      await waitFor(() => expect(screen.getByText('Gym')).toBeInTheDocument());
+      const list = screen.getByTestId('scheduled-transaction-list');
+
+      fireEvent.click(screen.getByTestId('list-refresh'));
+      await waitFor(() => expect(mockGetAll).toHaveBeenCalledTimes(2));
+
+      // While the refetch is in flight nothing is torn down.
+      expect(screen.queryByTestId('loading-spinner')).not.toBeInTheDocument();
+      expect(screen.getByTestId('scheduled-transaction-list')).toBe(list);
+      expect(screen.getByText('Gym')).toBeInTheDocument();
+
+      await act(async () => {
+        resolveRefresh([row('st-b', 'Rent')]);
+        await Promise.resolve();
+      });
+
+      // The deleted row is gone and the same list element shows the rest.
+      await waitFor(() => expect(screen.queryByText('Gym')).not.toBeInTheDocument());
+      expect(screen.getByText('Rent')).toBeInTheDocument();
+      expect(screen.getByTestId('scheduled-transaction-list')).toBe(list);
     });
   });
 
@@ -1141,6 +1297,54 @@ describe('BillsPage', () => {
       ).not.toBeInTheDocument();
     });
 
+    // Each side rounds on its own: deposits of 0.12495 read 0.1250 and bills
+    // of 0.00004 read 0.0000, so the difference of the two readings printed
+    // $0.13 where the net, 0.12491, is $0.12 (issue #2413).
+    it('nets deposits and bills before rounding, not their readings', async () => {
+      mockRates.set('CAD->USD', 0.5);
+      mockRates.set('GBP->USD', 0.4);
+      const schedule = (id: string, currencyCode: string, amount: number) => ({
+        id,
+        currencyCode,
+        name: id,
+        amount,
+        frequency: 'MONTHLY',
+        nextDueDate: '2026-03-01',
+        isActive: true,
+        isTransfer: false,
+      });
+      mockGetAll.mockResolvedValue([
+        schedule('pay-usd', 'USD', 0.1249),
+        schedule('pay-cad', 'CAD', 0.0001),
+        schedule('fee-gbp', 'GBP', -0.0001),
+      ]);
+      render(<BillsPage />);
+      await waitFor(() => {
+        expect(screen.getByTestId('summary-Monthly Net')).toHaveTextContent('USD $0.12');
+      });
+    });
+
+    // Read at four places a deposit total of 0.12496 was 0.1250 and printed
+    // $0.13; read once at the dollar's two places it is $0.12 (issue #2413).
+    it("rounds the net once, at the reader's currency's places", async () => {
+      mockRates.set('CAD->USD', 0.6);
+      const schedule = (id: string, currencyCode: string, amount: number) => ({
+        id,
+        currencyCode,
+        name: id,
+        amount,
+        frequency: 'MONTHLY',
+        nextDueDate: '2026-03-01',
+        isActive: true,
+        isTransfer: false,
+      });
+      mockGetAll.mockResolvedValue([schedule('pay-usd', 'USD', 0.1249), schedule('pay-cad', 'CAD', 0.0001)]);
+      render(<BillsPage />);
+      await waitFor(() => {
+        expect(screen.getByTestId('summary-Monthly Net')).toHaveTextContent('USD $0.12');
+      });
+    });
+
     it('withholds the net and names the currency when a rate is missing', async () => {
       // No CAD->USD rate: the honest answer is that the net is not known, with
       // the reason on screen. A blank where a number belongs is indistinguishable
@@ -1308,6 +1512,38 @@ describe('BillsPage', () => {
       // And it is counted as a deposit, not a bill.
       expect(screen.getByTestId('summary-Active Deposits')).toHaveTextContent('1');
       expect(screen.getByTestId('summary-Active Bills')).toHaveTextContent('0');
+    });
+
+    it('spreads a CUSTOM schedule by its rule: two days a month, every month', async () => {
+      mockGetAll.mockResolvedValue([
+        {
+          id: 'st-a', currencyCode: 'USD', name: 'Twice-monthly Bill', amount: -100,
+          frequency: 'CUSTOM', customRecurrence: { unit: 'MONTH', interval: 1, monthDays: [1, 15] },
+          nextDueDate: '2026-03-01', startDate: '2026-03-01', isActive: true, isTransfer: false,
+        },
+      ]);
+      render(<BillsPage />);
+      await waitFor(() => {
+        // 2 days x 12 months / 12 = twice the amount; read as WEEKLY above is.
+        const text = screen.getByTestId('summary-Monthly Net').textContent || '';
+        expect(parseFloat(text.replace(/[^\d.]/g, ''))).toBeCloseTo(200, 2);
+      });
+    });
+
+    it('counts the 31st and the last day of the month as one occurrence', async () => {
+      mockGetAll.mockResolvedValue([
+        {
+          id: 'st-a', currencyCode: 'USD', name: 'Month-end Bill', amount: -100,
+          frequency: 'CUSTOM', customRecurrence: { unit: 'MONTH', interval: 1, monthDays: [31, -1] },
+          nextDueDate: '2026-03-31', startDate: '2026-03-31', isActive: true, isTransfer: false,
+        },
+      ]);
+      render(<BillsPage />);
+      await waitFor(() => {
+        // One date a month, so the monthly figure is the amount itself, not twice it.
+        const text = screen.getByTestId('summary-Monthly Net').textContent || '';
+        expect(parseFloat(text.replace(/[^\d.]/g, ''))).toBeCloseTo(100, 2);
+      });
     });
 
     it('normalizes WEEKLY frequency to monthly', async () => {
@@ -1590,6 +1826,102 @@ describe('BillsPage', () => {
       await waitFor(() => {
         expect(screen.getByText(/5 individual occurrences/)).toBeInTheDocument();
       });
+    });
+  });
+
+  describe('Filter panel', () => {
+    it('leads the panel with the type filter', async () => {
+      render(<BillsPage />);
+      await waitFor(() => expect(screen.getByTestId('scheduled-transaction-list')).toBeInTheDocument());
+
+      const type = screen.getByRole('group', { name: 'Schedule type' });
+      const name = screen.getByPlaceholderText('Search by name...');
+      expect(type.compareDocumentPosition(name)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    });
+
+    it('folds with the register\'s "Show filters" / "Hide" toggle', async () => {
+      localStorage.setItem('monize-bills-filters-expanded', 'false');
+      render(<BillsPage />);
+      await waitFor(() => expect(screen.getByTestId('scheduled-transaction-list')).toBeInTheDocument());
+
+      const toggle = screen.getByRole('button', { name: /Show filters/ });
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.queryByRole('group', { name: 'Schedule type' })).not.toBeInTheDocument();
+
+      fireEvent.click(toggle);
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      expect(toggle).toHaveTextContent('Hide');
+      expect(screen.getByRole('group', { name: 'Schedule type' })).toBeInTheDocument();
+    });
+
+    it('counts and chips a type filter folded out of sight, and Clear resets it', async () => {
+      localStorage.setItem('monize-bills-filter-type', '"deposits"');
+      localStorage.setItem('monize-bills-filters-expanded', 'false');
+      render(<BillsPage />);
+      await waitFor(() => expect(screen.getByTestId('scheduled-transaction-list')).toBeInTheDocument());
+
+      expect(screen.queryByText('Rent')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Show filters/ })).toHaveTextContent('1');
+      expect(screen.getByText('Deposits')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+      expect(screen.getByText('Rent')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Clear' })).not.toBeInTheDocument();
+    });
+
+    it('shows the bill a link names even when the saved filters would hide it', async () => {
+      localStorage.setItem('monize-bills-filter-type', '"deposits"');
+      nav.searchParams = new URLSearchParams('highlight=st-1');
+      render(<BillsPage />);
+      await waitFor(() => expect(screen.getByTestId('scheduled-transaction-list')).toBeInTheDocument());
+
+      expect(screen.getByText('Rent')).toBeInTheDocument();
+      // The reader's filter is left as they saved it.
+      expect(localStorage.getItem('monize-bills-filter-type')).toBe('"deposits"');
+    });
+
+    it('removes the type filter from its chip', async () => {
+      localStorage.setItem('monize-bills-filter-type', '"bills"');
+      localStorage.setItem('monize-bills-filters-expanded', 'false');
+      render(<BillsPage />);
+      await waitFor(() => expect(screen.getByTestId('scheduled-transaction-list')).toBeInTheDocument());
+
+      expect(screen.queryByText('Salary')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Show all schedule types' }));
+      expect(screen.getByText('Salary')).toBeInTheDocument();
+    });
+  });
+
+  describe('List toolbar', () => {
+    it('says how many of the schedules the filters left', async () => {
+      render(<BillsPage />);
+      await waitFor(() => expect(screen.getByTestId('scheduled-transaction-list')).toBeInTheDocument());
+
+      expect(screen.getByText(/^Showing/)).toHaveTextContent('Showing 6 of 6 bills and deposits');
+      fireEvent.click(screen.getByRole('button', { name: 'Bills (3)' }));
+      expect(screen.getByText(/^Showing/)).toHaveTextContent('Showing 3 of 6 bills and deposits');
+    });
+
+    it('exports the list as drawn to CSV', async () => {
+      render(<BillsPage />);
+      await waitFor(() => expect(screen.getByTestId('scheduled-transaction-list')).toBeInTheDocument());
+
+      fireEvent.click(screen.getByRole('button', { name: 'Deposits (1)' }));
+      fireEvent.click(screen.getByTitle('Export bills and deposits to CSV'));
+
+      expect(mockExportToCsv).toHaveBeenCalledTimes(1);
+      const [filename, headers, rows] = mockExportToCsv.mock.calls[0];
+      expect(filename).toMatch(/^Monize_Bills_\d{4}-\d{2}-\d{2}_\d{6}\.csv$/);
+      expect(headers[0]).toBe('Name');
+      expect(rows.map((r: unknown[]) => r[0])).toEqual(['Salary']);
+    });
+
+    it('cannot export an empty list', async () => {
+      mockGetAll.mockResolvedValue([]);
+      render(<BillsPage />);
+      await waitFor(() => expect(screen.getByTestId('scheduled-transaction-list')).toBeInTheDocument());
+
+      expect(screen.getByTitle('Export bills and deposits to CSV')).toBeDisabled();
     });
   });
 

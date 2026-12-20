@@ -4,6 +4,7 @@ import { useLocale, useTranslations } from 'next-intl';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { useDateFormat } from '@/hooks/useDateFormat';
 import { isoToDatetimeLocal, resolveTimezone } from '@/lib/utils';
+import { financialTodayYmd } from '@/lib/financial-today';
 import { benchmarkLabel } from '@/components/securities/detail/bond-labels';
 
 /** Shared display copy for bell rows and reminder templates, including legacy fallback. */
@@ -59,16 +60,15 @@ function billDueData(notification: Notification): BillDueAlertData | null {
 }
 
 /**
- * Whole days from today to `dueDate`, on the reader's own clock.
+ * Whole days from today to `dueDate`, on the user's own calendar day.
  *
  * Counted at render time rather than read from the row: an notification lives until it
  * is dismissed, so a stored "in 3 days" goes on saying three days for as long
  * as the notification is on screen.
  */
-function daysUntil(dueDate: string): number {
+function daysUntil(dueDate: string, todayYmd: string): number {
   const due = new Date(`${dueDate}T00:00:00`);
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const today = new Date(`${todayYmd}T00:00:00`);
   return Math.round((due.getTime() - today.getTime()) / 86_400_000);
 }
 
@@ -119,7 +119,7 @@ export function useNotificationCopy() {
     const data = billDueData(notification);
     if (!data) return null;
     const payee = data.payeeName ?? '';
-    const days = daysUntil(data.dueDate!);
+    const days = daysUntil(data.dueDate!, financialTodayYmd(timezone));
     if (days < 0) return t('billDue.titleOverdue', { payee });
     if (days === 0) return t('billDue.titleToday', { payee });
     if (days === 1) return t('billDue.titleTomorrow', { payee });
@@ -466,6 +466,14 @@ export function useNotificationCopy() {
           ),
         });
       }
+      case 'BANK_SYNC_DUPLICATES_HELD': {
+        const held = data.held;
+        if (typeof held !== 'number' || !Number.isInteger(held) || held < 1) return null;
+        return t(
+          part === 'title' ? 'bankSync.duplicatesHeldTitle' : 'bankSync.duplicatesHeldMessage',
+          { institution, held: formatNumber(held, 0) },
+        );
+      }
       case 'BANK_SYNC_IMPORTED': {
         const imported = data.imported;
         if (typeof imported !== 'number' || !Number.isInteger(imported) || imported < 0) {
@@ -568,7 +576,12 @@ export function useNotificationCopy() {
         return t('bond.payoutKnown', { payout: formatCurrency(payout, currency) });
       }
       const code = typeof data.missing === 'string' ? data.missing : '';
-      const known = ['RATE_UNKNOWN', 'TERMS_INCOMPLETE', 'PURCHASE_OUTSIDE_SALE_WINDOW'];
+      const known = [
+        'RATE_UNKNOWN',
+        'TERMS_INCOMPLETE',
+        'PURCHASE_OUTSIDE_SALE_WINDOW',
+        'PURCHASE_AFTER_MATURITY',
+      ];
       return t('bond.payoutUnknown', {
         reason: t(known.includes(code) ? `bond.reason.${code}` : 'bond.reason.other'),
       });
@@ -605,6 +618,14 @@ export function useNotificationCopy() {
           const to = day(c.to);
           return code && date && from && to
             ? t('bond.cause.purchase', { series: code, date, from, to })
+            : null;
+        }
+        case 'PURCHASE_AFTER_MATURITY': {
+          const code = text(c.seriesCode);
+          const date = day(c.purchaseDate);
+          const maturity = day(c.maturityDate);
+          return code && date && maturity
+            ? t('bond.cause.purchaseAfterMaturity', { series: code, date, maturity })
             : null;
         }
         case 'LOTS_UNDERIVABLE': {
@@ -780,6 +801,30 @@ export function useNotificationCopy() {
   };
 
   /**
+   * The security notices. The client name is attacker-chosen: it is only ever
+   * interpolated as text, never as markup. A row without a name falls back to
+   * the stored English.
+   */
+  const securityCopy = (notification: Notification, part: 'title' | 'message'): string | null => {
+    if (notification.type === 'RELAY_CREDENTIAL_FIRST_USE') {
+      return t(part === 'title' ? 'security.relayTitle' : 'security.relayMessage');
+    }
+    if (notification.type !== 'OAUTH_CLIENT_AUTHORIZED') return null;
+    const clientName = notification.data?.clientName;
+    if (typeof clientName !== 'string' || clientName === '') return null;
+    // Leads with where the authorizations go; a row stored before the notice
+    // carried a destination keeps the copy it was written with.
+    const destination = notification.data?.destination;
+    if (typeof destination === 'string' && destination !== '') {
+      return t(part === 'title' ? 'security.oauthConnectedTitle' : 'security.oauthConnectedMessage', {
+        clientName,
+        destination,
+      });
+    }
+    return t(part === 'title' ? 'security.oauthTitle' : 'security.oauthMessage', { clientName });
+  };
+
+  /**
    * The payroll deduction reset reminder, from the producer's facts: the
    * category, the bill, the reset date and the maximum that applies again.
    */
@@ -817,6 +862,7 @@ export function useNotificationCopy() {
         ? t("shared.title")
         : null) ??
       warrantyCopy(notification, 'title') ??
+      securityCopy(notification, 'title') ??
       payrollDeductionCopy(notification, 'title') ??
       bondCopy(notification, 'title') ??
       notification.title,
@@ -834,6 +880,7 @@ export function useNotificationCopy() {
         ? t("shared.message")
         : null) ??
       warrantyCopy(notification, 'message') ??
+      securityCopy(notification, 'message') ??
       payrollDeductionCopy(notification, 'message') ??
       bondCopy(notification, 'message') ??
       notification.message,

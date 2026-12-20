@@ -32,7 +32,7 @@
       "spending-by-category": "Uitgaven per categorie",
       "spending-by-payee": "Uitgaven per begunstigde",
       "monthly-spending-trend": "Maandelijkse uitgaventrend",
-      "monthly-category-breakdown": "Maandelijks overzicht",
+      "monthly-category-breakdown": "Maandelijks en jaarlijks overzicht",
       "income-vs-expenses": "Inkomsten vs. uitgaven",
       "income-by-source": "Inkomsten per bron",
       "net-worth": "Nettowaarde in de tijd",
@@ -82,7 +82,7 @@
       "spending-by-category": "Bekijk waar jouw geld naartoe gaat met een overzicht van uitgaven per categorie in de tijd.",
       "spending-by-payee": "Volg hoeveel je uitgeeft bij elke handelaar of leverancier in de tijd.",
       "monthly-spending-trend": "Bekijk jouw uitgavenpatronen van maand tot maand om trends te herkennen.",
-      "monthly-category-breakdown": "Bekijk uitgaven en inkomsten per categorie, maand voor maand uitgesplitst, met subtotalen, gemiddelden en markering van afwijkingen.",
+      "monthly-category-breakdown": "Bekijk uitgaven en inkomsten per categorie, maand voor maand of jaar voor jaar uitgesplitst, met subtotalen, gemiddelden en markering van afwijkingen.",
       "income-vs-expenses": "Vergelijk jouw inkomsten met uitgaven en volg jouw spaarquote in de tijd.",
       "income-by-source": "Analyseer jouw inkomstenstromen om te begrijpen waar jouw geld vandaan komt.",
       "net-worth": "Volg jouw totale nettowaarde inclusief alle rekeningen, activa en passiva.",
@@ -157,6 +157,7 @@
     "pdfTitle": "Rekeningsaldi",
     "colAccount": "Rekening",
     "colBalance": "Saldo",
+    "colCurrency": "Valuta",
     "scopeLabel": "Tonen",
     "scopeAll": "Activa en passiva",
     "scopeAssets": "Alleen activa",
@@ -209,6 +210,7 @@
       "CREDIT_CARD": "Creditcard",
       "LINE_OF_CREDIT": "Kredietlijn",
       "CASH": "Contanten",
+      "CRYPTO": "Cryptowallet",
       "INVESTMENT": "Beleggingen",
       "LOAN": "Lening",
       "MORTGAGE": "Hypotheek",
@@ -249,6 +251,7 @@
     "finalScore": "Eindscore",
     "categoryImpact": "Categorieimpact",
     "noCategories": "Geen categorieën om te evalueren.",
+    "nothingBudgeted": "In deze periode was niets gebudgetteerd, dus er is geen score.",
     "colCategory": "Categorie",
     "colGroup": "Groep",
     "colPercentUsed": "% Gebruikt",
@@ -278,9 +281,6 @@
   "budgetTrend": {
     "noBudgets": "Geen budgetten gevonden. Maak een budget aan om dit rapport te zien.",
     "noData": "Nog geen trendgegevens beschikbaar voor dit budget.",
-    "months6": "6 maanden",
-    "months12": "12 maanden",
-    "months24": "24 maanden",
     "avgBudgeted": "Gem. gebudgetteerd",
     "avgActual": "Gem. werkelijk",
     "avgVariance": "Gem. afwijking",
@@ -316,6 +316,35 @@
     "seriesVariance": "Afwijking",
     "tooltipVariance": "Afwijking:"
   },
+  "budgetAnnual": {
+    "title": "Jaarbudget vs. werkelijk",
+    "hint": "Het plan van elke maand naast wat er werkelijk is gebeurd, met voor een hoofdcategorie een subtotaal over haar subcategorieën. Selecteer een werkelijk bedrag om de transacties erachter te zien.",
+    "yearLabel": "Jaar",
+    "previousYear": "Vorig jaar",
+    "nextYear": "Volgend jaar",
+    "showYtd": "Jaar tot nu",
+    "expandAll": "Alles uitklappen",
+    "collapseAll": "Alles inklappen",
+    "expandRow": "De subcategorieën van {name} tonen",
+    "collapseRow": "De subcategorieën van {name} verbergen",
+    "colLine": "Categorie",
+    "colYear": "Jaar",
+    "colYtd": "YTD",
+    "ytdThrough": "Jaar tot nu, t/m {month}",
+    "colBudget": "Budget",
+    "colActual": "Werkelijk",
+    "colVariance": "Afwijking",
+    "income": "Inkomsten",
+    "expenses": "Uitgaven",
+    "totalIncome": "Totale inkomsten",
+    "totalExpenses": "Totale uitgaven",
+    "netCashFlow": "Netto kasstroom",
+    "noLines": "Geen regels",
+    "ownLine": "{name} (deze categorie)",
+    "openTransactions": "Transacties van {name}, {period}",
+    "varianceUnknown": "Onbekend: voor het werkelijke bedrag ontbreekt een wisselkoers, genoemd in de opmerking onder de tabel.",
+    "pdfTitle": "Jaarbudget vs. werkelijk {year}"
+  },
   "cashFlow": {
     "totalInflows": "Totale instroom",
     "totalOutflows": "Totale uitstroom",
@@ -323,7 +352,7 @@
     "notAvailable": "N/B",
     "monthlyCashFlow": "Maandelijkse kasstroom",
     "inflowsByCategory": "Instroom per categorie",
-    "outflowsByCategory": "Uitstroom per categorie",
+    "outflowsByCategory": "Uitgaven per categorie na terugbetalingen",
     "noIncome": "Geen inkomsten in deze periode",
     "noExpenses": "Geen uitgaven in deze periode",
     "seriesInflows": "Instroom",
@@ -353,6 +382,7 @@
     "notIncome": "Geen inkomen",
     "noNetTagged": "Geen netto gelabelde instroom voor deze waarde in deze periode.",
     "monthlySummaryTitle": "Saldo per maand, inclusief getagde overboekingen: {value}",
+    "yearlySummaryTitle": "Saldo per jaar, inclusief getagde overboekingen: {value}",
     "fundsExpenses": "Uitgaven",
     "fundsPartialNote": "Sommige bedragen konden niet worden omgerekend (geen wisselkoers voor {currencies}), dus het saldo is een subtotaal en Saldo % wordt niet getoond.",
     "fundsPartialNoteGeneric": "Sommige bedragen konden niet worden meegenomen, dus het saldo is een subtotaal en Saldo % wordt niet getoond.",
@@ -364,9 +394,6 @@
   "categoryPerformance": {
     "noBudgets": "Geen budgetten gevonden. Maak een budget aan om categorieprestaties te zien.",
     "noData": "Nog geen categoriegegevens beschikbaar.",
-    "months3": "3 maanden",
-    "months6": "6 maanden",
-    "months12": "12 maanden",
     "colCategory": "Categorie",
     "colAvgBudget": "Gem. budget",
     "colAvgActual": "Gem. werkelijk",
@@ -421,7 +448,21 @@
     "colHoldings": "Posities",
     "total": "Totaal",
     "tooltipNative": "Eigen:",
-    "tooltipConverted": "Omgezet:"
+    "tooltipConverted": "Omgezet:",
+    "tooltipShare": "{percent} van portefeuille ({count, plural, one {# positie} other {# posities}})"
+  },
+  "categoryGroupReport": {
+    "viewLabel": "Rapport groeperen",
+    "byCategory": "Op categorie",
+    "byGroup": "Op groep",
+    "groupsPlaceholder": "Groepen",
+    "colGroup": "Groep",
+    "csvColGroup": "Groep",
+    "noGroup": "Geen groep",
+    "colNet": "Netto",
+    "total": "Totaal",
+    "noData": "Geen inkomsten of uitgaven in deze periode voor de gekozen groepen.",
+    "groupsNote": "De cijfers van elke groep omvatten de categorieën die tot die groep behoren. Een categorie zonder eigen groep krijgt de groep van de bovenliggende categorie."
   },
   "customReport": {
     "basicInformation": "Basisinformatie",
@@ -429,6 +470,10 @@
     "tableConfiguration": "Tabelconfiguratie",
     "timePeriod": "Tijdsperiode",
     "filtersOptional": "Filters (optioneel)",
+    "labelCategoryGroups": "Categoriegroepen",
+    "categoryGroupsPlaceholder": "Alle categoriegroepen",
+    "categoryGroupNone": "Geen groep",
+    "categoryGroupsHelp": "Alleen regels waarvan de categorie in een van de gekozen groepen valt, worden meegeteld. Een categorie zonder eigen groep krijgt de groep van de bovenliggende categorie. Geen groep komt overeen met regels zonder groep of zonder categorie.",
     "aggregationOptions": "Aggregatieopties",
     "labelReportName": "Rapportnaam",
     "labelDescription": "Omschrijving (optioneel)",
@@ -444,6 +489,9 @@
     "labelEndDate": "Einddatum",
     "labelMetric": "Metriek",
     "labelDirection": "Richting",
+    "labelCategoryType": "Categorietype",
+    "labelTransferMeasure": "Overboekingsmaat",
+    "transferMeasureBudgetVariance": "Een overboekingsmaat kan niet worden gecombineerd met een budgetafwijking",
     "checkboxTransfers": "Overboekingen opnemen",
     "checkboxFavourites": "Toevoegen aan favorieten",
     "sortByPlaceholder": "Standaard",
@@ -454,15 +502,27 @@
     "descriptionPlaceholder": "Korte omschrijving van wat dit rapport toont"
   },
   "customReportViewer": {
+    "noGroup": "Geen groep",
+    "otherSlices": "Overig ({count})",
+    "pieMagnitudeNote": "De grootte van de segmenten is gebaseerd op de absolute bedragen. Het totaal houdt rekening met het teken van elk bedrag.",
     "notFound": "Rapport niet gevonden",
-    "labelTimeframe": "Tijdsbestek",
     "useSavedTimeframe": "Opgeslagen tijdsbestek gebruiken",
-    "labelStartDate": "Begindatum",
-    "labelEndDate": "Einddatum",
     "updating": "Bijwerken...",
     "generating": "Rapport genereren...",
     "noData": "Geen gegevens gevonden voor de geselecteerde criteria",
     "transactionCount": "{count, plural, one {# transactie} other {# transacties}}",
+    "measure": {
+      "netAmount": "Nettobedrag",
+      "netCashMovement": "Netto kasbeweging",
+      "unsignedTotal": "Totaal van categoriebedragen zonder teken",
+      "unsignedAverage": "Gemiddelde van categoriebedragen zonder teken",
+      "transfersOutgoing": "Uitgaande overboekingen",
+      "transfersIncoming": "Inkomende overboekingen",
+      "transfersNet": "Netto overboekingen"
+    },
+    "unknownKnownPart": "Onbekend ({amount} bekend)",
+    "partialRow": "(gedeeltelijk: een wisselkoers ontbreekt)",
+    "drillGroupFilterNote": "Rijen openen het register niet, omdat een transactiezoekopdracht het categoriegroepfilter van dit rapport niet kan uitdrukken: het combineert Geen groep met andere groepen, noemt een groep met * in de naam of zou de zoekopdracht te lang maken. Wijzig het filter om ze in te schakelen.",
     "truncatedNotice": "Dit rapport heeft de rijlimiet bereikt en toont alleen de oudste rijen, dus de cijfers zijn onvolledig. Beperk de periode of de filters om alles te zien.",
     "toasts": {
       "loadFailed": "Rapport kon niet worden geladen",
@@ -588,6 +648,7 @@
     "pdfTitle": "Rapport dubbele transacties",
     "potentialDuplicates": "Mogelijke duplicaten",
     "groupsFound": "groepen gevonden",
+    "veryHighConfidence": "Zeer hoge zekerheid",
     "highConfidence": "Hoge zekerheid",
     "mediumConfidence": "Gemiddelde zekerheid",
     "potentialImpact": "Mogelijke impact",
@@ -595,23 +656,49 @@
     "sensitivityHigh": "Hoog (±3 dagen)",
     "sensitivityMedium": "Gemiddeld (±1 dag)",
     "sensitivityLow": "Laag (alleen dezelfde dag)",
+    "rangeAll": "Alles",
     "empty": "Geen mogelijke dubbele transacties gevonden. Jouw administratie ziet er schoon uit!",
-    "confidence": "{level} zekerheid",
+    "confidenceVeryHigh": "Zeer hoge zekerheid",
+    "confidenceHigh": "Hoge zekerheid",
+    "confidenceMedium": "Gemiddelde zekerheid",
+    "confidenceLow": "Lage zekerheid",
+    "reasonSameDateAmountPayeeCategory": "Zelfde rekening, datum, bedrag, begunstigde en categorie",
+    "reasonSameDateAmountPayee": "Zelfde datum, bedrag en begunstigde",
+    "reasonSameDateAmount": "Zelfde datum en bedrag",
+    "reasonSamePayeeAmountWithinDays": "{days, plural, one {Zelfde begunstigde en bedrag binnen # dag} other {Zelfde begunstigde en bedrag binnen # dagen}}",
+    "reasonSameAmountWithinDays": "{days, plural, one {Zelfde bedrag binnen # dag} other {Zelfde bedrag binnen # dagen}}",
     "transactionCount": "{count} transacties",
     "unknownPayee": "Onbekend",
     "unknownAccount": "Onbekende rekening",
+    "uncategorized": "Zonder categorie",
+    "splitCategory": "Splitsing",
+    "statusReconciled": "Afgestemd",
+    "statusCleared": "Bevestigd",
+    "selectRow": "{payee} op {date} selecteren",
+    "selectDuplicatesLabel": "Duplicaten selecteren:",
+    "selectLevel": "{level} ({count})",
+    "selectedCount": "{count, plural, =0 {Niets geselecteerd} other {# geselecteerd}}",
+    "clearSelection": "Selectie wissen",
+    "deleteSelected": "{count, plural, =0 {Selectie verwijderen} other {Selectie verwijderen (#)}}",
+    "deleteConfirmTitle": "Geselecteerde transacties verwijderen?",
+    "deleteConfirmMessage": "{count, plural, one {# transactie wordt definitief verwijderd.} other {# transacties worden definitief verwijderd.}}",
+    "deleteConfirmMessageAllCopies": "{count, plural, one {# transactie wordt definitief verwijderd.} other {# transacties worden definitief verwijderd.}} {groups, plural, one {In # groep is elke kopie geselecteerd, dus er blijft geen origineel over.} other {In # groepen is elke kopie geselecteerd, dus er blijft geen origineel over.}}",
+    "deletedToast": "{count, plural, one {# dubbele transactie verwijderd} other {# dubbele transacties verwijderd}}",
+    "deleteFailed": "De geselecteerde transacties konden niet worden verwijderd.",
     "colDate": "Datum",
     "colPayee": "Begunstigde",
     "colDescription": "Omschrijving",
+    "colCategory": "Categorie",
     "colAccount": "Rekening",
     "colAmount": "Bedrag",
     "colConfidence": "Zekerheid",
     "colReason": "Reden",
     "howDetectedTitle": "Hoe duplicaten worden gedetecteerd:",
+    "howDetectedVeryHigh": "Zeer hoog: zelfde rekening, datum, bedrag, begunstigde en categorie",
     "howDetectedHigh": "Hoog: zelfde datum, bedrag en begunstigde",
     "howDetectedMedium": "Gemiddeld: zelfde datum en bedrag, of zelfde begunstigde en bedrag binnen enkele dagen",
     "howDetectedLow": "Laag: zelfde bedrag binnen het datumbereik",
-    "howDetectedNote": "Klik op een transactie om deze te bekijken op de transactiepagina waar je duplicaten kunt verwijderen."
+    "howDetectedNote": "Vink de kopieën aan die weg moeten, of gebruik Duplicaten selecteren om elke extra kopie van een zekerheidsniveau aan te vinken, en klik dan op Selectie verwijderen. Elke groep houdt één kopie niet aangevinkt: een afgestemde, dan een bevestigde, anders de vroegste. Zolang Afgestemde transacties vergrendelen in Instellingen aanstaat, wordt een afgestemde transactie niet voor u aangevinkt, omdat die niet kan worden verwijderd. Klik op een transactie om die op de pagina Transacties te bekijken."
   },
   "filterBuilder": {
     "noFilters": "Geen filters — alle transacties opgenomen",
@@ -626,9 +713,39 @@
     "fieldCategory": "Categorie",
     "fieldPayee": "Begunstigde",
     "fieldTag": "Label",
+    "fieldTagPattern": "Tagpatroon",
     "fieldText": "Tekst",
     "categoryUncategorized": "Niet gecategoriseerd",
-    "categoryTransfers": "Overboekingen"
+    "categoryTransfers": "Overboekingen",
+    "selectPlaceholder": {
+      "account": "Rekening selecteren...",
+      "category": "Categorie selecteren...",
+      "payee": "Begunstigde selecteren...",
+      "tag": "Label selecteren..."
+    },
+    "allPayees": "Alle begunstigden",
+    "allPayeesExcept": "Alle begunstigden behalve {count}",
+    "onlyNoPayee": "Alleen transacties zonder begunstigde",
+    "tagPattern": {
+      "partLabel": "Deel van de tagnaam",
+      "opLabel": "Vergelijkingswijze",
+      "termLabel": "Te vergelijken tekst",
+      "partName": "Tagnaam",
+      "partKey": "Tagsleutel",
+      "partValue": "Tagwaarde",
+      "opEquals": "is",
+      "opStartsWith": "begint met",
+      "opEndsWith": "eindigt op",
+      "opContains": "bevat",
+      "opWildcard": "komt overeen met patroon",
+      "termPlaceholder": "Te vergelijken tekst...",
+      "wildcardPlaceholder": "bijv. */??",
+      "wildcardHint": "In een patroon staat * voor willekeurige tekens en ? voor precies één teken.",
+      "addRule": "Regel toevoegen",
+      "removeRule": "Regel verwijderen",
+      "matchSummary": "{count, plural, =0 {Nog geen tag komt overeen.} one {Komt vandaag overeen met # tag.} other {Komt vandaag overeen met # tags.}} Later toegevoegde tags die overeenkomen, worden automatisch meegenomen.",
+      "moreTags": "+{count} meer"
+    }
   },
   "flexGroupAnalysis": {
     "pdfTitle": "Flexgroepanalyse",
@@ -670,10 +787,8 @@
     "pdfTitle": "Geschiedenis gezondheidsscore",
     "noBudgets": "Geen budgetten gevonden. Maak een budget aan om de geschiedenis van jouw gezondheidsscore te zien.",
     "noHistory": "Nog geen geschiedenis van gezondheidsscore beschikbaar.",
-    "months6": "6 maanden",
-    "months12": "12 maanden",
-    "months24": "24 maanden",
     "currentScore": "Huidige score",
+    "latestScore": "Laatste score in periode",
     "average": "Gemiddelde",
     "best": "Beste",
     "worst": "Slechtste",
@@ -715,9 +830,30 @@
     "totalSavings": "Totaal gespaard",
     "savingsRate": "Spaarquote",
     "savingsRateTooltip": "Spaarquote: {rate}%",
+    "savingsRateWithheld": "Spaarquote niet beschikbaar: geen wisselkoers voor {currencies}. Voeg er een toe op de pagina Valuta's.",
+    "savingsRateWithheldExcluded": "Spaarquote niet beschikbaar: {count, plural, one {# bedrag kon niet worden berekend en is weggelaten} other {# bedragen konden niet worden berekend en zijn weggelaten}}.",
+    "colNote": "Opmerking",
     "seriesIncome": "Inkomsten",
     "seriesExpenses": "Uitgaven",
-    "seriesSavings": "Spaargeld"
+    "seriesSavings": "Spaargeld",
+    "includeRealizedGains": "Gerealiseerde koerswinsten en -verliezen meenemen",
+    "colOperatingResult": "Bedrijfsresultaat",
+    "colRealizedGains": "Gerealiseerde winsten",
+    "colRealizedLosses": "Gerealiseerde verliezen",
+    "colTotalResult": "Totaal resultaat",
+    "totalOperatingResult": "Bedrijfsresultaat",
+    "totalRealizedGains": "Gerealiseerde koerswinsten",
+    "totalRealizedLosses": "Gerealiseerde koersverliezen",
+    "totalRealizedResult": "Totaal gerealiseerd resultaat",
+    "seriesRealizedGains": "Gerealiseerde winsten",
+    "seriesRealizedLosses": "Gerealiseerde verliezen",
+    "seriesTotalResult": "Totaal resultaat",
+    "operatingResultTooltip": "Bedrijfsresultaat: {amount}",
+    "realizedUnknown": "De gerealiseerde winst van {count, plural, one {# verkoop} other {# verkopen}} kan niet worden berekend; die wordt daarom weggelaten en de gerealiseerde totalen tonen alleen het bekende deel. Het rapport Gerealiseerde winsten laat zien wat elke verkoop mist.",
+    "realizedUnknownSecurities": "Effecten: {securities}.",
+    "realizedMissingRates": "Er is geen wisselkoers beschikbaar voor {pairs}. Voeg er een toe op de pagina Valuta's.",
+    "realizedUnknownLink": "Rapport Gerealiseerde winsten openen",
+    "realizedGroupHint": "Een verkoop hoort bij geen enkele categoriegroep, dus gerealiseerde winsten worden weggelaten zolang categoriegroepen zijn gefilterd of gegroepeerd."
   },
   "columnChooser": {
     "selectedColumns": "Geselecteerde kolommen ({count})",
@@ -781,25 +917,29 @@
     "toasts": {
       "loadFailed": "Rapport kon niet worden geladen",
       "runFailed": "Rapport uitvoeren mislukt"
-    }
+    },
+    "currencyBase": "Basis"
   },
   "investmentPerformance": {
     "pdfTitle": "Beleggingsprestaties",
     "allAccounts": "Alle rekeningen",
     "noHoldings": "Geen beleggingsposities gevonden. Voeg waardepapieren toe aan jouw beleggingsrekeningen om prestatiegegevens te zien.",
     "unknownAccount": "Onbekende rekening",
+    "unknownSecurity": "Onbekend effect",
     "na": "N/B",
     "totalValue": "Totale waarde",
     "costBasis": "Kostprijs",
-    "totalGainLoss": "Totale winst/verlies",
-    "gainPartialCaption": "Alleen over posities met een koers",
+    "periodGainLoss": "Winst/verlies",
+    "measuredFromClose": "Sinds de slotkoers van {date}",
     "return": "Rendement",
     "viewHoldings": "Posities",
     "viewAllocation": "Allocatie",
     "holdingsByMarketValue": "Posities op marktwaarde",
     "holdingsDetail": "Positiedetails",
+    "holdingsDetailSubtitle": "Winst/verlies en rendement gelden voor de gekozen periode en tellen de dividenden en transacties daarin mee. % Verandering is alleen de koersbeweging.",
     "assetAllocation": "Activaspreiding",
     "accountCount": "({count} rekeningen)",
+    "soldInPeriod": "(verkocht in deze periode)",
     "tooltipValue": "Waarde:",
     "tooltipGainLoss": "Winst/verlies:",
     "colSecurity": "Waardepapier",
@@ -809,9 +949,41 @@
     "colMarketValue": "Marktwaarde",
     "colGainLoss": "Winst/verlies",
     "colReturn": "Rendement",
+    "colPriceChange": "% Verandering",
     "chartSubtitle": "Cumulatief rendement van elk effect dat deze rekeningen aanhouden, over de geselecteerde periode.",
+    "indexOverlayNote": "Marktindexen worden als stippellijnen getekend, herleid naar 0% aan het begin van de grafiek.",
     "chartLimitedNote": "Alleen de {shown} grootste posities op marktwaarde worden weergegeven (van {total} aangehouden).",
-    "rangeAll": "Alles"
+    "chartModeLabel": "Grafiek",
+    "chartMode": {
+      "portfolio": "Portefeuille",
+      "account": "Per rekening",
+      "security": "Per effect"
+    },
+    "twrTitle": "Rendement in de tijd",
+    "twrSubtitlePortfolio": "Tijdgewogen rendement van de portefeuille over de gekozen periode. Stortingen en opnames verplaatsen de lijn niet.",
+    "twrSubtitleAccounts": "Tijdgewogen rendement van elke rekening over de gekozen periode. Stortingen en opnames verplaatsen de lijnen niet.",
+    "twrPortfolioLine": "Portefeuille",
+    "twrError": "Het rendement in de tijd kon niet worden geladen.",
+    "twrNoData": "Er is geen historie om te tonen voor deze periode.",
+    "twrWithheldTitle": "Niet getekend",
+    "twrWithheldRow": "{label}: {reason}",
+    "twrReason": {
+      "noPrice": "voor een deel van deze periode ontbreekt een koers, dus het rendement kan niet worden berekend.",
+      "displayFx": "voor een deel van deze periode ontbreekt een wisselkoers, dus het rendement kan niet worden berekend.",
+      "noBaseline": "er was in deze periode niets belegd waarover een rendement kan worden gemeten.",
+      "noHistory": "er is geen historie voor deze periode."
+    },
+    "twrAccountsLimitedNote": "Alleen de eerste {shown} van {total} rekeningen worden getekend.",
+    "rangeAll": "Alles",
+    "unattributedIncome": "Inkomsten zonder effect",
+    "pdfSecurity": "{symbol} - {name}",
+    "periodLoadFailed": "De cijfers voor deze periode konden niet worden geladen. Vernieuw om het opnieuw te proberen.",
+    "periodUnpriced": "Winst/verlies en rendement zijn N/B voor {symbols}: op een dag in deze periode is er geen koers voor. Vernieuw de koersen of voeg er een toe in de koersgeschiedenis van het effect.",
+    "periodNoRate": "Winst/verlies en rendement zijn N/B voor {symbols}: voor deze periode is een wisselkoers nodig die niet in de opgeslagen geschiedenis staat. Voeg koersgeschiedenis voor de valuta toe op de pagina Valuta.",
+    "priceChangeSplit": "% Verandering is N/B voor {symbols}: het effect is in deze periode gesplitst, dus de koersen voor en na de splitsing zijn niet vergelijkbaar.",
+    "priceChangeNoClose": "% Verandering is N/B voor {symbols}: er is geen koers op of voor het begin of het einde van deze periode.",
+    "returnNoBase": "Rendement is N/B voor {symbols}: er was in deze periode niets in belegd, dus er is geen bedrag om een rendement tegen af te zetten.",
+    "unattributedNoRate": "Inkomsten zonder effect zijn N/B: voor deze periode is een wisselkoers nodig die niet in de opgeslagen geschiedenis staat. Voeg koersgeschiedenis voor de valuta toe op de pagina Valuta."
   },
   "investmentTransactions": {
     "totalTransactions": "Totaal transacties",
@@ -851,10 +1023,20 @@
     "actionCapitalGainLong": "Langetermijnkapitaalwinst",
     "actionRedeem": "CD/obligatie aflossen",
     "actionReturnOfCapital": "Kapitaalterugbetaling",
-    "colCommission": "Commissie",
+    "actionShortSell": "Short verkopen",
+    "actionBuyToCover": "Dekkingsaankoop",
+    "actionCapitalGainMedium": "Middellangetermijnkapitaalwinst",
+    "actionReinvestCapitalGainMedium": "Middellangetermijnwinst herbeleggen",
+    "actionMiscIncome": "Overige inkomsten",
+    "actionMiscExpense": "Overige uitgaven",
+    "actionOptionGrant": "Toekenning van opties",
+    "actionOptionVest": "Vesting van opties",
+    "actionOptionExercise": "Uitoefening van opties",
+    "actionOptionExpire": "Verval van opties",
+    "colCommission": "Kosten/Belastingen",
     "colPriceCurrency": "Koersvaluta",
     "colAmountCurrency": "Bedragvaluta",
-    "colCommissionCurrency": "Commissievaluta",
+    "colCommissionCurrency": "Valuta kosten/belastingen",
     "truncatedNotice": "Alleen de eerste {shown, plural, one {# rij} other {# rijen}} worden weergegeven. De cijfers hierboven omvatten alle overeenkomende transacties.",
     "sortWithinCurrency": "Bedragen staan in de eigen valuta van elk waardepapier, dus deze rijen worden per valuta gegroepeerd voordat ze op waarde worden gesorteerd.",
     "csvSummaryTitle": "Samenvatting, omgerekend",
@@ -1076,7 +1258,8 @@
     "tooltipRow10th": "10e percentiel",
     "tooltipRecurring": "Terugkerend · jaar {startYear}–{endYear}",
     "tooltipRecurringOpen": "Terugkerend · jaar {startYear}+",
-    "tooltipInflated": " (inflatiegecorrigeerd)"
+    "tooltipInflated": " (inflatiegecorrigeerd)",
+    "cashFlowFallbackName": "Kasstroom"
   },
   "monteCarloResults": {
     "colYear": "Jaar",
@@ -1134,6 +1317,7 @@
     "category": "Categorie",
     "total": "Totaal",
     "avgPerMonth": "Gem./maand",
+    "avgPerYear": "Gem./jaar",
     "otherExpenses": "Overige uitgaven",
     "otherIncome": "Overige inkomsten",
     "income": "Inkomsten",
@@ -1147,8 +1331,16 @@
     "totalTransfers": "Totaal overboekingen",
     "transferFrom": "Van",
     "transferTo": "Naar",
+    "transferCategoryOut": "{name}, uitgaand",
+    "transferCategoryIn": "{name}, inkomend",
     "overallTotal": "Totaal-generaal",
     "includeCurrentMonth": "Huidige maand opnemen",
+    "includeCurrentYear": "Huidig jaar opnemen",
+    "periodLabel": "Kolommen",
+    "periodMonthly": "Maandelijks",
+    "periodYearly": "Jaarlijks",
+    "rangeAll": "Alles",
+    "summaryOnly": "Alleen samenvatting",
     "csvParentColumn": "Hoofdcategorie"
   },
   "monthlyComparison": {
@@ -1250,6 +1442,7 @@
     "investmentResultTooltip": "Wat uw beleggingen hebben opgeleverd: de waardeverandering van de waardepapieren, zonder aan- en verkopen, stortingen, opnames en niet-belegd geld, maar met dividenden en rente meegeteld.",
     "investmentReturnTooltip": "Een tijdgewogen rendement uitsluitend over de waardepapieren. Geld dat op een dag wordt gestort of opgenomen beïnvloedt het niet, en niet-belegd geld maakt geen deel uit van het resultaat noch van waaraan het wordt afgemeten.",
     "incompleteTooltip": "Voor sommige dagen in deze periode ontbreekt een koers, een wisselkoers of een liquide saldo, waardoor de cijfers die van elke dag afhangen niet worden weergegeven.",
+    "pointIncomplete": "Voor dit punt ontbreekt een koers of een wisselkoers, waardoor dit cijfer niet kan worden berekend. Onvolledige gegevens in de geselecteerde periode, onder de grafiek, noemt wat er ontbreekt.",
     "measuredFromClose": "Sinds de slotkoers van {date}",
     "notAvailable": "N/B",
     "intradayUnavailableTitle": "Intraday-weergave niet beschikbaar voor deze rekeningcombinatie",
@@ -1330,7 +1523,21 @@
     "csvUnknownCost": "Onbekend",
     "unknownBasisReason": "Deze winst kan niet worden berekend: de positie bevat aandelen die zonder kosten zijn toegevoegd, dus de kostprijs van de verkochte aandelen is onbekend. Open de transactie die ze heeft toegevoegd en voer hun prijs in.",
     "knownPart": "Bekend deel: {amount}",
-    "unknownCostNotice": "{count, plural, one {# verkoop heeft} other {# verkopen hebben}} een onbekende kostprijs, omdat aandelen zonder prijs zijn toegevoegd. Voor {count, plural, one {deze} other {deze}} wordt geen winst opgegeven, dus de winsttotalen tonen alleen het bekende deel."
+    "unknownCostNotice": "{count, plural, one {# verkoop heeft} other {# verkopen hebben}} een onbekende kostprijs, omdat aandelen zonder prijs zijn toegevoegd. Voor {count, plural, one {deze} other {deze}} wordt geen winst opgegeven, dus de winsttotalen tonen alleen het bekende deel.",
+    "gainerCount": "{count, plural, one {# winst} other {# winsten}}",
+    "loserCount": "{count, plural, one {# verlies} other {# verliezen}}",
+    "byMonthTitle": "Gerealiseerde winsten per maand",
+    "byYearTitle": "Gerealiseerde winsten per jaar",
+    "colPeriod": "Periode",
+    "groupByLabel": "Groeperen op",
+    "groupBySecurity": "Effect",
+    "groupByDate": "Datum",
+    "periodLabel": "Datumgroepering",
+    "periodMonth": "Maand",
+    "periodYear": "Jaar",
+    "periodAutoTitle": "Voorgesteld voor de lengte van deze periode",
+    "unknownGainShort": "Winst onbekend",
+    "unknownPeriodsNote": "Voor {periods} wordt geen staaf getekend: {count, plural, one {deze periode bevat een verkoop} other {deze perioden bevatten verkopen}} met onbekende kosten, dus de winst kan niet worden berekend. Wijs een periode aan of tik erop om het bekende deel te zien."
   },
   "recurringExpenses": {
     "recurringExpenses": "Terugkerende uitgaven",
@@ -1372,17 +1579,16 @@
     "pdfSubtitle": "{count} terugkerende begunstigden geïdentificeerd"
   },
   "savingsRate": {
+    "rateWithheld": "Spaarquote niet beschikbaar: voor één valuta ontbreekt een wisselkoers in deze maand. Voeg er een toe op de pagina Valuta.",
     "noBudgets": "Geen budgetten gevonden. Maak een budget aan om jouw spaarquote te zien.",
     "noData": "Nog geen spaarquotegegevens beschikbaar.",
     "targetLabel": "Doel:",
     "targetPrefix": "Doel {rate}%",
     "currentRate": "Huidige quote",
+    "latestRate": "Laatste percentage in periode",
     "averageRate": "Gemiddelde quote",
     "targetRate": "Doelquote",
     "totalSaved": "Totaal gespaard",
-    "months6": "6 maanden",
-    "months12": "12 maanden",
-    "months24": "24 maanden",
     "monthlyBreakdown": "Maandelijkse uitsplitsing",
     "tooltipIncome": "Inkomsten: {amount}",
     "tooltipExpenses": "Uitgaven: {amount}",
@@ -1523,7 +1729,9 @@
     "indexRegions": {
       "NORTH_AMERICA": "Noord-Amerika",
       "EUROPE": "Europa",
-      "ASIA_PACIFIC": "Azië-Pacific"
+      "ASIA_PACIFIC": "Azië-Pacific",
+      "LATIN_AMERICA": "Latijns-Amerika",
+      "AFRICA_MIDDLE_EAST": "Afrika en Midden-Oosten"
     }
   },
   "securityTypeAllocation": {
@@ -1599,32 +1807,83 @@
   },
   "taxSummary": {
     "taxYear": "Belastingjaar:",
-    "totalIncome": "Totale inkomsten",
-    "totalExpenses": "Totale uitgaven",
-    "potentialDeductions": "Mogelijke aftrekposten",
+    "manageFormsLink": "Belastingformulieren en -regels beheren",
+    "yearRange": "{start} tot {end}",
+    "heading": "Belastingjaar {label}",
     "forReferenceOnly": "Alleen ter referentie",
     "forReferenceOnlyDesc": "Dit overzicht is gebaseerd op automatische categoriedetectie en omvat mogelijk niet alle belastingrelevante transacties. Raadpleeg een belastingadviseur voor nauwkeurige belastingaangifte.",
-    "incomeBySource": "Inkomsten per bron",
-    "noIncome": "Geen inkomsten geregistreerd voor {year}",
-    "totalIncomeLabel": "Totale inkomsten",
-    "potentiallyDeductible": "Mogelijk aftrekbare uitgaven",
-    "noDeductible": "Geen mogelijk aftrekbare uitgaven gedetecteerd. Categorieën met trefwoorden als \"medisch\", \"donatie\", \"onderwijs\", \"kinderopvang\" of \"RRSP\" verschijnen hier.",
-    "totalPotentialDeductions": "Totale mogelijke aftrekposten",
-    "allExpensesByCategory": "Alle uitgaven per categorie",
-    "totalExpensesLabel": "Totale uitgaven",
-    "csvColSection": "Sectie",
+    "tiles": {
+      "taxableIncome": "Belastbaar inkomen",
+      "nonTaxableIncome": "Onbelast inkomen",
+      "deductible": "Aftrekbare bedragen",
+      "credit": "Verrekenbare belastingkortingen",
+      "taxPaid": "Betaalde belasting",
+      "ofTotal": "van {amount} geregistreerd",
+      "ofKnownTotal": "van minimaal {amount} geregistreerd"
+    },
+    "knownSubtotalOf": "{label} (bekend subtotaal)",
+    "treatments": {
+      "TAXABLE_INCOME": "Belastbaar inkomen",
+      "NON_TAXABLE_INCOME": "Onbelast inkomen",
+      "DEDUCTIBLE": "Aftrekbare uitgaven",
+      "CREDIT": "Belastingkortingen",
+      "TAX_PAID": "Betaalde belasting",
+      "INFORMATIONAL": "Ter informatie"
+    },
+    "colName": "Formulier, regel en categorie",
+    "colTotal": "Totaal",
+    "colClaimable": "Claimbaar",
+    "colReceipts": "Bonnen",
+    "sectionTotal": "Totaal {amount}",
+    "sectionKnownTotal": "Bekend subtotaal {amount}",
+    "sectionClaimable": "Claimbaar {amount}",
+    "sectionKnownClaimable": "Bekend claimbaar subtotaal {amount}",
+    "unassignedForm": "Niet toegewezen",
+    "formWithCopy": "{form} (kopie {copy})",
+    "lineWithNumber": "{number} {name}",
+    "noLine": "Geen regel",
+    "expand": "{name} tonen",
+    "collapse": "{name} verbergen",
+    "coverage": "{withAttachment} van {count} met bonnen",
+    "missingReceiptsLink": "{withAttachment} van {count} met bonnen. Toon de {missing, plural, one {# transactie} other {# transacties}} zonder bon",
+    "noCoverage": "Geen registertransacties",
+    "partialFigure": "Gedeeltelijk: er is geen wisselkoers naar {displayCurrency} beschikbaar voor {currencies}, dus bedragen in {currencies} zijn weggelaten. Voeg een koers toe op de pagina Valuta.",
+    "partialFigureGeneric": "Gedeeltelijk: sommige bedragen konden niet naar {displayCurrency} worden omgerekend en zijn weggelaten.",
+    "untrackedHint": "{count, plural, one {# categorie met transacties in {label} is} other {# categorieën met transacties in {label} zijn}} niet opgenomen in belastingrapporten. <link>Categorieën bekijken</link>",
+    "uncountedTransfersHint": "{count, plural, one {# aftrekbare of verrekenbare overboeking in {label} wordt} other {# aftrekbare of verrekenbare overboekingen in {label} worden}} niet meegeteld omdat het geld niet naar een van uw als fiscaal voordelig gemarkeerde rekeningen ging. Zet Fiscaal voordelig aan in de instellingen van uw RRSP-, IRA-, HSA- of vergelijkbare rekening om stortingen erop mee te tellen. <link>Rekeningen openen</link>",
+    "requiredTagsBadge": "Alleen met tag {tags}",
+    "payeesBadge": {
+      "only": "Alleen voor {payees}",
+      "except": "Alle begunstigden behalve {payees}"
+    },
+    "mixedRulesBadge": "Meegeteld volgens meer dan één begunstigdenregel",
+    "inPlansBadge": "{count, plural, one {nog # geteld in een pensioenplan} other {nog # geteld in pensioenplannen}}",
+    "planBadge": "Pensioenplan",
+    "planWindowName": "{name} ({start} tot {end})",
+    "planWindowHint": "Bedragen van pensioenplannen tellen de bijdragen in de eigen bijdrageperiode van het plan, niet in het belastingjaar. <link>Pensioenrekeningen openen</link>",
+    "emptyTitle": "Geen enkele categorie die in belastingrapporten is opgenomen heeft transacties in {label}",
+    "emptyIncludeHint": "Om een categorie aan dit rapport toe te voegen, opent u die op de pagina <categories>Categorieën</categories>, zet u <b>Opnemen in belastingrapporten</b> aan en kiest u de <b>Fiscale behandeling</b>.",
+    "emptyFormsHint": "Om het rapport in te delen zoals uw belastingaangifte, maakt u formulieren en regels aan op de pagina <forms>Belastingformulieren en regels</forms>. De knop <b>Belastingcategorieën voorstellen</b> daar kan ook categorieën voorstellen om op te nemen.",
+    "emptyCategoriesAction": "Categorieën openen",
+    "emptyTaxFormsAction": "Belastingformulieren en regels openen",
+    "csvColForm": "Formulier",
+    "csvColCopy": "Kopie",
+    "csvColLineNumber": "Regelnummer",
+    "csvColLineName": "Regelnaam",
     "csvColCategory": "Categorie",
+    "csvColRequiredTags": "Alleen met tag",
+    "csvColPayees": "Meegetelde begunstigden",
+    "csvColTreatment": "Behandeling",
+    "csvColPercentage": "Percentage",
     "csvColAmount": "Bedrag",
-    "csvSectionIncome": "Inkomsten",
-    "csvSectionDeductions": "Mogelijke aftrekposten",
-    "csvSectionExpenses": "Uitgaven",
-    "csvSectionTotals": "Totalen",
-    "csvTotalIncome": "Totale inkomsten",
-    "csvTotalExpenses": "Totale uitgaven",
-    "csvTotalDeductions": "Totale aftrekposten",
-    "pdfTitlePrefix": "Belastingoverzicht - ",
-    "pdfIncomeExpensesDeductions": "Inkomsten: {income} | Uitgaven: {expenses} | Aftrekposten: {deductions}",
-    "pdfTotalsLabel": "Totale inkomsten / uitgaven / aftrekposten"
+    "csvColClaimable": "Claimbaar",
+    "csvColTransactions": "Transacties",
+    "csvColWithReceipts": "Met bonnen",
+    "csvColMissingRates": "Geen koers voor",
+    "csvColWindowStart": "Begin van planperiode",
+    "csvColWindowEnd": "Einde van planperiode",
+    "pdfTitle": "Belastingoverzicht {label}",
+    "pdfPartialSuffix": "{amount} (gedeeltelijk)"
   },
   "payrollDeductions": {
     "year": "Jaar",
@@ -1721,6 +1980,7 @@
     },
     "csvColBillName": "Rekeningnaam",
     "csvColDueDate": "Vervaldatum",
+    "csvColKind": "Type",
     "csvColAmount": "Bedrag",
     "csvColCurrency": "Valuta",
     "csvColFrequency": "Frequentie",
@@ -1729,6 +1989,14 @@
     "csvStatusOverdue": "Achterstallig",
     "csvStatusAuto": "Auto",
     "csvStatusManual": "Handmatig",
+    "kind": {
+      "bill": "Factuur",
+      "deposit": "Storting",
+      "transfer": "Overboeking",
+      "investment": "Investering",
+      "reminder": "Herinnering",
+      "unknown": "Onbekend"
+    },
     "amountUnavailable": "Niet beschikbaar",
     "occurrencesUnavailable": "De geprojecteerde termijnen konden niet worden geladen, dus de agenda en de bedragen hieronder zijn niet beschikbaar. Je rekeningen zelf zijn niet gewijzigd.",
     "csvAmountUnavailable": "Niet beschikbaar (geen actuele wisselkoers)",
@@ -1736,7 +2004,8 @@
     "pdfSubtitle": "{month} | {count} actieve rekeningen",
     "pdfActiveBills": "Actieve rekeningen",
     "pdfOverdue": "Achterstallig",
-    "pdfThisMonth": "Deze maand"
+    "pdfThisMonth": "Deze maand",
+    "estimated": "Geschat"
   },
   "weekendVsWeekday": {
     "noData": "Geen uitgaventransacties gevonden voor deze periode.",
@@ -1767,11 +2036,6 @@
     "pdfAvgWeekday": "Gem. weekdagtrans."
   },
   "yearOverYear": {
-    "compareLabel": "Vergelijken:",
-    "years2": "2 jaar",
-    "years3": "3 jaar",
-    "years4": "4 jaar",
-    "years5": "5 jaar",
     "income": "Inkomsten",
     "expenses": "Uitgaven",
     "savings": "Spaargeld",
@@ -1836,6 +2100,59 @@
     "errors": {
       "loadScenarioFailed": "Scenario kon niet worden geladen.",
       "simulationFailed": "Simulatie mislukt."
+    },
+    "metricHeader": "Maatstaf",
+    "csvGroup": "Groep",
+    "cached": "gecachet",
+    "rerun": "Opnieuw uitvoeren",
+    "running": "Bezig…",
+    "scenarioMissing": "Scenario bestaat niet meer",
+    "retry": "Opnieuw proberen",
+    "yes": "Ja",
+    "no": "Nee",
+    "truncated": "De eerste {max} van {total} scenario’s worden getoond. U kunt er maximaal {max} tegelijk vergelijken.",
+    "groups": {
+      "identity": "Identiteit",
+      "inputs": "Invoer",
+      "finalDistribution": "Eindverdeling",
+      "finalYearBands": "Percentielbanden laatste jaar",
+      "performance": "Prestatieoverzicht",
+      "outcome": "Uitkomst"
+    },
+    "metrics": {
+      "withPercentile": "{label} ({percentile})",
+      "finalYearBand": "{percentile} (laatste jaar)",
+      "name": "Naam",
+      "lastRunAt": "Laatst uitgevoerd",
+      "startingValue": "Beginwaarde",
+      "yearsToRetirement": "Jaren tot pensioen",
+      "annualContribution": "Jaarlijkse inleg",
+      "contributionGrowthRate": "Groei van de inleg",
+      "yearsInRetirement": "Jaren met pensioen",
+      "annualWithdrawal": "Jaarlijkse opname",
+      "expectedReturn": "Verwacht rendement",
+      "volatility": "Volatiliteit",
+      "inflationRate": "Inflatie",
+      "simulationCount": "Simulaties",
+      "accountCount": "Rekeningen",
+      "showRealValues": "Tonen in huidige waarde",
+      "useHistoricalReturns": "Historische rendementen",
+      "targetValue": "Doelwaarde",
+      "mean": "Gemiddelde",
+      "median": "Mediaan",
+      "stdev": "Std.afw.",
+      "depletionRate": "Uitputtingskans",
+      "successRate": "Slagingspercentage",
+      "twrNominal": "Tijdgewogen rendement (nominaal)",
+      "twrReal": "Tijdgewogen rendement (reëel)",
+      "endBalanceNominal": "Eindsaldo (nominaal)",
+      "endBalanceReal": "Eindsaldo (reëel)",
+      "meanReturnNominal": "Gemiddeld jaarrendement (nominaal)",
+      "annualizedVolatility": "Geannualiseerde volatiliteit",
+      "maxDrawdown": "Maximale daling",
+      "maxDrawdownExcludingCashflows": "Max. daling (excl. kasstromen)",
+      "safeWithdrawalRate": "Veilig opnamepercentage",
+      "perpetualWithdrawalRate": "Eeuwigdurend opnamepercentage"
     }
   },
   "editReport": {
@@ -1859,7 +2176,8 @@
       "TABLE": "Tabel",
       "LINE_CHART": "Lijngrafiek",
       "BAR_CHART": "Staafgrafiek",
-      "PIE_CHART": "Cirkeldiagram"
+      "PIE_CHART": "Cirkeldiagram",
+      "PIVOT_TABLE": "Draaitabel"
     },
     "timeframe": {
       "LAST_7_DAYS": "Afgelopen 7 dagen",
@@ -1880,7 +2198,8 @@
       "MONTH": "Maand",
       "WEEK": "Week",
       "DAY": "Dag",
-      "TAG": "Label"
+      "TAG": "Label",
+      "CATEGORY_GROUP": "Categoriegroep"
     },
     "metric": {
       "NONE": "Geen aggregatie",
@@ -1889,10 +2208,24 @@
       "AVERAGE": "Gemiddeld bedrag",
       "BUDGET_VARIANCE": "Budgetafwijking"
     },
+    "transferMeasure": {
+      "NONE": "Geen (inkomsten en uitgaven)",
+      "OUTGOING": "Uitgaande overboekingen",
+      "INCOMING": "Inkomende overboekingen",
+      "NET": "Netto overboekingen"
+    },
+    "categoryType": {
+      "ALL": "Alle",
+      "INCOME": "Inkomsten",
+      "EXPENSE": "Uitgaven",
+      "UNCATEGORIZED": "Zonder categorie"
+    },
     "direction": {
       "INCOME_ONLY": "Alleen inkomsten",
       "EXPENSES_ONLY": "Alleen uitgaven",
-      "BOTH": "Beide"
+      "BOTH": "Beide",
+      "INCOMING": "Binnenkomend",
+      "OUTGOING": "Uitgaand"
     },
     "sortDirection": {
       "ASC": "Oplopend",
@@ -1909,8 +2242,12 @@
       "MEMO": "Memo",
       "CATEGORY": "Categorie",
       "ACCOUNT": "Rekening",
+      "ACCOUNT_AMOUNT": "Bedrag (rekeningvaluta)",
+      "ORIGINAL_AMOUNT": "Bedrag (oorspronkelijke valuta)",
       "TAG": "Label"
-    }
+    },
+    "accountCurrency": "Rekeningvaluta",
+    "originalCurrency": "Oorspronkelijke valuta"
   },
   "investmentReportLabels": {
     "groupBy": {
@@ -1922,7 +2259,175 @@
     "sortDirection": {
       "ASC": "Oplopend",
       "DESC": "Aflopend"
-    }
+    },
+    "columns": {
+      "symbol": {
+        "label": "Symbool",
+        "description": "Tickersymbool van het bedrijf."
+      },
+      "name": {
+        "label": "Naam",
+        "description": "De naam van de belegging."
+      },
+      "securityType": {
+        "label": "Type",
+        "description": "Soort belegging, zoals aandeel, ETF, beleggingsfonds of obligatie."
+      },
+      "currency": {
+        "label": "Valuta",
+        "description": "De valuta waarop de weergegeven informatie is gebaseerd."
+      },
+      "account": {
+        "label": "Rekening",
+        "description": "De beleggingsrekening waarop dit waardepapier wordt aangehouden."
+      },
+      "quantity": {
+        "label": "Aantal",
+        "description": "Het aantal aandelen dat je van een waardepapier bezit."
+      },
+      "averageCost": {
+        "label": "Gemiddelde kostprijs",
+        "description": "De gemiddelde kostprijs per aandeel, inclusief provisies, die je voor dit waardepapier hebt betaald."
+      },
+      "costBasis": {
+        "label": "Kostprijs",
+        "description": "De totale kosten, inclusief provisies en vergoedingen, van alle aandelen van een belegging."
+      },
+      "lastPrice": {
+        "label": "Laatste koers",
+        "description": "De meest recente koers waartegen het waardepapier is verhandeld."
+      },
+      "marketValue": {
+        "label": "Marktwaarde",
+        "description": "Marktwaarde van je belegging tegen de laatste koers."
+      },
+      "gain": {
+        "label": "Winst",
+        "description": "Je winst of verlies op dit waardepapier. Huidige marktwaarde plus inkomsten, min kostprijs."
+      },
+      "gainPercent": {
+        "label": "% Winst",
+        "description": "Het percentage winst of verlies op een belegging ten opzichte van de kosten."
+      },
+      "priceAppreciation": {
+        "label": "Koersstijging",
+        "description": "Je winst of verlies door koersschommelingen. Huidige marktwaarde min kostprijs."
+      },
+      "portfolioPercent": {
+        "label": "% van portefeuille",
+        "description": "Het percentage van je totale portefeuille dat op marktwaarde in dit waardepapier is belegd."
+      },
+      "open": {
+        "label": "Opening",
+        "description": "De eerste koers waartegen een waardepapier op de handelsdag is verhandeld."
+      },
+      "dayHigh": {
+        "label": "Hoog (dagelijks hoogste)",
+        "description": "De hoogste koers waartegen een waardepapier gedurende de dag is verhandeld."
+      },
+      "dayLow": {
+        "label": "Laag (dagelijks laagste)",
+        "description": "De laagste koers waartegen een waardepapier gedurende de dag is verhandeld."
+      },
+      "previousClose": {
+        "label": "Slot",
+        "description": "De laatste koers waartegen een waardepapier op de vorige handelsdag is verhandeld."
+      },
+      "change": {
+        "label": "Verandering",
+        "description": "Verschil per aandeel tussen het slot van de vorige dag en de meest recente koers."
+      },
+      "changePercent": {
+        "label": "% Verandering",
+        "description": "Het procentuele verschil tussen het slot van de vorige dag en de huidige koers."
+      },
+      "todaysTotalChange": {
+        "label": "Totale verandering vandaag",
+        "description": "Je winst of verlies van vandaag: de verandering per aandeel sinds het vorige slot vermenigvuldigd met je aandelen."
+      },
+      "volume": {
+        "label": "Volume",
+        "description": "Het totale aantal eenheden van een belegging dat op de meest recente handelsdag is verhandeld."
+      },
+      "lastTransactionDate": {
+        "label": "Datum laatste transactie",
+        "description": "De laatste datum waarop de belegging is verhandeld."
+      },
+      "income": {
+        "label": "Inkomsten",
+        "description": "Rente, dividenden en uitkeringen van vermogenswinst die je voor een belegging hebt ontvangen, contant uitbetaald of herbelegd."
+      },
+      "commissions": {
+        "label": "Kosten en belastingen",
+        "description": "De kosten en belastingen van elke transactie en uitkering van een belegging. Die van een transactie zitten in de kostprijs of de opbrengst, en dus ook in de winst."
+      },
+      "purchases": {
+        "label": "Aankopen",
+        "description": "De kosten van je totale aankopen (exclusief herbelegde inkomsten) van deze belegging."
+      },
+      "sales": {
+        "label": "Verkopen",
+        "description": "Het totaal van de verkopen die je van deze belegging hebt gedaan."
+      },
+      "reinvestments": {
+        "label": "Herbeleggingen",
+        "description": "De totale herbelegde inkomsten van deze belegging: de kosten van de aandelen die elke herbelegging heeft toegevoegd. Ook meegeteld in Inkomsten."
+      },
+      "realizedGains": {
+        "label": "Gerealiseerde winsten",
+        "description": "De winst op daadwerkelijk verkochte aandelen. Exclusief de waardeverandering van aandelen die je nog bezit."
+      },
+      "exchangeRate": {
+        "label": "Wisselkoers",
+        "description": "Wisselkoers waarmee deze belegging naar je basisvaluta wordt omgerekend."
+      },
+      "lastUpdated": {
+        "label": "Laatst bijgewerkt",
+        "description": "De datum van de meest recente opgeslagen koers voor dit waardepapier."
+      },
+      "fiftyTwoWeekHigh": {
+        "label": "52-weekshoogste",
+        "description": "De hoogste koers waartegen een waardepapier in de afgelopen 52 weken is verhandeld (uit de opgeslagen koershistorie)."
+      },
+      "fiftyTwoWeekLow": {
+        "label": "52-weekslaagste",
+        "description": "De laagste koers waartegen een waardepapier in de afgelopen 52 weken is verhandeld (uit de opgeslagen koershistorie)."
+      },
+      "totalReturn1Week": {
+        "label": "Totaal rendement - 1 week",
+        "description": "Procentueel rendement over één week (Modified Dietz): huidige marktwaarde plus inkomsten en verkopen, min beginmarktwaarde en aankopen, gedeeld door beginmarktwaarde plus aankopen en min verkopen, elk gewogen naar het aantal dagen dat het belegd was."
+      },
+      "totalReturn4Weeks": {
+        "label": "Totaal rendement - 4 weken",
+        "description": "Procentueel rendement op de belegging over vier weken."
+      },
+      "totalReturn3Month": {
+        "label": "Totaal rendement - 3 maanden",
+        "description": "Procentueel rendement op de belegging over drie maanden."
+      },
+      "totalReturn1Year": {
+        "label": "Totaal rendement - 1 jaar",
+        "description": "Procentueel rendement op de belegging over één jaar."
+      },
+      "totalReturn3Year": {
+        "label": "Totaal rendement - 3 jaar",
+        "description": "Procentueel rendement op de belegging over drie jaar."
+      },
+      "totalReturnYtd": {
+        "label": "Totaal rendement - YTD",
+        "description": "Procentueel rendement op de belegging sinds het begin van het jaar."
+      },
+      "totalReturnAllDates": {
+        "label": "Totaal rendement - Alle datums",
+        "description": "Procentueel rendement op de belegging over de volledige aanhoudperiode."
+      },
+      "totalAnnualizedReturn": {
+        "label": "Totaal geannualiseerd rendement",
+        "description": "Jaarlijks procentueel rendement op de belegging, geprojecteerd of gemiddeld naar één jaar."
+      }
+    },
+    "removeColumn": "{column} verwijderen",
+    "addColumn": "{column} toevoegen"
   },
   "monteCarloSaveAs": {
     "nameRequired": "Naam is verplicht"
@@ -1946,6 +2451,9 @@
     "weightingNoPrice": "Geen koers voor {symbols}: ververs of voeg een koers toe op de pagina van het effect.",
     "weightingNoRate": "Geen wisselkoers voor {pairs}: voeg er een toe op de pagina Valuta's."
   },
+  "provisionalData": {
+    "notice": "Bevat geschatte bedragen: {count, plural, one {# bedrag in deze cijfers is een schatting} other {# bedragen in deze cijfers zijn schattingen}} die Monize tegen de historische wisselkoers maakte voor de andere kant van een overboeking tussen valuta, tot het eigen bestand van die rekening is geïmporteerd of het bedrag is bevestigd. Zoek in de transacties op is:provisional om ze te tonen."
+  },
   "sankey": {
     "help": "Binnengekomen geld stroomt door het midden naar waaraan het is uitgegeven, wat is gespaard of belegd en wat schulden heeft afgelost. Standaard omvat het rapport uw open betaal-, spaar-, contant-, creditcard- en kredietlijnrekeningen, en een overboeking tussen twee daarvan wordt niet getoond. Laat een spaarrekening weg uit het rekeningfilter om te zien wat u ernaar hebt overgemaakt. Een creditcardbetaling is nooit een aflossing: de aankopen die ze vereffent, zijn al als uitgaven geteld.",
     "depthLabel": "Detail",
@@ -1957,6 +2465,8 @@
     "cardOutflows": "Uitgaande overboekingen",
     "unknown": "Onbekend",
     "knownPartOnly": "Alleen het deel dat kon worden omgerekend, wordt getekend.",
+    "roundingNote": "Het totaal van elke kant wordt één keer afgerond en over de stromen verdeeld, zodat het diagram precies klopt. Een categorie kan hier daarom een cent, of de kleinste eenheid van uw valuta, afwijken van dezelfde categorie in Uitgaven per categorie of Inkomsten per bron, die elke categorie apart afronden.",
+    "expenseRefund": "{category} (terugbetaling van uitgaven)",
     "netRefund": "Netto terugbetaling: deze subcategorie ontving meer dan er werd uitgegeven.",
     "excludedCount": "{count, plural, one {# bedrag kon niet worden omgerekend en ontbreekt in de cijfers hierboven.} other {# bedragen konden niet worden omgerekend en ontbreken in de cijfers hierboven.}}",
     "noData": "Geen inkomsten, uitgaven of overboekingen in deze periode",
@@ -1997,5 +2507,94 @@
   },
   "pdfExport": {
     "generatedAt": "Gemaakt: {timestamp}"
+  },
+  "statement": {
+    "item": "Post",
+    "amount": "Bedrag",
+    "share": "Aandeel"
+  },
+  "reportValidation": {
+    "nameRequired": "Naam is verplicht",
+    "transferMeasureWithBudgetVariance": "Een overboekingsmaatstaf kan niet worden gecombineerd met een budgetafwijking",
+    "customStartRequired": "Startdatum is verplicht voor een aangepaste periode",
+    "customEndRequired": "Einddatum is verplicht voor een aangepaste periode"
+  },
+  "securityFallback": {
+    "symbol": "Onbekend",
+    "name": "Onbekend waardepapier"
+  },
+  "pivot": {
+    "total": "Totaal",
+    "corner": "{rows} / {columns}",
+    "swap": "Rijen en kolommen omwisselen",
+    "expand": "{name} uitvouwen",
+    "collapse": "{name} samenvouwen",
+    "knownPart": "Onbekend ({amount} bekend)",
+    "partial": "(gedeeltelijk)",
+    "shareColumn": "{name} (%)",
+    "withShare": "{amount} ({share})",
+    "overlapNote": "Een transactie met meer dan één overeenkomend label verschijnt onder elk daarvan, dus deze koppen kunnen samen meer dan het totaal opleveren. Elk totaal telt elke transactie één keer.",
+    "ownPostings": "{name} (zelf)",
+    "drill": "Toon de transacties in {where}: {amount}",
+    "drillAll": "Toon alle transacties in het rapport: {amount}",
+    "special": {
+      "uncategorized": "Niet gecategoriseerd",
+      "noCategory": "Geen categorie",
+      "noGroup": "Geen groep",
+      "noPayee": "Geen begunstigde",
+      "untagged": "Zonder label",
+      "noValue": "Geen {key}"
+    },
+    "pivotField": {
+      "CATEGORY": "Categorie",
+      "CATEGORY_GROUP": "Categoriegroep",
+      "PAYEE": "Begunstigde",
+      "ACCOUNT": "Rekening",
+      "ACCOUNT_TYPE": "Rekeningtype",
+      "TAG": "Label",
+      "TAG_KEY": "Labelsleutel",
+      "YEAR": "Jaar",
+      "QUARTER": "Kwartaal",
+      "MONTH": "Maand",
+      "WEEK": "Week"
+    },
+    "investmentPivotField": {
+      "ACCOUNT": "Rekening",
+      "SECURITY": "Effect",
+      "SECURITY_TYPE": "Type effect",
+      "CURRENCY": "Valuta"
+    },
+    "sort": {
+      "LABEL_ASC": "Naam, A tot Z",
+      "LABEL_DESC": "Naam, Z tot A",
+      "TOTAL_DESC": "Totaal, hoogste eerst",
+      "TOTAL_ASC": "Totaal, laagste eerst"
+    },
+    "percentOf": {
+      "NONE": "Geen percentage",
+      "ROW": "Percentage van rijtotaal",
+      "COLUMN": "Percentage van kolomtotaal",
+      "GRAND": "Percentage van eindtotaal"
+    },
+    "form": {
+      "title": "Indeling van de draaitabel",
+      "rows": "Rijen",
+      "columns": "Kolommen",
+      "tagKey": "Labelsleutel",
+      "noTagKeys": "Geen van je labels heet al sleutel:waarde. Geef labels namen als Project:Reis A om de waarden van een sleutel te vergelijken.",
+      "sortRows": "Rijen ordenen op",
+      "sortColumns": "Kolommen ordenen op",
+      "percentOf": "Percentages tonen",
+      "sameAxes": "Kies voor de kolommen een ander veld dan voor de rijen.",
+      "incomplete": "Kies een ander veld voor de rijen en de kolommen, en een labelsleutel waar die nodig is.",
+      "metric": "Een draaitabel toont een totaal, een aantal of een gemiddelde.",
+      "help": "Elke cel is het cijfer voor zijn rij en kolom. Totalen tellen elke transactie één keer, en een categorie met subcategorieën toont een subtotaal dat je kunt samenvouwen.",
+      "layout": "Indeling",
+      "layoutList": "Lijst met posities",
+      "layoutPivot": "Draaitabel",
+      "measure": "Cijfer",
+      "investmentHelp": "Elke cel telt het cijfer op over de posities in zijn rij en kolom, in je standaardvaluta.",
+      "count": "Aantal posities"
+    }
   }
 }

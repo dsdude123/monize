@@ -1,11 +1,11 @@
-import { Category } from './category';
+import { Category } from "./category";
 
 /** Where a looked-up contact detail came from. Mirrors the backend's list. */
 export type ContactLookupSource =
-  | 'ai-web-search'
-  | 'ai-knowledge'
-  | 'ai-relay'
-  | 'google-places';
+  | "ai-web-search"
+  | "ai-knowledge"
+  | "ai-relay"
+  | "google-places";
 
 export interface Payee {
   id: string;
@@ -50,8 +50,15 @@ export interface Payee {
    */
   contactLookupSource: ContactLookupSource | null;
   isActive: boolean;
+  /**
+   * Short codes that pick this payee when typed exactly (any case) in a payee
+   * picker or Quick Add. One namespace with category abbreviations.
+   */
+  abbreviations?: string[];
   createdAt: string;
   transactionCount?: number;
+  /** Every row the delete guard refuses for (schedules, warranties, ...); the list shows this. */
+  usageCount?: number;
   lastUsedDate?: string | null;
   aliasCount?: number;
   uncategorizedCount?: number;
@@ -69,6 +76,15 @@ export interface PayeeAccountBreakdownRow {
   transactionCount: number;
   total: number;
   lastTransactionDate: string | null;
+  /** The reporting currency `convertedTotal` is in. */
+  convertedCurrency?: string;
+  /** `total` converted by the server at each row's own rate or date; null without one. */
+  convertedTotal?: number | null;
+  /**
+   * Provisional transfer legs (an imported estimate of what the other account
+   * received or sent) inside `total`; above 0 the panel marks the row.
+   */
+  provisionalCount?: number;
 }
 
 /** The payee's single largest transaction by absolute amount. */
@@ -97,6 +113,11 @@ export interface PayeeDetail {
   stats: PayeeDetailStats;
   accounts: PayeeAccountBreakdownRow[];
   largestTransaction: PayeeLargestTransaction | null;
+  /** Set when the largest is unknown: the currencies with no rate into the reporting currency. */
+  largestTransactionMissingRates: {
+    currencies: string[];
+    reportingCurrency: string;
+  } | null;
   overpaymentForAccounts: { accountId: string; accountName: string }[];
 }
 
@@ -118,19 +139,19 @@ export interface PayeeAlias {
  * behind it, and `disabled` means the automatic lookup is switched off.
  */
 export type ContactLookupReason =
-  | 'ok'
-  | 'none'
-  | 'disabled'
-  | 'no_provider'
-  | 'quota_exceeded'
-  | 'failed';
+  | "ok"
+  | "none"
+  | "disabled"
+  | "no_provider"
+  | "quota_exceeded"
+  | "failed";
 
-export type ContactLookupField = 'website' | 'address' | 'email' | 'phone';
+export type ContactLookupField = "website" | "address" | "email" | "phone";
 export const CONTACT_LOOKUP_FIELDS: readonly ContactLookupField[] = [
-  'website',
-  'address',
-  'email',
-  'phone',
+  "website",
+  "address",
+  "email",
+  "phone",
 ];
 
 export interface PayeeContactSuggestion {
@@ -155,7 +176,7 @@ export interface PayeeContactSuggestion {
    */
   phone: string | null;
   source: ContactLookupSource;
-  confidence: 'high' | 'medium' | 'low' | null;
+  confidence: "high" | "medium" | "low" | null;
   notes: string | null;
   /**
    * Fields whose value here refines one the caller already had -- the full
@@ -208,6 +229,8 @@ export interface CreatePayeeData {
   address?: string | null;
   email?: string | null;
   phone?: string | null;
+  /** Replaces the whole list; omit to leave it alone, `[]` clears it. */
+  abbreviations?: string[];
   /**
    * The caller runs the contact lookup itself and shows the user what it
    * found, so the server must not also run its background one. Set by the
@@ -216,9 +239,13 @@ export interface CreatePayeeData {
   deferContactLookup?: boolean;
 }
 
-export type ApplyCategoryToTransactions = 'none' | 'uncategorized' | 'all';
+export type ApplyCategoryToTransactions = "none" | "uncategorized" | "all";
 
-export interface UpdatePayeeData extends Partial<CreatePayeeData> {
+export interface UpdatePayeeData
+  extends Partial<Omit<CreatePayeeData, 'notes' | 'defaultCategoryId'>> {
+  /** `null` clears the stored value; an absent key leaves it alone. */
+  notes?: string | null;
+  defaultCategoryId?: string | null;
   isActive?: boolean;
   applyCategoryToTransactions?: ApplyCategoryToTransactions;
 }
@@ -240,7 +267,7 @@ export interface MergePayeeResult {
   sourcePayeeDeleted: boolean;
 }
 
-export type CategoryMatchMode = 'off' | 'category' | 'subcategory';
+export type CategoryMatchMode = "off" | "category" | "subcategory";
 
 export interface AutoMergePreviewParams {
   minGroupSize: number;
@@ -349,6 +376,9 @@ export interface DeactivationCandidate {
   defaultCategoryName: string | null;
 }
 
-export type PayeeStatusFilter = 'active' | 'inactive' | 'all';
+export type PayeeStatusFilter = "active" | "inactive" | "all";
 
-export type PayeeCategoryFilter = 'all' | 'noDefaultCategory' | 'uncategorizedTransactions';
+export type PayeeCategoryFilter =
+  | "all"
+  | "noDefaultCategory"
+  | "uncategorizedTransactions";

@@ -1,7 +1,9 @@
 import { Tag } from './tag';
-import { TransactionStatus } from './transaction';
+import { TransactionStatus, type SearchInterpretation } from './transaction';
 import type { PeriodResultReason } from './net-worth';
 import type { AssetClassKey } from '@/lib/asset-classes';
+import type { SerializedFxSubtotal } from '@/lib/currency-total';
+import type { InvestmentRowRateParts } from '@/lib/fx-conversion';
 
 export type InvestmentAction =
   | 'BUY'
@@ -28,9 +30,44 @@ export type InvestmentAction =
   // Return of capital (issue #1800): a base action of its own. Its cash arrives
   // like a dividend's and no shares move, but it is not income -- it pays back
   // part of the cost, so the server takes it off the position's cost basis.
-  | 'RETURN_OF_CAPITAL';
+  | 'RETURN_OF_CAPITAL'
+  // Microsoft Money's remaining activities (issue #2975,
+  // docs/specs/money-investment-activities.md). Five refinements, which move
+  // shares and cash exactly as their base does ...
+  | 'SHORT_SELL'
+  | 'BUY_TO_COVER'
+  | 'CAPITAL_GAIN_MEDIUM'
+  | 'REINVEST_CAPITAL_GAIN_MEDIUM'
+  | 'MISC_INCOME'
+  // ... an expense of a security paid out of the cash account, whose amount is
+  // its charge lines ...
+  | 'MISC_EXPENSE'
+  // ... and the employee stock option events, which record history and move
+  // neither cash nor shares.
+  | 'OPTION_GRANT'
+  | 'OPTION_VEST'
+  | 'OPTION_EXERCISE'
+  | 'OPTION_EXPIRE';
 
-export type QuoteProviderName = 'yahoo' | 'msn' | 'lse' | 'deutsche_boerse';
+export type QuoteProviderName = 'yahoo' | 'msn' | 'lse' | 'deutsche_boerse' | 'html_table';
+
+/** What `POST /quote-tables/preview` read from a page: the newest rows first. */
+export interface QuoteTablePreview {
+  columns: Partial<Record<'date' | 'close' | 'open' | 'high' | 'low' | 'volume', string>>;
+  currencyCode: string | null;
+  totalRows: number;
+  skippedRows: number;
+  firstDate: string;
+  lastDate: string;
+  rows: Array<{
+    date: string;
+    open: number | null;
+    high: number | null;
+    low: number | null;
+    close: number;
+    volume: number | null;
+  }>;
+}
 
 
 export interface Security {
@@ -60,6 +97,8 @@ export interface Security {
   irWebsite: string | null;
   quoteProvider: QuoteProviderName | null;
   msnInstrumentId: string | null;
+  /** The page whose price table the `html_table` provider reads. */
+  quoteUrl?: string | null;
   /**
    * The bond program (`GET /bonds/programs`) this security is linked to, or
    * null. A linked security is priced by the bond engine only; its currency
@@ -130,6 +169,8 @@ export interface SectorWeightingResult extends WeightingCompleteness {
   totalDirectValue: number;
   totalEtfValue: number;
   unclassifiedValue: number;
+  /** `unclassifiedValue`'s share, divided on the server from the unrounded sums. */
+  unclassifiedPercentage?: number;
 }
 
 export interface CountryWeightingItem {
@@ -147,6 +188,8 @@ export interface CountryWeightingResult extends WeightingCompleteness {
   totalDirectValue: number;
   totalEtfValue: number;
   unclassifiedValue: number;
+  /** `unclassifiedValue`'s share, divided on the server from the unrounded sums. */
+  unclassifiedPercentage?: number;
 }
 
 export interface AssetClassWeightingItem {
@@ -172,6 +215,8 @@ export interface AssetClassWeightingResult extends WeightingCompleteness {
    * the "Other" slice.
    */
   unclassifiedValue: number;
+  /** `unclassifiedValue`'s share, divided on the server from the unrounded sums. */
+  unclassifiedPercentage?: number;
 }
 
 export interface Holding {
@@ -249,6 +294,11 @@ export interface AccountHoldings {
    */
   totalMarketValue: number;
   /**
+   * `totalMarketValue` unrounded, which a page adding accounts folds so its
+   * total is read once (INV-REPORT-005); absent from an older backend.
+   */
+  unroundedMarketValue?: number;
+  /**
    * How many of this account's holdings have no price, and so are missing from
    * `totalMarketValue`. Non-zero means the account's market value is unknown,
    * so any total built on it is unknown too (see `buildLogicalAccounts`).
@@ -271,6 +321,15 @@ export interface AccountHoldings {
   /** Cost of the holdings the gain leaves out because they have no value. */
   unpricedCostBasis?: number;
   netInvested: number;
+  /**
+   * `cashBalance` plus `totalMarketValue`, read once on the server from their
+   * exact sum (INV-REPORT-005); like `totalMarketValue`, the known part while
+   * `valuationComplete` is false. Absent from an older backend mid-deploy:
+   * read it through `accountValueWithCash`.
+   */
+  valueWithCash?: number;
+  /** `cashBalance` plus `totalCostBasis`, read once the same way. */
+  costBasisWithCash?: number;
   /**
    * Whether every component of *this account's* totals is known. The totals above
    * are in the account's own currency, which is a different conversion from the
@@ -339,19 +398,61 @@ export interface ReturnDiagnostics {
   truncated: { prices: boolean; rates: boolean; cash: boolean };
 }
 
+/**
+ * The summary's figures in the accounts' own shared currency. Each `known*`
+ * figure is the part that was priced and converted, the whole figure only
+ * while `valuationComplete` is true.
+ */
+export interface AccountCurrencyTotals {
+  currencyCode: string;
+  valuationComplete: boolean;
+  knownCashValue: number;
+  knownHoldingsValue: number;
+  knownCostBasis: number;
+  knownNetInvested: number;
+  knownPortfolioValue: number;
+  knownGainLoss: number;
+  gainCostBasis: number;
+  knownGainLossPercent: number;
+  knownGainOverNetInvested: number;
+}
+
+/**
+ * Each `total*` is `null` unless every component of it is known; the sum of
+ * what is known is the `known*Subtotal` beside it. The subtotals are optional:
+ * an older backend mid-deploy sends neither them nor a null total, and absent
+ * is no information. Read a figure with `totalOrSubtotal` and label it partial.
+ */
 export interface PortfolioSummary {
-  totalCashValue: number;
-  totalHoldingsValue: number;
-  totalCostBasis: number;
-  totalNetInvested: number;
-  totalPortfolioValue: number;
+  totalCashValue: number | null;
+  knownCashValueSubtotal?: number;
+  totalHoldingsValue: number | null;
+  knownHoldingsValueSubtotal?: number;
+  totalCostBasis: number | null;
+  knownCostBasisSubtotal?: number;
+  totalNetInvested: number | null;
+  knownNetInvestedSubtotal?: number;
+  totalPortfolioValue: number | null;
+  knownPortfolioValueSubtotal?: number;
   /**
-   * Value less cost over the holdings that have a value; a partial figure while
-   * `valuationComplete` is `false`, which `PartialTotal` marks.
+   * `totalPortfolioValue` less `totalNetInvested`, the Total Gain, worked out
+   * on the server before either is rounded, so it is one rounding rather than
+   * a difference of two. Optional: an older backend mid-deploy sends none, and
+   * the card then takes the difference itself.
    */
-  totalGainLoss: number;
+  totalGainOverNetInvested?: number | null;
+  knownGainOverNetInvestedSubtotal?: number;
+  /**
+   * Value less cost over the holdings that have a value; `null` while
+   * `valuationComplete` is `false`, when `knownGainLossSubtotal` is the partial
+   * figure `PartialTotal` marks.
+   */
+  totalGainLoss: number | null;
+  knownGainLossSubtotal?: number;
   /** Over `gainCostBasis`; 0 when that is 0. */
-  totalGainLossPercent: number;
+  totalGainLossPercent: number | null;
+  /** The percent over the known holdings while `totalGainLossPercent` is null. */
+  knownGainLossPercentSubtotal?: number;
   /** Cost of the holdings `totalGainLoss` is over. Optional: absent is no information. */
   gainCostBasis?: number;
   /** Cost of the holdings the gain leaves out because they have no value. */
@@ -399,8 +500,9 @@ export interface PortfolioSummary {
   returnDiagnostics?: ReturnDiagnostics;
   cagr: number | null;
   /**
-   * Whether every currency conversion behind the `total*` fields succeeded.
-   * False makes each of them a subtotal of what could be converted.
+   * Whether every currency conversion behind the summary succeeded. Summary-wide:
+   * a gap in one aggregate (a cost rate) makes it false while the other figures
+   * stay known, so read a figure's own `total*` for null, not this flag.
    *
    * Optional for the same rolling-deploy reason as on `AccountHoldings`: an
    * older backend's payload has none of these, absent means "no information",
@@ -410,6 +512,13 @@ export interface PortfolioSummary {
   fxComplete?: boolean;
   /** `"EUR->USD"` for each pair with no available rate; empty when complete. */
   missingRatePairs?: string[];
+  /** The pairs behind `totalPortfolioValue` alone (cash and holdings value), i.e. what the allocation misses. */
+  portfolioValueMissingRatePairs?: string[];
+  /** The pairs behind each other total alone: what a figure marked partial should name. */
+  cashMissingRatePairs?: string[];
+  holdingsValueMissingRatePairs?: string[];
+  costBasisMissingRatePairs?: string[];
+  netInvestedMissingRatePairs?: string[];
   /** False when a held position has no current price. */
   pricesComplete?: boolean;
   /** Securities held in a non-zero quantity with no current price. */
@@ -425,8 +534,30 @@ export interface PortfolioSummary {
   valuationComplete?: boolean;
   holdings: HoldingWithMarketValue[];
   holdingsByAccount: AccountHoldings[];
+  /**
+   * The accounts folded in their shared currency, each figure read once on the
+   * server from their exact sums (INV-REPORT-005); `null` over several
+   * currencies, absent from an older backend. The foreign-account view reads it.
+   */
+  accountCurrencyTotals?: AccountCurrencyTotals | null;
   allocation: AllocationItem[];  // Included to avoid duplicate API call
 }
+
+/**
+ * The summary without the figures only a since-inception walk can answer: what
+ * the portfolio is worth now. A separate shape, because `null` on a return
+ * means withheld, not "this response did not work it out".
+ */
+export type PortfolioValuation = Omit<
+  PortfolioSummary,
+  | 'timeWeightedReturn'
+  | 'timeWeightedReturnReasons'
+  | 'timeWeightedReturnSince'
+  | 'moneyWeightedReturn'
+  | 'moneyWeightedReturnReasons'
+  | 'returnDiagnostics'
+  | 'cagr'
+>;
 
 export interface AllocationItem {
   name: string;
@@ -440,7 +571,18 @@ export interface AllocationItem {
 
 export interface AssetAllocation {
   allocation: AllocationItem[];
-  totalValue: number;
+  /** null while `valuationComplete` is false; percentages are then over `knownSubtotal`. */
+  totalValue: number | null;
+  /** What could be valued: the base the percentages are measured against. */
+  knownSubtotal?: number;
+  /** Flags are optional: absent (an older backend) is no information, read as `=== false`. */
+  valuationComplete?: boolean;
+  fxComplete?: boolean;
+  pricesComplete?: boolean;
+  missingRatePairs?: string[];
+  unpricedSecurityIds?: string[];
+  /** The symbols of `unpricedSecurityIds`, from the server: what to name, never an id. */
+  unpricedSymbols?: string[];
 }
 
 /**
@@ -458,6 +600,19 @@ export interface PortfolioTagSummary {
   hasTaggedHoldings: boolean;
 }
 
+/** One fee or tax of an investment transaction, in the security's currency. */
+export interface InvestmentTransactionCharge {
+  id: string;
+  kind: 'FEE' | 'TAX';
+  amount: number;
+  categoryId: string | null;
+  category: { id: string; name: string } | null;
+  memo: string | null;
+  sortOrder: number;
+  /** Recorded before a distribution's charges reduced its amount; not yet reviewed. */
+  needsReview: boolean;
+}
+
 export interface InvestmentTransaction {
   id: string;
   accountId: string;
@@ -469,6 +624,20 @@ export interface InvestmentTransaction {
   price: number | null;
   commission: number | null;
   totalAmount: number;
+  /**
+   * The row's fees and taxes, in line order; `commission` is their sum. Absent
+   * on a backend that predates charge lines, which means no information.
+   */
+  charges?: InvestmentTransactionCharge[];
+  /** The Income category a distribution's gross is reported under. */
+  incomeCategoryId?: string | null;
+  incomeCategory?: { id: string; name: string } | null;
+  /**
+   * What a cash distribution paid before its fees and taxes: `totalAmount`
+   * (the net that was deposited) plus `commission`. Null for every other
+   * action, where it does not apply.
+   */
+  grossAmount?: number | null;
   // Accrued interest paid out with a REDEEM, read from its linked INTEREST
   // transaction. `totalAmount` stays proceeds; the cash movement is the two
   // added (`redemptionTotalWithInterest`). Absent on a backend that predates
@@ -497,6 +666,20 @@ export interface InvestmentTransaction {
   commissionCurrencyCode?: string | null;
   /** Currency the row's cash leg settles in (funding account, else the account). */
   settlementCurrencyCode?: string | null;
+  /**
+   * The server's factors taking `totalAmount` (in `amountCurrencyCode`) into
+   * the reader's reporting currency and into the row's own account's currency,
+   * at the row's own settled rate or the market rate on its own date (issue
+   * #2106). `null` is a row no admissible rate reaches; absent is a backend
+   * that predates them.
+   */
+  reportingCurrencyCode?: string;
+  reportingRate?: number | null;
+  accountRate?: number | null;
+  /** The same factor into every account currency on the page, by code. */
+  ratesInto?: Record<string, number | null>;
+  /** Original FX factors, for totals that must retain the full conversion. */
+  ratePartsInto?: Record<string, InvestmentRowRateParts | null>;
   description: string | null;
   // Same enum as regular transactions. A VOID row moves no shares and no
   // cash; the register strikes it through and excludes it from balances.
@@ -511,6 +694,16 @@ export interface InvestmentTransaction {
   // field and the backend refuses a direct change.
   transactionSplitId?: string | null;
   security: Security | null;
+  /**
+   * The row's own account, joined by the list endpoint. `isClosed` disables
+   * the register's status cell: a closed account's rows keep their status
+   * (issue #2681). Absent on a payload that does not join it.
+   */
+  account?: {
+    id: string;
+    name: string;
+    isClosed?: boolean;
+  } | null;
   fundingAccount: {
     id: string;
     name: string;
@@ -664,7 +857,13 @@ export interface SecurityDetailActivity {
   /** Null when an acquiring row has no price to state its cost. */
   totalInvested: number | null;
   totalSold: number;
+  /** Distributions at their gross: what the security paid. */
   dividends: number;
+  /**
+   * The same distributions as they arrived, a cash one net of its fees and
+   * taxes: what a profit counts. Absent on a backend that predates it.
+   */
+  dividendsReceived?: number;
   fees: number;
   /**
    * Realized gain in `realizedGainCurrency` -- the holding account's currency,
@@ -782,11 +981,15 @@ export interface SecurityDetail {
 export interface CreateInvestmentTransactionData {
   accountId: string;
   securityId?: string;
-  fundingAccountId?: string;
+  fundingAccountId?: string | null;
   action: InvestmentAction;
   transactionDate: string;
-  quantity?: number;
-  price?: number;
+  /**
+   * Null clears a stored figure on an update: an option event's count and
+   * strike are optional, so an emptied field says so.
+   */
+  quantity?: number | null;
+  price?: number | null;
   /**
    * What the trade actually came to, in the security's currency: commission
    * included on an acquisition, deducted on a disposal, accrued interest left
@@ -795,6 +998,18 @@ export interface CreateInvestmentTransactionData {
    */
   totalAmount?: number;
   commission?: number;
+  /**
+   * The row's fees and taxes. On an update the array replaces the stored
+   * lines and an empty one removes them; omitted, the lines are left alone.
+   */
+  charges?: {
+    kind: 'FEE' | 'TAX';
+    amount: number;
+    categoryId?: string | null;
+    memo?: string | null;
+  }[];
+  /** The Income category of a distribution's gross; null clears it. */
+  incomeCategoryId?: string | null;
   /** REDEEM only. Recorded as a linked INTEREST transaction, not a second cash entry. */
   accruedInterest?: number;
   exchangeRate?: number;
@@ -897,6 +1112,8 @@ export interface CreateSecurityData {
   tagIds?: string[];
   quoteProvider?: QuoteProviderName | null;
   msnInstrumentId?: string;
+  /** Empty string clears the stored page address. */
+  quoteUrl?: string | null;
   /** A bond program id, or null to unlink; the currency must match the program's. */
   bondProgramId?: string | null;
   /** Fetch every new series of the linked program automatically. */
@@ -943,6 +1160,11 @@ export interface InvestmentTransactionPaginationInfo {
 export interface PaginatedInvestmentTransactions {
   data: InvestmentTransaction[];
   pagination: InvestmentTransactionPaginationInfo;
+  /**
+   * How the server read the search string, term by term; present only when a
+   * search was sent. Optional, so an older backend reads as "nothing to show".
+   */
+  searchInterpretation?: SearchInterpretation;
 }
 
 /**
@@ -959,6 +1181,19 @@ export interface PaginatedInvestmentTransactions {
 export interface InvestmentRegisterFilterOptions {
   actions: string[];
   symbols: string[];
+  /**
+   * Each security the rows trade, with its name, sorted by symbol and then
+   * name: what the Symbol picker offers and narrows by id. Absent from an
+   * older backend.
+   */
+  securities?: InvestmentRegisterFilterSecurity[];
+}
+
+/** A security the brokerage register's Symbol picker offers. */
+export interface InvestmentRegisterFilterSecurity {
+  id: string;
+  symbol: string;
+  name: string;
 }
 
 export interface RealizedGainEntry {
@@ -994,6 +1229,19 @@ export interface RealizedGainEntry {
    * (`mixed_basis_currency`). `null` when they are figures.
    */
   basisGap?: string | null;
+  /**
+   * The same disposal in the reader's reporting currency, from the server's
+   * fold with every position in it: proceeds at the sale's own rate or date,
+   * the basis at each purchase's (issue #2106). Null where unknown.
+   */
+  inReportingCurrency?: {
+    currency: string;
+    proceeds: number | null;
+    costBasis: number | null;
+    realizedGain: number | null;
+    /** `"USD->CAD"` for each rate the server could not resolve for this sale. */
+    missingRatePairs?: string[];
+  };
 }
 
 /**
@@ -1001,6 +1249,11 @@ export interface RealizedGainEntry {
  * gains with the unrealized mark-to-market change on the position. All values
  * are in the holding account's currency.
  */
+type CapitalGainExactSums = Record<
+  'startValue' | 'endValue' | 'totalCapitalGain',
+  SerializedFxSubtotal | null
+>;
+
 export interface CapitalGainEntry {
   month: string;
   accountId: string;
@@ -1035,6 +1288,24 @@ export interface CapitalGainEntry {
   realizedGainKnownSubtotal?: number | null;
   unrealizedGain: number | null;
   totalCapitalGain: number | null;
+  /** Unrounded period figures for reports that sum several positions. */
+  exactSums?: CapitalGainExactSums;
+  /**
+   * The same figures in the reader's reporting currency, from the server's
+   * fold in that currency: each boundary at its own date's rate, each flow at
+   * its own, and the realized gain each sale's as Realized Gains states it
+   * (issues #2106, #2130). Null where unknown.
+   */
+  inReportingCurrency?: {
+    currency: string;
+    startValue: number | null;
+    endValue: number | null;
+    realizedGain: number | null;
+    realizedGainKnownSubtotal: number | null;
+    unrealizedGain: number | null;
+    totalCapitalGain: number | null;
+    exactSums?: CapitalGainExactSums;
+  };
 }
 
 // --- Performance comparison (Security Performance report) -------------------
@@ -1118,7 +1389,7 @@ export interface MarketIndex {
   yahooSymbol: string;
   defaultName: string;
   currencyCode: string;
-  region: 'NORTH_AMERICA' | 'EUROPE' | 'ASIA_PACIFIC';
+  region: 'NORTH_AMERICA' | 'EUROPE' | 'ASIA_PACIFIC' | 'AFRICA_MIDDLE_EAST' | 'LATIN_AMERICA';
   /** Exchanges this index is the natural benchmark for. */
   exchanges: string[];
   coverage: MarketIndexCoverage;

@@ -1,3 +1,4 @@
+import { todayYMD } from "../../common/date-utils";
 import { SharedReviewService } from "../../shared-expenses/shared-review.service";
 import { Injectable } from "@nestjs/common";
 import { z } from "zod";
@@ -20,6 +21,11 @@ import {
   getDefaultPreviousMonth,
   numberArg,
 } from "../../common/tool-schemas";
+import { CategoriesService } from "../../categories/categories.service";
+import {
+  resolveCategoryGroupReportOptions,
+  withheldPartialCategoryGroups,
+} from "../../ai/query/category-group-report-args";
 import { generateReportOutput } from "../tool-output-schemas";
 import { READ_ONLY } from "../mcp-annotations";
 
@@ -29,6 +35,7 @@ export class McpReportsTools {
     private readonly sharedReview: SharedReviewService,
     private readonly reportsService: BuiltInReportsService,
     private readonly netWorthService: NetWorthService,
+    private readonly categoriesService: CategoriesService,
   ) {}
 
   register(server: McpServer) {
@@ -40,7 +47,8 @@ export class McpReportsTools {
         description:
           "Financial aggregates: prefer over list_transactions for breakdowns, " +
           "anomalies and month comparisons. See `type` for date parameters; " +
-          "use compare_periods for arbitrary date ranges.",
+          "use compare_periods for arbitrary date ranges. " +
+          "tradingCharges is also inside gains.",
         inputSchema: z.object({
           type: z
             .enum([
@@ -52,9 +60,10 @@ export class McpReportsTools {
               "spending_anomalies",
               "month_comparison",
               "net_worth_history",
+              "tax_summary",
             ])
             .describe(
-              "The five totals reports use startDate/endDate (default last 30 days); net_worth_history uses them too (default 12 months). spending_anomalies uses months to find transactions statistically large for their category; an empty list means no anomalies. month_comparison uses month and covers income, category changes, net worth and investments.",
+              "The five totals reports use startDate/endDate (default last 30 days); net_worth_history does too (default 12 months). spending_anomalies uses months to find transactions statistically large for their category; an empty list means none. month_comparison uses month: income, category changes, net worth, investments. tax_summary uses year; its `plans` cover their own dates.",
             ),
           startDate: z
             .string()
@@ -76,6 +85,22 @@ export class McpReportsTools {
             .describe(
               "month_comparison: YYYY-MM. Defaults to the previous complete month.",
             ),
+          year: numberArg(z.number().int().min(1900).max(2100))
+            .optional()
+            .describe(
+              "tax_summary: the year its tax year starts. Default current.",
+            ),
+          categoryGroups: z
+            .array(z.string().max(100))
+            .max(20)
+            .optional()
+            .describe(
+              'Category group names to keep ("No group" = ungrouped). Only spending_by_category and income_vs_expenses.',
+            ),
+          groupBy: z
+            .enum(["categoryGroup"])
+            .optional()
+            .describe("categoryGroup adds totals by group (same two reports)."),
         }),
         outputSchema: generateReportOutput,
       },
@@ -100,7 +125,7 @@ export class McpReportsTools {
           if (args.type === "month_comparison") {
             const data = await this.reportsService.getMonthlyComparison(
               user.userId,
-              args.month ?? getDefaultPreviousMonth(),
+              args.month ?? getDefaultPreviousMonth(todayYMD()),
             );
             return toolResult(
               await this.sharedReview.annotate(user.userId, data),
@@ -118,16 +143,39 @@ export class McpReportsTools {
             );
           }
 
-          const defaults = getDefaultDateRange();
+          const groupScope = await resolveCategoryGroupReportOptions(
+            this.categoriesService,
+            user.userId,
+            args.type,
+            args,
+          );
+          if ("error" in groupScope) return toolError(groupScope.error);
+          const groupOptions = groupScope.options;
+
+          if (args.type === "tax_summary") {
+            const data = await this.reportsService.getLlmTaxSummary(
+              user.userId,
+              args.year,
+              todayYMD(),
+            );
+            return toolResult(
+              await this.sharedReview.annotate(user.userId, data),
+            );
+          }
+
+          const defaults = getDefaultDateRange(todayYMD());
           const startDate = args.startDate ?? defaults.startDate;
           const endDate = args.endDate ?? defaults.endDate;
           let data: any;
           switch (args.type) {
             case "spending_by_category":
-              data = await this.reportsService.getSpendingByCategory(
-                user.userId,
-                startDate,
-                endDate,
+              data = withheldPartialCategoryGroups(
+                await this.reportsService.getSpendingByCategory(
+                  user.userId,
+                  startDate,
+                  endDate,
+                  groupOptions,
+                ),
               );
               break;
             case "spending_by_payee":
@@ -142,6 +190,7 @@ export class McpReportsTools {
                 user.userId,
                 startDate,
                 endDate,
+                groupOptions,
               );
               break;
             case "monthly_trend":

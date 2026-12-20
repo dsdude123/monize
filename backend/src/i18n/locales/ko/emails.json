@@ -20,6 +20,8 @@
     "typeExpense": "지출",
     "typeUnknown": "방향 알 수 없음",
     "amountUnavailable": "금액을 확인할 수 없음",
+    "estimated": "예상",
+    "estimateUnknown": "예상 금액 알 수 없음: 게시할 때 금액을 입력하세요",
     "button": "청구서 &amp; 입금 보기"
   },
   "mortgageReminder": {
@@ -82,7 +84,7 @@
     "labelBudgeted": "예산",
     "labelSpent": "지출",
     "labelRemaining": "잔여",
-    "percentUsed": "{{ percent }}% 사용",
+    "percentUsed": "{{ percent }} 사용",
     "topCategories": "주요 카테고리",
     "button": "예산 대시보드 보기"
   },
@@ -300,10 +302,14 @@
       "flexMessage": "유동 그룹 “{{ group }}”이(가) 통합 예산 {{ budgeted }} 중 {{ spent }}을 사용했습니다({{ percent }}%).",
       "incomeTitle": "수입이 예상보다 적습니다",
       "incomeMessage": "현재 시점의 실제 수입({{ actual }})은 예상 수입({{ expected }})의 {{ ratio }}%입니다.",
+      "netActivityTitle": "예산 현황",
+      "netSpendingMessage": "순지출: {{ spent }}. 예산: {{ budgeted }}.",
+      "netIncomeMessage": "순수입: {{ actual }}. 현재까지 예상 수입: {{ expected }}.",
       "milestoneTitle": "예산이 순조롭게 진행 중입니다",
       "milestoneMessage": "기간의 {{ progress }}%가 지났고 전체 예산의 {{ percent }}%만 사용했습니다. 계속 유지하세요!",
       "seasonalTitle": "{{ category }}의 계절적 지출 증가가 예상됩니다",
-      "seasonalMessage": "지난 {{ month }}에 {{ category }}에 평소의 {{ increase }}배를 지출했습니다. 예산 조정을 고려해 보세요."
+      "seasonalMessage": "지난 {{ month }}에 {{ category }}에 평소의 {{ increase }}배를 지출했습니다. 예산 조정을 고려해 보세요.",
+      "floatLineName": "자유 예산"
     },
     "priceMovement": {
       "title": "가격 변동 알림: {{ symbol }} ({{ percent }}%)",
@@ -323,7 +329,9 @@
       "importedTitle": "{{ institution }}: 새 거래를 가져왔습니다",
       "importedMessage": "일일 동기화로 {{ institution }}에서 가져온 거래: {{ imported }}건.",
       "importedNoneTitle": "{{ institution }}: 새 거래 없음",
-      "importedNoneMessage": "{{ institution }}의 일일 동기화에서 새 거래를 찾지 못했습니다."
+      "importedNoneMessage": "{{ institution }}의 일일 동기화에서 새 거래를 찾지 못했습니다.",
+      "duplicatesHeldTitle": "{{ institution }}: 검토할 중복 가능 거래",
+      "duplicatesHeldMessage": "{{ institution }}의 일일 동기화에서 계정에 이미 있는 거래와 같아 보이는 거래를 보류했습니다: {{ held }}. 은행 동기화 설정을 열어 처리 방법을 결정하세요."
     },
     "bond": {
       "maturitySoonTitle": "{{ series }}: {{ date }} 만기",
@@ -341,6 +349,7 @@
         "RATE_UNKNOWN": "금리가 아직 공시되지 않음",
         "TERMS_INCOMPLETE": "시리즈의 조건이 불완전함",
         "PURCHASE_OUTSIDE_SALE_WINDOW": "매수일이 시리즈의 판매 기간을 벗어남",
+        "PURCHASE_AFTER_MATURITY": "매수일이 시리즈의 만기일 당일이거나 그 이후입니다",
         "other": "저장된 데이터로 계산할 수 없음"
       },
       "benchmarkTitle": "{{ benchmark }}: 새 관측값 {{ observation }}",
@@ -357,6 +366,7 @@
         "observationNoPublisher": "{{ benchmark }}의 {{ observation }} 관측값이 저장되어 있지 않습니다(아직 발표되지 않았거나 이후 피드를 가져오지 않음); 채권 페이지에서 새로고침하세요",
         "terms": "{{ series }}의 조건이 불완전합니다; 채권 페이지에서 시리즈를 새로고침하세요",
         "purchase": "{{ date }}의 {{ series }} 매수가 판매 기간({{ from }} ~ {{ to }})을 벗어납니다; 매수일을 수정하세요",
+        "purchaseAfterMaturity": "{{ date }}의 {{ series }} 매수는 만기({{ maturity }}) 당일 또는 그 이후입니다. 매수일을 수정하세요",
         "lots": "원장에서 로트를 도출할 수 없습니다({{ code }}); 원장을 수정하세요",
         "lotsRow": "{{ date }} {{ action }}: 로트를 도출할 수 없습니다({{ code }}); 거래를 수정하세요",
         "lotsRowSeries": "{{ date }} {{ action }}: 시리즈에 배정되지 않았습니다({{ code }}); 해당 거래에서 시리즈를 선택하세요",
@@ -389,6 +399,14 @@
       "expiringMessage": "{{ name }}의 보증이 {{ date }}에 만료됩니다. 열어서 문서를 검토하거나 보증 청구를 기록하세요.",
       "todayTitle": "{{ name }}: 보증이 오늘 만료됩니다",
       "todayMessage": "{{ name }}의 보증이 오늘({{ date }}) 만료됩니다. 열어서 문서를 검토하거나 보증 청구를 기록하세요."
+    },
+    "security": {
+      "oauthTitle": "새 앱이 연결되었습니다: {{ clientName }}",
+      "oauthMessage": "애플리케이션 {{ clientName }}에 Monize 계정 접근 권한이 방금 부여되었습니다. 본인이 아니라면 지금 비밀번호를 변경하세요. 연결된 모든 애플리케이션의 접근 권한이 취소됩니다.",
+      "oauthConnectedTitle": "Monize 계정에 새 앱이 연결되었습니다",
+      "oauthConnectedMessage": "스스로를 {{ clientName }}(이)라고 부르는 애플리케이션에 접근 권한이 부여되었으며, 해당 권한 부여 정보는 {{ destination }}(으)로 전송됩니다. 본인이 아니라면 설정의 “연결된 앱”에서 취소하세요.",
+      "relayTitle": "새 연결이 AI 채팅에 응답했습니다",
+      "relayMessage": "이전에 Monize AI 채팅에 응답한 적 없는 연결이 방금 프롬프트를 가져갔습니다. 이 어시스턴트를 연결하지 않았다면 비밀번호를 변경하세요."
     },
     "payrollDeduction": {
       "resetTitle": "{{ category }}: 내년 상한액을 확인하세요",

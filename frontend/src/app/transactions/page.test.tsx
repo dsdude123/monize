@@ -1,9 +1,18 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, fireEvent, act } from '@/test/render';
+import { render, screen, waitFor, fireEvent, act, within } from '@/test/render';
 import TransactionsPage from './page';
+import { useCommandPaletteStore } from '@/store/commandPaletteStore';
+import { resetReportReturn, useReportReturnStore } from '@/store/reportReturnStore';
+import { useMobileAddActionStore } from '@/store/mobileAddActionStore';
+import { useTourStore } from '@/store/tourStore';
+import { INTRO_TOUR } from '@/lib/tours/registry';
+import { QUICK_ADD_TOUR } from '@/lib/tours/definitions/quick-add';
+import { TOUR_ANCHORS } from '@/lib/tours/anchors';
 import { TRANSACTION_SORT_STORAGE_KEY } from '@/lib/transaction-sort';
 import { useDensityStore } from '@/store/densityStore';
+import { clearCurrencyDecimals, registerCurrencyDecimals } from '@/lib/currency-decimals';
+import { clearRetainedScroll, rememberScroll } from '@/lib/scroll-retention';
 
 // The global setup mock builds a fresh router per call, so pushes cannot be
 // observed. This one keeps a stable `push` for the navigation assertions.
@@ -47,10 +56,30 @@ vi.mock('next/dynamic', () => ({
   default: (_loader: any) => {
     // Return a component that passes through props
     const DynamicComponent = (props: any) => {
+      // Quick Add: its Full Form hands over a blocked foreign-currency entry.
+      if (props.onFullForm !== undefined) {
+        return (
+          <div
+            data-testid="dynamic-quick-add"
+            data-initial-text={props.initialText}
+            data-context-account={props.contextAccountId ?? ''}
+          >
+            <button
+              data-testid="quick-add-full-form"
+              onClick={() =>
+                props.onFullForm({ mode: 'normal', accountId: 'acc-1', amount: -20, payeeName: 'Corner Cafe' })
+              }
+            >
+              Full Form
+            </button>
+            <button data-testid="quick-add-saved" onClick={props.onSaved}>Saved</button>
+          </div>
+        );
+      }
       // Check loader path to determine which component
       if (props.transaction !== undefined || props.onSuccess !== undefined) {
         return (
-          <div data-testid="dynamic-transaction-form">
+          <div data-testid="dynamic-transaction-form" data-draft={props.draft ? JSON.stringify(props.draft) : ''}>
             TransactionForm
             {props.onAddWarranty && (
               <button data-testid="form-add-warranty" onClick={() => props.onAddWarranty(props.transaction)}>
@@ -79,12 +108,30 @@ vi.mock('next/dynamic', () => ({
         );
       }
       if (props.payee !== undefined) {
-        return <div data-testid="dynamic-payee-form">PayeeForm</div>;
+        return (
+          <div data-testid="dynamic-payee-form">
+            PayeeForm
+            <button
+              data-testid="submit-payee-form"
+              onClick={() => props.onSubmit({ name: 'Store', defaultCategoryId: '', notes: '' })}
+            >
+              Submit payee
+            </button>
+          </div>
+        );
+      }
+      if (props.initialData && props.action) {
+        return <button data-testid="confirm-report-review"
+          onClick={() => props.onConfirm({ ...props.initialData, previewDigest: 'reviewed' })}>
+          Confirm report action
+        </button>;
       }
       if (props.selectionCount !== undefined) {
         return (
           <div data-testid="dynamic-bulk-update-modal">
             BulkUpdateModal
+            {props.isOpen && <button data-testid="bulk-modal-status"
+              onClick={() => props.onSubmit({ status: 'CLEARED' })}>Clear</button>}
             {props.isOpen && (
               <button
                 data-testid="bulk-modal-submit"
@@ -131,16 +178,23 @@ vi.mock('next/dynamic', () => ({
             <span data-testid="chart-balance-history-account-name">
               {props.accountName ?? ''}
             </span>
+            <span data-testid="chart-balance-history-data">{JSON.stringify(props.data ?? [])}</span>
             {hideButton}
           </div>
         );
       }
       // The calendar is loaded through `dynamic()`, and it too draws the
-      // switch -- at the right-hand end of its own toolbar row.
+      // switch -- at the right-hand end of its own toolbar row. Its month is
+      // the page's, so the mock shows it and offers a turn to a fixed month.
       return (
-        <div data-testid="dynamic-component">
+        <div data-testid="dynamic-component" data-month={props.month ?? ''}>
           DynamicComponent
           {props.viewToggle}
+          {props.onMonthChange && (
+            <button type="button" onClick={() => props.onMonthChange('2025-02')}>
+              Turn to February 2025
+            </button>
+          )}
         </div>
       );
     };
@@ -228,18 +282,27 @@ vi.mock('@/lib/auth', () => ({
 
 // Mock API libs
 const mockGetAll = vi.fn();
+const mockGetAllScheduled = vi.fn();
+const mockGetAllForExport = vi.fn();
 const mockGetSummary = vi.fn();
 const mockGetById = vi.fn();
+const mockBulkDelete = vi.fn();
 const mockBulkUpdate = vi.fn();
+const mockCountBulkSelection = vi.fn();
 const mockGetMonthlyTotals = vi.fn();
+const mockConfirmAmount = vi.fn();
 
 vi.mock('@/lib/transactions', () => ({
   transactionsApi: {
     getAll: (...args: any[]) => mockGetAll(...args),
+    getAllForExport: (...args: any[]) => mockGetAllForExport(...args),
     getSummary: (...args: any[]) => mockGetSummary(...args),
     getById: (...args: any[]) => mockGetById(...args),
+    bulkDelete: (...args: any[]) => mockBulkDelete(...args),
     bulkUpdate: (...args: any[]) => mockBulkUpdate(...args),
+    countBulkSelection: (...args: any[]) => mockCountBulkSelection(...args),
     getMonthlyTotals: (...args: any[]) => mockGetMonthlyTotals(...args),
+    confirmAmount: (...args: any[]) => mockConfirmAmount(...args),
     // Used by the payee/category info widgets that mount on single-entity filters
     getGroupedTotals: vi.fn().mockResolvedValue([]),
     getRecurringCharges: vi.fn().mockResolvedValue([]),
@@ -256,10 +319,12 @@ vi.mock('@/lib/transactions', () => ({
 
 const mockGetAllAccounts = vi.fn();
 const mockGetDailyBalances = vi.fn();
+const mockGetBalanceForecast = vi.fn();
 vi.mock('@/lib/accounts', () => ({
   accountsApi: {
     getAll: (...args: any[]) => mockGetAllAccounts(...args),
     getDailyBalances: (...args: any[]) => mockGetDailyBalances(...args),
+    getBalanceForecast: (...args: any[]) => mockGetBalanceForecast(...args),
   },
 }));
 
@@ -269,7 +334,7 @@ vi.mock('@/lib/institutions', () => ({
 }));
 
 vi.mock('@/lib/scheduled-transactions', () => ({
-  scheduledTransactionsApi: { getAll: vi.fn().mockResolvedValue([]) },
+  scheduledTransactionsApi: { getAll: (...args: any[]) => mockGetAllScheduled(...args) },
 }));
 
 const mockGetAllCategories = vi.fn();
@@ -306,6 +371,7 @@ vi.mock('@/lib/constants', () => ({
 vi.mock('@/lib/errors', () => ({
   getErrorMessage: (_error: any, fallback: string) => fallback,
   showErrorToast: vi.fn(),
+  isRequestTimeout: (error: any) => error?.code === 'ECONNABORTED',
 }));
 
 const mockExportToCsv = vi.fn();
@@ -329,10 +395,25 @@ vi.mock('@/components/transactions/TransactionList', () => ({
           uses to change the view. */}
       {props.viewToggle}
       <span data-testid="tx-count">{props.transactions?.length ?? 0} transactions</span>
+      <span data-testid="scheduled-rows">
+        {(props.scheduledRows ?? [])
+          .map((r: any) => `${r.id}=${r.transaction.amount}${r.transaction.category ? `:${r.transaction.category.name}` : ''}`)
+          .join(',')}
+      </span>
+      <span data-testid="scheduled-occurrences">{(props.scheduledOccurrences ?? []).length}</span>
       {props.transactions?.map((t: any) => (
         <div key={t.id} data-testid={`tx-${t.id}`} onClick={() => props.onEdit(t)}>
           {t.payee?.name || 'No payee'}
           <span data-testid={`tx-${t.id}-attachments`}>{t.attachmentCount ?? 'none'}</span>
+          {t.amountIsProvisional && <span data-testid={`tx-${t.id}-provisional`}>Estimated amount</span>}
+          {t.amountIsProvisional && props.onConfirmAmount && (
+            <button
+              data-testid={`tx-${t.id}-confirm`}
+              onClick={(e) => { e.stopPropagation(); props.onConfirmAmount(t); }}
+            >
+              Confirm amount
+            </button>
+          )}
         </div>
       ))}
       {(props.onAddWarranty || props.onViewWarranties) && <span data-testid="row-warranty-actions" />}
@@ -342,7 +423,7 @@ vi.mock('@/components/transactions/TransactionList', () => ({
       {props.onTransactionUpdate && (
         <button
           data-testid="inline-update-btn"
-          onClick={() => props.onTransactionUpdate({ id: 'tx-1', status: 'CLEARED', linkedInvestmentTransactionId: undefined })}
+          onClick={() => props.onTransactionUpdate({ id: 'tx-1', transactionDate: '2026-02-01', status: 'CLEARED', linkedInvestmentTransactionId: undefined })}
         >
           Inline Update
         </button>
@@ -411,14 +492,17 @@ vi.mock('@/components/transactions/TransactionFilterPanel', () => ({
         props.handleArrayFilterChange(props.setFilterCategoryIds, ['cat-1']);
       }}>Set Category Filter</button>
       <button data-testid="set-payee-filter" onClick={() => {
-        props.handleArrayFilterChange(props.setFilterPayeeIds, ['payee-1']);
+        props.handleArrayFilterChange((ids: string[]) => props.setFilterPayeeSelection(ids, false), ['payee-1']);
       }}>Set Payee Filter</button>
+      <button data-testid="set-payee-exclude" onClick={() => {
+        props.handleArrayFilterChange((ids: string[]) => props.setFilterPayeeSelection(ids, true), ['payee-1']);
+      }}>Hide Payee</button>
       <button data-testid="set-many-long-categories" onClick={() => {
         props.handleArrayFilterChange(props.setFilterCategoryIds, ['long-cat-1', 'long-cat-2', 'long-cat-3']);
       }}>Set Many Long Categories</button>
       <button data-testid="set-single-cat-and-many-long-payees" onClick={() => {
         props.handleArrayFilterChange(props.setFilterCategoryIds, ['long-cat-1']);
-        props.handleArrayFilterChange(props.setFilterPayeeIds, ['long-pay-1', 'long-pay-2', 'long-pay-3']);
+        props.handleArrayFilterChange((ids: string[]) => props.setFilterPayeeSelection(ids, false), ['long-pay-1', 'long-pay-2', 'long-pay-3']);
       }}>Single Cat + Many Payees</button>
       <button data-testid="set-date-filter" onClick={() => {
         props.handleFilterChange(props.setFilterStartDate, '2026-01-01');
@@ -434,6 +518,16 @@ vi.mock('@/components/transactions/TransactionFilterPanel', () => ({
       <button data-testid="set-tag-filter" onClick={() => {
         props.handleArrayFilterChange(props.setFilterTagIds, ['tag-1']);
       }}>Set Tag Filter</button>
+      <button data-testid="set-tag-key-filter" onClick={() => {
+        props.setFilterTagKey('country');
+        props.setFilterTagKeyOp('contains');
+        props.setFilterTagKeyValue('can');
+      }}>Set Tag Key Filter</button>
+      <button data-testid="set-status-currency-attachment-filters" onClick={() => {
+        props.setFilterStatuses(['UNRECONCILED']);
+        props.setFilterOriginalCurrencyCodes(['USD']);
+        props.setFilterHasAttachments('no');
+      }}>Set Status, Currency and Attachment Filters</button>
       <span data-testid="active-filter-count">{props.activeFilterCount}</span>
       <span data-testid="filters-expanded">{props.filtersExpanded ? 'expanded' : 'collapsed'}</span>
       <span data-testid="search-input">{props.searchInput}</span>
@@ -519,11 +613,40 @@ vi.mock('@/components/layout/PageLayout', () => ({
 }));
 
 vi.mock('@/components/layout/PageHeader', () => ({
-  PageHeader: ({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: React.ReactNode }) => (
+  PageHeader: ({
+    title,
+    subtitle,
+    actions,
+    primaryAction,
+    collapsedContext,
+    collapsedSwitcher,
+  }: {
+    title: string;
+    subtitle?: string;
+    actions?: React.ReactNode;
+    primaryAction?: React.ReactNode;
+    collapsedContext?: string;
+    collapsedSwitcher?: import('@/store/mobileChromeStore').CollapsedHeaderSwitcher;
+  }) => (
     <div data-testid="page-header">
       <h1>{title}</h1>
       {subtitle && <p>{subtitle}</p>}
-      {actions}
+      {actions && <div data-testid="page-header-actions">{actions}</div>}
+      {/* The slot PageHeader draws only from `xl` up. */}
+      {primaryAction && <div data-testid="page-header-primary-action">{primaryAction}</div>}
+      {/* What the title hands the app header once it scrolls away. */}
+      {collapsedContext && <span data-testid="collapsed-context">{collapsedContext}</span>}
+      {collapsedSwitcher && (
+        <ul data-testid="collapsed-switcher" data-current={collapsedSwitcher.currentId}>
+          {collapsedSwitcher.items.map((item) => (
+            <li key={item.id}>
+              <button type="button" onClick={() => collapsedSwitcher.onSelect(item.id)}>
+                {`${item.group ?? ''}|${item.primary}`}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   ),
 }));
@@ -576,23 +699,31 @@ vi.mock('@/hooks/useNumberFormat', async () => {
   return {
     useNumberFormat: () => ({
       ...numberFormatMockDefaults(),
-      formatCurrency: (val: number) => `$${val.toFixed(2)}`,
+      // A coin's figure is written as held, so a test can see the places it
+      // was rounded at; every other figure keeps the two-place `$` shape.
+      formatCurrency: (val: number, code?: string) =>
+        code === 'BTC' ? `BTC ${val}` : `$${val.toFixed(2)}`,
       formatNumber: (val: number) => val.toString(),
     }),
   };
 });
-vi.mock('@/hooks/useExchangeRates', () => ({
-  useExchangeRates: () => ({
-    convertToDefault: (val: number) => val,
-    defaultCurrency: 'USD',
-  }),
-}));
+// A stable `convertToDefault`, as the real hook's is between rate loads: a new
+// function per render would recompute every memo that lists it, hiding a
+// missing dependency.
+vi.mock('@/hooks/useExchangeRates', () => {
+  const rates = { convertToDefault: (val: number) => val, defaultCurrency: 'USD' };
+  return { useExchangeRates: () => rates };
+});
 
 const mockTransactions = [
-  { id: 'tx-1', date: '2026-02-01', amount: -50, status: 'UNCLEARED', payee: { id: 'payee-1', name: 'Store' }, category: null, account: { id: 'acc-1', name: 'Checking' }, isTransfer: false },
-  { id: 'tx-2', date: '2026-02-02', amount: 3000, status: 'CLEARED', payee: { id: 'payee-2', name: 'Employer' }, category: { id: 'cat-1', name: 'Salary' }, account: { id: 'acc-1', name: 'Checking' }, isTransfer: false },
-  { id: 'tx-3', date: '2026-02-03', amount: -200, status: 'RECONCILED', payee: null, category: null, account: { id: 'acc-1', name: 'Checking' }, isTransfer: true, linkedInvestmentTransactionId: 'itx-1' },
+  { id: 'tx-1', transactionDate: '2026-02-01', amount: -50, status: 'UNCLEARED', payee: { id: 'payee-1', name: 'Store' }, category: null, account: { id: 'acc-1', name: 'Checking' }, isTransfer: false },
+  { id: 'tx-2', transactionDate: '2026-02-02', amount: 3000, status: 'CLEARED', payee: { id: 'payee-2', name: 'Employer' }, category: { id: 'cat-1', name: 'Salary' }, account: { id: 'acc-1', name: 'Checking' }, isTransfer: false },
+  { id: 'tx-3', transactionDate: '2026-02-03', amount: -200, status: 'RECONCILED', payee: null, category: null, account: { id: 'acc-1', name: 'Checking' }, isTransfer: true, linkedInvestmentTransactionId: 'itx-1' },
 ];
+
+// The account widget's own column: the floating bar repeats the balance.
+const inAccountWidget = () =>
+  within(screen.getByText('Current Balance').closest('[aria-hidden]') as HTMLElement);
 
 const mockAccounts = [
   { id: 'acc-1', name: 'Checking', accountType: 'CHEQUING', currencyCode: 'USD', currentBalance: 5000, isClosed: false, accountSubType: null },
@@ -638,6 +769,12 @@ describe('TransactionsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockGetAll.mockResolvedValue({ data: [], pagination: { page: 1, totalPages: 1, total: 0 } });
+    mockGetAllScheduled.mockResolvedValue([]);
+    mockGetAllForExport.mockResolvedValue([]);
+    // The server count of the rows a bulk command acts on (INV-REGISTER-002).
+    mockCountBulkSelection.mockImplementation(async (selection: any) =>
+      selection.mode === 'ids' ? selection.transactionIds.length : 1,
+    );
     mockGetSummary.mockResolvedValue({ totalIncome: 0, totalExpenses: 0, netCashFlow: 0, transactionCount: 0 });
     mockGetAllAccounts.mockResolvedValue([]);
     mockGetAllCategories.mockResolvedValue([]);
@@ -654,6 +791,13 @@ describe('TransactionsPage', () => {
       });
     });
 
+    it('keeps the deleted-transactions record out of the header (Action History and the delete toast link to it)', async () => {
+      await act(async () => {
+        render(<TransactionsPage />);
+      });
+      expect(screen.queryByRole('link', { name: 'Deleted Transactions' })).not.toBeInTheDocument();
+    });
+
     it('renders the subtitle', async () => {
       render(<TransactionsPage />);
       await waitFor(() => {
@@ -666,6 +810,17 @@ describe('TransactionsPage', () => {
       await waitFor(() => {
         expect(screen.getByTestId('page-layout')).toBeInTheDocument();
       });
+    });
+
+    it('opens the new form for a command palette request, and consumes it', async () => {
+      useCommandPaletteStore.getState().requestNewTransaction({
+        id: 'p1',
+        name: 'Hydro One',
+        defaultCategoryId: null,
+      });
+      render(<TransactionsPage />);
+      await waitFor(() => expect(mockTxOpenCreate).toHaveBeenCalledTimes(1));
+      expect(useCommandPaletteStore.getState().newTransactionRequest).toBeNull();
     });
 
     it('renders the New Transaction button', async () => {
@@ -684,6 +839,23 @@ describe('TransactionsPage', () => {
      * rehydrates it mid-render and the page updates outside act().
      */
     it('starts on the table, swaps the register for the calendar, and swaps back', async () => {
+      // Page 1 runs, newest first, from April 2025 back into March; the page
+      // holding February's first row (page 3) reaches back into January.
+      const row = (id: string, transactionDate: string) => ({
+        ...mockTransactions[0],
+        id,
+        transactionDate,
+      });
+      const pageOne = [row('apr-2', '2025-04-02'), row('mar-30', '2025-03-30')];
+      const pageThree = [row('feb-1', '2025-02-01'), row('jan-31', '2025-01-31')];
+      mockGetAll.mockImplementation(async (params: Record<string, unknown> = {}) => {
+        if (params.limit === 1) return { data: [row('feb-1', '2025-02-01')], pagination: { page: 1, totalPages: 9, total: 9 } };
+        if (params.targetTransactionId === 'feb-1' || params.page === 3) {
+          return { data: pageThree, pagination: { page: 3, totalPages: 4, total: 8 } };
+        }
+        return { data: pageOne, pagination: { page: 1, totalPages: 4, total: 8 } };
+      });
+
       await act(async () => {
         render(<TransactionsPage />);
       });
@@ -707,11 +879,57 @@ describe('TransactionsPage', () => {
       );
       expect(screen.getByTestId('dynamic-component')).toBeInTheDocument();
 
+      // The calendar opens on the newest month a past page's rows fall in.
+      expect(screen.getByTestId('dynamic-component')).toHaveAttribute('data-month', '2025-04');
+
+      // The month the reader turned to sends the register to the page holding
+      // its first row, and writes no date filter.
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Turn to February 2025' }));
+      });
+      expect(screen.getByTestId('dynamic-component')).toHaveAttribute('data-month', '2025-02');
+
       await act(async () => {
         fireEvent.click(screen.getByRole('button', { name: 'Table' }));
       });
 
       await waitFor(() => expect(screen.getByTestId('transaction-list')).toBeInTheDocument());
+      await waitFor(() =>
+        expect(mockGetAll).toHaveBeenCalledWith(
+          expect.objectContaining({ targetTransactionId: 'feb-1' }),
+        ),
+      );
+      expect(mockGetAll).toHaveBeenCalledWith(
+        expect.objectContaining({
+          startDate: '2025-02-01',
+          endDate: '2025-02-28',
+          sortBy: 'date',
+          sortDirection: 'asc',
+          limit: 1,
+        }),
+      );
+      const registerReads = mockGetAll.mock.calls
+        .map(([params]) => params as Record<string, unknown>)
+        .filter((params) => params.limit !== 1);
+      expect(registerReads.at(-1)).toMatchObject({ startDate: undefined, endDate: undefined });
+
+      // The landed page also reaches into January, yet the calendar reopens on
+      // February, so switching back and forth stays put.
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Calendar' }));
+      });
+      await waitFor(() =>
+        expect(screen.getByTestId('dynamic-component')).toHaveAttribute('data-month', '2025-02'),
+      );
+      const readsBefore = mockGetAll.mock.calls.length;
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Table' }));
+      });
+      await waitFor(() => expect(screen.getByTestId('transaction-list')).toBeInTheDocument());
+      // An untouched calendar leaves the register on its page, so it is not
+      // asked again.
+      expect(mockGetAll.mock.calls.length).toBe(readsBefore);
     });
   });
 
@@ -747,6 +965,60 @@ describe('TransactionsPage', () => {
       await waitFor(() => {
         expect(screen.getByTestId('loading-spinner')).toBeInTheDocument();
       });
+    });
+
+    it('draws the last register at once on a return to the same request', async () => {
+      mockGetAll.mockResolvedValue({
+        data: mockTransactions,
+        pagination: { page: 1, totalPages: 1, total: 3 },
+      });
+      const first = render(<TransactionsPage />);
+      await waitFor(() => expect(screen.getByTestId('tx-count')).toHaveTextContent('3 transactions'));
+      first.unmount();
+
+      mockGetAll.mockReturnValue(new Promise(() => {}));
+      await act(async () => render(<TransactionsPage />));
+      expect(screen.queryByTestId('loading-spinner')).not.toBeInTheDocument();
+      expect(screen.getByTestId('tx-count')).toHaveTextContent('3 transactions');
+      // The register is still asked again, to replace what is on screen.
+      expect(mockGetAll).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps nothing when the chart beside the register failed', async () => {
+      mockGetAll.mockResolvedValue({
+        data: mockTransactions,
+        pagination: { page: 1, totalPages: 1, total: 3 },
+      });
+      // An earlier visit kept an answer; this one draws new rows but its chart
+      // fails, so the older answer must not be drawn on the next return.
+      const earlier = render(<TransactionsPage />);
+      await waitFor(() => expect(screen.getByTestId('tx-count')).toHaveTextContent('3 transactions'));
+      earlier.unmount();
+      mockGetDailyBalances.mockRejectedValue(new Error('down'));
+      const first = render(<TransactionsPage />);
+      await waitFor(() => expect(screen.getByTestId('tx-count')).toHaveTextContent('3 transactions'));
+      first.unmount();
+
+      mockGetAll.mockReturnValue(new Promise(() => {}));
+      await act(async () => render(<TransactionsPage />));
+      expect(screen.getByTestId('loading-spinner')).toBeInTheDocument();
+    });
+
+    it('waits for its own answer when a return asks for other rows', async () => {
+      mockGetAll.mockResolvedValue({
+        data: mockTransactions,
+        pagination: { page: 1, totalPages: 1, total: 3 },
+      });
+      const first = render(<TransactionsPage />);
+      await waitFor(() => expect(screen.getByTestId('tx-count')).toHaveTextContent('3 transactions'));
+      first.unmount();
+
+      mockSearchParams.value = 'search=rent';
+      mockGetAll.mockReturnValue(new Promise(() => {}));
+      await act(async () => render(<TransactionsPage />));
+      expect(screen.getByTestId('loading-spinner')).toBeInTheDocument();
+      expect(screen.queryByTestId('transaction-list')).not.toBeInTheDocument();
+      mockSearchParams.value = '';
     });
 
     it('shows transaction list after loading completes', async () => {
@@ -877,6 +1149,37 @@ describe('TransactionsPage', () => {
   });
 
   describe('Filter Panel', () => {
+    it.each(['income', 'expense'])('loads the %s bar postings until the report filter is cleared', async (side) => {
+      mockSearchParams.value = `reportSide=${side}&startDate=2025-09-01&endDate=2025-09-30`;
+      try {
+        await act(async () => { render(<TransactionsPage />); });
+        const dates = { startDate: '2025-09-01', endDate: '2025-09-30' };
+        await waitFor(() => expect(mockGetAll).toHaveBeenCalledWith(expect.objectContaining({ ...dates, reportSide: side })));
+        expect(mockGetMonthlyTotals).toHaveBeenCalledWith(expect.objectContaining({ ...dates, reportSide: side }));
+        await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^Clear$/ })); });
+        await waitFor(() => expect(mockGetAll).toHaveBeenLastCalledWith(expect.objectContaining({ ...dates, reportSide: undefined })));
+      } finally {
+        mockSearchParams.value = '';
+      }
+    });
+
+    it('loads only what a budget float row counted, names the row, and clears it (issue #2922)', async () => {
+      mockSearchParams.value = 'floatBudgetId=11111111-2222-4333-8444-555555555555&floatCategoryId=uncategorized&startDate=2026-01-01&endDate=2026-01-31';
+      try {
+        await act(async () => { render(<TransactionsPage />); });
+        const dates = { startDate: '2026-01-01', endDate: '2026-01-31' };
+        const budgetFloat = { budgetId: '11111111-2222-4333-8444-555555555555', categoryId: 'uncategorized' };
+        await waitFor(() => expect(mockGetAll).toHaveBeenCalledWith(expect.objectContaining({ ...dates, budgetFloat })));
+        expect(mockGetMonthlyTotals).toHaveBeenCalledWith(expect.objectContaining({ ...dates, budgetFloat }));
+        expect(screen.getByText("What the budget's float counts: Uncategorized")).toBeInTheDocument();
+        const banner = screen.getByText("What the budget's float counts: Uncategorized").parentElement!;
+        await act(async () => { fireEvent.click(within(banner).getByRole('button', { name: /^Clear$/ })); });
+        await waitFor(() => expect(mockGetAll).toHaveBeenLastCalledWith(expect.objectContaining({ budgetFloat: undefined })));
+      } finally {
+        mockSearchParams.value = '';
+      }
+    });
+
     it('renders the filter panel', async () => {
       render(<TransactionsPage />);
       await waitFor(() => {
@@ -955,6 +1258,25 @@ describe('TransactionsPage', () => {
       });
     });
 
+    it('sends payees hidden in "all except" mode as excludePayeeIds, never as payeeIds', async () => {
+      render(<TransactionsPage />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('filter-panel')).toBeInTheDocument();
+      });
+
+      mockGetAll.mockClear();
+
+      fireEvent.click(screen.getByTestId('set-payee-exclude'));
+
+      await waitFor(() => {
+        expect(mockGetAll).toHaveBeenCalledWith(
+          expect.objectContaining({ excludePayeeIds: ['payee-1'] }),
+        );
+      });
+      expect(mockGetAll.mock.calls.at(-1)?.[0]).not.toHaveProperty('payeeIds');
+    });
+
     it('triggers data reload when date filter changes', async () => {
       render(<TransactionsPage />);
 
@@ -1006,6 +1328,303 @@ describe('TransactionsPage', () => {
     });
   });
 
+  describe('Balance History projection (issue #3131)', () => {
+    // The reader's today and the days either side of it, as local dates.
+    const ymd = (offset: number) => {
+      const d = new Date();
+      d.setDate(d.getDate() + offset);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    };
+
+    beforeEach(() => {
+      window.localStorage.clear();
+      mockGetAllAccounts.mockResolvedValue(mockAccounts);
+      // The recorded series: a posted future-dated row moves the line at +2.
+      mockGetDailyBalances.mockResolvedValue([
+        { date: ymd(-1), balance: 1000, accountId: 'acc-1', currencyCode: 'USD' },
+        { date: ymd(0), balance: 1000, accountId: 'acc-1', currencyCode: 'USD' },
+        { date: ymd(2), balance: 950, accountId: 'acc-1', currencyCode: 'USD' },
+        { date: ymd(3), balance: 950, accountId: 'acc-1', currencyCode: 'USD' },
+      ]);
+    });
+
+    afterEach(() => {
+      mockSearchParams.value = '';
+    });
+
+    const drawnSeries = () =>
+      JSON.parse(screen.getByTestId('chart-balance-history-data').textContent ?? '[]');
+
+    it("draws the server's forecast after today, scheduled occurrences included", async () => {
+      // The forecast carries the posted row AND a scheduled bill at +3.
+      mockGetBalanceForecast.mockResolvedValue({
+        accountId: 'acc-1',
+        currencyCode: 'USD',
+        points: [
+          { date: ymd(0), balance: 1000 },
+          { date: ymd(1), balance: 1000 },
+          { date: ymd(2), balance: 950 },
+          { date: ymd(3), balance: 750 },
+        ],
+        complete: true,
+        gaps: [],
+        overdue: null,
+      });
+      mockSearchParams.value = `accountIds=acc-1&startDate=${ymd(-1)}&endDate=${ymd(3)}`;
+
+      render(<TransactionsPage />);
+
+      await waitFor(() => {
+        expect(drawnSeries()).toEqual([
+          { date: ymd(-1), balance: 1000 },
+          { date: ymd(0), balance: 1000 },
+          { date: ymd(1), balance: 1000 },
+          { date: ymd(2), balance: 950 },
+          { date: ymd(3), balance: 750 },
+        ]);
+      });
+      expect(mockGetBalanceForecast).toHaveBeenCalledWith('acc-1', 4);
+      expect(screen.queryByTestId('balance-forecast-unavailable')).not.toBeInTheDocument();
+    });
+
+    it('stops the line at today and says why when the server withheld the forecast', async () => {
+      mockGetBalanceForecast.mockResolvedValue({
+        accountId: 'acc-1',
+        currencyCode: 'USD',
+        points: [{ date: ymd(0), balance: 1000 }],
+        complete: false,
+        gaps: [
+          {
+            scheduledTransactionId: 'st-1',
+            name: 'Monthly ETF buy',
+            reason: 'unresolvedSettlementRate',
+            fromCurrency: 'CAD',
+            toCurrency: 'USD',
+          },
+        ],
+        overdue: null,
+      });
+      mockSearchParams.value = `accountIds=acc-1&startDate=${ymd(-1)}&endDate=${ymd(3)}`;
+
+      render(<TransactionsPage />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('balance-forecast-unavailable')).toHaveTextContent('Monthly ETF buy');
+      });
+      // Not the posted-only line under the "Projected" label.
+      expect(drawnSeries()).toEqual([
+        { date: ymd(-1), balance: 1000 },
+        { date: ymd(0), balance: 1000 },
+      ]);
+    });
+
+    it('says the projection could not be loaded when the request failed', async () => {
+      mockGetBalanceForecast.mockRejectedValue(new Error('down'));
+      mockSearchParams.value = `accountIds=acc-1&startDate=${ymd(-1)}&endDate=${ymd(3)}`;
+
+      render(<TransactionsPage />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('balance-forecast-unavailable')).toBeInTheDocument();
+      });
+      expect(drawnSeries()).toEqual([
+        { date: ymd(-1), balance: 1000 },
+        { date: ymd(0), balance: 1000 },
+      ]);
+    });
+
+    it('lists the occurrences the forecast applied in the register (issue #3131)', async () => {
+      mockGetAllCategories.mockResolvedValue(mockCategories);
+      // The schedule's own category is Salary; the occurrence's override says Groceries.
+      mockGetAllScheduled.mockResolvedValue([
+        { id: 'st-1', name: 'Rent', categoryId: 'cat-1', isTransfer: false, isSplit: false, nextDueDate: ymd(3) },
+      ]);
+      mockGetBalanceForecast.mockResolvedValue({
+        accountId: 'acc-1',
+        currencyCode: 'USD',
+        points: [
+          { date: ymd(0), balance: 1000 },
+          { date: ymd(2), balance: 950 },
+          { date: ymd(3), balance: 750 },
+        ],
+        complete: true,
+        gaps: [],
+        overdue: null,
+        occurrences: [
+          {
+            scheduledTransactionId: 'st-1',
+            name: 'Rent',
+            originalDate: ymd(3),
+            occurrenceDate: ymd(3),
+            appliedOn: ymd(3),
+            overdue: false,
+            amount: -200,
+            // The occurrence's own category (an override's), not the schedule's.
+            categoryId: 'cat-2',
+            description: null,
+            isSplit: false,
+          },
+        ],
+      });
+      mockSearchParams.value = `accountIds=acc-1&startDate=${ymd(-1)}&endDate=${ymd(3)}`;
+
+      render(<TransactionsPage />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('scheduled-rows')).toHaveTextContent(`scheduled:st-1:${ymd(3)}=-200:Groceries`);
+      });
+      expect(screen.getByTestId('scheduled-occurrences')).toHaveTextContent('1');
+    });
+
+    it("drops one account's occurrences the moment another account is chosen", async () => {
+      mockGetBalanceForecast.mockResolvedValue({
+        accountId: 'acc-1',
+        currencyCode: 'USD',
+        points: [{ date: ymd(0), balance: 1000 }, { date: ymd(3), balance: 800 }],
+        complete: true,
+        gaps: [],
+        overdue: null,
+        occurrences: [
+          {
+            scheduledTransactionId: 'st-1',
+            name: 'Rent',
+            originalDate: ymd(3),
+            occurrenceDate: ymd(3),
+            appliedOn: ymd(3),
+            overdue: false,
+            amount: -200,
+            categoryId: null,
+            description: null,
+            isSplit: false,
+          },
+        ],
+      });
+      mockSearchParams.value = `accountIds=acc-1&startDate=${ymd(-1)}&endDate=${ymd(3)}`;
+
+      render(<TransactionsPage />);
+      await waitFor(() => {
+        expect(screen.getByTestId('scheduled-rows')).toHaveTextContent(`scheduled:st-1:${ymd(3)}`);
+      });
+
+      // The next account's reads are still in flight.
+      mockGetAll.mockReturnValue(new Promise(() => {}));
+      mockGetBalanceForecast.mockReturnValue(new Promise(() => {}));
+      fireEvent.click(screen.getByRole('button', { name: 'Switch to another account' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: /Savings/ }));
+      await waitFor(() => {
+        expect(screen.getByRole('heading', { name: 'Savings' })).toBeInTheDocument();
+      });
+      expect(screen.getByTestId('scheduled-rows').textContent).toBe('');
+      expect(screen.getByTestId('scheduled-occurrences').textContent).toBe('0');
+    });
+
+    it("bounds a page's scheduled rows by where the next page begins", async () => {
+      const row = (id: string, date: string) => ({
+        id,
+        accountId: 'acc-1',
+        transactionDate: date,
+        amount: -5,
+        currencyCode: 'USD',
+        status: 'UNRECONCILED',
+        isTransfer: false,
+        isSplit: false,
+      });
+      // Newest first. Page 1 ends on +2; page 2 begins on -1, so a bill on +1
+      // falls between the two pages' rows and belongs at the foot of page 1.
+      mockGetAll.mockImplementation(async (params: any) =>
+        params.limit === 1
+          ? { data: [row('next', ymd(-1))], pagination: { page: params.page, limit: 1, totalPages: 60, total: 60 } }
+          : { data: [row('a', ymd(3)), row('b', ymd(2))], pagination: { page: 1, limit: 50, totalPages: 2, total: 60 } },
+      );
+      const bill = (date: string) => ({
+        scheduledTransactionId: 'st-1',
+        name: 'Rent',
+        originalDate: date,
+        occurrenceDate: date,
+        appliedOn: date,
+        overdue: false,
+        amount: -200,
+        categoryId: null,
+        description: null,
+        isSplit: false,
+      });
+      mockGetBalanceForecast.mockResolvedValue({
+        accountId: 'acc-1',
+        currencyCode: 'USD',
+        points: [{ date: ymd(0), balance: 1000 }, { date: ymd(3), balance: 600 }],
+        complete: true,
+        gaps: [],
+        overdue: null,
+        occurrences: [bill(ymd(1)), bill(ymd(3))],
+      });
+      mockSearchParams.value = `accountIds=acc-1&startDate=${ymd(-5)}&endDate=${ymd(3)}`;
+
+      render(<TransactionsPage />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('scheduled-rows')).toHaveTextContent(`scheduled:st-1:${ymd(1)}=-200`);
+      });
+      expect(screen.getByTestId('scheduled-rows')).toHaveTextContent(`scheduled:st-1:${ymd(3)}=-200`);
+      // The next page's first row: one row at offset 50, in the same order.
+      expect(mockGetAll).toHaveBeenCalledWith(
+        expect.objectContaining({ page: 51, limit: 1, accountIds: ['acc-1'], sortBy: 'date' }),
+      );
+    });
+
+    it('lists no occurrences once a filter narrows the register to a subset', async () => {
+      mockGetBalanceForecast.mockResolvedValue({
+        accountId: 'acc-1',
+        currencyCode: 'USD',
+        points: [{ date: ymd(0), balance: 1000 }, { date: ymd(3), balance: 800 }],
+        complete: true,
+        gaps: [],
+        overdue: null,
+        occurrences: [
+          {
+            scheduledTransactionId: 'st-1',
+            name: 'Rent',
+            originalDate: ymd(3),
+            occurrenceDate: ymd(3),
+            appliedOn: ymd(3),
+            overdue: false,
+            amount: -200,
+          },
+        ],
+      });
+      mockSearchParams.value = `accountIds=acc-1&startDate=${ymd(-1)}&endDate=${ymd(3)}&amountTo=-0.01`;
+
+      render(<TransactionsPage />);
+
+      await waitFor(() => {
+        expect(mockGetBalanceForecast).toHaveBeenCalled();
+      });
+      expect(screen.getByTestId('scheduled-rows').textContent).toBe('');
+      expect(screen.getByTestId('scheduled-occurrences').textContent).toBe('0');
+    });
+
+    it('asks for no forecast when the range ends today', async () => {
+      mockSearchParams.value = `accountIds=acc-1&startDate=${ymd(-1)}&endDate=${ymd(0)}`;
+
+      render(<TransactionsPage />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('chart-balance-history')).toBeInTheDocument();
+      });
+      expect(mockGetBalanceForecast).not.toHaveBeenCalled();
+    });
+
+    it('asks for no forecast over several accounts', async () => {
+      mockSearchParams.value = `accountIds=acc-1,acc-2&startDate=${ymd(-1)}&endDate=${ymd(3)}`;
+
+      render(<TransactionsPage />);
+
+      await waitFor(() => {
+        expect(mockGetDailyBalances).toHaveBeenCalled();
+      });
+      expect(mockGetBalanceForecast).not.toHaveBeenCalled();
+    });
+  });
+
   describe('Chart switching', () => {
     beforeEach(() => {
       // useTransactionFilters persists filter state to localStorage, which is
@@ -1032,6 +1651,23 @@ describe('TransactionsPage', () => {
       expect(screen.queryByTestId('chart-monthly-totals')).not.toBeInTheDocument();
     });
 
+    it("draws several currencies at the server's per-day conversion, not today's rate (issue #2106)", async () => {
+      mockGetAllAccounts.mockResolvedValue(mockAccounts);
+      mockGetDailyBalances.mockResolvedValue([
+        { date: '2026-02-01', balance: 1000, accountId: 'acc-1', currencyCode: 'USD', convertedCurrency: 'USD', convertedBalance: 1000 },
+        { date: '2026-02-15', balance: 1500, accountId: 'acc-1', currencyCode: 'USD', convertedCurrency: 'USD', convertedBalance: 1500 },
+        { date: '2026-02-01', balance: 5000, accountId: 'acc-2', currencyCode: 'CAD', convertedCurrency: 'USD', convertedBalance: 3600 },
+        { date: '2026-02-15', balance: 5000, accountId: 'acc-2', currencyCode: 'CAD', convertedCurrency: 'USD', convertedBalance: 3700 },
+      ]);
+
+      render(<TransactionsPage />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('chart-account-acc-2')).toHaveTextContent('Savings:3700');
+      });
+      expect(screen.getByTestId('chart-account-acc-1')).toHaveTextContent('Checking:1500');
+    });
+
     it('excludes zero-balance accounts from the Account Balances chart', async () => {
       mockGetAllAccounts.mockResolvedValue(mockAccounts);
       mockGetDailyBalances.mockResolvedValue([
@@ -1053,6 +1689,51 @@ describe('TransactionsPage', () => {
       expect(screen.getByTestId('chart-account-acc-1')).toBeInTheDocument();
       expect(screen.getByTestId('chart-account-acc-2')).toBeInTheDocument();
       expect(screen.queryByTestId('chart-account-acc-3')).not.toBeInTheDocument();
+    });
+
+    it('keeps zero-balance accounts the reader picked in the Accounts filter (issue #3099)', async () => {
+      mockSearchParams.value = 'accountIds=acc-1,acc-2,acc-3';
+      try {
+        mockGetAllAccounts.mockResolvedValue(mockAccounts);
+        mockGetDailyBalances.mockResolvedValue([
+          { date: '2026-02-15', balance: 1500, accountId: 'acc-1', currencyCode: 'USD' },
+          { date: '2026-02-15', balance: 5200, accountId: 'acc-2', currencyCode: 'USD' },
+          // A card paid in full: explicitly selected, so it is drawn at zero.
+          { date: '2026-02-01', balance: 800, accountId: 'acc-3', currencyCode: 'USD' },
+          { date: '2026-02-15', balance: 0, accountId: 'acc-3', currencyCode: 'USD' },
+        ]);
+
+        render(<TransactionsPage />);
+
+        await waitFor(() => {
+          expect(screen.getByTestId('chart-account-acc-3')).toHaveTextContent('Old Account:0');
+        });
+        expect(screen.getByTestId('chart-account-acc-1')).toBeInTheDocument();
+        expect(screen.getByTestId('chart-account-acc-2')).toBeInTheDocument();
+      } finally {
+        mockSearchParams.value = '';
+      }
+    });
+
+    it('draws explicitly selected all-zero accounts as bars rather than the zero-balance banner', async () => {
+      mockSearchParams.value = 'accountIds=acc-1,acc-2';
+      try {
+        mockGetAllAccounts.mockResolvedValue(mockAccounts);
+        mockGetDailyBalances.mockResolvedValue([
+          { date: '2026-02-15', balance: 0, accountId: 'acc-1', currencyCode: 'USD' },
+          { date: '2026-02-15', balance: 0, accountId: 'acc-2', currencyCode: 'USD' },
+        ]);
+
+        render(<TransactionsPage />);
+
+        await waitFor(() => {
+          expect(screen.getByTestId('chart-account-balances')).toBeInTheDocument();
+        });
+        expect(screen.getByTestId('chart-account-acc-1')).toHaveTextContent('Checking:0');
+        expect(screen.queryByTestId('chart-zero-balances')).not.toBeInTheDocument();
+      } finally {
+        mockSearchParams.value = '';
+      }
     });
 
     it('falls back to Balance History when filtering zeros leaves only one account', async () => {
@@ -1480,8 +2161,43 @@ describe('TransactionsPage', () => {
       await waitFor(() => {
         expect(screen.getByText('Current Balance')).toBeInTheDocument();
       });
-      expect(screen.getByText('$1500.00')).toBeInTheDocument();
-      expect(screen.queryByText('$5000.00')).not.toBeInTheDocument();
+      expect(inAccountWidget().getByText('$1500.00')).toBeInTheDocument();
+      expect(inAccountWidget().queryByText('$5000.00')).not.toBeInTheDocument();
+    });
+
+    it('recomputes a coin balance when the currency registry loads after the series', async () => {
+      clearCurrencyDecimals();
+      mockGetAllAccounts.mockResolvedValue([
+        { ...mockAccounts[0], name: 'Wallet', accountType: 'CRYPTO', currencyCode: 'BTC' },
+      ]);
+      mockGetDailyBalances.mockResolvedValue([
+        { date: '2026-02-01', balance: 0.01, accountId: 'acc-1', currencyCode: 'BTC' },
+        { date: '2026-02-15', balance: 0.0125, accountId: 'acc-1', currencyCode: 'BTC' },
+      ]);
+
+      try {
+        render(<TransactionsPage />);
+        await waitFor(() => {
+          expect(screen.getByTestId('filter-panel')).toBeInTheDocument();
+        });
+        fireEvent.click(screen.getByTestId('set-account-filter'));
+
+        // Before `GET /currencies` answers, BTC rounds at Intl's two places.
+        await waitFor(() => {
+          expect(inAccountWidget().getByText('BTC 0.01')).toBeInTheDocument();
+        });
+
+        act(() => {
+          registerCurrencyDecimals([{ code: 'BTC', decimalPlaces: 8, symbol: '₿' }]);
+        });
+
+        await waitFor(() => {
+          expect(inAccountWidget().getByText('BTC 0.0125')).toBeInTheDocument();
+        });
+        expect(inAccountWidget().queryByText('BTC 0.01')).not.toBeInTheDocument();
+      } finally {
+        act(() => clearCurrencyDecimals());
+      }
     });
 
     it('keeps the widget mounted and slides it out when the filter widens to two accounts', async () => {
@@ -1571,6 +2287,44 @@ describe('TransactionsPage', () => {
       expect(window.localStorage.getItem('transactions.filter.accountStatus')).toBe(JSON.stringify('active'));
     });
 
+    it('hands the header the account and the same favourites-first switcher once the title scrolls away', async () => {
+      mockGetAllAccounts.mockResolvedValue([
+        mockAccounts[0],
+        { ...mockAccounts[1], isFavourite: true, favouriteSortOrder: 1 },
+        { id: 'acc-5', name: 'Another Savings', accountType: 'SAVINGS', currencyCode: 'USD', currentBalance: 1, isClosed: false, accountSubType: null, isFavourite: false, favouriteSortOrder: 0 },
+      ]);
+      mockGetDailyBalances.mockResolvedValue([]);
+
+      render(<TransactionsPage />);
+      await waitFor(() => {
+        expect(screen.getByTestId('filter-panel')).toBeInTheDocument();
+      });
+      // Nothing to add while the list spans every account.
+      expect(screen.queryByTestId('collapsed-context')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('collapsed-switcher')).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByTestId('set-account-filter'));
+      await waitFor(() => {
+        expect(screen.getByTestId('collapsed-context')).toHaveTextContent('Checking');
+      });
+      const switcher = screen.getByTestId('collapsed-switcher');
+      expect(switcher).toHaveAttribute('data-current', 'acc-1');
+      // Favourites first, then the rest by name, each under its section.
+      expect(within(switcher).getAllByRole('button').map((b) => b.textContent)).toEqual([
+        'Favourites|Savings',
+        'Other accounts|Another Savings',
+        'Other accounts|Checking',
+      ]);
+
+      fireEvent.click(within(switcher).getByRole('button', { name: 'Favourites|Savings' }));
+      await waitFor(() => {
+        expect(screen.getByTestId('collapsed-context')).toHaveTextContent('Savings');
+      });
+      await waitFor(() => {
+        expect(mockGetAll.mock.calls.at(-1)?.[0]?.accountIds).toEqual(['acc-2']);
+      });
+    });
+
     it('falls back to the stored account balance when no daily-balance rows exist', async () => {
       mockGetAllAccounts.mockResolvedValue(mockAccounts);
       mockGetDailyBalances.mockResolvedValue([]);
@@ -1585,7 +2339,7 @@ describe('TransactionsPage', () => {
       await waitFor(() => {
         expect(screen.getByText('Current Balance')).toBeInTheDocument();
       });
-      expect(screen.getByText('$5000.00')).toBeInTheDocument();
+      expect(inAccountWidget().getByText('$5000.00')).toBeInTheDocument();
     });
   });
 
@@ -1684,30 +2438,294 @@ describe('TransactionsPage', () => {
       expect(screen.queryByTestId('chart-collapsed-strip')).not.toBeInTheDocument();
     });
 
-    it('folds the info widget with the chart, and brings back both', async () => {
+    // Tailwind's `lg` and up, as `useIsLgUp` asks it.
+    const withDesktopViewport = () => {
+      const original = window.matchMedia;
+      window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+        matches: query === '(min-width: 64rem)',
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })) as unknown as typeof window.matchMedia;
+      return () => {
+        window.matchMedia = original;
+      };
+    };
+
+    const filterToOneAccount = async () => {
       mockGetAllAccounts.mockResolvedValue(mockAccounts);
       mockGetDailyBalances.mockResolvedValue([]);
-
-      render(<TransactionsPage />);
+      await act(async () => {
+        render(<TransactionsPage />);
+      });
       await waitFor(() => {
         expect(screen.getByTestId('filter-panel')).toBeInTheDocument();
       });
       fireEvent.click(screen.getByTestId('set-account-filter'));
+    };
+
+    const widgetColumn = () => screen.getByText('Current Balance').closest('[aria-hidden]');
+
+    it('keeps the full account info open on a phone when the chart folds', async () => {
+      await filterToOneAccount();
       await waitFor(() => {
         expect(screen.getByText('Current Balance')).toBeInTheDocument();
       });
 
       fireEvent.click(screen.getByRole('button', { name: 'Hide chart' }));
 
-      expect(screen.queryByText('Current Balance')).not.toBeInTheDocument();
-      // The widget's own state is untouched: it comes back open with the band.
+      expect(screen.getByTestId('chart-collapsed-strip')).toBeInTheDocument();
+      expect(widgetColumn()).toHaveAttribute('aria-hidden', 'false');
+      expect(screen.queryByTestId('account-info-bar')).not.toBeInTheDocument();
+      // Folding the chart touched nothing of the widget's own state.
       expect(window.localStorage.getItem('monize-transactions-account-widget-collapsed')).toBeNull();
 
       fireEvent.click(screen.getByRole('button', { name: 'Show chart' }));
 
+      expect(screen.queryByTestId('chart-collapsed-strip')).not.toBeInTheDocument();
+      expect(widgetColumn()).toHaveAttribute('aria-hidden', 'false');
+    });
+
+    it('folds the account info into its bar on a desktop when the chart folds, without remounting it', async () => {
+      const restore = withDesktopViewport();
+      try {
+        await filterToOneAccount();
+        await waitFor(() => {
+          expect(screen.getByText('Current Balance')).toBeInTheDocument();
+        });
+        const widgetBefore = screen.getByText('Current Balance');
+
+        fireEvent.click(screen.getByRole('button', { name: 'Hide chart' }));
+
+        expect(screen.getByTestId('chart-collapsed-strip')).toBeInTheDocument();
+        expect(screen.getByTestId('account-info-bar')).toBeInTheDocument();
+        expect(widgetColumn()).toHaveAttribute('aria-hidden', 'true');
+        // The same element: the fold hid the widget rather than remounting it.
+        expect(screen.getByText('Current Balance')).toBe(widgetBefore);
+        expect(window.localStorage.getItem('monize-transactions-account-widget-collapsed')).toBeNull();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Show chart' }));
+
+        expect(screen.queryByTestId('account-info-bar')).not.toBeInTheDocument();
+        expect(widgetColumn()).toHaveAttribute('aria-hidden', 'false');
+        expect(screen.getByText('Current Balance')).toBe(widgetBefore);
+      } finally {
+        restore();
+      }
+    });
+
+    it('shows the folded widget as its bar on every width while the chart is folded too', async () => {
+      mockPreferences.value = {
+        defaultCurrency: 'USD',
+        viewDefaults: { chartCollapsed: true, widgetsCollapsed: true },
+      };
+      await filterToOneAccount();
+
+      await waitFor(() => {
+        expect(screen.getByTestId('account-info-bar')).toBeInTheDocument();
+      });
+      expect(widgetColumn()).toHaveAttribute('aria-hidden', 'true');
+      expect(screen.getByTestId('chart-collapsed-strip')).toBeInTheDocument();
+    });
+
+    it("opens only the widget from the bar's chevron on a phone", async () => {
+      mockPreferences.value = {
+        defaultCurrency: 'USD',
+        viewDefaults: { chartCollapsed: true, widgetsCollapsed: true },
+      };
+      await filterToOneAccount();
+      await waitFor(() => {
+        expect(screen.getByTestId('account-info-bar')).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: 'Show account info' }));
+
+      expect(window.localStorage.getItem('monize-transactions-account-widget-collapsed')).toBe('false');
+      // The chart stays folded: on a phone the two fold independently.
+      expect(window.localStorage.getItem('monize-transactions-chart-collapsed')).toBeNull();
+      expect(screen.getByTestId('chart-collapsed-strip')).toBeInTheDocument();
+      expect(widgetColumn()).toHaveAttribute('aria-hidden', 'false');
+      expect(screen.queryByTestId('account-info-bar')).not.toBeInTheDocument();
+    });
+
+    it("brings the chart back with the widget from the bar's chevron on a desktop", async () => {
+      const restore = withDesktopViewport();
+      try {
+        await filterToOneAccount();
+        await waitFor(() => {
+          expect(screen.getByText('Current Balance')).toBeInTheDocument();
+        });
+        fireEvent.click(screen.getByRole('button', { name: 'Hide chart' }));
+        expect(screen.getByTestId('account-info-bar')).toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Show account info' }));
+
+        expect(screen.queryByTestId('chart-collapsed-strip')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('account-info-bar')).not.toBeInTheDocument();
+        expect(window.localStorage.getItem('monize-transactions-chart-collapsed')).toBe('false');
+        // The widget was open all along, so no choice is recorded for it.
+        expect(window.localStorage.getItem('monize-transactions-account-widget-collapsed')).toBeNull();
+      } finally {
+        restore();
+      }
+    });
+
+    describe('floating account bar', () => {
+      // Drives only the observer watching the account's name.
+      let bandScrolled: ((past: boolean) => void) | undefined;
+      let observedName: Element | undefined;
+      beforeEach(() => {
+        bandScrolled = undefined;
+        observedName = undefined;
+        vi.stubGlobal(
+          'IntersectionObserver',
+          class {
+            private readonly callback: (entries: Partial<IntersectionObserverEntry>[]) => void;
+            constructor(callback: (entries: Partial<IntersectionObserverEntry>[]) => void) {
+              this.callback = callback;
+            }
+            observe(target: Element) {
+              if (target.tagName === 'H3') {
+                observedName = target;
+                bandScrolled = (past) =>
+                  act(() =>
+                    this.callback([
+                      {
+                        isIntersecting: !past,
+                        boundingClientRect: { top: past ? -500 : 80 } as DOMRectReadOnly,
+                      },
+                    ]),
+                  );
+              }
+            }
+            unobserve() {}
+            disconnect() {}
+          },
+        );
+      });
+      afterEach(() => {
+        vi.unstubAllGlobals();
+      });
+
+      const floating = () => screen.getByTestId('account-info-floating');
+
+      it('slides in once the account name scrolls away on a desktop, and out when it returns', async () => {
+        await filterToOneAccount();
+        await waitFor(() => {
+          expect(screen.getByText('Current Balance')).toBeInTheDocument();
+        });
+        // Mounted but hidden, so it can slide in rather than pop.
+        expect(floating()).toHaveAttribute('aria-hidden', 'true');
+        expect(floating()).toHaveClass('opacity-0', '-translate-y-full');
+        // Full width and flush with the top: no gutter or gap around it.
+        expect(floating()).toHaveClass('fixed', 'inset-x-0');
+        expect(floating().className).not.toMatch(/\b(px|pt)-/);
+
+        // The widget's own name is the one watched while the widget is open.
+        expect(observedName).toHaveTextContent('Checking');
+        expect(screen.getByText('Current Balance').closest('[aria-hidden]')).toContainElement(
+          observedName as HTMLElement,
+        );
+
+        bandScrolled?.(true);
+        expect(floating()).toHaveAttribute('aria-hidden', 'false');
+        expect(floating()).toHaveClass('opacity-100', 'translate-y-0');
+        expect(within(floating()).getByTestId('account-info-floating-bar')).toHaveTextContent('Checking');
+        // The "+" at its right end opens a new transaction.
+        mockTxOpenCreate.mockClear();
+        fireEvent.click(within(floating()).getByRole('button', { name: 'New Transaction' }));
+        expect(mockTxOpenCreate).toHaveBeenCalled();
+
+        bandScrolled?.(false);
+        expect(floating()).toHaveAttribute('aria-hidden', 'true');
+      });
+
+      it('stays pinned when the account is switched from it part way down the page', async () => {
+        await filterToOneAccount();
+        await waitFor(() => {
+          expect(screen.getByText('Current Balance')).toBeInTheDocument();
+        });
+        bandScrolled?.(true);
+        expect(floating()).toHaveAttribute('aria-hidden', 'false');
+        const nameBefore = observedName;
+
+        fireEvent.click(within(floating()).getByRole('button', { name: 'Switch to another account' }));
+        fireEvent.click(screen.getByRole('menuitem', { name: /Savings/ }));
+
+        await waitFor(() => {
+          expect(within(floating()).getByTestId('account-info-floating-bar')).toHaveTextContent('Savings');
+        });
+        // The same heading is still the one watched and nothing scrolled, so
+        // no observer reports again: the bar has to keep what it knew.
+        expect(observedName).toBe(nameBefore);
+        expect(floating()).toHaveAttribute('aria-hidden', 'false');
+      });
+
+      it('opens the widget and scrolls back up to it from its chevron', async () => {
+        mockPreferences.value = { defaultCurrency: 'USD', viewDefaults: { widgetsCollapsed: true } };
+        await filterToOneAccount();
+        await waitFor(() => {
+          expect(screen.getByTestId('account-info-bar')).toBeInTheDocument();
+        });
+        // Folded, the bar's name is the one watched.
+        expect(screen.getByTestId('account-info-bar')).toContainElement(observedName as HTMLElement);
+        bandScrolled?.(true);
+        vi.mocked(window.scrollTo).mockClear();
+
+        fireEvent.click(within(floating()).getByRole('button', { name: 'Show account info' }));
+
+        expect(window.localStorage.getItem('monize-transactions-account-widget-collapsed')).toBe('false');
+        expect(window.scrollTo).toHaveBeenCalledWith(expect.objectContaining({ top: 0 }));
+      });
+
+      it('is not drawn where the tab bar is: the app header carries the account there', async () => {
+        const original = window.matchMedia;
+        window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+          matches: query === '(max-width: 1279px)',
+          media: query,
+          onchange: null,
+          addListener: vi.fn(),
+          removeListener: vi.fn(),
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+          dispatchEvent: vi.fn(),
+        })) as unknown as typeof window.matchMedia;
+        try {
+          await filterToOneAccount();
+          await waitFor(() => {
+            expect(screen.getByText('Current Balance')).toBeInTheDocument();
+          });
+          expect(screen.queryByTestId('account-info-floating')).not.toBeInTheDocument();
+        } finally {
+          window.matchMedia = original;
+        }
+      });
+    });
+
+    it('folds the widget into a bar over the chart, and opens it again from the bar', async () => {
+      await filterToOneAccount();
       await waitFor(() => {
         expect(screen.getByText('Current Balance')).toBeInTheDocument();
       });
+
+      fireEvent.click(screen.getByRole('button', { name: 'Hide account info' }));
+
+      const bar = screen.getByTestId('account-info-bar');
+      expect(bar).toHaveTextContent('Checking');
+      expect(bar).toHaveTextContent('$5000.00');
+      expect(screen.queryByTestId('chart-collapsed-strip')).not.toBeInTheDocument();
+      expect(window.localStorage.getItem('monize-transactions-account-widget-collapsed')).toBe('true');
+
+      fireEvent.click(within(bar).getByRole('button', { name: 'Show account info' }));
+
+      expect(screen.queryByTestId('account-info-bar')).not.toBeInTheDocument();
+      expect(window.localStorage.getItem('monize-transactions-account-widget-collapsed')).toBe('false');
+      // The chart was never folded, so nothing is written for it.
+      expect(window.localStorage.getItem('monize-transactions-chart-collapsed')).toBeNull();
     });
 
     it("starts the info widget folded on the account's widget default", async () => {
@@ -1732,7 +2750,7 @@ describe('TransactionsPage', () => {
   describe('Transaction Editing', () => {
     it('opens edit form when a regular transaction is clicked', async () => {
       mockGetAll.mockResolvedValue({
-        data: [{ id: 'tx-1', date: '2026-02-01', amount: -50, payee: { name: 'Store' }, isTransfer: false }],
+        data: [{ id: 'tx-1', transactionDate: '2026-02-01', amount: -50, payee: { name: 'Store' }, isTransfer: false }],
         pagination: { page: 1, totalPages: 1, total: 1 },
       });
       mockGetSummary.mockResolvedValue({ totalIncome: 0, totalExpenses: 50, netCashFlow: -50, transactionCount: 1 });
@@ -1751,7 +2769,7 @@ describe('TransactionsPage', () => {
     });
 
     it('fetches full transaction when editing a split transaction', async () => {
-      const splitTx = { id: 'tx-split', date: '2026-02-01', amount: -100, payee: { name: 'Store' }, isTransfer: false, isSplit: true, splits: [{ id: 's1', amount: -60 }] };
+      const splitTx = { id: 'tx-split', transactionDate: '2026-02-01', amount: -100, payee: { name: 'Store' }, isTransfer: false, isSplit: true, splits: [{ id: 's1', amount: -60 }] };
       const fullSplitTx = { ...splitTx, splits: [{ id: 's1', amount: -60 }, { id: 's2', amount: -40 }] };
       mockGetAll.mockResolvedValue({
         data: [splitTx],
@@ -1774,8 +2792,24 @@ describe('TransactionsPage', () => {
       });
     });
 
+    it('keeps a partial report split out of the edit form if the full transaction cannot load', async () => {
+      const { showErrorToast } = await import('@/lib/errors');
+      mockSearchParams.value = 'reportSide=income';
+      const splitTx = { ...mockTransactions[0], id: 'tx-partial', isSplit: true };
+      mockGetAll.mockResolvedValue({ data: [splitTx], pagination: { page: 1, totalPages: 1, total: 1 } });
+      mockGetById.mockRejectedValue(new Error('Failed to load split'));
+      try {
+        await act(async () => { render(<TransactionsPage />); });
+        await act(async () => { fireEvent.click(await screen.findByTestId('tx-tx-partial')); });
+        expect(mockTxOpenEdit).not.toHaveBeenCalled();
+        expect(showErrorToast).toHaveBeenCalledWith(expect.any(Error), 'Failed to load form data');
+      } finally {
+        mockSearchParams.value = '';
+      }
+    });
+
     it('falls back to filtered transaction if getById fails for split transaction', async () => {
-      const splitTx = { id: 'tx-split', date: '2026-02-01', amount: -100, payee: { name: 'Store' }, isTransfer: false, isSplit: true, splits: [{ id: 's1', amount: -60 }] };
+      const splitTx = { id: 'tx-split', transactionDate: '2026-02-01', amount: -100, payee: { name: 'Store' }, isTransfer: false, isSplit: true, splits: [{ id: 's1', amount: -60 }] };
       mockGetAll.mockResolvedValue({
         data: [splitTx],
         pagination: { page: 1, totalPages: 1, total: 1 },
@@ -1951,7 +2985,7 @@ describe('TransactionsPage', () => {
     });
 
     it("keeps the row's warranty count when a split is re-read for editing", async () => {
-      const splitTx = { id: 'tx-split', date: '2026-02-01', amount: -100, payee: { name: 'Store' }, isTransfer: false, isSplit: true, splits: [], warrantyCount: 2 };
+      const splitTx = { id: 'tx-split', transactionDate: '2026-02-01', amount: -100, payee: { name: 'Store' }, isTransfer: false, isSplit: true, splits: [], warrantyCount: 2 };
       const fullSplitTx = { ...splitTx, warrantyCount: undefined, splits: [{ id: 's1', amount: -100 }] };
       mockGetAll.mockResolvedValue({ data: [splitTx], pagination: { page: 1, totalPages: 1, total: 1 } });
       mockGetById.mockResolvedValue(fullSplitTx);
@@ -1988,6 +3022,27 @@ describe('TransactionsPage', () => {
       });
       // No longer fetches the payee to open a form.
       expect(mockGetPayeeById).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Payee edit from the info widget', () => {
+    it('sends null notes and default category when they are cleared (issue #2712 M-2)', async () => {
+      mockGetAllPayees.mockResolvedValue(mockPayees);
+      mockGetPayeeById.mockResolvedValue({
+        id: 'payee-1', name: 'Store', defaultCategoryId: 'cat-1', notes: 'Old note',
+      });
+      mockUpdatePayee.mockResolvedValue({ id: 'payee-1', name: 'Store' });
+
+      render(<TransactionsPage />);
+      await waitFor(() => expect(screen.getByTestId('filter-panel')).toBeInTheDocument());
+      fireEvent.click(screen.getByTestId('set-payee-filter'));
+      fireEvent.click(await screen.findByRole('button', { name: 'Edit payee' }));
+      fireEvent.click(await screen.findByTestId('submit-payee-form'));
+
+      await waitFor(() => expect(mockUpdatePayee).toHaveBeenCalled());
+      const payload = mockUpdatePayee.mock.calls[0][1];
+      expect(payload).toHaveProperty('notes', null);
+      expect(payload).toHaveProperty('defaultCategoryId', null);
     });
   });
 
@@ -2092,6 +3147,90 @@ describe('TransactionsPage', () => {
       // Asserted synchronously: a later refetch would restore the count and
       // hide the regression this test guards against.
       expect(screen.getByTestId('tx-tx-1-attachments')).toHaveTextContent('2');
+    });
+  });
+
+  describe('Confirm amount (issue #2397)', () => {
+    const provisionalLeg = { ...mockTransactions[0], isTransfer: true, amountIsProvisional: true };
+
+    it('calls the endpoint, then reloads the register so the badge goes', async () => {
+      const toast = await import('react-hot-toast');
+      mockGetAll.mockResolvedValue({
+        data: [provisionalLeg],
+        pagination: { page: 1, totalPages: 1, total: 1 },
+      });
+      render(<TransactionsPage />);
+      await waitFor(() => expect(screen.getByTestId('tx-tx-1-provisional')).toBeInTheDocument());
+
+      // The server now holds the leg confirmed; the reload reads it.
+      mockConfirmAmount.mockResolvedValue({ ...provisionalLeg, amountIsProvisional: false });
+      mockGetAll.mockResolvedValue({
+        data: [{ ...provisionalLeg, amountIsProvisional: false }],
+        pagination: { page: 1, totalPages: 1, total: 1 },
+      });
+      const readsBefore = mockGetAll.mock.calls.length;
+      const accountReadsBefore = mockGetAllAccounts.mock.calls.length;
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('tx-tx-1-confirm'));
+      });
+
+      expect(mockConfirmAmount).toHaveBeenCalledTimes(1);
+      expect(mockConfirmAmount).toHaveBeenCalledWith('tx-1');
+      await waitFor(() => expect(screen.queryByTestId('tx-tx-1-provisional')).not.toBeInTheDocument());
+      expect(mockGetAll.mock.calls.length).toBeGreaterThan(readsBefore);
+      // The accounts are read again too: the account widget's figures come
+      // from that list, not from the rows.
+      expect(mockGetAllAccounts.mock.calls.length).toBeGreaterThan(accountReadsBefore);
+      expect(toast.default.success).toHaveBeenCalledWith('Amount confirmed');
+    });
+
+    it('drops the badge at once, even when the reload that follows fails', async () => {
+      mockGetAll.mockResolvedValue({
+        data: [provisionalLeg],
+        pagination: { page: 1, totalPages: 1, total: 1 },
+      });
+      render(<TransactionsPage />);
+      await waitFor(() => expect(screen.getByTestId('tx-tx-1-provisional')).toBeInTheDocument());
+
+      mockConfirmAmount.mockResolvedValue({ ...provisionalLeg, amountIsProvisional: false });
+      mockGetAll.mockRejectedValue(new Error('network'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('tx-tx-1-confirm'));
+      });
+      expect(screen.queryByTestId('tx-tx-1-provisional')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('tx-tx-1-confirm')).not.toBeInTheDocument();
+    });
+
+    it('sends one request for a double click, and reloads after a refusal so the row shows the server state', async () => {
+      const { showErrorToast } = await import('@/lib/errors');
+      mockGetAll.mockResolvedValue({
+        data: [provisionalLeg],
+        pagination: { page: 1, totalPages: 1, total: 1 },
+      });
+      render(<TransactionsPage />);
+      await waitFor(() => expect(screen.getByTestId('tx-tx-1-confirm')).toBeInTheDocument());
+
+      let reject: (error: Error) => void = () => {};
+      mockConfirmAmount.mockReturnValue(new Promise((_resolve, rej) => { reject = rej; }));
+      const readsBefore = mockGetAll.mock.calls.length;
+      fireEvent.click(screen.getByTestId('tx-tx-1-confirm'));
+      fireEvent.click(screen.getByTestId('tx-tx-1-confirm'));
+      expect(mockConfirmAmount).toHaveBeenCalledTimes(1);
+
+      // Confirmed elsewhere meanwhile: the server refuses, and its row is
+      // already confirmed.
+      mockGetAll.mockResolvedValue({
+        data: [{ ...provisionalLeg, amountIsProvisional: false }],
+        pagination: { page: 1, totalPages: 1, total: 1 },
+      });
+      const refusal = new Error('not provisional');
+      await act(async () => {
+        reject(refusal);
+      });
+      expect(showErrorToast).toHaveBeenCalledWith(refusal, 'Failed to confirm the amount');
+      expect(mockGetAll.mock.calls.length).toBeGreaterThan(readsBefore);
+      await waitFor(() => expect(screen.queryByTestId('tx-tx-1-provisional')).not.toBeInTheDocument());
+      expect(screen.queryByTestId('tx-tx-1-confirm')).not.toBeInTheDocument();
     });
   });
 
@@ -2306,6 +3445,86 @@ describe('TransactionsPage', () => {
       });
     }
 
+    it.each(['delete', 'status'] as const)('reviews the report scope before a whole-transaction %s', async action => {
+      mockSearchParams.value = 'reportSide=expense&hasAttachments=yes';
+      mockBulkUpdate.mockResolvedValue({ updated: 1, skipped: 0, skippedReasons: [] });
+      mockBulkDelete.mockResolvedValue({ deleted: 1 });
+      try {
+        render(<TransactionsPage />);
+        await waitFor(() => expect(mockGetAll).toHaveBeenCalledWith(expect.objectContaining({ reportSide: 'expense' })));
+        fireEvent.click(await screen.findByTestId('select-tx-1'));
+        fireEvent.click(await screen.findByTestId('select-all-matching'));
+        if (action === 'delete') fireEvent.click(await screen.findByTestId('bulk-delete-btn'));
+        else {
+          fireEvent.click(await screen.findByTestId('bulk-update-btn'));
+          fireEvent.click(await screen.findByTestId('bulk-modal-status'));
+        }
+        const confirm = await screen.findByTestId('confirm-report-review');
+        const write = action === 'delete' ? mockBulkDelete : mockBulkUpdate;
+        expect(write).not.toHaveBeenCalled();
+        await act(async () => { fireEvent.click(confirm); });
+        expect(write).toHaveBeenCalledWith(expect.objectContaining({
+          mode: 'filter', previewDigest: 'reviewed',
+          reportCategoryScope: expect.objectContaining({ reportSide: 'expense', hasAttachments: true }),
+          ...(action === 'status' ? { status: 'CLEARED' } : {}),
+        }));
+        if (action === 'delete') {
+          const toast = await import('react-hot-toast');
+          // The bulk delete's toast links to the Deleted Transactions record.
+          expect(toast.default.success).toHaveBeenCalledWith(expect.any(Function), { duration: 6000 });
+        }
+      } finally {
+        mockSearchParams.value = '';
+      }
+    });
+
+    it('discards a report review once its selection changes and reviews the new one', async () => {
+      mockSearchParams.value = 'reportSide=income';
+      mockBulkDelete.mockResolvedValue({ deleted: 1 });
+      try {
+        render(<TransactionsPage />);
+        await waitFor(() => expect(mockGetAll).toHaveBeenCalledWith(expect.objectContaining({ reportSide: 'income' })));
+        fireEvent.click(await screen.findByTestId('select-tx-1'));
+        fireEvent.click(await screen.findByTestId('select-all-matching'));
+        fireEvent.click(await screen.findByTestId('bulk-delete-btn'));
+        expect(await screen.findByTestId('confirm-report-review')).toBeInTheDocument();
+        // Deselecting a row after the preview leaves the old confirmation behind.
+        fireEvent.click(screen.getByTestId('select-tx-1'));
+        await waitFor(() => expect(screen.queryByTestId('confirm-report-review')).not.toBeInTheDocument());
+        expect(mockBulkDelete).not.toHaveBeenCalled();
+        fireEvent.click(await screen.findByTestId('bulk-delete-btn'));
+        await act(async () => { fireEvent.click(await screen.findByTestId('confirm-report-review')); });
+        expect(mockBulkDelete).toHaveBeenCalledOnce();
+        expect(mockBulkDelete).toHaveBeenCalledWith(expect.objectContaining({
+          mode: 'filter', excludedIds: ['tx-1'], previewDigest: 'reviewed',
+          reportCategoryScope: expect.objectContaining({ reportSide: 'income' }),
+        }));
+      } finally {
+        mockSearchParams.value = '';
+      }
+    });
+
+    it.each(['ids', 'filter'] as const)('sends the report side and current filters for a category update in %s mode', async (mode) => {
+      mockSearchParams.value = 'reportSide=income&startDate=2025-09-01&endDate=2025-09-30&hasAttachments=yes';
+      mockBulkUpdate.mockResolvedValue({ updated: 1, skipped: 0, skippedReasons: [] });
+      try {
+        render(<TransactionsPage />);
+        await waitFor(() => expect(mockGetAll).toHaveBeenCalledWith(expect.objectContaining({ reportSide: 'income' })));
+        fireEvent.click(await screen.findByTestId('select-tx-1'));
+        if (mode === 'filter') fireEvent.click(await screen.findByTestId('select-all-matching'));
+        fireEvent.click(await screen.findByTestId('bulk-update-btn'));
+        const submit = await screen.findByTestId('bulk-modal-submit');
+        await act(async () => { fireEvent.click(submit); });
+        expect(mockBulkUpdate).toHaveBeenCalledWith(expect.objectContaining({
+          mode, categoryId: 'cat-1',
+          filters: expect.objectContaining({ startDate: '2025-09-01', endDate: '2025-09-30' }),
+          reportCategoryScope: expect.objectContaining({reportSide: 'income', hasAttachments: true}),
+        }));
+      } finally {
+        mockSearchParams.value = '';
+      }
+    });
+
     it('shows the success toast from the catalog, without a split-lines part when splitLinesUpdated is omitted', async () => {
       mockBulkUpdate.mockResolvedValue({ updated: 2, skipped: 0, skippedReasons: [] });
       const toast = await import('react-hot-toast');
@@ -2331,6 +3550,35 @@ describe('TransactionsPage', () => {
       });
     });
 
+    // Issue #3067: a bulk update that failed came back to its dialog with
+    // nothing said, as though it had never been asked.
+    it('says a bulk update failed, keeping the dialog open and the selection', async () => {
+      const failure = new Error('refused');
+      mockBulkUpdate.mockRejectedValue(failure);
+      const { showErrorToast } = await import('@/lib/errors');
+
+      render(<TransactionsPage />);
+      await selectAndSubmitBulkUpdate();
+
+      expect(showErrorToast).toHaveBeenCalledWith(failure, 'The transactions could not be updated');
+      expect(screen.getByTestId('bulk-modal-submit')).toBeInTheDocument();
+    });
+
+    it('says a bulk update the client stopped waiting for may still finish', async () => {
+      mockBulkUpdate.mockRejectedValue(Object.assign(new Error('timeout of 120000ms exceeded'), { code: 'ECONNABORTED' }));
+      const toast = await import('react-hot-toast');
+      const { showErrorToast } = await import('@/lib/errors');
+
+      render(<TransactionsPage />);
+      await selectAndSubmitBulkUpdate();
+
+      expect(toast.default.error).toHaveBeenCalledWith(
+        expect.stringContaining('it may still finish'),
+        expect.objectContaining({ duration: 8000 }),
+      );
+      expect(showErrorToast).not.toHaveBeenCalled();
+    });
+
     it('shows skipped counts from the catalog and renders server-localized skip reasons verbatim', async () => {
       // A non-English reason proves the string is passed through untranslated.
       mockBulkUpdate.mockResolvedValue({
@@ -2352,7 +3600,7 @@ describe('TransactionsPage', () => {
       });
     });
 
-    it('includes amountFrom/amountTo/tagIds filters in the select-all-matching payload', async () => {
+    it('includes amount bounds and both tag filters in the select-all-matching payload', async () => {
       mockBulkUpdate.mockResolvedValue({ updated: 3, skipped: 0, skippedReasons: [] });
 
       render(<TransactionsPage />);
@@ -2364,6 +3612,7 @@ describe('TransactionsPage', () => {
       // Filters first: changing them afterwards would clear the selection.
       fireEvent.click(screen.getByTestId('set-amount-filter'));
       fireEvent.click(screen.getByTestId('set-tag-filter'));
+      fireEvent.click(screen.getByTestId('set-tag-key-filter'));
 
       await waitFor(() => {
         expect(screen.getByTestId('select-tx-1')).toBeInTheDocument();
@@ -2392,10 +3641,143 @@ describe('TransactionsPage', () => {
               amountFrom: 10,
               amountTo: 100,
               tagIds: ['tag-1'],
+              tagKey: 'country',
+              tagKeyOp: 'contains',
+              tagKeyValue: 'can',
+            }),
+            // INV-REPORT-006: the range rides along so only the in-range
+            // lines of a split are recategorized.
+            amountFilterFrom: 10,
+            amountFilterTo: 100,
+            tagFilterIds: ['tag-1'],
+          }),
+        );
+      });
+    });
+
+    // Regression: the select-all payload left out the tag-key, status, entry
+    // currency and attachment filters, so a bulk delete removed every row the
+    // other filters matched, including the rows the register hid.
+    it('sends the tag-key, status, currency and attachment filters with a select-all bulk delete', async () => {
+      mockBulkDelete.mockResolvedValue({ deleted: 1 });
+
+      render(<TransactionsPage />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('set-tag-key-filter')).toBeInTheDocument();
+      });
+      // Filters first: changing them afterwards would clear the selection.
+      fireEvent.click(screen.getByTestId('set-tag-key-filter'));
+      fireEvent.click(screen.getByTestId('set-status-currency-attachment-filters'));
+
+      await waitFor(() => {
+        expect(screen.getByTestId('select-tx-1')).toBeInTheDocument();
+      });
+      fireEvent.click(screen.getByTestId('select-tx-1'));
+      await waitFor(() => {
+        expect(screen.getByTestId('select-all-matching')).toBeInTheDocument();
+      });
+      fireEvent.click(screen.getByTestId('select-all-matching'));
+
+      // Opening the confirmation first reads the server's count of the rows.
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('bulk-delete-btn'));
+      });
+      await act(async () => {
+        fireEvent.click(await screen.findByTestId('confirm-delete'));
+      });
+
+      await waitFor(() => {
+        expect(mockBulkDelete).toHaveBeenCalledWith(
+          expect.objectContaining({
+            mode: 'filter',
+            filters: expect.objectContaining({
+              tagKey: 'country',
+              tagKeyOp: 'contains',
+              tagKeyValue: 'can',
+              statuses: ['UNRECONCILED'],
+              originalCurrencyCodes: ['USD'],
+              hasAttachments: false,
             }),
           }),
         );
       });
+    });
+
+    // The register counts 3 rows, but the bulk command acts on fewer (another
+    // joint member's row, or a split the uncategorized / transfer arm does
+    // not take). The confirmation asks about the server's count of the rows
+    // the command will change, never the register's total.
+    it('confirms a select-all delete at the count the bulk command will act on', async () => {
+      mockCountBulkSelection.mockResolvedValue(2);
+      mockBulkDelete.mockResolvedValue({ deleted: 2 });
+
+      render(<TransactionsPage />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('select-tx-1')).toBeInTheDocument();
+      });
+      fireEvent.click(screen.getByTestId('select-tx-1'));
+      await waitFor(() => {
+        expect(screen.getByTestId('select-all-matching')).toBeInTheDocument();
+      });
+      fireEvent.click(screen.getByTestId('select-all-matching'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('bulk-delete-btn'));
+      });
+
+      const dialog = await screen.findByTestId('confirm-dialog');
+      expect(dialog).toHaveTextContent('delete 2 transactions');
+      expect(dialog).not.toHaveTextContent('delete 3 transactions');
+      expect(mockCountBulkSelection).toHaveBeenCalledWith(
+        expect.objectContaining({ mode: 'filter' }),
+      );
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('confirm-delete'));
+      });
+      expect(mockBulkDelete).toHaveBeenCalledWith(
+        expect.objectContaining({ mode: 'filter' }),
+      );
+    });
+
+    it('says a bulk delete failed instead of leaving the failure unhandled (issue #3067)', async () => {
+      const failure = new Error('refused');
+      mockCountBulkSelection.mockResolvedValue(1);
+      mockBulkDelete.mockRejectedValue(failure);
+      const { showErrorToast } = await import('@/lib/errors');
+
+      render(<TransactionsPage />);
+      fireEvent.click(await screen.findByTestId('select-tx-1'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('bulk-delete-btn'));
+      });
+      await act(async () => {
+        fireEvent.click(await screen.findByTestId('confirm-delete'));
+      });
+
+      expect(showErrorToast).toHaveBeenCalledWith(failure, 'The transactions could not be deleted');
+    });
+
+    it('opens no confirmation when the count cannot be read', async () => {
+      const failure = new Error('offline');
+      mockCountBulkSelection.mockRejectedValue(failure);
+      const { showErrorToast } = await import('@/lib/errors');
+
+      render(<TransactionsPage />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('select-tx-1')).toBeInTheDocument();
+      });
+      fireEvent.click(screen.getByTestId('select-tx-1'));
+      fireEvent.click(await screen.findByTestId('select-all-matching'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('bulk-delete-btn'));
+      });
+
+      expect(screen.queryByTestId('confirm-dialog')).not.toBeInTheDocument();
+      expect(showErrorToast).toHaveBeenCalledWith(failure, 'Failed to load transactions');
+      expect(mockBulkDelete).not.toHaveBeenCalled();
     });
 
     it('carries the active category filter as categoryFilterIds on a hand-picked (ids mode) selection', async () => {
@@ -2437,6 +3819,76 @@ describe('TransactionsPage', () => {
           }),
         );
       });
+    });
+  });
+
+  describe('a budget float row (issue #2922)', () => {
+    it('recategorizes only the lines the float counts, in the ids mode too', async () => {
+      mockBulkUpdate.mockResolvedValue({ updated: 1, skipped: 0, skippedReasons: [] });
+      mockSearchParams.value = 'floatBudgetId=11111111-2222-4333-8444-555555555555&floatCategoryId=66666666-7777-4888-8999-aaaaaaaaaaaa';
+      try {
+        await act(async () => { render(<TransactionsPage />); });
+        await waitFor(() => expect(screen.getByTestId('select-tx-1')).toBeInTheDocument());
+        fireEvent.click(screen.getByTestId('select-tx-1'));
+        fireEvent.click(screen.getByTestId('bulk-update-btn'));
+        await waitFor(() => expect(screen.getByTestId('bulk-modal-submit')).toBeInTheDocument());
+        await act(async () => { fireEvent.click(screen.getByTestId('bulk-modal-submit')); });
+
+        await waitFor(() => {
+          expect(mockBulkUpdate).toHaveBeenCalledWith(
+            expect.objectContaining({
+              mode: 'ids',
+              transactionIds: ['tx-1'],
+              floatFilter: { floatBudgetId: '11111111-2222-4333-8444-555555555555', floatCategoryId: '66666666-7777-4888-8999-aaaaaaaaaaaa' },
+            }),
+          );
+        });
+        expect(mockBulkUpdate.mock.calls[0][0]).not.toHaveProperty('categoryFilterIds');
+      } finally {
+        mockSearchParams.value = '';
+      }
+    });
+
+    it('names a row it cannot name yet as one row, never the whole float', async () => {
+      mockSearchParams.value = 'floatBudgetId=11111111-2222-4333-8444-555555555555&floatCategoryId=66666666-7777-4888-8999-aaaaaaaaaaaa';
+      try {
+        await act(async () => { render(<TransactionsPage />); });
+        expect(await screen.findByText("One category of what the budget's float counts")).toBeInTheDocument();
+        expect(screen.queryByText("What the budget's float counts")).not.toBeInTheDocument();
+      } finally {
+        mockSearchParams.value = '';
+      }
+    });
+  });
+
+  describe('Bulk update search scope', () => {
+    it('carries the active search as searchFilter, so an is:transfer view keeps a split\'s category lines', async () => {
+      // INV-REPORT-006: under is:transfer a split is listed by its transfer
+      // line alone; the server leaves its category lines alone only when it
+      // knows the search the rows were picked through, in either mode.
+      mockSearchParams.value = 'search=is%3Atransfer';
+      mockBulkUpdate.mockResolvedValue({ updated: 1, skipped: 0, skippedReasons: [] });
+      try {
+        render(<TransactionsPage />);
+        await waitFor(() => {
+          expect(screen.getByTestId('select-tx-1')).toBeInTheDocument();
+        });
+        fireEvent.click(screen.getByTestId('select-tx-1'));
+        fireEvent.click(screen.getByTestId('bulk-update-btn'));
+        await waitFor(() => {
+          expect(screen.getByTestId('bulk-modal-submit')).toBeInTheDocument();
+        });
+        await act(async () => {
+          fireEvent.click(screen.getByTestId('bulk-modal-submit'));
+        });
+        await waitFor(() => {
+          expect(mockBulkUpdate).toHaveBeenCalledWith(
+            expect.objectContaining({ mode: 'ids', searchFilter: 'is:transfer' }),
+          );
+        });
+      } finally {
+        mockSearchParams.value = '';
+      }
     });
   });
 
@@ -2565,6 +4017,7 @@ describe('TransactionsPage', () => {
         pagination: { page: 1, totalPages: 1, total: 2 },
         startingBalance: 5000,
       });
+      mockGetAllForExport.mockResolvedValue(exportTransactions);
 
       render(<TransactionsPage />);
 
@@ -2587,26 +4040,63 @@ describe('TransactionsPage', () => {
       expect(rows[1]).toEqual(['2026-02-02', 'Checking', 'Employer', 'Salary', 'Monthly pay', '', 3000, 'USD', 'CLEARED']);
     });
 
-    it('fetches all pages when exporting multi-page results', async () => {
-      const page1Transactions = [
-        { id: 'tx-1', transactionDate: '2026-02-01', amount: -50, status: 'UNRECONCILED', payee: null, payeeName: null, category: null, account: { id: 'acc-1', name: 'Checking' }, description: null, tags: [], currencyCode: 'USD', isTransfer: false },
+    it('exports the full Parent: Child category on plain, split and transfer rows', async () => {
+      const base = { transactionDate: '2026-02-01', status: 'UNRECONCILED', payee: null, payeeName: null, account: { name: 'Checking' }, description: null, tags: [], currencyCode: 'USD', linkedTransaction: null, splits: [], isSplit: false, isTransfer: false };
+      const exportRows = [
+        { ...base, id: 'tx-1', amount: -5, category: { id: 'cat-3', name: 'Sub Category' } },
+        { ...base, id: 'tx-2', amount: -9, category: null, isSplit: true, splits: [
+          { amount: -4, category: { id: 'cat-3', name: 'Sub Category' }, transferAccount: null },
+          { amount: -5, category: { id: 'cat-1', name: 'Salary' }, transferAccount: null },
+        ] },
+        { ...base, id: 'tx-3', amount: -7, category: { id: 'cat-3', name: 'Sub Category' }, isTransfer: true, linkedTransaction: { account: { name: 'Savings' } } },
       ];
-      const page2Transactions = [
-        { id: 'tx-2', transactionDate: '2026-02-02', amount: 100, status: 'CLEARED', payee: null, payeeName: null, category: null, account: { id: 'acc-1', name: 'Checking' }, description: null, tags: [], currencyCode: 'USD', isTransfer: false },
-      ];
-
-      mockGetAll.mockImplementation((params: any) => {
-        if (params?.page === 2) {
-          return Promise.resolve({ data: page2Transactions, pagination: { page: 2, totalPages: 2, total: 2 }, startingBalance: 5000 });
-        }
-        return Promise.resolve({ data: page1Transactions, pagination: { page: 1, totalPages: 2, total: 2 }, startingBalance: 5000 });
+      mockGetAll.mockResolvedValue({
+        data: [exportRows[0]],
+        pagination: { page: 1, totalPages: 1, total: 1 },
+        startingBalance: 0,
       });
+      mockGetAllForExport.mockResolvedValue(exportRows);
+      mockGetAllCategories.mockResolvedValue(mockCategories);
+
+      render(<TransactionsPage />);
+      await waitFor(() => {
+        expect(screen.getByTestId('tx-count')).toHaveTextContent('1 transactions');
+      });
+      await waitFor(() => {
+        expect(mockGetAllCategories).toHaveBeenCalled();
+      });
+
+      fireEvent.click(screen.getByTestId('export-btn'));
+      await waitFor(() => {
+        expect(mockExportToCsv).toHaveBeenCalledTimes(1);
+      });
+
+      const rows = mockExportToCsv.mock.calls[0][2];
+      expect(rows[0][3]).toBe('Groceries: Sub Category');
+      expect(rows[1][3]).toBe('Groceries: Sub Category; Salary');
+      expect(rows[2][3]).toMatch(/^Groceries: Sub Category; /);
+    });
+
+    it('exports every filtered row in one request instead of walking the pages (issue #2198)', async () => {
+      // Walking the paged list from the page took a request per 50 rows, and
+      // a 26,000-row ledger ran into the API's 100-a-minute throttle.
+      const exportRows = [
+        { id: 'tx-1', transactionDate: '2026-02-01', amount: -50, status: 'UNRECONCILED', payee: null, payeeName: null, category: null, account: { name: 'Checking' }, description: null, tags: [], currencyCode: 'USD', isTransfer: false, isSplit: false, linkedTransaction: null, splits: [] },
+        { id: 'tx-2', transactionDate: '2026-02-02', amount: 100, status: 'CLEARED', payee: null, payeeName: null, category: null, account: { name: 'Checking' }, description: null, tags: [], currencyCode: 'USD', isTransfer: false, isSplit: false, linkedTransaction: null, splits: [] },
+      ];
+      mockGetAll.mockResolvedValue({
+        data: [exportRows[0]],
+        pagination: { page: 1, totalPages: 2, total: 2 },
+        startingBalance: 5000,
+      });
+      mockGetAllForExport.mockResolvedValue(exportRows);
 
       render(<TransactionsPage />);
 
       await waitFor(() => {
         expect(screen.getByTestId('tx-count')).toHaveTextContent('1 transactions');
       });
+      const listCalls = mockGetAll.mock.calls.length;
 
       fireEvent.click(screen.getByTestId('export-btn'));
 
@@ -2616,6 +4106,74 @@ describe('TransactionsPage', () => {
 
       const [, , rows] = mockExportToCsv.mock.calls[0];
       expect(rows).toHaveLength(2);
+      expect(mockGetAllForExport).toHaveBeenCalledTimes(1);
+      expect(mockGetAll).toHaveBeenCalledTimes(listCalls);
+      // The export asks for the register's filters, never a page of them.
+      const [params] = mockGetAllForExport.mock.calls[0];
+      expect(params).not.toHaveProperty('page');
+      expect(params).not.toHaveProperty('limit');
+    });
+
+    it('sends every filter the register applies, tag-key filter included', async () => {
+      window.localStorage.clear();
+      const exportRows = [
+        { id: 'tx-1', transactionDate: '2026-02-01', amount: -50, status: 'UNRECONCILED', payee: null, payeeName: null, category: null, account: { name: 'Checking' }, description: null, tags: [], currencyCode: 'USD', isTransfer: false, isSplit: false, linkedTransaction: null, splits: [] },
+      ];
+      mockGetAll.mockResolvedValue({
+        data: exportRows,
+        pagination: { page: 1, totalPages: 1, total: 1 },
+        startingBalance: 0,
+      });
+      mockGetAllForExport.mockResolvedValue(exportRows);
+
+      await act(async () => render(<TransactionsPage />));
+
+      await waitFor(() => {
+        expect(screen.getByTestId('set-tag-key-filter')).toBeInTheDocument();
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('set-tag-key-filter'));
+        fireEvent.click(screen.getByTestId('set-date-filter'));
+        fireEvent.click(screen.getByTestId('set-tag-filter'));
+      });
+
+      // The register read the same filters, so the export has to match it.
+      await waitFor(() => {
+        expect(mockGetAll).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            tagKey: 'country',
+            tagKeyOp: 'contains',
+            tagKeyValue: 'can',
+            tagIds: ['tag-1'],
+            startDate: '2026-01-01',
+            endDate: '2026-01-31',
+          }),
+        );
+      }, { timeout: 3000 });
+      const listParams = mockGetAll.mock.calls[mockGetAll.mock.calls.length - 1][0];
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('export-btn'));
+      });
+
+      await waitFor(() => {
+        expect(mockGetAllForExport).toHaveBeenCalledTimes(1);
+      });
+      const [params] = mockGetAllForExport.mock.calls[0];
+      expect(params).toEqual(
+        expect.objectContaining({
+          tagKey: 'country',
+          tagKeyOp: 'contains',
+          tagKeyValue: 'can',
+          tagIds: ['tag-1'],
+          startDate: '2026-01-01',
+          endDate: '2026-01-31',
+        }),
+      );
+      // Every filter the list sent, the export sends too: only paging and
+      // ordering belong to the list alone.
+      const { page: _page, limit: _limit, targetTransactionId: _target, sortBy: _sortBy, sortDirection: _sortDirection, ...listFilters } = listParams;
+      expect(params).toEqual(listFilters);
     });
 
     it('shows error toast when no transactions to export', async () => {
@@ -2626,6 +4184,7 @@ describe('TransactionsPage', () => {
         pagination: { page: 1, totalPages: 1, total: 0 },
         startingBalance: 0,
       });
+      mockGetAllForExport.mockResolvedValue([]);
 
       render(<TransactionsPage />);
 
@@ -2658,8 +4217,7 @@ describe('TransactionsPage', () => {
         expect(screen.getByTestId('tx-count')).toHaveTextContent('3 transactions');
       });
 
-      // Now make next call fail (the export call)
-      mockGetAll.mockRejectedValueOnce(new Error('Network error'));
+      mockGetAllForExport.mockRejectedValueOnce(new Error('Network error'));
 
       fireEvent.click(screen.getByTestId('export-btn'));
 
@@ -2680,6 +4238,7 @@ describe('TransactionsPage', () => {
         pagination: { page: 1, totalPages: 1, total: 1 },
         startingBalance: 5000,
       });
+      mockGetAllForExport.mockResolvedValue(exportTransactions);
 
       render(<TransactionsPage />);
 
@@ -2708,6 +4267,7 @@ describe('TransactionsPage', () => {
         pagination: { page: 1, totalPages: 1, total: 1 },
         startingBalance: 0,
       });
+      mockGetAllForExport.mockResolvedValue(sparseTransaction);
 
       render(<TransactionsPage />);
 
@@ -2744,6 +4304,7 @@ describe('TransactionsPage', () => {
         pagination: { page: 1, totalPages: 1, total: 2 },
         startingBalance: 5000,
       });
+      mockGetAllForExport.mockResolvedValue(apiShapedTransactions);
 
       render(<TransactionsPage />);
 
@@ -2778,6 +4339,7 @@ describe('TransactionsPage', () => {
         pagination: { page: 1, totalPages: 1, total: 2 },
         startingBalance: 5000,
       });
+      mockGetAllForExport.mockResolvedValue(transfers);
 
       render(<TransactionsPage />);
 
@@ -2808,6 +4370,7 @@ describe('TransactionsPage', () => {
         pagination: { page: 1, totalPages: 1, total: 1 },
         startingBalance: 5000,
       });
+      mockGetAllForExport.mockResolvedValue(transfers);
 
       render(<TransactionsPage />);
 
@@ -2854,6 +4417,7 @@ describe('TransactionsPage', () => {
         pagination: { page: 1, totalPages: 1, total: 1 },
         startingBalance: 5000,
       });
+      mockGetAllForExport.mockResolvedValue(splitTransaction);
 
       render(<TransactionsPage />);
 
@@ -2897,6 +4461,7 @@ describe('TransactionsPage', () => {
         pagination: { page: 1, totalPages: 1, total: 1 },
         startingBalance: 5000,
       });
+      mockGetAllForExport.mockResolvedValue(splitTransaction);
 
       render(<TransactionsPage />);
 
@@ -2945,6 +4510,7 @@ describe('TransactionsPage', () => {
         pagination: { page: 1, totalPages: 1, total: 1 },
         startingBalance: 5000,
       });
+      mockGetAllForExport.mockResolvedValue(splitTransaction);
 
       render(<TransactionsPage />);
 
@@ -3276,6 +4842,44 @@ describe('TransactionsPage register sorting', () => {
     }
   });
 
+  describe('a kept place on a deep-linked visit (issue #2611)', () => {
+    const target = '11111111-1111-4111-8111-111111111111';
+    let scrollTo: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(() => {
+      clearRetainedScroll();
+      window.history.pushState({}, '', '/transactions');
+      // A place kept under another register: a plain return starts at the top.
+      rememberScroll('/transactions', 900, 'another register');
+      scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    });
+    afterEach(() => {
+      scrollTo.mockRestore();
+      clearRetainedScroll();
+      window.history.pushState({}, '', '/');
+    });
+
+    async function settle() {
+      render(<TransactionsPage />);
+      await waitFor(() => expect(mockGetAll).toHaveBeenCalled());
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      });
+    }
+
+    it('scrolls a plain return to the top', async () => {
+      await settle();
+      expect(scrollTo).toHaveBeenCalledWith(0, 0);
+    });
+
+    it('leaves the page to the linked row, which scrolls itself into view', async () => {
+      mockSearchParams.value = `targetTransactionId=${target}`;
+      await settle();
+      expect(mockGetAll.mock.calls.some(([params]: any[]) => params.targetTransactionId === target)).toBe(true);
+      expect(scrollTo).not.toHaveBeenCalled();
+    });
+  });
+
   it('reads the register once for a deep link that arrives in the URL', async () => {
     // A `targetTransactionId` in the mount URL is not a filter change, so it
     // takes the loader's undebounced branch: nothing coalesces a second read
@@ -3446,5 +5050,317 @@ describe('TransactionsPage register sorting', () => {
       `${mockTransactions.length} transactions`,
     );
     expect(screen.getByTestId('balance-withheld')).toHaveTextContent('none');
+  });
+});
+
+describe('TransactionsPage Quick Add', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetAll.mockResolvedValue({ data: [], pagination: { page: 1, totalPages: 1, total: 0 } });
+    mockGetAllScheduled.mockResolvedValue([]);
+    mockGetAllForExport.mockResolvedValue([]);
+    // The server count of the rows a bulk command acts on (INV-REGISTER-002).
+    mockCountBulkSelection.mockImplementation(async (selection: any) =>
+      selection.mode === 'ids' ? selection.transactionIds.length : 1,
+    );
+    mockGetSummary.mockResolvedValue({ totalIncome: 0, totalExpenses: 0, netCashFlow: 0, transactionCount: 0 });
+    mockGetAllAccounts.mockResolvedValue(mockAccounts);
+    mockGetAllCategories.mockResolvedValue(mockCategories);
+    mockGetAllPayees.mockResolvedValue(mockPayees);
+    mockGetDailyBalances.mockResolvedValue([]);
+    mockGetMonthlyTotals.mockResolvedValue([]);
+    mockRealFormModal.value = true;
+    mockSearchParams.value = '';
+    useCommandPaletteStore.setState(useCommandPaletteStore.getInitialState(), true);
+  });
+
+  /** The tab bar's width (below `xl`), where the + is the page's add button. */
+  const withTabBar = () => {
+    const original = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === '(max-width: 1279px)',
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })) as unknown as typeof window.matchMedia;
+    return () => {
+      window.matchMedia = original;
+    };
+  };
+
+  async function renderPage() {
+    await act(async () => {
+      render(<TransactionsPage />);
+    });
+    await waitFor(() => expect(screen.getByText('+ New Transaction')).toBeInTheDocument());
+  }
+
+  it('offers Quick Add beside New Transaction, and opens it', async () => {
+    await renderPage();
+    expect(screen.queryByTestId('dynamic-quick-add')).not.toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Quick Add' }));
+    });
+    expect(screen.getByTestId('dynamic-quick-add')).toHaveAttribute('data-initial-text', '');
+    expect(screen.queryByTestId('dynamic-transaction-form')).not.toBeInTheDocument();
+  });
+
+  it('draws the header Quick Add only where New Transaction is drawn, from xl up', async () => {
+    // Below xl the tab bar's + opens Quick Add, and PageHeader draws `actions`
+    // full width at every width: the button belongs in the slot it hides there.
+    await renderPage();
+    const desktopOnly = screen.getByTestId('page-header-primary-action');
+    expect(within(desktopOnly).getByRole('button', { name: 'Quick Add' })).toBeInTheDocument();
+    expect(within(desktopOnly).getByText('+ New Transaction')).toBeInTheDocument();
+    expect(screen.queryByTestId('page-header-actions')).not.toBeInTheDocument();
+  });
+
+  describe('Back to report (issue #3061)', () => {
+    afterEach(() => act(() => resetReportReturn()));
+
+    it('offers the way back left of Quick Add, at every width, when a report drilled in', async () => {
+      useReportReturnStore.setState({
+        origin: { href: '/reports/cash-flow', path: '/reports/cash-flow', scrollY: 0, values: new Map() },
+      });
+      await renderPage();
+      const back = within(screen.getByTestId('page-header-actions')).getByRole('button', {
+        name: 'Back to report',
+      });
+      const quickAdd = screen.getByRole('button', { name: 'Quick Add' });
+      expect(back.compareDocumentPosition(quickAdd) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it('draws no button, and no action row, on a visit no report drilled into', async () => {
+      await renderPage();
+      expect(screen.queryByRole('button', { name: 'Back to report' })).not.toBeInTheDocument();
+      expect(screen.queryByTestId('page-header-actions')).not.toBeInTheDocument();
+    });
+  });
+
+  it('runs Quick Add from the + below xl', async () => {
+    const restore = withTabBar();
+    try {
+      await renderPage();
+      const action = useMobileAddActionStore.getState().action;
+      expect(action?.label).toBe('Quick Add');
+      await act(async () => {
+        action?.run();
+      });
+      expect(screen.getByTestId('dynamic-quick-add')).toBeInTheDocument();
+    } finally {
+      restore();
+    }
+  });
+
+  it('runs New Transaction from the + below xl when the reader chose the form for it', async () => {
+    mockPreferences.value = { ...DEFAULT_MOCK_PREFERENCES, viewDefaults: { mobileAddOpens: 'fullForm' } };
+    const restore = withTabBar();
+    try {
+      await renderPage();
+      const action = useMobileAddActionStore.getState().action;
+      expect(action?.label).toBe('New Transaction');
+      await act(async () => {
+        action?.run();
+      });
+      expect(screen.queryByTestId('dynamic-quick-add')).not.toBeInTheDocument();
+      expect(screen.getByTestId('dynamic-transaction-form')).toBeInTheDocument();
+    } finally {
+      restore();
+      mockPreferences.value = undefined;
+    }
+  });
+
+  it('runs Quick Add from the + below xl when the reader chose it outright', async () => {
+    mockPreferences.value = { ...DEFAULT_MOCK_PREFERENCES, viewDefaults: { mobileAddOpens: 'quickAdd' } };
+    const restore = withTabBar();
+    try {
+      await renderPage();
+      expect(useMobileAddActionStore.getState().action?.label).toBe('Quick Add');
+    } finally {
+      restore();
+      mockPreferences.value = undefined;
+    }
+  });
+
+  it('opens Quick Add on an empty line for the + of a page with nothing of its own to add', async () => {
+    // MobileTabBar's fallback: `startQuickAdd('')` on the way here.
+    useCommandPaletteStore.getState().requestQuickAdd('');
+    await renderPage();
+    expect(screen.getByTestId('dynamic-quick-add')).toHaveAttribute('data-initial-text', '');
+    expect(useCommandPaletteStore.getState().quickAddRequest).toBeNull();
+    expect(screen.queryByTestId('dynamic-transaction-form')).not.toBeInTheDocument();
+  });
+
+  it('keeps New Transaction on the + while another tour runs', async () => {
+    // The introduction walks the New Transaction form from the +.
+    mockPreferences.value = { ...DEFAULT_MOCK_PREFERENCES, viewDefaults: { mobileAddOpens: 'quickAdd' } };
+    const restore = withTabBar();
+    useTourStore.getState().startTour(INTRO_TOUR);
+    try {
+      await renderPage();
+      const action = useMobileAddActionStore.getState().action;
+      expect(action?.label).toBe('New Transaction');
+      expect(action?.tourAnchor).toBe(TOUR_ANCHORS.transactionsNewButton);
+    } finally {
+      act(() => useTourStore.setState({ active: null }));
+      restore();
+      mockPreferences.value = undefined;
+    }
+  });
+
+  it('runs Quick Add from the + during the Quick Add tour, even when the reader chose the form', async () => {
+    mockPreferences.value = { ...DEFAULT_MOCK_PREFERENCES, viewDefaults: { mobileAddOpens: 'fullForm' } };
+    const restore = withTabBar();
+    useTourStore.getState().startTour(QUICK_ADD_TOUR);
+    try {
+      await renderPage();
+      const action = useMobileAddActionStore.getState().action;
+      expect(action?.label).toBe('Quick Add');
+      // The + stands in for the header button the tour's step points at.
+      expect(action?.tourAnchor).toBe(TOUR_ANCHORS.quickAddButton);
+      await act(async () => {
+        action?.run();
+      });
+      expect(screen.getByTestId('dynamic-quick-add')).toBeInTheDocument();
+    } finally {
+      act(() => useTourStore.setState({ active: null }));
+      restore();
+      mockPreferences.value = undefined;
+    }
+  });
+
+  it('keeps New Transaction on the + for a delegate during the Quick Add tour', async () => {
+    mockActing.actingAsUserId = 'owner-1';
+    const restore = withTabBar();
+    useTourStore.getState().startTour(QUICK_ADD_TOUR);
+    try {
+      await renderPage();
+      expect(useMobileAddActionStore.getState().action?.label).toBe('New Transaction');
+    } finally {
+      act(() => useTourStore.setState({ active: null }));
+      restore();
+    }
+  });
+
+  it('marks the header Quick Add for the tour', async () => {
+    await renderPage();
+    expect(screen.getByRole('button', { name: 'Quick Add' })).toHaveAttribute(
+      'data-tour-id',
+      TOUR_ANCHORS.quickAddButton,
+    );
+  });
+
+  it('keeps New Transaction on a desktop pinned +', async () => {
+    await renderPage();
+    expect(useMobileAddActionStore.getState().action?.label).toBe('New Transaction');
+  });
+
+  it('offers neither entry point to an acting delegate', async () => {
+    mockActing.actingAsUserId = 'owner-1';
+    const restore = withTabBar();
+    try {
+      await renderPage();
+      expect(screen.queryByRole('button', { name: 'Quick Add' })).not.toBeInTheDocument();
+      const action = useMobileAddActionStore.getState().action;
+      expect(action?.label).toBe('New Transaction');
+      await act(async () => {
+        action?.run();
+      });
+      expect(screen.queryByTestId('dynamic-quick-add')).not.toBeInTheDocument();
+      expect(screen.getByTestId('dynamic-transaction-form')).toBeInTheDocument();
+    } finally {
+      restore();
+    }
+  });
+
+  it('hands Full Form to New Transaction with the entry as its draft', async () => {
+    await renderPage();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Quick Add' }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('quick-add-full-form'));
+    });
+    expect(screen.queryByTestId('dynamic-quick-add')).not.toBeInTheDocument();
+    const form = await screen.findByTestId('dynamic-transaction-form', {}, { timeout: 2000 });
+    expect(JSON.parse(form.getAttribute('data-draft') ?? '{}')).toEqual({
+      mode: 'normal',
+      accountId: 'acc-1',
+      amount: -20,
+      payeeName: 'Corner Cafe',
+    });
+  });
+
+  it('gives a New Transaction opened afterwards no draft', async () => {
+    await renderPage();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Quick Add' }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('quick-add-full-form'));
+    });
+    await screen.findByTestId('dynamic-transaction-form', {}, { timeout: 2000 });
+    await act(async () => {
+      fireEvent.click(screen.getByText('+ New Transaction'));
+    });
+    expect(screen.getByTestId('dynamic-transaction-form')).toHaveAttribute('data-draft', '');
+  });
+
+  it('reads the line against the account the register is narrowed to', async () => {
+    mockSearchParams.value = 'accountIds=acc-1';
+    await renderPage();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Quick Add' }));
+    });
+    expect(screen.getByTestId('dynamic-quick-add')).toHaveAttribute('data-context-account', 'acc-1');
+  });
+
+  it('sends no account context while the register shows every account', async () => {
+    await renderPage();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Quick Add' }));
+    });
+    expect(screen.getByTestId('dynamic-quick-add')).toHaveAttribute('data-context-account', '');
+  });
+
+  it('opens Quick Add for a palette request that arrives while the register is showing', async () => {
+    await renderPage();
+    expect(screen.queryByTestId('dynamic-quick-add')).not.toBeInTheDocument();
+    await act(async () => {
+      useCommandPaletteStore.getState().requestQuickAdd('12 tim hortons');
+    });
+    expect(screen.getByTestId('dynamic-quick-add')).toHaveAttribute('data-initial-text', '12 tim hortons');
+    expect(useCommandPaletteStore.getState().quickAddRequest).toBeNull();
+  });
+
+  it('drops a palette request that reaches an acting delegate', async () => {
+    mockActing.actingAsUserId = 'owner-1';
+    useCommandPaletteStore.getState().requestQuickAdd('84.37 loblaws');
+    await renderPage();
+    expect(screen.queryByTestId('dynamic-quick-add')).not.toBeInTheDocument();
+    expect(useCommandPaletteStore.getState().quickAddRequest).toBeNull();
+  });
+
+  it('opens Quick Add with the line a palette request carries, and consumes it', async () => {
+    useCommandPaletteStore.getState().requestQuickAdd('84.37 loblaws');
+    await renderPage();
+    expect(screen.getByTestId('dynamic-quick-add')).toHaveAttribute('data-initial-text', '84.37 loblaws');
+    expect(useCommandPaletteStore.getState().quickAddRequest).toBeNull();
+  });
+
+  it('refreshes the register after a save', async () => {
+    await renderPage();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Quick Add' }));
+    });
+    const loads = mockGetAll.mock.calls.length;
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('quick-add-saved'));
+    });
+    await waitFor(() => expect(mockGetAll.mock.calls.length).toBeGreaterThan(loads));
   });
 });

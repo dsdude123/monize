@@ -1,8 +1,11 @@
 'use client';
 
-import { useState, useMemo, useRef } from 'react';
+import { buildReportRegisterHref } from '@/lib/transactions-href';
+import { amountWithShare, reportBreakdownShare } from '@/lib/report-breakdown-share';
+import { useMemo, useRef } from 'react';
+import { useReportState } from '@/hooks/useReportState';
 import { Skeleton } from '@/components/ui/LoadingSkeleton';
-import { useRouter } from 'next/navigation';
+import { useReportRouter } from '@/hooks/useReportRouter';
 import {
   PieChart,
   Pie,
@@ -25,7 +28,8 @@ import { useTaggedFunding } from '@/hooks/useTaggedFunding';
 import { incomeFundsEntry } from '@/lib/income-by-source-funds';
 import { IncomeSourceItem } from '@/types/built-in-reports';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
-import { useDateRange } from '@/hooks/useDateRange';
+import { useReportPeriod } from '@/hooks/useReportPeriod';
+import { REPORT_RANGES_MONTHLY } from '@/lib/report-period';
 import { useReportData } from '@/hooks/useReportData';
 import { useSortableTable, compareValues } from '@/hooks/useSortableTable';
 import { DateRangeSelector } from '@/components/ui/DateRangeSelector';
@@ -33,6 +37,7 @@ import { ChartViewToggle } from '@/components/ui/ChartViewToggle';
 import { DonutCenterTotal } from '@/components/ui/DonutCenterTotal';
 import { ChartLegend } from '@/components/ui/ChartLegend';
 import { ReportToolbarActions } from '@/components/reports/ReportToolbarActions';
+import { ReportToolbar } from '@/components/reports/ReportToolbar';
 import { SortableHeader } from '@/components/ui/SortableHeader';
 import { CAPTION_CLASS, CellLabel, PHONE_HEADER_CLASS } from '@/components/ui/Table';
 import type {
@@ -43,13 +48,16 @@ import { INTERACTIVE_ROW_FOCUS_CLASS, activateOnKey } from '@/components/ui/inte
 import { ChartTooltipPanel } from '@/components/reports/ChartTooltip';
 import { ReportError } from '@/components/reports/ReportError';
 import { PartialTotal } from '@/components/ui/PartialTotal';
-import { isComplete, reportTotal } from '@/lib/currency-total';
+import { combineTotals, isComplete, reportTotal } from '@/lib/currency-total';
 import { CHART_COLOURS_INCOME } from '@/lib/chart-colours';
 import { chartColors } from '@/lib/chart-colors';
 import { exportToCsv } from '@/lib/csv-export';
+import { partialDataNoticeText } from '@/components/reports/PartialDataNotice';
 import type { ChartDatum } from '@/types/chart';
 import { useTranslations } from 'next-intl';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { CHART_BAR_RADIUS_HORIZONTAL, CHART_GRID_PROPS_HORIZONTAL_BARS } from '@/lib/chart-style';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 type IncomeSourceSortField = 'name' | 'value' | 'percentage';
 
@@ -58,6 +66,8 @@ type ChartDataItem = ChartDatum & {
   colour: string;
   /** The funding entry: a transfer figure, never an income source (spec 11.3). */
   isTagged?: boolean;
+  /** The server's share of the income; absent on the funding entry and from an older backend. */
+  percentage?: number | null;
 };
 
 const ACCOUNTS_STORAGE_KEY = 'monize-reports-income-by-source-accounts';
@@ -118,7 +128,9 @@ const IDENTITY_CELL =
 
 interface IncomeSourceTooltipProps {
   active?: boolean;
-  payload?: Array<{ payload: { id: string; name: string; value: number; isTagged?: boolean } }>;
+  payload?: Array<{
+    payload: { id: string; name: string; value: number; isTagged?: boolean; percentage?: number | null };
+  }>;
   totalIncome: number;
   formatCurrency: (value: number) => string;
   formatPercent: (value: number, decimals?: number) => string;
@@ -136,14 +148,14 @@ function IncomeSourceTooltip({
 }: IncomeSourceTooltipProps) {
   if (!active || !payload || !payload.length) return null;
   const data = payload[0].payload;
-  const percentage = totalIncome > 0 ? (data.value / totalIncome) * 100 : 0;
+  const percentage = reportBreakdownShare(data, totalIncome);
   return (
     <ChartTooltipPanel>
       <p className="font-medium text-gray-900 dark:text-gray-100">{data.name}</p>
       <p className="text-gray-600 dark:text-gray-400">
         {data.isTagged === true
           ? `${formatCurrency(data.value)} (${notIncomeLabel})`
-          : `${formatCurrency(data.value)} (${formatPercent(percentage, 1)})`}
+          : amountWithShare(formatCurrency(data.value), percentage, formatPercent)}
       </p>
     </ChartTooltipPanel>
   );
@@ -151,12 +163,12 @@ function IncomeSourceTooltip({
 
 export function IncomeBySourceReport() {
   const t = useTranslations('reports');
-  const router = useRouter();
+  const router = useReportRouter();
   const chartRef = useRef<HTMLDivElement>(null);
   const { formatCurrencyCompact: formatCurrency, formatPercent, defaultCurrency } = useNumberFormat();
   const tCommon = useTranslations('common');
-  const { dateRange, setDateRange, startDate, setStartDate, endDate, setEndDate, resolvedRange, isValid } = useDateRange({ defaultRange: '1y', alignment: 'day' });
-  const [viewType, setViewType] = useState<'pie' | 'bar' | 'table'>('pie');
+  const { dateRange, setDateRange, startDate, setStartDate, endDate, setEndDate, resolvedRange, isValid, periodNav } = useReportPeriod({ defaultRange: '1y' });
+  const [selectedView, setViewType] = useReportState<'pie' | 'bar' | 'table'>('view', 'pie');
   const { sortField, sortDirection, handleSort } = useSortableTable<IncomeSourceSortField>(
     'reports.income-by-source.table.sort',
     { field: 'value', direction: 'desc' },
@@ -208,6 +220,7 @@ export function IncomeBySourceReport() {
         name: item.categoryName,
         value: item.total,
         colour,
+        percentage: item.percentage,
       };
     });
   }, [response]);
@@ -244,6 +257,9 @@ export function IncomeBySourceReport() {
     () => (taggedItem ? [...chartData, taggedItem] : chartData),
     [chartData, taggedItem],
   );
+  const hasShares = chartData.every((item) => item.percentage !== null);
+  const canDrawPie = hasShares && plotData.every((item) => item.value >= 0);
+  const viewType = selectedView === 'pie' && !canDrawPie ? 'table' : selectedView;
   const fundsFigures: FundsFigure[] = fundsEntry
     ? [
         { key: 'income', label: t('tagBreakdown.fundsIncome'), value: totalIncome, kind: 'money', tone: 'green' },
@@ -264,9 +280,9 @@ export function IncomeBySourceReport() {
           comparison = compareValues(a.value, b.value);
           break;
         case 'percentage': {
-          const pa = totalIncome > 0 ? (a.value / totalIncome) * 100 : 0;
-          const pb = totalIncome > 0 ? (b.value / totalIncome) * 100 : 0;
-          comparison = compareValues(pa, pb);
+          const pa = reportBreakdownShare(a, totalIncome);
+          const pb = reportBreakdownShare(b, totalIncome);
+          comparison = compareValues(pa ?? a.value, pb ?? b.value);
           break;
         }
       }
@@ -301,10 +317,10 @@ export function IncomeBySourceReport() {
       if (item.isTagged) {
         return { color: item.colour, label: `${item.name} - ${formatCurrency(item.value)}` };
       }
-      const percentage = totalIncome > 0 ? (item.value / totalIncome) * 100 : 0;
+      const percentage = reportBreakdownShare(item, totalIncome);
       return {
         color: item.colour,
-        label: `${item.name} - ${formatCurrency(item.value)} (${formatPercent(percentage, 1)})`,
+        label: `${item.name} - ${amountWithShare(formatCurrency(item.value), percentage, formatPercent)}`,
       };
     });
 
@@ -332,8 +348,8 @@ export function IncomeBySourceReport() {
   const handleExportCsv = () => {
     const headers = [t('incomeBySource.colSource'), t('incomeBySource.colAmount'), t('incomeBySource.colPercentOfTotal')];
     const rows = sortedTableData.map((item) => {
-      const percentage = totalIncome > 0 ? (item.value / totalIncome) * 100 : 0;
-      return [item.name, item.value, formatPercent(percentage, 2)];
+      const percentage = reportBreakdownShare(item, totalIncome);
+      return [item.name, item.value, percentage === null ? '' : formatPercent(percentage, 2)];
     });
     // The funding rows follow the sources with an empty share: they are not income.
     const fundsRows = fundsEntry
@@ -342,51 +358,65 @@ export function IncomeBySourceReport() {
           [t('tagBreakdown.fundsAvailable'), fundsEntry.availableFunds, ''],
         ]
       : [];
-    exportToCsv('income-by-source', headers, [...rows, ...fundsRows]);
+    // Shares are over the known subtotal; the file says so, as the screen does.
+    const note = partialDataNoticeText(t, {
+      // The funding rows carry their own completeness; the note covers all of them.
+      ...combineTotals(fundsEntry ? [incomeTotal, fundsEntry.entryTotal, fundsEntry.availableTotal] : [incomeTotal], fundsEntry ? [1, 1, 1] : [1]),
+      displayCurrency: reportingCurrency,
+    });
+    exportToCsv('income-by-source', headers, [...rows, ...fundsRows, ...(note ? [[], [note]] : [])]);
   };
 
   const handleCategoryClick = (categoryId: string) => {
     if (categoryId) {
       const { start, end } = resolvedRange;
-      router.push(`/transactions?categoryId=${categoryId}&startDate=${start}&endDate=${end}`);
+      router.push(buildReportRegisterHref(selectedAccountIds, { categoryId, startDate: start, endDate: end }));
     }
   };
 
   return (
     <div className="space-y-6">
       {/* Controls -- always rendered so focus inside DateInput survives reloads */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
-        <div className="flex flex-wrap gap-4 items-center justify-between">
-          <ReportAccountMultiSelect
-            accounts={scope.offeredAccounts}
-            value={selectedAccountIds}
-            onChange={scope.setSelectedAccountIds}
-            filter={nonInvestmentAccounts}
-          />
-          <DateRangeSelector
-            ranges={['1m', '3m', '6m', '1y', 'ytd']}
-            value={dateRange}
-            onChange={setDateRange}
-            showCustom
-            customStartDate={startDate}
-            onCustomStartDateChange={setStartDate}
-            customEndDate={endDate}
-            onCustomEndDateChange={setEndDate}
-          />
-          <TaggedFundsControls filter={fundsFilter} />
-          <div className="flex items-center gap-4">
+      <div className={`${CARD_CLASS} p-4`}>
+        <ReportToolbar
+          account={
+            <ReportAccountMultiSelect
+              accounts={scope.offeredAccounts}
+              value={selectedAccountIds}
+              onChange={scope.setSelectedAccountIds}
+              filter={nonInvestmentAccounts}
+            />
+          }
+          dateRange={
+            <DateRangeSelector
+              ranges={REPORT_RANGES_MONTHLY}
+              value={dateRange}
+              onChange={setDateRange}
+              periodNav={periodNav}
+              showCustom
+              customStartDate={startDate}
+              onCustomStartDateChange={setStartDate}
+              customEndDate={endDate}
+              onCustomEndDateChange={setEndDate}
+            />
+          }
+          view={
             <ChartViewToggle
               value={viewType}
               onChange={(v) => setViewType(v as 'pie' | 'bar' | 'table')}
-              options={['pie', 'bar', 'table']}
+              options={canDrawPie ? ['pie', 'bar', 'table'] : ['bar', 'table']}
             />
-          </div>
-          <ReportToolbarActions
-            onExportPdf={handleExportPdf}
-            onExportCsv={handleExportCsv}
-            disabled={isLoading || !!error || chartData.length === 0}
-          />
-        </div>
+          }
+          actions={
+            <ReportToolbarActions
+              onExportPdf={handleExportPdf}
+              onExportCsv={handleExportCsv}
+              disabled={isLoading || !!error || chartData.length === 0}
+            />
+          }
+        >
+          <TaggedFundsControls filter={fundsFilter} />
+        </ReportToolbar>
       </div>
 
       {fundsFilter.include && (
@@ -403,7 +433,7 @@ export function IncomeBySourceReport() {
       {/* Chart -- loading and error render here rather than in place of the
           whole report, so the controls above (and the date field being typed
           into) stay mounted across a reload. */}
-      <div ref={chartRef} className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 px-2 py-4 sm:p-6">
+      <div ref={chartRef} className={`${CARD_CLASS} px-2 py-4 sm:p-6`}>
         {error ? (
           <ReportError onRetry={reload} />
         ) : isLoading ? (
@@ -481,7 +511,7 @@ export function IncomeBySourceReport() {
                 </thead>
                 <tbody role="rowgroup" className="block divide-y divide-gray-200 dark:divide-gray-700 sm:table-row-group">
                   {sortedTableData.map((item) => {
-                    const percentage = totalIncome > 0 ? (item.value / totalIncome) * 100 : 0;
+                    const percentage = reportBreakdownShare(item, totalIncome);
                     // The row is the click target where it names a category, so
                     // it is also a KEYBOARD target there (WCAG 2.1.1) --
                     // `tabIndex`, the focus ring and the key handler only when
@@ -526,7 +556,7 @@ export function IncomeBySourceReport() {
                             track; the caption wraps, the value never does. */}
                         <td role="cell" className={`${CELL_PLACEMENT.percentage} text-gray-600 dark:text-gray-400 ${FIGURE_CELL}`}>
                           <CellLabel className={CAPTION_CLASS}>{columns.percentage.label}</CellLabel>
-                          {formatPercent(percentage, 1)}
+                          {percentage === null ? '—' : formatPercent(percentage, 1)}
                         </td>
                       </tr>
                     );
@@ -573,7 +603,7 @@ export function IncomeBySourceReport() {
                     </td>
                     <td role="cell" className={`${CELL_PLACEMENT.percentage} font-bold text-gray-900 dark:text-gray-100 ${FIGURE_CELL}`}>
                       <CellLabel className={CAPTION_CLASS}>{columns.percentage.label}</CellLabel>
-                      100%
+                      {hasShares ? formatPercent(100, 0) : '—'}
                     </td>
                   </tr>
                 </tfoot>
@@ -623,11 +653,11 @@ export function IncomeBySourceReport() {
               <div className="h-96">
                 <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                   <BarChart data={plotData} layout="vertical" margin={{ left: 10 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke={chartColors.grid} />
+                    <CartesianGrid {...CHART_GRID_PROPS_HORIZONTAL_BARS} />
                     <XAxis type="number" tickFormatter={(value) => formatCurrency(value)} />
                     <YAxis type="category" dataKey="name" tick={{ fontSize: 12 }} width={80} />
                     <Tooltip content={<IncomeSourceTooltip totalIncome={totalIncome} formatCurrency={formatCurrency} formatPercent={formatPercent} notIncomeLabel={t('tagBreakdown.notIncome')} />} />
-                    <Bar
+                    <Bar radius={CHART_BAR_RADIUS_HORIZONTAL}
                       dataKey="value"
                       cursor="pointer"
                       onClick={(data) => data.id && handleCategoryClick(data.id)}
@@ -646,14 +676,14 @@ export function IncomeBySourceReport() {
               className="mt-6"
               columnsClassName="sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4"
               items={plotData.map((item, index) => {
-                const percentage = totalIncome > 0 ? (item.value / totalIncome) * 100 : 0;
+                const percentage = reportBreakdownShare(item, totalIncome);
                 return {
                   key: String(index),
                   name: item.name,
                   color: item.colour,
                   detail: item.isTagged
                     ? `${formatCurrency(item.value)} (${t('tagBreakdown.notIncome')})`
-                    : `${formatCurrency(item.value)} (${formatPercent(percentage, 1)})`,
+                    : amountWithShare(formatCurrency(item.value), percentage, formatPercent),
                   onClick: () => handleCategoryClick(item.id),
                   disabled: !item.id,
                 };

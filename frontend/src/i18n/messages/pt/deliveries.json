@@ -1,0 +1,138 @@
+{
+  "title": "Entrega",
+  "none": "Esta compra não está a ser acompanhada.",
+  "loadFailed": "Não foi possível carregar o estado da entrega.",
+  "package": "Encomenda {number}",
+  "trackingNumber": "Número de rastreio {number}",
+  "carrier": "Transportadora {carrier}",
+  "noPayee": "—",
+  "status": {
+    "order_received": "Pedido recebido",
+    "ready_to_ship": "Pronto para envio",
+    "picked_up": "Recolhido",
+    "in_transit": "Em trânsito",
+    "out_for_delivery": "Em distribuição",
+    "delivered": "Entregue"
+  },
+  "badge": {
+    "partial": "{delivered} de {count} entregues",
+    "ariaLabel": "Entrega: {label}"
+  },
+  "stepper": {
+    "reached": " (atingido)",
+    "notReached": " (não atingido)"
+  },
+  "duration": {
+    "days": "{days} d {hours} h",
+    "hours": "{hours} h {minutes} min",
+    "minutes": "{minutes} min",
+    "lessThanMinute": "Menos de 1 min"
+  },
+  "source": {
+    "email": "E-mail",
+    "ai": "Lido pela IA a partir de um e-mail",
+    "manual": "Adicionado manualmente"
+  },
+  "form": {
+    "status": "Estado",
+    "occurredAt": "Data e hora",
+    "occurredAtHelp": "Deixe a data e a hora vazias para usar o momento atual.",
+    "trackingNumber": "Número de rastreio (opcional)",
+    "carrier": "Transportadora (opcional)",
+    "cancel": "Cancelar"
+  },
+  "actions": {
+    "track": "Acompanhar entrega",
+    "startTracking": "Iniciar acompanhamento",
+    "update": "Atualizar estado",
+    "saveStatus": "Guardar estado",
+    "stop": "Parar acompanhamento"
+  },
+  "events": {
+    "title": "Eventos de entrega",
+    "remove": "Remover o evento {status}",
+    "removeTitle": "Remover este evento",
+    "timeIn": "{duration} em {status}"
+  },
+  "stopDialog": {
+    "title": "Parar o acompanhamento?",
+    "message": "Esta encomenda já não é acompanhada. Os eventos lidos de e-mails são postos de parte e os eventos que adicionou manualmente são eliminados.",
+    "confirm": "Parar acompanhamento"
+  },
+  "toasts": {
+    "tracking": "A acompanhar esta entrega",
+    "trackFailed": "Não foi possível iniciar o acompanhamento",
+    "updated": "Estado atualizado",
+    "updateFailed": "Não foi possível atualizar o estado",
+    "stopped": "Acompanhamento parado",
+    "stopFailed": "Não foi possível parar o acompanhamento",
+    "eventRemoved": "Evento removido",
+    "eventRemoveFailed": "Não foi possível remover o evento"
+  },
+  "tab": {
+    "loadFailed": "Não foi possível carregar as suas entregas.",
+    "packages": {
+      "title": "Encomendas",
+      "tabsLabel": "Encomendas atuais ou anteriores",
+      "current": "Atuais",
+      "past": "Anteriores",
+      "emptyCurrent": "Nenhuma encomenda a caminho.",
+      "emptyPast": "Sem entregas anteriores."
+    },
+    "empty": {
+      "title": "Ainda não há encomendas acompanhadas",
+      "description": "O Monize acompanha uma compra automaticamente assim que um e-mail de envio na sua caixa de correio lhe corresponder. Guarde o número do pedido no Número de Referência da transação para que os e-mails a possam encontrar."
+    },
+    "summary": {
+      "label": "Resumo das entregas",
+      "awaitingShipment": "A aguardar envio",
+      "inTransit": "Em trânsito",
+      "outForDelivery": "Em distribuição",
+      "deliveredRecently": "Entregues, últimos {days} dias",
+      "needsAttention": "Requer atenção",
+      "needsAttentionHint": "{stale} sem atualização recente, {unmatched} sem associação",
+      "needsAttentionUnknown": "Não foi possível carregar os e-mails sem associação.",
+      "atLeast": "{count}+"
+    },
+    "statusChart": {
+      "title": "Encomendas a caminho por estado",
+      "label": "Encomendas a caminho, por estado",
+      "total": "A caminho",
+      "value": "{count, plural, one {# encomenda} other {# encomendas}} ({share})",
+      "empty": "Neste momento não há nada a caminho."
+    },
+    "timeChart": {
+      "title": "Tempo médio em cada estado",
+      "subtitle": "Com base {count, plural, one {na sua última encomenda entregue} other {nas suas últimas # encomendas entregues}}.",
+      "toDeliver": "Do pedido à porta: {days} dias em média",
+      "days": "{days} dias",
+      "samples": "{count, plural, one {Medido em # encomenda} other {Medido em # encomendas}}",
+      "empty": "Depois de uma encomenda ser entregue, o tempo que passou em cada estado aparece aqui."
+    },
+    "totalTime": {
+      "delivered": "Entregue em {duration}",
+      "onTheWay": "A caminho há {duration}"
+    },
+    "noRecentUpdate": "Sem atualização recente",
+    "openTransaction": "Abrir a transação de {payee}",
+    "progressLabel": "Progresso da encomenda de {payee}",
+    "unmatched": {
+      "title": "E-mails por associar",
+      "description": "E-mails de entrega que não foi possível associar a uma compra.",
+      "empty": "Sem e-mails de entrega por associar.",
+      "loadFailed": "Não foi possível carregar os e-mails por associar.",
+      "from": "De {sender}",
+      "reads": "Interpretado como {status}",
+      "chooseLabel": "Compra a associar",
+      "choosePlaceholder": "Escolha uma compra",
+      "candidate": "{payee}, {date}, {amount}",
+      "noCandidates": "Sem compras prováveis",
+      "link": "Associar",
+      "dismiss": "Ignorar",
+      "linked": "E-mail associado à compra",
+      "linkFailed": "Não foi possível associar o e-mail",
+      "dismissed": "E-mail ignorado",
+      "dismissFailed": "Não foi possível ignorar o e-mail"
+    }
+  }
+}

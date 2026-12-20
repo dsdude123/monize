@@ -10,6 +10,7 @@ import {
   IsUUID,
   IsInt,
   MaxLength,
+  MinLength,
   Min,
   Max,
   IsObject,
@@ -26,6 +27,20 @@ import {
   RolloverType,
   CategoryGroup,
 } from "../entities/budget-category.entity";
+import { CreateBudgetBucketDto } from "./create-budget-bucket.dto";
+import { CreateFloatLineDto } from "./create-float-line.dto";
+
+/** A bucket of the wizard request: a create-bucket body plus a request-local key. */
+export class ApplyBudgetBucketDto extends CreateBudgetBucketDto {
+  @ApiProperty({
+    description:
+      "Client-chosen key, unique in the request; lines name their bucket by it",
+  })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(40)
+  key: string;
+}
 
 export class ApplyBudgetCategoryDto {
   @ApiPropertyOptional({
@@ -65,6 +80,15 @@ export class ApplyBudgetCategoryDto {
   isIncome?: boolean;
 
   @ApiPropertyOptional({
+    description:
+      "Also count every subcategory no closer line covers (a category line only)",
+    default: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  includeSubcategories?: boolean;
+
+  @ApiPropertyOptional({
     description: "Category group for 50/30/20 strategy",
     enum: CategoryGroup,
   })
@@ -73,7 +97,7 @@ export class ApplyBudgetCategoryDto {
   categoryGroup?: CategoryGroup;
 
   @ApiPropertyOptional({
-    description: "Rollover type for unused budget",
+    description: "Rollover setting (expense lines carry the signed balance)",
     enum: RolloverType,
     default: RolloverType.NONE,
   })
@@ -82,7 +106,7 @@ export class ApplyBudgetCategoryDto {
   rolloverType?: RolloverType;
 
   @ApiPropertyOptional({
-    description: "Maximum rollover accumulation",
+    description: "Maximum positive rollover",
   })
   @IsOptional()
   @IsNumber()
@@ -132,6 +156,15 @@ export class ApplyBudgetCategoryDto {
   @Min(0)
   @Max(1000)
   sortOrder?: number;
+
+  @ApiPropertyOptional({
+    description: "Key of a bucket in this request; not for an income line",
+  })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(40)
+  bucketKey?: string;
 }
 
 export class ApplyGeneratedBudgetDto {
@@ -213,4 +246,25 @@ export class ApplyGeneratedBudgetDto {
   @ValidateNested({ each: true })
   @Type(() => ApplyBudgetCategoryDto)
   categories: ApplyBudgetCategoryDto[];
+
+  @ApiPropertyOptional({
+    description: "Buckets of a Bucket-strategy budget (at most 12)",
+    type: [ApplyBudgetBucketDto],
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(12)
+  @ValidateNested({ each: true })
+  @Type(() => ApplyBudgetBucketDto)
+  buckets?: ApplyBudgetBucketDto[];
+
+  @ApiPropertyOptional({
+    description:
+      "The budget's float: an amount for the spending no line counts (docs/specs/budget-float-line.md)",
+    type: CreateFloatLineDto,
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => CreateFloatLineDto)
+  float?: CreateFloatLineDto;
 }

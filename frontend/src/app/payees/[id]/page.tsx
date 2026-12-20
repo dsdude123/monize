@@ -1,8 +1,12 @@
 'use client';
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useFinancialToday } from '@/hooks/useFinancialToday';
+import { format, subDays } from 'date-fns';
+import { rangeAnchor } from '@/lib/date-range';
 import dynamic from 'next/dynamic';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import { payeeListHref } from '@/lib/payeeListUrl';
 import { useTranslations } from 'next-intl';
 import toast from 'react-hot-toast';
 import { Button } from '@/components/ui/Button';
@@ -22,6 +26,7 @@ import { TopGroupsPanel } from '@/components/accounts/shared/TopGroupsPanel';
 import { DateRangeSelector } from '@/components/ui/DateRangeSelector';
 import { ReactivatePayeeDialog } from '@/components/payees/ReactivatePayeeDialog';
 import { useFormModal } from '@/hooks/useFormModal';
+import { useSupportingList } from '@/hooks/useSupportingList';
 import { useOnUndoRedo } from '@/hooks/useOnUndoRedo';
 import { useOnAiAction } from '@/hooks/useOnAiAction';
 import { useExchangeRates } from '@/hooks/useExchangeRates';
@@ -33,16 +38,17 @@ import { getNextScheduled } from '@/lib/scheduled-utils';
 import { buildCategoryColorMap,
   buildCategoryIconMap, buildCategoryLabelMap } from '@/lib/categoryUtils';
 import { getErrorMessage } from '@/lib/errors';
+import { isPayeeAbbreviationTaken } from '@/lib/payee-abbreviations';
 import { createLogger } from '@/lib/logger';
 import {
   buildDisplayCurrencyStrategy,
   summarizeInDisplayCurrency,
   aggregateGroupedTotals,
+  inDisplayCurrency,
 } from '@/components/transactions/widget-shared';
 import type { Payee, PayeeDetail, UpdatePayeeData } from '@/types/payee';
 import type { PayeeFormSubmitData } from '@/components/payees/PayeeForm';
 import type { Category } from '@/types/category';
-import type { ScheduledTransaction } from '@/types/scheduled-transaction';
 import type {
   GroupedTotal,
   MonthlyTotal,
@@ -107,11 +113,9 @@ function tabFromQuery(value: string | null): TabKey {
 /** Cadences the recurring detector can report that mean an actual rhythm. */
 const CADENCE_KEYS = new Set(['weekly', 'biweekly', 'monthly', 'quarterly', 'yearly']);
 
-/** Local `yyyy-MM-dd` for an offset in days from today. */
-function isoDaysAgo(days: number): string {
-  const date = new Date();
-  date.setDate(date.getDate() - days);
-  return date.toISOString().split('T')[0];
+/** `yyyy-MM-dd` for an offset in days before the user's `today`. */
+function isoDaysAgo(today: string, days: number): string {
+  return format(subDays(rangeAnchor({ today }), days), 'yyyy-MM-dd');
 }
 
 /** The analytics the page composes from the generic, payee-filterable endpoints. */
@@ -140,6 +144,7 @@ export default function PayeeDetailPage() {
 }
 
 function PayeeDetailContent() {
+  const financialToday = useFinancialToday();
   const t = useTranslations('payeeDetail');
   // The edit modal reuses the payees list's form, heading and toasts.
   const tp = useTranslations('payees');
@@ -148,7 +153,7 @@ function PayeeDetailContent() {
   const searchParams = useSearchParams();
   const payeeId = params.id as string;
 
-  const { convertToDefault, defaultCurrency } = useExchangeRates();
+  const { defaultCurrency } = useExchangeRates();
 
   const [detail, setDetail] = useState<PayeeDetail | null>(null);
   const [analytics, setAnalytics] = useState<PayeeAnalytics | null>(null);
@@ -167,7 +172,12 @@ function PayeeDetailContent() {
   // Supporting data; a failure costs its feature, never the page.
   const [payees, setPayees] = useState<Payee[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
-  const [scheduled, setScheduled] = useState<ScheduledTransaction[]>([]);
+  // A failed read leaves `scheduled` empty, which is not "no next bill".
+  const {
+    data: scheduled,
+    status: scheduledStatus,
+    reload: reloadScheduled,
+  } = useSupportingList(() => scheduledTransactionsApi.getAll());
 
   const {
     showForm,
@@ -198,8 +208,8 @@ function PayeeDetailContent() {
         // failure in any of them costs its panel, never the page.
         const detailData = await payeesApi.getDetail(payeeId);
 
-        const today = isoDaysAgo(0);
-        const yearAgo = isoDaysAgo(365);
+        const today = financialToday;
+        const yearAgo = isoDaysAgo(today, 365);
         const thisYearStart = `${today.slice(0, 4)}-01-01`;
         const lastYearStart = `${Number(today.slice(0, 4)) - 1}-01-01`;
         const lastYearSameDate = `${Number(today.slice(0, 4)) - 1}${today.slice(4)}`;
@@ -278,7 +288,7 @@ function PayeeDetailContent() {
       }
     };
     return run();
-  }, [payeeId, t]);
+  }, [payeeId, t, financialToday]);
 
   const loadData = useCallback(() => {
     setIsLoading(true);
@@ -291,7 +301,8 @@ function PayeeDetailContent() {
   }, [fetchData]);
 
   // Supporting data, loaded once: the switcher and merge dialog need the payee
-  // list, the edit form needs categories, the recurring panel the schedules.
+  // list, the edit form needs categories (the recurring panel's schedules load
+  // through `useSupportingList`).
   useEffect(() => {
     let cancelled = false;
     payeesApi
@@ -310,30 +321,26 @@ function PayeeDetailContent() {
       .catch(() => {
         if (!cancelled) setCategories([]);
       });
-    scheduledTransactionsApi
-      .getAll()
-      .then((list) => {
-        if (!cancelled) setScheduled(list);
-      })
-      .catch(() => {
-        if (!cancelled) setScheduled([]);
-      });
     return () => {
       cancelled = true;
     };
   }, []);
 
-  useOnUndoRedo(loadData);
-  useOnAiAction(loadData);
+  // Undo/redo and AI actions can change the schedules too.
+  const reloadAll = useCallback(() => {
+    loadData();
+    reloadScheduled(true);
+  }, [loadData, reloadScheduled]);
+  useOnUndoRedo(reloadAll);
+  useOnAiAction(reloadAll);
 
   const currencyStrategy = useMemo(
     () =>
       buildDisplayCurrencyStrategy(
         analytics?.lifetimeSummary ?? null,
         defaultCurrency,
-        convertToDefault,
       ),
-    [analytics?.lifetimeSummary, defaultCurrency, convertToDefault],
+    [analytics?.lifetimeSummary, defaultCurrency],
   );
 
   const isMultiCurrency =
@@ -368,6 +375,7 @@ function PayeeDetailContent() {
           cadence: best.frequency,
           amount: best.currentAmount,
           previousAmount: best.previousAmount,
+          currencyCode: best.currencyCode,
         }
       : null;
   }, [analytics?.recurringCharges]);
@@ -396,6 +404,7 @@ function PayeeDetailContent() {
         currencyCode: currencyStrategy.displayCurrency,
         total: row.total,
         count: row.count,
+        categoryType: row.categoryType,
       }));
     return { rows, excludedCount: aggregated.length - rows.length };
   }, [
@@ -414,8 +423,9 @@ function PayeeDetailContent() {
         id: row.accountId,
         name: row.accountName,
         currencyCode: currencyStrategy.displayCurrency,
-        total: currencyStrategy.toDisplay(row.total, row.currencyCode),
+        total: inDisplayCurrency(currencyStrategy, row),
         count: row.transactionCount,
+        provisionalCount: row.provisionalCount,
       }))
       // Same reasoning as the category panel: no rate, no bar.
       .filter((row): row is typeof row & { total: number } => row.total !== null);
@@ -476,7 +486,7 @@ function PayeeDetailContent() {
             formData.defaultCategoryId === '' || formData.defaultCategoryId === undefined
               ? null
               : formData.defaultCategoryId,
-          notes: formData.notes || undefined,
+          notes: formData.notes || null,
         } as UpdatePayeeData;
         const updated = await payeesApi.update(payeeId, cleaned);
         toast.success(tp('page.toasts.updated'));
@@ -487,7 +497,10 @@ function PayeeDetailContent() {
         close();
         await loadData();
       } catch (err) {
-        toast.error(getErrorMessage(err, tp('page.toasts.updateFailed')));
+        // The form shows a taken abbreviation on its own field.
+        if (!isPayeeAbbreviationTaken(err)) {
+          toast.error(getErrorMessage(err, tp('page.toasts.updateFailed')));
+        }
         // Rethrown so the form keeps the user's input and its error state.
         throw err;
       }
@@ -581,7 +594,7 @@ function PayeeDetailContent() {
                   {t('error.retry')}
                 </Button>
               )}
-              <Button onClick={() => router.push('/payees')}>{t('backToPayees')}</Button>
+              <Button onClick={() => router.push(payeeListHref())}>{t('backToPayees')}</Button>
             </div>
           </div>
         </main>
@@ -598,7 +611,7 @@ function PayeeDetailContent() {
         <PayeeDetailHeader
           payee={payee}
           firstTransactionDate={detail.stats.firstTransactionDate}
-          onBack={() => router.push('/payees')}
+          onBack={() => router.push(payeeListHref())}
           onViewTransactions={() => goToRegister()}
           onEdit={() => openEdit(payee)}
           onMerge={() => setIsMerging(true)}
@@ -607,7 +620,6 @@ function PayeeDetailContent() {
           }
           isTogglePending={isTogglePending}
           payees={payees}
-          onSelectPayee={(id) => router.push(`/payees/${id}`)}
         />
 
         <div className="space-y-6">
@@ -693,7 +705,7 @@ function PayeeDetailContent() {
                               // showing, so the figure clicked is the figure
                               // the list adds up to.
                               ...(categoryRange === 'year'
-                                ? { startDate: isoDaysAgo(365), endDate: isoDaysAgo(0) }
+                                ? { startDate: isoDaysAgo(financialToday, 365), endDate: financialToday }
                                 : {}),
                             }
                           : {},
@@ -732,7 +744,9 @@ function PayeeDetailContent() {
                   <PayeeRecurringPanel
                     charges={analytics?.recurringCharges ?? []}
                     nextBill={nextBill}
-                    currencyStrategy={currencyStrategy}
+                    nextBillLoading={scheduledStatus === 'loading'}
+                    nextBillFailed={scheduledStatus === 'failed'}
+                    onRetryNextBill={() => reloadScheduled()}
                     isLoading={false}
                   />
                   <PayeeSeasonalityPanel
@@ -810,7 +824,7 @@ function PayeeDetailContent() {
             sourcePayee={payee}
             allPayees={payees}
             onClose={() => setIsMerging(false)}
-            onSuccess={() => router.push('/payees')}
+            onSuccess={() => router.push(payeeListHref())}
           />
         )}
 

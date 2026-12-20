@@ -1,5 +1,7 @@
+import { LoanFee } from "../loan-fees/entities/loan-fee.entity";
 import { Test, TestingModule } from "@nestjs/testing";
 import { DataSource } from "typeorm";
+import { currencyKindRows } from "../test-helpers/currency-kind-testing";
 import {
   createScopedDbMocks,
   ManagerMock,
@@ -28,6 +30,7 @@ describe("LoanMortgageAccountService", () => {
   let accountsRepository: Record<string, jest.Mock>;
   let institutionsRepository: Record<string, jest.Mock>;
   let categoriesRepository: Record<string, jest.Mock>;
+  let loanFeesRepository: Record<string, jest.Mock>;
   let scheduledTransactionsService: Record<string, jest.Mock>;
   let loanRateChangesService: Record<string, jest.Mock>;
   let paymentMatching: jest.Mocked<
@@ -99,16 +102,34 @@ describe("LoanMortgageAccountService", () => {
       applyScheduledPaymentSync: jest.fn().mockResolvedValue(null),
     };
 
+    // A fee's category is the caller's unless a case says otherwise.
+    categoriesRepository.find = jest
+      .fn()
+      .mockImplementation(({ where }: any) =>
+        Promise.resolve(
+          (where.id._value as string[]).map((id) => ({ id, userId })),
+        ),
+      );
+    loanFeesRepository = {
+      create: jest.fn((row: any) => row),
+      save: jest.fn(async (rows: any) => rows),
+    };
+
     const mocks = createScopedDbMocks([
       [Account, accountsRepository],
       [Institution, institutionsRepository],
       [Category, categoriesRepository],
+      [LoanFee, loanFeesRepository],
     ]);
     const { dataSource } = mocks;
     manager = mocks.manager;
     // The dated ledger debt (`datedLoanDebt`): the as-of balance the rate
     // update prices from, here equal to the fixture's current balance.
-    manager.query.mockResolvedValue([{ balance: "-450000" }]);
+    // The `currencies` kind read (INV-CRYPTO-001) answers BTC as a coin.
+    manager.query.mockImplementation(
+      async (sql: string, params?: unknown[]) =>
+        currencyKindRows(sql, params) ?? [{ balance: "-450000" }],
+    );
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -528,6 +549,26 @@ describe("LoanMortgageAccountService", () => {
         interestCategoryId: "cat-interest",
       }) as any;
 
+    it("refuses a mortgage in a CRYPTO currency before writing it (INV-CRYPTO-001)", async () => {
+      // The payment account is in BTC too, so the source-currency check passes
+      // and the kind check is the one that refuses.
+      accountsRepository.findOne.mockResolvedValue({
+        id: "acc-chequing",
+        userId,
+        currencyCode: "BTC",
+      });
+      await expect(
+        service.createMortgageAccount(userId, {
+          ...makeValidMortgageDto(),
+          currencyCode: "BTC",
+        }),
+      ).rejects.toThrow(/BTC is a CRYPTO currency, which a MORTGAGE account/);
+      expect(accountsRepository.save).not.toHaveBeenCalled();
+      expect(
+        scheduledTransactionsService.createWithoutHistory,
+      ).not.toHaveBeenCalled();
+    });
+
     it("should create a mortgage account with correct fields", async () => {
       const dto = makeValidMortgageDto();
       await service.createMortgageAccount(userId, dto);
@@ -577,7 +618,7 @@ describe("LoanMortgageAccountService", () => {
       expect(accountsRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           termMonths: 60,
-          termEndDate: expect.any(Date),
+          termEndDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
         }),
       );
     });
@@ -878,6 +919,113 @@ describe("LoanMortgageAccountService", () => {
       expect(
         scheduledTransactionsService.createWithoutHistory,
       ).not.toHaveBeenCalled();
+    });
+
+    describe("fees (docs/specs/mortgage-fees.md section 7)", () => {
+      const fees = [
+        {
+          categoryId: "cat-tax",
+          name: "Property tax",
+          calculation: "FIXED",
+          basis: "ANNUAL",
+          amount: 3600,
+        },
+        {
+          categoryId: "cat-insurance",
+          name: "Default insurance",
+          calculation: "PERCENT_CURRENT_BALANCE",
+          basis: "ANNUAL",
+          rate: 0.5,
+        },
+      ] as any;
+
+      it("writes a line per fee after principal and interest, the bill being their sum, and stores the fees", async () => {
+        const withoutFees = makeValidMortgageDto();
+        await service.createMortgageAccount(userId, withoutFees);
+        const plain =
+          scheduledTransactionsService.createWithoutHistory.mock.calls[0][1];
+        scheduledTransactionsService.createWithoutHistory.mockClear();
+
+        await service.createMortgageAccount(userId, {
+          ...makeValidMortgageDto(),
+          loanFees: fees,
+        });
+
+        const payload =
+          scheduledTransactionsService.createWithoutHistory.mock.calls[0][1];
+        // 3,600 / 12 = 300.00; 500,000 x 0.5 % / 12 = 208.33.
+        expect(payload.splits.slice(2)).toEqual([
+          { categoryId: "cat-tax", amount: -300, memo: "Property tax" },
+          {
+            categoryId: "cat-insurance",
+            amount: -208.33,
+            memo: "Default insurance",
+          },
+        ]);
+        expect(payload.splits.slice(0, 2)).toEqual(plain.splits);
+        expect(payload.amount).toBe(
+          Math.round((plain.amount - 508.33) * 10000) / 10000,
+        );
+        expect(loanFeesRepository.save).toHaveBeenCalledWith([
+          expect.objectContaining({
+            categoryId: "cat-tax",
+            accountId: "new-acc-id",
+            userId,
+            amount: 3600,
+            rate: null,
+            sortOrder: 0,
+          }),
+          expect.objectContaining({
+            categoryId: "cat-insurance",
+            amount: null,
+            rate: 0.5,
+            sortOrder: 1,
+          }),
+        ]);
+        expect(accountsRepository.create.mock.calls[0][0]).not.toHaveProperty(
+          "loanFees",
+        );
+      });
+
+      it("creates fees together with payment matching: the settlement books the fee lines (spec section 8)", async () => {
+        const paymentMatchingDto = { payeePattern: "RBC MORTGAGE*" };
+        const created = await service.createMortgageAccount(userId, {
+          ...makeValidMortgageDto(),
+          loanFees: fees,
+          paymentMatching: paymentMatchingDto,
+        });
+        expect(loanFeesRepository.save).toHaveBeenCalled();
+        expect(paymentMatching.createMatchingRuleReported).toHaveBeenCalledWith(
+          userId,
+          "new-acc-id",
+          paymentMatchingDto,
+        );
+        expect(created).toMatchObject({
+          paymentMatchingRuleId: "rule-1",
+          paymentMatchingError: null,
+        });
+      });
+
+      it("refuses a fee on the interest category before anything is written", async () => {
+        await expect(
+          service.createMortgageAccount(userId, {
+            ...makeValidMortgageDto(),
+            loanFees: [{ ...fees[0], categoryId: "cat-interest" }],
+          }),
+        ).rejects.toThrow(BadRequestException);
+        expect(accountsRepository.save).not.toHaveBeenCalled();
+      });
+
+      it("refuses a fee category the caller does not own before anything is written", async () => {
+        categoriesRepository.find.mockResolvedValue([]);
+        await expect(
+          service.createMortgageAccount(userId, {
+            ...makeValidMortgageDto(),
+            loanFees: fees,
+          }),
+        ).rejects.toThrow(BadRequestException);
+        expect(accountsRepository.save).not.toHaveBeenCalled();
+      });
     });
 
     describe("payment matching", () => {

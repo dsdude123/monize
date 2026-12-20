@@ -22,12 +22,18 @@ import {
   DraftParserWithAiDto,
   GenerateParserWithAiDto,
   PreviewEmailReceiptParserDto,
+  ReadEmailReceiptParserDto,
   TestEmailReceiptParserDto,
   UpdateEmailReceiptParserDto,
 } from "./dto/email-receipt-parser.dto";
 import { EmailReceiptParserGenerateService } from "./email-receipt-parser-generate.service";
 import { EmailReceiptParserPreviewService } from "./email-receipt-parser-preview.service";
 import { EmailReceiptParsersService } from "./email-receipt-parsers.service";
+import {
+  AllowPat,
+  NoPat,
+  PatScope,
+} from "../../auth/pat-access/pat-access.decorator";
 
 /**
  * The user's receipt parsers (design sections 5 and 8). Owner-only: a delegate
@@ -35,6 +41,7 @@ import { EmailReceiptParsersService } from "./email-receipt-parsers.service";
  * is proposed for the owner's transactions. `userId` is the JWT's.
  */
 @ApiTags("Email Receipts")
+@AllowPat()
 @Controller("email-receipt-parsers")
 @UseGuards(AuthGuard("jwt"))
 @OwnerOnly()
@@ -53,6 +60,7 @@ export class EmailReceiptParsersController {
   }
 
   @Post("test")
+  @PatScope("read")
   @HttpCode(HttpStatus.OK)
   @Throttle({ default: { ttl: 60000, limit: 30 } })
   @ApiOperation({
@@ -64,6 +72,24 @@ export class EmailReceiptParsersController {
     @Body() dto: TestEmailReceiptParserDto,
   ) {
     return this.parsers.test(req.user.id, dto);
+  }
+
+  @Post("read")
+  @HttpCode(HttpStatus.OK)
+  // Asked for as a profile is typed (the editor waits 400 ms after the last
+  // change), so it allows more than `test`; it skips the transaction search.
+  // Not `@PatScope("read")`: the editor signs in with its session, and a
+  // token's read scope stays the reviewed list in pat-access.routes.guard.spec.ts.
+  @Throttle({ default: { ttl: 60000, limit: 120 } })
+  @ApiOperation({
+    summary:
+      "Read a stored email with a definition that is not saved, without the match (writes nothing)",
+  })
+  read(
+    @Request() req: { user: { id: string } },
+    @Body() dto: ReadEmailReceiptParserDto,
+  ) {
+    return this.parsers.read(req.user.id, dto);
   }
 
   @Post("draft-with-ai")
@@ -109,6 +135,7 @@ export class EmailReceiptParsersController {
   }
 
   @Post()
+  @NoPat()
   @Throttle({ default: { ttl: 60000, limit: 20 } })
   @ApiOperation({
     summary: "Create a receipt parser (approved: a person wrote it)",
@@ -145,6 +172,7 @@ export class EmailReceiptParsersController {
   }
 
   @Post(":id/preview")
+  @PatScope("read")
   @HttpCode(HttpStatus.OK)
   @Throttle({ default: { ttl: 60000, limit: 30 } })
   @ApiOperation({
@@ -160,6 +188,7 @@ export class EmailReceiptParsersController {
   }
 
   @Post(":id/approve")
+  @NoPat()
   @HttpCode(HttpStatus.OK)
   @Throttle({ default: { ttl: 60000, limit: 30 } })
   @ApiOperation({ summary: "Approve a draft parser so it starts reading mail" })

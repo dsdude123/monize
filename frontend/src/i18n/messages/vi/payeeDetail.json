@@ -78,6 +78,7 @@
     "wasAmount": "trước là {amount}",
     "usualDay": "Thường vào khoảng ngày {day} mỗi tháng",
     "nextBill": "Hóa đơn tiếp theo",
+    "nextBillLoadFailed": "Không thể tải hóa đơn tiếp theo.",
     "viewBills": "Xem trong Hóa đơn & Tiền gửi"
   },
   "keyInfo": {
@@ -92,6 +93,7 @@
     "aliases": "Bí danh",
     "largestTransaction": "Giao tác lớn nhất",
     "largestValue": "{amount} vào {date}",
+    "largestUnknownRates": "Không xác định: không có tỷ giá từ {currencies} sang {reportingCurrency}. Hãy thêm hoặc làm mới tỷ giá ở trang Tiền tệ.",
     "overpaymentFor": "Người nhận khoản trả thêm cho",
     "website": "Trang web",
     "address": "Địa chỉ",

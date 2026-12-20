@@ -1,15 +1,23 @@
+import { ExchangeRateService } from "../currencies/exchange-rate.service";
+import { BudgetPeriodService } from "./budget-period.service";
 import { DataSource } from "typeorm";
+import { FxAggregate } from "../common/fx-aggregate";
 import { Test, TestingModule } from "@nestjs/testing";
 import { getRepositoryToken } from "@nestjs/typeorm";
 import { BudgetReportsService } from "./budget-reports.service";
 import {
   CategorySpending,
+  queryCategorySpending,
   queryCategorySpendingBuckets,
 } from "./budget-spending.util";
 import { BudgetTrendReportsService } from "./budget-trend-reports.service";
 import { BudgetHealthReportsService } from "./budget-health-reports.service";
 import { BudgetActivityReportsService } from "./budget-activity-reports.service";
 import { BudgetsService } from "./budgets.service";
+import {
+  BudgetBucketReportsService,
+  BudgetBucketStatusResult,
+} from "./budget-bucket-reports.service";
 import { monthBuckets } from "../test-helpers/budget-spending-buckets";
 import { Budget, BudgetType, BudgetStrategy } from "./entities/budget.entity";
 import {
@@ -25,7 +33,9 @@ import { Category } from "../categories/entities/category.entity";
 import {
   createScopedDbMocks,
   DataSourceMock,
+  ManagerMock,
 } from "../test-helpers/scoped-db-testing";
+import { CATEGORY_TAX_DEFAULTS } from "../test-helpers/category-testing";
 
 jest.mock("../common/db/scoped-db", () =>
   jest.requireActual("../test-helpers/scoped-db-testing").scopedDbMockModule(),
@@ -34,10 +44,15 @@ jest.mock("../common/db/scoped-db", () =>
 jest.mock("./budget-spending.util", () => ({
   ...jest.requireActual("./budget-spending.util"),
   queryCategorySpendingBuckets: jest.fn(),
+  queryCategorySpending: jest.fn(),
 }));
 
 const mockedSpending = queryCategorySpendingBuckets as jest.MockedFunction<
   typeof queryCategorySpendingBuckets
+>;
+/** One open period's actuals, the budget page's converted read. */
+const mockedPeriodSpending = queryCategorySpending as jest.MockedFunction<
+  typeof queryCategorySpending
 >;
 
 /** Every month of the requested range answers with `s`. */
@@ -55,13 +70,29 @@ function spending(
     currency: "USD",
     incompleteCategoryIds: new Set(extra.incomplete ?? []),
     incompleteTransferAccountIds: new Set(),
+    transferIncomeMap: new Map(),
+    incompleteTransferIncomeAccountIds: new Set(),
+    outsideTransferIncome: 0,
+    outsideTransferIncomeAggregate: new FxAggregate(),
+    outsideTransferIncomeComplete: true,
     missingRatePairs: extra.incomplete ? ["JPY->USD"] : [],
+    categoryMissingPairs: new Map(),
+    transferMissingPairs: new Map(),
+    transferIncomeMissingPairs: new Map(),
+    outsideMissingPairs: [],
+    transferProvisionalCounts: new Map(),
+    transferIncomeProvisionalCounts: new Map(),
+    outsideTransferIncomeProvisionalCount: 0,
+    categoryProvisionalCounts: new Map(),
+    provisionalCount: 0,
   };
 }
 
 describe("BudgetReportsService", () => {
   let scopedDataSource: DataSourceMock;
+  let scopedManager: ManagerMock;
   let service: BudgetReportsService;
+  const closedMonths = { findClosedMonth: jest.fn() };
   let periodsRepository: Record<string, jest.Mock>;
   let periodCategoriesRepository: Record<string, jest.Mock>;
   let transactionsRepository: Record<string, jest.Mock>;
@@ -78,9 +109,10 @@ describe("BudgetReportsService", () => {
     description: null,
     icon: null,
     color: null,
-    isIncome: false,
+    categoryType: "expense",
     autoSign: null,
     isSystem: false,
+    ...CATEGORY_TAX_DEFAULTS,
     createdAt: new Date("2025-01-01"),
   };
 
@@ -94,9 +126,10 @@ describe("BudgetReportsService", () => {
     description: null,
     icon: null,
     color: null,
-    isIncome: false,
+    categoryType: "expense",
     autoSign: null,
     isSystem: false,
+    ...CATEGORY_TAX_DEFAULTS,
     createdAt: new Date("2025-01-01"),
   };
 
@@ -115,6 +148,9 @@ describe("BudgetReportsService", () => {
     rolloverType: RolloverType.NONE,
     rolloverCap: null,
     flexGroup: "Essentials",
+    bucketId: null,
+    includeSubcategories: false,
+    isFloat: false,
     alertWarnPercent: 80,
     alertCriticalPercent: 95,
     notes: null,
@@ -138,6 +174,9 @@ describe("BudgetReportsService", () => {
     rolloverType: RolloverType.NONE,
     rolloverCap: null,
     flexGroup: "Fun Money",
+    bucketId: null,
+    includeSubcategories: false,
+    isFloat: false,
     alertWarnPercent: 80,
     alertCriticalPercent: 95,
     notes: null,
@@ -155,7 +194,7 @@ describe("BudgetReportsService", () => {
       ...mockCategory,
       id: "cat-income",
       name: "Salary",
-      isIncome: true,
+      categoryType: "income",
     },
     categoryGroup: null,
     transferAccountId: null,
@@ -166,6 +205,9 @@ describe("BudgetReportsService", () => {
     rolloverType: RolloverType.NONE,
     rolloverCap: null,
     flexGroup: null,
+    bucketId: null,
+    includeSubcategories: false,
+    isFloat: false,
     alertWarnPercent: 80,
     alertCriticalPercent: 95,
     notes: null,
@@ -200,8 +242,10 @@ describe("BudgetReportsService", () => {
     where: jest.fn().mockReturnThis(),
     andWhere: jest.fn().mockReturnThis(),
     innerJoin: jest.fn().mockReturnThis(),
+    leftJoin: jest.fn().mockReturnThis(),
     groupBy: jest.fn().mockReturnThis(),
     addGroupBy: jest.fn().mockReturnThis(),
+    setParameter: jest.fn().mockReturnThis(),
     getRawMany: jest.fn().mockResolvedValue([]),
     getRawOne: jest.fn().mockResolvedValue({ total: "0" }),
     ...overrides,
@@ -210,6 +254,8 @@ describe("BudgetReportsService", () => {
   beforeEach(async () => {
     mockedSpending.mockReset();
     mockSpending(spending({}));
+    mockedPeriodSpending.mockReset();
+    mockedPeriodSpending.mockResolvedValue(spending({}));
     periodsRepository = {
       find: jest.fn().mockResolvedValue([]),
       findOne: jest.fn().mockResolvedValue(null),
@@ -246,6 +292,10 @@ describe("BudgetReportsService", () => {
             remaining: 150,
             percentUsed: 70,
             isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
           {
             budgetCategoryId: "bc-2",
@@ -256,6 +306,10 @@ describe("BudgetReportsService", () => {
             remaining: 150,
             percentUsed: 50,
             isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
           {
             budgetCategoryId: "bc-income",
@@ -266,24 +320,36 @@ describe("BudgetReportsService", () => {
             remaining: 0,
             percentUsed: 100,
             isIncome: true,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
         ],
       }),
     };
 
-    ({ dataSource: scopedDataSource } = createScopedDbMocks([
-      [BudgetPeriod, periodsRepository as never],
-      [BudgetPeriodCategory, periodCategoriesRepository as never],
-      [Transaction, transactionsRepository as never],
-      [TransactionSplit, splitsRepository as never],
-    ]));
+    ({ dataSource: scopedDataSource, manager: scopedManager } =
+      createScopedDbMocks([
+        [BudgetPeriod, periodsRepository as never],
+        [BudgetPeriodCategory, periodCategoriesRepository as never],
+        [Transaction, transactionsRepository as never],
+        [TransactionSplit, splitsRepository as never],
+      ]));
+    // No exchange-rate history unless a case supplies it.
+    scopedManager.query.mockResolvedValue([]);
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         BudgetTrendReportsService,
         BudgetHealthReportsService,
         BudgetActivityReportsService,
+        BudgetBucketReportsService,
         BudgetReportsService,
+        {
+          provide: BudgetPeriodService,
+          useValue: closedMonths,
+        },
         {
           provide: getRepositoryToken(BudgetPeriod),
           useValue: periodsRepository,
@@ -303,6 +369,10 @@ describe("BudgetReportsService", () => {
         {
           provide: BudgetsService,
           useValue: budgetsService,
+        },
+        {
+          provide: ExchangeRateService,
+          useValue: { ensureRatesForDate: jest.fn().mockResolvedValue(0) },
         },
         { provide: DataSource, useValue: scopedDataSource },
       ],
@@ -336,7 +406,10 @@ describe("BudgetReportsService", () => {
         },
       ];
 
-      periodsRepository.find.mockResolvedValueOnce(closedPeriods);
+      // The read is newest first, so `take` keeps the latest periods.
+      periodsRepository.find.mockResolvedValueOnce(
+        [...closedPeriods].reverse(),
+      );
       periodsRepository.findOne.mockResolvedValueOnce(null);
 
       const result = await service.getTrend("user-1", "budget-1", 6);
@@ -376,16 +449,9 @@ describe("BudgetReportsService", () => {
 
       periodsRepository.find.mockResolvedValueOnce(closedPeriods);
       periodsRepository.findOne.mockResolvedValueOnce(openPeriod);
-
-      const directQb = createMockQueryBuilder({
-        getRawOne: jest.fn().mockResolvedValue({ total: "-400" }),
-      });
-      const splitQb = createMockQueryBuilder({
-        getRawOne: jest.fn().mockResolvedValue({ total: "-50" }),
-      });
-
-      transactionsRepository.createQueryBuilder.mockReturnValueOnce(directQb);
-      splitsRepository.createQueryBuilder.mockReturnValueOnce(splitQb);
+      mockedPeriodSpending.mockResolvedValue(
+        spending({ "cat-1": -400, "cat-2": -50 }),
+      );
 
       const result = await service.getTrend("user-1", "budget-1", 6);
 
@@ -540,7 +606,7 @@ describe("BudgetReportsService", () => {
         budgetedAmount: 5000,
         actualAmount: 5000,
         budgetCategory: incomeCategory,
-        category: { ...mockCategory, id: "cat-income", isIncome: true },
+        category: { ...mockCategory, id: "cat-income", categoryType: "income" },
       };
 
       const periods: Partial<BudgetPeriod>[] = [
@@ -583,16 +649,7 @@ describe("BudgetReportsService", () => {
       ];
 
       periodsRepository.find.mockResolvedValueOnce(periods);
-
-      const directQb = createMockQueryBuilder({
-        getRawOne: jest.fn().mockResolvedValue({ total: "-300" }),
-      });
-      const splitQb = createMockQueryBuilder({
-        getRawOne: jest.fn().mockResolvedValue({ total: "-25" }),
-      });
-
-      transactionsRepository.createQueryBuilder.mockReturnValueOnce(directQb);
-      splitsRepository.createQueryBuilder.mockReturnValueOnce(splitQb);
+      mockedPeriodSpending.mockResolvedValue(spending({ "cat-1": -325 }));
 
       const result = await service.getCategoryTrend("user-1", "budget-1", 6);
 
@@ -658,6 +715,10 @@ describe("BudgetReportsService", () => {
             remaining: 300,
             percentUsed: 40,
             isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
           {
             budgetCategoryId: "bc-2",
@@ -668,6 +729,10 @@ describe("BudgetReportsService", () => {
             remaining: 200,
             percentUsed: 33.33,
             isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
         ],
       });
@@ -700,6 +765,10 @@ describe("BudgetReportsService", () => {
             remaining: -200,
             percentUsed: 140,
             isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
           {
             budgetCategoryId: "bc-2",
@@ -710,6 +779,10 @@ describe("BudgetReportsService", () => {
             remaining: -100,
             percentUsed: 133.33,
             isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
         ],
       });
@@ -740,6 +813,10 @@ describe("BudgetReportsService", () => {
             remaining: -150,
             percentUsed: 130,
             isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
         ],
       });
@@ -804,6 +881,10 @@ describe("BudgetReportsService", () => {
             remaining: 450,
             percentUsed: 10,
             isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
         ],
       });
@@ -835,6 +916,10 @@ describe("BudgetReportsService", () => {
             remaining: 0,
             percentUsed: 0,
             isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
         ],
       });
@@ -865,6 +950,10 @@ describe("BudgetReportsService", () => {
             remaining: -2500,
             percentUsed: 600,
             isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
           {
             budgetCategoryId: "bc-2",
@@ -875,6 +964,10 @@ describe("BudgetReportsService", () => {
             remaining: -1700,
             percentUsed: 666.67,
             isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
         ],
       });
@@ -1032,7 +1125,12 @@ describe("BudgetReportsService", () => {
         createMockQueryBuilder({
           getRawMany: jest.fn().mockResolvedValue([
             { month: currentMonthKey, currencyCode: "USD", total: "4000" },
-            { month: currentMonthKey, currencyCode: "JPY", total: "900000" },
+            {
+              month: currentMonthKey,
+              currencyCode: "JPY",
+              total: "900000",
+              fx_day: `${currentMonthKey}-05`,
+            },
           ]),
         }),
       );
@@ -1063,7 +1161,7 @@ describe("BudgetReportsService", () => {
 
       for (const group of result) {
         expect(group.remaining).toBe(
-          Math.round((group.totalBudgeted - group.totalSpent) * 100) / 100,
+          Math.round((group.totalBudgeted - group.totalSpent!) * 100) / 100,
         );
       }
     });
@@ -1072,8 +1170,8 @@ describe("BudgetReportsService", () => {
       const result = await service.getFlexGroupStatus("user-1", "budget-1");
 
       for (let i = 1; i < result.length; i++) {
-        expect(result[i - 1].percentUsed).toBeGreaterThanOrEqual(
-          result[i].percentUsed,
+        expect(result[i - 1].percentUsed!).toBeGreaterThanOrEqual(
+          result[i].percentUsed!,
         );
       }
     });
@@ -1102,6 +1200,10 @@ describe("BudgetReportsService", () => {
             remaining: 150,
             percentUsed: 70,
             isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
           {
             budgetCategoryId: "bc-2",
@@ -1112,6 +1214,10 @@ describe("BudgetReportsService", () => {
             remaining: 150,
             percentUsed: 50,
             isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
         ],
       });
@@ -1152,6 +1258,10 @@ describe("BudgetReportsService", () => {
             remaining: 0,
             percentUsed: 0,
             isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
         ],
       });
@@ -1558,15 +1668,8 @@ describe("BudgetReportsService", () => {
 
       periodsRepository.find.mockResolvedValueOnce(periods);
 
-      // computeCategoryActual will query transactions and splits
-      const txQb = createMockQueryBuilder({
-        getRawOne: jest.fn().mockResolvedValue({ total: "-300" }),
-      });
-      const splitQb = createMockQueryBuilder({
-        getRawOne: jest.fn().mockResolvedValue({ total: "-50" }),
-      });
-      transactionsRepository.createQueryBuilder.mockReturnValueOnce(txQb);
-      splitsRepository.createQueryBuilder.mockReturnValueOnce(splitQb);
+      // 300 direct and 50 split, converted, from the budget page's read.
+      mockedPeriodSpending.mockResolvedValue(spending({ "cat-1": -350 }));
 
       const result = await service.getHealthScoreHistory(
         "user-1",
@@ -1577,8 +1680,7 @@ describe("BudgetReportsService", () => {
       expect(result).toHaveLength(1);
       // actual = -(-300 + -50) = 350, 350/500 = 70% -> under budget bonus
       expect(result[0].score).toBeGreaterThanOrEqual(90);
-      expect(transactionsRepository.createQueryBuilder).toHaveBeenCalled();
-      expect(splitsRepository.createQueryBuilder).toHaveBeenCalled();
+      expect(mockedPeriodSpending).toHaveBeenCalledTimes(1);
     });
 
     it("should compute actuals from transactions for OPEN period over budget", async () => {
@@ -1616,14 +1718,7 @@ describe("BudgetReportsService", () => {
       periodsRepository.find.mockResolvedValueOnce(periods);
 
       // Expenses exceed budget: -800 total
-      const txQb = createMockQueryBuilder({
-        getRawOne: jest.fn().mockResolvedValue({ total: "-700" }),
-      });
-      const splitQb = createMockQueryBuilder({
-        getRawOne: jest.fn().mockResolvedValue({ total: "-100" }),
-      });
-      transactionsRepository.createQueryBuilder.mockReturnValueOnce(txQb);
-      splitsRepository.createQueryBuilder.mockReturnValueOnce(splitQb);
+      mockedPeriodSpending.mockResolvedValue(spending({ "cat-1": -800 }));
 
       const result = await service.getHealthScoreHistory(
         "user-1",
@@ -1962,6 +2057,10 @@ describe("BudgetReportsService", () => {
             remaining: 300,
             percentUsed: 40,
             isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
         ],
       });
@@ -2016,6 +2115,10 @@ describe("BudgetReportsService", () => {
             remaining: 50,
             percentUsed: 90,
             isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
         ],
       });
@@ -2153,7 +2256,7 @@ describe("BudgetReportsService", () => {
       expect(result[0].score).toBeGreaterThanOrEqual(90);
     });
 
-    it("should handle computeCategoryActual with null query results", async () => {
+    it("should read an OPEN period with no rows as nothing spent", async () => {
       const periods: Partial<BudgetPeriod>[] = [
         {
           id: "p-1",
@@ -2187,15 +2290,8 @@ describe("BudgetReportsService", () => {
 
       periodsRepository.find.mockResolvedValueOnce(periods);
 
-      // Return null results from queries (missing total field)
-      const txQb = createMockQueryBuilder({
-        getRawOne: jest.fn().mockResolvedValue(null),
-      });
-      const splitQb = createMockQueryBuilder({
-        getRawOne: jest.fn().mockResolvedValue(null),
-      });
-      transactionsRepository.createQueryBuilder.mockReturnValueOnce(txQb);
-      splitsRepository.createQueryBuilder.mockReturnValueOnce(splitQb);
+      // The category has no entry: nothing spent in it.
+      mockedPeriodSpending.mockResolvedValue(spending({}));
 
       const result = await service.getHealthScoreHistory(
         "user-1",
@@ -2203,7 +2299,7 @@ describe("BudgetReportsService", () => {
         6,
       );
 
-      // Should not crash -- null?.total || "0" => 0
+      // 0 of 500 spent
       expect(result).toHaveLength(1);
       expect(result[0].score).toBe(100);
     });
@@ -2257,6 +2353,7 @@ describe("BudgetReportsService", () => {
       userId: "user-1",
       name: "Monthly Household",
       strategy: BudgetStrategy.FIXED,
+      currencyCode: "EUR",
       isActive: true,
     } as unknown as Budget;
 
@@ -2277,6 +2374,10 @@ describe("BudgetReportsService", () => {
           remaining: -150,
           percentUsed: 130,
           isIncome: false,
+          valuationComplete: true,
+          missingRatePairs: [],
+          budgetedComplete: true,
+          budgetedMissingRatePairs: [],
         },
         {
           budgetCategoryId: "bc-2",
@@ -2287,6 +2388,10 @@ describe("BudgetReportsService", () => {
           remaining: 200,
           percentUsed: 86.67,
           isIncome: false,
+          valuationComplete: true,
+          missingRatePairs: [],
+          budgetedComplete: true,
+          budgetedMissingRatePairs: [],
         },
         {
           budgetCategoryId: "bc-3",
@@ -2297,6 +2402,10 @@ describe("BudgetReportsService", () => {
           remaining: 900,
           percentUsed: 10,
           isIncome: false,
+          valuationComplete: true,
+          missingRatePairs: [],
+          budgetedComplete: true,
+          budgetedMissingRatePairs: [],
         },
       ],
     };
@@ -2338,6 +2447,228 @@ describe("BudgetReportsService", () => {
       ).healthReports.getHealthScore = jest.fn().mockResolvedValue(healthScore);
     });
 
+    it("names the lines that include their subcategories (INV-BUDGET-004)", async () => {
+      budgetsService.getSummary.mockResolvedValue({
+        ...summary,
+        categoryBreakdown: summary.categoryBreakdown.map((c) =>
+          c.categoryId === "cat-3" ? { ...c, includeSubcategories: true } : c,
+        ),
+      });
+      const result = await service.getLlmBudgetStatus("user-1");
+      expect(result).toMatchObject({
+        categoriesIncludingSubcategories: ["Misc"],
+      });
+    });
+
+    it("gives the float line its own block, so the model never reads it as one category (budget float)", async () => {
+      const floatRow = {
+        ...summary.categoryBreakdown[0],
+        budgetCategoryId: "bc-float",
+        categoryId: null,
+        categoryName: "Float",
+        isFloat: true,
+        budgeted: 1000,
+        spent: 780,
+        valuationComplete: true,
+        floatSkippedInflows: 1,
+        floatBreakdown: Array.from({ length: 12 }, (_, i) => ({
+          categoryId: `c-${i}`,
+          categoryName: `Category ${i}`,
+          spent: 100 - i,
+        })),
+      };
+      budgetsService.getSummary.mockResolvedValue({
+        ...summary,
+        categoryBreakdown: [...summary.categoryBreakdown, floatRow],
+      });
+
+      const result = await service.getLlmBudgetStatus("user-1");
+
+      expect(result).toMatchObject({
+        floatLine: {
+          name: "Float",
+          budgeted: 1000,
+          spent: 780,
+          uncategorizedInflowsLeftOut: 1,
+        },
+      });
+      const floatLine = (result as { floatLine: { breakdown: unknown[] } })
+        .floatLine;
+      expect(floatLine.breakdown).toHaveLength(10);
+      expect(floatLine.breakdown[0]).toEqual({
+        category: "Category 0",
+        spent: 100,
+      });
+    });
+
+    it("withholds the float's spent while a row has no rate", async () => {
+      budgetsService.getSummary.mockResolvedValue({
+        ...summary,
+        categoryBreakdown: [
+          {
+            ...summary.categoryBreakdown[0],
+            categoryName: "Float",
+            isFloat: true,
+            valuationComplete: false,
+          },
+        ],
+      });
+
+      const result = await service.getLlmBudgetStatus("user-1");
+
+      expect(result).toMatchObject({ floatLine: { spent: null } });
+    });
+
+    it("hands the model an unknown breakdown row as unknown, with its pair", async () => {
+      budgetsService.getSummary.mockResolvedValue({
+        ...summary,
+        categoryBreakdown: [
+          {
+            ...summary.categoryBreakdown[0],
+            categoryName: "Float",
+            isFloat: true,
+            valuationComplete: false,
+            floatBreakdown: [
+              { categoryId: "r", categoryName: "Restaurants", spent: 80 },
+              {
+                categoryId: "k",
+                categoryName: "Clothing",
+                spent: null,
+                knownSpent: 0,
+                missingRatePairs: ["JPY->CAD"],
+              },
+            ],
+          },
+        ],
+      });
+
+      const result = await service.getLlmBudgetStatus("user-1");
+
+      expect(result).toMatchObject({
+        floatLine: {
+          spent: null,
+          breakdown: [
+            { category: "Restaurants", spent: 80 },
+            {
+              category: "Clothing",
+              spent: null,
+              missingRatePairs: ["JPY->CAD"],
+            },
+          ],
+        },
+      });
+    });
+
+    it("flags the float in the over-budget list, apart from a category named alike", async () => {
+      budgetsService.getSummary.mockResolvedValue({
+        ...summary,
+        categoryBreakdown: [
+          {
+            ...summary.categoryBreakdown[0],
+            budgetCategoryId: "bc-boat",
+            categoryName: "Float",
+            budgeted: 100,
+            spent: 150,
+            remaining: -50,
+            percentUsed: 150,
+            valuationComplete: true,
+          },
+          {
+            ...summary.categoryBreakdown[0],
+            budgetCategoryId: "bc-float",
+            categoryId: null,
+            categoryName: "Float",
+            isFloat: true,
+            budgeted: 1000,
+            spent: 1200,
+            remaining: -200,
+            percentUsed: 120,
+            valuationComplete: true,
+          },
+        ],
+      });
+
+      const result = (await service.getLlmBudgetStatus("user-1")) as {
+        overBudgetCategories: Array<{ category: string; isFloat?: true }>;
+      };
+
+      expect(result.overBudgetCategories).toEqual([
+        expect.not.objectContaining({ isFloat: true }),
+        expect.objectContaining({ category: "Float", isFloat: true }),
+      ]);
+    });
+
+    it("leaves the float block out when the budget has no float", async () => {
+      const result = await service.getLlmBudgetStatus("user-1");
+      expect(result).not.toHaveProperty("floatLine");
+    });
+
+    it("leaves the list out when no line includes its subcategories", async () => {
+      const result = await service.getLlmBudgetStatus("user-1");
+      expect(result).not.toHaveProperty("categoriesIncludingSubcategories");
+    });
+
+    it("names the budget's currency on the live result", async () => {
+      const result = await service.getLlmBudgetStatus("user-1");
+      expect(result).toMatchObject({
+        budgetName: "Monthly Household",
+        currencyCode: "EUR",
+      });
+    });
+
+    it("reads an explicitly requested closed current month and preserves the unknown funding split in an older snapshot", async () => {
+      const month = new Date().toISOString().slice(0, 7);
+      closedMonths.findClosedMonth.mockResolvedValueOnce({
+        periodStart: month + "-01",
+        periodEnd: month + "-28",
+        actualIncome: "65",
+        actualExpenses: "-5",
+        totalBudgeted: "0",
+        transferFunding: null,
+        categoryIncome: null,
+        periodCategories: [],
+        periodBuckets: [],
+      });
+      const result = await service.getLlmBudgetStatus("user-1", month);
+      expect(result).toMatchObject({
+        totalIncome: null,
+        totalSpent: null,
+        remaining: null,
+        percentUsed: null,
+        recordedAtClose: {
+          funding: 65,
+          spent: -5,
+          categoryIncome: null,
+          transferFunding: null,
+        },
+      });
+      expect(budgetsService.getSummary).not.toHaveBeenCalled();
+      expect(budgetsService.getVelocity).not.toHaveBeenCalled();
+    });
+
+    it("names the lines whose spent holds investment trading charges (spec 10)", async () => {
+      budgetsService.getSummary.mockResolvedValue({
+        ...summary,
+        categoryBreakdown: [
+          { ...summary.categoryBreakdown[0], tradingCharges: 20.3 },
+          ...summary.categoryBreakdown.slice(1),
+        ],
+      });
+
+      const result = await service.getLlmBudgetStatus("user-1");
+
+      expect(result).toMatchObject({
+        tradingChargeCategories: [
+          { category: "Groceries", tradingCharges: 20.3 },
+        ],
+      });
+    });
+
+    it("leaves tradingChargeCategories out when no line holds one", async () => {
+      const result = await service.getLlmBudgetStatus("user-1");
+      expect(result).not.toHaveProperty("tradingChargeCategories");
+    });
+
     it("returns a full status payload for the first active budget when no name given", async () => {
       const result = await service.getLlmBudgetStatus("user-1");
 
@@ -2350,6 +2681,134 @@ describe("BudgetReportsService", () => {
       expect(result.nearLimitCategories[0].category).toBe("Rent");
       expect(result.velocity?.safeDailySpend).toBe(75);
       expect(result.healthScore?.score).toBe(82);
+    });
+
+    it("carries the withheld totals, known subtotal and missing pair through (audit #2365 p)", async () => {
+      budgetsService.getSummary.mockResolvedValue({
+        ...summary,
+        totalSpent: null,
+        knownTotalSpent: 20,
+        remaining: null,
+        percentUsed: null,
+        valuationComplete: false,
+        missingRatePairs: ["QQQ->USD"],
+        budgetedComplete: true,
+        budgetedMissingRatePairs: [],
+      });
+
+      const result = await service.getLlmBudgetStatus("user-1");
+
+      if ("error" in result) throw new Error("unexpected error payload");
+      expect(result).toMatchObject({
+        totalSpent: null,
+        knownTotalSpent: 20,
+        remaining: null,
+        percentUsed: null,
+        valuationComplete: false,
+        missingRatePairs: ["QQQ->USD"],
+        budgetedComplete: true,
+        budgetedMissingRatePairs: [],
+      });
+    });
+
+    it("keeps an incomplete line out of the over-budget and near-limit lists and lists it apart", async () => {
+      budgetsService.getSummary.mockResolvedValue({
+        ...summary,
+        categoryBreakdown: [
+          {
+            budgetCategoryId: "bc-1",
+            categoryId: "cat-1",
+            categoryName: "Groceries",
+            budgeted: 1000,
+            spent: 20,
+            remaining: 980,
+            percentUsed: 2,
+            isIncome: false,
+            valuationComplete: false,
+            missingRatePairs: ["QQQ->USD"],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
+          },
+          {
+            budgetCategoryId: "bc-2",
+            categoryId: "cat-2",
+            categoryName: "Dining",
+            budgeted: 100,
+            spent: 150,
+            remaining: -50,
+            percentUsed: 150,
+            isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
+          },
+        ],
+      });
+
+      const result = await service.getLlmBudgetStatus("user-1");
+
+      if ("error" in result) throw new Error("unexpected error payload");
+      expect(result.overBudgetCategories.map((c) => c.category)).toEqual([
+        "Dining",
+      ]);
+      expect(result.nearLimitCategories).toEqual([]);
+      expect(result.incompleteCategories).toEqual([
+        {
+          category: "Groceries",
+          budgeted: 1000,
+          knownSpent: 20,
+          missingRatePairs: ["QQQ->USD"],
+        },
+      ]);
+    });
+
+    it("names Actual Income and Transfer Funding beside Total Budget Funding", async () => {
+      budgetsService.getSummary.mockResolvedValue({
+        ...summary,
+        totalIncome: 6650,
+        categoryIncome: 5000,
+        transferFunding: 1650,
+      });
+
+      const result = await service.getLlmBudgetStatus("user-1");
+
+      if ("error" in result) throw new Error("unexpected error payload");
+      expect(result).toMatchObject({
+        totalIncome: 6650,
+        categoryIncome: 5000,
+        transferFunding: 1650,
+      });
+    });
+
+    it("reports a shortfall on a category with no positive spending base", async () => {
+      budgetsService.getSummary.mockResolvedValue({
+        ...summary,
+        categoryBreakdown: [
+          {
+            ...summary.categoryBreakdown[0],
+            budgeted: -100,
+            spent: 120,
+            remaining: -220,
+            percentUsed: 0,
+          },
+          {
+            ...summary.categoryBreakdown[1],
+            budgeted: -100,
+            spent: -300,
+            remaining: 200,
+            percentUsed: 0,
+          },
+        ],
+      });
+
+      const result = await service.getLlmBudgetStatus("user-1");
+      if ("error" in result) throw new Error("unexpected error payload");
+
+      expect(result.overBudgetCategories.map((row) => row.category)).toEqual([
+        "Groceries",
+      ]);
+      expect(result.nearLimitCategories).toEqual([]);
     });
 
     it("returns error when no active budgets exist", async () => {
@@ -2386,6 +2845,97 @@ describe("BudgetReportsService", () => {
       expect(result.velocity).toBeUndefined();
       expect(result.healthScore).toBeUndefined();
       expect(result.totalBudgeted).toBe(3000);
+    });
+
+    describe("bucket section", () => {
+      const bucketBudget = {
+        ...activeBudget,
+        strategy: BudgetStrategy.BUCKET,
+      } as unknown as Budget;
+      const bucketStatus = (
+        buckets: BudgetBucketStatusResult["buckets"],
+      ): BudgetBucketStatusResult =>
+        ({
+          periodStart: "2026-11-01",
+          periodEnd: "2026-11-30",
+          currencyCode: "CAD",
+          income: null,
+          unallocated: null,
+          buckets,
+        }) as unknown as BudgetBucketStatusResult;
+      const bucket = {
+        bucketId: "k1",
+        name: "Needs",
+        targetType: "PERCENT",
+        targetValue: 50,
+        carryOver: false,
+        carryCap: null,
+        allocated: null,
+        carriedIn: 0,
+        planned: 10,
+        spent: 10,
+        available: null,
+        percentUsed: null,
+        lineCount: 1,
+      } as unknown as BudgetBucketStatusResult["buckets"][number];
+      let spy: jest.SpyInstance;
+
+      beforeEach(() => {
+        budgetsService.findAll = jest.fn().mockResolvedValue([bucketBudget]);
+        spy = jest.spyOn(
+          (
+            service as unknown as {
+              bucketReports: BudgetBucketReportsService;
+            }
+          ).bucketReports,
+          "getBucketStatus",
+        );
+      });
+
+      it("passes the bucket status through, keeping null as null", async () => {
+        spy.mockResolvedValue(bucketStatus([bucket]));
+        const result = await service.getLlmBudgetStatus("user-1");
+        if ("error" in result) throw new Error("unexpected error payload");
+        expect(result.buckets).toEqual([
+          {
+            name: "Needs",
+            targetType: "PERCENT",
+            targetValue: 50,
+            allocated: null,
+            carriedIn: 0,
+            spent: 10,
+            available: null,
+            percentUsed: null,
+          },
+        ]);
+        expect(result.bucketIncome).toBeNull();
+        expect(result.unallocated).toBeNull();
+      });
+
+      it("omits the section for another strategy", async () => {
+        budgetsService.findAll = jest.fn().mockResolvedValue([activeBudget]);
+        const result = await service.getLlmBudgetStatus("user-1");
+        if ("error" in result) throw new Error("unexpected error payload");
+        expect(spy).not.toHaveBeenCalled();
+        expect(result.buckets).toBeUndefined();
+        expect(result).not.toHaveProperty("bucketIncome");
+      });
+
+      it("omits the section for a BUCKET budget with no buckets", async () => {
+        spy.mockResolvedValue(bucketStatus([]));
+        const result = await service.getLlmBudgetStatus("user-1");
+        if ("error" in result) throw new Error("unexpected error payload");
+        expect(result.buckets).toBeUndefined();
+        expect(result).not.toHaveProperty("unallocated");
+      });
+
+      it("omits the section when the bucket status fails", async () => {
+        spy.mockRejectedValue(new Error("boom"));
+        const result = await service.getLlmBudgetStatus("user-1");
+        if ("error" in result) throw new Error("unexpected error payload");
+        expect(result.buckets).toBeUndefined();
+        expect(result.totalBudgeted).toBe(3000);
+      });
     });
   });
 });

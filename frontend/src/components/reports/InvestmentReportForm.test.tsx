@@ -35,7 +35,22 @@ vi.mock('@/components/ui/DateInput', () => ({
   ),
 }));
 vi.mock('@/components/ui/MultiSelect', () => ({
-  MultiSelect: ({ label }: { label?: string }) => <div>{label}</div>,
+  MultiSelect: ({
+    label,
+    options,
+  }: {
+    label?: string;
+    options?: { value: string; label: string }[];
+  }) => (
+    <div>
+      {label}
+      {options?.map((o) => (
+        <span key={o.value} data-testid="account-option">
+          {o.label}
+        </span>
+      ))}
+    </div>
+  ),
 }));
 vi.mock('./InvestmentReportColumnChooser', () => ({
   InvestmentReportColumnChooser: () => <div data-testid="column-chooser" />,
@@ -141,14 +156,38 @@ describe('InvestmentReportForm', () => {
   it('filters the account list to open non-cash investment accounts', async () => {
     const { accountsApi } = await import('@/lib/accounts');
     vi.mocked(accountsApi.getAll).mockResolvedValueOnce([
-      { id: 'a1', accountType: 'INVESTMENT', accountSubType: 'INVESTMENT_BROKERAGE', isClosed: false },
-      { id: 'a2', accountType: 'CHECKING', accountSubType: null, isClosed: false },
-      { id: 'a3', accountType: 'INVESTMENT', accountSubType: 'INVESTMENT_CASH', isClosed: false },
-      { id: 'a4', accountType: 'INVESTMENT', accountSubType: null, isClosed: true },
+      { id: 'a1', name: 'Account a1', accountType: 'INVESTMENT', accountSubType: 'INVESTMENT_BROKERAGE', isClosed: false },
+      { id: 'a2', name: 'Account a2', accountType: 'CHECKING', accountSubType: null, isClosed: false },
+      { id: 'a3', name: 'Account a3', accountType: 'INVESTMENT', accountSubType: 'INVESTMENT_CASH', isClosed: false },
+      { id: 'a4', name: 'Account a4', accountType: 'INVESTMENT', accountSubType: null, isClosed: true },
     ] as never);
     await renderForm();
     // The account predicate runs across all branches without throwing.
     expect(await screen.findByText('Accounts')).toBeInTheDocument();
+  });
+
+  it('keeps a closed account in the list only while the report names it', async () => {
+    const { accountsApi } = await import('@/lib/accounts');
+    const accounts = [
+      { id: 'a1', name: 'Open One', accountType: 'INVESTMENT', accountSubType: null, isClosed: false },
+      { id: 'a4', name: 'Old Named', accountType: 'INVESTMENT', accountSubType: null, isClosed: true },
+      { id: 'a5', name: 'Old Unnamed', accountType: 'INVESTMENT', accountSubType: null, isClosed: true },
+    ] as never;
+    // Like the real endpoint, closed rows come back only when inactive ones are asked for.
+    vi.mocked(accountsApi.getAll).mockImplementationOnce((async (includeInactive?: boolean) =>
+      includeInactive ? accounts : []) as never);
+    const report = {
+      id: 'r1',
+      name: 'Existing',
+      groupBy: 'NONE',
+      config: { columns: ['symbol'], accountIds: ['a4'] },
+    } as never;
+    await act(async () => {
+      render(<InvestmentReportForm report={report} onSubmit={vi.fn()} onCancel={vi.fn()} />);
+    });
+    const labels = (await screen.findAllByTestId('account-option')).map((e) => e.textContent);
+    expect(labels).toEqual(['Open One', 'Old Named (closed)']);
+    expect(accountsApi.getAll).toHaveBeenCalledWith(true);
   });
 
   it('captures the chosen as-of date on submit', async () => {
@@ -254,5 +293,47 @@ describe('InvestmentReportForm', () => {
         name: /Combine the same security held in multiple accounts/i,
       }),
     ).not.toBeInTheDocument();
+  });
+
+  it('lays the holdings out as a pivot of a measure, and hides the list settings', async () => {
+    const onSubmit = await renderForm();
+    fireEvent.change(screen.getByLabelText('Layout'), { target: { value: 'pivot' } });
+    expect(screen.queryByTestId('column-chooser')).toBeNull();
+    expect(screen.queryByText('Grouping & Sorting')).toBeNull();
+    expect(screen.getByLabelText('Rows')).toHaveValue('ACCOUNT');
+    expect(screen.getByLabelText('Columns')).toHaveValue('SECURITY_TYPE');
+    fireEvent.change(screen.getByLabelText('Figure'), { target: { value: 'count' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Swap rows and columns' }));
+    await act(async () => {
+      fireEvent.change(screen.getByPlaceholderText('e.g., Taxable Holdings Overview'), {
+        target: { value: 'Mix' },
+      });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Create Report' }));
+    });
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled());
+    expect(onSubmit.mock.calls[0][0].config.pivot).toEqual({
+      rows: { field: 'SECURITY_TYPE' },
+      columns: { field: 'ACCOUNT' },
+      measure: 'count',
+      percentOf: 'NONE',
+    });
+  });
+
+  it('refuses one field on both axes', async () => {
+    const onSubmit = await renderForm();
+    fireEvent.change(screen.getByLabelText('Layout'), { target: { value: 'pivot' } });
+    fireEvent.change(screen.getByLabelText('Columns'), { target: { value: 'ACCOUNT' } });
+    expect(screen.getByText('Choose a different field for the columns than for the rows.')).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.change(screen.getByPlaceholderText('e.g., Taxable Holdings Overview'), {
+        target: { value: 'Mix' },
+      });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Create Report' }));
+    });
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 });

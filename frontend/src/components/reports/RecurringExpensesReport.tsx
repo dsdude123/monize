@@ -1,11 +1,13 @@
 'use client';
 
-import { useCallback, useState, useMemo, useRef } from 'react';
+import { Badge } from '@/components/ui/Badge';
+import { useCallback, useMemo, useRef } from 'react';
+import { useReportState } from '@/hooks/useReportState';
 import { useTranslations } from 'next-intl';
 import { format } from 'date-fns';
 import { parseLocalDate } from '@/lib/utils';
 import { Skeleton } from '@/components/ui/LoadingSkeleton';
-import { useRouter } from 'next/navigation';
+import { useReportRouter } from '@/hooks/useReportRouter';
 import {
   PieChart,
   Pie,
@@ -25,6 +27,7 @@ import { chartSeriesColor } from '@/lib/chart-colors';
 import { resolvePdfColor } from '@/components/reports/resolve-pdf-color';
 import { exportToCsv } from '@/lib/csv-export';
 import { ReportToolbarActions } from '@/components/reports/ReportToolbarActions';
+import { ReportToolbar } from '@/components/reports/ReportToolbar';
 import { SortableHeader } from '@/components/ui/SortableHeader';
 import { CAPTION_CLASS, CellLabel, PHONE_HEADER_CLASS, TH_CLASS } from '@/components/ui/Table';
 import { INTERACTIVE_ROW_FOCUS_CLASS, activateOnKey } from '@/components/ui/interactive-row';
@@ -35,10 +38,12 @@ import type {
 import { useSortableTable, compareValues } from '@/hooks/useSortableTable';
 import { useReportData } from '@/hooks/useReportData';
 import { ReportError } from '@/components/reports/ReportError';
-import { PartialDataNotice } from '@/components/reports/PartialDataNotice';
+import { PartialDataNotice, partialDataNoticeText } from '@/components/reports/PartialDataNotice';
 import { PartialTotal } from '@/components/ui/PartialTotal';
 import { isComplete, reportTotal, type ConvertedTotal } from '@/lib/currency-total';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { CHART_TOOLTIP_CLASS } from '@/lib/chart-style';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 type RecurringSortField = 'payee' | 'category' | 'frequency' | 'count' | 'average' | 'total' | 'lastPaid';
 
@@ -69,8 +74,9 @@ interface SortColumn extends TableSortColumn<RecurringSortField> {
   /**
    * This column's exported cell, for the surface it is being written to. A CSV
    * is read by a MACHINE and a PDF by a person, so a date is ISO in the one and
-   * the reader's own format in the other; a column whose cell does not depend
-   * on the surface simply ignores the argument.
+   * the reader's own format in the other, and an amount is the server's number
+   * in the one and formatted as the table shows it in the other; a column whose
+   * cell does not depend on the surface simply ignores the argument.
    */
   csvValue: (expense: RecurringExpenseItem, surface: ExportSurface) => string | number;
 }
@@ -218,7 +224,7 @@ function RecurringExpenseTooltip({ active, payload, formatCurrency, frequencyLab
   if (active && payload && payload.length) {
     const data = payload[0].payload;
     return (
-      <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg p-3">
+      <div className={CHART_TOOLTIP_CLASS}>
         <p className="font-medium text-gray-900 dark:text-gray-100">{data.payeeName}</p>
         <p className="text-sm text-gray-600 dark:text-gray-400">
           {t('recurringExpenses.tooltipTransactions', {
@@ -240,12 +246,12 @@ function RecurringExpenseTooltip({ active, payload, formatCurrency, frequencyLab
 
 export function RecurringExpensesReport() {
   const t = useTranslations('reports');
-  const router = useRouter();
+  const router = useReportRouter();
   const { formatCurrencyCompact: formatCurrency, defaultCurrency } = useNumberFormat();
   const tCommon = useTranslations('common');
   const { formatDate, formatDateWithoutYear } = useDateFormat();
   const chartRef = useRef<HTMLDivElement>(null);
-  const [minOccurrences, setMinOccurrences] = useState(3);
+  const [minOccurrences, setMinOccurrences] = useReportState('min-occurrences', 3);
   const { sortField, sortDirection, handleSort } = useSortableTable<RecurringSortField>(
     'reports.recurring-expenses.sort',
     { field: 'total', direction: 'desc' },
@@ -358,14 +364,14 @@ export function RecurringExpensesReport() {
       label: t('recurringExpenses.colAvgAmount'),
       align: 'right',
       csvLabel: t('recurringExpenses.csvColAvgAmount'),
-      csvValue: (e) => e.averageAmount,
+      csvValue: (e, surface) => (surface === 'pdf' ? formatCurrency(e.averageAmount) : e.averageAmount),
     },
     total: {
       field: 'total',
       label: t('recurringExpenses.colSixMonthTotal'),
       align: 'right',
       csvLabel: t('recurringExpenses.csvColSixMonthTotal'),
-      csvValue: (e) => e.totalAmount,
+      csvValue: (e, surface) => (surface === 'pdf' ? formatCurrency(e.totalAmount) : e.totalAmount),
     },
     lastPaid: {
       field: 'lastPaid',
@@ -405,7 +411,8 @@ export function RecurringExpensesReport() {
   const handleExportCsv = () => {
     const data = getExportData('csv');
     if (!data) return;
-    exportToCsv('recurring-expenses', data.headers, data.rows);
+    const note = partialDataNoticeText(t, { missingCurrencies: recurringData?.missingCurrencies ?? [], excludedCount: recurringData?.excludedCount ?? 0, displayCurrency: reportingCurrency });
+    exportToCsv('recurring-expenses', data.headers, note ? [...data.rows, [], [note]] : data.rows);
   };
 
   const handleExportPdf = async () => {
@@ -415,6 +422,7 @@ export function RecurringExpensesReport() {
     await exportToPdf({
       title: t('recurringExpenses.pdfTitle'),
       subtitle: t('recurringExpenses.pdfSubtitle', { count: recurringData.summary.uniquePayees }),
+      description: partialDataNoticeText(t, { missingCurrencies: recurringData.missingCurrencies ?? [], excludedCount: recurringData.excludedCount ?? 0, displayCurrency: reportingCurrency }) ?? undefined,
       summaryCards: [
         { label: t('recurringExpenses.recurringExpenses'), value: String(recurringData.summary.uniquePayees), color: '#111827' },
         { label: exportLabel(t('recurringExpenses.sixMonthTotal'), recurringTotal), value: formatCurrency(recurringTotal.value), color: '#dc2626' },
@@ -442,7 +450,7 @@ export function RecurringExpensesReport() {
 
   if (isLoading) {
     return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
+      <div className={`${CARD_CLASS} p-6`}>
         <div className="space-y-4">
           <Skeleton className="h-8 w-1/3" />
           <Skeleton className="h-64 w-full" />
@@ -459,14 +467,14 @@ export function RecurringExpensesReport() {
     <div className="space-y-6">
       {/* Summary Cards */}
       <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+        <div className={`${CARD_CLASS} ui-rep-tile p-4`}>
           <div className="text-sm text-gray-500 dark:text-gray-400">{t('recurringExpenses.recurringExpenses')}</div>
           <div className="text-xl font-bold text-gray-900 dark:text-gray-100">
             {recurringData.summary.uniquePayees}
           </div>
           <div className="text-xs text-gray-500 dark:text-gray-400">{t('recurringExpenses.identifiedPayees')}</div>
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+        <div className={`${CARD_CLASS} ui-rep-tile p-4`}>
           <div className="text-sm text-gray-500 dark:text-gray-400">{t('recurringExpenses.sixMonthTotal')}</div>
           <div className="text-xl font-bold text-red-600 dark:text-red-400">
             <PartialTotal total={recurringTotal} displayCurrency={reportingCurrency}>
@@ -474,7 +482,7 @@ export function RecurringExpensesReport() {
             </PartialTotal>
           </div>
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+        <div className={`${CARD_CLASS} ui-rep-tile p-4`}>
           <div className="text-sm text-gray-500 dark:text-gray-400">{t('recurringExpenses.monthlyEstimate')}</div>
           <div className="text-xl font-bold text-orange-600 dark:text-orange-400">
             <PartialTotal total={monthlyEstimate} displayCurrency={reportingCurrency}>
@@ -490,12 +498,19 @@ export function RecurringExpensesReport() {
       />
 
       {/* Controls */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+      <div className={`${CARD_CLASS} p-4`}>
         {/* The threshold sentence and the export were one unwrapped row: on a
             phone the two labels either side of the picker squeezed it and the
             export was pushed past the right edge of the card. The sentence
             takes a row of its own below `sm`, the export the row under it. */}
-        <div className="flex flex-wrap items-center gap-3">
+        <ReportToolbar
+          actions={
+            <ReportToolbarActions
+              onExportCsv={handleExportCsv}
+              onExportPdf={handleExportPdf}
+            />
+          }
+        >
           <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:gap-3">
             <label className="text-sm text-gray-700 dark:text-gray-300 whitespace-nowrap">
               {t('recurringExpenses.minOccurrencesLabel')}
@@ -515,21 +530,17 @@ export function RecurringExpensesReport() {
               {t('recurringExpenses.inLast6Months')}
             </span>
           </div>
-          <ReportToolbarActions
-            onExportCsv={handleExportCsv}
-            onExportPdf={handleExportPdf}
-          />
-        </div>
+        </ReportToolbar>
       </div>
 
       {recurringData.data.length === 0 ? (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
+        <div className={`${CARD_CLASS} p-6`}>
           <EmptyState title={t('recurringExpenses.noRecurring', { count: minOccurrences })} />
         </div>
       ) : (
         <>
           {/* Chart */}
-          <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
+          <div className={`${CARD_CLASS} p-6`}>
             <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">
               {t('recurringExpenses.top10ChartTitle')}
             </h3>
@@ -568,7 +579,7 @@ export function RecurringExpensesReport() {
           </div>
 
           {/* Table */}
-          <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 overflow-hidden">
+          <div className={`${CARD_CLASS} overflow-hidden`}>
             <div className="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
               <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100">
                 {t('recurringExpenses.allRecurringTitle')}
@@ -751,9 +762,9 @@ export function RecurringExpensesReport() {
                         role="cell"
                         className="col-start-1 row-start-3 min-w-0 p-0 text-sm sm:table-cell sm:px-4 sm:py-3 sm:text-center"
                       >
-                        <span className={`px-2 py-0.5 rounded-full text-xs font-medium max-sm:inline-block max-sm:max-w-full ${frequencyBadgeClass(expense.frequency)}`}>
+                        <Badge className={`max-sm:inline-block max-sm:max-w-full ${frequencyBadgeClass(expense.frequency)}`}>
                           {frequencyLabel(expense.frequency)}
-                        </span>
+                        </Badge>
                       </td>
                       {/* The count is centred from `sm` up, as it is today; on a
                           phone it is right-aligned like every other value. */}

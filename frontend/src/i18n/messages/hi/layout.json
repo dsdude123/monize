@@ -64,6 +64,7 @@
       "tag": "टैग",
       "account": "खाता",
       "scheduled_transaction": "अनुसूचित",
+      "scheduled_posting": "अनुसूचित",
       "security": "प्रतिभूति",
       "budget": "बजट",
       "custom_report": "रिपोर्ट"
@@ -86,7 +87,17 @@
       "CAPITAL_GAIN_SHORT": "अल्पकालिक पूंजी लाभ",
       "CAPITAL_GAIN_LONG": "दीर्घकालिक पूंजी लाभ",
       "REDEEM": "सीडी/बॉन्ड रिडीम करें",
-      "RETURN_OF_CAPITAL": "पूंजी की वापसी"
+      "RETURN_OF_CAPITAL": "पूंजी की वापसी",
+      "SHORT_SELL": "शॉर्ट बेचें",
+      "BUY_TO_COVER": "शॉर्ट कवर के लिए खरीदें",
+      "CAPITAL_GAIN_MEDIUM": "मध्यमकालिक पूंजी लाभ",
+      "REINVEST_CAPITAL_GAIN_MEDIUM": "मध्यमकालिक पूंजी लाभ का पुनर्निवेश",
+      "MISC_INCOME": "अन्य आय",
+      "MISC_EXPENSE": "अन्य व्यय",
+      "OPTION_GRANT": "ऑप्शन आवंटन",
+      "OPTION_VEST": "ऑप्शन वेस्टिंग",
+      "OPTION_EXERCISE": "ऑप्शन का प्रयोग",
+      "OPTION_EXPIRE": "ऑप्शन की समाप्ति"
     },
     "descriptions": {
       "createdAccount": "खाता \"{name}\" बनाया गया",
@@ -114,6 +125,7 @@
       "createdScheduledTransaction": "अनुसूचित लेनदेन \"{name}\" बनाया गया",
       "updatedScheduledTransaction": "अनुसूचित लेनदेन \"{name}\" अपडेट हुआ",
       "deletedScheduledTransaction": "अनुसूचित लेनदेन \"{name}\" हटाया गया",
+      "postedScheduledTransaction": "अनुसूचित लेनदेन \"{name}\" पोस्ट किया गया",
       "createdSecurity": "प्रतिभूति \"{symbol}\" बनाई गई",
       "updatedSecurity": "प्रतिभूति \"{symbol}\" अपडेट हुई",
       "deletedSecurity": "प्रतिभूति \"{symbol}\" हटाई गई",
@@ -125,8 +137,12 @@
       "deletedTransaction": "लेनदेन {payee} {amount} हटाया गया",
       "convertedToTransfer": "लेन-देन {payee} {amount} को स्थानांतरण में बदला गया",
       "convertedToTransaction": "स्थानांतरण {payee} {amount} को लेन-देन में बदला गया",
+      "confirmedTransactionAmount": "{payee} {amount} की अनुमानित राशि की पुष्टि की गई",
       "bulkUpdatedTransactions": "{count, plural, one {# लेनदेन बल्क अपडेट किया गया} other {# लेनदेन बल्क अपडेट किए गए}}",
       "createdTransfer": "{from} से {to} को {amount} का स्थानांतरण बनाया गया",
+      "editedTransfer": "स्थानांतरण संपादित किया गया",
+      "changedTransferStatus": "स्थानांतरण की स्थिति बदली गई",
+      "deletedTransfer": "स्थानांतरण हटाया गया",
       "createdInvestmentTransaction": "{action} लेनदेन बनाया गया",
       "updatedInvestmentTransaction": "{action} लेनदेन अपडेट हुआ",
       "deletedInvestmentTransaction": "{action} लेनदेन हटाया गया",
@@ -135,11 +151,13 @@
       "ranTransactionRule": "नियम “{name}” को {count, plural, one {# लेनदेन} other {# लेनदेन}} पर चलाया गया"
     },
     "undonePrefix": "पूर्ववत: {description}",
-    "redonePrefix": "फिर से किया: {description}"
+    "redonePrefix": "फिर से किया: {description}",
+    "deletedTransactionsLink": "हटाए गए लेनदेन"
   },
   "pageHeader": {
-    "helpAriaLabel": "इस अनुभाग की सहायता के लिए Monize दस्तावेज़ खोलें",
-    "helpTooltip": "इस अनुभाग की सहायता के लिए Monize दस्तावेज़ खोलें"
+    "helpAriaLabel": "इस पेज के लिए सहायता",
+    "helpTooltip": "इस पेज के लिए सहायता",
+    "collapsedTitleWithContext": "{title} – {context}"
   },
   "bootSplash": {
     "loading": "Monize लोड हो रहा है",

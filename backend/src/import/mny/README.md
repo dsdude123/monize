@@ -34,6 +34,12 @@ prefers that to `frq`, which now maps only the codes there is evidence for (0, 1
 2, 3, 5) and reports the rest. Before adding an unconfirmed constant, look for
 the column that already carries the same fact as data.
 
+A row is not kept for every occurrence, though: issue #3080's monthly series
+held a few rows a year apart and read as yearly. The rows' `iinst` says how many
+occurrences each gap spans, so the spacing is divided by it wherever the
+instance numbers rise with the dates. Read the whole row before trusting one of
+its columns alone.
+
 ### A bit mask cannot warn you, so measure it before you trust it
 
 That null-and-warn rule protects lookups over a *value* -- an unknown `at` or `act` has no entry,
@@ -275,12 +281,31 @@ together, per account.
   rebuilds the flags in the Money Plus layout (`tables/money99-transactions.ts`) and
   the mappers look actions up by format (`model/mny-actions.ts`,
   `model/mny-money99.ts`); `sample-money99.mny` asserts Money 99's own balances.
-  It has no `BILL` table either: `tables/money99-bills.ts` turns each `TRN`
+  It has no `BILL` table either: `tables/template-bills.ts` turns each `TRN`
   template that names a pending instance (`htrnSrc`) into the `BILL` row
   `mapBills` expects, which is also what keeps a scheduled transfer to one bill.
+- **Money 2000 and 2001 keep their series in `TRN` too.** An MSISAM file with no
+  `BILL` table stores each series as Money 99 does, a template plus one pending
+  instance dated at the next due date, but with its own `grftt` bits (0x9800 on
+  the instance in a German Money 2000 file). Read as postings, every series'
+  next occurrence imported as a real transaction (issue #2975). The instance is
+  found by the template's `htrnSrc` link, not by a bit
+  (`tables/read-transactions.ts`, `markPendingInstances`), and the series come
+  from the same `tables/template-bills.ts` reader.
   Recording a split in Money 99 rewrites the trades before it (quantities and
   prices), so its `SEC_SPLIT` rows are not even reported; and a CD is bought by
   amount, with no units, so it imports as units of 1 the way Money Plus stores it.
+- **Money 2000 and 2001 number `act` the Money 99 way, not Money Plus's.** Their
+  0 is a purchase and 1 a sale, so read through the Money Plus table every sale
+  imported as a purchase (issue #2975). The code space is picked per file
+  (`actionCodesOf`: MSISAM without `BILL`), and every one of Money's activities
+  maps to a Monize action of its own (`model/mny-money2000.ts`,
+  `docs/specs/money-investment-activities.md`). Two shapes are easy to get
+  wrong: an other expense is one charge line of its whole amount, never an
+  income category, which only Income categories may fill; and a short moved
+  between accounts is a share transfer running backwards, whose four rows an
+  import writes at one instant, so only the ids Money's journal order hands out
+  (`map/replay-order.ts`) keep the cover after the leg that brings its credit.
 - **`TRN` holds the payee in `lHpay` on Money Plus and `hpay` before it.** Reading one name only
   drops every payee on the other vintage. Column aliases belong in the reader spec, never in a
   mapper.
@@ -312,8 +337,8 @@ together, per account.
 - **`act` 12 credits units that no cash pays for.** It opens lots with a value and a quantity,
   like a buy, but never has a `TRN_XFER` cash counterpart -- 0 times in 92, where `act` 1 has one
   2,015 times in 2,029 and `act` 3 1,090 times in 1,090. Mapping it to BUY charged the sleeve and
-  left an employer-matched RRSP $18,457.22 overdrawn against Money's own $91.00. REINVEST is the
-  action that has a value and a position but no cash leg.
+  left an employer-matched RRSP $18,457.22 overdrawn against Money's own $91.00. It maps to
+  ADD_SHARES, priced at `|amt| / qty` so the value stays as cost basis (unpriced when `amt` is 0).
 - **`act` 16 removes shares; it is not a sale.** Mapping it to SELL closes lots against a
   fabricated price and corrupts average cost. Direction always comes from `act` -- `TRN_INV.qty`
   is stored positive, so a quantity sign proves nothing.
@@ -340,11 +365,16 @@ together, per account.
   829 investment transactions and left five cash sleeves thousands of dollars out. A currency is
   recognised by the `/GBPUS` symbol shape alone (`isCurrencyPseudoSecurity`), and currencies
   live in `CRNC`, not `SEC`.
-- **`CAT.lType` says income or expense directly** -- `{2, 3}` income, `{0, 1}` expense, `-1` the
-  two roots. Use `isIncomeCategoryType` and fall back to the root ancestor only for the roots.
+- **A category is the side of the root it hangs from** -- `CAT.lType` (`{2, 3}` income, `{0, 1}`
+  expense, `-1` the roots and some German categories) only votes. A clear majority of typed
+  categories decides a root, then its name, then its handle (130 income, 131 expense in every
+  file measured), then the opposite of the other root; two roots put on one side are settled by
+  their handles or not at all. A category's own `lType` answers only under an undecided root. The root names are localised (`EINNAHMEN`)
+  and a German file types `Versicherung` as income under the expense root, so neither the name
+  nor `lType` alone is safe (`incomeByRoot` in `map/map-reference.ts`; issue #2975).
 - **A `.mny` is a snapshot, so bill activity is measured from the file, not the clock.**
   `billActivityAnchor` anchors the horizon to the newest `BILL` instance the file holds,
-  falling back to `asOf` for a file still in use. Judging against `todayIsoDate()` meant the
+  falling back to `asOf` for a file still in use. Judging against the import day meant the
   same file imported differently depending on the day it was run, and a file a quarter old
   lost *every* bill -- 292 series reduced to one candidate.
 - **A series is judged against its own cadence.** The window is

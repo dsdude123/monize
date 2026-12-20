@@ -59,12 +59,15 @@ export async function dismissNotificationPrompt(page: Page): Promise<void> {
   const me = await page.request.get('/api/v1/users/me');
   if (!me.ok()) throw new Error(`Could not read the signed-in user (${me.status()})`);
   const { id } = (await me.json()) as { id: string };
-  await page.evaluate(
-    ({ userId, kinds }) => {
-      window.localStorage.setItem('monize.push.promptDismissed', JSON.stringify({ userId, kinds }));
-    },
-    { userId: id, kinds: PUSH_PROMPT_KINDS },
-  );
+  const dismiss = ({ userId, kinds }: { userId: string; kinds: readonly string[] }) => {
+    window.localStorage.setItem('monize.push.promptDismissed', JSON.stringify({ userId, kinds }));
+  };
+  const arg = { userId: id, kinds: PUSH_PROMPT_KINDS };
+  // An init script covers a page that has not navigated yet (the `user`
+  // fixture leaves it on about:blank, whose storage is off limits); the
+  // direct write covers a page already showing the app.
+  await page.addInitScript(dismiss, arg);
+  if (page.url().startsWith('http')) await page.evaluate(dismiss, arg);
 }
 
 /** Spinners and skeletons are the two ways this app says "still loading". */
@@ -79,6 +82,12 @@ export async function waitForReady(page: Page): Promise<void> {
   await expect(page.locator(LOADING)).toHaveCount(0);
   await expect(page.locator(TOAST)).toHaveCount(0);
   await page.evaluate(() => document.fonts.ready);
+  // The e2e stack runs `next dev`, whose corner badge would sit on the tab bar.
+  await page.evaluate(() => {
+    document.querySelectorAll<HTMLElement>('nextjs-portal').forEach((el) => {
+      el.style.display = 'none';
+    });
+  });
 }
 
 export async function open(page: Page, path: string): Promise<void> {

@@ -3,6 +3,7 @@
 import { useMemo } from 'react';
 import { useTranslations } from 'next-intl';
 import { chartColors } from '@/lib/chart-colors';
+import { moneyDecimalsForCurrency, sumMoney } from '@/lib/format';
 import { MonthlyNetWorth } from '@/types/net-worth';
 import { useNumberFormat, type NumberFormatters } from '@/hooks/useNumberFormat';
 import { useWidgetConfig } from '@/hooks/useWidgetConfig';
@@ -22,6 +23,8 @@ import { ASSETS_LIABILITIES_DEFAULT, AssetsLiabilitiesConfig } from './widget-co
 const WIDGET_ID = 'assets-liabilities';
 
 interface AssetsVsLiabilitiesProps {
+  /** This copy's instance key, which its settings are stored under; the widget's own id by default. */
+  widgetId?: string;
   data: MonthlyNetWorth[];
   isLoading: boolean;
   /** The request failed: `data` is empty because nothing came back, not because there is no history. */
@@ -50,11 +53,11 @@ function AssetsTooltip({ slice, total, formatCurrency, formatPercent }: AssetsTo
   );
 }
 
-export function AssetsVsLiabilities({ data, isLoading, error = false }: AssetsVsLiabilitiesProps) {
+export function AssetsVsLiabilities({ widgetId = WIDGET_ID, data, isLoading, error = false }: AssetsVsLiabilitiesProps) {
   const t = useTranslations('dashboard');
   const { formatCurrencyCompact: formatCurrency, formatCurrencyTight, formatPercent, defaultCurrency } = useNumberFormat();
   const { config, updateConfig } = useWidgetConfig<AssetsLiabilitiesConfig>(
-    WIDGET_ID,
+    widgetId,
     ASSETS_LIABILITIES_DEFAULT,
   );
 
@@ -64,7 +67,10 @@ export function AssetsVsLiabilities({ data, isLoading, error = false }: AssetsVs
 
   // Each side reads its own flag, falling back to the month's. A side that is a
   // subtotal says so in its name (text, not colour alone); net worth, which is
-  // partial when either side is, goes through `PartialTotal`.
+  // partial when either side is, goes through `PartialTotal`. Each slice is the
+  // server's figure as it arrives: rounded to whole units, a side under half a
+  // unit read 0 and lost its slice, and the shares were over rounded sides
+  // (docs/specs/report-rounding-and-aggregation.md rule 8).
   const chartData = useMemo<DonutCalloutSlice[]>(() => {
     if (!latest) return [];
     const partialName = (name: string, complete: boolean | undefined) =>
@@ -73,25 +79,30 @@ export function AssetsVsLiabilities({ data, isLoading, error = false }: AssetsVs
       {
         key: 'assets',
         name: partialName(t('assetsVsLiabilities.assets'), assetsFxComplete(latest)),
-        value: Math.round(latest.assets),
+        value: latest.assets,
         color: ASSET_COLOUR,
       },
       {
         key: 'liabilities',
         name: partialName(t('assetsVsLiabilities.liabilities'), liabilitiesFxComplete(latest)),
-        value: Math.round(latest.liabilities),
+        value: latest.liabilities,
         color: LIABILITY_COLOUR,
       },
     ].filter((d) => d.value > 0);
   }, [latest, t]);
 
-  const netWorth = latest ? Math.round(latest.netWorth) : 0;
+  // The month's own net worth, never the difference of the two slices.
+  const netWorth = latest ? latest.netWorth : 0;
   const netWorthTotal = partialTotalFor(
     netWorth,
     latest && netWorthIsPartial(latest) ? false : undefined,
     latest?.missingRatePairs,
   );
-  const total = chartData.reduce((sum, item) => sum + item.value, 0);
+  // The base each share is over: the two server figures summed in money units.
+  const total = sumMoney(
+    chartData.map((item) => item.value),
+    moneyDecimalsForCurrency(defaultCurrency),
+  );
   const netWorthClass = netWorth >= 0 ? undefined : 'text-red-600 dark:text-red-400';
 
   const configControls = (
@@ -112,17 +123,16 @@ export function AssetsVsLiabilities({ data, isLoading, error = false }: AssetsVs
     <WidgetCard
       title={t('assetsVsLiabilities.title')}
       titleHref="/reports/net-worth"
-      widgetId={WIDGET_ID}
+      widgetId={widgetId}
       headerRight={
         <span className="text-sm text-gray-500 dark:text-gray-400">{t('assetsVsLiabilities.current')}</span>
       }
       configControls={configControls}
       configTitle={t('assetsVsLiabilities.title')}
-      minHeightClass="lg:min-h-[500px]"
     >
       {isLoading ? (
         <div className="h-64 flex items-center justify-center">
-          <div className="animate-pulse w-48 h-48 rounded-full bg-gray-200 dark:bg-gray-700" />
+          <div className="animate-pulse skeleton-shimmer w-48 h-48 rounded-full bg-gray-200 dark:bg-gray-700" />
         </div>
       ) : error ? (
         <WidgetMessage>{t('netWorth.loadFailed')}</WidgetMessage>

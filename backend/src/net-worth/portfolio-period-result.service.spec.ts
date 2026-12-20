@@ -4,8 +4,10 @@ import { DataSource } from "typeorm";
 import { createScopedDbMocks } from "../test-helpers/scoped-db-testing";
 import { UserPreference } from "../users/entities/user-preference.entity";
 import { ExchangeRateService } from "../currencies/exchange-rate.service";
+import { FxAggregate } from "../common/fx-aggregate";
 import { NetWorthService } from "./net-worth.service";
 import { PortfolioPeriodResultService } from "./portfolio-period-result.service";
+import { PortfolioTwrSeriesService } from "./portfolio-twr-series.service";
 
 jest.mock("../common/db/scoped-db", () =>
   jest.requireActual("../test-helpers/scoped-db-testing").scopedDbMockModule(),
@@ -30,6 +32,7 @@ describe("PortfolioPeriodResultService", () => {
   let service: PortfolioPeriodResultService;
   let netWorth: {
     getDailyInvestments: jest.Mock;
+    getDailyInvestmentReadings: jest.Mock;
     getLastPricedDays: jest.Mock;
     loadValuationSeries: jest.Mock;
   };
@@ -93,7 +96,7 @@ describe("PortfolioPeriodResultService", () => {
         // matched on a fragment only it carries.
         if (sql.includes("MIN(it.transaction_date)")) return firstTxRows;
         if (sql.includes("it.action AS action")) return investedRows;
-        if (sql.includes("SUM(t.amount)")) return flowRows;
+        if (sql.includes("SUM(COALESCE(fl.amount, t.amount))")) return flowRows;
         if (sql.includes("it.funding_account_id")) return settledTradeRows;
         if (sql.includes("it.linked_transaction_id")) return shareTransferRows;
         if (sql.includes("COUNT(*) AS count")) return mixedSplitRows;
@@ -107,6 +110,7 @@ describe("PortfolioPeriodResultService", () => {
     storedCloses = new Map();
     netWorth = {
       getDailyInvestments: jest.fn().mockResolvedValue([]),
+      getDailyInvestmentReadings: jest.fn(),
       loadValuationSeries: jest.fn(async () => ({
         stored: storedCloses,
         txFallback: new Map(),
@@ -266,6 +270,137 @@ describe("PortfolioPeriodResultService", () => {
     expect(result.investmentReturnPercent).toBe(10);
   });
 
+  // INV-REPORT-005: a report reads the invested figures once at its own
+  // places from the aggregates behind the four-place series. Two holdings of
+  // 505.00248 close at 1010.00496, which the series holds as 1010.0050; a
+  // dividend of 0.00003 holds as 0.0000. Read from the series the end value
+  // is 1010.01 and the P&L 10.01; from the aggregates, 1010.00 and 10.00.
+  describe("figures read at a report's places", () => {
+    const aggregateOf = (...parts: number[]) => {
+      const aggregate = new FxAggregate();
+      for (const part of parts) aggregate.addConverted(part);
+      return aggregate;
+    };
+
+    beforeEach(() => {
+      const start = aggregateOf(1000);
+      const end = aggregateOf(505.00248, 505.00248);
+      netWorth.getDailyInvestmentReadings.mockResolvedValue({
+        series: [
+          point("2026-01-02", 1000),
+          point("2026-09-17", end.knownSubtotal),
+        ],
+        readings: [
+          { value: start, securitiesValue: start },
+          { value: end, securitiesValue: end },
+        ],
+      });
+      netWorth.getDailyInvestments.mockResolvedValue([
+        point("2026-01-02", 1000),
+        point("2026-09-17", end.knownSubtotal),
+      ]);
+      investedRows = [
+        {
+          date: "2026-09-17",
+          currency: "CAD",
+          action: "DIVIDEND",
+          total: "0.00003",
+          gross: "0.00003",
+        },
+      ];
+    });
+
+    it("rounds the end value and the P&L once from their components", async () => {
+      const result = await run({ reportPlaces: 2 });
+
+      expect(result.investedValueStart).toBe(1000);
+      expect(result.investedValueEnd).toBe(1010);
+      expect(result.investmentPnl).toBe(10);
+    });
+
+    it("differs from the two-place reading of the four-place figures", async () => {
+      const fourPlace = await run();
+
+      expect(fourPlace.investedValueEnd).toBe(1010.005);
+      expect(fourPlace.investmentPnl).toBe(10.005);
+      expect(Math.round(fourPlace.investmentPnl! * 100) / 100).toBe(10.01);
+    });
+
+    it("takes capital in off the P&L and capital out and income onto it", async () => {
+      // IV 1000 -> 1500 with a buy of 600.00503, a sale of 200 and a
+      // dividend of 5: the P&L is 1500 - 1000 - 600.00503 + 200 + 5 =
+      // 104.99497, which reads 104.99. The buy's four-place reading
+      // (600.0050) would give 104.995 and read 105.00; a flipped sign on any
+      // flow is hundreds away.
+      const start = aggregateOf(1000);
+      const middle = aggregateOf(1600.00503);
+      const end = aggregateOf(1500);
+      const points = [
+        point("2026-01-02", 1000),
+        point("2026-06-01", middle.knownSubtotal),
+        point("2026-09-17", 1500),
+      ];
+      netWorth.getDailyInvestmentReadings.mockResolvedValue({
+        series: points,
+        readings: [
+          { value: start, securitiesValue: start },
+          { value: middle, securitiesValue: middle },
+          { value: end, securitiesValue: end },
+        ],
+      });
+      netWorth.getDailyInvestments.mockResolvedValue(points);
+      investedRows = [
+        {
+          date: "2026-06-01",
+          currency: "CAD",
+          action: "BUY",
+          total: "600.00503",
+          gross: "600.00503",
+        },
+        {
+          date: "2026-09-17",
+          currency: "CAD",
+          action: "SELL",
+          total: "200",
+          gross: "200",
+        },
+        {
+          date: "2026-09-17",
+          currency: "CAD",
+          action: "DIVIDEND",
+          total: "5",
+          gross: "5",
+        },
+      ];
+
+      const result = await run({ reportPlaces: 2 });
+
+      expect(result.investedValueStart).toBe(1000);
+      expect(result.investedValueEnd).toBe(1500);
+      expect(result.investmentPnl).toBe(104.99);
+      // The four-place decision's own P&L, for contrast.
+      expect((await run()).investmentPnl).toBe(104.995);
+    });
+
+    it("keeps a withheld figure withheld", async () => {
+      investedRows = [
+        {
+          date: "2026-09-17",
+          currency: "EUR",
+          action: "DIVIDEND",
+          total: "1",
+          gross: "1",
+        },
+      ];
+
+      const result = await run({ reportPlaces: 2, fetchMissing: false });
+
+      expect(result.investmentPnl).toBeNull();
+      expect(result.investedValueEnd).toBeNull();
+      expect(result.investedReasons).toContain("missingRatePairs");
+    });
+  });
+
   it("counts a buy as capital and a dividend as income", async () => {
     netWorth.getDailyInvestments.mockResolvedValue([
       point("2026-01-02", 10_000, { securitiesValue: 0 }),
@@ -303,7 +438,9 @@ describe("PortfolioPeriodResultService", () => {
 
     await run();
 
-    const flowQuery = queries.find((q) => q.sql.includes("SUM(t.amount)"))!;
+    const flowQuery = queries.find((q) =>
+      q.sql.includes("SUM(COALESCE(fl.amount, t.amount))"),
+    )!;
     // $2 is the exclusive lower bound: the baseline's own close already holds
     // the deposit that landed on it.
     expect(flowQuery.params[1]).toBe("2026-01-02");
@@ -329,7 +466,9 @@ describe("PortfolioPeriodResultService", () => {
       "CAD",
       { fetchMissing: undefined },
     );
-    const flowQuery = queries.find((q) => q.sql.includes("SUM(t.amount)"))!;
+    const flowQuery = queries.find((q) =>
+      q.sql.includes("SUM(COALESCE(fl.amount, t.amount))"),
+    )!;
     expect(flowQuery.params[1]).toBe("2026-09-16");
     expect(result.startDate).toBe("2026-09-16");
     expect(result.valueChange).toBe(1_000);
@@ -609,7 +748,9 @@ describe("PortfolioPeriodResultService", () => {
 
     await run({ accountIds: ["brok-1"] });
 
-    const flowQuery = queries.find((q) => q.sql.includes("SUM(t.amount)"))!;
+    const flowQuery = queries.find((q) =>
+      q.sql.includes("SUM(COALESCE(fl.amount, t.amount))"),
+    )!;
     // The brokerage row's own ledger cash is NOT in the series, so a row posted
     // to it is not a flow of this period either: one boundary, or a deposit
     // there is subtracted from a value change that never held it.
@@ -1126,6 +1267,70 @@ describe("PortfolioPeriodResultService", () => {
         "2026-01-02",
         "2026-09-17",
       );
+    });
+  });
+
+  describe("INV-PORTTWR-001: the return series ends on this card's figure", () => {
+    const window = { startDate: "2026-01-02", endDate: "2026-09-17" };
+    let series: PortfolioTwrSeriesService;
+    beforeEach(() => {
+      // The REAL period-result service, not a stub: the loaders are the ones
+      // both read, and a change to either is caught here.
+      series = new PortfolioTwrSeriesService(netWorth as never, service);
+    });
+
+    it("reads the invested rows and the share-leg closes through the shared loaders", async () => {
+      netWorth.getDailyInvestments.mockResolvedValue(flatSeries());
+      const rows = jest.spyOn(service, "loadInvestedRows");
+      const closes = jest.spyOn(service, "loadShareLegClose");
+      await service.getPeriodResult("user-1", window);
+      await series.getSeries("user-1", window);
+      expect(rows).toHaveBeenCalledTimes(2);
+      expect(closes).toHaveBeenCalledTimes(2);
+    });
+
+    it("ends on investmentReturnPercent for a buy and a dividend", async () => {
+      netWorth.getDailyInvestments.mockResolvedValue([
+        point("2026-01-02", 10_000, { securitiesValue: 0 }),
+        point("2026-06-01", 10_000, { securitiesValue: 8_000 }),
+        point("2026-09-17", 10_100, { securitiesValue: 8_000 }),
+      ]);
+      investedRows = [
+        {
+          date: "2026-06-01",
+          currency: "CAD",
+          action: "BUY",
+          total: "8000",
+          gross: "8000",
+        },
+        {
+          date: "2026-09-17",
+          currency: "CAD",
+          action: "DIVIDEND",
+          total: "100",
+          gross: "100",
+        },
+      ];
+      const card = await service.getPeriodResult("user-1", window);
+      const line = await series.getSeries("user-1", window);
+      expect(card.investmentReturnPercent).toBe(1.25);
+      expect(line.complete).toBe(true);
+      expect(line.points[line.points.length - 1]?.returnPercent).toBe(
+        card.investmentReturnPercent,
+      );
+    });
+
+    it("withholds the line exactly when the card withholds the figure", async () => {
+      netWorth.getDailyInvestments.mockResolvedValue([
+        point("2026-01-02", 10_000),
+        point("2026-06-01", 10_000, { pricesComplete: false }),
+        point("2026-09-17", 10_100),
+      ]);
+      const card = await service.getPeriodResult("user-1", window);
+      const line = await series.getSeries("user-1", window);
+      expect(card.investmentReturnPercent).toBeNull();
+      expect(line.points).toEqual([]);
+      expect(line.complete).toBe(false);
     });
   });
 });

@@ -14,6 +14,7 @@
   },
   "page": {
     "title": "Akun",
+    "eyebrow": "Laporan rekening",
     "subtitle": "Kelola rekening bank, kartu kredit, dan investasi Anda",
     "newAccount": "+ Akun Baru",
     "newAccountModal": "Akun Baru",
@@ -23,7 +24,10 @@
       "totalActiveAccounts": "Total Akun Aktif",
       "netWorth": "Nilai Bersih",
       "totalAssets": "Total Aset",
-      "totalLiabilities": "Total Liabilitas"
+      "totalLiabilities": "Total Liabilitas",
+      "title": "Ringkasan",
+      "show": "Tampilkan ringkasan",
+      "hide": "Sembunyikan ringkasan"
     }
   },
   "list": {
@@ -40,12 +44,23 @@
       "searchPlaceholder": "Cari akun...",
       "searchAriaLabel": "Cari akun berdasarkan nama",
       "searchClear": "Hapus pencarian",
+      "chipSearch": "\"{term}\"",
+      "chipAll": "Semua",
+      "chipClosed": "Ditutup",
+      "removeChip": "Hapus filter: {label}",
       "activeCount": "Aktif ({count})",
       "closedCount": "Ditutup ({count})",
       "statusLabel": "Status"
     },
     "accountCount": "{filtered} dari {total} akun",
     "groupCount": "{count, plural, one {# akun} other {# akun}}",
+    "groupBy": {
+      "label": "Kelompokkan akun menurut",
+      "type": "Menurut Jenis",
+      "institution": "Menurut Lembaga",
+      "noInstitution": "Tanpa Lembaga",
+      "unnamedInstitution": "Lembaga Tanpa Nama"
+    },
     "columns": {
       "accountName": "Nama Akun",
       "type": "Jenis",
@@ -87,9 +102,9 @@
       "reopenAccount": "Buka Kembali Akun",
       "deleteAccount": "Hapus Akun",
       "deleteTitle": "Hapus akun secara permanen (tanpa transaksi)",
-      "closeTitleDisabled": "Saldo akun harus nol untuk menutupnya",
+      "closeTitleDisabled": "Jual atau pindahkan sekuritas akun ini sebelum menutupnya",
       "closeTitleEnabled": "Tutup akun",
-      "closeTitleUnknownValue": "Total akun ini tidak dapat dihitung, sehingga tidak dapat dipastikan kosong",
+      "closeTitleUnknownValue": "Nilai sekuritas akun ini tidak dapat dihitung, sehingga tidak dapat dipastikan bahwa akun ini tidak memegang sekuritas apa pun",
       "details": "Detail"
     },
     "jointBadge": "Bersama",
@@ -109,7 +124,9 @@
   },
   "confirmDialog": {
     "closeTitle": "Tutup Akun",
-    "closeMessage": "Apakah Anda yakin ingin menutup \"{name}\"? Akun harus memiliki saldo nol untuk dapat ditutup.",
+    "closeMessage": "Apakah Anda yakin ingin menutup \"{name}\"? Akun yang ditutup tidak dapat diubah sampai Anda membukanya kembali.",
+    "closeMessageWithBalance": "Apakah Anda yakin ingin menutup \"{name}\"? Saldonya sebesar {balance} tetap berada di akun dan tetap dihitung dalam kekayaan bersih Anda. Akun yang ditutup tidak dapat diubah sampai Anda membukanya kembali, jadi untuk mengecualikannya dari kekayaan bersih, edit akun dan kecualikan sebelum menutupnya.",
+    "closeMessageWithBalanceExcluded": "Apakah Anda yakin ingin menutup \"{name}\"? Saldonya sebesar {balance} tetap berada di akun. Akun ini dikecualikan dari kekayaan bersih, sehingga saldonya tidak dihitung di sana. Akun yang ditutup tidak dapat diubah sampai Anda membukanya kembali.",
     "closeConfirm": "Tutup Akun",
     "closeConfirmLoading": "Menutup...",
     "deleteTitle": "Hapus Akun",
@@ -134,8 +151,13 @@
   "form": {
     "accountName": "Nama Akun",
     "accountType": "Jenis Akun",
+    "icon": "Ikon",
+    "iconNone": "Tanpa ikon",
     "currency": "Mata Uang",
     "currencyLocked": "Mata uang dikunci karena akun ini sudah memiliki transaksi. Mengubahnya akan mengubah denominasi saldo yang ada tanpa pemberitahuan.",
+    "accountTypeKindLocked": "Mata uang dikunci oleh transaksi akun ini, sehingga akun tidak dapat beralih antara Dompet Kripto dan jenis akun fiat.",
+    "currencyPlaceholder": "Pilih mata uang...",
+    "noCryptoCurrencies": "Dompet kripto menyimpan satu mata uang kripto, dan belum ada yang disiapkan. Tambahkan satu di <currencies>halaman Mata Uang</currencies>, lalu pilih di sini. <guide>Cara menambahkan mata uang kripto</guide>",
     "openingBalance": "Saldo Awal",
     "loanAmount": "Jumlah Pinjaman",
     "mortgageAmount": "Jumlah Hipotek",
@@ -152,6 +174,8 @@
     "interestRateRequired": "Tingkat Bunga %",
     "description": "Deskripsi (opsional)",
     "excludeFromNetWorth": "Kecualikan dari Nilai Bersih",
+    "taxAdvantaged": "Bebas pajak (RRSP, IRA, HSA...)",
+    "taxAdvantagedHint": "Ringkasan Pajak menghitung transfer yang dapat dikurangkan hanya jika transfer itu memindahkan uang ke akun bebas pajak, tidak pernah jika keluar darinya.",
     "favourite": "Favorit",
     "addToFavourites": "Tambahkan ke favorit",
     "removeFromFavourites": "Hapus dari favorit",
@@ -179,6 +203,7 @@
       "mortgage": "Hipotek",
       "asset": "Aset",
       "cash": "Tunai",
+      "crypto": "Dompet Kripto",
       "other": "Lainnya"
     },
     "statementDueDayPlaceholder": "mis. 15",
@@ -282,7 +307,8 @@
       "yearly": "Tahunan"
     },
     "toasts": {
-      "setupComplete": "Pembayaran terjadwal telah diatur untuk {account}"
+      "setupComplete": "Pembayaran terjadwal telah diatur untuk {account}",
+      "setupFailed": "Gagal menyiapkan pembayaran"
     },
     "firstInstallment": "Angsuran Pertama",
     "firstInstallmentHelp": "KPR ini tidak memiliki pembayaran tetap: setiap angsuran dihitung dari saldo, suku bunga, dan periode amortisasi. Ini adalah angsuran yang jatuh tempo {date}, termasuk pokok tambahan.",
@@ -292,6 +318,11 @@
     "paymentMatching": {
       "autoPostDisabled": "Dimatikan secara otomatis: pencocokan pembayaran melunasi tagihan ini dari debit bank itu sendiri, jadi tagihan ini tidak boleh ikut memposting dirinya sendiri.",
       "payeePatternRequired": "Masukkan pola penerima pembayaran yang menyertakan karakter pengganti *"
+    },
+    "confidenceLevels": {
+      "high": "Tinggi",
+      "medium": "Sedang",
+      "low": "Rendah"
     }
   },
   "mortgageFields": {
@@ -457,6 +488,7 @@
   "validation": {
     "nameRequired": "Nama akun wajib diisi",
     "currencyCodeLength": "Kode mata uang harus 3 karakter",
+    "currencyRequired": "Pilih mata uang",
     "institutionRequired": "Silakan pilih atau buat lembaga",
     "interestRateRequired": "Tingkat bunga wajib diisi",
     "paymentAmountRequired": "Jumlah pembayaran wajib diisi",
@@ -680,7 +712,8 @@
       "retry": "Coba lagi",
       "autoPost": {
         "title": "Pembayaran terjadwal masih memposting dirinya sendiri",
-        "body": "Posting otomatis aktif untuk tagihan pinjaman ini, sehingga angsuran yang dilunasi aturan dari debit bank juga akan diposting oleh tagihan. Matikan posting otomatis pada tagihan di Tagihan & Setoran."
+        "body": "Posting otomatis aktif untuk tagihan pinjaman ini, sehingga angsuran yang dilunasi aturan dari debit bank juga akan diposting oleh tagihan. Matikan posting otomatis pada tagihan di Tagihan & Setoran.",
+        "bodyOccurrence": "Angsuran mendatang dari tagihan pinjaman ini diatur untuk diposting sendiri, sehingga tagihan dan debit bank yang dilunasi aturan bisa sama-sama membayarnya. Matikan posting otomatis angsuran itu di Edit Kemunculan, di Tagihan & Setoran."
       },
       "preconditions": {
         "openingBalance": "Saldo awal pinjaman harus berupa utang pada awal riwayat yang diproses; bunga setiap angsuran dihitung berdasarkan saldo tersebut.",
@@ -738,7 +771,9 @@
       "peakBalance": "Saldo Tertinggi",
       "utilization": "Penggunaan",
       "balanceHistory": "Riwayat Saldo",
-      "noHistory": "Tidak ada riwayat saldo."
+      "noHistory": "Tidak ada riwayat saldo.",
+      "historyLoadFailed": "Riwayat saldo tidak dapat dimuat.",
+      "peakUnknownDay": "Saldo tertinggi tidak dapat dihitung: saldo setidaknya satu hari dalam riwayat tidak diketahui."
     },
     "rateHistory": {
       "scheduledUpdateTitle": "Perbarui pembayaran terjadwal?",
@@ -817,6 +852,47 @@
       "title": "Pinjaman ini tidak lunas, sehingga perkiraan tanggal pelunasan dan sisa bunga tidak diketahui.",
       "paymentBelowInterest": "Angsuran ({payment}) lebih kecil dari bunga bulanan (sekitar {interest}) pada {rate}%, sehingga saldo tidak pernah turun. Catat angsuran yang sebenarnya (entri riwayat suku bunga atau jumlah pembayaran akun) agar menutupi bunga.",
       "beyondHorizon": "Angsuran menutupi bunga, tetapi jangka waktunya melampaui horizon proyeksi, sehingga tanggal pelunasan dan sisa bunga tidak ditampilkan."
+    }
+  },
+  "loanFees": {
+    "title": "Biaya hipotek",
+    "help": "Asuransi, pajak, atau biaya lain yang ditagih bersama setiap pembayaran hipotek. Setiap biaya menjadi baris tersendiri pada pembayaran terjadwal dan dicatat ke kategori yang Anda pilih. Biaya dapat berupa jumlah tetap, persentase dari saldo saat ini (dihitung ulang pada setiap pembayaran), atau persentase dari saldo awal, dikenakan per pembayaran atau per tahun.",
+    "panelDescription": "Biaya yang ditagih bersama setiap pembayaran hipotek terjadwal. Menyimpan akan memperbarui baris pembayaran berikutnya.",
+    "none": "Tidak ada biaya yang ditagih bersama pembayaran hipotek ini.",
+    "name": "Nama biaya",
+    "category": "Kategori",
+    "calculation": "Dihitung sebagai",
+    "basis": "Nilai berlaku",
+    "amount": "Jumlah",
+    "rate": "Tarif",
+    "add": "Tambah biaya",
+    "remove": "Hapus biaya",
+    "edit": "Edit biaya",
+    "editTitle": "Biaya hipotek",
+    "save": "Simpan biaya",
+    "cancel": "Batal",
+    "saved": "Biaya hipotek telah disimpan.",
+    "saveFailed": "Biaya hipotek tidak dapat disimpan.",
+    "loading": "Memuat biaya...",
+    "loadFailed": "Biaya hipotek tidak dapat dimuat.",
+    "retry": "Coba lagi",
+    "unknownCategory": "Kategori tidak diketahui",
+    "unknownValue": "tidak diketahui",
+    "summaryPerPayment": "{value} per pembayaran, {calculation}",
+    "summaryAnnual": "{value} per tahun, {calculation}",
+    "calculations": {
+      "fixed": "Jumlah tetap",
+      "percentCurrentBalance": "Persentase dari saldo saat ini",
+      "percentOriginalBalance": "Persentase dari saldo awal"
+    },
+    "bases": {
+      "perPayment": "Per pembayaran",
+      "annual": "Per tahun"
+    },
+    "errors": {
+      "required": "Wajib diisi",
+      "duplicate": "Setiap biaya memerlukan kategorinya sendiri, selain kategori bunga",
+      "range": "Masukkan tarif paling tinggi 100%"
     }
   }
 }

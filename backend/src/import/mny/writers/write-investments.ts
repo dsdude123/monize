@@ -1,3 +1,16 @@
+import {
+  writeImportedChargeLines,
+  type ImportedChargeLine,
+} from "../../../securities/investment-charge-lines";
+import {
+  fitMnyInvestmentCategory,
+  type MnyCategoryInput,
+} from "./fit-mny-category";
+import type { MnyWarning } from "../model/mny-warnings";
+import {
+  actionTakesIncomeCategory,
+  resolveImportedCharges,
+} from "../../../securities/investment-charges.util";
 import { randomUUID } from "node:crypto";
 import { BondProgramCache } from "../../../bonds/bond-series-resolver";
 import {
@@ -7,10 +20,12 @@ import {
 import { createBondWriteGuard } from "../../../bonds/bond-write-guard";
 import { EntityManager } from "typeorm";
 import { Security } from "../../../securities/entities/security.entity";
+import { assertSecurityCurrencyIsFiatIn } from "../../../securities/security-currency-kind.util";
 import { InvestmentTransaction } from "../../../securities/entities/investment-transaction.entity";
 import { Transaction } from "../../../transactions/entities/transaction.entity";
-import { roundMoney } from "../../../common/round.util";
-import { formatInvestmentCashPayeeName } from "../../../securities/investment-cash-payee.util";
+import { FIAT_MONEY_DECIMALS, roundMoney } from "../../../common/round.util";
+import { resolveInvestmentCashLegText } from "../../../securities/investment-cash-payee.util";
+import { isDescriptionCashPayeeEnabled } from "../../../securities/investment-cash-payee-preference";
 import {
   MappedInvestmentTransaction,
   MappedSecurity,
@@ -81,6 +96,10 @@ export async function writeSecurities(
       continue;
     }
 
+    // A security is priced in fiat (INV-CRYPTO-001); a refusal rolls the
+    // import back.
+    await assertSecurityCurrencyIsFiatIn(manager, security.currencyCode);
+
     const id = randomUUID();
     idByHandle.set(security.handle, id);
     existingIdBySymbol.set(security.symbol.toUpperCase(), id);
@@ -90,8 +109,11 @@ export async function writeSecurities(
       symbol: security.symbol,
       name: security.name,
       // Money's `sct` codes are not stable across releases, so the type is
-      // left for the user rather than guessed (design 6.3).
-      securityType: null,
+      // left for the user rather than guessed (design 6.3), except where a
+      // version's codes are measured (`securityTypesFor`: Money 2000 / 2001
+      // numbering). A source whose format names the type (KMyMoney) supplies
+      // it.
+      securityType: security.securityType ?? null,
       exchange: null,
       currencyCode: security.currencyCode,
       isActive: true,
@@ -122,7 +144,7 @@ function resolveReference(
   return written === undefined || written.has(id) ? id : null;
 }
 
-export interface WriteInvestmentsInput {
+export interface WriteInvestmentsInput extends MnyCategoryInput {
   readonly transactions: readonly MappedInvestmentTransaction[];
   /** Import-local account key -> Monize account id. */
   readonly accountIdByKey: ReadonlyMap<string, string>;
@@ -150,6 +172,8 @@ export interface WriteInvestmentsInput {
    */
   readonly tagIdByHandle: ReadonlyMap<number, string>;
   readonly onProgress?: (processed: number, total: number) => Promise<void>;
+  /** Currency code -> the places a cash leg is written at; absent: four (Money). */
+  readonly moneyPlaces?: ReadonlyMap<string, number>;
 }
 
 export interface WrittenInvestments {
@@ -167,6 +191,36 @@ export interface WrittenInvestments {
    * `resolveImportedSeries`): the lots report such a row until it is chosen.
    */
   readonly bondRowsWithoutSeries: number;
+  /**
+   * One `investmentCategoryNotHeld` per row whose income category or a line's
+   * category was left off because it is not of the type its holder takes:
+   * the commit-time half of what the mapper reports (spec 7.4).
+   */
+  readonly warnings: readonly MnyWarning[];
+}
+
+/** The review step's identity of a written investment row. */
+function warningFor(
+  transaction: MappedInvestmentTransaction,
+  detail: string,
+): MnyWarning {
+  return {
+    code: "investmentCategoryNotHeld",
+    subject: `transaction ${transaction.handle ?? 0}`,
+    detail,
+    row: {
+      handle: transaction.handle ?? 0,
+      accountKey: transaction.accountKey,
+      date: transaction.transactionDate,
+      amount:
+        transaction.cashAmount !== 0
+          ? transaction.cashAmount
+          : transaction.totalAmount,
+      payeeHandle: transaction.payeeHandle,
+      reference: null,
+      memo: transaction.description,
+    },
+  };
 }
 
 /**
@@ -184,8 +238,10 @@ export interface WrittenInvestments {
  * impact on the leg (issue #1211). Synthesizing a sleeve row for either is what
  * put a transfer in and a payment out in a register Money shows nothing in.
  *
- * The cash leg's category is Money's own, and so is its payee when the file
- * recorded one. When it did not -- which is the ordinary case for a trade --
+ * The cash leg holds no category (`docs/specs/investment-charges.md` 11.4):
+ * the file's category is the investment row's income category when the
+ * action takes one, and each charge line holds its own. Its payee is Money's
+ * own when the file recorded one. When it did not -- which is the ordinary case for a trade --
  * the payee falls back to the activity label every other producer writes
  * (`formatInvestmentCashPayeeName`), because the alternative is the register
  * rendering a bare "-" against a row whose whole purpose is to say a trade
@@ -202,6 +258,10 @@ export async function writeInvestments(
   // as rows so the record survives, and every effects reader excludes them.
   const investmentRepo = manager.getRepository(InvestmentTransaction);
   const transactionRepo = manager.getRepository(Transaction);
+  const descriptionAsPayee = await isDescriptionCashPayeeEnabled(
+    manager,
+    userId,
+  );
   const affectedAccountIds = new Set<string>();
   const brokerageAccountIds = new Set<string>();
 
@@ -225,6 +285,7 @@ export async function writeInvestments(
   await bondGuard.track(input.securityIdByHandle.values());
   const insertedIds = new Set(writable.map((transaction) => transaction.id));
   let bondRowsWithoutSeries = 0;
+  const warnings: MnyWarning[] = [];
 
   let processed = 0;
   let cashTransactionsCreated = 0;
@@ -233,6 +294,12 @@ export async function writeInvestments(
   for (const batch of chunk(writable, INSERT_CHUNK_SIZE)) {
     const cashRows: Record<string, unknown>[] = [];
     const investmentRows: Record<string, unknown>[] = [];
+    const chargedRows: {
+      id: string;
+      action: string;
+      commission: number;
+      charges?: readonly ImportedChargeLine[];
+    }[] = [];
     const cashTagLinks: TagLink[] = [];
 
     for (const transaction of batch) {
@@ -286,20 +353,28 @@ export async function writeInvestments(
         // The label prints the price and total, which are in the security's
         // currency (`securityCurrencyCode`); the cash amount beside it is in
         // the account's (`currencyCode`, `exchangeRate: 1`).
-        const activityPayeeName = formatInvestmentCashPayeeName({
-          action: transaction.action,
-          symbol,
-          quantity: transaction.quantity,
-          price: transaction.price,
-          totalAmount: transaction.totalAmount,
-          currencyCode: transaction.securityCurrencyCode,
-        });
+        const activityText = resolveInvestmentCashLegText(
+          {
+            action: transaction.action,
+            symbol,
+            quantity: transaction.quantity,
+            price: transaction.price,
+            totalAmount: transaction.totalAmount,
+            currencyCode: transaction.securityCurrencyCode,
+          },
+          transaction.description,
+          descriptionAsPayee,
+        );
         cashRows.push({
           id: newCashTransactionId,
           userId,
           accountId: cashAccountId,
           transactionDate: transaction.transactionDate,
-          amount: roundMoney(transaction.cashAmount),
+          amount: roundMoney(
+            transaction.cashAmount,
+            input.moneyPlaces?.get(transaction.currencyCode) ??
+              FIAT_MONEY_DECIMALS,
+          ),
           currencyCode: transaction.currencyCode,
           exchangeRate: 1,
           status: transaction.status,
@@ -308,13 +383,14 @@ export async function writeInvestments(
           // so nothing the file carried is replaced by generated text; and it
           // is an unlinked name, exactly as the native and QIF paths write it.
           payeeId: hasMoneyPayee ? moneyPayeeId : null,
-          payeeName: hasMoneyPayee ? moneyPayeeName : activityPayeeName,
-          categoryId:
-            transaction.categoryHandle === null
-              ? null
-              : (input.categoryIdByHandle.get(transaction.categoryHandle) ??
-                null),
-          description,
+          payeeName: hasMoneyPayee ? moneyPayeeName : activityText.payeeName,
+          // A trade's cash row holds no category: what the file's category
+          // says is on the investment row and its lines (spec 11.4).
+          categoryId: null,
+          // Only an unlabelled row takes the swap: Money's own payee stays.
+          description: hasMoneyPayee
+            ? description
+            : (activityText.description ?? description),
           isSplit: false,
           isTransfer: false,
           linkedTransactionId: null,
@@ -347,6 +423,68 @@ export async function writeInvestments(
       const bondInstrumentId = series.id;
       if (series.unresolved) bondRowsWithoutSeries += 1;
 
+      // The income category and each line's category, each only when it is
+      // the type its holder takes (INV-CHARGE-004); one left off is reported.
+      // The mapper sets an income category only where the action takes one;
+      // a row of any other action is held to the same answer here.
+      const income = fitMnyInvestmentCategory(
+        input,
+        actionTakesIncomeCategory(transaction.action)
+          ? transaction.incomeCategoryHandle
+          : null,
+        "investmentIncome",
+      );
+      const charges = transaction.charges?.map((line) => {
+        const fitted = fitMnyInvestmentCategory(
+          input,
+          line.categoryHandle,
+          "investmentCharge",
+        );
+        return { line, fitted };
+      });
+      // The same-action rules every importer applies (INV-CHARGE-003): the
+      // lines the file states (KMyMoney's fee splits) or its one commission
+      // as one FEE line (Money), none on an action that takes none.
+      const resolved = resolveImportedCharges({
+        action: transaction.action,
+        commission: transaction.commission,
+        ...(charges
+          ? {
+              charges: charges.map(({ line, fitted }) => ({
+                kind: line.kind,
+                amount: line.amount,
+                categoryId: fitted.id,
+                memo: line.memo,
+              })),
+            }
+          : {}),
+        incomeCategoryId: income.id,
+      });
+      const leftOff = [
+        ...(income.leftOff ? ["income"] : []),
+        ...(charges ?? [])
+          .filter(({ fitted }) => fitted.leftOff)
+          .map(({ line }) => line.kind.toLowerCase()),
+        // A line on an action that takes none, or one folded into a single
+        // summed commission, is not written as stated (its amount stays the
+        // row's commission), so a category it held is not held either.
+        ...(resolved.leftOff.includes("charges") ||
+        resolved.leftOff.includes("chargeCategories")
+          ? (charges ?? [])
+              .filter(({ fitted }) => !fitted.leftOff && fitted.id !== null)
+              .map(({ line }) => line.kind.toLowerCase())
+          : []),
+      ];
+      if (leftOff.length > 0) {
+        warnings.push(warningFor(transaction, leftOff.join(", ")));
+      }
+      chargedRows.push({
+        id: transaction.id,
+        action: transaction.action,
+        commission: resolved.commission,
+        charges: resolved.lines,
+      });
+
       investmentRows.push({
         id: transaction.id,
         userId,
@@ -360,9 +498,10 @@ export async function writeInvestments(
         transactionDate: transaction.transactionDate,
         quantity: transaction.quantity,
         price: transaction.price,
-        commission: transaction.commission,
+        commission: resolved.commission,
         totalAmount: transaction.totalAmount,
         exchangeRate: transaction.exchangeRate,
+        incomeCategoryId: resolved.incomeCategoryId,
         description,
         // Money's own cleared/void state, mapped by mapTransactionStatus. A
         // voided trade imports as a VOID row on BOTH sides -- previously only
@@ -383,12 +522,28 @@ export async function writeInvestments(
       tagLinksApplied += await writeTransactionTagLinks(manager, cashTagLinks);
     }
     await investmentRepo.insert(investmentRows);
+    // The lines the file states (KMyMoney's fee splits), or its one
+    // commission as one FEE line (Money): the commission is the sum of the
+    // row's lines either way (INV-CHARGE-001).
+    await writeImportedChargeLines(manager, userId, chargedRows);
 
     processed += investmentRows.length;
     await input.onProgress?.(processed, writable.length);
   }
 
   const linksApplied = await backPatchInvestmentLinks(manager, writable);
+
+  // A distribution's Income category belongs on the investment row, where the
+  // category postings read it; on its cash row every category report excludes
+  // it by linkage (docs/specs/investment-charges.md section 11.4). This writer
+  // stores it on the investment row and writes no category on the cash rows
+  // it creates, so the function the migration ran finds none of this
+  // import's; it still moves any an import of an earlier release left on a
+  // distribution's cash row after the migration ran.
+  await manager.query(
+    "SELECT move_investment_cash_row_income_categories($1::uuid)",
+    [userId],
+  );
 
   // After the legs are linked: a pair is read as one movement of lots.
   await bondGuard.verify();
@@ -401,6 +556,7 @@ export async function writeInvestments(
     affectedAccountIds,
     brokerageAccountIds,
     bondRowsWithoutSeries,
+    warnings,
   };
 }
 

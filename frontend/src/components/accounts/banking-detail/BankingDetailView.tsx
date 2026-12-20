@@ -1,12 +1,16 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { rangeAnchor } from '@/lib/date-range';
+import { useFinancialToday } from '@/hooks/useFinancialToday';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { format, startOfMonth, subMonths } from 'date-fns';
 import { accountsApi } from '@/lib/accounts';
 import { transactionsApi } from '@/lib/transactions';
-import { DailyBalancePoint } from '@/lib/balance-history';
+import { DailyBalancePoint, averageDailyBalance } from '@/lib/balance-history';
+import { getDecimalPlacesForCurrency } from '@/lib/format';
+import { useCurrencyDecimalsVersion } from '@/hooks/useCurrencyDecimalsVersion';
 import { createLogger } from '@/lib/logger';
 import { BalanceHistoryChart } from '@/components/transactions/BalanceHistoryChart';
 import { RecurringChargesPanel } from '@/components/accounts/shared/RecurringChargesPanel';
@@ -23,6 +27,7 @@ import {
 import { BalanceForecastUnavailable } from '@/components/accounts/shared/BalanceForecastUnavailable';
 import { useOverdueForecastMarkers } from '@/components/accounts/shared/useOverdueForecastMarkers';
 import type { GroupedTotal, MonthlyTotal } from '@/types/transaction';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 const logger = createLogger('BankingDetailView');
 
@@ -60,14 +65,14 @@ export function BankingDetailView({ account }: BankingDetailViewProps) {
 
   // The panels summarise the current month; deep links carry the same window so
   // the transaction register shows the matching set.
-  const { monthStart, yearStart, today } = useMemo(() => {
-    const now = new Date();
+  const today = useFinancialToday();
+  const { monthStart, yearStart } = useMemo(() => {
+    const now = rangeAnchor({ today });
     return {
       monthStart: format(startOfMonth(now), 'yyyy-MM-dd'),
       yearStart: `${now.getFullYear()}-01-01`,
-      today: format(now, 'yyyy-MM-dd'),
     };
-  }, []);
+  }, [today]);
   const monthRangeQuery = `startDate=${monthStart}&endDate=${today}`;
 
   const [historicalBalances, setHistoricalBalances] = useState<DailyBalancePoint[]>([]);
@@ -78,25 +83,29 @@ export function BankingDetailView({ account }: BankingDetailViewProps) {
   const [forecast, setForecast] = useState<BalanceForecastState>(
     EMPTY_BALANCE_FORECAST_STATE,
   );
-  const [moneyIn, setMoneyIn] = useState(0);
-  const [moneyOut, setMoneyOut] = useState(0);
+  const [moneyIn, setMoneyIn] = useState<number | null>(0);
+  const [moneyOut, setMoneyOut] = useState<number | null>(0);
   const [monthly, setMonthly] = useState<MonthlyTotal[]>([]);
   const [topCategories, setTopCategories] = useState<GroupedTotal[]>([]);
   const [topPayees, setTopPayees] = useState<GroupedTotal[]>([]);
-  const [interestEarnedYtd, setInterestEarnedYtd] = useState(0);
+  const [interestEarnedYtd, setInterestEarnedYtd] = useState<number | null>(0);
+  // A failed request is not an empty answer: each panel says so and retries.
+  const [failed, setFailed] = useState({ monthly: false, categories: false, payees: false });
+  const [reloadKey, setReloadKey] = useState(0);
   const [interestCategoryIds, setInterestCategoryIds] = useState<string[]>([]);
   const [loadedForId, setLoadedForId] = useState<string | null>(null);
   const isLoading = loadedForId !== account.id;
+  const retry = () => setReloadKey((k) => k + 1);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const now = new Date();
-      const today = format(now, 'yyyy-MM-dd');
+      const now = rangeAnchor({ today });
       const monthStart = format(startOfMonth(now), 'yyyy-MM-dd');
       const yearStart = `${now.getFullYear()}-01-01`;
       const twelveMonthsAgo = format(subMonths(now, 11), 'yyyy-MM-dd');
 
+      const fail = { monthly: false, categories: false, payees: false, interest: false };
       const [balances, forecastResponse, summary, monthlyTotals, categories, payees, ytdCategories] =
         await Promise.all([
           // Cap history at today so the forecast owns everything after it (the
@@ -116,7 +125,10 @@ export function BankingDetailView({ account }: BankingDetailViewProps) {
             .catch(() => null),
           transactionsApi
             .getMonthlyTotals({ accountIds: [account.id], startDate: twelveMonthsAgo, endDate: today })
-            .catch(() => [] as MonthlyTotal[]),
+            .catch(() => {
+              fail.monthly = true;
+              return [] as MonthlyTotal[];
+            }),
           transactionsApi
             .getGroupedTotals({
               groupBy: 'category',
@@ -124,7 +136,10 @@ export function BankingDetailView({ account }: BankingDetailViewProps) {
               startDate: monthStart,
               endDate: today,
             })
-            .catch(() => [] as GroupedTotal[]),
+            .catch(() => {
+              fail.categories = true;
+              return [] as GroupedTotal[];
+            }),
           transactionsApi
             .getGroupedTotals({
               groupBy: 'payee',
@@ -132,7 +147,10 @@ export function BankingDetailView({ account }: BankingDetailViewProps) {
               startDate: monthStart,
               endDate: today,
             })
-            .catch(() => [] as GroupedTotal[]),
+            .catch(() => {
+              fail.payees = true;
+              return [] as GroupedTotal[];
+            }),
           transactionsApi
             .getGroupedTotals({
               groupBy: 'category',
@@ -140,7 +158,10 @@ export function BankingDetailView({ account }: BankingDetailViewProps) {
               startDate: yearStart,
               endDate: today,
             })
-            .catch(() => [] as GroupedTotal[]),
+            .catch(() => {
+              fail.interest = true;
+              return [] as GroupedTotal[];
+            }),
         ]);
 
       if (cancelled) return;
@@ -149,20 +170,22 @@ export function BankingDetailView({ account }: BankingDetailViewProps) {
       // (issue #1247, and its re-audit: the rule was being applied twice from
       // two different fields).
       setForecast(readBalanceForecast(forecastResponse));
-      setMoneyIn(summary?.totalIncome ?? 0);
-      setMoneyOut(summary?.totalExpenses ?? 0);
+      // A failed read or a withheld (null) total is unknown, never 0.
+      setMoneyIn(summary?.totalIncome ?? null);
+      setMoneyOut(summary?.totalExpenses ?? null);
       setMonthly(monthlyTotals);
       setTopCategories(categories);
       setTopPayees(payees);
       const interest = matchInterestIncome(ytdCategories);
-      setInterestEarnedYtd(interest.amount);
+      setFailed({ monthly: fail.monthly, categories: fail.categories, payees: fail.payees });
+      setInterestEarnedYtd(fail.interest ? null : interest.amount);
       setInterestCategoryIds(interest.categoryIds);
       setLoadedForId(account.id);
     })();
     return () => {
       cancelled = true;
     };
-  }, [account.id]);
+  }, [account.id, reloadKey, today]);
 
   // One chart series: history up to today, then the projected forecast. The
   // forecast's first point is today (== the last history point), so drop it.
@@ -183,19 +206,14 @@ export function BankingDetailView({ account }: BankingDetailViewProps) {
 
   // An average over a series with a gap is not the average: it is the mean of
   // the days that happen to be known, presented as the mean of all of them. Fall
-  // back to the account's own balance rather than reporting that.
-  const knownHistoricalBalances = historicalBalances.filter(
-    (p): p is typeof p & { balance: number } => p.balance !== null,
-  );
+  // back to the account's own balance rather than reporting that. Rounded to
+  // the account currency's own places: at cents a 0.0049 BTC mean read 0.0000.
+  // Read from the registry during render, so the view subscribes to it: a
+  // mean drawn at `Intl`'s two before `GET /currencies` answers is redrawn.
+  useCurrencyDecimalsVersion();
   const averageBalance =
-    knownHistoricalBalances.length === historicalBalances.length &&
-    knownHistoricalBalances.length > 0
-      ? Math.round(
-          (knownHistoricalBalances.reduce((sum, p) => sum + p.balance, 0) /
-            knownHistoricalBalances.length) *
-            100,
-        ) / 100
-      : Number(account.currentBalance) || 0;
+    averageDailyBalance(historicalBalances, getDecimalPlacesForCurrency(currency)) ??
+    (Number(account.currentBalance) || 0);
 
   return (
     <div className="space-y-6">
@@ -229,7 +247,7 @@ export function BankingDetailView({ account }: BankingDetailViewProps) {
         <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">
           {t('chart.title')}
         </h2>
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 px-2 py-4 sm:p-6 space-y-4">
+        <div className={`${CARD_CLASS} px-2 py-4 sm:p-6 space-y-4`}>
           {/* The history still draws; only the forward line is withheld, so the
               panel sits above it and says which schedule stopped the projection
               and how to fix it (issue #1247). */}
@@ -255,7 +273,13 @@ export function BankingDetailView({ account }: BankingDetailViewProps) {
         </div>
       </section>
 
-      <CashFlowMiniReport monthly={monthly} currencyCode={currency} isLoading={isLoading} />
+      <CashFlowMiniReport
+        monthly={monthly}
+        currencyCode={currency}
+        isLoading={isLoading}
+        loadFailed={failed.monthly}
+        onRetry={retry}
+      />
 
       <div className="grid gap-6 lg:grid-cols-2">
         <TopGroupsPanel
@@ -264,6 +288,8 @@ export function BankingDetailView({ account }: BankingDetailViewProps) {
           emptyLabel={t('topCategories.empty')}
           fallbackLabel={t('uncategorised')}
           totals={topCategories}
+          loadFailed={failed.categories}
+          onRetry={retry}
           currencyCode={currency}
           isLoading={isLoading}
           selectableWhenUnidentified
@@ -279,6 +305,8 @@ export function BankingDetailView({ account }: BankingDetailViewProps) {
           emptyLabel={t('topPayees.empty')}
           fallbackLabel={t('uncategorised')}
           totals={topPayees}
+          loadFailed={failed.payees}
+          onRetry={retry}
           currencyCode={currency}
           isLoading={isLoading}
           // A payee row opens the payee's own page; the account+month-scoped

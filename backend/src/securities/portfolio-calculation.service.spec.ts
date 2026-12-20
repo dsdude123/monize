@@ -10,8 +10,13 @@ import {
 } from "./entities/investment-transaction.entity";
 import { Account, AccountSubType } from "../accounts/entities/account.entity";
 import { HoldingWithMarketValue } from "./portfolio.service";
+import type { AccountExactSums } from "./portfolio-calculation.service";
 import { SecurityValueByAccount } from "../bonds/bond-valuation.service";
 import { createScopedDbMocks } from "../test-helpers/scoped-db-testing";
+import { UserPreference } from "../users/entities/user-preference.entity";
+import { Currency } from "../currencies/entities/currency.entity";
+import { requestContextStorage } from "../common/request-context";
+import { rateIndexOf } from "../test-helpers/report-rate-testing";
 
 jest.mock("../common/db/scoped-db", () =>
   jest.requireActual("../test-helpers/scoped-db-testing").scopedDbMockModule(),
@@ -22,15 +27,35 @@ jest.mock("../common/db/scoped-db", () =>
  * `rawQuery` backs the raw statements the service issues through
  * `manager.query`.
  */
+/** The stored timezone the mocked preference lookup answers with. */
+let userTimezone = "UTC";
+
 function buildService(
   repos: Array<[unknown, Record<string, jest.Mock>]>,
   exchangeRateService: unknown,
   rawQuery?: jest.Mock,
   bondValuation: unknown = { valueByAccount: jest.fn() },
 ): PortfolioCalculationService {
-  const { manager, dataSource } = createScopedDbMocks(repos as never);
+  // The reader reports in CAD, the fixtures' account currency, unless a case
+  // registers a preference of its own.
+  const withPreference = repos.some(([entity]) => entity === UserPreference)
+    ? repos
+    : [
+        ...repos,
+        [
+          UserPreference,
+          { findOne: jest.fn().mockResolvedValue({ defaultCurrency: "CAD" }) },
+        ] as [unknown, Record<string, jest.Mock>],
+      ];
+  const { manager, dataSource } = createScopedDbMocks(withPreference as never);
   manager.query.mockImplementation((sql: string, params?: unknown[]) =>
-    rawQuery ? rawQuery(sql, params) : Promise.resolve([]),
+    /FROM user_preferences/.test(sql) && /last_client_timezone/.test(sql)
+      ? Promise.resolve([
+          { timezone: userTimezone, last_client_timezone: null },
+        ])
+      : rawQuery
+        ? rawQuery(sql, params)
+        : Promise.resolve([]),
   );
   return new PortfolioCalculationService(
     dataSource as never,
@@ -722,7 +747,10 @@ describe("PortfolioCalculationService.calculateCapitalGainsByMonth", () => {
   let service: PortfolioCalculationService;
   let txRepo: { find: jest.Mock };
   let priceRepo: { query: jest.Mock };
-  let exchangeRateService: { resolveStoredRate: jest.Mock };
+  let exchangeRateService: {
+    resolveStoredRate: jest.Mock;
+    getRateIndex: jest.Mock;
+  };
 
   const userId = "user-1";
   const accountId = "acct-1";
@@ -772,7 +800,11 @@ describe("PortfolioCalculationService.calculateCapitalGainsByMonth", () => {
   beforeEach(() => {
     txRepo = { find: jest.fn() };
     priceRepo = { query: jest.fn().mockResolvedValue([]) };
-    exchangeRateService = { resolveStoredRate: storedRateDouble() };
+    exchangeRateService = {
+      resolveStoredRate: storedRateDouble(),
+      // The reporting-currency replay's bulk read: no stored history.
+      getRateIndex: jest.fn().mockResolvedValue(new Map()),
+    };
     service = buildService(
       [[InvestmentTransaction, txRepo as never]],
       exchangeRateService,
@@ -824,6 +856,59 @@ describe("PortfolioCalculationService.calculateCapitalGainsByMonth", () => {
     // Feb: (60*100) - (55*100) = +500
     expect(feb.totalCapitalGain).toBe(500);
     expect(feb.unrealizedGain).toBe(500);
+  });
+
+  // docs/specs/money-investment-activities.md section 2.1 (issue #2975).
+  it("counts a short sale's proceeds and its cover's cost as flows, and the cover's gain as realized", async () => {
+    // Sold short 10 at 100 in January, the price still 100 at month end;
+    // covered at 90 in March. Nothing was made in January; the 100 the short
+    // made is realized in March.
+    txRepo.find.mockResolvedValue([
+      makeTx({
+        id: "short",
+        action: InvestmentAction.SHORT_SELL,
+        transactionDate: "2024-01-15",
+        quantity: 10,
+        price: 100,
+        totalAmount: 1000,
+      }),
+      makeTx({
+        id: "cover",
+        action: InvestmentAction.BUY_TO_COVER,
+        transactionDate: "2024-03-15",
+        quantity: 10,
+        price: 90,
+        totalAmount: 900,
+      }),
+    ]);
+    priceRepo.query.mockResolvedValue(
+      priceRows([
+        { date: "2024-01-15", price: 100 },
+        { date: "2024-01-31", price: 100 },
+        { date: "2024-02-29", price: 95 },
+        { date: "2024-03-15", price: 90 },
+        { date: "2024-03-31", price: 90 },
+      ]),
+    );
+
+    const result = await service.calculateCapitalGainsByMonth(userId, {
+      startDate: "2024-01-01",
+      endDate: "2024-03-31",
+    });
+
+    const month = (m: string) => result.find((r) => r.month === m)!;
+    expect(month("2024-01")).toMatchObject({
+      sells: 1000,
+      totalCapitalGain: 0,
+      realizedGain: 0,
+    });
+    // February: the short's value moved from -1000 to -950.
+    expect(month("2024-02").totalCapitalGain).toBe(50);
+    expect(month("2024-03")).toMatchObject({
+      buys: 900,
+      totalCapitalGain: 50,
+      realizedGain: 100,
+    });
   });
 
   it("nets a return of capital against the price it lowered (#1800)", async () => {
@@ -1098,14 +1183,13 @@ describe("PortfolioCalculationService.calculateCapitalGainsByMonth", () => {
     expect(jan.realizedGain).toBe(0);
   });
 
-  it("resolves an unrated pair once per boundary date, however many securities carry it", async () => {
-    // The cache held only found rates, so a refusal was re-resolved (and
-    // re-warned) for every security group in that currency. An absence is an
-    // answer and is cached like one. The cache is now keyed by boundary date
-    // too (the fold values each boundary at that date's FX, P5), so the pair is
-    // resolved once PER DISTINCT boundary date -- here the two January
-    // boundaries, 2023-12-31 and 2024-01-31 -- and shared across both security
-    // groups rather than re-resolved four times.
+  it("loads an account currency's rate history once, however many securities and boundary dates need it", async () => {
+    // The fold used to resolve security -> account currency one boundary date
+    // at a time (one query per date per pair: about 365 a year for a daily
+    // report). The window's history for each account currency is now loaded
+    // once, as the reporting fold's is, and every boundary and transfer date
+    // resolves from it. An unrated pair resolves to an absence from that same
+    // read, never a per-date lookup.
     exchangeRateService.resolveStoredRate = storedRateDouble();
     txRepo.find.mockResolvedValue([
       makeTx({
@@ -1148,7 +1232,7 @@ describe("PortfolioCalculationService.calculateCapitalGainsByMonth", () => {
       ]),
     );
 
-    await service.calculateCapitalGainsByMonth(userId, {
+    const result = await service.calculateCapitalGainsByMonth(userId, {
       startDate: "2024-01-01",
       endDate: "2024-01-31",
     });
@@ -1156,11 +1240,65 @@ describe("PortfolioCalculationService.calculateCapitalGainsByMonth", () => {
     const usdCad = exchangeRateService.resolveStoredRate.mock.calls.filter(
       (call: unknown[]) => call[0] === "USD" && call[1] === "CAD",
     );
-    // Two distinct boundary dates, each resolved once -- not four times (two
-    // securities * two dates), which is what dropping the cache would cost.
-    const distinctDates = new Set(usdCad.map((call: unknown[]) => call[2]));
-    expect(distinctDates).toEqual(new Set(["2023-12-31", "2024-01-31"]));
-    expect(usdCad).toHaveLength(2);
+    expect(usdCad).toHaveLength(0);
+    const cadIndexReads = exchangeRateService.getRateIndex.mock.calls.filter(
+      (call: unknown[]) => call[1] === "CAD",
+    );
+    // One read for the account currency's window: the price lookup's start
+    // (the day before the first period) to the last period's end. The
+    // reporting replay may read its own index for the same currency.
+    const accountRead = cadIndexReads.find(
+      (call: unknown[]) =>
+        call[2] === "2023-12-31" &&
+        call[3] === "2024-01-31" &&
+        (call[0] as Set<string>).has("USD"),
+    );
+    expect(accountRead).toBeDefined();
+    // No stored USD->CAD history: both groups' boundaries are unknown.
+    for (const entry of result) {
+      expect(entry.startValue).toBeNull();
+      expect(entry.endValue).toBeNull();
+    }
+  });
+
+  it("reads only the closes the window can be priced from, not the whole history", async () => {
+    txRepo.find.mockResolvedValue([
+      makeTx({
+        id: "buy",
+        action: InvestmentAction.BUY,
+        transactionDate: "2020-03-15",
+        quantity: 100,
+        price: 50,
+        totalAmount: 5000,
+      }),
+    ]);
+    priceRepo.query.mockResolvedValue(
+      priceRows([
+        // The newest close before the window, which the preceding-row branch
+        // returns, prices the period's start boundary.
+        { date: "2023-12-29", price: 50 },
+        { date: "2024-01-31", price: 55 },
+      ]),
+    );
+
+    const result = await service.calculateCapitalGainsByMonth(userId, {
+      startDate: "2024-01-01",
+      endDate: "2024-01-31",
+    });
+
+    const priceCalls = priceRepo.query.mock.calls.filter(([sql]: [string]) =>
+      /FROM security_prices/.test(sql),
+    );
+    expect(priceCalls).toHaveLength(1);
+    const [sql, params] = priceCalls[0];
+    // Bounded to [the day before the first period, the last period's end],
+    // plus one LATERAL row per security before the window.
+    expect(params).toEqual([[securityId], "2023-12-31", "2024-01-31"]);
+    expect(sql).toMatch(/price_date >= \$2::date/);
+    expect(sql).toMatch(/price_date <= \$3::date/);
+    expect(sql).toMatch(/price_date < \$2::date[\s\S]*LIMIT 1/);
+    expect(result[0].startValue).toBe(5000);
+    expect(result[0].endValue).toBe(5500);
   });
 
   it("still computes gains when the security and account share a currency", async () => {
@@ -1192,6 +1330,17 @@ describe("PortfolioCalculationService.calculateCapitalGainsByMonth", () => {
     expect(result[0].totalCapitalGain).toBe(500);
     expect(result[0].startValue).toBe(5000);
     expect(result[0].endValue).toBe(5500);
+    // An account in the reporting currency states its own figures there.
+    expect(result[0].inReportingCurrency).toMatchObject({
+      currency: "CAD",
+      startValue: 5000,
+      endValue: 5500,
+      realizedGain: 0,
+      realizedGainKnownSubtotal: 0,
+      unrealizedGain: 500,
+      totalCapitalGain: 500,
+      missingRatePairs: [],
+    });
   });
 
   it("values each boundary at that boundary's own accepted FX, not today's (P5)", async () => {
@@ -1202,21 +1351,27 @@ describe("PortfolioCalculationService.calculateCapitalGainsByMonth", () => {
     // currency's. The old fold resolved USD->PLN ONCE, at todayYMD() in live
     // mode, and multiplied that single rate into both ends, reporting a flat
     // price as a flat value (0) and hiding the FX move entirely.
-    const byDate: Record<string, number> = {
-      "2023-12-31": 4.0,
-      "2024-01-31": 5.0,
-    };
-    exchangeRateService.resolveStoredRate = jest.fn(
-      async (from: string, to: string, onDate: string) => {
-        if (from === to) return resolutionFor(1);
-        if (from === "USD" && to === "PLN") {
-          // Any date the fold did not ask for -- notably today, which the old
-          // code used for both ends -- resolves to a distinct rate so the old
-          // single-rate behaviour reports a change of 0.
-          return resolutionFor(byDate[onDate] ?? 4.5);
-        }
-        return resolutionFor(null);
-      },
+    // The stored USD->PLN history, as the window's rate index loads it. A
+    // later observation (today's, which the old code used for both ends)
+    // carries a distinct rate, so the old single-rate behaviour reports a
+    // change of 0.
+    exchangeRateService.getRateIndex = jest.fn(
+      async (_froms: ReadonlySet<string>, to: string) =>
+        to === "PLN"
+          ? new Map([
+              [
+                "USD->PLN",
+                [
+                  { date: "2023-12-31", rate: 4.0 },
+                  { date: "2024-01-31", rate: 5.0 },
+                  { date: "2025-06-02", rate: 4.5 },
+                ],
+              ],
+            ])
+          : new Map(),
+    );
+    exchangeRateService.resolveStoredRate = jest.fn(async () =>
+      resolutionFor(null),
     );
     txRepo.find.mockResolvedValue([
       makeTx({
@@ -1256,20 +1411,19 @@ describe("PortfolioCalculationService.calculateCapitalGainsByMonth", () => {
     expect(jan.totalCapitalGain).toBe(1000);
     expect(jan.unrealizedGain).toBe(1000);
 
-    // The two ends were resolved at their own dates, in historical (non-live)
-    // mode, never at todayYMD().
-    expect(exchangeRateService.resolveStoredRate).toHaveBeenCalledWith(
-      "USD",
+    // The two ends were resolved from the window's index at their own dates,
+    // never at todayYMD(), and never one stored lookup per date.
+    expect(exchangeRateService.getRateIndex).toHaveBeenCalledWith(
+      new Set(["USD"]),
       "PLN",
       "2023-12-31",
-      { mode: "historical" },
-    );
-    expect(exchangeRateService.resolveStoredRate).toHaveBeenCalledWith(
-      "USD",
-      "PLN",
       "2024-01-31",
-      { mode: "historical" },
     );
+    expect(
+      exchangeRateService.resolveStoredRate.mock.calls.filter(
+        (call: unknown[]) => call[0] === "USD" && call[1] === "PLN",
+      ),
+    ).toHaveLength(0);
   });
 
   it("withholds the period when a held position has no price on a boundary it spans (P5)", async () => {
@@ -1676,7 +1830,10 @@ describe("PortfolioCalculationService.calculateCapitalGainsByDay", () => {
   let service: PortfolioCalculationService;
   let txRepo: { find: jest.Mock };
   let priceRepo: { query: jest.Mock };
-  let exchangeRateService: { resolveStoredRate: jest.Mock };
+  let exchangeRateService: {
+    resolveStoredRate: jest.Mock;
+    getRateIndex: jest.Mock;
+  };
 
   const userId = "user-1";
   const accountId = "acct-1";
@@ -1724,7 +1881,11 @@ describe("PortfolioCalculationService.calculateCapitalGainsByDay", () => {
   beforeEach(() => {
     txRepo = { find: jest.fn() };
     priceRepo = { query: jest.fn().mockResolvedValue([]) };
-    exchangeRateService = { resolveStoredRate: storedRateDouble() };
+    exchangeRateService = {
+      resolveStoredRate: storedRateDouble(),
+      // The reporting-currency replay's bulk read: no stored history.
+      getRateIndex: jest.fn().mockResolvedValue(new Map()),
+    };
     service = buildService(
       [[InvestmentTransaction, txRepo as never]],
       exchangeRateService,
@@ -1966,9 +2127,17 @@ describe("one replay behind realized gains, lots and the capital-gains periods (
       accountCurrency?: string;
       rates?: Record<string, number | null>;
       prices?: Array<{ date: string; price: number }>;
+      /** The reader's reporting currency; the account's unless named. */
+      reportingCurrency?: string;
     } = {},
   ) => {
     const txRepo = { find: jest.fn().mockResolvedValue(transactions) };
+    const preferenceRepo = {
+      findOne: jest.fn().mockResolvedValue({
+        defaultCurrency:
+          opts.reportingCurrency ?? opts.accountCurrency ?? "CAD",
+      }),
+    };
     const known = accounts(opts.accountCurrency ?? "CAD");
     const accountRepo = {
       find: jest.fn(({ where }: { where: { id: { _value: string[] } } }) =>
@@ -1976,6 +2145,24 @@ describe("one replay behind realized gains, lots and the capital-gains periods (
       ),
     };
     const resolveStoredRate = storedRateDouble(opts.rates);
+    // The bulk read the reporting-currency replay makes: each rate observed on
+    // the first day the lookups need.
+    const getRateIndex = jest.fn(
+      async (_currencies: ReadonlySet<string>, _to: string, start: string) =>
+        rateIndexOf(
+          Object.entries(opts.rates ?? {})
+            .filter(([, rate]) => rate !== null)
+            .map(([pair, rate]) => {
+              const [fromCurrency, toCurrency] = pair.split("->");
+              return {
+                fromCurrency,
+                toCurrency,
+                rate: rate as number,
+                rateDate: start,
+              };
+            }),
+        ),
+    );
     const priceQuery = jest.fn().mockResolvedValue(
       (opts.prices ?? []).map((r) => ({
         security_id: securityId,
@@ -1987,11 +2174,12 @@ describe("one replay behind realized gains, lots and the capital-gains periods (
       [
         [InvestmentTransaction, txRepo],
         [Account, accountRepo],
+        [UserPreference, preferenceRepo],
       ],
-      { resolveStoredRate },
+      { resolveStoredRate, getRateIndex },
       priceQuery,
     );
-    return { service, resolveStoredRate };
+    return { service, resolveStoredRate, getRateIndex };
   };
 
   const addUnpriced = (overrides: Partial<InvestmentTransaction> = {}) =>
@@ -2023,6 +2211,97 @@ describe("one replay behind realized gains, lots and the capital-gains periods (
       totalAmount: 6000,
       ...overrides,
     });
+
+  it("keeps the inverse rate through a transfer at a capital-gain midpoint", async () => {
+    const { service, getRateIndex } = build(
+      [
+        makeTx({
+          id: "opening-shares",
+          action: InvestmentAction.ADD_SHARES,
+          transactionDate: "2023-12-01",
+          securityCurrency: "USD",
+          quantity: 1,
+        }),
+        makeTx({
+          id: "outgoing-shares",
+          action: InvestmentAction.TRANSFER_OUT,
+          transactionDate: "2024-01-15",
+          securityCurrency: "USD",
+          quantity: 1,
+        }),
+      ],
+      {
+        prices: [
+          { date: "2023-12-31", price: 0.23 },
+          { date: "2024-01-15", price: 0.73661925 },
+        ],
+      },
+    );
+    getRateIndex.mockResolvedValue(
+      rateIndexOf([
+        {
+          fromCurrency: "CAD",
+          toCurrency: "USD",
+          rate: 1,
+          rateDate: "2023-12-31",
+        },
+        {
+          fromCurrency: "CAD",
+          toCurrency: "USD",
+          rate: 3.13455,
+          rateDate: "2024-01-15",
+        },
+      ]),
+    );
+
+    const [jan] = await service.calculateCapitalGainsByMonth(userId, {
+      startDate: "2024-01-01",
+      endDate: "2024-01-31",
+    });
+
+    // The outgoing value is .235 CAD and the opening value is .23 CAD.
+    expect(jan).toMatchObject({
+      sells: 0.235,
+      totalCapitalGain: 0.005,
+      inReportingCurrency: { totalCapitalGain: 0.005 },
+    });
+  });
+
+  it("serializes the period-end market value below a cent midpoint", async () => {
+    const { service } = build(
+      [
+        makeTx({
+          action: InvestmentAction.ADD_SHARES,
+          transactionDate: "2023-12-05",
+          quantity: 1,
+          securityCurrency: "USD",
+        }),
+      ],
+      {
+        rates: { "CAD->USD": 1.0000000001 },
+        prices: [
+          { date: "2023-12-31", price: 1 },
+          { date: "2024-01-31", price: 500000.00505 },
+        ],
+      },
+    );
+    const [jan] = await service.calculateCapitalGainsByMonth(userId, {
+      startDate: "2024-01-01",
+      endDate: "2024-01-31",
+    });
+
+    // The numeric field lands on the midpoint. The exact reading remains below it.
+    const endValue = {
+      units: "50000000499999999950000000",
+      scale: 20,
+      exactComponents: true,
+    };
+    expect(JSON.parse(JSON.stringify(jan))).toMatchObject({
+      endValue: 500000.005,
+      exactSums: { endValue },
+      inReportingCurrency: { exactSums: { endValue } },
+    });
+  });
 
   describe("shares added with no cost (example 1)", () => {
     const history = () => [addUnpriced(), buy100(), sell100()];
@@ -2176,6 +2455,161 @@ describe("one replay behind realized gains, lots and the capital-gains periods (
     });
   });
 
+  /**
+   * Invariant: a priced ADD_SHARES states its cost basis on every replay, and
+   * an unpriced one (null or a stored 0) stays unknown (INV-HOLDING-002,
+   * `docs/specs/add-shares-cost-basis.md` examples 1 to 3).
+   * Minimal mutation: route a priced ADD_SHARES back through the quantity-only
+   * branch of the basis fold or the period flows.
+   * Test that fails under it: each of the first three below.
+   */
+  describe("shares added with a cost (Add Shares examples 2 and 3)", () => {
+    const addPriced = (overrides: Partial<InvestmentTransaction> = {}) =>
+      addUnpriced({ price: 40, ...overrides });
+    const history = () => [addPriced(), buy100(), sell100()];
+
+    it("realized gains: the sale is measured against an average cost of 45", async () => {
+      const { service } = build(history());
+
+      const [sale] = await service.calculateRealizedGains(userId);
+
+      // 100 @ 40 and 100 @ 50 average 45; 100 sold at 60 realize 1,500.
+      expect(sale).toMatchObject({
+        proceeds: 6000,
+        costBasis: 4500,
+        realizedGain: 1500,
+        basisGap: null,
+      });
+    });
+
+    it("lots: the shares left keep the known basis the sale did not relieve", async () => {
+      const { service } = build(history());
+
+      const lots = await service.calculateCostBasisLotsInAccountCurrency(
+        userId,
+        [brokerage],
+      );
+
+      expect(lots.get(`${brokerage}:${securityId}`)).toMatchObject({
+        quantity: 100,
+        costBasis: 4500,
+        basisKnown: true,
+        basisGap: null,
+      });
+    });
+
+    it("by period: shares added at a cost are capital put in at the market value on their date (example 3)", async () => {
+      const { service } = build(
+        [
+          addPriced({
+            transactionDate: "2024-01-15",
+            quantity: 10,
+            price: 100,
+          }),
+        ],
+        {
+          prices: [
+            { date: "2024-01-15", price: 120 },
+            { date: "2024-01-31", price: 130 },
+          ],
+        },
+      );
+
+      const [jan] = await service.calculateCapitalGainsByMonth(userId, {
+        startDate: "2024-01-01",
+        endDate: "2024-01-31",
+      });
+      const lots = await service.calculateCostBasisLotsInAccountCurrency(
+        userId,
+        [brokerage],
+      );
+
+      // The inflow is the 1,200 the shares were worth on the day, not the
+      // stated 1,000, so the period's gain is the 100 they rose since.
+      expect(jan).toMatchObject({
+        buys: 1200,
+        endQuantity: 10,
+        totalCapitalGain: 100,
+        realizedGain: 0,
+        inReportingCurrency: { totalCapitalGain: 100 },
+      });
+      // The stated cost is the basis.
+      expect(lots.get(`${brokerage}:${securityId}`)).toMatchObject({
+        quantity: 10,
+        costBasis: 1000,
+        basisKnown: true,
+      });
+    });
+
+    it("by period: with no price on the day, the inflow is unknown rather than the stated cost", async () => {
+      const { service } = build(
+        [
+          addPriced({
+            transactionDate: "2024-01-15",
+            quantity: 10,
+            price: 100,
+          }),
+        ],
+        { prices: [{ date: "2024-01-31", price: 130 }] },
+      );
+
+      const [jan] = await service.calculateCapitalGainsByMonth(userId, {
+        startDate: "2024-01-01",
+        endDate: "2024-01-31",
+      });
+
+      expect(jan).toMatchObject({ totalCapitalGain: null });
+    });
+
+    it("a stored price of 0 replays exactly as no price (example 1)", async () => {
+      const zero = build([addUnpriced({ price: 0 }), buy100(), sell100()]);
+      const none = build([addUnpriced(), buy100(), sell100()]);
+
+      const [zeroSale] = await zero.service.calculateRealizedGains(userId);
+      const [noneSale] = await none.service.calculateRealizedGains(userId);
+      const zeroLots =
+        await zero.service.calculateCostBasisLotsInAccountCurrency(userId, [
+          brokerage,
+        ]);
+
+      expect(zeroSale).toMatchObject({
+        costBasis: null,
+        realizedGain: null,
+        basisGap: "quantity_only_action",
+      });
+      expect(zeroSale).toEqual(noneSale);
+      expect(zeroLots.get(`${brokerage}:${securityId}`)).toMatchObject({
+        basisKnown: false,
+        basisGap: "quantity_only_action",
+      });
+    });
+
+    it("a priced REMOVE_SHARES still leaves the basis unknown", async () => {
+      const { service } = build([
+        buy100({ transactionDate: "2023-12-10" }),
+        makeTx({
+          id: "remove",
+          action: InvestmentAction.REMOVE_SHARES,
+          transactionDate: "2024-01-15",
+          quantity: 10,
+          price: 40,
+        }),
+      ]);
+
+      const lots = await service.calculateCostBasisLotsInAccountCurrency(
+        userId,
+        [brokerage],
+      );
+
+      expect(lots.get(`${brokerage}:${securityId}`)).toMatchObject({
+        quantity: 90,
+        costBasis: 5000,
+        basisKnown: false,
+        basisGap: "quantity_only_action",
+      });
+    });
+  });
+
   describe("a basis in another currency than the proceeds (examples 3 to 6)", () => {
     // A CAD brokerage holds a USD security. The BUY is funded from USD chequing
     // (the row's rate is 1, into USD); the SELL settles into the brokerage's own
@@ -2322,6 +2756,225 @@ describe("one replay behind realized gains, lots and the capital-gains periods (
 
       expect(sale).toMatchObject({ costBasis: 1000, realizedGain: 100 });
       expect(resolveStoredRate).not.toHaveBeenCalled();
+    });
+
+    it("names the pair a sale's reporting-currency figures lack (issue #2106)", async () => {
+      const { service } = build(
+        [
+          usdBuy({
+            accountCurrency: "USD",
+            exchangeRate: 1.35,
+            fundingAccountId: cadChequing,
+          }),
+          cadSell({ accountCurrency: "USD", exchangeRate: 1 }),
+        ],
+        { accountCurrency: "USD", reportingCurrency: "CAD", rates: {} },
+      );
+
+      const [sale] = await service.calculateRealizedGains(userId);
+
+      expect(sale.inReportingCurrency).toMatchObject({
+        proceeds: null,
+        realizedGain: null,
+        missingRatePairs: ["USD->CAD"],
+      });
+    });
+
+    it("reads a stored 1 across two currencies as no rate in the reporting replay", async () => {
+      // Bought with CAD at the column's default 1 (not a rate anybody struck):
+      // the basis in EUR is the USD it cost at the market's 0.90, as the row
+      // factors read it, not 1,000 "CAD" at 0.60.
+      const { service } = build(
+        [
+          usdBuy({
+            accountCurrency: "CAD",
+            exchangeRate: 1,
+            fundingAccountId: cadChequing,
+          }),
+          cadSell({ accountCurrency: "CAD", exchangeRate: 1.35 }),
+        ],
+        {
+          accountCurrency: "CAD",
+          reportingCurrency: "EUR",
+          rates: { "USD->EUR": 0.9, "CAD->EUR": 0.6 },
+        },
+      );
+
+      const [sale] = await service.calculateRealizedGains(userId);
+
+      expect(sale.inReportingCurrency).toMatchObject({
+        currency: "EUR",
+        costBasis: 900,
+        proceeds: 891,
+      });
+    });
+
+    it("states the gain in the reporting currency at each row's own date (issue #2106)", async () => {
+      // A USD account read in CAD: the basis is the CAD the buy cost (1,350 at
+      // its own 1.35), the proceeds are 1,100 USD at the sale day's 1.40.
+      const { service, getRateIndex } = build(
+        [
+          usdBuy({
+            accountCurrency: "USD",
+            exchangeRate: 1.35,
+            fundingAccountId: cadChequing,
+          }),
+          cadSell({ accountCurrency: "USD", exchangeRate: 1 }),
+        ],
+        {
+          accountCurrency: "USD",
+          reportingCurrency: "CAD",
+          rates: { "USD->CAD": 1.4 },
+        },
+      );
+
+      const [sale] = await service.calculateRealizedGains(userId);
+
+      expect(sale).toMatchObject({ costBasis: 1000, realizedGain: 100 });
+      expect(sale.inReportingCurrency).toEqual({
+        currency: "CAD",
+        proceeds: 1540,
+        costBasis: 1350,
+        realizedGain: 190,
+        missingRatePairs: [],
+      });
+      // One bulk read for the sale's own day, never a lookup per row.
+      expect(getRateIndex).toHaveBeenCalledWith(
+        new Set(["USD"]),
+        "CAD",
+        "2024-02-10",
+        "2024-02-10",
+      );
+    });
+
+    it("states a sale's gain alike in Realized Gains and the capital-gains fold (issue #2130)", async () => {
+      // The same USD account read in CAD. The capital-gain entry used to
+      // convert February's account-currency figures at the month's rate
+      // (100 USD x 1.40 = 140), while Realized Gains replays the sale against
+      // the buy's own rate (1,540 - 1,350 = 190).
+      const { service, getRateIndex } = build(
+        [
+          usdBuy({
+            accountCurrency: "USD",
+            exchangeRate: 1.35,
+            fundingAccountId: cadChequing,
+          }),
+          cadSell({ accountCurrency: "USD", exchangeRate: 1 }),
+        ],
+        {
+          accountCurrency: "USD",
+          reportingCurrency: "CAD",
+          rates: { "USD->CAD": 1.4 },
+          prices: [{ date: "2024-01-31", price: 105 }],
+        },
+      );
+
+      const [sale] = await service.calculateRealizedGains(userId);
+      const entries = await service.calculateCapitalGainsByMonth(userId, {
+        startDate: "2024-02-01",
+        endDate: "2024-02-29",
+      });
+
+      expect(entries).toHaveLength(1);
+      const [feb] = entries;
+      expect(feb).toMatchObject({
+        startValue: 1050,
+        sells: 1100,
+        realizedGain: 100,
+        totalCapitalGain: 50,
+        unrealizedGain: -50,
+      });
+      // The fold in CAD: 10 x 105 at 1.40 opens the month, the sale brings in
+      // 1,540, and the gain is Realized Gains' own.
+      expect(feb.inReportingCurrency).toMatchObject({
+        currency: "CAD",
+        startValue: 1470,
+        endValue: 0,
+        realizedGain: 190,
+        realizedGainKnownSubtotal: 190,
+        totalCapitalGain: 70,
+        unrealizedGain: -120,
+        missingRatePairs: [],
+      });
+      expect(feb.inReportingCurrency.realizedGain).toBe(
+        sale.inReportingCurrency.realizedGain,
+      );
+      // The reporting boundaries' rates load in one read for the window.
+      expect(getRateIndex).toHaveBeenCalledWith(
+        new Set(["USD"]),
+        "CAD",
+        "2024-01-31",
+        "2024-02-29",
+      );
+    });
+
+    it("keeps a return of capital on a basis of unknown cost unknown in the reporting currency too", async () => {
+      // Priced shares, then shares with no cost (a gap in the basis), then a
+      // return of capital the basis absorbs: unknown in USD, so unknown in CAD.
+      const usd = { accountCurrency: "USD", securityCurrency: "USD" };
+      const { service } = build(
+        [
+          makeTx({
+            id: "buy",
+            transactionDate: "2024-01-10",
+            quantity: 10,
+            price: 100,
+            totalAmount: 1000,
+            ...usd,
+          }),
+          addUnpriced({ transactionDate: "2024-01-12", quantity: 5, ...usd }),
+          makeTx({
+            id: "roc",
+            action: InvestmentAction.RETURN_OF_CAPITAL,
+            transactionDate: "2024-02-10",
+            quantity: null as never,
+            price: null as never,
+            totalAmount: 100,
+            ...usd,
+          }),
+        ],
+        {
+          accountCurrency: "USD",
+          reportingCurrency: "CAD",
+          rates: { "USD->CAD": 1.4 },
+        },
+      );
+
+      const [feb] = await service.calculateCapitalGainsByMonth(userId, {
+        startDate: "2024-02-01",
+        endDate: "2024-02-29",
+      });
+
+      expect(feb.realizedGain).toBeNull();
+      expect(feb.inReportingCurrency.realizedGain).toBeNull();
+    });
+
+    it("names the pair a capital-gain entry lacks in the reporting currency", async () => {
+      const { service } = build(
+        [
+          usdBuy({ accountCurrency: "USD" }),
+          cadSell({ accountCurrency: "USD", exchangeRate: 1 }),
+        ],
+        {
+          accountCurrency: "USD",
+          reportingCurrency: "CAD",
+          prices: [{ date: "2024-01-31", price: 105 }],
+        },
+      );
+
+      const [feb] = await service.calculateCapitalGainsByMonth(userId, {
+        startDate: "2024-02-01",
+        endDate: "2024-02-29",
+      });
+
+      // Known in USD, unknown in CAD for want of USD->CAD.
+      expect(feb.realizedGain).toBe(100);
+      expect(feb.inReportingCurrency).toMatchObject({
+        startValue: null,
+        realizedGain: null,
+        totalCapitalGain: null,
+        missingRatePairs: ["USD->CAD"],
+      });
     });
   });
 
@@ -2498,6 +3151,7 @@ describe("PortfolioCalculationService.primeLiveRates", () => {
       new Map<string, number>(),
       "CAD",
       rateCache,
+      2,
     );
 
     // The refusal is cached as an absence, never as a number.
@@ -2506,6 +3160,31 @@ describe("PortfolioCalculationService.primeLiveRates", () => {
     expect(cash.missingRatePairs).toEqual(["USD->CAD"]);
     // The CAD balance still converts; the subtotal carries what is known.
     expect(cash.total).toBe(250);
+  });
+
+  it("converts at a primed live rate, not at an inverse observation cached before it (INV-REPORT-005)", async () => {
+    // A stored CAD->USD observation of 0.8 resolves USD->CAD as its inverse,
+    // which the cache keeps so the conversion divides by 0.8 exactly.
+    exchangeRateService.getLiveRate.mockResolvedValue(1.37);
+    const withStored = {
+      getLiveRate: exchangeRateService.getLiveRate,
+      resolveStoredRate: storedRateDouble({ "CAD->USD": 0.8 }),
+    };
+    const fxService = buildService([[Holding, holdingsRepo]], withStored);
+    const rateCache = new Map<string, number | null>();
+    expect(
+      (await fxService.conversionToDefault(100, "USD", "CAD", rateCache))
+        ?.value,
+    ).toBe(125);
+
+    await fxService.primeLiveRates(rateCache, [account("USD")], [], "CAD");
+
+    // The live rate replaces the pair; the old inverse no longer divides.
+    expect(rateCache.get("USD->CAD")).toBe(1.37);
+    expect(
+      (await fxService.conversionToDefault(100, "USD", "CAD", rateCache))
+        ?.value,
+    ).toBe(137);
   });
 
   it("does not query holdings when there are no holdings accounts", async () => {
@@ -2654,6 +3333,36 @@ describe("PortfolioCalculationService.convertToDefault", () => {
     const cache = new Map<string, number | null>([["EUR->CAD", null]]);
     expect(await service.convertToDefault(0, "EUR", "CAD", cache)).toBe(0);
   });
+
+  // INV-REPORT-005: a pair resolved from its inverse observation divides by
+  // the stored rate exactly, rather than multiplying by its reciprocal.
+  it("divides by an inverse observation in the exact conversion", async () => {
+    exchangeRateService.resolveStoredRate.mockResolvedValue({
+      status: "resolved",
+      rate: 1 / 2.9432616628,
+      observedRate: 2.9432616628,
+      observedOn: "2026-12-01",
+      direction: "inverse",
+      ageDays: 0,
+      reason: null,
+    });
+    const cache = new Map<string, number | null>();
+
+    const conversion = await service.conversionToDefault(
+      22349822.5976,
+      "EUR",
+      "CAD",
+      cache,
+    );
+
+    // Exactly 7,593,556.11499999727...: below the midpoint.
+    expect(conversion?.unitsAt(3)).toBe(7593556115n);
+    expect(conversion?.unitsAt(2)).toBe(759355611n);
+    // The double API still answers the double.
+    expect(
+      await service.convertToDefault(22349822.5976, "EUR", "CAD", cache),
+    ).toBeCloseTo(7593556.115, 6);
+  });
 });
 
 describe("PortfolioCalculationService daily rate index", () => {
@@ -2757,6 +3466,50 @@ describe("PortfolioCalculationService daily rate index", () => {
       expect(service.resolveDailyRate(index, "USD", "CAD", "2026-06-03")).toBe(
         1.5,
       );
+    });
+
+    describe("with a request timezone", () => {
+      // 03:00Z is 2026-06-11 in UTC and still 2026-06-10 in Los Angeles.
+      beforeEach(() => {
+        jest.useFakeTimers().setSystemTime(new Date("2026-06-11T03:00:00Z"));
+        exchangeRateService.getRateHistory.mockResolvedValue([
+          rate("USD", "CAD", 1.5, "2026-06-11"),
+        ]);
+      });
+      afterEach(() => jest.useRealTimers());
+
+      it("caps a date after the user's day at that day", async () => {
+        const index = await requestContextStorage.run(
+          { timezone: "America/Los_Angeles" },
+          () =>
+            service.buildDailyRateIndex(
+              ["USD"],
+              "CAD",
+              "2026-06-01",
+              "2026-06-11",
+            ),
+        );
+        expect(
+          service.resolveDailyRate(index, "USD", "CAD", "2026-06-11"),
+        ).toBeUndefined();
+      });
+
+      it("keeps the evening bar's UTC-dated close when the index is built on the UTC day", async () => {
+        const index = await requestContextStorage.run(
+          { timezone: "America/Los_Angeles" },
+          () =>
+            service.buildDailyRateIndex(
+              ["USD"],
+              "CAD",
+              "2026-06-01",
+              "2026-06-11",
+              "2026-06-11",
+            ),
+        );
+        expect(
+          service.resolveDailyRate(index, "USD", "CAD", "2026-06-11"),
+        ).toBe(1.5);
+      });
     });
 
     /**
@@ -3178,6 +3931,7 @@ describe("PortfolioCalculationService.buildAllocation", () => {
       -280,
       "CAD",
       new Map<string, number>(),
+      2,
     );
 
     expect(result.some((r) => r.type === "cash")).toBe(false);
@@ -3201,6 +3955,7 @@ describe("PortfolioCalculationService.buildAllocation", () => {
       60,
       "CAD",
       new Map<string, number>(),
+      2,
     );
 
     // base = 140 + 60 = 200
@@ -3211,6 +3966,32 @@ describe("PortfolioCalculationService.buildAllocation", () => {
     expect(result.find((r) => r.symbol === "AKC")?.percentage).toBeCloseTo(
       70,
       5,
+    );
+  });
+
+  it("reads each slice once at the reporting currency's places, the share from the unrounded values (issue #2410)", async () => {
+    // AKC held in two accounts: 50.004 + 50.004 = 100.008, which reads
+    // 100.01; each lot alone reads 50.00. Cash of 10.005 reads 10.01.
+    const sortedHoldings = [
+      holdingWithValue("h1", "s1", "AKC", 50.004),
+      { ...holdingWithValue("h2", "s1", "AKC", 50.004), accountId: "acct-2" },
+    ];
+    const holdings = [holdingRow("h1", "s1"), holdingRow("h2", "s1")];
+
+    const result = await service.buildAllocation(
+      sortedHoldings,
+      holdings,
+      10.005,
+      "CAD",
+      new Map<string, number>(),
+      2,
+    );
+
+    expect(result.find((r) => r.symbol === "AKC")?.value).toBe(100.01);
+    expect(result.find((r) => r.type === "cash")?.value).toBe(10.01);
+    expect(result.find((r) => r.symbol === "AKC")?.percentage).toBeCloseTo(
+      (100.008 / 110.013) * 100,
+      10,
     );
   });
 });
@@ -3287,6 +4068,43 @@ describe("PortfolioCalculationService.buildHoldingsByAccount", () => {
     expect(result.totalMarketValue).toBe(900);
   });
 
+  it("reads each account's totals at its currency's places, a coin's eight (issues #2410, #2917)", async () => {
+    // A BTC account's row says eight places; a CAD account's market value
+    // keeps a fiat code's four (the Accounts page and the dashboard add it
+    // across accounts), its other figures read at the two display places.
+    // 0.123456785 BTC reads 0.12345679, where four places cut it to 0.1235;
+    // 100.00006 CAD reads 100.0001.
+    const currencies = {
+      find: jest.fn().mockResolvedValue([{ code: "BTC", decimalPlaces: 8 }]),
+    };
+    const coinService = buildService([[Currency, currencies]], {});
+    const btc = {
+      ...account("brok-btc", AccountSubType.INVESTMENT_BROKERAGE),
+      currencyCode: "BTC",
+    } as Account;
+    const cad = account("brok-cad", AccountSubType.INVESTMENT_BROKERAGE);
+    const coin = {
+      ...holding("h-btc", "brok-btc", 0.123456785),
+      currencyCode: "BTC",
+      costBasisAccountCurrency: 0.1,
+    } as HoldingWithMarketValue;
+
+    const results = await coinService.buildHoldingsByAccount(
+      categorised({ brokerageAccounts: [btc, cad] }),
+      [coin, holding("h-cad", "brok-cad", 100.00006)],
+      new Map<string, number>(),
+      new Map(),
+      new Map<string, number>(),
+    );
+
+    const byId = new Map(results.map((r) => [r.accountId, r]));
+    expect(byId.get("brok-btc")!.totalMarketValue).toBe(0.12345679);
+    expect(byId.get("brok-btc")!.totalGainLoss).toBe(0.02345679);
+    expect(byId.get("brok-cad")!.totalMarketValue).toBe(100.0001);
+    expect(byId.get("brok-cad")!.valueWithCash).toBe(100);
+    expect(currencies.find).toHaveBeenCalledTimes(1);
+  });
+
   it("reports zero unpriced holdings when every position is priced", async () => {
     const brokerage = account("brok-1", AccountSubType.INVESTMENT_BROKERAGE);
 
@@ -3315,6 +4133,36 @@ describe("PortfolioCalculationService.buildHoldingsByAccount", () => {
 
     expect(result.unpricedHoldingsCount).toBe(2);
     expect(result.totalMarketValue).toBe(0);
+  });
+
+  // INV-REPORT-005: the account's value with its cash is one rounding of the
+  // exact parts. A market value of 1.00249 and stored cash of 0.0025 are
+  // 1.00499, which reads 1.00; the four-place reading 1.0025 and the cash
+  // added on the client made 1.005, which reads 1.01.
+  it("sends the account's value and cost with its cash, each read once", async () => {
+    const standalone = account("solo-1", null);
+    const exact = new Map<string, AccountExactSums>();
+
+    const [result] = await service.buildHoldingsByAccount(
+      categorised({ standaloneAccounts: [standalone] }),
+      [
+        {
+          ...holding("h1", "solo-1", 1.00249),
+          costBasisAccountCurrency: 1.00249,
+        } as HoldingWithMarketValue,
+      ],
+      new Map<string, number>([["solo-1", 0.0025]]),
+      new Map(),
+      new Map<string, number>(),
+      exact,
+    );
+
+    // The market value keeps its money precision for the pages that add it.
+    expect(result.totalMarketValue).toBe(1.0025);
+    expect(result.valueWithCash).toBe(1);
+    expect(result.costBasisWithCash).toBe(1);
+    expect(exact.get("solo-1")!.cash.unroundedSubtotal).toBe(0.0025);
+    expect(exact.get("solo-1")!.marketValue.unroundedSubtotal).toBe(1.00249);
   });
 
   it("reports zero for an account holding nothing -- a settled value, not an unknown one", async () => {
@@ -4217,6 +5065,7 @@ describe("PortfolioCalculationService.calculateHoldingsWithValues", () => {
       "PLN",
       new Map(),
       async () => new Map([["sec-a", 50]]),
+      2,
     );
   };
 
@@ -4227,6 +5076,318 @@ describe("PortfolioCalculationService.calculateHoldingsWithValues", () => {
     basisKnown: true,
     basisGap: null,
     ...over,
+  });
+
+  it("states a foreign account's cost in the reporting currency at each purchase's date (issue #2106)", async () => {
+    // 900 PLN bought on 2024-01-10 when a zloty was 0.30 CAD; today it is
+    // 0.40. The cost in CAD is what the shares cost then: 270, not 360.
+    const holdingRepo = { find: jest.fn().mockResolvedValue([holdingRow]) };
+    const buy = {
+      id: "buy",
+      userId,
+      accountId: "acct-1",
+      securityId: "sec-a",
+      action: InvestmentAction.BUY,
+      transactionDate: "2024-01-10",
+      quantity: 10,
+      price: 90,
+      commission: 0,
+      totalAmount: 900,
+      exchangeRate: 1,
+      account: { id: "acct-1", currencyCode: "PLN" },
+      security: { id: "sec-a", currencyCode: "PLN" },
+    } as unknown as InvestmentTransaction;
+    const txRepo = { find: jest.fn().mockResolvedValue([buy]) };
+    const accountRepo = { find: jest.fn().mockResolvedValue([]) };
+    // Today's live rate is 0.40; the stored history holds 0.30 on the day.
+    const resolveStoredRate = jest.fn(async (from: string, to: string) =>
+      from === to
+        ? { status: "same_currency", rate: 1 }
+        : { status: "resolved", rate: 0.4 },
+    );
+    const getRateIndex = jest.fn(async () =>
+      rateIndexOf([
+        {
+          fromCurrency: "PLN",
+          toCurrency: "CAD",
+          rate: 0.3,
+          rateDate: "2024-01-10",
+        },
+      ]),
+    );
+    const service = buildService(
+      [
+        [Holding, holdingRepo],
+        [InvestmentTransaction, txRepo],
+        [Account, accountRepo],
+      ],
+      { resolveStoredRate, getRateIndex },
+    );
+    jest
+      .spyOn(service, "calculateCostBasisLotsInAccountCurrency")
+      .mockResolvedValue(new Map([["acct-1:sec-a", lot()]]));
+
+    const result = await service.calculateHoldingsWithValues(
+      userId,
+      ["acct-1"],
+      "CAD",
+      new Map(),
+      async () => new Map([["sec-a", 100]]),
+      2,
+    );
+
+    expect(result.holdingsWithValues[0].costBasisAccountCurrency).toBe(900);
+    expect(result.totalCostBasis).toBe(270);
+    // The value is today's: 1,000 PLN at 0.40.
+    expect(result.holdingsWithValues[0].marketValueDefaultCurrency).toBe(400);
+  });
+
+  it("sends a holding's converted value as its exact conversion, the one the total folds (INV-REPORT-005)", async () => {
+    const holdingRepo = { find: jest.fn().mockResolvedValue([holdingRow]) };
+    const txRepo = { find: jest.fn().mockResolvedValue([]) };
+    const accountRepo = { find: jest.fn().mockResolvedValue([]) };
+    const resolveStoredRate = storedRateDouble({ "PLN->CAD": 0.07 });
+    const service = buildService(
+      [
+        [Holding, holdingRepo],
+        [InvestmentTransaction, txRepo],
+        [Account, accountRepo],
+      ],
+      { resolveStoredRate },
+    );
+    jest
+      .spyOn(service, "calculateCostBasisLotsInAccountCurrency")
+      .mockResolvedValue(new Map([["acct-1:sec-a", lot()]]));
+
+    const result = await service.calculateHoldingsWithValues(
+      userId,
+      ["acct-1"],
+      "CAD",
+      new Map(),
+      async () => new Map([["sec-a", 10]]),
+      2,
+    );
+
+    // 100 PLN at 0.07 is 7 exactly; the double product is 7.000000000000001.
+    expect(result.holdingsWithValues[0].marketValueDefaultCurrency).toBe(7);
+    expect(result.totalHoldingsValue).toBe(7);
+  });
+
+  it("reports an unpriced holding's cost from its exact conversion (INV-REPORT-005)", async () => {
+    // 22,349,822.5976 PLN, the pair stored only as EUR->PLN 2.9432616628:
+    // the exact quotient is 7,593,556.11499999..., whose double read .12.
+    const unpriced = { ...holdingRow, quantity: 1, averageCost: 22349822.5976 };
+    const holdingRepo = { find: jest.fn().mockResolvedValue([unpriced]) };
+    const txRepo = { find: jest.fn().mockResolvedValue([]) };
+    const accountRepo = { find: jest.fn().mockResolvedValue([]) };
+    const service = buildService(
+      [
+        [Holding, holdingRepo],
+        [InvestmentTransaction, txRepo],
+        [Account, accountRepo],
+      ],
+      { resolveStoredRate: storedRateDouble({ "EUR->PLN": 2.9432616628 }) },
+    );
+    jest
+      .spyOn(service, "calculateCostBasisLotsInAccountCurrency")
+      .mockResolvedValue(new Map());
+
+    const result = await service.calculateHoldingsWithValues(
+      userId,
+      ["acct-1"],
+      "EUR",
+      new Map(),
+      async () => new Map(),
+      2,
+    );
+
+    expect(result.pricesComplete).toBe(false);
+    expect(result.totalCostBasis).toBe(7593556.11);
+    expect(result.unpricedCostBasis).toBe(7593556.11);
+  });
+
+  it("reads the history once for both the account and the reporting cost (issue #2130)", async () => {
+    const holdingRepo = { find: jest.fn().mockResolvedValue([holdingRow]) };
+    const buy = {
+      id: "buy",
+      userId,
+      accountId: "acct-1",
+      securityId: "sec-a",
+      action: InvestmentAction.BUY,
+      transactionDate: "2024-01-10",
+      quantity: 10,
+      price: 90,
+      commission: 0,
+      totalAmount: 900,
+      exchangeRate: 1,
+      account: { id: "acct-1", currencyCode: "PLN" },
+      security: { id: "sec-a", currencyCode: "PLN" },
+    } as unknown as InvestmentTransaction;
+    const txRepo = { find: jest.fn().mockResolvedValue([buy]) };
+    const accountRepo = {
+      find: jest
+        .fn()
+        .mockResolvedValue([{ id: "acct-1", currencyCode: "PLN" }]),
+    };
+    const getRateIndex = jest.fn(async () =>
+      rateIndexOf([
+        {
+          fromCurrency: "PLN",
+          toCurrency: "CAD",
+          rate: 0.3,
+          rateDate: "2024-01-10",
+        },
+      ]),
+    );
+    const service = buildService(
+      [
+        [Holding, holdingRepo],
+        [InvestmentTransaction, txRepo],
+        [Account, accountRepo],
+      ],
+      { resolveStoredRate: storedRateDouble(), getRateIndex },
+    );
+
+    const result = await service.calculateHoldingsWithValues(
+      userId,
+      ["acct-1"],
+      "CAD",
+      new Map(),
+      async () => new Map([["sec-a", 100]]),
+      2,
+    );
+
+    // The account-currency lots and the dated reporting-currency replay both
+    // read the one history.
+    expect(result.holdingsWithValues[0].costBasisAccountCurrency).toBe(900);
+    expect(result.totalCostBasis).toBe(270);
+    expect(txRepo.find).toHaveBeenCalledTimes(1);
+    expect(txRepo.find).toHaveBeenCalledWith(
+      expect.objectContaining({ relations: ["security", "account"] }),
+    );
+  });
+
+  it("withholds a cost with no rate on its purchase date and names that pair (issue #2106)", async () => {
+    const holdingRepo = { find: jest.fn().mockResolvedValue([holdingRow]) };
+    const buy = {
+      id: "buy",
+      userId,
+      accountId: "acct-1",
+      securityId: "sec-a",
+      action: InvestmentAction.BUY,
+      transactionDate: "2024-01-10",
+      quantity: 10,
+      price: 90,
+      commission: 0,
+      totalAmount: 900,
+      exchangeRate: 1,
+      account: { id: "acct-1", currencyCode: "PLN" },
+      security: { id: "sec-a", currencyCode: "PLN" },
+    } as unknown as InvestmentTransaction;
+    const resolveStoredRate = jest.fn(async (from: string, to: string) =>
+      from === to
+        ? { status: "same_currency", rate: 1 }
+        : { status: "resolved", rate: 0.4 },
+    );
+    // No stored rate for the purchase date.
+    const getRateIndex = jest.fn(async () => new Map());
+    const service = buildService(
+      [
+        [Holding, holdingRepo],
+        [InvestmentTransaction, { find: jest.fn().mockResolvedValue([buy]) }],
+        [Account, { find: jest.fn().mockResolvedValue([]) }],
+      ],
+      { resolveStoredRate, getRateIndex },
+    );
+    jest
+      .spyOn(service, "calculateCostBasisLotsInAccountCurrency")
+      .mockResolvedValue(new Map([["acct-1:sec-a", lot()]]));
+
+    const result = await service.calculateHoldingsWithValues(
+      userId,
+      ["acct-1"],
+      "CAD",
+      new Map(),
+      async () => new Map([["sec-a", 100]]),
+      2,
+    );
+
+    // Not 900 at today's 0.40: unknown, with the pair the purchase needed.
+    expect(result.totalCostBasis).toBe(0);
+    expect(result.missingRatePairs).toContain("PLN->CAD");
+    expect(result.fxComplete).toBe(false);
+  });
+
+  it("withholds a transferred-in cost whose source lacked a rate, never at today's rate", async () => {
+    const holdingRepo = { find: jest.fn().mockResolvedValue([holdingRow]) };
+    const tx = (over: Record<string, unknown>) =>
+      ({
+        userId,
+        securityId: "sec-a",
+        quantity: 10,
+        price: 90,
+        commission: 0,
+        totalAmount: 900,
+        exchangeRate: 1,
+        security: { id: "sec-a", currencyCode: "PLN" },
+        ...over,
+      }) as unknown as InvestmentTransaction;
+    // Bought in one PLN account on a day with no stored PLN->CAD rate, then
+    // moved in kind to the account that holds it now.
+    const rows = [
+      tx({
+        id: "buy",
+        accountId: "acct-src",
+        action: InvestmentAction.BUY,
+        transactionDate: "2024-01-10",
+        account: { id: "acct-src", currencyCode: "PLN" },
+      }),
+      tx({
+        id: "out",
+        accountId: "acct-src",
+        action: InvestmentAction.TRANSFER_OUT,
+        transactionDate: "2024-02-01",
+        account: { id: "acct-src", currencyCode: "PLN" },
+      }),
+      tx({
+        id: "in",
+        accountId: "acct-1",
+        action: InvestmentAction.TRANSFER_IN,
+        linkedTransactionId: "out",
+        transactionDate: "2024-02-01",
+        account: { id: "acct-1", currencyCode: "PLN" },
+      }),
+    ];
+    const resolveStoredRate = jest.fn(async (from: string, to: string) =>
+      from === to
+        ? { status: "same_currency", rate: 1 }
+        : { status: "resolved", rate: 0.4 },
+    );
+    const service = buildService(
+      [
+        [Holding, holdingRepo],
+        [InvestmentTransaction, { find: jest.fn().mockResolvedValue(rows) }],
+        [Account, { find: jest.fn().mockResolvedValue([]) }],
+      ],
+      { resolveStoredRate, getRateIndex: jest.fn(async () => new Map()) },
+    );
+    jest
+      .spyOn(service, "calculateCostBasisLotsInAccountCurrency")
+      .mockResolvedValue(new Map([["acct-1:sec-a", lot()]]));
+
+    const result = await service.calculateHoldingsWithValues(
+      userId,
+      ["acct-1"],
+      "CAD",
+      new Map(),
+      async () => new Map([["sec-a", 100]]),
+      2,
+    );
+
+    // Not 900 PLN at today's 0.40: unknown, naming the source's pair.
+    expect(result.totalCostBasis).toBe(0);
+    expect(result.missingRatePairs).toContain("PLN->CAD");
+    expect(result.fxComplete).toBe(false);
   });
 
   it("uses a replayed basis that is known and in the account's currency", async () => {
@@ -4334,6 +5495,7 @@ describe("PortfolioCalculationService.calculateHoldingsWithValues", () => {
       "PLN",
       new Map(),
       async () => new Map([["sec-a", 50]]),
+      2,
     );
 
     expect(result.holdingsWithValues[0].costBasisAccountCurrency).toBeNull();
@@ -4433,6 +5595,7 @@ describe("PortfolioCalculationService gain over the priced holdings (A26-M38)", 
       "PLN",
       new Map(),
       async () => new Map(prices),
+      2,
     );
   };
 
@@ -4466,6 +5629,19 @@ describe("PortfolioCalculationService gain over the priced holdings (A26-M38)", 
     expect(result.gainCostBasis).toBe(80000);
     expect(result.unpricedCostBasis).toBe(0);
     expect(result.missingRatePairs).toContain("USD->PLN");
+  });
+
+  it("takes the gain from value less cost before either is rounded, at the currency's places (issues #2384, #2410)", async () => {
+    // A holding worth 1.006 PLN on a cost of 0.004 gains 1.002, which reads
+    // 1.00; the two readings, 1.01 less 0.00, would give 1.01.
+    const result = await run(
+      [row("h-a", "sec-a", 1, 0.004)],
+      [["sec-a", 1.006]],
+    );
+
+    expect(result.gainMarketValue).toBe(1.01);
+    expect(result.gainCostBasis).toBe(0);
+    expect(result.gainLoss).toBe(1);
   });
 
   it("leaves a complete portfolio's gain as value less cost", async () => {
@@ -4558,6 +5734,29 @@ describe("PortfolioCalculationService gain over the priced holdings (A26-M38)", 
       expect(result.valuationComplete).toBe(true);
     });
 
+    it("takes the gain from value less cost before either is rounded, at the account currency's places (issues #2384, #2410, #2917)", async () => {
+      // Two holdings worth 1.00249 each on a cost of 0.005: the value
+      // 2.00498 keeps its money precision, 2.005 (other pages add it), and
+      // the gain 1.99998 reads 2.00 at the display places (four-place
+      // readings, 2.005 less 0.005, made it 2.0000 before); its percentage
+      // divides the unrounded figures over a cost that reads as money (0.01).
+      const result = await build([
+        held("a", 1.00249, 0.005),
+        held("b", 1.00249, 0),
+      ]);
+
+      expect(result.totalMarketValue).toBe(2.005);
+      // The exact sum beside it, which the Accounts page and the dashboard
+      // fold across accounts so their total reads once (issue #2925).
+      expect(result.unroundedMarketValue).toBe(2.00498);
+      expect(result.gainCostBasis).toBe(0.01);
+      expect(result.totalGainLoss).toBe(2);
+      expect(result.totalGainLossPercent).toBeCloseTo(
+        (1.99998 / 0.005) * 100,
+        6,
+      );
+    });
+
     it("reports a zero percent over a zero matched cost", async () => {
       const result = await build([held("b", null, 50000)]);
 
@@ -4609,7 +5808,7 @@ describe("PortfolioCalculationService.calculateHoldingsWithValues (bond-linked)"
     accounts: new Map(
       entries.map(([accountId, quantity, grossValue]) => [
         accountId,
-        { quantity, grossValue },
+        { quantity, grossValue, marketPriceRequired: false },
       ]),
     ),
   });
@@ -4640,6 +5839,7 @@ describe("PortfolioCalculationService.calculateHoldingsWithValues (bond-linked)"
       "PLN",
       new Map(),
       async () => new Map(prices),
+      2,
     );
   };
 
@@ -4748,6 +5948,43 @@ describe("PortfolioCalculationService.calculateHoldingsWithValues (bond-linked)"
     expect(result.pricesComplete).toBe(false);
   });
 
+  describe("a marketable coupon security is the person's price, never the engine's par (INV-BOND-005)", () => {
+    const marketable = (grossValue: string | null): SecurityValueByAccount => ({
+      asOf: "2026-10-13",
+      accounts: new Map([
+        ["ike", { quantity: 10, grossValue, marketPriceRequired: true }],
+      ]),
+    });
+
+    it("values 10 bonds at the person's price 98.75 as 987.5, not the par 1000.00", async () => {
+      const result = await run(
+        [holdingOf("h-1", "ike", "note")],
+        jest.fn().mockResolvedValue(marketable("1000.00")),
+        [["note", 98.75]],
+      );
+
+      const [note] = result.holdingsWithValues;
+      expect(note.marketValue).toBe(987.5);
+      expect(note.currentPrice).toBe(98.75);
+      expect(result.pricesComplete).toBe(true);
+    });
+
+    it("leaves it unpriced when the person has entered no price", async () => {
+      const result = await run(
+        [holdingOf("h-1", "ike", "note")],
+        jest.fn().mockResolvedValue(marketable("1000.00")),
+        [],
+      );
+
+      const [note] = result.holdingsWithValues;
+      expect(note.marketValue).toBeNull();
+      expect(note.currentPrice).toBeNull();
+      expect(result.pricesComplete).toBe(false);
+      expect(result.unpricedSecurityIds).toEqual(["note"]);
+      expect(result.totalHoldingsValue).toBe(0);
+    });
+  });
+
   it("leaves a non-bond security on quantity x price and never values it as a bond", async () => {
     const valueByAccount = jest.fn();
 
@@ -4786,5 +6023,208 @@ describe("PortfolioCalculationService.computeInvestmentFlows", () => {
     );
     expect(params[3]).not.toContain(InvestmentAction.RETURN_OF_CAPITAL);
     expect(flows.get("acct-1")).toEqual({ buys: 1000, sells: 250, income: 40 });
+  });
+
+  it("counts an other expense with the purchases, so it is no withdrawal", async () => {
+    // Cash falls by the expense; were it in no term, net invested would fall
+    // with it and read the cost of holding as money taken out.
+    const rawQuery = jest.fn().mockResolvedValue([]);
+    const service = buildService([], {}, rawQuery);
+
+    await service.computeInvestmentFlows("user-1", ["acct-1"]);
+    await service.computeNetInvestmentFlowsInReporting(
+      "user-1",
+      ["acct-1"],
+      "USD",
+    );
+
+    const [flowsParams, reportingParams] = rawQuery.mock.calls
+      .filter(([sql]: [string]) => /SUM\(CASE/.test(sql))
+      .map(([, params]: [string, unknown[]]) => params);
+    expect(flowsParams[5]).toEqual(
+      expect.arrayContaining([
+        InvestmentAction.BUY,
+        InvestmentAction.BUY_TO_COVER,
+        InvestmentAction.MISC_EXPENSE,
+      ]),
+    );
+    expect(reportingParams[6]).toEqual(flowsParams[5]);
+  });
+});
+
+describe("PortfolioCalculationService bounds flows at the user's day (#2365)", () => {
+  // 12:00 UTC on 2026-11-27 is 2026-11-28 for a Pacific/Kiritimati user.
+  const kiritimati = (rows: unknown[]) => jest.fn().mockResolvedValue(rows);
+
+  beforeEach(() => {
+    userTimezone = "Pacific/Kiritimati";
+    jest.useFakeTimers({ now: new Date("2026-11-27T12:00:00Z") });
+  });
+  afterEach(() => {
+    userTimezone = "UTC";
+    jest.useRealTimers();
+  });
+
+  const boundOf = (rawQuery: jest.Mock, pattern: RegExp) =>
+    rawQuery.mock.calls.find(
+      ([sql]: [string]) =>
+        /investment_transactions/.test(sql) && pattern.test(sql),
+    );
+
+  it("computeInvestmentFlows passes the user's today, not CURRENT_DATE", async () => {
+    const rawQuery = kiritimati([]);
+    const service = buildService([], {}, rawQuery);
+    await service.computeInvestmentFlows("user-1", ["acct-1"]);
+    const [sql, params] = boundOf(rawQuery, /SUM\(CASE/);
+    expect(sql).not.toContain("CURRENT_DATE");
+    expect(params[4]).toBe("2026-11-28");
+  });
+
+  it("computeNetInvestmentFlowsInReporting passes the user's today", async () => {
+    const rawQuery = kiritimati([]);
+    const service = buildService([], {}, rawQuery);
+    await service.computeNetInvestmentFlowsInReporting(
+      "user-1",
+      ["acct-1"],
+      "CAD",
+    );
+    const [sql, params] = boundOf(rawQuery, /it\.transaction_date/);
+    expect(sql).not.toContain("CURRENT_DATE");
+    expect(params[5]).toBe("2026-11-28");
+  });
+
+  it("calculateCAGR passes the user's today", async () => {
+    const rawQuery = kiritimati([{ earliest: null }]);
+    const service = buildService([], {}, rawQuery);
+    await service.calculateCAGR("user-1", ["acct-1"], 100, 120);
+    const [sql, params] = boundOf(rawQuery, /MIN\(transaction_date\)/);
+    expect(sql).not.toContain("CURRENT_DATE");
+    expect(params[2]).toBe("2026-11-28");
+  });
+});
+
+describe("PortfolioCalculationService.computeNetInvestmentFlowsInReporting (issue #2106)", () => {
+  const flowsQuery = (rows: unknown[], rates: unknown[] = []) =>
+    jest.fn((sql: string) =>
+      Promise.resolve(/WITH pairs AS/.test(sql) ? rates : rows),
+    );
+
+  it("takes a USD trade's own amount for a USD reader, not its CAD cash at the market rate", async () => {
+    // 1,000 USD bought from a CAD brokerage at its own 1.35 (1,350 CAD).
+    const service = buildService(
+      [],
+      {},
+      flowsQuery([
+        {
+          account_id: "acct-1",
+          tx_date: "2025-03-04",
+          amount_currency: "USD",
+          settlement_currency: "CAD",
+          exchange_rate: "1.35",
+          flow: "1000",
+        },
+      ]),
+    );
+
+    const flows = await service.computeNetInvestmentFlowsInReporting(
+      "user-1",
+      ["acct-1"],
+      "USD",
+    );
+
+    expect(flows.get("acct-1")).toBe(1000);
+  });
+
+  it("carries the own rate onward at the market rate on the row's date", async () => {
+    const service = buildService(
+      [],
+      {},
+      flowsQuery(
+        [
+          {
+            account_id: "acct-1",
+            tx_date: "2025-03-04",
+            amount_currency: "USD",
+            settlement_currency: "CAD",
+            exchange_rate: "1.35",
+            flow: "1000",
+          },
+        ],
+        [
+          {
+            from_currency: "CAD",
+            to_currency: "EUR",
+            rate: "0.7",
+            rate_date: "2025-03-03",
+          },
+        ],
+      ),
+    );
+
+    const flows = await service.computeNetInvestmentFlowsInReporting(
+      "user-1",
+      ["acct-1"],
+      "EUR",
+    );
+
+    // 1,000 USD -> 1,350 CAD at its own rate -> 945 EUR at that day's 0.70.
+    expect(flows.get("acct-1")).toBe(945);
+  });
+
+  it.each([
+    ["before", ["JPY", "USD"]],
+    ["after", ["USD", "JPY"]],
+  ])(
+    "stays unknown when the row no rate reaches comes %s one that converts",
+    async (_order, currencies) => {
+      const service = buildService(
+        [],
+        {},
+        flowsQuery(
+          currencies.map((code) => ({
+            account_id: "acct-1",
+            tx_date: "2025-03-04",
+            amount_currency: code,
+            settlement_currency: code,
+            exchange_rate: "1",
+            flow: "1000",
+          })),
+        ),
+      );
+
+      const flows = await service.computeNetInvestmentFlowsInReporting(
+        "user-1",
+        ["acct-1"],
+        "USD",
+      );
+
+      expect(flows.get("acct-1")).toBeNull();
+    },
+  );
+
+  it("is unknown for an account with a row no rate reaches, and zero with no rows", async () => {
+    const service = buildService(
+      [],
+      {},
+      flowsQuery([
+        {
+          account_id: "acct-1",
+          tx_date: "2025-03-04",
+          amount_currency: "JPY",
+          settlement_currency: "JPY",
+          exchange_rate: "1",
+          flow: "100000",
+        },
+      ]),
+    );
+
+    const flows = await service.computeNetInvestmentFlowsInReporting(
+      "user-1",
+      ["acct-1", "acct-2"],
+      "USD",
+    );
+
+    expect(flows.get("acct-1")).toBeNull();
+    expect(flows.get("acct-2")).toBe(0);
   });
 });

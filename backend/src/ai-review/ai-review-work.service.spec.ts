@@ -1,6 +1,7 @@
 import { ConflictException, NotFoundException } from "@nestjs/common";
 import { RECEIPT_PARSED_INSTRUCTION } from "../email-receipts/pipeline/receipt-instructions";
 import { DataSource } from "typeorm";
+import { Currency } from "../currencies/entities/currency.entity";
 import { createScopedDbMocks } from "../test-helpers/scoped-db-testing";
 import { Transaction } from "../transactions/entities/transaction.entity";
 import { TransactionRule } from "../transaction-rules/transaction-rule.entity";
@@ -60,7 +61,10 @@ function setup() {
     findOne: jest.fn().mockResolvedValue(null),
     find: jest.fn().mockResolvedValue([]),
   };
+  // `loadCurrencyPlaces`: no row reads as the fiat default (four places).
+  const currencyRepo = { find: jest.fn().mockResolvedValue([]) };
   const { dataSource, manager } = createScopedDbMocks([
+    [Currency, currencyRepo],
     [Transaction, txRepo],
     [TransactionRule, ruleRepo],
     [EmailReceipt, receiptRepo],
@@ -123,6 +127,7 @@ function setup() {
     txRepo,
     ruleRepo,
     receiptRepo,
+    currencyRepo,
     manager,
   };
 }
@@ -610,6 +615,36 @@ describe("AiReviewWorkService.submit", () => {
 
     expect(prep.prepareUpdate).not.toHaveBeenCalled();
     expect(requests.submitProposal).not.toHaveBeenCalled();
+  });
+
+  it("compares a coin transaction's lines at the coin's eight places", async () => {
+    const { service, transactions, currencyRepo, requests } = setup();
+    transactions.findOne.mockResolvedValue({
+      id: TX,
+      amount: -0.000025,
+      currencyCode: "BTC",
+      isTransfer: false,
+    });
+    currencyRepo.find.mockResolvedValue([{ code: "BTC", decimalPlaces: 8 }]);
+    requests.submitProposal.mockResolvedValue(request({ status: "proposed" }));
+
+    await service.submit(USER, "agent-1", REQ, {
+      splits: [
+        { categoryName: "Transfer fee", amount: -0.00002 },
+        { categoryName: "Network fee", amount: -0.000005 },
+      ],
+    });
+    expect(requests.submitProposal).toHaveBeenCalled();
+
+    // One satoshi short is a leftover at eight places (fiat's four would hide it).
+    await expect(
+      service.submit(USER, "agent-1", REQ, {
+        splits: [
+          { categoryName: "Transfer fee", amount: -0.00002 },
+          { categoryName: "Network fee", amount: -0.00000499 },
+        ],
+      }),
+    ).rejects.toThrow(/not assigned/);
   });
 
   it.each([
@@ -1388,6 +1423,34 @@ describe("AiReviewWorkService trade requests (email_trade)", () => {
       expect.objectContaining({ trade, action: tradeCard }),
     );
     expect(result.action).toBe(tradeCard);
+  });
+
+  it("previews a dividend's withheld amount as its one commission, the net as the total and no income category: the profile reads one figure (docs/specs/investment-charges.md section 7.4)", async () => {
+    const h = tradeSetup();
+    h.requests.getForUser.mockResolvedValue(
+      tradeRequest({ claimedBy: "email-receipts" }),
+    );
+    h.requests.submitProposal.mockResolvedValue(
+      tradeRequest({ status: "proposed" }),
+    );
+    await h.service.submitTrade(USER, "email-receipts", REQ, {
+      ...trade,
+      action: "DIVIDEND",
+      quantity: null,
+      totalAmount: 12.34,
+      commission: 2.18,
+    });
+    const input = h.investments.previewCreateInvestmentTransaction.mock
+      .calls[0][1] as Record<string, unknown>;
+    // The preview resolves the commission into one FEE line, which the card
+    // shows and the commit writes the same way; the card states no lines.
+    expect(input).toMatchObject({
+      action: "DIVIDEND",
+      totalAmount: 12.34,
+      commission: 2.18,
+    });
+    expect(input).not.toHaveProperty("charges");
+    expect(input).not.toHaveProperty("incomeCategoryId");
   });
 
   it("marks the scheduled bill it pays on the card, looked up with the resolved security and the schedule's commission rules", async () => {

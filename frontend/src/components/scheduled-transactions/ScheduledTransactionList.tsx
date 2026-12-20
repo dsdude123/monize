@@ -2,14 +2,19 @@
 
 import { useState, memo, type JSX, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
+import { useFrequencyLabel } from './useFrequencyLabel';
 import { ScheduledTransaction } from '@/types/scheduled-transaction';
 import { useDateFormat } from '@/hooks/useDateFormat';
 import { useLocalizedAmount } from '@/hooks/useLocalizedAmount';
 import { getDecimalPlacesForCurrency } from '@/lib/format';
 import {
+  estimatedOccurrenceOriginalAmount,
+  nextOccurrenceDueDate,
+  occurrenceFollowsEstimate,
   overrideEffectiveAmount,
   scheduleEffectiveAmount,
 } from '@/lib/scheduled-effective-amount';
+import { estimateSubjectOf, useAmountEstimateText } from './useAmountEstimateText';
 import { useLongPress, type LongPressRowHandlers } from '@/hooks/useLongPress';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { RowActions } from '@/components/ui/row-actions/RowActions';
@@ -22,19 +27,31 @@ import {
 import { useTableDensity, type DensityLevel } from '@/hooks/useTableDensity';
 import { useDensityPreference } from '@/store/densityStore';
 import { useIsMobile } from '@/hooks/useIsMobile';
-import { CellLabel } from '@/components/ui/Table';
+import { CellLabel, TABLE_BODY_CLASS, TABLE_CLASS } from '@/components/ui/Table';
+import { Badge } from '@/components/ui/Badge';
+import { useAccountPickerIcon } from '@/components/accounts/shared/AccountPickerIcon';
 import { InfoTooltip } from '@/components/ui/InfoTooltip';
+import { ScheduledSplitTooltip } from '@/components/scheduled-transactions/ScheduledSplitTooltip';
 import {
   buildScheduledActions,
   runScheduledAction,
   scheduledConfirmConfig,
   ScheduledEmptyState,
+  ScheduledLastPaid,
   useDueDateStatus,
   useScheduledAmountFormatter,
   type ConfirmAction,
   type ConfirmState,
   type DueDateStatus,
 } from '@/components/scheduled-transactions/ScheduledTransactionListParts';
+import { ScheduledTransactionListHead } from '@/components/scheduled-transactions/ScheduledTransactionListHead';
+import {
+  autoPostState,
+  DEFAULT_BILLS_SORT,
+  scheduledCategoryText,
+  type BillsSort,
+  type BillsSortField,
+} from '@/lib/bills-sort';
 
 /**
  * Cash impact of a scheduled transaction occurrence, taking nextOverride into
@@ -67,6 +84,9 @@ function scheduledOccurrenceAmount(
  */
 const SCHEDULED_TRANSFER_DIRECTION = 'to';
 
+/** The account's mark, as `useAccountPickerIcon` hands it out. */
+type AccountIconFn = ReturnType<typeof useAccountPickerIcon>;
+
 /**
  * What the Category column shows, in BOTH of this row's layouts: a five-way
  * decision -- an investment chip naming the action and the security, a transfer
@@ -86,41 +106,57 @@ function ScheduledCategoryMarker({
   transaction,
   badgePadding,
   categoryColor,
+  categoryLabel,
+  categoryLabelMap,
+  accountNameMap,
   bounded = false,
 }: {
   transaction: ScheduledTransaction;
   badgePadding: string;
   categoryColor: string | null;
+  /** The category's whole "Parent: Child" path; its own name when none is known. */
+  categoryLabel: string | null;
+  /** For the split tooltip's lines: "Parent: Child" per category id. */
+  categoryLabelMap?: Map<string, string>;
+  /** For the split tooltip's lines: account name per id. */
+  accountNameMap?: Map<string, string>;
   bounded?: boolean;
 }) {
   const t = useTranslations('scheduledTransactions');
-  // Both tooltips below reuse a string another surface already owns rather than
-  // adding a second spelling of it: `common.transferPayee` is the same
-  // "Transfer to <account>" the register resolves for a blank transfer payee,
-  // and `transactions.list.row.uncategorized` is what a register row calls a
-  // line filed nowhere.
+  // The transfer tooltip below reuses a string another surface already owns
+  // rather than adding a second spelling of it: `common.transferPayee` is the
+  // same "Transfer to <account>" the register resolves for a blank transfer
+  // payee. The split badge's lines are `ScheduledSplitTooltip`'s.
   const tCommon = useTranslations('common');
-  const tTransactions = useTranslations('transactions');
   const cap = bounded ? ' max-w-full' : '';
   const bound = (n: ReactNode) => (bounded ? <span className="truncate">{n}</span> : n);
-  const investmentLabel = t('form.tabs.investment');
   const transferAccountName = transaction.transferAccount?.name;
+  // The words the sort ranks by (`scheduledCategoryText`), so the order and
+  // the chip cannot disagree.
+  const text = scheduledCategoryText(
+    transaction,
+    {
+      investment: t('form.tabs.investment'),
+      transfer: t('form.tabs.transfer'),
+      split: (count) => t('list.splitBadge', { count }),
+    },
+    categoryLabel,
+  );
   return transaction.isInvestment ? (
-    <span
-      className={`inline-flex text-xs font-medium rounded-full ${badgePadding}${cap} bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200`}
+    <Badge
+      className={`${badgePadding}${cap} bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200`}
       title={
         transaction.investmentSecurity
           ? `${transaction.investmentAction || ''} ${transaction.investmentSecurity.symbol || transaction.investmentSecurity.name}`.trim()
-          : transaction.investmentAction || investmentLabel
+          : (text ?? undefined)
       }
     >
-      {bound(transaction.investmentSecurity?.symbol
-        ? `${transaction.investmentAction || investmentLabel}: ${transaction.investmentSecurity.symbol}`
-        : transaction.investmentAction || investmentLabel)}
-    </span>
+      {bound(text)}
+    </Badge>
   ) : transaction.isTransfer ? (
-    <span
-      className={`inline-flex text-xs font-medium rounded-full ${badgePadding}${cap} bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200`}
+    <Badge
+      variant="blue"
+      className={`${badgePadding}${cap}`}
       // No counterpart name means no label, exactly as `transferPayeeParams`
       // decides it for the register: the filler word it used to interpolate
       // ("Transfer to account") named nothing the reader could act on.
@@ -133,25 +169,28 @@ function ScheduledCategoryMarker({
           : undefined
       }
     >
-      {bound(t('form.tabs.transfer'))}
-    </span>
+      {bound(text)}
+    </Badge>
   ) : transaction.isSplit ? (
-    <span
-      className={`inline-flex text-xs font-medium rounded-full ${badgePadding}${cap} bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200`}
-      title={transaction.splits
-        ?.map((s) => s.category?.name || tTransactions('list.row.uncategorized'))
-        .join(', ')}
-    >
-      {bound(t('list.splitBadge', { count: transaction.splits?.length || 0 }))}
-    </span>
+    // The lines of the next occurrence, each with its amount, one per row.
+    <ScheduledSplitTooltip
+      transaction={transaction}
+      categoryLabelMap={categoryLabelMap}
+      accountNameMap={accountNameMap}
+      badge={
+        <Badge variant="purple" className={`${badgePadding}${cap}`}>
+          {bound(text)}
+        </Badge>
+      }
+    />
   ) : transaction.category ? (
-    <span
-      className={`inline-flex text-xs font-medium rounded-full ${badgePadding}${cap}`}
+    <Badge
+      className={`${badgePadding}${cap}`}
       // Only where the label can be cut: `CategoryPill` pairs its inner
       // `truncate` with a `title`, and copying the truncation without the
       // recovery leaves the one surface that shows a category unable to
       // read it. The tier chip is uncut, so it keeps no attribute at all.
-      title={bounded ? transaction.category.name : undefined}
+      title={bounded ? (text ?? undefined) : undefined}
       style={{
         backgroundColor: categoryColor
           ? `color-mix(in srgb, ${categoryColor} 15%, var(--category-bg-base, #e5e7eb))`
@@ -161,18 +200,49 @@ function ScheduledCategoryMarker({
           : 'var(--category-text-base, #6b7280)',
       }}
     >
-      {bound(transaction.category.name)}
-    </span>
+      {bound(text)}
+    </Badge>
   ) : (
     <span className="text-xs text-gray-400 dark:text-gray-500">{'\u2014'}</span>
   );
 }
 
 /**
+ * The Account column, in BOTH layouts: the account's mark (its institution's
+ * favicon, else the account-type icon, as the pickers and the accounts list
+ * draw it) ahead of its name. The name is the one thing that may truncate, and
+ * keeps a `title` so a cut name stays readable.
+ */
+function ScheduledAccountMarker({
+  account,
+  accountIcon,
+  className,
+}: {
+  account: ScheduledTransaction['account'];
+  accountIcon: AccountIconFn;
+  className: string;
+}) {
+  return (
+    <div className={`flex min-w-0 items-center gap-2 ${className}`}>
+      {account && <span className="flex flex-shrink-0 items-center">{accountIcon(account)}</span>}
+      <span className="min-w-0 truncate" title={account?.name}>
+        {account?.name}
+      </span>
+    </div>
+  );
+}
+
+/**
  * What the Auto column shows, in BOTH layouts: the auto-post chip, or the muted
  * em dash for a schedule the user posts by hand -- a decision, not a label, so a
- * layout mode never re-makes it. It is a READ-ONLY marker of `autoPost`, never a
- * toggle: the flag is set on the schedule's own form.
+ * layout mode never re-makes it. It is a READ-ONLY marker, never a toggle: the
+ * schedule's flag is set on its own form, an occurrence's on Edit Occurrence.
+ *
+ * When the next occurrence's own choice departs from the schedule's (it opts in
+ * on a schedule posted by hand, or out on one that posts itself), the chip says
+ * so for that occurrence, with the date in its help. The answer is the
+ * server's (`nextOccurrenceAutoPosts`). An inactive schedule posts nothing, so
+ * it shows its own setting as before.
  */
 function ScheduledAutoMarker({
   transaction,
@@ -182,12 +252,30 @@ function ScheduledAutoMarker({
   badgePadding: string;
 }) {
   const t = useTranslations('scheduledTransactions');
-  return transaction.autoPost ? (
-    <span
-      className={`inline-flex items-center text-xs font-medium rounded-full ${badgePadding} bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200`}
-    >
+  const { formatDate } = useDateFormat();
+  const state = autoPostState(transaction);
+  if (state === 'nextOn' || state === 'nextOff') {
+    const nextAutoPosts = state === 'nextOn';
+    const date = formatDate(nextOccurrenceDueDate(transaction));
+    const label = nextAutoPosts ? t('list.autoPostNextOnBadge') : t('list.autoPostNextOffBadge');
+    const help = nextAutoPosts
+      ? t('list.autoPostNextOnTitle', { date })
+      : t('list.autoPostNextOffTitle', { date });
+    return (
+      <span className="inline-flex items-center gap-1">
+        <Badge variant={nextAutoPosts ? 'blue' : 'amber'} className={badgePadding}>
+          {label}
+        </Badge>
+        <InfoTooltip text={help} iconClassName="h-3.5 w-3.5" usePortal />
+      </span>
+    );
+  }
+  // The schedule's own setting as the cron reads it: an estimated schedule
+  // never auto-posts, whatever a legacy `auto_post` says.
+  return state === 'on' ? (
+    <Badge variant="green" className={badgePadding}>
       {t('list.autoPostBadge')}
-    </span>
+    </Badge>
   ) : (
     <span className="text-xs text-gray-400 dark:text-gray-500">{'\u2014'}</span>
   );
@@ -215,9 +303,11 @@ function ScheduledScheduleDetails({
   stackedLines: string;
 }) {
   const t = useTranslations('scheduledTransactions');
+  const frequencyLabel = useFrequencyLabel();
   return (
     <div className={stackedLines}>
       <div className="text-sm text-gray-900 dark:text-gray-100">
+        <span className="ui-sched-date">
         {/* Show override date if it differs from the original next due date */}
         {transaction.nextOverride?.overrideDate &&
          transaction.nextDueDate &&
@@ -240,24 +330,21 @@ function ScheduledScheduleDetails({
         ) : (
           transaction.nextDueDate ? formatDate(transaction.nextDueDate) : '\u2014'
         )}
+        </span>
         {dueDateStatus && (
-          <span
-            className={`ml-1.5 inline-flex text-xs font-medium rounded-full px-1.5 py-0.5 ${dueDateStatus.className}`}
-          >
-            {dueDateStatus.label}
-          </span>
+          <Badge className={`ml-1.5 px-1.5 ${dueDateStatus.className}`}>{dueDateStatus.label}</Badge>
         )}
       </div>
-      <div className="text-xs text-gray-500 dark:text-gray-400">
-        {t(`frequency.${transaction.frequency}`)}
+      <div className="ui-sched-freq text-xs text-gray-500 dark:text-gray-400">
+        {frequencyLabel(transaction)}
         {transaction.occurrencesRemaining !== null && (
           <span className="ml-1">{'\u00b7'} {t('list.occurrencesRemaining', { count: transaction.occurrencesRemaining })}</span>
         )}
         {transaction.overrideCount !== undefined && transaction.overrideCount > 0 && (
           <span className="ml-1.5 inline-flex items-center gap-1 align-middle">
-            <span className="inline-flex text-xs font-medium rounded-full px-1.5 py-0.5 bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200">
+            <Badge variant="purple" className="px-1.5">
               {t('list.modifiedBadge', { count: transaction.overrideCount })}
-            </span>
+            </Badge>
             <InfoTooltip
               text={t('list.modifiedTitle', { count: transaction.overrideCount })}
               iconClassName="h-3.5 w-3.5"
@@ -287,6 +374,7 @@ function ScheduledAmountValue({
 }) {
   const t = useTranslations('scheduledTransactions');
   const formatAmountLocal = useLocalizedAmount();
+  const estimateText = useAmountEstimateText();
   const baseAmount = scheduledOccurrenceAmount(transaction, false);
   // The currency the effective amount is expressed in -- the settlement
   // account's for an investment schedule, not the brokerage's `currencyCode`
@@ -295,19 +383,35 @@ function ScheduledAmountValue({
   const overrideAmount = transaction.nextOverride
     ? scheduledOccurrenceAmount(transaction, true)
     : null;
+  // An occurrence that follows the estimate is priced at its own month's
+  // figure, which an override moving it into another month changes without
+  // anyone changing the amount (issue #2096): only a stated amount is a
+  // modification.
+  const followsEstimate = occurrenceFollowsEstimate(transaction, transaction.nextOverride);
   const isModified =
+    !followsEstimate &&
     overrideAmount != null &&
     baseAmount != null &&
     Number(overrideAmount) !== Number(baseAmount);
   // A foreign-currency schedule shows the fixed amount the biller charges
   // under the converted estimate, as a foreign-entered transaction row does.
+  // An estimated one shows its month's biller-currency estimate (issue
+  // #2458), and nothing while that is unknown, never the stored snapshot.
+  const foreignFigure = !transaction.originalCurrencyCode
+    ? null
+    : followsEstimate
+      ? (estimatedOccurrenceOriginalAmount(transaction, nextOccurrenceDueDate(transaction)) ??
+        null)
+      : transaction.originalAmount != null
+        ? Number(transaction.originalAmount)
+        : null;
   const foreignLine =
-    transaction.originalCurrencyCode && transaction.originalAmount != null ? (
+    transaction.originalCurrencyCode && foreignFigure !== null ? (
       <div className="flex items-center justify-end gap-1 text-xs font-normal text-gray-500 dark:text-gray-400">
         <span>
           {transaction.originalCurrencyCode}{' '}
           {formatAmountLocal(
-            Math.abs(Number(transaction.originalAmount)),
+            Math.abs(foreignFigure),
             getDecimalPlacesForCurrency(transaction.originalCurrencyCode),
           )}
         </span>
@@ -319,6 +423,23 @@ function ScheduledAmountValue({
         />
       </div>
     ) : null;
+  // The next occurrence's amount is the history estimate (issue #2096): say
+  // so, and where it comes from or why it is unknown.
+  const estimatedLine = followsEstimate ? (
+    <div className="flex items-center justify-end gap-1 text-xs font-normal text-gray-500 dark:text-gray-400">
+      <span>{t('list.estimatedLabel')}</span>
+      <InfoTooltip
+        text={estimateText(
+          transaction.amountEstimate,
+          estimateSubjectOf(transaction),
+          nextOccurrenceDueDate(transaction),
+        )}
+        iconClassName="h-3.5 w-3.5"
+        align="right"
+        usePortal
+      />
+    </div>
+  ) : null;
   if (isModified) {
     return (
       <div className="flex flex-col items-end">
@@ -340,8 +461,9 @@ function ScheduledAmountValue({
   }
   return (
     <>
-      {formatAmount(baseAmount, amountCurrency)}
+      {formatAmount(followsEstimate && transaction.nextOverride ? overrideAmount : baseAmount, amountCurrency)}
       {foreignLine}
+      {estimatedLine}
     </>
   );
 }
@@ -353,6 +475,8 @@ interface ScheduledTransactionRowProps {
   cellPadding: string;
   /** Row position, for the striping that carries a row across a dense table. */
   index: number;
+  /** The row above falls due the same day: Folio prints the day once. */
+  sameDay?: boolean;
   formatDate: (date: string) => string;
   formatAmount: (amount: number | null | undefined, currencyCode?: string) => JSX.Element;
   getDueDateStatus: (nextDueDate: string | undefined | null) => DueDateStatus | null;
@@ -362,6 +486,12 @@ interface ScheduledTransactionRowProps {
   onEdit?: (transaction: ScheduledTransaction) => void;
   onEditOccurrence?: (transaction: ScheduledTransaction) => void;
   categoryColorMap?: Map<string, string | null>;
+  /** "Parent: Child" per category id (`buildCategoryLabelMap`), the whole path the chip names. */
+  categoryLabelMap?: Map<string, string>;
+  /** Account name per id, for the split tooltip's override lines. */
+  accountNameMap?: Map<string, string>;
+  /** The account's mark, drawn once by the list (`useAccountPickerIcon`). */
+  accountIcon: AccountIconFn;
   isHighlighted?: boolean;
   /**
    * Render the row as a wrapped card instead of the tier table's cells. The
@@ -406,6 +536,7 @@ const ScheduledTransactionRow = memo(function ScheduledTransactionRow({
   density,
   cellPadding,
   index,
+  sameDay = false,
   formatDate,
   formatAmount,
   getDueDateStatus,
@@ -415,13 +546,20 @@ const ScheduledTransactionRow = memo(function ScheduledTransactionRow({
   onEdit,
   onEditOccurrence,
   categoryColorMap,
+  categoryLabelMap,
+  accountNameMap,
+  accountIcon,
   isHighlighted,
   wrapped = false,
 }: ScheduledTransactionRowProps) {
   const rowRef = useScrollIntoViewWhen<HTMLTableRowElement>(!!isHighlighted);
   const t = useTranslations('scheduledTransactions');
+  const frequencyLabel = useFrequencyLabel();
   const categoryColor = transaction.category
     ? (categoryColorMap?.get(transaction.category.id) ?? transaction.category.color)
+    : null;
+  const categoryLabel = transaction.category
+    ? (categoryLabelMap?.get(transaction.category.id) ?? null)
     : null;
   const effectiveDueDate = transaction.nextOverride?.overrideDate || transaction.nextDueDate || '';
   const dueDateStatus = effectiveDueDate ? getDueDateStatus(effectiveDueDate) : null;
@@ -452,7 +590,8 @@ const ScheduledTransactionRow = memo(function ScheduledTransactionRow({
     return (
       <tr
         ref={rowRef}
-        className={`group hover:bg-gray-100 dark:hover:bg-gray-800 cursor-pointer select-none ${!transaction.isActive ? 'opacity-50' : ''} ${rowBackground} ${isHighlighted ? HIGHLIGHT_FLASH : ''}`}
+        className={`ui-sched-row group hover:bg-gray-100 dark:hover:bg-gray-800 cursor-pointer select-none ${!transaction.isActive ? 'opacity-50' : ''} ${rowBackground} ${isHighlighted ? HIGHLIGHT_FLASH : ''}`}
+        data-same-day={sameDay || undefined}
         {...getRowHandlers(transaction)}
       >
         <td className="p-0">
@@ -489,9 +628,7 @@ const ScheduledTransactionRow = memo(function ScheduledTransactionRow({
                     {transaction.name}
                   </div>
                   {dueDateStatus && (
-                    <span className={`inline-flex text-xs font-medium rounded-full px-1.5 py-0.5 ${dueDateStatus.className}`}>
-                      {dueDateStatus.label}
-                    </span>
+                    <Badge className={`px-1.5 ${dueDateStatus.className}`}>{dueDateStatus.label}</Badge>
                   )}
                 </div>
                 {payee && payee !== transaction.name && (
@@ -535,15 +672,23 @@ const ScheduledTransactionRow = memo(function ScheduledTransactionRow({
                     dueDateStatus={null}
                     stackedLines=""
                   />
+                  {/* Under the schedule rather than in a slot of its own: a
+                      date is short, and a third slot on this line would take
+                      width from the account name beside it. */}
+                  <div className="mt-1">
+                    <CellLabel>{t('list.columns.lastPaid')}</CellLabel>
+                    <div className="ui-sched-last-paid text-sm text-gray-900 dark:text-gray-100">
+                      <ScheduledLastPaid transaction={transaction} formatDate={formatDate} />
+                    </div>
+                  </div>
                 </div>
                 <div className="min-w-0">
                   <CellLabel>{t('list.columns.account')}</CellLabel>
-                  <div
-                    className="text-sm text-gray-900 dark:text-gray-100 truncate"
-                    title={transaction.account?.name}
-                  >
-                    {transaction.account?.name}
-                  </div>
+                  <ScheduledAccountMarker
+                    account={transaction.account}
+                    accountIcon={accountIcon}
+                    className="text-sm text-gray-900 dark:text-gray-100"
+                  />
                 </div>
               </div>
               {/* Line 3: the category chip in a zero-minimum track, the
@@ -569,6 +714,9 @@ const ScheduledTransactionRow = memo(function ScheduledTransactionRow({
                     transaction={transaction}
                     badgePadding={badgePadding}
                     categoryColor={categoryColor}
+                    categoryLabel={categoryLabel}
+                    categoryLabelMap={categoryLabelMap}
+                    accountNameMap={accountNameMap}
                     bounded
                   />
                 </div>
@@ -605,7 +753,8 @@ const ScheduledTransactionRow = memo(function ScheduledTransactionRow({
   return (
     <tr
       ref={rowRef}
-      className={`group hover:bg-gray-100 dark:hover:bg-gray-800 cursor-pointer select-none ${!transaction.isActive ? 'opacity-50' : ''} ${rowBackground} ${isHighlighted ? HIGHLIGHT_FLASH : ''}`}
+      className={`ui-sched-row group hover:bg-gray-100 dark:hover:bg-gray-800 cursor-pointer select-none ${!transaction.isActive ? 'opacity-50' : ''} ${rowBackground} ${isHighlighted ? HIGHLIGHT_FLASH : ''}`}
+      data-same-day={sameDay || undefined}
       {...getRowHandlers(transaction)}
     >
       {/* Name / Payee */}
@@ -620,19 +769,21 @@ const ScheduledTransactionRow = memo(function ScheduledTransactionRow({
         <div className="sm:hidden mt-0.5">
           <div className="text-xs text-gray-500 dark:text-gray-400">
             {effectiveDueDate ? formatDate(effectiveDueDate) : '\u2014'}
-            {' \u00b7 '}{t(`frequency.${transaction.frequency}`)}
+            {' \u00b7 '}{frequencyLabel(transaction)}
           </div>
           {dueDateStatus && (
-            <span className={`inline-flex text-xs font-medium rounded-full px-1.5 py-0.5 mt-0.5 ${dueDateStatus.className}`}>
-              {dueDateStatus.label}
-            </span>
+            <Badge className={`mt-0.5 px-1.5 ${dueDateStatus.className}`}>{dueDateStatus.label}</Badge>
           )}
         </div>
       </td>
 
       {/* Account */}
       <td className={`${cellPadding} hidden sm:table-cell`}>
-        <div className="text-sm text-gray-900 dark:text-gray-100">{transaction.account?.name}</div>
+        <ScheduledAccountMarker
+          account={transaction.account}
+          accountIcon={accountIcon}
+          className="text-sm text-gray-900 dark:text-gray-100"
+        />
       </td>
 
       {/* Category */}
@@ -641,16 +792,19 @@ const ScheduledTransactionRow = memo(function ScheduledTransactionRow({
           transaction={transaction}
           badgePadding={badgePadding}
           categoryColor={categoryColor}
+          categoryLabel={categoryLabel}
+          categoryLabelMap={categoryLabelMap}
+          accountNameMap={accountNameMap}
         />
       </td>
 
       {/* Amount */}
-      <td className={`${cellPadding} whitespace-nowrap text-sm font-medium text-right`}>
+      <td className={`${cellPadding} ui-sched-amount whitespace-nowrap text-sm font-medium text-right`}>
         <ScheduledAmountValue transaction={transaction} formatAmount={formatAmount} />
       </td>
 
       {/* Schedule (Frequency + Next Due + Remaining) */}
-      <td className={`${cellPadding} hidden sm:table-cell`}>
+      <td className={`${cellPadding} ui-sched-when hidden sm:table-cell`}>
         <ScheduledScheduleDetails
           transaction={transaction}
           formatDate={formatDate}
@@ -659,8 +813,13 @@ const ScheduledTransactionRow = memo(function ScheduledTransactionRow({
         />
       </td>
 
+      {/* Last paid: the day the schedule last posted, or a dash if never */}
+      <td className={`${cellPadding} ui-sched-last-paid whitespace-nowrap text-sm text-gray-900 dark:text-gray-100 hidden lg:table-cell`}>
+        <ScheduledLastPaid transaction={transaction} formatDate={formatDate} />
+      </td>
+
       {/* Auto-post */}
-      <td className={`${cellPadding} text-center hidden md:table-cell`}>
+      <td className={`${cellPadding} ui-sched-auto text-center hidden md:table-cell`}>
         <ScheduledAutoMarker transaction={transaction} badgePadding={badgePadding} />
       </td>
 
@@ -681,8 +840,16 @@ interface ScheduledTransactionListProps {
   onPost?: (transaction: ScheduledTransaction) => void;
   onRefresh?: () => void;
   categoryColorMap?: Map<string, string | null>;
+  /** "Parent: Child" per category id (`buildCategoryLabelMap`), the whole path the chip names. */
+  categoryLabelMap?: Map<string, string>;
+  /** Account name per id, for the split tooltip's override lines. */
+  accountNameMap?: Map<string, string>;
   /** Scheduled-transaction id to flash/scroll to (deep-link target). */
   highlightId?: string | null;
+  /** The order the rows arrive in (the page sorts them); the headers show it. */
+  sort?: BillsSort;
+  /** A header click; absent, the headers are plain labels. */
+  onSortChange?: (field: BillsSortField) => void;
 }
 
 export function ScheduledTransactionList({
@@ -692,9 +859,15 @@ export function ScheduledTransactionList({
   onPost,
   onRefresh,
   categoryColorMap,
+  categoryLabelMap,
+  accountNameMap,
   highlightId,
+  sort = DEFAULT_BILLS_SORT,
+  onSortChange,
 }: ScheduledTransactionListProps) {
   const t = useTranslations('scheduledTransactions');
+  const frequencyLabel = useFrequencyLabel();
+  const accountIcon = useAccountPickerIcon();
   const { formatDate } = useDateFormat();
   const formatAmount = useScheduledAmountFormatter();
   const getDueDateStatus = useDueDateStatus();
@@ -756,43 +929,14 @@ export function ScheduledTransactionList({
 
   return (
     <div className="overflow-x-auto">
-      <table className="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
-        {/* On a phone at Normal density the card labels its own values, so the
-            column header is dropped outright rather than replaced by a slim
-            one. This header holds NOTHING interactive: these `<th>`s are plain
-            labels, the list has no sort control and no `SortField` of its own
-            (the Bills page owns ordering and filtering), and the density toggle
-            lives on the page above -- so a slim header would have no control to
-            carry, and a column label over one cell holding every column at once
-            would misdescribe it to a screen reader. */}
-        {!wrapped && (
-        <thead className="bg-gray-50 dark:bg-gray-800">
-          <tr>
-            <th className={`${headerPadding} text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider`}>
-              {t('list.columns.namePayee')}
-            </th>
-            <th className={`${headerPadding} text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider hidden sm:table-cell`}>
-              {t('list.columns.account')}
-            </th>
-            <th className={`${headerPadding} text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider hidden md:table-cell`}>
-              {t('list.columns.category')}
-            </th>
-            <th className={`${headerPadding} text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider`}>
-              {t('list.columns.amount')}
-            </th>
-            <th className={`${headerPadding} text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider hidden sm:table-cell`}>
-              {t('list.columns.schedule')}
-            </th>
-            <th className={`${headerPadding} text-center text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider hidden md:table-cell`}>
-              {t('list.columns.auto')}
-            </th>
-            <th className={`${headerPadding} text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider hidden min-[480px]:table-cell sticky right-0 bg-gray-50 dark:bg-gray-800`}>
-              {t('list.columns.actions')}
-            </th>
-          </tr>
-        </thead>
-        )}
-        <tbody className="bg-white dark:bg-gray-900 divide-y divide-gray-200 dark:divide-gray-700">
+      <table className={TABLE_CLASS}>
+        <ScheduledTransactionListHead
+          wrapped={wrapped}
+          headerPadding={headerPadding}
+          sort={sort}
+          onSortChange={onSortChange}
+        />
+        <tbody className={`bg-white dark:bg-gray-900 ${TABLE_BODY_CLASS}`}>
           {transactions.map((transaction, index) => (
             <ScheduledTransactionRow
               key={transaction.id}
@@ -801,6 +945,12 @@ export function ScheduledTransactionList({
               density={density}
               cellPadding={cellPadding}
               index={index}
+              sameDay={
+                // Days group only while the rows run in date order.
+                sort.field === 'schedule' &&
+                index > 0 &&
+                nextOccurrenceDueDate(transactions[index - 1]) === nextOccurrenceDueDate(transaction)
+              }
               formatDate={formatDate}
               formatAmount={formatAmount}
               getDueDateStatus={getDueDateStatus}
@@ -810,6 +960,9 @@ export function ScheduledTransactionList({
               onEdit={onEdit}
               onEditOccurrence={onEditOccurrence}
               categoryColorMap={categoryColorMap}
+              categoryLabelMap={categoryLabelMap}
+              accountNameMap={accountNameMap}
+              accountIcon={accountIcon}
               isHighlighted={!!highlightId && transaction.id === highlightId}
               wrapped={wrapped}
             />
@@ -822,7 +975,7 @@ export function ScheduledTransactionList({
         isOpen={!!contextTransaction}
         title={contextTransaction?.name ?? ''}
         subtitle={contextTransaction
-          ? `${t(`frequency.${contextTransaction.frequency}`)}${!contextTransaction.isActive ? t('list.inactiveSuffix') : ''}`
+          ? `${frequencyLabel(contextTransaction)}${!contextTransaction.isActive ? t('list.inactiveSuffix') : ''}`
           : undefined}
         actions={contextTransaction
           ? buildScheduledActions(

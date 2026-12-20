@@ -17,12 +17,12 @@ import {
 
 /** The showcase tags. `key:value` names are the 1.17.0 key/value tags. */
 const TAGS = [
-  { name: 'trip:Lisbon', color: '#0EA5E9', icon: 'airplane' },
-  { name: 'project:Kitchen', color: '#F59E0B', icon: 'home' },
+  { name: 'trip:Lisbon', color: '#0EA5E9', icon: 'plane' },
+  { name: 'project:Kitchen', color: '#F59E0B', icon: 'house' },
   { name: 'Date night', color: '#EC4899', icon: 'heart' },
   { name: 'Coffee run', color: '#A16207', icon: 'shopping-bag' },
-  { name: 'Subscription', color: '#8B5CF6', icon: 'refresh' },
-  { name: 'Home office', color: '#10B981', icon: 'computer' },
+  { name: 'Subscription', color: '#8B5CF6', icon: 'refresh-cw' },
+  { name: 'Home office', color: '#10B981', icon: 'monitor' },
 ] as const;
 
 export const LISBON_TAG = 'trip:Lisbon';
@@ -114,14 +114,16 @@ export async function attachTags(
     }
   }
 
-  // One bulk update per distinct set of tags.
+  // One bulk update per distinct set of tags. The planned tags are added to
+  // the ones the row has: the demo seed's own tags (and the rule trace that
+  // records them) stay.
   const groups = new Map<string, { tagIds: string[]; ids: string[] }>();
   for (const row of rows) {
-    const target = wanted.get(row.id);
-    if (!target) continue;
+    const planned = wanted.get(row.id);
+    if (!planned) continue;
     const current = new Set(row.tags.map((t) => t.id));
-    const same = current.size === target.size && [...target].every((id) => current.has(id));
-    if (same) continue;
+    const target = new Set([...current, ...planned]);
+    if (target.size === current.size) continue;
     const tagIds = [...target].sort();
     const group = groups.get(tagIds.join()) ?? { tagIds, ids: [] };
     group.ids.push(row.id);

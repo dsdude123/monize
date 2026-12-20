@@ -62,7 +62,19 @@ vi.mock('@/components/ui/ColorPicker', () => ({
 }));
 
 vi.mock('@/components/reports/FilterBuilder', () => ({
-  FilterBuilder: () => <div data-testid="filter-builder" />,
+  FilterBuilder: ({ onChange }: any) => (
+    <div data-testid="filter-builder">
+      {['cat-food', 'cat-savings'].map((id) => (
+        <button
+          key={id}
+          type="button"
+          onClick={() => onChange([{ conditions: [{ field: 'category', value: [id] }] }])}
+        >
+          {`pick ${id}`}
+        </button>
+      ))}
+    </div>
+  ),
 }));
 
 const mockGetAllAccounts = vi.fn();
@@ -84,6 +96,13 @@ vi.mock('@/lib/categories', () => ({
 vi.mock('@/lib/payees', () => ({
   payeesApi: {
     getAll: (...args: any[]) => mockGetAllPayees(...args),
+  },
+}));
+
+const mockGetAllCategoryGroups = vi.fn();
+vi.mock('@/lib/category-groups', () => ({
+  categoryGroupsApi: {
+    getAll: (...args: any[]) => mockGetAllCategoryGroups(...args),
   },
 }));
 
@@ -147,6 +166,7 @@ describe('CustomReportForm', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mockGetAllCategoryGroups.mockResolvedValue([]);
   });
 
   it('shows loading state while fetching data', () => {
@@ -325,6 +345,178 @@ describe('CustomReportForm', () => {
     expect(submitData.config.customStartDate).toBeUndefined();
     expect(submitData.config.customEndDate).toBeUndefined();
     expect(submitData.config.tableColumns).toBeUndefined();
+  });
+
+  it('saves independent movement and category filters and restores them on edit', async () => {
+    mockGetAllAccounts.mockResolvedValue([]);
+    mockGetAllCategories.mockResolvedValue([]);
+    mockGetAllPayees.mockResolvedValue([]);
+    const form = render(<CustomReportForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
+    const direction = await screen.findByLabelText('Direction');
+    const category = screen.getByLabelText('Category Type');
+    expect(direction).toHaveValue('BOTH');
+    expect(category).toHaveValue('EXPENSE');
+    fireEvent.change(screen.getByPlaceholderText('e.g., Monthly Food Spending'), {
+      target: { value: 'Uncategorized deposits' },
+    });
+    fireEvent.change(direction, { target: { value: 'INCOMING' } });
+    fireEvent.change(category, { target: { value: 'UNCATEGORIZED' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create Report' }));
+    await waitFor(() => expect(mockOnSubmit).toHaveBeenCalledOnce());
+    const saved = mockOnSubmit.mock.calls[0][0];
+    expect(saved.config).toMatchObject({ direction: 'INCOMING', categoryType: 'UNCATEGORIZED' });
+    form.unmount();
+    render(<CustomReportForm report={{ ...saved, id: 'report-1' }} onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
+    expect(await screen.findByLabelText('Direction')).toHaveValue('INCOMING');
+    expect(screen.getByLabelText('Category Type')).toHaveValue('UNCATEGORIZED');
+  });
+
+  describe('category groups', () => {
+    beforeEach(() => {
+      mockGetAllAccounts.mockResolvedValue([]);
+      mockGetAllCategories.mockResolvedValue([]);
+      mockGetAllPayees.mockResolvedValue([]);
+      mockGetAllCategoryGroups.mockResolvedValue([
+        { id: '11111111-1111-4111-8111-111111111111', name: 'Essentials', description: null, createdAt: '', categoryCount: 2 },
+      ]);
+    });
+
+    it('offers Category group as a Group by option and saves it', async () => {
+      render(<CustomReportForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
+      const groupBy = await screen.findByLabelText('Group By');
+      expect(screen.getByRole('option', { name: 'Category group' })).toHaveValue('CATEGORY_GROUP');
+      fireEvent.change(groupBy, { target: { value: 'CATEGORY_GROUP' } });
+      fireEvent.change(screen.getByPlaceholderText('e.g., Monthly Food Spending'), { target: { value: 'By group' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Create Report' }));
+      await waitFor(() => expect(mockOnSubmit).toHaveBeenCalledOnce());
+      expect(mockOnSubmit.mock.calls[0][0].groupBy).toBe('CATEGORY_GROUP');
+    });
+
+    it('sends the chosen groups, with No group, and restores them on edit', async () => {
+      const view = render(<CustomReportForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
+      const picker = await screen.findByTestId('multi-select-category-groups');
+      expect(Array.from(picker.querySelectorAll('option')).map((o) => o.textContent)).toEqual([
+        'Essentials',
+        'No group',
+      ]);
+      fireEvent.change(screen.getByPlaceholderText('e.g., Monthly Food Spending'), { target: { value: 'Grouped' } });
+      for (const o of Array.from(picker.querySelectorAll('option'))) (o as HTMLOptionElement).selected = true;
+      fireEvent.change(picker);
+      fireEvent.click(screen.getByRole('button', { name: 'Create Report' }));
+      await waitFor(() => expect(mockOnSubmit).toHaveBeenCalledOnce());
+      const saved = mockOnSubmit.mock.calls[0][0];
+      expect(saved.filters.categoryGroupIds).toEqual(['11111111-1111-4111-8111-111111111111', 'none']);
+      view.unmount();
+      render(<CustomReportForm report={{ ...saved, id: 'report-1' }} onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
+      const restored = await screen.findByTestId('multi-select-category-groups');
+      expect(Array.from((restored as HTMLSelectElement).selectedOptions).map((o) => o.value)).toEqual([
+        '11111111-1111-4111-8111-111111111111',
+        'none',
+      ]);
+    });
+
+    it('sends no group filter when none is chosen', async () => {
+      render(<CustomReportForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
+      await screen.findByTestId('multi-select-category-groups');
+      fireEvent.change(screen.getByPlaceholderText('e.g., Monthly Food Spending'), { target: { value: 'Plain' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Create Report' }));
+      await waitFor(() => expect(mockOnSubmit).toHaveBeenCalledOnce());
+      expect(mockOnSubmit.mock.calls[0][0].filters).not.toHaveProperty('categoryGroupIds');
+    });
+
+    it('marks the form dirty when only the category groups change', async () => {
+      const onDirtyChange = vi.fn();
+      render(<CustomReportForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} onDirtyChange={onDirtyChange} />);
+      const picker = await screen.findByTestId('multi-select-category-groups');
+      expect(onDirtyChange).not.toHaveBeenCalledWith(true);
+      (picker.querySelector('option') as HTMLOptionElement).selected = true;
+      fireEvent.change(picker);
+      await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true));
+    });
+
+    it('marks the form dirty when only the filter groups change, and clean again when restored', async () => {
+      const onDirtyChange = vi.fn();
+      render(<CustomReportForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} onDirtyChange={onDirtyChange} />);
+      await screen.findByTestId('multi-select-category-groups');
+      fireEvent.click(screen.getByText('pick cat-food'));
+      await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true));
+    });
+  });
+
+  // docs/specs/transfer-categories.md section 8.
+  describe('transfer measure', () => {
+    beforeEach(() => {
+      mockGetAllAccounts.mockResolvedValue([]);
+      mockGetAllPayees.mockResolvedValue([]);
+    });
+
+    it('hides the direction, category type and Include transfers under a measure, and saves it', async () => {
+      mockGetAllCategories.mockResolvedValue([]);
+      render(<CustomReportForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
+      const measure = await screen.findByLabelText('Transfer Measure');
+      expect(measure).toHaveValue('');
+      expect(screen.getByLabelText('Direction')).toBeInTheDocument();
+      await act(async () => {
+        fireEvent.change(measure, { target: { value: 'NET' } });
+      });
+      expect(screen.queryByLabelText('Direction')).toBeNull();
+      expect(screen.queryByLabelText('Category Type')).toBeNull();
+      fireEvent.change(screen.getByPlaceholderText('e.g., Monthly Food Spending'), {
+        target: { value: 'Savings flows' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Create Report' }));
+      await waitFor(() => expect(mockOnSubmit).toHaveBeenCalledOnce());
+      expect(mockOnSubmit.mock.calls[0][0].config.transferMeasure).toBe('NET');
+    });
+
+    it('sends no measure for a report without one, and null to clear one', async () => {
+      mockGetAllCategories.mockResolvedValue([]);
+      const first = render(<CustomReportForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
+      fireEvent.change(await screen.findByPlaceholderText('e.g., Monthly Food Spending'), {
+        target: { value: 'Plain' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Create Report' }));
+      await waitFor(() => expect(mockOnSubmit).toHaveBeenCalledOnce());
+      const saved = mockOnSubmit.mock.calls[0][0];
+      expect('transferMeasure' in saved.config).toBe(false);
+      first.unmount();
+
+      render(
+        <CustomReportForm
+          report={{ ...saved, id: 'r1', config: { ...saved.config, transferMeasure: 'OUTGOING' } }}
+          onSubmit={mockOnSubmit}
+          onCancel={mockOnCancel}
+        />,
+      );
+      const measure = await screen.findByLabelText('Transfer Measure');
+      expect(measure).toHaveValue('OUTGOING');
+      await act(async () => {
+        fireEvent.change(measure, { target: { value: '' } });
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Update Report' }));
+      await waitFor(() => expect(mockOnSubmit).toHaveBeenCalledTimes(2));
+      expect(mockOnSubmit.mock.calls[1][0].config.transferMeasure).toBeNull();
+    });
+
+    it('turns Include transfers on when a filter names a Transfer category', async () => {
+      mockGetAllCategories.mockResolvedValue([
+        { id: 'cat-savings', name: 'Savings contributions', parentId: null, categoryType: 'transfer' },
+        { id: 'cat-food', name: 'Groceries', parentId: null, categoryType: 'expense' },
+      ]);
+      render(<CustomReportForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
+      await screen.findByLabelText('Transfer Measure');
+      await waitFor(() => expect(mockGetAllCategories).toHaveBeenCalled());
+      const checkbox = screen.getByLabelText('Include transfers') as HTMLInputElement;
+      expect(checkbox.checked).toBe(false);
+      await act(async () => {
+        fireEvent.click(screen.getByText('pick cat-food'));
+      });
+      expect(checkbox.checked).toBe(false);
+      await act(async () => {
+        fireEvent.click(screen.getByText('pick cat-savings'));
+      });
+      expect(checkbox.checked).toBe(true);
+    });
   });
 
   it('submits form with CUSTOM timeframe dates', async () => {
@@ -687,8 +879,8 @@ describe('CustomReportForm', () => {
     const submitData = mockOnSubmit.mock.calls[0][0];
     // Empty description converts to undefined
     expect(submitData.description).toBeUndefined();
-    // Null icon defaults to 'chart-bar' (the form default)
-    expect(submitData.icon).toBe('chart-bar');
+    // Null icon defaults to 'chart-column' (FALLBACK_ICON, the form default)
+    expect(submitData.icon).toBe('chart-column');
     // Null backgroundColor defaults to '#3b82f6' (the form default)
     expect(submitData.backgroundColor).toBe('#3b82f6');
   });
@@ -745,6 +937,50 @@ describe('CustomReportForm', () => {
     // The group with empty value should be filtered out; only the valid one remains.
     expect(submitData.filters.filterGroups).toHaveLength(1);
     expect(submitData.filters.filterGroups[0].conditions[0].value).toBe('acc-1');
+  });
+
+  // A tag pattern has no value of its own: it saves on a rule with a term.
+  it('saves a tag pattern with a finished rule and drops an unfinished one', async () => {
+    mockGetAllAccounts.mockResolvedValue([]);
+    mockGetAllCategories.mockResolvedValue([]);
+    mockGetAllPayees.mockResolvedValue([]);
+    mockOnSubmit.mockResolvedValue(undefined);
+
+    const finished = {
+      field: 'tagPattern',
+      value: '',
+      tagRules: [
+        { part: 'key', op: 'equals', term: 'Projects' },
+        { part: 'value', op: 'wildcard', term: '*/??' },
+      ],
+    };
+    const report = {
+      id: 'rpt-tp',
+      name: 'Projects',
+      description: '',
+      icon: '',
+      backgroundColor: null,
+      viewType: 'BAR_CHART',
+      timeframeType: 'LAST_3_MONTHS',
+      groupBy: 'TAG',
+      isFavourite: false,
+      config: { metric: 'TOTAL_AMOUNT', direction: 'EXPENSES_ONLY', includeTransfers: false },
+      filters: {
+        filterGroups: [
+          { conditions: [finished] },
+          { conditions: [{ field: 'tagPattern', value: '', tagRules: [{ part: 'name', op: 'contains', term: ' ' }] }] },
+        ],
+      },
+    } as any;
+    render(<CustomReportForm report={report} onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
+    await waitFor(() => expect(screen.getByText('Update Report')).toBeInTheDocument());
+
+    await act(async () => {
+      fireEvent.submit(document.querySelector('form')!);
+    });
+
+    await waitFor(() => expect(mockOnSubmit).toHaveBeenCalled());
+    expect(mockOnSubmit.mock.calls[0][0].filters.filterGroups).toEqual([{ conditions: [finished] }]);
   });
 
   // customReportSchema superRefine: CUSTOM timeframe with missing dates causes validation errors
@@ -859,5 +1095,105 @@ describe('CustomReportForm', () => {
     await waitFor(() => expect(mockOnSubmit).toHaveBeenCalled());
     const submitData = mockOnSubmit.mock.calls[0][0];
     expect(submitData.config.tableColumns).toBeUndefined();
+  });
+
+  describe('pivot table', () => {
+    beforeEach(async () => {
+      mockGetAllAccounts.mockResolvedValue([]);
+      mockGetAllCategories.mockResolvedValue([]);
+      mockGetAllPayees.mockResolvedValue([]);
+      const { tagsApi } = await import('@/lib/tags');
+      vi.mocked(tagsApi.getAll).mockResolvedValue([
+        { id: 't1', name: 'Project:Trip A' },
+        { id: 't2', name: 'project:Trip B' },
+        { id: 't3', name: 'Holiday' },
+      ] as never);
+    });
+
+    it('offers rows and columns in place of Group By and saves the layout', async () => {
+      render(<CustomReportForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
+      fireEvent.change(await screen.findByLabelText('View Type'), { target: { value: 'PIVOT_TABLE' } });
+      expect(screen.queryByLabelText('Group By')).toBeNull();
+      expect(screen.getByText('Pivot table layout')).toBeInTheDocument();
+      // A list of transactions and a budget variance have no cells.
+      const metrics = Array.from(screen.getByLabelText('Metric').querySelectorAll('option')).map((o) => o.value);
+      expect(metrics).toEqual(['TOTAL_AMOUNT', 'COUNT', 'AVERAGE']);
+
+      fireEvent.change(screen.getByLabelText('Rows'), { target: { value: 'TAG_KEY' } });
+      // One key however its tags spell it, as first spelled.
+      const keys = Array.from(screen.getByLabelText('Tag key').querySelectorAll('option')).map((o) => o.value);
+      expect(keys).toEqual(['Project']);
+      fireEvent.change(screen.getByLabelText('Columns'), { target: { value: 'QUARTER' } });
+      fireEvent.change(screen.getByLabelText('Order rows by'), { target: { value: 'TOTAL:DESC' } });
+      fireEvent.change(screen.getByLabelText('Show percentages'), { target: { value: 'COLUMN' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Swap rows and columns' }));
+
+      fireEvent.change(screen.getByPlaceholderText('e.g., Monthly Food Spending'), { target: { value: 'Trips' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Create Report' }));
+      await waitFor(() => expect(mockOnSubmit).toHaveBeenCalledOnce());
+      expect(mockOnSubmit.mock.calls[0][0]).toMatchObject({
+        viewType: 'PIVOT_TABLE',
+        config: {
+          pivot: {
+            rows: { field: 'QUARTER' },
+            columns: { field: 'TAG_KEY', tagKey: 'Project', sortBy: 'TOTAL', sortDirection: 'DESC' },
+            // A share of each quarter's column, swapped, is a share of its row.
+            percentOf: 'ROW',
+          },
+        },
+      });
+    });
+
+    it('moves a metric a pivot cannot show to Total Amount when the view becomes a pivot', async () => {
+      render(<CustomReportForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
+      fireEvent.change(await screen.findByLabelText('Metric'), { target: { value: 'NONE' } });
+      fireEvent.change(screen.getByLabelText('View Type'), { target: { value: 'PIVOT_TABLE' } });
+      expect(screen.getByLabelText('Metric')).toHaveValue('TOTAL_AMOUNT');
+      fireEvent.change(screen.getByPlaceholderText('e.g., Monthly Food Spending'), { target: { value: 'Trips' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Create Report' }));
+      await waitFor(() => expect(mockOnSubmit).toHaveBeenCalledOnce());
+      expect(mockOnSubmit.mock.calls[0][0]).toMatchObject({ config: { metric: 'TOTAL_AMOUNT' } });
+    });
+
+    it('refuses one field on both axes without saving', async () => {
+      render(<CustomReportForm onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
+      fireEvent.change(await screen.findByLabelText('View Type'), { target: { value: 'PIVOT_TABLE' } });
+      fireEvent.change(screen.getByLabelText('Columns'), { target: { value: 'CATEGORY' } });
+      fireEvent.change(screen.getByPlaceholderText('e.g., Monthly Food Spending'), { target: { value: 'Same' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Create Report' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('Choose a different field for the rows and the columns');
+      expect(mockOnSubmit).not.toHaveBeenCalled();
+    });
+
+    it('clears a saved layout when the report stops being a pivot', async () => {
+      const pivotReport = {
+        id: 'r1',
+        userId: 'u1',
+        name: 'Was a pivot',
+        description: null,
+        icon: null,
+        backgroundColor: null,
+        viewType: 'PIVOT_TABLE',
+        timeframeType: 'LAST_3_MONTHS',
+        groupBy: 'CATEGORY',
+        filters: {},
+        config: {
+          metric: 'TOTAL_AMOUNT',
+          includeTransfers: false,
+          direction: 'BOTH',
+          pivot: { rows: { field: 'CATEGORY' }, columns: { field: 'MONTH' } },
+        },
+        isFavourite: false,
+        sortOrder: 0,
+        createdAt: '',
+        updatedAt: '',
+      };
+      render(<CustomReportForm report={pivotReport as never} onSubmit={mockOnSubmit} onCancel={mockOnCancel} />);
+      expect(await screen.findByLabelText('Rows')).toHaveValue('CATEGORY');
+      fireEvent.change(screen.getByLabelText('View Type'), { target: { value: 'TABLE' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Update Report' }));
+      await waitFor(() => expect(mockOnSubmit).toHaveBeenCalledOnce());
+      expect(mockOnSubmit.mock.calls[0][0].config.pivot).toBeNull();
+    });
   });
 });

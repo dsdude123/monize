@@ -24,6 +24,12 @@ function encodePasswordHeader(value: string): string {
 }
 
 /**
+ * Axios reads 0 as "no timeout": a restore upload waits for the server to
+ * accept it, however long the queue and the file's validation take.
+ */
+export const RESTORE_REQUEST_TIMEOUT_MS = 0;
+
+/**
  * Short-lived authorization for one restore upload.
  *
  * The backend's upload admission runs in front of its body parser -- and so in
@@ -83,6 +89,65 @@ export interface RestoreResult {
     count: number;
     series: { issuerCountryCode: string; seriesCode: string; reason: string }[];
   };
+  /**
+   * Restored rows whose currency's kind on this server disagrees with them: an
+   * account whose type and currency kind disagree, a security priced in a
+   * cryptocurrency, a cryptocurrency as the reporting currency. The rows were
+   * written; the user repairs them. `accounts` (names) and `securities`
+   * (symbols) are capped by the server (50), so they can be shorter than
+   * `accountCount` / `securityCount`. Outside `restored`. Absent when nothing
+   * disagrees.
+   */
+  currencyKindMismatches?: {
+    accounts: string[];
+    accountCount: number;
+    securities: string[];
+    securityCount: number;
+    defaultCurrency: string | null;
+  };
+  /**
+   * Grants, delegate favourites and net-worth exclusions on the restored
+   * accounts: `kept` were written back, `notRestored` could not be (the account
+   * is not in the file, or the delegation is gone). Outside `restored`. Absent
+   * when the accounts had none.
+   */
+  delegationRows?: { kept: number; notRestored: number };
+  /**
+   * References the file named but did not carry, restored unlinked: one entry
+   * per `table.column`. Outside `restored`. Absent when none.
+   */
+  severedReferences?: { table: string; column: string; count: number }[];
+}
+
+/** Where a restore is (issue #3077). */
+export type RestoreRunStatus = 'running' | 'committed' | 'failed';
+
+/**
+ * Why a restore failed: `refused` carries the server's own message in
+ * `errorMessage`; `abandoned` is a request that hung up while the restore
+ * waited for its turn, so it never started; `stalled` is a server that stopped
+ * mid-restore (a restart rolls the restore back); `error` is a failure the
+ * server does not describe.
+ */
+export type RestoreRunFailureReason = 'refused' | 'abandoned' | 'stalled' | 'error';
+
+/**
+ * One restore and how it ended. The restore route answers with this as soon as
+ * the file is validated and the person re-authenticated; the client polls it
+ * until `status` is no longer `running`, so a proxy that closes a long request
+ * in front of Monize cannot hide the outcome.
+ */
+export interface RestoreRun {
+  id: string;
+  status: RestoreRunStatus;
+  startedAt: string;
+  completedAt: string | null;
+  /** Set only when `status` is `committed`. */
+  result: RestoreResult | null;
+  /** Set only when `status` is `failed`. */
+  failureReason: RestoreRunFailureReason | null;
+  /** The server's message for a `refused` failure, already translated. */
+  errorMessage: string | null;
 }
 
 export type SupportBackupSection =
@@ -455,7 +520,8 @@ export const backupApi = {
     password?: string;
     oidcIdToken?: string;
     backupPassword?: string;
-  }): Promise<RestoreResult> => {
+    keepOriginalUuids?: boolean;
+  }): Promise<RestoreRun> => {
     // Three accepted file shapes:
     //   *.mzbe       -> Monize encrypted envelope, sent as-is
     //   *.gz/*.json.gz -> already gzipped, sent as-is
@@ -489,15 +555,42 @@ export const backupApi = {
       headers['X-Backup-Password'] = encodePasswordHeader(params.backupPassword);
     }
 
-    const response = await apiClient.post<RestoreResult>(
-      '/backup/restore',
-      body,
-      { headers, timeout: 300000 },
-    );
+    // No timeout: the server answers once the restore is past every refusal
+    // (a wrong password, a damaged file) and, before that, may wait for a
+    // processing slot. The restore itself then runs on the server and its
+    // outcome is polled (`getRestoreRun`), so a dropped connection here hides
+    // nothing for good (issue #3077).
+    const options = { headers, timeout: RESTORE_REQUEST_TIMEOUT_MS };
     // A restore replaces the whole dataset; nothing cached from before it is
-    // still true.
-    clearAllCache();
+    // still true. In `finally`, because a request whose answer was lost may
+    // still have started one; the caller clears again when the run ends.
+    try {
+      const response = params.keepOriginalUuids
+        ? await apiClient.post<RestoreRun>('/backup/restore/keep-original-uuids', body, options)
+        : await apiClient.post<RestoreRun>('/backup/restore', body, options);
+      return response.data;
+    } finally {
+      clearAllCache();
+    }
+  },
+
+  /** One restore's status; 404 once it is gone (a day after it finished). */
+  getRestoreRun: async (id: string): Promise<RestoreRun> => {
+    const response = await apiClient.get<RestoreRun>(
+      `/backup/restore/runs/${encodeURIComponent(id)}`,
+    );
     return response.data;
+  },
+
+  /**
+   * This user's most recent restore, or null: how a client that lost track of
+   * its restore (a reload, a dropped connection) finds it again.
+   */
+  getLatestRestoreRun: async (): Promise<RestoreRun | null> => {
+    const response = await apiClient.get<{ run: RestoreRun | null }>(
+      '/backup/restore/runs/latest',
+    );
+    return response.data.run;
   },
 
   /**

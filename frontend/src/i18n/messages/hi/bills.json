@@ -13,16 +13,17 @@
     "summaryNetUnpriceable": "एक या अधिक शेड्यूल की राशि तय नहीं की जा सकी",
     "summaryDueNow": "अभी देय",
     "loadingText": "निर्धारित लेनदेन लोड हो रहे हैं...",
-    "chartUnavailable": "चार्ट अस्थायी रूप से अनुपलब्ध"
+    "chartUnavailable": "चार्ट अस्थायी रूप से अनुपलब्ध",
+    "eyebrow": "आवर्ती"
   },
   "viewTabs": {
     "filterLabel": "शेड्यूल प्रकार",
     "filterAll": "सभी ({count})",
     "filterBills": "बिल ({count})",
     "filterDeposits": "जमा ({count})",
-    "todayButton": "आज",
-    "previousMonth": "पिछला महीना",
-    "nextMonth": "अगला महीना"
+    "chipBills": "बिल",
+    "chipDeposits": "जमा",
+    "clearType": "सभी शेड्यूल प्रकार दिखाएँ"
   },
   "form": {
     "titleNew": "नया निर्धारित लेनदेन",
@@ -55,7 +56,15 @@
     "legendAriaLabel": "पूर्वानुमान रेखाएँ",
     "tooltipTransactionForAccount": "{name} ({account})",
     "unavailableMissingRates": "यह पूर्वानुमान {displayCurrency} में नहीं दिखाया जा सकता: {currencies} के लिए कोई विनिमय दर उपलब्ध नहीं है, और अनुमानित शेष उससे पहले के हर दिन पर आधारित होता है। एक दर जोड़ें, या एकल-मुद्रा खाता चुनें।",
-    "untitledTransaction": "लेन-देन"
+    "untitledTransaction": "लेन-देन",
+    "tooltipEstimated": "(अनुमानित)",
+    "unavailableUnknownEstimates": "यह पूर्वानुमान अभी नहीं दिखाया जा सकता: इसमें एक बिल की अनुमानित राशि अज्ञात है, और अनुमानित शेष हर पिछले दिन पर आधारित होता है। उस घटना की राशि दर्ज करें, या बिल पर अनुमान बंद करें।",
+    "unknownEstimateItem": "{name}: {reason}",
+    "unavailableUnknownLoanPrincipal": "इस अवधि की एक किस्त में मूलधन की राशि अज्ञात है, इसलिए पूर्वानुमान नहीं दिखाया जा सकता।",
+    "unknownLoanPrincipalItem": "{name}: {reason}",
+    "loanProjectionsFailed": "{names} के ऋण भुगतान लोड नहीं हो सके।",
+    "loanProjectionsRetry": "फिर कोशिश करें",
+    "unavailableCrossCurrencyCredits": "यह पूर्वानुमान अभी नहीं दिखाया जा सकता: किसी भुगतान का एक हिस्सा दूसरी मुद्रा वाले खाते में जाता है, और वहाँ पहुँचने वाली राशि भुगतान दर्ज होने पर तय होती है, इसलिए उसका पहले से अनुमान नहीं लगाया जा सकता। प्रभावित: {names}।"
   },
   "calendar": {
     "days": {
@@ -74,5 +83,18 @@
     "notFound": "निर्धारित भुगतान नहीं मिला",
     "loadFailed": "निर्धारित लेनदेन लोड करने में विफल",
     "overridesDeleteFailed": "ओवरराइड हटाने में विफल"
+  },
+  "toolbar": {
+    "showing": "<b>{total}</b> में से <b>{shown}</b> बिल और जमा दिखाए जा रहे हैं",
+    "exportButton": "निर्यात",
+    "exportTitle": "बिल और जमा को CSV में निर्यात करें",
+    "exported": "{count, plural, one {# शेड्यूल निर्यात किया गया} other {# शेड्यूल निर्यात किए गए}}"
+  },
+  "outlook": {
+    "title": "अगले चौदह दिन",
+    "stripLabel": "अगले चौदह दिनों के निर्धारित बिल और जमा: आने वाला पैसा रेखा के ऊपर, जाने वाला पैसा नीचे",
+    "today": "आज",
+    "nextUpOn": "अगला, {date}",
+    "daysLabel": "अगले चौदह दिन, प्रति दिन एक चिप"
   }
 }

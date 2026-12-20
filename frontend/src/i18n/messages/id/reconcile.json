@@ -1,5 +1,6 @@
 {
   "title": "Rekonsiliasi Akun",
+  "eyebrow": "Lembar rekonsiliasi",
   "subtitle": "Cocokkan catatan Anda dengan laporan bank",
   "subtitleActive": "Merekonsiliasi: {name}",
   "setup": {
@@ -10,6 +11,15 @@
     "statementDateLabel": "Tanggal Laporan",
     "statementBalanceLabel": "Saldo Akhir Laporan",
     "start": "Mulai Rekonsiliasi"
+  },
+  "previousStatement": {
+    "balance": "Laporan sebelumnya ({date}) berakhir di {amount}. Laporan ini seharusnya dibuka dengan saldo tersebut.",
+    "balanceShort": "Sebelumnya: {amount} pada {date}",
+    "noBalance": "Laporan sebelumnya ({date}) dicatat tanpa saldo akhir.",
+    "noBalanceShort": "Sebelumnya ({date}): tidak ada saldo tercatat",
+    "none": "Tidak ada laporan sebelumnya yang tercatat untuk akun ini.",
+    "loadFailed": "Tidak dapat memuat laporan sebelumnya.",
+    "retry": "Coba lagi"
   },
   "summary": {
     "statementBalance": "Saldo Laporan",
@@ -52,7 +62,13 @@
     "noPayment": "Tidak ada pembayaran terjadwal ditemukan untuk akun ini. Apakah Anda ingin membuat satu untuk saldo rekonsiliasi sebesar <b>{amount}</b>?",
     "createPayment": "Buat Pembayaran Terjadwal",
     "backToAccounts": "Kembali ke Akun",
-    "reconcileAnother": "Rekonsiliasi Akun Lain"
+    "reconcileAnother": "Rekonsiliasi Akun Lain",
+    "viewStatements": "Lihat laporan akun ini"
+  },
+  "statementFiles": {
+    "hint": "Simpan laporan tertanggal {date} bersama akun ini. Menambahkan file akan mencatat laporan.",
+    "add": "Tambah file laporan",
+    "ensureFailed": "Gagal mencatat laporan"
   },
   "toasts": {
     "loadAccountsFailed": "Gagal memuat akun",
@@ -76,6 +92,8 @@
     "title": "Hapus Transaksi",
     "message": "Hapus transaksi ini? Transaksi akan dihapus dari akun dan dari rekonsiliasi ini.",
     "transferTitle": "Hapus Transfer",
+    "splitLegTitle": "Hapus Transfer dari Pemisahan",
+    "splitLegMessage": "Transfer ini adalah satu baris dari transaksi terpisah {hasPayee, select, true {dengan {payee} } other {}}tanggal {date}. Menghapusnya hanya menghapus baris ini dan menghitung ulang total pemisahan. Pemisahan dan baris lainnya tetap ada. Transfer ini juga dihapus dari rekonsiliasi ini.",
     "transferMessage": "Hapus transfer ini? Kedua sisinya dihapus, di akun ini dan di akun lainnya."
   },
   "stale": {
